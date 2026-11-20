@@ -1,0 +1,36 @@
+get_target_property(core_links nemoflow_core LINK_LIBRARIES)
+get_target_property(core_object_links nemoflow_core_objects LINK_LIBRARIES)
+if(core_object_links OR (core_links AND NOT core_links STREQUAL "m"))
+    message(FATAL_ERROR "NemoFlow core must link independently of host libraries")
+endif()
+
+add_executable(test_nemoflow_core core_test.c)
+target_link_libraries(test_nemoflow_core PRIVATE nemoflow::core)
+target_compile_features(test_nemoflow_core PRIVATE c_std_17)
+foreach(suite IN ITEMS syntax expansion types effects)
+    add_test(NAME nemoflow_core_${suite} COMMAND test_nemoflow_core ${suite})
+endforeach()
+
+add_test(NAME nemoflow_core_dependency_audit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCORE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/.."
+        "-DYYJSON_ROOT=${NEMOFLOW_YYJSON_DIR}/src"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_dependencies.cmake"
+)
+
+get_target_property(workflow_links nemoflow_workflow LINK_LIBRARIES)
+if(NOT workflow_links STREQUAL "nemoflow::core")
+    message(FATAL_ERROR "NemoFlow workflow must link independently of host libraries")
+endif()
+add_executable(test_nemoflow_workflow workflow_test.c)
+target_link_libraries(test_nemoflow_workflow PRIVATE nemoflow::workflow)
+add_test(NAME nemoflow_workflow_document_port COMMAND test_nemoflow_workflow)
+
+if(TARGET nemoflow_cli AND libnmo_DATA_DIR)
+    add_test(NAME nemoflow_file_cli
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nemoflow_cli>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-cli"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_cli.cmake")
+endif()

@@ -1,0 +1,24 @@
+# Build trees and machine-specific configuration
+/build*/
+/CMakeUserPresets.json
+.DS_Store
+
+# Internal documentation and local data
+/docs/
+/data/
+/fixtures/
+/corpus/
+/local/
+/private/
+
+# Virtools files and generated NemoFlow artifacts
+*.[cC][mM][oO]
+*.[nN][mM][oO]
+*.[nN][mM][sS]
+*.[vV][mM][oO]
+*.flow-map.json
+*.flow-commit.json
+*.flow-artifacts/
+*.flow-lock
+*.flow-tmp-*
+*.patch.json
