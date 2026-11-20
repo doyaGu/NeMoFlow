@@ -82,6 +82,9 @@ install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-par
 
 set(nemoflow_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/NemoFlow")
 install(EXPORT NemoFlowTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
+if(NEMOFLOW_WITH_LIBNMO)
+    install(EXPORT NemoFlowLibnmoTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
+endif()
 configure_package_config_file(cmake/NemoFlowConfig.cmake.in NemoFlowConfig.cmake
     INSTALL_DESTINATION "${nemoflow_cmake_dir}")
 write_basic_package_version_file(NemoFlowConfigVersion.cmake COMPATIBILITY SameMinorVersion)

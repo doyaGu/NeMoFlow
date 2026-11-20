@@ -31,6 +31,6 @@ if(UNIX)
     target_compile_definitions(nemoflow_libnmo PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
 set_target_properties(nemoflow_libnmo PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME libnmo)
-install(TARGETS nemoflow_libnmo EXPORT NemoFlowTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+install(TARGETS nemoflow_libnmo EXPORT NemoFlowLibnmoTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES "${NEMOFLOW_SOURCE_ROOT}/include/nemoflow/libnmo.h"
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nemoflow")
