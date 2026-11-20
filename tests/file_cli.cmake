@@ -1,9 +1,10 @@
 file(MAKE_DIRECTORY "${SCRATCH}")
+unset(ENV{NMO_DATA_DIR})
 set(graph "${SCRATCH}/merge.nms")
 set(exported "${SCRATCH}/exported.nmf")
 
 function(run_cli)
-    execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" ${ARGN}
+    execute_process(COMMAND "${CLI}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "nemoflow ${ARGN} failed: ${result}\n${output}${error}")

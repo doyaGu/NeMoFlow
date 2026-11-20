@@ -26,7 +26,7 @@ add_executable(test_nemoflow_workflow workflow_test.c)
 target_link_libraries(test_nemoflow_workflow PRIVATE nemoflow::workflow)
 add_test(NAME nemoflow_workflow_document_port COMMAND test_nemoflow_workflow)
 
-if(TARGET nemoflow_cli AND libnmo_DATA_DIR)
+if(TARGET nemoflow_cli)
     add_test(NAME nemoflow_file_cli
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nemoflow_cli>"
