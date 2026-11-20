@@ -7,11 +7,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
 endif()
 
-set(_nemoflow_adapter_default OFF)
-if(TARGET nmo::edit)
-    set(_nemoflow_adapter_default ON)
-endif()
-option(NEMOFLOW_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI" ${_nemoflow_adapter_default})
+option(NEMOFLOW_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI using installed libnmo" OFF)
 option(NEMOFLOW_BUILD_TESTS "Build NemoFlow tests" ${BUILD_TESTING})
 set(NEMOFLOW_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
 include(GNUInstallDirs)
@@ -72,36 +68,7 @@ target_compile_features(nemoflow_workflow PRIVATE c_std_17)
 set_target_properties(nemoflow_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
 
 if(NEMOFLOW_WITH_LIBNMO)
-    if(NOT TARGET nmo::edit)
-        find_package(libnmo 0.3 CONFIG REQUIRED)
-        include(CheckCSourceCompiles)
-        include(CMakePushCheckState)
-        cmake_push_check_state(RESET)
-        set(CMAKE_REQUIRED_LIBRARIES nmo::edit)
-        unset(NEMOFLOW_LIBNMO_EDIT_API CACHE)
-        check_c_source_compiles([=[
-            #include "edit/nmo_behavior_execute.h"
-            #include "edit/nmo_script_edit.h"
-            #include "io/nmo_artifact_fs.h"
-            #include "session/nmo_serializer.h"
-            int main(void) {
-                (void)sizeof(((nmo_script_edit_add_node_options_t *)0)->exact_structure);
-                (void)sizeof(((nmo_save_options_t *)0)->new_object_file_ids);
-                (void)NMO_SAVE_EDIT_DELTA;
-                (void)NMO_SCRIPT_EDIT_PARAM_TARGET;
-                (void)nmo_platform_ticks();
-                return (int)nmo_behavior_execute_new(NULL, NULL, NULL, NULL, NULL);
-            }
-        ]=] NEMOFLOW_LIBNMO_EDIT_API)
-        cmake_pop_check_state()
-        if(NOT NEMOFLOW_LIBNMO_EDIT_API)
-            message(FATAL_ERROR
-                "The NemoFlow file adapter requires a libnmo 0.3 development installation "
-                "with artifact filesystem, new-document editing, and edit-delta APIs. "
-                "Set CMAKE_PREFIX_PATH to that installation, or configure with "
-                "-DNEMOFLOW_WITH_LIBNMO=OFF for the core and workflow libraries.")
-        endif()
-    endif()
+    find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit)
     add_subdirectory(adapters/libnmo)
     add_subdirectory(cli)
 endif()
