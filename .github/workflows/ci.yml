@@ -1,0 +1,29 @@
+name: Build and test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Build and test core and workflow
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/nemoflow-build"
+          cmake --build "$RUNNER_TEMP/nemoflow-build" --parallel
+          ctest --test-dir "$RUNNER_TEMP/nemoflow-build" --output-on-failure
+      - name: Test the installed package with the public example
+        run: |
+          cmake --install "$RUNNER_TEMP/nemoflow-build" --prefix "$RUNNER_TEMP/nemoflow-install"
+          cmake -S examples/check-source -B "$RUNNER_TEMP/nemoflow-example" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/nemoflow-install"
+          cmake --build "$RUNNER_TEMP/nemoflow-example" --parallel
+          "$RUNNER_TEMP/nemoflow-example/check-source" examples/merge.nmf

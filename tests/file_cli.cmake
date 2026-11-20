@@ -1,14 +1,6 @@
 file(MAKE_DIRECTORY "${SCRATCH}")
-set(source "${SCRATCH}/witness.nmf")
-set(graph "${SCRATCH}/witness.nms")
+set(graph "${SCRATCH}/merge.nms")
 set(exported "${SCRATCH}/exported.nmf")
-file(WRITE "${source}" [=[
-complete script Witness on none {
-    in Start: pulse; in Stop: pulse; in Left: pulse; in Right: pulse; out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
-    on merged(any(Left, Right)) { emit Done; }
-}
-]=])
 
 function(run_cli)
     execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" ${ARGN}
@@ -19,14 +11,14 @@ function(run_cli)
     set(cli_output "${output}" PARENT_SCOPE)
 endfunction()
 
-run_cli(-f json compile --new "${source}" -o "${graph}")
+run_cli(-f json compile --new "${SOURCE}" -o "${graph}")
 if(NOT cli_output MATCHES "native-sync\\.any\\.v1")
     message(FATAL_ERROR "Expected native any lowering: ${cli_output}")
 endif()
 run_cli(decompile "${graph}" -o "${exported}")
 file(READ "${exported}" raw)
 if(NOT raw MATCHES "complete script script_1" OR NOT raw MATCHES "base_sha256")
-    message(FATAL_ERROR "Expected a Level 0 export of Witness")
+    message(FATAL_ERROR "Expected a Level 0 export of the merge example")
 endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")

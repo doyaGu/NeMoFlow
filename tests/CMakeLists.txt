@@ -31,6 +31,7 @@ if(TARGET nemoflow_cli AND libnmo_DATA_DIR)
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nemoflow_cli>"
             "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSOURCE=${NEMOFLOW_SOURCE_ROOT}/examples/merge.nmf"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-cli"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_cli.cmake")
 endif()
