@@ -1,11 +1,11 @@
-# NemoFlow
+# NeMoFlow
 
-NemoFlow is a language and compiler for Virtools behavior graphs. Write a graph
+NeMoFlow is a language and compiler for Virtools behavior graphs. Write a graph
 in a `.nmf` file using native building blocks, pulse handlers, and reusable
 modules. The file adapter can compile a standalone `.nms` script or edit a
 managed region in an existing `.cmo` or `.nmo` file.
 
-## Try NemoFlow
+## Try NeMoFlow
 
 Start with [`examples/merge.nmf`](examples/merge.nmf). After the script receives
 `Start`, a pulse on either `Left` or `Right` can trigger `Done`. If both arrive
@@ -30,7 +30,7 @@ cmake --build "$scratch/example"
 ```
 
 The last command reports one checked behavior. The [example consumer](examples/check-source)
-uses `find_package(NemoFlow CONFIG REQUIRED)` and links `nemoflow::core`.
+uses `find_package(NeMoFlow CONFIG REQUIRED)` and links `nemoflow::core`.
 
 ## Libraries and file support
 
@@ -43,23 +43,23 @@ uses `find_package(NemoFlow CONFIG REQUIRED)` and links `nemoflow::core`.
 The file adapter requires a libnmo 0.3 installation that exports the CMake
 component `edit`. libnmo supplies document I/O,
 edit transactions, and the building-block catalogs. Build and install it
-separately, then pass its installation prefix to NemoFlow. The core and workflow
-libraries can also be consumed from a full NemoFlow installation on their own.
+separately, then pass its installation prefix to NeMoFlow. The core and workflow
+libraries can also be consumed from a full NeMoFlow installation on their own.
 [libnmo repository](https://github.com/doyaGu/libnmo)
 
 ```cmake
-find_package(NemoFlow CONFIG REQUIRED COMPONENTS core workflow)
+find_package(NeMoFlow CONFIG REQUIRED COMPONENTS core workflow)
 target_link_libraries(app PRIVATE nemoflow::workflow)
 ```
 
-To use the adapter in a C application, request `COMPONENTS libnmo` from NemoFlow
+To use the adapter in a C application, request `COMPONENTS libnmo` from NeMoFlow
 and link `nemoflow::libnmo`. Pass both installation prefixes to that application.
 
 ### Build and try the file CLI
 
-Run the following from the NemoFlow repository root with a separate libnmo
+Run the following from the NeMoFlow repository root with a separate libnmo
 checkout that provides the `edit` component. If you already have a compatible
-installation, use its prefix in the NemoFlow configure step.
+installation, use its prefix in the NeMoFlow configure step.
 
 ```sh
 scratch=$(mktemp -d)
@@ -108,6 +108,6 @@ proof for the supported scheduling model.
 
 ## License
 
-NemoFlow is distributed under the [MIT License](LICENSE). The bundled yyjson
+NeMoFlow is distributed under the [MIT License](LICENSE). The bundled yyjson
 source is from commit `6447536015f3d600f3d65323b10976103b337ca7` and is distributed
 under its [MIT License](deps/yyjson/LICENSE).

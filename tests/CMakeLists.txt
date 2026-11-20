@@ -1,7 +1,7 @@
 get_target_property(core_links nemoflow_core LINK_LIBRARIES)
 get_target_property(core_object_links nemoflow_core_objects LINK_LIBRARIES)
 if(core_object_links OR (core_links AND NOT core_links STREQUAL "m"))
-    message(FATAL_ERROR "NemoFlow core must link independently of host libraries")
+    message(FATAL_ERROR "NeMoFlow core must link independently of host libraries")
 endif()
 
 add_executable(test_nemoflow_core core_test.c)
@@ -20,7 +20,7 @@ add_test(NAME nemoflow_core_dependency_audit
 
 get_target_property(workflow_links nemoflow_workflow LINK_LIBRARIES)
 if(NOT workflow_links STREQUAL "nemoflow::core")
-    message(FATAL_ERROR "NemoFlow workflow must link independently of host libraries")
+    message(FATAL_ERROR "NeMoFlow workflow must link independently of host libraries")
 endif()
 add_executable(test_nemoflow_workflow workflow_test.c)
 target_link_libraries(test_nemoflow_workflow PRIVATE nemoflow::workflow)

@@ -1722,7 +1722,7 @@ nemoflow_status_t flow_core_print(yyjson_mut_doc *d, char **out, size_t *size)
     flow_buffer_t b = {0};
     size_t i, n;
     yyjson_mut_val *root;
-    flow_printf(&b, "// NemoFlow schema 1; base assertions and bounded structural overlays.\n");
+    flow_printf(&b, "// NeMoFlow schema 1; base assertions and bounded structural overlays.\n");
     yyjson_mut_arr_foreach(yyjson_mut_doc_get_root(d), i, n, root)
     {
         yyjson_mut_val *a = yyjson_mut_obj_get(root, "attrs");

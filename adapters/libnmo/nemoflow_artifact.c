@@ -45,7 +45,7 @@ static nmo_status_t conflict(nmo_flow_report_t *r, const char *detail)
 void flow_rules_hash_v5(char out[65])
 {
     static const char text[] =
-        "NemoFlow/"
+        "NeMoFlow/"
         "saved-storage-v5;target-slot;origin-object-class;existing-manager-only;dynamic-buffer-"
         "1MiB;ref-free-subchunk-literal;canonical-file-subchunk;origin-value-copy;region-16MiB;"
         "catalog-64MiB;expand-64MiB;role-birth-slots";
@@ -60,7 +60,7 @@ void flow_profile_hash_v5(char out[65])
 }
 void flow_rules_hash_v4(char out[65])
 {
-    static const char text[] = "NemoFlow/"
+    static const char text[] = "NeMoFlow/"
                                "native-structure-v4;catalog-exact-shell;typed-value-buffers;direct-"
                                "shared-destinations;slot-contract-ids;native-layout-v2";
     flow_sha256(text, sizeof(text) - 1, out);
@@ -75,7 +75,7 @@ void flow_profile_hash_v4(char out[65])
 void flow_rules_hash_v3(char out[65])
 {
     static const char text[] =
-        "NemoFlow/"
+        "NeMoFlow/"
         "structural-templates-v3;lexical-static-elaboration;module-graph-instance;generate-index-"
         "paths;role-birth-slots;inverse-delete;structure-layout-v1";
     flow_sha256(text, sizeof(text) - 1, out);
@@ -90,7 +90,7 @@ void flow_profile_hash_v3(char out[65])
 void flow_rules_hash_v2(char out[65])
 {
     static const char text[] =
-        "NemoFlow/"
+        "NeMoFlow/"
         "managed-regions-v2;inverse-delete;birth-ledger-v2;median-bend-v1;merged-schedule-v1";
     flow_sha256(text, sizeof(text) - 1, out);
 }
@@ -103,7 +103,7 @@ void flow_profile_hash_v2(char out[65])
 void flow_rules_hash(char out[65])
 {
     static const char rules[] =
-        "NemoFlow/managed-bridge-v1;raw-schema-1;median-bend-v1;"
+        "NeMoFlow/managed-bridge-v1;raw-schema-1;median-bend-v1;"
         "finite-nop-entry-v1;role-order-10-v1;manifest-origin-v1;type-names-v2-no-legacy-namespace";
     flow_sha256(rules, sizeof(rules) - 1, out);
 }

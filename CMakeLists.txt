@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15)
 
-project(NemoFlow VERSION 0.1.0 LANGUAGES C)
+project(NeMoFlow VERSION 0.1.0 LANGUAGES C)
 
 set(NEMOFLOW_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -8,7 +8,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 option(NEMOFLOW_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI using installed libnmo" OFF)
-option(NEMOFLOW_BUILD_TESTS "Build NemoFlow tests" ${BUILD_TESTING})
+option(NEMOFLOW_BUILD_TESTS "Build NeMoFlow tests" ${BUILD_TESTING})
 set(NEMOFLOW_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -73,23 +73,23 @@ if(NEMOFLOW_WITH_LIBNMO)
     add_subdirectory(cli)
 endif()
 
-install(TARGETS nemoflow_core nemoflow_workflow EXPORT NemoFlowTargets
+install(TARGETS nemoflow_core nemoflow_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/nemoflow/core.h include/nemoflow/workflow.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nemoflow")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-party" RENAME yyjson-LICENSE)
 
-set(nemoflow_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/NemoFlow")
-install(EXPORT NemoFlowTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
+set(nemoflow_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/NeMoFlow")
+install(EXPORT NeMoFlowTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
 if(NEMOFLOW_WITH_LIBNMO)
-    install(EXPORT NemoFlowLibnmoTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
+    install(EXPORT NeMoFlowLibnmoTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
 endif()
-configure_package_config_file(cmake/NemoFlowConfig.cmake.in NemoFlowConfig.cmake
+configure_package_config_file(cmake/NeMoFlowConfig.cmake.in NeMoFlowConfig.cmake
     INSTALL_DESTINATION "${nemoflow_cmake_dir}")
-write_basic_package_version_file(NemoFlowConfigVersion.cmake COMPATIBILITY SameMinorVersion)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/NemoFlowConfig.cmake"
-              "${CMAKE_CURRENT_BINARY_DIR}/NemoFlowConfigVersion.cmake"
+write_basic_package_version_file(NeMoFlowConfigVersion.cmake COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfigVersion.cmake"
     DESTINATION "${nemoflow_cmake_dir}")
 
 if(NEMOFLOW_BUILD_TESTS)

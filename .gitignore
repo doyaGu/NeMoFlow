@@ -11,7 +11,7 @@
 /local/
 /private/
 
-# Virtools files and generated NemoFlow artifacts
+# Virtools files and generated NeMoFlow artifacts
 *.[cC][mM][oO]
 *.[nN][mM][oO]
 *.[nN][mM][sS]
