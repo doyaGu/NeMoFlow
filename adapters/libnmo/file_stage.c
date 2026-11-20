@@ -1,15 +1,32 @@
 #include "file_stage.h"
 #include "document/nmo_document_load.h"
 
+static nmo_status_t verify_save_layout(void *user, const nmo_save_object_layout_t *objects,
+                                       size_t object_count)
+{
+    flow_file_stage_t *stage = user;
+    return flow_snapshot_verify_save_layout(*stage->expected, objects, object_count, stage->report);
+}
+
 static int stage_document(void *user, bool dry, const nemoflow_snapshot_t **expected)
 {
     flow_file_stage_t *stage = user;
-    stage->options.dry_run = dry;
+    nmo_behavior_execute_options_t options = stage->options;
+    options.dry_run = dry;
+    options.save_options = stage->save;
+    if (!dry) {
+        stage->save->layout_fn = verify_save_layout;
+        stage->save->layout_user_data = stage;
+    }
     nmo_status_t status = stage->base
-        ? nmo_behavior_execute(stage->context, stage->base, stage->path, &stage->options,
+        ? nmo_behavior_execute(stage->context, stage->base, stage->path, &options,
                                 stage->action, stage->user, NULL)
-        : nmo_behavior_execute_new(stage->context, stage->path, &stage->options,
+        : nmo_behavior_execute_new(stage->context, stage->path, &options,
                                     stage->action, stage->user);
+    if (!dry) {
+        stage->save->layout_fn = NULL;
+        stage->save->layout_user_data = NULL;
+    }
     if (status == NMO_OK)
         *expected = flow_snapshot_view(*stage->expected);
     return status;

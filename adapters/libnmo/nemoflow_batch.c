@@ -495,9 +495,8 @@ nmo_status_t flow_catalog_produce(nmo_context_t *ctx, const char *origin, const 
         status = nmo_workspace_create(ctx, state.before, &state.before_workspace);
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     opts.dry_run = dry;
-    opts.save_options = &state.save;
     flow_file_stage_t stage = {
-        .context = ctx, .base = origin, .path = output, .options = opts,
+        .context = ctx, .base = origin, .path = output, .options = opts, .save = &state.save,
         .action = batch_action, .user = &state, .report = r, .expected = &state.expected,
     };
     if (status == NMO_OK)

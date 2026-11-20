@@ -26,6 +26,15 @@ add_executable(test_nemoflow_workflow workflow_test.c)
 target_link_libraries(test_nemoflow_workflow PRIVATE nemoflow::workflow)
 add_test(NAME nemoflow_workflow_document_port COMMAND test_nemoflow_workflow)
 
+if(TARGET nemoflow_libnmo)
+    add_executable(test_nemoflow_save_layout save_layout_test.c)
+    target_link_libraries(test_nemoflow_save_layout PRIVATE nemoflow::libnmo)
+    target_include_directories(test_nemoflow_save_layout PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
+    target_compile_features(test_nemoflow_save_layout PRIVATE c_std_17)
+    add_test(NAME nemoflow_file_save_layout
+        COMMAND test_nemoflow_save_layout "${CMAKE_CURRENT_BINARY_DIR}/save-layout.nms")
+endif()
+
 if(TARGET nemoflow_cli)
     add_test(NAME nemoflow_file_cli
         COMMAND "${CMAKE_COMMAND}"

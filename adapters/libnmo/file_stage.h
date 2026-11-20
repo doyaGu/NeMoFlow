@@ -7,6 +7,7 @@ typedef struct flow_file_stage {
     nmo_context_t *context;
     const char *base, *path;
     nmo_behavior_execute_options_t options;
+    nmo_save_options_t *save;
     nmo_behavior_execute_action_fn action;
     void *user;
     nmo_flow_report_t *report;

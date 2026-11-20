@@ -8,6 +8,7 @@
 #include "runtime/nmo_document.h"
 #include "yyjson.h"
 #include "edit/nmo_behavior_execute.h"
+#include "session/nmo_serializer.h"
 #include "format/nmo_interface_chunk.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include <stdint.h>
@@ -62,6 +63,9 @@ nmo_status_t flow_plan_apply(nmo_behavior_execution_t *execution, flow_plan_t *p
                              nmo_flow_report_t *report);
 void flow_plan_dispose(flow_plan_t *plan);
 const nemoflow_snapshot_t *flow_snapshot_view(const nmo_flow_snapshot_t *);
+nmo_status_t flow_snapshot_verify_save_layout(const nmo_flow_snapshot_t *,
+                                              const nmo_save_object_layout_t *, size_t,
+                                              nmo_flow_report_t *);
 nmo_status_t flow_snapshot_projection(nmo_document_t *, const nmo_id_remap_t *,
                                       const nmo_object_id_t *, size_t, nmo_flow_snapshot_t **);
 nmo_status_t flow_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,

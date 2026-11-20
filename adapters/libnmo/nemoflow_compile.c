@@ -215,7 +215,6 @@ nmo_status_t nmo_flow_compile_new(nmo_context_t *ctx, const char *source_path,
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     opts.label = "nemoflow-new";
     opts.dry_run = dry;
-    opts.save_options = &save;
     char *directory = NULL, *stage = NULL;
     nmo_status_t status = flow_group_paths(source_path, &input_group, &output_group, r);
     if (status == NMO_OK)
@@ -241,7 +240,7 @@ nmo_status_t nmo_flow_compile_new(nmo_context_t *ctx, const char *source_path,
     }
     script.declaration = yyjson_mut_arr_get(yyjson_mut_doc_get_root(expanded), 0);
     saved = (flow_file_stage_t){
-        .context = ctx, .options = opts, .action = create_script,
+        .context = ctx, .options = opts, .save = &save, .action = create_script,
         .user = &script, .report = r, .expected = &script.expected,
     };
     saved.options.dry_run = true;
@@ -343,10 +342,9 @@ nmo_status_t flow_compile_single(nmo_context_t *ctx, const char *source_path,
     /* The action supplies the authoritative changed set and, for a bridge,
        a complete file order. All other chunks retain their original bytes. */
     save.flags |= NMO_SAVE_CHANGED_OBJECTS_ONLY;
-    opts.save_options = &save;
     opts.dry_run = true;
     saved = (flow_file_stage_t){
-        .context = ctx, .base = base_path, .options = opts, .action = check_action,
+        .context = ctx, .base = base_path, .options = opts, .save = &save, .action = check_action,
         .user = &state, .report = report, .expected = &state.before, .kind = &state.plan.kind,
     };
     status = flow_file_stage_verify(&saved);

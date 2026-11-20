@@ -22,12 +22,44 @@
 
 struct nmo_flow_snapshot {
     nemoflow_snapshot_t snapshot;
+    nmo_object_id_t *runtime_ids;
 };
 
 const nemoflow_snapshot_t *flow_snapshot_view(const nmo_flow_snapshot_t *snapshot)
 {
     return snapshot ? &snapshot->snapshot : NULL;
 }
+
+nmo_status_t flow_snapshot_verify_save_layout(const nmo_flow_snapshot_t *expected,
+                                              const nmo_save_object_layout_t *objects,
+                                              size_t object_count, nmo_flow_report_t *report)
+{
+    if (!expected)
+        return flow_error(report, NMO_ERR_INVALID_STATE,
+                          "E_FLOW_SAVE_LAYOUT: missing expected snapshot");
+    size_t expected_count = expected->snapshot.count - 1;
+    if (object_count != expected_count)
+        return flow_error(report, NMO_ERR_VALIDATION_FAILED,
+                          "E_FLOW_SAVE_LAYOUT: expected %zu objects, prepared %zu",
+                          expected_count, object_count);
+    for (size_t i = 0; i < object_count; ++i) {
+        const nmo_save_object_layout_t *object = &objects[i];
+        nmo_object_id_t runtime_id = expected->runtime_ids[i];
+        nmo_object_id_t file_id = expected->snapshot.entries[i + 1].file_id;
+        if (object->file_object_index != i || object->runtime_id != runtime_id ||
+            object->file_id != file_id) {
+            if (report)
+                report->file_id = file_id;
+            return flow_error(
+                report, NMO_ERR_VALIDATION_FAILED,
+                "E_FLOW_SAVE_LAYOUT: expected index=%zu runtime_id=%u file_id=%u, "
+                "prepared index=%u runtime_id=%u file_id=%u",
+                i, runtime_id, file_id, object->file_object_index, object->runtime_id, object->file_id);
+        }
+    }
+    return NMO_OK;
+}
+
 /* Full bytes and tracking tables, without constructing exporter JSON or
    retaining an entire document's raw payloads just to compare one object. */
 bool flow_chunks_equal(const nmo_chunk_t *a, const nmo_chunk_t *b, unsigned depth)
@@ -327,9 +359,12 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
     nmo_id_remap_t *remap = NULL;
     if (!s || !arena || !map_arena)
         goto done;
-    s->snapshot.count = (order ? count : nmo_object_repository_get_count(repo)) + 1;
+    size_t object_count = order ? count : nmo_object_repository_get_count(repo);
+    s->snapshot.count = object_count + 1;
     s->snapshot.entries = calloc(s->snapshot.count, sizeof(*s->snapshot.entries));
-    if (!s->snapshot.entries)
+    if (object_count)
+        s->runtime_ids = calloc(object_count, sizeof(*s->runtime_ids));
+    if (!s->snapshot.entries || (object_count && !s->runtime_ids))
         goto done;
     if (!map && native && order) {
         remap = nmo_id_remap_create(map_arena);
@@ -361,6 +396,7 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
         }
         flow_snapshot_entry_t *entry = &s->snapshot.entries[i];
         flow_buffer_t *b = &entry->bytes;
+        s->runtime_ids[i - 1] = o->id;
         entry->file_id = mapped_id(repo, remap, o->id);
         u32(b, entry->file_id);
         u32(b, o->class_id);
@@ -459,6 +495,7 @@ void nmo_flow_snapshot_destroy(nmo_flow_snapshot_t *s)
     if (!s)
         return;
     flow_snapshot_clear(&s->snapshot);
+    free(s->runtime_ids);
     free(s);
 }
 
