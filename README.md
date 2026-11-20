@@ -40,23 +40,36 @@ uses `find_package(NemoFlow CONFIG REQUIRED)` and links `nemoflow::core`.
 | `nemoflow::workflow` | Document staging and structural comparison through an adapter interface. |
 | `nemoflow::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
 
-The file adapter is in development. It requires a compatible [libnmo](https://github.com/doyaGu/libnmo)
-0.3 development installation with artifact filesystem, new-document editing, and
-edit-delta serialization APIs. The public libnmo `main` branch currently lacks
-these interfaces. The core and workflow libraries are available with the default
-build.
+The file adapter requires a libnmo 0.3 installation that exports the CMake
+component `edit`. libnmo supplies document I/O,
+edit transactions, and the building-block catalogs. Build and install it
+separately, then pass its installation prefix to NemoFlow. The core and workflow
+libraries can also be consumed from a full NemoFlow installation on their own.
+[libnmo repository](https://github.com/doyaGu/libnmo)
+
+```cmake
+find_package(NemoFlow CONFIG REQUIRED COMPONENTS core workflow)
+target_link_libraries(app PRIVATE nemoflow::workflow)
+```
+
+To use the adapter in a C application, request `COMPONENTS libnmo` from NemoFlow
+and link `nemoflow::libnmo`. Pass both installation prefixes to that application.
 
 ### Build and try the file CLI
 
-With a compatible libnmo installation, run the following from the repository root.
-The CLI uses the building-block catalogs installed by libnmo. Set `--data-dir`
-or the `NMO_DATA_DIR` environment variable to select a catalog directory. On Windows,
-add libnmo's `bin` directory to `PATH` when using a shared build.
+Run the following from the NemoFlow repository root with a separate libnmo
+checkout that provides the `edit` component. If you already have a compatible
+installation, use its prefix in the NemoFlow configure step.
 
 ```sh
 scratch=$(mktemp -d)
+cmake -S /path/to/libnmo -B "$scratch/libnmo" \
+  -DNMO_BUILD_TESTS=OFF -DNMO_BUILD_TOOLS=OFF
+cmake --build "$scratch/libnmo"
+cmake --install "$scratch/libnmo" --prefix "$scratch/libnmo-install"
+
 cmake -S . -B "$scratch/files" -DNEMOFLOW_WITH_LIBNMO=ON \
-  -DCMAKE_PREFIX_PATH=/path/to/libnmo-install
+  -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
 cmake --build "$scratch/files"
 (cd "$scratch/files" && ctest --output-on-failure)
 cmake --install "$scratch/files" --prefix "$scratch/install"
@@ -66,6 +79,10 @@ cli="$scratch/install/bin/nemoflow"
 "$cli" decompile "$scratch/merge.nms" -o "$scratch/merge.level0.nmf"
 "$cli" check "$scratch/merge.level0.nmf" "$scratch/merge.nms"
 ```
+
+The CLI uses the building-block catalogs installed by libnmo. Set `--data-dir`
+or `NMO_DATA_DIR` to select a catalog directory. On Windows, add libnmo's `bin`
+directory to `PATH` when using a shared build.
 
 The exported `merge.level0.nmf` describes the saved graph structure and is bound
 to the base file for structural round-trip checking. Runtime compatibility depends
