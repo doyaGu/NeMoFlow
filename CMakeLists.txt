@@ -20,6 +20,8 @@ add_library(nemoflow_core_objects OBJECT
     src/language/imports.c
     src/language/expand.c
     src/language/rtl.c
+    src/model/arena.c
+    src/model/diagnostic.c
     src/model/support.c
     src/model/sha256.c
     src/synthesis/native_rtl.c
