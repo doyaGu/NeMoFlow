@@ -1242,9 +1242,51 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
     }
     return NMO_OK;
 }
-static nmo_status_t apply_roles(nmo_script_edit_tx_t *tx, nmo_object_repository_t *repo,
-                                uint32_t root_id, nmf_plan_t *p, nmf_report_t *r)
+/* How a parameter's value is handed to the host. */
+static nmf_store_t stored(const nmf_builder_t *b, const nmf_structure_t *s, const nmf_role_t *v)
 {
+    if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
+        return (nmf_store_t){.form = NMF_STORE_OBJECT, .object = s->roles[v->from].id};
+    if (v->extended) {
+        if (v->copy_file_id)
+            return (nmf_store_t){.form = NMF_STORE_COPY, .object = b->saved(b->user, v->copy_file_id)};
+        if (v->storage_mode == CKPARAM_MODE_MANAGER)
+            return (nmf_store_t){.form = NMF_STORE_MANAGER,
+                                 .manager = {v->manager_guid.d1, v->manager_guid.d2},
+                                 .index = v->manager_index};
+        if (v->storage_mode == CKPARAM_MODE_OBJECT)
+            return (nmf_store_t){.form = NMF_STORE_OBJECT,
+                                 .object = b->saved(b->user, v->reference_file_id)};
+        return (nmf_store_t){.form = v->storage_mode == CKPARAM_MODE_SUBCHUNK ? NMF_STORE_CHUNK
+                                                                             : NMF_STORE_SIZED,
+                             .bytes = v->bytes,
+                             .size = v->byte_count};
+    }
+    return (nmf_store_t){.form = nmo_guid_equals(v->type, CKPGUID_STRING) ? NMF_STORE_TEXT
+                                                                         : NMF_STORE_BYTES,
+                         .bytes = v->bytes,
+                         .size = v->byte_count};
+}
+
+/* Whether a new parameter is given a value: an input and a target take
+ * theirs from what they are connected to. */
+static bool valued(const nmf_role_t *v)
+{
+    if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
+        return true;
+    return v->kind != NMF_ROLE_PIN && v->kind != NMF_ROLE_TARGET && (v->extended || !v->object_value);
+}
+
+/* Ask the host for every role of the structure: graphs, nodes, ports and
+ * parameters in their order, then the pulse links, then the data links. */
+static nmo_status_t apply_roles(const nmf_builder_t *b, nmf_object_t root_id, nmf_plan_t *p,
+                                nmf_report_t *r)
+{
+    static const nmf_parameter_kind_t parameters[] = {
+        [NMF_ROLE_PIN] = NMF_PARAMETER_IN,         [NMF_ROLE_POUT] = NMF_PARAMETER_OUT,
+        [NMF_ROLE_LOCAL] = NMF_PARAMETER_LOCAL,    [NMF_ROLE_SETTING] = NMF_PARAMETER_SETTING,
+        [NMF_ROLE_TARGET] = NMF_PARAMETER_TARGET,
+    };
     nmf_structure_t *s = p->structure;
     size_t count = nmf_structure_count(&(nmf_region_item_t){.structure = s});
     for (size_t ordinal = 0; ordinal < count; ++ordinal)
@@ -1252,58 +1294,30 @@ static nmo_status_t apply_roles(nmo_script_edit_tx_t *tx, nmo_object_repository_
             nmf_role_t *v = &s->roles[i];
             if (!v->present || v->order != ordinal || v->kind == NMF_ROLE_LINK)
                 continue;
-            uint32_t parent = v->parent < 0 ? root_id : s->roles[v->parent].id;
-            nmo_status_t status = NMO_OK;
+            nmf_object_t parent = v->parent < 0 ? root_id : s->roles[v->parent].id;
+            int status;
             if (!parent && !(s->standalone && (int)i == s->root))
                 return fail(r, "role parent was not allocated");
             if (v->kind == NMF_ROLE_GRAPH)
-                status = nmo_script_edit_add_graph(tx, parent, v->name, &v->id);
-            else if (native_kind(v->kind)) {
-                nmo_script_edit_add_node_options_t options = {.exact_structure = true};
-                status = nmo_script_edit_add_node_ex(tx, parent, v->prototype->guid, v->name,
-                                                     &options, &v->id);
-                if (status == NMO_OK && v->priority) {
-                    nmo_script_edit_attributes_t attributes;
-                    status = nmo_script_edit_get_attributes(nmo_script_edit_workspace(tx), v->id,
-                                                            &attributes);
-                    if (status == NMO_OK) {
-                        attributes.priority = v->priority;
-                        status = nmo_script_edit_set_attributes(tx, v->id, &attributes);
-                    }
+                status = b->graph(b->user, parent, v->name, &v->id);
+            else if (native_kind(v->kind))
+                status = b->node(b->user, parent,
+                                 (nmf_guid_t){v->prototype->guid.d1, v->prototype->guid.d2}, v->name,
+                                 v->priority, &v->id);
+            else if (v->kind == NMF_ROLE_CLOCK_WAVE)
+                status = b->object(b->user, NMF_CLASS_WAVE_SOUND, v->name, &v->id);
+            else if (v->kind >= NMF_ROLE_PIN) {
+                status = b->parameter(b->user, parent, parameters[v->kind],
+                                      (nmf_guid_t){v->type.d1, v->type.d2}, v->name, &v->id);
+                if (!status && valued(v)) {
+                    nmf_store_t value = stored(b, s, v);
+                    status = b->store(b->user, v->id, &value);
                 }
-            } else if (v->kind == NMF_ROLE_CLOCK_WAVE) {
-                nmo_object_create_desc_t desc = {.class_id = NMO_CID_WAVESOUND, .name = v->name};
-                status = nmo_object_edit_create(nmo_script_edit_workspace_edit(tx), &desc, &v->id);
-                if (status == NMO_OK)
-                    nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE |
-                                            NMO_WORKSPACE_EDIT_REFERENCES);
-            } else if (v->kind >= NMF_ROLE_PIN) {
-                nmo_script_edit_parameter_kind_t kind =
-                    v->kind == NMF_ROLE_TARGET  ? NMO_SCRIPT_EDIT_PARAM_TARGET
-                    : v->kind == NMF_ROLE_PIN   ? NMO_SCRIPT_EDIT_PARAM_IN
-                    : v->kind == NMF_ROLE_POUT  ? NMO_SCRIPT_EDIT_PARAM_OUT
-                    : v->kind == NMF_ROLE_LOCAL ? NMO_SCRIPT_EDIT_PARAM_LOCAL
-                                                 : NMO_SCRIPT_EDIT_PARAM_SETTING;
-                status = nmo_script_edit_add_parameter(tx, parent, kind, v->type, v->name, &v->id);
-                if (status == NMO_OK && v->kind == NMF_ROLE_LOCAL && v->from >= 0)
-                    status = nmo_script_edit_set_parameter_object(tx, v->id, s->roles[v->from].id);
-                else if (status == NMO_OK && v->kind != NMF_ROLE_PIN && v->kind != NMF_ROLE_TARGET &&
-                    v->extended)
-                    status = nmf_storage_apply(tx, repo, v);
-                else if (status == NMO_OK && v->kind != NMF_ROLE_PIN &&
-                         v->kind != NMF_ROLE_TARGET && !v->object_value)
-                    status =
-                        nmo_guid_equals(v->type, CKPGUID_STRING)
-                            ? nmo_script_edit_set_parameter_value(tx, v->id, (const char *)v->bytes)
-                            : nmo_script_edit_set_parameter_bytes(tx, v->id, v->bytes,
-                                                                  v->byte_count);
             } else
-                status = nmo_script_edit_add_io(tx, parent,
-                                                v->kind == NMF_ROLE_IN ? NMO_SCRIPT_EDIT_IO_INPUT
-                                                                        : NMO_SCRIPT_EDIT_IO_OUTPUT,
-                                                v->name, &v->id);
-            if (status != NMO_OK)
-                return nmf_error(r, status, "E_FLOW_NATIVE: cannot allocate role %s", v->key);
+                status = b->pulse(b->user, parent, v->kind == NMF_ROLE_OUT, v->name, &v->id);
+            if (status)
+                return nmf_error(r, (nmo_status_t)status, "E_FLOW_NATIVE: cannot allocate role %s",
+                                 v->key);
             p->created_count++;
         }
     for (size_t ordinal = 0; ordinal < count; ++ordinal)
@@ -1311,41 +1325,48 @@ static nmo_status_t apply_roles(nmo_script_edit_tx_t *tx, nmo_object_repository_
             nmf_role_t *v = &s->roles[i];
             if (!v->present || v->order != ordinal || v->kind != NMF_ROLE_LINK || v->parent < 0)
                 continue;
-            NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(
-                tx, s->roles[v->parent].id, s->roles[v->from].id, s->roles[v->to].id, 0, &v->id));
+            int status = b->link(b->user, s->roles[v->parent].id, s->roles[v->from].id,
+                                 s->roles[v->to].id, &v->id);
+            if (status)
+                return (nmo_status_t)status;
             p->created_count++;
         }
-    for (size_t i = 0; i < s->wire_count; i++)
-        NMO_RETURN_IF_ERROR(nmo_script_edit_connect_parameter(tx, s->roles[s->wires[i].from].id,
-                                                              s->roles[s->wires[i].to].id));
+    for (size_t i = 0; i < s->wire_count; i++) {
+        int status =
+            b->connect(b->user, s->roles[s->wires[i].from].id, s->roles[s->wires[i].to].id);
+        if (status)
+            return (nmo_status_t)status;
+    }
     return NMO_OK;
 }
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
     nmf_structure_t *s = p->structure;
-    nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_object_t *root = file(repo, p->root_file_id), *old = file(repo, p->link_file_id),
-                 *from = file(repo, p->source_file_id), *to = file(repo, p->target_file_id);
+    nmf_builder_t b = nmf_libnmo_builder(nmo_behavior_execution_transaction(e));
+    nmf_object_t root = b.saved(b.user, p->root_file_id), old = b.saved(b.user, p->link_file_id),
+                 from = b.saved(b.user, p->source_file_id), to = b.saved(b.user, p->target_file_id);
     if (!root || !old || !from || !to)
         return fail(r, "original anchor disappeared");
     memset(p->created, 0, sizeof(p->created));
     p->created_count = 0;
-    p->removed = old->id;
-    NMO_RETURN_IF_ERROR(apply_roles(tx, repo, root->id, p, r));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_remove_behavior_link(tx, root->id, old->id));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(
-        tx, root->id, from->id, s->roles[s->in].id, 0, &s->roles[s->incoming].id));
+    p->removed = (uint32_t)old;
+    NMO_RETURN_IF_ERROR(apply_roles(&b, root, p, r));
+    /* The region takes the place of the link it was anchored to. */
+    int status = b.unlink(b.user, root, old);
+    if (!status)
+        status = b.link(b.user, root, from, s->roles[s->in].id, &s->roles[s->incoming].id);
+    if (!status)
+        p->created_count++;
+    if (!status)
+        status = b.link(b.user, root, s->roles[s->out].id, to, &s->roles[s->outgoing].id);
+    if (status)
+        return (nmo_status_t)status;
     p->created_count++;
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(tx, root->id, s->roles[s->out].id, to->id,
-                                                          0, &s->roles[s->outgoing].id));
-    p->created_count++;
-    p->created[0] = s->roles[s->root].id;
-    p->created[1] = s->roles[s->in].id;
-    p->created[2] = s->roles[s->out].id;
-    p->created[8] = s->roles[s->incoming].id;
-    p->created[9] = s->roles[s->outgoing].id;
+    p->created[0] = (uint32_t)s->roles[s->root].id;
+    p->created[1] = (uint32_t)s->roles[s->in].id;
+    p->created[2] = (uint32_t)s->roles[s->out].id;
+    p->created[8] = (uint32_t)s->roles[s->incoming].id;
+    p->created[9] = (uint32_t)s->roles[s->outgoing].id;
     return nmf_structure_layout_apply(e, p, r);
 }
 static bool lane_manifest(const nmo_array_t *a, const nmf_structure_t *s, int parent, int kind)
@@ -1698,7 +1719,8 @@ nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *e, const nmf_
     NMO_RETURN_IF_ERROR(graph(s, s->root, root_items(decl), &order, 0, r));
     if (protocol >= NMF_NATIVE_RECEPTION_LEDGER)
         NMO_RETURN_IF_ERROR(nmf_storage_seed_script_messages(tx, s));
-    NMO_RETURN_IF_ERROR(apply_roles(tx, repo, 0, p, r));
+    nmf_builder_t builder = nmf_libnmo_builder(tx);
+    NMO_RETURN_IF_ERROR(apply_roles(&builder, 0, p, r));
     if (!nmf_structure_valid(repo, p))
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: new script violates role manifest");
 

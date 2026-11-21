@@ -330,35 +330,6 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
     }
     return NMO_OK;
 }
-nmo_status_t nmf_storage_apply(nmo_script_edit_tx_t *tx, nmo_object_repository_t *repo,
-                                const nmf_role_t *v)
-{
-    if (v->copy_file_id) {
-        nmo_object_t *source = nmo_object_repository_find_by_file_id(repo, v->copy_file_id);
-        return source ? nmo_script_edit_copy_parameter_value(tx, v->id, source->id)
-                      : NMO_ERR_NOT_FOUND;
-    }
-    if (v->storage_mode == CKPARAM_MODE_MANAGER) {
-        char value[64];
-        snprintf(value, sizeof(value), "manager{%08x-%08x}:%u", v->manager_guid.d1,
-                 v->manager_guid.d2, v->manager_index);
-        return nmo_script_edit_set_parameter_value(tx, v->id, value);
-    }
-    if (v->storage_mode == CKPARAM_MODE_OBJECT) {
-        nmo_object_t *target = nmo_object_repository_find_by_file_id(repo, v->reference_file_id);
-        return target ? nmo_script_edit_set_parameter_object(tx, v->id, target->id)
-                      : NMO_ERR_NOT_FOUND;
-    }
-    if (v->storage_mode == CKPARAM_MODE_SUBCHUNK)
-        return nmo_script_edit_set_parameter_subchunk(tx, v->id, v->bytes, v->byte_count);
-    nmo_parameter_write_options_t options = {.resize = true,
-                                             .manager_entry = nmo_manager_entry_options_default()};
-    NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(
-        nmo_script_edit_workspace_edit(tx), v->id, v->bytes, v->byte_count, &options));
-    nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
-    return NMO_OK;
-}
-
 /* A newly created script owns its saved Message table. Managed overlays
  * instead resolve the same parameter against their immutable preimage. */
 nmo_status_t nmf_storage_seed_script_messages(nmo_script_edit_tx_t *tx, nmf_structure_t *s)

@@ -8,6 +8,7 @@ add_library(nmf_libnmo STATIC
     storage.c
     native.c
     structure.c
+    builder.c
     export.c
     oracle.c
     compile.c

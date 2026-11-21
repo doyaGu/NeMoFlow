@@ -2,6 +2,7 @@
 #define NMF_STRUCTURE_H
 #include "catalog.h"
 #include "extension/nmo_behavior_registry.h"
+#include "nmf/host.h"
 enum { NMF_ROLE_LIMIT = 1024, NMF_STRUCT_TOTAL_LIMIT = 8192 };
 typedef enum nmf_role_kind {
     NMF_ROLE_GRAPH,
@@ -20,7 +21,8 @@ typedef enum nmf_role_kind {
 typedef struct nmf_role {
     char *key, *name;
     nmf_role_kind_t kind;
-    uint32_t file_id, id;
+    uint32_t file_id; /* What the document saved it under. */
+    nmf_object_t id;  /* What the host made for it. */
     int parent, from, to;
     size_t order;
     bool present;
@@ -63,6 +65,8 @@ typedef struct nmf_structure {
     int root, in, out, incoming, outgoing;
     bool seeded, legacy_single, standalone;
 } nmf_structure_t;
+/* The builder of the host interface for one script edit transaction. */
+nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *);
 void nmf_structure_destroy(nmf_structure_t *);
 nmo_status_t nmf_structure_upgrade(nmf_catalog_t *, nmf_report_t *);
 nmo_status_t nmf_structure_prepare(nmo_workspace_t *, const char *, nmf_catalog_t *,

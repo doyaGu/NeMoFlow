@@ -96,7 +96,7 @@ endif()
 
 install(TARGETS nmf_core nmf_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/nmf/core.h include/nmf/workflow.h
+install(FILES include/nmf/core.h include/nmf/host.h include/nmf/workflow.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-party" RENAME yyjson-LICENSE)
