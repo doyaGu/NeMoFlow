@@ -25,18 +25,18 @@
 /* How one dispatch may use one resource, and where it first does. */
 typedef struct use {
     bool read, write;
-    flow_span_t read_at, write_at;
+    nmf_span_t read_at, write_at;
 } use_t;
 
 typedef struct analysis {
-    const flow_behavior_t *b;
+    const nmf_behavior_t *b;
     /* Resources are numbered registers first, then columns, then entities. */
     size_t columns, entities, resources;
     use_t *uses;   /* Of the dispatch being collected. */
     bool sampling; /* Registers are observed, not used. */
 } analysis_t;
 
-static void touch(analysis_t *a, size_t resource, bool write, flow_span_t at)
+static void touch(analysis_t *a, size_t resource, bool write, nmf_span_t at)
 {
     use_t *use = &a->uses[resource];
     if (write && !use->write) {
@@ -50,7 +50,7 @@ static void touch(analysis_t *a, size_t resource, bool write, flow_span_t at)
 /* Entities declared apart can name the same saved object. */
 static size_t entity(const analysis_t *a, unsigned index)
 {
-    const flow_entity_t *entities = a->b->entities;
+    const nmf_entity_t *entities = a->b->entities;
     unsigned first = 0;
     while (entities[first].object.size != entities[index].object.size ||
            memcmp(entities[first].object.data, entities[index].object.data,
@@ -59,36 +59,36 @@ static size_t entity(const analysis_t *a, unsigned index)
     return a->entities + first;
 }
 
-static void value(analysis_t *a, const flow_value_t *v)
+static void value(analysis_t *a, const nmf_value_t *v)
 {
     if (!v)
         return;
     switch (v->form) {
-    case FLOW_FORM_LITERAL:
-    case FLOW_FORM_LOCAL:
-    case FLOW_FORM_TIME_INPUT:
+    case NMF_FORM_LITERAL:
+    case NMF_FORM_LOCAL:
+    case NMF_FORM_TIME_INPUT:
         break;
-    case FLOW_FORM_REGISTER:
+    case NMF_FORM_REGISTER:
         if (!a->sampling)
             touch(a, v->index, false, v->span);
         break;
-    case FLOW_FORM_POSITION:
+    case NMF_FORM_POSITION:
         touch(a, entity(a, v->index), false, v->span);
         break;
-    case FLOW_FORM_UNARY:
+    case NMF_FORM_UNARY:
         value(a, v->a);
         break;
-    case FLOW_FORM_BINARY: {
-        flow_interval_t left = v->a->bounds;
+    case NMF_FORM_BINARY: {
+        nmf_interval_t left = v->a->bounds;
         value(a, v->a);
         /* The right side is not read when a constant left side decides. */
         if (!(left.constant &&
-              ((v->op == FLOW_OP_AND && !left.low) || (v->op == FLOW_OP_OR && left.low))))
+              ((v->op == NMF_OP_AND && !left.low) || (v->op == NMF_OP_OR && left.low))))
             value(a, v->b);
         break;
     }
-    case FLOW_FORM_SELECT: {
-        flow_interval_t condition = v->a->bounds;
+    case NMF_FORM_SELECT: {
+        nmf_interval_t condition = v->a->bounds;
         value(a, v->a);
         if (!condition.constant || condition.low)
             value(a, v->b);
@@ -99,19 +99,19 @@ static void value(analysis_t *a, const flow_value_t *v)
     }
 }
 
-static bool edge(flow_trigger_t trigger)
+static bool edge(nmf_trigger_t trigger)
 {
-    return trigger == FLOW_TRIGGER_RISE || trigger == FLOW_TRIGGER_FALL ||
-           trigger == FLOW_TRIGGER_CHANGE;
+    return trigger == NMF_TRIGGER_RISE || trigger == NMF_TRIGGER_FALL ||
+           trigger == NMF_TRIGGER_CHANGE;
 }
-static void sample(analysis_t *a, const flow_value_t *v)
+static void sample(analysis_t *a, const nmf_value_t *v)
 {
     a->sampling = true;
     value(a, v);
     a->sampling = false;
 }
 
-static void cell(analysis_t *a, const flow_action_t *access)
+static void cell(analysis_t *a, const nmf_action_t *access)
 {
     value(a, access->as.array.row);
     value(a, access->as.array.value);
@@ -119,7 +119,7 @@ static void cell(analysis_t *a, const flow_action_t *access)
     touch(a, a->columns + access->as.array.column, access->as.array.value != NULL, access->span);
 }
 
-static void block(analysis_t *a, flow_actions_t actions, unsigned owner);
+static void block(analysis_t *a, nmf_actions_t actions, unsigned owner);
 
 static void hook(analysis_t *a, int reaction, unsigned owner)
 {
@@ -127,21 +127,21 @@ static void hook(analysis_t *a, int reaction, unsigned owner)
         block(a, a->b->reactions[reaction].body, owner);
 }
 
-static void block(analysis_t *a, flow_actions_t actions, unsigned owner)
+static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
 {
-    const flow_behavior_t *b = a->b;
+    const nmf_behavior_t *b = a->b;
     for (size_t i = 0; i < actions.count; i++) {
-        const flow_action_t *action = actions.items[i];
+        const nmf_action_t *action = actions.items[i];
         switch (action->kind) {
-        case FLOW_ACTION_LET:
+        case NMF_ACTION_LET:
             value(a, action->as.let.value);
             break;
-        case FLOW_ACTION_ASSIGN:
+        case NMF_ACTION_ASSIGN:
             value(a, action->as.assign.value);
             touch(a, action->as.assign.reg, true, action->span);
             break;
-        case FLOW_ACTION_IF: {
-            flow_interval_t condition = action->as.branch.condition->bounds;
+        case NMF_ACTION_IF: {
+            nmf_interval_t condition = action->as.branch.condition->bounds;
             value(a, action->as.branch.condition);
             if (!condition.constant || condition.low)
                 block(a, action->as.branch.then, owner);
@@ -149,15 +149,15 @@ static void block(analysis_t *a, flow_actions_t actions, unsigned owner)
                 block(a, action->as.branch.otherwise, owner);
             break;
         }
-        case FLOW_ACTION_UPDATE:
+        case NMF_ACTION_UPDATE:
             block(a, action->as.update, owner);
             break;
-        case FLOW_ACTION_CASE: {
-            flow_interval_t selector = action->as.select.selector->bounds;
-            const flow_actions_t *chosen = &action->as.select.fallback;
+        case NMF_ACTION_CASE: {
+            nmf_interval_t selector = action->as.select.selector->bounds;
+            const nmf_actions_t *chosen = &action->as.select.fallback;
             value(a, action->as.select.selector);
             for (size_t j = 0; j < action->as.select.arm_count; j++) {
-                const flow_case_t *arm = &action->as.select.arms[j];
+                const nmf_case_t *arm = &action->as.select.arms[j];
                 bool matches = false;
                 for (size_t k = 0; k < arm->label_count; k++)
                     matches |= arm->labels[k]->bounds.low == selector.low;
@@ -172,32 +172,32 @@ static void block(analysis_t *a, flow_actions_t actions, unsigned owner)
                 block(a, *chosen, owner);
             break;
         }
-        case FLOW_ACTION_FOR:
+        case NMF_ACTION_FOR:
             value(a, action->as.loop.start);
             value(a, action->as.loop.end);
             value(a, action->as.loop.step);
             if (action->as.loop.iterations)
                 block(a, action->as.loop.body, owner);
             break;
-        case FLOW_ACTION_ARRAY:
+        case NMF_ACTION_ARRAY:
             cell(a, action);
             break;
-        case FLOW_ACTION_MATCH:
+        case NMF_ACTION_MATCH:
             if (action->as.match.action)
                 cell(a, action->as.match.action);
             block(a, action->as.match.then, owner);
             block(a, action->as.match.otherwise, owner);
             break;
-        case FLOW_ACTION_CALL:
-            if (b->instances[action->as.call.instance].kind != FLOW_INSTANCE_NOP) {
+        case NMF_ACTION_CALL:
+            if (b->instances[action->as.call.instance].kind != NMF_INSTANCE_NOP) {
                 value(a, action->as.call.vector);
                 touch(a, entity(a, action->as.call.entity), true, action->span);
             }
             break;
-        case FLOW_ACTION_ARM:
+        case NMF_ACTION_ARM:
             value(a, action->as.arm.duration);
             break;
-        case FLOW_ACTION_GOTO: {
+        case NMF_ACTION_GOTO: {
             /* The transition runs inside this dispatch: the exit block, the
              * enter block and the first samples of the new state. */
             unsigned destination = action->as.state + 1;
@@ -208,10 +208,10 @@ static void block(analysis_t *a, flow_actions_t actions, unsigned owner)
                     sample(a, b->reactions[j].sample);
             return;
         }
-        case FLOW_ACTION_RETURN:
+        case NMF_ACTION_RETURN:
             return;
-        case FLOW_ACTION_EMIT:
-        case FLOW_ACTION_CANCEL:
+        case NMF_ACTION_EMIT:
+        case NMF_ACTION_CANCEL:
             break;
         }
         if (action->terminal)
@@ -220,20 +220,20 @@ static void block(analysis_t *a, flow_actions_t actions, unsigned owner)
 }
 
 typedef struct dispatch {
-    flow_text_t name;
+    nmf_text_t name;
     unsigned owner;
     use_t *uses;
 } dispatch_t;
 
 /* Handlers of different states of one machine are never current together. */
-static bool exclusive(const flow_behavior_t *b, const dispatch_t *x, const dispatch_t *y)
+static bool exclusive(const nmf_behavior_t *b, const dispatch_t *x, const dispatch_t *y)
 {
     return x->owner && y->owner && x->owner != y->owner &&
            b->states[x->owner - 1].machine == b->states[y->owner - 1].machine;
 }
 
-bool flow_behavior_check_conflicts(const flow_behavior_t *b, const flow_source_t *source,
-                                   flow_diagnostics_t *diagnostics)
+bool nmf_behavior_check_conflicts(const nmf_behavior_t *b, const nmf_source_t *source,
+                                   nmf_diagnostics_t *diagnostics)
 {
     analysis_t a = {.b = b, .columns = b->register_count};
     a.entities = a.columns + b->column_count;
@@ -244,15 +244,15 @@ bool flow_behavior_check_conflicts(const flow_behavior_t *b, const flow_source_t
     if (!dispatches || !uses) {
         free(dispatches);
         free(uses);
-        flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_MEMORY, source, (flow_span_t){0},
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
                              "allocation failed");
         return false;
     }
     /* In the order they are written: handlers, then timer callbacks. */
     for (size_t i = 0; i < b->reaction_count; i++) {
-        const flow_reaction_t *r = &b->reactions[i];
-        if (r->trigger == FLOW_TRIGGER_START || r->trigger == FLOW_TRIGGER_STOP ||
-            r->trigger >= FLOW_TRIGGER_ENTER)
+        const nmf_reaction_t *r = &b->reactions[i];
+        if (r->trigger == NMF_TRIGGER_START || r->trigger == NMF_TRIGGER_STOP ||
+            r->trigger >= NMF_TRIGGER_ENTER)
             continue;
         a.uses = uses + count * a.resources;
         dispatches[count++] = (dispatch_t){r->name, r->owner, a.uses};
@@ -277,20 +277,20 @@ bool flow_behavior_check_conflicts(const flow_behavior_t *b, const flow_source_t
                 if (!((p->write && (q->read || q->write)) || (p->read && q->write)))
                     continue;
                 /* Point at the later handler's side of the conflict. */
-                flow_span_t at = q->write ? q->write_at : q->read_at;
+                nmf_span_t at = q->write ? q->write_at : q->read_at;
                 ordered = false;
                 if (i < a.columns)
-                    flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_CONFLICT, source, at,
+                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
                                          "%s and %s access register %s without ordering",
                                          x->name.data, y->name.data, b->registers[i].name.data);
                 else if (i < a.entities)
-                    flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_CONFLICT, source, at,
+                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
                                          "%s and %s access array column %s.%s without ordering",
                                          x->name.data, y->name.data,
                                          b->columns[i - a.columns].array.data,
                                          b->columns[i - a.columns].column.data);
                 else
-                    flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_CONFLICT, source, at,
+                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
                                          "%s and %s access entity %s without ordering",
                                          x->name.data, y->name.data,
                                          b->entities[i - a.entities].object.data);

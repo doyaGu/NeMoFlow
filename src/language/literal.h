@@ -1,5 +1,5 @@
-#ifndef NEMOFLOW_LANGUAGE_LITERAL_H
-#define NEMOFLOW_LANGUAGE_LITERAL_H
+#ifndef NMF_LANGUAGE_LITERAL_H
+#define NMF_LANGUAGE_LITERAL_H
 
 #include "../model/arena.h"
 #include "../model/common.h"
@@ -10,8 +10,8 @@
 
 /* Decode a quoted string token, quotes included. False on a bad escape or
  * encoding, or when the arena is exhausted. */
-bool flow_literal_decode_string(flow_arena_t *, const char *token, size_t size, flow_text_t *out);
-void flow_literal_write_string(flow_buffer_t *, flow_text_t text);
-void flow_literal_write_real(flow_buffer_t *, double value);
+bool nmf_literal_decode_string(nmf_arena_t *, const char *token, size_t size, nmf_text_t *out);
+void nmf_literal_write_string(nmf_buffer_t *, nmf_text_t text);
+void nmf_literal_write_real(nmf_buffer_t *, double value);
 
 #endif

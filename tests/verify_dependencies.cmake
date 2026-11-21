@@ -5,7 +5,7 @@ get_filename_component(YYJSON_ROOT "${YYJSON_ROOT}" REALPATH)
 set(c17_headers "assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype")
 file(GLOB_RECURSE sources "${CORE_ROOT}/src/*.c" "${CORE_ROOT}/src/*.h"
                           "${CORE_ROOT}/include/*.h")
-set(adapter_header "${CORE_ROOT}/include/nemoflow/libnmo.h")
+set(adapter_header "${CORE_ROOT}/include/nmf/libnmo.h")
 list(REMOVE_ITEM sources "${adapter_header}")
 foreach(source IN LISTS sources)
     get_filename_component(directory "${source}" DIRECTORY)

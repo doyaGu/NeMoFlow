@@ -33,17 +33,17 @@
 
 typedef struct scenario {
     behavior_set_t set;
-    const flow_behavior_t *behavior;
-    flow_steps_t *steps;
-    flow_world_t *world;
-    flow_interpreter_t *interpreter;
+    const nmf_behavior_t *behavior;
+    nmf_steps_t *steps;
+    nmf_world_t *world;
+    nmf_interpreter_t *interpreter;
 } scenario_t;
 
 static void close_scenario(scenario_t *s)
 {
-    flow_interpreter_destroy(s->interpreter);
-    flow_world_destroy(s->world);
-    flow_steps_destroy(s->steps);
+    nmf_interpreter_destroy(s->interpreter);
+    nmf_world_destroy(s->world);
+    nmf_steps_destroy(s->steps);
     behaviors_close(&s->set);
 }
 
@@ -70,22 +70,22 @@ static bool open_scenario(scenario_t *s, const char *source_path, const char *wa
         if (!wanted || !strcmp(wanted, s->set.items[i].name))
             s->behavior = s->set.items[i].model;
     if (s->behavior)
-        s->world = flow_world_create(s->behavior);
+        s->world = nmf_world_create(s->behavior);
     if (s->world && lowered)
-        s->steps = flow_steps_build(s->behavior);
-    if (s->steps && form == SIMPLIFIED && !flow_steps_fold(s->steps)) {
-        flow_steps_destroy(s->steps);
+        s->steps = nmf_steps_build(s->behavior);
+    if (s->steps && form == SIMPLIFIED && !nmf_steps_fold(s->steps)) {
+        nmf_steps_destroy(s->steps);
         s->steps = NULL;
     }
     if (s->world && (!lowered || s->steps))
-        s->interpreter = lowered ? flow_interpreter_create_steps(s->steps, s->world)
-                              : flow_interpreter_create(s->behavior, s->world);
+        s->interpreter = lowered ? nmf_interpreter_create_steps(s->steps, s->world)
+                              : nmf_interpreter_create(s->behavior, s->world);
     if (!s->interpreter)
         fprintf(stderr, "%s: no behavior to run: %s\n", source_path, s->set.error);
     return s->interpreter != NULL;
 }
 
-static int input_bit(const flow_behavior_t *b, const char *name)
+static int input_bit(const nmf_behavior_t *b, const char *name)
 {
     for (size_t i = 0; i < b->input_count; i++)
         if (!strcmp(b->inputs[i].name.data, name))
@@ -107,14 +107,14 @@ static size_t emitted(const char *trace, size_t size, const char *outputs[WORDS]
 
 /* Run one scenario. The whole trace goes to `out`; false with a message on
  * stderr when a command is malformed or an expectation does not hold. */
-static bool run_scenario(const char *path, flow_buffer_t *out, form_t form)
+static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
 {
     char *script = NULL, *source_path = sibling(path, ".nmf");
     size_t script_size = 0, line_number = 0;
     scenario_t s = {0};
     bool ok = source_path && read_file(path, &script, &script_size), opened = false;
-    flow_buffer_t visit = {0};
-    flow_visit_result_t last = {0};
+    nmf_buffer_t visit = {0};
+    nmf_visit_result_t last = {0};
     const char *wanted = NULL;
     char *cursor = script;
     if (!ok)
@@ -142,35 +142,35 @@ static bool run_scenario(const char *path, flow_buffer_t *out, form_t form)
             opened = open_scenario(&s, source_path, wanted, form);
             REQUIRE(opened);
         }
-        flow_interpreter_t *in = s.interpreter;
-        flow_world_t *world = s.world;
+        nmf_interpreter_t *in = s.interpreter;
+        nmf_world_t *world = s.world;
         if (strcmp(w[0], "expect"))
-            flow_printf(out, "# %s\n", echo);
+            nmf_printf(out, "# %s\n", echo);
         if (!strcmp(w[0], "rows")) {
-            REQUIRE(n == 3 && flow_world_array_rows(world, w[1], strtoul(w[2], NULL, 10)));
+            REQUIRE(n == 3 && nmf_world_array_rows(world, w[1], strtoul(w[2], NULL, 10)));
         } else if (!strcmp(w[0], "cell")) {
-            REQUIRE(n == 5 && flow_world_cell(world, w[1], w[2], strtoul(w[3], NULL, 10),
+            REQUIRE(n == 5 && nmf_world_cell(world, w[1], w[2], strtoul(w[3], NULL, 10),
                                                     (int32_t)strtol(w[4], NULL, 10)));
         } else if (!strcmp(w[0], "array")) {
-            REQUIRE(n == 3 && flow_world_array_exists(world, w[1], !strcmp(w[2], "back")));
+            REQUIRE(n == 3 && nmf_world_array_exists(world, w[1], !strcmp(w[2], "back")));
         } else if (!strcmp(w[0], "entity")) {
             float position[3];
             if (n == 5)
                 for (int i = 0; i < 3; i++)
                     position[i] = strtof(w[2 + i], NULL);
-            REQUIRE((n == 5 && flow_world_entity(world, w[1], true, position)) ||
-                    (n == 3 && flow_world_entity(world, w[1], !strcmp(w[2], "back"), NULL)));
+            REQUIRE((n == 5 && nmf_world_entity(world, w[1], true, position)) ||
+                    (n == 3 && nmf_world_entity(world, w[1], !strcmp(w[2], "back"), NULL)));
         } else if (!strcmp(w[0], "input")) {
-            REQUIRE(n == 3 && flow_world_time_input(world, w[1], strtof(w[2], NULL)));
+            REQUIRE(n == 3 && nmf_world_time_input(world, w[1], strtof(w[2], NULL)));
         } else if (!strcmp(w[0], "wall")) {
             REQUIRE(n == 2);
             if (!strcmp(w[1], "unavailable"))
-                flow_world_wall_clock(world, false, 0);
+                nmf_world_wall_clock(world, false, 0);
             else
-                flow_world_wall_clock(world, true, strtoull(w[1], NULL, 10));
+                nmf_world_wall_clock(world, true, strtoull(w[1], NULL, 10));
         } else if (!strcmp(w[0], "send")) {
             REQUIRE(n == 2 || (n == 4 && !strcmp(w[2], "to")));
-            flow_interpreter_deliver(in, w[1], n == 4 ? w[3] : NULL);
+            nmf_interpreter_deliver(in, w[1], n == 4 ? w[3] : NULL);
         } else if (!strcmp(w[0], "visit")) {
             REQUIRE(n >= 3);
             uint32_t pulses = 0;
@@ -183,9 +183,9 @@ static bool run_scenario(const char *path, flow_buffer_t *out, form_t form)
             }
             REQUIRE(known);
             visit.size = 0;
-            last = flow_interpreter_visit(in, pulses, strtoull(w[1], NULL, 10), strtod(w[2], NULL),
+            last = nmf_interpreter_visit(in, pulses, strtoull(w[1], NULL, 10), strtod(w[2], NULL),
                                           &visit);
-            flow_append(out, visit.data ? visit.data : "", visit.size);
+            nmf_append(out, visit.data ? visit.data : "", visit.size);
         } else if (!strcmp(w[0], "expect") && n >= 2) {
             const char *outputs[WORDS];
             char *storage = malloc(visit.size + 1);
@@ -209,9 +209,9 @@ static bool run_scenario(const char *path, flow_buffer_t *out, form_t form)
             else if (!strcmp(w[1], "fault") && n == 3)
                 holds = last.fault == !strcmp(w[2], "yes");
             else if (!strcmp(w[1], "waiting") && n == 3)
-                holds = flow_interpreter_waiting(in) == strtoul(w[2], NULL, 10);
+                holds = nmf_interpreter_waiting(in) == strtoul(w[2], NULL, 10);
             else if (!strcmp(w[1], "reg") && n >= 4) {
-                const int32_t *words = flow_interpreter_register(in, w[2]);
+                const int32_t *words = nmf_interpreter_register(in, w[2]);
                 holds = words != NULL;
                 for (size_t i = 3; holds && i < n && i < 6; i++)
                     holds = words[i - 3] == (int32_t)strtol(w[i], NULL, 0);
@@ -256,7 +256,7 @@ static int run_list(const char *list_path, bool update)
     }
     char *cursor = list;
     for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
-        flow_buffer_t actual = {0}, lowered = {0}, simplified = {0};
+        nmf_buffer_t actual = {0}, lowered = {0}, simplified = {0};
         if (!*line)
             continue;
         char *golden = sibling(line, ".trace"), *expected = NULL;

@@ -14,10 +14,10 @@
         }                                                                        \
     } while (0)
 
-static flow_ast_t *parsed(const char *text)
+static nmf_ast_t *parsed(const char *text)
 {
-    nemoflow_diagnostic_t d = {0};
-    flow_ast_t *tree = flow_core_parse_tree(text, strlen(text), &d);
+    nmf_diagnostic_t d = {0};
+    nmf_ast_t *tree = nmf_core_parse_tree(text, strlen(text), &d);
     if (!tree)
         fprintf(stderr, "%s\n%s\n", text, d.detail);
     REQUIRE(tree);
@@ -25,16 +25,16 @@ static flow_ast_t *parsed(const char *text)
 }
 
 /* The selector of the i-th reference of the only overlay. */
-static const flow_ast_expr_t *selector(const flow_ast_t *tree, size_t i)
+static const nmf_ast_expr_t *selector(const nmf_ast_t *tree, size_t i)
 {
-    const flow_ast_item_t *item = tree->roots[0]->as.overlay.items.data[i];
-    REQUIRE(item->kind == FLOW_ITEM_REF);
+    const nmf_ast_item_t *item = tree->roots[0]->as.overlay.items.data[i];
+    REQUIRE(item->kind == NMF_ITEM_REF);
     return item->as.ref.selector;
 }
 
 static void compares_expressions(void)
 {
-    flow_ast_t *tree = parsed("overlay O on script(\"S\") {\n"
+    nmf_ast_t *tree = parsed("overlay O on script(\"S\") {\n"
                               " ref a: link = edge(x.out[0], y.in[\"Go\"], delay: 0);\n"
                               " ref b: link = edge( \"x\".out[0],y.in[\"Go\"],delay:0 );\n"
                               " ref c: link = edge(x.out[1], y.in[\"Go\"], delay: 0);\n"
@@ -49,27 +49,27 @@ static void compares_expressions(void)
                               " ref l: node = path(n > 0 ? [1, 2] : [1]);\n"
                               " ref m: node = path(n > 0 ? [1, 3] : [1]);\n"
                               "}\n");
-    const flow_ast_expr_t *a = selector(tree, 0);
-    REQUIRE(flow_ast_expr_equal(a, a));
+    const nmf_ast_expr_t *a = selector(tree, 0);
+    REQUIRE(nmf_ast_expr_equal(a, a));
     /* Spacing and quoting a name do not matter. */
-    REQUIRE(flow_ast_expr_equal(a, selector(tree, 1)));
-    REQUIRE(!flow_ast_expr_equal(a, selector(tree, 2)));
-    REQUIRE(!flow_ast_expr_equal(a, selector(tree, 3)));
-    REQUIRE(!flow_ast_expr_equal(a, selector(tree, 4)));
-    REQUIRE(!flow_ast_expr_equal(a, selector(tree, 5)));
+    REQUIRE(nmf_ast_expr_equal(a, selector(tree, 1)));
+    REQUIRE(!nmf_ast_expr_equal(a, selector(tree, 2)));
+    REQUIRE(!nmf_ast_expr_equal(a, selector(tree, 3)));
+    REQUIRE(!nmf_ast_expr_equal(a, selector(tree, 4)));
+    REQUIRE(!nmf_ast_expr_equal(a, selector(tree, 5)));
     /* Neither does the sign of a zero. */
-    REQUIRE(flow_ast_expr_equal(a, selector(tree, 6)));
-    REQUIRE(flow_ast_expr_equal(selector(tree, 7), selector(tree, 8)));
-    REQUIRE(!flow_ast_expr_equal(selector(tree, 7), selector(tree, 9)));
-    REQUIRE(flow_ast_expr_equal(selector(tree, 10), selector(tree, 11)));
-    REQUIRE(!flow_ast_expr_equal(selector(tree, 10), selector(tree, 12)));
-    REQUIRE(!flow_ast_expr_equal(a, NULL) && flow_ast_expr_equal(NULL, NULL));
-    flow_ast_destroy(tree);
+    REQUIRE(nmf_ast_expr_equal(a, selector(tree, 6)));
+    REQUIRE(nmf_ast_expr_equal(selector(tree, 7), selector(tree, 8)));
+    REQUIRE(!nmf_ast_expr_equal(selector(tree, 7), selector(tree, 9)));
+    REQUIRE(nmf_ast_expr_equal(selector(tree, 10), selector(tree, 11)));
+    REQUIRE(!nmf_ast_expr_equal(selector(tree, 10), selector(tree, 12)));
+    REQUIRE(!nmf_ast_expr_equal(a, NULL) && nmf_ast_expr_equal(NULL, NULL));
+    nmf_ast_destroy(tree);
 }
 
 static void compares_values(void)
 {
-    flow_ast_t *tree = parsed(
+    nmf_ast_t *tree = parsed(
         "@[file_id = 1, base_sha256 = "
         "\"0000000000000000000000000000000000000000000000000000000000000000\"]\n"
         "complete script s on none {\n"
@@ -87,23 +87,23 @@ static void compares_values(void)
         " raw io o_7 = {\"a\": 1, \"b\": [0, 2.5, bytes\"00ff\", guid\"00000001-00000002\", none, "
         "true, \"t\", 3],};\n"
         "}\n");
-    const flow_ast_record_t *records = tree->roots[0]->as.script.records;
+    const nmf_ast_record_t *records = tree->roots[0]->as.script.records;
     REQUIRE(tree->roots[0]->as.script.record_count == 7);
     /* The order of a record's fields does not matter; that of a list does. */
-    REQUIRE(flow_ast_value_equal(records[0].data, records[1].data));
-    REQUIRE(!flow_ast_value_equal(records[0].data, records[2].data));
+    REQUIRE(nmf_ast_value_equal(records[0].data, records[1].data));
+    REQUIRE(!nmf_ast_value_equal(records[0].data, records[2].data));
     /* An integer is not the real of the same value. */
-    REQUIRE(!flow_ast_value_equal(records[0].data, records[3].data));
-    REQUIRE(!flow_ast_value_equal(records[0].data, records[4].data));
-    REQUIRE(!flow_ast_value_equal(records[4].data, records[0].data));
+    REQUIRE(!nmf_ast_value_equal(records[0].data, records[3].data));
+    REQUIRE(!nmf_ast_value_equal(records[0].data, records[4].data));
+    REQUIRE(!nmf_ast_value_equal(records[4].data, records[0].data));
     /* Bytes are not the string of their digits. */
-    REQUIRE(!flow_ast_value_equal(records[0].data, records[5].data));
-    REQUIRE(!flow_ast_value_equal(records[0].data, records[6].data));
-    const flow_ast_value_t *a = flow_ast_record_field(records[0].data, "a");
-    REQUIRE(a && a->kind == FLOW_VALUE_UNSIGNED && a->as.unsigned_integer == 1);
-    REQUIRE(!flow_ast_record_field(records[0].data, "c"));
-    REQUIRE(!flow_ast_record_field(a, "a"));
-    flow_ast_destroy(tree);
+    REQUIRE(!nmf_ast_value_equal(records[0].data, records[5].data));
+    REQUIRE(!nmf_ast_value_equal(records[0].data, records[6].data));
+    const nmf_ast_value_t *a = nmf_ast_record_field(records[0].data, "a");
+    REQUIRE(a && a->kind == NMF_VALUE_UNSIGNED && a->as.unsigned_integer == 1);
+    REQUIRE(!nmf_ast_record_field(records[0].data, "c"));
+    REQUIRE(!nmf_ast_record_field(a, "a"));
+    nmf_ast_destroy(tree);
 }
 
 /* One edge replaced by a graph holding a relay: the plain structural form. */
@@ -123,13 +123,13 @@ static void compares_values(void)
 
 static void uses(const char *text, bool imports, bool behavior, bool elaboration)
 {
-    flow_ast_t *tree = parsed(text);
-    bool ok = flow_ast_has_imports(tree) == imports && flow_ast_has_behavior(tree) == behavior &&
-              flow_ast_needs_elaboration(tree) == elaboration;
+    nmf_ast_t *tree = parsed(text);
+    bool ok = nmf_ast_has_imports(tree) == imports && nmf_ast_has_behavior(tree) == behavior &&
+              nmf_ast_needs_elaboration(tree) == elaboration;
     if (!ok)
         fprintf(stderr, "%s\n", text);
     REQUIRE(ok);
-    flow_ast_destroy(tree);
+    nmf_ast_destroy(tree);
 }
 
 static void finds_features(void)
@@ -160,20 +160,20 @@ static void finds_features(void)
          false, true, true);
 }
 
-static bool time_literal(const flow_ast_value_t *v, void *user)
+static bool time_literal(const nmf_ast_value_t *v, void *user)
 {
     ++*(size_t *)user;
-    return v->kind == FLOW_VALUE_TIME;
+    return v->kind == NMF_VALUE_TIME;
 }
-static bool emits(const flow_ast_stmt_t *v, void *user)
+static bool emits(const nmf_ast_stmt_t *v, void *user)
 {
     (void)user;
-    return v->kind == FLOW_STMT_EMIT;
+    return v->kind == NMF_STMT_EMIT;
 }
 
 static void searches(void)
 {
-    flow_ast_t *tree = parsed(
+    nmf_ast_t *tree = parsed(
         "complete script S on none {\n"
         " in Go: pulse;\n out Done: pulse;\n reg n: int = 0;\n"
         " graph inner {\n"
@@ -185,23 +185,23 @@ static void searches(void)
         " }\n"
         " on go(Go) { n = n + 1; }\n"
         "}\n");
-    flow_ast_items_t items;
+    nmf_ast_items_t items;
     size_t seen = 0;
-    const flow_ast_search_t literal = {.value = time_literal, .user = &seen};
-    const flow_ast_search_t emit = {.statement = emits};
-    REQUIRE(flow_ast_root_children(tree->roots[0], &items) && items.count == 5);
+    const nmf_ast_search_t literal = {.value = time_literal, .user = &seen};
+    const nmf_ast_search_t emit = {.statement = emits};
+    REQUIRE(nmf_ast_root_children(tree->roots[0], &items) && items.count == 5);
     /* Through a graph, a handler, a case arm, a branch and a timer. */
-    REQUIRE(flow_ast_search_items(&literal, items) && seen > 1);
-    REQUIRE(flow_ast_search_items(&emit, items));
+    REQUIRE(nmf_ast_search_items(&literal, items) && seen > 1);
+    REQUIRE(nmf_ast_search_items(&emit, items));
     /* The outer handler alone holds neither; its one literal is looked at. */
-    flow_ast_items_t outer = {items.data + 4, 1};
+    nmf_ast_items_t outer = {items.data + 4, 1};
     seen = 0;
-    REQUIRE(!flow_ast_search_items(&literal, outer) && seen == 1);
-    REQUIRE(!flow_ast_search_items(&emit, outer));
-    flow_ast_items_t children;
-    REQUIRE(flow_ast_item_children(items.data[3], &children) && children.count == 4);
-    REQUIRE(!flow_ast_item_children(items.data[4], &children));
-    flow_ast_destroy(tree);
+    REQUIRE(!nmf_ast_search_items(&literal, outer) && seen == 1);
+    REQUIRE(!nmf_ast_search_items(&emit, outer));
+    nmf_ast_items_t children;
+    REQUIRE(nmf_ast_item_children(items.data[3], &children) && children.count == 4);
+    REQUIRE(!nmf_ast_item_children(items.data[4], &children));
+    nmf_ast_destroy(tree);
 }
 
 int main(int argc, char **argv)

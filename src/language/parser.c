@@ -21,9 +21,9 @@ enum {
 };
 
 typedef struct parser {
-    flow_lexer_t lex;
-    flow_arena_t *arena;
-    flow_diagnostics_t *diagnostics;
+    nmf_lexer_t lex;
+    nmf_arena_t *arena;
+    nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
     bool scoped;         /* The text was printed from an elaborated tree. */
     bool failed;
@@ -32,7 +32,7 @@ typedef struct parser {
 /* ---- Errors and tokens ------------------------------------------------- */
 
 /* Only the first error is recorded: later ones are usually its consequences. */
-static void report(parser_t *p, flow_diagnostic_code_t code, flow_span_t span, const char *format,
+static void report(parser_t *p, nmf_diagnostic_code_t code, nmf_span_t span, const char *format,
                    va_list args)
 {
     if (p->failed)
@@ -40,38 +40,38 @@ static void report(parser_t *p, flow_diagnostic_code_t code, flow_span_t span, c
     p->failed = true;
     char message[192];
     vsnprintf(message, sizeof(message), format, args);
-    flow_diagnostics_add(p->diagnostics, code, NULL, span, "%s", message);
+    nmf_diagnostics_add(p->diagnostics, code, NULL, span, "%s", message);
 }
-static void fail_at(parser_t *p, flow_span_t span, const char *format, ...)
+static void fail_at(parser_t *p, nmf_span_t span, const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    report(p, FLOW_DIAGNOSTIC_SYNTAX, span, format, args);
+    report(p, NMF_DIAGNOSTIC_SYNTAX, span, format, args);
     va_end(args);
 }
 static void fail(parser_t *p, const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    report(p, FLOW_DIAGNOSTIC_SYNTAX, p->lex.span, format, args);
+    report(p, NMF_DIAGNOSTIC_SYNTAX, p->lex.span, format, args);
     va_end(args);
 }
 static void unsupported(parser_t *p, const char *format, ...)
 {
     va_list args;
     va_start(args, format);
-    report(p, FLOW_DIAGNOSTIC_CAPABILITY, p->lex.span, format, args);
+    report(p, NMF_DIAGNOSTIC_CAPABILITY, p->lex.span, format, args);
     va_end(args);
 }
 static void out_of_memory(parser_t *p)
 {
     if (!p->failed)
-        flow_diagnostics_add(p->diagnostics, FLOW_DIAGNOSTIC_MEMORY, NULL, p->lex.span, "Out of memory");
+        nmf_diagnostics_add(p->diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, p->lex.span, "Out of memory");
     p->failed = true;
 }
 static void *allocate(parser_t *p, size_t size)
 {
-    void *memory = flow_arena_alloc(p->arena, size);
+    void *memory = nmf_arena_alloc(p->arena, size);
     if (!memory)
         out_of_memory(p);
     return memory;
@@ -84,7 +84,7 @@ typedef struct shown {
 static shown_t found(const parser_t *p)
 {
     shown_t out;
-    if (p->lex.kind == FLOW_TOKEN_END) {
+    if (p->lex.kind == NMF_TOKEN_END) {
         snprintf(out.text, sizeof(out.text), "the end of the source");
         return out;
     }
@@ -110,9 +110,9 @@ static const char *spelling(int kind)
 {
     static char single[2];
     switch (kind) {
-    case FLOW_TOKEN_RANGE:
+    case NMF_TOKEN_RANGE:
         return "..";
-    case FLOW_TOKEN_RANGE_INCLUSIVE:
+    case NMF_TOKEN_RANGE_INCLUSIVE:
         return "..=";
     default:
         single[0] = (char)kind;
@@ -122,7 +122,7 @@ static const char *spelling(int kind)
 static void advance(parser_t *p)
 {
     p->previous_end = p->lex.span.end;
-    flow_lexer_next(&p->lex);
+    nmf_lexer_next(&p->lex);
     if (p->lex.error)
         fail(p, p->lex.error);
 }
@@ -143,7 +143,7 @@ static bool need(parser_t *p, int kind)
 }
 static bool at_word(const parser_t *p, const char *word)
 {
-    return flow_lexer_is(&p->lex, word);
+    return nmf_lexer_is(&p->lex, word);
 }
 static bool word(parser_t *p, const char *text)
 {
@@ -167,9 +167,9 @@ static size_t token_size(const parser_t *p)
 {
     return p->lex.span.end - p->lex.span.begin;
 }
-static flow_span_t span_from(const parser_t *p, size_t begin)
+static nmf_span_t span_from(const parser_t *p, size_t begin)
 {
-    return (flow_span_t){begin, p->previous_end > begin ? p->previous_end : begin};
+    return (nmf_span_t){begin, p->previous_end > begin ? p->previous_end : begin};
 }
 
 /* Arena-backed growable array: `vec` is any struct with items, count and
@@ -199,7 +199,7 @@ static void *reserve(parser_t *p, void *items, size_t count, size_t *capacity, s
 
 /* ---- Names and scalars ------------------------------------------------- */
 
-bool flow_reserved_word(const char *text, size_t size)
+bool nmf_reserved_word(const char *text, size_t size)
 {
     static const char *const reserved[] = {
         "module",    "complete", "script",   "overlay", "on",     "extern",    "object",
@@ -218,40 +218,40 @@ bool flow_reserved_word(const char *text, size_t size)
 }
 
 /* The current identifier token as a name, whatever word it is. */
-static flow_ast_name_t word_name(parser_t *p)
+static nmf_ast_name_t word_name(parser_t *p)
 {
-    flow_ast_name_t name = {.span = p->lex.span};
-    name.text = flow_arena_text(p->arena, token_text(p), token_size(p));
+    nmf_ast_name_t name = {.span = p->lex.span};
+    name.text = nmf_arena_text(p->arena, token_text(p), token_size(p));
     if (!name.text.data)
         out_of_memory(p);
     advance(p);
     return name;
 }
-static bool identifier(parser_t *p, flow_ast_name_t *out)
+static bool identifier(parser_t *p, nmf_ast_name_t *out)
 {
     if (p->failed)
         return false;
-    if (p->lex.kind != FLOW_TOKEN_IDENTIFIER) {
+    if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
         fail(p, "Expected a name but found %s", found(p).text);
         return false;
     }
-    if (flow_reserved_word(token_text(p), token_size(p))) {
+    if (nmf_reserved_word(token_text(p), token_size(p))) {
         fail(p, "%s is a reserved word and cannot name a declaration", found(p).text);
         return false;
     }
     *out = word_name(p);
     return out->text.data != NULL;
 }
-static bool string(parser_t *p, flow_ast_name_t *out)
+static bool string(parser_t *p, nmf_ast_name_t *out)
 {
     if (p->failed)
         return false;
-    if (p->lex.kind != FLOW_TOKEN_STRING) {
+    if (p->lex.kind != NMF_TOKEN_STRING) {
         fail(p, "Expected a quoted string but found %s", found(p).text);
         return false;
     }
-    flow_ast_name_t name = {.quoted = true, .span = p->lex.span};
-    bool ok = flow_literal_decode_string(p->arena, token_text(p), token_size(p), &name.text);
+    nmf_ast_name_t name = {.quoted = true, .span = p->lex.span};
+    bool ok = nmf_literal_decode_string(p->arena, token_text(p), token_size(p), &name.text);
     if (!ok)
         fail(p, "Invalid string escape or encoding");
     advance(p);
@@ -259,14 +259,14 @@ static bool string(parser_t *p, flow_ast_name_t *out)
         *out = name;
     return ok;
 }
-static bool has_nul(flow_text_t text)
+static bool has_nul(nmf_text_t text)
 {
     return text.size && memchr(text.data, 0, text.size);
 }
 /* A declared name: an identifier, or a non-empty quoted name. */
-static bool structural_name(parser_t *p, flow_ast_name_t *out)
+static bool structural_name(parser_t *p, nmf_ast_name_t *out)
 {
-    bool ok = p->lex.kind == FLOW_TOKEN_STRING ? string(p, out) : identifier(p, out);
+    bool ok = p->lex.kind == NMF_TOKEN_STRING ? string(p, out) : identifier(p, out);
     if (!ok)
         return false;
     if (!out->text.size || has_nul(out->text)) {
@@ -278,12 +278,12 @@ static bool structural_name(parser_t *p, flow_ast_name_t *out)
 /* Dots and brackets in a name are how elaboration writes the scope of a
  * generated declaration, so source text may not use them. Text printed from
  * an elaborated tree has them. */
-static void unscoped(parser_t *p, flow_ast_name_t name)
+static void unscoped(parser_t *p, nmf_ast_name_t name)
 {
     if (!p->scoped && name.text.data && strpbrk(name.text.data, ".[]"))
         fail_at(p, name.span, "A declared name cannot contain '.', '[' or ']'");
 }
-static bool binding_name(parser_t *p, flow_ast_name_t *out)
+static bool binding_name(parser_t *p, nmf_ast_name_t *out)
 {
     if (at_word(p, "_")) {
         *out = word_name(p);
@@ -295,7 +295,7 @@ static bool binding_name(parser_t *p, flow_ast_name_t *out)
 /* An unsigned 32-bit field value. */
 static bool integer(parser_t *p, uint64_t *out)
 {
-    if (p->lex.kind != FLOW_TOKEN_INTEGER) {
+    if (p->lex.kind != NMF_TOKEN_INTEGER) {
         fail(p, "Expected an integer but found %s", found(p).text);
         return false;
     }
@@ -323,18 +323,18 @@ static bool integer(parser_t *p, uint64_t *out)
     return true;
 }
 
-static flow_ast_value_t *new_value(parser_t *p, flow_value_kind_t kind, size_t begin)
+static nmf_ast_value_t *new_value(parser_t *p, nmf_value_kind_t kind, size_t begin)
 {
-    flow_ast_value_t *v = allocate(p, sizeof(*v));
+    nmf_ast_value_t *v = allocate(p, sizeof(*v));
     if (v) {
         v->kind = kind;
         v->span = span_from(p, begin);
     }
     return v;
 }
-static flow_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin)
+static nmf_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin)
 {
-    flow_span_t digits = p->lex.span;
+    nmf_span_t digits = p->lex.span;
     uint64_t n;
     if (!integer(p, &n))
         return NULL;
@@ -343,8 +343,8 @@ static flow_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin)
         return NULL;
     }
     /* Zero has no sign. */
-    flow_ast_value_t *v = new_value(p, negative && n ? FLOW_VALUE_SIGNED : FLOW_VALUE_UNSIGNED, begin);
-    if (v && v->kind == FLOW_VALUE_SIGNED)
+    nmf_ast_value_t *v = new_value(p, negative && n ? NMF_VALUE_SIGNED : NMF_VALUE_UNSIGNED, begin);
+    if (v && v->kind == NMF_VALUE_SIGNED)
         v->as.signed_integer = -(int64_t)n;
     else if (v)
         v->as.unsigned_integer = n;
@@ -353,7 +353,7 @@ static flow_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin)
 /* The current number token as NUL-terminated text for strtod. */
 static const char *number_text(parser_t *p)
 {
-    flow_text_t text = flow_arena_text(p->arena, token_text(p), token_size(p));
+    nmf_text_t text = nmf_arena_text(p->arena, token_text(p), token_size(p));
     if (!text.data)
         out_of_memory(p);
     return text.data;
@@ -361,13 +361,13 @@ static const char *number_text(parser_t *p)
 
 /* ---- Literal values ---------------------------------------------------- */
 
-static flow_ast_value_t *value(parser_t *p, unsigned depth);
+static nmf_ast_value_t *value(parser_t *p, unsigned depth);
 
-static flow_ast_value_t *signed_number(parser_t *p)
+static nmf_ast_value_t *signed_number(parser_t *p)
 {
     size_t begin = p->lex.span.begin;
     bool negative = take(p, '-');
-    if (p->lex.kind == FLOW_TOKEN_TIME) {
+    if (p->lex.kind == NMF_TOKEN_TIME) {
         const char *text = number_text(p);
         if (!text)
             return NULL;
@@ -381,12 +381,12 @@ static flow_ast_value_t *signed_number(parser_t *p)
             return NULL;
         }
         advance(p);
-        flow_ast_value_t *v = new_value(p, FLOW_VALUE_TIME, begin);
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_TIME, begin);
         if (v)
             v->as.real = negative ? -ms : ms;
         return v;
     }
-    if (p->lex.kind != FLOW_TOKEN_REAL)
+    if (p->lex.kind != NMF_TOKEN_REAL)
         return integer_value(p, negative, begin);
     const char *text = number_text(p);
     if (!text)
@@ -399,24 +399,24 @@ static flow_ast_value_t *signed_number(parser_t *p)
         return NULL;
     }
     advance(p);
-    flow_ast_value_t *v = new_value(p, FLOW_VALUE_REAL, begin);
+    nmf_ast_value_t *v = new_value(p, NMF_VALUE_REAL, begin);
     if (v)
         v->as.real = negative ? -x : x;
     return v;
 }
 
 /* bytes"00ff" or guid"01234567-89abcdef"; the prefix was just consumed. */
-static flow_ast_value_t *tagged_literal(parser_t *p, bool guid, size_t begin, size_t prefix_end)
+static nmf_ast_value_t *tagged_literal(parser_t *p, bool guid, size_t begin, size_t prefix_end)
 {
     if (p->failed)
         return NULL;
-    if (p->lex.span.begin != prefix_end || p->lex.kind != FLOW_TOKEN_STRING ||
+    if (p->lex.span.begin != prefix_end || p->lex.kind != NMF_TOKEN_STRING ||
         memchr(token_text(p), '\\', token_size(p))) {
         fail(p, "%s must be followed directly by a quoted string without escapes",
              guid ? "guid" : "bytes");
         return NULL;
     }
-    flow_ast_name_t digits;
+    nmf_ast_name_t digits;
     if (!string(p, &digits))
         return NULL;
     size_t n = digits.text.size;
@@ -430,23 +430,23 @@ static flow_ast_value_t *tagged_literal(parser_t *p, bool guid, size_t begin, si
         return NULL;
     }
     char *lower = allocate(p, n + 1);
-    flow_ast_value_t *v = lower ? new_value(p, guid ? FLOW_VALUE_GUID : FLOW_VALUE_BYTES, begin) : NULL;
+    nmf_ast_value_t *v = lower ? new_value(p, guid ? NMF_VALUE_GUID : NMF_VALUE_BYTES, begin) : NULL;
     if (!v)
         return NULL;
     for (size_t i = 0; i < n; i++)
         lower[i] = (char)tolower((unsigned char)text[i]);
-    v->as.text = (flow_text_t){lower, n};
+    v->as.text = (nmf_text_t){lower, n};
     return v;
 }
 
-static flow_ast_value_t *array_value(parser_t *p, unsigned depth, size_t begin)
+static nmf_ast_value_t *array_value(parser_t *p, unsigned depth, size_t begin)
 {
     struct {
-        flow_ast_value_t **items;
+        nmf_ast_value_t **items;
         size_t count, capacity;
     } items = {0};
     while (!p->failed && p->lex.kind != ']') {
-        flow_ast_value_t *item = value(p, depth + 1);
+        nmf_ast_value_t *item = value(p, depth + 1);
         if (!item)
             return NULL;
         PUSH(p, items, item);
@@ -455,7 +455,7 @@ static flow_ast_value_t *array_value(parser_t *p, unsigned depth, size_t begin)
     }
     if (!need(p, ']'))
         return NULL;
-    flow_ast_value_t *v = new_value(p, FLOW_VALUE_ARRAY, begin);
+    nmf_ast_value_t *v = new_value(p, NMF_VALUE_ARRAY, begin);
     if (v) {
         v->as.array.items = items.items;
         v->as.array.count = items.count;
@@ -463,19 +463,19 @@ static flow_ast_value_t *array_value(parser_t *p, unsigned depth, size_t begin)
     return v;
 }
 
-static flow_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
+static nmf_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
 {
     struct {
-        flow_ast_field_t *items;
+        nmf_ast_field_t *items;
         size_t count, capacity;
     } fields = {0};
     while (!p->failed && p->lex.kind != '}') {
-        flow_ast_name_t key = {0};
+        nmf_ast_name_t key = {0};
         bool have = false;
-        if (p->lex.kind == FLOW_TOKEN_IDENTIFIER) {
+        if (p->lex.kind == NMF_TOKEN_IDENTIFIER) {
             key = word_name(p);
             have = key.text.data != NULL;
-        } else if (p->lex.kind == FLOW_TOKEN_STRING)
+        } else if (p->lex.kind == NMF_TOKEN_STRING)
             have = string(p, &key);
         else {
             fail(p, "Expected a record key but found %s", found(p).text);
@@ -497,17 +497,17 @@ static flow_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
         }
         if (!need(p, ':'))
             break;
-        flow_ast_value_t *item = value(p, depth + 1);
+        nmf_ast_value_t *item = value(p, depth + 1);
         if (!item)
             break;
-        flow_ast_field_t field = {key.text, item};
+        nmf_ast_field_t field = {key.text, item};
         PUSH(p, fields, field);
         if (!take(p, ','))
             break;
     }
     if (!need(p, '}'))
         return NULL;
-    flow_ast_value_t *v = new_value(p, FLOW_VALUE_RECORD, begin);
+    nmf_ast_value_t *v = new_value(p, NMF_VALUE_RECORD, begin);
     if (v) {
         v->as.record.fields = fields.items;
         v->as.record.count = fields.count;
@@ -515,7 +515,7 @@ static flow_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
     return v;
 }
 
-static flow_ast_value_t *value(parser_t *p, unsigned depth)
+static nmf_ast_value_t *value(parser_t *p, unsigned depth)
 {
     if (p->failed)
         return NULL;
@@ -525,15 +525,15 @@ static flow_ast_value_t *value(parser_t *p, unsigned depth)
     }
     size_t begin = p->lex.span.begin;
     int kind = p->lex.kind;
-    if (kind == FLOW_TOKEN_TIME || kind == FLOW_TOKEN_REAL || kind == '-')
+    if (kind == NMF_TOKEN_TIME || kind == NMF_TOKEN_REAL || kind == '-')
         return signed_number(p);
-    if (kind == FLOW_TOKEN_INTEGER)
+    if (kind == NMF_TOKEN_INTEGER)
         return integer_value(p, false, begin);
-    if (kind == FLOW_TOKEN_STRING) {
-        flow_ast_name_t text;
+    if (kind == NMF_TOKEN_STRING) {
+        nmf_ast_name_t text;
         if (!string(p, &text))
             return NULL;
-        flow_ast_value_t *v = new_value(p, FLOW_VALUE_STRING, begin);
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_STRING, begin);
         if (v)
             v->as.text = text.text;
         return v;
@@ -541,13 +541,13 @@ static flow_ast_value_t *value(parser_t *p, unsigned depth)
     if (at_word(p, "true") || at_word(p, "false")) {
         bool truth = at_word(p, "true");
         advance(p);
-        flow_ast_value_t *v = new_value(p, FLOW_VALUE_BOOL, begin);
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_BOOL, begin);
         if (v)
             v->as.boolean = truth;
         return v;
     }
     if (word(p, "none"))
-        return new_value(p, FLOW_VALUE_NONE, begin);
+        return new_value(p, NMF_VALUE_NONE, begin);
     if (at_word(p, "bytes") || at_word(p, "guid")) {
         bool guid = at_word(p, "guid");
         size_t prefix_end = p->lex.span.end;
@@ -564,38 +564,38 @@ static flow_ast_value_t *value(parser_t *p, unsigned depth)
 
 /* ---- Expressions ------------------------------------------------------- */
 
-static flow_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum);
+static nmf_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum);
 
-static flow_ast_expr_t *selector(parser_t *p, unsigned depth)
+static nmf_ast_expr_t *selector(parser_t *p, unsigned depth)
 {
     return expression(p, depth, 0);
 }
-static flow_ast_expr_t *new_expr(parser_t *p, flow_expr_kind_t kind, size_t begin)
+static nmf_ast_expr_t *new_expr(parser_t *p, nmf_expr_kind_t kind, size_t begin)
 {
-    flow_ast_expr_t *e = allocate(p, sizeof(*e));
+    nmf_ast_expr_t *e = allocate(p, sizeof(*e));
     if (e) {
         e->kind = kind;
         e->span = span_from(p, begin);
     }
     return e;
 }
-static flow_ast_expr_t *value_expr(parser_t *p, flow_ast_value_t *v)
+static nmf_ast_expr_t *value_expr(parser_t *p, nmf_ast_value_t *v)
 {
-    flow_ast_expr_t *e = v ? new_expr(p, FLOW_EXPR_VALUE, v->span.begin) : NULL;
+    nmf_ast_expr_t *e = v ? new_expr(p, NMF_EXPR_VALUE, v->span.begin) : NULL;
     if (e)
         e->as.value = v;
     return e;
 }
 
 /* Arguments up to the closing parenthesis, which is left for the caller. */
-static flow_ast_arguments_t arguments(parser_t *p, unsigned depth)
+static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
 {
     struct {
-        flow_ast_argument_t *items;
+        nmf_ast_argument_t *items;
         size_t count, capacity;
     } list = {0};
     while (!p->failed && p->lex.kind != ')') {
-        flow_ast_argument_t argument = {.value = selector(p, depth)};
+        nmf_ast_argument_t argument = {.value = selector(p, depth)};
         if (take(p, ':')) {
             argument.key = argument.value;
             argument.value = selector(p, depth);
@@ -604,10 +604,10 @@ static flow_ast_arguments_t arguments(parser_t *p, unsigned depth)
         if (!take(p, ','))
             break;
     }
-    return (flow_ast_arguments_t){list.items, list.count};
+    return (nmf_ast_arguments_t){list.items, list.count};
 }
 
-static bool port_lane(flow_text_t name)
+static bool port_lane(nmf_text_t name)
 {
     static const char *const lanes[] = {"in", "out", "pin", "pout", "local", "setting", "target"};
     for (size_t i = 0; i < sizeof(lanes) / sizeof(*lanes); i++)
@@ -617,36 +617,36 @@ static bool port_lane(flow_text_t name)
 }
 
 /* A name followed by calls, indices and members. */
-static flow_ast_expr_t *path(parser_t *p, unsigned depth, flow_ast_name_t name)
+static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name)
 {
     struct {
-        flow_ast_postfix_t *items;
+        nmf_ast_postfix_t *items;
         size_t count, capacity;
     } chain = {0};
     bool called = false;
     for (;;) {
-        flow_ast_postfix_t step = {0};
+        nmf_ast_postfix_t step = {0};
         if (take(p, '(')) {
             if (called) {
                 fail(p, "A path can contain only one call");
                 break;
             }
             called = true;
-            step.kind = FLOW_POSTFIX_CALL;
+            step.kind = NMF_POSTFIX_CALL;
             step.as.call = arguments(p, depth + 1);
             need(p, ')');
         } else if (take(p, '[')) {
-            step.kind = FLOW_POSTFIX_INDEX;
+            step.kind = NMF_POSTFIX_INDEX;
             step.as.index = selector(p, depth + 1);
             need(p, ']');
         } else if (take(p, '.')) {
-            if (p->lex.kind != FLOW_TOKEN_IDENTIFIER && p->lex.kind != FLOW_TOKEN_STRING) {
+            if (p->lex.kind != NMF_TOKEN_IDENTIFIER && p->lex.kind != NMF_TOKEN_STRING) {
                 fail(p, "Expected a member name but found %s", found(p).text);
                 break;
             }
-            flow_ast_name_t member = {0};
+            nmf_ast_name_t member = {0};
             bool have = true;
-            if (p->lex.kind == FLOW_TOKEN_STRING)
+            if (p->lex.kind == NMF_TOKEN_STRING)
                 have = string(p, &member);
             else
                 member = word_name(p);
@@ -657,20 +657,20 @@ static flow_ast_expr_t *path(parser_t *p, unsigned depth, flow_ast_name_t name)
                 break;
             }
             if (!member.quoted && port_lane(member.text) && take(p, '[')) {
-                step.kind = FLOW_POSTFIX_PORT;
+                step.kind = NMF_POSTFIX_PORT;
                 step.as.port.lane = member;
                 step.as.port.index = selector(p, depth + 1);
                 need(p, ']');
                 PUSH(p, chain, step);
                 break;
             }
-            step.kind = FLOW_POSTFIX_MEMBER;
+            step.kind = NMF_POSTFIX_MEMBER;
             step.as.member = member;
         } else
             break;
         PUSH(p, chain, step);
     }
-    flow_ast_expr_t *e = new_expr(p, FLOW_EXPR_PATH, name.span.begin);
+    nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_PATH, name.span.begin);
     if (e) {
         e->as.path.name = name;
         e->as.path.postfix = chain.items;
@@ -679,7 +679,7 @@ static flow_ast_expr_t *path(parser_t *p, unsigned depth, flow_ast_name_t name)
     return e;
 }
 
-static flow_ast_expr_t *primary(parser_t *p, unsigned depth)
+static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
 {
     if (p->failed)
         return NULL;
@@ -699,8 +699,8 @@ static flow_ast_expr_t *primary(parser_t *p, unsigned depth)
                 return value_expr(p, value(p, 0));
         }
         advance(p);
-        flow_ast_expr_t *operand = expression(p, depth + 1, 7);
-        flow_ast_expr_t *e = new_expr(p, FLOW_EXPR_UNARY, begin);
+        nmf_ast_expr_t *operand = expression(p, depth + 1, 7);
+        nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_UNARY, begin);
         if (e) {
             e->as.unary.op = (char)kind;
             e->as.unary.operand = operand;
@@ -708,44 +708,44 @@ static flow_ast_expr_t *primary(parser_t *p, unsigned depth)
         return e;
     }
     if (take(p, '(')) {
-        flow_ast_expr_t *inner = selector(p, depth + 1);
+        nmf_ast_expr_t *inner = selector(p, depth + 1);
         need(p, ')');
         return inner;
     }
     if (take(p, '[')) {
         struct {
-            flow_ast_expr_t **items;
+            nmf_ast_expr_t **items;
             size_t count, capacity;
         } list = {0};
         while (!p->failed && p->lex.kind != ']') {
-            flow_ast_expr_t *item = selector(p, depth + 1);
+            nmf_ast_expr_t *item = selector(p, depth + 1);
             if (item)
                 PUSH(p, list, item);
             if (!take(p, ','))
                 break;
         }
         need(p, ']');
-        flow_ast_expr_t *e = new_expr(p, FLOW_EXPR_LIST, begin);
+        nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_LIST, begin);
         if (e) {
             e->as.list.items = list.items;
             e->as.list.count = list.count;
         }
         return e;
     }
-    if (kind == FLOW_TOKEN_INTEGER || kind == FLOW_TOKEN_REAL || kind == FLOW_TOKEN_TIME ||
+    if (kind == NMF_TOKEN_INTEGER || kind == NMF_TOKEN_REAL || kind == NMF_TOKEN_TIME ||
         kind == '{' || at_word(p, "true") || at_word(p, "false") || at_word(p, "none") ||
         at_word(p, "bytes") || at_word(p, "guid"))
         return value_expr(p, value(p, 0));
-    if (kind != FLOW_TOKEN_IDENTIFIER && kind != FLOW_TOKEN_STRING) {
+    if (kind != NMF_TOKEN_IDENTIFIER && kind != NMF_TOKEN_STRING) {
         fail(p, "Expected an expression but found %s", found(p).text);
         return NULL;
     }
-    flow_ast_name_t name = {0};
-    if (kind == FLOW_TOKEN_STRING) {
+    nmf_ast_name_t name = {0};
+    if (kind == NMF_TOKEN_STRING) {
         bool have = string(p, &name);
         /* A quoted name is a path only when a member follows it. */
         if (p->lex.kind != '.') {
-            flow_ast_value_t *v = have ? new_value(p, FLOW_VALUE_STRING, begin) : NULL;
+            nmf_ast_value_t *v = have ? new_value(p, NMF_VALUE_STRING, begin) : NULL;
             if (v)
                 v->as.text = name.text;
             return value_expr(p, v);
@@ -761,10 +761,10 @@ static int precedence(int kind, const char **op)
         int kind, level;
         const char *op;
     } table[] = {
-        {FLOW_TOKEN_OR, 1, "||"},         {FLOW_TOKEN_AND, 2, "&&"},
-        {FLOW_TOKEN_EQUAL, 3, "=="},      {FLOW_TOKEN_NOT_EQUAL, 3, "!="},
+        {NMF_TOKEN_OR, 1, "||"},         {NMF_TOKEN_AND, 2, "&&"},
+        {NMF_TOKEN_EQUAL, 3, "=="},      {NMF_TOKEN_NOT_EQUAL, 3, "!="},
         {'<', 4, "<"},                    {'>', 4, ">"},
-        {FLOW_TOKEN_LESS_EQUAL, 4, "<="}, {FLOW_TOKEN_GREATER_EQUAL, 4, ">="},
+        {NMF_TOKEN_LESS_EQUAL, 4, "<="}, {NMF_TOKEN_GREATER_EQUAL, 4, ">="},
         {'+', 5, "+"},                    {'-', 5, "-"},
         {'*', 6, "*"},                    {'/', 6, "/"},
         {'%', 6, "%"},
@@ -777,10 +777,10 @@ static int precedence(int kind, const char **op)
     return -1;
 }
 
-static flow_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
+static nmf_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
 {
     size_t begin = p->lex.span.begin;
-    flow_ast_expr_t *left = primary(p, depth + 1);
+    nmf_ast_expr_t *left = primary(p, depth + 1);
     while (!p->failed) {
         const char *op = NULL;
         int level = precedence(p->lex.kind, &op);
@@ -791,8 +791,8 @@ static flow_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
         if (level < minimum)
             break;
         advance(p);
-        flow_ast_expr_t *right = expression(p, depth + 1, level + 1);
-        flow_ast_expr_t *e = new_expr(p, FLOW_EXPR_BINARY, begin);
+        nmf_ast_expr_t *right = expression(p, depth + 1, level + 1);
+        nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_BINARY, begin);
         if (e) {
             e->as.binary.op = op;
             e->as.binary.left = left;
@@ -801,10 +801,10 @@ static flow_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
         left = e;
     }
     if (!minimum && take(p, '?')) {
-        flow_ast_expr_t *then = selector(p, depth + 1);
+        nmf_ast_expr_t *then = selector(p, depth + 1);
         need(p, ':');
-        flow_ast_expr_t *otherwise = selector(p, depth + 1);
-        flow_ast_expr_t *e = new_expr(p, FLOW_EXPR_CONDITIONAL, begin);
+        nmf_ast_expr_t *otherwise = selector(p, depth + 1);
+        nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_CONDITIONAL, begin);
         if (e) {
             e->as.conditional.condition = left;
             e->as.conditional.then = then;
@@ -817,16 +817,16 @@ static flow_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
 
 /* ---- Type names -------------------------------------------------------- */
 
-static bool type_segment(parser_t *p, flow_ast_name_t *out)
+static bool type_segment(parser_t *p, nmf_ast_name_t *out)
 {
-    if (p->lex.kind == FLOW_TOKEN_STRING) {
+    if (p->lex.kind == NMF_TOKEN_STRING) {
         if (!string(p, out))
             return false;
         if (has_nul(out->text))
             fail_at(p, out->span, "A type name cannot contain NUL");
         return true;
     }
-    if (p->lex.kind != FLOW_TOKEN_IDENTIFIER) {
+    if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
         fail(p, "Expected a type name but found %s", found(p).text);
         return false;
     }
@@ -836,14 +836,14 @@ static bool type_segment(parser_t *p, flow_ast_name_t *out)
 
 /* A qualified catalog or template name. A quoted last segment permits names
  * with spaces; whether a namespace exists is decided later. */
-static flow_ast_type_name_t type_name(parser_t *p)
+static nmf_ast_type_name_t type_name(parser_t *p)
 {
     struct {
-        flow_ast_name_t *items;
+        nmf_ast_name_t *items;
         size_t count, capacity;
     } segments = {0};
-    flow_ast_name_t leaf = {0};
-    bool quoted = p->lex.kind == FLOW_TOKEN_STRING;
+    nmf_ast_name_t leaf = {0};
+    bool quoted = p->lex.kind == NMF_TOKEN_STRING;
     bool have = type_segment(p, &leaf);
     if (have && leaf.text.size == 9 && !memcmp(leaf.text.data, "prototype", 9) &&
         p->lex.kind == '<')
@@ -855,23 +855,23 @@ static flow_ast_type_name_t type_name(parser_t *p)
         }
         if (have)
             PUSH(p, segments, leaf);
-        quoted = p->lex.kind == FLOW_TOKEN_STRING;
+        quoted = p->lex.kind == NMF_TOKEN_STRING;
         have = type_segment(p, &leaf);
     }
     if (have)
         PUSH(p, segments, leaf);
-    return (flow_ast_type_name_t){segments.items, segments.count};
+    return (nmf_ast_type_name_t){segments.items, segments.count};
 }
 
 /* ---- Statements -------------------------------------------------------- */
 
-static flow_ast_block_t block(parser_t *p, unsigned depth);
+static nmf_ast_block_t block(parser_t *p, unsigned depth);
 
-static flow_ast_range_t range(parser_t *p)
+static nmf_ast_range_t range(parser_t *p)
 {
-    flow_ast_range_t r = {.start = selector(p, 0)};
-    r.inclusive = p->lex.kind == FLOW_TOKEN_RANGE_INCLUSIVE;
-    if (!take(p, FLOW_TOKEN_RANGE) && !take(p, FLOW_TOKEN_RANGE_INCLUSIVE))
+    nmf_ast_range_t r = {.start = selector(p, 0)};
+    r.inclusive = p->lex.kind == NMF_TOKEN_RANGE_INCLUSIVE;
+    if (!take(p, NMF_TOKEN_RANGE) && !take(p, NMF_TOKEN_RANGE_INCLUSIVE))
         fail(p, "Expected '..' or '..=' but found %s", found(p).text);
     r.end = selector(p, 0);
     if (word(p, "step"))
@@ -879,19 +879,19 @@ static flow_ast_range_t range(parser_t *p)
     return r;
 }
 
-static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
+static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
 {
     if (depth > BLOCK_DEPTH) {
         fail(p, "Statements are nested too deeply");
         return NULL;
     }
     size_t begin = p->lex.span.begin;
-    flow_ast_stmt_t s = {0};
+    nmf_ast_stmt_t s = {0};
     if (word(p, "if")) {
-        flow_ast_block_t *then, *otherwise;
+        nmf_ast_block_t *then, *otherwise;
         bool *has_else;
         if (word(p, "let")) {
-            s.kind = FLOW_STMT_IF_LET;
+            s.kind = NMF_STMT_IF_LET;
             if (word(p, "Err"))
                 s.as.if_let.err = true;
             else if (!word(p, "Ok"))
@@ -905,7 +905,7 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
             otherwise = &s.as.if_let.otherwise;
             has_else = &s.as.if_let.has_else;
         } else {
-            s.kind = FLOW_STMT_IF;
+            s.kind = NMF_STMT_IF;
             need(p, '(');
             s.as.branch.condition = selector(p, 0);
             need(p, ')');
@@ -917,25 +917,25 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
         if (word(p, "else")) {
             *has_else = true;
             if (at_word(p, "if")) {
-                flow_ast_stmt_t *nested = statement(p, depth + 1);
-                flow_ast_stmt_t **items = nested ? allocate(p, sizeof(*items)) : NULL;
+                nmf_ast_stmt_t *nested = statement(p, depth + 1);
+                nmf_ast_stmt_t **items = nested ? allocate(p, sizeof(*items)) : NULL;
                 if (items) {
                     items[0] = nested;
-                    *otherwise = (flow_ast_block_t){items, 1};
+                    *otherwise = (nmf_ast_block_t){items, 1};
                 }
             } else
                 *otherwise = block(p, depth + 1);
         }
     } else if (word(p, "update")) {
-        s.kind = FLOW_STMT_UPDATE;
+        s.kind = NMF_STMT_UPDATE;
         s.as.update = block(p, depth + 1);
     } else if (word(p, "case")) {
-        s.kind = FLOW_STMT_CASE;
+        s.kind = NMF_STMT_CASE;
         need(p, '(');
         s.as.select.value = selector(p, 0);
         need(p, ')');
         struct {
-            flow_ast_case_arm_t *items;
+            nmf_ast_case_arm_t *items;
             size_t count, capacity;
         } arms = {0};
         need(p, '{');
@@ -947,52 +947,52 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
                 break;
             }
             struct {
-                flow_ast_expr_t **items;
+                nmf_ast_expr_t **items;
                 size_t count, capacity;
             } labels = {0};
             do {
-                flow_ast_expr_t *label = selector(p, 0);
+                nmf_ast_expr_t *label = selector(p, 0);
                 if (label)
                     PUSH(p, labels, label);
             } while (take(p, ','));
             need(p, ':');
-            flow_ast_case_arm_t arm = {labels.items, labels.count, block(p, depth + 1)};
+            nmf_ast_case_arm_t arm = {labels.items, labels.count, block(p, depth + 1)};
             PUSH(p, arms, arm);
         }
         need(p, '}');
         s.as.select.arms = arms.items;
         s.as.select.arm_count = arms.count;
     } else if (word(p, "for")) {
-        s.kind = FLOW_STMT_FOR;
+        s.kind = NMF_STMT_FOR;
         identifier(p, &s.as.loop.name);
         need_word(p, "in");
         s.as.loop.range = range(p);
         s.as.loop.body = block(p, depth + 1);
     } else if (word(p, "emit")) {
-        s.kind = FLOW_STMT_EMIT;
+        s.kind = NMF_STMT_EMIT;
         s.as.emit = selector(p, 0);
         need(p, ';');
     } else if (word(p, "call")) {
-        s.kind = FLOW_STMT_CALL;
+        s.kind = NMF_STMT_CALL;
         s.as.call = selector(p, 0);
         need(p, ';');
     } else if (word(p, "after")) {
-        s.kind = FLOW_STMT_AFTER;
+        s.kind = NMF_STMT_AFTER;
         identifier(p, &s.as.after.name);
         need(p, '(');
         s.as.after.duration = selector(p, 0);
         need(p, ')');
         s.as.after.body = block(p, depth + 1);
     } else if (at_word(p, "goto") || at_word(p, "cancel")) {
-        s.kind = at_word(p, "goto") ? FLOW_STMT_GOTO : FLOW_STMT_CANCEL;
+        s.kind = at_word(p, "goto") ? NMF_STMT_GOTO : NMF_STMT_CANCEL;
         advance(p);
         identifier(p, &s.as.target);
         need(p, ';');
     } else if (word(p, "return")) {
-        s.kind = FLOW_STMT_RETURN;
+        s.kind = NMF_STMT_RETURN;
         need(p, ';');
     } else if (word(p, "let")) {
-        s.kind = FLOW_STMT_LET;
+        s.kind = NMF_STMT_LET;
         binding_name(p, &s.as.let.name);
         if (take(p, ':'))
             identifier(p, &s.as.let.type);
@@ -1000,9 +1000,9 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.let.value = selector(p, 0);
         need(p, ';');
     } else {
-        s.kind = FLOW_STMT_ASSIGN;
+        s.kind = NMF_STMT_ASSIGN;
         identifier(p, &s.as.assign.name);
-        if (p->lex.kind == FLOW_TOKEN_COMPOUND_ASSIGN) {
+        if (p->lex.kind == NMF_TOKEN_COMPOUND_ASSIGN) {
             s.as.assign.compound = *token_text(p);
             advance(p);
         } else
@@ -1010,7 +1010,7 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.assign.value = selector(p, 0);
         need(p, ';');
     }
-    flow_ast_stmt_t *out = allocate(p, sizeof(*out));
+    nmf_ast_stmt_t *out = allocate(p, sizeof(*out));
     if (out) {
         *out = s;
         out->span = span_from(p, begin);
@@ -1018,21 +1018,21 @@ static flow_ast_stmt_t *statement(parser_t *p, unsigned depth)
     return out;
 }
 
-static flow_ast_block_t block(parser_t *p, unsigned depth)
+static nmf_ast_block_t block(parser_t *p, unsigned depth)
 {
     struct {
-        flow_ast_stmt_t **items;
+        nmf_ast_stmt_t **items;
         size_t count, capacity;
     } body = {0};
     if (!need(p, '{'))
-        return (flow_ast_block_t){0};
+        return (nmf_ast_block_t){0};
     while (!p->failed && p->lex.kind != '}') {
-        flow_ast_stmt_t *s = statement(p, depth);
+        nmf_ast_stmt_t *s = statement(p, depth);
         if (s)
             PUSH(p, body, s);
     }
     need(p, '}');
-    return (flow_ast_block_t){body.items, body.count};
+    return (nmf_ast_block_t){body.items, body.count};
 }
 
 /* ---- Declarations inside a graph --------------------------------------- */
@@ -1044,10 +1044,10 @@ static bool ref_object(const parser_t *p)
 }
 
 /* extern object name: Type = selector;  or  extern array name { column ... } */
-static void external(parser_t *p, flow_ast_item_t *item)
+static void external(parser_t *p, nmf_ast_item_t *item)
 {
     if (word(p, "object")) {
-        item->kind = FLOW_ITEM_EXTERN_OBJECT;
+        item->kind = NMF_ITEM_EXTERN_OBJECT;
         identifier(p, &item->as.extern_object.name);
         need(p, ':');
         identifier(p, &item->as.extern_object.type);
@@ -1056,16 +1056,16 @@ static void external(parser_t *p, flow_ast_item_t *item)
         need(p, ';');
         return;
     }
-    item->kind = FLOW_ITEM_EXTERN_ARRAY;
+    item->kind = NMF_ITEM_EXTERN_ARRAY;
     need_word(p, "array");
     identifier(p, &item->as.extern_array.name);
     struct {
-        flow_ast_column_t *items;
+        nmf_ast_column_t *items;
         size_t count, capacity;
     } columns = {0};
     need(p, '{');
     while (!p->failed && p->lex.kind != '}') {
-        flow_ast_column_t column = {0};
+        nmf_ast_column_t column = {0};
         need_word(p, "column");
         structural_name(p, &column.name);
         need(p, ':');
@@ -1078,22 +1078,22 @@ static void external(parser_t *p, flow_ast_item_t *item)
     item->as.extern_array.column_count = columns.count;
 }
 
-static flow_ast_arguments_t type_arguments(parser_t *p, bool *present)
+static nmf_ast_arguments_t type_arguments(parser_t *p, bool *present)
 {
     if (!need(p, '('))
-        return (flow_ast_arguments_t){0};
-    flow_ast_arguments_t list = arguments(p, 0);
+        return (nmf_ast_arguments_t){0};
+    nmf_ast_arguments_t list = arguments(p, 0);
     need(p, ')');
     *present = true;
     return list;
 }
 
-static bool port_kind(const parser_t *p, flow_port_kind_t *lane)
+static bool port_kind(const parser_t *p, nmf_port_kind_t *lane)
 {
     static const char *const words[] = {"in", "out", "local", "setting", "target"};
     for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++)
         if (at_word(p, words[i])) {
-            *lane = (flow_port_kind_t)i;
+            *lane = (nmf_port_kind_t)i;
             return true;
         }
     return false;
@@ -1101,24 +1101,24 @@ static bool port_kind(const parser_t *p, flow_port_kind_t *lane)
 
 /* `labels` is set inside the exact body of a node, whose port names are the
  * prototype's own and may hold any characters. */
-static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
+static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
 {
     struct {
-        flow_ast_item_t **items;
+        nmf_ast_item_t **items;
         size_t count, capacity;
     } list = {0};
     if (depth > BLOCK_DEPTH) {
         fail(p, "Graphs are nested too deeply");
-        return (flow_ast_items_t){0};
+        return (nmf_ast_items_t){0};
     }
     if (!need(p, '{'))
-        return (flow_ast_items_t){0};
+        return (nmf_ast_items_t){0};
     while (!p->failed && p->lex.kind != '}') {
         size_t begin = p->lex.span.begin;
-        flow_ast_item_t item = {0};
-        flow_port_kind_t lane;
+        nmf_ast_item_t item = {0};
+        nmf_port_kind_t lane;
         if (word(p, "fsm")) {
-            item.kind = FLOW_ITEM_FSM;
+            item.kind = NMF_ITEM_FSM;
             identifier(p, &item.as.fsm.name);
             need(p, '(');
             need_word(p, "initial");
@@ -1127,23 +1127,23 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ')');
             item.as.fsm.items = items(p, depth + 1, false);
         } else if (word(p, "state")) {
-            item.kind = FLOW_ITEM_STATE;
+            item.kind = NMF_ITEM_STATE;
             identifier(p, &item.as.graph.name);
             item.as.graph.items = items(p, depth + 1, false);
         } else if (at_word(p, "enter") || at_word(p, "exit")) {
-            item.kind = at_word(p, "enter") ? FLOW_ITEM_ENTER : FLOW_ITEM_EXIT;
+            item.kind = at_word(p, "enter") ? NMF_ITEM_ENTER : NMF_ITEM_EXIT;
             advance(p);
             item.as.body = block(p, 0);
         } else if (word(p, "extern")) {
             external(p, &item);
         } else if (word(p, "replace")) {
-            item.kind = FLOW_ITEM_REPLACE;
+            item.kind = NMF_ITEM_REPLACE;
             identifier(p, &item.as.replace.old);
             need_word(p, "with");
             identifier(p, &item.as.replace.name);
             item.as.replace.body = block(p, 0);
         } else if (word(p, "reg")) {
-            item.kind = FLOW_ITEM_REG;
+            item.kind = NMF_ITEM_REG;
             identifier(p, &item.as.variable.name);
             need(p, ':');
             identifier(p, &item.as.variable.type);
@@ -1151,7 +1151,7 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
                 item.as.variable.value = selector(p, 0);
             need(p, ';');
         } else if (word(p, "lifecycle")) {
-            item.kind = FLOW_ITEM_LIFECYCLE;
+            item.kind = NMF_ITEM_LIFECYCLE;
             need(p, '{');
             need_word(p, "start");
             need(p, ':');
@@ -1163,17 +1163,17 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ';');
             need(p, '}');
         } else if (word(p, "on")) {
-            item.kind = FLOW_ITEM_HANDLER;
+            item.kind = NMF_ITEM_HANDLER;
             identifier(p, &item.as.handler.name);
             need(p, '(');
             item.as.handler.event = selector(p, 0);
             need(p, ')');
             item.as.handler.body = block(p, 0);
         } else if (word(p, "const")) {
-            item.kind = FLOW_ITEM_CONST;
+            item.kind = NMF_ITEM_CONST;
             identifier(p, &item.as.variable.name);
             if (take(p, ':')) {
-                if (p->lex.kind != FLOW_TOKEN_IDENTIFIER)
+                if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
                     fail(p, "Expected a type name but found %s", found(p).text);
                 else
                     item.as.variable.type = word_name(p);
@@ -1182,7 +1182,7 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             item.as.variable.value = selector(p, 0);
             need(p, ';');
         } else if (word(p, "generate")) {
-            item.kind = FLOW_ITEM_GENERATE;
+            item.kind = NMF_ITEM_GENERATE;
             identifier(p, &item.as.generate.name);
             need_word(p, "for");
             identifier(p, &item.as.generate.variable);
@@ -1190,7 +1190,7 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             item.as.generate.range = range(p);
             item.as.generate.items = items(p, depth + 1, false);
         } else if (word(p, "ref")) {
-            item.kind = FLOW_ITEM_REF;
+            item.kind = NMF_ITEM_REF;
             if (ref_object(p)) {
                 fail(p, "A reference is written 'ref name: kind = selector;'");
                 break;
@@ -1210,7 +1210,7 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             if (take(p, '<')) {
                 item.as.ref.type = type_name(p);
                 /* 'node<Nop>=' lexes its closing angle and '=' as one '>='. */
-                assigned = take(p, FLOW_TOKEN_GREATER_EQUAL);
+                assigned = take(p, NMF_TOKEN_GREATER_EQUAL);
                 if (!assigned)
                     need(p, '>');
             }
@@ -1220,29 +1220,29 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ';');
         } else if (word(p, "delete")) {
             if (word(p, "region")) {
-                item.kind = FLOW_ITEM_DELETE_REGION;
+                item.kind = NMF_ITEM_DELETE_REGION;
                 if (string(p, &item.as.remove) &&
                     (!item.as.remove.text.size || has_nul(item.as.remove.text)))
                     fail_at(p, item.as.remove.span, "A region name cannot be empty or contain NUL");
             } else {
-                item.kind = FLOW_ITEM_DELETE;
+                item.kind = NMF_ITEM_DELETE;
                 structural_name(p, &item.as.remove);
             }
             need(p, ';');
         } else if (word(p, "connect")) {
-            item.kind = FLOW_ITEM_CONNECT;
+            item.kind = NMF_ITEM_CONNECT;
             item.as.connect.from = selector(p, 0);
             need(p, '-');
             need(p, '>');
             item.as.connect.to = selector(p, 0);
             need(p, ';');
         } else if (word(p, "graph")) {
-            item.kind = FLOW_ITEM_GRAPH;
+            item.kind = NMF_ITEM_GRAPH;
             structural_name(p, &item.as.graph.name);
             unscoped(p, item.as.graph.name);
             item.as.graph.items = items(p, depth + 1, false);
         } else if (word(p, "node")) {
-            item.kind = FLOW_ITEM_NODE;
+            item.kind = NMF_ITEM_NODE;
             structural_name(p, &item.as.node.name);
             unscoped(p, item.as.node.name);
             need(p, ':');
@@ -1262,10 +1262,10 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             }
         } else if (port_kind(p, &lane)) {
             advance(p);
-            item.kind = FLOW_ITEM_PORT;
+            item.kind = NMF_ITEM_PORT;
             item.as.port.lane = lane;
             /* A quoted port label may be empty; an identifier label may not. */
-            bool have = p->lex.kind == FLOW_TOKEN_STRING ? string(p, &item.as.port.name)
+            bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item.as.port.name)
                                                          : structural_name(p, &item.as.port.name);
             if (have && has_nul(item.as.port.name.text))
                 fail_at(p, item.as.port.name.span, "A port name cannot contain NUL");
@@ -1274,7 +1274,7 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ':');
             if (word(p, "pulse")) {
                 item.as.port.pulse = true;
-                if (lane != FLOW_PORT_IN && lane != FLOW_PORT_OUT)
+                if (lane != NMF_PORT_IN && lane != NMF_PORT_OUT)
                     fail_at(p, span_from(p, begin), "Only in and out ports can carry a pulse");
             } else {
                 structural_name(p, &item.as.port.type);
@@ -1284,14 +1284,14 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ';');
         } else {
             /* Words the language reserves for declarations it does not have yet. */
-            if (p->lex.kind == FLOW_TOKEN_IDENTIFIER &&
-                flow_reserved_word(token_text(p), token_size(p)))
+            if (p->lex.kind == NMF_TOKEN_IDENTIFIER &&
+                nmf_reserved_word(token_text(p), token_size(p)))
                 unsupported(p, "%s declarations are not enabled here", found(p).text);
             else
                 fail(p, "Expected a declaration but found %s", found(p).text);
             break;
         }
-        flow_ast_item_t *out = allocate(p, sizeof(*out));
+        nmf_ast_item_t *out = allocate(p, sizeof(*out));
         if (out) {
             *out = item;
             out->span = span_from(p, begin);
@@ -1299,12 +1299,12 @@ static flow_ast_items_t items(parser_t *p, unsigned depth, bool labels)
         }
     }
     need(p, '}');
-    return (flow_ast_items_t){list.items, list.count};
+    return (nmf_ast_items_t){list.items, list.count};
 }
 
 /* ---- Top-level declarations -------------------------------------------- */
 
-static const flow_ast_value_t *attribute(const flow_ast_root_t *root, const char *name)
+static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *name)
 {
     for (size_t i = 0; i < root->attribute_count; i++)
         if (!strcmp(root->attributes[i].name.text.data, name))
@@ -1313,16 +1313,16 @@ static const flow_ast_value_t *attribute(const flow_ast_root_t *root, const char
 }
 
 /* @[file_id = 7, base_sha256 = "..."] before a declaration. */
-static bool attributes(parser_t *p, flow_ast_root_t *root)
+static bool attributes(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
-        flow_ast_attribute_t *items;
+        nmf_ast_attribute_t *items;
         size_t count, capacity;
     } list = {0};
     if (!need(p, '['))
         return false;
     while (!p->failed) {
-        flow_ast_attribute_t a = {0};
+        nmf_ast_attribute_t a = {0};
         bool have = identifier(p, &a.name);
         root->attributes = list.items;
         root->attribute_count = list.count;
@@ -1350,12 +1350,12 @@ static bool attributes(parser_t *p, flow_ast_root_t *root)
     return need(p, ']');
 }
 
-static void constant(parser_t *p, flow_ast_root_t *root)
+static void constant(parser_t *p, nmf_ast_root_t *root)
 {
-    root->kind = FLOW_ROOT_CONST;
+    root->kind = NMF_ROOT_CONST;
     identifier(p, &root->name);
     if (take(p, ':')) {
-        if (p->lex.kind != FLOW_TOKEN_IDENTIFIER)
+        if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
             fail(p, "Expected a type name but found %s", found(p).text);
         else
             root->as.constant.type = word_name(p);
@@ -1365,20 +1365,20 @@ static void constant(parser_t *p, flow_ast_root_t *root)
     need(p, ';');
 }
 
-static void module(parser_t *p, flow_ast_root_t *root)
+static void module(parser_t *p, nmf_ast_root_t *root)
 {
-    root->kind = FLOW_ROOT_MODULE;
+    root->kind = NMF_ROOT_MODULE;
     identifier(p, &root->name);
     need(p, '(');
     struct {
-        flow_ast_parameter_t *items;
+        nmf_ast_parameter_t *items;
         size_t count, capacity;
     } parameters = {0};
     while (!p->failed && p->lex.kind != ')') {
-        flow_ast_parameter_t parameter = {0};
+        nmf_ast_parameter_t parameter = {0};
         identifier(p, &parameter.name);
         need(p, ':');
-        if (p->lex.kind != FLOW_TOKEN_IDENTIFIER)
+        if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
             fail(p, "Expected a type name but found %s", found(p).text);
         else
             parameter.type = word_name(p);
@@ -1395,19 +1395,19 @@ static void module(parser_t *p, flow_ast_root_t *root)
 }
 
 /* The raw records of an anchored script: raw kind symbol = { ... }; */
-static bool records(parser_t *p, flow_ast_root_t *root)
+static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
-        flow_ast_record_t *items;
+        nmf_ast_record_t *items;
         size_t count, capacity;
     } list = {0};
     if (!need(p, '{'))
         return false;
     while (!p->failed && p->lex.kind != '}') {
-        flow_ast_record_t record = {0};
+        nmf_ast_record_t record = {0};
         if (!need_word(p, "raw"))
             return false;
-        if (p->lex.kind != FLOW_TOKEN_IDENTIFIER) {
+        if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
             fail(p, "Expected a raw record kind but found %s", found(p).text);
             return false;
         }
@@ -1446,14 +1446,14 @@ static bool records(parser_t *p, flow_ast_root_t *root)
 }
 
 /* complete script Name on owner ...; false abandons the declaration. */
-static bool script(parser_t *p, flow_ast_root_t *root)
+static bool script(parser_t *p, nmf_ast_root_t *root)
 {
-    const flow_ast_value_t *anchor = attribute(root, "file_id"),
+    const nmf_ast_value_t *anchor = attribute(root, "file_id"),
                            *hash = attribute(root, "base_sha256");
     bool anchored = anchor || hash;
     if (anchored) {
-        if (!anchor || anchor->kind != FLOW_VALUE_UNSIGNED || !anchor->as.unsigned_integer ||
-            !hash || hash->kind != FLOW_VALUE_STRING || hash->as.text.size != 64) {
+        if (!anchor || anchor->kind != NMF_VALUE_UNSIGNED || !anchor->as.unsigned_integer ||
+            !hash || hash->kind != NMF_VALUE_STRING || hash->as.text.size != 64) {
             fail_at(p, (anchor ? anchor : hash)->span,
                     "An anchored script needs a positive file_id and a 64-digit base_sha256");
             return false;
@@ -1471,7 +1471,7 @@ static bool script(parser_t *p, flow_ast_root_t *root)
     if (!word(p, "none")) {
         if (!need_word(p, "object") || !need(p, '(') || !need_word(p, "file_id") || !need(p, '('))
             return false;
-        flow_span_t digits = p->lex.span;
+        nmf_span_t digits = p->lex.span;
         if (!integer(p, &owner) || !need(p, ')') || !need(p, ')'))
             return false;
         if (!anchored && !owner) {
@@ -1479,29 +1479,29 @@ static bool script(parser_t *p, flow_ast_root_t *root)
             return false;
         }
     }
-    flow_ast_value_t *file_id = new_value(p, FLOW_VALUE_UNSIGNED, begin);
+    nmf_ast_value_t *file_id = new_value(p, NMF_VALUE_UNSIGNED, begin);
     if (!file_id)
         return false;
     file_id->as.unsigned_integer = owner;
     root->as.script.owner = file_id;
     if (anchored) {
-        root->kind = FLOW_ROOT_EXACT_SCRIPT;
+        root->kind = NMF_ROOT_EXACT_SCRIPT;
         return records(p, root);
     }
     if (take(p, '=')) {
         bool present = false;
-        root->kind = FLOW_ROOT_INSTANCE;
+        root->kind = NMF_ROOT_INSTANCE;
         root->as.script.type = type_name(p);
         root->as.script.arguments = type_arguments(p, &present);
         need(p, ';');
     } else {
-        root->kind = FLOW_ROOT_SCRIPT;
+        root->kind = NMF_ROOT_SCRIPT;
         root->as.script.items = items(p, 0, false);
     }
     return true;
 }
 
-static bool root(parser_t *p, flow_ast_root_t *out)
+static bool root(parser_t *p, nmf_ast_root_t *out)
 {
     size_t start = p->lex.span.begin;
     bool annotated = take(p, '@');
@@ -1510,7 +1510,7 @@ static bool root(parser_t *p, flow_ast_root_t *out)
     if (word(p, "extern")) {
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
-        out->kind = FLOW_ROOT_EXTERN;
+        out->kind = NMF_ROOT_EXTERN;
         out->as.item = allocate(p, sizeof(*out->as.item));
         if (out->as.item)
             external(p, out->as.item);
@@ -1521,8 +1521,8 @@ static bool root(parser_t *p, flow_ast_root_t *out)
             fail_at(p, span_from(p, start), "An import cannot have attributes");
             return false;
         }
-        flow_ast_name_t path_text = {0};
-        out->kind = FLOW_ROOT_IMPORT;
+        nmf_ast_name_t path_text = {0};
+        out->kind = NMF_ROOT_IMPORT;
         string(p, &path_text);
         out->as.import_path = path_text.text;
         need_word(p, "as");
@@ -1541,7 +1541,7 @@ static bool root(parser_t *p, flow_ast_root_t *out)
     if (word(p, "overlay")) {
         if (!identifier(p, &out->name) || !need_word(p, "on"))
             return false;
-        out->kind = FLOW_ROOT_OVERLAY;
+        out->kind = NMF_ROOT_OVERLAY;
         out->as.overlay.selector = selector(p, 0);
         out->as.overlay.items = items(p, 0, false);
         return true;
@@ -1554,29 +1554,29 @@ static bool root(parser_t *p, flow_ast_root_t *out)
     return need_word(p, "script") && script(p, out);
 }
 
-static flow_ast_t *parse(flow_source_t source, flow_diagnostics_t *diagnostics, bool scoped)
+static nmf_ast_t *parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, bool scoped)
 {
-    flow_arena_t arena = {0};
-    flow_ast_t *ast = flow_arena_alloc(&arena, sizeof(*ast));
-    flow_text_t text = flow_arena_text(&arena, source.text, source.size);
+    nmf_arena_t arena = {0};
+    nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
+    nmf_text_t text = nmf_arena_text(&arena, source.text, source.size);
     if (!ast || !text.data) {
-        flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_MEMORY, NULL, (flow_span_t){0}, "Out of memory");
-        flow_arena_release(&arena);
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0}, "Out of memory");
+        nmf_arena_release(&arena);
         return NULL;
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
-    ast->source = (flow_source_t){source.path, text.data, text.size};
+    ast->source = (nmf_source_t){source.path, text.data, text.size};
     parser_t p = {.arena = &arena, .diagnostics = diagnostics, .scoped = scoped};
-    flow_lexer_start(&p.lex, ast->source);
+    nmf_lexer_start(&p.lex, ast->source);
     if (p.lex.error)
         fail(&p, p.lex.error);
     struct {
-        flow_ast_root_t **items;
+        nmf_ast_root_t **items;
         size_t count, capacity;
     } roots = {0};
-    while (!p.failed && p.lex.kind != FLOW_TOKEN_END) {
+    while (!p.failed && p.lex.kind != NMF_TOKEN_END) {
         size_t begin = p.lex.span.begin;
-        flow_ast_root_t *declaration = allocate(&p, sizeof(*declaration));
+        nmf_ast_root_t *declaration = allocate(&p, sizeof(*declaration));
         if (!declaration || !root(&p, declaration))
             break;
         declaration->span = span_from(&p, begin);
@@ -1586,9 +1586,9 @@ static flow_ast_t *parse(flow_source_t source, flow_diagnostics_t *diagnostics, 
         fail(&p, "The source has no declarations");
     if (p.failed || arena.failed) {
         if (!p.failed)
-            flow_diagnostics_add(diagnostics, FLOW_DIAGNOSTIC_MEMORY, NULL, (flow_span_t){0},
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
                                  "Out of memory");
-        flow_arena_release(&arena);
+        nmf_arena_release(&arena);
         return NULL;
     }
     ast->roots = roots.items;
@@ -1597,20 +1597,20 @@ static flow_ast_t *parse(flow_source_t source, flow_diagnostics_t *diagnostics, 
     return ast;
 }
 
-flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_ast_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 {
     return parse(source, diagnostics, false);
 }
 
-flow_ast_t *flow_ast_parse_elaborated(flow_source_t source, flow_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_ast_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 {
     return parse(source, diagnostics, true);
 }
 
-void flow_ast_destroy(flow_ast_t *ast)
+void nmf_ast_destroy(nmf_ast_t *ast)
 {
     if (!ast)
         return;
-    flow_arena_t arena = ast->arena;
-    flow_arena_release(&arena);
+    nmf_arena_t arena = ast->arena;
+    nmf_arena_release(&arena);
 }

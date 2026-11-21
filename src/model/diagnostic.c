@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-void flow_source_locate(const flow_source_t *source, size_t offset, size_t *line, size_t *column)
+void nmf_source_locate(const nmf_source_t *source, size_t offset, size_t *line, size_t *column)
 {
     size_t l = 1, c = 1;
     for (size_t i = 0; i < offset && i < source->size; i++) {
@@ -18,18 +18,18 @@ void flow_source_locate(const flow_source_t *source, size_t offset, size_t *line
     *column = c;
 }
 
-void flow_diagnostics_add(flow_diagnostics_t *list, flow_diagnostic_code_t code,
-                          const flow_source_t *source, flow_span_t span, const char *format, ...)
+void nmf_diagnostics_add(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
+                          const nmf_source_t *source, nmf_span_t span, const char *format, ...)
 {
     if (list->count == list->capacity) {
         size_t capacity = list->capacity ? list->capacity * 2 : 4;
-        flow_diagnostic_t *items = realloc(list->items, capacity * sizeof(*items));
+        nmf_diagnostic_entry_t *items = realloc(list->items, capacity * sizeof(*items));
         if (!items)
             return; /* The entries already recorded still describe the failure. */
         list->items = items;
         list->capacity = capacity;
     }
-    flow_diagnostic_t *d = &list->items[list->count++];
+    nmf_diagnostic_entry_t *d = &list->items[list->count++];
     d->code = code;
     d->source = source;
     d->span = span;
@@ -39,42 +39,42 @@ void flow_diagnostics_add(flow_diagnostics_t *list, flow_diagnostic_code_t code,
     va_end(args);
 }
 
-void flow_diagnostics_release(flow_diagnostics_t *list)
+void nmf_diagnostics_release(nmf_diagnostics_t *list)
 {
     free(list->items);
-    *list = (flow_diagnostics_t){0};
+    *list = (nmf_diagnostics_t){0};
 }
 
-nemoflow_status_t flow_diagnostics_report(const flow_diagnostics_t *list, const flow_source_t *entry,
-                                          nemoflow_diagnostic_t *out)
+nmf_status_t nmf_diagnostics_report(const nmf_diagnostics_t *list, const nmf_source_t *entry,
+                                          nmf_diagnostic_t *out)
 {
     static const struct {
-        nemoflow_status_t status;
+        nmf_status_t status;
         const char *name;
     } codes[] = {
-        [FLOW_DIAGNOSTIC_SYNTAX] = {NEMOFLOW_INVALID_SOURCE, "E_FLOW_SYNTAX"},
-        [FLOW_DIAGNOSTIC_CAPABILITY] = {NEMOFLOW_UNSUPPORTED, "E_FLOW_CAPABILITY"},
-        [FLOW_DIAGNOSTIC_STATIC] = {NEMOFLOW_INVALID_SOURCE, "E_FLOW_STATIC"},
-        [FLOW_DIAGNOSTIC_BEHAVIOR] = {NEMOFLOW_INVALID_SOURCE, "E_FLOW_RTL"},
-        [FLOW_DIAGNOSTIC_CONFLICT] = {NEMOFLOW_INVALID_SOURCE, "E_FLOW_RTL_CONFLICT"},
-        [FLOW_DIAGNOSTIC_MEMORY] = {NEMOFLOW_OUT_OF_MEMORY, "E_FLOW_MEMORY"},
+        [NMF_DIAGNOSTIC_SYNTAX] = {NMF_INVALID_SOURCE, "E_FLOW_SYNTAX"},
+        [NMF_DIAGNOSTIC_CAPABILITY] = {NMF_UNSUPPORTED, "E_FLOW_CAPABILITY"},
+        [NMF_DIAGNOSTIC_STATIC] = {NMF_INVALID_SOURCE, "E_FLOW_STATIC"},
+        [NMF_DIAGNOSTIC_BEHAVIOR] = {NMF_INVALID_SOURCE, "E_FLOW_RTL"},
+        [NMF_DIAGNOSTIC_CONFLICT] = {NMF_INVALID_SOURCE, "E_FLOW_RTL_CONFLICT"},
+        [NMF_DIAGNOSTIC_MEMORY] = {NMF_OUT_OF_MEMORY, "E_FLOW_MEMORY"},
     };
     if (!list->count)
-        return flow_core_error(out, NEMOFLOW_OUT_OF_MEMORY, "E_FLOW_MEMORY: allocation failed");
-    const flow_diagnostic_t *d = &list->items[0];
-    const flow_source_t *source = d->source ? d->source : entry;
+        return nmf_core_error(out, NMF_OUT_OF_MEMORY, "E_FLOW_MEMORY: allocation failed");
+    const nmf_diagnostic_entry_t *d = &list->items[0];
+    const nmf_source_t *source = d->source ? d->source : entry;
     if (!source->text)
-        return flow_core_error(out, codes[d->code].status, "%s: %s", codes[d->code].name,
+        return nmf_core_error(out, codes[d->code].status, "%s: %s", codes[d->code].name,
                                d->message);
     size_t line, column;
-    flow_source_locate(source, d->span.begin, &line, &column);
+    nmf_source_locate(source, d->span.begin, &line, &column);
     if (out) {
         out->line = line;
         out->column = column;
     }
     if (source != entry && source->path)
-        return flow_core_error(out, codes[d->code].status, "%s %zu:%zu: %s (in %.60s)",
+        return nmf_core_error(out, codes[d->code].status, "%s %zu:%zu: %s (in %.60s)",
                                codes[d->code].name, line, column, d->message, source->path);
-    return flow_core_error(out, codes[d->code].status, "%s %zu:%zu: %s", codes[d->code].name, line,
+    return nmf_core_error(out, codes[d->code].status, "%s %zu:%zu: %s", codes[d->code].name, line,
                            column, d->message);
 }

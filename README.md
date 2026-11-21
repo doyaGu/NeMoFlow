@@ -30,15 +30,15 @@ cmake --build "$scratch/example"
 ```
 
 The last command reports one checked behavior. The [example consumer](examples/check-source)
-uses `find_package(NeMoFlow CONFIG REQUIRED)` and links `nemoflow::core`.
+uses `find_package(NeMoFlow CONFIG REQUIRED)` and links `nmf::core`.
 
 ## Libraries and file support
 
 | Component | Provides |
 | --- | --- |
-| `nemoflow::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds. |
-| `nemoflow::workflow` | Document staging and structural comparison through an adapter interface. |
-| `nemoflow::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
+| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds. |
+| `nmf::workflow` | Document staging and structural comparison through an adapter interface. |
+| `nmf::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
 
 The file adapter requires a libnmo 0.3 installation that exports the CMake
 component `edit`. libnmo supplies document I/O,
@@ -49,11 +49,11 @@ libraries can also be consumed from a full NeMoFlow installation on their own.
 
 ```cmake
 find_package(NeMoFlow CONFIG REQUIRED COMPONENTS core workflow)
-target_link_libraries(app PRIVATE nemoflow::workflow)
+target_link_libraries(app PRIVATE nmf::workflow)
 ```
 
 To use the adapter in a C application, request `COMPONENTS libnmo` from NeMoFlow
-and link `nemoflow::libnmo`. Pass both installation prefixes to that application.
+and link `nmf::libnmo`. Pass both installation prefixes to that application.
 
 ### Build and try the file CLI
 
@@ -68,7 +68,7 @@ cmake -S /path/to/libnmo -B "$scratch/libnmo" \
 cmake --build "$scratch/libnmo"
 cmake --install "$scratch/libnmo" --prefix "$scratch/libnmo-install"
 
-cmake -S . -B "$scratch/files" -DNEMOFLOW_WITH_LIBNMO=ON \
+cmake -S . -B "$scratch/files" -DNMF_WITH_LIBNMO=ON \
   -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
 cmake --build "$scratch/files"
 (cd "$scratch/files" && ctest --output-on-failure)

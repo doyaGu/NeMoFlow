@@ -4,12 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { LIBRARY_TOTAL = 8 * FLOW_LIBRARY_SIZE };
+enum { LIBRARY_TOTAL = 8 * NMF_LIBRARY_SIZE };
 
-static nemoflow_status_t import_error(nemoflow_diagnostic_t *r, nemoflow_status_t code, const char *path,
+static nmf_status_t import_error(nmf_diagnostic_t *r, nmf_status_t code, const char *path,
                                  const char *reason)
 {
-    return flow_core_error(r, code, "E_FLOW_IMPORT: %s: %.125s", reason, path ? path : "");
+    return nmf_core_error(r, code, "E_FLOW_IMPORT: %s: %.125s", reason, path ? path : "");
 }
 /* Resolve . and .. lexically inside the entry directory. */
 static char *library_path(const char *owner, size_t root_len, const char *name, size_t size)
@@ -46,33 +46,33 @@ static char *library_path(const char *owner, size_t root_len, const char *name, 
     path[pos] = '\0';
     return path;
 }
-static nemoflow_status_t load_imports(flow_sources_t *s, size_t from, size_t root_len,
-                                 flow_read_source_fn read_source, void *reader,
-                                 nemoflow_diagnostic_t *r)
+static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
+                                 nmf_read_source_fn read_source, void *reader,
+                                 nmf_diagnostic_t *r)
 {
-    flow_source_unit_t *unit = &s->units[from];
+    nmf_source_unit_t *unit = &s->units[from];
     for (size_t i = 0; i < unit->tree->root_count; i++) {
-        const flow_ast_root_t *decl = unit->tree->roots[i];
-        if (decl->kind != FLOW_ROOT_IMPORT) {
-            if (from && decl->kind != FLOW_ROOT_CONST && decl->kind != FLOW_ROOT_MODULE)
-                return import_error(r, NEMOFLOW_INVALID_SOURCE, unit->path,
+        const nmf_ast_root_t *decl = unit->tree->roots[i];
+        if (decl->kind != NMF_ROOT_IMPORT) {
+            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_MODULE)
+                return import_error(r, NMF_INVALID_SOURCE, unit->path,
                                     "library may contain only imports, constants and modules");
             continue;
         }
         const char *alias = decl->name.text.data;
         if (!strcmp(alias, "virtools") || !strcmp(alias, "templates"))
-            return import_error(r, NEMOFLOW_INVALID_SOURCE, alias, "reserved namespace alias");
+            return import_error(r, NMF_INVALID_SOURCE, alias, "reserved namespace alias");
         for (size_t j = 0; j < s->import_count; ++j)
             if (s->imports[j].from == from && !strcmp(alias, s->imports[j].alias))
-                return import_error(r, NEMOFLOW_INVALID_SOURCE, alias,
+                return import_error(r, NMF_INVALID_SOURCE, alias,
                                     "duplicate namespace alias");
-        if (s->import_count == FLOW_IMPORT_LIMIT)
-            return import_error(r, NEMOFLOW_INVALID_SOURCE, unit->path,
+        if (s->import_count == NMF_IMPORT_LIMIT)
+            return import_error(r, NMF_INVALID_SOURCE, unit->path,
                                 "import count limit exceeded");
         const char *name = decl->as.import_path.data;
         char *path = library_path(unit->path, root_len, name, decl->as.import_path.size);
         if (!path)
-            return import_error(r, NEMOFLOW_INVALID_ARGUMENT, name,
+            return import_error(r, NMF_INVALID_ARGUMENT, name,
                                 "expected a relative path inside the entry directory");
         size_t to = 0;
         while (to < s->count && strcmp(path, s->units[to].path))
@@ -80,57 +80,57 @@ static nemoflow_status_t load_imports(flow_sources_t *s, size_t from, size_t roo
         if (to < s->count) {
             free(path);
             if (s->units[to].loading)
-                return import_error(r, NEMOFLOW_INVALID_SOURCE, name, "cyclic import");
-            s->imports[s->import_count++] = (flow_import_t){alias, from, to};
+                return import_error(r, NMF_INVALID_SOURCE, name, "cyclic import");
+            s->imports[s->import_count++] = (nmf_import_t){alias, from, to};
             continue;
         }
-        if (s->count == FLOW_SOURCE_LIMIT) {
+        if (s->count == NMF_SOURCE_LIMIT) {
             free(path);
-            return import_error(r, NEMOFLOW_INVALID_SOURCE, name,
+            return import_error(r, NMF_INVALID_SOURCE, name,
                                 "source file count limit exceeded");
         }
-        flow_source_unit_t *library = &s->units[s->count++];
+        nmf_source_unit_t *library = &s->units[s->count++];
         library->path = path;
         library->loading = true;
-        s->imports[s->import_count++] = (flow_import_t){alias, from, to};
-        flow_buffer_t bytes = {0};
+        s->imports[s->import_count++] = (nmf_import_t){alias, from, to};
+        nmf_buffer_t bytes = {0};
         size_t limit = LIBRARY_TOTAL - s->library_bytes;
-        if (limit > FLOW_LIBRARY_SIZE)
-            limit = FLOW_LIBRARY_SIZE;
-        nemoflow_status_t status = read_source(reader, path, limit, &bytes, r);
-        if (status == NEMOFLOW_OK) {
+        if (limit > NMF_LIBRARY_SIZE)
+            limit = NMF_LIBRARY_SIZE;
+        nmf_status_t status = read_source(reader, path, limit, &bytes, r);
+        if (status == NMF_OK) {
             s->library_bytes += bytes.size;
-            flow_sha256(bytes.data, bytes.size, library->sha);
-            nemoflow_diagnostic_t syntax = {0};
-            library->tree = flow_core_parse_tree(bytes.data ? bytes.data : "", bytes.size, &syntax);
+            nmf_sha256(bytes.data, bytes.size, library->sha);
+            nmf_diagnostic_t syntax = {0};
+            library->tree = nmf_core_parse_tree(bytes.data ? bytes.data : "", bytes.size, &syntax);
             if (!library->tree)
-                status = flow_core_error(r, NEMOFLOW_INVALID_SOURCE,
+                status = nmf_core_error(r, NMF_INVALID_SOURCE,
                                     "E_FLOW_IMPORT: invalid library syntax in %.90s: %.110s", name,
                                     syntax.detail);
         }
         free(bytes.data);
-        if (status == NEMOFLOW_OK)
+        if (status == NMF_OK)
             status = load_imports(s, to, root_len, read_source, reader, r);
-        if (status != NEMOFLOW_OK)
+        if (status != NMF_OK)
             return status;
         library->loading = false;
     }
-    return NEMOFLOW_OK;
+    return NMF_OK;
 }
-nemoflow_status_t flow_core_load_imports(flow_sources_t *sources, flow_read_source_fn read_source,
-                                         void *reader, nemoflow_diagnostic_t *diagnostic)
+nmf_status_t nmf_core_load_imports(nmf_sources_t *sources, nmf_read_source_fn read_source,
+                                         void *reader, nmf_diagnostic_t *diagnostic)
 {
-    flow_source_unit_t *entry = &sources->units[0];
+    nmf_source_unit_t *entry = &sources->units[0];
     entry->loading = true;
     size_t root_len = (size_t)(strrchr(entry->path, '/') - entry->path);
-    nemoflow_status_t status = load_imports(sources, 0, root_len, read_source, reader, diagnostic);
+    nmf_status_t status = load_imports(sources, 0, root_len, read_source, reader, diagnostic);
     entry->loading = false;
     return status;
 }
-void flow_sources_dispose(flow_sources_t *s)
+void nmf_sources_dispose(nmf_sources_t *s)
 {
     for (size_t i = 0; i < s->count; ++i) {
-        flow_ast_destroy(s->units[i].tree);
+        nmf_ast_destroy(s->units[i].tree);
         free(s->units[i].path);
     }
 }

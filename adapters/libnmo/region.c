@@ -1,0 +1,736 @@
+/* Managed bridge provenance. A map never authorizes a missing edge by itself:
+ * reconstruct its declared afterimage from the immutable original preimage in
+ * a memory-only Tier-1 transaction, then compare the entire native document.
+ * Reusing that preimage also proves label-only updates preserve the exterior. */
+#include "../../src/artifacts/publication.h"
+#include "catalog.h"
+#include "patch.h"
+#include "literal.h"
+#include "document/nmo_document_load.h"
+#include "runtime/nmo_workspace.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* A source as the single-region producer sees it: its tree, its canonical
+ * text, and whether it is one overlay and whether that overlay is empty. */
+typedef struct declaration {
+    nmf_ast_t *ast;
+    const nmf_ast_root_t *root; /* The only root, when there is exactly one. */
+    char *text;
+    size_t size;
+    bool overlay, omitted;
+} declaration_t;
+static bool equal(const char *a, const char *b)
+{
+    return a && b && !strcmp(a, b);
+}
+static nmo_status_t map_error(nmf_report_t *r, const char *text)
+{
+    return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_MAP: %s", text);
+}
+static void decl_dispose(declaration_t *d)
+{
+    nmf_ast_destroy(d->ast);
+    free(d->text);
+    memset(d, 0, sizeof(*d));
+}
+static nmo_status_t decl_open(const char *text, size_t size, declaration_t *d, nmf_report_t *r)
+{
+    memset(d, 0, sizeof(*d));
+    d->ast = nmf_source_parse(text, size, r);
+    if (!d->ast)
+        return NMO_ERR_INVALID_ARGUMENT;
+    if (d->ast->root_count == 1) {
+        d->root = d->ast->roots[0];
+        d->overlay = d->root->kind == NMF_ROOT_OVERLAY;
+        d->omitted = d->overlay && !d->root->as.overlay.items.count;
+    }
+    return nmf_source_print(d->ast, &d->text, &d->size);
+}
+/* The bridge of a declaration: the graph that replaces the edge. */
+static const nmf_ast_item_t *graph(const declaration_t *d)
+{
+    const nmf_ast_item_t *v =
+        d->overlay && d->root->as.overlay.items.count > 4 ? d->root->as.overlay.items.data[4] : NULL;
+    return v && v->kind == NMF_ITEM_GRAPH ? v : NULL;
+}
+static void key(const declaration_t *d, uint32_t root, char out[65])
+{
+    const nmf_ast_item_t *bridge = graph(d);
+    const char *a = d->root ? d->root->name.text.data : NULL,
+               *b = bridge ? bridge->as.graph.name.text.data : NULL;
+    nmf_buffer_t bytes = {0};
+    if (!a || !b) {
+        out[0] = 0;
+        return;
+    }
+    nmf_printf(&bytes, "script:%u/overlay:%zu:%s/graph:%zu:%s", root, strlen(a), a, strlen(b), b);
+    if (!bytes.failed)
+        nmf_sha256(bytes.data, bytes.size, out);
+    else
+        out[0] = 0;
+    free(bytes.data);
+}
+static yyjson_mut_doc *make_map(const declaration_t *d, const nmf_report_t *r,
+                                const char *generation, const char *graph_sha,
+                                const char *origin_sha)
+{
+    static const char *roles[] = {"graph",         "graph.input",  "graph.output", "relay",
+                                  "relay.input",   "relay.output", "link.entry",   "link.exit",
+                                  "link.incoming", "link.outgoing"};
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    if (!doc)
+        return NULL;
+    yyjson_mut_val *m = yyjson_mut_obj(doc), *region = yyjson_mut_obj(doc),
+                   *consumed = yyjson_mut_obj(doc), *ids = yyjson_mut_arr(doc);
+    yyjson_mut_doc_set_root(doc, m);
+    char source_sha[65], region_key[65], rules[65], profile[65];
+    nmf_sha256(d->text, d->size, source_sha);
+    key(d, r->region.owner_file_id, region_key);
+    nmf_rules_hash(rules);
+    nmf_profile_hash(profile);
+    bool ok =
+        region_key[0] && yyjson_mut_obj_add_uint(doc, m, "schema", 1) &&
+        yyjson_mut_obj_add_str(doc, m, "kind", "bridge.v1") &&
+        yyjson_mut_obj_add_strcpy(doc, m, "generation", generation) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "graph_sha256", graph_sha) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "origin_sha256", origin_sha) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "source_sha256", source_sha) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "region_source", d->text) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "rules_sha256", rules) &&
+        yyjson_mut_obj_add_strcpy(doc, m, "structure_profile_sha256", profile) &&
+        yyjson_mut_obj_add_val(doc, m, "region", region) &&
+        yyjson_mut_obj_add_strcpy(doc, region, "key", region_key) &&
+        yyjson_mut_obj_add_uint(doc, region, "owner_file_id", r->region.owner_file_id) &&
+        yyjson_mut_obj_add_strcpy(doc, region, "before_sha256", r->region.before_sha256) &&
+        yyjson_mut_obj_add_strcpy(doc, region, "after_sha256", r->region.after_sha256) &&
+        yyjson_mut_obj_add_val(doc, region, "consumed", consumed) &&
+        yyjson_mut_obj_add_uint(doc, consumed, "file_id", r->region.consumed_link_file_id) &&
+        yyjson_mut_obj_add_uint(doc, consumed, "source_io_file_id", r->region.source_io_file_id) &&
+        yyjson_mut_obj_add_uint(doc, consumed, "target_io_file_id", r->region.target_io_file_id) &&
+        yyjson_mut_obj_add_uint(doc, consumed, "initial_delay", 0) &&
+        yyjson_mut_obj_add_uint(doc, consumed, "current_delay", 0) &&
+        yyjson_mut_obj_add_strcpy(doc, consumed, "region_key", region_key) &&
+        yyjson_mut_obj_add_val(doc, region, "roles", ids);
+    for (size_t i = 0; i < 10 && ok; ++i) {
+        yyjson_mut_val *v = yyjson_mut_obj(doc);
+        ok = r->region.created_file_ids[i] && v &&
+             yyjson_mut_obj_add_str(doc, v, "role", roles[i]) &&
+             yyjson_mut_obj_add_uint(doc, v, "file_id", r->region.created_file_ids[i]) &&
+             yyjson_mut_arr_append(ids, v);
+    }
+    if (!ok) {
+        yyjson_mut_doc_free(doc);
+        return NULL;
+    }
+    return doc;
+}
+static bool same_roles(const nmf_region_report_t *a, const nmf_region_report_t *b)
+{
+    return a->owner_file_id == b->owner_file_id &&
+           a->consumed_link_file_id == b->consumed_link_file_id &&
+           a->source_io_file_id == b->source_io_file_id &&
+           a->target_io_file_id == b->target_io_file_id &&
+           !memcmp(a->created_file_ids, b->created_file_ids, sizeof(a->created_file_ids)) &&
+           !strcmp(a->before_sha256, b->before_sha256);
+}
+/* independent native oracle, with save IDs predicted by the existing producer */
+static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declaration_t *d,
+                             nmf_report_t *r)
+{
+    yyjson_val *map = yyjson_doc_get_root(g->map);
+    const char *source = yyjson_get_str(yyjson_obj_get(map, "region_source"));
+    if (!source)
+        return map_error(r, "missing canonical region declaration");
+    NMO_RETURN_IF_ERROR(decl_open(source, strlen(source), d, r));
+    if (!d->overlay || d->omitted || !equal(source, d->text))
+        return map_error(r, "invalid canonical bridge declaration");
+    nmf_compile_options_t opts = {.dry_run = true};
+    nmf_libnmo_snapshot_t *expected = NULL, *actual = NULL;
+    nmo_status_t status =
+        nmf_compile_single(ctx, NULL, d->text, d->size, g->paths[2], NULL, &opts, r, &expected);
+    if (status == NMO_OK && (r->created_objects != 10 || r->deleted_objects != 1))
+        status = map_error(r, "declaration is not a bridge");
+    yyjson_mut_doc *canonical =
+        status == NMO_OK ? make_map(d, r, g->generation, g->hashes[0], g->hashes[2]) : NULL;
+    if (status == NMO_OK && !canonical)
+        status = NMO_ERR_NOMEM;
+    if (status == NMO_OK) {
+        yyjson_mut_val *copy = yyjson_val_mut_copy(canonical, map);
+        if (!copy)
+            status = NMO_ERR_NOMEM;
+        else {
+            nmf_strip_legacy_metadata(copy);
+            if (!yyjson_mut_equals(copy, yyjson_mut_doc_get_root(canonical)))
+                status = map_error(
+                    r, "role IDs, consumed anchor or region fingerprints do not match the preimage");
+        }
+    }
+    nmo_document_t *doc = NULL;
+    if (status == NMO_OK)
+        status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
+    if (status == NMO_OK)
+        status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
+    if (status == NMO_OK)
+        status = nmf_libnmo_snapshot_compare(expected, actual, r);
+    if (status != NMO_OK && (!r->detail[0] || strstr(r->detail, "E_FLOW_ORACLE")))
+        map_error(r, "committed topology/native state does not match its original preimage");
+    yyjson_mut_doc_free(canonical);
+    nmf_libnmo_snapshot_destroy(expected);
+    nmf_libnmo_snapshot_destroy(actual);
+    nmo_document_destroy(doc);
+    return status;
+}
+static bool map_is_v2(const nmf_group_t *g)
+{
+    const char *kind = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(g->map), "kind"));
+    return nmf_region_protocol(kind) >= 2;
+}
+nmo_status_t nmf_region_v1_import(nmo_context_t *ctx, const nmf_group_t *g, char **source,
+                                   nmf_report_t *r)
+{
+    declaration_t d = {0};
+    nmo_status_t status = validate(ctx, g, &d, r);
+    if (status == NMO_OK) {
+        *source = d.text;
+        d.text = NULL;
+    }
+    decl_dispose(&d);
+    return status;
+}
+nmo_status_t nmf_managed_compile(nmo_context_t *ctx, const char *source, const char *base,
+                                  const char *output, const nmf_compile_options_t *options,
+                                  nmf_report_t *r, nmf_artifact_hook_t hook, void *user)
+{
+    if (source && base && output && nmf_catalog_dispatch(source, base, output))
+        return nmf_catalog_compile(ctx, source, base, output, options, r, hook, user, NULL);
+    return nmf_managed_compile_v1(ctx, source, base, output, options, r, hook, user, NULL);
+}
+static nmo_status_t validate_stage(nmo_context_t *ctx, nmf_stage_t *s, nmf_report_t *r)
+{
+    nmf_group_t prepared = {0};
+    memcpy(prepared.generation, s->generation, 65);
+    nmo_status_t status = NMO_OK;
+    for (size_t i = 0; i < 3 && status == NMO_OK; ++i) {
+        prepared.paths[i] = s->paths[i];
+        status = nmf_file_sha256(s->paths[i], prepared.hashes[i]);
+        if (status == NMO_OK && !equal(prepared.hashes[i], s->expected_hashes[i]))
+            status = map_error(r, "prepared artifact changed before validation");
+    }
+    if (status == NMO_OK) {
+        prepared.map = nmf_strict_json(s->paths[1], r);
+        if (!prepared.map)
+            status = NMO_ERR_INVALID_STATE;
+    }
+    declaration_t d = {0};
+    nmf_report_t evidence = {0};
+    if (status == NMO_OK)
+        status = validate(ctx, &prepared, &d, &evidence);
+    if (status != NMO_OK && evidence.detail[0])
+        nmf_error(r, status, "%s", evidence.detail);
+    decl_dispose(&d);
+    yyjson_doc_free(prepared.map);
+    return status;
+}
+static void unchanged(nmf_report_t *r, const nmf_report_t *origin)
+{
+    *r = *origin;
+    r->changed_objects = r->created_objects = r->deleted_objects = 0;
+    if (!r->multi_region)
+        r->objects += 9;
+    r->created_regions = r->updated_regions = r->deleted_regions = 0;
+    r->retained_regions = r->active_regions;
+    r->replaced_layout_routes = 0;
+    r->schedule_warnings = 0;
+    r->schedule_preserved = true;
+    r->schedule_budget_unknown = false;
+    r->schedule = (nmf_schedule_report_t){.status = NMF_SCHEDULE_PRESERVED,
+                                               .reason = NMF_SCHEDULE_NO_EDIT,
+                                               .exhaustive = true};
+    memcpy(r->region.before_sha256, r->region.after_sha256, 65);
+    r->region_reused = true;
+    r->managed = true;
+    r->artifact_written = false;
+}
+/* The five labels of a bridge: its relay, its two ports and the relay's. */
+static void labels(const declaration_t *d, const char *out[5])
+{
+    const nmf_ast_item_t *bridge = graph(d);
+    nmf_ast_items_t items = bridge ? bridge->as.graph.items : (nmf_ast_items_t){0};
+    const nmf_ast_item_t *relay =
+        items.count > 2 && items.data[2]->kind == NMF_ITEM_NODE ? items.data[2] : NULL;
+    nmf_ast_items_t ports = relay && relay->as.node.exact ? relay->as.node.body
+                                                           : (nmf_ast_items_t){0};
+    out[0] = relay ? relay->as.node.name.text.data : NULL;
+    for (size_t i = 0; i < 2; i++) {
+        out[1 + i] = items.count > i && items.data[i]->kind == NMF_ITEM_PORT
+                         ? items.data[i]->as.port.name.text.data
+                         : NULL;
+        out[3 + i] = ports.count > i && ports.data[i]->kind == NMF_ITEM_PORT
+                         ? ports.data[i]->as.port.name.text.data
+                         : NULL;
+    }
+}
+static size_t renamed(const declaration_t *a, const declaration_t *b)
+{
+    const char *x[5], *y[5];
+    labels(a, x);
+    labels(b, y);
+    size_t count = 0;
+    for (size_t i = 0; i < 5; ++i)
+        if (!equal(x[i], y[i]))
+            count++;
+    return count;
+}
+static nmo_status_t path_option(const char *requested, const char *expected, nmf_report_t *r)
+{
+    if (!requested)
+        return NMO_OK;
+    char *p = nmo_platform_canonical_path(requested);
+    bool valid = equal(p, expected);
+    free(p);
+    if (!valid)
+        return nmf_error(
+            r, NMO_ERR_NOT_SUPPORTED,
+            "E_FLOW_CAPABILITY: managed bridge.v1 accepts only the default .flow-map.json path");
+    return NMO_OK;
+}
+nmo_status_t nmf_group_paths(const char *source, const nmf_group_t *in, const nmf_group_t *out,
+                              nmf_report_t *r)
+{
+    const char *targets[] = {out->logical, out->map_export, out->commit, out->patch_requested};
+    const char *inputs[] = {in->logical, in->map_export, in->commit, in->patch_export};
+    char *p = nmo_platform_canonical_path(source);
+    if (!p)
+        return NMO_ERR_CANT_READ_FILE;
+    nmo_status_t status = NMO_OK;
+    for (size_t i = 0; i < 4 && targets[i]; ++i) {
+        if (equal(p, targets[i]) || nmo_platform_same_file(source, targets[i]))
+            status = map_error(r, "output would overwrite source");
+        for (size_t j = 0; j < 4 && inputs[j]; ++j)
+            if ((equal(targets[i], inputs[j]) || nmo_platform_same_file(targets[i], inputs[j])) &&
+                (i != j || (i == NMF_PATCH && !equal(in->logical, out->logical))))
+                status = map_error(r, "graph/map/manifest/patch paths overlap");
+    }
+    free(p);
+    return status;
+}
+nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
+                                     const char *base_path, const char *output_path,
+                                     const nmf_compile_options_t *options,
+                                     nmf_report_t *report, nmf_artifact_hook_t hook,
+                                     void *user, const nmf_patch_t *patch)
+{
+    nmf_report_t local = {0};
+    nmf_report_t *r = report ? report : &local;
+    memset(r, 0, sizeof(*r));
+    bool dry = options && options->dry_run;
+    if (!ctx || !source_path || !base_path || !output_path)
+        return nmf_error(
+            r, NMO_ERR_INVALID_ARGUMENT,
+            "E_FLOW_CAPABILITY: managed compile requires source, base and output paths");
+    if (!nmo_platform_durable_groups_supported())
+        return nmf_error(
+            r, NMO_ERR_NOT_SUPPORTED,
+            "E_FLOW_CAPABILITY: durable managed groups require the certified POSIX adapter");
+    nmf_group_t input = {0}, out = {0};
+    nmf_group_locks_t locks = {0};
+    nmf_stage_t stage = {0};
+    declaration_t current = {0}, old = {0};
+    nmf_buffer_t source = {0}, origin = {0};
+    nmf_report_t prior = {0}, candidate = {0};
+    char base_sha[65], source_file_sha[65], source_ir_sha[65];
+    nmo_status_t status = nmf_group_open(base_path, true, &input, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_open(output_path, true, &out, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_request_patch(&out, options ? options->emit_patch_path : NULL, r);
+    if (status == NMO_OK)
+        status = nmf_patch_check_base(patch, &input, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_paths(source_path, &input, &out, r);
+    if (status != NMO_OK)
+        goto done;
+    status = path_option(options ? options->map_output_path : NULL, out.map_export, r);
+    if (status != NMO_OK)
+        goto done;
+    status = path_option(options ? options->map_input_path : NULL, input.map_export, r);
+    if (status != NMO_OK)
+        goto done;
+    if (!input.present && (input.exports[1][0] || (options && options->map_input_path))) {
+        status = map_error(r, "sidecar without a verified commit is not an accepted managed input");
+        goto done;
+    }
+    if (!input.exports[0][0]) {
+        status = NMO_ERR_CANT_READ_FILE;
+        goto done;
+    }
+    memcpy(base_sha, input.exports[0], 65);
+    if (patch) {
+        const char *decl =
+            yyjson_get_str(yyjson_obj_get(yyjson_arr_get(patch->operations, 0), "source"));
+        status = decl_open(decl, strlen(decl), &current, r);
+        if (status == NMO_OK && (!current.overlay || current.omitted || !equal(current.text, decl)))
+            status = map_error(r, "patch does not contain a canonical bridge declaration");
+    } else {
+        status = nmf_read(source_path, &source);
+        if (status == NMO_OK) {
+            nmf_sha256(source.data, source.size, source_file_sha);
+            status = decl_open(source.data, source.size, &current, r);
+        }
+    }
+    if (status != NMO_OK)
+        goto done;
+    nmf_compile_options_t check = {.dry_run = true,
+                                        .require_schedule_preserved =
+                                            options && options->require_schedule_preserved};
+    bool retain = false, reuse = false;
+    const declaration_t *emit = &current;
+    if (input.present) {
+        status = validate(ctx, &input, &old, &prior);
+        if (status != NMO_OK) {
+            *r = prior;
+            goto done;
+        }
+        if (current.omitted) {
+            const char *sha = nmf_root_attribute_text(current.root, "base_sha256");
+            if (!old.overlay ||
+                !equal(current.root->name.text.data, old.root->name.text.data) ||
+                !nmf_ast_expr_equal(current.root->as.overlay.selector,
+                                     old.root->as.overlay.selector) ||
+                nmf_root_attribute(current.root, "file_id") ||
+                (sha && !equal(sha, base_sha) && !equal(sha, input.hashes[2]))) {
+                status =
+                    map_error(r, "omitted region selector/precondition does not match its owner");
+                goto done;
+            }
+            retain = true;
+        } else if (!current.overlay) {
+            status = nmf_compile_single(ctx, NULL, current.text, current.size, input.paths[0],
+                                         NULL, &check, &candidate, NULL);
+            if (status != NMO_OK) {
+                *r = candidate;
+                goto done;
+            }
+            if (candidate.changed_objects || candidate.created_objects ||
+                candidate.deleted_objects) {
+                status = nmf_error(
+                    r, NMO_ERR_NOT_SUPPORTED,
+                    "E_FLOW_CAPABILITY: edits outside the managed bridge are not enabled");
+                goto done;
+            }
+            retain = true;
+        }
+        if (retain) {
+            reuse = true;
+            emit = &old;
+            unchanged(r, &prior);
+        } else {
+            check.require_schedule_preserved = false;
+            status = nmf_compile_single(ctx, NULL, current.text, current.size, input.paths[2],
+                                         NULL, &check, &candidate, NULL);
+            if (status != NMO_OK) {
+                *r = candidate;
+                goto done;
+            }
+            char a[65], b[65];
+            key(&old, prior.region.owner_file_id, a);
+            key(&current, candidate.region.owner_file_id, b);
+            if (!equal(a, b) || !same_roles(&prior.region, &candidate.region)) {
+                status = map_error(r, "new declaration does not belong to this stable region");
+                goto done;
+            }
+            reuse = equal(current.text, old.text);
+            unchanged(r, &prior);
+            if (!reuse) {
+                r->changed_objects = renamed(&old, &current);
+                memcpy(r->region.after_sha256, candidate.region.after_sha256, 65);
+                if (r->changed_objects &&
+                    (!prior.schedule.model_supported || !prior.schedule.budget_known)) {
+                    /* Unknown blocks may inspect labels. Structural identity is
+                     * sufficient for a no-op replay, not for a name change. */
+                    r->schedule = (nmf_schedule_report_t){
+                        .status = NMF_SCHEDULE_UNKNOWN,
+                        .reason = prior.schedule.reason,
+                        .unknown_file_id = prior.schedule.unknown_file_id,
+                        .budget_known = prior.schedule.budget_known,
+                        .budget_from_file = prior.schedule.budget_from_file,
+                        .budget = prior.schedule.budget,
+                        .allowed_dequeues = prior.schedule.allowed_dequeues};
+                    r->schedule_preserved = false;
+                    r->schedule_budget_unknown = true;
+                    r->schedule_warnings = 1;
+                }
+            }
+        }
+    } else {
+        status = nmf_compile_single(ctx, NULL, current.text, current.size, input.logical, NULL,
+                                     &check, &candidate, NULL);
+        if (status != NMO_OK) {
+            *r = candidate;
+            goto done;
+        }
+        if (!current.overlay || candidate.created_objects != 10 || candidate.deleted_objects != 1) {
+            status = nmf_error(
+                r, NMO_ERR_NOT_SUPPORTED,
+                "E_FLOW_CAPABILITY: first managed generation requires one bridge.v1 overlay");
+            goto done;
+        }
+        *r = candidate;
+    }
+    if (input.present && options && options->require_schedule_preserved && !r->schedule_preserved) {
+        status = nmf_error(r, NMO_ERR_VALIDATION_FAILED,
+                            "E_SCHEDULE_INTERFERENCE: label update is unknown under the current "
+                            "entry contract (%s)",
+                            nmf_schedule_reason_name(r->schedule.reason));
+        goto done;
+    }
+    r->managed = true;
+    r->region_reused = input.present;
+    r->artifact_written = false;
+    nmf_sha256(emit->text, emit->size, source_ir_sha);
+    status = nmf_patch_check_target(patch, 1, source_ir_sha,
+                                     reuse ? input.hashes[NMF_GRAPH] : NULL, r);
+    if (status != NMO_OK)
+        goto done;
+    if (dry) {
+        if (patch)
+            status = nmf_patch_recheck(patch, source_path, r);
+        if (input.present)
+            memcpy(r->generation, input.generation, 65);
+        goto done;
+    }
+    status = nmf_group_lock(&input, &out, &locks, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_recheck(&input, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_recheck(&out, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_artifact_point(hook, user, "locks.acquired");
+    if (status != NMO_OK)
+        goto done;
+    char checked_source[65];
+    status = patch ? nmf_patch_recheck(patch, source_path, r)
+                   : nmf_file_sha256(source_path, checked_source);
+    if (!patch && status == NMO_OK && !equal(checked_source, source_file_sha))
+        status = map_error(r, "source changed during compilation");
+    if (status != NMO_OK)
+        goto done;
+    if (input.present && reuse && equal(input.logical, out.logical) && !out.patch_requested) {
+        r->artifact_committed = true;
+        memcpy(r->generation, input.generation, 65);
+        goto done;
+    }
+    status = nmf_stage_begin(&out, &stage, hook, user, r);
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_read(input.present ? input.paths[2] : input.logical, &origin);
+    if (status != NMO_OK)
+        goto done;
+    char origin_sha[65];
+    nmf_sha256(origin.data, origin.size, origin_sha);
+    if (!equal(origin_sha, input.present ? input.hashes[2] : base_sha)) {
+        status = map_error(r, "original preimage changed");
+        goto done;
+    }
+    status = nmf_stage_write(&stage, 2, origin.data, origin.size);
+    if (status != NMO_OK)
+        goto done;
+    if (reuse) {
+        nmf_buffer_t graph_bytes = {0};
+        status = nmf_read(input.paths[0], &graph_bytes);
+        if (status == NMO_OK)
+            status = nmf_stage_write(&stage, 0, graph_bytes.data, graph_bytes.size);
+        free(graph_bytes.data);
+    } else {
+        status = nmf_artifact_point(hook, user, "graph.before_write");
+        nmf_compile_options_t write = {.require_schedule_preserved =
+                                                !input.present && options &&
+                                                options->require_schedule_preserved};
+        nmf_report_t produced = {0};
+        if (status == NMO_OK)
+            status = nmf_compile_single(ctx, NULL, emit->text, emit->size, stage.paths[2],
+                                         stage.paths[0], &write, &produced, NULL);
+        if (status == NMO_OK && !same_roles(&candidate.region, &produced.region))
+            status = map_error(r, "save mapping changed after preflight");
+        if (status != NMO_OK && produced.detail[0])
+            *r = produced;
+    }
+    if (status == NMO_OK)
+        status = nmf_artifact_point(hook, user, "graph.ready");
+    if (status != NMO_OK)
+        goto done;
+    char graph_sha[65];
+    status = nmf_file_sha256(stage.paths[0], graph_sha);
+    if (status == NMO_OK)
+        status = nmf_patch_check_target(patch, 1, source_ir_sha, graph_sha, r);
+    if (status != NMO_OK)
+        goto done;
+    /* Map summaries always describe the region's original preimage, not a
+       fabricated second deletion when an existing region is reused. */
+    const nmf_report_t *evidence = retain || reuse ? &prior : &candidate;
+    yyjson_mut_doc *map = make_map(emit, evidence, stage.generation, graph_sha, origin_sha);
+    if (!map) {
+        status = NMO_ERR_NOMEM;
+        goto done;
+    }
+    size_t map_size = 0;
+    char *json = yyjson_mut_write(map, YYJSON_WRITE_PRETTY, &map_size);
+    if (!json)
+        status = NMO_ERR_NOMEM;
+    else
+        status = nmf_stage_write(&stage, 1, json, map_size);
+    if (json)
+        nmf_sha256(json, map_size, stage.expected_hashes[1]);
+    memcpy(stage.expected_hashes[0], graph_sha, 65);
+    memcpy(stage.expected_hashes[2], origin_sha, 65);
+    free(json);
+    yyjson_mut_doc_free(map);
+    if (status != NMO_OK)
+        goto done;
+    status = validate_stage(ctx, &stage, r);
+    if (status != NMO_OK)
+        goto done;
+    if (out.patch_requested) {
+        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+        if (!d) {
+            status = NMO_ERR_NOMEM;
+            goto done;
+        }
+        yyjson_mut_val *ops = yyjson_mut_arr(d), *v = yyjson_mut_obj(d);
+        if (!ops || !v || !yyjson_mut_obj_add_strcpy(d, v, "source", emit->text) ||
+            !yyjson_mut_arr_append(ops, v))
+            status = NMO_ERR_NOMEM;
+        else {
+            yyjson_mut_doc_set_root(d, ops);
+            status = nmf_patch_stage(&stage, &input, d, source_ir_sha,
+                                      options->require_schedule_preserved, r);
+        }
+        yyjson_mut_doc_free(d);
+        if (status != NMO_OK)
+            goto done;
+    }
+    char latest[65];
+    status = patch ? nmf_patch_recheck(patch, source_path, r)
+                   : nmf_file_sha256(source_path, latest);
+    if (!patch && status == NMO_OK && !equal(latest, source_file_sha))
+        status = map_error(r, "source changed during compilation");
+    if (status != NMO_OK)
+        goto done;
+    status = nmf_group_publish(&input, &out, &stage, base_sha, source_ir_sha, r);
+done:
+    r->managed = true;
+    if (status != NMO_OK && !r->detail[0])
+        nmf_error(r, status, "E_FLOW_MANAGED: %s", nmo_error_string(status));
+    nmf_stage_dispose(&stage);
+    nmf_group_unlock(&locks);
+    nmf_group_dispose(&input);
+    nmf_group_dispose(&out);
+    decl_dispose(&current);
+    decl_dispose(&old);
+    free(source.data);
+    free(origin.data);
+    return status;
+}
+nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
+                                       nmf_report_t *report)
+{
+    nmf_report_t local = {0};
+    nmf_report_t *r = report ? report : &local;
+    if (!ctx || !path)
+        return NMO_ERR_INVALID_ARGUMENT;
+    if (!nmf_commit_present(path))
+        return nmf_sidecar_present(path) ? map_error(r, "sidecar has no committed manifest")
+                                          : NMO_OK;
+    if (!nmo_platform_durable_groups_supported())
+        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: managed reader requires the certified POSIX adapter");
+    nmf_group_t g = {0};
+    declaration_t d = {0};
+    nmo_status_t status = nmf_group_open(path, true, &g, r);
+    if (status == NMO_OK)
+        status = map_is_v2(&g) ? nmf_catalog_validate(ctx, &g, r) : validate(ctx, &g, &d, r);
+    decl_dispose(&d);
+    nmf_group_dispose(&g);
+    return status;
+}
+typedef struct recovery {
+    const nmf_group_t *group;
+    nmf_group_locks_t *locks;
+    nmf_artifact_hook_t hook;
+    void *user;
+    nmf_report_t *report;
+} recovery_t;
+
+static int verify_recovery_exports(void *user)
+{
+    recovery_t *recovery = user;
+    return nmf_group_check_exports(recovery->group, true, recovery->report);
+}
+
+static int repair_recovery_exports(void *user)
+{
+    recovery_t *recovery = user;
+    NMO_RETURN_IF_ERROR(nmf_group_lock(NULL, recovery->group, recovery->locks, recovery->report));
+    NMO_RETURN_IF_ERROR(nmf_group_recheck(recovery->group, recovery->report));
+    return nmf_group_export(recovery->group, recovery->hook, recovery->user, recovery->report);
+}
+
+nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
+                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user)
+{
+    nmf_report_t local = {0};
+    nmf_report_t *r = report ? report : &local;
+    memset(r, 0, sizeof(*r));
+    if (!ctx || !path)
+        return NMO_ERR_INVALID_ARGUMENT;
+    if (!nmo_platform_durable_groups_supported())
+        return nmf_error(
+            r, NMO_ERR_NOT_SUPPORTED,
+            "E_FLOW_CAPABILITY: durable recovery requires the certified POSIX adapter");
+    nmf_group_t g = {0};
+    nmf_group_locks_t locks = {0};
+    declaration_t d = {0};
+    nmf_report_t evidence = {0};
+    nmo_status_t status = nmf_group_open(path, false, &g, r);
+    if (status != NMO_OK)
+        goto done;
+    if (!g.present) {
+        status = map_error(r, "no committed generation to recover");
+        goto done;
+    }
+    status = map_is_v2(&g) ? nmf_catalog_validate(ctx, &g, &evidence)
+                           : validate(ctx, &g, &d, &evidence);
+    if (status != NMO_OK) {
+        *r = evidence;
+        goto done;
+    }
+    unchanged(r, &evidence);
+    r->artifact_committed = true;
+    r->committed_export_pending = nmf_group_exports_pending(&g);
+    memcpy(r->generation, g.generation, 65);
+    recovery_t recovery = {.group = &g, .locks = &locks, .hook = hook, .user = user, .report = r};
+    status = (nmo_status_t)nmf_repair_exports(&recovery, dry, verify_recovery_exports,
+                                               repair_recovery_exports);
+    if (status != NMO_OK && r->committed_export_pending && !r->detail[0])
+        nmf_error(r, status, "E_FLOW_EXPORT: committed_export_pending generation=%s",
+                   g.generation);
+done:
+    if (status != NMO_OK && !r->detail[0])
+        nmf_error(r, status, "E_FLOW_RECOVER: %s", nmo_error_string(status));
+    decl_dispose(&d);
+    nmf_group_unlock(&locks);
+    nmf_group_dispose(&g);
+    return status;
+}
+nmo_status_t nmf_libnmo_recover(nmo_context_t *ctx, const char *path, bool dry, nmf_report_t *r)
+{
+    return nmf_managed_recover(ctx, path, dry, r, NULL, NULL);
+}

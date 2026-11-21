@@ -1,4 +1,4 @@
-#include <nemoflow/core.h>
+#include <nmf/core.h>
 
 #include <stdint.h>
 #include <stdio.h>
@@ -43,18 +43,18 @@ int main(int argc, char **argv)
     }
 
     /* The core resolves paths relative to a virtual source root. */
-    const nemoflow_source_t source = {.path = "main.nmf", .text = text, .size = size};
-    nemoflow_program_t *program = NULL;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_analyze(&source, 1, &program, &diagnostic);
+    const nmf_source_t source = {.path = "main.nmf", .text = text, .size = size};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_analyze(&source, 1, &program, &diagnostic);
     free(text);
-    if (status != NEMOFLOW_OK) {
+    if (status != NMF_OK) {
         fprintf(stderr, "%s:%zu:%zu: %s\n", argv[1], diagnostic.line, diagnostic.column,
                 diagnostic.detail[0] ? diagnostic.detail : "Analysis failed");
         return EXIT_FAILURE;
     }
 
-    printf("%s: checked behaviors: %zu\n", argv[1], nemoflow_program_behavior_count(program));
-    nemoflow_program_destroy(program);
+    printf("%s: checked behaviors: %zu\n", argv[1], nmf_program_behavior_count(program));
+    nmf_program_destroy(program);
     return EXIT_SUCCESS;
 }

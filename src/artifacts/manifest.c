@@ -4,22 +4,22 @@
 
 static const char *const region_kinds[] = {
     [1] = "bridge.v1", [2] = "regions.v2", [3] = "regions.v3", [4] = "regions.v4",
-    [5] = "regions.v5", [FLOW_NATIVE_RTL_LEDGER] = "regions.v28",
-    [FLOW_NATIVE_QUEUED_LEDGER] = "regions.v29",
-    [FLOW_NATIVE_FRAME_LEDGER] = "regions.v30",
-    [FLOW_NATIVE_TIME_LEDGER] = "regions.v31",
-    [FLOW_NATIVE_RECEPTION_LEDGER] = "regions.v32",
-    [FLOW_NATIVE_FSM_LEDGER] = "regions.v33",
-    [FLOW_NATIVE_EDGE_LEDGER] = "regions.v34",
-    [FLOW_NATIVE_ANY_LEDGER] = "regions.v35",
+    [5] = "regions.v5", [NMF_NATIVE_RTL_LEDGER] = "regions.v28",
+    [NMF_NATIVE_QUEUED_LEDGER] = "regions.v29",
+    [NMF_NATIVE_FRAME_LEDGER] = "regions.v30",
+    [NMF_NATIVE_TIME_LEDGER] = "regions.v31",
+    [NMF_NATIVE_RECEPTION_LEDGER] = "regions.v32",
+    [NMF_NATIVE_FSM_LEDGER] = "regions.v33",
+    [NMF_NATIVE_EDGE_LEDGER] = "regions.v34",
+    [NMF_NATIVE_ANY_LEDGER] = "regions.v35",
 };
 
-const char *flow_region_kind(unsigned protocol)
+const char *nmf_region_kind(unsigned protocol)
 {
     return protocol < sizeof(region_kinds) / sizeof(*region_kinds) ? region_kinds[protocol] : NULL;
 }
 
-unsigned flow_region_protocol(const char *kind)
+unsigned nmf_region_protocol(const char *kind)
 {
     if (kind)
         for (unsigned i = 1; i < sizeof(region_kinds) / sizeof(*region_kinds); ++i)
@@ -28,14 +28,14 @@ unsigned flow_region_protocol(const char *kind)
     return 0;
 }
 
-const char *const flow_artifact_roles[FLOW_ARTIFACT_COUNT] = {"graph", "map", "origin", "patch"};
+const char *const nmf_artifact_roles[NMF_ARTIFACT_COUNT] = {"graph", "map", "origin", "patch"};
 
 static yyjson_mut_val *nullable(yyjson_mut_doc *doc, const char *text)
 {
     return text && *text ? yyjson_mut_strcpy(doc, text) : yyjson_mut_null(doc);
 }
 
-yyjson_mut_doc *flow_manifest_encode(const flow_manifest_record_t *record)
+yyjson_mut_doc *nmf_manifest_encode(const nmf_manifest_record_t *record)
 {
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     if (!doc)
@@ -44,7 +44,7 @@ yyjson_mut_doc *flow_manifest_encode(const flow_manifest_record_t *record)
     yyjson_mut_val *artifacts = yyjson_mut_obj(doc);
     yyjson_mut_val *exports = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
-    bool ok = yyjson_mut_obj_add_uint(doc, root, "schema", record->count > FLOW_PATCH ? 2 : 1) &&
+    bool ok = yyjson_mut_obj_add_uint(doc, root, "schema", record->count > NMF_PATCH ? 2 : 1) &&
               yyjson_mut_obj_add_str(doc, root, "state", "committed") &&
               yyjson_mut_obj_add_strcpy(doc, root, "generation", record->generation) &&
               yyjson_mut_obj_add_strcpy(doc, root, "logical_name", record->name) &&
@@ -57,8 +57,8 @@ yyjson_mut_doc *flow_manifest_encode(const flow_manifest_record_t *record)
               yyjson_mut_obj_add_val(doc, root, "artifacts", artifacts) &&
               yyjson_mut_obj_add_val(doc, root, "exports", exports);
     for (size_t i = 0; ok && i < record->count; ++i) {
-        const flow_manifest_artifact_t *file = &record->artifacts[i];
-        const char *role = flow_artifact_roles[i];
+        const nmf_manifest_artifact_t *file = &record->artifacts[i];
+        const char *role = nmf_artifact_roles[i];
         yyjson_mut_val *artifact = yyjson_mut_obj(doc);
         ok = artifact && yyjson_mut_obj_add_strcpy(doc, artifact, "path", file->relative_path) &&
              yyjson_mut_obj_add_uint(doc, artifact, "length", file->length) &&

@@ -1,4 +1,4 @@
-#include "nemoflow/core.h"
+#include "nmf/core.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,11 +18,11 @@ static void rejects_syntax(const char *text, const char *message)
 {
     char *out = NULL;
     size_t size = 0;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_format(text, strlen(text), &out, &size, &diagnostic);
-    if (status != NEMOFLOW_INVALID_SOURCE || !strstr(diagnostic.detail, message))
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_format(text, strlen(text), &out, &size, &diagnostic);
+    if (status != NMF_INVALID_SOURCE || !strstr(diagnostic.detail, message))
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
-    REQUIRE(status == NEMOFLOW_INVALID_SOURCE && !out && size == 0);
+    REQUIRE(status == NMF_INVALID_SOURCE && !out && size == 0);
     REQUIRE(strstr(diagnostic.detail, message));
 }
 
@@ -31,17 +31,17 @@ static void parses_and_formats(void)
     const char source[] = "complete script Plain on none { in Run: pulse; out Done: pulse; }";
     char *first = NULL, *second = NULL;
     size_t first_size = 0, second_size = 0;
-    nemoflow_diagnostic_t diagnostic;
-    REQUIRE(nemoflow_format(source, sizeof(source) - 1, &first, &first_size, &diagnostic)
-            == NEMOFLOW_OK);
-    REQUIRE(nemoflow_format(first, first_size, &second, &second_size, NULL) == NEMOFLOW_OK);
+    nmf_diagnostic_t diagnostic;
+    REQUIRE(nmf_format(source, sizeof(source) - 1, &first, &first_size, &diagnostic)
+            == NMF_OK);
+    REQUIRE(nmf_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
     REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
-    nemoflow_text_free(second);
-    nemoflow_text_free(first);
+    nmf_text_free(second);
+    nmf_text_free(first);
 
     const char broken[] = "// header\n/* still open";
-    REQUIRE(nemoflow_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
-            == NEMOFLOW_INVALID_SOURCE);
+    REQUIRE(nmf_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
+            == NMF_INVALID_SOURCE);
     REQUIRE(!first && first_size == 0 && diagnostic.line == 2 && diagnostic.column == 1);
     REQUIRE(strstr(diagnostic.detail, "E_FLOW_SYNTAX 2:1: Unterminated comment"));
 
@@ -49,15 +49,15 @@ static void parses_and_formats(void)
         "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
         " ref dst: graph = path(\"Target\");"
         " graph bridge { node relay: Nop exact { in Activate: pulse; } } }";
-    REQUIRE(nemoflow_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
-            == NEMOFLOW_OK);
+    REQUIRE(nmf_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
+            == NMF_OK);
     REQUIRE(strstr(first, "ref src: node<Nop> = path(\"Source\");"));
     REQUIRE(strstr(first, "ref dst: graph = path(\"Target\");"));
     REQUIRE(strstr(first, "node relay: Nop exact {"));
-    REQUIRE(nemoflow_format(first, first_size, &second, &second_size, NULL) == NEMOFLOW_OK);
+    REQUIRE(nmf_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
     REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
-    nemoflow_text_free(second);
-    nemoflow_text_free(first);
+    nmf_text_free(second);
+    nmf_text_free(first);
 
     rejects_syntax("overlay Probe on script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
                    "ref name: kind = selector;");
@@ -89,45 +89,45 @@ static void expands_imported_templates(void)
         "    reg score: int = 0; lifecycle { start: Start; stop: Stop; }\n"
         "    on run(Run) { score += 1; emit Done; }\n"
         "}\n";
-    const nemoflow_source_t sources[] = {
+    const nmf_source_t sources[] = {
         SOURCE("example/main.nmf", entry),
         SOURCE("example/lib/wrapper.nmf", wrapper),
         SOURCE("example/worker parts.nmf", worker),
     };
-    nemoflow_program_t *program = NULL;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_analyze(sources, 3, &program, &diagnostic);
-    if (status != NEMOFLOW_OK)
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_analyze(sources, 3, &program, &diagnostic);
+    if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
-    REQUIRE(status == NEMOFLOW_OK && program);
+    REQUIRE(status == NMF_OK && program);
     /* The owned IR and syntax must outlive the input buffers. */
     memset(entry, 0, sizeof(entry));
     memset(wrapper, 0, sizeof(wrapper));
     memset(worker, 0, sizeof(worker));
-    REQUIRE(nemoflow_program_behavior_count(program) == 2);
-    nemoflow_behavior_info_t first, second;
-    REQUIRE(nemoflow_program_behavior(program, 0, &first));
-    REQUIRE(nemoflow_program_behavior(program, 1, &second));
-    REQUIRE(!nemoflow_program_behavior(program, 2, &second));
+    REQUIRE(nmf_program_behavior_count(program) == 2);
+    nmf_behavior_info_t first, second;
+    REQUIRE(nmf_program_behavior(program, 0, &first));
+    REQUIRE(nmf_program_behavior(program, 1, &second));
+    REQUIRE(!nmf_program_behavior(program, 2, &second));
     REQUIRE(!strcmp(first.name, "bank[0].worker"));
     REQUIRE(!strcmp(second.name, "bank[1].worker"));
     REQUIRE(first.inputs == 3 && first.outputs == 1 && first.registers == 1 &&
             first.handlers == 1 && first.statements == 2);
     char *expanded = NULL;
-    REQUIRE(nemoflow_program_print(program, &expanded, NULL) == NEMOFLOW_OK);
+    REQUIRE(nmf_program_print(program, &expanded, NULL) == NMF_OK);
     REQUIRE(strstr(expanded, "bank[1].worker"));
     REQUIRE(strstr(expanded, "virtools.\"Wait Message\""));
     REQUIRE(!strstr(expanded, "generate") && !strstr(expanded, "import "));
-    nemoflow_text_free(expanded);
-    nemoflow_program_destroy(program);
+    nmf_text_free(expanded);
+    nmf_program_destroy(program);
 }
 
-static void rejects(const char *text, nemoflow_status_t expected, const char *message)
+static void rejects(const char *text, nmf_status_t expected, const char *message)
 {
-    const nemoflow_source_t sources[] = {{"main.nmf", text, strlen(text)}};
-    nemoflow_program_t *program = NULL;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_analyze(sources, 1, &program, &diagnostic);
+    const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
     if (status != expected || !strstr(diagnostic.detail, message))
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
     REQUIRE(status == expected && diagnostic.status == status && !program);
@@ -136,35 +136,35 @@ static void rejects(const char *text, nemoflow_status_t expected, const char *me
 
 static void checks_types_and_bounds(void)
 {
-    rejects("import \"missing.nmf\" as library;\n", NEMOFLOW_SOURCE_UNAVAILABLE,
+    rejects("import \"missing.nmf\" as library;\n", NMF_SOURCE_UNAVAILABLE,
             "source unavailable");
-    rejects("import \"main.nmf\" as again;\n", NEMOFLOW_INVALID_SOURCE, "cyclic import");
-    rejects("import \"../outside.nmf\" as library;\n", NEMOFLOW_INVALID_ARGUMENT,
+    rejects("import \"main.nmf\" as again;\n", NMF_INVALID_SOURCE, "cyclic import");
+    rejects("import \"../outside.nmf\" as library;\n", NMF_INVALID_ARGUMENT,
             "inside the entry directory");
     rejects("module Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
             "complete script Invalid on none = Chain(count: true);",
-            NEMOFLOW_INVALID_SOURCE, "E_FLOW_STATIC 2:41: Parameter 'count' of module 'Chain' must be int");
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:41: Parameter 'count' of module 'Chain' must be int");
     rejects("complete script Invalid on none {\n"
             " in Work: pulse; reg score: int = 0;\n"
             " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
             " on work(Work) { score = false; }\n"
-            "}", NEMOFLOW_INVALID_SOURCE, "E_FLOW_RTL");
+            "}", NMF_INVALID_SOURCE, "E_FLOW_RTL");
     rejects("complete script Invalid on none {\n"
             " in Work: pulse; out Done: pulse;\n"
             " on work(Work) { for i in 0..1000 { emit Done; } }\n"
-            "}", NEMOFLOW_INVALID_SOURCE, "range");
+            "}", NMF_INVALID_SOURCE, "range");
 }
 
 static void accepts(const char *text)
 {
-    const nemoflow_source_t sources[] = {{"main.nmf", text, strlen(text)}};
-    nemoflow_program_t *program = NULL;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_analyze(sources, 1, &program, &diagnostic);
-    if (status != NEMOFLOW_OK)
+    const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
+    if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
-    REQUIRE(status == NEMOFLOW_OK && program);
-    nemoflow_program_destroy(program);
+    REQUIRE(status == NMF_OK && program);
+    nmf_program_destroy(program);
 }
 
 #define LIFECYCLE " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
@@ -179,7 +179,7 @@ static void checks_conflicts(void)
             SCRIPT(" in A: pulse; in B: pulse; out Done: pulse;\n"
                    " on first(A) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
                    " on second(B) { let _ = write(Energy[1].Points, 5); }\n"),
-            NEMOFLOW_INVALID_SOURCE,
+            NMF_INVALID_SOURCE,
             CONFLICT("6:17", "first and second access array column Energy.Points"));
     accepts("extern array Energy { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A: pulse; in B: pulse; in C: pulse; out Done: pulse;\n"
@@ -192,7 +192,7 @@ static void checks_conflicts(void)
             SCRIPT(" in A: pulse; in B: pulse; node shake: Translate;\n"
                    " on look(A) { let position = GetPosition(trap); }\n"
                    " on move(B) { call shake(target: same, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("7:15", "look and move access entity Trap_01"));
+            NMF_INVALID_SOURCE, CONFLICT("7:15", "look and move access entity Trap_01"));
     accepts("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object other: Entity3D = object(\"Trap_02\");\n"
             SCRIPT(" in A: pulse; in B: pulse; in C: pulse; node shake: Translate;\n"
@@ -207,15 +207,15 @@ static void checks_conflicts(void)
                    " }\n"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
                    " fsm Mode(initial: One) { state One { on a(A) { n = 1; } on b(B) { n = 2; } } }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("4:68", "a and b access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("4:68", "a and b access register n"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
                    " fsm Mode(initial: One) { state One { on a(A) { n = 1; } } }\n"
                    " fsm Gear(initial: Up) { state Up { on b(B) { n = 2; } } }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("5:47", "a and b access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("5:47", "a and b access register n"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
                    " on top(A) { n = 3; }\n"
                    " fsm Mode(initial: One) { state One { on b(B) { let seen = n; } } }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("5:60", "top and b access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("5:60", "top and b access register n"));
     /* A transition runs the exit and enter blocks inside the handler that
      * asked for it; the blocks are not handlers of their own. */
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
@@ -224,14 +224,14 @@ static void checks_conflicts(void)
                    "  state One { on go(B) { goto Two; } }\n"
                    "  state Two { enter { n = 2; } }\n"
                    " }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("7:23", "top and go access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("7:23", "top and go access register n"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
                    " on top(A) { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
                    "  state One { exit { n = 1; } on go(B) { goto Two; } }\n"
                    "  state Two { }\n"
                    " }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("6:22", "top and go access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("6:22", "top and go access register n"));
     accepts(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg n: int = 0; reg m: int = 0;\n"
                    " on top(A) { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
@@ -257,21 +257,21 @@ static void checks_conflicts(void)
                    " on other(B) {\n"
                    "  case (1) { 1: { n = 5; } default: { emit Done; } }\n"
                    " }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("6:19", "work and other access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("6:19", "work and other access register n"));
     /* Arming reads the duration; a local the callback uses was read where it
      * was bound; the callback is a handler of its own. */
     rejects(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg wait: time = 10ms;\n"
                    " on arm(A) { after later(wait) { emit Done; } }\n"
                    " on set(B) { wait = 20ms; }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register wait"));
+            NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register wait"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
                    " on arm(A) { let saved = n; after later(frames(1)) { m = saved; } }\n"
                    " on set(B) { n = 1; }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register n"));
     rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
                    " on arm(A) { after later(frames(1)) { m = 1; } }\n"
                    " on set(B) { m = 2; }\n"),
-            NEMOFLOW_INVALID_SOURCE, CONFLICT("4:39", "set and later access register m"));
+            NMF_INVALID_SOURCE, CONFLICT("4:39", "set and later access register m"));
 }
 
 static void checks_effects(void)
@@ -281,13 +281,13 @@ static void checks_effects(void)
             " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
             " on work(Work) { score += 1; }\n"
             " on sample(change(score)) { let snapshot = score; emit Done; }\n"
-            "}", NEMOFLOW_INVALID_SOURCE, "work and sample access register score");
+            "}", NMF_INVALID_SOURCE, "work and sample access register score");
     rejects("complete script Conflict on none {\n"
             " in Start: pulse; in Stop: pulse; in Work: pulse; reg score: int = 0;\n"
             " lifecycle { start: Start; stop: Stop; }\n"
             " on boot(lifecycle.start) { after pending(frames(2)) { score = 3; } }\n"
             " on read(Work) { let snapshot = score; }\n"
-            "}", NEMOFLOW_INVALID_SOURCE, "read and pending access register score");
+            "}", NMF_INVALID_SOURCE, "read and pending access register score");
     const char valid[] =
         "complete script Safe on none {\n"
         " in Work: pulse; in Trigger: pulse; out Done: pulse; reg score: int = 0;\n"
@@ -296,14 +296,14 @@ static void checks_effects(void)
         " on sample(change(score)) { emit Done; }\n"
         " on notify(Trigger) { if (false) { let unused = score; } emit Done; }\n"
         "}";
-    const nemoflow_source_t sources[] = {SOURCE("main.nmf", valid)};
-    nemoflow_program_t *program = NULL;
-    nemoflow_diagnostic_t diagnostic;
-    nemoflow_status_t status = nemoflow_analyze(sources, 1, &program, &diagnostic);
-    if (status != NEMOFLOW_OK)
+    const nmf_source_t sources[] = {SOURCE("main.nmf", valid)};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
+    if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
-    REQUIRE(status == NEMOFLOW_OK && nemoflow_program_behavior_count(program) == 1);
-    nemoflow_program_destroy(program);
+    REQUIRE(status == NMF_OK && nmf_program_behavior_count(program) == 1);
+    nmf_program_destroy(program);
 }
 
 int main(int argc, char **argv)

@@ -11,7 +11,7 @@
 
 /* ---- Trace ------------------------------------------------------------- */
 
-void flow_runtime_note(flow_interpreter_t *in, const char *format, ...)
+void nmf_runtime_note(nmf_interpreter_t *in, const char *format, ...)
 {
     va_list args, copy;
     va_start(args, format);
@@ -22,27 +22,27 @@ void flow_runtime_note(flow_interpreter_t *in, const char *format, ...)
     if (text) {
         vsnprintf(text, (size_t)n + 1, format, args);
         text[n] = '\n';
-        flow_append(in->trace, text, (size_t)n + 1);
+        nmf_append(in->trace, text, (size_t)n + 1);
     } else
         in->memory_failed = true;
     va_end(args);
     free(text);
 }
-#define note flow_runtime_note
+#define note nmf_runtime_note
 
 /* A value as trace text. */
-static const char *shown(flow_type_t type, const int32_t *words, char buffer[96])
+static const char *shown(nmf_type_t type, const int32_t *words, char buffer[96])
 {
     switch (type) {
-    case FLOW_TYPE_BOOL:
+    case NMF_TYPE_BOOL:
         snprintf(buffer, 96, "%s", words[0] ? "true" : "false");
         break;
-    case FLOW_TYPE_TIME:
-        snprintf(buffer, 96, "%.9gms", (double)flow_word_float(words[0]));
+    case NMF_TYPE_TIME:
+        snprintf(buffer, 96, "%.9gms", (double)nmf_word_float(words[0]));
         break;
-    case FLOW_TYPE_VEC3:
-        snprintf(buffer, 96, "vec3(%.9g, %.9g, %.9g)", (double)flow_word_float(words[0]),
-                 (double)flow_word_float(words[1]), (double)flow_word_float(words[2]));
+    case NMF_TYPE_VEC3:
+        snprintf(buffer, 96, "vec3(%.9g, %.9g, %.9g)", (double)nmf_word_float(words[0]),
+                 (double)nmf_word_float(words[1]), (double)nmf_word_float(words[2]));
         break;
     default:
         snprintf(buffer, 96, "%d", words[0]);
@@ -50,61 +50,61 @@ static const char *shown(flow_type_t type, const int32_t *words, char buffer[96]
     }
     return buffer;
 }
-static void fault(flow_interpreter_t *in)
+static void fault(nmf_interpreter_t *in)
 {
     in->fault = true;
     note(in, "fault");
 }
 /* Text for a state is "Machine.State". */
-static void state_event(flow_interpreter_t *in, const char *what, unsigned state)
+static void state_event(nmf_interpreter_t *in, const char *what, unsigned state)
 {
-    const flow_state_t *s = &in->b->states[state - 1];
+    const nmf_state_t *s = &in->b->states[state - 1];
     note(in, "%s %s.%s", what, in->b->machines[s->machine].name.data, s->name.data);
 }
 
 /* ---- Effects ----------------------------------------------------------- */
 
-void flow_runtime_store(flow_interpreter_t *in, unsigned reg, const int32_t *words)
+void nmf_runtime_store(nmf_interpreter_t *in, unsigned reg, const int32_t *words)
 {
-    const flow_register_t *r = &in->b->registers[reg];
+    const nmf_register_t *r = &in->b->registers[reg];
     char text[96];
-    memcpy(in->registers[reg], words, flow_type_width(r->type) * sizeof(*words));
+    memcpy(in->registers[reg], words, nmf_type_width(r->type) * sizeof(*words));
     note(in, "write %s = %s", r->name.data, shown(r->type, words, text));
 }
 
-void flow_runtime_emit(flow_interpreter_t *in, unsigned output)
+void nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)
 {
     in->pulses++;
     note(in, "emit %s", in->b->outputs[output].name.data);
 }
 
-bool flow_runtime_position(flow_interpreter_t *in, unsigned entity, int32_t words[3])
+bool nmf_runtime_position(nmf_interpreter_t *in, unsigned entity, int32_t words[3])
 {
     const char *object = in->b->entities[entity].object.data;
     float position[3];
     char text[96];
-    if (!flow_world_position(in->world, entity, position)) {
+    if (!nmf_world_position(in->world, entity, position)) {
         note(in, "lost %s", object);
         return false;
     }
     for (unsigned i = 0; i < 3; i++)
-        words[i] = flow_float_word(position[i]);
-    note(in, "position %s -> %s", object, shown(FLOW_TYPE_VEC3, words, text));
+        words[i] = nmf_float_word(position[i]);
+    note(in, "position %s -> %s", object, shown(NMF_TYPE_VEC3, words, text));
     return true;
 }
 
-bool flow_runtime_cell(flow_interpreter_t *in, unsigned column, int32_t row, const int32_t *value,
+bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const int32_t *value,
                        unsigned slot)
 {
-    const flow_column_t *name = &in->b->columns[column];
+    const nmf_column_t *name = &in->b->columns[column];
     int32_t read = 0;
-    flow_cell_result_t result = value ? flow_world_write(in->world, column, row, *value)
-                                      : flow_world_read(in->world, column, row, &read);
-    if (result == FLOW_CELL_LOST) {
+    nmf_cell_result_t result = value ? nmf_world_write(in->world, column, row, *value)
+                                      : nmf_world_read(in->world, column, row, &read);
+    if (result == NMF_CELL_LOST) {
         note(in, "lost %s", name->array.data);
         return false;
     }
-    bool found = result == FLOW_CELL_OK;
+    bool found = result == NMF_CELL_OK;
     in->cells[slot] = !found;
     if (value)
         note(in, "store %s.%s[%d] = %d -> %s", name->array.data, name->column.data, row, *value,
@@ -117,11 +117,11 @@ bool flow_runtime_cell(flow_interpreter_t *in, unsigned column, int32_t row, con
     return true;
 }
 
-bool flow_runtime_call(flow_interpreter_t *in, unsigned index, unsigned entity,
+bool nmf_runtime_call(nmf_interpreter_t *in, unsigned index, unsigned entity,
                        const int32_t *vector)
 {
-    const flow_instance_t *instance = &in->b->instances[index];
-    if (instance->kind == FLOW_INSTANCE_NOP) {
+    const nmf_instance_t *instance = &in->b->instances[index];
+    if (instance->kind == NMF_INSTANCE_NOP) {
         note(in, "call %s", instance->name.data);
         return true;
     }
@@ -129,28 +129,28 @@ bool flow_runtime_call(flow_interpreter_t *in, unsigned index, unsigned entity,
     char text[96];
     const char *object = in->b->entities[entity].object.data;
     for (unsigned i = 0; i < 3; i++)
-        amount[i] = flow_word_float(vector[i]);
-    if (!flow_world_move(in->world, entity, instance->kind == FLOW_INSTANCE_TRANSLATE, amount)) {
+        amount[i] = nmf_word_float(vector[i]);
+    if (!nmf_world_move(in->world, entity, instance->kind == NMF_INSTANCE_TRANSLATE, amount)) {
         note(in, "lost %s", object);
         return false;
     }
-    note(in, "call %s(%s, %s)", instance->name.data, object, shown(FLOW_TYPE_VEC3, vector, text));
+    note(in, "call %s(%s, %s)", instance->name.data, object, shown(NMF_TYPE_VEC3, vector, text));
     return true;
 }
 
-bool flow_runtime_schedule(flow_interpreter_t *in, unsigned index, int32_t word)
+bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
 {
-    const flow_timer_slot_t *timer = &in->b->timers[index];
-    flow_timer_state_t next = in->timers[index];
+    const nmf_timer_slot_t *timer = &in->b->timers[index];
+    nmf_timer_state_t next = in->timers[index];
     /* The old registration stays until every part of the new one succeeded. */
-    if (timer->clock != FLOW_CLOCK_FRAMES) {
-        double duration = flow_word_float(word);
+    if (timer->clock != NMF_CLOCK_FRAMES) {
+        double duration = nmf_word_float(word);
         if (!isfinite(duration) || duration < 0)
             return false;
-        if (timer->clock == FLOW_CLOCK_WALL) {
+        if (timer->clock == NMF_CLOCK_WALL) {
             double nanoseconds = ceil(duration * 1000000.0);
             uint64_t now;
-            if (nanoseconds >= 0x1p64 || !flow_world_sample_wall(in->world, &now))
+            if (nanoseconds >= 0x1p64 || !nmf_world_sample_wall(in->world, &now))
                 return false;
             uint64_t delay = (uint64_t)nanoseconds;
             next.reachable = delay <= UINT64_MAX - now;
@@ -171,14 +171,14 @@ bool flow_runtime_schedule(flow_interpreter_t *in, unsigned index, int32_t word)
     return true;
 }
 
-void flow_runtime_cancel(flow_interpreter_t *in, unsigned timer)
+void nmf_runtime_cancel(nmf_interpreter_t *in, unsigned timer)
 {
     if (in->timers[timer].generation)
         note(in, "cancel %s", in->b->timers[timer].name.data);
     in->timers[timer].generation = 0;
 }
 
-void flow_runtime_forget(flow_interpreter_t *in, unsigned owner)
+void nmf_runtime_forget(nmf_interpreter_t *in, unsigned owner)
 {
     for (size_t i = 0; i < in->b->reaction_count; i++)
         if (in->b->reactions[i].owner == owner) {
@@ -193,35 +193,35 @@ void flow_runtime_forget(flow_interpreter_t *in, unsigned owner)
 /* ---- Scopes, states and reactions -------------------------------------- */
 
 /* A scope that is not current belongs to no entry. */
-static void retire(flow_interpreter_t *in, unsigned owner)
+static void retire(nmf_interpreter_t *in, unsigned owner)
 {
     in->scopes[owner].epoch = 0;
     in->scopes[owner].frame_sampled = false;
 }
-static void close_activation(flow_interpreter_t *in)
+static void close_activation(nmf_interpreter_t *in)
 {
     for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
-        flow_runtime_forget(in, owner);
+        nmf_runtime_forget(in, owner);
         retire(in, owner);
     }
     memset(in->current, 0, in->b->machine_count * sizeof(*in->current));
     in->active = false;
 }
-static bool edge(flow_trigger_t trigger)
+static bool edge(nmf_trigger_t trigger)
 {
-    return trigger == FLOW_TRIGGER_RISE || trigger == FLOW_TRIGGER_FALL ||
-           trigger == FLOW_TRIGGER_CHANGE;
+    return trigger == NMF_TRIGGER_RISE || trigger == NMF_TRIGGER_FALL ||
+           trigger == NMF_TRIGGER_CHANGE;
 }
 /* A scope becomes current. Its edges were just sampled, so they are not
  * sampled again in this frame. */
-static bool arrive(flow_interpreter_t *in, unsigned owner)
+static bool arrive(nmf_interpreter_t *in, unsigned owner)
 {
     if (!in->engine->arrive(in, owner))
         return false;
     in->scopes[owner].edge_frame = in->visit_frame;
     return true;
 }
-static bool enter(flow_interpreter_t *in, unsigned state)
+static bool enter(nmf_interpreter_t *in, unsigned state)
 {
     in->current[in->b->states[state - 1].machine] = state;
     in->scopes[state].epoch = ++in->activation;
@@ -229,14 +229,14 @@ static bool enter(flow_interpreter_t *in, unsigned state)
     return arrive(in, state);
 }
 /* A reaction is admitted when its scope was current as the access began. */
-static bool admitted(const flow_interpreter_t *in, unsigned owner)
+static bool admitted(const nmf_interpreter_t *in, unsigned owner)
 {
     return in->active && (!owner || (in->scopes[owner].visit_epoch &&
                                      in->scopes[owner].visit_epoch == in->scopes[owner].epoch));
 }
 
 /* Run one handler or callback, then the transition it asked for. */
-static void react(flow_interpreter_t *in, unsigned owner, bool timer, size_t index)
+static void react(nmf_interpreter_t *in, unsigned owner, bool timer, size_t index)
 {
     in->destination = 0;
     if (!(timer ? in->engine->callback(in, (unsigned)index)
@@ -255,9 +255,9 @@ static void react(flow_interpreter_t *in, unsigned owner, bool timer, size_t ind
     }
 }
 
-static void lifecycle(flow_interpreter_t *in, bool stop)
+static void lifecycle(nmf_interpreter_t *in, bool stop)
 {
-    const flow_behavior_t *b = in->b;
+    const nmf_behavior_t *b = in->b;
     bool was_active = in->active, ok = true;
     unsigned leaving[64];
     size_t machines = b->machine_count < 64 ? b->machine_count : 64;
@@ -284,16 +284,16 @@ static void lifecycle(flow_interpreter_t *in, bool stop)
     }
 }
 
-static void joins(flow_interpreter_t *in, uint32_t pulses)
+static void joins(nmf_interpreter_t *in, uint32_t pulses)
 {
     for (size_t i = 0; i < in->b->reaction_count; i++) {
-        const flow_reaction_t *r = &in->b->reactions[i];
+        const nmf_reaction_t *r = &in->b->reactions[i];
         if (!admitted(in, r->owner))
             continue;
-        if (r->trigger == FLOW_TRIGGER_ANY) {
+        if (r->trigger == NMF_TRIGGER_ANY) {
             if (pulses & r->inputs)
                 react(in, r->owner, false, i);
-        } else if (r->trigger == FLOW_TRIGGER_ALL) {
+        } else if (r->trigger == NMF_TRIGGER_ALL) {
             in->reactions[i].joined |= pulses & r->inputs;
             if (in->reactions[i].joined == r->inputs) {
                 in->reactions[i].joined = 0;
@@ -305,7 +305,7 @@ static void joins(flow_interpreter_t *in, uint32_t pulses)
 
 /* Deliveries are handled in the order they arrived; one delivery wakes its
  * subscriptions in declaration order. Each waits again before it runs. */
-static void messages(flow_interpreter_t *in)
+static void messages(nmf_interpreter_t *in)
 {
     for (;;) {
         size_t next = in->b->reaction_count;
@@ -316,7 +316,7 @@ static void messages(flow_interpreter_t *in)
                 next = i;
         if (next == in->b->reaction_count)
             return;
-        const flow_reaction_t *r = &in->b->reactions[next];
+        const nmf_reaction_t *r = &in->b->reactions[next];
         in->reactions[next].ready = false;
         in->reactions[next].waiting = true;
         note(in, "message %s", r->message.data);
@@ -324,11 +324,11 @@ static void messages(flow_interpreter_t *in)
     }
 }
 
-static void frames(flow_interpreter_t *in, bool fresh, uint64_t frame)
+static void frames(nmf_interpreter_t *in, bool fresh, uint64_t frame)
 {
     for (size_t i = 0; i < in->b->reaction_count; i++) {
-        const flow_reaction_t *r = &in->b->reactions[i];
-        if (r->trigger != FLOW_TRIGGER_FRAME)
+        const nmf_reaction_t *r = &in->b->reactions[i];
+        if (r->trigger != NMF_TRIGGER_FRAME)
             continue;
         if (!r->owner) {
             /* The module's frame handler runs once per frame of the engine. */
@@ -345,7 +345,7 @@ static void frames(flow_interpreter_t *in, bool fresh, uint64_t frame)
 
 /* Each scope samples its edges once per frame; all samples of an access are
  * taken before any of the handlers they trigger runs. */
-static void edges(flow_interpreter_t *in)
+static void edges(nmf_interpreter_t *in)
 {
     size_t count = in->b->reaction_count;
     bool *due = calloc(count + in->b->state_count + 1, sizeof(*due));
@@ -360,7 +360,7 @@ static void edges(flow_interpreter_t *in)
             in->scopes[owner].edge_frame = in->visit_frame;
     }
     for (size_t i = 0; i < count; i++) {
-        const flow_reaction_t *r = &in->b->reactions[i];
+        const nmf_reaction_t *r = &in->b->reactions[i];
         int32_t sample;
         if (!edge(r->trigger) || !fresh[r->owner])
             continue;
@@ -369,12 +369,12 @@ static void edges(flow_interpreter_t *in)
             continue;
         }
         int32_t before = in->reactions[i].previous;
-        if (r->trigger == FLOW_TRIGGER_RISE)
+        if (r->trigger == NMF_TRIGGER_RISE)
             due[i] = !before && sample;
-        else if (r->trigger == FLOW_TRIGGER_FALL)
+        else if (r->trigger == NMF_TRIGGER_FALL)
             due[i] = before && !sample;
-        else if (r->sample->type == FLOW_TYPE_TIME)
-            due[i] = flow_word_float(before) != flow_word_float(sample);
+        else if (r->sample->type == NMF_TYPE_TIME)
+            due[i] = nmf_word_float(before) != nmf_word_float(sample);
         else
             due[i] = before != sample;
         in->reactions[i].previous = sample;
@@ -387,7 +387,7 @@ static void edges(flow_interpreter_t *in)
 
 /* The registrations that are due are fixed first. Each still has to be the
  * current registration of its timer when its turn comes. */
-static void callbacks(flow_interpreter_t *in)
+static void callbacks(nmf_interpreter_t *in)
 {
     size_t count = in->b->timer_count;
     uint64_t *selected = calloc(count ? count : 1, sizeof(*selected));
@@ -398,14 +398,14 @@ static void callbacks(flow_interpreter_t *in)
         return;
     }
     for (size_t i = 0; i < count; i++) {
-        const flow_timer_state_t *t = &in->timers[i];
+        const nmf_timer_state_t *t = &in->timers[i];
         bool due;
         if (!t->generation)
             continue;
-        if (in->b->timers[i].clock == FLOW_CLOCK_WALL) {
+        if (in->b->timers[i].clock == NMF_CLOCK_WALL) {
             if (!read_wall) {
                 read_wall = true;
-                have_wall = flow_world_sample_wall(in->world, &now);
+                have_wall = nmf_world_sample_wall(in->world, &now);
                 if (!have_wall)
                     fault(in);
             }
@@ -416,7 +416,7 @@ static void callbacks(flow_interpreter_t *in)
             selected[i] = t->generation;
     }
     for (size_t i = 0; in->active && i < count; i++) {
-        const flow_timer_slot_t *timer = &in->b->timers[i];
+        const nmf_timer_slot_t *timer = &in->b->timers[i];
         if (!selected[i] || selected[i] != in->timers[i].generation)
             continue;
         in->timers[i].generation = 0;
@@ -428,10 +428,10 @@ static void callbacks(flow_interpreter_t *in)
     free(selected);
 }
 
-flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *in, uint32_t pulses, uint64_t frame,
-                                           double delta, flow_buffer_t *trace)
+nmf_visit_result_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint64_t frame,
+                                           double delta, nmf_buffer_t *trace)
 {
-    const flow_behavior_t *b = in->b;
+    const nmf_behavior_t *b = in->b;
     bool start = b->start >= 0 && (pulses >> b->start & 1u);
     bool stop = b->stop >= 0 && (pulses >> b->stop & 1u);
     bool fresh = !in->saw_frame || frame != in->last_frame;
@@ -443,7 +443,7 @@ flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *in, uint32_t puls
     /* A behavior that keeps time takes the duration of each frame it sees. */
     if (fresh && !stop && (in->active || start))
         for (size_t i = 0; i < b->timer_count; i++)
-            if (b->timers[i].clock == FLOW_CLOCK_ACTIVITY) {
+            if (b->timers[i].clock == NMF_CLOCK_ACTIVITY) {
                 if (isfinite(delta) && delta >= 0)
                     in->delta = delta;
                 else
@@ -463,7 +463,7 @@ flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *in, uint32_t puls
             if (!start)
                 for (size_t i = 0; i < b->timer_count; i++)
                     if (in->timers[i].generation) {
-                        if (b->timers[i].clock == FLOW_CLOCK_ACTIVITY)
+                        if (b->timers[i].clock == NMF_CLOCK_ACTIVITY)
                             in->timers[i].elapsed += in->delta;
                         else if (in->timers[i].remaining)
                             in->timers[i].remaining--;
@@ -474,12 +474,12 @@ flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *in, uint32_t puls
         /* Module handlers in input order, then state handlers in input order. */
         for (size_t input = 0; input < b->input_count; input++)
             for (size_t i = 0; i < b->reaction_count; i++)
-                if (!b->reactions[i].owner && b->reactions[i].trigger == FLOW_TRIGGER_PULSE &&
+                if (!b->reactions[i].owner && b->reactions[i].trigger == NMF_TRIGGER_PULSE &&
                     (pulses & b->reactions[i].inputs & (UINT32_C(1) << input)))
                     react(in, 0, false, i);
         for (size_t input = 0; input < b->input_count; input++)
             for (size_t i = 0; i < b->reaction_count; i++)
-                if (b->reactions[i].owner && b->reactions[i].trigger == FLOW_TRIGGER_PULSE &&
+                if (b->reactions[i].owner && b->reactions[i].trigger == NMF_TRIGGER_PULSE &&
                     (pulses & b->reactions[i].inputs & (UINT32_C(1) << input)) &&
                     admitted(in, b->reactions[i].owner))
                     react(in, b->reactions[i].owner, false, i);
@@ -489,23 +489,23 @@ flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *in, uint32_t puls
         edges(in);
         callbacks(in);
     }
-    return (flow_visit_result_t){in->fault, in->pulses};
+    return (nmf_visit_result_t){in->fault, in->pulses};
 }
 
 /* ---- Surroundings ------------------------------------------------------ */
 
-static bool is(flow_text_t text, const char *name)
+static bool is(nmf_text_t text, const char *name)
 {
     return name && strlen(name) == text.size && !memcmp(text.data, name, text.size);
 }
 
 /* Whether a delivery reaches a subscription that is waiting. A subscription
  * names an entity, an object or, by default, the owner. */
-static bool reaches(const flow_interpreter_t *in, size_t reaction, const char *message,
+static bool reaches(const nmf_interpreter_t *in, size_t reaction, const char *message,
                     const char *target)
 {
-    const flow_reaction_t *r = &in->b->reactions[reaction];
-    if (r->trigger != FLOW_TRIGGER_MESSAGE || !in->reactions[reaction].waiting ||
+    const nmf_reaction_t *r = &in->b->reactions[reaction];
+    if (r->trigger != NMF_TRIGGER_MESSAGE || !in->reactions[reaction].waiting ||
         !is(r->message, message))
         return false;
     return r->entity >= 0   ? is(in->b->entities[r->entity].object, target)
@@ -513,7 +513,7 @@ static bool reaches(const flow_interpreter_t *in, size_t reaction, const char *m
                             : target == NULL;
 }
 
-void flow_interpreter_deliver(flow_interpreter_t *in, const char *message, const char *target)
+void nmf_interpreter_deliver(nmf_interpreter_t *in, const char *message, const char *target)
 {
     uint64_t order = ++in->deliveries;
     for (size_t i = 0; i < in->b->reaction_count; i++) {
@@ -525,7 +525,7 @@ void flow_interpreter_deliver(flow_interpreter_t *in, const char *message, const
     }
 }
 
-size_t flow_interpreter_awaiting(const flow_interpreter_t *in, const char *message,
+size_t nmf_interpreter_awaiting(const nmf_interpreter_t *in, const char *message,
                                  const char *target)
 {
     size_t scopes = 0;
@@ -538,29 +538,29 @@ size_t flow_interpreter_awaiting(const flow_interpreter_t *in, const char *messa
     return scopes;
 }
 
-bool flow_interpreter_pending(const flow_interpreter_t *in)
+bool nmf_interpreter_pending(const nmf_interpreter_t *in)
 {
-    const flow_behavior_t *b = in->b;
+    const nmf_behavior_t *b = in->b;
     if (!in->active)
         return false;
     for (size_t i = 0; i < b->timer_count; i++)
         if (in->timers[i].generation)
             return true;
     for (size_t i = 0; i < b->reaction_count; i++) {
-        const flow_reaction_t *r = &b->reactions[i];
+        const nmf_reaction_t *r = &b->reactions[i];
         bool current = !r->owner || in->scopes[r->owner].epoch;
-        if (current && (r->trigger == FLOW_TRIGGER_FRAME || edge(r->trigger)))
+        if (current && (r->trigger == NMF_TRIGGER_FRAME || edge(r->trigger)))
             return true;
     }
     return false;
 }
 
-bool flow_interpreter_active(const flow_interpreter_t *in)
+bool nmf_interpreter_active(const nmf_interpreter_t *in)
 {
     return in->active;
 }
 
-size_t flow_interpreter_waiting(const flow_interpreter_t *in)
+size_t nmf_interpreter_waiting(const nmf_interpreter_t *in)
 {
     size_t scopes = 0;
     for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
@@ -572,7 +572,7 @@ size_t flow_interpreter_waiting(const flow_interpreter_t *in)
     return scopes;
 }
 
-const int32_t *flow_interpreter_register(const flow_interpreter_t *in, const char *name)
+const int32_t *nmf_interpreter_register(const nmf_interpreter_t *in, const char *name)
 {
     for (size_t i = 0; i < in->b->register_count; i++)
         if (is(in->b->registers[i].name, name))
@@ -587,15 +587,15 @@ static void *zeroed(size_t count, size_t size)
     return calloc(count ? count : 1, size);
 }
 
-static flow_interpreter_t *create(const flow_behavior_t *b, const flow_steps_t *steps,
-                                  flow_world_t *world)
+static nmf_interpreter_t *create(const nmf_behavior_t *b, const nmf_steps_t *steps,
+                                  nmf_world_t *world)
 {
-    flow_interpreter_t *in = calloc(1, sizeof(*in));
+    nmf_interpreter_t *in = calloc(1, sizeof(*in));
     if (!in)
         return NULL;
     in->b = b;
     in->steps = steps;
-    in->engine = steps ? &flow_steps_engine : &flow_model_engine;
+    in->engine = steps ? &nmf_steps_engine : &nmf_model_engine;
     in->world = world;
     in->registers = zeroed(b->register_count, sizeof(*in->registers));
     in->cells = zeroed(steps ? steps->cell_count : b->local_slots, sizeof(*in->cells));
@@ -609,7 +609,7 @@ static flow_interpreter_t *create(const flow_behavior_t *b, const flow_steps_t *
     for (size_t i = 0; ok && i < b->timer_count; i++)
         ok = (in->timers[i].captures = zeroed(b->timers[i].capture_count, sizeof(int32_t))) != NULL;
     if (!ok) {
-        flow_interpreter_destroy(in);
+        nmf_interpreter_destroy(in);
         return NULL;
     }
     /* Registers hold their initial values until the first start replaces them. */
@@ -618,17 +618,17 @@ static flow_interpreter_t *create(const flow_behavior_t *b, const flow_steps_t *
     return in;
 }
 
-flow_interpreter_t *flow_interpreter_create(const flow_behavior_t *b, flow_world_t *world)
+nmf_interpreter_t *nmf_interpreter_create(const nmf_behavior_t *b, nmf_world_t *world)
 {
     return create(b, NULL, world);
 }
 
-flow_interpreter_t *flow_interpreter_create_steps(const flow_steps_t *steps, flow_world_t *world)
+nmf_interpreter_t *nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t *world)
 {
     return create(steps->model, steps, world);
 }
 
-void flow_interpreter_destroy(flow_interpreter_t *in)
+void nmf_interpreter_destroy(nmf_interpreter_t *in)
 {
     if (!in)
         return;

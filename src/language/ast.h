@@ -1,5 +1,5 @@
-#ifndef NEMOFLOW_LANGUAGE_AST_H
-#define NEMOFLOW_LANGUAGE_AST_H
+#ifndef NMF_LANGUAGE_AST_H
+#define NMF_LANGUAGE_AST_H
 
 #include "../model/arena.h"
 #include "../model/diagnostic.h"
@@ -8,56 +8,56 @@
 
 /* The syntax tree of one source file, as written. It records what the text
  * says and where; names are unresolved and nothing is expanded or typed.
- * Every node belongs to the arena of its flow_ast_t. */
+ * Every node belongs to the arena of its nmf_ast_t. */
 
-typedef struct flow_ast_expr flow_ast_expr_t;
-typedef struct flow_ast_value flow_ast_value_t;
-typedef struct flow_ast_stmt flow_ast_stmt_t;
-typedef struct flow_ast_item flow_ast_item_t;
+typedef struct nmf_ast_expr nmf_ast_expr_t;
+typedef struct nmf_ast_value nmf_ast_value_t;
+typedef struct nmf_ast_stmt nmf_ast_stmt_t;
+typedef struct nmf_ast_item nmf_ast_item_t;
 
 /* An identifier, or a quoted name that may hold any characters. */
-typedef struct flow_ast_name {
-    flow_text_t text;
+typedef struct nmf_ast_name {
+    nmf_text_t text;
     bool quoted;
-    flow_span_t span;
-} flow_ast_name_t;
+    nmf_span_t span;
+} nmf_ast_name_t;
 
 /* ---- Literal values ---------------------------------------------------- */
 
-typedef enum flow_value_kind {
-    FLOW_VALUE_NONE,
-    FLOW_VALUE_BOOL,
-    FLOW_VALUE_UNSIGNED, /* Written without a sign. */
-    FLOW_VALUE_SIGNED,   /* Written with a minus sign, including -0. */
-    FLOW_VALUE_REAL,
-    FLOW_VALUE_TIME,     /* Milliseconds. */
-    FLOW_VALUE_STRING,
-    FLOW_VALUE_BYTES,    /* Lower-case hexadecimal digits. */
-    FLOW_VALUE_GUID,     /* "xxxxxxxx-xxxxxxxx", lower case. */
-    FLOW_VALUE_ARRAY,
-    FLOW_VALUE_RECORD
-} flow_value_kind_t;
+typedef enum nmf_value_kind {
+    NMF_VALUE_NONE,
+    NMF_VALUE_BOOL,
+    NMF_VALUE_UNSIGNED, /* Written without a sign. */
+    NMF_VALUE_SIGNED,   /* Written with a minus sign, including -0. */
+    NMF_VALUE_REAL,
+    NMF_VALUE_TIME,     /* Milliseconds. */
+    NMF_VALUE_STRING,
+    NMF_VALUE_BYTES,    /* Lower-case hexadecimal digits. */
+    NMF_VALUE_GUID,     /* "xxxxxxxx-xxxxxxxx", lower case. */
+    NMF_VALUE_ARRAY,
+    NMF_VALUE_RECORD
+} nmf_value_kind_t;
 
-typedef struct flow_ast_field {
-    flow_text_t key;
-    flow_ast_value_t *value;
-} flow_ast_field_t;
+typedef struct nmf_ast_field {
+    nmf_text_t key;
+    nmf_ast_value_t *value;
+} nmf_ast_field_t;
 
-struct flow_ast_value {
-    flow_value_kind_t kind;
-    flow_span_t span;
+struct nmf_ast_value {
+    nmf_value_kind_t kind;
+    nmf_span_t span;
     union {
         bool boolean;
         uint64_t unsigned_integer;
         int64_t signed_integer;
-        double real; /* Also FLOW_VALUE_TIME. */
-        flow_text_t text; /* STRING, BYTES, GUID. */
+        double real; /* Also NMF_VALUE_TIME. */
+        nmf_text_t text; /* STRING, BYTES, GUID. */
         struct {
-            flow_ast_value_t **items;
+            nmf_ast_value_t **items;
             size_t count;
         } array;
         struct {
-            flow_ast_field_t *fields;
+            nmf_ast_field_t *fields;
             size_t count;
         } record;
     } as;
@@ -65,237 +65,237 @@ struct flow_ast_value {
 
 /* ---- Expressions ------------------------------------------------------- */
 
-typedef struct flow_ast_argument {
-    flow_ast_expr_t *key; /* NULL for a positional argument. */
-    flow_ast_expr_t *value;
-} flow_ast_argument_t;
+typedef struct nmf_ast_argument {
+    nmf_ast_expr_t *key; /* NULL for a positional argument. */
+    nmf_ast_expr_t *value;
+} nmf_ast_argument_t;
 
-typedef struct flow_ast_arguments {
-    flow_ast_argument_t *items;
+typedef struct nmf_ast_arguments {
+    nmf_ast_argument_t *items;
     size_t count;
-} flow_ast_arguments_t;
+} nmf_ast_arguments_t;
 
-typedef enum flow_postfix_kind {
-    FLOW_POSTFIX_CALL,   /* (arguments) */
-    FLOW_POSTFIX_INDEX,  /* [expression] */
-    FLOW_POSTFIX_MEMBER, /* .name */
-    FLOW_POSTFIX_PORT    /* .in[n] and the other port lanes; always last */
-} flow_postfix_kind_t;
+typedef enum nmf_postfix_kind {
+    NMF_POSTFIX_CALL,   /* (arguments) */
+    NMF_POSTFIX_INDEX,  /* [expression] */
+    NMF_POSTFIX_MEMBER, /* .name */
+    NMF_POSTFIX_PORT    /* .in[n] and the other port lanes; always last */
+} nmf_postfix_kind_t;
 
-typedef struct flow_ast_postfix {
-    flow_postfix_kind_t kind;
+typedef struct nmf_ast_postfix {
+    nmf_postfix_kind_t kind;
     union {
-        flow_ast_arguments_t call;
-        flow_ast_expr_t *index;
-        flow_ast_name_t member;
+        nmf_ast_arguments_t call;
+        nmf_ast_expr_t *index;
+        nmf_ast_name_t member;
         struct {
-            flow_ast_name_t lane;
-            flow_ast_expr_t *index;
+            nmf_ast_name_t lane;
+            nmf_ast_expr_t *index;
         } port;
     } as;
-} flow_ast_postfix_t;
+} nmf_ast_postfix_t;
 
-typedef enum flow_expr_kind {
-    FLOW_EXPR_VALUE,
-    FLOW_EXPR_LIST,        /* [a, b] */
-    FLOW_EXPR_PATH,        /* name followed by calls, members and indices */
-    FLOW_EXPR_UNARY,
-    FLOW_EXPR_BINARY,
-    FLOW_EXPR_CONDITIONAL
-} flow_expr_kind_t;
+typedef enum nmf_expr_kind {
+    NMF_EXPR_VALUE,
+    NMF_EXPR_LIST,        /* [a, b] */
+    NMF_EXPR_PATH,        /* name followed by calls, members and indices */
+    NMF_EXPR_UNARY,
+    NMF_EXPR_BINARY,
+    NMF_EXPR_CONDITIONAL
+} nmf_expr_kind_t;
 
-struct flow_ast_expr {
-    flow_expr_kind_t kind;
-    flow_span_t span;
+struct nmf_ast_expr {
+    nmf_expr_kind_t kind;
+    nmf_span_t span;
     union {
-        flow_ast_value_t *value;
+        nmf_ast_value_t *value;
         struct {
-            flow_ast_expr_t **items;
+            nmf_ast_expr_t **items;
             size_t count;
         } list;
         struct {
-            flow_ast_name_t name;
-            flow_ast_postfix_t *postfix;
+            nmf_ast_name_t name;
+            nmf_ast_postfix_t *postfix;
             size_t count;
         } path;
         struct {
             char op; /* ! + - */
-            flow_ast_expr_t *operand;
+            nmf_ast_expr_t *operand;
         } unary;
         struct {
             const char *op; /* Static spelling such as "<=". */
-            flow_ast_expr_t *left, *right;
+            nmf_ast_expr_t *left, *right;
         } binary;
         struct {
-            flow_ast_expr_t *condition, *then, *otherwise;
+            nmf_ast_expr_t *condition, *then, *otherwise;
         } conditional;
     } as;
 };
 
 /* A dotted catalog or template name. Only the last segment may be quoted. */
-typedef struct flow_ast_type_name {
-    flow_ast_name_t *segments;
+typedef struct nmf_ast_type_name {
+    nmf_ast_name_t *segments;
     size_t count; /* Zero when the declaration names no type. */
-} flow_ast_type_name_t;
+} nmf_ast_type_name_t;
 
-typedef struct flow_ast_range {
-    flow_ast_expr_t *start, *end, *step; /* step is optional */
+typedef struct nmf_ast_range {
+    nmf_ast_expr_t *start, *end, *step; /* step is optional */
     bool inclusive;
-} flow_ast_range_t;
+} nmf_ast_range_t;
 
 /* ---- Statements -------------------------------------------------------- */
 
-typedef struct flow_ast_block {
-    flow_ast_stmt_t **items;
+typedef struct nmf_ast_block {
+    nmf_ast_stmt_t **items;
     size_t count;
-} flow_ast_block_t;
+} nmf_ast_block_t;
 
-typedef struct flow_ast_case_arm {
-    flow_ast_expr_t **labels;
+typedef struct nmf_ast_case_arm {
+    nmf_ast_expr_t **labels;
     size_t label_count;
-    flow_ast_block_t body;
-} flow_ast_case_arm_t;
+    nmf_ast_block_t body;
+} nmf_ast_case_arm_t;
 
-typedef enum flow_stmt_kind {
-    FLOW_STMT_LET,
-    FLOW_STMT_ASSIGN,
-    FLOW_STMT_IF,
-    FLOW_STMT_IF_LET,
-    FLOW_STMT_UPDATE,
-    FLOW_STMT_CASE,
-    FLOW_STMT_FOR,
-    FLOW_STMT_EMIT,
-    FLOW_STMT_CALL,
-    FLOW_STMT_AFTER,
-    FLOW_STMT_CANCEL,
-    FLOW_STMT_GOTO,
-    FLOW_STMT_RETURN
-} flow_stmt_kind_t;
+typedef enum nmf_stmt_kind {
+    NMF_STMT_LET,
+    NMF_STMT_ASSIGN,
+    NMF_STMT_IF,
+    NMF_STMT_IF_LET,
+    NMF_STMT_UPDATE,
+    NMF_STMT_CASE,
+    NMF_STMT_FOR,
+    NMF_STMT_EMIT,
+    NMF_STMT_CALL,
+    NMF_STMT_AFTER,
+    NMF_STMT_CANCEL,
+    NMF_STMT_GOTO,
+    NMF_STMT_RETURN
+} nmf_stmt_kind_t;
 
-struct flow_ast_stmt {
-    flow_stmt_kind_t kind;
-    flow_span_t span;
+struct nmf_ast_stmt {
+    nmf_stmt_kind_t kind;
+    nmf_span_t span;
     union {
         struct {
-            flow_ast_name_t name; /* "_" discards the value. */
-            flow_ast_name_t type; /* Optional; empty text when absent. */
-            flow_ast_expr_t *value;
+            nmf_ast_name_t name; /* "_" discards the value. */
+            nmf_ast_name_t type; /* Optional; empty text when absent. */
+            nmf_ast_expr_t *value;
         } let;
         struct {
-            flow_ast_name_t name;
+            nmf_ast_name_t name;
             char compound; /* One of + - * / % or 0 for plain assignment. */
-            flow_ast_expr_t *value;
+            nmf_ast_expr_t *value;
         } assign;
         struct {
-            flow_ast_expr_t *condition;
-            flow_ast_block_t then;
+            nmf_ast_expr_t *condition;
+            nmf_ast_block_t then;
             /* `else if` is an else block holding that one statement. */
-            flow_ast_block_t otherwise;
+            nmf_ast_block_t otherwise;
             bool has_else;
         } branch;
         struct {
             bool err; /* Err(name) rather than Ok(name). */
-            flow_ast_name_t name;
-            flow_ast_expr_t *value;
-            flow_ast_block_t then, otherwise;
+            nmf_ast_name_t name;
+            nmf_ast_expr_t *value;
+            nmf_ast_block_t then, otherwise;
             bool has_else;
         } if_let;
-        flow_ast_block_t update;
+        nmf_ast_block_t update;
         struct {
-            flow_ast_expr_t *value;
-            flow_ast_case_arm_t *arms;
+            nmf_ast_expr_t *value;
+            nmf_ast_case_arm_t *arms;
             size_t arm_count;
-            flow_ast_block_t fallback;
+            nmf_ast_block_t fallback;
             bool has_default;
         } select;
         struct {
-            flow_ast_name_t name;
-            flow_ast_range_t range;
-            flow_ast_block_t body;
+            nmf_ast_name_t name;
+            nmf_ast_range_t range;
+            nmf_ast_block_t body;
         } loop;
-        flow_ast_expr_t *emit;
-        flow_ast_expr_t *call;
+        nmf_ast_expr_t *emit;
+        nmf_ast_expr_t *call;
         struct {
-            flow_ast_name_t name;
-            flow_ast_expr_t *duration;
-            flow_ast_block_t body;
+            nmf_ast_name_t name;
+            nmf_ast_expr_t *duration;
+            nmf_ast_block_t body;
         } after;
-        flow_ast_name_t target; /* CANCEL and GOTO. */
+        nmf_ast_name_t target; /* CANCEL and GOTO. */
     } as;
 };
 
 /* ---- Declarations inside a graph --------------------------------------- */
 
-typedef struct flow_ast_items {
-    flow_ast_item_t **data;
+typedef struct nmf_ast_items {
+    nmf_ast_item_t **data;
     size_t count;
-} flow_ast_items_t;
+} nmf_ast_items_t;
 
-typedef struct flow_ast_column {
-    flow_ast_name_t name, type;
-} flow_ast_column_t;
+typedef struct nmf_ast_column {
+    nmf_ast_name_t name, type;
+} nmf_ast_column_t;
 
-typedef enum flow_port_kind {
-    FLOW_PORT_IN,
-    FLOW_PORT_OUT,
-    FLOW_PORT_LOCAL,
-    FLOW_PORT_SETTING,
-    FLOW_PORT_TARGET
-} flow_port_kind_t;
+typedef enum nmf_port_kind {
+    NMF_PORT_IN,
+    NMF_PORT_OUT,
+    NMF_PORT_LOCAL,
+    NMF_PORT_SETTING,
+    NMF_PORT_TARGET
+} nmf_port_kind_t;
 
-typedef enum flow_item_kind {
-    FLOW_ITEM_PORT,          /* in, out, local, setting, target */
-    FLOW_ITEM_REG,
-    FLOW_ITEM_CONST,
-    FLOW_ITEM_NODE,
-    FLOW_ITEM_GRAPH,
-    FLOW_ITEM_CONNECT,
-    FLOW_ITEM_REF,
-    FLOW_ITEM_DELETE,
-    FLOW_ITEM_DELETE_REGION,
-    FLOW_ITEM_REPLACE,
-    FLOW_ITEM_GENERATE,
-    FLOW_ITEM_LIFECYCLE,
-    FLOW_ITEM_HANDLER,       /* on name(event) { ... } */
-    FLOW_ITEM_FSM,
-    FLOW_ITEM_STATE,
-    FLOW_ITEM_ENTER,
-    FLOW_ITEM_EXIT,
-    FLOW_ITEM_EXTERN_OBJECT,
-    FLOW_ITEM_EXTERN_ARRAY,
+typedef enum nmf_item_kind {
+    NMF_ITEM_PORT,          /* in, out, local, setting, target */
+    NMF_ITEM_REG,
+    NMF_ITEM_CONST,
+    NMF_ITEM_NODE,
+    NMF_ITEM_GRAPH,
+    NMF_ITEM_CONNECT,
+    NMF_ITEM_REF,
+    NMF_ITEM_DELETE,
+    NMF_ITEM_DELETE_REGION,
+    NMF_ITEM_REPLACE,
+    NMF_ITEM_GENERATE,
+    NMF_ITEM_LIFECYCLE,
+    NMF_ITEM_HANDLER,       /* on name(event) { ... } */
+    NMF_ITEM_FSM,
+    NMF_ITEM_STATE,
+    NMF_ITEM_ENTER,
+    NMF_ITEM_EXIT,
+    NMF_ITEM_EXTERN_OBJECT,
+    NMF_ITEM_EXTERN_ARRAY,
     /* Elaborated trees only: a generator of an overlay was expanded here, so
      * its instances are compared as one set even when the set is empty. */
-    FLOW_ITEM_GENERATED,
+    NMF_ITEM_GENERATED,
     /* Synthesized graphs only: the wave sound whose spectrum block counts
      * frames. A local names it with `role` to be bound to it. */
-    FLOW_ITEM_CLOCK_WAVE
-} flow_item_kind_t;
+    NMF_ITEM_CLOCK_WAVE
+} nmf_item_kind_t;
 
-struct flow_ast_item {
-    flow_item_kind_t kind;
-    flow_span_t span;
+struct nmf_ast_item {
+    nmf_item_kind_t kind;
+    nmf_span_t span;
     /* Elaborated trees: the source the body of an instantiated module was
      * written in, when that is not the tree's own. */
-    const flow_source_t *origin;
+    const nmf_source_t *origin;
     union {
         struct {
-            flow_port_kind_t lane;
-            flow_ast_name_t name;
+            nmf_port_kind_t lane;
+            nmf_ast_name_t name;
             bool pulse;           /* Otherwise `type` names the data type. */
-            flow_ast_name_t type;
-            flow_ast_expr_t *value; /* Optional default or stored value. */
-            flow_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
+            nmf_ast_name_t type;
+            nmf_ast_expr_t *value; /* Optional default or stored value. */
+            nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
         } port;
         struct {
-            flow_ast_name_t name, type; /* A const's type is optional. */
-            flow_ast_expr_t *value;     /* Optional for a register. */
+            nmf_ast_name_t name, type; /* A const's type is optional. */
+            nmf_ast_expr_t *value;     /* Optional for a register. */
         } variable; /* REG and CONST. */
         struct {
-            flow_ast_name_t name;
-            flow_ast_type_name_t type;
-            flow_ast_arguments_t arguments;
+            nmf_ast_name_t name;
+            nmf_ast_type_name_t type;
+            nmf_ast_arguments_t arguments;
             bool has_arguments;
-            flow_ast_items_t body; /* The exact structure, when given. */
+            nmf_ast_items_t body; /* The exact structure, when given. */
             bool exact;
             /* Catalog entry of a native prototype written without a body. Set
              * by elaboration; whoever owns the catalog supplies the ports. */
@@ -305,50 +305,50 @@ struct flow_ast_item {
             unsigned priority;
         } node;
         struct {
-            flow_ast_name_t name;
-            flow_ast_items_t items;
+            nmf_ast_name_t name;
+            nmf_ast_items_t items;
         } graph; /* GRAPH and STATE. */
         struct {
-            flow_ast_expr_t *from, *to;
+            nmf_ast_expr_t *from, *to;
         } connect;
         struct {
-            flow_ast_name_t name;
-            flow_ast_name_t object; /* node, graph, link, parameter or object */
-            flow_ast_type_name_t type; /* The asserted prototype or type. */
-            flow_ast_expr_t *selector;
+            nmf_ast_name_t name;
+            nmf_ast_name_t object; /* node, graph, link, parameter or object */
+            nmf_ast_type_name_t type; /* The asserted prototype or type. */
+            nmf_ast_expr_t *selector;
         } ref;
-        flow_ast_name_t remove; /* DELETE names a declaration; DELETE_REGION a region. */
-        flow_ast_name_t generated; /* GENERATED: the generator's scoped name. */
-        flow_ast_name_t resource;  /* CLOCK_WAVE: its name. */
+        nmf_ast_name_t remove; /* DELETE names a declaration; DELETE_REGION a region. */
+        nmf_ast_name_t generated; /* GENERATED: the generator's scoped name. */
+        nmf_ast_name_t resource;  /* CLOCK_WAVE: its name. */
         struct {
-            flow_ast_name_t old, name;
-            flow_ast_block_t body;
+            nmf_ast_name_t old, name;
+            nmf_ast_block_t body;
         } replace;
         struct {
-            flow_ast_name_t name, variable;
-            flow_ast_range_t range;
-            flow_ast_items_t items;
+            nmf_ast_name_t name, variable;
+            nmf_ast_range_t range;
+            nmf_ast_items_t items;
         } generate;
         struct {
-            flow_ast_name_t start, stop;
+            nmf_ast_name_t start, stop;
         } lifecycle;
         struct {
-            flow_ast_name_t name;
-            flow_ast_expr_t *event;
-            flow_ast_block_t body;
+            nmf_ast_name_t name;
+            nmf_ast_expr_t *event;
+            nmf_ast_block_t body;
         } handler;
         struct {
-            flow_ast_name_t name, initial;
-            flow_ast_items_t items;
+            nmf_ast_name_t name, initial;
+            nmf_ast_items_t items;
         } fsm;
-        flow_ast_block_t body; /* ENTER and EXIT. */
+        nmf_ast_block_t body; /* ENTER and EXIT. */
         struct {
-            flow_ast_name_t name, type;
-            flow_ast_expr_t *value;
+            nmf_ast_name_t name, type;
+            nmf_ast_expr_t *value;
         } extern_object;
         struct {
-            flow_ast_name_t name;
-            flow_ast_column_t *columns;
+            nmf_ast_name_t name;
+            nmf_ast_column_t *columns;
             size_t column_count;
         } extern_array;
     } as;
@@ -356,119 +356,119 @@ struct flow_ast_item {
 
 /* ---- Top-level declarations -------------------------------------------- */
 
-typedef struct flow_ast_attribute {
-    flow_ast_name_t name;
-    flow_ast_value_t *value;
-} flow_ast_attribute_t;
+typedef struct nmf_ast_attribute {
+    nmf_ast_name_t name;
+    nmf_ast_value_t *value;
+} nmf_ast_attribute_t;
 
-typedef struct flow_ast_parameter {
-    flow_ast_name_t name, type;
-    flow_ast_expr_t *fallback; /* Optional default. */
-} flow_ast_parameter_t;
+typedef struct nmf_ast_parameter {
+    nmf_ast_name_t name, type;
+    nmf_ast_expr_t *fallback; /* Optional default. */
+} nmf_ast_parameter_t;
 
-typedef struct flow_ast_record {
-    flow_ast_name_t object; /* self, behavior, io, parameter, operation or link */
-    flow_ast_name_t symbol; /* "self" for the script's own record. */
-    flow_ast_value_t *data; /* Always a record. */
-} flow_ast_record_t;
+typedef struct nmf_ast_record {
+    nmf_ast_name_t object; /* self, behavior, io, parameter, operation or link */
+    nmf_ast_name_t symbol; /* "self" for the script's own record. */
+    nmf_ast_value_t *data; /* Always a record. */
+} nmf_ast_record_t;
 
-typedef enum flow_root_kind {
-    FLOW_ROOT_IMPORT,
-    FLOW_ROOT_CONST,
-    FLOW_ROOT_EXTERN, /* `item` holds the declaration. */
-    FLOW_ROOT_MODULE,
-    FLOW_ROOT_OVERLAY,
-    FLOW_ROOT_SCRIPT,       /* complete script with a body */
-    FLOW_ROOT_INSTANCE,     /* complete script Name on owner = Template(...); */
-    FLOW_ROOT_EXACT_SCRIPT  /* anchored complete script of raw records */
-} flow_root_kind_t;
+typedef enum nmf_root_kind {
+    NMF_ROOT_IMPORT,
+    NMF_ROOT_CONST,
+    NMF_ROOT_EXTERN, /* `item` holds the declaration. */
+    NMF_ROOT_MODULE,
+    NMF_ROOT_OVERLAY,
+    NMF_ROOT_SCRIPT,       /* complete script with a body */
+    NMF_ROOT_INSTANCE,     /* complete script Name on owner = Template(...); */
+    NMF_ROOT_EXACT_SCRIPT  /* anchored complete script of raw records */
+} nmf_root_kind_t;
 
-typedef struct flow_ast_root {
-    flow_root_kind_t kind;
-    flow_span_t span;
-    const flow_source_t *origin; /* As for an item. */
-    flow_ast_attribute_t *attributes;
+typedef struct nmf_ast_root {
+    nmf_root_kind_t kind;
+    nmf_span_t span;
+    const nmf_source_t *origin; /* As for an item. */
+    nmf_ast_attribute_t *attributes;
     size_t attribute_count;
-    flow_ast_name_t name;
+    nmf_ast_name_t name;
     union {
-        flow_text_t import_path;
+        nmf_text_t import_path;
         struct {
-            flow_ast_name_t type; /* Optional. */
-            flow_ast_expr_t *value;
+            nmf_ast_name_t type; /* Optional. */
+            nmf_ast_expr_t *value;
         } constant;
-        flow_ast_item_t *item;
+        nmf_ast_item_t *item;
         struct {
-            flow_ast_parameter_t *parameters;
+            nmf_ast_parameter_t *parameters;
             size_t parameter_count;
-            flow_ast_items_t items;
+            nmf_ast_items_t items;
         } module;
         struct {
-            flow_ast_expr_t *selector;
-            flow_ast_items_t items;
+            nmf_ast_expr_t *selector;
+            nmf_ast_items_t items;
         } overlay;
         struct {
-            flow_ast_value_t *owner; /* File ID of the owning object; 0 for none. */
-            flow_ast_items_t items;
-            flow_ast_type_name_t type;      /* INSTANCE */
-            flow_ast_arguments_t arguments; /* INSTANCE */
-            flow_ast_record_t *records;     /* EXACT_SCRIPT */
+            nmf_ast_value_t *owner; /* File ID of the owning object; 0 for none. */
+            nmf_ast_items_t items;
+            nmf_ast_type_name_t type;      /* INSTANCE */
+            nmf_ast_arguments_t arguments; /* INSTANCE */
+            nmf_ast_record_t *records;     /* EXACT_SCRIPT */
             size_t record_count;
         } script;
     } as;
-} flow_ast_root_t;
+} nmf_ast_root_t;
 
-typedef struct flow_ast {
-    flow_arena_t arena;
-    flow_source_t source;
-    flow_ast_root_t **roots;
+typedef struct nmf_ast {
+    nmf_arena_t arena;
+    nmf_source_t source;
+    nmf_ast_root_t **roots;
     size_t root_count;
-} flow_ast_t;
+} nmf_ast_t;
 
 /* Parse one source. On failure the result is NULL and `diagnostics` holds the
  * reason; the source text is borrowed only for the duration of the call. */
-flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics);
+nmf_ast_t *nmf_ast_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
 /* Parse text that was printed from an elaborated tree. Its declarations may
  * carry the scoped names elaboration gives them, such as "routes[0].relay",
  * which a source may not write. */
-flow_ast_t *flow_ast_parse_elaborated(flow_source_t source, flow_diagnostics_t *diagnostics);
-void flow_ast_destroy(flow_ast_t *);
+nmf_ast_t *nmf_ast_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics);
+void nmf_ast_destroy(nmf_ast_t *);
 
 /* Canonical source text of a tree. */
-nemoflow_status_t flow_ast_print(const flow_ast_t *, char **out, size_t *size);
+nmf_status_t nmf_ast_print(const nmf_ast_t *, char **out, size_t *size);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
-bool flow_ast_value_equal(const flow_ast_value_t *, const flow_ast_value_t *);
-bool flow_ast_expr_equal(const flow_ast_expr_t *, const flow_ast_expr_t *);
+bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);
+bool nmf_ast_expr_equal(const nmf_ast_expr_t *, const nmf_ast_expr_t *);
 /* The value of a record's field, or NULL. */
-const flow_ast_value_t *flow_ast_record_field(const flow_ast_value_t *record, const char *key);
+const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);
 
 /* The declarations nested in a declaration or held by a top-level one; false
  * when it holds none. */
-bool flow_ast_item_children(const flow_ast_item_t *, flow_ast_items_t *out);
-bool flow_ast_root_children(const flow_ast_root_t *, flow_ast_items_t *out);
+bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
+bool nmf_ast_root_children(const nmf_ast_root_t *, nmf_ast_items_t *out);
 
 /* A search through declarations and everything written inside them. Each
  * question may be NULL; the search ends with true at the first one answered
  * true. */
-typedef struct flow_ast_search {
-    bool (*item)(const flow_ast_item_t *, void *user);
-    bool (*statement)(const flow_ast_stmt_t *, void *user);
-    bool (*expression)(const flow_ast_expr_t *, void *user);
-    bool (*value)(const flow_ast_value_t *, void *user);
+typedef struct nmf_ast_search {
+    bool (*item)(const nmf_ast_item_t *, void *user);
+    bool (*statement)(const nmf_ast_stmt_t *, void *user);
+    bool (*expression)(const nmf_ast_expr_t *, void *user);
+    bool (*value)(const nmf_ast_value_t *, void *user);
     void *user;
-} flow_ast_search_t;
-bool flow_ast_search_items(const flow_ast_search_t *, flow_ast_items_t);
-bool flow_ast_search_block(const flow_ast_search_t *, flow_ast_block_t);
-bool flow_ast_search_expr(const flow_ast_search_t *, const flow_ast_expr_t *);
+} nmf_ast_search_t;
+bool nmf_ast_search_items(const nmf_ast_search_t *, nmf_ast_items_t);
+bool nmf_ast_search_block(const nmf_ast_search_t *, nmf_ast_block_t);
+bool nmf_ast_search_expr(const nmf_ast_search_t *, const nmf_ast_expr_t *);
 
 /* What a source uses, asked before it is elaborated; see features.c. */
-bool flow_ast_has_imports(const flow_ast_t *);
-bool flow_ast_has_behavior(const flow_ast_t *);
+bool nmf_ast_has_imports(const nmf_ast_t *);
+bool nmf_ast_has_behavior(const nmf_ast_t *);
 /* Whether the source is more than plain structure: anything that elaboration
  * has to expand, evaluate or lower. */
-bool flow_ast_needs_elaboration(const flow_ast_t *);
+bool nmf_ast_needs_elaboration(const nmf_ast_t *);
 
 /* Words that cannot name a declaration. */
-bool flow_reserved_word(const char *text, size_t size);
+bool nmf_reserved_word(const char *text, size_t size);
 
 #endif

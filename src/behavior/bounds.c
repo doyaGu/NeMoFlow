@@ -5,54 +5,54 @@
 
 #include <limits.h>
 
-static flow_interval_t interval(int64_t low, int64_t high)
+static nmf_interval_t interval(int64_t low, int64_t high)
 {
     if (low < INT32_MIN)
         low = INT32_MIN;
     if (high > INT32_MAX)
         high = INT32_MAX;
     if (low > high)
-        return (flow_interval_t){INT32_MIN, INT32_MAX, false};
-    return (flow_interval_t){(int32_t)low, (int32_t)high, false};
+        return (nmf_interval_t){INT32_MIN, INT32_MAX, false};
+    return (nmf_interval_t){(int32_t)low, (int32_t)high, false};
 }
-static flow_interval_t exact(int64_t x)
+static nmf_interval_t exact(int64_t x)
 {
     if (x < INT32_MIN || x > INT32_MAX)
         return interval(INT32_MIN, INT32_MAX);
-    return (flow_interval_t){(int32_t)x, (int32_t)x, true};
+    return (nmf_interval_t){(int32_t)x, (int32_t)x, true};
 }
-static flow_interval_t fold(flow_operator_t op, int64_t a, int64_t b)
+static nmf_interval_t fold(nmf_operator_t op, int64_t a, int64_t b)
 {
     switch (op) {
-    case FLOW_OP_ADD:
+    case NMF_OP_ADD:
         return exact(a + b);
-    case FLOW_OP_SUB:
+    case NMF_OP_SUB:
         return exact(a - b);
-    case FLOW_OP_MUL:
+    case NMF_OP_MUL:
         return exact(a * b);
-    case FLOW_OP_DIV:
+    case NMF_OP_DIV:
         if (b)
             return exact(a / b);
         break;
-    case FLOW_OP_MOD:
+    case NMF_OP_MOD:
         if (b)
             return exact(a % b);
         break;
-    case FLOW_OP_EQ:
+    case NMF_OP_EQ:
         return exact(a == b);
-    case FLOW_OP_NE:
+    case NMF_OP_NE:
         return exact(a != b);
-    case FLOW_OP_LT:
+    case NMF_OP_LT:
         return exact(a < b);
-    case FLOW_OP_LE:
+    case NMF_OP_LE:
         return exact(a <= b);
-    case FLOW_OP_GT:
+    case NMF_OP_GT:
         return exact(a > b);
-    case FLOW_OP_GE:
+    case NMF_OP_GE:
         return exact(a >= b);
-    case FLOW_OP_AND:
+    case NMF_OP_AND:
         return exact(a && b);
-    case FLOW_OP_OR:
+    case NMF_OP_OR:
         return exact(a || b);
     default:
         break;
@@ -61,59 +61,59 @@ static flow_interval_t fold(flow_operator_t op, int64_t a, int64_t b)
 }
 
 /* The interval of a value whose operands already carry theirs. */
-flow_interval_t flow_value_bounds(const flow_value_t *x)
+nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
 {
-    const flow_interval_t any_int = {INT32_MIN, INT32_MAX, false}, any_bool = {0, 1, false};
-    if (x->type == FLOW_TYPE_TIME || x->type == FLOW_TYPE_VEC3)
+    const nmf_interval_t any_int = {INT32_MIN, INT32_MAX, false}, any_bool = {0, 1, false};
+    if (x->type == NMF_TYPE_TIME || x->type == NMF_TYPE_VEC3)
         return any_int;
-    if (x->form == FLOW_FORM_BINARY && x->op >= FLOW_OP_EQ && x->op <= FLOW_OP_GE &&
-        x->a->type == FLOW_TYPE_TIME)
+    if (x->form == NMF_FORM_BINARY && x->op >= NMF_OP_EQ && x->op <= NMF_OP_GE &&
+        x->a->type == NMF_TYPE_TIME)
         return any_bool;
     switch (x->form) {
-    case FLOW_FORM_LITERAL:
+    case NMF_FORM_LITERAL:
         return exact(x->words[0]);
-    case FLOW_FORM_REGISTER:
-        return x->type == FLOW_TYPE_BOOL ? any_bool : any_int;
-    case FLOW_FORM_LOCAL:
+    case NMF_FORM_REGISTER:
+        return x->type == NMF_TYPE_BOOL ? any_bool : any_int;
+    case NMF_FORM_LOCAL:
         return x->bounds; /* Set from the capture by the checker. */
-    case FLOW_FORM_TIME_INPUT:
-    case FLOW_FORM_POSITION:
+    case NMF_FORM_TIME_INPUT:
+    case NMF_FORM_POSITION:
         return any_int;
-    case FLOW_FORM_UNARY: {
-        flow_interval_t a = x->a->bounds;
-        if (x->op == FLOW_OP_POSITIVE)
+    case NMF_FORM_UNARY: {
+        nmf_interval_t a = x->a->bounds;
+        if (x->op == NMF_OP_POSITIVE)
             return a;
-        if (x->op == FLOW_OP_NEGATE)
+        if (x->op == NMF_OP_NEGATE)
             return a.constant ? exact(-(int64_t)a.low) : interval(-(int64_t)a.high, -(int64_t)a.low);
         return a.constant ? exact(!a.low) : any_bool;
     }
-    case FLOW_FORM_SELECT: {
-        flow_interval_t a = x->a->bounds, b = x->b->bounds, c = x->c->bounds;
+    case NMF_FORM_SELECT: {
+        nmf_interval_t a = x->a->bounds, b = x->b->bounds, c = x->c->bounds;
         if (a.low == a.high) {
-            flow_interval_t chosen = a.low ? b : c;
+            nmf_interval_t chosen = a.low ? b : c;
             chosen.constant &= a.constant;
             return chosen;
         }
         return interval(b.low < c.low ? b.low : c.low, b.high > c.high ? b.high : c.high);
     }
-    case FLOW_FORM_BINARY:
+    case NMF_FORM_BINARY:
         break;
     }
-    flow_interval_t a = x->a->bounds, b = x->b->bounds;
+    nmf_interval_t a = x->a->bounds, b = x->b->bounds;
     /* The right side of && and || is not read when the left decides. */
-    if (a.constant && ((x->op == FLOW_OP_AND && !a.low) || (x->op == FLOW_OP_OR && a.low)))
+    if (a.constant && ((x->op == NMF_OP_AND && !a.low) || (x->op == NMF_OP_OR && a.low)))
         return exact(a.low);
     if (a.constant && b.constant)
         return fold(x->op, a.low, b.low);
-    if (x->type == FLOW_TYPE_BOOL)
+    if (x->type == NMF_TYPE_BOOL)
         return any_bool;
-    if (x->op == FLOW_OP_ADD)
+    if (x->op == NMF_OP_ADD)
         return interval((int64_t)a.low + b.low, (int64_t)a.high + b.high);
-    if (x->op == FLOW_OP_SUB)
+    if (x->op == NMF_OP_SUB)
         return interval((int64_t)a.low - b.high, (int64_t)a.high - b.low);
-    if (x->op == FLOW_OP_MUL || (x->op == FLOW_OP_DIV && b.low == b.high && b.low != 0)) {
+    if (x->op == NMF_OP_MUL || (x->op == NMF_OP_DIV && b.low == b.high && b.low != 0)) {
         int64_t corners[4];
-        if (x->op == FLOW_OP_MUL) {
+        if (x->op == NMF_OP_MUL) {
             corners[0] = (int64_t)a.low * b.low;
             corners[1] = (int64_t)a.low * b.high;
             corners[2] = (int64_t)a.high * b.low;
@@ -131,18 +131,18 @@ flow_interval_t flow_value_bounds(const flow_value_t *x)
         }
         return interval(low, high);
     }
-    if (x->op == FLOW_OP_MOD && (b.low || b.high)) {
+    if (x->op == NMF_OP_MOD && (b.low || b.high)) {
         int64_t magnitude = b.high > -(int64_t)b.low ? b.high : -(int64_t)b.low;
         return interval(a.low < 0 ? 1 - magnitude : 0, a.high > 0 ? magnitude - 1 : 0);
     }
     return any_int;
 }
 
-const char *flow_loop_bounds(const flow_value_t *first, const flow_value_t *last,
-                             const flow_value_t *stride_value, bool inclusive, unsigned *iterations,
-                             flow_interval_t *index)
+const char *nmf_loop_bounds(const nmf_value_t *first, const nmf_value_t *last,
+                             const nmf_value_t *stride_value, bool inclusive, unsigned *iterations,
+                             nmf_interval_t *index)
 {
-    flow_interval_t start = first->bounds, end = last->bounds, step = stride_value->bounds;
+    nmf_interval_t start = first->bounds, end = last->bounds, step = stride_value->bounds;
     if (step.low <= 0 && step.high >= 0)
         return "The step of a for loop must be provably positive or provably negative";
     bool up = step.low > 0;
@@ -150,7 +150,7 @@ const char *flow_loop_bounds(const flow_value_t *first, const flow_value_t *last
     int64_t distance = up ? (int64_t)end.high - start.low : (int64_t)start.high - end.low;
     int64_t width = distance + inclusive;
     int64_t trips = width > 0 ? 1 + (width - 1) / stride : 0;
-    if (trips > FLOW_LOOP_ITERATIONS)
+    if (trips > NMF_LOOP_ITERATIONS)
         return "The range of a for loop must be provably at most 64 iterations";
     *iterations = (unsigned)trips;
     int exclude = !inclusive;

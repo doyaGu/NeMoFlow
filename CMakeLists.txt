@@ -2,19 +2,19 @@ cmake_minimum_required(VERSION 3.15)
 
 project(NeMoFlow VERSION 0.1.0 LANGUAGES C)
 
-set(NEMOFLOW_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+set(NMF_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
 endif()
 
-option(NEMOFLOW_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI using installed libnmo" OFF)
-option(NEMOFLOW_BUILD_TESTS "Build NeMoFlow tests" ${BUILD_TESTING})
-set(NEMOFLOW_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
+option(NMF_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI using installed libnmo" OFF)
+option(NMF_BUILD_TESTS "Build NeMoFlow tests" ${BUILD_TESTING})
+set(NMF_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
-set(nemoflow_public_include "${CMAKE_CURRENT_SOURCE_DIR}/include")
+set(nmf_public_include "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
-add_library(nemoflow_core_objects OBJECT
+add_library(nmf_core_objects OBJECT
     src/core.c
     src/language/lexer.c
     src/language/literal.c
@@ -47,11 +47,11 @@ add_library(nemoflow_core_objects OBJECT
     src/synthesis/protocol.c
     src/synthesis/needs.c
 )
-target_include_directories(nemoflow_core_objects PRIVATE
-    "${nemoflow_public_include}"
-    "${NEMOFLOW_YYJSON_DIR}/src"
+target_include_directories(nmf_core_objects PRIVATE
+    "${nmf_public_include}"
+    "${NMF_YYJSON_DIR}/src"
 )
-set_target_properties(nemoflow_core_objects PROPERTIES
+set_target_properties(nmf_core_objects PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF
@@ -59,61 +59,61 @@ set_target_properties(nemoflow_core_objects PROPERTIES
 )
 
 # Bundle the pinned JSON implementation so core and workflow are self-contained.
-add_library(nemoflow_core STATIC
-    $<TARGET_OBJECTS:nemoflow_core_objects>
-    "${NEMOFLOW_YYJSON_DIR}/src/yyjson.c"
+add_library(nmf_core STATIC
+    $<TARGET_OBJECTS:nmf_core_objects>
+    "${NMF_YYJSON_DIR}/src/yyjson.c"
 )
-add_library(nemoflow::core ALIAS nemoflow_core)
-target_include_directories(nemoflow_core PUBLIC
-    $<BUILD_INTERFACE:${nemoflow_public_include}>
+add_library(nmf::core ALIAS nmf_core)
+target_include_directories(nmf_core PUBLIC
+    $<BUILD_INTERFACE:${nmf_public_include}>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
-    "${NEMOFLOW_YYJSON_DIR}/src"
+    "${NMF_YYJSON_DIR}/src"
 )
-set_target_properties(nemoflow_core PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME core)
+set_target_properties(nmf_core PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME core)
 if(UNIX)
-    target_link_libraries(nemoflow_core PUBLIC m)
+    target_link_libraries(nmf_core PUBLIC m)
 endif()
 
-add_library(nemoflow_workflow STATIC
+add_library(nmf_workflow STATIC
     src/app/file_workflow.c
     src/artifacts/publication.c
     src/artifacts/manifest.c
     src/regions/ledger.c
     src/verification/snapshot.c
 )
-add_library(nemoflow::workflow ALIAS nemoflow_workflow)
-target_link_libraries(nemoflow_workflow PUBLIC nemoflow::core)
-target_include_directories(nemoflow_workflow PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
-target_compile_features(nemoflow_workflow PRIVATE c_std_17)
-set_target_properties(nemoflow_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
+add_library(nmf::workflow ALIAS nmf_workflow)
+target_link_libraries(nmf_workflow PUBLIC nmf::core)
+target_include_directories(nmf_workflow PRIVATE "${NMF_YYJSON_DIR}/src")
+target_compile_features(nmf_workflow PRIVATE c_std_17)
+set_target_properties(nmf_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
 
-if(NEMOFLOW_WITH_LIBNMO)
+if(NMF_WITH_LIBNMO)
     find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
     add_subdirectory(adapters/libnmo)
     add_subdirectory(cli)
 endif()
 
-install(TARGETS nemoflow_core nemoflow_workflow EXPORT NeMoFlowTargets
+install(TARGETS nmf_core nmf_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/nemoflow/core.h include/nemoflow/workflow.h
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nemoflow")
+install(FILES include/nmf/core.h include/nmf/workflow.h
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-party" RENAME yyjson-LICENSE)
 
-set(nemoflow_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/NeMoFlow")
-install(EXPORT NeMoFlowTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
-if(NEMOFLOW_WITH_LIBNMO)
-    install(EXPORT NeMoFlowLibnmoTargets NAMESPACE nemoflow:: DESTINATION "${nemoflow_cmake_dir}")
+set(nmf_cmake_dir "${CMAKE_INSTALL_LIBDIR}/cmake/NeMoFlow")
+install(EXPORT NeMoFlowTargets NAMESPACE nmf:: DESTINATION "${nmf_cmake_dir}")
+if(NMF_WITH_LIBNMO)
+    install(EXPORT NeMoFlowLibnmoTargets NAMESPACE nmf:: DESTINATION "${nmf_cmake_dir}")
 endif()
 configure_package_config_file(cmake/NeMoFlowConfig.cmake.in NeMoFlowConfig.cmake
-    INSTALL_DESTINATION "${nemoflow_cmake_dir}")
+    INSTALL_DESTINATION "${nmf_cmake_dir}")
 write_basic_package_version_file(NeMoFlowConfigVersion.cmake COMPATIBILITY SameMinorVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfigVersion.cmake"
-    DESTINATION "${nemoflow_cmake_dir}")
+    DESTINATION "${nmf_cmake_dir}")
 
-if(NEMOFLOW_BUILD_TESTS)
+if(NMF_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
 endif()

@@ -1,5 +1,5 @@
-#ifndef NEMOFLOW_SYNTHESIS_BLOCKS_H
-#define NEMOFLOW_SYNTHESIS_BLOCKS_H
+#ifndef NMF_SYNTHESIS_BLOCKS_H
+#define NMF_SYNTHESIS_BLOCKS_H
 
 #include "../behavior/model.h"
 
@@ -11,99 +11,99 @@
  * returns the pin that starts it. A pin with no name is the end of a path;
  * linking to it adds nothing. */
 
-typedef struct flow_pin {
+typedef struct nmf_pin {
     const char *name; /* A node, a local, or a port of the graph itself. */
     const char *lane; /* in, out, pin, pout, local or target; NULL for a name alone. */
     unsigned slot;
-} flow_pin_t;
+} nmf_pin_t;
 
-typedef struct flow_graph {
-    flow_arena_t *arena;    /* Owns the declarations. */
-    flow_ast_items_t items; /* The declarations of the graph, in order. */
-    flow_ast_item_t spare;  /* Written to in place of a declaration that could not be allocated. */
+typedef struct nmf_graph {
+    nmf_arena_t *arena;    /* Owns the declarations. */
+    nmf_ast_items_t items; /* The declarations of the graph, in order. */
+    nmf_ast_item_t spare;  /* Written to in place of a declaration that could not be allocated. */
     const char *no, *yes;   /* The two bool literals every graph shares. */
     unsigned serial;        /* The last number given to a name or a node. */
     bool failed;            /* Memory ran out; the declarations are incomplete. */
-} flow_graph_t;
+} nmf_graph_t;
 
 /* A node this far above the others runs before any of them that is ready at
  * the same moment: a latch before the dispatcher it feeds, a wait before the
  * step that follows the pulse which armed it. */
-enum { FLOW_NODE_FIRST = 1 << 20 };
+enum { NMF_NODE_FIRST = 1 << 20 };
 
 /* ---- Names, storage and connections ------------------------------------ */
 
-flow_pin_t flow_pin(const char *node, const char *lane, unsigned slot);
-flow_pin_t flow_named(const char *name);
+nmf_pin_t nmf_pin(const char *node, const char *lane, unsigned slot);
+nmf_pin_t nmf_named(const char *name);
 
 /* "$flow.<kind>.<slot>.<serial>", unique in the graph. */
-const char *flow_graph_name(flow_graph_t *, const char *kind, unsigned slot);
+const char *nmf_graph_name(nmf_graph_t *, const char *kind, unsigned slot);
 /* "<prefix><length of scope>:<scope>.<member>": the scope is length-prefixed
  * so that names with punctuation stay distinct. */
-const char *flow_graph_qualified(flow_graph_t *, const char *prefix, const char *scope,
+const char *nmf_graph_qualified(nmf_graph_t *, const char *prefix, const char *scope,
                                  const char *member);
 /* A port of the graph itself. */
-void flow_graph_port(flow_graph_t *, flow_port_kind_t lane, const char *name);
+void nmf_graph_port(nmf_graph_t *, nmf_port_kind_t lane, const char *name);
 /* A local parameter with its initial value; returns `name`. A bool is true
  * for any nonzero `initial`, a time takes the bits of a binary32. */
-const char *flow_graph_local(flow_graph_t *, const char *name, flow_type_t, int32_t initial);
-const char *flow_graph_time(flow_graph_t *, const char *name, float initial);
+const char *nmf_graph_local(nmf_graph_t *, const char *name, nmf_type_t, int32_t initial);
+const char *nmf_graph_time(nmf_graph_t *, const char *name, float initial);
 /* A local that holds a literal and is never written. */
-const char *flow_graph_literal(flow_graph_t *, flow_type_t, int32_t value);
+const char *nmf_graph_literal(nmf_graph_t *, nmf_type_t, int32_t value);
 /* A wave sound of the graph's own and a local that holds it; returns `name`. */
-const char *flow_graph_wave(flow_graph_t *, const char *resource, const char *name);
-void flow_graph_link(flow_graph_t *, flow_pin_t from, flow_pin_t to);
+const char *nmf_graph_wave(nmf_graph_t *, const char *resource, const char *name);
+void nmf_graph_link(nmf_graph_t *, nmf_pin_t from, nmf_pin_t to);
 
 /* ---- Nodes ------------------------------------------------------------- */
 
 /* A node of a catalog prototype with its first input; returns the list its
  * remaining ports are added to, in catalog order. */
-flow_ast_items_t *flow_graph_node(flow_graph_t *, const char *name, const char *prototype,
+nmf_ast_items_t *nmf_graph_node(nmf_graph_t *, const char *name, const char *prototype,
                                   const char *input, bool first);
 /* A pulse port of a node. */
-void flow_node_pulse(flow_graph_t *, flow_ast_items_t *ports, flow_port_kind_t lane,
+void nmf_node_pulse(nmf_graph_t *, nmf_ast_items_t *ports, nmf_port_kind_t lane,
                      const char *name);
 /* A parameter, setting or local of a node, with the type's catalog name. */
-flow_ast_item_t *flow_node_field(flow_graph_t *, flow_ast_items_t *ports, flow_port_kind_t lane,
+nmf_ast_item_t *nmf_node_field(nmf_graph_t *, nmf_ast_items_t *ports, nmf_port_kind_t lane,
                                  const char *name, const char *type);
-void flow_node_integer(flow_graph_t *, flow_ast_items_t *ports, flow_port_kind_t lane,
+void nmf_node_integer(nmf_graph_t *, nmf_ast_items_t *ports, nmf_port_kind_t lane,
                        const char *name, const char *type, int32_t value);
-flow_ast_expr_t *flow_graph_value(flow_graph_t *, flow_ast_value_t value);
+nmf_ast_expr_t *nmf_graph_value(nmf_graph_t *, nmf_ast_value_t value);
 /* object(file id): a saved object. */
-flow_ast_expr_t *flow_graph_object(flow_graph_t *, uint32_t file_id);
+nmf_ast_expr_t *nmf_graph_object(nmf_graph_t *, uint32_t file_id);
 
 /* ---- Blocks ------------------------------------------------------------ */
 
 /* Identity: copy `from` to `to`, then go on. */
-flow_pin_t flow_block_copy(flow_graph_t *, flow_type_t, flow_pin_t from, flow_pin_t to,
-                           const char *kind, unsigned slot, flow_pin_t next, bool first);
+nmf_pin_t nmf_block_copy(nmf_graph_t *, nmf_type_t, nmf_pin_t from, nmf_pin_t to,
+                           const char *kind, unsigned slot, nmf_pin_t next, bool first);
 /* Binary Switch on a bool local. */
-flow_pin_t flow_block_branch(flow_graph_t *, const char *node, const char *condition,
-                             flow_pin_t yes, flow_pin_t no, bool first);
+nmf_pin_t nmf_block_branch(nmf_graph_t *, const char *node, const char *condition,
+                             nmf_pin_t yes, nmf_pin_t no, bool first);
 /* Nop: go on to `next` and, at the same time, to `also`. */
-flow_pin_t flow_block_fork(flow_graph_t *, const char *kind, unsigned slot, flow_pin_t next,
-                           flow_pin_t also);
+nmf_pin_t nmf_block_fork(nmf_graph_t *, const char *kind, unsigned slot, nmf_pin_t next,
+                           nmf_pin_t also);
 /* A Nop with a name of its own, for paths that are joined before what
  * follows them is built; the caller links its output. */
-flow_pin_t flow_block_relay(flow_graph_t *, const char *node);
+nmf_pin_t nmf_block_relay(nmf_graph_t *, const char *node);
 /* Switch On Parameter: whether two ints are equal. */
-flow_pin_t flow_block_match(flow_graph_t *, flow_pin_t value, const char *key, flow_pin_t yes,
-                            flow_pin_t no);
+nmf_pin_t nmf_block_match(nmf_graph_t *, nmf_pin_t value, const char *key, nmf_pin_t yes,
+                            nmf_pin_t no);
 
-typedef enum flow_time_math { FLOW_TIME_ADD = 1, FLOW_TIME_SUBTRACT = 2 } flow_time_math_t;
-typedef enum flow_time_test {
-    FLOW_TIME_EQUAL = 1,
-    FLOW_TIME_NOT_EQUAL = 2,
-    FLOW_TIME_LESS = 3,
-    FLOW_TIME_AT_MOST = 4,
-    FLOW_TIME_GREATER = 5,
-    FLOW_TIME_AT_LEAST = 6
-} flow_time_test_t;
+typedef enum nmf_time_math { NMF_TIME_ADD = 1, NMF_TIME_SUBTRACT = 2 } nmf_time_math_t;
+typedef enum nmf_time_test {
+    NMF_TIME_EQUAL = 1,
+    NMF_TIME_NOT_EQUAL = 2,
+    NMF_TIME_LESS = 3,
+    NMF_TIME_AT_MOST = 4,
+    NMF_TIME_GREATER = 5,
+    NMF_TIME_AT_LEAST = 6
+} nmf_time_test_t;
 /* Mini Calculator: result = a (+|-) b on times. */
-flow_pin_t flow_block_time_math(flow_graph_t *, flow_time_math_t, const char *a, const char *b,
-                                const char *result, flow_pin_t next);
+nmf_pin_t nmf_block_time_math(nmf_graph_t *, nmf_time_math_t, const char *a, const char *b,
+                                const char *result, nmf_pin_t next);
 /* Test: compare two times. */
-flow_pin_t flow_block_time_test(flow_graph_t *, flow_time_test_t, const char *a, const char *b,
-                                flow_pin_t yes, flow_pin_t no);
+nmf_pin_t nmf_block_time_test(nmf_graph_t *, nmf_time_test_t, const char *a, const char *b,
+                                nmf_pin_t yes, nmf_pin_t no);
 
 #endif

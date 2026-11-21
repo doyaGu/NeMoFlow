@@ -24,7 +24,7 @@ static void usage(FILE *out)
 
 int main(int argc, char **argv)
 {
-    nemoflow_cli_request_t request = {0};
+    nmf_cli_request_t request = {0};
     const char *data_dir = NULL, *format = NULL;
     struct { const char *name, *short_name; const char **value; } strings[] = {
         {"--output", "-o", &request.output},
@@ -55,7 +55,7 @@ int main(int argc, char **argv)
             positional_only = true;
         } else if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) {
             usage(stdout);
-            return NEMOFLOW_CLI_OK;
+            return NMF_CLI_OK;
         } else {
             bool matched = false;
             for (size_t j = 0; j < sizeof(strings) / sizeof(*strings); ++j) {
@@ -94,19 +94,19 @@ int main(int argc, char **argv)
         goto invalid;
     if (format && strcmp(format, "text") && strcmp(format, "json") && strcmp(format, "json-pretty"))
         goto invalid;
-    request.action = (nemoflow_cli_action_t)command;
+    request.action = (nmf_cli_action_t)command;
     request.json = format && strcmp(format, "text");
-    bool writes = command == NEMOFLOW_CLI_COMPILE || command == NEMOFLOW_CLI_APPLY;
-    bool decompile = command == NEMOFLOW_CLI_DECOMPILE;
-    bool recover = command == NEMOFLOW_CLI_RECOVER;
+    bool writes = command == NMF_CLI_COMPILE || command == NMF_CLI_APPLY;
+    bool decompile = command == NMF_CLI_DECOMPILE;
+    bool recover = command == NMF_CLI_RECOVER;
     bool one_input = decompile || recover || request.create_new;
     if (count != (one_input ? 2 : 3) ||
         (writes && !request.options.dry_run && !request.output) ||
         (request.output && !writes && !decompile) ||
         (request.options.dry_run && !writes && !recover) ||
-        (request.create_new && command != NEMOFLOW_CLI_COMPILE) || (all && !decompile) ||
+        (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
         (request.json && decompile && !request.output) ||
-        (request.options.managed && command != NEMOFLOW_CLI_COMPILE && command != NEMOFLOW_CLI_CHECK) ||
+        (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
         (!writes && (request.options.map_input_path || request.options.map_output_path ||
                      request.options.emit_patch_path || request.options.require_schedule_preserved)))
         goto invalid;
@@ -116,18 +116,18 @@ int main(int argc, char **argv)
     if (!data_dir) {
         data_dir = getenv("NMO_DATA_DIR");
         if (!data_dir || !*data_dir)
-            data_dir = NEMOFLOW_DEFAULT_DATA_DIR;
+            data_dir = NMF_DEFAULT_DATA_DIR;
     }
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     if (!ctx) {
         fprintf(stderr, "Error: could not initialize libnmo\n");
-        return NEMOFLOW_CLI_INTERNAL;
+        return NMF_CLI_INTERNAL;
     }
-    int result = nemoflow_cli_execute(ctx, &request);
+    int result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
     return result;
 
 invalid:
     usage(stderr);
-    return NEMOFLOW_CLI_USAGE;
+    return NMF_CLI_USAGE;
 }

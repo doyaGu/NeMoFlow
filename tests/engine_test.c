@@ -43,7 +43,7 @@
 
 #include <math.h>
 
-#include "nemoflow/libnmo.h"
+#include "nmf/libnmo.h"
 #include "bb/nmo_bb_virtools.h"
 #include "document/nmo_document_load.h"
 #include "engine/nmo_engine_block.h"
@@ -71,7 +71,7 @@ typedef struct event {
 } event_t;
 
 typedef struct run {
-    const flow_behavior_t *b;
+    const nmf_behavior_t *b;
     nmo_engine_t *engine;
     nmo_object_id_t harness, unit, driver_graph, *drivers, *sinks;
     uint32_t pulses; /* Inputs to pulse in the frame being stepped. */
@@ -143,44 +143,44 @@ static void observe(const nmo_engine_event_t *event, void *user)
 /* A source of two parts: the behavior's declarations as a module, printed
  * from the elaborated tree, and a harness script that holds one instance of
  * it. NULL when memory runs out. */
-static char *harness(flow_ast_items_t declarations, const flow_behavior_t *b)
+static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
 {
-    flow_ast_root_t module = {.kind = FLOW_ROOT_MODULE,
+    nmf_ast_root_t module = {.kind = NMF_ROOT_MODULE,
                               .name.text = {"FlowUnit", strlen("FlowUnit")},
                               .as.module.items = declarations};
-    flow_ast_root_t *roots[] = {&module};
-    flow_ast_t tree = {.roots = roots, .root_count = 1};
+    nmf_ast_root_t *roots[] = {&module};
+    nmf_ast_t tree = {.roots = roots, .root_count = 1};
     char *unit = NULL;
     size_t unit_size = 0;
-    if (flow_ast_print(&tree, &unit, &unit_size) != NEMOFLOW_OK)
+    if (nmf_ast_print(&tree, &unit, &unit_size) != NMF_OK)
         return NULL;
-    flow_buffer_t out = {0};
-    flow_append(&out, unit, unit_size);
+    nmf_buffer_t out = {0};
+    nmf_append(&out, unit, unit_size);
     free(unit);
     /* The drivers share a graph of their own, so every pulse of a frame has
      * left it before the unit runs: the pulses of one visit reach the unit in
      * one execution. */
     if (b->input_count) {
-        flow_printf(&out, "module FlowDrivers() {\n in Go: pulse;\n");
+        nmf_printf(&out, "module FlowDrivers() {\n in Go: pulse;\n");
         for (size_t i = 0; i < b->input_count; i++)
-            flow_printf(&out, " out Pulse%zu: pulse;\n node drive_%zu: Sequencer;\n"
+            nmf_printf(&out, " out Pulse%zu: pulse;\n node drive_%zu: Sequencer;\n"
                               " connect Go -> drive_%zu.in[1];\n"
                               " connect drive_%zu.out[1] -> Pulse%zu;\n",
                         i, i, i, i, i);
-        flow_printf(&out, "}\n");
+        nmf_printf(&out, "}\n");
     }
-    flow_printf(&out, "complete script Harness on none {\n in Go: pulse;\n"
+    nmf_printf(&out, "complete script Harness on none {\n in Go: pulse;\n"
                       " node unit: FlowUnit();\n");
     if (b->input_count)
-        flow_printf(&out, " node drivers: FlowDrivers();\n connect Go -> drivers.in[\"Go\"];\n");
+        nmf_printf(&out, " node drivers: FlowDrivers();\n connect Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < b->input_count; i++)
-        flow_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
+        nmf_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
                     b->inputs[i].name.data);
     for (size_t i = 0; i < b->output_count; i++)
-        flow_printf(&out, " node sink_%zu: Nop;\n connect unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
+        nmf_printf(&out, " node sink_%zu: Nop;\n connect unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                     b->outputs[i].name.data, i);
-    flow_printf(&out, "}\n");
-    flow_append(&out, "", 1);
+    nmf_printf(&out, "}\n");
+    nmf_append(&out, "", 1);
     if (out.failed) {
         free(out.data);
         return NULL;
@@ -273,11 +273,11 @@ static bool plain(const char *text)
  * often, with durations a native graph can keep and now and then a message
  * one of the behavior's subscriptions waits for. NULL when a name cannot be
  * written as a word of a scenario. */
-static char *invented(const flow_behavior_t *b, const char *stem, const char *seed, size_t frames)
+static char *invented(const nmf_behavior_t *b, const char *stem, const char *seed, size_t frames)
 {
     static const char *const durations[] = {"0", "1", "16", "33.25", "0.5", "250", "1000"};
     uint64_t state = UINT64_C(0x9E3779B97F4A7C15);
-    flow_buffer_t out = {0};
+    nmf_buffer_t out = {0};
     for (const char *p = stem; *p; p++)
         state = (state ^ (unsigned char)*p) * UINT64_C(0x100000001B3);
     for (const char *p = seed; *p; p++)
@@ -287,21 +287,21 @@ static char *invented(const flow_behavior_t *b, const char *stem, const char *se
             return NULL;
     for (size_t frame = 1; frame <= frames; frame++) {
         for (size_t i = 0; i < b->reaction_count; i++) {
-            const flow_reaction_t *r = &b->reactions[i];
-            if (r->trigger == FLOW_TRIGGER_MESSAGE && !r->target.size && r->entity < 0 &&
+            const nmf_reaction_t *r = &b->reactions[i];
+            if (r->trigger == NMF_TRIGGER_MESSAGE && !r->target.size && r->entity < 0 &&
                 plain(r->message.data) && draw(&state) % 5 == 0)
-                flow_printf(&out, "send \"%s\"\n", r->message.data);
+                nmf_printf(&out, "send \"%s\"\n", r->message.data);
         }
-        flow_printf(&out, "visit %zu %s", frame,
+        nmf_printf(&out, "visit %zu %s", frame,
                     durations[draw(&state) % (sizeof(durations) / sizeof(*durations))]);
         for (size_t i = 0; i < b->input_count; i++) {
             unsigned odds = (int)i == b->stop ? 16 : (int)i != b->start ? 3 : frame == 1 ? 1 : 12;
             if (draw(&state) % odds == 0)
-                flow_printf(&out, " \"%s\"", b->inputs[i].name.data);
+                nmf_printf(&out, " \"%s\"", b->inputs[i].name.data);
         }
-        flow_printf(&out, "\n");
+        nmf_printf(&out, "\n");
     }
-    flow_append(&out, "", 1);
+    nmf_append(&out, "", 1);
     if (out.failed) {
         free(out.data);
         return NULL;
@@ -346,7 +346,7 @@ static const char *surroundings(const char *script_text)
     return found;
 }
 
-static uint32_t emitted(const flow_behavior_t *b, const char *trace, size_t size)
+static uint32_t emitted(const nmf_behavior_t *b, const char *trace, size_t size)
 {
     uint32_t outputs = 0;
     for (const char *line = trace, *end = trace + size; line < end;) {
@@ -362,7 +362,7 @@ static uint32_t emitted(const flow_behavior_t *b, const char *trace, size_t size
 }
 
 static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const char *path,
-                              const char *stem, const char *seed, flow_buffer_t *summary)
+                              const char *stem, const char *seed, nmf_buffer_t *summary)
 {
     /* A path that is a source has no scenario beside it. */
     const char *extension = strrchr(path, '.');
@@ -370,21 +370,21 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     char *source_path = sibling(path, ".nmf"), *text = NULL, *script = NULL, *wrapped = NULL;
     size_t size = 0, script_size = 0, frames = 0, accesses = 0, deliveries = 0, line_number = 0;
     behavior_set_t set = {0};
-    const flow_behavior_t *b = NULL;
+    const nmf_behavior_t *b = NULL;
     outcome_t outcome = FAILED;
     nmo_document_t *document = NULL;
     nmo_workspace_t *workspace = NULL;
-    flow_world_t *world = NULL;
-    flow_interpreter_t *in = NULL;
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
     run_t r = {0};
-    flow_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
+    nmf_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
     nmo_object_id_t *registers = NULL, fault = 0, owner = 0;
     sent_t *sent = NULL;
     size_t sent_count = 0, sent_capacity = 0;
 
     if (!source_path || !read_file(source_path, &text, &size) ||
         (written && !read_file(path, &script, &script_size))) {
-        flow_printf(summary, "%s: cannot read\n", stem);
+        nmf_printf(summary, "%s: cannot read\n", stem);
         goto done;
     }
     /* The behavior the scenario names, or the first one. */
@@ -397,7 +397,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     if (named)
         sscanf(named + 10, "%127s", name);
     wanted = *name ? name : NULL;
-    flow_ast_items_t declarations = {0};
+    nmf_ast_items_t declarations = {0};
     for (size_t i = 0; opened && !b && i < set.count; i++)
         if (!wanted || !strcmp(wanted, set.items[i].name)) {
             b = set.items[i].model;
@@ -407,15 +407,15 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         !(wrapped = harness(declarations, b)) ||
         (!written && !(script = invented(b, stem, seed, 96)))) {
         /* Most sources of a corpus hold no behavior. */
-        flow_printf(summary, "%s: no behavior to wrap: %s\n", stem, set.error);
+        nmf_printf(summary, "%s: no behavior to wrap: %s\n", stem, set.error);
         if (!written)
             outcome = NOT_DRIVEN;
         goto done;
     }
-    flow_printf(&harness_path, "%s/%s.nmf", scratch, stem);
-    flow_printf(&graph_path, "%s/%s.nms", scratch, stem);
-    flow_append(&harness_path, "", 1);
-    flow_append(&graph_path, "", 1);
+    nmf_printf(&harness_path, "%s/%s.nmf", scratch, stem);
+    nmf_printf(&graph_path, "%s/%s.nms", scratch, stem);
+    nmf_append(&harness_path, "", 1);
+    nmf_append(&graph_path, "", 1);
     /* A scenario made up here is left beside the harness for whoever has to
      * look into a disagreement. */
     if (!written && !harness_path.failed) {
@@ -425,28 +425,28 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         free(made);
     }
     if (harness_path.failed || graph_path.failed || !write_file(harness_path.data, wrapped)) {
-        flow_printf(summary, "%s: cannot write the harness\n", stem);
+        nmf_printf(summary, "%s: cannot write the harness\n", stem);
         goto done;
     }
 
-    nmo_flow_report_t report = {0};
+    nmf_report_t report = {0};
     nmo_status_t compiled =
-        nmo_flow_compile_new(ctx, harness_path.data, graph_path.data, NULL, &report);
+        nmf_libnmo_compile_new(ctx, harness_path.data, graph_path.data, NULL, &report);
     if (compiled == NMO_ERR_NOT_SUPPORTED || strstr(report.detail, "E_FLOW_RTL_CONFLICT")) {
-        flow_printf(summary, "%s: not lowered: %s\n", stem, report.detail);
+        nmf_printf(summary, "%s: not lowered: %s\n", stem, report.detail);
         outcome = NOT_LOWERED;
         goto done;
     }
     if (compiled != NMO_OK) {
         /* A source that was not written to be wrapped may clash with the harness. */
-        flow_printf(summary, "%s: cannot compile: %s\n", stem, report.detail);
+        nmf_printf(summary, "%s: cannot compile: %s\n", stem, report.detail);
         if (!written)
             outcome = NOT_LOWERED;
         goto done;
     }
     const char *missing = surroundings(script);
     if (missing) {
-        flow_printf(summary, "%s: not driven: needs %s\n", stem, missing);
+        nmf_printf(summary, "%s: not driven: needs %s\n", stem, missing);
         outcome = NOT_DRIVEN;
         goto done;
     }
@@ -454,7 +454,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     /* Load what was saved, give the script an owner and start the engine. */
     if (nmo_document_load_file(ctx, graph_path.data, NULL, &document) != NMO_OK ||
         nmo_workspace_create(ctx, document, &workspace) != NMO_OK) {
-        flow_printf(summary, "%s: cannot load the compiled graph\n", stem);
+        nmf_printf(summary, "%s: cannot load the compiled graph\n", stem);
         goto done;
     }
     const nmo_object_repository_t *repo = nmo_document_get_repository(document);
@@ -480,7 +480,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     for (size_t i = 0; found && i < b->register_count; i++)
         found = (registers[i] = local_named(repo, b->registers[i].name.data)) != 0;
     if (!found) {
-        flow_printf(summary, "%s: the compiled graph lacks a node or register of the harness\n",
+        nmf_printf(summary, "%s: the compiled graph lacks a node or register of the harness\n",
                     stem);
         goto done;
     }
@@ -497,20 +497,20 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         nmo_engine_create(workspace, NULL, &r.engine) != NMO_OK ||
         nmo_bb_virtools_register(r.engine) != NMO_OK ||
         nmo_engine_register_block(r.engine, &driver) != NMO_OK) {
-        flow_printf(summary, "%s: cannot set the engine up\n", stem);
+        nmf_printf(summary, "%s: cannot set the engine up\n", stem);
         goto done;
     }
     nmo_engine_set_trace(r.engine, observe, &r);
-    world = flow_world_create(b);
-    in = world ? flow_interpreter_create(b, world) : NULL;
+    world = nmf_world_create(b);
+    in = world ? nmf_interpreter_create(b, world) : NULL;
     if (!in || nmo_engine_start(r.engine, NMO_ENGINE_START_ALL) != NMO_OK) {
-        flow_printf(summary, "%s: cannot start\n", stem);
+        nmf_printf(summary, "%s: cannot start\n", stem);
         goto done;
     }
 
     bool agreed = true, timed = false;
     for (size_t i = 0; i < b->timer_count; i++)
-        timed |= b->timers[i].clock == FLOW_CLOCK_ACTIVITY;
+        timed |= b->timers[i].clock == NMF_CLOCK_ACTIVITY;
     char *cursor = script;
     for (char *line = next_line(&cursor); agreed && line; line = next_line(&cursor)) {
         char *w[WORDS] = {0};
@@ -535,7 +535,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             }
             if (sent_count == sent_capacity ||
                 nmo_engine_send_message(r.engine, type, recipient, 0) != NMO_OK) {
-                flow_printf(summary, "%s:%zu: the engine refused a message\n", stem, line_number);
+                nmf_printf(summary, "%s:%zu: the engine refused a message\n", stem, line_number);
                 agreed = false;
             } else
                 sent[sent_count++] = (sent_t){type, recipient, false};
@@ -546,10 +546,10 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         double delta = strtod(w[2], NULL);
         /* A compiled graph keeps activity time on a lattice and stops with an
          * error for a frame off it; the language has no such limit. */
-        if (timed && (delta > FLOW_NATIVE_TIME_LIMIT_MS ||
-                      floor(delta * FLOW_NATIVE_TIME_QUANTA_PER_MS) !=
-                          delta * FLOW_NATIVE_TIME_QUANTA_PER_MS)) {
-            flow_printf(summary, "%s:%zu: stopped at a frame duration native graphs cannot keep\n",
+        if (timed && (delta > NMF_NATIVE_TIME_LIMIT_MS ||
+                      floor(delta * NMF_NATIVE_TIME_QUANTA_PER_MS) !=
+                          delta * NMF_NATIVE_TIME_QUANTA_PER_MS)) {
+            nmf_printf(summary, "%s:%zu: stopped at a frame duration native graphs cannot keep\n",
                         stem, line_number);
             break;
         }
@@ -561,9 +561,9 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         size_t first = r.count;
         /* A behavior with a timer running or a frame to handle is visited in
          * every frame, whether or not anything reaches it. */
-        bool pending = flow_interpreter_pending(in);
+        bool pending = nmf_interpreter_pending(in);
         if (nmo_engine_step(r.engine, (float)delta) != NMO_OK || r.failed) {
-            flow_printf(summary, "%s:%zu: the engine failed to step\n", stem, line_number);
+            nmf_printf(summary, "%s:%zu: the engine failed to step\n", stem, line_number);
             agreed = false;
             break;
         }
@@ -581,7 +581,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
                 engine_outputs |= UINT32_C(1) << r.events[i].index;
             else if (last || (r.events[i].kind == VISITED && r.events[i].index)) {
                 if (engine_outputs != model_outputs) {
-                    flow_printf(summary, "%s:%zu: %s\n  outputs of %s: engine %x, interpreter %x\n",
+                    nmf_printf(summary, "%s:%zu: %s\n  outputs of %s: engine %x, interpreter %x\n",
                                 stem, line_number, echo,
                                 visited ? "an access" : "the frame before its first access",
                                 (unsigned)engine_outputs, (unsigned)model_outputs);
@@ -591,7 +591,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
                 if (last)
                     break;
                 size_t before = trace.size;
-                model_fault = flow_interpreter_visit(in, arrived, frames, delta, &trace).fault;
+                model_fault = nmf_interpreter_visit(in, arrived, frames, delta, &trace).fault;
                 model_outputs = emitted(b, trace.data ? trace.data + before : "",
                                         trace.size - before);
                 arrived = 0;
@@ -600,12 +600,12 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             }
         }
         if (arrived) {
-            flow_printf(summary, "%s:%zu: %s\n  a pulse (inputs %x) reached no execution\n", stem,
+            nmf_printf(summary, "%s:%zu: %s\n  a pulse (inputs %x) reached no execution\n", stem,
                         line_number, echo, (unsigned)arrived);
             agreed = false;
         }
         if (pending && !visited) {
-            flow_printf(summary,
+            nmf_printf(summary,
                         "%s:%zu: %s\n  the interpreter had work for this frame, but nothing "
                         "visited the graph\n",
                         stem, line_number, echo);
@@ -632,23 +632,23 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
                 continue;
             const char *message = nmo_engine_message_type_name(r.engine, (int32_t)r.events[i].index);
             const char *target = object_name(repo, owner, r.events[i].object);
-            size_t awaited = message ? flow_interpreter_awaiting(in, message, target) : 0;
+            size_t awaited = message ? nmf_interpreter_awaiting(in, message, target) : 0;
             deliveries++;
             if (awaited != waits) {
-                flow_printf(summary,
+                nmf_printf(summary,
                             "%s:%zu: %s\n  message %s: taken by %zu waits of the graph, awaited by"
                             " %zu scopes of the interpreter\n",
                             stem, line_number, echo, message ? message : "?", waits, awaited);
                 agreed = false;
             }
             if (message)
-                flow_interpreter_deliver(in, message, target);
+                nmf_interpreter_deliver(in, message, target);
         }
         for (size_t k = 0; k < sent_count; k++) {
             const char *message = nmo_engine_message_type_name(r.engine, sent[k].type);
             if (!sent[k].taken && message &&
-                flow_interpreter_awaiting(in, message, object_name(repo, owner, sent[k].recipient))) {
-                flow_printf(summary,
+                nmf_interpreter_awaiting(in, message, object_name(repo, owner, sent[k].recipient))) {
+                nmf_printf(summary,
                             "%s:%zu: %s\n  message %s: awaited by the interpreter, taken by no "
                             "wait of the graph\n",
                             stem, line_number, echo, message);
@@ -657,13 +657,13 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         }
         sent_count = 0;
         for (size_t i = 0; i < b->register_count; i++) {
-            const flow_register_t *reg = &b->registers[i];
-            const int32_t *model = flow_interpreter_register(in, reg->name.data);
+            const nmf_register_t *reg = &b->registers[i];
+            const int32_t *model = nmf_interpreter_register(in, reg->name.data);
             int32_t actual = 0;
             bool same = word(r.engine, registers[i], &actual) && model;
-            if (same && reg->type == FLOW_TYPE_BOOL)
+            if (same && reg->type == NMF_TYPE_BOOL)
                 same = (actual != 0) == (model[0] != 0);
-            else if (same && reg->type == FLOW_TYPE_TIME) {
+            else if (same && reg->type == NMF_TYPE_TIME) {
                 float x, y;
                 memcpy(&x, &actual, sizeof(x));
                 memcpy(&y, model, sizeof(y));
@@ -671,7 +671,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             } else if (same)
                 same = actual == model[0];
             if (!same) {
-                flow_printf(summary, "%s:%zu: %s\n  register %s: engine %d, interpreter %d\n", stem,
+                nmf_printf(summary, "%s:%zu: %s\n  register %s: engine %d, interpreter %d\n", stem,
                             line_number, echo, reg->name.data, actual, model ? model[0] : 0);
                 agreed = false;
             }
@@ -679,23 +679,23 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         int32_t engine_fault = 0;
         if (visited && fault && word(r.engine, fault, &engine_fault) &&
             (engine_fault != 0) != model_fault) {
-            flow_printf(summary, "%s:%zu: %s\n  error: engine %d, interpreter %d\n", stem,
+            nmf_printf(summary, "%s:%zu: %s\n  error: engine %d, interpreter %d\n", stem,
                         line_number, echo, engine_fault != 0, model_fault);
             agreed = false;
         }
         if (!agreed && trace.data)
-            flow_printf(summary, "  the interpreter so far:\n%.*s", (int)trace.size, trace.data);
+            nmf_printf(summary, "  the interpreter so far:\n%.*s", (int)trace.size, trace.data);
     }
     if (agreed && frames) {
-        flow_printf(summary, "%s: agreed over %zu frames, %zu accesses and %zu deliveries\n", stem,
+        nmf_printf(summary, "%s: agreed over %zu frames, %zu accesses and %zu deliveries\n", stem,
                     frames, accesses, deliveries);
         outcome = AGREED;
     } else if (agreed)
-        flow_printf(summary, "%s: the scenario has no visits\n", stem);
+        nmf_printf(summary, "%s: the scenario has no visits\n", stem);
 
 done:
-    flow_interpreter_destroy(in);
-    flow_world_destroy(world);
+    nmf_interpreter_destroy(in);
+    nmf_world_destroy(world);
     if (r.engine)
         nmo_engine_destroy(r.engine);
     if (workspace)
@@ -735,7 +735,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot open the data directory\n");
         return EXIT_FAILURE;
     }
-    flow_buffer_t agreed = {0};
+    nmf_buffer_t agreed = {0};
     char *cursor = list;
     for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
         if (!*line)
@@ -743,16 +743,16 @@ int main(int argc, char **argv)
         const char *slash = strrchr(line, '/'), *base = slash ? slash + 1 : line;
         char stem[128];
         snprintf(stem, sizeof(stem), "%.*s", (int)strcspn(base, "."), base);
-        flow_buffer_t summary = {0};
+        nmf_buffer_t summary = {0};
         outcome_t outcome = run_scenario(ctx, argv[2], line, stem, argc == 6 ? argv[5] : "", &summary);
         counts[outcome]++;
         fprintf(outcome == FAILED ? stderr : stdout, "%.*s", (int)summary.size,
                 summary.data ? summary.data : "");
         if (outcome == AGREED)
-            flow_printf(&agreed, "\n%s\n", stem);
+            nmf_printf(&agreed, "\n%s\n", stem);
         free(summary.data);
     }
-    flow_append(&agreed, "", 1);
+    nmf_append(&agreed, "", 1);
     cursor = required;
     for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
         char *w[WORDS] = {0}, wanted[160];

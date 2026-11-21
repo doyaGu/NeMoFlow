@@ -1,6 +1,6 @@
 /* For tests: reading a file and cutting a line-oriented script into words. */
-#ifndef NEMOFLOW_TEST_SCRIPT_H
-#define NEMOFLOW_TEST_SCRIPT_H
+#ifndef NMF_TEST_SCRIPT_H
+#define NMF_TEST_SCRIPT_H
 
 #include "../src/model/common.h"
 
@@ -15,13 +15,13 @@ static bool read_file(const char *path, char **data, size_t *size)
     FILE *f = fopen(path, "rb");
     if (!f)
         return false;
-    flow_buffer_t b = {0};
+    nmf_buffer_t b = {0};
     char chunk[4096];
     size_t n;
     while ((n = fread(chunk, 1, sizeof(chunk), f)) > 0)
-        flow_append(&b, chunk, n);
+        nmf_append(&b, chunk, n);
     fclose(f);
-    flow_append(&b, "", 0);
+    nmf_append(&b, "", 0);
     if (b.failed || !b.data) {
         free(b.data);
         return false;

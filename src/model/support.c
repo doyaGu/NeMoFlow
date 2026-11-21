@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-void flow_append(flow_buffer_t *b, const void *p, size_t n)
+void nmf_append(nmf_buffer_t *b, const void *p, size_t n)
 {
     if (b->failed || n > SIZE_MAX - b->size - 1) {
         b->failed = true;
@@ -29,7 +29,7 @@ void flow_append(flow_buffer_t *b, const void *p, size_t n)
     b->size += n;
     b->data[b->size] = 0;
 }
-void flow_printf(flow_buffer_t *b, const char *fmt, ...)
+void nmf_printf(nmf_buffer_t *b, const char *fmt, ...)
 {
     va_list ap, copy;
     va_start(ap, fmt);
@@ -49,10 +49,10 @@ void flow_printf(flow_buffer_t *b, const char *fmt, ...)
     }
     vsnprintf(s, (size_t)n + 1, fmt, ap);
     va_end(ap);
-    flow_append(b, s, (size_t)n);
+    nmf_append(b, s, (size_t)n);
     free(s);
 }
-nemoflow_status_t flow_core_error(nemoflow_diagnostic_t *diagnostic, nemoflow_status_t code,
+nmf_status_t nmf_core_error(nmf_diagnostic_t *diagnostic, nmf_status_t code,
                                   const char *fmt, ...)
 {
     if (diagnostic) {

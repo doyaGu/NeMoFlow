@@ -1,19 +1,19 @@
-#ifndef NEMOFLOW_MODEL_COMMON_H
-#define NEMOFLOW_MODEL_COMMON_H
+#ifndef NMF_MODEL_COMMON_H
+#define NMF_MODEL_COMMON_H
 
-#include "../../include/nemoflow/core.h"
+#include "../../include/nmf/core.h"
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef struct flow_buffer {
+typedef struct nmf_buffer {
     char *data;
     size_t size, capacity;
     bool failed;
-} flow_buffer_t;
+} nmf_buffer_t;
 
-void flow_append(flow_buffer_t *, const void *, size_t);
-void flow_printf(flow_buffer_t *, const char *, ...);
-void flow_sha256(const void *, size_t, char hex[65]);
-nemoflow_status_t flow_core_error(nemoflow_diagnostic_t *, nemoflow_status_t, const char *, ...);
+void nmf_append(nmf_buffer_t *, const void *, size_t);
+void nmf_printf(nmf_buffer_t *, const char *, ...);
+void nmf_sha256(const void *, size_t, char hex[65]);
+nmf_status_t nmf_core_error(nmf_diagnostic_t *, nmf_status_t, const char *, ...);
 
 #endif

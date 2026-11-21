@@ -7,15 +7,15 @@
 #include <stdio.h>
 #include <string.h>
 
-static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool json, bool dry_run,
-                       nemoflow_cli_action_t mode)
+static int nmf_result(nmo_status_t status, const nmf_report_t *r, bool json, bool dry_run,
+                       nmf_cli_action_t mode)
 {
     if (status != NMO_OK) {
         fprintf(stderr, "Error: %s\n", r->detail[0] ? r->detail : nmo_last_error_message());
         if (r->committed_export_pending)
             fprintf(stderr, "Commit state: committed_export_pending generation=%s\n",
                     r->generation);
-        return NEMOFLOW_CLI_IO;
+        return NMF_CLI_IO;
     }
     bool edit = r->changed_objects || r->created_objects || r->deleted_objects;
     const char *phase = (r->activity_time || r->native_reception || r->native_fsm || r->native_edges ||
@@ -23,7 +23,7 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
                         ? "2B"
                         : r->synchronous_rtl ? "2A" : r->managed ? "1C" : edit ? "1B" : "1A";
     if (json) {
-        const nmo_flow_schedule_report_t *s = &r->schedule;
+        const nmf_schedule_report_t *s = &r->schedule;
         printf(
             "{\"ok\":true,\"phase\":\"%s\",\"roots\":%zu,\"objects\":%zu,"
             "\"retained\":%zu,\"dry_run\":%s,\"artifact_written\":%s,\"standalone\":%s,"
@@ -116,8 +116,8 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
             "\"coalescence_changed\":%s,\"witness\":{\"valid\":%s,\"scenario\":%zu,"
             "\"old_kind\":%u,\"old_file_id\":%u,\"new_kind\":%u,\"new_file_id\":%u,"
             "\"old_trace_sha256\":\"%s\",\"new_trace_sha256\":\"%s\"}}}\n",
-            mode == 0 || mode == 3 ? "unchanged" : nmo_flow_schedule_status_name(s->status),
-            nmo_flow_schedule_reason_name(s->reason), s->unknown_file_id, r->schedule_warnings,
+            mode == 0 || mode == 3 ? "unchanged" : nmf_schedule_status_name(s->status),
+            nmf_schedule_reason_name(s->reason), s->unknown_file_id, r->schedule_warnings,
             r->schedule_source_branches, r->schedule_priority_peers, r->schedule_shared_successors,
             r->schedule_budget_unknown ? "true" : "false", s->model_supported ? "true" : "false",
             s->exhaustive ? "true" : "false", s->scenarios, s->changed_scenarios,
@@ -156,7 +156,7 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
                "unverified.\n",
                phase, r->roots, r->objects, r->retained,
                r->standalone ? (dry_run ? "new script checked" : "standalone script reloaded")
-                             : edit && mode == NEMOFLOW_CLI_COMPILE ? "expected delta verified" : actions[mode],
+                             : edit && mode == NMF_CLI_COMPILE ? "expected delta verified" : actions[mode],
                dry_run ? " (dry-run)" : "");
         if (r->managed)
             printf("Managed generation: %s; region %s; %s.\n",
@@ -174,8 +174,8 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
             printf("%sSchedule: %s (%s); scenarios=%zu; root dequeues=%zu -> %zu; "
                    "saved budget=%d (allows %llu).\n",
                    r->schedule_preserved ? "" : "W_SCHEDULE_INTERFERENCE: ",
-                   nmo_flow_schedule_status_name(r->schedule.status),
-                   nmo_flow_schedule_reason_name(r->schedule.reason), r->schedule.scenarios,
+                   nmf_schedule_status_name(r->schedule.status),
+                   nmf_schedule_reason_name(r->schedule.reason), r->schedule.scenarios,
                    r->schedule.old_root_dequeues, r->schedule.new_root_dequeues, r->schedule.budget,
                    (unsigned long long)r->schedule.allowed_dequeues);
             if (r->schedule.private_budget_checked)
@@ -186,7 +186,7 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
                    "supported effect-free blocks and zero-delay DAGs; no runtime budget override.\n");
         }
     }
-    return NEMOFLOW_CLI_OK;
+    return NMF_CLI_OK;
 }
 static nmo_status_t write_source(const char *path, const char *source, size_t size)
 {
@@ -202,67 +202,67 @@ static nmo_status_t write_source(const char *path, const char *source, size_t si
     nmo_txn_close(tx);
     return status;
 }
-int nemoflow_cli_execute(nmo_context_t *ctx, const nemoflow_cli_request_t *request)
+int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
 {
     const char *input = request->input, *base = request->base, *output = request->output;
-    nemoflow_cli_action_t action = request->action;
-    nmo_flow_compile_options_t options = request->options;
-    nmo_flow_report_t report = {0};
+    nmf_cli_action_t action = request->action;
+    nmf_compile_options_t options = request->options;
+    nmf_report_t report = {0};
     nmo_status_t status;
     switch (action) {
-    case NEMOFLOW_CLI_COMPILE:
-        status = request->create_new ? nmo_flow_compile_new(ctx, input, output, &options, &report)
-                                     : nmo_flow_compile_ex(ctx, input, base, output, &options, &report);
-        return flow_result(status, &report, request->json, options.dry_run, action);
-    case NEMOFLOW_CLI_CHECK:
+    case NMF_CLI_COMPILE:
+        status = request->create_new ? nmf_libnmo_compile_new(ctx, input, output, &options, &report)
+                                     : nmf_libnmo_compile_ex(ctx, input, base, output, &options, &report);
+        return nmf_result(status, &report, request->json, options.dry_run, action);
+    case NMF_CLI_CHECK:
         options.dry_run = true;
-        status = nmo_flow_compile_ex(ctx, input, base, base, &options, &report);
-        return flow_result(status, &report, request->json, true, action);
-    case NEMOFLOW_CLI_RECOVER:
-        status = nmo_flow_recover(ctx, input, options.dry_run, &report);
-        return flow_result(status, &report, request->json, options.dry_run, action);
-    case NEMOFLOW_CLI_APPLY:
-        status = nmo_flow_apply_patch(ctx, input, base, output, &options, &report);
-        return flow_result(status, &report, request->json, options.dry_run, action);
-    case NEMOFLOW_CLI_DECOMPILE:
+        status = nmf_libnmo_compile_ex(ctx, input, base, base, &options, &report);
+        return nmf_result(status, &report, request->json, true, action);
+    case NMF_CLI_RECOVER:
+        status = nmf_libnmo_recover(ctx, input, options.dry_run, &report);
+        return nmf_result(status, &report, request->json, options.dry_run, action);
+    case NMF_CLI_APPLY:
+        status = nmf_libnmo_apply_patch(ctx, input, base, output, &options, &report);
+        return nmf_result(status, &report, request->json, options.dry_run, action);
+    case NMF_CLI_DECOMPILE:
         if (output && (!strcmp(output, input) || nmo_platform_same_file(output, input))) {
             fprintf(stderr, "Error: decompile output must not overwrite base\n");
-            return NEMOFLOW_CLI_USAGE;
+            return NMF_CLI_USAGE;
         }
         break;
-    case NEMOFLOW_CLI_COMPARE:
+    case NMF_CLI_COMPARE:
         break;
     }
 
     nmo_document_t *document = NULL, *other = NULL;
     nmo_workspace_t *workspace = NULL;
-    nmo_flow_snapshot_t *before = NULL, *after = NULL;
+    nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
     char *source = NULL;
     size_t source_size = 0;
-    status = nmo_flow_verify_artifacts(ctx, input, &report);
+    status = nmf_libnmo_verify_artifacts(ctx, input, &report);
     if (status == NMO_OK) {
         memset(&report, 0, sizeof(report));
         status = nmo_document_load_file(ctx, input, NULL, &document);
     }
-    if (status == NMO_OK && action == NEMOFLOW_CLI_COMPARE) {
-        status = nmo_flow_snapshot_capture(document, &before);
+    if (status == NMO_OK && action == NMF_CLI_COMPARE) {
+        status = nmf_libnmo_snapshot_capture(document, &before);
         if (status == NMO_OK)
-            status = nmo_flow_verify_artifacts(ctx, base, &report);
+            status = nmf_libnmo_verify_artifacts(ctx, base, &report);
         if (status == NMO_OK) {
             memset(&report, 0, sizeof(report));
             status = nmo_document_load_file(ctx, base, NULL, &other);
         }
         if (status == NMO_OK)
-            status = nmo_flow_snapshot_capture(other, &after);
+            status = nmf_libnmo_snapshot_capture(other, &after);
         if (status == NMO_OK)
-            status = nmo_flow_snapshot_compare(before, after, &report);
+            status = nmf_libnmo_snapshot_compare(before, after, &report);
     } else if (status == NMO_OK) {
         char sha[65];
         status = nmo_workspace_create(ctx, document, &workspace);
         if (status == NMO_OK)
-            status = nmo_flow_file_sha256(input, sha);
+            status = nmf_file_sha256(input, sha);
         if (status == NMO_OK)
-            status = nmo_flow_decompile(workspace, sha, &source, &source_size, &report);
+            status = nmf_libnmo_decompile(workspace, sha, &source, &source_size, &report);
         if (status == NMO_OK && output) {
             status = write_source(output, source, source_size);
             report.artifact_written = status == NMO_OK;
@@ -270,13 +270,13 @@ int nemoflow_cli_execute(nmo_context_t *ctx, const nemoflow_cli_request_t *reque
             status = NMO_ERR_CANT_WRITE_FILE;
         }
     }
-    nmo_flow_free(source);
-    nmo_flow_snapshot_destroy(before);
-    nmo_flow_snapshot_destroy(after);
+    nmf_free(source);
+    nmf_libnmo_snapshot_destroy(before);
+    nmf_libnmo_snapshot_destroy(after);
     nmo_workspace_destroy(workspace);
     nmo_document_destroy(other);
     nmo_document_destroy(document);
-    if (status == NMO_OK && action == NEMOFLOW_CLI_DECOMPILE && !output)
-        return NEMOFLOW_CLI_OK;
-    return flow_result(status, &report, request->json, options.dry_run, action);
+    if (status == NMO_OK && action == NMF_CLI_DECOMPILE && !output)
+        return NMF_CLI_OK;
+    return nmf_result(status, &report, request->json, options.dry_run, action);
 }

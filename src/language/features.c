@@ -4,20 +4,20 @@
 
 #include <string.h>
 
-bool flow_ast_item_children(const flow_ast_item_t *item, flow_ast_items_t *out)
+bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
 {
     switch (item->kind) {
-    case FLOW_ITEM_GRAPH:
-    case FLOW_ITEM_STATE:
+    case NMF_ITEM_GRAPH:
+    case NMF_ITEM_STATE:
         *out = item->as.graph.items;
         return true;
-    case FLOW_ITEM_FSM:
+    case NMF_ITEM_FSM:
         *out = item->as.fsm.items;
         return true;
-    case FLOW_ITEM_GENERATE:
+    case NMF_ITEM_GENERATE:
         *out = item->as.generate.items;
         return true;
-    case FLOW_ITEM_NODE:
+    case NMF_ITEM_NODE:
         *out = item->as.node.body;
         return item->as.node.exact;
     default:
@@ -25,16 +25,16 @@ bool flow_ast_item_children(const flow_ast_item_t *item, flow_ast_items_t *out)
     }
 }
 
-bool flow_ast_root_children(const flow_ast_root_t *root, flow_ast_items_t *out)
+bool nmf_ast_root_children(const nmf_ast_root_t *root, nmf_ast_items_t *out)
 {
     switch (root->kind) {
-    case FLOW_ROOT_MODULE:
+    case NMF_ROOT_MODULE:
         *out = root->as.module.items;
         return true;
-    case FLOW_ROOT_OVERLAY:
+    case NMF_ROOT_OVERLAY:
         *out = root->as.overlay.items;
         return true;
-    case FLOW_ROOT_SCRIPT:
+    case NMF_ROOT_SCRIPT:
         *out = root->as.script.items;
         return true;
     default:
@@ -44,127 +44,127 @@ bool flow_ast_root_children(const flow_ast_root_t *root, flow_ast_items_t *out)
 
 /* ---- Search ------------------------------------------------------------ */
 
-static bool search_value(const flow_ast_search_t *s, const flow_ast_value_t *v)
+static bool search_value(const nmf_ast_search_t *s, const nmf_ast_value_t *v)
 {
     if (!v)
         return false;
     if (s->value && s->value(v, s->user))
         return true;
-    if (v->kind == FLOW_VALUE_ARRAY) {
+    if (v->kind == NMF_VALUE_ARRAY) {
         for (size_t i = 0; i < v->as.array.count; i++)
             if (search_value(s, v->as.array.items[i]))
                 return true;
-    } else if (v->kind == FLOW_VALUE_RECORD)
+    } else if (v->kind == NMF_VALUE_RECORD)
         for (size_t i = 0; i < v->as.record.count; i++)
             if (search_value(s, v->as.record.fields[i].value))
                 return true;
     return false;
 }
 
-static bool search_arguments(const flow_ast_search_t *s, flow_ast_arguments_t list)
+static bool search_arguments(const nmf_ast_search_t *s, nmf_ast_arguments_t list)
 {
     for (size_t i = 0; i < list.count; i++)
-        if (flow_ast_search_expr(s, list.items[i].key) ||
-            flow_ast_search_expr(s, list.items[i].value))
+        if (nmf_ast_search_expr(s, list.items[i].key) ||
+            nmf_ast_search_expr(s, list.items[i].value))
             return true;
     return false;
 }
 
-bool flow_ast_search_expr(const flow_ast_search_t *s, const flow_ast_expr_t *e)
+bool nmf_ast_search_expr(const nmf_ast_search_t *s, const nmf_ast_expr_t *e)
 {
     if (!e)
         return false;
     if (s->expression && s->expression(e, s->user))
         return true;
     switch (e->kind) {
-    case FLOW_EXPR_VALUE:
+    case NMF_EXPR_VALUE:
         return search_value(s, e->as.value);
-    case FLOW_EXPR_LIST:
+    case NMF_EXPR_LIST:
         for (size_t i = 0; i < e->as.list.count; i++)
-            if (flow_ast_search_expr(s, e->as.list.items[i]))
+            if (nmf_ast_search_expr(s, e->as.list.items[i]))
                 return true;
         return false;
-    case FLOW_EXPR_PATH:
+    case NMF_EXPR_PATH:
         for (size_t i = 0; i < e->as.path.count; i++) {
-            const flow_ast_postfix_t *step = &e->as.path.postfix[i];
-            if ((step->kind == FLOW_POSTFIX_CALL && search_arguments(s, step->as.call)) ||
-                (step->kind == FLOW_POSTFIX_INDEX && flow_ast_search_expr(s, step->as.index)) ||
-                (step->kind == FLOW_POSTFIX_PORT && flow_ast_search_expr(s, step->as.port.index)))
+            const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
+            if ((step->kind == NMF_POSTFIX_CALL && search_arguments(s, step->as.call)) ||
+                (step->kind == NMF_POSTFIX_INDEX && nmf_ast_search_expr(s, step->as.index)) ||
+                (step->kind == NMF_POSTFIX_PORT && nmf_ast_search_expr(s, step->as.port.index)))
                 return true;
         }
         return false;
-    case FLOW_EXPR_UNARY:
-        return flow_ast_search_expr(s, e->as.unary.operand);
-    case FLOW_EXPR_BINARY:
-        return flow_ast_search_expr(s, e->as.binary.left) ||
-               flow_ast_search_expr(s, e->as.binary.right);
-    case FLOW_EXPR_CONDITIONAL:
-        return flow_ast_search_expr(s, e->as.conditional.condition) ||
-               flow_ast_search_expr(s, e->as.conditional.then) ||
-               flow_ast_search_expr(s, e->as.conditional.otherwise);
+    case NMF_EXPR_UNARY:
+        return nmf_ast_search_expr(s, e->as.unary.operand);
+    case NMF_EXPR_BINARY:
+        return nmf_ast_search_expr(s, e->as.binary.left) ||
+               nmf_ast_search_expr(s, e->as.binary.right);
+    case NMF_EXPR_CONDITIONAL:
+        return nmf_ast_search_expr(s, e->as.conditional.condition) ||
+               nmf_ast_search_expr(s, e->as.conditional.then) ||
+               nmf_ast_search_expr(s, e->as.conditional.otherwise);
     }
     return false;
 }
 
-static bool search_range(const flow_ast_search_t *s, flow_ast_range_t r)
+static bool search_range(const nmf_ast_search_t *s, nmf_ast_range_t r)
 {
-    return flow_ast_search_expr(s, r.start) || flow_ast_search_expr(s, r.end) ||
-           flow_ast_search_expr(s, r.step);
+    return nmf_ast_search_expr(s, r.start) || nmf_ast_search_expr(s, r.end) ||
+           nmf_ast_search_expr(s, r.step);
 }
 
-bool flow_ast_search_block(const flow_ast_search_t *s, flow_ast_block_t body)
+bool nmf_ast_search_block(const nmf_ast_search_t *s, nmf_ast_block_t body)
 {
     for (size_t i = 0; i < body.count; i++) {
-        const flow_ast_stmt_t *v = body.items[i];
+        const nmf_ast_stmt_t *v = body.items[i];
         if (s->statement && s->statement(v, s->user))
             return true;
         bool found = false;
         switch (v->kind) {
-        case FLOW_STMT_LET:
-            found = flow_ast_search_expr(s, v->as.let.value);
+        case NMF_STMT_LET:
+            found = nmf_ast_search_expr(s, v->as.let.value);
             break;
-        case FLOW_STMT_ASSIGN:
-            found = flow_ast_search_expr(s, v->as.assign.value);
+        case NMF_STMT_ASSIGN:
+            found = nmf_ast_search_expr(s, v->as.assign.value);
             break;
-        case FLOW_STMT_IF:
-            found = flow_ast_search_expr(s, v->as.branch.condition) ||
-                    flow_ast_search_block(s, v->as.branch.then) ||
-                    flow_ast_search_block(s, v->as.branch.otherwise);
+        case NMF_STMT_IF:
+            found = nmf_ast_search_expr(s, v->as.branch.condition) ||
+                    nmf_ast_search_block(s, v->as.branch.then) ||
+                    nmf_ast_search_block(s, v->as.branch.otherwise);
             break;
-        case FLOW_STMT_IF_LET:
-            found = flow_ast_search_expr(s, v->as.if_let.value) ||
-                    flow_ast_search_block(s, v->as.if_let.then) ||
-                    flow_ast_search_block(s, v->as.if_let.otherwise);
+        case NMF_STMT_IF_LET:
+            found = nmf_ast_search_expr(s, v->as.if_let.value) ||
+                    nmf_ast_search_block(s, v->as.if_let.then) ||
+                    nmf_ast_search_block(s, v->as.if_let.otherwise);
             break;
-        case FLOW_STMT_UPDATE:
-            found = flow_ast_search_block(s, v->as.update);
+        case NMF_STMT_UPDATE:
+            found = nmf_ast_search_block(s, v->as.update);
             break;
-        case FLOW_STMT_CASE:
-            found = flow_ast_search_expr(s, v->as.select.value);
+        case NMF_STMT_CASE:
+            found = nmf_ast_search_expr(s, v->as.select.value);
             for (size_t j = 0; !found && j < v->as.select.arm_count; j++) {
-                const flow_ast_case_arm_t *arm = &v->as.select.arms[j];
+                const nmf_ast_case_arm_t *arm = &v->as.select.arms[j];
                 for (size_t k = 0; !found && k < arm->label_count; k++)
-                    found = flow_ast_search_expr(s, arm->labels[k]);
-                found = found || flow_ast_search_block(s, arm->body);
+                    found = nmf_ast_search_expr(s, arm->labels[k]);
+                found = found || nmf_ast_search_block(s, arm->body);
             }
-            found = found || flow_ast_search_block(s, v->as.select.fallback);
+            found = found || nmf_ast_search_block(s, v->as.select.fallback);
             break;
-        case FLOW_STMT_FOR:
-            found = search_range(s, v->as.loop.range) || flow_ast_search_block(s, v->as.loop.body);
+        case NMF_STMT_FOR:
+            found = search_range(s, v->as.loop.range) || nmf_ast_search_block(s, v->as.loop.body);
             break;
-        case FLOW_STMT_EMIT:
-            found = flow_ast_search_expr(s, v->as.emit);
+        case NMF_STMT_EMIT:
+            found = nmf_ast_search_expr(s, v->as.emit);
             break;
-        case FLOW_STMT_CALL:
-            found = flow_ast_search_expr(s, v->as.call);
+        case NMF_STMT_CALL:
+            found = nmf_ast_search_expr(s, v->as.call);
             break;
-        case FLOW_STMT_AFTER:
-            found = flow_ast_search_expr(s, v->as.after.duration) ||
-                    flow_ast_search_block(s, v->as.after.body);
+        case NMF_STMT_AFTER:
+            found = nmf_ast_search_expr(s, v->as.after.duration) ||
+                    nmf_ast_search_block(s, v->as.after.body);
             break;
-        case FLOW_STMT_CANCEL:
-        case FLOW_STMT_GOTO:
-        case FLOW_STMT_RETURN:
+        case NMF_STMT_CANCEL:
+        case NMF_STMT_GOTO:
+        case NMF_STMT_RETURN:
             break;
         }
         if (found)
@@ -173,53 +173,53 @@ bool flow_ast_search_block(const flow_ast_search_t *s, flow_ast_block_t body)
     return false;
 }
 
-bool flow_ast_search_items(const flow_ast_search_t *s, flow_ast_items_t items)
+bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count; i++) {
-        const flow_ast_item_t *v = items.data[i];
+        const nmf_ast_item_t *v = items.data[i];
         if (s->item && s->item(v, s->user))
             return true;
         bool found = false;
-        flow_ast_items_t children;
+        nmf_ast_items_t children;
         switch (v->kind) {
-        case FLOW_ITEM_PORT:
-            found = flow_ast_search_expr(s, v->as.port.value);
+        case NMF_ITEM_PORT:
+            found = nmf_ast_search_expr(s, v->as.port.value);
             break;
-        case FLOW_ITEM_REG:
-        case FLOW_ITEM_CONST:
-            found = flow_ast_search_expr(s, v->as.variable.value);
+        case NMF_ITEM_REG:
+        case NMF_ITEM_CONST:
+            found = nmf_ast_search_expr(s, v->as.variable.value);
             break;
-        case FLOW_ITEM_NODE:
+        case NMF_ITEM_NODE:
             found = v->as.node.has_arguments && search_arguments(s, v->as.node.arguments);
             break;
-        case FLOW_ITEM_CONNECT:
-            found = flow_ast_search_expr(s, v->as.connect.from) ||
-                    flow_ast_search_expr(s, v->as.connect.to);
+        case NMF_ITEM_CONNECT:
+            found = nmf_ast_search_expr(s, v->as.connect.from) ||
+                    nmf_ast_search_expr(s, v->as.connect.to);
             break;
-        case FLOW_ITEM_REF:
-            found = flow_ast_search_expr(s, v->as.ref.selector);
+        case NMF_ITEM_REF:
+            found = nmf_ast_search_expr(s, v->as.ref.selector);
             break;
-        case FLOW_ITEM_REPLACE:
-            found = flow_ast_search_block(s, v->as.replace.body);
+        case NMF_ITEM_REPLACE:
+            found = nmf_ast_search_block(s, v->as.replace.body);
             break;
-        case FLOW_ITEM_GENERATE:
+        case NMF_ITEM_GENERATE:
             found = search_range(s, v->as.generate.range);
             break;
-        case FLOW_ITEM_HANDLER:
-            found = flow_ast_search_expr(s, v->as.handler.event) ||
-                    flow_ast_search_block(s, v->as.handler.body);
+        case NMF_ITEM_HANDLER:
+            found = nmf_ast_search_expr(s, v->as.handler.event) ||
+                    nmf_ast_search_block(s, v->as.handler.body);
             break;
-        case FLOW_ITEM_ENTER:
-        case FLOW_ITEM_EXIT:
-            found = flow_ast_search_block(s, v->as.body);
+        case NMF_ITEM_ENTER:
+        case NMF_ITEM_EXIT:
+            found = nmf_ast_search_block(s, v->as.body);
             break;
-        case FLOW_ITEM_EXTERN_OBJECT:
-            found = flow_ast_search_expr(s, v->as.extern_object.value);
+        case NMF_ITEM_EXTERN_OBJECT:
+            found = nmf_ast_search_expr(s, v->as.extern_object.value);
             break;
         default:
             break;
         }
-        if (found || (flow_ast_item_children(v, &children) && flow_ast_search_items(s, children)))
+        if (found || (nmf_ast_item_children(v, &children) && nmf_ast_search_items(s, children)))
             return true;
     }
     return false;
@@ -227,74 +227,74 @@ bool flow_ast_search_items(const flow_ast_search_t *s, flow_ast_items_t items)
 
 /* ---- Features ---------------------------------------------------------- */
 
-bool flow_ast_has_imports(const flow_ast_t *ast)
+bool nmf_ast_has_imports(const nmf_ast_t *ast)
 {
     for (size_t i = 0; i < ast->root_count; i++)
-        if (ast->roots[i]->kind == FLOW_ROOT_IMPORT)
+        if (ast->roots[i]->kind == NMF_ROOT_IMPORT)
             return true;
     return false;
 }
 
-static bool behavior_within(flow_ast_items_t items)
+static bool behavior_within(nmf_ast_items_t items)
 {
-    if (flow_behavior_items(items))
+    if (nmf_behavior_items(items))
         return true;
-    flow_ast_items_t children;
+    nmf_ast_items_t children;
     for (size_t i = 0; i < items.count; i++)
-        if (flow_ast_item_children(items.data[i], &children) && behavior_within(children))
+        if (nmf_ast_item_children(items.data[i], &children) && behavior_within(children))
             return true;
     return false;
 }
 
-bool flow_ast_has_behavior(const flow_ast_t *ast)
+bool nmf_ast_has_behavior(const nmf_ast_t *ast)
 {
-    flow_ast_items_t items;
+    nmf_ast_items_t items;
     for (size_t i = 0; i < ast->root_count; i++)
-        if (flow_ast_root_children(ast->roots[i], &items) && behavior_within(items))
+        if (nmf_ast_root_children(ast->roots[i], &items) && behavior_within(items))
             return true;
     return false;
 }
 
-static bool named(flow_ast_name_t name, const char *text)
+static bool named(nmf_ast_name_t name, const char *text)
 {
     size_t size = strlen(text);
     return name.text.size == size && !memcmp(name.text.data, text, size);
 }
 
 /* Anything in a selector or value that has to be computed. */
-static bool computed(const flow_ast_expr_t *e, void *user)
+static bool computed(const nmf_ast_expr_t *e, void *user)
 {
     (void)user;
-    if (e->kind == FLOW_EXPR_UNARY || e->kind == FLOW_EXPR_BINARY ||
-        e->kind == FLOW_EXPR_CONDITIONAL)
+    if (e->kind == NMF_EXPR_UNARY || e->kind == NMF_EXPR_BINARY ||
+        e->kind == NMF_EXPR_CONDITIONAL)
         return true;
-    if (e->kind != FLOW_EXPR_PATH)
+    if (e->kind != NMF_EXPR_PATH)
         return false;
     if (named(e->as.path.name, "str"))
         return true;
     for (size_t i = 0; i < e->as.path.count; i++)
-        if (e->as.path.postfix[i].kind == FLOW_POSTFIX_INDEX ||
-            e->as.path.postfix[i].kind == FLOW_POSTFIX_MEMBER)
+        if (e->as.path.postfix[i].kind == NMF_POSTFIX_INDEX ||
+            e->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER)
             return true;
     return false;
 }
 
 /* A declaration that is not one of the plain structural forms. */
-static bool elaborated(const flow_ast_item_t *v, void *user)
+static bool elaborated(const nmf_ast_item_t *v, void *user)
 {
     (void)user;
     switch (v->kind) {
-    case FLOW_ITEM_GENERATE:
-    case FLOW_ITEM_CONST:
-    case FLOW_ITEM_REPLACE:
-    case FLOW_ITEM_EXTERN_ARRAY:
+    case NMF_ITEM_GENERATE:
+    case NMF_ITEM_CONST:
+    case NMF_ITEM_REPLACE:
+    case NMF_ITEM_EXTERN_ARRAY:
         return true;
-    case FLOW_ITEM_PORT:
+    case NMF_ITEM_PORT:
         /* Only pulse inputs and outputs are plain. */
         return !v->as.port.pulse ||
-               (v->as.port.lane != FLOW_PORT_IN && v->as.port.lane != FLOW_PORT_OUT);
-    case FLOW_ITEM_NODE: {
-        flow_ast_type_name_t type = v->as.node.type;
+               (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
+    case NMF_ITEM_NODE: {
+        nmf_ast_type_name_t type = v->as.node.type;
         return !v->as.node.exact || v->as.node.has_arguments || !type.count ||
                !named(type.segments[type.count - 1], "Nop");
     }
@@ -303,34 +303,34 @@ static bool elaborated(const flow_ast_item_t *v, void *user)
     }
 }
 
-bool flow_ast_needs_elaboration(const flow_ast_t *ast)
+bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
 {
-    if (flow_ast_has_behavior(ast))
+    if (nmf_ast_has_behavior(ast))
         return true;
     /* Statements are written only inside behaviors and replacements, so the
      * search below never needs to look at one. */
-    const flow_ast_search_t search = {.item = elaborated, .expression = computed};
+    const nmf_ast_search_t search = {.item = elaborated, .expression = computed};
     for (size_t i = 0; i < ast->root_count; i++) {
-        const flow_ast_root_t *root = ast->roots[i];
-        flow_ast_items_t items;
+        const nmf_ast_root_t *root = ast->roots[i];
+        nmf_ast_items_t items;
         switch (root->kind) {
-        case FLOW_ROOT_IMPORT:
-        case FLOW_ROOT_CONST:
-        case FLOW_ROOT_MODULE:
+        case NMF_ROOT_IMPORT:
+        case NMF_ROOT_CONST:
+        case NMF_ROOT_MODULE:
             return true;
-        case FLOW_ROOT_EXTERN:
-            if (root->as.item->kind == FLOW_ITEM_EXTERN_ARRAY ||
-                flow_ast_search_expr(&search, root->as.item->as.extern_object.value))
+        case NMF_ROOT_EXTERN:
+            if (root->as.item->kind == NMF_ITEM_EXTERN_ARRAY ||
+                nmf_ast_search_expr(&search, root->as.item->as.extern_object.value))
                 return true;
             break;
-        case FLOW_ROOT_OVERLAY:
-            if (flow_ast_search_expr(&search, root->as.overlay.selector))
+        case NMF_ROOT_OVERLAY:
+            if (nmf_ast_search_expr(&search, root->as.overlay.selector))
                 return true;
             break;
         default:
             break;
         }
-        if (flow_ast_root_children(root, &items) && flow_ast_search_items(&search, items))
+        if (nmf_ast_root_children(root, &items) && nmf_ast_search_items(&search, items))
             return true;
     }
     return false;

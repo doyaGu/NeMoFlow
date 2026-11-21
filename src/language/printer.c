@@ -7,22 +7,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef flow_buffer_t out_t;
+typedef nmf_buffer_t out_t;
 
 static void text(out_t *b, const char *s)
 {
-    flow_append(b, s, strlen(s));
+    nmf_append(b, s, strlen(s));
 }
-static void raw(out_t *b, flow_ast_name_t name)
+static void raw(out_t *b, nmf_ast_name_t name)
 {
-    flow_append(b, name.text.data, name.text.size);
+    nmf_append(b, name.text.data, name.text.size);
 }
 static void indent(out_t *b, unsigned depth)
 {
-    flow_printf(b, "%*s", (int)(depth * 4), "");
+    nmf_printf(b, "%*s", (int)(depth * 4), "");
 }
 
-static bool plain_word(flow_text_t s)
+static bool plain_word(nmf_text_t s)
 {
     if (!s.size || !(isalpha((unsigned char)s.data[0]) || s.data[0] == '_'))
         return false;
@@ -32,43 +32,43 @@ static bool plain_word(flow_text_t s)
     return true;
 }
 /* A declared name: bare when it reads back as an identifier, quoted otherwise. */
-static void name(out_t *b, flow_ast_name_t n)
+static void name(out_t *b, nmf_ast_name_t n)
 {
-    if (plain_word(n.text) && !flow_reserved_word(n.text.data, n.text.size))
+    if (plain_word(n.text) && !nmf_reserved_word(n.text.data, n.text.size))
         raw(b, n);
     else
-        flow_literal_write_string(b, n.text);
+        nmf_literal_write_string(b, n.text);
 }
 
-static void value(out_t *b, const flow_ast_value_t *v, unsigned depth)
+static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
 {
     switch (v->kind) {
-    case FLOW_VALUE_NONE:
+    case NMF_VALUE_NONE:
         text(b, "none");
         break;
-    case FLOW_VALUE_BOOL:
+    case NMF_VALUE_BOOL:
         text(b, v->as.boolean ? "true" : "false");
         break;
-    case FLOW_VALUE_UNSIGNED:
-        flow_printf(b, "%llu", (unsigned long long)v->as.unsigned_integer);
+    case NMF_VALUE_UNSIGNED:
+        nmf_printf(b, "%llu", (unsigned long long)v->as.unsigned_integer);
         break;
-    case FLOW_VALUE_SIGNED:
-        flow_printf(b, "%lld", (long long)v->as.signed_integer);
+    case NMF_VALUE_SIGNED:
+        nmf_printf(b, "%lld", (long long)v->as.signed_integer);
         break;
-    case FLOW_VALUE_REAL:
-        flow_literal_write_real(b, v->as.real);
+    case NMF_VALUE_REAL:
+        nmf_literal_write_real(b, v->as.real);
         break;
-    case FLOW_VALUE_TIME:
-        flow_printf(b, "%.17gms", v->as.real);
+    case NMF_VALUE_TIME:
+        nmf_printf(b, "%.17gms", v->as.real);
         break;
-    case FLOW_VALUE_STRING:
-        flow_literal_write_string(b, v->as.text);
+    case NMF_VALUE_STRING:
+        nmf_literal_write_string(b, v->as.text);
         break;
-    case FLOW_VALUE_BYTES:
-    case FLOW_VALUE_GUID:
-        flow_printf(b, "%s\"%s\"", v->kind == FLOW_VALUE_BYTES ? "bytes" : "guid", v->as.text.data);
+    case NMF_VALUE_BYTES:
+    case NMF_VALUE_GUID:
+        nmf_printf(b, "%s\"%s\"", v->kind == NMF_VALUE_BYTES ? "bytes" : "guid", v->as.text.data);
         break;
-    case FLOW_VALUE_ARRAY:
+    case NMF_VALUE_ARRAY:
         text(b, "[");
         for (size_t i = 0; i < v->as.array.count; i++) {
             if (i)
@@ -77,12 +77,12 @@ static void value(out_t *b, const flow_ast_value_t *v, unsigned depth)
         }
         text(b, "]");
         break;
-    case FLOW_VALUE_RECORD:
+    case NMF_VALUE_RECORD:
         text(b, "{");
         for (size_t i = 0; i < v->as.record.count; i++) {
             text(b, "\n");
             indent(b, depth);
-            flow_literal_write_string(b, v->as.record.fields[i].key);
+            nmf_literal_write_string(b, v->as.record.fields[i].key);
             text(b, ": ");
             value(b, v->as.record.fields[i].value, depth + 1);
             text(b, ",");
@@ -94,9 +94,9 @@ static void value(out_t *b, const flow_ast_value_t *v, unsigned depth)
     }
 }
 
-static void expression(out_t *b, const flow_ast_expr_t *e);
+static void expression(out_t *b, const nmf_ast_expr_t *e);
 
-static void arguments(out_t *b, flow_ast_arguments_t list)
+static void arguments(out_t *b, nmf_ast_arguments_t list)
 {
     text(b, "(");
     for (size_t i = 0; i < list.count; i++) {
@@ -113,13 +113,13 @@ static void arguments(out_t *b, flow_ast_arguments_t list)
 
 /* Compound expressions are always parenthesised, so precedence never has to
  * be reconstructed by the reader. */
-static void expression(out_t *b, const flow_ast_expr_t *e)
+static void expression(out_t *b, const nmf_ast_expr_t *e)
 {
     switch (e->kind) {
-    case FLOW_EXPR_VALUE:
+    case NMF_EXPR_VALUE:
         value(b, e->as.value, 1);
         break;
-    case FLOW_EXPR_LIST:
+    case NMF_EXPR_LIST:
         text(b, "[");
         for (size_t i = 0; i < e->as.list.count; i++) {
             if (i)
@@ -128,19 +128,19 @@ static void expression(out_t *b, const flow_ast_expr_t *e)
         }
         text(b, "]");
         break;
-    case FLOW_EXPR_UNARY:
-        flow_printf(b, "(%c", e->as.unary.op);
+    case NMF_EXPR_UNARY:
+        nmf_printf(b, "(%c", e->as.unary.op);
         expression(b, e->as.unary.operand);
         text(b, ")");
         break;
-    case FLOW_EXPR_BINARY:
+    case NMF_EXPR_BINARY:
         text(b, "(");
         expression(b, e->as.binary.left);
-        flow_printf(b, " %s ", e->as.binary.op);
+        nmf_printf(b, " %s ", e->as.binary.op);
         expression(b, e->as.binary.right);
         text(b, ")");
         break;
-    case FLOW_EXPR_CONDITIONAL:
+    case NMF_EXPR_CONDITIONAL:
         text(b, "(");
         expression(b, e->as.conditional.condition);
         text(b, " ? ");
@@ -149,10 +149,10 @@ static void expression(out_t *b, const flow_ast_expr_t *e)
         expression(b, e->as.conditional.otherwise);
         text(b, ")");
         break;
-    case FLOW_EXPR_PATH: {
+    case NMF_EXPR_PATH: {
         bool called = false;
         for (size_t i = 0; i < e->as.path.count; i++)
-            called |= e->as.path.postfix[i].kind == FLOW_POSTFIX_CALL;
+            called |= e->as.path.postfix[i].kind == NMF_POSTFIX_CALL;
         /* The callee of a call is a built-in word and is never quoted. Neither
          * is a word that stands alone, such as `self`: in quotes it would
          * read back as a string. */
@@ -161,21 +161,21 @@ static void expression(out_t *b, const flow_ast_expr_t *e)
         else
             name(b, e->as.path.name);
         for (size_t i = 0; i < e->as.path.count; i++) {
-            const flow_ast_postfix_t *step = &e->as.path.postfix[i];
+            const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             switch (step->kind) {
-            case FLOW_POSTFIX_CALL:
+            case NMF_POSTFIX_CALL:
                 arguments(b, step->as.call);
                 break;
-            case FLOW_POSTFIX_INDEX:
+            case NMF_POSTFIX_INDEX:
                 text(b, "[");
                 expression(b, step->as.index);
                 text(b, "]");
                 break;
-            case FLOW_POSTFIX_MEMBER:
+            case NMF_POSTFIX_MEMBER:
                 text(b, ".");
                 name(b, step->as.member);
                 break;
-            case FLOW_POSTFIX_PORT:
+            case NMF_POSTFIX_PORT:
                 text(b, ".");
                 raw(b, step->as.port.lane);
                 text(b, "[");
@@ -189,10 +189,10 @@ static void expression(out_t *b, const flow_ast_expr_t *e)
     }
 }
 
-static void type_name(out_t *b, flow_ast_type_name_t type)
+static void type_name(out_t *b, nmf_ast_type_name_t type)
 {
     for (size_t i = 0; i < type.count; i++) {
-        flow_ast_name_t segment = type.segments[i];
+        nmf_ast_name_t segment = type.segments[i];
         if (i)
             text(b, ".");
         /* Qualifiers are identifiers. The last segment is a catalog name and
@@ -200,11 +200,11 @@ static void type_name(out_t *b, flow_ast_type_name_t type)
         if (i + 1 < type.count || plain_word(segment.text))
             raw(b, segment);
         else
-            flow_literal_write_string(b, segment.text);
+            nmf_literal_write_string(b, segment.text);
     }
 }
 
-static void range(out_t *b, flow_ast_range_t r)
+static void range(out_t *b, nmf_ast_range_t r)
 {
     expression(b, r.start);
     text(b, r.inclusive ? " ..= " : " .. ");
@@ -216,14 +216,14 @@ static void range(out_t *b, flow_ast_range_t r)
 }
 
 /* " {" through the closing brace, without a final newline. */
-static void block(out_t *b, flow_ast_block_t body, unsigned depth)
+static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 {
     text(b, " {\n");
     for (size_t i = 0; i < body.count; i++) {
-        const flow_ast_stmt_t *s = body.items[i];
+        const nmf_ast_stmt_t *s = body.items[i];
         indent(b, depth);
         switch (s->kind) {
-        case FLOW_STMT_AFTER:
+        case NMF_STMT_AFTER:
             text(b, "after ");
             raw(b, s->as.after.name);
             text(b, "(");
@@ -232,7 +232,7 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             block(b, s->as.after.body, depth + 1);
             text(b, "\n");
             continue;
-        case FLOW_STMT_FOR:
+        case NMF_STMT_FOR:
             text(b, "for ");
             raw(b, s->as.loop.name);
             text(b, " in ");
@@ -240,12 +240,12 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             block(b, s->as.loop.body, depth + 1);
             text(b, "\n");
             continue;
-        case FLOW_STMT_CASE:
+        case NMF_STMT_CASE:
             text(b, "case (");
             expression(b, s->as.select.value);
             text(b, ") {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
-                const flow_ast_case_arm_t *arm = &s->as.select.arms[j];
+                const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
                 indent(b, depth + 1);
                 for (size_t k = 0; k < arm->label_count; k++) {
                     if (k)
@@ -265,7 +265,7 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             indent(b, depth);
             text(b, "}\n");
             continue;
-        case FLOW_STMT_IF:
+        case NMF_STMT_IF:
             text(b, "if (");
             expression(b, s->as.branch.condition);
             text(b, ")");
@@ -276,7 +276,7 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             }
             text(b, "\n");
             continue;
-        case FLOW_STMT_IF_LET:
+        case NMF_STMT_IF_LET:
             text(b, s->as.if_let.err ? "if let Err(" : "if let Ok(");
             raw(b, s->as.if_let.name);
             text(b, ") = ");
@@ -288,32 +288,32 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             }
             text(b, "\n");
             continue;
-        case FLOW_STMT_UPDATE:
+        case NMF_STMT_UPDATE:
             text(b, "update");
             block(b, s->as.update, depth + 1);
             text(b, "\n");
             continue;
-        case FLOW_STMT_CANCEL:
-        case FLOW_STMT_GOTO:
-            text(b, s->kind == FLOW_STMT_GOTO ? "goto " : "cancel ");
+        case NMF_STMT_CANCEL:
+        case NMF_STMT_GOTO:
+            text(b, s->kind == NMF_STMT_GOTO ? "goto " : "cancel ");
             raw(b, s->as.target);
             break;
-        case FLOW_STMT_RETURN:
+        case NMF_STMT_RETURN:
             text(b, "return");
             break;
-        case FLOW_STMT_EMIT:
+        case NMF_STMT_EMIT:
             text(b, "emit ");
             /* A bare port name may be a word such as `out`. */
-            if (s->as.emit->kind == FLOW_EXPR_PATH && !s->as.emit->as.path.count)
+            if (s->as.emit->kind == NMF_EXPR_PATH && !s->as.emit->as.path.count)
                 raw(b, s->as.emit->as.path.name);
             else
                 expression(b, s->as.emit);
             break;
-        case FLOW_STMT_CALL:
+        case NMF_STMT_CALL:
             text(b, "call ");
             expression(b, s->as.call);
             break;
-        case FLOW_STMT_LET:
+        case NMF_STMT_LET:
             text(b, "let ");
             raw(b, s->as.let.name);
             if (s->as.let.type.text.data) {
@@ -323,10 +323,10 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
             text(b, " = ");
             expression(b, s->as.let.value);
             break;
-        case FLOW_STMT_ASSIGN:
+        case NMF_STMT_ASSIGN:
             raw(b, s->as.assign.name);
             if (s->as.assign.compound)
-                flow_printf(b, " %c= ", s->as.assign.compound);
+                nmf_printf(b, " %c= ", s->as.assign.compound);
             else
                 text(b, " = ");
             expression(b, s->as.assign.value);
@@ -338,12 +338,12 @@ static void block(out_t *b, flow_ast_block_t body, unsigned depth)
     text(b, "}");
 }
 
-static void items(out_t *b, flow_ast_items_t list, unsigned depth);
+static void items(out_t *b, nmf_ast_items_t list, unsigned depth);
 
-static void external(out_t *b, const flow_ast_item_t *item, unsigned depth)
+static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
 {
     indent(b, depth);
-    if (item->kind == FLOW_ITEM_EXTERN_OBJECT) {
+    if (item->kind == NMF_ITEM_EXTERN_OBJECT) {
         text(b, "extern object ");
         name(b, item->as.extern_object.name);
         text(b, ": ");
@@ -368,16 +368,16 @@ static void external(out_t *b, const flow_ast_item_t *item, unsigned depth)
     text(b, "}\n");
 }
 
-static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
+static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
 {
     static const char *const lanes[] = {"in ", "out ", "local ", "setting ", "target "};
-    if (v->kind == FLOW_ITEM_EXTERN_OBJECT || v->kind == FLOW_ITEM_EXTERN_ARRAY) {
+    if (v->kind == NMF_ITEM_EXTERN_OBJECT || v->kind == NMF_ITEM_EXTERN_ARRAY) {
         external(b, v, depth);
         return;
     }
     indent(b, depth);
     switch (v->kind) {
-    case FLOW_ITEM_REPLACE:
+    case NMF_ITEM_REPLACE:
         text(b, "replace ");
         raw(b, v->as.replace.old);
         text(b, " with ");
@@ -385,7 +385,7 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         block(b, v->as.replace.body, depth + 1);
         text(b, "\n");
         return;
-    case FLOW_ITEM_FSM:
+    case NMF_ITEM_FSM:
         text(b, "fsm ");
         raw(b, v->as.fsm.name);
         text(b, "(initial: ");
@@ -393,18 +393,18 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         text(b, ")");
         items(b, v->as.fsm.items, depth + 1);
         return;
-    case FLOW_ITEM_STATE:
+    case NMF_ITEM_STATE:
         text(b, "state ");
         raw(b, v->as.graph.name);
         items(b, v->as.graph.items, depth + 1);
         return;
-    case FLOW_ITEM_ENTER:
-    case FLOW_ITEM_EXIT:
-        text(b, v->kind == FLOW_ITEM_ENTER ? "enter" : "exit");
+    case NMF_ITEM_ENTER:
+    case NMF_ITEM_EXIT:
+        text(b, v->kind == NMF_ITEM_ENTER ? "enter" : "exit");
         block(b, v->as.body, depth + 1);
         text(b, "\n");
         return;
-    case FLOW_ITEM_HANDLER:
+    case NMF_ITEM_HANDLER:
         text(b, "on ");
         raw(b, v->as.handler.name);
         text(b, "(");
@@ -413,16 +413,16 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         block(b, v->as.handler.body, depth + 1);
         text(b, "\n");
         return;
-    case FLOW_ITEM_LIFECYCLE:
+    case NMF_ITEM_LIFECYCLE:
         text(b, "lifecycle { start: ");
         raw(b, v->as.lifecycle.start);
         text(b, "; stop: ");
         raw(b, v->as.lifecycle.stop);
         text(b, "; }\n");
         return;
-    case FLOW_ITEM_CONST:
-    case FLOW_ITEM_REG:
-        text(b, v->kind == FLOW_ITEM_CONST ? "const " : "reg ");
+    case NMF_ITEM_CONST:
+    case NMF_ITEM_REG:
+        text(b, v->kind == NMF_ITEM_CONST ? "const " : "reg ");
         name(b, v->as.variable.name);
         if (v->as.variable.type.text.data) {
             text(b, ": ");
@@ -434,7 +434,7 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         }
         text(b, ";\n");
         return;
-    case FLOW_ITEM_GENERATE:
+    case NMF_ITEM_GENERATE:
         text(b, "generate ");
         raw(b, v->as.generate.name);
         text(b, " for ");
@@ -443,12 +443,12 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         range(b, v->as.generate.range);
         items(b, v->as.generate.items, depth + 1);
         return;
-    case FLOW_ITEM_GRAPH:
+    case NMF_ITEM_GRAPH:
         text(b, "graph ");
         name(b, v->as.graph.name);
         items(b, v->as.graph.items, depth + 1);
         return;
-    case FLOW_ITEM_NODE:
+    case NMF_ITEM_NODE:
         text(b, "node ");
         name(b, v->as.node.name);
         text(b, ": ");
@@ -461,7 +461,7 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
             return;
         }
         break;
-    case FLOW_ITEM_REF:
+    case NMF_ITEM_REF:
         text(b, "ref ");
         name(b, v->as.ref.name);
         text(b, ": ");
@@ -474,21 +474,21 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         text(b, " = ");
         expression(b, v->as.ref.selector);
         break;
-    case FLOW_ITEM_DELETE:
+    case NMF_ITEM_DELETE:
         text(b, "delete ");
         name(b, v->as.remove);
         break;
-    case FLOW_ITEM_DELETE_REGION:
+    case NMF_ITEM_DELETE_REGION:
         text(b, "delete region ");
-        flow_literal_write_string(b, v->as.remove.text);
+        nmf_literal_write_string(b, v->as.remove.text);
         break;
-    case FLOW_ITEM_CONNECT:
+    case NMF_ITEM_CONNECT:
         text(b, "connect ");
         expression(b, v->as.connect.from);
         text(b, " -> ");
         expression(b, v->as.connect.to);
         break;
-    case FLOW_ITEM_PORT:
+    case NMF_ITEM_PORT:
         text(b, lanes[v->as.port.lane]);
         name(b, v->as.port.name);
         text(b, ": ");
@@ -501,25 +501,25 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
             expression(b, v->as.port.value);
         }
         break;
-    case FLOW_ITEM_GENERATED:
+    case NMF_ITEM_GENERATED:
         text(b, "// generate ");
         raw(b, v->as.generated);
         text(b, "\n");
         return;
-    case FLOW_ITEM_CLOCK_WAVE:
+    case NMF_ITEM_CLOCK_WAVE:
         text(b, "// clock wave ");
         raw(b, v->as.resource);
         text(b, "\n");
         return;
-    case FLOW_ITEM_EXTERN_OBJECT:
-    case FLOW_ITEM_EXTERN_ARRAY:
+    case NMF_ITEM_EXTERN_OBJECT:
+    case NMF_ITEM_EXTERN_ARRAY:
         break;
     }
     text(b, ";\n");
 }
 
 /* " {" through the closing brace and its newline. */
-static void items(out_t *b, flow_ast_items_t list, unsigned depth)
+static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
 {
     text(b, " {\n");
     for (size_t i = 0; i < list.count; i++)
@@ -528,7 +528,7 @@ static void items(out_t *b, flow_ast_items_t list, unsigned depth)
     text(b, "}\n");
 }
 
-static void attributes(out_t *b, const flow_ast_root_t *root)
+static void attributes(out_t *b, const nmf_ast_root_t *root)
 {
     if (!root->attribute_count)
         return;
@@ -543,28 +543,28 @@ static void attributes(out_t *b, const flow_ast_root_t *root)
     text(b, "]\n");
 }
 
-static void owner(out_t *b, const flow_ast_value_t *file_id)
+static void owner(out_t *b, const nmf_ast_value_t *file_id)
 {
     if (file_id->as.unsigned_integer)
-        flow_printf(b, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
+        nmf_printf(b, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
     else
         text(b, "none");
 }
 
-static void root(out_t *b, const flow_ast_root_t *r)
+static void root(out_t *b, const nmf_ast_root_t *r)
 {
     switch (r->kind) {
-    case FLOW_ROOT_IMPORT:
+    case NMF_ROOT_IMPORT:
         text(b, "import ");
-        flow_literal_write_string(b, r->as.import_path);
+        nmf_literal_write_string(b, r->as.import_path);
         text(b, " as ");
         raw(b, r->name);
         text(b, ";\n");
         break;
-    case FLOW_ROOT_EXTERN:
+    case NMF_ROOT_EXTERN:
         external(b, r->as.item, 0);
         break;
-    case FLOW_ROOT_CONST:
+    case NMF_ROOT_CONST:
         attributes(b, r);
         text(b, "const ");
         raw(b, r->name);
@@ -576,13 +576,13 @@ static void root(out_t *b, const flow_ast_root_t *r)
         expression(b, r->as.constant.value);
         text(b, ";\n");
         break;
-    case FLOW_ROOT_MODULE:
+    case NMF_ROOT_MODULE:
         attributes(b, r);
         text(b, "module ");
         raw(b, r->name);
         text(b, "(");
         for (size_t i = 0; i < r->as.module.parameter_count; i++) {
-            const flow_ast_parameter_t *parameter = &r->as.module.parameters[i];
+            const nmf_ast_parameter_t *parameter = &r->as.module.parameters[i];
             if (i)
                 text(b, ", ");
             raw(b, parameter->name);
@@ -596,7 +596,7 @@ static void root(out_t *b, const flow_ast_root_t *r)
         text(b, ")");
         items(b, r->as.module.items, 1);
         break;
-    case FLOW_ROOT_OVERLAY:
+    case NMF_ROOT_OVERLAY:
         attributes(b, r);
         text(b, "overlay ");
         raw(b, r->name);
@@ -604,13 +604,13 @@ static void root(out_t *b, const flow_ast_root_t *r)
         expression(b, r->as.overlay.selector);
         items(b, r->as.overlay.items, 1);
         break;
-    case FLOW_ROOT_SCRIPT:
-    case FLOW_ROOT_INSTANCE:
+    case NMF_ROOT_SCRIPT:
+    case NMF_ROOT_INSTANCE:
         text(b, "complete script ");
         raw(b, r->name);
         text(b, " on ");
         owner(b, r->as.script.owner);
-        if (r->kind == FLOW_ROOT_INSTANCE) {
+        if (r->kind == NMF_ROOT_INSTANCE) {
             text(b, " = ");
             type_name(b, r->as.script.type);
             arguments(b, r->as.script.arguments);
@@ -618,7 +618,7 @@ static void root(out_t *b, const flow_ast_root_t *r)
         } else
             items(b, r->as.script.items, 1);
         break;
-    case FLOW_ROOT_EXACT_SCRIPT:
+    case NMF_ROOT_EXACT_SCRIPT:
         attributes(b, r);
         text(b, "complete script ");
         raw(b, r->name);
@@ -626,7 +626,7 @@ static void root(out_t *b, const flow_ast_root_t *r)
         owner(b, r->as.script.owner);
         text(b, " {\n");
         for (size_t i = 0; i < r->as.script.record_count; i++) {
-            const flow_ast_record_t *record = &r->as.script.records[i];
+            const nmf_ast_record_t *record = &r->as.script.records[i];
             text(b, "    raw ");
             raw(b, record->object);
             if (record->object.text.size != 4 || memcmp(record->object.text.data, "self", 4)) {
@@ -642,18 +642,18 @@ static void root(out_t *b, const flow_ast_root_t *r)
     }
 }
 
-nemoflow_status_t flow_ast_print(const flow_ast_t *ast, char **out, size_t *size)
+nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
 {
-    flow_buffer_t b = {0};
+    nmf_buffer_t b = {0};
     text(&b, "// NeMoFlow schema 1; base assertions and bounded structural overlays.\n");
     for (size_t i = 0; i < ast->root_count; i++)
         root(&b, ast->roots[i]);
     if (b.failed) {
         free(b.data);
-        return NEMOFLOW_OUT_OF_MEMORY;
+        return NMF_OUT_OF_MEMORY;
     }
     *out = b.data;
     if (size)
         *size = b.size;
-    return NEMOFLOW_OK;
+    return NMF_OK;
 }
