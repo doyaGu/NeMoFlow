@@ -199,7 +199,6 @@ typedef struct flow_rtl {
     bool entity;
     size_t column_count, call_count;
     uint32_t array_reads, array_writes;
-    unsigned entity_reads, entity_writes;
     flow_rtl_expr_t exprs[FLOW_RTL_EXPRS];
     flow_rtl_stmt_t stmts[FLOW_RTL_STMTS];
     flow_rtl_label_t labels[FLOW_RTL_LABELS];

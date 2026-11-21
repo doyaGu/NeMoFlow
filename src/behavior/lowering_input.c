@@ -3,8 +3,6 @@
  * written. This file goes away when synthesis takes the model directly. */
 #include "lowering_input.h"
 
-#include "../verification/analysis.h"
-
 #include <string.h>
 
 typedef struct conversion {
@@ -403,5 +401,5 @@ nemoflow_status_t flow_behavior_lowering_input(const flow_behavior_t *b, flow_rt
         return flow_core_error(r, NEMOFLOW_INVALID_SOURCE,
                                "E_FLOW_RTL: The behavior has more %s than native graphs support",
                                c.exceeded);
-    return flow_rtl_check_dispatches(p, r);
+    return NEMOFLOW_OK;
 }

@@ -22,6 +22,7 @@ typedef enum flow_diagnostic_code {
     FLOW_DIAGNOSTIC_CAPABILITY, /* The construct is recognised but not enabled. */
     FLOW_DIAGNOSTIC_STATIC,     /* Names, constants, templates and generators. */
     FLOW_DIAGNOSTIC_BEHAVIOR,   /* Names, types and rules inside a behavior. */
+    FLOW_DIAGNOSTIC_CONFLICT,   /* Two handlers use a resource without ordering. */
     FLOW_DIAGNOSTIC_MEMORY
 } flow_diagnostic_code_t;
 

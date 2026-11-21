@@ -384,6 +384,8 @@ nemoflow_status_t flow_core_check_rtl(yyjson_mut_val *list, flow_rtl_t *p, nemof
     flow_behavior_t *behavior = flow_behavior_check(tree, &unlocated, &diagnostics);
     nemoflow_status_t status = behavior ? flow_behavior_lowering_input(behavior, p, r)
                                         : flow_diagnostics_report(&diagnostics, &unlocated, r);
+    if (status == NEMOFLOW_OK && !flow_behavior_check_conflicts(behavior, &unlocated, &diagnostics))
+        status = flow_diagnostics_report(&diagnostics, &unlocated, r);
     flow_diagnostics_release(&diagnostics);
     flow_behavior_destroy(behavior);
     flow_arena_release(&arena);

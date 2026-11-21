@@ -7,7 +7,7 @@ endif()
 add_executable(test_nemoflow_core core_test.c)
 target_link_libraries(test_nemoflow_core PRIVATE nemoflow::core)
 target_compile_features(test_nemoflow_core PRIVATE c_std_17)
-foreach(suite IN ITEMS syntax expansion types effects)
+foreach(suite IN ITEMS syntax expansion types effects conflicts)
     add_test(NAME nemoflow_core_${suite} COMMAND test_nemoflow_core ${suite})
 endforeach()
 

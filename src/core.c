@@ -115,12 +115,14 @@ static nemoflow_status_t check_behavior(nemoflow_program_t *program, const char 
         flow_diagnostics_release(&diagnostics);
         return status;
     }
-    flow_diagnostics_release(&diagnostics);
-    /* Capacities and handler conflicts are still checked on the form the
-     * native synthesis reads. */
+    /* Capacities are still checked on the form the native synthesis reads. */
     flow_rtl_t *input = malloc(sizeof(*input));
     nemoflow_status_t status = input ? flow_behavior_lowering_input(model, input, diagnostic)
                                      : NEMOFLOW_OUT_OF_MEMORY;
+    if (status == NEMOFLOW_OK && !flow_behavior_check_conflicts(model, source, &diagnostics))
+        status = flow_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
+                                         diagnostic);
+    flow_diagnostics_release(&diagnostics);
     if (status != NEMOFLOW_OK) {
         free(input);
         flow_behavior_destroy(model);

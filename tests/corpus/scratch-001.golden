@@ -6,6 +6,6 @@ status=0
 text sha256=b2fc242a64537d58d57a6e0df8d1a4b3791bcb4f07bc8451c4462e212705ddff size=1033
 stable=1
 [analyze]
-status=3 line=0 column=0 detail=E_FLOW_RTL_CONFLICT: tick and report access register ticks without ordering
+status=3 line=12 column=17 detail=E_FLOW_RTL_CONFLICT 12:17: tick and report access register ticks without ordering
 [damage]
 cases=454 diagnostics sha256=a8893d3e130889a7f3a42a83873e29d1c58dbd30a1551fd8584659585e111e6b size=43091

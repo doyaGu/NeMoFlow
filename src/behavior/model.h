@@ -278,6 +278,12 @@ flow_behavior_t *flow_behavior_check(flow_ast_items_t items, const flow_source_t
                                      flow_diagnostics_t *diagnostics);
 void flow_behavior_destroy(flow_behavior_t *);
 
+/* Handlers that can meet in one frame must not use the same register, array
+ * column or entity with a write unless something orders them; see
+ * conflicts.c. False, with the first such pair in `diagnostics`, when two do. */
+bool flow_behavior_check_conflicts(const flow_behavior_t *, const flow_source_t *source,
+                                   flow_diagnostics_t *diagnostics);
+
 /* Interval analysis; see bounds.c. */
 flow_interval_t flow_value_bounds(const flow_value_t *);
 /* Prove a loop's trip count and the range of its index. NULL on success,

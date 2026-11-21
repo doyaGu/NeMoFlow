@@ -6,6 +6,6 @@ status=0
 text sha256=72d3ffac83688aa9bb135ffeb9f45ba76532341f777bf5c2c03568cdd3085bc6 size=743
 stable=1
 [analyze]
-status=3 line=0 column=0 detail=E_FLOW_RTL_CONFLICT: hit and pong access register seenMessage without ordering
+status=3 line=12 column=39 detail=E_FLOW_RTL_CONFLICT 12:39: hit and pong access register seenMessage without ordering
 [damage]
 cases=398 diagnostics sha256=9fdf812f9f90b21c0807ccf1c3b0551529a96127cefabe39fc030ea14bf5c187 size=37292
