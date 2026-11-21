@@ -16,23 +16,25 @@ set(nemoflow_public_include "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 add_library(nemoflow_core_objects OBJECT
     src/core.c
-    src/language/syntax.c
     src/language/lexer.c
     src/language/literal.c
     src/language/parser.c
     src/language/printer.c
+    src/language/ast_tree.c
+    src/language/tree.c
+    src/language/tree_checks.c
     src/language/imports.c
-    src/language/expand.c
-    src/language/rtl.c
     src/language/static.c
+    src/language/elaborate.c
+    src/language/tree_ast.c
     src/behavior/check.c
     src/behavior/bounds.c
+    src/behavior/lowering_input.c
     src/model/arena.c
     src/model/diagnostic.c
     src/model/support.c
     src/model/sha256.c
     src/synthesis/native_rtl.c
-    src/verification/bounds.c
     src/verification/effects.c
 )
 target_include_directories(nemoflow_core_objects PRIVATE

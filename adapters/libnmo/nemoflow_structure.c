@@ -650,10 +650,10 @@ static nmo_status_t build(flow_structure_t *s, yyjson_mut_doc *ast, nmo_flow_rep
 static yyjson_mut_doc *anchor_ast(yyjson_mut_doc *ast, nmo_flow_report_t *r)
 {
     static const char unit[] =
-        "overlay Probe on script(\"Script\") {ref node<Nop> src=path(\"Source\");ref graph "
-        "dst=path(\"Target\");ref link "
-        "old=edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
-        "Activate:pulse;out Done:pulse;node relay:Nop {in Activate:pulse;out Done:pulse;}connect "
+        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "dst:graph=path(\"Target\");ref old:link="
+        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "Activate:pulse;out Done:pulse;node relay:Nop exact {in Activate:pulse;out Done:pulse;}connect "
         "Activate -> relay.in[0];connect relay.out[0] -> Done;}connect src.out[0] -> "
         "bridge.in[0];connect bridge.out[0] -> dst.in[0];}";
     yyjson_mut_doc *d = flow_source_parse(unit, strlen(unit), r);

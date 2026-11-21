@@ -71,12 +71,13 @@ nmo_status_t flow_sources_open(flow_sources_t *s, const char *path, const flow_b
                                const flow_group_t *input, const flow_group_t *output,
                                nmo_flow_report_t *r)
 {
-    s->count = 1;
     flow_source_unit_t *entry = &s->units[0];
-    entry->ast = flow_source_parse(bytes->data, bytes->size, r);
-    if (!entry->ast)
+    nemoflow_diagnostic_t syntax = {0};
+    nemoflow_status_t parsed = flow_core_parse_entry(s, bytes->data, bytes->size, &syntax);
+    if (parsed != NEMOFLOW_OK) {
+        flow_core_status(r, parsed, &syntax);
         return NMO_ERR_INVALID_ARGUMENT;
-    NMO_RETURN_IF_ERROR(flow_source_names_valid(entry->ast, r));
+    }
     flow_sha256(bytes->data, bytes->size, entry->sha);
     if (!flow_source_has_imports(entry->ast))
         return NMO_OK;

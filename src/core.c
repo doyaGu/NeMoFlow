@@ -1,15 +1,18 @@
-#include "language/behavior.h"
+#include "behavior/lowering_input.h"
+#include "language/frontend.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct behavior {
     const char *name;
-    flow_rtl_t ir;
+    flow_behavior_t *model;
+    size_t handlers, statements;
 } behavior_t;
 
 struct nemoflow_program {
-    yyjson_mut_doc *expanded;
+    flow_sources_t sources; /* The elaborated tree borrows from these. */
+    flow_ast_t *tree;
     behavior_t *behaviors;
     size_t count, capacity;
 };
@@ -73,12 +76,14 @@ static nemoflow_status_t load_sources(const nemoflow_source_t *sources, size_t c
 
     parsed->count = 1;
     flow_source_unit_t *entry = &parsed->units[0];
-    entry->ast = flow_core_parse(sources[0].text, sources[0].size, diagnostic);
-    if (!entry->ast)
+    entry->tree = flow_core_parse_tree(sources[0].text, sources[0].size, diagnostic);
+    if (!entry->tree)
         return diagnostic->status;
-    nemoflow_status_t status = flow_core_names_valid(entry->ast, diagnostic);
-    if (status != NEMOFLOW_OK || !flow_source_has_imports(entry->ast))
-        return status;
+    bool imports = false;
+    for (size_t i = 0; i < entry->tree->root_count; i++)
+        imports |= entry->tree->roots[i]->kind == FLOW_ROOT_IMPORT;
+    if (!imports)
+        return NEMOFLOW_OK;
 
     const size_t len = strlen(sources[0].path);
     entry->path = malloc(len + 2);
@@ -90,8 +95,9 @@ static nemoflow_status_t load_sources(const nemoflow_source_t *sources, size_t c
     return flow_core_load_imports(parsed, read_memory, &set, diagnostic);
 }
 
-static nemoflow_status_t check_behavior(nemoflow_program_t *program, yyjson_mut_val *node,
-                                        yyjson_mut_val *items, nemoflow_diagnostic_t *diagnostic)
+static nemoflow_status_t check_behavior(nemoflow_program_t *program, const char *name,
+                                        flow_ast_items_t items, const flow_source_t *source,
+                                        nemoflow_diagnostic_t *diagnostic)
 {
     if (program->count == program->capacity) {
         size_t capacity = program->capacity ? program->capacity * 2 : 4;
@@ -101,26 +107,67 @@ static nemoflow_status_t check_behavior(nemoflow_program_t *program, yyjson_mut_
         program->behaviors = next;
         program->capacity = capacity;
     }
-    behavior_t *behavior = &program->behaviors[program->count];
-    behavior->name = yyjson_mut_get_str(yyjson_mut_obj_get(node, "name"));
-    nemoflow_status_t status = flow_core_check_rtl(items, &behavior->ir, FLOW_LANGUAGE_ALL,
-                                                  diagnostic);
-    if (status == NEMOFLOW_OK)
-        program->count++;
-    return status;
+    flow_diagnostics_t diagnostics = {0};
+    flow_behavior_t *model = flow_behavior_check(items, source, &diagnostics);
+    if (!model) {
+        nemoflow_status_t status = flow_diagnostics_report(
+            &diagnostics, &program->sources.units[0].tree->source, diagnostic);
+        flow_diagnostics_release(&diagnostics);
+        return status;
+    }
+    flow_diagnostics_release(&diagnostics);
+    /* Capacities and handler conflicts are still checked on the form the
+     * native synthesis reads. */
+    flow_rtl_t *input = malloc(sizeof(*input));
+    nemoflow_status_t status = input ? flow_behavior_lowering_input(model, input, diagnostic)
+                                     : NEMOFLOW_OUT_OF_MEMORY;
+    if (status != NEMOFLOW_OK) {
+        free(input);
+        flow_behavior_destroy(model);
+        return status;
+    }
+    behavior_t *behavior = &program->behaviors[program->count++];
+    *behavior = (behavior_t){.name = name, .model = model, .statements = input->stmt_count};
+    for (size_t i = 0; i < model->reaction_count; i++)
+        behavior->handlers += model->reactions[i].trigger != FLOW_TRIGGER_ENTER &&
+                              model->reactions[i].trigger != FLOW_TRIGGER_EXIT;
+    free(input);
+    return NEMOFLOW_OK;
 }
 
-static nemoflow_status_t check_items(nemoflow_program_t *program, yyjson_mut_val *items,
-                                     nemoflow_diagnostic_t *diagnostic)
+/* Check every behavior among the graphs of `items`. */
+static nemoflow_status_t check_items(nemoflow_program_t *program, flow_ast_items_t items,
+                                     const flow_source_t *source, nemoflow_diagnostic_t *diagnostic)
 {
-    size_t i, n;
-    yyjson_mut_val *node;
-    yyjson_mut_arr_foreach(items, i, n, node)
-    {
-        yyjson_mut_val *body = yyjson_mut_obj_get(node, "items");
-        nemoflow_status_t status = flow_rtl_items(body)
-            ? check_behavior(program, node, body, diagnostic)
-            : check_items(program, body, diagnostic);
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *item = items.data[i];
+        if (item->kind != FLOW_ITEM_GRAPH)
+            continue;
+        const flow_source_t *written = item->origin ? item->origin : source;
+        flow_ast_items_t body = item->as.graph.items;
+        nemoflow_status_t status =
+            flow_behavior_items(body)
+                ? check_behavior(program, item->as.graph.name.text.data, body, written, diagnostic)
+                : check_items(program, body, written, diagnostic);
+        if (status != NEMOFLOW_OK)
+            return status;
+    }
+    return NEMOFLOW_OK;
+}
+
+static nemoflow_status_t check_program(nemoflow_program_t *program, nemoflow_diagnostic_t *diagnostic)
+{
+    for (size_t i = 0; i < program->tree->root_count; i++) {
+        const flow_ast_root_t *root = program->tree->roots[i];
+        if (root->kind != FLOW_ROOT_OVERLAY && root->kind != FLOW_ROOT_SCRIPT)
+            continue;
+        const flow_source_t *written = root->origin ? root->origin : &program->tree->source;
+        flow_ast_items_t body = root->kind == FLOW_ROOT_OVERLAY ? root->as.overlay.items
+                                                                : root->as.script.items;
+        nemoflow_status_t status =
+            flow_behavior_items(body)
+                ? check_behavior(program, root->name.text.data, body, written, diagnostic)
+                : check_items(program, body, written, diagnostic);
         if (status != NEMOFLOW_OK)
             return status;
     }
@@ -143,13 +190,17 @@ nemoflow_status_t nemoflow_analyze(const nemoflow_source_t *sources, size_t coun
     nemoflow_program_t *program = calloc(1, sizeof(*program));
     if (!program)
         return flow_core_error(diagnostic, NEMOFLOW_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
-    flow_sources_t parsed = {0};
-    nemoflow_status_t status = load_sources(sources, count, &parsed, diagnostic);
+    nemoflow_status_t status = load_sources(sources, count, &program->sources, diagnostic);
+    if (status == NEMOFLOW_OK) {
+        flow_diagnostics_t diagnostics = {0};
+        program->tree = flow_elaborate(NULL, &program->sources, &diagnostics);
+        if (!program->tree)
+            status = flow_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
+                                             diagnostic);
+        flow_diagnostics_release(&diagnostics);
+    }
     if (status == NEMOFLOW_OK)
-        status = flow_core_expand(NULL, &parsed, &program->expanded, diagnostic);
-    flow_sources_dispose(&parsed);
-    if (status == NEMOFLOW_OK)
-        status = check_items(program, yyjson_mut_doc_get_root(program->expanded), diagnostic);
+        status = check_program(program, diagnostic);
 
     if (status != NEMOFLOW_OK) {
         nemoflow_program_destroy(program);
@@ -172,7 +223,7 @@ nemoflow_status_t nemoflow_program_print(const nemoflow_program_t *program,
         *out_size = 0;
     if (!program)
         return NEMOFLOW_INVALID_ARGUMENT;
-    return flow_core_print(program->expanded, out, out_size);
+    return flow_ast_print(program->tree, out, out_size);
 }
 
 size_t nemoflow_program_behavior_count(const nemoflow_program_t *program)
@@ -186,14 +237,12 @@ bool nemoflow_program_behavior(const nemoflow_program_t *program, size_t index,
     if (!program || index >= program->count || !out)
         return false;
     const behavior_t *behavior = &program->behaviors[index];
-    const flow_rtl_t *ir = &behavior->ir;
-    size_t handlers = ir->event_count;
-    for (size_t i = 0; i <= FLOW_IR_FRAME_ENTRY; ++i)
-        handlers += ir->entries[i] >= 0;
+    const flow_behavior_t *model = behavior->model;
     *out = (nemoflow_behavior_info_t){
         .name = behavior->name,
-        .inputs = ir->input_count, .outputs = ir->output_count, .registers = ir->reg_count,
-        .handlers = handlers, .statements = ir->stmt_count,
+        .inputs = model->input_count, .outputs = model->output_count,
+        .registers = model->register_count,
+        .handlers = behavior->handlers, .statements = behavior->statements,
     };
     return true;
 }
@@ -202,7 +251,10 @@ void nemoflow_program_destroy(nemoflow_program_t *program)
 {
     if (!program)
         return;
-    yyjson_mut_doc_free(program->expanded);
+    for (size_t i = 0; i < program->count; i++)
+        flow_behavior_destroy(program->behaviors[i].model);
+    flow_ast_destroy(program->tree);
+    flow_sources_dispose(&program->sources);
     free(program->behaviors);
     free(program);
 }

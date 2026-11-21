@@ -67,20 +67,15 @@ static nemoflow_status_t load_imports(flow_sources_t *s, size_t from, size_t roo
                                  nemoflow_diagnostic_t *r)
 {
     flow_source_unit_t *unit = &s->units[from];
-    size_t i, n;
-    yyjson_mut_val *decl;
-    yyjson_mut_arr_foreach(yyjson_mut_doc_get_root(unit->ast), i, n, decl)
-    {
-        if (!is_import(decl)) {
-            const char *kind = str(decl, "kind");
-            if (from && (!kind || (strcmp(kind, "const") && strcmp(kind, "module"))))
+    for (size_t i = 0; i < unit->tree->root_count; i++) {
+        const flow_ast_root_t *decl = unit->tree->roots[i];
+        if (decl->kind != FLOW_ROOT_IMPORT) {
+            if (from && decl->kind != FLOW_ROOT_CONST && decl->kind != FLOW_ROOT_MODULE)
                 return import_error(r, NEMOFLOW_INVALID_SOURCE, unit->path,
                                     "library may contain only imports, constants and modules");
             continue;
         }
-        const char *alias = str(decl, "name");
-        if (!alias)
-            return NEMOFLOW_OUT_OF_MEMORY;
+        const char *alias = decl->name.text.data;
         if (!strcmp(alias, "virtools") || !strcmp(alias, "templates"))
             return import_error(r, NEMOFLOW_INVALID_SOURCE, alias, "reserved namespace alias");
         for (size_t j = 0; j < s->import_count; ++j)
@@ -90,9 +85,8 @@ static nemoflow_status_t load_imports(flow_sources_t *s, size_t from, size_t roo
         if (s->import_count == FLOW_IMPORT_LIMIT)
             return import_error(r, NEMOFLOW_INVALID_SOURCE, unit->path,
                                 "import count limit exceeded");
-        const char *name = str(decl, "path");
-        char *path = library_path(unit->path, root_len, name,
-                                  yyjson_mut_get_len(yyjson_mut_obj_get(decl, "path")));
+        const char *name = decl->as.import_path.data;
+        char *path = library_path(unit->path, root_len, name, decl->as.import_path.size);
         if (!path)
             return import_error(r, NEMOFLOW_INVALID_ARGUMENT, name,
                                 "expected a relative path inside the entry directory");
@@ -124,15 +118,13 @@ static nemoflow_status_t load_imports(flow_sources_t *s, size_t from, size_t roo
             s->library_bytes += bytes.size;
             flow_sha256(bytes.data, bytes.size, library->sha);
             nemoflow_diagnostic_t syntax = {0};
-            library->ast = flow_core_parse(bytes.data ? bytes.data : "", bytes.size, &syntax);
-            if (!library->ast)
-                status = flow_core_error(r, NEMOFLOW_INVALID_ARGUMENT,
+            library->tree = flow_core_parse_tree(bytes.data ? bytes.data : "", bytes.size, &syntax);
+            if (!library->tree)
+                status = flow_core_error(r, NEMOFLOW_INVALID_SOURCE,
                                     "E_FLOW_IMPORT: invalid library syntax in %.90s: %.110s", name,
                                     syntax.detail);
         }
         free(bytes.data);
-        if (status == NEMOFLOW_OK)
-            status = flow_core_names_valid(library->ast, r);
         if (status == NEMOFLOW_OK)
             status = load_imports(s, to, root_len, read_source, reader, r);
         if (status != NEMOFLOW_OK)
@@ -154,6 +146,7 @@ nemoflow_status_t flow_core_load_imports(flow_sources_t *sources, flow_read_sour
 void flow_sources_dispose(flow_sources_t *s)
 {
     for (size_t i = 0; i < s->count; ++i) {
+        flow_ast_destroy(s->units[i].tree);
         yyjson_mut_doc_free(s->units[i].ast);
         free(s->units[i].path);
     }

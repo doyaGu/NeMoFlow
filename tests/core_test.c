@@ -14,6 +14,18 @@
         }                                                                       \
     } while (0)
 
+static void rejects_syntax(const char *text, const char *message)
+{
+    char *out = NULL;
+    size_t size = 0;
+    nemoflow_diagnostic_t diagnostic;
+    nemoflow_status_t status = nemoflow_format(text, strlen(text), &out, &size, &diagnostic);
+    if (status != NEMOFLOW_INVALID_SOURCE || !strstr(diagnostic.detail, message))
+        fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
+    REQUIRE(status == NEMOFLOW_INVALID_SOURCE && !out && size == 0);
+    REQUIRE(strstr(diagnostic.detail, message));
+}
+
 static void parses_and_formats(void)
 {
     const char source[] = "complete script Plain on none { in Run: pulse; out Done: pulse; }";
@@ -29,9 +41,35 @@ static void parses_and_formats(void)
 
     const char broken[] = "// header\n/* still open";
     REQUIRE(nemoflow_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
-            == NEMOFLOW_INVALID_ARGUMENT);
+            == NEMOFLOW_INVALID_SOURCE);
     REQUIRE(!first && first_size == 0 && diagnostic.line == 2 && diagnostic.column == 1);
-    REQUIRE(strstr(diagnostic.detail, "E_FLOW_SYNTAX"));
+    REQUIRE(strstr(diagnostic.detail, "E_FLOW_SYNTAX 2:1: Unterminated comment"));
+
+    const char overlay[] =
+        "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
+        " ref dst: graph = path(\"Target\");"
+        " graph bridge { node relay: Nop exact { in Activate: pulse; } } }";
+    REQUIRE(nemoflow_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
+            == NEMOFLOW_OK);
+    REQUIRE(strstr(first, "ref src: node<Nop> = path(\"Source\");"));
+    REQUIRE(strstr(first, "ref dst: graph = path(\"Target\");"));
+    REQUIRE(strstr(first, "node relay: Nop exact {"));
+    REQUIRE(nemoflow_format(first, first_size, &second, &second_size, NULL) == NEMOFLOW_OK);
+    REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
+    nemoflow_text_free(second);
+    nemoflow_text_free(first);
+
+    rejects_syntax("overlay Probe on script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
+                   "ref name: kind = selector;");
+    rejects_syntax("overlay Probe on script(\"Script\") { ref src: Nop = path(\"Source\"); }",
+                   "Expected node, graph, link, parameter or object but found 'Nop'");
+    rejects_syntax("overlay Probe on script(\"Script\") {"
+                   " graph bridge { node relay: Nop { in Activate: pulse; } } }",
+                   "node name: Prototype exact { ... }");
+    rejects_syntax("module Trap(self: Entity3D) { }", "'self' is a reserved word");
+    rejects_syntax("complete script Plain on none { in self: pulse; }", "'self' is a reserved word");
+    rejects_syntax("complete script Plain on none { in Run: pulse }", "Expected ';' but found '}'");
+    rejects_syntax("complete script Plain none { }", "Expected 'on' but found 'none'");
 }
 
 static void expands_imported_templates(void)
@@ -100,12 +138,12 @@ static void checks_types_and_bounds(void)
 {
     rejects("import \"missing.nmf\" as library;\n", NEMOFLOW_SOURCE_UNAVAILABLE,
             "source unavailable");
-    rejects("import \"main.nmf\" as self;\n", NEMOFLOW_INVALID_SOURCE, "cyclic import");
+    rejects("import \"main.nmf\" as again;\n", NEMOFLOW_INVALID_SOURCE, "cyclic import");
     rejects("import \"../outside.nmf\" as library;\n", NEMOFLOW_INVALID_ARGUMENT,
             "inside the entry directory");
     rejects("module Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
             "complete script Invalid on none = Chain(count: true);",
-            NEMOFLOW_INVALID_SOURCE, "static binding type mismatch");
+            NEMOFLOW_INVALID_SOURCE, "E_FLOW_STATIC 2:41: Parameter 'count' of module 'Chain' must be int");
     rejects("complete script Invalid on none {\n"
             " in Work: pulse; reg score: int = 0;\n"
             " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"

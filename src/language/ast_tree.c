@@ -1,0 +1,587 @@
+/* Syntax tree to the JSON tree that expansion, checking and the file adapter
+ * still read. Member names and their order are part of that contract. This
+ * file goes away once those consumers take the typed representations. */
+#include "ast.h"
+#include "frontend.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct tree {
+    yyjson_mut_doc *doc;
+    /* Supplies the ports of a native prototype written without a body. */
+    const flow_frontend_catalog_t *catalog;
+    nemoflow_diagnostic_t *report;
+    bool failed, rejected;
+} tree_t;
+
+typedef yyjson_mut_val json_t;
+
+static json_t *checked(tree_t *t, json_t *v)
+{
+    if (!v)
+        t->failed = true;
+    return v;
+}
+static json_t *object(tree_t *t)
+{
+    return checked(t, yyjson_mut_obj(t->doc));
+}
+static json_t *array(tree_t *t)
+{
+    return checked(t, yyjson_mut_arr(t->doc));
+}
+static json_t *string(tree_t *t, flow_text_t s)
+{
+    return checked(t, yyjson_mut_strncpy(t->doc, s.data, s.size));
+}
+static void put(tree_t *t, json_t *o, const char *key, json_t *v)
+{
+    if (!v || !yyjson_mut_obj_add_val(t->doc, o, key, v))
+        t->failed = true;
+}
+static void put_name(tree_t *t, json_t *o, const char *key, flow_ast_name_t name)
+{
+    put(t, o, key, string(t, name.text));
+}
+static void put_kind(tree_t *t, json_t *o, const char *kind)
+{
+    put(t, o, "kind", checked(t, yyjson_mut_str(t->doc, kind)));
+}
+static void append(tree_t *t, json_t *a, json_t *v)
+{
+    if (!v || !yyjson_mut_arr_append(a, v))
+        t->failed = true;
+}
+
+static json_t *value(tree_t *t, const flow_ast_value_t *v)
+{
+    json_t *o;
+    switch (v->kind) {
+    case FLOW_VALUE_NONE:
+        return checked(t, yyjson_mut_null(t->doc));
+    case FLOW_VALUE_BOOL:
+        return checked(t, yyjson_mut_bool(t->doc, v->as.boolean));
+    case FLOW_VALUE_UNSIGNED:
+        return checked(t, yyjson_mut_uint(t->doc, v->as.unsigned_integer));
+    case FLOW_VALUE_SIGNED:
+        return checked(t, yyjson_mut_sint(t->doc, v->as.signed_integer));
+    case FLOW_VALUE_REAL:
+        return checked(t, yyjson_mut_real(t->doc, v->as.real));
+    case FLOW_VALUE_STRING:
+        return string(t, v->as.text);
+    case FLOW_VALUE_TIME:
+        o = object(t);
+        put(t, o, "$time", checked(t, yyjson_mut_real(t->doc, v->as.real)));
+        return o;
+    case FLOW_VALUE_BYTES:
+    case FLOW_VALUE_GUID:
+        o = object(t);
+        put(t, o, v->kind == FLOW_VALUE_BYTES ? "$bytes" : "$guid", string(t, v->as.text));
+        return o;
+    case FLOW_VALUE_ARRAY:
+        o = array(t);
+        for (size_t i = 0; i < v->as.array.count; i++)
+            append(t, o, value(t, v->as.array.items[i]));
+        return o;
+    case FLOW_VALUE_RECORD:
+        o = object(t);
+        for (size_t i = 0; i < v->as.record.count; i++) {
+            json_t *key = string(t, v->as.record.fields[i].key);
+            json_t *item = value(t, v->as.record.fields[i].value);
+            if (!key || !item || !yyjson_mut_obj_add(o, key, item))
+                t->failed = true;
+        }
+        return o;
+    }
+    return NULL;
+}
+
+static json_t *expression(tree_t *t, const flow_ast_expr_t *e);
+
+static json_t *arguments(tree_t *t, flow_ast_arguments_t list)
+{
+    json_t *a = array(t);
+    for (size_t i = 0; i < list.count; i++) {
+        json_t *argument = expression(t, list.items[i].value);
+        if (list.items[i].key) {
+            json_t *pair = object(t);
+            put(t, pair, "key", expression(t, list.items[i].key));
+            put(t, pair, "value", argument);
+            argument = pair;
+        }
+        append(t, a, argument);
+    }
+    return a;
+}
+
+static json_t *expression(tree_t *t, const flow_ast_expr_t *e)
+{
+    json_t *o;
+    switch (e->kind) {
+    case FLOW_EXPR_VALUE:
+        return value(t, e->as.value);
+    case FLOW_EXPR_LIST:
+        o = array(t);
+        for (size_t i = 0; i < e->as.list.count; i++)
+            append(t, o, expression(t, e->as.list.items[i]));
+        return o;
+    case FLOW_EXPR_UNARY: {
+        char op[2] = {e->as.unary.op, 0};
+        o = object(t);
+        put(t, o, "expr", checked(t, yyjson_mut_str(t->doc, "unary")));
+        put(t, o, "op", checked(t, yyjson_mut_strcpy(t->doc, op)));
+        put(t, o, "value", expression(t, e->as.unary.operand));
+        return o;
+    }
+    case FLOW_EXPR_BINARY:
+        o = object(t);
+        put(t, o, "expr", checked(t, yyjson_mut_str(t->doc, "binary")));
+        put(t, o, "op", checked(t, yyjson_mut_str(t->doc, e->as.binary.op)));
+        put(t, o, "left", expression(t, e->as.binary.left));
+        put(t, o, "right", expression(t, e->as.binary.right));
+        return o;
+    case FLOW_EXPR_CONDITIONAL:
+        o = object(t);
+        put(t, o, "expr", checked(t, yyjson_mut_str(t->doc, "conditional")));
+        put(t, o, "condition", expression(t, e->as.conditional.condition));
+        put(t, o, "then", expression(t, e->as.conditional.then));
+        put(t, o, "else", expression(t, e->as.conditional.otherwise));
+        return o;
+    case FLOW_EXPR_PATH: {
+        /* The tree keeps one call and the member/index chain separately, so
+         * the position of the call within the chain is not represented. */
+        json_t *access = array(t);
+        o = object(t);
+        put_name(t, o, "name", e->as.path.name);
+        for (size_t i = 0; i < e->as.path.count; i++) {
+            const flow_ast_postfix_t *step = &e->as.path.postfix[i];
+            json_t *link;
+            switch (step->kind) {
+            case FLOW_POSTFIX_CALL:
+                put(t, o, "args", arguments(t, step->as.call));
+                break;
+            case FLOW_POSTFIX_INDEX:
+                link = object(t);
+                put(t, link, "index", expression(t, step->as.index));
+                append(t, access, link);
+                break;
+            case FLOW_POSTFIX_MEMBER:
+                link = object(t);
+                put_name(t, link, "member", step->as.member);
+                append(t, access, link);
+                break;
+            case FLOW_POSTFIX_PORT:
+                put_name(t, o, "port", step->as.port.lane);
+                put(t, o, "index", expression(t, step->as.port.index));
+                break;
+            }
+        }
+        if (access && yyjson_mut_arr_size(access))
+            put(t, o, "access", access);
+        return o;
+    }
+    }
+    return NULL;
+}
+
+/* "prototype" is the last segment; "qualifier" joins the ones before it. */
+static void put_type(tree_t *t, json_t *o, flow_ast_type_name_t type)
+{
+    if (!type.count)
+        return;
+    put_name(t, o, "prototype", type.segments[type.count - 1]);
+    if (type.count == 1)
+        return;
+    flow_buffer_t qualifier = {0};
+    for (size_t i = 0; i + 1 < type.count; i++) {
+        if (i)
+            flow_append(&qualifier, ".", 1);
+        flow_append(&qualifier, type.segments[i].text.data, type.segments[i].text.size);
+    }
+    if (qualifier.failed)
+        t->failed = true;
+    else
+        put(t, o, "qualifier",
+            checked(t, yyjson_mut_strncpy(t->doc, qualifier.data, qualifier.size)));
+    free(qualifier.data);
+}
+
+static void put_range(tree_t *t, json_t *o, flow_ast_range_t r)
+{
+    put(t, o, "start", expression(t, r.start));
+    put(t, o, "inclusive", checked(t, yyjson_mut_bool(t->doc, r.inclusive)));
+    put(t, o, "end", expression(t, r.end));
+    if (r.step)
+        put(t, o, "step", expression(t, r.step));
+}
+
+static json_t *block(tree_t *t, flow_ast_block_t body);
+
+static json_t *statement(tree_t *t, const flow_ast_stmt_t *s)
+{
+    json_t *o = object(t);
+    switch (s->kind) {
+    case FLOW_STMT_IF:
+        put(t, o, "value", expression(t, s->as.branch.condition));
+        put(t, o, "body", block(t, s->as.branch.then));
+        if (s->as.branch.has_else)
+            put(t, o, "else", block(t, s->as.branch.otherwise));
+        put_kind(t, o, "if");
+        break;
+    case FLOW_STMT_IF_LET:
+        put(t, o, "pattern", checked(t, yyjson_mut_str(t->doc, s->as.if_let.err ? "Err" : "Ok")));
+        put_name(t, o, "name", s->as.if_let.name);
+        put(t, o, "value", expression(t, s->as.if_let.value));
+        put(t, o, "body", block(t, s->as.if_let.then));
+        if (s->as.if_let.has_else)
+            put(t, o, "else", block(t, s->as.if_let.otherwise));
+        put_kind(t, o, "if_let");
+        break;
+    case FLOW_STMT_UPDATE:
+        put(t, o, "body", block(t, s->as.update));
+        put_kind(t, o, "update");
+        break;
+    case FLOW_STMT_CASE: {
+        json_t *arms = array(t);
+        put(t, o, "value", expression(t, s->as.select.value));
+        put(t, o, "arms", arms);
+        for (size_t i = 0; i < s->as.select.arm_count; i++) {
+            const flow_ast_case_arm_t *arm = &s->as.select.arms[i];
+            json_t *entry = object(t), *labels = array(t);
+            for (size_t j = 0; j < arm->label_count; j++)
+                append(t, labels, expression(t, arm->labels[j]));
+            put(t, entry, "labels", labels);
+            put(t, entry, "body", block(t, arm->body));
+            append(t, arms, entry);
+        }
+        if (s->as.select.has_default)
+            put(t, o, "else", block(t, s->as.select.fallback));
+        put_kind(t, o, "case");
+        break;
+    }
+    case FLOW_STMT_FOR:
+        put_name(t, o, "name", s->as.loop.name);
+        put_range(t, o, s->as.loop.range);
+        put(t, o, "body", block(t, s->as.loop.body));
+        put_kind(t, o, "for");
+        break;
+    case FLOW_STMT_EMIT:
+        if (s->as.emit->kind == FLOW_EXPR_PATH && !s->as.emit->as.path.count)
+            put_name(t, o, "name", s->as.emit->as.path.name);
+        else
+            put(t, o, "target", expression(t, s->as.emit));
+        put_kind(t, o, "emit");
+        break;
+    case FLOW_STMT_CALL:
+        put(t, o, "value", expression(t, s->as.call));
+        put_kind(t, o, "call");
+        break;
+    case FLOW_STMT_AFTER:
+        put_name(t, o, "name", s->as.after.name);
+        put(t, o, "value", expression(t, s->as.after.duration));
+        put(t, o, "body", block(t, s->as.after.body));
+        put_kind(t, o, "after");
+        break;
+    case FLOW_STMT_GOTO:
+    case FLOW_STMT_CANCEL:
+        put_name(t, o, "name", s->as.target);
+        put_kind(t, o, s->kind == FLOW_STMT_GOTO ? "goto" : "cancel");
+        break;
+    case FLOW_STMT_RETURN:
+        put_kind(t, o, "return");
+        break;
+    case FLOW_STMT_LET:
+        put_name(t, o, "name", s->as.let.name);
+        if (s->as.let.type.text.data)
+            put_name(t, o, "type", s->as.let.type);
+        put(t, o, "value", expression(t, s->as.let.value));
+        put_kind(t, o, "let");
+        break;
+    case FLOW_STMT_ASSIGN:
+        put_name(t, o, "name", s->as.assign.name);
+        if (s->as.assign.compound) {
+            char op[2] = {s->as.assign.compound, 0};
+            put(t, o, "compound", checked(t, yyjson_mut_strcpy(t->doc, op)));
+        }
+        put(t, o, "value", expression(t, s->as.assign.value));
+        put_kind(t, o, "assign");
+        break;
+    }
+    return o;
+}
+
+static json_t *block(tree_t *t, flow_ast_block_t body)
+{
+    json_t *a = array(t);
+    for (size_t i = 0; i < body.count; i++)
+        append(t, a, statement(t, body.items[i]));
+    return a;
+}
+
+static json_t *items(tree_t *t, flow_ast_items_t list);
+
+static json_t *item(tree_t *t, const flow_ast_item_t *v)
+{
+    static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
+    json_t *o = object(t);
+    switch (v->kind) {
+    case FLOW_ITEM_FSM:
+        put_name(t, o, "name", v->as.fsm.name);
+        put_name(t, o, "initial", v->as.fsm.initial);
+        put(t, o, "items", items(t, v->as.fsm.items));
+        put_kind(t, o, "fsm");
+        break;
+    case FLOW_ITEM_STATE:
+    case FLOW_ITEM_GRAPH:
+        put_name(t, o, "name", v->as.graph.name);
+        put(t, o, "items", items(t, v->as.graph.items));
+        put_kind(t, o, v->kind == FLOW_ITEM_STATE ? "state" : "graph");
+        break;
+    case FLOW_ITEM_ENTER:
+    case FLOW_ITEM_EXIT:
+        put(t, o, "body", block(t, v->as.body));
+        put_kind(t, o, v->kind == FLOW_ITEM_ENTER ? "enter" : "exit");
+        break;
+    case FLOW_ITEM_EXTERN_OBJECT:
+        put_name(t, o, "name", v->as.extern_object.name);
+        put_name(t, o, "type", v->as.extern_object.type);
+        put(t, o, "value", expression(t, v->as.extern_object.value));
+        put_kind(t, o, "extern_object");
+        break;
+    case FLOW_ITEM_EXTERN_ARRAY: {
+        json_t *columns = array(t);
+        put_name(t, o, "name", v->as.extern_array.name);
+        put(t, o, "columns", columns);
+        for (size_t i = 0; i < v->as.extern_array.column_count; i++) {
+            json_t *column = object(t);
+            put_name(t, column, "name", v->as.extern_array.columns[i].name);
+            put_name(t, column, "type", v->as.extern_array.columns[i].type);
+            append(t, columns, column);
+        }
+        put_kind(t, o, "extern_array");
+        break;
+    }
+    case FLOW_ITEM_REPLACE:
+        put_name(t, o, "old", v->as.replace.old);
+        put_name(t, o, "name", v->as.replace.name);
+        put(t, o, "body", block(t, v->as.replace.body));
+        put_kind(t, o, "replace");
+        break;
+    case FLOW_ITEM_REG:
+    case FLOW_ITEM_CONST:
+        put_name(t, o, "name", v->as.variable.name);
+        if (v->as.variable.type.text.data)
+            put_name(t, o, "type", v->as.variable.type);
+        if (v->as.variable.value)
+            put(t, o, "value", expression(t, v->as.variable.value));
+        put_kind(t, o, v->kind == FLOW_ITEM_REG ? "reg" : "const");
+        break;
+    case FLOW_ITEM_LIFECYCLE:
+        put_name(t, o, "start", v->as.lifecycle.start);
+        put_name(t, o, "stop", v->as.lifecycle.stop);
+        put_kind(t, o, "lifecycle");
+        break;
+    case FLOW_ITEM_HANDLER:
+        put_name(t, o, "name", v->as.handler.name);
+        put(t, o, "event", expression(t, v->as.handler.event));
+        put(t, o, "body", block(t, v->as.handler.body));
+        put_kind(t, o, "on");
+        break;
+    case FLOW_ITEM_GENERATE:
+        put_name(t, o, "name", v->as.generate.name);
+        put_name(t, o, "variable", v->as.generate.variable);
+        put_range(t, o, v->as.generate.range);
+        put(t, o, "items", items(t, v->as.generate.items));
+        put_kind(t, o, "generate");
+        break;
+    case FLOW_ITEM_REF:
+        put_name(t, o, "type", v->as.ref.object);
+        put_type(t, o, v->as.ref.type);
+        put_name(t, o, "name", v->as.ref.name);
+        put(t, o, "value", expression(t, v->as.ref.selector));
+        put_kind(t, o, "ref");
+        break;
+    case FLOW_ITEM_DELETE:
+    case FLOW_ITEM_DELETE_REGION:
+        put_name(t, o, "name", v->as.remove);
+        put_kind(t, o, v->kind == FLOW_ITEM_DELETE ? "delete" : "delete_region");
+        break;
+    case FLOW_ITEM_CONNECT:
+        put(t, o, "from", expression(t, v->as.connect.from));
+        put(t, o, "to", expression(t, v->as.connect.to));
+        put_kind(t, o, "connect");
+        break;
+    case FLOW_ITEM_NODE:
+        put_name(t, o, "name", v->as.node.name);
+        put_type(t, o, v->as.node.type);
+        if (v->as.node.has_arguments)
+            put(t, o, "arguments", arguments(t, v->as.node.arguments));
+        if (v->as.node.exact)
+            put(t, o, "items", items(t, v->as.node.body));
+        else if (v->as.node.prototype && t->catalog) {
+            json_t *body = t->catalog->body(t->catalog->user, t->doc, v->as.node.prototype, t->report);
+            if (body)
+                put(t, o, "items", body);
+            else
+                t->rejected = true;
+        }
+        put_kind(t, o, "node");
+        break;
+    case FLOW_ITEM_GENERATED:
+        put_name(t, o, "name", v->as.generated);
+        put_kind(t, o, "generate_scope");
+        break;
+    case FLOW_ITEM_PORT:
+        put_name(t, o, "name", v->as.port.name);
+        if (!v->as.port.pulse)
+            put_name(t, o, "type", v->as.port.type);
+        if (v->as.port.value)
+            put(t, o, "value", expression(t, v->as.port.value));
+        put_kind(t, o, lanes[v->as.port.lane]);
+        break;
+    }
+    return o;
+}
+
+static json_t *items(tree_t *t, flow_ast_items_t list)
+{
+    json_t *a = array(t);
+    for (size_t i = 0; i < list.count; i++)
+        append(t, a, item(t, list.data[i]));
+    return a;
+}
+
+static json_t *attributes(tree_t *t, const flow_ast_root_t *r)
+{
+    json_t *o = object(t);
+    for (size_t i = 0; i < r->attribute_count; i++) {
+        json_t *key = string(t, r->attributes[i].name.text);
+        json_t *v = value(t, r->attributes[i].value);
+        if (!key || !v || !yyjson_mut_obj_add(o, key, v))
+            t->failed = true;
+    }
+    return o;
+}
+
+static json_t *root(tree_t *t, const flow_ast_root_t *r)
+{
+    if (r->kind == FLOW_ROOT_EXTERN)
+        return item(t, r->as.item);
+    json_t *o = object(t);
+    switch (r->kind) {
+    case FLOW_ROOT_IMPORT:
+        put_kind(t, o, "import");
+        put(t, o, "path", string(t, r->as.import_path));
+        put_name(t, o, "name", r->name);
+        break;
+    case FLOW_ROOT_CONST:
+        put_kind(t, o, "const");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        if (r->as.constant.type.text.data)
+            put_name(t, o, "type", r->as.constant.type);
+        put(t, o, "value", expression(t, r->as.constant.value));
+        break;
+    case FLOW_ROOT_MODULE: {
+        json_t *parameters = array(t);
+        put_kind(t, o, "module");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        for (size_t i = 0; i < r->as.module.parameter_count; i++) {
+            const flow_ast_parameter_t *parameter = &r->as.module.parameters[i];
+            json_t *entry = object(t);
+            put_name(t, entry, "name", parameter->name);
+            put_name(t, entry, "type", parameter->type);
+            if (parameter->fallback)
+                put(t, entry, "default", expression(t, parameter->fallback));
+            append(t, parameters, entry);
+        }
+        put(t, o, "params", parameters);
+        put(t, o, "items", items(t, r->as.module.items));
+        break;
+    }
+    case FLOW_ROOT_OVERLAY:
+        put_kind(t, o, "overlay");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "selector", expression(t, r->as.overlay.selector));
+        put(t, o, "items", items(t, r->as.overlay.items));
+        break;
+    case FLOW_ROOT_SCRIPT:
+    case FLOW_ROOT_INSTANCE:
+        put_kind(t, o, "complete");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "owner", value(t, r->as.script.owner));
+        if (r->kind == FLOW_ROOT_INSTANCE) {
+            put_type(t, o, r->as.script.type);
+            put(t, o, "arguments", arguments(t, r->as.script.arguments));
+        } else
+            put(t, o, "items", items(t, r->as.script.items));
+        break;
+    case FLOW_ROOT_EXACT_SCRIPT: {
+        /* An anchored script is recognised by the absence of "kind". */
+        json_t *records = array(t);
+        for (size_t i = 0; i < r->as.script.record_count; i++) {
+            const flow_ast_record_t *record = &r->as.script.records[i];
+            json_t *entry = object(t);
+            put_name(t, entry, "kind", record->object);
+            put_name(t, entry, "symbol", record->symbol);
+            put(t, entry, "data", value(t, record->data));
+            append(t, records, entry);
+        }
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "owner", value(t, r->as.script.owner));
+        put(t, o, "records", records);
+        break;
+    }
+    case FLOW_ROOT_EXTERN:
+        break;
+    }
+    return o;
+}
+
+static nemoflow_status_t convert(const flow_ast_t *ast, const flow_frontend_catalog_t *catalog,
+                                 yyjson_mut_doc **out, nemoflow_diagnostic_t *report)
+{
+    tree_t t = {.doc = yyjson_mut_doc_new(NULL), .catalog = catalog, .report = report};
+    *out = NULL;
+    if (!t.doc)
+        return NEMOFLOW_OUT_OF_MEMORY;
+    json_t *roots = array(&t);
+    yyjson_mut_doc_set_root(t.doc, roots);
+    for (size_t i = 0; roots && !t.rejected && i < ast->root_count; i++)
+        append(&t, roots, root(&t, ast->roots[i]));
+    if (t.failed || t.rejected) {
+        yyjson_mut_doc_free(t.doc);
+        return t.rejected ? NEMOFLOW_INVALID_SOURCE : NEMOFLOW_OUT_OF_MEMORY;
+    }
+    *out = t.doc;
+    return NEMOFLOW_OK;
+}
+
+yyjson_mut_doc *flow_ast_to_tree(const flow_ast_t *ast)
+{
+    yyjson_mut_doc *doc;
+    convert(ast, NULL, &doc, NULL);
+    return doc;
+}
+
+nemoflow_status_t flow_core_expand(const flow_frontend_catalog_t *catalog,
+                                   const flow_sources_t *sources, yyjson_mut_doc **out,
+                                   nemoflow_diagnostic_t *report)
+{
+    flow_diagnostics_t diagnostics = {0};
+    *out = NULL;
+    flow_ast_t *ast = flow_elaborate(catalog, sources, &diagnostics);
+    nemoflow_status_t status =
+        ast ? convert(ast, catalog, out, report)
+            : flow_diagnostics_report(&diagnostics, &sources->units[0].tree->source, report);
+    if (status == NEMOFLOW_OUT_OF_MEMORY)
+        flow_core_error(report, status, "E_FLOW_MEMORY: allocation failed");
+    flow_diagnostics_release(&diagnostics);
+    flow_ast_destroy(ast);
+    return status;
+}

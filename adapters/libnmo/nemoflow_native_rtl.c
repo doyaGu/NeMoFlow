@@ -257,8 +257,7 @@ nmo_status_t flow_native_rtl_lower(nmo_context_t *ctx, const nmo_object_reposito
 
     flow_rtl_t rtl;
     nemoflow_diagnostic_t diagnostic = {0};
-    nemoflow_status_t checked = flow_core_check_rtl(items, &rtl, FLOW_LANGUAGE_ALL,
-                                                   &diagnostic);
+    nemoflow_status_t checked = flow_core_check_rtl(items, &rtl, &diagnostic);
     if (checked != NEMOFLOW_OK)
         return flow_core_status(report, checked, &diagnostic);
     if (rtl.wall)
