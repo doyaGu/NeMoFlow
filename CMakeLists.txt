@@ -25,6 +25,8 @@ add_library(nemoflow_core_objects OBJECT
     src/language/expand.c
     src/language/rtl.c
     src/language/static.c
+    src/behavior/check.c
+    src/behavior/bounds.c
     src/model/arena.c
     src/model/diagnostic.c
     src/model/support.c
