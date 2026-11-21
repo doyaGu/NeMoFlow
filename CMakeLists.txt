@@ -30,6 +30,8 @@ add_library(nemoflow_core_objects OBJECT
     src/behavior/check.c
     src/behavior/bounds.c
     src/behavior/lowering_input.c
+    src/behavior/desugar.c
+    src/behavior/steps_print.c
     src/model/arena.c
     src/model/diagnostic.c
     src/model/support.c
