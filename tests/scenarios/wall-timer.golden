@@ -5,6 +5,7 @@ tree sha256=ca0e47e8fa9df1f4473f41e1e8a2756f8b270a3630e529f75baa987d39246276 siz
 status=0
 text sha256=5f4276e2be7fcbf3d34e281029b314ad15acd61ac46516a7f0cbfc4ef0195dae size=804
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior WallWitness inputs=4 outputs=4 registers=0 handlers=3 statements=12

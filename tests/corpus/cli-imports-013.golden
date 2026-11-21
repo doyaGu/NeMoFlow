@@ -5,6 +5,7 @@ tree sha256=198e3935ea4a5bf89920509e3e4125b4d062596507843d2f67d7e272884854a5 siz
 status=0
 text sha256=caced611a782cfb24212e3795fd0d8b87985cf9229b676f1ebdb7897e83812dd size=103
 stable=1
+faithful=1
 [analyze]
 status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: ../escaped.nmf
 [damage]

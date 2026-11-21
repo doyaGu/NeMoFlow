@@ -5,6 +5,7 @@ tree sha256=024b8dc4eca04f7621b05e99d4c83f217f7494ab8cd5adf7980ce643c47c60e0 siz
 status=0
 text sha256=4d081db251ec2cc32c43cea61805cf23c1b995930cade6f8c25d286b1cacfdca size=178
 stable=1
+faithful=1
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: 'path' is not a static function
 [damage]

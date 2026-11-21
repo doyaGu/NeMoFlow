@@ -1,0 +1,56 @@
+# visit 1 0 Start
+write ticks = false
+write inner = false
+write pokes = false
+enter Mode.Awake
+write ticks = true
+write inner = true
+# visit 2 0
+write ticks = false
+write inner = false
+# visit 2 0 Poke
+write pokes = true
+emit Poked
+exit Mode.Awake
+enter Mode.Asleep
+# visit 3 0 Poke
+write pokes = false
+emit Poked
+exit Mode.Asleep
+enter Mode.Awake
+write ticks = true
+# visit 3 0
+write inner = true
+# visit 4 0
+write ticks = false
+write inner = false
+# visit 4 0
+# visit 4 0 Poke
+write pokes = true
+emit Poked
+exit Mode.Awake
+enter Mode.Asleep
+# visit 5 0
+write ticks = true
+# visit 6 0 Poke
+write pokes = false
+emit Poked
+exit Mode.Asleep
+enter Mode.Awake
+write ticks = false
+# visit 6 0 Poke
+write pokes = true
+emit Poked
+exit Mode.Awake
+enter Mode.Asleep
+# visit 7 0
+write ticks = true
+# visit 8 0 Stop
+exit Mode.Asleep
+# visit 9 0 Start
+write ticks = false
+write inner = false
+write pokes = false
+enter Mode.Awake
+write ticks = true
+write inner = true

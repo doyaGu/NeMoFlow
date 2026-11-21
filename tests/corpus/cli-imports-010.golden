@@ -5,6 +5,7 @@ tree sha256=7123b3b8ad171a8d96c61354e2324b5ba43b3b0c0c615a0bdd2262b7ee7a9066 siz
 status=0
 text sha256=f3d60478c572cc07f0b401d28f1746f1fff5f12dd2d85b0ef4cd681380ba9aaf size=102
 stable=1
+faithful=1
 [analyze]
 status=3 line=0 column=0 detail=E_FLOW_IMPORT: reserved namespace alias: virtools
 [damage]

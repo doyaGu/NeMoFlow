@@ -13,10 +13,15 @@
 #define FLOW_NATIVE_WAIT_MESSAGE_D1 0x4587ffeeu
 #define FLOW_NATIVE_WAIT_MESSAGE_D2 0x4587ffddu
 
-/* The ledger protocol the declarations of a source need, and whether they
- * register timers or sample frames. */
-unsigned flow_native_rtl_protocol(const flow_ast_t *);
-bool flow_native_rtl_timed(const flow_ast_t *);
+/* What the behaviors of an elaborated source ask of the ledger: the richest
+ * protocol any of them needs, and whether any registers timers or handles
+ * frames. Both come from the checked behaviors, not from how they are
+ * written. */
+typedef struct flow_native_demand {
+    unsigned protocol;
+    bool timed;
+} flow_native_demand_t;
+flow_native_demand_t flow_native_rtl_demand(const flow_ast_t *);
 /* Lower the behavior written as the declarations of a graph to the
  * declarations of an ordinary graph, allocated in the arena. */
 nmo_status_t flow_native_rtl_lower(nmo_context_t *, const nmo_object_repository_t *, unsigned,

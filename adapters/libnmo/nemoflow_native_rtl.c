@@ -2,7 +2,7 @@
 #include "nemoflow_rtl.h"
 #include "nemoflow_native.h"
 #include "../../src/artifacts/manifest.h"
-#include "../../src/synthesis/native_rtl.h"
+#include "../../src/synthesis/native.h"
 #include "object/nmo_context.h"
 #include "type/nmo_type_guids.h"
 #include "type/nmo_param_guids.h"
@@ -235,144 +235,61 @@ static bool time_catalog(nmo_context_t *ctx, const char *name, nmo_guid_t guid, 
     return true;
 }
 
-/* ---- What the declarations of a source ask of the ledger ---------------- */
+/* ---- What the behaviors of a source ask of the ledger ------------------- */
 
 static bool named(flow_ast_name_t name, const char *text)
 {
     size_t size = strlen(text);
     return name.text.size == size && !memcmp(name.text.data, text, size);
 }
-/* A handler whose event is one of the named calls, such as rise(x). */
-typedef struct events {
-    const char *const *names;
-} events_t;
-static bool handles(const flow_ast_item_t *v, void *user)
+
+/* The ledger one behavior needs: the richest of what it declares. */
+static unsigned behavior_protocol(const flow_behavior_t *b, bool timed)
 {
-    const events_t *events = user;
-    const flow_ast_arguments_t *arguments;
-    if (v->kind != FLOW_ITEM_HANDLER || !flow_literal_call(v->as.handler.event, &arguments) ||
-        !arguments)
-        return false;
-    for (const char *const *name = events->names; *name; name++)
-        if (named(v->as.handler.event->as.path.name, *name))
-            return true;
-    return false;
-}
-static bool machine_item(const flow_ast_item_t *v, void *user)
-{
-    (void)user;
-    return v->kind == FLOW_ITEM_FSM || v->kind == FLOW_ITEM_STATE || v->kind == FLOW_ITEM_ENTER ||
-           v->kind == FLOW_ITEM_EXIT;
-}
-static bool transition(const flow_ast_stmt_t *v, void *user)
-{
-    (void)user;
-    return v->kind == FLOW_STMT_GOTO;
-}
-static bool timer(const flow_ast_stmt_t *v, void *user)
-{
-    (void)user;
-    return v->kind == FLOW_STMT_AFTER || v->kind == FLOW_STMT_CANCEL;
-}
-/* A handler of the frame event; an input named frame makes it a pulse. */
-static bool samples_frames(flow_ast_items_t items)
-{
-    bool pulse = false, handler = false;
-    flow_ast_items_t children;
-    for (size_t i = 0; i < items.count; i++) {
-        const flow_ast_item_t *v = items.data[i];
-        if (v->kind == FLOW_ITEM_PORT && v->as.port.lane == FLOW_PORT_IN &&
-            named(v->as.port.name, "frame"))
-            pulse = true;
-        if (v->kind == FLOW_ITEM_HANDLER && v->as.handler.event->kind == FLOW_EXPR_PATH &&
-            !v->as.handler.event->as.path.count &&
-            named(v->as.handler.event->as.path.name, "frame"))
-            handler = true;
-    }
-    if (handler && !pulse)
-        return true;
-    for (size_t i = 0; i < items.count; i++)
-        if (flow_ast_item_children(items.data[i], &children) && samples_frames(children))
-            return true;
-    return false;
-}
-static bool time_literal(const flow_ast_value_t *v, void *user)
-{
-    (void)user;
-    return v->kind == FLOW_VALUE_TIME;
-}
-static bool time_item(const flow_ast_item_t *v, void *user)
-{
-    (void)user;
-    return (v->kind == FLOW_ITEM_REG || v->kind == FLOW_ITEM_CONST) &&
-           named(v->as.variable.type, "time");
-}
-static bool time_statement(const flow_ast_stmt_t *v, void *user)
-{
-    const flow_ast_arguments_t *arguments;
-    (void)user;
-    if (v->kind == FLOW_STMT_LET)
-        return named(v->as.let.type, "time");
-    /* A timer that is not counted in frames runs on activity time. */
-    return v->kind == FLOW_STMT_AFTER &&
-           !(flow_literal_call(v->as.after.duration, &arguments) && arguments &&
-             named(v->as.after.duration->as.path.name, "frames"));
-}
-/* Time is used by the behaviors among the graphs, and by replacements. */
-static bool uses_time(flow_ast_items_t items)
-{
-    static const flow_ast_search_t search = {
-        .item = time_item, .statement = time_statement, .value = time_literal,
-    };
-    if (flow_behavior_items(items))
-        return flow_ast_search_items(&search, items);
-    flow_ast_items_t children;
-    for (size_t i = 0; i < items.count; i++) {
-        const flow_ast_item_t *v = items.data[i];
-        if ((flow_ast_item_children(v, &children) && uses_time(children)) ||
-            (v->kind == FLOW_ITEM_REPLACE && flow_ast_search_block(&search, v->as.replace.body)))
-            return true;
-    }
-    return false;
+    return b->uses.any             ? FLOW_NATIVE_ANY_LEDGER
+           : b->uses.edges         ? FLOW_NATIVE_EDGE_LEDGER
+           : b->machine_count      ? FLOW_NATIVE_FSM_LEDGER
+           : b->uses.subscriptions ? FLOW_NATIVE_RECEPTION_LEDGER
+           : b->uses.time          ? FLOW_NATIVE_TIME_LEDGER
+           : timed                 ? FLOW_NATIVE_FRAME_LEDGER
+                                   : FLOW_NATIVE_RTL_LEDGER;
 }
 
-typedef bool (*question_t)(flow_ast_items_t);
-static bool asks(const flow_ast_t *tree, const flow_ast_search_t *search, question_t question)
+static void demand(flow_ast_items_t items, flow_native_demand_t *out)
 {
+    if (!flow_behavior_items(items)) {
+        flow_ast_items_t children;
+        for (size_t i = 0; i < items.count; i++)
+            if (flow_ast_item_children(items.data[i], &children))
+                demand(children, out);
+        return;
+    }
+    /* A behavior that does not check is reported when its graph is built. */
+    const flow_source_t unlocated = {0};
+    flow_diagnostics_t diagnostics = {0};
+    flow_behavior_t *b = flow_behavior_check(items, &unlocated, &diagnostics);
+    flow_diagnostics_release(&diagnostics);
+    if (!b)
+        return;
+    /* Timers and frame handlers are visited by the pump. */
+    bool timed = b->timer_count != 0;
+    for (size_t i = 0; i < b->reaction_count; i++)
+        timed |= b->reactions[i].trigger == FLOW_TRIGGER_FRAME;
+    unsigned protocol = behavior_protocol(b, timed);
+    out->timed |= timed;
+    if (protocol > out->protocol)
+        out->protocol = protocol;
+    flow_behavior_destroy(b);
+}
+
+flow_native_demand_t flow_native_rtl_demand(const flow_ast_t *tree)
+{
+    flow_native_demand_t result = {.protocol = FLOW_NATIVE_RTL_LEDGER};
     flow_ast_items_t items;
     for (size_t i = 0; i < tree->root_count; i++)
-        if (flow_ast_root_children(tree->roots[i], &items) &&
-            (search ? flow_ast_search_items(search, items) : question(items)))
-            return true;
-    return false;
-}
-
-bool flow_native_rtl_timed(const flow_ast_t *tree)
-{
-    static const flow_ast_search_t timers = {.statement = timer};
-    return asks(tree, &timers, NULL) || asks(tree, NULL, samples_frames);
-}
-
-unsigned flow_native_rtl_protocol(const flow_ast_t *tree)
-{
-    static const char *const unions[] = {"any", NULL};
-    static const char *const edges[] = {"rise", "fall", "change", NULL};
-    static const char *const receptions[] = {"message", "all", NULL};
-    const flow_ast_search_t any = {.item = handles, .user = &(events_t){unions}};
-    const flow_ast_search_t edge = {.item = handles, .user = &(events_t){edges}};
-    const flow_ast_search_t machine = {.item = machine_item, .statement = transition};
-    const flow_ast_search_t reception = {.item = handles, .user = &(events_t){receptions}};
-    if (asks(tree, &any, NULL))
-        return FLOW_NATIVE_ANY_LEDGER;
-    if (asks(tree, &edge, NULL))
-        return FLOW_NATIVE_EDGE_LEDGER;
-    if (asks(tree, &machine, NULL))
-        return FLOW_NATIVE_FSM_LEDGER;
-    if (asks(tree, &reception, NULL))
-        return FLOW_NATIVE_RECEPTION_LEDGER;
-    if (asks(tree, NULL, uses_time))
-        return FLOW_NATIVE_TIME_LEDGER;
-    return flow_native_rtl_timed(tree) ? FLOW_NATIVE_FRAME_LEDGER : FLOW_NATIVE_RTL_LEDGER;
+        if (flow_ast_root_children(tree->roots[i], &items))
+            demand(items, &result);
+    return result;
 }
 
 static nmo_status_t lower(nmo_context_t *ctx, const nmo_object_repository_t *origin,
@@ -384,12 +301,13 @@ static nmo_status_t lower(nmo_context_t *ctx, const nmo_object_repository_t *ori
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native "
                           "monotonic clock that advances during pause and is readable by the graph");
-    if (!flow_native_scalar_supported(b))
+    flow_native_needs_t needs;
+    if (!flow_native_scalar_needs(b, &needs))
+        return NMO_ERR_NOMEM;
+    if (!needs.supported)
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
                           "closed integer arithmetic, exact integer equality and synchronous scalar actions");
-    flow_native_needs_t needs;
-    flow_native_scalar_needs(b, &needs);
     if (!catalog(ctx))
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "

@@ -1,0 +1,33 @@
+# visit 1 0 Start
+# visit 2 0 Go
+arm outer
+# visit 3 0
+# visit 4 0
+fire outer
+emit Outer
+arm inner
+# visit 5 0 Go
+arm outer
+# visit 6 0
+# visit 7 0
+fire outer
+emit Outer
+arm inner
+# visit 8 0
+# visit 9 0
+# visit 10 0
+fire inner
+emit Inner
+# visit 11 0
+# visit 12 0 Go
+arm outer
+# visit 13 0
+# visit 14 0
+fire outer
+emit Outer
+arm inner
+# visit 15 0
+# visit 16 0
+# visit 17 0
+fire inner
+emit Inner

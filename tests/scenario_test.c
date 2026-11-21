@@ -47,10 +47,17 @@ static void close_scenario(scenario_t *s)
     behaviors_close(&s->set);
 }
 
-/* Run the first behavior of the source, or the one called `wanted`, from the
- * model or from its step form. */
-static bool open_scenario(scenario_t *s, const char *source_path, const char *wanted, bool lowered)
+/* How the bodies of a scenario's behavior are run. */
+typedef enum form {
+    MODEL,     /* from the checked model */
+    STEPS,     /* from its step form */
+    SIMPLIFIED /* from its step form after folding */
+} form_t;
+
+/* Run the first behavior of the source, or the one called `wanted`. */
+static bool open_scenario(scenario_t *s, const char *source_path, const char *wanted, form_t form)
 {
+    bool lowered = form != MODEL;
     char *text = NULL;
     size_t size = 0;
     if (!read_file(source_path, &text, &size)) {
@@ -66,6 +73,10 @@ static bool open_scenario(scenario_t *s, const char *source_path, const char *wa
         s->world = flow_world_create(s->behavior);
     if (s->world && lowered)
         s->steps = flow_steps_build(s->behavior);
+    if (s->steps && form == SIMPLIFIED && !flow_steps_fold(s->steps)) {
+        flow_steps_destroy(s->steps);
+        s->steps = NULL;
+    }
     if (s->world && (!lowered || s->steps))
         s->interpreter = lowered ? flow_interpreter_create_steps(s->steps, s->world)
                               : flow_interpreter_create(s->behavior, s->world);
@@ -96,7 +107,7 @@ static size_t emitted(const char *trace, size_t size, const char *outputs[WORDS]
 
 /* Run one scenario. The whole trace goes to `out`; false with a message on
  * stderr when a command is malformed or an expectation does not hold. */
-static bool run_scenario(const char *path, flow_buffer_t *out, bool lowered)
+static bool run_scenario(const char *path, flow_buffer_t *out, form_t form)
 {
     char *script = NULL, *source_path = sibling(path, ".nmf");
     size_t script_size = 0, line_number = 0;
@@ -128,7 +139,7 @@ static bool run_scenario(const char *path, flow_buffer_t *out, bool lowered)
             continue;
         }
         if (!opened) {
-            opened = open_scenario(&s, source_path, wanted, lowered);
+            opened = open_scenario(&s, source_path, wanted, form);
             REQUIRE(opened);
         }
         flow_interpreter_t *in = s.interpreter;
@@ -245,20 +256,29 @@ static int run_list(const char *list_path, bool update)
     }
     char *cursor = list;
     for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
-        flow_buffer_t actual = {0}, lowered = {0};
+        flow_buffer_t actual = {0}, lowered = {0}, simplified = {0};
         if (!*line)
             continue;
         char *golden = sibling(line, ".trace"), *expected = NULL;
         size_t expected_size = 0;
         total++;
-        if (!golden || !run_scenario(line, &actual, false))
+        if (!golden || !run_scenario(line, &actual, MODEL))
             failed++;
-        else if (!run_scenario(line, &lowered, true) || lowered.size != actual.size ||
+        else if (!run_scenario(line, &lowered, STEPS) || lowered.size != actual.size ||
                  memcmp(lowered.data, actual.data, actual.size)) {
             /* The step form of every body has to mean what the body means. */
             fprintf(stderr, "%s: the step form runs differently\n--- model\n%.*s--- steps\n%.*s",
                     line, (int)actual.size, actual.data, (int)lowered.size,
                     lowered.data ? lowered.data : "");
+            failed++;
+        } else if (!run_scenario(line, &simplified, SIMPLIFIED) ||
+                   simplified.size != actual.size ||
+                   memcmp(simplified.data, actual.data, actual.size)) {
+            /* And folding must not change what the step form does. */
+            fprintf(stderr,
+                    "%s: the simplified step form runs differently\n--- model\n%.*s--- steps\n%.*s",
+                    line, (int)actual.size, actual.data, (int)simplified.size,
+                    simplified.data ? simplified.data : "");
             failed++;
         } else if (update) {
             FILE *f = fopen(golden, "wb");
@@ -280,6 +300,7 @@ static int run_list(const char *list_path, bool update)
         free(golden);
         free(actual.data);
         free(lowered.data);
+        free(simplified.data);
     }
     free(list);
     printf("%zu scenarios, %zu failed\n", total, failed);

@@ -153,8 +153,10 @@ static void expression(out_t *b, const flow_ast_expr_t *e)
         bool called = false;
         for (size_t i = 0; i < e->as.path.count; i++)
             called |= e->as.path.postfix[i].kind == FLOW_POSTFIX_CALL;
-        /* The callee of a call is a built-in word and is never quoted. */
-        if (called)
+        /* The callee of a call is a built-in word and is never quoted. Neither
+         * is a word that stands alone, such as `self`: in quotes it would
+         * read back as a string. */
+        if (called || (!e->as.path.count && plain_word(e->as.path.name.text)))
             raw(b, e->as.path.name);
         else
             name(b, e->as.path.name);

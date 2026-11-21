@@ -5,6 +5,7 @@ tree sha256=6ee782b7f60927ce3147e5df88789c268eae38bcdb33144de77d9bab0c0deec7 siz
 status=0
 text sha256=32294ae52a79508d5ed568b5ecf965db67113f36c09d0b72c27e19387d8060b2 size=162
 stable=1
+faithful=1
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_STATIC 1:1: A module cannot have attributes
 [damage]

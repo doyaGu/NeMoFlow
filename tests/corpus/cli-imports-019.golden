@@ -5,6 +5,7 @@ tree sha256=cfd77ec4b5c9a9932fcfbff161dbb0d8027361f26713b8b067d510b2d5553345 siz
 status=0
 text sha256=1a258ba535c884e61f005ffe72efe55b47623a556b99e21e662c868effbfeeee size=100
 stable=1
+faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: overlay.nmf
 [damage]

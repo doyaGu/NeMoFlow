@@ -5,6 +5,7 @@ tree sha256=33f7624088bfd8bf78c607a93df4d18552926c76eb2ca6b3d48404e4dada276e siz
 status=0
 text sha256=9218fb1c6232088d3a7113f1d3f9ae15ffa53c5b224435152364bb2a4acfa10e size=944
 stable=1
+faithful=1
 [analyze]
 status=3 line=1 column=477 detail=E_FLOW_RTL_CONFLICT 1:477: toggle and up access register duration without ordering
 [damage]

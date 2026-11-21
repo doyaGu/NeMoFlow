@@ -11,7 +11,7 @@
 #include "nemoflow/core.h"
 
 #include "../src/behavior/interpret.h"
-#include "../src/synthesis/native_rtl.h"
+#include "../src/synthesis/native.h"
 #include "behaviors.h"
 #include "tree_dump.h"
 
@@ -168,12 +168,12 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
     if (tree && !doc)
         out->failed = true;
     outcome(out, tree ? NEMOFLOW_OK : d.status, &d);
+    char *written = NULL; /* The tree of the source as it was written. */
     if (doc) {
-        char *json = yyjson_mut_write(doc, 0, NULL);
-        digest(out, "tree", json ? json : "", json ? strlen(json) : 0);
-        if (full && json)
-            flow_printf(out, "%s\n", json);
-        free(json);
+        written = yyjson_mut_write(doc, 0, NULL);
+        digest(out, "tree", written ? written : "", written ? strlen(written) : 0);
+        if (full && written)
+            flow_printf(out, "%s\n", written);
         yyjson_mut_doc_free(doc);
     }
 
@@ -194,8 +194,17 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
         flow_printf(out, "stable=%d\n", second == NEMOFLOW_OK && again_size == text_size &&
                                              !memcmp(again, text, text_size));
         nemoflow_text_free(again);
+        /* Canonical text says what the source said. */
+        flow_ast_t *reread = flow_core_parse_tree(text, text_size, NULL);
+        yyjson_mut_doc *redone = reread ? tree_dump(reread) : NULL;
+        char *read_back = redone ? yyjson_mut_write(redone, 0, NULL) : NULL;
+        flow_printf(out, "faithful=%d\n", written && read_back && !strcmp(written, read_back));
+        free(read_back);
+        yyjson_mut_doc_free(redone);
+        flow_ast_destroy(reread);
     }
     nemoflow_text_free(text);
+    free(written);
 
     flow_printf(out, "[analyze]\n");
     const nemoflow_source_t sources[] = {{"main.nmf", source, size}};
@@ -242,8 +251,18 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
                 }
                 if (full && steps)
                     flow_steps_print(steps, out);
+                /* And folding must not change what the step form does. */
+                flow_buffer_t simplified = {0};
+                if (steps && flow_steps_fold(steps))
+                    exercise(set.items[i].model, steps, &simplified, &unused[0], &unused[1],
+                             &unused[2]);
+                if (steps && (simplified.failed || simplified.size != log.size ||
+                              (log.size && memcmp(simplified.data, log.data, log.size))))
+                    flow_printf(out, "behavior %s runs differently from its simplified step form\n",
+                                set.items[i].name);
                 flow_steps_destroy(steps);
                 free(lowered.data);
+                free(simplified.data);
                 flow_printf(out, "behavior %s visits=%u faults=%u pulses=%u ", set.items[i].name,
                             visits, faults, pulses);
                 digest(out, "trace", log.data ? log.data : "", log.size);
@@ -257,7 +276,10 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
             flow_printf(out, "[lower]\n");
             for (size_t i = 0; i < set.count; i++) {
                 const flow_behavior_t *b = set.items[i].model;
-                if (!flow_native_scalar_supported(b)) {
+                flow_native_needs_t needs;
+                if (!flow_native_scalar_needs(b, &needs))
+                    out->failed = true;
+                if (!needs.supported) {
                     flow_printf(out, "behavior %s has no native graph\n", set.items[i].name);
                     continue;
                 }

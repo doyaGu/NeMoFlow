@@ -267,24 +267,63 @@ static bool native_kind(flow_role_kind_t k)
 {
     return k == FLOW_ROLE_NOP || k == FLOW_ROLE_NATIVE;
 }
+/* The present roles under one parent whose kind is in `kinds`, a bit per
+ * flow_role_kind_t, by their order and then by their position. */
+typedef struct role_member {
+    size_t order;
+    int index;
+} role_member_t;
+static int member_order(const void *a, const void *b)
+{
+    const role_member_t *x = a, *y = b;
+    return x->order != y->order ? (x->order < y->order ? -1 : 1) : x->index - y->index;
+}
+static bool members(const flow_structure_t *s, int parent, unsigned kinds, role_member_t **out,
+                    size_t *count)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < s->count; i++) {
+        const flow_role_t *v = &s->roles[i];
+        n += v->present && v->parent == parent && (kinds >> v->kind & 1u) && v->order < s->count;
+    }
+    role_member_t *list = malloc((n + 1) * sizeof(*list));
+    if (!list)
+        return false;
+    n = 0;
+    for (size_t i = 0; i < s->count; i++) {
+        const flow_role_t *v = &s->roles[i];
+        if (v->present && v->parent == parent && (kinds >> v->kind & 1u) && v->order < s->count)
+            list[n++] = (role_member_t){v->order, (int)i};
+    }
+    qsort(list, n, sizeof(*list), member_order);
+    *out = list;
+    *count = n;
+    return true;
+}
+/* The one role of a lane that `index` selects by position or by name; -1
+ * for none or several. */
+static int selected(flow_structure_t *s, int parent, unsigned kinds, const flow_ast_expr_t *index)
+{
+    role_member_t *list;
+    size_t count;
+    int found = -1;
+    if (!members(s, parent, kinds, &list, &count))
+        return -1;
+    for (size_t ordinal = 0; ordinal < count; ordinal++)
+        if (selects(index, ordinal, s->roles[list[ordinal].index].name)) {
+            if (found >= 0) {
+                found = -1;
+                break;
+            }
+            found = list[ordinal].index;
+        }
+    free(list);
+    return found;
+}
 static int data_port(flow_structure_t *s, int parent, flow_role_kind_t kind,
                      const flow_ast_expr_t *index)
 {
-    int found = -1;
-    size_t ordinal = 0;
-    for (size_t order = 0; order < s->count; order++)
-        for (size_t i = 0; i < s->count; i++) {
-            flow_role_t *p = &s->roles[i];
-            if (!p->present || p->parent != parent || p->kind != kind || p->order != order)
-                continue;
-            if (selects(index, ordinal, p->name)) {
-                if (found >= 0)
-                    return -1;
-                found = (int)i;
-            }
-            ordinal++;
-        }
-    return found;
+    return selected(s, parent, 1u << kind, index);
 }
 static int data_endpoint(flow_structure_t *s, int owner, const flow_ast_expr_t *v)
 {
@@ -512,22 +551,7 @@ static nmo_status_t native_contract(flow_structure_t *s, int at, flow_ast_items_
 }
 static int port(flow_structure_t *s, int parent, bool output, const flow_ast_expr_t *index)
 {
-    int found = -1;
-    size_t ordinal = 0;
-    for (size_t order = 0; order < s->count; ++order)
-        for (size_t i = 0; i < s->count; ++i) {
-            flow_role_t *v = &s->roles[i];
-            if (!v->present || v->parent != parent ||
-                v->kind != (output ? FLOW_ROLE_OUT : FLOW_ROLE_IN) || v->order != order)
-                continue;
-            if (selects(index, ordinal, v->name)) {
-                if (found >= 0)
-                    return -1;
-                found = (int)i;
-            }
-            ordinal++;
-        }
-    return found;
+    return selected(s, parent, 1u << (output ? FLOW_ROLE_OUT : FLOW_ROLE_IN), index);
 }
 static int endpoint(flow_structure_t *s, int owner, const flow_ast_expr_t *v, bool from)
 {
@@ -1326,28 +1350,27 @@ nmo_status_t flow_structure_apply(nmo_behavior_execution_t *e, flow_plan_t *p, n
 }
 static bool lane_manifest(const nmo_array_t *a, const flow_structure_t *s, int parent, int kind)
 {
-    size_t n = 0;
-    for (size_t ordinal = 0; ordinal < s->count; ++ordinal)
-        for (size_t i = 0; i < s->count; ++i) {
-            const flow_role_t *v = &s->roles[i];
-            if (!v->present || v->parent != parent || v->order != ordinal)
-                continue;
-            bool match = kind == 0   ? behavior_kind(v->kind)
-                         : kind == 1 ? v->kind == FLOW_ROLE_IN
-                         : kind == 2 ? v->kind == FLOW_ROLE_OUT
-                         : kind == 3 ? v->kind == FLOW_ROLE_LINK
-                         : kind == 4 ? v->kind == FLOW_ROLE_PIN
-                         : kind == 5 ? v->kind == FLOW_ROLE_POUT
-                                     : v->kind == FLOW_ROLE_LOCAL || v->kind == FLOW_ROLE_SETTING;
-            if (!match)
-                continue;
-            if (n >= a->count)
-                return false;
-            const nmo_behavior_ref_t *ref = (const nmo_behavior_ref_t *)a->data + n++;
-            if (ref->ref.state != NMO_REF_RESOLVED || ref->ref.id != v->id || ref->chunk)
-                return false;
-        }
-    return n == a->count;
+    static const unsigned kinds[] = {
+        1u << FLOW_ROLE_GRAPH | 1u << FLOW_ROLE_NOP | 1u << FLOW_ROLE_NATIVE,
+        1u << FLOW_ROLE_IN,
+        1u << FLOW_ROLE_OUT,
+        1u << FLOW_ROLE_LINK,
+        1u << FLOW_ROLE_PIN,
+        1u << FLOW_ROLE_POUT,
+        1u << FLOW_ROLE_LOCAL | 1u << FLOW_ROLE_SETTING,
+    };
+    role_member_t *list;
+    size_t count;
+    if (!members(s, parent, kinds[kind], &list, &count))
+        return false;
+    bool same = count == a->count;
+    for (size_t n = 0; same && n < count; n++) {
+        const nmo_behavior_ref_t *ref = (const nmo_behavior_ref_t *)a->data + n;
+        same = ref->ref.state == NMO_REF_RESOLVED && ref->ref.id == s->roles[list[n].index].id &&
+               !ref->chunk;
+    }
+    free(list);
+    return same;
 }
 bool flow_structure_valid(nmo_object_repository_t *repo, const flow_plan_t *p)
 {

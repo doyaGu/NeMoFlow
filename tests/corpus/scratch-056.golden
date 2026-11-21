@@ -5,6 +5,7 @@ tree sha256=a1e346e3586d14d393d30e80a1c35fd4df59f769f6831a470a43e0df340a3ff3 siz
 status=0
 text sha256=7a442ae028c992965268c3458f689701274b9cbbeadec43126208310c9a2cfe6 size=924
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior worker inputs=3 outputs=1 registers=2 handlers=1 statements=4
@@ -12,6 +13,6 @@ expanded sha256=d6d51fe27d727adc9dbc1aa17af53dd7c488c9e4d835223f8d301eeac287d190
 [run]
 behavior worker visits=11 faults=0 pulses=4 trace sha256=e008ea373bac3724c4536313255c24f592517b98e9c62167d942f8a7f7953abd size=393
 [lower]
-behavior worker graph sha256=2d4472a4b037237449e93993b83eaea560c44e64f4fb0ba697d2ecce9c90c097 size=15725
+behavior worker graph sha256=5712da843f465436c19da26203e8c87e40de45fe4b1324f1111cf30428a56899 size=13817
 [damage]
 cases=498 diagnostics sha256=b04817e2b8e8bae38d1b30150396e6385584754e98618bc6f1fc7e1190a5d0d2 size=47635

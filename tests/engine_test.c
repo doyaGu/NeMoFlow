@@ -1,27 +1,43 @@
 /* Compiled behaviors run in the libnmo engine and are compared with the
  * reference interpreter.
  *
- *   engine_test DATA_DIR SCRATCH LIST REQUIRED
+ *   engine_test DATA_DIR SCRATCH LIST REQUIRED [SEED]
  *
- * LIST holds one scenario (.scn) path per line; see scenario_test.c for the
- * commands. REQUIRED names the scenarios that have to run here, one per
- * line; the others may be outside what native graphs can express.
+ * LIST holds one path per line. A scenario (.scn) is run as written; see
+ * scenario_test.c for the commands. For a source (.nmf) a scenario is made
+ * up here: visits with pulses, frame durations and messages drawn from a
+ * sequence that depends only on the file's name and on SEED. REQUIRED names
+ * the entries that have to run here, one per line; the others may be outside
+ * what native graphs can express.
  *
- * The behavior of a scenario is compiled as a node of a harness script. Each
- * of its inputs is fed by a Sequencer, whose function this test replaces
- * with one that pulses the input when the scenario says so, and each of its
- * outputs leads to a Nop. Every `visit` of the scenario becomes one engine
- * frame with the visit's pulses and duration.
+ * The behavior is compiled as a node of a harness script, wherever its
+ * source declares it. Each of its inputs is fed by a Sequencer, whose
+ * function this test replaces with one that pulses the input when the
+ * scenario says so, and each of its outputs leads to a Nop. Every `visit` of
+ * the scenario becomes one engine frame with the visit's pulses and
+ * duration, and every `send` a message sent to the engine between two
+ * frames.
  *
- * What the engine then does decides what the interpreter is asked: every
- * execution of the compiled graph in the frame is one access with the pulses
- * that arrived since the last one. After each frame both sides must agree on the outputs
- * that pulsed in the frame, on every register, and on whether the last access
- * ended with an error. The frame numbers and `expect` lines of the scenario
- * are not used: they belong to the access sequence the scenario wrote down,
- * which the engine does not follow when it groups pulses differently. */
+ * What the engine then does decides what the interpreter is asked:
+ *
+ *   - Every execution of the compiled graph is one access, with the pulses
+ *     that arrived since the last one. An execution in which nothing inside
+ *     the graph ran is not an access: the engine executes a graph that waits
+ *     for a message in every frame, whether or not anything reaches it.
+ *   - The engine hands a message to the waits it ends when the frame after
+ *     the send is over; that is when the interpreter is told of it.
+ *
+ * Both sides must agree on the outputs of every access, on every register
+ * after each frame, and on whether the frame's last access ended with an
+ * error. A message must end exactly the waits the interpreter holds for it.
+ * And when the interpreter has a timer running or a frame to handle, the
+ * graph must be visited in the frame even if nothing arrives.
+ *
+ * The frame numbers and `expect` lines of a scenario are not used: they
+ * belong to the access sequence the scenario wrote down, which the engine
+ * does not follow when it groups pulses differently. */
 #include "../src/behavior/interpret.h"
-#include "../src/synthesis/native_rtl.h"
+#include "../src/synthesis/native.h"
 #include "behaviors.h"
 #include "script.h"
 
@@ -43,26 +59,29 @@ static const nmo_guid_t sequencer = {0x42530844u, 0x257B6053u};
 
 typedef enum event_kind {
     PULSED,  /* a driver pulsed input `index` */
-    VISITED, /* the compiled graph executed */
-    EMITTED  /* output `index` reached its sink */
+    VISITED, /* the compiled graph executed; `index` is 0 when nothing inside it ran */
+    EMITTED, /* output `index` reached its sink */
+    RECEIVED /* a wait of the compiled graph took a message of type `index` for `object` */
 } event_kind_t;
 
 typedef struct event {
     event_kind_t kind;
     unsigned index;
+    nmo_object_id_t object;
 } event_t;
 
 typedef struct run {
     const flow_behavior_t *b;
     nmo_engine_t *engine;
-    nmo_object_id_t unit, *drivers, *sinks;
+    nmo_object_id_t harness, unit, driver_graph, *drivers, *sinks;
     uint32_t pulses; /* Inputs to pulse in the frame being stepped. */
+    bool entered;    /* Something inside the compiled graph ran since it last executed. */
     event_t *events;
     size_t count, capacity;
     bool failed;
 } run_t;
 
-static void record(run_t *r, event_kind_t kind, size_t index)
+static void record(run_t *r, event_kind_t kind, size_t index, nmo_object_id_t object)
 {
     if (r->count == r->capacity) {
         size_t capacity = r->capacity ? r->capacity * 2 : 64;
@@ -74,7 +93,7 @@ static void record(run_t *r, event_kind_t kind, size_t index)
         r->events = grown;
         r->capacity = capacity;
     }
-    r->events[r->count++] = (event_t){kind, (unsigned)index};
+    r->events[r->count++] = (event_t){kind, (unsigned)index, object};
 }
 
 /* A driver stays active, so it runs once in every frame. */
@@ -87,7 +106,7 @@ static int drive(nmo_engine_block_t *block)
     for (size_t i = 0; i < r->b->input_count; i++)
         if (r->drivers[i] == id && (r->pulses >> i & 1u)) {
             nmo_engine_block_activate_output(block, 1, true);
-            record(r, PULSED, i);
+            record(r, PULSED, i, 0);
         }
     return NMO_ENGINE_BR_ACTIVATENEXTFRAME;
 }
@@ -95,47 +114,68 @@ static int drive(nmo_engine_block_t *block)
 static void observe(const nmo_engine_event_t *event, void *user)
 {
     run_t *r = user;
+    /* Every wait of the file belongs to the compiled graph. */
+    if (event->kind == NMO_ENGINE_EVENT_MESSAGE_RECEIVED && event->result >= 0)
+        record(r, RECEIVED, (size_t)event->result, event->object_id);
     if (event->kind != NMO_ENGINE_EVENT_EXECUTE)
         return;
-    if (event->behavior_id == r->unit)
-        record(r, VISITED, 0);
+    if (event->behavior_id == r->unit) {
+        record(r, VISITED, r->entered, 0);
+        r->entered = false;
+        return;
+    }
+    if (event->behavior_id == r->harness || event->behavior_id == r->driver_graph)
+        return;
+    for (size_t i = 0; i < r->b->input_count; i++)
+        if (event->behavior_id == r->drivers[i])
+            return;
     for (size_t i = 0; i < r->b->output_count; i++)
-        if (event->behavior_id == r->sinks[i])
-            record(r, EMITTED, i);
+        if (event->behavior_id == r->sinks[i]) {
+            record(r, EMITTED, i, 0);
+            return;
+        }
+    /* Every other behavior of the file is part of the compiled graph. */
+    r->entered = true;
 }
 
 /* ---- The harness ------------------------------------------------------- */
 
-/* The source with its script turned into a node of a harness script. NULL
- * when the source is not a single script at its end. */
-static char *harness(const char *text, const flow_behavior_t *b)
+/* A source of two parts: the behavior's declarations as a module, printed
+ * from the elaborated tree, and a harness script that holds one instance of
+ * it. NULL when memory runs out. */
+static char *harness(flow_ast_items_t declarations, const flow_behavior_t *b)
 {
-    const char *script = NULL, *instance = "FlowUnit()";
-    for (const char *at = strstr(text, "complete script"); at; at = strstr(at + 1, "complete script"))
-        script = at;
-    const char *body = script ? strstr(script, "on none") : NULL;
-    if (!body)
+    flow_ast_root_t module = {.kind = FLOW_ROOT_MODULE,
+                              .name.text = {"FlowUnit", strlen("FlowUnit")},
+                              .as.module.items = declarations};
+    flow_ast_root_t *roots[] = {&module};
+    flow_ast_t tree = {.roots = roots, .root_count = 1};
+    char *unit = NULL;
+    size_t unit_size = 0;
+    if (flow_ast_print(&tree, &unit, &unit_size) != NEMOFLOW_OK)
         return NULL;
-    body += strlen("on none");
-    body += strspn(body, " \t\r\n");
     flow_buffer_t out = {0};
-    flow_append(&out, text, (size_t)(script - text));
-    size_t instance_size = strlen(instance);
-    if (*body == '{') {
-        flow_printf(&out, "module FlowUnit() %s\n", body);
-    } else if (*body == '=' && strchr(body, ';')) {
-        instance = body + 1 + strspn(body + 1, " \t\r\n");
-        instance_size = (size_t)(strchr(body, ';') - instance);
-    } else {
-        free(out.data);
-        return NULL;
+    flow_append(&out, unit, unit_size);
+    free(unit);
+    /* The drivers share a graph of their own, so every pulse of a frame has
+     * left it before the unit runs: the pulses of one visit reach the unit in
+     * one execution. */
+    if (b->input_count) {
+        flow_printf(&out, "module FlowDrivers() {\n in Go: pulse;\n");
+        for (size_t i = 0; i < b->input_count; i++)
+            flow_printf(&out, " out Pulse%zu: pulse;\n node drive_%zu: Sequencer;\n"
+                              " connect Go -> drive_%zu.in[1];\n"
+                              " connect drive_%zu.out[1] -> Pulse%zu;\n",
+                        i, i, i, i, i);
+        flow_printf(&out, "}\n");
     }
-    flow_printf(&out, "complete script Harness on none {\n in Go: pulse;\n node unit: %.*s;\n",
-                (int)instance_size, instance);
+    flow_printf(&out, "complete script Harness on none {\n in Go: pulse;\n"
+                      " node unit: FlowUnit();\n");
+    if (b->input_count)
+        flow_printf(&out, " node drivers: FlowDrivers();\n connect Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < b->input_count; i++)
-        flow_printf(&out, " node drive_%zu: Sequencer;\n connect Go -> drive_%zu.in[1];\n"
-                          " connect drive_%zu.out[1] -> unit.in[\"%s\"];\n",
-                    i, i, i, b->inputs[i].name.data);
+        flow_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
+                    b->inputs[i].name.data);
     for (size_t i = 0; i < b->output_count; i++)
         flow_printf(&out, " node sink_%zu: Nop;\n connect unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                     b->outputs[i].name.data, i);
@@ -167,6 +207,26 @@ static nmo_object_id_t behavior_named(const nmo_object_repository_t *repo, const
     return 0;
 }
 
+/* An object that is not part of a graph, by its name. */
+static nmo_object_id_t object_named(const nmo_object_repository_t *repo, const char *name)
+{
+    for (size_t i = 0; i < nmo_object_repository_get_count(repo); i++) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        if (o->class_id != NMO_CID_BEHAVIOR && o->class_id != NMO_CID_PARAMETERLOCAL && o->name &&
+            !strcmp(o->name, name))
+            return o->id;
+    }
+    return 0;
+}
+
+/* How a scenario names the object a message is sent to: NULL for the owner. */
+static const char *object_name(const nmo_object_repository_t *repo, nmo_object_id_t owner,
+                               nmo_object_id_t id)
+{
+    const nmo_object_t *o = id == owner ? NULL : nmo_object_repository_find_by_id(repo, id);
+    return o ? o->name : NULL;
+}
+
 /* The one local parameter with this name; 0 when there is none or several. */
 static nmo_object_id_t local_named(const nmo_object_repository_t *repo, const char *name)
 {
@@ -194,7 +254,69 @@ static bool word(const nmo_engine_t *engine, nmo_object_id_t parameter, int32_t 
     return true;
 }
 
+/* ---- Scenarios made up here -------------------------------------------- */
+
+static uint64_t draw(uint64_t *state)
+{
+    *state ^= *state >> 12;
+    *state ^= *state << 25;
+    *state ^= *state >> 27;
+    return *state * UINT64_C(0x2545F4914F6CDD1D);
+}
+
+static bool plain(const char *text)
+{
+    return !strpbrk(text, "\"\r\n");
+}
+
+/* Visits that pulse each input about one time in three, the lifecycle less
+ * often, with durations a native graph can keep and now and then a message
+ * one of the behavior's subscriptions waits for. NULL when a name cannot be
+ * written as a word of a scenario. */
+static char *invented(const flow_behavior_t *b, const char *stem, const char *seed, size_t frames)
+{
+    static const char *const durations[] = {"0", "1", "16", "33.25", "0.5", "250", "1000"};
+    uint64_t state = UINT64_C(0x9E3779B97F4A7C15);
+    flow_buffer_t out = {0};
+    for (const char *p = stem; *p; p++)
+        state = (state ^ (unsigned char)*p) * UINT64_C(0x100000001B3);
+    for (const char *p = seed; *p; p++)
+        state = (state ^ (unsigned char)*p) * UINT64_C(0x100000001B3);
+    for (size_t i = 0; i < b->input_count; i++)
+        if (!plain(b->inputs[i].name.data))
+            return NULL;
+    for (size_t frame = 1; frame <= frames; frame++) {
+        for (size_t i = 0; i < b->reaction_count; i++) {
+            const flow_reaction_t *r = &b->reactions[i];
+            if (r->trigger == FLOW_TRIGGER_MESSAGE && !r->target.size && r->entity < 0 &&
+                plain(r->message.data) && draw(&state) % 5 == 0)
+                flow_printf(&out, "send \"%s\"\n", r->message.data);
+        }
+        flow_printf(&out, "visit %zu %s", frame,
+                    durations[draw(&state) % (sizeof(durations) / sizeof(*durations))]);
+        for (size_t i = 0; i < b->input_count; i++) {
+            unsigned odds = (int)i == b->stop ? 16 : (int)i != b->start ? 3 : frame == 1 ? 1 : 12;
+            if (draw(&state) % odds == 0)
+                flow_printf(&out, " \"%s\"", b->inputs[i].name.data);
+        }
+        flow_printf(&out, "\n");
+    }
+    flow_append(&out, "", 1);
+    if (out.failed) {
+        free(out.data);
+        return NULL;
+    }
+    return out.data;
+}
+
 /* ---- One scenario ------------------------------------------------------ */
+
+/* A message sent since the last frame. */
+typedef struct sent {
+    int32_t type;
+    nmo_object_id_t recipient;
+    bool taken; /* Some wait of the graph took it. */
+} sent_t;
 
 typedef enum outcome {
     AGREED,
@@ -203,10 +325,8 @@ typedef enum outcome {
     FAILED
 } outcome_t;
 
-/* What the scenario needs besides pulses; NULL when it needs nothing else.
- * Messages are among them for now: a compiled graph takes a message when its
- * Wait Message block runs, which is later than the moment the scenario sends
- * it, and this test does not yet tell the interpreter when that was. */
+/* What the scenario needs besides pulses and messages; NULL when it needs
+ * nothing else. */
 static const char *surroundings(const char *script_text)
 {
     static const char *const needs[] = {"rows", "cell", "array", "entity", "input", "wall"};
@@ -221,8 +341,6 @@ static const char *surroundings(const char *script_text)
         for (size_t i = 0; n && i < sizeof(needs) / sizeof(*needs); i++)
             if (!strcmp(w[0], needs[i]))
                 found = needs[i];
-        if (n && !strcmp(w[0], "send"))
-            found = "message delivery";
     }
     free(copy);
     return found;
@@ -243,15 +361,17 @@ static uint32_t emitted(const flow_behavior_t *b, const char *trace, size_t size
     return outputs;
 }
 
-static outcome_t run_scenario(const char *data_dir, const char *scratch, const char *path,
-                              const char *stem, flow_buffer_t *summary)
+static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const char *path,
+                              const char *stem, const char *seed, flow_buffer_t *summary)
 {
+    /* A path that is a source has no scenario beside it. */
+    const char *extension = strrchr(path, '.');
+    bool written = !extension || strcmp(extension, ".nmf");
     char *source_path = sibling(path, ".nmf"), *text = NULL, *script = NULL, *wrapped = NULL;
-    size_t size = 0, script_size = 0, frames = 0, accesses = 0, line_number = 0;
+    size_t size = 0, script_size = 0, frames = 0, accesses = 0, deliveries = 0, line_number = 0;
     behavior_set_t set = {0};
     const flow_behavior_t *b = NULL;
     outcome_t outcome = FAILED;
-    nmo_context_t *ctx = NULL;
     nmo_document_t *document = NULL;
     nmo_workspace_t *workspace = NULL;
     flow_world_t *world = NULL;
@@ -259,50 +379,69 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
     run_t r = {0};
     flow_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
     nmo_object_id_t *registers = NULL, fault = 0, owner = 0;
+    sent_t *sent = NULL;
+    size_t sent_count = 0, sent_capacity = 0;
 
     if (!source_path || !read_file(source_path, &text, &size) ||
-        !read_file(path, &script, &script_size)) {
+        (written && !read_file(path, &script, &script_size))) {
         flow_printf(summary, "%s: cannot read\n", stem);
         goto done;
     }
     /* The behavior the scenario names, or the first one. */
     const char *wanted = NULL;
-    char *named = strstr(script, "\nbehavior ");
-    if (!strncmp(script, "behavior ", 9))
+    char *named = script ? strstr(script, "\nbehavior ") : NULL;
+    if (script && !strncmp(script, "behavior ", 9))
         named = script - 1;
     bool opened = behaviors_open(&set, text, size);
     char name[128] = "";
     if (named)
         sscanf(named + 10, "%127s", name);
     wanted = *name ? name : NULL;
+    flow_ast_items_t declarations = {0};
     for (size_t i = 0; opened && !b && i < set.count; i++)
-        if (!wanted || !strcmp(wanted, set.items[i].name))
+        if (!wanted || !strcmp(wanted, set.items[i].name)) {
             b = set.items[i].model;
-    if (!b || b->input_count > 32 || b->output_count > 32 || !(wrapped = harness(text, b))) {
+            declarations = set.items[i].declarations;
+        }
+    if (!b || b->input_count > 32 || b->output_count > 32 ||
+        !(wrapped = harness(declarations, b)) ||
+        (!written && !(script = invented(b, stem, seed, 96)))) {
+        /* Most sources of a corpus hold no behavior. */
         flow_printf(summary, "%s: no behavior to wrap: %s\n", stem, set.error);
+        if (!written)
+            outcome = NOT_DRIVEN;
         goto done;
     }
     flow_printf(&harness_path, "%s/%s.nmf", scratch, stem);
     flow_printf(&graph_path, "%s/%s.nms", scratch, stem);
     flow_append(&harness_path, "", 1);
     flow_append(&graph_path, "", 1);
+    /* A scenario made up here is left beside the harness for whoever has to
+     * look into a disagreement. */
+    if (!written && !harness_path.failed) {
+        char *made = sibling(harness_path.data, ".scn");
+        if (made)
+            write_file(made, script);
+        free(made);
+    }
     if (harness_path.failed || graph_path.failed || !write_file(harness_path.data, wrapped)) {
         flow_printf(summary, "%s: cannot write the harness\n", stem);
         goto done;
     }
 
-    ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     nmo_flow_report_t report = {0};
     nmo_status_t compiled =
-        ctx ? nmo_flow_compile_new(ctx, harness_path.data, graph_path.data, NULL, &report)
-            : NMO_ERR_NOMEM;
+        nmo_flow_compile_new(ctx, harness_path.data, graph_path.data, NULL, &report);
     if (compiled == NMO_ERR_NOT_SUPPORTED || strstr(report.detail, "E_FLOW_RTL_CONFLICT")) {
         flow_printf(summary, "%s: not lowered: %s\n", stem, report.detail);
         outcome = NOT_LOWERED;
         goto done;
     }
     if (compiled != NMO_OK) {
+        /* A source that was not written to be wrapped may clash with the harness. */
         flow_printf(summary, "%s: cannot compile: %s\n", stem, report.detail);
+        if (!written)
+            outcome = NOT_LOWERED;
         goto done;
     }
     const char *missing = surroundings(script);
@@ -321,6 +460,8 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
     const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_object_id_t harness_script = behavior_named(repo, "Harness");
     r.b = b;
+    r.harness = harness_script;
+    r.driver_graph = behavior_named(repo, "drivers");
     r.unit = behavior_named(repo, "unit");
     r.drivers = calloc(b->input_count + 1, sizeof(*r.drivers));
     r.sinks = calloc(b->output_count + 1, sizeof(*r.sinks));
@@ -377,6 +518,29 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
         snprintf(echo, sizeof(echo), "%s", line);
         size_t n = split(line, w);
         line_number++;
+        if (n >= 2 && !strcmp(w[0], "send")) {
+            /* A type the file does not declare, or an object it does not hold,
+             * is one no wait of the graph can be registered for. */
+            int32_t type = nmo_engine_message_type(r.engine, w[1]);
+            nmo_object_id_t recipient = n == 4 ? object_named(repo, w[3]) : owner;
+            if (type < 0 || !recipient)
+                continue;
+            if (sent_count == sent_capacity) {
+                size_t capacity = sent_capacity ? sent_capacity * 2 : 8;
+                sent_t *grown = realloc(sent, capacity * sizeof(*grown));
+                if (grown) {
+                    sent = grown;
+                    sent_capacity = capacity;
+                }
+            }
+            if (sent_count == sent_capacity ||
+                nmo_engine_send_message(r.engine, type, recipient, 0) != NMO_OK) {
+                flow_printf(summary, "%s:%zu: the engine refused a message\n", stem, line_number);
+                agreed = false;
+            } else
+                sent[sent_count++] = (sent_t){type, recipient, false};
+            continue;
+        }
         if (n < 3 || strcmp(w[0], "visit"))
             continue;
         double delta = strtod(w[2], NULL);
@@ -395,6 +559,9 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
                 if (!strcmp(b->inputs[j].name.data, w[i]))
                     r.pulses |= UINT32_C(1) << j;
         size_t first = r.count;
+        /* A behavior with a timer running or a frame to handle is visited in
+         * every frame, whether or not anything reaches it. */
+        bool pending = flow_interpreter_pending(in);
         if (nmo_engine_step(r.engine, (float)delta) != NMO_OK || r.failed) {
             flow_printf(summary, "%s:%zu: the engine failed to step\n", stem, line_number);
             agreed = false;
@@ -402,19 +569,31 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
         }
         frames++;
 
-        /* Ask the interpreter for the accesses the engine made. */
+        /* Ask the interpreter for the accesses the engine made. An output
+         * reaches its sink right after the access that sent it. */
         uint32_t arrived = 0, engine_outputs = 0, model_outputs = 0;
         bool visited = false, model_fault = false;
-        for (size_t i = first; i < r.count; i++) {
-            if (r.events[i].kind == PULSED)
+        for (size_t i = first; i <= r.count; i++) {
+            bool last = i == r.count;
+            if (!last && r.events[i].kind == PULSED)
                 arrived |= UINT32_C(1) << r.events[i].index;
-            else if (r.events[i].kind == EMITTED)
+            else if (!last && r.events[i].kind == EMITTED)
                 engine_outputs |= UINT32_C(1) << r.events[i].index;
-            else {
+            else if (last || (r.events[i].kind == VISITED && r.events[i].index)) {
+                if (engine_outputs != model_outputs) {
+                    flow_printf(summary, "%s:%zu: %s\n  outputs of %s: engine %x, interpreter %x\n",
+                                stem, line_number, echo,
+                                visited ? "an access" : "the frame before its first access",
+                                (unsigned)engine_outputs, (unsigned)model_outputs);
+                    agreed = false;
+                }
+                engine_outputs = model_outputs = 0;
+                if (last)
+                    break;
                 size_t before = trace.size;
                 model_fault = flow_interpreter_visit(in, arrived, frames, delta, &trace).fault;
-                model_outputs |= emitted(b, trace.data ? trace.data + before : "",
-                                         trace.size - before);
+                model_outputs = emitted(b, trace.data ? trace.data + before : "",
+                                        trace.size - before);
                 arrived = 0;
                 visited = true;
                 accesses++;
@@ -425,11 +604,58 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
                         line_number, echo, (unsigned)arrived);
             agreed = false;
         }
-        if (engine_outputs != model_outputs) {
-            flow_printf(summary, "%s:%zu: %s\n  outputs: engine %x, interpreter %x\n", stem,
-                        line_number, echo, (unsigned)engine_outputs, (unsigned)model_outputs);
+        if (pending && !visited) {
+            flow_printf(summary,
+                        "%s:%zu: %s\n  the interpreter had work for this frame, but nothing "
+                        "visited the graph\n",
+                        stem, line_number, echo);
             agreed = false;
         }
+        /* The engine hands messages over when the frame is done. Each one
+         * must end exactly the waits the interpreter holds for it. */
+        for (size_t i = first; i < r.count; i++) {
+            if (r.events[i].kind != RECEIVED)
+                continue;
+            size_t waits = 0;
+            bool counted = false;
+            for (size_t k = first; k < r.count; k++)
+                if (r.events[k].kind == RECEIVED && r.events[k].index == r.events[i].index &&
+                    r.events[k].object == r.events[i].object) {
+                    counted |= k < i;
+                    waits++;
+                }
+            for (size_t k = 0; k < sent_count; k++)
+                if (sent[k].type == (int32_t)r.events[i].index &&
+                    sent[k].recipient == r.events[i].object)
+                    sent[k].taken = true;
+            if (counted)
+                continue;
+            const char *message = nmo_engine_message_type_name(r.engine, (int32_t)r.events[i].index);
+            const char *target = object_name(repo, owner, r.events[i].object);
+            size_t awaited = message ? flow_interpreter_awaiting(in, message, target) : 0;
+            deliveries++;
+            if (awaited != waits) {
+                flow_printf(summary,
+                            "%s:%zu: %s\n  message %s: taken by %zu waits of the graph, awaited by"
+                            " %zu scopes of the interpreter\n",
+                            stem, line_number, echo, message ? message : "?", waits, awaited);
+                agreed = false;
+            }
+            if (message)
+                flow_interpreter_deliver(in, message, target);
+        }
+        for (size_t k = 0; k < sent_count; k++) {
+            const char *message = nmo_engine_message_type_name(r.engine, sent[k].type);
+            if (!sent[k].taken && message &&
+                flow_interpreter_awaiting(in, message, object_name(repo, owner, sent[k].recipient))) {
+                flow_printf(summary,
+                            "%s:%zu: %s\n  message %s: awaited by the interpreter, taken by no "
+                            "wait of the graph\n",
+                            stem, line_number, echo, message);
+                agreed = false;
+            }
+        }
+        sent_count = 0;
         for (size_t i = 0; i < b->register_count; i++) {
             const flow_register_t *reg = &b->registers[i];
             const int32_t *model = flow_interpreter_register(in, reg->name.data);
@@ -461,8 +687,8 @@ static outcome_t run_scenario(const char *data_dir, const char *scratch, const c
             flow_printf(summary, "  the interpreter so far:\n%.*s", (int)trace.size, trace.data);
     }
     if (agreed && frames) {
-        flow_printf(summary, "%s: agreed over %zu frames and %zu accesses\n", stem, frames,
-                    accesses);
+        flow_printf(summary, "%s: agreed over %zu frames, %zu accesses and %zu deliveries\n", stem,
+                    frames, accesses, deliveries);
         outcome = AGREED;
     } else if (agreed)
         flow_printf(summary, "%s: the scenario has no visits\n", stem);
@@ -476,10 +702,9 @@ done:
         nmo_workspace_destroy(workspace);
     if (document)
         nmo_document_destroy(document);
-    if (ctx)
-        nmo_context_release(ctx);
     behaviors_close(&set);
     free(r.events);
+    free(sent);
     free(r.drivers);
     free(r.sinks);
     free(registers);
@@ -495,14 +720,19 @@ done:
 
 int main(int argc, char **argv)
 {
-    if (argc != 5) {
-        fprintf(stderr, "usage: engine_test DATA_DIR SCRATCH LIST REQUIRED\n");
+    if (argc != 5 && argc != 6) {
+        fprintf(stderr, "usage: engine_test DATA_DIR SCRATCH LIST REQUIRED [SEED]\n");
         return EXIT_FAILURE;
     }
     char *list = NULL, *required = NULL;
     size_t list_size = 0, required_size = 0, counts[4] = {0}, missing = 0;
     if (!read_file(argv[3], &list, &list_size) || !read_file(argv[4], &required, &required_size)) {
         fprintf(stderr, "cannot read the lists\n");
+        return EXIT_FAILURE;
+    }
+    nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+    if (!ctx) {
+        fprintf(stderr, "cannot open the data directory\n");
         return EXIT_FAILURE;
     }
     flow_buffer_t agreed = {0};
@@ -514,7 +744,7 @@ int main(int argc, char **argv)
         char stem[128];
         snprintf(stem, sizeof(stem), "%.*s", (int)strcspn(base, "."), base);
         flow_buffer_t summary = {0};
-        outcome_t outcome = run_scenario(argv[1], argv[2], line, stem, &summary);
+        outcome_t outcome = run_scenario(ctx, argv[2], line, stem, argc == 6 ? argv[5] : "", &summary);
         counts[outcome]++;
         fprintf(outcome == FAILED ? stderr : stdout, "%.*s", (int)summary.size,
                 summary.data ? summary.data : "");
@@ -536,6 +766,7 @@ int main(int argc, char **argv)
     }
     printf("%zu agreed, %zu not lowered, %zu not driven, %zu failed\n", counts[AGREED],
            counts[NOT_LOWERED], counts[NOT_DRIVEN], counts[FAILED]);
+    nmo_context_release(ctx);
     free(agreed.data);
     free(required);
     free(list);

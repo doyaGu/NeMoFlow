@@ -205,7 +205,7 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
     q->native = flow_source_uses_native(d);
     q->storage = flow_source_uses_storage(ctx, d);
     if (flow_ast_has_behavior(d))
-        q->rtl_protocol = flow_native_rtl_protocol(d);
+        q->rtl_protocol = flow_native_rtl_demand(d).protocol;
     nmo_status_t status = NMO_OK;
     bool complete = false, overlay = false;
     for (size_t ri = 0; ri < d->root_count; ri++) {

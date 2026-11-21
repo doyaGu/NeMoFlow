@@ -144,8 +144,22 @@ typedef struct flow_steps {
 
 /* NULL when memory runs out. */
 flow_steps_t *flow_steps_build(const flow_behavior_t *);
+/* Simplify a step form in place, without changing what any routine does:
+ * computations on literals are done now, a cell that only ever holds one
+ * literal is replaced by it, a test that can go only one way is skipped, and
+ * so is a computation nothing reads. A computation on literals that fails
+ * stays, to fail when it runs. False when memory runs out; the form is then
+ * still valid. The simplified form cannot be printed. */
+bool flow_steps_fold(flow_steps_t *);
 void flow_steps_destroy(flow_steps_t *);
 /* The step form as text, one routine after another. */
 void flow_steps_print(const flow_steps_t *, flow_buffer_t *);
+
+/* The type of the value a capture leaves in its cell. */
+flow_type_t flow_capture_type(const flow_step_t *capture);
+/* What a capture computes from the words of its operands, written to `dst`
+ * with room for three words. False when the computation fails. */
+bool flow_capture_compute(const flow_step_t *capture, const int32_t *a, const int32_t *b,
+                          const int32_t *c, int32_t *dst);
 
 #endif

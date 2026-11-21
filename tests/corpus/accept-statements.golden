@@ -3,8 +3,9 @@ status=0
 tree sha256=c39a04e21b6bce8347af4d4b6726950c99c04824e31ce2dbb8679d825920d336 size=2496
 [format]
 status=0
-text sha256=2fefefc9bf7c45d16a8c8c26d3376f08ea6e98536e5453d10524f6b2b4341c67 size=1295
+text sha256=3ab56d5c9e7291dd7be2faa9d69f8e50019bfb309ad6fb16b5aaa61c42bd2d9b size=1293
 stable=1
+faithful=1
 [analyze]
 status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A behavior with a state machine needs 'lifecycle { start: ...; stop: ...; }'
 [damage]

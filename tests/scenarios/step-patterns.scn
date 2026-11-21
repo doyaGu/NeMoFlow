@@ -1,0 +1,82 @@
+# What a native graph computes while it runs: a case over an int and over a bool, whether two bools are equal, and sums, differences and the negation of times. What is written with literals is computed before the graph is built.
+visit 1 0 Start
+visit 2 0 Pick
+expect emits Zero
+expect reg sel 1
+visit 3 0 Pick
+expect emits One
+expect reg sel 5
+visit 4 0 Pick
+expect emits Other
+expect reg sel 0
+visit 5 0 Flip
+expect emits Differ
+expect reg same 0
+expect reg p 1
+expect reg q 1
+visit 6 0 Flip
+expect emits Same
+expect reg same 1
+expect reg q 0
+visit 7 0 Flip
+expect emits Same Differ
+expect reg p 0
+expect reg q 0
+visit 8 0 Flip
+expect emits
+expect reg same 1
+expect reg q 1
+visit 9 0 Wait
+expect emits
+visit 10 0 Wait
+expect emits Long
+visit 11 0 Wait
+expect emits
+visit 12 0 Wait
+visit 13 0 Wait
+visit 14 0 Wait
+expect emits Long
+visit 15 0 Pick Flip Wait
+visit 16 0 Pick Flip Wait
+visit 17 0 Stop
+visit 18 0 Start
+expect reg sel 0
+visit 19 0 Pick Wait
+expect emits Zero
+visit 20 0 Const
+expect emits Second
+expect reg count 5
+expect reg both 0
+expect reg either 1
+expect reg z 0
+expect reg w 1
+expect reg x 1
+expect reg y 1
+visit 21 0 Const
+expect emits First Second
+expect reg both 1
+expect reg either 1
+expect reg z 1
+expect reg x 0
+expect reg y 0
+visit 22 0 Const Pick
+expect reg both 0
+expect reg either 0
+expect reg x 1
+expect reg y 0
+visit 23 0 Const
+expect emits First
+expect reg both 0
+expect reg either 1
+expect reg x 0
+expect reg y 1
+visit 24 0 Over
+expect emits
+expect fault yes
+visit 25 0 Under
+expect emits
+expect fault yes
+visit 26 0 Over Under Pick
+expect fault yes
+visit 27 0 Pick
+expect fault no

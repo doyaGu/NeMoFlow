@@ -5,6 +5,7 @@ tree sha256=ebb480a430521fa6207c099e2bfdf2b61abb6a9e05fbc4f584585c04815272c8 siz
 status=0
 text sha256=cb54fb4d0f53d48e68acc6fb88eb3c995d8c6e40a0173462f048102586493b70 size=1440
 stable=1
+faithful=1
 [analyze]
 status=3 line=17 column=40 detail=E_FLOW_RTL_CONFLICT 17:40: advance and pair access register stage without ordering
 [damage]

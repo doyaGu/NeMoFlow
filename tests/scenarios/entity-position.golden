@@ -5,6 +5,7 @@ tree sha256=b2729c40000f241b34cfd0ec695c78f838ea7a48a859e1020c27a8a8155de59d siz
 status=0
 text sha256=f778f5f5ad368cc20052dc0d1dc17de25c956971411939ed0e6c7683aee2b705 size=762
 stable=1
+faithful=1
 [analyze]
 status=3 line=11 column=28 detail=E_FLOW_RTL_CONFLICT 11:28: rattle and back access entity Trap_01 without ordering
 [damage]

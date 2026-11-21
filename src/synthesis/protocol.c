@@ -1,0 +1,858 @@
+/* The access protocol of a native graph: what one execution of the graph
+ * does with the pulses, messages and frames that reached it, and in what
+ * order the behavior's bodies run. Reference execution (interpret.c) defines
+ * the same protocol for the checked model; this is its form in blocks.
+ *
+ * One execution is one batch. Every input pulse, message and visit of the
+ * pump is latched by a node that runs before the dispatcher, so a batch sees
+ * everything that arrived together. The dispatcher then runs, in this order:
+ * the lifecycle, the frame clock, the module's pulse handlers, the states'
+ * pulse handlers, joins and unions, messages, frame handlers, edges and
+ * timers. At its end it clears what it latched and asks the pump for another
+ * visit while anything is still pending. */
+#include "graph.h"
+
+#include <string.h>
+
+/* ---- Small blocks ------------------------------------------------------ */
+
+static flow_pin_t set(flow_native_t *n, const char *flag, bool value, const char *kind,
+                      unsigned slot, flow_pin_t next)
+{
+    flow_graph_t *g = &n->graph;
+    return flow_block_copy(g, FLOW_TYPE_BOOL, flow_named(value ? g->yes : g->no), flow_named(flag),
+                           kind, slot, next, false);
+}
+static flow_pin_t move(flow_native_t *n, flow_type_t type, flow_pin_t from, const char *to,
+                       const char *kind, unsigned slot, flow_pin_t next)
+{
+    return flow_block_copy(&n->graph, type, from, flow_named(to), kind, slot, next, false);
+}
+static flow_pin_t branch(flow_native_t *n, const char *condition, const char *kind, flow_pin_t yes,
+                         flow_pin_t no)
+{
+    flow_graph_t *g = &n->graph;
+    return flow_block_branch(g, flow_graph_name(g, kind, 0), condition, yes, no, false);
+}
+static const char *number(flow_native_t *n, size_t value)
+{
+    return flow_graph_literal(&n->graph, FLOW_TYPE_INT, (int32_t)value);
+}
+
+static bool is_edge(flow_trigger_t trigger)
+{
+    return trigger == FLOW_TRIGGER_RISE || trigger == FLOW_TRIGGER_FALL ||
+           trigger == FLOW_TRIGGER_CHANGE;
+}
+/* The local the frame counter is read from. */
+static flow_pin_t frame_tick(const flow_native_t *n)
+{
+    return flow_pin(n->clock.sampler, "local", 0);
+}
+static const char *scope_name(const flow_native_t *n, unsigned owner)
+{
+    return owner ? n->scopes[owner].name : "$flow.module";
+}
+static const char *join_bit(const flow_native_t *n, size_t reaction, size_t input)
+{
+    return n->join_bits[reaction * n->b->input_count + input];
+}
+
+/* ---- Storage ----------------------------------------------------------- */
+
+static void declare_scopes(flow_native_t *n)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_behavior_t *b = n->b;
+    for (size_t i = 0; i < b->state_count; i++) {
+        const flow_state_t *state = &b->states[i];
+        flow_scope_storage_t *scope = &n->scopes[i + 1];
+        scope->name = flow_graph_qualified(g, "$flow.state.", b->machines[state->machine].name.data,
+                                           state->name.data);
+        scope->active = flow_graph_local(g, scope->name, FLOW_TYPE_BOOL, 0);
+        scope->admitted = flow_graph_local(
+            g, flow_graph_qualified(g, "$flow.admitted.", scope->name, "batch"), FLOW_TYPE_BOOL, 0);
+    }
+}
+
+/* The wait of a scope and the latch its message sets. Every message handler
+ * of a scope waits for the same message at the same object. */
+static void declare_wait(flow_native_t *n, const flow_reaction_t *r, uint32_t target)
+{
+    flow_graph_t *g = &n->graph;
+    flow_scope_storage_t *scope = &n->scopes[r->owner];
+    const char *owner = scope_name(n, r->owner);
+    scope->subscription = r;
+    scope->message_pending = flow_graph_local(
+        g, flow_graph_qualified(g, "$flow.message.", owner, "pending"), FLOW_TYPE_BOOL, 0);
+    scope->wait = flow_graph_qualified(g, "$flow.message.", owner, "wait");
+    flow_ast_items_t *ports = flow_graph_node(g, scope->wait, "Wait Message", "In", true);
+    if (target) {
+        const char *binding = flow_graph_qualified(g, "$flow.message.", owner, "target");
+        flow_node_field(g, &g->items, FLOW_PORT_LOCAL, binding, "Behavioral Object")->as.port.value =
+            flow_graph_object(g, target);
+        flow_node_field(g, ports, FLOW_PORT_TARGET, "Target", "Behavioral Object");
+        flow_graph_link(g, flow_named(binding), flow_pin(scope->wait, "target", 0));
+    }
+    flow_node_pulse(g, ports, FLOW_PORT_IN, "Stop");
+    flow_node_pulse(g, ports, FLOW_PORT_OUT, "Out");
+    flow_text_t message = flow_arena_text(g->arena, r->message.data, r->message.size);
+    g->failed |= !message.data;
+    flow_node_field(g, ports, FLOW_PORT_IN, "Message", "Message")->as.port.value =
+        flow_graph_value(g, (flow_ast_value_t){.kind = FLOW_VALUE_STRING, .as.text = message});
+}
+
+static void declare_reactions(flow_native_t *n, const uint32_t *targets)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_behavior_t *b = n->b;
+    for (size_t i = 0; i < b->reaction_count && !g->failed; i++) {
+        const flow_reaction_t *r = &b->reactions[i];
+        flow_scope_storage_t *scope = &n->scopes[r->owner];
+        const char *owner = scope_name(n, r->owner);
+        if (r->trigger == FLOW_TRIGGER_ALL) {
+            const char *group = flow_graph_qualified(g, "$flow.join.", owner, r->name.data);
+            for (size_t k = 0; k < b->input_count; k++)
+                if (r->inputs >> k & 1u)
+                    n->join_bits[i * b->input_count + k] = flow_graph_local(
+                        g, flow_graph_qualified(g, "$flow.all.", group, b->inputs[k].name.data),
+                        FLOW_TYPE_BOOL, 0);
+        } else if (is_edge(r->trigger)) {
+            if (!scope->edge_tick)
+                scope->edge_tick = flow_graph_local(
+                    g, flow_graph_qualified(g, "$flow.edge.", owner, "tick"), FLOW_TYPE_INT, 0);
+            const char *key = flow_graph_qualified(g, "$flow.edge.", owner, r->name.data);
+            flow_type_t type = r->sample->type;
+#define EDGE(member, type)                                                                         \
+    flow_graph_local(g, flow_graph_qualified(g, "$flow.edge_value.", key, member), type, 0)
+            n->edges[i] = (flow_edge_storage_t){.previous = EDGE("previous", type),
+                                                .sample = EDGE("sample", type),
+                                                .ready = EDGE("ready", FLOW_TYPE_BOOL)};
+#undef EDGE
+        } else if (r->trigger == FLOW_TRIGGER_FRAME && r->owner) {
+            scope->frame_seen = flow_graph_local(
+                g, flow_graph_qualified(g, "$flow.frame.", owner, "seen"), FLOW_TYPE_BOOL, 0);
+            scope->frame_last = flow_graph_local(
+                g, flow_graph_qualified(g, "$flow.frame.", owner, "last"), FLOW_TYPE_INT, 0);
+        } else if (r->trigger == FLOW_TRIGGER_MESSAGE && !scope->wait) {
+            declare_wait(n, r, targets[r->owner]);
+        }
+    }
+}
+
+/* ---- Registrations of a scope ------------------------------------------ */
+
+flow_pin_t flow_native_wait(flow_native_t *n, unsigned owner, bool arm, flow_pin_t next)
+{
+    const char *wait = n->scopes[owner].wait;
+    if (!wait)
+        return next;
+    /* The control inputs of Wait Message lead nowhere, so a Nop sends the
+     * pulse both ways. The wait runs first and what follows runs after it. */
+    return flow_block_fork(&n->graph, arm ? "message_arm" : "message_stop", 0, next,
+                           flow_pin(wait, "in", arm ? 0 : 1));
+}
+
+flow_pin_t flow_native_clear_join(flow_native_t *n, unsigned reaction, flow_pin_t next)
+{
+    for (size_t k = n->b->input_count; k-- > 0;)
+        if (join_bit(n, reaction, k))
+            next = set(n, join_bit(n, reaction, k), false, "join_clear", reaction, next);
+    return next;
+}
+
+/* What the batch keeps about a scope besides its registrations: edges that
+ * were found, the frame it last saw, and its admission to this batch. */
+static flow_pin_t retire(flow_native_t *n, unsigned owner, flow_pin_t next)
+{
+    const flow_scope_storage_t *scope = &n->scopes[owner];
+    for (size_t i = n->b->reaction_count; i-- > 0;)
+        if (n->edges[i].ready && n->b->reactions[i].owner == owner)
+            next = set(n, n->edges[i].ready, false, "edge_clear", 0, next);
+    if (scope->frame_seen)
+        next = set(n, scope->frame_seen, false, "state_frame_clear", owner, next);
+    if (owner)
+        next = set(n, scope->admitted, false, "state_invalidate", owner, next);
+    return next;
+}
+
+/* Drop everything a scope registered except its timers. */
+static flow_pin_t forget(flow_native_t *n, unsigned owner, flow_pin_t next)
+{
+    const flow_scope_storage_t *scope = &n->scopes[owner];
+    next = retire(n, owner, next);
+    if (scope->wait)
+        next = set(n, scope->message_pending, false, "message_clear", 0, next);
+    for (size_t i = n->b->reaction_count; i-- > 0;)
+        if (n->b->reactions[i].trigger == FLOW_TRIGGER_ALL && n->b->reactions[i].owner == owner)
+            next = flow_native_clear_join(n, (unsigned)i, next);
+    return flow_native_wait(n, owner, false, next);
+}
+
+/* Stopping and starting drop every registration of the behavior at once. */
+static flow_pin_t close_activation(flow_native_t *n, flow_pin_t next)
+{
+    next = flow_native_disarm_all(n, -1, next);
+    for (size_t i = n->b->state_count + 1; i-- > 0;)
+        next = forget(n, (unsigned)i, next);
+    return set(n, "$flow.active", false, "active", 0, next);
+}
+
+/* ---- Bodies and transitions -------------------------------------------- */
+
+/* A handler or callback, then what follows it. An error in it is noted and
+ * the batch goes on. A body that can ask for a transition gets a number the
+ * shared transition chain returns to. */
+static flow_pin_t react(flow_native_t *n, unsigned owner, int entry, flow_pin_t next)
+{
+    flow_exits_t exits = {.end = next, .failed = next};
+    if (owner && flow_native_transfers(n, entry)) {
+        if (n->fsm.count == n->fsm.capacity) {
+            n->failed = true;
+            return next;
+        }
+        n->fsm.continuations[n->fsm.count++] = next;
+        flow_pin_t transfer = move(n, FLOW_TYPE_INT, flow_named(number(n, n->fsm.count)),
+                                   n->fsm.resume, "resume", 0, n->fsm.entry);
+        exits.transfer = move(n, FLOW_TYPE_INT, flow_named(number(n, owner)), n->fsm.old_state,
+                              "previous_state", owner, transfer);
+    }
+    return flow_native_routine(n, entry, exits);
+}
+
+/* Only a state that was current when the batch began takes part in it. */
+static flow_pin_t admitted(flow_native_t *n, unsigned owner, flow_pin_t yes, flow_pin_t no)
+{
+    return owner ? branch(n, n->scopes[owner].admitted, "state_batch", yes, no) : yes;
+}
+
+/* A scope becomes current: its enter block runs, its edges take their first
+ * samples and its subscriptions begin to wait. An error closes the behavior. */
+static flow_pin_t arrive(flow_native_t *n, unsigned owner, flow_pin_t next)
+{
+    const flow_scope_storage_t *scope = &n->scopes[owner];
+    next = flow_native_routine(n, n->steps->arrive[owner],
+                               (flow_exits_t){.end = next, .failed = n->fsm.fail});
+    /* Edges that were just sampled are not sampled again in this frame. */
+    if (scope->edge_tick)
+        next = move(n, FLOW_TYPE_INT, frame_tick(n), scope->edge_tick, "edge_baseline_tick", owner,
+                    next);
+    return owner ? set(n, scope->active, true, "state_enter", owner, next) : next;
+}
+
+/* A state stops being current; `dropped` when its registrations are gone
+ * already. */
+static flow_pin_t leave(flow_native_t *n, unsigned owner, bool dropped, flow_pin_t next)
+{
+    next = flow_native_routine(
+        n, n->steps->leave[owner],
+        (flow_exits_t){.end = next, .failed = n->fsm.fail, .dropped = dropped});
+    return set(n, n->scopes[owner].active, false, "state_exit", owner, next);
+}
+
+/* The transition chain and what an error in it leads to. */
+static void connect_transitions(flow_native_t *n, flow_pin_t done)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_behavior_t *b = n->b;
+    /* An error while states change closes the behavior. */
+    flow_pin_t fail = done;
+    for (size_t i = b->state_count; i > 0; i--)
+        fail = set(n, n->scopes[i].active, false, "state_close", (unsigned)i, fail);
+    fail = close_activation(n, fail);
+    fail = set(n, n->fault, true, "state_fault", 0, fail);
+    flow_graph_link(g, flow_pin(n->fsm.fail.name, "out", 0), fail);
+    if (!n->fsm.count)
+        return;
+
+    flow_pin_t resume = n->fsm.fail;
+    for (size_t i = n->fsm.count; i-- > 0;)
+        resume = flow_block_match(g, flow_named(n->fsm.resume), number(n, i + 1),
+                                  n->fsm.continuations[i], resume);
+    flow_pin_t enter = n->fsm.fail;
+    for (size_t i = b->state_count; i > 0; i--)
+        enter = flow_block_match(g, flow_named(n->fsm.new_state), number(n, i),
+                                 arrive(n, (unsigned)i, resume), enter);
+    flow_pin_t exit = n->fsm.fail;
+    for (size_t i = b->state_count; i > 0; i--) {
+        flow_pin_t selected = leave(n, (unsigned)i, false, enter);
+        selected = retire(n, (unsigned)i, selected);
+        exit = flow_block_match(g, flow_named(n->fsm.old_state), number(n, i), selected, exit);
+    }
+    flow_graph_link(g, flow_pin(n->fsm.entry.name, "out", 0), exit);
+}
+
+/* ---- Handlers of what arrived ------------------------------------------ */
+
+/* The module's handler of each input pulse, in input order. */
+static flow_pin_t module_pulses(flow_native_t *n, const char *const pending[], flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    for (size_t input = b->input_count; input-- > 0;)
+        for (size_t i = b->reaction_count; i-- > 0;) {
+            const flow_reaction_t *r = &b->reactions[i];
+            if (r->owner || r->trigger != FLOW_TRIGGER_PULSE || !(r->inputs >> input & 1u) ||
+                n->steps->reactions[i] == FLOW_STEP_END)
+                continue;
+            next = branch(n, pending[input], "gate", react(n, 0, n->steps->reactions[i], next), next);
+        }
+    return next;
+}
+
+/* The states' handlers of each input pulse, in input order. */
+static flow_pin_t state_pulses(flow_native_t *n, const char *const pending[], flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    for (size_t input = b->input_count; input-- > 0;)
+        for (size_t i = b->reaction_count; i-- > 0;) {
+            const flow_reaction_t *r = &b->reactions[i];
+            if (!r->owner || r->trigger != FLOW_TRIGGER_PULSE || !(r->inputs >> input & 1u))
+                continue;
+            flow_pin_t run = react(n, r->owner, n->steps->reactions[i], next);
+            run = admitted(n, r->owner, run, next);
+            next = branch(n, pending[input], "state_pulse", run, next);
+        }
+    return next;
+}
+
+/* any(...): the first listed input that arrived runs the body, once. */
+static flow_pin_t union_handler(flow_native_t *n, size_t index, const char *const pending[],
+                                flow_pin_t next)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_reaction_t *r = &n->b->reactions[index];
+    const char *node = flow_graph_qualified(g, "$flow.any_handler.", scope_name(n, r->owner),
+                                            r->name.data);
+    flow_pin_t body = react(n, r->owner, n->steps->reactions[index], next);
+    flow_pin_t matched = flow_block_relay(g, node);
+    flow_graph_link(g, flow_pin(node, "out", 0), body);
+    flow_pin_t test = next;
+    for (size_t k = n->b->input_count; k-- > 0;)
+        if (r->inputs >> k & 1u)
+            test = flow_block_branch(
+                g, flow_graph_qualified(g, "$flow.any_input.", node, n->b->inputs[k].name.data),
+                pending[k], matched, test, false);
+    return admitted(n, r->owner, test, next);
+}
+
+/* all(...): note the listed inputs that arrived; once every one has, forget
+ * them and run the body. */
+static flow_pin_t join_handler(flow_native_t *n, size_t index, const char *const pending[],
+                               flow_pin_t next)
+{
+    const flow_reaction_t *r = &n->b->reactions[index];
+    flow_pin_t complete = react(n, r->owner, n->steps->reactions[index], next);
+    complete = flow_native_clear_join(n, (unsigned)index, complete);
+    for (size_t k = n->b->input_count; k-- > 0;)
+        if (join_bit(n, index, k))
+            complete = branch(n, join_bit(n, index, k), "join_ready", complete, next);
+    for (size_t k = n->b->input_count; k-- > 0;)
+        if (join_bit(n, index, k)) {
+            flow_pin_t arrived = set(n, join_bit(n, index, k), true, "join_arrive", (unsigned)index,
+                                     complete);
+            complete = branch(n, pending[k], "join_input", arrived, complete);
+        }
+    return admitted(n, r->owner, complete, next);
+}
+
+/* The message a scope's wait latched: the wait begins again, then the
+ * scope's message handlers run in the order written. */
+static flow_pin_t message_handlers(flow_native_t *n, unsigned owner, flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    flow_pin_t run = next;
+    for (size_t i = b->reaction_count; i-- > 0;)
+        if (b->reactions[i].trigger == FLOW_TRIGGER_MESSAGE && b->reactions[i].owner == owner)
+            run = admitted(n, owner, react(n, owner, n->steps->reactions[i], run), run);
+    run = flow_native_wait(n, owner, true, run);
+    run = admitted(n, owner, run, next);
+    return branch(n, n->scopes[owner].message_pending, "message_received", run, next);
+}
+
+/* Joins and unions in the order written, then messages scope by scope. */
+static flow_pin_t receptions(flow_native_t *n, const char *const pending[], flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    for (size_t owner = b->state_count + 1; owner-- > 0;)
+        if (n->scopes[owner].wait)
+            next = message_handlers(n, (unsigned)owner, next);
+    for (size_t i = b->reaction_count; i-- > 0;) {
+        if (b->reactions[i].trigger == FLOW_TRIGGER_ANY)
+            next = union_handler(n, i, pending, next);
+        else if (b->reactions[i].trigger == FLOW_TRIGGER_ALL)
+            next = join_handler(n, i, pending, next);
+    }
+    return next;
+}
+
+/* A state's frame handler runs once in every frame the state is admitted in. */
+static flow_pin_t state_frames(flow_native_t *n, flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    for (size_t i = b->reaction_count; i-- > 0;) {
+        const flow_reaction_t *r = &b->reactions[i];
+        if (r->trigger != FLOW_TRIGGER_FRAME || !r->owner)
+            continue;
+        const flow_scope_storage_t *scope = &n->scopes[r->owner];
+        flow_pin_t run = react(n, r->owner, n->steps->reactions[i], next);
+        run = set(n, scope->frame_seen, true, "state_frame_seen", r->owner, run);
+        run = move(n, FLOW_TYPE_INT, frame_tick(n), scope->frame_last, "state_frame_save", r->owner,
+                   run);
+        flow_pin_t same = flow_block_match(&n->graph, frame_tick(n), scope->frame_last, next, run);
+        run = branch(n, scope->frame_seen, "state_frame_known", same, run);
+        next = admitted(n, r->owner, run, next);
+    }
+    return next;
+}
+
+/* Take an edge's sample, note whether its handler is due, and keep the
+ * sample for the next comparison. A sample that fails keeps the earlier one. */
+static flow_pin_t sample_edge(flow_native_t *n, size_t index, flow_pin_t next)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_reaction_t *r = &n->b->reactions[index];
+    const flow_edge_storage_t *edge = &n->edges[index];
+    const flow_sample_t *sample = &n->steps->samples[index];
+    flow_type_t type = r->sample->type;
+    unsigned slot = (unsigned)index;
+    flow_pin_t commit = move(n, type, flow_named(edge->sample), edge->previous, "edge_previous",
+                             slot, next);
+    flow_pin_t hit = set(n, edge->ready, true, "edge_hit", slot, commit);
+    flow_pin_t detect;
+    if (type == FLOW_TYPE_INT) {
+        detect = flow_block_match(g, flow_named(edge->sample), edge->previous, commit, hit);
+    } else if (type == FLOW_TYPE_TIME) {
+        detect = flow_block_time_test(g, FLOW_TIME_EQUAL, edge->sample, edge->previous, commit, hit);
+    } else {
+        flow_pin_t rising = r->trigger == FLOW_TRIGGER_FALL
+                                ? commit
+                                : branch(n, edge->sample, "edge_rising", hit, commit);
+        flow_pin_t falling = r->trigger == FLOW_TRIGGER_RISE
+                                 ? commit
+                                 : branch(n, edge->sample, "edge_falling", commit, hit);
+        detect = branch(n, edge->previous, "edge_was_set", falling, rising);
+    }
+    detect = move(n, type, flow_named(flow_native_operand(n, &sample->value)), edge->sample,
+                  "edge_sample_value", slot, detect);
+    return flow_native_routine(n, sample->entry, (flow_exits_t){.end = detect, .failed = next});
+}
+
+/* Each scope samples its edges once per frame. Every sample of the batch is
+ * taken before any of the handlers they are due for runs. */
+static flow_pin_t edge_handlers(flow_native_t *n, flow_pin_t next)
+{
+    const flow_behavior_t *b = n->b;
+    for (size_t i = b->reaction_count; i-- > 0;)
+        if (n->edges[i].ready) {
+            unsigned owner = b->reactions[i].owner;
+            flow_pin_t run = react(n, owner, n->steps->reactions[i], next);
+            run = admitted(n, owner, run, next);
+            next = branch(n, n->edges[i].ready, "edge_dispatch", run, next);
+        }
+    for (size_t owner = b->state_count + 1; owner-- > 0;) {
+        const flow_scope_storage_t *scope = &n->scopes[owner];
+        if (!scope->edge_tick)
+            continue;
+        flow_pin_t sample = next;
+        for (size_t i = b->reaction_count; i-- > 0;)
+            if (n->edges[i].ready && b->reactions[i].owner == owner)
+                sample = sample_edge(n, i, sample);
+        sample = move(n, FLOW_TYPE_INT, frame_tick(n), scope->edge_tick, "edge_sample_tick",
+                      (unsigned)owner, sample);
+        sample = flow_block_match(&n->graph, frame_tick(n), scope->edge_tick, next, sample);
+        next = admitted(n, (unsigned)owner, sample, next);
+    }
+    return next;
+}
+
+/* ---- The pump ---------------------------------------------------------- */
+
+/* Keep Active sends a pulse into the graph in every frame until it is reset.
+ * It is what visits a behavior that has timers or frame handlers when no
+ * input does. */
+typedef struct pump {
+    const char *node;
+    const char *arming; /* The pulse that follows comes from being armed, not from a frame. */
+    const char *ran;    /* The pump opened this batch. */
+} pump_t;
+
+static pump_t declare_pump(flow_native_t *n)
+{
+    flow_graph_t *g = &n->graph;
+    pump_t pump = {.node = "$flow.visit_pump",
+                   .arming = flow_graph_local(g, "$flow.visit_arming", FLOW_TYPE_BOOL, 0),
+                   .ran = flow_graph_local(g, "$flow.visit_ran", FLOW_TYPE_BOOL, 0)};
+    flow_ast_items_t *ports = flow_graph_node(g, pump.node, "Keep Active", "Reset", true);
+    flow_node_pulse(g, ports, FLOW_PORT_IN, "In 1");
+    flow_node_pulse(g, ports, FLOW_PORT_OUT, "Out Reset");
+    flow_node_pulse(g, ports, FLOW_PORT_OUT, "Out 1");
+    flow_node_field(g, ports, FLOW_PORT_SETTING, "One at a time ?", "bool")->as.port.value =
+        flow_graph_value(g, (flow_ast_value_t){.kind = FLOW_VALUE_BOOL});
+    flow_node_integer(g, ports, FLOW_PORT_LOCAL, "", "int", 0);
+    return pump;
+}
+
+/* The end of a batch: keep the pump going while a timer is registered or a
+ * frame has to be observed, and reset it otherwise. */
+static flow_pin_t finish_batch(flow_native_t *n, pump_t pump)
+{
+    const flow_behavior_t *b = n->b;
+    flow_pin_t finished = {0};
+    flow_pin_t reset = set(n, pump.ran, false, "visit_reset", 0, flow_pin(pump.node, "in", 0));
+    flow_pin_t next = branch(n, pump.ran, "visit_idle", reset, finished);
+    flow_pin_t retain = set(n, pump.ran, false, "visit_retain", 0, finished);
+    flow_pin_t arm = set(n, pump.arming, true, "visit_arm", 0, flow_pin(pump.node, "in", 1));
+    flow_pin_t pending = branch(n, pump.ran, "visit_pending", retain, arm);
+    if (b->uses.frame_handler)
+        next = branch(n, "$flow.active", "visit_frame_handler", pending, next);
+    if (n->scopes[0].edge_tick)
+        next = branch(n, "$flow.active", "visit_edge", pending, next);
+    for (size_t i = b->state_count; i > 0; i--)
+        if (n->scopes[i].frame_seen || n->scopes[i].edge_tick)
+            next = branch(n, n->scopes[i].active, "visit_state_frame", pending, next);
+    for (size_t i = b->timer_count; i-- > 0;)
+        next = branch(n, n->timers[i].pending, "visit_requested", pending, next);
+    return next;
+}
+
+/* ---- The frame clock --------------------------------------------------- */
+
+/* Nothing in the catalog reads the frame number, so the graph watches a
+ * local of Get Sound Spectrum that changes in every frame. */
+static flow_pin_t declare_sampler(flow_native_t *n, flow_pin_t observed)
+{
+    flow_graph_t *g = &n->graph;
+    const char *node = n->clock.sampler;
+    const char *wave = flow_graph_wave(g, "$flow.clock.wave", "$flow.clock.target");
+    flow_ast_items_t *ports = flow_graph_node(g, node, "Get Sound Spectrum", "In", false);
+    flow_node_field(g, ports, FLOW_PORT_TARGET, "Target", "Wave Sound");
+    flow_node_pulse(g, ports, FLOW_PORT_OUT, "Out");
+    flow_node_integer(g, ports, FLOW_PORT_IN, "Start Frequency", "int", 0);
+    flow_node_integer(g, ports, FLOW_PORT_IN, "End Frequency", "int", 44100);
+    flow_node_integer(g, ports, FLOW_PORT_OUT, "Value", "Percentage", 0);
+    flow_node_integer(g, ports, FLOW_PORT_SETTING, "Band Count", "int", 128);
+    flow_node_integer(g, ports, FLOW_PORT_LOCAL, "Tick", "int", 0);
+    flow_node_field(g, ports, FLOW_PORT_LOCAL, "Band", "Buffer");
+    flow_graph_link(g, flow_named(wave), flow_pin(node, "target", 0));
+    flow_graph_link(g, flow_pin(node, "out", 0), observed);
+    return flow_pin(node, "in", 0);
+}
+
+/* Sample the frame counter and find out whether this batch is the first of
+ * its frame. A behavior that keeps engine time or samples edges only notes
+ * that here (and reads the frame's duration); committing the frame waits
+ * until the lifecycle has run. Any other counts its timers right away. */
+static flow_pin_t observe_frame(flow_native_t *n, const char *fresh, const char *starting,
+                                flow_pin_t work)
+{
+    flow_graph_t *g = &n->graph;
+    bool committed_later = n->clock.last != NULL;
+    flow_pin_t first;
+    if (committed_later) {
+        first = n->clock.activity ? flow_native_sample_delta(n, work) : work;
+        first = set(n, fresh, true, "frame_fresh", 0, first);
+    } else {
+        n->clock.last = flow_graph_local(g, "$flow.clock.last", FLOW_TYPE_INT, 0);
+        n->clock.seen = flow_graph_local(g, "$flow.clock.seen", FLOW_TYPE_BOOL, 0);
+        /* Starting replaced every registration; there is nothing to count. */
+        first = branch(n, starting, "frame_started", work, flow_native_advance_timers(n, work));
+        first = set(n, fresh, true, "frame_fresh", 0, first);
+        first = set(n, n->clock.seen, true, "frame_seen", 0, first);
+        first = move(n, FLOW_TYPE_INT, frame_tick(n), n->clock.last, "frame_save", 0, first);
+    }
+    flow_pin_t compare = flow_block_match(g, frame_tick(n), n->clock.last, work, first);
+    return declare_sampler(n, branch(n, n->clock.seen, "frame_has_sample", compare, first));
+}
+
+/* Remember the frame that was observed and count it on the timers. */
+static flow_pin_t commit_frame(flow_native_t *n, const char *fresh, const char *starting,
+                               flow_pin_t work)
+{
+    flow_pin_t advance = branch(n, starting, "frame_started", work,
+                                flow_native_advance_timers(n, work));
+    advance = set(n, n->clock.seen, true, "frame_seen", 0, advance);
+    advance = move(n, FLOW_TYPE_INT, frame_tick(n), n->clock.last, "frame_save", 0, advance);
+    return branch(n, fresh, "time_fresh", advance, work);
+}
+
+/* ---- The lifecycle ----------------------------------------------------- */
+
+static const char *const active = "$flow.active";
+
+/* With state machines. Stop wins over start, and either one over the rest of
+ * the batch. Both first drop every registration and leave the current
+ * states; start then gives the registers their initial values, runs its
+ * handler and enters each machine's initial state. */
+static flow_pin_t machine_lifecycle(flow_native_t *n, const char *const pending[], flow_pin_t work,
+                                    flow_pin_t done)
+{
+    const flow_behavior_t *b = n->b;
+    flow_pin_t start = set(n, active, true, "active", 0, work);
+    start = arrive(n, 0, start);
+    for (size_t i = b->machine_count; i-- > 0;)
+        start = arrive(n, b->machines[i].initial, start);
+    start = flow_native_routine(n, n->steps->start,
+                                (flow_exits_t){.end = start, .failed = n->fsm.fail});
+    flow_pin_t stop =
+        flow_native_routine(n, n->steps->stop, (flow_exits_t){.end = done, .failed = done});
+
+    flow_pin_t restart = branch(n, pending[b->stop], "lifecycle_exit", stop, start);
+    for (size_t i = b->state_count; i > 0; i--)
+        restart = branch(n, n->scopes[i].active, "state_leaving",
+                         leave(n, (unsigned)i, true, restart), restart);
+    restart = close_activation(n, restart);
+    work = branch(n, active, "gate", work, done);
+    work = branch(n, pending[b->start], "gate", restart, work);
+    /* A stop of a behavior that is not active does nothing. */
+    stop = branch(n, active, "gate", restart, done);
+    return branch(n, pending[b->stop], "gate", stop, work);
+}
+
+/* Without state machines: starting. */
+static flow_pin_t plain_start(flow_native_t *n, const char *const pending[], flow_pin_t work,
+                              flow_pin_t done)
+{
+    const flow_behavior_t *b = n->b;
+    work = branch(n, active, "gate", work, done);
+    flow_pin_t start = set(n, active, true, "active", 0, arrive(n, 0, work));
+    /* A start handler that fails leaves the behavior inactive. */
+    flow_pin_t failed = b->uses.edges    ? n->fsm.fail
+                        : b->timer_count ? flow_native_disarm_all(n, -1, done)
+                                         : done;
+    start = flow_native_routine(n, n->steps->start, (flow_exits_t){.end = start, .failed = failed});
+    start = flow_native_disarm_all(n, -1, start);
+    start = forget(n, 0, start);
+    start = set(n, active, false, "active", 0, start);
+    return branch(n, pending[b->start], "gate", start, work);
+}
+
+/* Without state machines: stopping, which wins over everything else. */
+static flow_pin_t plain_stop(flow_native_t *n, const char *const pending[], flow_pin_t work,
+                             flow_pin_t done)
+{
+    flow_pin_t stop =
+        flow_native_routine(n, n->steps->stop, (flow_exits_t){.end = done, .failed = done});
+    stop = flow_native_disarm_all(n, -1, stop);
+    stop = forget(n, 0, stop);
+    stop = set(n, active, false, "active", 0, stop);
+    stop = branch(n, active, "gate", stop, done);
+    return branch(n, pending[n->b->stop], "gate", stop, work);
+}
+
+/* ---- The dispatcher ---------------------------------------------------- */
+
+static void dispatch(flow_native_t *n, const flow_native_needs_t *needs)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_behavior_t *b = n->b;
+    bool clocked = needs->frame, pumped = b->timer_count || clocked;
+    const char **pending = flow_arena_alloc(&n->arena, (b->input_count + 1) * sizeof(*pending));
+    if (!pending) {
+        n->failed = true;
+        return;
+    }
+    if (b->machine_count || b->uses.edges)
+        n->fsm.fail =
+            flow_block_relay(g, b->machine_count ? "$flow.fsm.failure" : "$flow.edge.failure");
+    if (b->machine_count && needs->transitions) {
+        n->fsm.entry = flow_block_relay(g, "$flow.fsm.transition");
+        n->fsm.old_state = flow_graph_local(g, "$flow.fsm.previous", FLOW_TYPE_INT, 0);
+        n->fsm.new_state = flow_graph_local(g, "$flow.fsm.requested", FLOW_TYPE_INT, 0);
+        n->fsm.resume = flow_graph_local(g, "$flow.fsm.resume", FLOW_TYPE_INT, 0);
+    }
+
+    /* The end of the batch, built first: everything that was latched is
+     * cleared, then the pump is kept or reset. */
+    flow_pin_t done = {0};
+    pump_t pump = {0};
+    if (pumped) {
+        pump = declare_pump(n);
+        done = finish_batch(n, pump);
+    }
+    for (size_t i = b->state_count + 1; i-- > 0;)
+        if (n->scopes[i].wait)
+            done = set(n, n->scopes[i].message_pending, false, "message_clear", 0, done);
+    for (size_t i = b->reaction_count; i-- > 0;)
+        if (n->edges[i].ready)
+            done = set(n, n->edges[i].ready, false, "edge_clear", 0, done);
+    for (size_t i = 0; i < b->input_count; i++) {
+        pending[i] =
+            flow_graph_local(g, flow_graph_name(g, "pending", (unsigned)i), FLOW_TYPE_BOOL, 0);
+        done = set(n, pending[i], false, "clear", (unsigned)i, done);
+    }
+
+    /* The handlers, last to first. */
+    flow_pin_t work = b->timer_count ? flow_native_fire_timers(n, react, done) : done;
+    const char *fresh = NULL;
+    if (clocked) {
+        fresh = flow_graph_local(g, "$flow.clock.fresh", FLOW_TYPE_BOOL, 0);
+        work = edge_handlers(n, work);
+        work = state_frames(n, work);
+        /* The module's frame handler runs in the first batch of a frame. */
+        for (size_t i = b->reaction_count; i-- > 0;)
+            if (!b->reactions[i].owner && b->reactions[i].trigger == FLOW_TRIGGER_FRAME) {
+                flow_pin_t handler = flow_native_routine(
+                    n, n->steps->reactions[i], (flow_exits_t){.end = work, .failed = work});
+                work = branch(n, fresh, "frame_handler", handler, work);
+            }
+    }
+    work = receptions(n, pending, work);
+    work = state_pulses(n, pending, work);
+    work = module_pulses(n, pending, work);
+    /* A transition takes its old state out of the batch; the state it enters
+     * joins the next one. */
+    for (size_t i = b->state_count; i > 0; i--)
+        work = move(n, FLOW_TYPE_BOOL, flow_named(n->scopes[i].active), n->scopes[i].admitted,
+                    "state_admit", (unsigned)i, work);
+
+    if (b->start >= 0) {
+        bool committed_later = n->clock.last != NULL;
+        flow_graph_local(g, active, FLOW_TYPE_BOOL, 0);
+        if (committed_later)
+            work = commit_frame(n, fresh, pending[b->start], work);
+        else if (clocked)
+            work = observe_frame(n, fresh, pending[b->start], work);
+        work = b->machine_count ? machine_lifecycle(n, pending, work, done)
+                                : plain_start(n, pending, work, done);
+        if (committed_later) {
+            /* The frame is observed before the lifecycle, by a behavior that
+             * is active or starting; one that is stopping has no use for it. */
+            flow_pin_t lifecycle = work;
+            work = observe_frame(n, fresh, pending[b->start], work);
+            work = branch(n, pending[b->start], "time_starting", work,
+                          branch(n, active, "time_active", work, done));
+            if (b->machine_count)
+                work = branch(n, pending[b->stop], "time_stopping", lifecycle, work);
+        }
+        if (!b->machine_count)
+            work = plain_stop(n, pending, work, done);
+    }
+    if (clocked)
+        work = set(n, fresh, false, "frame_clear", 0, work);
+    if (n->clock.activity) {
+        work = move(n, FLOW_TYPE_TIME, flow_named(n->clock.zero), n->clock.low, "time_clear", 0,
+                    work);
+        work = move(n, FLOW_TYPE_TIME, flow_named(n->clock.zero), n->clock.high, "time_clear", 0,
+                    work);
+    }
+
+    /* The beginning of the batch, and the latches that lead to it. */
+    flow_pin_t batch = set(n, n->fault, false, "batch", 0, work);
+    for (size_t i = 0; i <= b->state_count; i++)
+        if (n->scopes[i].wait)
+            flow_graph_link(g, flow_pin(n->scopes[i].wait, "out", 0),
+                            flow_block_copy(g, FLOW_TYPE_BOOL, flow_named(g->yes),
+                                            flow_named(n->scopes[i].message_pending),
+                                            "message_latch", 0, batch, true));
+    if (pumped) {
+        /* Keep Active sends a pulse at once when it is armed. That pulse is
+         * only acknowledged; the pulses of later frames open batches. */
+        flow_pin_t observed = flow_block_copy(g, FLOW_TYPE_BOOL, flow_named(g->yes),
+                                              flow_named(pump.ran), "visit_observed", 0, batch, true);
+        flow_pin_t acknowledge = set(n, pump.arming, false, "visit_ack", 0, (flow_pin_t){0});
+        flow_graph_link(g, flow_pin(pump.node, "out", 1),
+                        flow_block_branch(g, flow_graph_name(g, "visit_entry", 0), pump.arming,
+                                          acknowledge, observed, true));
+    }
+    for (size_t i = 0; i < b->input_count; i++)
+        flow_graph_link(g, flow_named(b->inputs[i].name.data),
+                        flow_block_copy(g, FLOW_TYPE_BOOL, flow_named(g->yes), flow_named(pending[i]),
+                                        "latch", (unsigned)i, batch, true));
+    if (n->fsm.fail.name)
+        connect_transitions(n, done);
+}
+
+/* ---- The graph --------------------------------------------------------- */
+
+static bool prepare(flow_native_t *n)
+{
+    const flow_behavior_t *b = n->b;
+    const flow_steps_t *steps = n->steps;
+    flow_arena_t *arena = &n->arena;
+#define TABLE(field, count) n->field = flow_arena_alloc(arena, ((count) + 1) * sizeof(*n->field))
+    TABLE(registers, b->register_count);
+    TABLE(cells, steps->cell_count);
+    TABLE(cell_types, steps->cell_count);
+    TABLE(cell_readers, steps->cell_count);
+    TABLE(reachable, steps->count);
+    TABLE(member, steps->count);
+    TABLE(built, steps->count);
+    TABLE(stack, steps->count);
+    TABLE(timers, b->timer_count);
+    TABLE(scopes, b->state_count + 1);
+    TABLE(edges, b->reaction_count);
+    TABLE(join_bits, b->reaction_count * b->input_count);
+    n->fsm.capacity = b->reaction_count + b->timer_count;
+    TABLE(fsm.continuations, n->fsm.capacity);
+    for (size_t i = 0; !arena->failed && i < b->timer_count; i++)
+        TABLE(timers[i].captures, b->timers[i].capture_count);
+#undef TABLE
+    if (arena->failed)
+        return false;
+    /* A behavior that is not supported is not asked for a graph. */
+    if (!flow_native_reach(steps, n->reachable, n->stack))
+        return false;
+    flow_native_cells(n);
+    return true;
+}
+
+static void declare_clock(flow_native_t *n)
+{
+    flow_graph_t *g = &n->graph;
+    const flow_behavior_t *b = n->b;
+    n->clock.sampler = "$flow.clock.sample";
+    for (size_t i = 0; i < b->timer_count; i++)
+        n->clock.activity |= b->timers[i].clock == FLOW_CLOCK_ACTIVITY;
+    if (n->clock.activity || b->uses.edges) {
+        n->clock.last = flow_graph_local(g, "$flow.clock.last", FLOW_TYPE_INT, 0);
+        n->clock.seen = flow_graph_local(g, "$flow.clock.seen", FLOW_TYPE_BOOL, 0);
+    }
+    if (!n->clock.activity)
+        return;
+    n->clock.zero = flow_graph_time(g, "$flow.time.zero", 0);
+    n->clock.high = flow_graph_time(g, "$flow.time.delta_high", 0);
+    n->clock.low = flow_graph_time(g, "$flow.time.delta_low", 0);
+    n->clock.limit = flow_graph_time(g, "$flow.time.limit", FLOW_NATIVE_TIME_LIMIT_MS);
+    n->clock.quantizer = flow_graph_time(g, "$flow.time.quantizer", FLOW_NATIVE_TIME_COARSE_MS);
+    n->clock.half = flow_graph_time(g, "$flow.time.half", FLOW_NATIVE_TIME_COARSE_MS / 2);
+    n->clock.negative_half =
+        flow_graph_time(g, "$flow.time.negative_half", -FLOW_NATIVE_TIME_COARSE_MS / 2);
+}
+
+bool flow_native_scalar_graph(const flow_behavior_t *b, const uint32_t *message_targets,
+                              flow_arena_t *arena, flow_ast_items_t *out)
+{
+    flow_native_needs_t needs;
+    flow_steps_t *steps = flow_steps_build(b);
+    *out = (flow_ast_items_t){0};
+    if (!steps || !flow_steps_fold(steps) || !flow_native_scalar_needs(b, &needs)) {
+        flow_steps_destroy(steps);
+        return false;
+    }
+    flow_native_t n = {.graph.arena = arena, .b = b, .steps = steps};
+    flow_graph_t *g = &n.graph;
+    bool ok = prepare(&n);
+    if (ok) {
+        for (size_t i = 0; i < b->input_count; i++)
+            flow_graph_port(g, FLOW_PORT_IN, b->inputs[i].name.data);
+        for (size_t i = 0; i < b->output_count; i++)
+            flow_graph_port(g, FLOW_PORT_OUT, b->outputs[i].name.data);
+        g->no = flow_graph_local(g, "$flow.false", FLOW_TYPE_BOOL, 0);
+        g->yes = flow_graph_local(g, "$flow.true", FLOW_TYPE_BOOL, 1);
+        for (size_t i = 0; i < b->register_count; i++)
+            n.registers[i] = flow_graph_local(g, b->registers[i].name.data, b->registers[i].type,
+                                              b->registers[i].initial[0]);
+        n.fault = flow_graph_local(g, "$flow.fault", FLOW_TYPE_BOOL, 0);
+        declare_clock(&n);
+        flow_native_timer_storage(&n);
+        declare_scopes(&n);
+        declare_reactions(&n, message_targets);
+        dispatch(&n, &needs);
+        ok = !n.failed && !g->failed;
+    }
+    flow_arena_release(&n.arena);
+    flow_steps_destroy(steps);
+    if (ok)
+        *out = g->items;
+    return ok;
+}

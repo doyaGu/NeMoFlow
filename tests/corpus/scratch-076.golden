@@ -5,6 +5,7 @@ tree sha256=543222b644ca2692bf4eef4d0f9ef515a27d53700d9b6c13cb2f1d8c17f3cef0 siz
 status=0
 text sha256=398c70a26a296dfb92c067ca3493e5995904424534d11e908ff0b5129cf7dd2d size=568
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior deduct_points inputs=1 outputs=1 registers=0 handlers=1 statements=4

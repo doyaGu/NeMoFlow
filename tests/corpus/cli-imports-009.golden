@@ -5,6 +5,7 @@ tree sha256=4c0d53943e87095c7cdae3dbc6b085708bcb536d37ccb0f9a046818e18268918 siz
 status=0
 text sha256=f879a89fd16ca80fa4b642a62f35c29c743b38630d44514facb02d6714ecd76d size=123
 stable=1
+faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: leaf.nmf
 [damage]

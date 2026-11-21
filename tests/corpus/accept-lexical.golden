@@ -5,6 +5,7 @@ tree sha256=8843ded25ac7d0a0f4dea8a32330f1cf4509cc3ee31bd01ca8e40ec5c98c4e4c siz
 status=0
 text sha256=75d57d011470b9178e7df5324e929fe372edc2586877bdff64f7dd5ecda8f4d1 size=293
 stable=1
+faithful=1
 [analyze]
 status=3 line=4 column=12 detail=E_FLOW_STATIC 4:12: 'a' is not a constant
 [damage]

@@ -1,0 +1,155 @@
+# visit 1 0 Start
+write sel = 0
+write p = false
+write q = true
+write same = false
+write total = 0ms
+write x = false
+write y = true
+write z = false
+write w = false
+write count = 0
+write both = false
+write either = false
+write up = 3.00000001e+38ms
+write down = -3.00000001e+38ms
+# visit 2 0 Pick
+write sel = 1
+emit Zero
+# visit 3 0 Pick
+write sel = 5
+emit One
+# visit 4 0 Pick
+write sel = 0
+emit Other
+# visit 5 0 Flip
+write same = false
+emit Differ
+write p = true
+write q = true
+# visit 6 0 Flip
+emit Same
+write same = true
+write p = true
+write q = false
+# visit 7 0 Flip
+emit Same
+write same = false
+emit Differ
+write p = false
+write q = false
+# visit 8 0 Flip
+write same = true
+write p = false
+write q = true
+# visit 9 0 Wait
+write total = 5ms
+write total = 4ms
+# visit 10 0 Wait
+write total = 9ms
+write total = 8ms
+emit Long
+write total = -8ms
+# visit 11 0 Wait
+write total = -3ms
+write total = -4ms
+# visit 12 0 Wait
+write total = 1ms
+write total = 0ms
+# visit 13 0 Wait
+write total = 5ms
+write total = 4ms
+# visit 14 0 Wait
+write total = 9ms
+write total = 8ms
+emit Long
+write total = -8ms
+# visit 15 0 Pick Flip Wait
+write sel = 1
+emit Zero
+write same = false
+emit Differ
+write p = true
+write q = true
+write total = -3ms
+write total = -4ms
+# visit 16 0 Pick Flip Wait
+write sel = 5
+emit One
+emit Same
+write same = true
+write p = true
+write q = false
+write total = 1ms
+write total = 0ms
+# visit 17 0 Stop
+# visit 18 0 Start
+write sel = 0
+write p = false
+write q = true
+write same = false
+write total = 0ms
+write x = false
+write y = true
+write z = false
+write w = false
+write count = 0
+write both = false
+write either = false
+write up = 3.00000001e+38ms
+write down = -3.00000001e+38ms
+# visit 19 0 Pick Wait
+write sel = 1
+emit Zero
+write total = 5ms
+write total = 4ms
+# visit 20 0 Const
+emit Second
+write count = 5
+write both = false
+write either = true
+write z = false
+write w = true
+write x = true
+write y = true
+# visit 21 0 Const
+emit First
+emit Second
+write count = 5
+write both = true
+write either = true
+write z = true
+write w = true
+write x = false
+write y = false
+# visit 22 0 Const Pick
+write sel = 5
+emit One
+write count = 5
+write both = false
+write either = false
+write z = false
+write w = true
+write x = true
+write y = false
+# visit 23 0 Const
+emit First
+write count = 5
+write both = false
+write either = true
+write z = true
+write w = true
+write x = false
+write y = true
+# visit 24 0 Over
+fault
+# visit 25 0 Under
+fault
+# visit 26 0 Over Under Pick
+write sel = 0
+emit Other
+fault
+fault
+# visit 27 0 Pick
+write sel = 1
+emit Zero

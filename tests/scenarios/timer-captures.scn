@@ -1,0 +1,24 @@
+# A callback sees its locals as they were when the timer was registered, whatever the handler stored in them since.
+visit 1 0 Start
+visit 2 0 Tick
+visit 3 0 Tick
+visit 4 0 Tick
+expect emits
+visit 5 0
+expect emits Seen
+expect reg kept 1
+visit 6 0 Tick
+visit 7 0 Tick
+visit 8 0
+expect emits Seen
+visit 9 0 Stop
+visit 10 0 Start
+visit 11 0 Tick
+visit 12 0 Tick
+visit 13 0 Tick
+visit 14 0 Tick
+expect emits
+visit 15 0
+visit 16 0
+expect emits Seen
+expect reg kept 1

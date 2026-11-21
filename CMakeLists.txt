@@ -35,11 +35,17 @@ add_library(nemoflow_core_objects OBJECT
     src/behavior/desugar.c
     src/behavior/steps_print.c
     src/behavior/execute.c
+    src/behavior/compute.c
+    src/behavior/fold.c
     src/model/arena.c
     src/model/diagnostic.c
     src/model/support.c
     src/model/sha256.c
-    src/synthesis/native_rtl.c
+    src/synthesis/blocks.c
+    src/synthesis/bodies.c
+    src/synthesis/timers.c
+    src/synthesis/protocol.c
+    src/synthesis/needs.c
 )
 target_include_directories(nemoflow_core_objects PRIVATE
     "${nemoflow_public_include}"

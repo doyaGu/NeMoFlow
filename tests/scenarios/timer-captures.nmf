@@ -1,0 +1,15 @@
+complete script TimerCaptures on none {
+    in Start: pulse; in Stop: pulse; in Tick: pulse; out Seen: pulse; out Missed: pulse;
+    reg flag: bool = false; reg armed: bool = false; reg kept: bool = false;
+    lifecycle { start: Start; stop: Stop; }
+    on tick(Tick) {
+        let v = flag;
+        if (armed) {
+            after later(frames(2)) {
+                if (v) { emit Seen; } else { emit Missed; }
+                kept = v;
+            }
+        }
+        update { flag = !flag; armed = !armed; }
+    }
+}

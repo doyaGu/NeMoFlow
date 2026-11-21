@@ -5,6 +5,7 @@ tree sha256=d8f21f06d453137e611590cd7db5f3ac53f5d94823d26849590fb90c6ba12ff6 siz
 status=0
 text sha256=eaf1e08f9e37d08378f3c9f939f70e4f1af18e585f196f313b19a06f48af598b size=1992
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior worker inputs=2 outputs=1 registers=2 handlers=3 statements=15

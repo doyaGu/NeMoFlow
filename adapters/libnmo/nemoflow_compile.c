@@ -230,8 +230,9 @@ nmo_status_t nmo_flow_compile_new(nmo_context_t *ctx, const char *source_path,
     r->standalone = true;
     r->synchronous_rtl = flow_ast_has_behavior(elaborated);
     if (r->synchronous_rtl) {
-        r->queued_timers = flow_native_rtl_timed(elaborated);
-        script.protocol = flow_native_rtl_protocol(elaborated);
+        flow_native_demand_t demand = flow_native_rtl_demand(elaborated);
+        r->queued_timers = demand.timed;
+        script.protocol = demand.protocol;
         r->activity_time = script.protocol == FLOW_NATIVE_TIME_LEDGER;
         r->native_reception = script.protocol == FLOW_NATIVE_RECEPTION_LEDGER;
         r->native_fsm = script.protocol == FLOW_NATIVE_FSM_LEDGER;

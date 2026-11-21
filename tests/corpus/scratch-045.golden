@@ -5,6 +5,7 @@ tree sha256=41b12d16a19e720aabaa6bd9053a94a8bf499374124f4c7e8d31715b6f1276e6 siz
 status=0
 text sha256=5f00d944f799e23fa41a8e7a8e25fe9f3a6d7826aa8f75172f50eeacf324f764 size=1123
 stable=1
+faithful=1
 [analyze]
 status=3 line=1 column=455 detail=E_FLOW_RTL_CONFLICT 1:455: toggle and down access register flag without ordering
 [damage]

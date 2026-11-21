@@ -1,0 +1,33 @@
+# Frame handlers run once in a frame, however many accesses the frame has.
+visit 1 0 Start
+expect reg ticks 1
+expect reg inner 1
+visit 2 0
+expect reg ticks 0
+expect reg inner 0
+visit 2 0 Poke
+expect reg ticks 0
+expect reg inner 0
+expect reg pokes 1
+visit 3 0 Poke
+expect reg ticks 1
+expect reg inner 0
+expect reg pokes 0
+visit 3 0
+expect reg ticks 1
+expect reg inner 1
+visit 4 0
+expect reg ticks 0
+expect reg inner 0
+visit 4 0
+visit 4 0 Poke
+expect reg inner 0
+visit 5 0
+expect reg ticks 1
+expect reg inner 0
+visit 6 0 Poke
+visit 6 0 Poke
+visit 7 0
+visit 8 0 Stop
+visit 9 0 Start
+expect reg ticks 1

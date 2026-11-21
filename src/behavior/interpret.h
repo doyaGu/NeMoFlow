@@ -56,6 +56,17 @@ flow_visit_result_t flow_interpreter_visit(flow_interpreter_t *, uint32_t pulses
  * delivery that matches it. */
 void flow_interpreter_deliver(flow_interpreter_t *, const char *message, const char *target);
 
+/* How many scopes hold a waiting subscription that such a delivery would
+ * reach. */
+size_t flow_interpreter_awaiting(const flow_interpreter_t *, const char *message,
+                                 const char *target);
+
+/* Whether the next frame has work for the behavior even when nothing arrives
+ * in it: it is active, and a timer is registered or a current scope has a
+ * frame handler or samples an edge. A target has to visit the behavior in
+ * such a frame by itself. */
+bool flow_interpreter_pending(const flow_interpreter_t *);
+
 /* Inspection for tests. */
 bool flow_interpreter_active(const flow_interpreter_t *);
 /* Scopes (the module and each state) with a subscription still waiting. */

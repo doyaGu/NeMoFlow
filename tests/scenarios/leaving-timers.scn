@@ -1,0 +1,40 @@
+# Leaving a state drops its timers; a stop that arrives with a start wins.
+visit 1 0 Start
+visit 2 0 Go
+expect emits Arrived
+visit 3 0
+visit 4 0
+visit 5 0
+expect emits
+expect reg fired 0
+visit 6 0 Back
+visit 7 0
+visit 8 0
+expect emits
+visit 9 0
+expect emits Late
+expect reg fired 1
+visit 10 0 Start Stop
+expect emits Stopped
+visit 11 0
+visit 12 0 Start Stop
+expect emits
+visit 13 0
+visit 14 0
+expect emits
+visit 15 0 Start
+expect reg fired 0
+visit 16 0 Stop Start
+expect emits Stopped
+visit 17 0
+visit 18 0
+visit 19 0
+visit 20 0
+expect emits
+expect reg fired 0
+visit 21 0 Start
+visit 22 0 Go Back
+visit 23 0
+visit 24 0
+visit 25 0
+visit 26 0

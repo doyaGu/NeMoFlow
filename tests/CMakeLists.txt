@@ -97,6 +97,19 @@ if(TARGET nemoflow_libnmo AND TARGET nmo::bb_virtools)
         COMMAND test_nemoflow_engine "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/engine"
             "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
             "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/engine.required")
+    # The same comparison for every behavior of the corpus, each driven by a
+    # scenario the test makes up. A second seed gives each another one.
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine-corpus")
+    foreach(seed IN ITEMS first second)
+        add_test(NAME nemoflow_file_engine_corpus_${seed}
+            COMMAND test_nemoflow_engine "${libnmo_DATA_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/engine-corpus"
+                "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list"
+                "${CMAKE_CURRENT_SOURCE_DIR}/corpus/engine.required" ${seed})
+    endforeach()
+    # Both write the harness of a source under the source's name.
+    set_tests_properties(nemoflow_file_engine_corpus_first nemoflow_file_engine_corpus_second
+        PROPERTIES RESOURCE_LOCK nemoflow_engine_corpus)
 endif()
 
 if(TARGET nemoflow_cli)

@@ -5,6 +5,7 @@ tree sha256=de12cbb2790a2e29a94e9baf821121b1ea60944259a9ed367de672f92da4b4c0 siz
 status=0
 text sha256=35250e1f47f7557f8dccf4e1278325bdc199e9e9305c6cec5c136f78a22dce77 size=695
 stable=1
+faithful=1
 [analyze]
 status=0
 expanded sha256=35250e1f47f7557f8dccf4e1278325bdc199e9e9305c6cec5c136f78a22dce77 size=695

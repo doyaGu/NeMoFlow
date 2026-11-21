@@ -1,0 +1,51 @@
+# visit 1 0 Start
+write fired = false
+enter Mode.Slow
+arm slow
+# visit 2 0 Go
+exit Mode.Slow
+enter Mode.Fast
+emit Arrived
+# visit 3 0
+# visit 4 0
+# visit 5 0
+# visit 6 0 Back
+exit Mode.Fast
+enter Mode.Slow
+arm slow
+# visit 7 0
+# visit 8 0
+# visit 9 0
+fire slow
+write fired = true
+emit Late
+# visit 10 0 Start Stop
+exit Mode.Slow
+emit Stopped
+# visit 11 0
+# visit 12 0 Start Stop
+# visit 13 0
+# visit 14 0
+# visit 15 0 Start
+write fired = false
+enter Mode.Slow
+arm slow
+# visit 16 0 Stop Start
+exit Mode.Slow
+emit Stopped
+# visit 17 0
+# visit 18 0
+# visit 19 0
+# visit 20 0
+# visit 21 0 Start
+write fired = false
+enter Mode.Slow
+arm slow
+# visit 22 0 Go Back
+exit Mode.Slow
+enter Mode.Fast
+emit Arrived
+# visit 23 0
+# visit 24 0
+# visit 25 0
+# visit 26 0

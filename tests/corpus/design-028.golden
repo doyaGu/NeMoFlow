@@ -3,8 +3,9 @@ status=0
 tree sha256=7e64da4b6ecba6581be53dd43af3da012e378e91791da8ee4fb7ce47fb3f8ad1 size=1266
 [format]
 status=0
-text sha256=72d3ffac83688aa9bb135ffeb9f45ba76532341f777bf5c2c03568cdd3085bc6 size=743
+text sha256=b557a36f1823470bc9202bcb93fc3c73c2d341fb9260a3fac2870d92644752c4 size=741
 stable=1
+faithful=1
 [analyze]
 status=3 line=12 column=39 detail=E_FLOW_RTL_CONFLICT 12:39: hit and pong access register seenMessage without ordering
 [damage]

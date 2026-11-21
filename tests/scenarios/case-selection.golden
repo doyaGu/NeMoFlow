@@ -5,6 +5,7 @@ tree sha256=d210165af3dad73d511f8ff5d6b9de21817b1779108d4ee4fe1af9d1e294bbba siz
 status=0
 text sha256=e6afaaa9dc0bbb95aa6950035477e9e8eddb11e567196efa45842d9b5532fd8e size=654
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior Pick inputs=3 outputs=3 registers=1 handlers=1 statements=7

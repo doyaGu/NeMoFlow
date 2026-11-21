@@ -499,24 +499,60 @@ static bool is(flow_text_t text, const char *name)
     return name && strlen(name) == text.size && !memcmp(text.data, name, text.size);
 }
 
+/* Whether a delivery reaches a subscription that is waiting. A subscription
+ * names an entity, an object or, by default, the owner. */
+static bool reaches(const flow_interpreter_t *in, size_t reaction, const char *message,
+                    const char *target)
+{
+    const flow_reaction_t *r = &in->b->reactions[reaction];
+    if (r->trigger != FLOW_TRIGGER_MESSAGE || !in->reactions[reaction].waiting ||
+        !is(r->message, message))
+        return false;
+    return r->entity >= 0   ? is(in->b->entities[r->entity].object, target)
+           : r->target.size ? is(r->target, target)
+                            : target == NULL;
+}
+
 void flow_interpreter_deliver(flow_interpreter_t *in, const char *message, const char *target)
 {
     uint64_t order = ++in->deliveries;
     for (size_t i = 0; i < in->b->reaction_count; i++) {
-        const flow_reaction_t *r = &in->b->reactions[i];
-        if (r->trigger != FLOW_TRIGGER_MESSAGE || !in->reactions[i].waiting ||
-            !is(r->message, message))
-            continue;
-        /* A subscription names an entity, an object or, by default, the owner. */
-        bool matches = r->entity >= 0   ? is(in->b->entities[r->entity].object, target)
-                       : r->target.size ? is(r->target, target)
-                                        : target == NULL;
-        if (!matches)
+        if (!reaches(in, i, message, target))
             continue;
         in->reactions[i].waiting = false;
         in->reactions[i].ready = true;
         in->reactions[i].delivery = order;
     }
+}
+
+size_t flow_interpreter_awaiting(const flow_interpreter_t *in, const char *message,
+                                 const char *target)
+{
+    size_t scopes = 0;
+    for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
+        bool reached = false;
+        for (size_t i = 0; i < in->b->reaction_count; i++)
+            reached |= in->b->reactions[i].owner == owner && reaches(in, i, message, target);
+        scopes += reached;
+    }
+    return scopes;
+}
+
+bool flow_interpreter_pending(const flow_interpreter_t *in)
+{
+    const flow_behavior_t *b = in->b;
+    if (!in->active)
+        return false;
+    for (size_t i = 0; i < b->timer_count; i++)
+        if (in->timers[i].generation)
+            return true;
+    for (size_t i = 0; i < b->reaction_count; i++) {
+        const flow_reaction_t *r = &b->reactions[i];
+        bool current = !r->owner || in->scopes[r->owner].epoch;
+        if (current && (r->trigger == FLOW_TRIGGER_FRAME || edge(r->trigger)))
+            return true;
+    }
+    return false;
 }
 
 bool flow_interpreter_active(const flow_interpreter_t *in)

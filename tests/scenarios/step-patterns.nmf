@@ -1,0 +1,42 @@
+complete script StepPatterns on none {
+    in Start: pulse; in Stop: pulse; in Pick: pulse; in Flip: pulse; in Wait: pulse;
+    in Const: pulse; in Over: pulse; in Under: pulse;
+    out Zero: pulse; out One: pulse; out Other: pulse; out Same: pulse; out Differ: pulse;
+    out Long: pulse; out First: pulse; out Second: pulse; out Never: pulse;
+    reg sel: int = 0; reg p: bool = false; reg q: bool = true; reg same: bool = false;
+    reg total: time = 0ms;
+    reg x: bool = false; reg y: bool = true; reg z: bool = false; reg w: bool = false;
+    reg count: int = 0; reg both: bool = false; reg either: bool = false;
+    reg up: time = 3e38ms; reg down: time = -3e38ms;
+    lifecycle { start: Start; stop: Stop; }
+    on pick(Pick) {
+        case (sel) {
+            0: { sel = 1; emit Zero; }
+            1, 2: { sel = 5; emit One; }
+            default: { sel = 0; emit Other; }
+        }
+    }
+    on flip(Flip) {
+        case (p) { true: { emit Same; } }
+        same = p == q;
+        if (p != q) { emit Differ; }
+        update { p = q; q = !p; }
+    }
+    on constants(Const) {
+        if (true && x) { emit First; }
+        if (false || y) { emit Second; }
+        let five = 2 + 3;
+        if (five == 5) { count = five; } else { count = 0; }
+        if (!(4 / 2 == 2)) { emit Never; }
+        both = x && y;
+        either = x || y;
+        update { z = 1 < 2 ? x : y; w = 2ms > 1ms; x = !x; y = x != y; }
+    }
+    on over(Over) { up = up + up; emit Never; }
+    on under(Under) { down = down + down; emit Never; }
+    on wait(Wait) {
+        total = total + 5ms;
+        total = total - 1ms;
+        if (total >= 8ms) { emit Long; total = -total; }
+    }
+}

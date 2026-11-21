@@ -5,6 +5,7 @@ tree sha256=700f059157d190e27e9b8fe7a86c293ec3b4ba742f6484101d47cf61eea6b13d siz
 status=0
 text sha256=d195bba7a7d136899c60601c159cbedc2016f552706cd6717a74aad633f5ff0b size=102
 stable=1
+faithful=1
 [analyze]
 status=3 line=1 column=20 detail=E_FLOW_STATIC 1:20: Parameter 'x' is declared twice
 [damage]

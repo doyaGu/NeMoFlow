@@ -1,0 +1,16 @@
+complete script FrameOnce on none {
+    in Start: pulse; in Stop: pulse; in Poke: pulse; out Poked: pulse;
+    reg ticks: bool = false; reg inner: bool = false; reg pokes: bool = false;
+    lifecycle { start: Start; stop: Stop; }
+    on each(frame) { ticks = !ticks; }
+    on poke(Poke) { pokes = !pokes; emit Poked; }
+    fsm Mode(initial: Awake) {
+        state Awake {
+            on beat(frame) { inner = !inner; }
+            on sleep(Poke) { goto Asleep; }
+        }
+        state Asleep {
+            on wake(Poke) { goto Awake; }
+        }
+    }
+}

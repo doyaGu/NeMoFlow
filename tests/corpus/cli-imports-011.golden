@@ -5,6 +5,7 @@ tree sha256=a5863ce0ecf7874e97717d0813a6cf1faaa9c2877b0b7f69edaff2e64af45f4d siz
 status=0
 text sha256=648d5e15b632af6caf40bc7420170a677ec42a7919b2bface49fb69174bf697f size=103
 stable=1
+faithful=1
 [analyze]
 status=3 line=0 column=0 detail=E_FLOW_IMPORT: reserved namespace alias: templates
 [damage]

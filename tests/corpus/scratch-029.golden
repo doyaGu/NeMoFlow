@@ -5,6 +5,7 @@ tree sha256=42c2413d1b873eca08e1a9fb808d1670ade0aaa88726e07973156a34af471a99 siz
 status=0
 text sha256=8026fe0011bc9b17027dbf7cac816e24062d1a74aaab1a7d462ea7f659e3dcc7 size=1029
 stable=1
+faithful=1
 [analyze]
 status=3 line=12 column=17 detail=E_FLOW_RTL_CONFLICT 12:17: tick and report access register ticks without ordering
 [damage]

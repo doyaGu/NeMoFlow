@@ -14,6 +14,7 @@ typedef struct behavior_set {
     flow_ast_t *tree;
     struct {
         const char *name;
+        flow_ast_items_t declarations; /* What the model was checked from. */
         flow_behavior_t *model;
     } *items;
     size_t count, capacity;
@@ -55,6 +56,7 @@ static bool behaviors_collect(behavior_set_t *set, flow_ast_items_t items, const
     if (!model)
         return false;
     set->items[set->count].name = name;
+    set->items[set->count].declarations = items;
     set->items[set->count++].model = model;
     return true;
 }

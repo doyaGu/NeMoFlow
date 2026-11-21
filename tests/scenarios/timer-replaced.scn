@@ -1,0 +1,23 @@
+# A timer that is due when a callback registers it again does not fire with the old registration.
+visit 1 0 Start
+visit 2 0 Go
+visit 3 0
+visit 4 0
+expect emits Outer
+visit 5 0 Go
+visit 6 0
+visit 7 0
+expect emits Outer
+visit 8 0
+visit 9 0
+visit 10 0
+expect emits Inner
+visit 11 0
+visit 12 0 Go
+visit 13 0
+visit 14 0
+expect emits Outer
+visit 15 0
+visit 16 0
+visit 17 0
+expect emits Inner

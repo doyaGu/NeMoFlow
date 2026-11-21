@@ -1,0 +1,25 @@
+# visit 1 0 Start
+write a = false
+write b = true
+write n = 1
+write m = 2
+# visit 2 0 Run
+write a = true
+write b = true
+write n = 2
+write m = 1
+# visit 3 0 Run
+write a = true
+write b = false
+write n = 1
+write m = 2
+# visit 4 0 Run
+write a = false
+write b = false
+write n = 2
+write m = 1
+# visit 5 0 Run
+write a = false
+write b = true
+write n = 1
+write m = 2

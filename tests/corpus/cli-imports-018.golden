@@ -5,6 +5,7 @@ tree sha256=afef68220e9961a179a402dad1b029e056b423055d473b83f00afcef6720e11d siz
 status=0
 text sha256=63ffe60eda394261597865e31b371024a2f2713e9a62112daefb501d9a09dd2d size=96
 stable=1
+faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: bad.nmf
 [damage]

@@ -5,6 +5,7 @@ tree sha256=ca81fe478e0a9996fd7dc1b9e6d8a7dc7659329df99f63a5fba34bf91a8910c4 siz
 status=0
 text sha256=0a339b7307fd02f9616b4cb24da218c6ee3c76ec2a60d25d3795c06747ad46d3 size=1055
 stable=1
+faithful=1
 [analyze]
 status=3 line=6 column=40 detail=E_FLOW_RTL_CONFLICT 6:40: swap and guard access register a without ordering
 [damage]

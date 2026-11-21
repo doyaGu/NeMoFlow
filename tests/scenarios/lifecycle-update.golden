@@ -5,6 +5,7 @@ tree sha256=3f62c9580f4527cdaabbb5118429f76417fc3c34bc1094f9cacbbee245a5fb37 siz
 status=0
 text sha256=a7dbe4c05225bd5d0ef62860768db7d42692d197bfc035fba82677a3b5930909 size=750
 stable=1
+faithful=1
 [analyze]
 status=0
 behavior NativeScript inputs=3 outputs=1 registers=3 handlers=1 statements=13
@@ -12,6 +13,6 @@ expanded sha256=7cf500bfd6d846e96118440dba6f0a57f1de47cedfb15cdb5fb7465118070c50
 [run]
 behavior NativeScript visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
 [lower]
-behavior NativeScript graph sha256=c62d0f3792a487207ce31d53ee88f8b8b9be6f4c04af9088884ee377fa9ac1c9 size=37359
+behavior NativeScript graph sha256=8491d6b4a29636b721b3bf76b4c3c3f5b33b3e3d762c037877dbcdd23372df3f size=27255
 [damage]
 cases=420 diagnostics sha256=aa5f4ce9b906128be42cd08d617f3d9c6a216f78afb17f628b906d467e6ed61e size=39645
