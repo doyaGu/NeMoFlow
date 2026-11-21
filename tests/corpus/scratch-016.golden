@@ -11,5 +11,7 @@ behavior Demo inputs=1 outputs=1 registers=0 handlers=1 statements=1
 expanded sha256=e0c5d08867696a0a0a6d58278705f079aa01ec40d2d37333d8dbb4c0fdfb6e4e size=188
 [run]
 behavior Demo visits=11 faults=0 pulses=5 trace sha256=7946cd42d5ea78e7791eb3e7742c9dfdb832b9c4d76430ec3ea72843d779ab29 size=259
+[lower]
+behavior Demo graph sha256=db9c160d5bce9932bac7095dbec3d134ad391e2493b097337353e0a47b6cb9cf size=3565
 [damage]
 cases=262 diagnostics sha256=9fda7a72ac1955cb79d96de0b92914f343ab0ae1637dde41fdd54ab13da3e339 size=24471

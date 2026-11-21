@@ -1,0 +1,17 @@
+[parse]
+status=0
+tree sha256=8e108317856dee6e4ae187ad116205da15a046bbd3d245913240285a293a54d2 size=1182
+[format]
+status=0
+text sha256=7f8cbe95449b5b54650b0b7d61394bee127b4e3964de20633a3ca977cc1ceef1 size=816
+stable=1
+[analyze]
+status=0
+behavior WallWitness inputs=4 outputs=4 registers=0 handlers=3 statements=12
+expanded sha256=7f8cbe95449b5b54650b0b7d61394bee127b4e3964de20633a3ca977cc1ceef1 size=816
+[run]
+behavior WallWitness visits=12 faults=0 pulses=1 trace sha256=3e1cdec234b66973ec24339b6a7a261d38113fcf54e70953dbfc5739ffd89784 size=426
+[lower]
+behavior WallWitness has no native graph
+[damage]
+cases=360 diagnostics sha256=f3ea810840b5c324295fcf291bb46be94c23fcbdeb258a35a5cf143f6d239657 size=33955

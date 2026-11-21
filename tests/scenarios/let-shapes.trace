@@ -1,0 +1,20 @@
+# visit 1 0 Start
+write a = 1
+write flag = false
+write wait = 5ms
+# visit 2 0 Run
+write flag = true
+arm first
+# visit 3 3
+# visit 4 3
+fire first
+arm second
+emit Done
+# visit 5 0
+# visit 6 0
+fire second
+emit Late
+# visit 7 0 Run
+write a = 1
+write flag = false
+# visit 8 0 Stop

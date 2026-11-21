@@ -2,7 +2,7 @@
 #define NEMOFLOW_LANGUAGE_BEHAVIOR_H
 
 #include "frontend.h"
-#include "../model/ir.h"
+#include "../behavior/model.h"
 
 /* Questions about the JSON tree of a behavior, and its check, for the file
  * adapter. The core itself works on the syntax tree. */
@@ -21,6 +21,12 @@ bool flow_rtl_timed_items(yyjson_mut_val *);
 
 /* Check a behavior given as JSON items. Names in the result are borrowed
  * from the JSON document. */
-nemoflow_status_t flow_core_check_rtl(yyjson_mut_val *items, flow_rtl_t *, nemoflow_diagnostic_t *);
+/* The checked behavior of a graph given as the JSON items of its body. It
+ * stays valid until it is destroyed and borrows its names from the items. */
+typedef struct flow_checked_items flow_checked_items_t;
+nemoflow_status_t flow_core_check_items(yyjson_mut_val *items, flow_checked_items_t **out,
+                                        nemoflow_diagnostic_t *);
+const flow_behavior_t *flow_checked_items_behavior(const flow_checked_items_t *);
+void flow_checked_items_destroy(flow_checked_items_t *);
 
 #endif

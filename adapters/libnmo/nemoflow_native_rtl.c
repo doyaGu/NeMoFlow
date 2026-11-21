@@ -11,7 +11,7 @@
 #include "object/nmo_class_ids.h"
 #include "object/nmo_object_enum_defs.h"
 #include "object/nmo_object_repository.h"
-#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool catalog(nmo_context_t *ctx)
@@ -170,41 +170,46 @@ static nmo_status_t message_target(nmo_context_t *ctx, const nmo_object_reposito
                    "E_FLOW_CAPABILITY: message target must be one saved origin behavioral object");
 }
 
+/* One Wait Message per scope: every message handler of a scope must name the
+ * same message and receiver, and scopes that wait must not be active together. */
 static nmo_status_t message_bindings(nmo_context_t *ctx, const nmo_object_repository_t *origin,
-                                     const flow_rtl_t *rtl, uint32_t *targets, nmo_flow_report_t *r)
+                                     const flow_behavior_t *b, uint32_t *targets,
+                                     nmo_flow_report_t *r)
 {
-    const flow_rtl_event_t *keys[FLOW_IR_STATES + 1] = {0};
+    const flow_reaction_t **keys = calloc(b->state_count + 1, sizeof(*keys));
+    if (!keys)
+        return NMO_ERR_NOMEM;
+    nmo_status_t status = NMO_OK;
     int domain = -2; /* -1 is the module, nonnegative values identify a machine. */
-    for (size_t i = 0; i < rtl->event_count; ++i) {
-        const flow_rtl_event_t *event = &rtl->events[i];
-        if (event->kind != FLOW_EVENT_MESSAGE)
+    for (size_t i = 0; status == NMO_OK && i < b->reaction_count; ++i) {
+        const flow_reaction_t *event = &b->reactions[i];
+        if (event->trigger != FLOW_TRIGGER_MESSAGE)
             continue;
-        const flow_rtl_event_t *key = keys[event->owner];
-        const char *receiver = event->target ? event->target : "";
-        const char *previous_receiver = key && key->target ? key->target : "";
-        if (event->reference >= 0 ||
-            (key && (strcmp(key->message, event->message) ||
+        const flow_reaction_t *key = keys[event->owner];
+        const char *receiver = event->target.data ? event->target.data : "";
+        const char *previous_receiver = key && key->target.data ? key->target.data : "";
+        int machine = event->owner ? (int)b->states[event->owner - 1].machine : -1;
+        if (event->entity >= 0 ||
+            (key && (strcmp(key->message.data, event->message.data) ||
                      strcmp(previous_receiver, receiver))))
-            return flow_error(r, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: behavior.native-message.v1 requires one static "
-                              "message type and target per scope to preserve delivery order");
-        int machine = event->owner ? (int)rtl->states[event->owner - 1].machine : -1;
-        if (domain != -2 && domain != machine)
-            return flow_error(r, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: simultaneously active subscription scopes "
-                              "cannot preserve native message delivery order");
+            status = flow_error(r, NMO_ERR_NOT_SUPPORTED,
+                                "E_FLOW_CAPABILITY: behavior.native-message.v1 requires one static "
+                                "message type and target per scope to preserve delivery order");
+        else if (domain != -2 && domain != machine)
+            status = flow_error(r, NMO_ERR_NOT_SUPPORTED,
+                                "E_FLOW_CAPABILITY: simultaneously active subscription scopes "
+                                "cannot preserve native message delivery order");
         domain = machine;
         keys[event->owner] = event;
     }
-    if (domain == -2)
-        return NMO_OK;
-    if (!wait_catalog(ctx))
-        return flow_error(r, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: behavior.native-message.v1 requires exact Wait Message v1");
-    for (size_t i = 0; i <= rtl->state_count; ++i)
+    if (status == NMO_OK && domain != -2 && !wait_catalog(ctx))
+        status = flow_error(r, NMO_ERR_NOT_SUPPORTED,
+                            "E_FLOW_CAPABILITY: behavior.native-message.v1 requires exact Wait Message v1");
+    for (size_t i = 0; status == NMO_OK && domain != -2 && i <= b->state_count; ++i)
         if (keys[i])
-            NMO_RETURN_IF_ERROR(message_target(ctx, origin, keys[i]->target, &targets[i], r));
-    return NMO_OK;
+            status = message_target(ctx, origin, keys[i]->target.data, &targets[i], r);
+    free(keys);
+    return status;
 }
 
 static bool time_catalog(nmo_context_t *ctx, const char *name, nmo_guid_t guid, unsigned version,
@@ -245,6 +250,98 @@ unsigned flow_native_rtl_protocol(yyjson_mut_val *items)
     return flow_rtl_timed_items(items) ? FLOW_NATIVE_FRAME_LEDGER : FLOW_NATIVE_RTL_LEDGER;
 }
 
+static nmo_status_t lower(nmo_context_t *ctx, const nmo_object_repository_t *origin,
+                          unsigned protocol, const flow_behavior_t *b, uint32_t *targets,
+                          yyjson_mut_doc *doc, yyjson_mut_val **out, unsigned *transition_limit,
+                          nmo_flow_report_t *report)
+{
+    if (b->uses.wall)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native "
+                          "monotonic clock that advances during pause and is readable by the graph");
+    if (!flow_native_scalar_supported(b))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
+                          "closed integer arithmetic, exact integer equality and synchronous scalar actions");
+    flow_native_needs_t needs;
+    flow_native_scalar_needs(b, &needs);
+    if (!catalog(ctx))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "
+                          "Nop catalog signatures",
+                          b->uses.any ? "behavior.native-any.v1" : "native-sync.scalar.v1");
+    if (b->machine_count && protocol < FLOW_NATIVE_FSM_LEDGER)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: fsm requires the native state machine ledger");
+    if (b->uses.edges && protocol < FLOW_NATIVE_EDGE_LEDGER)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: edges require the native edge ledger");
+    if (b->uses.any && protocol < FLOW_NATIVE_ANY_LEDGER)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: any requires the native pulse union ledger");
+    if (needs.integer_equality && !integer_switch_catalog(ctx))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
+                          "integer Switch On Parameter");
+    if (needs.transitions) {
+        if (!integer_switch_catalog(ctx))
+            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                              "E_FLOW_CAPABILITY: behavior.native-fsm.v1 requires exact "
+                              "integer Switch On Parameter");
+        /* One transition from admitted events and one from the frozen
+         * timer batch per machine. */
+        *transition_limit = 2u * (unsigned)b->machine_count;
+    }
+    if (needs.reception) {
+        if (protocol < FLOW_NATIVE_RECEPTION_LEDGER)
+            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                              "E_FLOW_CAPABILITY: message and all require the native reception ledger");
+        NMO_RETURN_IF_ERROR(message_bindings(ctx, origin, b, targets, report));
+    }
+    if (b->timer_count && protocol < FLOW_NATIVE_QUEUED_LEDGER)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: zero-frame timers require the queued timer ledger");
+    if (needs.frame && (protocol < FLOW_NATIVE_FRAME_LEDGER || !frame_catalog(ctx)))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: %s requires the native Get Sound Spectrum / "
+                          "integer Switch On Parameter catalog signatures",
+                          b->uses.edges ? "behavior.native-edge.v1" : "behavior.native-frame.v1");
+    if (needs.frame_counter && !counter_catalog(ctx))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: positive frame timers require native Counter v2");
+    if (b->uses.time) {
+        const nmo_guid_t binary[] = {CKPGUID_BINARYOPERATOR, CKPGUID_FLOAT, CKPGUID_FLOAT};
+        const nmo_guid_t comparison[] = {CKPGUID_COMPOPERATOR, CKPGUID_FLOAT, CKPGUID_FLOAT};
+        const nmo_guid_t time[] = {CKPGUID_TIME}, scalar[] = {CKPGUID_FLOAT};
+        bool math = needs.activity_time || protocol < FLOW_NATIVE_EDGE_LEDGER;
+        bool test = math || needs.time_comparison;
+        math |= needs.time_arithmetic;
+        if (protocol < FLOW_NATIVE_TIME_LEDGER ||
+            (math && !time_catalog(ctx, "Mini Calculator", NMO_GUID(0x55bc3115, 0x1dfe1e40),
+                                   65536, 0, 3, binary, 1, scalar, false)) ||
+            ((test || math) && !time_catalog(ctx, "Test", NMO_GUID(0x17d66d26, 0x726b7dec), 65536,
+                          CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS,
+                          3, comparison, 0, NULL, true)) ||
+            (needs.activity_time &&
+             !time_catalog(ctx, "Get Delta Time", NMO_GUID(0x47dc3232, 0x64bf203a),
+                           131072, 0, 0, NULL, 1, time, false)))
+            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                              "E_FLOW_CAPABILITY: %s is missing an exact Time catalog signature "
+                              "for Test, Mini Calculator or Get Delta Time v2",
+                              b->uses.edges ? "behavior.native-edge.v1" : "native activity time");
+    }
+    if (needs.duration_off_lattice)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: native activity-time literals must be "
+                          "within 262144 ms on the 2^-28 ms lattice");
+    if ((b->timer_count || needs.frame) && !visit_pump_catalog(ctx))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: active frame sampling and timers require the exact Keep Active signature");
+
+    *out = flow_native_scalar_graph(b, targets, doc);
+    return *out ? NMO_OK : NMO_ERR_NOMEM;
+}
+
 nmo_status_t flow_native_rtl_lower(nmo_context_t *ctx, const nmo_object_repository_t *origin,
                                    unsigned protocol, yyjson_mut_val *items,
                                    yyjson_mut_doc *doc,
@@ -255,121 +352,18 @@ nmo_status_t flow_native_rtl_lower(nmo_context_t *ctx, const nmo_object_reposito
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers");
 
-    flow_rtl_t rtl;
+    flow_checked_items_t *checked = NULL;
     nemoflow_diagnostic_t diagnostic = {0};
-    nemoflow_status_t checked = flow_core_check_rtl(items, &rtl, &diagnostic);
-    if (checked != NEMOFLOW_OK)
-        return flow_core_status(report, checked, &diagnostic);
-    if (rtl.wall)
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native "
-                          "monotonic clock that advances during pause and is readable by the graph");
-    if (!flow_native_scalar_supported(&rtl))
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
-                          "closed integer arithmetic, exact integer equality and synchronous scalar actions");
-    if (!catalog(ctx))
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "
-                          "Nop catalog signatures",
-                          rtl.any ? "behavior.native-any.v1" : "native-sync.scalar.v1");
-    if (rtl.machine_count && protocol < FLOW_NATIVE_FSM_LEDGER)
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: fsm requires the native state machine ledger");
-    if (rtl.edges && protocol < FLOW_NATIVE_EDGE_LEDGER)
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: edges require the native edge ledger");
-    if (rtl.any && protocol < FLOW_NATIVE_ANY_LEDGER)
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: any requires the native pulse union ledger");
-    if (flow_native_scalar_needs_integer_equality(&rtl) && !integer_switch_catalog(ctx))
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
-                          "integer Switch On Parameter");
-    for (size_t i = 0; i < rtl.stmt_count; ++i)
-        if (rtl.stmts[i].op == RTL_GOTO) {
-            if (!integer_switch_catalog(ctx))
-                return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                                  "E_FLOW_CAPABILITY: behavior.native-fsm.v1 requires exact "
-                                  "integer Switch On Parameter");
-            /* One transition from admitted events and one from the frozen
-             * timer batch per machine. */
-            *transition_limit = 2u * (unsigned)rtl.machine_count;
-            break;
-        }
-    uint32_t targets[FLOW_IR_STATES + 1] = {0};
-    if (rtl.event_count) {
-        if (protocol < FLOW_NATIVE_RECEPTION_LEDGER)
-            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: message and all require the native reception ledger");
-        NMO_RETURN_IF_ERROR(message_bindings(ctx, origin, &rtl, targets, report));
-    }
-    if (rtl.timer_count && protocol < FLOW_NATIVE_QUEUED_LEDGER)
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: zero-frame timers require the queued timer ledger");
-    bool clocked = flow_native_scalar_needs_frame(&rtl);
-    if (clocked && (protocol < FLOW_NATIVE_FRAME_LEDGER || !frame_catalog(ctx)))
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: %s requires the native Get Sound Spectrum / "
-                          "integer Switch On Parameter catalog signatures",
-                          rtl.edges ? "behavior.native-edge.v1" : "behavior.native-frame.v1");
-    bool activity_time = false;
-    for (size_t i = 0; i < rtl.timer_count; ++i) {
-        activity_time |= rtl.timers[i].kind == FLOW_TIMER_TIME;
-        if (rtl.timers[i].frames > 0 && !counter_catalog(ctx))
-            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: positive frame timers require native Counter v2");
-    }
-    if (rtl.time) {
-        const nmo_guid_t binary[] = {CKPGUID_BINARYOPERATOR, CKPGUID_FLOAT, CKPGUID_FLOAT};
-        const nmo_guid_t comparison[] = {CKPGUID_COMPOPERATOR, CKPGUID_FLOAT, CKPGUID_FLOAT};
-        const nmo_guid_t time[] = {CKPGUID_TIME}, scalar[] = {CKPGUID_FLOAT};
-        bool math = activity_time || protocol < FLOW_NATIVE_EDGE_LEDGER;
-        bool test = math;
-        for (size_t i = 0; i < rtl.expr_count; ++i) {
-            const flow_rtl_expr_t *expr = &rtl.exprs[i];
-            if (expr->a < 0 || rtl.exprs[expr->a].type != RTL_TIME)
-                continue;
-            math |= expr->op == RTL_ADD || expr->op == RTL_SUB || expr->op == RTL_NEG;
-            test |= expr->op >= RTL_EQ && expr->op <= RTL_GE;
-        }
-        for (size_t i = 0; i < rtl.event_count; ++i)
-            if (flow_event_is_edge(rtl.events[i].kind) &&
-                rtl.exprs[rtl.events[i].sample].type == RTL_TIME)
-                test = true;
-        if (protocol < FLOW_NATIVE_TIME_LEDGER ||
-            (math && !time_catalog(ctx, "Mini Calculator", NMO_GUID(0x55bc3115, 0x1dfe1e40),
-                                   65536, 0, 3, binary, 1, scalar, false)) ||
-            ((test || math) && !time_catalog(ctx, "Test", NMO_GUID(0x17d66d26, 0x726b7dec), 65536,
-                          CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS,
-                          3, comparison, 0, NULL, true)) ||
-            (activity_time &&
-             !time_catalog(ctx, "Get Delta Time", NMO_GUID(0x47dc3232, 0x64bf203a),
-                           131072, 0, 0, NULL, 1, time, false)))
-            return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: %s is missing an exact Time catalog signature "
-                              "for Test, Mini Calculator or Get Delta Time v2",
-                              rtl.edges ? "behavior.native-edge.v1" : "native activity time");
-    }
-    for (size_t i = 0; activity_time && i < rtl.stmt_count; ++i) {
-        const flow_rtl_stmt_t *stmt = &rtl.stmts[i];
-        if (stmt->op != RTL_ARM || rtl.timers[stmt->slot].kind != FLOW_TIMER_TIME)
-            continue;
-        const flow_rtl_expr_t *duration = &rtl.exprs[stmt->expr];
-        if (duration->op == RTL_LITERAL) {
-            float value;
-            memcpy(&value, &duration->value, sizeof(value));
-            double quanta = (double)value * FLOW_NATIVE_TIME_QUANTA_PER_MS;
-            if (value >= 0 && (value > FLOW_NATIVE_TIME_LIMIT_MS || floor(quanta) != quanta))
-                return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                                  "E_FLOW_CAPABILITY: native activity-time literals must be "
-                                  "within 262144 ms on the 2^-28 ms lattice");
-        }
-    }
-    if ((rtl.timer_count || clocked) && !visit_pump_catalog(ctx))
-        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: active frame sampling and timers require the exact Keep Active signature");
-
-    *out = flow_native_scalar_graph(&rtl, targets, doc);
-    return *out ? NMO_OK : NMO_ERR_NOMEM;
+    nemoflow_status_t status = flow_core_check_items(items, &checked, &diagnostic);
+    if (status != NEMOFLOW_OK)
+        return flow_core_status(report, status, &diagnostic);
+    const flow_behavior_t *b = flow_checked_items_behavior(checked);
+    /* Per scope, the module first: the saved object a Wait Message targets. */
+    uint32_t *targets = calloc(b->state_count + 1, sizeof(*targets));
+    nmo_status_t lowered = targets ? lower(ctx, origin, protocol, b, targets, doc, out,
+                                           transition_limit, report)
+                                   : NMO_ERR_NOMEM;
+    free(targets);
+    flow_checked_items_destroy(checked);
+    return lowered;
 }

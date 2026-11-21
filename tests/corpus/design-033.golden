@@ -11,5 +11,7 @@ behavior Swap inputs=3 outputs=1 registers=3 handlers=1 statements=10
 expanded sha256=21d79f8cfb7837e301b87f988eab317805eca451bc0c897bb0566eb7e2293452 size=626
 [run]
 behavior Swap visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
+[lower]
+behavior Swap graph sha256=50be392be117c10b6ca3dece4671b47415884f9ee639abfbe87807c70952cf80 size=22769
 [damage]
 cases=466 diagnostics sha256=1bd114abe3f7cad57ed108136a3054873a5dfa622731d8b6f6a70efa0b2725a5 size=44055

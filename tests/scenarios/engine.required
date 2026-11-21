@@ -7,5 +7,9 @@ edge-sampling
 edge-sampling-fault
 edge-sampling-state
 frame-timer
+let-shapes
 lifecycle-update
+machine-shapes
 timer-zero-frames
+update-shapes
+wide

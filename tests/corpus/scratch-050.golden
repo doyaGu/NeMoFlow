@@ -11,5 +11,7 @@ behavior listener inputs=5 outputs=1 registers=0 handlers=2 statements=2
 expanded sha256=bbddf2dce248f9a9d724091a3a1e411f77fd4df8f545949708e1cd594c9cd767 size=984
 [run]
 behavior listener visits=13 faults=0 pulses=6 trace sha256=e79610ca59c3a791d7cb86efdb3d87c6d33705af47a74e95a552ce6b242b2d5f size=354
+[lower]
+behavior listener graph sha256=6a0fbcee457c4163112ba95c1543eecc4bcd9dbec88eb3f53a38c3146a91701d size=26681
 [damage]
 cases=464 diagnostics sha256=9f7028472e94609c4b5e697c2653dbc7caab1e25fd702cf64af4e83e1950c6a0 size=43713

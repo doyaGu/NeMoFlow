@@ -1,0 +1,55 @@
+# visit 1 0 Start
+write v0 = 0
+write v1 = 1
+write v2 = 2
+write v3 = 3
+write v4 = 4
+write v5 = 5
+write v6 = 6
+write v7 = 7
+write v8 = 8
+write v9 = 9
+write v10 = 10
+write v11 = 11
+write v12 = 12
+write v13 = 13
+write v14 = 14
+write v15 = 15
+write v16 = 16
+write v17 = 17
+write v18 = 18
+write v19 = 19
+write v20 = 20
+write v21 = 21
+write v22 = 22
+write v23 = 23
+write v24 = 24
+write v25 = 25
+write v26 = 26
+write seen0 = false
+write seen1 = false
+write seen2 = false
+write seen3 = false
+write seen4 = false
+write seen5 = false
+# visit 2 0 Rotate
+write v0 = 1
+write v1 = 2
+write v2 = 0
+write v26 = 0
+# visit 3 0 Rotate
+write v0 = 2
+write v1 = 0
+write v2 = 1
+write v26 = 1
+# visit 4 0 P5
+write seen5 = true
+# visit 5 0 P5
+emit O5
+write seen5 = true
+# visit 6 0 P0
+write seen0 = true
+# visit 7 0 P0
+emit O0
+write seen0 = true
+# visit 8 0 Stop

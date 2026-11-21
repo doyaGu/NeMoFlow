@@ -1,0 +1,22 @@
+# More inputs and registers than the fixed tables of the old lowering held.
+visit 1 0 Start
+visit 2 0 Rotate
+expect reg v0 1
+expect reg v1 2
+expect reg v2 0
+expect reg v26 0
+visit 3 0 Rotate
+expect reg v0 2
+expect reg v2 1
+expect reg v26 1
+expect reg v3 3
+visit 4 0 P5
+expect emits
+expect reg seen5 1
+visit 5 0 P5
+expect emits O5
+visit 6 0 P0
+expect emits
+visit 7 0 P0
+expect emits O0
+visit 8 0 Stop

@@ -1,0 +1,19 @@
+# Transitions asked for by timer callbacks, from nested ifs, into the same state and into another.
+visit 1 0 Start
+expect reg armed 0
+visit 2 0
+expect reg armed 1
+expect reg n 2
+expect emits
+visit 3 0
+expect reg n 1
+expect emits
+visit 4 8
+expect emits B
+visit 5 8
+expect emits B
+visit 6 0 Go
+expect emits A
+visit 7 0
+expect reg n 1
+visit 8 0 Stop

@@ -11,5 +11,7 @@ behavior Clock inputs=4 outputs=2 registers=1 handlers=3 statements=4
 expanded sha256=5e79be3031c3819319efa6ffbf593c698bc78ef038e1f5e6384040131b2f5c73 size=494
 [run]
 behavior Clock visits=12 faults=0 pulses=11 trace sha256=36a1a33c63a0e6022f57a0b80bf2b80ae75a84d8be85a8d748386c65989e0237 size=465
+[lower]
+behavior Clock graph sha256=9fadafa90f2bec3fe9cdd94d3a89ffcbd56d4cf43484ace13a101744004dcf41 size=80967
 [damage]
 cases=330 diagnostics sha256=94b41f9ab84769378010ce28e3e3d4e1ff13ddd3417cf552dd5068e084ed6c48 size=31033

@@ -11,5 +11,7 @@ behavior EdgeWitness inputs=3 outputs=4 registers=2 handlers=6 statements=11
 expanded sha256=a556eb41f0db26867848419f970f077405254580376ef208a3821eaf09b822c9 size=1172
 [run]
 behavior EdgeWitness visits=11 faults=0 pulses=8 trace sha256=a0fe5c5e173f61375f20d941c81fa49fa33bf9be3c7bc517fd0d625bb944f3d3 size=648
+[lower]
+behavior EdgeWitness graph sha256=1821a56d153132baddd6860617dcaa298bfad78dd28da76fbe3fa1bdec2748f6 size=147179
 [damage]
 cases=446 diagnostics sha256=a8afbea0f6b359b230d1c510ba45a32af21fb0a1cf6d5cd5fc779b09ce7feaef size=42515

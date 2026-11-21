@@ -1,0 +1,17 @@
+[parse]
+status=0
+tree sha256=e6ba4c00cdc230babe93fce99d2d935e2ce0bf48cbabd8fc0ba65dce594daaff size=710
+[format]
+status=0
+text sha256=3d7b461706aff00ee42761ee07727a62db1da632d47c6d222995b74eea134f47 size=393
+stable=1
+[analyze]
+status=0
+behavior Calc inputs=3 outputs=1 registers=2 handlers=1 statements=6
+expanded sha256=3d7b461706aff00ee42761ee07727a62db1da632d47c6d222995b74eea134f47 size=393
+[run]
+behavior Calc visits=11 faults=0 pulses=4 trace sha256=8290cac280836af4dbafa69ae607f1f1ebee15a34c2f881312e7a808090dbe40 size=567
+[lower]
+behavior Calc has no native graph
+[damage]
+cases=484 diagnostics sha256=bb3380ecb88a3926cb0b9c53910d0e80fa4aff1be135adb49d48895435fac00b size=45683

@@ -29,7 +29,6 @@ add_library(nemoflow_core_objects OBJECT
     src/language/tree_ast.c
     src/behavior/check.c
     src/behavior/bounds.c
-    src/behavior/lowering_input.c
     src/behavior/world.c
     src/behavior/interpret.c
     src/behavior/evaluate.c

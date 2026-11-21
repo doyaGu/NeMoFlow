@@ -1,0 +1,18 @@
+# Lets in both branches of an if, in a timer callback and in a callback armed by a callback.
+visit 1 0 Start
+visit 2 0 Run
+expect reg flag 1
+expect emits
+visit 3 3
+expect emits
+visit 4 3
+expect emits Done
+visit 5 0
+expect emits
+visit 6 0
+expect emits Late
+visit 7 0 Run
+expect reg a 1
+expect reg flag 0
+expect emits
+visit 8 0 Stop

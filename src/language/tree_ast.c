@@ -4,7 +4,6 @@
  * file goes away with the JSON tree. */
 #include "behavior.h"
 
-#include "../behavior/lowering_input.h"
 
 #include <string.h>
 
@@ -370,24 +369,50 @@ static flow_ast_items_t items(reader_t *r, json_t *list)
     return (flow_ast_items_t){data, count};
 }
 
-nemoflow_status_t flow_core_check_rtl(yyjson_mut_val *list, flow_rtl_t *p, nemoflow_diagnostic_t *r)
+struct flow_checked_items {
+    flow_arena_t arena; /* The syntax tree the behavior was checked from. */
+    flow_behavior_t *behavior;
+};
+
+nemoflow_status_t flow_core_check_items(yyjson_mut_val *list, flow_checked_items_t **out,
+                                        nemoflow_diagnostic_t *r)
 {
-    flow_arena_t arena = {0};
-    reader_t reader = {&arena};
+    flow_checked_items_t *checked = calloc(1, sizeof(*checked));
+    *out = NULL;
+    if (!checked)
+        return flow_core_error(r, NEMOFLOW_OUT_OF_MEMORY, "E_FLOW_MEMORY: allocation failed");
+    reader_t reader = {&checked->arena};
     flow_ast_items_t tree = items(&reader, list);
-    if (arena.failed) {
-        flow_arena_release(&arena);
+    if (checked->arena.failed) {
+        flow_checked_items_destroy(checked);
         return flow_core_error(r, NEMOFLOW_OUT_OF_MEMORY, "E_FLOW_MEMORY: allocation failed");
     }
     const flow_source_t unlocated = {0};
     flow_diagnostics_t diagnostics = {0};
-    flow_behavior_t *behavior = flow_behavior_check(tree, &unlocated, &diagnostics);
-    nemoflow_status_t status = behavior ? flow_behavior_lowering_input(behavior, p, r)
-                                        : flow_diagnostics_report(&diagnostics, &unlocated, r);
-    if (status == NEMOFLOW_OK && !flow_behavior_check_conflicts(behavior, &unlocated, &diagnostics))
+    nemoflow_status_t status = NEMOFLOW_OK;
+    checked->behavior = flow_behavior_check(tree, &unlocated, &diagnostics);
+    if (!checked->behavior ||
+        !flow_behavior_check_conflicts(checked->behavior, &unlocated, &diagnostics))
         status = flow_diagnostics_report(&diagnostics, &unlocated, r);
     flow_diagnostics_release(&diagnostics);
-    flow_behavior_destroy(behavior);
-    flow_arena_release(&arena);
-    return status;
+    if (status != NEMOFLOW_OK) {
+        flow_checked_items_destroy(checked);
+        return status;
+    }
+    *out = checked;
+    return NEMOFLOW_OK;
+}
+
+const flow_behavior_t *flow_checked_items_behavior(const flow_checked_items_t *checked)
+{
+    return checked->behavior;
+}
+
+void flow_checked_items_destroy(flow_checked_items_t *checked)
+{
+    if (!checked)
+        return;
+    flow_behavior_destroy(checked->behavior);
+    flow_arena_release(&checked->arena);
+    free(checked);
 }

@@ -154,18 +154,10 @@ bool flow_rtl_any_items(yyjson_mut_val *items)
                                                flow_rtl_any_items(get(v, "items"))) return true;
     return false;
 }
-static flow_event_kind_t edge_kind(yyjson_mut_val *event)
+static bool edge_event(yyjson_mut_val *event)
 {
     const char *name = str(event, "name");
-    if (get(event, "args")) {
-        if (eq(name, "rise"))
-            return FLOW_EVENT_RISE;
-        if (eq(name, "fall"))
-            return FLOW_EVENT_FALL;
-        if (eq(name, "change"))
-            return FLOW_EVENT_CHANGE;
-    }
-    return FLOW_EVENT_MESSAGE;
+    return get(event, "args") && (eq(name, "rise") || eq(name, "fall") || eq(name, "change"));
 }
 static const char *flow_rtl_first_edge(yyjson_mut_val *items)
 {
@@ -174,7 +166,7 @@ static const char *flow_rtl_first_edge(yyjson_mut_val *items)
     yyjson_mut_arr_foreach(items, i, n, v)
     {
         yyjson_mut_val *event = get(v, "event");
-        if (is(v, "on") && flow_event_is_edge(edge_kind(event)))
+        if (is(v, "on") && edge_event(event))
             return str(event, "name");
         const char *nested = flow_rtl_first_edge(get(v, "items"));
         if (nested)

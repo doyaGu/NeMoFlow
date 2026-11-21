@@ -11,5 +11,7 @@ behavior StateWitness inputs=5 outputs=4 registers=0 handlers=5 statements=8
 expanded sha256=fa61a858b458d26af9e39cc4162165b65b3580c237c1fddc999c6555e930ba0e size=1056
 [run]
 behavior StateWitness visits=13 faults=1 pulses=9 trace sha256=8700f35eb74cd437c6b13ea4273171c86b9c75732e57809ff1b190cb1c19713b size=549
+[lower]
+behavior StateWitness graph sha256=cd097003bc45e096120f8f08e4c60ba3d81247f9adabb8000c034f1b28ac111d size=82577
 [damage]
 cases=400 diagnostics sha256=13438f6521f005b396c7b89191dc8482784bf73bddb83e92e8401e3564bcc0d0 size=38254

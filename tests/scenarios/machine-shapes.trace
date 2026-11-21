@@ -1,0 +1,38 @@
+# visit 1 0 Start
+write n = 0
+write limit = 20ms
+write armed = false
+enter Mode.One
+arm hop
+# visit 2 0
+fire hop
+write armed = true
+exit Mode.One
+write n = 2
+enter Mode.One
+arm hop
+# visit 3 0
+fire hop
+exit Mode.One
+enter Mode.Two
+write n = 1
+arm back
+# visit 4 8
+emit B
+# visit 5 8
+emit B
+fire back
+exit Mode.Two
+enter Mode.One
+arm hop
+# visit 6 0 Go
+emit A
+fire hop
+exit Mode.One
+enter Mode.Two
+write n = 1
+arm back
+# visit 7 0
+emit B
+# visit 8 0 Stop
+exit Mode.Two

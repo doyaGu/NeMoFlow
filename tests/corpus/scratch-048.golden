@@ -11,5 +11,7 @@ behavior Receive inputs=5 outputs=4 registers=0 handlers=2 statements=2
 expanded sha256=17856934bafadf1c95fef1c3856cd94697fcb24add28cfea26c85043ebda5b7f size=443
 [run]
 behavior Receive visits=13 faults=0 pulses=8 trace sha256=f1e5974f5164ac6091389cbb290436c4c25ac7c04acb911c85c6221930fe085d size=362
+[lower]
+behavior Receive graph sha256=5634b8484cf02021f6fa7729834e85baef10cb7d1951aa99caaaa3b2ea07f4e4 size=28948
 [damage]
 cases=308 diagnostics sha256=0658808d99b4a159701dfbd7aa23661d39e27a9ef641cf1f8623bb4d1b8aed38 size=28866

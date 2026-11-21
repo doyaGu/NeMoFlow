@@ -11,5 +11,7 @@ behavior worker inputs=4 outputs=2 registers=0 handlers=3 statements=4
 expanded sha256=cd9997eb092d3382defe34d0ca5a78ba029edf089f4af5cb3b2bd79959f7cd8b size=1093
 [run]
 behavior worker visits=12 faults=0 pulses=11 trace sha256=030826702b553a927272d05794259bbc64ec26492002dad13379b6fda0d831b8 size=421
+[lower]
+behavior worker graph sha256=4c5e88f39e2f0f836ad0e346f36e593079873087b64c7fb601dfc29130680a35 size=79639
 [damage]
 cases=496 diagnostics sha256=f1bda4d9fdbcc4efb5e54821e8192f2f038ad7cef3c3b01dbd10ce57c8fbdd8f size=47076

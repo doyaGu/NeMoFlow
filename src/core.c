@@ -1,4 +1,4 @@
-#include "behavior/lowering_input.h"
+#include "behavior/model.h"
 #include "language/frontend.h"
 
 #include <stdlib.h>
@@ -95,6 +95,43 @@ static nemoflow_status_t load_sources(const nemoflow_source_t *sources, size_t c
     return flow_core_load_imports(parsed, read_memory, &set, diagnostic);
 }
 
+/* The statements of a block as a caller is told: the callback of a timer
+ * counts where the timer is armed, and a read or write written inside an
+ * `if let` counts as a statement of its own. */
+static size_t statements(const flow_behavior_t *b, flow_actions_t actions)
+{
+    size_t count = actions.count;
+    for (size_t i = 0; i < actions.count; i++) {
+        const flow_action_t *a = actions.items[i];
+        switch (a->kind) {
+        case FLOW_ACTION_IF:
+            count += statements(b, a->as.branch.then) + statements(b, a->as.branch.otherwise);
+            break;
+        case FLOW_ACTION_UPDATE:
+            count += statements(b, a->as.update);
+            break;
+        case FLOW_ACTION_CASE:
+            for (size_t j = 0; j < a->as.select.arm_count; j++)
+                count += statements(b, a->as.select.arms[j].body);
+            count += statements(b, a->as.select.fallback);
+            break;
+        case FLOW_ACTION_FOR:
+            count += statements(b, a->as.loop.body);
+            break;
+        case FLOW_ACTION_MATCH:
+            count += (a->as.match.action != NULL) + statements(b, a->as.match.then) +
+                     statements(b, a->as.match.otherwise);
+            break;
+        case FLOW_ACTION_ARM:
+            count += statements(b, b->timers[a->as.arm.timer].body);
+            break;
+        default:
+            break;
+        }
+    }
+    return count;
+}
+
 static nemoflow_status_t check_behavior(nemoflow_program_t *program, const char *name,
                                         flow_ast_items_t items, const flow_source_t *source,
                                         nemoflow_diagnostic_t *diagnostic)
@@ -115,25 +152,22 @@ static nemoflow_status_t check_behavior(nemoflow_program_t *program, const char 
         flow_diagnostics_release(&diagnostics);
         return status;
     }
-    /* Capacities are still checked on the form the native synthesis reads. */
-    flow_rtl_t *input = malloc(sizeof(*input));
-    nemoflow_status_t status = input ? flow_behavior_lowering_input(model, input, diagnostic)
-                                     : NEMOFLOW_OUT_OF_MEMORY;
-    if (status == NEMOFLOW_OK && !flow_behavior_check_conflicts(model, source, &diagnostics))
+    nemoflow_status_t status = NEMOFLOW_OK;
+    if (!flow_behavior_check_conflicts(model, source, &diagnostics))
         status = flow_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
                                          diagnostic);
     flow_diagnostics_release(&diagnostics);
     if (status != NEMOFLOW_OK) {
-        free(input);
         flow_behavior_destroy(model);
         return status;
     }
     behavior_t *behavior = &program->behaviors[program->count++];
-    *behavior = (behavior_t){.name = name, .model = model, .statements = input->stmt_count};
+    *behavior = (behavior_t){.name = name, .model = model};
+    for (size_t i = 0; i < model->reaction_count; i++)
+        behavior->statements += statements(model, model->reactions[i].body);
     for (size_t i = 0; i < model->reaction_count; i++)
         behavior->handlers += model->reactions[i].trigger != FLOW_TRIGGER_ENTER &&
                               model->reactions[i].trigger != FLOW_TRIGGER_EXIT;
-    free(input);
     return NEMOFLOW_OK;
 }
 

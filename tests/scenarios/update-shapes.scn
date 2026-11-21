@@ -1,0 +1,16 @@
+# A register assigned on several paths of one update takes its last assignment that ran.
+visit 1 0 Start
+visit 2 0 Run
+expect reg a 2
+expect reg b 6
+expect reg p 1
+expect emits
+visit 3 0 Run
+expect reg a 3
+expect reg b 6
+expect reg p 0
+expect emits Done
+visit 4 0 Run
+expect reg a 6
+expect reg p 1
+expect emits

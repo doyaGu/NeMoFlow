@@ -1,6 +1,7 @@
-/* Lower checked scalar IR to ordinary Virtools control and data links. */
+/* Lower a checked behavior to ordinary Virtools control and data links. */
 #include "native_rtl.h"
 #include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +14,7 @@ typedef struct timer_storage {
     const char *pending, *eligible;
     const char *ready, *first;
     const char *deadline_high, *deadline_low, *elapsed_high, *elapsed_low;
-    const char *captures[FLOW_IR_CAPTURES];
+    const char **captures;
 } timer_storage_t;
 typedef struct event_scope {
     const char *wait, *message_pending;
@@ -26,20 +27,30 @@ typedef struct edge_storage {
 typedef struct native_graph {
     yyjson_mut_doc *doc;
     yyjson_mut_val *items;
-    const flow_rtl_t *rtl;
-    const char *registers[FLOW_IR_REGS], *temps[FLOW_IR_TEMPS];
-    flow_rtl_type_t temp_types[FLOW_IR_TEMPS];
-    timer_storage_t timers[FLOW_IR_TIMERS];
+    const flow_behavior_t *b;
+    flow_arena_t arena; /* Owns the tables below. */
+    /* The reactions the dispatcher treats as events, in the order written:
+     * all but the module's own pulse, lifecycle and frame handlers and the
+     * enter and exit blocks. An event's index is part of generated names. */
+    const flow_reaction_t **events;
+    size_t event_count;
+    /* The module's handler of each input pulse, of the lifecycle and of the
+     * frame; NULL where there is none. */
+    const flow_reaction_t **entries, *on_start, *on_stop, *on_frame;
+    bool transfers;                  /* Some handler asks for a transition. */
+    const char **registers, **temps; /* Per register; per local slot. */
+    flow_type_t *temp_types;
+    timer_storage_t *timers;
     const char *zero, *one, *fault;
-    const char *join_bits[FLOW_IR_EVENTS][FLOW_IR_PORTS];
-    edge_storage_t edges[FLOW_IR_EVENTS];
-    event_scope_t scopes[FLOW_IR_STATES + 1]; /* Scope zero is the module. */
+    const char **join_bits; /* Per event and input: event * input_count + input. */
+    edge_storage_t *edges;  /* Per event. */
+    event_scope_t *scopes;  /* Scope zero is the module. */
     const char *frame_node, *clock_last, *clock_seen;
     struct {
         const char *old_state, *new_state, *resume;
         endpoint_t entry, fail;
-        endpoint_t continuations[FLOW_IR_EVENTS + FLOW_IR_TIMERS];
-        size_t count;
+        endpoint_t *continuations;
+        size_t count, capacity;
     } fsm;
     struct {
         const char *clock;
@@ -48,6 +59,29 @@ typedef struct native_graph {
     unsigned serial;
     bool failed;
 } native_graph_t;
+
+/* The number a let's slot is offset by in generated names. */
+enum { LET_NAME_BASE = 32 };
+
+static bool is_edge(flow_trigger_t trigger)
+{
+    return trigger == FLOW_TRIGGER_RISE || trigger == FLOW_TRIGGER_FALL ||
+           trigger == FLOW_TRIGGER_CHANGE;
+}
+/* The block after its first action. */
+static flow_actions_t rest(flow_actions_t chain)
+{
+    return (flow_actions_t){chain.items + 1, chain.count - 1};
+}
+/* The body of a reaction given by index or by pointer; empty for none. */
+static flow_actions_t hook(const native_graph_t *s, int reaction)
+{
+    return reaction < 0 ? (flow_actions_t){0} : s->b->reactions[reaction].body;
+}
+static flow_actions_t entry(const flow_reaction_t *reaction)
+{
+    return reaction ? reaction->body : (flow_actions_t){0};
+}
 
 static endpoint_t pin(const char *node, const char *lane, unsigned slot)
 {
@@ -92,32 +126,32 @@ static const char *name(native_graph_t *s, const char *kind, unsigned slot)
     s->failed |= str == NULL;
     return str;
 }
-static void type(native_graph_t *s, yyjson_mut_val *v, flow_rtl_type_t t)
+static void type(native_graph_t *s, yyjson_mut_val *v, flow_type_t t)
 {
-    const char *kind = t == RTL_TIME ? "Time" : t == RTL_BOOL ? "bool" : "int";
+    const char *kind = t == FLOW_TYPE_TIME ? "Time" : t == FLOW_TYPE_BOOL ? "bool" : "int";
     s->failed |= !v || !yyjson_mut_obj_add_str(s->doc, v, "type", kind);
 }
 
-static const char *local(native_graph_t *s, const char *label, flow_rtl_type_t t, int32_t initial)
+static const char *local(native_graph_t *s, const char *label, flow_type_t t, int32_t initial)
 {
     yyjson_mut_val *v = decl(s, s->items, "local", label);
     type(s, v, t);
     yyjson_mut_val *value;
-    if (t == RTL_TIME) {
+    if (t == FLOW_TYPE_TIME) {
         float number;
         memcpy(&number, &initial, sizeof(number));
         value = yyjson_mut_real(s->doc, number);
     } else {
-        value = t == RTL_BOOL ? yyjson_mut_bool(s->doc, initial != 0)
+        value = t == FLOW_TYPE_BOOL ? yyjson_mut_bool(s->doc, initial != 0)
                               : yyjson_mut_sint(s->doc, initial);
     }
     s->failed |= !v || !value || !yyjson_mut_obj_add_val(s->doc, v, "value", value);
     return label;
 }
 
-static const char *literal(native_graph_t *s, flow_rtl_type_t t, int32_t value)
+static const char *literal(native_graph_t *s, flow_type_t t, int32_t value)
 {
-    if (t == RTL_BOOL)
+    if (t == FLOW_TYPE_BOOL)
         return value ? s->one : s->zero;
     return local(s, name(s, "literal", 0), t, value);
 }
@@ -134,7 +168,7 @@ static yyjson_mut_val *native(native_graph_t *s, const char *label, const char *
     decl(s, ports, "in", input);
     return ports;
 }
-static endpoint_t copy_between(native_graph_t *s, flow_rtl_type_t t, endpoint_t src,
+static endpoint_t copy_between(native_graph_t *s, flow_type_t t, endpoint_t src,
                                endpoint_t dst, const char *event, unsigned slot,
                                endpoint_t next, bool high)
 {
@@ -150,7 +184,7 @@ static endpoint_t copy_between(native_graph_t *s, flow_rtl_type_t t, endpoint_t 
     link(s, pin(label, "out", 0), next);
     return pin(label, "in", 0);
 }
-static endpoint_t copy(native_graph_t *s, flow_rtl_type_t t, const char *src, const char *dst,
+static endpoint_t copy(native_graph_t *s, flow_type_t t, const char *src, const char *dst,
                        const char *event, unsigned slot, endpoint_t next, bool high)
 {
     return copy_between(s, t, named(src), named(dst), event, slot, next, high);
@@ -163,7 +197,7 @@ static endpoint_t branch_at(native_graph_t *s, const char *label, const char *co
     yyjson_mut_val *ports = native(s, label, "Binary Switch", "In", high);
     decl(s, ports, "out", "True");
     decl(s, ports, "out", "False");
-    type(s, decl(s, ports, "in", "Condition"), RTL_BOOL);
+    type(s, decl(s, ports, "in", "Condition"), FLOW_TYPE_BOOL);
     link(s, named(condition), pin(label, "pin", 0));
     link(s, pin(label, "out", 0), yes);
     link(s, pin(label, "out", 1), no);
@@ -219,67 +253,67 @@ static const char *qualified(native_graph_t *s, const char *prefix, const char *
 
 static void create_states(native_graph_t *s)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     for (size_t i = 0; i < p->state_count && !s->failed; ++i) {
-        const flow_rtl_state_t *state = &p->states[i];
+        const flow_state_t *state = &p->states[i];
         event_scope_t *scope = &s->scopes[i + 1];
-        scope->name = qualified(s, "$flow.state.", p->machines[state->machine].name, state->name);
+        scope->name = qualified(s, "$flow.state.", p->machines[state->machine].name.data, state->name.data);
         if (!scope->name)
             break;
-        scope->active = local(s, scope->name, RTL_BOOL, 0);
-        scope->admitted = local(s, qualified(s, "$flow.admitted.", scope->name, "batch"), RTL_BOOL, 0);
+        scope->active = local(s, scope->name, FLOW_TYPE_BOOL, 0);
+        scope->admitted = local(s, qualified(s, "$flow.admitted.", scope->name, "batch"), FLOW_TYPE_BOOL, 0);
     }
 }
 
 static void create_edge(native_graph_t *s, size_t index)
 {
-    const flow_rtl_event_t *event = &s->rtl->events[index];
+    const flow_reaction_t *event = s->events[index];
     event_scope_t *scope = &s->scopes[event->owner];
     if (!s->frame_node)
         s->frame_node = "$flow.clock.edge_sample";
     const char *owner = scope->name ? scope->name : "$flow.module";
     if (!scope->edge_tick)
-        scope->edge_tick = local(s, qualified(s, "$flow.edge.", owner, "tick"), RTL_INT, 0);
-    const char *key = qualified(s, "$flow.edge.", owner, event->name);
+        scope->edge_tick = local(s, qualified(s, "$flow.edge.", owner, "tick"), FLOW_TYPE_INT, 0);
+    const char *key = qualified(s, "$flow.edge.", owner, event->name.data);
     if (s->failed)
         return;
-    flow_rtl_type_t sample_type = s->rtl->exprs[event->sample].type;
+    flow_type_t sample_type = event->sample->type;
     s->edges[index] = (edge_storage_t){
         .previous = local(s, qualified(s, "$flow.edge_value.", key, "previous"), sample_type, 0),
         .sample = local(s, qualified(s, "$flow.edge_value.", key, "sample"), sample_type, 0),
-        .ready = local(s, qualified(s, "$flow.edge_value.", key, "ready"), RTL_BOOL, 0),
+        .ready = local(s, qualified(s, "$flow.edge_value.", key, "ready"), FLOW_TYPE_BOOL, 0),
     };
 }
 
 static void create_events(native_graph_t *s, const uint32_t *targets)
 {
-    const flow_rtl_t *p = s->rtl;
-    for (size_t i = 0; i < p->event_count && !s->failed; ++i) {
-        const flow_rtl_event_t *event = &p->events[i];
+    const flow_behavior_t *p = s->b;
+    for (size_t i = 0; i < s->event_count && !s->failed; ++i) {
+        const flow_reaction_t *event = s->events[i];
         event_scope_t *scope = &s->scopes[event->owner];
-        if (event->kind == FLOW_EVENT_ALL) {
+        if (event->trigger == FLOW_TRIGGER_ALL) {
             const char *group = scope->name
-                ? qualified(s, "$flow.join.", scope->name, event->name) : event->name;
+                ? qualified(s, "$flow.join.", scope->name, event->name.data) : event->name.data;
             if (!group)
                 break;
             for (size_t k = 0; k < p->input_count; ++k)
-                if (event->pulses & (UINT32_C(1) << k))
-                    s->join_bits[i][k] = local(s, qualified(s, "$flow.all.", group, p->inputs[k]),
-                                               RTL_BOOL, 0);
-        } else if (flow_event_is_edge(event->kind)) {
+                if (event->inputs & (UINT32_C(1) << k))
+                    s->join_bits[i * s->b->input_count + k] = local(s, qualified(s, "$flow.all.", group, p->inputs[k].name.data),
+                                               FLOW_TYPE_BOOL, 0);
+        } else if (is_edge(event->trigger)) {
             create_edge(s, i);
-        } else if (event->kind == FLOW_EVENT_FRAME) {
+        } else if (event->trigger == FLOW_TRIGGER_FRAME) {
             s->frame_node = "$flow.clock.state_sample";
             scope->frame_seen = local(s, qualified(s, "$flow.frame.", scope->name, "seen"),
-                                      RTL_BOOL, 0);
+                                      FLOW_TYPE_BOOL, 0);
             scope->frame_last = local(s, qualified(s, "$flow.frame.", scope->name, "last"),
-                                      RTL_INT, 0);
-        } else if (event->kind == FLOW_EVENT_MESSAGE && !scope->wait) {
+                                      FLOW_TYPE_INT, 0);
+        } else if (event->trigger == FLOW_TRIGGER_MESSAGE && !scope->wait) {
             /* Multiple handlers can share a single verified reception key. The
              * manager consumes the first delivery before the graph is visited. */
             const char *pending = scope->name
                 ? qualified(s, "$flow.message.", scope->name, "pending") : "$flow.message.pending";
-            scope->message_pending = local(s, pending, RTL_BOOL, 0);
+            scope->message_pending = local(s, pending, FLOW_TYPE_BOOL, 0);
             scope->wait = scope->name
                 ? qualified(s, "$flow.message.", scope->name, "wait") : "$flow.message.wait";
             ++s->serial;
@@ -301,7 +335,7 @@ static void create_events(native_graph_t *s, const uint32_t *targets)
             decl(s, ports, "in", "Stop");
             decl(s, ports, "out", "Out");
             yyjson_mut_val *message = typed_field(s, ports, "in", "Message", "Message");
-            s->failed |= !yyjson_mut_obj_add_strcpy(s->doc, message, "value", event->message);
+            s->failed |= !yyjson_mut_obj_add_strcpy(s->doc, message, "value", event->message.data);
         }
     }
 }
@@ -313,7 +347,7 @@ static const char *time_local(native_graph_t *s, const char *label, float initia
 {
     int32_t bits;
     memcpy(&bits, &initial, sizeof(bits));
-    return local(s, label, RTL_TIME, bits);
+    return local(s, label, FLOW_TYPE_TIME, bits);
 }
 
 static endpoint_t time_math(native_graph_t *s, int operation, const char *a, const char *b,
@@ -350,129 +384,134 @@ static endpoint_t time_test(native_graph_t *s, int operation, const char *a, con
     return pin(node, "in", 0);
 }
 
-static bool closed_expression(const flow_rtl_t *p, int id)
+static bool closed_expression(const flow_value_t *v)
 {
-    const flow_rtl_expr_t *x = &p->exprs[id];
-    if (x->op == RTL_LITERAL)
+    switch (v->form) {
+    case FLOW_FORM_LITERAL:
         return true;
-    if (x->op < RTL_NOT || x->op > RTL_SELECT || !closed_expression(p, x->a))
+    case FLOW_FORM_UNARY:
+        return closed_expression(v->a);
+    case FLOW_FORM_BINARY:
+        return closed_expression(v->a) && closed_expression(v->b);
+    case FLOW_FORM_SELECT:
+        return closed_expression(v->a) && closed_expression(v->b) && closed_expression(v->c);
+    default:
         return false;
-    if (x->op <= RTL_NEG)
-        return true;
-    return closed_expression(p, x->b) &&
-           (x->op != RTL_SELECT || closed_expression(p, x->c));
+    }
 }
 
-static bool dynamic_integer_equality(const flow_rtl_t *p, int id)
+static bool dynamic_integer_equality(const flow_value_t *v)
 {
-    const flow_rtl_expr_t *x = &p->exprs[id];
-    return (x->op == RTL_EQ || x->op == RTL_NE) && !x->bounds.constant &&
-           p->exprs[x->a].type == RTL_INT && !closed_expression(p, id);
+    return v->form == FLOW_FORM_BINARY && (v->op == FLOW_OP_EQ || v->op == FLOW_OP_NE) &&
+           !v->bounds.constant && v->a->type == FLOW_TYPE_INT && !closed_expression(v);
 }
 
-static endpoint_t value_into(native_graph_t *s, int id, const char *dst, const char *event,
-                              unsigned slot, endpoint_t next, endpoint_t fail);
-static endpoint_t test(native_graph_t *s, int id, const char *event,
+static endpoint_t value_into(native_graph_t *s, const flow_value_t *v, const char *dst,
+                             const char *event, unsigned slot, endpoint_t next, endpoint_t fail);
+static endpoint_t test(native_graph_t *s, const flow_value_t *v, const char *event,
                        endpoint_t yes, endpoint_t no, endpoint_t fail)
 {
-    const char *cond = local(s, name(s, "condition", 0), RTL_BOOL, 0);
+    const char *cond = local(s, name(s, "condition", 0), FLOW_TYPE_BOOL, 0);
     endpoint_t branch = gate(s, cond, event, yes, no);
-    return value_into(s, id, cond, "value", 0, branch, fail);
+    return value_into(s, v, cond, "value", 0, branch, fail);
 }
-static endpoint_t value_into(native_graph_t *s, int id, const char *dst, const char *event,
-                              unsigned slot, endpoint_t next, endpoint_t fail)
+static endpoint_t value_into(native_graph_t *s, const flow_value_t *v, const char *dst,
+                             const char *event, unsigned slot, endpoint_t next, endpoint_t fail)
 {
-    const flow_rtl_expr_t *x = &s->rtl->exprs[id];
-    if (x->bounds.constant)
-        return copy(s, x->type, literal(s, x->type, x->bounds.low), dst, event, slot, next, false);
-    if (x->type == RTL_TIME && x->op == RTL_LITERAL)
-        return copy(s, RTL_TIME, literal(s, RTL_TIME, x->value), dst, event, slot, next, false);
-    if (x->op == RTL_REG) {
-        const char *tmp = local(s, name(s, "read_value", 0), x->type, 0);
-        endpoint_t use = copy(s, x->type, tmp, dst, event, slot, next, false);
-        return copy(s, x->type, s->registers[x->value], tmp, "read", (unsigned)x->value, use, false);
+    bool unary = v->form == FLOW_FORM_UNARY, binary = v->form == FLOW_FORM_BINARY;
+    if (v->bounds.constant)
+        return copy(s, v->type, literal(s, v->type, v->bounds.low), dst, event, slot, next, false);
+    if (v->type == FLOW_TYPE_TIME && v->form == FLOW_FORM_LITERAL)
+        return copy(s, FLOW_TYPE_TIME, literal(s, FLOW_TYPE_TIME, v->words[0]), dst, event, slot,
+                    next, false);
+    if (v->form == FLOW_FORM_REGISTER) {
+        const char *tmp = local(s, name(s, "read_value", 0), v->type, 0);
+        endpoint_t use = copy(s, v->type, tmp, dst, event, slot, next, false);
+        return copy(s, v->type, s->registers[v->index], tmp, "read", v->index, use, false);
     }
-    if (x->op == RTL_LET)
-        return copy(s, x->type, s->temps[x->value], dst, event, slot, next, false);
-    if (x->op == RTL_POS)
-        return value_into(s, x->a, dst, event, slot, next, fail);
-    if (x->op == RTL_NOT) {
-        endpoint_t yes = copy(s, RTL_BOOL, s->zero, dst, event, slot, next, false);
-        endpoint_t no = copy(s, RTL_BOOL, s->one, dst, event, slot, next, false);
-        return test(s, x->a, "gate", yes, no, fail);
+    if (v->form == FLOW_FORM_LOCAL)
+        return copy(s, v->type, s->temps[v->index], dst, event, slot, next, false);
+    if (unary && v->op == FLOW_OP_POSITIVE)
+        return value_into(s, v->a, dst, event, slot, next, fail);
+    if (unary && v->op == FLOW_OP_NOT) {
+        endpoint_t yes = copy(s, FLOW_TYPE_BOOL, s->zero, dst, event, slot, next, false);
+        endpoint_t no = copy(s, FLOW_TYPE_BOOL, s->one, dst, event, slot, next, false);
+        return test(s, v->a, "gate", yes, no, fail);
     }
-    if (x->op == RTL_AND || x->op == RTL_OR) {
-        endpoint_t rhs = value_into(s, x->b, dst, event, slot, next, fail);
-        endpoint_t short_path = copy(s, RTL_BOOL, x->op == RTL_OR ? s->one : s->zero,
-                                      dst, event, slot, next, false);
-        return test(s, x->a, "gate", x->op == RTL_AND ? rhs : short_path,
-                     x->op == RTL_AND ? short_path : rhs, fail);
+    if (binary && (v->op == FLOW_OP_AND || v->op == FLOW_OP_OR)) {
+        bool both = v->op == FLOW_OP_AND;
+        endpoint_t rhs = value_into(s, v->b, dst, event, slot, next, fail);
+        endpoint_t short_path = copy(s, FLOW_TYPE_BOOL, both ? s->zero : s->one, dst, event, slot,
+                                     next, false);
+        return test(s, v->a, "gate", both ? rhs : short_path, both ? short_path : rhs, fail);
     }
-    if (x->op == RTL_SELECT) {
-        endpoint_t yes = value_into(s, x->b, dst, event, slot, next, fail);
-        endpoint_t no = value_into(s, x->c, dst, event, slot, next, fail);
-        return test(s, x->a, "gate", yes, no, fail);
+    if (v->form == FLOW_FORM_SELECT) {
+        endpoint_t yes = value_into(s, v->b, dst, event, slot, next, fail);
+        endpoint_t no = value_into(s, v->c, dst, event, slot, next, fail);
+        return test(s, v->a, "gate", yes, no, fail);
     }
-    if (dynamic_integer_equality(s->rtl, id)) {
-        const char *left = local(s, name(s, "int_left", 0), RTL_INT, 0);
-        const char *right = local(s, name(s, "int_right", 0), RTL_INT, 0);
-        endpoint_t yes = copy(s, RTL_BOOL, s->one, dst, event, slot, next, false);
-        endpoint_t no = copy(s, RTL_BOOL, s->zero, dst, event, slot, next, false);
-        bool equal = x->op == RTL_EQ;
+    if (dynamic_integer_equality(v)) {
+        const char *left = local(s, name(s, "int_left", 0), FLOW_TYPE_INT, 0);
+        const char *right = local(s, name(s, "int_right", 0), FLOW_TYPE_INT, 0);
+        endpoint_t yes = copy(s, FLOW_TYPE_BOOL, s->one, dst, event, slot, next, false);
+        endpoint_t no = copy(s, FLOW_TYPE_BOOL, s->zero, dst, event, slot, next, false);
+        bool equal = v->op == FLOW_OP_EQ;
         endpoint_t match = int_match(s, named(left), right, equal ? yes : no, equal ? no : yes);
-        endpoint_t sample_right = value_into(s, x->b, right, "int_right_value", 0, match, fail);
-        return value_into(s, x->a, left, "int_left_value", 0, sample_right, fail);
+        endpoint_t sample_right = value_into(s, v->b, right, "int_right_value", 0, match, fail);
+        return value_into(s, v->a, left, "int_left_value", 0, sample_right, fail);
     }
-    if (x->a >= 0 && s->rtl->exprs[x->a].type == RTL_TIME) {
-        const char *a = local(s, name(s, "time_operand", 0), RTL_TIME, 0);
+    if ((unary || binary) && v->a->type == FLOW_TYPE_TIME) {
+        /* The only unary operator left is negation, computed as zero minus a. */
+        const char *a = local(s, name(s, "time_operand", 0), FLOW_TYPE_TIME, 0);
         const char *b = s->time.zero;
-        if (x->op != RTL_NEG)
-            b = local(s, name(s, "time_operand", 0), RTL_TIME, 0);
-        if (x->op >= RTL_EQ && x->op <= RTL_GE) {
-            endpoint_t yes = copy(s, RTL_BOOL, s->one, dst, event, slot, next, false);
-            endpoint_t no = copy(s, RTL_BOOL, s->zero, dst, event, slot, next, false);
-            next = time_test(s, 1 + x->op - RTL_EQ, a, b, yes, no);
+        if (binary)
+            b = local(s, name(s, "time_operand", 0), FLOW_TYPE_TIME, 0);
+        if (binary && v->op >= FLOW_OP_EQ && v->op <= FLOW_OP_GE) {
+            endpoint_t yes = copy(s, FLOW_TYPE_BOOL, s->one, dst, event, slot, next, false);
+            endpoint_t no = copy(s, FLOW_TYPE_BOOL, s->zero, dst, event, slot, next, false);
+            next = time_test(s, 1 + (int)v->op - (int)FLOW_OP_EQ, a, b, yes, no);
         } else {
             const char *limit = time_local(s, name(s, "time_max", 0), FLT_MAX);
             const char *min = time_local(s, name(s, "time_min", 0), -FLT_MAX);
             next = time_test(s, TEST_AT_MOST, min, dst, next, fail);
             next = time_test(s, TEST_AT_MOST, dst, limit, next, fail);
-            next = time_math(s, x->op == RTL_ADD ? MATH_ADD : MATH_SUBTRACT,
-                             x->op == RTL_NEG ? b : a, x->op == RTL_NEG ? a : b, dst, next);
+            next = time_math(s, binary && v->op == FLOW_OP_ADD ? MATH_ADD : MATH_SUBTRACT,
+                             unary ? b : a, unary ? a : b, dst, next);
         }
-        if (x->op != RTL_NEG)
-            next = value_into(s, x->b, b, "time_right", 0, next, fail);
-        return value_into(s, x->a, a, "time_left", 0, next, fail);
+        if (binary)
+            next = value_into(s, v->b, b, "time_right", 0, next, fail);
+        return value_into(s, v->a, a, "time_left", 0, next, fail);
     }
     /* The verifier admits numeric operators only with initially closed
      * operands. A non-foldable closed numeric path is a checked error. */
     return fail;
 }
 
-static endpoint_t straight_update(native_graph_t *s, int id, endpoint_t next, endpoint_t fail)
+static endpoint_t straight_update(native_graph_t *s, flow_actions_t chain, endpoint_t next,
+                                  endpoint_t fail)
 {
-    const flow_rtl_t *p = s->rtl;
-    int steps[FLOW_RTL_STMTS];
-    const char *snapshots[FLOW_RTL_STMTS];
-    size_t count = 0;
-    for (; id >= 0; id = p->stmts[id].next) {
-        const flow_rtl_stmt_t *a = &p->stmts[id];
-        steps[count] = id;
-        snapshots[count++] = local(s, name(s, "snapshot", 0), p->regs[a->slot].type, 0);
+    const flow_behavior_t *p = s->b;
+    const char **snapshots = flow_arena_alloc(&s->arena, (chain.count + 1) * sizeof(*snapshots));
+    bool *committed = flow_arena_alloc(&s->arena, p->register_count + 1);
+    if (!snapshots || !committed) {
+        s->failed = true;
+        return next;
     }
-    uint32_t committed = 0;
-    for (size_t i = count; i-- > 0;) {
-        const flow_rtl_stmt_t *a = &p->stmts[steps[i]];
-        uint32_t bit = UINT32_C(1) << a->slot;
-        if (!(committed & bit)) {
-            committed |= bit;
-            next = copy(s, p->regs[a->slot].type, snapshots[i], s->registers[a->slot],
-                        "store", (unsigned)a->slot, next, false);
+    for (size_t i = 0; i < chain.count; ++i)
+        snapshots[i] = local(s, name(s, "snapshot", 0),
+                             p->registers[chain.items[i]->as.assign.reg].type, 0);
+    for (size_t i = chain.count; i-- > 0;) {
+        unsigned slot = chain.items[i]->as.assign.reg;
+        if (!committed[slot]) {
+            committed[slot] = true;
+            next = copy(s, p->registers[slot].type, snapshots[i], s->registers[slot], "store",
+                        slot, next, false);
         }
     }
-    for (size_t i = count; i-- > 0;) {
-        const flow_rtl_stmt_t *a = &p->stmts[steps[i]];
-        next = value_into(s, a->expr, snapshots[i], "capture", (unsigned)a->slot, next, fail);
+    for (size_t i = chain.count; i-- > 0;) {
+        const flow_action_t *a = chain.items[i];
+        next = value_into(s, a->as.assign.value, snapshots[i], "capture", a->as.assign.reg, next,
+                          fail);
     }
     return next;
 }
@@ -482,99 +521,137 @@ typedef struct update_assignment {
 } update_assignment_t;
 
 typedef struct conditional_update {
-    update_assignment_t assignments[FLOW_RTL_STMTS];
-    int order[FLOW_RTL_STMTS];
+    const flow_action_t **order;      /* The assignments, as written. */
+    update_assignment_t *assignments; /* Beside `order`. */
     size_t count;
-    uint32_t repeated;
+    bool *repeated; /* Per register: assigned more than once on one path. */
 } conditional_update_t;
 
-static bool branches_in_update(const flow_rtl_t *p, int id)
+static bool branches_in_update(flow_actions_t chain)
 {
-    for (; id >= 0; id = p->stmts[id].next)
-        if (p->stmts[id].op == RTL_IF)
+    for (size_t i = 0; i < chain.count; ++i)
+        if (chain.items[i]->kind == FLOW_ACTION_IF)
             return true;
     return false;
 }
 
-static uint32_t collect_update(native_graph_t *s, conditional_update_t *u, int id)
+static size_t assignment_count(flow_actions_t chain)
 {
-    uint32_t writes = 0;
-    for (; id >= 0; id = s->rtl->stmts[id].next) {
-        const flow_rtl_stmt_t *a = &s->rtl->stmts[id];
-        uint32_t assigned;
-        if (a->op == RTL_IF) {
-            assigned = collect_update(s, u, a->body);
-            assigned |= collect_update(s, u, a->alternative);
+    size_t count = 0;
+    for (size_t i = 0; i < chain.count; ++i) {
+        const flow_action_t *a = chain.items[i];
+        count += a->kind == FLOW_ACTION_IF ? assignment_count(a->as.branch.then) +
+                                                 assignment_count(a->as.branch.otherwise)
+                                           : 1;
+    }
+    return count;
+}
+
+/* Declare the storage of every assignment and note in `writes` which
+ * registers the block may assign. */
+static void collect_update(native_graph_t *s, conditional_update_t *u, flow_actions_t chain,
+                           bool *writes)
+{
+    size_t registers = s->b->register_count;
+    for (size_t i = 0; i < chain.count && !s->failed; ++i) {
+        const flow_action_t *a = chain.items[i];
+        bool *assigned = flow_arena_alloc(&s->arena, registers + 1);
+        bool *other = flow_arena_alloc(&s->arena, registers + 1);
+        if (!assigned || !other) {
+            s->failed = true;
+            return;
+        }
+        if (a->kind == FLOW_ACTION_IF) {
+            collect_update(s, u, a->as.branch.then, assigned);
+            collect_update(s, u, a->as.branch.otherwise, other);
+            for (size_t r = 0; r < registers; ++r)
+                assigned[r] |= other[r];
         } else {
-            update_assignment_t *step = &u->assignments[id];
-            step->snapshot = local(s, name(s, "snapshot", 0), s->rtl->regs[a->slot].type, 0);
-            step->selected = local(s, name(s, "selected", 0), RTL_BOOL, 0);
-            u->order[u->count++] = id;
-            assigned = UINT32_C(1) << a->slot;
+            update_assignment_t *step = &u->assignments[u->count];
+            step->snapshot = local(s, name(s, "snapshot", 0),
+                                   s->b->registers[a->as.assign.reg].type, 0);
+            step->selected = local(s, name(s, "selected", 0), FLOW_TYPE_BOOL, 0);
+            u->order[u->count++] = a;
+            assigned[a->as.assign.reg] = true;
         }
         /* Both branches can contribute a possible target, but their writes
          * cannot shadow each other unless they also occur on one path. */
-        u->repeated |= writes & assigned;
-        writes |= assigned;
+        for (size_t r = 0; r < registers; ++r) {
+            u->repeated[r] |= writes[r] && assigned[r];
+            writes[r] |= assigned[r];
+        }
     }
-    return writes;
 }
 
-static endpoint_t sample_update(native_graph_t *s, const conditional_update_t *u, int id,
-                                endpoint_t next, endpoint_t fail)
+static endpoint_t sample_update(native_graph_t *s, const conditional_update_t *u,
+                                flow_actions_t chain, endpoint_t next, endpoint_t fail)
 {
-    if (id < 0 || s->failed)
+    if (!chain.count || s->failed)
         return next;
-    const flow_rtl_stmt_t *a = &s->rtl->stmts[id];
-    next = sample_update(s, u, a->next, next, fail);
-    if (a->op == RTL_IF) {
-        endpoint_t yes = sample_update(s, u, a->body, next, fail);
-        endpoint_t no = sample_update(s, u, a->alternative, next, fail);
-        return test(s, a->expr, "test", yes, no, fail);
+    const flow_action_t *a = chain.items[0];
+    next = sample_update(s, u, rest(chain), next, fail);
+    if (a->kind == FLOW_ACTION_IF) {
+        endpoint_t yes = sample_update(s, u, a->as.branch.then, next, fail);
+        endpoint_t no = sample_update(s, u, a->as.branch.otherwise, next, fail);
+        return test(s, a->as.branch.condition, "test", yes, no, fail);
     }
-    const update_assignment_t *step = &u->assignments[id];
-    next = copy(s, RTL_BOOL, s->one, step->selected, "value", 0, next, false);
-    return value_into(s, a->expr, step->snapshot, "capture", (unsigned)a->slot, next, fail);
+    size_t index = 0;
+    while (u->order[index] != a)
+        ++index;
+    const update_assignment_t *step = &u->assignments[index];
+    next = copy(s, FLOW_TYPE_BOOL, s->one, step->selected, "value", 0, next, false);
+    return value_into(s, a->as.assign.value, step->snapshot, "capture", a->as.assign.reg, next,
+                      fail);
 }
 
-static endpoint_t update(native_graph_t *s, int id, endpoint_t next, endpoint_t fail)
+static endpoint_t update(native_graph_t *s, flow_actions_t chain, endpoint_t next, endpoint_t fail)
 {
-    const flow_rtl_t *p = s->rtl;
-    if (!branches_in_update(p, id))
-        return straight_update(s, id, next, fail);
+    const flow_behavior_t *p = s->b;
+    if (!branches_in_update(chain))
+        return straight_update(s, chain, next, fail);
 
-    conditional_update_t u = {0};
-    const char *seen[FLOW_IR_REGS] = {0};
-    collect_update(s, &u, id);
+    size_t total = assignment_count(chain), registers = p->register_count;
+    conditional_update_t u = {
+        .order = flow_arena_alloc(&s->arena, (total + 1) * sizeof(*u.order)),
+        .assignments = flow_arena_alloc(&s->arena, (total + 1) * sizeof(*u.assignments)),
+        .repeated = flow_arena_alloc(&s->arena, registers + 1),
+    };
+    const char **seen = flow_arena_alloc(&s->arena, (registers + 1) * sizeof(*seen));
+    bool *writes = flow_arena_alloc(&s->arena, registers + 1);
+    if (!u.order || !u.assignments || !u.repeated || !seen || !writes) {
+        s->failed = true;
+        return next;
+    }
+    collect_update(s, &u, chain, writes);
     /* Commit selected writes in source order after every capture succeeds. */
     for (size_t i = u.count; i-- > 0;) {
-        int stmt = u.order[i], slot = p->stmts[stmt].slot;
-        const update_assignment_t *step = &u.assignments[stmt];
-        endpoint_t store = copy(s, p->regs[slot].type, step->snapshot, s->registers[slot],
-                                 "store", (unsigned)slot, next, false);
+        unsigned slot = u.order[i]->as.assign.reg;
+        const update_assignment_t *step = &u.assignments[i];
+        endpoint_t store = copy(s, p->registers[slot].type, step->snapshot, s->registers[slot],
+                                 "store", slot, next, false);
         next = gate(s, step->selected, "gate", store, next);
     }
     /* In reverse source order, discard selected writes already shadowed by
      * a later selected write to the same destination. */
     for (size_t i = 0; i < u.count; ++i) {
-        int stmt = u.order[i], slot = p->stmts[stmt].slot;
-        if (!(u.repeated & (UINT32_C(1) << slot)))
+        unsigned slot = u.order[i]->as.assign.reg;
+        if (!u.repeated[slot])
             continue;
         if (!seen[slot])
-            seen[slot] = local(s, name(s, "seen", 0), RTL_BOOL, 0);
-        const char *selected = u.assignments[stmt].selected;
-        endpoint_t clear = copy(s, RTL_BOOL, s->zero, selected, "value", 0, next, false);
-        endpoint_t mark = copy(s, RTL_BOOL, s->one, seen[slot], "value", 0, next, false);
+            seen[slot] = local(s, name(s, "seen", 0), FLOW_TYPE_BOOL, 0);
+        const char *selected = u.assignments[i].selected;
+        endpoint_t clear = copy(s, FLOW_TYPE_BOOL, s->zero, selected, "value", 0, next, false);
+        endpoint_t mark = copy(s, FLOW_TYPE_BOOL, s->one, seen[slot], "value", 0, next, false);
         endpoint_t dedup = gate(s, seen[slot], "gate", clear, mark);
         next = gate(s, selected, "gate", dedup, next);
     }
-    for (unsigned slot = 0; slot < p->reg_count; ++slot)
+    for (size_t slot = 0; slot < registers; ++slot)
         if (seen[slot])
-            next = copy(s, RTL_BOOL, s->zero, seen[slot], "value", 0, next, false);
-    next = sample_update(s, &u, id, next, fail);
+            next = copy(s, FLOW_TYPE_BOOL, s->zero, seen[slot], "value", 0, next, false);
+    next = sample_update(s, &u, chain, next, fail);
     for (size_t i = u.count; i-- > 0;)
-        next = copy(s, RTL_BOOL, s->zero, u.assignments[u.order[i]].selected, "value", 0,
-                    next, false);
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, u.assignments[i].selected, "value", 0, next,
+                    false);
     return next;
 }
 
@@ -584,9 +661,9 @@ static endpoint_t update(native_graph_t *s, int id, endpoint_t next, endpoint_t 
 static endpoint_t time_due(native_graph_t *s, unsigned slot, endpoint_t next)
 {
     const timer_storage_t *timer = &s->timers[slot];
-    const char *high = local(s, name(s, "time_gap_high", slot), RTL_TIME, 0);
-    const char *low = local(s, name(s, "time_gap_low", slot), RTL_TIME, 0);
-    endpoint_t due = copy(s, RTL_BOOL, s->one, timer->ready, "timer_due_set", slot, next, false);
+    const char *high = local(s, name(s, "time_gap_high", slot), FLOW_TYPE_TIME, 0);
+    const char *low = local(s, name(s, "time_gap_low", slot), FLOW_TYPE_TIME, 0);
+    endpoint_t due = copy(s, FLOW_TYPE_BOOL, s->one, timer->ready, "timer_due_set", slot, next, false);
     endpoint_t compare = time_test(s, TEST_AT_MOST, high, low, due, next);
     compare = time_math(s, MATH_SUBTRACT, timer->elapsed_low, timer->deadline_low, low, compare);
     return time_math(s, MATH_SUBTRACT, timer->deadline_high, timer->elapsed_high, high, compare);
@@ -597,7 +674,7 @@ static endpoint_t time_on_grid(native_graph_t *s, const char *value, endpoint_t 
 {
     /* Adding the coarse unit rounds a smaller value to the 2^-28 ms grid.
      * Larger binary32 values are already on that grid. */
-    const char *rounded = local(s, name(s, "time_grid_check", 0), RTL_TIME, 0);
+    const char *rounded = local(s, name(s, "time_grid_check", 0), FLOW_TYPE_TIME, 0);
     endpoint_t exact = time_test(s, TEST_EQUAL, value, rounded, yes, no);
     exact = time_math(s, MATH_SUBTRACT, rounded, s->time.quantizer, rounded, exact);
     exact = time_math(s, MATH_ADD, value, s->time.quantizer, rounded, exact);
@@ -614,126 +691,133 @@ static endpoint_t time_split(native_graph_t *s, const char *value, const char *h
     return time_math(s, MATH_ADD, value, s->time.limit, high, next);
 }
 
-static endpoint_t timer_action(native_graph_t *s, const flow_rtl_stmt_t *stmt, endpoint_t next,
+static endpoint_t timer_action(native_graph_t *s, const flow_action_t *action, endpoint_t next,
                                 endpoint_t fail)
 {
-    unsigned slot = (unsigned)stmt->slot;
-    const flow_rtl_timer_t *timer = &s->rtl->timers[slot];
+    bool arm = action->kind == FLOW_ACTION_ARM;
+    unsigned slot = arm ? action->as.arm.timer : action->as.timer;
+    const flow_timer_slot_t *timer = &s->b->timers[slot];
     const timer_storage_t *storage = &s->timers[slot];
-    bool arm = stmt->op == RTL_ARM;
-    if (arm && timer->kind == FLOW_TIMER_TIME)
+    if (arm && timer->clock == FLOW_CLOCK_ACTIVITY)
         next = time_due(s, slot, next);
-    next = copy(s, RTL_BOOL, arm ? s->one : s->zero, storage->pending, "timer_pending",
+    next = copy(s, FLOW_TYPE_BOOL, arm ? s->one : s->zero, storage->pending, "timer_pending",
                 slot, next, false);
     if (storage->ready) {
-        next = copy(s, RTL_BOOL, s->zero, storage->ready, "timer_due_clear", slot, next, false);
-        if (arm && timer->kind == FLOW_TIMER_FRAMES)
-            next = copy(s, RTL_BOOL, s->one, storage->first, "timer_first", slot, next, false);
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, storage->ready, "timer_due_clear", slot, next, false);
+        if (arm && timer->clock == FLOW_CLOCK_FRAMES)
+            next = copy(s, FLOW_TYPE_BOOL, s->one, storage->first, "timer_first", slot, next, false);
     }
     if (arm)
-        for (size_t i = timer->count; i-- > 0;) {
+        for (size_t i = timer->capture_count; i-- > 0;) {
             unsigned temp = timer->captures[i];
             next = copy(s, s->temp_types[temp], s->temps[temp], storage->captures[i],
                         "timer_capture", slot, next, false);
         }
     /* Replacing a pending registration cannot revive its frozen eligibility. */
-    next = copy(s, RTL_BOOL, s->zero, storage->eligible, "timer_invalidate", slot, next, false);
-    if (!arm || timer->kind != FLOW_TIMER_TIME)
+    next = copy(s, FLOW_TYPE_BOOL, s->zero, storage->eligible, "timer_invalidate", slot, next, false);
+    if (!arm || timer->clock != FLOW_CLOCK_ACTIVITY)
         return next;
 
-    const char *duration = local(s, name(s, "timer_duration", slot), RTL_TIME, 0);
-    next = copy(s, RTL_TIME, s->time.low, storage->elapsed_low, "timer_elapsed_low",
+    const char *duration = local(s, name(s, "timer_duration", slot), FLOW_TYPE_TIME, 0);
+    next = copy(s, FLOW_TYPE_TIME, s->time.low, storage->elapsed_low, "timer_elapsed_low",
                 slot, next, false);
-    next = copy(s, RTL_TIME, s->time.high, storage->elapsed_high, "timer_elapsed_high",
+    next = copy(s, FLOW_TYPE_TIME, s->time.high, storage->elapsed_high, "timer_elapsed_high",
                 slot, next, false);
     next = time_split(s, duration, storage->deadline_high, storage->deadline_low, next);
     next = time_on_grid(s, duration, next, fail);
     next = time_test(s, TEST_AT_MOST, duration, s->time.limit, next, fail);
     next = time_test(s, TEST_AT_MOST, s->time.zero, duration, next, fail);
-    return value_into(s, stmt->expr, duration, "timer_duration_value", slot, next, fail);
+    return value_into(s, action->as.arm.duration, duration, "timer_duration_value", slot, next,
+                      fail);
 }
 
-static endpoint_t body(native_graph_t *s, int id, endpoint_t next, endpoint_t finish,
-                       endpoint_t fail, endpoint_t transfer)
+static endpoint_t body(native_graph_t *s, flow_actions_t chain, endpoint_t next,
+                       endpoint_t finish, endpoint_t fail, endpoint_t transfer)
 {
-    if (id < 0 || s->failed)
+    if (!chain.count || s->failed)
         return next;
-    const flow_rtl_stmt_t *a = &s->rtl->stmts[id];
-    if (a->op == RTL_RETURN)
+    const flow_action_t *a = chain.items[0];
+    if (a->kind == FLOW_ACTION_RETURN)
         return finish;
-    next = body(s, a->next, next, finish, fail, transfer);
-    switch (a->op) {
-    case RTL_BIND:
-        return value_into(s, a->expr, s->temps[a->slot], "capture",
-                          FLOW_IR_REGS + (unsigned)a->slot, next, fail);
-    case RTL_ASSIGN: {
-        flow_rtl_type_t t = s->rtl->regs[a->slot].type;
+    next = body(s, rest(chain), next, finish, fail, transfer);
+    switch (a->kind) {
+    case FLOW_ACTION_LET:
+        return value_into(s, a->as.let.value, s->temps[a->as.let.slot], "capture",
+                          LET_NAME_BASE + a->as.let.slot, next, fail);
+    case FLOW_ACTION_ASSIGN: {
+        unsigned slot = a->as.assign.reg;
+        flow_type_t t = s->b->registers[slot].type;
         const char *tmp = local(s, name(s, "snapshot", 0), t, 0);
-        endpoint_t store = copy(s, t, tmp, s->registers[a->slot], "store", (unsigned)a->slot,
-                                 next, false);
-        return value_into(s, a->expr, tmp, "capture", (unsigned)a->slot, store, fail);
+        endpoint_t store = copy(s, t, tmp, s->registers[slot], "store", slot, next, false);
+        return value_into(s, a->as.assign.value, tmp, "capture", slot, store, fail);
     }
-    case RTL_UPDATE:
-        return update(s, a->body, next, fail);
-    case RTL_IF: {
-        endpoint_t yes = body(s, a->body, next, finish, fail, transfer);
-        endpoint_t no = body(s, a->alternative, next, finish, fail, transfer);
-        return test(s, a->expr, "test", yes, no, fail);
+    case FLOW_ACTION_UPDATE:
+        return update(s, a->as.update, next, fail);
+    case FLOW_ACTION_IF: {
+        endpoint_t yes = body(s, a->as.branch.then, next, finish, fail, transfer);
+        endpoint_t no = body(s, a->as.branch.otherwise, next, finish, fail, transfer);
+        return test(s, a->as.branch.condition, "test", yes, no, fail);
     }
-    case RTL_EMIT:
-        return pulse(s, "emit", (unsigned)a->slot, next, named(s->rtl->outputs[a->slot]));
-    case RTL_ARM:
-    case RTL_CANCEL:
+    case FLOW_ACTION_EMIT:
+        return pulse(s, "emit", a->as.output, next, named(s->b->outputs[a->as.output].name.data));
+    case FLOW_ACTION_ARM:
+    case FLOW_ACTION_CANCEL:
         return timer_action(s, a, next, fail);
-    case RTL_GOTO:
-        return copy(s, RTL_INT, literal(s, RTL_INT, a->slot), s->fsm.new_state,
-                    "next_state", (unsigned)a->slot, transfer, false);
+    case FLOW_ACTION_GOTO: {
+        /* A state is known to the graph by its index plus one. */
+        unsigned state = a->as.state + 1;
+        return copy(s, FLOW_TYPE_INT, literal(s, FLOW_TYPE_INT, (int32_t)state), s->fsm.new_state,
+                    "next_state", state, transfer, false);
+    }
     default:
         s->failed = true; /* Checked before lowering. */
         return fail;
     }
 }
-static endpoint_t handler(native_graph_t *s, int id, endpoint_t next, endpoint_t on_failure)
+static endpoint_t handler(native_graph_t *s, flow_actions_t chain, endpoint_t next,
+                          endpoint_t on_failure)
 {
-    if (id < 0)
+    if (!chain.count)
         return next;
-    endpoint_t fail = copy(s, RTL_BOOL, s->one, s->fault, "error", 0, on_failure, false);
-    return body(s, id, next, next, fail, (endpoint_t){0});
+    endpoint_t fail = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "error", 0, on_failure, false);
+    return body(s, chain, next, next, fail, (endpoint_t){0});
 }
 
-static bool transfers(const flow_rtl_t *p, int id)
+static bool transfers(flow_actions_t chain)
 {
-    for (; id >= 0; id = p->stmts[id].next) {
-        const flow_rtl_stmt_t *stmt = &p->stmts[id];
-        if (stmt->op == RTL_GOTO || (stmt->op == RTL_IF &&
-            (transfers(p, stmt->body) || transfers(p, stmt->alternative))))
+    for (size_t i = 0; i < chain.count; ++i) {
+        const flow_action_t *a = chain.items[i];
+        if (a->kind == FLOW_ACTION_GOTO ||
+            (a->kind == FLOW_ACTION_IF &&
+             (transfers(a->as.branch.then) || transfers(a->as.branch.otherwise))))
             return true;
     }
     return false;
 }
 
-static endpoint_t state_action(native_graph_t *s, unsigned owner, int id, endpoint_t next)
+static endpoint_t state_action(native_graph_t *s, unsigned owner, flow_actions_t chain,
+                               endpoint_t next)
 {
-    if (!owner || !transfers(s->rtl, id))
-        return handler(s, id, next, next);
-    if (s->fsm.count == sizeof(s->fsm.continuations) / sizeof(*s->fsm.continuations)) {
+    if (!owner || !transfers(chain))
+        return handler(s, chain, next, next);
+    if (s->fsm.count == s->fsm.capacity) {
         s->failed = true;
         return next;
     }
     s->fsm.continuations[s->fsm.count++] = next;
-    endpoint_t transfer = copy(s, RTL_INT, literal(s, RTL_INT, (int32_t)s->fsm.count),
+    endpoint_t transfer = copy(s, FLOW_TYPE_INT, literal(s, FLOW_TYPE_INT, (int32_t)s->fsm.count),
                                s->fsm.resume, "resume", 0, s->fsm.entry, false);
-    transfer = copy(s, RTL_INT, literal(s, RTL_INT, (int32_t)owner),
+    transfer = copy(s, FLOW_TYPE_INT, literal(s, FLOW_TYPE_INT, (int32_t)owner),
                     s->fsm.old_state, "previous_state", owner, transfer, false);
-    endpoint_t fail = copy(s, RTL_BOOL, s->one, s->fault, "error", 0, next, false);
-    return body(s, id, next, next, fail, transfer);
+    endpoint_t fail = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "error", 0, next, false);
+    return body(s, chain, next, next, fail, transfer);
 }
 
 static endpoint_t initialize_registers(native_graph_t *s, endpoint_t next)
 {
-    for (unsigned i = (unsigned)s->rtl->reg_count; i-- > 0;) {
-        const flow_rtl_reg_t *r = &s->rtl->regs[i];
-        const char *value = literal(s, r->type, r->initial);
+    for (unsigned i = (unsigned)s->b->register_count; i-- > 0;) {
+        const flow_register_t *r = &s->b->registers[i];
+        const char *value = literal(s, r->type, r->initial[0]);
         next = copy(s, r->type, value, s->registers[i], "store", i, next, false);
     }
     return next;
@@ -741,10 +825,10 @@ static endpoint_t initialize_registers(native_graph_t *s, endpoint_t next)
 
 static endpoint_t input_handlers(native_graph_t *s, const char *const pending[], endpoint_t next)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     for (unsigned i = (unsigned)p->input_count; i-- > 0;)
-        if ((int)i != p->start && (int)i != p->stop && p->entries[i] >= 0) {
-            endpoint_t action = handler(s, p->entries[i], next, next);
+        if ((int)i != p->start && (int)i != p->stop && entry(s->entries[i]).count) {
+            endpoint_t action = handler(s, entry(s->entries[i]), next, next);
             next = gate(s, pending[i], "gate", action, next);
         }
     return next;
@@ -757,11 +841,11 @@ static endpoint_t admitted(native_graph_t *s, unsigned owner, endpoint_t yes, en
 
 static endpoint_t state_pulses(native_graph_t *s, const char *const pending[], endpoint_t next)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     for (size_t k = p->input_count; k-- > 0;)
-        for (size_t i = p->event_count; i-- > 0;) {
-            const flow_rtl_event_t *event = &p->events[i];
-            if (event->kind != FLOW_EVENT_PULSE || !(event->pulses & (UINT32_C(1) << k)))
+        for (size_t i = s->event_count; i-- > 0;) {
+            const flow_reaction_t *event = s->events[i];
+            if (event->trigger != FLOW_TRIGGER_PULSE || !(event->inputs & (UINT32_C(1) << k)))
                 continue;
             endpoint_t run = state_action(s, event->owner, event->body, next);
             run = admitted(s, event->owner, run, next);
@@ -783,9 +867,9 @@ static endpoint_t message_control(native_graph_t *s, unsigned owner, bool arm, e
 
 static endpoint_t clear_join(native_graph_t *s, unsigned group, endpoint_t next)
 {
-    for (size_t k = s->rtl->input_count; k-- > 0;)
-        if (s->join_bits[group][k])
-            next = copy(s, RTL_BOOL, s->zero, s->join_bits[group][k],
+    for (size_t k = s->b->input_count; k-- > 0;)
+        if (s->join_bits[group * s->b->input_count + k])
+            next = copy(s, FLOW_TYPE_BOOL, s->zero, s->join_bits[group * s->b->input_count + k],
                         "join_clear", group, next, false);
     return next;
 }
@@ -793,19 +877,19 @@ static endpoint_t clear_join(native_graph_t *s, unsigned group, endpoint_t next)
 static endpoint_t clear_events(native_graph_t *s, unsigned owner, endpoint_t next)
 {
     const event_scope_t *scope = &s->scopes[owner];
-    for (size_t i = s->rtl->event_count; i-- > 0;)
-        if (s->rtl->events[i].kind == FLOW_EVENT_ALL && s->rtl->events[i].owner == owner)
+    for (size_t i = s->event_count; i-- > 0;)
+        if (s->events[i]->trigger == FLOW_TRIGGER_ALL && s->events[i]->owner == owner)
             next = clear_join(s, (unsigned)i, next);
-    for (size_t i = s->rtl->event_count; i-- > 0;)
-        if (s->edges[i].ready && s->rtl->events[i].owner == owner)
-            next = copy(s, RTL_BOOL, s->zero, s->edges[i].ready, "edge_clear", 0, next, false);
+    for (size_t i = s->event_count; i-- > 0;)
+        if (s->edges[i].ready && s->events[i]->owner == owner)
+            next = copy(s, FLOW_TYPE_BOOL, s->zero, s->edges[i].ready, "edge_clear", 0, next, false);
     if (scope->wait)
-        next = copy(s, RTL_BOOL, s->zero, scope->message_pending, "message_clear", 0, next, false);
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, scope->message_pending, "message_clear", 0, next, false);
     if (scope->frame_seen)
-        next = copy(s, RTL_BOOL, s->zero, scope->frame_seen, "state_frame_clear", owner,
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, scope->frame_seen, "state_frame_clear", owner,
                     next, false);
     if (owner)
-        next = copy(s, RTL_BOOL, s->zero, scope->admitted, "state_invalidate", owner, next, false);
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, scope->admitted, "state_invalidate", owner, next, false);
     return message_control(s, owner, false, next);
 }
 
@@ -816,20 +900,20 @@ static endpoint_t relay(native_graph_t *s, const char *label)
     return pin(label, "in", 0);
 }
 
-static endpoint_t any_handler(native_graph_t *s, const flow_rtl_event_t *event,
+static endpoint_t any_handler(native_graph_t *s, const flow_reaction_t *event,
                               const char *const pending[], endpoint_t next)
 {
     const char *scope = event->owner ? s->scopes[event->owner].name : "$flow.module";
-    const char *label = qualified(s, "$flow.any_handler.", scope, event->name);
+    const char *label = qualified(s, "$flow.any_handler.", scope, event->name.data);
     if (!label)
         return next;
     endpoint_t action = state_action(s, event->owner, event->body, next);
     endpoint_t matched = relay(s, label);
     link(s, pin(label, "out", 0), action);
     endpoint_t test = next;
-    for (size_t k = s->rtl->input_count; k-- > 0 && !s->failed;)
-        if (event->pulses & (UINT32_C(1) << k)) {
-            const char *member = qualified(s, "$flow.any_input.", label, s->rtl->inputs[k]);
+    for (size_t k = s->b->input_count; k-- > 0 && !s->failed;)
+        if (event->inputs & (UINT32_C(1) << k)) {
+            const char *member = qualified(s, "$flow.any_input.", label, s->b->inputs[k].name.data);
             ++s->serial;
             test = branch_at(s, member, pending[k], matched, test, false);
         }
@@ -841,15 +925,15 @@ static endpoint_t any_handler(native_graph_t *s, const flow_rtl_event_t *event,
 static endpoint_t reception_handlers(native_graph_t *s, const char *const pending[],
                                       endpoint_t next)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     for (size_t owner = p->state_count + 1; owner-- > 0;) {
         const event_scope_t *scope = &s->scopes[owner];
         if (!scope->wait)
             continue;
         endpoint_t run = next;
-        for (size_t i = p->event_count; i-- > 0;) {
-            const flow_rtl_event_t *event = &p->events[i];
-            if (event->kind == FLOW_EVENT_MESSAGE && event->owner == owner) {
+        for (size_t i = s->event_count; i-- > 0;) {
+            const flow_reaction_t *event = s->events[i];
+            if (event->trigger == FLOW_TRIGGER_MESSAGE && event->owner == owner) {
                 endpoint_t action = state_action(s, (unsigned)owner, event->body, run);
                 run = admitted(s, (unsigned)owner, action, run);
             }
@@ -858,23 +942,23 @@ static endpoint_t reception_handlers(native_graph_t *s, const char *const pendin
         run = admitted(s, (unsigned)owner, run, next);
         next = gate(s, scope->message_pending, "message_received", run, next);
     }
-    for (size_t i = p->event_count; i-- > 0;) {
-        const flow_rtl_event_t *event = &p->events[i];
-        if (event->kind == FLOW_EVENT_ANY) {
+    for (size_t i = s->event_count; i-- > 0;) {
+        const flow_reaction_t *event = s->events[i];
+        if (event->trigger == FLOW_TRIGGER_ANY) {
             next = any_handler(s, event, pending, next);
             continue;
         }
-        if (event->kind != FLOW_EVENT_ALL)
+        if (event->trigger != FLOW_TRIGGER_ALL)
             continue;
         endpoint_t complete = state_action(s, event->owner, event->body, next);
         complete = clear_join(s, (unsigned)i, complete);
         for (size_t k = p->input_count; k-- > 0;)
-            if (s->join_bits[i][k])
-                complete = gate(s, s->join_bits[i][k], "join_ready", complete, next);
+            if (s->join_bits[i * s->b->input_count + k])
+                complete = gate(s, s->join_bits[i * s->b->input_count + k], "join_ready", complete, next);
         for (size_t k = p->input_count; k-- > 0;) {
-            const char *bit = s->join_bits[i][k];
+            const char *bit = s->join_bits[i * s->b->input_count + k];
             if (bit) {
-                endpoint_t arrive = copy(s, RTL_BOOL, s->one, bit, "join_arrive",
+                endpoint_t arrive = copy(s, FLOW_TYPE_BOOL, s->one, bit, "join_arrive",
                                           (unsigned)i, complete, false);
                 complete = gate(s, pending[k], "join_input", arrive, complete);
             }
@@ -886,15 +970,15 @@ static endpoint_t reception_handlers(native_graph_t *s, const char *const pendin
 
 static endpoint_t clear_timers(native_graph_t *s, int owner, endpoint_t next)
 {
-    for (size_t i = s->rtl->timer_count; i-- > 0;) {
-        if (owner >= 0 && s->rtl->timers[i].owner != (unsigned)owner)
+    for (size_t i = s->b->timer_count; i-- > 0;) {
+        if (owner >= 0 && s->b->timers[i].owner != (unsigned)owner)
             continue;
-        next = copy(s, RTL_BOOL, s->zero, s->timers[i].eligible, "timer_invalidate",
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, s->timers[i].eligible, "timer_invalidate",
                     (unsigned)i, next, false);
-        next = copy(s, RTL_BOOL, s->zero, s->timers[i].pending, "timer_clear",
+        next = copy(s, FLOW_TYPE_BOOL, s->zero, s->timers[i].pending, "timer_clear",
                     (unsigned)i, next, false);
         if (s->timers[i].ready)
-            next = copy(s, RTL_BOOL, s->zero, s->timers[i].ready, "timer_due_clear",
+            next = copy(s, FLOW_TYPE_BOOL, s->zero, s->timers[i].ready, "timer_due_clear",
                         (unsigned)i, next, false);
     }
     return next;
@@ -902,23 +986,23 @@ static endpoint_t clear_timers(native_graph_t *s, int owner, endpoint_t next)
 
 static endpoint_t dispatch_timers(native_graph_t *s, endpoint_t next)
 {
-    for (size_t i = s->rtl->timer_count; i-- > 0;) {
-        const flow_rtl_timer_t *timer = &s->rtl->timers[i];
+    for (size_t i = s->b->timer_count; i-- > 0;) {
+        const flow_timer_slot_t *timer = &s->b->timers[i];
         const timer_storage_t *storage = &s->timers[i];
         endpoint_t run = state_action(s, timer->owner, timer->body, next);
-        for (size_t j = timer->count; j-- > 0;) {
+        for (size_t j = timer->capture_count; j-- > 0;) {
             unsigned temp = timer->captures[j];
             run = copy(s, s->temp_types[temp], storage->captures[j], s->temps[temp],
                        "timer_restore", (unsigned)i, run, false);
         }
-        run = copy(s, RTL_BOOL, s->zero, storage->pending, "timer_consume", (unsigned)i, run, false);
+        run = copy(s, FLOW_TYPE_BOOL, s->zero, storage->pending, "timer_consume", (unsigned)i, run, false);
         if (storage->ready)
-            run = copy(s, RTL_BOOL, s->zero, storage->ready, "timer_due_clear", (unsigned)i, run,
+            run = copy(s, FLOW_TYPE_BOOL, s->zero, storage->ready, "timer_due_clear", (unsigned)i, run,
                        false);
         next = gate(s, storage->eligible, "timer_due", run, next);
     }
-    for (size_t i = s->rtl->timer_count; i-- > 0;)
-        next = copy(s, RTL_BOOL, s->timers[i].ready ? s->timers[i].ready : s->timers[i].pending,
+    for (size_t i = s->b->timer_count; i-- > 0;)
+        next = copy(s, FLOW_TYPE_BOOL, s->timers[i].ready ? s->timers[i].ready : s->timers[i].pending,
                     s->timers[i].eligible,
                     "timer_freeze", (unsigned)i, next, false);
     return next;
@@ -931,17 +1015,17 @@ typedef struct visit_pump {
 static visit_pump_t create_pump(native_graph_t *s)
 {
     visit_pump_t v = {.block = "$flow.visit_pump",
-                      .arming = local(s, "$flow.visit_arming", RTL_BOOL, 0),
-                      .ran = local(s, "$flow.visit_ran", RTL_BOOL, 0)};
+                      .arming = local(s, "$flow.visit_arming", FLOW_TYPE_BOOL, 0),
+                      .ran = local(s, "$flow.visit_ran", FLOW_TYPE_BOOL, 0)};
     ++s->serial;
     yyjson_mut_val *ports = native(s, v.block, "Keep Active", "Reset", true);
     decl(s, ports, "in", "In 1");
     decl(s, ports, "out", "Out Reset");
     decl(s, ports, "out", "Out 1");
     yyjson_mut_val *setting = decl(s, ports, "setting", "One at a time ?");
-    type(s, setting, RTL_BOOL);
+    type(s, setting, FLOW_TYPE_BOOL);
     yyjson_mut_val *state = decl(s, ports, "local", "");
-    type(s, state, RTL_INT);
+    type(s, state, FLOW_TYPE_INT);
     s->failed |= !yyjson_mut_obj_add_val(s->doc, setting, "value", yyjson_mut_false(s->doc)) ||
                  !yyjson_mut_obj_add_int(s->doc, state, "value", 0);
     return v;
@@ -950,21 +1034,21 @@ static visit_pump_t create_pump(native_graph_t *s)
 static endpoint_t finish_visit(native_graph_t *s, visit_pump_t pump)
 {
     endpoint_t finished = {0};
-    endpoint_t reset = copy(s, RTL_BOOL, s->zero, pump.ran, "visit_reset", 0,
+    endpoint_t reset = copy(s, FLOW_TYPE_BOOL, s->zero, pump.ran, "visit_reset", 0,
                             pin(pump.block, "in", 0), false);
     endpoint_t next = gate(s, pump.ran, "visit_idle", reset, finished);
-    endpoint_t retain = copy(s, RTL_BOOL, s->zero, pump.ran, "visit_retain", 0, finished, false);
-    endpoint_t arm = copy(s, RTL_BOOL, s->one, pump.arming, "visit_arm", 0,
+    endpoint_t retain = copy(s, FLOW_TYPE_BOOL, s->zero, pump.ran, "visit_retain", 0, finished, false);
+    endpoint_t arm = copy(s, FLOW_TYPE_BOOL, s->one, pump.arming, "visit_arm", 0,
                           pin(pump.block, "in", 1), false);
     endpoint_t pending = gate(s, pump.ran, "visit_pending", retain, arm);
-    if (s->rtl->frame_handler)
+    if (s->b->uses.frame_handler)
         next = gate(s, "$flow.active", "visit_frame_handler", pending, next);
     if (s->scopes[0].edge_tick)
         next = gate(s, "$flow.active", "visit_edge", pending, next);
-    for (size_t i = s->rtl->state_count; i > 0; --i)
+    for (size_t i = s->b->state_count; i > 0; --i)
         if (s->scopes[i].frame_seen || s->scopes[i].edge_tick)
             next = gate(s, s->scopes[i].active, "visit_state_frame", pending, next);
-    for (size_t i = s->rtl->timer_count; i-- > 0;)
+    for (size_t i = s->b->timer_count; i-- > 0;)
         next = gate(s, s->timers[i].pending, "visit_requested", pending, next);
     return next;
 }
@@ -1011,34 +1095,34 @@ static endpoint_t edge_baseline(native_graph_t *s, unsigned owner, endpoint_t ne
     const event_scope_t *scope = &s->scopes[owner];
     if (!scope->edge_tick)
         return next;
-    next = copy_between(s, RTL_INT, frame_tick(s), named(scope->edge_tick), "edge_baseline_tick",
+    next = copy_between(s, FLOW_TYPE_INT, frame_tick(s), named(scope->edge_tick), "edge_baseline_tick",
                         owner, next, false);
-    for (size_t i = s->rtl->event_count; i-- > 0;)
-        if (s->edges[i].ready && s->rtl->events[i].owner == owner)
-            next = value_into(s, s->rtl->events[i].sample, s->edges[i].previous,
+    for (size_t i = s->event_count; i-- > 0;)
+        if (s->edges[i].ready && s->events[i]->owner == owner)
+            next = value_into(s, s->events[i]->sample, s->edges[i].previous,
                               "edge_baseline_value", (unsigned)i, next, s->fsm.fail);
     return next;
 }
 
 static endpoint_t sample_edge(native_graph_t *s, size_t index, endpoint_t next)
 {
-    const flow_rtl_event_t *event = &s->rtl->events[index];
+    const flow_reaction_t *event = s->events[index];
     const edge_storage_t *edge = &s->edges[index];
-    flow_rtl_type_t t = s->rtl->exprs[event->sample].type;
-    endpoint_t fail = copy(s, RTL_BOOL, s->one, s->fault, "edge_fault", 0, next, false);
+    flow_type_t t = event->sample->type;
+    endpoint_t fail = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "edge_fault", 0, next, false);
     endpoint_t commit = copy(s, t, edge->sample, edge->previous, "edge_previous",
                              (unsigned)index, next, false);
-    endpoint_t hit = copy(s, RTL_BOOL, s->one, edge->ready, "edge_hit",
+    endpoint_t hit = copy(s, FLOW_TYPE_BOOL, s->one, edge->ready, "edge_hit",
                           (unsigned)index, commit, false);
     endpoint_t detect;
-    if (t == RTL_INT) {
+    if (t == FLOW_TYPE_INT) {
         detect = int_match(s, named(edge->sample), edge->previous, commit, hit);
-    } else if (t == RTL_TIME) {
+    } else if (t == FLOW_TYPE_TIME) {
         detect = time_test(s, TEST_EQUAL, edge->sample, edge->previous, commit, hit);
     } else {
-        endpoint_t rising = event->kind == FLOW_EVENT_FALL
+        endpoint_t rising = event->trigger == FLOW_TRIGGER_FALL
             ? commit : gate(s, edge->sample, "edge_rising", hit, commit);
-        endpoint_t falling = event->kind == FLOW_EVENT_RISE
+        endpoint_t falling = event->trigger == FLOW_TRIGGER_RISE
             ? commit : gate(s, edge->sample, "edge_falling", commit, hit);
         detect = gate(s, edge->previous, "edge_was_set", falling, rising);
     }
@@ -1048,11 +1132,11 @@ static endpoint_t sample_edge(native_graph_t *s, size_t index, endpoint_t next)
 
 static endpoint_t edge_handlers(native_graph_t *s, endpoint_t next)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     /* Complete every sample before any handler can change a register or scope. */
-    for (size_t i = p->event_count; i-- > 0;)
+    for (size_t i = s->event_count; i-- > 0;)
         if (s->edges[i].ready) {
-            const flow_rtl_event_t *event = &p->events[i];
+            const flow_reaction_t *event = s->events[i];
             endpoint_t run = state_action(s, event->owner, event->body, next);
             run = admitted(s, event->owner, run, next);
             next = gate(s, s->edges[i].ready, "edge_dispatch", run, next);
@@ -1062,11 +1146,11 @@ static endpoint_t edge_handlers(native_graph_t *s, endpoint_t next)
         if (!scope->edge_tick)
             continue;
         endpoint_t sample = next;
-        for (size_t i = p->event_count; i-- > 0;)
-            if (s->edges[i].ready && p->events[i].owner == owner)
+        for (size_t i = s->event_count; i-- > 0;)
+            if (s->edges[i].ready && s->events[i]->owner == owner)
                 sample = sample_edge(s, i, sample);
         /* A failed expression consumes this frame but retains its old value. */
-        sample = copy_between(s, RTL_INT, frame_tick(s), named(scope->edge_tick),
+        sample = copy_between(s, FLOW_TYPE_INT, frame_tick(s), named(scope->edge_tick),
                               "edge_sample_tick", (unsigned)owner, sample, false);
         sample = int_match(s, frame_tick(s), scope->edge_tick, next, sample);
         next = admitted(s, (unsigned)owner, sample, next);
@@ -1076,17 +1160,16 @@ static endpoint_t edge_handlers(native_graph_t *s, endpoint_t next)
 
 static endpoint_t state_frames(native_graph_t *s, endpoint_t next)
 {
-    const flow_rtl_t *p = s->rtl;
     endpoint_t tick = frame_tick(s);
-    for (size_t i = p->event_count; i-- > 0;) {
-        const flow_rtl_event_t *event = &p->events[i];
-        if (event->kind != FLOW_EVENT_FRAME)
+    for (size_t i = s->event_count; i-- > 0;) {
+        const flow_reaction_t *event = s->events[i];
+        if (event->trigger != FLOW_TRIGGER_FRAME)
             continue;
         const event_scope_t *scope = &s->scopes[event->owner];
         endpoint_t run = state_action(s, event->owner, event->body, next);
-        run = copy(s, RTL_BOOL, s->one, scope->frame_seen, "state_frame_seen", event->owner,
+        run = copy(s, FLOW_TYPE_BOOL, s->one, scope->frame_seen, "state_frame_seen", event->owner,
                    run, false);
-        run = copy_between(s, RTL_INT, tick, named(scope->frame_last), "state_frame_save",
+        run = copy_between(s, FLOW_TYPE_INT, tick, named(scope->frame_last), "state_frame_save",
                            event->owner, run, false);
         endpoint_t same = int_match(s, tick, scope->frame_last, next, run);
         run = gate(s, scope->frame_seen, "state_frame_known", same, run);
@@ -1112,11 +1195,11 @@ static endpoint_t advance_time(native_graph_t *s, unsigned slot, endpoint_t next
 
 static endpoint_t advance_timers(native_graph_t *s, endpoint_t next)
 {
-    for (size_t i = s->rtl->timer_count; i-- > 0;) {
+    for (size_t i = s->b->timer_count; i-- > 0;) {
         const timer_storage_t *timer = &s->timers[i];
         if (!timer->ready)
             continue;
-        if (s->rtl->timers[i].kind == FLOW_TIMER_TIME) {
+        if (s->b->timers[i].clock == FLOW_CLOCK_ACTIVITY) {
             endpoint_t advance = advance_time(s, (unsigned)i, next);
             advance = gate(s, timer->ready, "timer_already_due", next, advance);
             next = gate(s, timer->pending, "timer_counting", advance, next);
@@ -1129,15 +1212,15 @@ static endpoint_t advance_timers(native_graph_t *s, endpoint_t next)
         decl(s, ports, "out", "Loop Out");
         /* The reset execution counts the first *subsequent* frame. With
          * start=1 and limit=N-1 the counter never exceeds INT32_MAX. */
-        field_value(s, ports, "in", "Count", "int", s->rtl->timers[i].frames - 1);
+        field_value(s, ports, "in", "Count", "int", s->b->timers[i].frames - 1);
         field_value(s, ports, "in", "Start Index", "int", 1);
         field_value(s, ports, "in", "Step", "int", 1);
         field_value(s, ports, "out", "Value", "int", 0);
-        endpoint_t due = copy(s, RTL_BOOL, s->one, timer->ready, "timer_due_set",
+        endpoint_t due = copy(s, FLOW_TYPE_BOOL, s->one, timer->ready, "timer_due_set",
                                (unsigned)i, next, false);
         link(s, pin(counter, "out", 0), due);
         link(s, pin(counter, "out", 1), next);
-        endpoint_t reset = copy(s, RTL_BOOL, s->zero, timer->first, "timer_first",
+        endpoint_t reset = copy(s, FLOW_TYPE_BOOL, s->zero, timer->first, "timer_first",
                                  (unsigned)i, pin(counter, "in", 0), false);
         endpoint_t advance = gate(s, timer->first, "timer_initial_step", reset,
                                    pin(counter, "in", 1));
@@ -1150,14 +1233,14 @@ static endpoint_t advance_timers(native_graph_t *s, endpoint_t next)
 static endpoint_t sample_delta(native_graph_t *s, endpoint_t next)
 {
     const char *sample = name(s, "time_sample", 0);
-    const char *raw = local(s, name(s, "time_delta", 0), RTL_TIME, 0);
+    const char *raw = local(s, name(s, "time_delta", 0), FLOW_TYPE_TIME, 0);
     const char *max = time_local(s, name(s, "time_max", 0), FLT_MAX);
     yyjson_mut_val *ports = native(s, sample, "Get Delta Time", "In", false);
     decl(s, ports, "out", "Out");
     typed_field(s, ports, "out", "Delta Time", "Time");
     link(s, pin(sample, "pout", 0), named(raw));
-    endpoint_t invalid = copy(s, RTL_BOOL, s->one, s->fault, "time_fault", 0, next, false);
-    endpoint_t saturated = copy(s, RTL_TIME, s->time.limit, s->time.high,
+    endpoint_t invalid = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "time_fault", 0, next, false);
+    endpoint_t saturated = copy(s, FLOW_TYPE_TIME, s->time.limit, s->time.high,
                                 "time_delta_clamp", 0, next, false);
     endpoint_t split = time_split(s, raw, s->time.high, s->time.low, next);
     split = time_on_grid(s, raw, split, invalid);
@@ -1193,18 +1276,18 @@ static endpoint_t observe_frame(native_graph_t *s, const char *fresh_tick, const
     link(s, named(target), pin(clock, "target", 0));
 
     endpoint_t tick = pin(clock, "local", 0);
-    const char *last = s->clock_last ? s->clock_last : local(s, "$flow.clock.last", RTL_INT, 0);
-    const char *seen = s->clock_seen ? s->clock_seen : local(s, "$flow.clock.seen", RTL_BOOL, 0);
+    const char *last = s->clock_last ? s->clock_last : local(s, "$flow.clock.last", FLOW_TYPE_INT, 0);
+    const char *seen = s->clock_seen ? s->clock_seen : local(s, "$flow.clock.seen", FLOW_TYPE_BOOL, 0);
     endpoint_t fresh;
     if (s->clock_last) {
         fresh = s->time.clock ? sample_delta(s, work) : work;
-        fresh = copy(s, RTL_BOOL, s->one, fresh_tick, "frame_fresh", 0, fresh, false);
+        fresh = copy(s, FLOW_TYPE_BOOL, s->one, fresh_tick, "frame_fresh", 0, fresh, false);
     } else {
         endpoint_t step = advance_timers(s, work);
         fresh = gate(s, start, "frame_started", work, step);
-        fresh = copy(s, RTL_BOOL, s->one, fresh_tick, "frame_fresh", 0, fresh, false);
-        fresh = copy(s, RTL_BOOL, s->one, seen, "frame_seen", 0, fresh, false);
-        fresh = copy_between(s, RTL_INT, tick, named(last), "frame_save", 0, fresh, false);
+        fresh = copy(s, FLOW_TYPE_BOOL, s->one, fresh_tick, "frame_fresh", 0, fresh, false);
+        fresh = copy(s, FLOW_TYPE_BOOL, s->one, seen, "frame_seen", 0, fresh, false);
+        fresh = copy_between(s, FLOW_TYPE_INT, tick, named(last), "frame_save", 0, fresh, false);
     }
 
     const char *compare = name(s, "frame_compare", 0);
@@ -1228,8 +1311,8 @@ static endpoint_t commit_frame(native_graph_t *s, const char *fresh_tick, const 
 {
     endpoint_t advance = advance_timers(s, work);
     advance = gate(s, start, "frame_started", work, advance);
-    advance = copy(s, RTL_BOOL, s->one, s->clock_seen, "frame_seen", 0, advance, false);
-    advance = copy_between(s, RTL_INT, frame_tick(s), named(s->clock_last),
+    advance = copy(s, FLOW_TYPE_BOOL, s->one, s->clock_seen, "frame_seen", 0, advance, false);
+    advance = copy_between(s, FLOW_TYPE_INT, frame_tick(s), named(s->clock_last),
                            "frame_save", 0, advance, false);
     return gate(s, fresh_tick, "time_fresh", advance, work);
 }
@@ -1238,52 +1321,52 @@ static endpoint_t enter_state(native_graph_t *s, unsigned owner, endpoint_t next
 {
     next = message_control(s, owner, true, next);
     next = edge_baseline(s, owner, next);
-    next = handler(s, s->rtl->states[owner - 1].enter, next, s->fsm.fail);
-    return copy(s, RTL_BOOL, s->one, s->scopes[owner].active, "state_enter", owner,
+    next = handler(s, hook(s, s->b->states[owner - 1].enter), next, s->fsm.fail);
+    return copy(s, FLOW_TYPE_BOOL, s->one, s->scopes[owner].active, "state_enter", owner,
                 next, false);
 }
 
 static endpoint_t exit_state(native_graph_t *s, unsigned owner, endpoint_t next)
 {
-    next = handler(s, s->rtl->states[owner - 1].exit, next, s->fsm.fail);
-    return copy(s, RTL_BOOL, s->zero, s->scopes[owner].active, "state_exit", owner,
+    next = handler(s, hook(s, s->b->states[owner - 1].exit), next, s->fsm.fail);
+    return copy(s, FLOW_TYPE_BOOL, s->zero, s->scopes[owner].active, "state_exit", owner,
                 next, false);
 }
 
 static endpoint_t clear_module(native_graph_t *s, endpoint_t next)
 {
     next = clear_timers(s, -1, next);
-    for (size_t i = s->rtl->state_count + 1; i-- > 0;)
+    for (size_t i = s->b->state_count + 1; i-- > 0;)
         next = clear_events(s, (unsigned)i, next);
-    return copy(s, RTL_BOOL, s->zero, "$flow.active", "active", 0, next, false);
+    return copy(s, FLOW_TYPE_BOOL, s->zero, "$flow.active", "active", 0, next, false);
 }
 
 static void fsm_connect(native_graph_t *s, endpoint_t done)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     endpoint_t fail = done;
     for (size_t i = p->state_count; i > 0; --i)
-        fail = copy(s, RTL_BOOL, s->zero, s->scopes[i].active, "state_close", (unsigned)i,
+        fail = copy(s, FLOW_TYPE_BOOL, s->zero, s->scopes[i].active, "state_close", (unsigned)i,
                     fail, false);
     fail = clear_module(s, fail);
-    fail = copy(s, RTL_BOOL, s->one, s->fault, "state_fault", 0, fail, false);
+    fail = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "state_fault", 0, fail, false);
     link(s, pin(s->fsm.fail.name, "out", 0), fail);
     if (!s->fsm.count)
         return;
     endpoint_t next = s->fsm.fail;
     for (size_t i = s->fsm.count; i-- > 0;)
-        next = int_match(s, named(s->fsm.resume), literal(s, RTL_INT, (int32_t)i + 1),
+        next = int_match(s, named(s->fsm.resume), literal(s, FLOW_TYPE_INT, (int32_t)i + 1),
                          s->fsm.continuations[i], next);
 
     endpoint_t enter = s->fsm.fail;
     for (size_t i = p->state_count; i > 0; --i) {
-        const char *state = literal(s, RTL_INT, (int32_t)i);
+        const char *state = literal(s, FLOW_TYPE_INT, (int32_t)i);
         endpoint_t selected = enter_state(s, (unsigned)i, next);
         enter = int_match(s, named(s->fsm.new_state), state, selected, enter);
     }
     endpoint_t exit = s->fsm.fail;
     for (size_t i = p->state_count; i > 0; --i) {
-        const char *state = literal(s, RTL_INT, (int32_t)i);
+        const char *state = literal(s, FLOW_TYPE_INT, (int32_t)i);
         endpoint_t selected = exit_state(s, (unsigned)i, enter);
         selected = clear_timers(s, (int)i, selected);
         selected = clear_events(s, (unsigned)i, selected);
@@ -1295,16 +1378,16 @@ static void fsm_connect(native_graph_t *s, endpoint_t done)
 static endpoint_t fsm_lifecycle(native_graph_t *s, const char *const pending[], endpoint_t work,
                                 endpoint_t done)
 {
-    const flow_rtl_t *p = s->rtl;
+    const flow_behavior_t *p = s->b;
     const char *active = "$flow.active";
-    endpoint_t start = copy(s, RTL_BOOL, s->one, active, "active", 0, work, false);
+    endpoint_t start = copy(s, FLOW_TYPE_BOOL, s->one, active, "active", 0, work, false);
     start = message_control(s, 0, true, start);
     start = edge_baseline(s, 0, start);
     for (size_t i = p->machine_count; i-- > 0;)
         start = enter_state(s, p->machines[i].initial, start);
-    start = handler(s, p->entries[FLOW_IR_START_ENTRY], start, s->fsm.fail);
+    start = handler(s, entry(s->on_start), start, s->fsm.fail);
     start = initialize_registers(s, start);
-    endpoint_t stop = handler(s, p->entries[FLOW_IR_STOP_ENTRY], done, done);
+    endpoint_t stop = handler(s, entry(s->on_stop), done, done);
 
     endpoint_t restart = gate(s, pending[p->stop], "lifecycle_exit", stop, start);
     for (size_t i = p->state_count; i > 0; --i) {
@@ -1320,23 +1403,25 @@ static endpoint_t fsm_lifecycle(native_graph_t *s, const char *const pending[], 
 
 static void dispatch(native_graph_t *s)
 {
-    const flow_rtl_t *p = s->rtl;
-    bool clocked = flow_native_scalar_needs_frame(p);
+    const flow_behavior_t *p = s->b;
+    flow_native_needs_t needs;
+    flow_native_scalar_needs(p, &needs);
+    bool clocked = needs.frame;
     bool needs_pump = p->timer_count || clocked;
-    const char *pending[FLOW_IR_PORTS];
+    const char **pending = flow_arena_alloc(&s->arena, (p->input_count + 1) * sizeof(*pending));
     endpoint_t done = {0};
+    if (!pending) {
+        s->failed = true;
+        return;
+    }
     visit_pump_t pump = {0};
-    if (p->machine_count || p->edges)
+    if (p->machine_count || p->uses.edges)
         s->fsm.fail = relay(s, p->machine_count ? "$flow.fsm.failure" : "$flow.edge.failure");
-    if (p->machine_count) {
-        for (size_t i = 0; i < p->stmt_count; ++i)
-            if (p->stmts[i].op == RTL_GOTO) {
-                s->fsm.entry = relay(s, "$flow.fsm.transition");
-                s->fsm.old_state = local(s, "$flow.fsm.previous", RTL_INT, 0);
-                s->fsm.new_state = local(s, "$flow.fsm.requested", RTL_INT, 0);
-                s->fsm.resume = local(s, "$flow.fsm.resume", RTL_INT, 0);
-                break;
-            }
+    if (p->machine_count && s->transfers) {
+        s->fsm.entry = relay(s, "$flow.fsm.transition");
+        s->fsm.old_state = local(s, "$flow.fsm.previous", FLOW_TYPE_INT, 0);
+        s->fsm.new_state = local(s, "$flow.fsm.requested", FLOW_TYPE_INT, 0);
+        s->fsm.resume = local(s, "$flow.fsm.resume", FLOW_TYPE_INT, 0);
     }
     if (needs_pump) {
         pump = create_pump(s);
@@ -1344,23 +1429,23 @@ static void dispatch(native_graph_t *s)
     }
     for (size_t i = p->state_count + 1; i-- > 0;)
         if (s->scopes[i].wait)
-            done = copy(s, RTL_BOOL, s->zero, s->scopes[i].message_pending, "message_clear",
+            done = copy(s, FLOW_TYPE_BOOL, s->zero, s->scopes[i].message_pending, "message_clear",
                         0, done, false);
-    for (size_t i = p->event_count; i-- > 0;)
+    for (size_t i = s->event_count; i-- > 0;)
         if (s->edges[i].ready)
-            done = copy(s, RTL_BOOL, s->zero, s->edges[i].ready, "edge_clear", 0, done, false);
+            done = copy(s, FLOW_TYPE_BOOL, s->zero, s->edges[i].ready, "edge_clear", 0, done, false);
     for (unsigned i = 0; i < p->input_count; ++i) {
-        pending[i] = local(s, name(s, "pending", i), RTL_BOOL, 0);
-        done = copy(s, RTL_BOOL, s->zero, pending[i], "clear", i, done, false);
+        pending[i] = local(s, name(s, "pending", i), FLOW_TYPE_BOOL, 0);
+        done = copy(s, FLOW_TYPE_BOOL, s->zero, pending[i], "clear", i, done, false);
     }
     endpoint_t callbacks = p->timer_count ? dispatch_timers(s, done) : done;
     const char *fresh_tick = NULL;
     if (clocked) {
-        fresh_tick = local(s, "$flow.clock.fresh", RTL_BOOL, 0);
+        fresh_tick = local(s, "$flow.clock.fresh", FLOW_TYPE_BOOL, 0);
         callbacks = edge_handlers(s, callbacks);
         callbacks = state_frames(s, callbacks);
-        if (p->frame_handler) {
-            endpoint_t observe = handler(s, p->entries[FLOW_IR_FRAME_ENTRY], callbacks, callbacks);
+        if (p->uses.frame_handler) {
+            endpoint_t observe = handler(s, entry(s->on_frame), callbacks, callbacks);
             callbacks = gate(s, fresh_tick, "frame_handler", observe, callbacks);
         }
     }
@@ -1370,10 +1455,10 @@ static void dispatch(native_graph_t *s)
     /* A transition clears this batch's admission for its old state, while
      * enter updates only the active state for a later visit. */
     for (size_t i = p->state_count; i > 0; --i)
-        work = copy(s, RTL_BOOL, s->scopes[i].active, s->scopes[i].admitted,
+        work = copy(s, FLOW_TYPE_BOOL, s->scopes[i].active, s->scopes[i].admitted,
                     "state_admit", (unsigned)i, work, false);
     if (p->start >= 0) {
-        const char *active = local(s, "$flow.active", RTL_BOOL, 0);
+        const char *active = local(s, "$flow.active", FLOW_TYPE_BOOL, 0);
         if (s->clock_last)
             work = commit_frame(s, fresh_tick, pending[p->start], work);
         else if (clocked)
@@ -1383,17 +1468,17 @@ static void dispatch(native_graph_t *s)
         } else {
             work = gate(s, active, "gate", work, done);
             endpoint_t enabled = message_control(s, 0, true, work);
-            if (p->edges)
+            if (p->uses.edges)
                 enabled = edge_baseline(s, 0, enabled);
-            endpoint_t init = copy(s, RTL_BOOL, s->one, active, "active", 0,
+            endpoint_t init = copy(s, FLOW_TYPE_BOOL, s->one, active, "active", 0,
                                    enabled, false);
-            endpoint_t start_failure = p->edges ? s->fsm.fail
+            endpoint_t start_failure = p->uses.edges ? s->fsm.fail
                 : p->timer_count ? clear_timers(s, -1, done) : done;
-            init = handler(s, p->entries[FLOW_IR_START_ENTRY], init, start_failure);
+            init = handler(s, entry(s->on_start), init, start_failure);
             init = initialize_registers(s, init);
             init = clear_timers(s, -1, init);
             init = clear_events(s, 0, init);
-            init = copy(s, RTL_BOOL, s->zero, active, "active", 0, init, false);
+            init = copy(s, FLOW_TYPE_BOOL, s->zero, active, "active", 0, init, false);
             work = gate(s, pending[p->start], "gate", init, work);
         }
         if (s->clock_last) {
@@ -1405,121 +1490,338 @@ static void dispatch(native_graph_t *s)
                 work = gate(s, pending[p->stop], "time_stopping", lifecycle, work);
         }
         if (!p->machine_count) {
-            endpoint_t stop = handler(s, p->entries[FLOW_IR_STOP_ENTRY], done, done);
+            endpoint_t stop = handler(s, entry(s->on_stop), done, done);
             stop = clear_timers(s, -1, stop);
             stop = clear_events(s, 0, stop);
-            stop = copy(s, RTL_BOOL, s->zero, active, "active", 0, stop, false);
+            stop = copy(s, FLOW_TYPE_BOOL, s->zero, active, "active", 0, stop, false);
             stop = gate(s, active, "gate", stop, done);
             work = gate(s, pending[p->stop], "gate", stop, work);
         }
     }
     if (clocked)
-        work = copy(s, RTL_BOOL, s->zero, fresh_tick, "frame_clear", 0, work, false);
+        work = copy(s, FLOW_TYPE_BOOL, s->zero, fresh_tick, "frame_clear", 0, work, false);
     if (s->time.clock) {
-        work = copy(s, RTL_TIME, s->time.zero, s->time.low, "time_clear", 0, work, false);
-        work = copy(s, RTL_TIME, s->time.zero, s->time.high, "time_clear", 0, work, false);
+        work = copy(s, FLOW_TYPE_TIME, s->time.zero, s->time.low, "time_clear", 0, work, false);
+        work = copy(s, FLOW_TYPE_TIME, s->time.zero, s->time.high, "time_clear", 0, work, false);
     }
-    endpoint_t batch = copy(s, RTL_BOOL, s->zero, s->fault, "batch", 0, work, false);
+    endpoint_t batch = copy(s, FLOW_TYPE_BOOL, s->zero, s->fault, "batch", 0, work, false);
     for (unsigned i = 0; i <= p->state_count; ++i)
         if (s->scopes[i].wait) {
-            endpoint_t latch = copy(s, RTL_BOOL, s->one, s->scopes[i].message_pending,
+            endpoint_t latch = copy(s, FLOW_TYPE_BOOL, s->one, s->scopes[i].message_pending,
                                      "message_latch", 0, batch, true);
             link(s, pin(s->scopes[i].wait, "out", 0), latch);
         }
     if (needs_pump) {
         /* Keep Active emits immediately on arming. Only a subsequent visit
          * may use its pulse to open another dispatcher batch. */
-        endpoint_t mark = copy(s, RTL_BOOL, s->one, pump.ran, "visit_observed", 0, batch, true);
-        endpoint_t acknowledge = copy(s, RTL_BOOL, s->zero, pump.arming, "visit_ack", 0,
+        endpoint_t mark = copy(s, FLOW_TYPE_BOOL, s->one, pump.ran, "visit_observed", 0, batch, true);
+        endpoint_t acknowledge = copy(s, FLOW_TYPE_BOOL, s->zero, pump.arming, "visit_ack", 0,
                                       (endpoint_t){0}, false);
         endpoint_t entry = branch(s, pump.arming, "visit_entry", acknowledge, mark, true);
         link(s, pin(pump.block, "out", 1), entry);
     }
     for (unsigned i = 0; i < p->input_count; ++i) {
-        endpoint_t latch = copy(s, RTL_BOOL, s->one, pending[i], "latch", i, batch, true);
-        link(s, named(p->inputs[i]), latch);
+        endpoint_t latch = copy(s, FLOW_TYPE_BOOL, s->one, pending[i], "latch", i, batch, true);
+        link(s, named(p->inputs[i].name.data), latch);
     }
     if (s->fsm.fail.name)
         fsm_connect(s, done);
 }
 
-bool flow_native_scalar_supported(const flow_rtl_t *p)
+/* ---- What the behavior holds ------------------------------------------- */
+
+typedef bool (*value_test_t)(const flow_value_t *);
+
+static bool any_value(const flow_value_t *v, value_test_t test)
 {
-    if (p->extended || p->effects || p->entity)
+    return v && (test(v) || any_value(v->a, test) || any_value(v->b, test) ||
+                 any_value(v->c, test));
+}
+/* Whether the test holds for some value an action of the block evaluates.
+ * A timer's callback is looked at from the list of timers. */
+static bool any_in_block(flow_actions_t actions, value_test_t test)
+{
+    for (size_t i = 0; i < actions.count; ++i) {
+        const flow_action_t *a = actions.items[i];
+        bool found = false;
+        switch (a->kind) {
+        case FLOW_ACTION_LET:
+            found = any_value(a->as.let.value, test);
+            break;
+        case FLOW_ACTION_ASSIGN:
+            found = any_value(a->as.assign.value, test);
+            break;
+        case FLOW_ACTION_IF:
+            found = any_value(a->as.branch.condition, test) ||
+                    any_in_block(a->as.branch.then, test) ||
+                    any_in_block(a->as.branch.otherwise, test);
+            break;
+        case FLOW_ACTION_UPDATE:
+            found = any_in_block(a->as.update, test);
+            break;
+        case FLOW_ACTION_CASE:
+            found = any_value(a->as.select.selector, test) ||
+                    any_in_block(a->as.select.fallback, test);
+            for (size_t j = 0; !found && j < a->as.select.arm_count; ++j) {
+                const flow_case_t *arm = &a->as.select.arms[j];
+                found = any_in_block(arm->body, test);
+                for (size_t k = 0; !found && k < arm->label_count; ++k)
+                    found = any_value(arm->labels[k], test);
+            }
+            break;
+        case FLOW_ACTION_FOR:
+            found = any_value(a->as.loop.start, test) || any_value(a->as.loop.end, test) ||
+                    any_value(a->as.loop.step, test) || any_in_block(a->as.loop.body, test);
+            break;
+        case FLOW_ACTION_ARRAY:
+            found = any_value(a->as.array.row, test) || any_value(a->as.array.value, test);
+            break;
+        case FLOW_ACTION_MATCH:
+            found = (a->as.match.action &&
+                     (any_value(a->as.match.action->as.array.row, test) ||
+                      any_value(a->as.match.action->as.array.value, test))) ||
+                    any_in_block(a->as.match.then, test) ||
+                    any_in_block(a->as.match.otherwise, test);
+            break;
+        case FLOW_ACTION_CALL:
+            found = any_value(a->as.call.vector, test);
+            break;
+        case FLOW_ACTION_ARM:
+            found = any_value(a->as.arm.duration, test) || any_value(a->as.arm.frames, test);
+            break;
+        case FLOW_ACTION_EMIT:
+        case FLOW_ACTION_CANCEL:
+        case FLOW_ACTION_GOTO:
+        case FLOW_ACTION_RETURN:
+            break;
+        }
+        if (found)
+            return true;
+    }
+    return false;
+}
+static bool any_behavior_value(const flow_behavior_t *b, value_test_t test)
+{
+    for (size_t i = 0; i < b->reaction_count; ++i)
+        if (any_value(b->reactions[i].sample, test) || any_in_block(b->reactions[i].body, test))
+            return true;
+    for (size_t i = 0; i < b->timer_count; ++i)
+        if (any_in_block(b->timers[i].body, test))
+            return true;
+    return false;
+}
+
+static bool time_operation(const flow_value_t *v)
+{
+    bool unary = v->form == FLOW_FORM_UNARY, binary = v->form == FLOW_FORM_BINARY;
+    return (unary || binary) && v->a->type == FLOW_TYPE_TIME &&
+           ((unary && v->op == FLOW_OP_NEGATE) ||
+            (binary && (v->op == FLOW_OP_ADD || v->op == FLOW_OP_SUB ||
+                        (v->op >= FLOW_OP_EQ && v->op <= FLOW_OP_GE))));
+}
+static bool time_arithmetic(const flow_value_t *v)
+{
+    return time_operation(v) && !(v->op >= FLOW_OP_EQ && v->op <= FLOW_OP_GE);
+}
+static bool time_comparison(const flow_value_t *v)
+{
+    return time_operation(v) && v->op >= FLOW_OP_EQ && v->op <= FLOW_OP_GE;
+}
+
+/* A value native graphs have no blocks for. */
+static bool unsupported_value(const flow_value_t *v)
+{
+    bool unary = v->form == FLOW_FORM_UNARY, binary = v->form == FLOW_FORM_BINARY;
+    if (dynamic_integer_equality(v) || time_operation(v))
         return false;
-    for (size_t i = 0; i < p->event_count; ++i)
-        if (p->events[i].kind != FLOW_EVENT_ALL && p->events[i].kind != FLOW_EVENT_ANY &&
-            p->events[i].kind != FLOW_EVENT_MESSAGE &&
-            p->events[i].kind != FLOW_EVENT_FRAME && p->events[i].kind != FLOW_EVENT_PULSE &&
-            !flow_event_is_edge(p->events[i].kind))
+    if ((v->type != FLOW_TYPE_INT && v->type != FLOW_TYPE_BOOL && v->type != FLOW_TYPE_TIME) ||
+        v->form == FLOW_FORM_TIME_INPUT)
+        return true;
+    bool direct = v->form == FLOW_FORM_LITERAL || v->form == FLOW_FORM_REGISTER ||
+                  v->form == FLOW_FORM_LOCAL || v->form == FLOW_FORM_SELECT ||
+                  (unary && (v->op == FLOW_OP_NOT || v->op == FLOW_OP_POSITIVE)) ||
+                  (binary && (v->op == FLOW_OP_AND || v->op == FLOW_OP_OR));
+    /* Other operators are computed while checking, or not at all. */
+    return !direct && !closed_expression(v);
+}
+
+bool flow_native_scalar_supported(const flow_behavior_t *b)
+{
+    if (b->uses.extended || b->uses.effects || b->uses.entities)
+        return false;
+    for (size_t i = 0; i < b->timer_count; ++i)
+        if (b->timers[i].clock == FLOW_CLOCK_WALL)
             return false;
-    for (size_t i = 0; i < p->timer_count; ++i)
-        if (p->timers[i].kind != FLOW_TIMER_FRAMES && p->timers[i].kind != FLOW_TIMER_TIME)
-            return false;
-    for (size_t i = 0; i < p->expr_count; ++i) {
-        const flow_rtl_expr_t *x = &p->exprs[i];
-        if (dynamic_integer_equality(p, (int)i))
+    return !any_behavior_value(b, unsupported_value);
+}
+
+static bool transfers_anywhere(const flow_behavior_t *b, flow_actions_t chain)
+{
+    for (size_t i = 0; i < chain.count; ++i) {
+        const flow_action_t *a = chain.items[i];
+        if (a->kind == FLOW_ACTION_GOTO ||
+            (a->kind == FLOW_ACTION_IF && (transfers_anywhere(b, a->as.branch.then) ||
+                                           transfers_anywhere(b, a->as.branch.otherwise))) ||
+            (a->kind == FLOW_ACTION_ARM && transfers_anywhere(b, b->timers[a->as.arm.timer].body)))
+            return true;
+    }
+    return false;
+}
+
+static bool off_lattice(const flow_behavior_t *b, flow_actions_t chain)
+{
+    for (size_t i = 0; i < chain.count; ++i) {
+        const flow_action_t *a = chain.items[i];
+        if (a->kind == FLOW_ACTION_IF &&
+            (off_lattice(b, a->as.branch.then) || off_lattice(b, a->as.branch.otherwise)))
+            return true;
+        if (a->kind != FLOW_ACTION_ARM)
             continue;
-        if (x->a >= 0 && p->exprs[x->a].type == RTL_TIME &&
-            (x->op == RTL_NEG || x->op == RTL_ADD || x->op == RTL_SUB ||
-             (x->op >= RTL_EQ && x->op <= RTL_GE)))
+        const flow_timer_slot_t *timer = &b->timers[a->as.arm.timer];
+        if (off_lattice(b, timer->body))
+            return true;
+        if (timer->clock != FLOW_CLOCK_ACTIVITY || a->as.arm.duration->form != FLOW_FORM_LITERAL)
             continue;
-        if ((x->type != RTL_INT && x->type != RTL_BOOL && x->type != RTL_TIME) ||
-            x->op == RTL_TIME_INPUT ||
-            (x->op != RTL_LITERAL && x->op != RTL_REG && x->op != RTL_LET && x->op != RTL_NOT &&
-             x->op != RTL_POS && x->op != RTL_AND && x->op != RTL_OR && x->op != RTL_SELECT &&
-             !closed_expression(p, (int)i)))
-            return false;
+        float value;
+        memcpy(&value, &a->as.arm.duration->words[0], sizeof(value));
+        double quanta = (double)value * FLOW_NATIVE_TIME_QUANTA_PER_MS;
+        if (value >= 0 && (value > FLOW_NATIVE_TIME_LIMIT_MS || floor(quanta) != quanta))
+            return true;
+    }
+    return false;
+}
+
+void flow_native_scalar_needs(const flow_behavior_t *b, flow_native_needs_t *out)
+{
+    *out = (flow_native_needs_t){
+        .integer_equality = any_behavior_value(b, dynamic_integer_equality),
+        .time_arithmetic = any_behavior_value(b, time_arithmetic),
+        .time_comparison = any_behavior_value(b, time_comparison),
+        .frame = b->uses.frame_handler || b->uses.edges,
+    };
+    for (size_t i = 0; i < b->reaction_count; ++i) {
+        const flow_reaction_t *r = &b->reactions[i];
+        out->frame |= r->trigger == FLOW_TRIGGER_FRAME;
+        out->time_comparison |= is_edge(r->trigger) && r->sample->type == FLOW_TYPE_TIME;
+        out->transitions |= transfers_anywhere(b, r->body);
+        out->duration_off_lattice |= off_lattice(b, r->body);
+        /* Everything but the module's own pulse, lifecycle and frame handlers
+         * and the enter and exit blocks is received through the ledger. */
+        out->reception |= r->trigger < FLOW_TRIGGER_ENTER &&
+                          (r->owner || r->trigger > FLOW_TRIGGER_FRAME);
+    }
+    for (size_t i = 0; i < b->timer_count; ++i) {
+        const flow_timer_slot_t *timer = &b->timers[i];
+        out->activity_time |= timer->clock == FLOW_CLOCK_ACTIVITY;
+        out->frame_counter |= timer->frames > 0;
+        out->frame |= timer->clock == FLOW_CLOCK_ACTIVITY ||
+                      (timer->clock == FLOW_CLOCK_FRAMES && timer->frames > 0);
+    }
+}
+
+/* ---- The graph --------------------------------------------------------- */
+
+/* Declare the storage of every let in the order the lets are written. The
+ * callback of a timer is declared where the timer is armed. */
+static void declare_lets(native_graph_t *s, flow_actions_t actions)
+{
+    for (size_t i = 0; i < actions.count && !s->failed; ++i) {
+        const flow_action_t *a = actions.items[i];
+        switch (a->kind) {
+        case FLOW_ACTION_LET: {
+            unsigned slot = a->as.let.slot;
+            s->temp_types[slot] = a->as.let.value->type;
+            s->temps[slot] = local(s, name(s, "let", slot), s->temp_types[slot], 0);
+            break;
+        }
+        case FLOW_ACTION_IF:
+            declare_lets(s, a->as.branch.then);
+            declare_lets(s, a->as.branch.otherwise);
+            break;
+        case FLOW_ACTION_ARM:
+            declare_lets(s, s->b->timers[a->as.arm.timer].body);
+            break;
+        case FLOW_ACTION_GOTO:
+            s->transfers = true;
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/* Allocate the tables and sort the reactions into entries and events. */
+static bool prepare(native_graph_t *s)
+{
+    const flow_behavior_t *b = s->b;
+    flow_arena_t *arena = &s->arena;
+    s->events = flow_arena_alloc(arena, (b->reaction_count + 1) * sizeof(*s->events));
+    s->entries = flow_arena_alloc(arena, (b->input_count + 1) * sizeof(*s->entries));
+    s->registers = flow_arena_alloc(arena, (b->register_count + 1) * sizeof(*s->registers));
+    s->temps = flow_arena_alloc(arena, (b->local_slots + 1) * sizeof(*s->temps));
+    s->temp_types = flow_arena_alloc(arena, (b->local_slots + 1) * sizeof(*s->temp_types));
+    s->timers = flow_arena_alloc(arena, (b->timer_count + 1) * sizeof(*s->timers));
+    s->join_bits = flow_arena_alloc(arena, (b->reaction_count * b->input_count + 1) *
+                                               sizeof(*s->join_bits));
+    s->edges = flow_arena_alloc(arena, (b->reaction_count + 1) * sizeof(*s->edges));
+    s->scopes = flow_arena_alloc(arena, (b->state_count + 1) * sizeof(*s->scopes));
+    s->fsm.capacity = b->reaction_count + b->timer_count;
+    s->fsm.continuations =
+        flow_arena_alloc(arena, (s->fsm.capacity + 1) * sizeof(*s->fsm.continuations));
+    for (size_t i = 0; !arena->failed && i < b->timer_count; ++i)
+        s->timers[i].captures = flow_arena_alloc(
+            arena, (b->timers[i].capture_count + 1) * sizeof(*s->timers[i].captures));
+    if (arena->failed)
+        return false;
+    for (size_t i = 0; i < b->reaction_count; ++i) {
+        const flow_reaction_t *r = &b->reactions[i];
+        if (r->trigger >= FLOW_TRIGGER_ENTER)
+            continue;
+        if (r->owner || r->trigger > FLOW_TRIGGER_FRAME) {
+            s->events[s->event_count++] = r;
+        } else if (r->trigger == FLOW_TRIGGER_PULSE) {
+            size_t input = 0;
+            while (!(r->inputs >> input & 1u))
+                ++input;
+            s->entries[input] = r;
+        } else if (r->trigger == FLOW_TRIGGER_START) {
+            s->on_start = r;
+        } else if (r->trigger == FLOW_TRIGGER_STOP) {
+            s->on_stop = r;
+        } else {
+            s->on_frame = r;
+        }
     }
     return true;
 }
 
-bool flow_native_scalar_needs_integer_equality(const flow_rtl_t *ir)
-{
-    for (size_t i = 0; i < ir->expr_count; ++i)
-        if (dynamic_integer_equality(ir, (int)i))
-            return true;
-    return false;
-}
-
-bool flow_native_scalar_needs_frame(const flow_rtl_t *ir)
-{
-    if (ir->frame_handler || ir->edges)
-        return true;
-    for (size_t i = 0; i < ir->event_count; ++i)
-        if (ir->events[i].kind == FLOW_EVENT_FRAME)
-            return true;
-    for (size_t i = 0; i < ir->timer_count; ++i)
-        if (ir->timers[i].kind == FLOW_TIMER_TIME ||
-            (ir->timers[i].kind == FLOW_TIMER_FRAMES && ir->timers[i].frames > 0))
-            return true;
-    return false;
-}
-
-yyjson_mut_val *flow_native_scalar_graph(const flow_rtl_t *rtl, const uint32_t *message_targets,
+yyjson_mut_val *flow_native_scalar_graph(const flow_behavior_t *b, const uint32_t *message_targets,
                                          yyjson_mut_doc *doc)
 {
-    native_graph_t graph = {.doc = doc, .items = yyjson_mut_arr(doc), .rtl = rtl};
-    if (!graph.items)
+    native_graph_t graph = {.doc = doc, .items = yyjson_mut_arr(doc), .b = b};
+    if (!graph.items || !prepare(&graph)) {
+        flow_arena_release(&graph.arena);
         return NULL;
-    for (size_t i = 0; i < rtl->input_count; ++i)
-        decl(&graph, graph.items, "in", rtl->inputs[i]);
-    for (size_t i = 0; i < rtl->output_count; ++i)
-        decl(&graph, graph.items, "out", rtl->outputs[i]);
-    graph.zero = local(&graph, "$flow.false", RTL_BOOL, 0);
-    graph.one = local(&graph, "$flow.true", RTL_BOOL, 1);
-    for (size_t i = 0; i < rtl->reg_count; ++i)
-        graph.registers[i] = local(&graph, rtl->regs[i].name, rtl->regs[i].type, rtl->regs[i].initial);
-    graph.fault = local(&graph, "$flow.fault", RTL_BOOL, 0);
-    if (rtl->time)
-        graph.time.zero = local(&graph, "$flow.time.zero", RTL_TIME, 0);
-    for (size_t i = 0; i < rtl->timer_count; ++i)
-        if (rtl->timers[i].kind == FLOW_TIMER_TIME) {
+    }
+    for (size_t i = 0; i < b->input_count; ++i)
+        decl(&graph, graph.items, "in", b->inputs[i].name.data);
+    for (size_t i = 0; i < b->output_count; ++i)
+        decl(&graph, graph.items, "out", b->outputs[i].name.data);
+    graph.zero = local(&graph, "$flow.false", FLOW_TYPE_BOOL, 0);
+    graph.one = local(&graph, "$flow.true", FLOW_TYPE_BOOL, 1);
+    for (size_t i = 0; i < b->register_count; ++i)
+        graph.registers[i] = local(&graph, b->registers[i].name.data, b->registers[i].type,
+                                   b->registers[i].initial[0]);
+    graph.fault = local(&graph, "$flow.fault", FLOW_TYPE_BOOL, 0);
+    if (b->uses.time)
+        graph.time.zero = local(&graph, "$flow.time.zero", FLOW_TYPE_TIME, 0);
+    for (size_t i = 0; i < b->timer_count; ++i)
+        if (b->timers[i].clock == FLOW_CLOCK_ACTIVITY) {
             graph.time.clock = "$flow.clock.sample";
-            graph.clock_last = local(&graph, "$flow.clock.last", RTL_INT, 0);
-            graph.clock_seen = local(&graph, "$flow.clock.seen", RTL_BOOL, 0);
-            graph.time.high = local(&graph, "$flow.time.delta_high", RTL_TIME, 0);
-            graph.time.low = local(&graph, "$flow.time.delta_low", RTL_TIME, 0);
+            graph.clock_last = local(&graph, "$flow.clock.last", FLOW_TYPE_INT, 0);
+            graph.clock_seen = local(&graph, "$flow.clock.seen", FLOW_TYPE_BOOL, 0);
+            graph.time.high = local(&graph, "$flow.time.delta_high", FLOW_TYPE_TIME, 0);
+            graph.time.low = local(&graph, "$flow.time.delta_low", FLOW_TYPE_TIME, 0);
             graph.time.limit = time_local(&graph, "$flow.time.limit", FLOW_NATIVE_TIME_LIMIT_MS);
             graph.time.quantizer = time_local(&graph, "$flow.time.quantizer",
                                               FLOW_NATIVE_TIME_COARSE_MS);
@@ -1529,46 +1831,39 @@ yyjson_mut_val *flow_native_scalar_graph(const flow_rtl_t *rtl, const uint32_t *
                                                   -FLOW_NATIVE_TIME_COARSE_MS / 2);
             break;
         }
-    if (rtl->edges && !graph.clock_last) {
-        graph.clock_last = local(&graph, "$flow.clock.last", RTL_INT, 0);
-        graph.clock_seen = local(&graph, "$flow.clock.seen", RTL_BOOL, 0);
+    if (b->uses.edges && !graph.clock_last) {
+        graph.clock_last = local(&graph, "$flow.clock.last", FLOW_TYPE_INT, 0);
+        graph.clock_seen = local(&graph, "$flow.clock.seen", FLOW_TYPE_BOOL, 0);
     }
-    for (size_t i = 0; i < rtl->stmt_count; ++i) {
-        const flow_rtl_stmt_t *stmt = &rtl->stmts[i];
-        if (stmt->op == RTL_BIND) {
-            graph.temp_types[stmt->slot] = rtl->exprs[stmt->expr].type;
-            graph.temps[stmt->slot] = local(&graph, name(&graph, "let", (unsigned)stmt->slot),
-                                          graph.temp_types[stmt->slot], 0);
-        }
-    }
-    for (size_t i = 0; i < rtl->timer_count; ++i) {
-        const flow_rtl_timer_t *timer = &rtl->timers[i];
+    for (size_t i = 0; i < b->reaction_count; ++i)
+        declare_lets(&graph, b->reactions[i].body);
+    for (size_t i = 0; i < b->timer_count; ++i) {
+        const flow_timer_slot_t *timer = &b->timers[i];
         timer_storage_t *storage = &graph.timers[i];
-        storage->pending = local(&graph, name(&graph, "timer_pending", (unsigned)i), RTL_BOOL, 0);
-        storage->eligible = local(&graph, name(&graph, "timer_eligible", (unsigned)i), RTL_BOOL, 0);
+        storage->pending = local(&graph, name(&graph, "timer_pending", (unsigned)i), FLOW_TYPE_BOOL, 0);
+        storage->eligible = local(&graph, name(&graph, "timer_eligible", (unsigned)i), FLOW_TYPE_BOOL, 0);
         if (timer->frames > 0) {
-            storage->ready = local(&graph, name(&graph, "timer_ready", (unsigned)i), RTL_BOOL, 0);
-            storage->first = local(&graph, name(&graph, "timer_first", (unsigned)i), RTL_BOOL, 0);
+            storage->ready = local(&graph, name(&graph, "timer_ready", (unsigned)i), FLOW_TYPE_BOOL, 0);
+            storage->first = local(&graph, name(&graph, "timer_first", (unsigned)i), FLOW_TYPE_BOOL, 0);
         }
-        if (timer->kind == FLOW_TIMER_TIME) {
-            storage->ready = local(&graph, name(&graph, "timer_ready", (unsigned)i), RTL_BOOL, 0);
+        if (timer->clock == FLOW_CLOCK_ACTIVITY) {
+            storage->ready = local(&graph, name(&graph, "timer_ready", (unsigned)i), FLOW_TYPE_BOOL, 0);
             storage->deadline_high = local(&graph, name(&graph, "timer_deadline_high", (unsigned)i),
-                                           RTL_TIME, 0);
+                                           FLOW_TYPE_TIME, 0);
             storage->deadline_low = local(&graph, name(&graph, "timer_deadline_low", (unsigned)i),
-                                          RTL_TIME, 0);
+                                          FLOW_TYPE_TIME, 0);
             storage->elapsed_high = local(&graph, name(&graph, "timer_elapsed_high", (unsigned)i),
-                                          RTL_TIME, 0);
+                                          FLOW_TYPE_TIME, 0);
             storage->elapsed_low = local(&graph, name(&graph, "timer_elapsed_low", (unsigned)i),
-                                         RTL_TIME, 0);
+                                         FLOW_TYPE_TIME, 0);
         }
-        for (size_t j = 0; j < timer->count; ++j)
+        for (size_t j = 0; j < timer->capture_count; ++j)
             storage->captures[j] = local(&graph, name(&graph, "timer_capture", (unsigned)i),
                                          graph.temp_types[timer->captures[j]], 0);
     }
     create_states(&graph);
     create_events(&graph, message_targets);
     dispatch(&graph);
-    if (graph.failed)
-        return NULL;
-    return graph.items;
+    flow_arena_release(&graph.arena);
+    return graph.failed ? NULL : graph.items;
 }

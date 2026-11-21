@@ -1,0 +1,17 @@
+[parse]
+status=0
+tree sha256=d210165af3dad73d511f8ff5d6b9de21817b1779108d4ee4fe1af9d1e294bbba size=807
+[format]
+status=0
+text sha256=e6afaaa9dc0bbb95aa6950035477e9e8eddb11e567196efa45842d9b5532fd8e size=654
+stable=1
+[analyze]
+status=0
+behavior Pick inputs=3 outputs=3 registers=1 handlers=1 statements=7
+expanded sha256=e6afaaa9dc0bbb95aa6950035477e9e8eddb11e567196efa45842d9b5532fd8e size=654
+[run]
+behavior Pick visits=11 faults=0 pulses=5 trace sha256=98616cf55ad551f97fddcd73b641b84880fc61a1789c8de6b4c5006045cc159c size=342
+[lower]
+behavior Pick has no native graph
+[damage]
+cases=356 diagnostics sha256=7801aedb4ad2b9f7b6cdf9e3c517a691a14f00a11fe1063d01bff0e5e525ebb2 size=33386

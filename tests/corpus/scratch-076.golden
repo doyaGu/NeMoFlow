@@ -11,5 +11,7 @@ behavior deduct_points inputs=1 outputs=1 registers=0 handlers=1 statements=4
 expanded sha256=9155aee0819a9c96c8358a94b532507974587b83237ddd730c3a5e7d94e465d8 size=809
 [run]
 behavior deduct_points visits=11 faults=0 pulses=5 trace sha256=2a4876d691517a75518e28983e255ef5df3a688cc604967ef47ef53e5f76ac4a size=607
+[lower]
+behavior deduct_points has no native graph
 [damage]
 cases=350 diagnostics sha256=7b9f3833587be70b491902a1b972921eba8f71a2d4e1f8e83414e8ce162fe86a size=32894

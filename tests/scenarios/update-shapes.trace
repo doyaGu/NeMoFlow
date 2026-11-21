@@ -1,0 +1,18 @@
+# visit 1 0 Start
+write a = 1
+write b = 2
+write p = false
+write q = true
+# visit 2 0 Run
+write a = 2
+write b = 6
+write p = true
+# visit 3 0 Run
+write a = 3
+write b = 6
+write p = false
+emit Done
+# visit 4 0 Run
+write a = 6
+write b = 6
+write p = true

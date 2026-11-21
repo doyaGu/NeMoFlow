@@ -11,5 +11,7 @@ behavior AnyWitness inputs=5 outputs=7 registers=0 handlers=6 statements=10
 expanded sha256=28c8b5da8e3bab762de7d73015f79669c69ef005e3f253ff3d6e9ceb15bacb42 size=1226
 [run]
 behavior AnyWitness visits=13 faults=0 pulses=19 trace sha256=13826c8bfbd658fe74e6809e70f6d555e020b1bba96b325e5532acfcb4dc06f4 size=764
+[lower]
+behavior AnyWitness graph sha256=0833f3a61a49b1f23d9812a2a64aa04960101c8848ca4d3f029abc1b8893db8c size=68134
 [damage]
 cases=482 diagnostics sha256=433f14a75a2eb3f58e5f8215a80f9aa44c4b3493430470700e79a743130c9c15 size=46283

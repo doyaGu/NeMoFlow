@@ -11,9 +11,11 @@ foreach(suite IN ITEMS syntax expansion types effects conflicts)
     add_test(NAME nemoflow_core_${suite} COMMAND test_nemoflow_core ${suite})
 endforeach()
 
-# Front-end observations of every corpus source are compared with its golden.
-# tests/corpus is tracked; an optional corpus/ at the repository root holds
-# local sources, such as Level 0 exports of files that cannot be distributed.
+# Observations of every corpus source are compared with its golden: its
+# parse, canonical text, analysis, expansion, reference run and native graph.
+# tests/corpus and the scenario sources are tracked; an optional corpus/ at the
+# repository root holds local sources, such as Level 0 exports of files that
+# cannot be distributed.
 add_executable(test_nemoflow_corpus corpus_test.c)
 target_link_libraries(test_nemoflow_corpus PRIVATE nemoflow::core)
 target_include_directories(test_nemoflow_corpus PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
@@ -25,6 +27,10 @@ foreach(corpus IN ITEMS tracked local)
         set(corpus_root "${NEMOFLOW_SOURCE_ROOT}/corpus")
     endif()
     file(GLOB corpus_sources CONFIGURE_DEPENDS "${corpus_root}/*.nmf")
+    if(corpus STREQUAL "tracked")
+        file(GLOB scenario_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/*.nmf")
+        list(APPEND corpus_sources ${scenario_sources})
+    endif()
     if(corpus_sources)
         list(SORT corpus_sources)
         list(JOIN corpus_sources "\n" corpus_lines)

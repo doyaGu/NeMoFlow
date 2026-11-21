@@ -11,5 +11,7 @@ behavior MergePulses inputs=4 outputs=1 registers=0 handlers=1 statements=1
 expanded sha256=5fb7f661ae65cb7e6a0dd4581c70eb56d0a75c3379472180dc4da93772b0e44d size=317
 [run]
 behavior MergePulses visits=12 faults=0 pulses=5 trace sha256=61bece1b30a4b79c2d6ddf58a1416741b67817ce0f55dc89851f5f85daa2accc size=279
+[lower]
+behavior MergePulses graph sha256=247b1472374a77a6e5e1c68a8b7cb81d2272afc5cbe59add6dac476bc29b00a1 size=13383
 [damage]
 cases=496 diagnostics sha256=9df806b78bf24dc1d507305b5d34eb148f179a85fb83e3f62213499f2a56a372 size=46442

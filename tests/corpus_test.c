@@ -11,6 +11,7 @@
 #include "nemoflow/core.h"
 
 #include "../src/behavior/interpret.h"
+#include "../src/synthesis/native_rtl.h"
 #include "behaviors.h"
 
 enum { DAMAGE_POINTS = 256 };
@@ -244,6 +245,30 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
                 if (log.failed)
                     out->failed = true;
                 free(log.data);
+            }
+            /* The native graph of each behavior that has one. */
+            flow_printf(out, "[lower]\n");
+            for (size_t i = 0; i < set.count; i++) {
+                const flow_behavior_t *b = set.items[i].model;
+                if (!flow_native_scalar_supported(b)) {
+                    flow_printf(out, "behavior %s has no native graph\n", set.items[i].name);
+                    continue;
+                }
+                uint32_t *targets = calloc(b->state_count + 1, sizeof(*targets));
+                yyjson_mut_doc *graph = yyjson_mut_doc_new(NULL);
+                yyjson_mut_val *items =
+                    targets && graph ? flow_native_scalar_graph(b, targets, graph) : NULL;
+                char *json = items ? yyjson_mut_val_write(items, 0, NULL) : NULL;
+                flow_printf(out, "behavior %s ", set.items[i].name);
+                if (json) {
+                    digest(out, "graph", json, strlen(json));
+                    if (full)
+                        flow_printf(out, "%s\n", json);
+                } else
+                    out->failed = true;
+                free(json);
+                yyjson_mut_doc_free(graph);
+                free(targets);
             }
             behaviors_close(&set);
         }

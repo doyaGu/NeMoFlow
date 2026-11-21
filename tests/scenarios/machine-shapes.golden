@@ -1,0 +1,17 @@
+[parse]
+status=0
+tree sha256=26729d568e90d55f5fb03ff5e53f4e6914d911f42b32268cb3d9369be2f8781e size=1559
+[format]
+status=0
+text sha256=b653609a090a68dbf090a0bcd752a6bb6d83518628873f841068c14452bc0479 size=1230
+stable=1
+[analyze]
+status=0
+behavior MachineShapes inputs=3 outputs=2 registers=3 handlers=2 statements=15
+expanded sha256=b653609a090a68dbf090a0bcd752a6bb6d83518628873f841068c14452bc0479 size=1230
+[run]
+behavior MachineShapes visits=11 faults=0 pulses=6 trace sha256=dce72eec93a5499b84fffcd88235a8b8a0062e5213cd0f1492275895eb3fb457 size=838
+[lower]
+behavior MachineShapes graph sha256=05e935e44f7ccb3da5f11f99a9234aa7687fd0e53a3fb6f863f2de8a87e4337d size=159229
+[damage]
+cases=454 diagnostics sha256=1befac5713c7b062654c9b0429ce135c2e544f7436241fd0591358418399d4e8 size=42783
