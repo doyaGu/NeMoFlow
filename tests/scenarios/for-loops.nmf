@@ -1,0 +1,20 @@
+complete script Loops on none {
+ in Start: pulse; in Stop: pulse; in Loop: pulse; in Span: pulse; in Drain: pulse; out Done: pulse; out Step: pulse;
+ reg m: int = 0; reg lim: int = 7; reg fuel: int = 6;
+ lifecycle { start: Start; stop: Stop; }
+ on loop(Loop) {
+   m = 0;
+   for i in 0..3 { m += i; }
+   for j in 3..=1 step -1 { m = m * 10 + j; }
+   for k in 5..5 { emit Step; }
+   emit Done;
+ }
+ on span(Span) {
+   let high = lim % 4;
+   for i in 0..high { emit Step; }
+   lim -= 3;
+ }
+ on drain(Drain) {
+   for i in 0..(fuel % 4 + 2) { fuel -= 1; emit Step; }
+ }
+}

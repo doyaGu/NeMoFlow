@@ -1,0 +1,28 @@
+# A state takes its baseline when it is entered; edges of the state that was left no longer fire.
+visit 1 0 Start
+expect emits ColdIn
+expect fault no
+visit 2 0 Work
+expect emits Moved HotIn
+expect fault no
+visit 2 0 
+expect emits 
+expect fault no
+visit 2 0 Work
+expect emits 
+expect fault no
+visit 3 0 
+expect emits Moved HotIn
+expect fault no
+visit 3 0 
+expect emits 
+expect fault no
+visit 4 0 
+expect emits 
+expect fault no
+visit 4 0 Stop
+expect emits 
+expect fault no
+visit 4 0 Start
+expect emits ColdIn
+expect fault no

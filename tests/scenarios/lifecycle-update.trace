@@ -1,0 +1,24 @@
+# visit 0 0 Run
+# visit 0 0 Start Run
+write a = 7
+write b = 11
+write ready = true
+write b = 7
+write a = 11
+write ready = false
+emit Done
+# visit 0 0 Run
+fault
+# visit 0 0 Stop Run
+# visit 0 0 Run
+# visit 0 0 Start
+write a = 7
+write b = 11
+write ready = true
+# visit 0 0 Run
+write b = 7
+write a = 11
+write ready = false
+emit Done
+# visit 0 0 Run
+fault

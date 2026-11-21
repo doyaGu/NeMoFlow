@@ -1,0 +1,18 @@
+# && does not evaluate its right side when the left is false; a conditional reads only the chosen side.
+visit 0 0 Start
+visit 0 0 Run
+expect fault yes
+expect emits
+expect reg z 1
+expect reg count 0
+visit 0 0 Run
+expect fault no
+expect emits Done
+expect reg count 1
+visit 0 0 Run
+expect emits Done
+expect reg count 2
+visit 0 0 Run
+expect emits Done
+expect reg count 2
+expect reg z 4

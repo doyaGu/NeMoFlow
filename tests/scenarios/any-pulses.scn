@@ -1,0 +1,49 @@
+# any() runs once for the pulses of one access; any and all run in declaration order after plain handlers.
+visit 1 0 A B
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 Start A B C
+expect emits Direct Merged Joined Shared Single
+expect fault no
+expect waiting 0
+visit 2 0 
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 B
+expect emits Merged Shared
+expect fault no
+expect waiting 0
+visit 2 0 C
+expect emits Shared Single
+expect fault no
+expect waiting 0
+visit 2 0 A
+expect emits Direct Merged Joined
+expect fault no
+expect waiting 0
+visit 2 0 Start Stop A B
+expect emits Stopped
+expect fault no
+expect waiting 0
+visit 2 0 A B
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 Start
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 A
+expect emits Direct Merged
+expect fault no
+expect waiting 0
+visit 2 0 B
+expect emits Merged Joined Shared
+expect fault no
+expect waiting 0
+visit 3 0 C
+expect emits Shared Single
+expect fault no
+expect waiting 0

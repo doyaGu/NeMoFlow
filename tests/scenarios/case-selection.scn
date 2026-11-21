@@ -1,0 +1,10 @@
+# The selector is read once; an arm may carry several labels; without a match and a default nothing runs.
+visit 0 0 Start
+visit 0 0 Pick
+expect emits Low
+visit 0 0 Pick
+expect emits Low
+visit 0 0 Pick
+expect emits Three Three
+visit 0 0 Pick
+expect emits Other

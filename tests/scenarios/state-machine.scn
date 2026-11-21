@@ -1,0 +1,52 @@
+# Leaving a state drops its waits, joins and timers; the new state takes events from the next access.
+visit 1 0 Start One
+expect emits EnterIdle
+expect fault no
+send " FSM Ping "
+send " FSM Ping "
+expect waiting 0
+visit 2 0 Move Two
+expect emits EnterBusy ReturnIdle EnterIdle
+expect fault no
+expect waiting 1
+visit 2 0 Two
+expect emits 
+expect fault no
+expect waiting 1
+visit 2 0 One
+expect emits Joined
+expect fault no
+expect waiting 1
+visit 3 0 
+expect emits Due
+expect fault no
+send " FSM Ping "
+send " FSM Ping "
+expect waiting 0
+visit 3 0 
+expect emits Heard
+expect fault no
+expect waiting 1
+visit 4 0 One
+expect emits 
+expect fault no
+send " FSM Ping "
+expect waiting 0
+visit 4 0 Stop Two
+expect emits Stopped
+expect fault no
+expect waiting 0
+visit 4 0 Start Two
+expect emits EnterIdle
+expect fault no
+expect waiting 1
+visit 4 0 One
+expect emits Joined
+expect fault no
+expect waiting 1
+visit 5 0 Start Stop
+expect emits Stopped
+expect fault no
+send " FSM Ping "
+send " FSM Ping "
+expect waiting 0

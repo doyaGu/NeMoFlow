@@ -1,0 +1,9 @@
+complete script Clock on none {
+ in Start:pulse; in Stop:pulse; in Run:pulse; in Abort:pulse;
+ out Tick:pulse; out Done:pulse; lifecycle { start:Start; stop:Stop; }
+ reg duration:time = 10ms;
+ on observed(frame) { emit Tick; }
+ on arm(Run) { let deadline = duration; duration = duration - 11ms;
+   after task(deadline) { emit Done; } }
+ on cancelled(Abort) { cancel task; }
+}

@@ -1,0 +1,26 @@
+# visit 1 2 Start Run
+write suppress = true
+write suppress = false
+arm first
+arm second
+fire first
+emit Tick
+cancel second
+# visit 1 0 
+# visit 2 1 Run
+write suppress = false
+arm first
+arm second
+# visit 3 1 Abort
+cancel first
+cancel second
+# visit 4 1 Run
+write suppress = false
+arm first
+arm second
+# visit 5 1 
+fire first
+emit Tick
+fire second
+emit Done
+# visit 5 0 

@@ -1,0 +1,107 @@
+# A subscription takes one delivery and waits again when its handler runs; all() latches each input.
+visit 1 0 A B
+expect emits 
+expect fault no
+send " Custom Ping "
+send " Custom Ping "
+expect waiting 0
+visit 2 0 Start A
+expect emits 
+expect fault no
+send " Custom Ping "
+send " Custom Ping "
+expect waiting 0
+visit 3 0 
+expect emits Heard Echo
+expect fault no
+expect waiting 1
+visit 3 0 
+expect emits 
+expect fault no
+expect waiting 1
+visit 4 0 B
+expect emits Joined
+expect fault no
+send " Custom Ping " to Elsewhere
+send " Custom Ping " to Elsewhere
+expect waiting 1
+visit 5 0 B
+expect emits 
+expect fault no
+expect waiting 1
+visit 5 0 C
+expect emits OtherJoin
+expect fault no
+expect waiting 1
+visit 5 0 C
+expect emits 
+expect fault no
+expect waiting 1
+visit 6 0 A B C
+expect emits Joined OtherJoin
+expect fault no
+send " Custom Ping "
+expect waiting 0
+visit 6 0 Stop A B
+expect emits 
+expect fault no
+expect waiting 0
+visit 6 0 Start B
+expect emits 
+expect fault no
+expect waiting 1
+visit 6 0 B
+expect emits 
+expect fault no
+expect waiting 1
+visit 6 0 A C
+expect emits Joined OtherJoin
+expect fault no
+expect waiting 1
+visit 7 0 A
+expect emits 
+expect fault no
+send " Custom Ping "
+send " Custom Ping "
+expect waiting 0
+visit 7 0 Start B
+expect emits 
+expect fault no
+expect waiting 1
+visit 7 0 C
+expect emits OtherJoin
+expect fault no
+expect waiting 1
+visit 7 0 A
+expect emits Joined
+expect fault no
+expect waiting 1
+visit 8 0 Stop
+expect emits 
+expect fault no
+send " Custom Ping "
+send " Custom Ping "
+expect waiting 0
+visit 9 0 Start
+expect emits 
+expect fault no
+expect waiting 1
+visit 10 0 
+expect emits 
+expect fault no
+send " Custom Ping "
+send " Custom Ping "
+expect waiting 0
+visit 10 0 A B C
+expect emits Joined OtherJoin Heard Echo
+expect fault no
+expect waiting 1
+visit 10 0 
+expect emits 
+expect fault no
+expect waiting 1
+visit 11 0 Start Stop
+expect emits 
+expect fault no
+send " Custom Ping "
+expect waiting 0

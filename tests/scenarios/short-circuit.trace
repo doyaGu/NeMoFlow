@@ -1,0 +1,19 @@
+# visit 0 0 Start
+write z = 0
+write count = 0
+# visit 0 0 Run
+write z = 1
+write count = 0
+fault
+# visit 0 0 Run
+write z = 2
+write count = 1
+emit Done
+# visit 0 0 Run
+write z = 3
+write count = 2
+emit Done
+# visit 0 0 Run
+write z = 4
+write count = 2
+emit Done

@@ -1,0 +1,22 @@
+# A callback can cancel a later timer that is due in the same access.
+visit 1 2 Start Run
+expect emitted Tick
+expect fault no
+visit 1 0 
+expect emitted 
+expect fault no
+visit 2 1 Run
+expect emitted 
+expect fault no
+visit 3 1 Abort
+expect emitted 
+expect fault no
+visit 4 1 Run
+expect emitted 
+expect fault no
+visit 5 1 
+expect emitted Tick Done
+expect fault no
+visit 5 0 
+expect emitted 
+expect fault no

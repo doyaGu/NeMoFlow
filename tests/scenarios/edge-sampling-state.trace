@@ -1,0 +1,30 @@
+# visit 1 0 Start
+write flag = true
+write invert = false
+enter Mode.Cold
+emit ColdIn
+# visit 2 0 Work
+write flag = false
+emit Moved
+exit Mode.Cold
+enter Mode.Hot
+write invert = true
+emit HotIn
+# visit 2 0 
+# visit 2 0 Work
+write flag = true
+# visit 3 0 
+emit Moved
+exit Mode.Hot
+enter Mode.Hot
+write invert = false
+emit HotIn
+# visit 3 0 
+# visit 4 0 
+# visit 4 0 Stop
+exit Mode.Hot
+# visit 4 0 Start
+write flag = true
+write invert = false
+enter Mode.Cold
+emit ColdIn

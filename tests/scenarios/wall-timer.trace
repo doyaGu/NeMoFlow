@@ -1,0 +1,61 @@
+# wall 100
+# visit 1 16 Start Run
+arm task
+arm backup
+# wall 100
+# visit 1 16 
+# wall 1500000
+# wall 1500000
+# visit 1 16 
+fire task
+emit Done
+cancel backup
+arm deferred
+# wall 1500000
+# visit 1 16 
+fire deferred
+emit Deferred
+# wall 1500000
+# visit 1 16 
+# wall 2000000
+# visit 1 16 Run
+arm task
+arm backup
+# wall unavailable
+# visit 1 16 Abort
+cancel task
+cancel backup
+# wall 3000000
+# visit 1 16 
+# wall 4000000
+# visit 1 16 Run
+arm task
+arm backup
+# wall unavailable
+# visit 1 16 Start Stop Run
+emit Stopped
+# wall 5000000
+# visit 1 16 Start
+# wall 6000000
+# visit 1 16 Run
+arm task
+arm backup
+# wall 5999999
+# visit 1 16 
+fault
+# wall unavailable
+# visit 1 16 Run
+fault
+fault
+# wall 7000000
+# visit 1 16 
+fire task
+emit Done
+cancel backup
+arm deferred
+# wall 7000000
+# visit 1 16 
+fire deferred
+emit Deferred
+# wall 7000000
+# visit 1 16 

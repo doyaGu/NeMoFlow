@@ -1,0 +1,19 @@
+complete script EdgeWitness on none {
+ in Start:pulse; in Stop:pulse; in Work:pulse;
+ lifecycle { start:Start; stop:Stop; }
+ out ColdIn:pulse; out HotIn:pulse; out Moved:pulse; out Stale:pulse;
+ reg flag:bool = true; reg invert:bool = false;
+ fsm Mode(initial: Cold) {
+   state Cold {
+     enter { emit ColdIn; }
+     on toggle(Work) { flag = !flag; }
+     on down(fall(flag)) { emit Moved; goto Hot; }
+     on old(change(flag)) { emit Stale; }
+   }
+   state Hot {
+     enter { invert = !invert; emit HotIn; }
+     on toggle(Work) { flag = !flag; }
+     on down(fall(invert ? !flag : flag)) { emit Moved; goto Hot; }
+     on old(change(invert ? !flag : flag)) { emit Stale; }
+   }
+ } }

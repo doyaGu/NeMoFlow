@@ -1,0 +1,25 @@
+# Durations round up to whole nanoseconds; a deadline past the clock's range never comes.
+wall 100
+visit 1 16 Start Run
+expect emits 
+expect fault no
+wall 101
+visit 1 16 
+expect emits 
+expect fault no
+wall 102
+visit 1 16 
+expect emits Done
+expect fault no
+wall 102
+visit 1 16 
+expect emits Deferred
+expect fault no
+wall 18446744073709551614
+visit 1 16 Run
+expect emits 
+expect fault no
+wall 18446744073709551615
+visit 1 16 
+expect emits 
+expect fault no

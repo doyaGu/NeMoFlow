@@ -1,0 +1,22 @@
+complete script AnyWitness on none {
+ in Start:pulse; in Stop:pulse; in A:pulse; in B:pulse; in C:pulse;
+ lifecycle { start:Start; stop:Stop; }
+ out InFirst:pulse; out InSecond:pulse; out Moved:pulse; out FirstOnly:pulse;
+ out SecondOnly:pulse; out Peer:pulse; out Stopped:pulse;
+ on stopped(lifecycle.stop) { emit Stopped; }
+ fsm Mode(initial: First) {
+   state First {
+     enter { emit InFirst; }
+     on moved(any(A,B)) { emit Moved; goto Second; }
+     on first(any(A,C)) { emit FirstOnly; }
+   }
+   state Second {
+     enter { emit InSecond; }
+     on same(any(A,B)) { emit Moved; goto Second; }
+     on second(any(B,C)) { emit SecondOnly; }
+   }
+ }
+ fsm Other(initial: Active) {
+   state Active { on peer(any(B,C)) { emit Peer; } }
+ }
+}

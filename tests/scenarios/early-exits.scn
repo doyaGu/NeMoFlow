@@ -1,0 +1,44 @@
+# return ends the body it is written in and nothing else; goto ends the handler from inside a loop.
+rows Energy 0
+visit 1 0 Start
+expect emits In Armed
+expect waiting 1
+visit 2 0 Scan
+expect emits Seen Seen
+expect reg n 3
+visit 3 0 Pick
+expect emits Late Seen
+visit 4 0
+expect emits Due
+rows Energy 1
+cell Energy Points 0 7
+visit 5 0 Pick
+expect emits
+expect reg n 7
+visit 6 0 Pick
+expect emits
+visit 7 0
+expect emits
+visit 8 0 Go
+expect emits Seen In
+expect reg quiet 1
+expect reg exits 1
+expect waiting 1
+visit 9 0 Go
+expect emits Seen In
+expect reg exits 2
+expect waiting 1
+visit 10 0 Scan
+expect emits Seen Seen
+expect reg n 10
+rows Energy 0
+visit 11 0 Pick
+expect emits Late Seen
+visit 12 0
+expect emits
+send "Knock"
+visit 13 0 Flip
+expect emitted Heard Rose
+visit 14 0 Stop
+expect emits
+expect reg exits 3

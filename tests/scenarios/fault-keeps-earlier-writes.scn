@@ -1,0 +1,13 @@
+# An overflow stops the handler; what it stored before stays, and the next access runs normally.
+visit 0 0 Start
+visit 0 0 Run
+expect fault yes
+expect emits
+expect reg n 1
+expect reg low -2147483648
+expect reg top 2147483647
+visit 0 0 Run
+expect fault yes
+expect reg n 2
+expect reg low -2147483648
+# low -= 1 now overflows first, so top is never read

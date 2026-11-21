@@ -1,0 +1,6 @@
+complete script Calc on none {
+ in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+ reg n: int = 0; reg top: int = 2147483647; reg low: int = -2147483647;
+ lifecycle { start: Start; stop: Stop; }
+ on run(Run) { n += 1; low -= 1; top += 1; n += 10; emit Done; }
+}

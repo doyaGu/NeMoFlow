@@ -1,0 +1,28 @@
+# visit 1 0 Start Run
+arm task
+emit Tick
+# visit 1 0 
+# visit 2 0 
+emit Tick
+# visit 2 0 
+# visit 3 0 Stop
+# visit 3 0 Start Run
+arm task
+emit Tick
+# visit 3 0 Stop
+# visit 3 0 Start Run
+arm task
+# visit 4 0 
+emit Tick
+# visit 5 0 Abort
+cancel task
+emit Tick
+# visit 5 0 Run
+arm task
+# visit 6 0 
+emit Tick
+# visit 7 0 
+emit Tick
+fire task
+emit Done
+# visit 7 0 

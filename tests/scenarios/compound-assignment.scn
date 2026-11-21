@@ -1,0 +1,13 @@
+# Each compound assignment reads its register once and stores once; division truncates toward zero.
+visit 0 0 Start
+visit 0 0 Run
+expect saw write a = 8
+expect saw write b = 24
+expect reg a -7
+expect reg b -12
+expect emits Done
+visit 0 0 Run
+expect saw write a = -3
+expect reg a -10
+expect reg b -114
+expect emits Done

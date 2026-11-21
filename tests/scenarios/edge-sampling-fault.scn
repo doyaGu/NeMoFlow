@@ -1,0 +1,16 @@
+# A failing sample faults, keeps the earlier sample and spends the frame.
+visit 1 0 Start
+expect emits 
+expect fault no
+visit 2 0 Work
+expect emits 
+expect fault yes
+visit 2 0 
+expect emits 
+expect fault no
+visit 2 0 Work
+expect emits 
+expect fault no
+visit 3 0 
+expect emits 
+expect fault no

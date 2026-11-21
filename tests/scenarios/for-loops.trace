@@ -1,0 +1,44 @@
+# visit 0 0 Start
+write m = 0
+write lim = 7
+write fuel = 6
+# visit 0 0 Loop
+write m = 0
+write m = 0
+write m = 1
+write m = 3
+write m = 33
+write m = 332
+write m = 3321
+emit Done
+# visit 0 0 Span
+emit Step
+emit Step
+emit Step
+write lim = 4
+# visit 0 0 Span
+write lim = 1
+# visit 0 0 Span
+emit Step
+write lim = -2
+# visit 0 0 Span
+write lim = -5
+# visit 1 0 Drain
+write fuel = 5
+emit Step
+write fuel = 4
+emit Step
+write fuel = 3
+emit Step
+write fuel = 2
+emit Step
+# visit 2 0 Drain
+write fuel = 1
+emit Step
+write fuel = 0
+emit Step
+write fuel = -1
+emit Step
+write fuel = -2
+emit Step
+# visit 3 0 Drain

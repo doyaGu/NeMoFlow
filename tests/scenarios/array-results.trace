@@ -1,0 +1,26 @@
+# rows Energy 1
+# cell Energy Points 0 500
+# visit 0 0 Hit
+read Energy.Points[0] -> Ok(500)
+store Energy.Points[0] = 300 -> Ok
+emit Done
+# visit 0 0 Hit
+read Energy.Points[0] -> Ok(300)
+store Energy.Points[0] = 100 -> Ok
+emit Done
+# rows Energy 0
+# visit 0 0 Hit
+read Energy.Points[0] -> Err(NotFound)
+emit Done
+# visit 0 0 Probe
+read Energy.Bonus Points[3] -> Err(NotFound)
+emit Missing
+# rows Energy 4
+# cell Energy "Bonus Points" 3 7
+# visit 0 0 Probe
+read Energy.Bonus Points[3] -> Ok(7)
+emit Done
+# array Energy gone
+# visit 0 0 Hit
+lost Energy
+fault

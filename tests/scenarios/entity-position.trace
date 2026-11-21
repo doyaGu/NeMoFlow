@@ -1,0 +1,27 @@
+# entity trap 1 2 3
+# visit 1 16 Start
+write origin = vec3(0, 0, 0)
+position Trap_01 -> vec3(1, 2, 3)
+write origin = vec3(1, 2, 3)
+# visit 2 16 Shake
+call shake(Trap_01, vec3(0, -0.5, 0))
+arm back
+# input ShakeTime 40
+# visit 3 500
+# visit 4 500
+# visit 5 500
+fire back
+call restore(Trap_01, vec3(1, 2, 3))
+emit Done
+# visit 6 16 Shake
+call shake(Trap_01, vec3(0, -0.5, 0))
+arm back
+# visit 7 30
+fire back
+call restore(Trap_01, vec3(1, 2, 3))
+emit Done
+# entity trap gone
+# visit 8 16 Shake
+lost Trap_01
+fault
+# visit 9 500

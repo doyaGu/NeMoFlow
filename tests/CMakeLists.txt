@@ -34,6 +34,19 @@ foreach(corpus IN ITEMS tracked local)
     endif()
 endforeach()
 
+# The reference interpreter runs each scenario; hand-written expectations must
+# hold and the recorded trace must not change.
+add_executable(test_nemoflow_scenarios scenario_test.c)
+target_link_libraries(test_nemoflow_scenarios PRIVATE nemoflow::core)
+target_include_directories(test_nemoflow_scenarios PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
+target_compile_features(test_nemoflow_scenarios PRIVATE c_std_17)
+file(GLOB scenario_files CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/*.scn")
+list(SORT scenario_files)
+list(JOIN scenario_files "\n" scenario_lines)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list" "${scenario_lines}\n")
+add_test(NAME nemoflow_core_scenarios
+    COMMAND test_nemoflow_scenarios check "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list")
+
 add_test(NAME nemoflow_core_dependency_audit
     COMMAND "${CMAKE_COMMAND}"
         "-DCORE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/.."

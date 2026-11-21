@@ -1,0 +1,36 @@
+# An update reads every register as it was; stores follow each register's last assignment that ran.
+visit 1 0 Start
+visit 2 0 Swap
+expect reg a 2
+expect reg b 3
+expect reg c 1
+visit 3 0 Guard
+expect reg a 2
+expect reg on_ 1
+visit 4 0 Guard
+expect reg a 100
+expect reg on_ 0
+visit 5 0 Twice
+expect saw write a = 3
+expect saw write c = 103
+expect reg b 3
+visit 6 0 Guard
+visit 7 0 Twice
+expect reg a 103
+expect reg b 103
+expect reg c 6
+visit 8 0 Bad
+expect fault yes
+expect reg a 103
+expect reg c 6
+visit 9 0 Dup
+expect reg a 103
+expect reg b 103
+visit 10 0 Bad
+visit 11 0 Swap
+expect reg a 103
+expect reg b 6
+expect reg c 103
+visit 12 0 Dup
+expect reg a 6
+expect reg b 103

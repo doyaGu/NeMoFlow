@@ -1,0 +1,9 @@
+# visit 1 0 Start
+write flag = true
+# visit 2 0 Work
+write flag = false
+fault
+# visit 2 0 
+# visit 2 0 Work
+write flag = true
+# visit 3 0 

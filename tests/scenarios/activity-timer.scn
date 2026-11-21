@@ -1,0 +1,68 @@
+# Elapsed time counts the frame of registration and only frames the behavior sees; a negative duration faults and keeps the old registration.
+visit 0 0 Run
+expect emitted 
+expect fault no
+visit 1 4 Start Run
+expect emitted Tick
+expect fault no
+visit 1 0 
+expect emitted 
+expect fault no
+visit 2 2.5 
+expect emitted Tick
+expect fault no
+# a paused engine step of 100 ms is not seen
+visit 3 3.499999761581421 
+expect emitted Tick
+expect fault no
+visit 3 0 
+expect emitted 
+expect fault no
+visit 4 2.384185791015625e-07 
+expect emitted Tick Done
+expect fault no
+visit 4 0 
+expect emitted 
+expect fault no
+visit 5 10 Start Run
+expect emitted Tick Done
+expect fault no
+visit 5 0 
+expect emitted 
+expect fault no
+visit 5 0 Stop
+expect emitted 
+expect fault no
+visit 5 0 Start Run
+expect emitted 
+expect fault no
+visit 6 4 
+expect emitted Tick
+expect fault no
+visit 7 6 Abort
+expect emitted Tick
+expect fault no
+visit 8 4 Start Run
+expect emitted Tick
+expect fault no
+visit 9 6 Stop Run
+expect emitted 
+expect fault no
+visit 10 4 Start Run
+expect emitted Tick
+expect fault no
+visit 11 1.862645149230957e-09 
+expect emitted Tick
+expect fault no
+visit 11 0 Run
+expect emitted 
+expect fault yes
+visit 12 6 
+expect emitted Tick Done
+expect fault no
+visit 12 0 
+expect emitted 
+expect fault no
+visit 13 500000 Start Run
+expect emitted Tick Done
+expect fault no

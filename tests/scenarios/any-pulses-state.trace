@@ -1,0 +1,48 @@
+# visit 1 0 Start
+enter Mode.First
+emit InFirst
+enter Other.Active
+# visit 2 0 A B C
+emit Moved
+exit Mode.First
+enter Mode.Second
+emit InSecond
+emit Peer
+# visit 2 0 
+# visit 2 0 B C
+emit Moved
+exit Mode.Second
+enter Mode.Second
+emit InSecond
+emit Peer
+# visit 2 0 
+# visit 2 0 C
+emit SecondOnly
+emit Peer
+# visit 2 0 C
+emit SecondOnly
+emit Peer
+# visit 2 0 Start Stop C
+exit Mode.Second
+exit Other.Active
+emit Stopped
+# visit 2 0 C
+# visit 2 0 Start
+enter Mode.First
+emit InFirst
+enter Other.Active
+# visit 2 0 C
+emit FirstOnly
+emit Peer
+# visit 2 0 A
+emit Moved
+exit Mode.First
+enter Mode.Second
+emit InSecond
+# visit 2 0 B
+emit Moved
+exit Mode.Second
+enter Mode.Second
+emit InSecond
+emit Peer
+# visit 3 0 

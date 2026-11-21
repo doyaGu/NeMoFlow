@@ -1,0 +1,32 @@
+# visit 1 0 Start
+enter Mode.Only
+emit Entered
+enter Peer.Active
+emit Frame
+# send " FSM Ping "
+# send " FSM Ping "
+# visit 1 0 Move Two
+exit Mode.Only
+enter Mode.Only
+emit Entered
+emit Other
+# visit 1 0 
+emit Frame
+# visit 1 0 
+# visit 2 0 
+emit Frame
+# send " FSM Ping "
+# visit 2 0 
+message  FSM Ping 
+emit Heard
+# visit 2 0 One Two
+exit Mode.Only
+enter Mode.Broken
+fault
+# visit 3 0 Two
+# send " FSM Ping "
+# visit 4 0 Start
+enter Mode.Only
+emit Entered
+enter Peer.Active
+emit Frame

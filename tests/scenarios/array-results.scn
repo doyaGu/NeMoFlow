@@ -1,0 +1,26 @@
+# A missing row is a Result the program handles; a missing array is an error that stops the handler.
+rows Energy 1
+cell Energy Points 0 500
+visit 0 0 Hit
+expect saw read Energy.Points[0] -> Ok(500)
+expect saw store Energy.Points[0] = 300 -> Ok
+expect emits Done
+visit 0 0 Hit
+expect saw read Energy.Points[0] -> Ok(300)
+expect emits Done
+rows Energy 0
+visit 0 0 Hit
+expect saw read Energy.Points[0] -> Err(NotFound)
+expect emits Done
+expect fault no
+visit 0 0 Probe
+expect emits Missing
+rows Energy 4
+cell Energy "Bonus Points" 3 7
+visit 0 0 Probe
+expect emits Done
+array Energy gone
+visit 0 0 Hit
+expect saw lost Energy
+expect fault yes
+expect emits

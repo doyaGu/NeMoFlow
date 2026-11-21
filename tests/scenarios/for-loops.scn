@@ -1,0 +1,27 @@
+# Bounds are read once; half-open, inclusive, descending and empty ranges keep their direction.
+visit 0 0 Start
+visit 0 0 Loop
+expect reg m 3321
+expect emits Done
+visit 0 0 Span
+expect emits Step Step Step
+expect reg lim 4
+visit 0 0 Span
+expect emits
+expect reg lim 1
+visit 0 0 Span
+expect emits Step
+expect reg lim -2
+visit 0 0 Span
+expect emits
+expect fault no
+expect reg lim -5
+visit 1 0 Drain
+expect emits Step Step Step Step
+expect reg fuel 2
+visit 2 0 Drain
+expect emits Step Step Step Step
+expect reg fuel -2
+visit 3 0 Drain
+expect emits
+expect reg fuel -2

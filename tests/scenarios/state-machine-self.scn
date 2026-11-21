@@ -1,0 +1,41 @@
+# goto to the same state leaves and enters it again; a failing enter closes the whole activation.
+visit 1 0 Start
+expect emits Entered Frame
+expect fault no
+send " FSM Ping "
+send " FSM Ping "
+expect waiting 0
+visit 1 0 Move Two
+expect emits Entered Other
+expect fault no
+expect waiting 1
+visit 1 0 
+expect emits Frame
+expect fault no
+expect waiting 1
+visit 1 0 
+expect emits 
+expect fault no
+expect waiting 1
+visit 2 0 
+expect emits Frame
+expect fault no
+send " FSM Ping "
+expect waiting 0
+visit 2 0 
+expect emits Heard
+expect fault no
+expect waiting 1
+visit 2 0 One Two
+expect emits 
+expect fault yes
+expect waiting 0
+visit 3 0 Two
+expect emits 
+expect fault no
+send " FSM Ping "
+expect waiting 0
+visit 4 0 Start
+expect emits Entered Frame
+expect fault no
+expect waiting 1

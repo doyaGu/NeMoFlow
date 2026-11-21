@@ -1,0 +1,11 @@
+# visit 0 0 Start
+write n = 0
+write top = 2147483647
+write low = -2147483647
+# visit 0 0 Run
+write n = 1
+write low = -2147483648
+fault
+# visit 0 0 Run
+write n = 2
+fault

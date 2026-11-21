@@ -1,0 +1,66 @@
+# rows Energy 0
+# visit 1 0 Start
+write n = 0
+write quiet = false
+write level = false
+write exits = 0
+enter Gate.Shut
+emit In
+emit Armed
+# visit 2 0 Scan
+write n = 1
+emit Seen
+write n = 2
+emit Seen
+write n = 3
+# visit 3 0 Pick
+read Energy.Points[0] -> Err(NotFound)
+emit Late
+emit Seen
+arm soon
+# visit 4 0
+fire soon
+emit Due
+# rows Energy 1
+# cell Energy Points 0 7
+# visit 5 0 Pick
+read Energy.Points[0] -> Ok(7)
+write n = 7
+# visit 6 0 Pick
+# visit 7 0
+# visit 8 0 Go
+emit Seen
+exit Gate.Shut
+write exits = 1
+write quiet = true
+enter Gate.Shut
+emit In
+# visit 9 0 Go
+emit Seen
+exit Gate.Shut
+write exits = 2
+enter Gate.Shut
+emit In
+# visit 10 0 Scan
+write n = 8
+emit Seen
+write n = 9
+emit Seen
+write n = 10
+# rows Energy 0
+# visit 11 0 Pick
+read Energy.Points[0] -> Err(NotFound)
+emit Late
+emit Seen
+arm soon
+# visit 12 0
+fire soon
+# send "Knock"
+# visit 13 0 Flip
+write level = true
+message Knock
+emit Heard
+emit Rose
+# visit 14 0 Stop
+exit Gate.Shut
+write exits = 3

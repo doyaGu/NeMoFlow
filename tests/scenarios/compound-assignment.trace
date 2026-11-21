@@ -1,0 +1,17 @@
+# visit 0 0 Start
+write a = 5
+write b = 3
+# visit 0 0 Run
+write a = 8
+write b = 24
+write a = 0
+write a = -7
+write b = -12
+emit Done
+# visit 0 0 Run
+write a = -19
+write b = 228
+write a = -3
+write a = -10
+write b = -114
+emit Done

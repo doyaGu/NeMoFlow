@@ -1,0 +1,49 @@
+# visit 1 0 Start One
+write left = false
+enter Mode.Idle
+emit EnterIdle
+arm timeout
+# send " FSM Ping "
+# send " FSM Ping "
+# visit 2 0 Move Two
+exit Mode.Idle
+write left = true
+enter Mode.Busy
+emit EnterBusy
+arm finish
+fire finish
+emit ReturnIdle
+exit Mode.Busy
+enter Mode.Idle
+emit EnterIdle
+arm timeout
+# visit 2 0 Two
+# visit 2 0 One
+emit Joined
+# visit 3 0 
+fire timeout
+emit Due
+# send " FSM Ping "
+# send " FSM Ping "
+# visit 3 0 
+message  FSM Ping 
+emit Heard
+# visit 4 0 One
+# send " FSM Ping "
+# visit 4 0 Stop Two
+exit Mode.Idle
+write left = true
+emit Stopped
+# visit 4 0 Start Two
+write left = false
+enter Mode.Idle
+emit EnterIdle
+arm timeout
+# visit 4 0 One
+emit Joined
+# visit 5 0 Start Stop
+exit Mode.Idle
+write left = true
+emit Stopped
+# send " FSM Ping "
+# send " FSM Ping "

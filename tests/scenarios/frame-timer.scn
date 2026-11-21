@@ -1,0 +1,43 @@
+# The frame handler runs once per engine frame, across Stop and Start; frames(2) is due two frames later.
+visit 1 0 Start Run
+expect emitted Tick
+expect fault no
+visit 1 0 
+expect emitted 
+expect fault no
+visit 2 0 
+expect emitted Tick
+expect fault no
+visit 2 0 
+expect emitted 
+expect fault no
+visit 3 0 Stop
+expect emitted 
+expect fault no
+visit 3 0 Start Run
+expect emitted Tick
+expect fault no
+visit 3 0 Stop
+expect emitted 
+expect fault no
+visit 3 0 Start Run
+expect emitted 
+expect fault no
+visit 4 0 
+expect emitted Tick
+expect fault no
+visit 5 0 Abort
+expect emitted Tick
+expect fault no
+visit 5 0 Run
+expect emitted 
+expect fault no
+visit 6 0 
+expect emitted Tick
+expect fault no
+visit 7 0 
+expect emitted Tick Done
+expect fault no
+visit 7 0 
+expect emitted 
+expect fault no

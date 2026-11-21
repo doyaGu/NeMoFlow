@@ -1,0 +1,17 @@
+# Stop wins over Start; an update samples before it stores; a failed sample stores nothing.
+visit 0 0 Run
+expect pulses 0
+visit 0 0 Start Run
+expect pulses 1
+visit 0 0 Run
+expect pulses 0
+visit 0 0 Stop Run
+expect pulses 0
+visit 0 0 Run
+expect pulses 0
+visit 0 0 Start
+expect pulses 0
+visit 0 0 Run
+expect pulses 1
+visit 0 0 Run
+expect pulses 0

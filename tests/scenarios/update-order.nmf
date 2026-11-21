@@ -1,0 +1,10 @@
+complete script Order on none {
+ in Start:pulse; in Stop:pulse; in Swap:pulse; in Guard:pulse; in Twice:pulse; in Bad:pulse; in Dup:pulse;
+ reg a:int = 1; reg b:int = 2; reg c:int = 3; reg on_:bool = false;
+ lifecycle { start:Start; stop:Stop; }
+ on swap(Swap) { update { a = b; b = c; c = a; } }
+ on guard(Guard) { update { if (on_) { a = 100; } } on_ = !on_; }
+ on twice(Twice) { update { c = a; a = b; c = a + b; if (on_) { b = c; a = c; } } }
+ on bad(Bad) { update { a = 7; b = 1 / (a - a); c = 9; } }
+ on dup(Dup) { update { a = 5; b = a; a = b; } }
+}

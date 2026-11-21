@@ -1,0 +1,15 @@
+# visit 0 0 Start
+write sel = 0
+# visit 0 0 Pick
+write sel = 1
+emit Low
+# visit 0 0 Pick
+write sel = 2
+emit Low
+# visit 0 0 Pick
+write sel = 3
+emit Three
+emit Three
+# visit 0 0 Pick
+write sel = 4
+emit Other

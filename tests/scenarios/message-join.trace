@@ -1,0 +1,55 @@
+# visit 1 0 A B
+# send " Custom Ping "
+# send " Custom Ping "
+# visit 2 0 Start A
+# send " Custom Ping "
+# send " Custom Ping "
+# visit 3 0 
+message  Custom Ping 
+emit Heard
+message  Custom Ping 
+emit Echo
+# visit 3 0 
+# visit 4 0 B
+emit Joined
+# send " Custom Ping " to Elsewhere
+# send " Custom Ping " to Elsewhere
+# visit 5 0 B
+# visit 5 0 C
+emit OtherJoin
+# visit 5 0 C
+# visit 6 0 A B C
+emit Joined
+emit OtherJoin
+# send " Custom Ping "
+# visit 6 0 Stop A B
+# visit 6 0 Start B
+# visit 6 0 B
+# visit 6 0 A C
+emit Joined
+emit OtherJoin
+# visit 7 0 A
+# send " Custom Ping "
+# send " Custom Ping "
+# visit 7 0 Start B
+# visit 7 0 C
+emit OtherJoin
+# visit 7 0 A
+emit Joined
+# visit 8 0 Stop
+# send " Custom Ping "
+# send " Custom Ping "
+# visit 9 0 Start
+# visit 10 0 
+# send " Custom Ping "
+# send " Custom Ping "
+# visit 10 0 A B C
+emit Joined
+emit OtherJoin
+message  Custom Ping 
+emit Heard
+message  Custom Ping 
+emit Echo
+# visit 10 0 
+# visit 11 0 Start Stop
+# send " Custom Ping "

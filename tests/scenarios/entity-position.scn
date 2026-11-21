@@ -1,0 +1,25 @@
+# A timer captures locals when it is armed and reads its duration then; a lost entity stops the handler.
+entity trap 1 2 3
+visit 1 16 Start
+expect saw write origin = vec3(1, 2, 3)
+visit 2 16 Shake
+expect saw call shake(Trap_01, vec3(0, -0.5, 0))
+expect saw arm back
+input ShakeTime 40
+visit 3 500
+expect emits
+visit 4 500
+expect emits
+visit 5 500
+expect saw call restore(Trap_01, vec3(1, 2, 3))
+expect emits Done
+visit 6 16 Shake
+visit 7 30
+expect emits Done
+entity trap gone
+visit 8 16 Shake
+expect saw lost Trap_01
+expect fault yes
+visit 9 500
+expect emits
+expect fault no

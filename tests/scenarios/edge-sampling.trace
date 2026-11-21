@@ -1,0 +1,50 @@
+# visit 1 0 Start
+write flag = false
+write number = 16777216
+write duration = 1ms
+write use_default = false
+write flag = true
+# visit 2 0 Work
+write flag = false
+write number = 16777217
+write duration = 2ms
+emit Down
+emit BoolChanged
+emit IntChanged
+emit TimeChanged
+# visit 2 0 Work
+write flag = true
+write number = 16777216
+write duration = 1ms
+# visit 3 0 
+write use_default = true
+emit Up
+emit BoolChanged
+emit IntChanged
+emit TimeChanged
+# visit 3 0 
+# visit 4 0 
+emit TimeChanged
+# visit 4 0 Work
+write flag = false
+write number = 16777217
+write duration = 2ms
+# visit 6 0 
+emit Down
+emit BoolChanged
+emit IntChanged
+# visit 6 0 Stop Work
+# visit 6 0 Start Work
+write flag = false
+write number = 16777216
+write duration = 1ms
+write use_default = false
+write flag = true
+write flag = false
+write number = 16777217
+write duration = 2ms
+# visit 7 0 
+emit Down
+emit BoolChanged
+emit IntChanged
+emit TimeChanged

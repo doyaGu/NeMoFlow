@@ -1,0 +1,57 @@
+# After a goto the rest of that machine does not see the batch; other machines still do.
+visit 1 0 Start
+expect emits InFirst
+expect fault no
+expect waiting 0
+visit 2 0 A B C
+expect emits Moved InSecond Peer
+expect fault no
+expect waiting 0
+visit 2 0 
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 B C
+expect emits Moved InSecond Peer
+expect fault no
+expect waiting 0
+visit 2 0 
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 C
+expect emits SecondOnly Peer
+expect fault no
+expect waiting 0
+visit 2 0 C
+expect emits SecondOnly Peer
+expect fault no
+expect waiting 0
+visit 2 0 Start Stop C
+expect emits Stopped
+expect fault no
+expect waiting 0
+visit 2 0 C
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 Start
+expect emits InFirst
+expect fault no
+expect waiting 0
+visit 2 0 C
+expect emits FirstOnly Peer
+expect fault no
+expect waiting 0
+visit 2 0 A
+expect emits Moved InSecond
+expect fault no
+expect waiting 0
+visit 2 0 B
+expect emits Moved InSecond Peer
+expect fault no
+expect waiting 0
+visit 3 0 
+expect emits 
+expect fault no
+expect waiting 0

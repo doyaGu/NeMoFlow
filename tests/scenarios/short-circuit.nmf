@@ -1,0 +1,12 @@
+complete script Calc on none {
+ in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+ reg z: int = 0; reg count: int = 0;
+ lifecycle { start: Start; stop: Stop; }
+ on run(Run) {
+   z += 1;
+   let safe = (z != 1) && (10 / (z - 1) > 4);
+   count = safe ? count + 1 : count;
+   let quotient = 10 / (z - 1);
+   emit Done;
+ }
+}

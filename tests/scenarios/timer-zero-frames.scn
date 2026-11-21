@@ -1,0 +1,33 @@
+# Zero-frame timers run after the handler, in declaration order; one armed by a callback waits for the next access.
+visit 0 0 Run
+expect pulses 0
+visit 0 0 Start Run
+expect pulses 2
+visit 0 0 
+expect pulses 1
+visit 0 0 Start Run
+expect pulses 2
+visit 0 0 Stop Run
+expect pulses 0
+visit 0 0 Start
+expect pulses 0
+visit 0 0 
+expect pulses 0
+visit 0 0 Run
+expect pulses 2
+visit 0 0 Run
+expect pulses 2
+visit 0 0 
+expect pulses 1
+visit 0 0 Run
+expect pulses 2
+visit 0 0 Abort
+expect pulses 0
+visit 0 0 
+expect pulses 0
+visit 0 0 Start Run
+expect pulses 2
+visit 0 0 Start Run
+expect pulses 2
+visit 0 0 
+expect pulses 1

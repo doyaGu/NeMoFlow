@@ -1,0 +1,18 @@
+complete script StateWitness on none {
+ in Start:pulse; in Stop:pulse; in Move:pulse; in One:pulse; in Two:pulse;
+ out Entered:pulse; out Frame:pulse; out Heard:pulse; out Other:pulse;
+ lifecycle { start:Start; stop:Stop; }
+ fsm Mode(initial: Only) {
+   state Only {
+     enter { emit Entered; }
+     on moved(Move) { goto Only; }
+     on fails(One) { goto Broken; }
+     on observed(frame) { emit Frame; }
+     on heard(message(" FSM Ping ")) { emit Heard; }
+   }
+   state Broken { enter { let failure = 1 / 0; emit Other; } }
+ }
+ fsm Peer(initial: Active) {
+   state Active { on normal(Two) { emit Other; } }
+ }
+}

@@ -1,0 +1,97 @@
+# visit 0 0 Run
+# visit 0 0 Start Run
+write a = 7
+write b = 11
+write ready = true
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 
+fire deferred
+write b = 7
+emit Done
+# visit 0 0 Start Run
+write a = 7
+write b = 11
+write ready = true
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 Stop Run
+# visit 0 0 Start
+write a = 7
+write b = 11
+write ready = true
+# visit 0 0 
+# visit 0 0 Run
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 Run
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 
+fire deferred
+write b = 95
+emit Done
+# visit 0 0 Run
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 Abort
+cancel deferred
+# visit 0 0 
+# visit 0 0 Start Run
+write a = 7
+write b = 11
+write ready = true
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 Start Run
+write a = 7
+write b = 11
+write ready = true
+arm first
+arm stale
+write a = 95
+emit Done
+fire first
+cancel stale
+arm deferred
+emit Phase
+# visit 0 0 
+fire deferred
+write b = 7
+emit Done

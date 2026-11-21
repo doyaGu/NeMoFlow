@@ -1,0 +1,11 @@
+complete script Clock on none {
+ in Start:pulse; in Stop:pulse; in Run:pulse; in Abort:pulse;
+ out Tick:pulse; out Done:pulse; lifecycle { start:Start; stop:Stop; }
+ reg suppress:bool = true;
+ on arm(Run) {
+   let prevent = suppress; suppress = false;
+   after first(2ms) { emit Tick; if (prevent) { cancel second; } }
+   after second(2ms) { emit Done; }
+ }
+ on abort(Abort) { cancel first; cancel second; }
+}
