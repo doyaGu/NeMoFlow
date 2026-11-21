@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=0e728ba4f3d30b722fabb28823ddf60975371d8d4f13a06d83e89b8f9fad3a12 size=50
+[format]
+status=0
+text sha256=afe09e2a21f6e1b95eb74811d428f20f12dcc79f6085119d7e2fc429e99ba6d8 size=97
+stable=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: leaf.nmf
+[damage]
+cases=52 diagnostics sha256=eca52058b55788783857d21367fd6ef4c8c74290f55713c95d516914eace4e87 size=4498

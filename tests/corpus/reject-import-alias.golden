@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected 'as' but found 'y'
+[format]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected 'as' but found 'y'
+[analyze]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected 'as' but found 'y'
+[damage]
+cases=34 diagnostics sha256=d6d13a72fdeebde313627e619258ba9ba2c7a301bb7f7de4ec18d5eb4fe9ddff size=3053

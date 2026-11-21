@@ -1,0 +1,6 @@
+module Merge() {
+            in Start:pulse; in Stop:pulse; in A:pulse; in B:pulse; in C:pulse; out Done:pulse;
+            lifecycle { start:Start; stop:Stop; }
+            on merged(any(A,B)) { emit Done; }
+        }
+        

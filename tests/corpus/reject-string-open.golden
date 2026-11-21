@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Unterminated string
+[format]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Unterminated string
+[analyze]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Unterminated string
+[damage]
+cases=88 diagnostics sha256=31a6328db57c7977481c75367b267e724bd8ba0aed734fc1102bdb23774d9752 size=8044

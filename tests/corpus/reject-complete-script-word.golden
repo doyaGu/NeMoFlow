@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=10 detail=E_FLOW_SYNTAX 1:10: Expected 'script' but found 'S'
+[format]
+status=3 line=1 column=10 detail=E_FLOW_SYNTAX 1:10: Expected 'script' but found 'S'
+[analyze]
+status=3 line=1 column=10 detail=E_FLOW_SYNTAX 1:10: Expected 'script' but found 'S'
+[damage]
+cases=44 diagnostics sha256=fa32e64561e52bb0750bd7b257b8b309a19740316266be74395c74504b457e04 size=4112

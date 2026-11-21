@@ -1,0 +1,17 @@
+module Data(count: int = 4) {
+    in Activate: pulse; out Done: pulse;
+    in limit: int = count;
+    out result: int = 0;
+    local latest: int = -1;
+    local label: str = "counter value";
+    local fraction: float = -1.25e-2;
+    local owner: "Behavioral Object" = none;
+    COUNTER
+    node guard: "Binary Switch";
+    node keeper: "Keep Active";
+    connect Activate -> counter.in[0];
+    connect counter.out[0] -> Done;
+    connect limit -> counter.pin["Count"];
+    connect counter.pout[0] -> latest;
+    connect counter.pout["Value"] -> result;
+}

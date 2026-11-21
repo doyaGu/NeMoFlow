@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An extern declaration cannot have attributes
+[format]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An extern declaration cannot have attributes
+[analyze]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An extern declaration cannot have attributes
+[damage]
+cases=110 diagnostics sha256=d0b4acc2d4019c6dda8ebb88b4186ba26ee69779fae3d931a717f6ae7ab3dc22 size=10856

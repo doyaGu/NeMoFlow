@@ -1,0 +1,9 @@
+complete script Clock on none {
+ in Start: pulse; in Stop: pulse; in Run: pulse; in Abort: pulse;
+ out Tick: pulse; out Done: pulse;
+ reg duration: time = 10ms;
+ lifecycle { start: Start; stop: Stop; }
+ on observed(frame) { emit Tick; }
+ on arm(Run) { after task(duration) { emit Done; } }
+ on cancelled(Abort) { cancel task; }
+}

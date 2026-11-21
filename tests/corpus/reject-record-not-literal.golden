@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=13 detail=E_FLOW_SYNTAX 3:13: Expected a record but found '5'
+[format]
+status=3 line=3 column=13 detail=E_FLOW_SYNTAX 3:13: Expected a record but found '5'
+[analyze]
+status=3 line=3 column=13 detail=E_FLOW_SYNTAX 3:13: Expected a record but found '5'
+[damage]
+cases=284 diagnostics sha256=7c7cc24d066e9beb81c38aee665e3b11115079eb2f8101366258341a40f9d42c size=28424

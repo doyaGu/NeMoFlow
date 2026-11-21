@@ -1,0 +1,15 @@
+[parse]
+status=0
+tree sha256=d49f55bf6f9abc1753b130985658d9501d6af328b1a292c5439fd34268468eb9 size=644
+[format]
+status=0
+text sha256=601abd5071bd7de416b26063d5c103115995d03e85a85558c1e5a7a49e45efec size=430
+stable=1
+[analyze]
+status=0
+behavior TimerScript inputs=3 outputs=1 registers=0 handlers=2 statements=3
+expanded sha256=3b23c6939db7ff5eef909005ce3be59e2b403fd7c595a7b81a4e285bbfb1b3a1 size=394
+[run]
+behavior TimerScript visits=11 faults=0 pulses=1 trace sha256=07748d82a0ff186e3dc9400dfcc2421416380d79b73eca54726929be96d30866 size=267
+[damage]
+cases=314 diagnostics sha256=aeee921bdf129d229f36719557d44a9c8c3c6da94025e663cf6396aa160fcd35 size=29526

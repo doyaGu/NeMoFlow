@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+[format]
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+[analyze]
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+[damage]
+cases=28 diagnostics sha256=cbd4ff332ea02ec11dc0b6caf82600afff55198307723512179fa891d70ac5a3 size=2692

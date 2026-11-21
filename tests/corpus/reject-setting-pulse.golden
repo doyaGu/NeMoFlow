@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+[format]
+status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+[analyze]
+status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+[damage]
+cases=98 diagnostics sha256=6f7fad2f88efe1a7239ad53287db1124898b367092732a32d998b3cd997ae3ed size=9460

@@ -1,0 +1,35 @@
+module SwapDemo() {
+    in Start: pulse; in Stop: pulse; in Swap: pulse; in Fault: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg a: int = 1;
+    reg b: int = 2;
+    reg enabled: bool = true; reg x: int = 3; reg y: int = 4;
+    on swap(Swap) {
+        if (enabled) {
+            update { a = b; b = a; }
+            enabled = !enabled;
+            emit Done;
+        }
+    }
+    on fail(Fault) {
+        update { x = y; y = 1 / 0; }
+        emit Done;
+    }
+}
+overlay AddBridge on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node worker: SwapDemo();
+        connect Activate -> worker.in["Start"];
+        connect Activate -> worker.in["Swap"];
+        connect worker.out["Done"] -> Done;
+    }
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

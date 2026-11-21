@@ -1,0 +1,1 @@
+overlay Bad on script("Gameplay_Energy") { ref x: node = path("x"); }

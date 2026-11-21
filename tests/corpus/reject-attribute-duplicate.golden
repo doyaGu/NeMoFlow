@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Duplicate attribute 'file_id'
+[format]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Duplicate attribute 'file_id'
+[analyze]
+status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Duplicate attribute 'file_id'
+[damage]
+cases=114 diagnostics sha256=d48f55748d3db58ba457377fc7002649a556ae6c0dbd2aa27d95f00f764061fe size=10104

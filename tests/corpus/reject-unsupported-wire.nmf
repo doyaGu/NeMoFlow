@@ -1,0 +1,3 @@
+complete script S on none {
+ wire w: int = 1;
+}

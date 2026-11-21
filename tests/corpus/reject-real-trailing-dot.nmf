@@ -1,0 +1,3 @@
+complete script S on none {
+ const X: float = 1.;
+}

@@ -1,0 +1,29 @@
+overlay EditRoutes on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph first {
+        in Activate: pulse;
+        out Done: pulse;
+        node relay: Nop exact { in Activate: pulse; out Done: pulse; }
+        connect Activate -> relay.in[0];
+        connect relay.out[0] -> Done;
+    }
+    connect src.out[0] -> first.in[0];
+    connect first.out[0] -> dst.in[0];
+
+    ref src2: node<Nop> = path("Source2");
+    ref dst2: graph = path("Target2");
+    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0);
+    delete old2;
+    graph second {
+        in Activate: pulse;
+        out Done: pulse;
+        node relay: Nop exact { in Activate: pulse; out Done: pulse; }
+        connect Activate -> relay.in[0];
+        connect relay.out[0] -> Done;
+    }
+    connect src2.out[0] -> second.in[0];
+    connect second.out[0] -> dst2.in[0];
+}

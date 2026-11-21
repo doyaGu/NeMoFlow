@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: A port name cannot contain NUL
+[format]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: A port name cannot contain NUL
+[analyze]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: A port name cannot contain NUL
+[damage]
+cases=106 diagnostics sha256=48775c4ee8e7c106d74fa6f7fc1047512124cdfca4e983409924045645198534 size=9690

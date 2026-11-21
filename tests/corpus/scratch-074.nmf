@@ -1,0 +1,78 @@
+
+extern object trap: Entity3D = object("Trap_01");
+
+module TrapPlatform(platform: Entity3D) {
+    in Start: pulse;
+    in Stop: pulse;
+    in ShakeTime: time = 1.5s;
+    out Dropped: pulse;
+
+    lifecycle {
+        start: Start;
+        stop: Stop;
+    }
+
+    reg hits: int = 0;
+    reg origin_pos: vec3;
+    node shake: Translate;
+
+
+    on initialize(lifecycle.start) {
+        let initial_pos = GetPosition(platform);
+        origin_pos = initial_pos;
+    }
+
+    on cleanup(lifecycle.stop) {
+        
+    }
+
+    fsm Trap(initial: Idle) {
+        state Idle {
+            on hit(message("PlayerHit", target: platform)) {
+                hits += 1;
+                if (hits >= 3) {
+                    goto Falling;
+                } else {
+                    goto Shaking;
+                }
+            }
+        }
+
+        state Shaking {
+            enter {
+                call shake(target: platform, "Translate Vector": vec3(0.0, -0.1, 0.0));
+                let saved_position = origin_pos;
+                after restore(frames(1)) {
+                    
+                    goto Idle;
+                }
+            }
+        }
+
+        state Falling {
+            enter {
+                after finish(ShakeTime) {
+                    hits = 0;
+                    emit Dropped;
+                    goto Idle;
+                }
+            }
+        }
+    }
+}
+
+overlay InstallTrap on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node worker: TrapPlatform(platform: trap);
+        connect Activate -> worker.in["Start"];
+        connect worker.out["Dropped"] -> Done;
+    }
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

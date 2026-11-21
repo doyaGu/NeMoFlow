@@ -1,0 +1,8 @@
+[parse]
+status=3 line=4 column=364 detail=E_FLOW_SYNTAX 4:364: Statements are nested too deeply
+[format]
+status=3 line=4 column=364 detail=E_FLOW_SYNTAX 4:364: Statements are nested too deeply
+[analyze]
+status=3 line=4 column=364 detail=E_FLOW_SYNTAX 4:364: Statements are nested too deeply
+[damage]
+cases=380 diagnostics sha256=43be4d7d973c04615f310adea6962355d05a8ea4c53b6f076cc020b7c701ac52 size=37476

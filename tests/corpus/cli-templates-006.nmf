@@ -1,0 +1,8 @@
+const Size: int = (1 + Base * 3) - 4;
+const Base: int = 2;
+const Enabled: bool = true || (1 / 0 == 0);
+module Config(count: int = Size, label: str = "x", flag: bool = Enabled) {
+ in Activate:pulse;out Done:pulse;
+ node inner: Chain(count: flag ? count : 1);
+ connect Activate -> inner.in[0];connect inner.out[0] -> Done;
+}

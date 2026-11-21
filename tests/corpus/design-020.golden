@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=aeb56b9385e29f89d6edb51cfcd1ff9d86aa237a3017ad200eef39d6d449a34d size=918
+[format]
+status=0
+text sha256=51cdcb629863ddb8b69aeb60c982a0199db02324ace6731dfb2f737bd7e359de size=433
+stable=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: lib/relays.nmf
+[damage]
+cases=364 diagnostics sha256=5ac25f099dfe4a594cae3ead3ae5b0472e605cb89f8b6d43787a2716ac44920e size=34177

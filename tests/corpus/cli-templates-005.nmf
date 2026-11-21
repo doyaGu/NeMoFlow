@@ -1,0 +1,10 @@
+module MultiPort() {
+ in Activate:pulse;out Done:pulse;
+ graph inner {
+  in X:pulse;in Y:pulse;out P:pulse;out Q:pulse;
+  node left:Nop;node right:Nop;
+  connect X -> left.in[0];connect Y -> right.in[0];
+  connect left.out[0] -> P;connect right.out[0] -> Q;
+ }
+ connect Activate -> inner.in["X"];connect inner.out["P"] -> Done;
+}

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+[format]
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+[analyze]
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+[damage]
+cases=104 diagnostics sha256=f24421f5302b4b6699e72d1437f4b84cde0e94b02946c971c0d58e4d703c5d42 size=9946

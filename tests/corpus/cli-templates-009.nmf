@@ -1,0 +1,1 @@
+module A() {node b: B();} module B() {node a: A();}

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: A bytes literal is pairs of hexadecimal digits
+[format]
+status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: A bytes literal is pairs of hexadecimal digits
+[analyze]
+status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: A bytes literal is pairs of hexadecimal digits
+[damage]
+cases=314 diagnostics sha256=239dc518ef8d2a28fd47762b38a62eda9d2a5f55fb9cc4a2e181be07d0d90dc8 size=31797

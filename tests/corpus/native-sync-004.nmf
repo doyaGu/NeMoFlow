@@ -1,0 +1,1 @@
+module WorkUnit() { in Start:pulse; in Stop:pulse; out Done:pulse; out Extra:pulse; lifecycle { start:Start; stop:Stop; } on arm(lifecycle.start) {   after task(10ms) { cancel backup; emit Done; }   after backup(12ms) { emit Extra; } }}

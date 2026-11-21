@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found the end of the source
+[format]
+status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found the end of the source
+[analyze]
+status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found the end of the source
+[damage]
+cases=38 diagnostics sha256=8a1a1d1997fec535317142ba58ebed8a35c0b838abdb4c12688bf287d8736e57 size=3875

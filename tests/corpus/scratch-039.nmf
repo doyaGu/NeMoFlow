@@ -1,0 +1,32 @@
+module EdgeDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Work: pulse;
+    out Done: pulse;
+    out Changed: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    reg flag: bool = false;
+
+    on boot(lifecycle.start) { flag = true; }
+    on toggle(Work) { flag = !flag; }
+    on up(rise(flag)) { emit Done; }
+    on down(fall(flag)) { emit Done; }
+    on moved(change(flag)) { emit Changed; }
+}
+
+overlay AddBridge on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node worker: EdgeDemo();
+        connect Activate -> worker.in["Start"];
+            connect worker.out["Done"] -> Done;
+    }
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

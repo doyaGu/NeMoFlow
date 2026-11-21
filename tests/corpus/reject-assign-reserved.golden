@@ -1,0 +1,8 @@
+[parse]
+status=3 line=4 column=6 detail=E_FLOW_SYNTAX 4:6: Expected an expression but found '='
+[format]
+status=3 line=4 column=6 detail=E_FLOW_SYNTAX 4:6: Expected an expression but found '='
+[analyze]
+status=3 line=4 column=6 detail=E_FLOW_SYNTAX 4:6: Expected an expression but found '='
+[damage]
+cases=196 diagnostics sha256=3305f6b33276adeab99bc3b187a07d33b79fae09fab14e5878bb7afdc3ce2f14 size=19068

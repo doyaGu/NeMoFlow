@@ -1,0 +1,17 @@
+module EventDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Work: pulse;
+    in Ack: pulse;
+    out Done: pulse;
+    out Notified: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg seenMessage: bool = false;
+    reg seenJoin: bool = false;
+    on hit(message("Custom Ping", target: self)) { seenMessage = true; emit Notified; }
+    on pong(message("Custom Pong")) { seenMessage = false; }
+    on joined(all(Work, Ack)) { seenJoin = true; emit Done; }
+    on cleanup(lifecycle.stop) { seenMessage = false; seenJoin = false; }
+}
+
+complete script EventScript on none = EventDemo();

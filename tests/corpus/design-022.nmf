@@ -1,0 +1,7 @@
+module Relay() {
+    in Run: pulse;
+    out Done: pulse;
+    on relay(Run) {
+        if (true) { emit Done; }
+    }
+}

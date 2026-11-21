@@ -1,0 +1,31 @@
+module SwapDemo() {
+    in Start: pulse; in Stop: pulse; in Swap: pulse; in Fault: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg a: int = 1;
+    reg b: int = 2;
+    reg enabled: bool = true; reg x: int = 3; reg y: int = 4;
+    reg fail_next: bool = false;
+    on swap(Swap) {
+        update {
+            enabled = !enabled;
+            a = b;
+            if (enabled) {
+                b = a;
+                if (true) { a = 7; }
+            } else {
+                b = 9;
+            }
+        }
+        emit Done;
+    }
+    on fail(Fault) {
+        fail_next = !fail_next;
+        update {
+            x = y;
+            if (fail_next) { y = 1 / 0; }
+            else { y = x; }
+        }
+        emit Done;
+    }
+}

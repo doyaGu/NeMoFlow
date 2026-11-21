@@ -1,0 +1,33 @@
+
+module FrameTimer() {
+    in Start: pulse;
+    in Stop: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg ticks: int = 0;
+
+    on startup(lifecycle.start) {
+        let before = ticks;
+        after report(frames(2)) {
+            if (ticks == before + 3) { emit Done; }
+        }
+    }
+    on tick(frame) { ticks += 1; }
+    on shutdown(lifecycle.stop) { cancel report; }
+}
+
+overlay AddBridge on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node worker: FrameTimer();
+        connect Activate -> worker.in["Start"];
+        connect worker.out["Done"] -> Done;
+    }
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

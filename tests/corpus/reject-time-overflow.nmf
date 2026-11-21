@@ -1,0 +1,3 @@
+complete script S on none {
+ const T: time = 1e999ms;
+}

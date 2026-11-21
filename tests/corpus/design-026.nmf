@@ -1,0 +1,8 @@
+module TimedDemo(Lag: time = 2.5ms) {
+    in Start: pulse; in Stop: pulse; in Work: pulse; in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg score: int = 1;
+    on startup(lifecycle.start) { after report(Lag) { emit Done; } }
+    on abort(Abort) { cancel report; }
+}

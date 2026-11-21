@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=cfd77ec4b5c9a9932fcfbff161dbb0d8027361f26713b8b067d510b2d5553345 size=53
+[format]
+status=0
+text sha256=1a258ba535c884e61f005ffe72efe55b47623a556b99e21e662c868effbfeeee size=100
+stable=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: overlay.nmf
+[damage]
+cases=56 diagnostics sha256=27aa2d09300ed4de4cc0a5b6f4d0ddcff0cee868dfe07daf5e4e4de225a952da size=4806

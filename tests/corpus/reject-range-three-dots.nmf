@@ -1,0 +1,3 @@
+complete script S on none {
+ generate g for i in 0...3 { }
+}

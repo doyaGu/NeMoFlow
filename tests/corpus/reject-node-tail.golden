@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected ';' or 'exact' but found 'in'
+[format]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected ';' or 'exact' but found 'in'
+[analyze]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected ';' or 'exact' but found 'in'
+[damage]
+cases=92 diagnostics sha256=60a4312686238aec4f5dc1cefcfd14541cb2655fdd431450b361f41dc7873633 size=9020

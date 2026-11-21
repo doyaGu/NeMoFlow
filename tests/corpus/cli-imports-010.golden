@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=7123b3b8ad171a8d96c61354e2324b5ba43b3b0c0c615a0bdd2262b7ee7a9066 size=55
+[format]
+status=0
+text sha256=f3d60478c572cc07f0b401d28f1746f1fff5f12dd2d85b0ef4cd681380ba9aaf size=102
+stable=1
+[analyze]
+status=3 line=0 column=0 detail=E_FLOW_IMPORT: reserved namespace alias: virtools
+[damage]
+cases=60 diagnostics sha256=c3ec973051b62613e9d44290b3de57ff57e9303c7bb3472aa6edd19fdb433de0 size=5243

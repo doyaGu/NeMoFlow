@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=330 detail=E_FLOW_SYNTAX 2:330: Graphs are nested too deeply
+[format]
+status=3 line=2 column=330 detail=E_FLOW_SYNTAX 2:330: Graphs are nested too deeply
+[analyze]
+status=3 line=2 column=330 detail=E_FLOW_SYNTAX 2:330: Graphs are nested too deeply
+[damage]
+cases=472 diagnostics sha256=666a473c3c2322eaf1e0b2d17810a8e235b6793b7773108985985f614e14d6a8 size=46569

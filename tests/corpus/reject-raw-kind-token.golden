@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected a raw record kind but found '5'
+[format]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected a raw record kind but found '5'
+[analyze]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected a raw record kind but found '5'
+[damage]
+cases=292 diagnostics sha256=a241c78b384058b7fa1cdfdda0ca69d4f90ba85f767e3bd3513782ba54e4cdaa size=29105

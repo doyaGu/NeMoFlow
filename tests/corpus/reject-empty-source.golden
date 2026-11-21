@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=1 detail=E_FLOW_SYNTAX 2:1: The source has no declarations
+[format]
+status=3 line=2 column=1 detail=E_FLOW_SYNTAX 2:1: The source has no declarations
+[analyze]
+status=3 line=2 column=1 detail=E_FLOW_SYNTAX 2:1: The source has no declarations
+[damage]
+cases=38 diagnostics sha256=243dbfc40b74de035ca8ace964828cb65ddafaf9aa75d456aafe7f2be3bbd969 size=3336

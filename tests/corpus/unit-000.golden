@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: An anchored script needs a positive file_id and a 64-digit base_sha256
+[format]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: An anchored script needs a positive file_id and a 64-digit base_sha256
+[analyze]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: An anchored script needs a positive file_id and a 64-digit base_sha256
+[damage]
+cases=114 diagnostics sha256=5214e5888096e6ca90741135c870cbe186f8be3961de23b41a923933376bce7d size=12807

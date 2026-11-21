@@ -1,0 +1,8 @@
+[parse]
+status=3 line=4 column=9 detail=E_FLOW_SYNTAX 4:9: Duplicate raw record 'p'
+[format]
+status=3 line=4 column=9 detail=E_FLOW_SYNTAX 4:9: Duplicate raw record 'p'
+[analyze]
+status=3 line=4 column=9 detail=E_FLOW_SYNTAX 4:9: Duplicate raw record 'p'
+[damage]
+cases=342 diagnostics sha256=05adf41d96d1830acc56733cb255c041cb983ad44de2638f7f4f880d21e3104f size=33688

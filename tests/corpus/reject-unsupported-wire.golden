@@ -1,0 +1,8 @@
+[parse]
+status=4 line=2 column=2 detail=E_FLOW_CAPABILITY 2:2: 'wire' declarations are not enabled here
+[format]
+status=4 line=2 column=2 detail=E_FLOW_CAPABILITY 2:2: 'wire' declarations are not enabled here
+[analyze]
+status=4 line=2 column=2 detail=E_FLOW_CAPABILITY 2:2: 'wire' declarations are not enabled here
+[damage]
+cases=96 diagnostics sha256=5e5f1b2b055c116ae03fdd4077eddae9be7fd5c324f34f8745092f8fc12bcaad size=9457

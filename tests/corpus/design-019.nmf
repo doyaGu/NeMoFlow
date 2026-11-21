@@ -1,0 +1,11 @@
+const Count: int = 2;
+module Chain(count: int = Count) {
+    in Activate: pulse;
+    out Done: pulse;
+    generate bank for i in 0..count { node relay: Nop; }
+    connect Activate -> bank[0].relay.in[0];
+    generate wires for i in 0..(count - 1) {
+        connect bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
+    }
+    connect bank[count - 1].relay.out[0] -> Done;
+}

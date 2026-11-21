@@ -1,0 +1,16 @@
+module Pair(count: int = 2) {
+ in Activate:pulse; out Done:pulse;
+ generate bank for i in 0..count { node relay:Nop; }
+ connect Activate -> bank[0].relay.in[0];
+ generate chain for i in 0..(count-1) { connect bank[i].relay.out[0] -> bank[i+1].relay.in[0]; }
+ connect bank[count-1].relay.out[0] -> Done;
+}
+overlay AddBridge on script("Script") {
+    ref delay: node<Nop> = path("Source");
+    ref life: graph = path("Target");
+    ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+    delete old;
+    node bridge: Pair(count: 2);
+    connect delay.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> life.in[0];
+}

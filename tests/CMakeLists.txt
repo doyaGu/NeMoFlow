@@ -11,6 +11,29 @@ foreach(suite IN ITEMS syntax expansion types effects)
     add_test(NAME nemoflow_core_${suite} COMMAND test_nemoflow_core ${suite})
 endforeach()
 
+# Front-end observations of every corpus source are compared with its golden.
+# tests/corpus is tracked; an optional corpus/ at the repository root holds
+# local sources, such as Level 0 exports of files that cannot be distributed.
+add_executable(test_nemoflow_corpus corpus_test.c)
+target_link_libraries(test_nemoflow_corpus PRIVATE nemoflow::core)
+target_include_directories(test_nemoflow_corpus PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
+target_compile_features(test_nemoflow_corpus PRIVATE c_std_17)
+foreach(corpus IN ITEMS tracked local)
+    if(corpus STREQUAL "tracked")
+        set(corpus_root "${CMAKE_CURRENT_SOURCE_DIR}/corpus")
+    else()
+        set(corpus_root "${NEMOFLOW_SOURCE_ROOT}/corpus")
+    endif()
+    file(GLOB corpus_sources CONFIGURE_DEPENDS "${corpus_root}/*.nmf")
+    if(corpus_sources)
+        list(SORT corpus_sources)
+        list(JOIN corpus_sources "\n" corpus_lines)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list" "${corpus_lines}\n")
+        add_test(NAME nemoflow_core_corpus_${corpus}
+            COMMAND test_nemoflow_corpus check "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list")
+    endif()
+endforeach()
+
 add_test(NAME nemoflow_core_dependency_audit
     COMMAND "${CMAKE_COMMAND}"
         "-DCORE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/.."

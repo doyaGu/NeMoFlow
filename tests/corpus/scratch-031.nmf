@@ -1,0 +1,10 @@
+module Relay() {in Start:pulse;out Done:pulse;node relay:Nop;connect Start -> relay.in[0];connect relay.out[0] -> Done;}
+const Sources=["Source","Source2"];
+const Targets=["Target","Target2"];
+overlay Routes on script("Script") {
+ generate banks for i in 0..2 {
+ ref src: node<Nop> =path(Sources[i]);ref dst: graph =path(Targets[i]);
+ ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;
+ node bridge:Relay();connect src.out[0] -> bridge.in["Start"];connect bridge.out["Done"] -> dst.in[0];
+ }
+}

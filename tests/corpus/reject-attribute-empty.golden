@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected a name but found ']'
+[format]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected a name but found ']'
+[analyze]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected a name but found ']'
+[damage]
+cases=66 diagnostics sha256=a169a314c4c7e5120b62de39bb57f4244adba4ce790eae8e14349de04fe4861e size=5748

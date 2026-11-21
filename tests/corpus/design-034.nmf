@@ -1,0 +1,10 @@
+complete script ActiveDelay on none {
+    in Start: pulse;
+    in Stop: pulse;
+    in Run: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    on arm(Run) { after task(10ms) { emit Done; } }
+    on abort(Abort) { cancel task; }
+}

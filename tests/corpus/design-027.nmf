@@ -1,0 +1,11 @@
+module Timer() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    on startup(lifecycle.start) { after report(2.5ms) { emit Done; } }
+    on abort(Abort) { cancel report; }
+}
+
+complete script TimerScript on none = templates.Timer();

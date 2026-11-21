@@ -1,0 +1,24 @@
+module StateDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Work: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    fsm Mode(initial: Idle) {
+        state Idle {
+            on request(message("Custom Ping", target: self)) { goto Busy; }
+            on manual(all(Work, Abort)) { goto Busy; }
+        }
+        state Busy {
+            enter {
+                after cooldown(2ms) {
+                    emit Done;
+                    goto Idle;
+                }
+            }
+            exit { cancel cooldown; }
+        }
+    }
+}

@@ -1,0 +1,16 @@
+module Receives() {
+ in Start:pulse; in Stop:pulse; in A:pulse; in B:pulse; in C:pulse; out Done:pulse;
+ lifecycle { start:Start; stop:Stop; }
+ on heard(message("Custom Ping", target: object("Event Receiver"))) { emit Done; }
+ on joined(all(A,B)) { emit Done; }
+}
+overlay AddBridge on script("Script") {
+ ref src: node<Nop> =path("Source"); ref dst: graph =path("Target");
+ ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
+ graph bridge {
+  in Activate:pulse; out Done:pulse;
+  node listener: Receives();
+  connect Activate -> listener.in["Start"]; connect listener.out["Done"] -> Done;
+ }
+ connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];
+}

@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=d69a10e1d039afe29ed95dfeb065948ce74783aa5c725973c4da644bd76181d0 size=53
+[format]
+status=0
+text sha256=88342d8a1592d3bc9915f106f5441154e18555ec673eeeeae35c4cf0d59c92a4 size=100
+stable=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: wrapper.nmf
+[damage]
+cases=56 diagnostics sha256=c3f74ffc32c67840c08aa89e7f46b4f8a1877ffa87d645b1fb21f6d5a1246b17 size=4806

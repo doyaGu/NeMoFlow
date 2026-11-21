@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+[format]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+[analyze]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+[damage]
+cases=40 diagnostics sha256=dfb4b774084173528d805f4f7d025b9fa3199ea4a1029781aacf45520c7aa7ca size=3880

@@ -1,0 +1,3 @@
+overlay EditRoutes on script("Script") {
+    delete region "first";
+}

@@ -1,0 +1,21 @@
+module SwapDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Swap: pulse;
+    out Done: pulse;
+
+    lifecycle {
+        start: Start;
+        stop: Stop;
+    }
+    reg a: int = 1;
+    reg b: int = 2;
+
+    on swap(Swap) {
+        update {
+            a = b;
+            b = a;
+        }
+        emit Done;
+    }
+}

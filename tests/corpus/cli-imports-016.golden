@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=323b61dab5356d1eb514bb99cdb03d7d28df415dee3bb878006a9f2b8ef2052d size=50
+[format]
+status=0
+text sha256=d013eafddb336bab1cffdc09da5ec68589a5d6a40664003b5750a3c7657e3243 size=97
+stable=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: loop.nmf
+[damage]
+cases=50 diagnostics sha256=43d7e53c24b689a4cb09fca586496daedc519e2e49b9bf8f09e3c5af4d2cc8ff size=4353

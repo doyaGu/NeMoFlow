@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=64753a05b6b24e36125fb14fd423ea822d5070bb8a06bfeacf6eedab2b344a3c size=96
+[format]
+status=0
+text sha256=7a356367189d19e78ae59d72e4dfa8841b40035d9dae5996ecc214555d780aa4 size=99
+stable=1
+[analyze]
+status=3 line=1 column=15 detail=E_FLOW_STATIC 1:15: A module parameter is int, bool, str or time, or Entity3D for a module with registers or handlers
+[damage]
+cases=54 diagnostics sha256=42287cacc39494fce471e36f35cf51d293a3d122f67ba4d4ab6c95ff997c18b7 size=4973

@@ -1,0 +1,5 @@
+complete script Standalone on none {
+    in Run: pulse;
+    out Done: pulse;
+    connect Run -> Done;
+}

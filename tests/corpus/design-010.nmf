@@ -1,0 +1,10 @@
+module MergeDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Left: pulse;
+    in Right: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    on merged(any(Left, Right)) { emit Done; }
+}

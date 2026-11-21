@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=9 detail=E_FLOW_SYNTAX 3:9: 'self' is a reserved word and cannot name a declaration
+[format]
+status=3 line=3 column=9 detail=E_FLOW_SYNTAX 3:9: 'self' is a reserved word and cannot name a declaration
+[analyze]
+status=3 line=3 column=9 detail=E_FLOW_SYNTAX 3:9: 'self' is a reserved word and cannot name a declaration
+[damage]
+cases=304 diagnostics sha256=f2e302221b11cddf5f65162fefea557e9ccdf7ea2fd192015047ebcaaa4113d9 size=30944

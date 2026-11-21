@@ -1,0 +1,11 @@
+import "lib/relays.nmf" as relays;
+
+overlay EditRoutes on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    node bridge: relays.Chain();
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+[format]
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+[analyze]
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+[damage]
+cases=306 diagnostics sha256=bfab51af358a73c8f065c302f16eb2953ae82859ce560f0c8eb005a4bf32f4dc size=31517

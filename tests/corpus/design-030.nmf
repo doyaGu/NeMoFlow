@@ -1,0 +1,13 @@
+module EdgeDemo() {
+    in Start: pulse; in Stop: pulse; in Work: pulse;
+    out Up: pulse; out Down: pulse; out Moved: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg flag: bool = false;
+
+    on boot(lifecycle.start) { flag = true; }
+    on toggle(Work) { flag = !flag; }
+    on raised(rise(flag)) { after confirm(frames(0)) { emit Up; } }
+    on lowered(fall(flag)) { emit Down; }
+    on changed(change(flag)) { emit Moved; }
+}
+complete script EdgeScript on none = EdgeDemo();

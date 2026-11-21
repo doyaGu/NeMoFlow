@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=700f059157d190e27e9b8fe7a86c293ec3b4ba742f6484101d47cf61eea6b13d size=117
+[format]
+status=0
+text sha256=d195bba7a7d136899c60601c159cbedc2016f552706cd6717a74aad633f5ff0b size=102
+stable=1
+[analyze]
+status=3 line=1 column=20 detail=E_FLOW_STATIC 1:20: Parameter 'x' is declared twice
+[damage]
+cases=60 diagnostics sha256=6de29ad4652b789af2bf25a560aa5c901bb0c9216ed10bd50c015df5117f6194 size=5562

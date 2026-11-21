@@ -1,0 +1,27 @@
+
+module TimedDemo() {
+    in Start: pulse; in Stop: pulse; in Work: pulse; in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg stage: int = 0;
+    on startup(lifecycle.start) {
+        after alert(wall(2.5ms)) { stage = 1; emit Done; }
+    }
+    on abort(Abort) { cancel alert; }
+    on cleanup(lifecycle.stop) { stage = -1; }
+}
+
+overlay AddBridge on script("Script") {
+    ref source: node<Nop> = path("Source");
+    ref target: graph = path("Target");
+    ref old: link = edge(source.out[0], target.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse; out Done: pulse;
+        node worker: TimedDemo();
+        connect Activate -> worker.in["Start"];
+        connect worker.out["Done"] -> Done;
+    }
+    connect source.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> target.in[0];
+}

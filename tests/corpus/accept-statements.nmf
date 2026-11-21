@@ -1,0 +1,24 @@
+complete script S on none {
+ in A: pulse; out B: pulse; reg r: int = 0;
+ on a(A) {
+
+  let x = r + 1;
+  let y: int = x * 2;
+  let _ = write(E[0].P, y);
+  r = y; r += 1; r -= 2; r *= 3; r /= 4; r %= 5;
+  update { r = x; }
+  if (x > 0) { emit B; } else if (x < 0) { return; } else { cancel t; }
+  if let Ok(v) = read(E[0].P) { r = v; } else { emit B; }
+  if let Err(_) = read(E[1]."P Q") { }
+  case (r) { 0, 1: { emit B; } 2: { } default: { goto S; } }
+  case (r) { }
+  for i in 0..4 { r += i; }
+  for j in a..=b step 2 { }
+  emit n.in[0];
+  emit "quoted";
+  emit out;
+  call shake(target: self, "Translate Vector": vec3(0.0, -0.1, 0.0));
+  after t(frames(2)) { emit B; }
+  after u(wall(1.5s)) { }
+ }
+}

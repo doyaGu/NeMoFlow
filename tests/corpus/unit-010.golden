@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: Expected '{' but found the end of the source
+[format]
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: Expected '{' but found the end of the source
+[analyze]
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: Expected '{' but found the end of the source
+[damage]
+cases=64 diagnostics sha256=91250b58be0750503669005eb8c3b866c9619a416305895528102394d2df7b06 size=6280

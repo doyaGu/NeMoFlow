@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=42c2413d1b873eca08e1a9fb808d1670ade0aaa88726e07973156a34af471a99 size=2064
+[format]
+status=0
+text sha256=8026fe0011bc9b17027dbf7cac816e24062d1a74aaab1a7d462ea7f659e3dcc7 size=1029
+stable=1
+[analyze]
+status=3 line=0 column=0 detail=E_FLOW_RTL_CONFLICT: tick and report access register ticks without ordering
+[damage]
+cases=452 diagnostics sha256=071bee11666824df4b02eebbb19d67891bde896628f5e0ec66aae082a8f2f0a3 size=42946

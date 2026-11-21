@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=ebb480a430521fa6207c099e2bfdf2b61abb6a9e05fbc4f584585c04815272c8 size=1945
+[format]
+status=0
+text sha256=cb54fb4d0f53d48e68acc6fb88eb3c995d8c6e40a0173462f048102586493b70 size=1440
+stable=1
+[analyze]
+status=3 line=0 column=0 detail=E_FLOW_RTL_CONFLICT: advance and pair access register stage without ordering
+[damage]
+cases=482 diagnostics sha256=cba01516e8409d49bd7cd1e24f3bde2a14204e29dd71b089d20fee1cca5cb572 size=45647

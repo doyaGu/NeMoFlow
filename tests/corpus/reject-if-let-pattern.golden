@@ -1,0 +1,8 @@
+[parse]
+status=3 line=4 column=8 detail=E_FLOW_SYNTAX 4:8: Expected Ok or Err but found 'Some'
+[format]
+status=3 line=4 column=8 detail=E_FLOW_SYNTAX 4:8: Expected Ok or Err but found 'Some'
+[analyze]
+status=3 line=4 column=8 detail=E_FLOW_SYNTAX 4:8: Expected Ok or Err but found 'Some'
+[damage]
+cases=244 diagnostics sha256=c2b59ae2edbd2c3b6f84509bd2a6c00c08a1399a33fe6d1bd362d8104bba4515 size=23542

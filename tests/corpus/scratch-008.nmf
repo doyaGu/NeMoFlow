@@ -1,0 +1,10 @@
+complete script Clock on none {
+ in Start: pulse; in Stop: pulse; in Run: pulse; in Abort: pulse;
+ out Tick: pulse; out Done: pulse;
+ lifecycle { start: Start; stop: Stop; }
+ on arm(Run) { 
+   after first(2ms) { emit Tick; cancel second; }
+   after second(2ms) { emit Done; }
+ }
+ on abort(Abort) { cancel first; cancel second; }
+}

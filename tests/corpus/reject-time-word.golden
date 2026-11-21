@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'sx'
+[format]
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'sx'
+[analyze]
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'sx'
+[damage]
+cases=92 diagnostics sha256=6d81f12d3b65a8e05ecd15d7ba889a47cc9d54084f138b71548922293ae1e190 size=8783

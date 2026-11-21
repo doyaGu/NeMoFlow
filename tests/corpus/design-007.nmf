@@ -1,0 +1,11 @@
+module EventDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Work: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    on hit(message("Custom Ping", target: self)) { emit Done; }
+    on join(all(Work, Abort)) { emit Done; }
+}

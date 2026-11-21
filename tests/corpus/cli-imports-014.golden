@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=ff75bd45c95917af7fa2c68a7a6cd3f31e225cbde3bf3fe529ab0201c2c5cded size=52
+[format]
+status=0
+text sha256=e1616c817f10f74b8eec084aa8249d08de3ad8a7c22273cf4355eb8c2d28fab4 size=99
+stable=1
+[analyze]
+status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: /etc/hosts
+[damage]
+cases=54 diagnostics sha256=093b7814dca8bce312df489f9f95dd8d19b9f11fabaa1843f9f46eaea49fcc7b size=4650

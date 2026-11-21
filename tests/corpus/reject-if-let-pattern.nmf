@@ -1,0 +1,6 @@
+complete script S on none {
+ in A: pulse; out B: pulse; reg r: int = 0;
+ on a(A) {
+if let Some(x) = read(E[0].P) { }
+ }
+}

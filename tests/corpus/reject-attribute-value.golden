@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a literal value but found 'x'
+[format]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a literal value but found 'x'
+[analyze]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a literal value but found 'x'
+[damage]
+cases=88 diagnostics sha256=53bd221534869dc40caf95010cab6a5d1ae0881be0fe5432d027be5e6bc29035 size=8379

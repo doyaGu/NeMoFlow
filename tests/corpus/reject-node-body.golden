@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: A node body is written 'node name: Prototype exact { ... }'
+[format]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: A node body is written 'node name: Prototype exact { ... }'
+[analyze]
+status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: A node body is written 'node name: Prototype exact { ... }'
+[damage]
+cases=120 diagnostics sha256=04155f4f802ab3e9f6fe1e77957a77488854482c55c0212daadbed8d03ac04ca size=12680

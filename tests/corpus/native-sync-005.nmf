@@ -1,0 +1,11 @@
+overlay NativeEdit on script("Gameplay_Energy") {
+ ref delay: node<Delayer> = path("Delayer"); ref life: graph = path("sub Life");
+ ref old: link = edge(delay.out["Out"], life.in[0], delay: 0, current_delay: 0);
+ delete old;
+ graph nativeRegion {
+   in Activate: pulse; out Done: pulse;
+   node worker: WorkUnit();
+   connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
+ }
+ connect delay.out["Out"] -> nativeRegion.in[0]; connect nativeRegion.out[0] -> life.in[0];
+}

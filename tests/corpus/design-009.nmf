@@ -1,0 +1,16 @@
+module EdgeDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Work: pulse;
+    out Done: pulse;
+    out Changed: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    reg flag: bool = false;
+
+    on boot(lifecycle.start) { flag = true; }
+    on toggle(Work) { flag = !flag; }
+    on up(rise(flag)) { emit Done; }
+    on down(fall(flag)) { emit Done; }
+    on moved(change(flag)) { emit Changed; }
+}

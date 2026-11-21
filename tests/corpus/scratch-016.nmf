@@ -1,0 +1,6 @@
+module Relay() {
+    in Run: pulse;
+    out Done: pulse;
+    on pass(Run) { emit Done; }
+}
+complete script Demo on none = Relay();

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+[format]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+[analyze]
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+[damage]
+cases=118 diagnostics sha256=19fc7b4166ab902b4a52f9f17c85f2115206cd5f7736e96dde257f2e4c592787 size=12238

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A region name cannot be empty or contain NUL
+[format]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A region name cannot be empty or contain NUL
+[analyze]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A region name cannot be empty or contain NUL
+[damage]
+cases=92 diagnostics sha256=8322e43db29bdac1ba1a78ba3c029f9c65a399f061874c4175eeae381b52e53b size=9075

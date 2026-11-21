@@ -1,0 +1,3 @@
+complete script S on none {
+ fsm F(first: A) { }
+}

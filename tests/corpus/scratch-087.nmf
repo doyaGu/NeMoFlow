@@ -1,0 +1,11 @@
+complete script Bare on none {
+    in Ping: pulse;
+    out Pong: pulse;
+    graph Relay {
+        in In: pulse;
+        out Out: pulse;
+        connect In -> Out;
+    }
+    connect Ping -> Relay.in[0];
+    connect Relay.out[0] -> Pong;
+}

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+[format]
+status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+[analyze]
+status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+[damage]
+cases=144 diagnostics sha256=ec26891d6d06d011405930f681158f3ccadd2be50af951eecad2ce8454b3645d size=13250

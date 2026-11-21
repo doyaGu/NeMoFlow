@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: Invalid string escape or encoding
+[format]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: Invalid string escape or encoding
+[analyze]
+status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: Invalid string escape or encoding
+[damage]
+cases=98 diagnostics sha256=6fcde0e34f0a3e5adc543f51764b4b56074849c788493188f96b3b9464526c61 size=9157

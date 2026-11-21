@@ -1,0 +1,22 @@
+module Worker() {
+    in Activate: pulse; out Done: pulse;
+    node first: Nop;
+    node check: "NemoFlow Check Int v1";
+    on visit(Activate) { call first(); call check(expected: 10, actual: 10); emit Done; }
+}
+overlay EnergyPenalty on script("Gameplay_Energy") {
+    ref delay: node<Delayer> = path("Delayer");
+    ref life: graph = path("sub Life");
+    ref old: link = edge(delay.out["Out"], life.in[0],
+                        delay: 0, current_delay: 0);
+
+    delete old;
+    graph deduct_points {
+      in Activate: pulse; out Done: pulse;
+      node worker: Worker();
+      connect Activate -> worker.in[0];
+      connect worker.out[0] -> Done;
+    }
+    connect delay.out["Out"] -> deduct_points.in[0];
+    connect deduct_points.out[0] -> life.in[0];
+}

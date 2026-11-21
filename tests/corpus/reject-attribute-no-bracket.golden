@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected '[' but found 'complete'
+[format]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected '[' but found 'complete'
+[analyze]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected '[' but found 'complete'
+[damage]
+cases=62 diagnostics sha256=e55684eaeee82e59cacb044030a2a7d8c99915cd4b2e4e24962da6977566c2ef size=5554

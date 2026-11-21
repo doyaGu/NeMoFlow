@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=253d9521037a464b63e321a8a3f4efbb826ad453a4fc80c36b6f1cf4c38616bd size=166
+[format]
+status=0
+text sha256=7c894fd651f317c2369f6eedb2e3b3d9d66cef3b63a10093ec92acb2addee9fd size=168
+stable=1
+[analyze]
+status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: A GUID or record is not a static value here
+[damage]
+cases=158 diagnostics sha256=1f0d45ad69826f6fefe0a3385071d2156bee954bf03bbdbdb4a50eb31cb231bc size=14864

@@ -1,0 +1,1 @@
+overlay P on script("S") { delete region ""; }

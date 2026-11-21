@@ -1,0 +1,39 @@
+module Compare() {
+    in Start: pulse; in Stop: pulse; in Run: pulse;
+    out Equal: pulse; out Different: pulse;
+    reg left: int = 16777216;
+    reg right: int = 16777217;
+    reg result: bool = false;
+    reg fail_next: bool = false;
+    lifecycle { start: Start; stop: Stop; }
+    on run(Run) {
+        if (fail_next) {
+            result = left == 1 / 0;
+            emit Equal;
+        } else {
+            let previous = left;
+            result = previous != right;
+            if (previous == right) { fail_next = true; emit Equal; }
+            else { emit Different; }
+            left = right;
+        }
+    }
+}
+
+overlay IntegerEquality on script("Gameplay_Energy") {
+    ref delay: node<Delayer> = path("Delayer");
+    ref life: graph = path("sub Life");
+    ref old: link = edge(delay.out["Out"], life.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node compare: Compare();
+        connect Activate -> compare.in["Start"];
+        connect Activate -> compare.in["Run"];
+        connect compare.out["Different"] -> Done;
+        connect compare.out["Equal"] -> Done;
+    }
+    connect delay.out["Out"] -> bridge.in[0];
+    connect bridge.out[0] -> life.in[0];
+}

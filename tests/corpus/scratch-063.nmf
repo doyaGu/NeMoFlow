@@ -1,0 +1,19 @@
+complete script SequenceWitness on none {
+    in Start: pulse;
+    local First: int = 0;
+    local Last: int = -1;
+    local Reverse: bool = true;
+    node rows: virtools.Iterator;
+    node groups: virtools."Group Iterator";
+    node work: virtools.Nop;
+    node done: virtools.Nop;
+    connect Start -> rows.in[0];
+    connect rows.out[1] -> groups.in[0];
+    connect groups.out[1] -> work.in[0];
+    connect work.out[0] -> groups.in[1];
+    connect groups.out[0] -> rows.in[1];
+    connect rows.out[0] -> done.in[0];
+    connect First -> rows.pin[0];
+    connect Last -> rows.pin[1];
+    connect Reverse -> rows.pin[2];
+}

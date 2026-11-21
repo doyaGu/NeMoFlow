@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=49 detail=E_FLOW_SYNTAX 2:49: Expressions are nested too deeply
+[format]
+status=3 line=2 column=49 detail=E_FLOW_SYNTAX 2:49: Expressions are nested too deeply
+[analyze]
+status=3 line=2 column=49 detail=E_FLOW_SYNTAX 2:49: Expressions are nested too deeply
+[damage]
+cases=378 diagnostics sha256=984185d7baf5980962e098a50023a33efbc500346235a15687bfc571db133573 size=36324

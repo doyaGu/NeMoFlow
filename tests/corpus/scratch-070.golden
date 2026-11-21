@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=e9be1555a6e8096b884e276061079f76a55f539bb925b6811d6c4c0b0cd4132a size=3000
+[format]
+status=0
+text sha256=0ee50f7a9a55671cecf88fcb98bc041624cae879f581231d129c2351a155e9c7 size=1778
+stable=1
+[analyze]
+status=3 line=17 column=5 detail=E_FLOW_RTL 17:5: A behavior can declare Nop, Translate and "Set Position" nodes that it calls; wire other nodes in a separate structural graph
+[damage]
+cases=494 diagnostics sha256=b831b126140b8a602408149aa75a49d3d80982a28833ae1aee0c16d0290fc5cb size=46712

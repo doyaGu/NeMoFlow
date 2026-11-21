@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: A record key cannot be empty, start with '$' or contain NUL
+[format]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: A record key cannot be empty, start with '$' or contain NUL
+[analyze]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: A record key cannot be empty, start with '$' or contain NUL
+[damage]
+cases=316 diagnostics sha256=33aa03dcbd538d655b65b2d91c5b437c55c02bce7f24ed88d705b6e99c8c74a3 size=32123

@@ -1,0 +1,39 @@
+module M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
+ in Start: pulse; in Stop: pulse; out "Loop Out": pulse; in "": int = 3; in Count: "Behavioral Object";
+ local saved: int = -1; setting "One at a time ?": bool = false; target T: "Behavioral Object";
+ reg hits: int = 0; reg pos: vec3; const K: int = 2; const U = "x";
+ lifecycle { start: Start; stop: Stop; }
+ node plain: Nop; node q: virtools."Wait Message"; node w: lib.sub.Worker(a: 1, 2);
+ node "my node": "Stop & Go" exact { in In: pulse; out "Out 1": pulse; }
+ node empty: Nop exact { }
+ graph "my graph" { in A: pulse; graph inner { } }
+ connect Start -> plain.in[0]; connect plain.out["Out"] -> "my graph".in[0];
+ generate bank for i in 0..N step 2 { node b: Nop; }
+ generate more for k in -1..=1 { }
+ extern object trap: Entity3D = object("Trap_01");
+ extern array Energy { column Points: int; column "Max Points": float; }
+ on boot(lifecycle.start) { }
+ on hit(message("PlayerHit", target: self)) { }
+ on both(all(Start, Stop)) { }
+ fsm Trap(initial: Idle) {
+  state Idle { on go(Start) { goto Busy; } }
+  state Busy { enter { } exit { emit "Loop Out"; } node helper: Nop; }
+ }
+}
+complete script Main on none = M(a: 1);
+complete script Other on object(file_id(12)) = lib."Wrap It"();
+overlay Edit on script("Gameplay_Energy") {
+ ref delay: node<Delayer> = path("Delayer");
+ ref wait:node<virtools."Wait Message">=path(["Inner", { name: "Wait", occurrence: 1 }]);
+ ref life: graph = path("sub Life");
+ ref old: link = edge(delay.out["Out"], life.in[0], delay: 0, current_delay: 0);
+ ref "odd name": parameter<int> = file_id(9);
+ ref thing: object<Entity3D> = object("x");
+ delete old; delete "odd name"; delete region "bank[2].bridge";
+ replace old with deduct { emit life.in[0]; }
+}
+extern object top: Entity3D = object("Top");
+extern array Table { }
+import "lib/a b.nmf" as lib;
+const Limit: int = 3;
+const Free = [1, 2];

@@ -1,0 +1,11 @@
+[parse]
+status=0
+tree sha256=c7215b1bc1b3c02e63814d7205dd1368da6f527f18e5edbed828d670cdc3b668 size=102
+[format]
+status=0
+text sha256=2f4649e94644be55dea0af1cb842cf91a2a7c23fa1cb372f0c295c15b9121bd4 size=122
+stable=1
+[analyze]
+status=3 line=1 column=40 detail=E_FLOW_STATIC 1:40: 'WorkUnit' is not a module that a script can instantiate
+[damage]
+cases=102 diagnostics sha256=6e6a69c9e115bece85f0ca1200b73b8665c66683586bcd88ea7968bbbecd9684 size=9476

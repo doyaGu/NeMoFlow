@@ -1,0 +1,1 @@
+complete script EdgeWitness on none { in Start:pulse; in Stop:pulse; in Work:pulse; lifecycle { start:Start; stop:Stop; } out Changed:pulse; on toggle(Work) { emit Changed; } on checked(change(1 / 0)) { emit Changed; }}

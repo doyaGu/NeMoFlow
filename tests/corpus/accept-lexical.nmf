@@ -1,0 +1,4 @@
+// leading
+/* block */ complete /* inner */ script S on none { in A: pulse; // tail
+ generate g for i in 0..4 { } generate h for i in 0 ..= 4 { }
+ const Z = a<=b; const W = a>=b; const V = a -b; const U = [a -b]; }

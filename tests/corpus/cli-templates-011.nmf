@@ -1,0 +1,13 @@
+const Sources = ["Source", "Source2"];
+const Targets = ["Target", "Target2"];
+overlay AddBridge on script("Script") {
+    generate SCOPE for i in INTERVAL {
+        ref src: node<Nop> = path(Sources[i]);
+        ref dst: graph = path(Targets[i]);
+        ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+        delete old;
+        node bridge: Relay();
+        connect src.out[0] -> bridge.in[0];
+        connect bridge.out[0] -> dst.in[0];
+    }
+}

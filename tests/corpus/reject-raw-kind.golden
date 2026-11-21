@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected self, behavior, io, parameter, operation or link but found 'widget'
+[format]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected self, behavior, io, parameter, operation or link but found 'widget'
+[analyze]
+status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected self, behavior, io, parameter, operation or link but found 'widget'
+[damage]
+cases=306 diagnostics sha256=a9bf33bca0d1b0c272dadc3b9bd4af8758de2acdfbb5512f79cc06d08d3f69f7 size=32420

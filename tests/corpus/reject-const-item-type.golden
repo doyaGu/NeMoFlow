@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected a type name but found '5'
+[format]
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected a type name but found '5'
+[analyze]
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected a type name but found '5'
+[damage]
+cases=94 diagnostics sha256=68ec30d6fd9cbdcabf74f59ab7652d21715957f62895a10c67f2fb5db7bc083e size=9075

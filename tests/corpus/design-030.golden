@@ -1,0 +1,15 @@
+[parse]
+status=0
+tree sha256=fe1ce49fd82edc1c49b87feff2c63f670afae79da257a2a6493d176bd27aa65d size=1179
+[format]
+status=0
+text sha256=cf56890ab0b8e8e19da1b5c6be265e591f5041d9b19eaa093ca1b64fc40665d2 size=660
+stable=1
+[analyze]
+status=0
+behavior EdgeScript inputs=3 outputs=3 registers=1 handlers=5 statements=6
+expanded sha256=f9efb4695e2031a423e0db2562e1cf2f574eec5454ee7bce4319d3f7215489d6 size=628
+[run]
+behavior EdgeScript visits=11 faults=0 pulses=6 trace sha256=9fdb47826104eda033245adf5dc6fd39a632cfeea285cc57127a4c1a3683ee3c size=444
+[damage]
+cases=490 diagnostics sha256=0fa7f20a8a0931b78f57ae6a10b7f2ab51d1258c0485227cebc7514bb6695a41 size=46206

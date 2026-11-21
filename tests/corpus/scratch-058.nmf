@@ -1,0 +1,28 @@
+module WorkUnit() {
+ in Start: pulse; in Stop: pulse; in Run: pulse; in Abort: pulse;
+ out Done: pulse; out Phase: pulse; out Stale: pulse;
+ reg a: int = 7; reg b: int = 11; reg ready: bool = true;
+ lifecycle { start: Start; stop: Stop; }
+ on work(Run) {
+   let seed = a;
+   after first(frames(0)) {
+     cancel stale;
+     after deferred(frames(0)) { b = seed; emit Done; }
+     emit Phase;
+   }
+   after stale(frames(0)) { emit Stale; }
+   a = 95; emit Done;
+ }
+ on cancelPending(Abort) { cancel deferred; }
+}
+overlay NativeEdit on script("Script") {
+ ref delay: node<Nop> = path("Source2"); ref life: graph = path("Target2");
+ ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+ delete old;
+ graph queuedRegion {
+   in Activate: pulse; out Done: pulse;
+   node worker: WorkUnit();
+   connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
+ }
+ connect delay.out[0] -> queuedRegion.in[0]; connect queuedRegion.out[0] -> life.in[0];
+}

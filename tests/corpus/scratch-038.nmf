@@ -1,0 +1,19 @@
+complete script EdgeWitness on none {
+ in Start:pulse; in Stop:pulse; in Work:pulse;
+ out Up:pulse; out Down:pulse; out BoolChanged:pulse; out IntChanged:pulse; out TimeChanged:pulse;
+ lifecycle { start:Start; stop:Stop; }
+ reg flag:bool = false;
+ reg number:int = 16777216;
+ reg duration:time = 1ms;
+ on boot(lifecycle.start) { flag = true; }
+ on toggle(Work) {
+   flag = !flag;
+   number = flag ? 16777216 : 16777217;
+   duration = flag ? 1ms : 2ms;
+ }
+ on up(rise(flag)) { emit Up; }
+ on down(fall(flag)) { emit Down; }
+ on boolean(change(flag)) { emit BoolChanged; }
+ on integer(change(number)) { emit IntChanged; }
+ on temporal(change(duration)) { emit TimeChanged; }
+}

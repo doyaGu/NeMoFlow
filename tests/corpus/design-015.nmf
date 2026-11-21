@@ -1,0 +1,24 @@
+module RelayChain(count: int = 2) {
+    in Activate: pulse;
+    out Done: pulse;
+    generate bank for i in 0..count { node relay: Nop; }
+    connect Activate -> bank[0].relay.in[0];
+    generate wires for i in 0..(count - 1) {
+        connect bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
+    }
+    connect bank[count - 1].relay.out[0] -> Done;
+}
+
+const Sources = ["Source", "Source2"];
+const Targets = ["Target", "Target2"];
+overlay EditRoutes on script("Script") {
+    generate routes for i in 0..2 {
+        ref src: node<Nop> = path(Sources[i]);
+        ref dst: graph = path(Targets[i]);
+        ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+        delete old;
+        node bridge: RelayChain(count: 2);
+        connect src.out[0] -> bridge.in[0];
+        connect bridge.out[0] -> dst.in[0];
+    }
+}

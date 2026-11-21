@@ -1,0 +1,12 @@
+module WallDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    on boot(lifecycle.start) {
+        after alarm(wall(250ms)) { emit Done; }
+    }
+    on abort(Abort) { cancel alarm; }
+}

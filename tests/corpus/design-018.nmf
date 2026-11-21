@@ -1,0 +1,32 @@
+const ActorId = 1;
+const CurveValueId = 99;
+module StoredListener(event: str = "Custom Ping") {
+    in Activate: pulse;
+    out Done: pulse;
+    local actor: "Behavioral Object" = object(ActorId);
+    local ping: Message = message(event);
+    local attribute_id: Attribute = attribute("Energy");
+    local scratch: Buffer = bytes"0001020304";
+    local curve: "2D Curve" = saved_value(CurveValueId);
+    node listener: "Wait Message" exact {
+        target Target: "Behavioral Object";
+        in In: pulse;
+        in Stop: pulse;
+        out Out: pulse;
+        in Message: Message;
+    }
+    connect actor -> listener.target[0];
+    connect ping -> listener.pin["Message"];
+    connect Activate -> listener.in[0];
+    connect listener.out[0] -> Done;
+}
+
+overlay StoredRoute on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    node bridge: StoredListener();
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}

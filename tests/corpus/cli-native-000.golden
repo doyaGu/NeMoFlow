@@ -1,0 +1,8 @@
+[parse]
+status=3 line=9 column=5 detail=E_FLOW_SYNTAX 9:5: Expected a declaration but found 'COUNTER'
+[format]
+status=3 line=9 column=5 detail=E_FLOW_SYNTAX 9:5: Expected a declaration but found 'COUNTER'
+[analyze]
+status=3 line=9 column=5 detail=E_FLOW_SYNTAX 9:5: Expected a declaration but found 'COUNTER'
+[damage]
+cases=370 diagnostics sha256=a53968bd505d4b0ed11b3b882086b10fbf471d74b5eb4f2dcfce787567d1e0e1 size=37435

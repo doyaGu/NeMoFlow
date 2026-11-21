@@ -1,0 +1,27 @@
+module StateDemo() {
+    in Start: pulse; in Stop: pulse;
+    in Work: pulse; in Next: pulse; in Mark: pulse;
+    out Done: pulse; out Heard: pulse; out Joined: pulse;
+    lifecycle { start: Start; stop: Stop; }
+    reg stage: int = 0;
+    on stopped(lifecycle.stop) { stage = 0; }
+
+    fsm Mode(initial: Listening) {
+        state Listening {
+            enter { stage = 1; }
+            on arm(Work) {
+                after timed(3ms) { stage = 9; emit Done; }
+                after ticked(frames(1)) { stage = 8; emit Done; }
+            }
+            on advance(Next) { goto Away; }
+            on pair(all(Work, Mark)) { stage = 2; emit Joined; }
+            on heard(message("Custom Ping")) { stage = 3; emit Heard; }
+            exit { cancel timed; cancel ticked; stage = 4; }
+        }
+        state Away {
+            enter { stage = 5; }
+            on back(Next) { goto Listening; }
+        }
+    }
+}
+complete script StateScript on none = StateDemo();

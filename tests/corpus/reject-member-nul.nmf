@@ -1,0 +1,3 @@
+complete script S on none {
+ connect a."x\u0000y" -> b;
+}

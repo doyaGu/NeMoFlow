@@ -1,0 +1,6 @@
+module Wrapper(count: int = 2) {
+    in Activate: pulse; out Done: pulse;
+    node inner: Chain(count: count);
+    connect Activate -> inner.in[0];
+    connect inner.out[0] -> Done;
+}

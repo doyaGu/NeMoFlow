@@ -1,0 +1,8 @@
+[parse]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: Expected a record key but found '5'
+[format]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: Expected a record key but found '5'
+[analyze]
+status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: Expected a record key but found '5'
+[damage]
+cases=298 diagnostics sha256=be02761ffd95b447490812e62064ef5c60e6b39a5e2520b2e2dd989a97c51d1d size=29880

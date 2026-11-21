@@ -1,0 +1,3 @@
+complete script S on none {
+ lifecycle { stop: A; start: B; }
+}

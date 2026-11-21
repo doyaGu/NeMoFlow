@@ -1,0 +1,12 @@
+module WorkUnit() { in Start:pulse; in Stop:pulse; in Run:pulse; in Abort:pulse;  out Tick:pulse; out Done:pulse; lifecycle { start:Start; stop:Stop; }  on observed(frame) { emit Tick; }  on arm(Run) { after task(frames(3)) { emit Done; } }  on cancelled(Abort) { cancel task; } }
+overlay NativeEdit on script("Script") {
+ ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
+ ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+ delete old;
+ graph nativeRegion {
+   in Activate: pulse; out Done: pulse;
+   node worker: WorkUnit();
+   connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
+ }
+ connect delay.out[0] -> nativeRegion.in[0]; connect nativeRegion.out[0] -> life.in[0];
+}

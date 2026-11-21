@@ -1,0 +1,3 @@
+complete script S on none {
+ node "a\u0000": Nop;
+}

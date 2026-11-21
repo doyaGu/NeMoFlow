@@ -1,0 +1,28 @@
+module WallDemo() {
+    in Start: pulse;
+    in Stop: pulse;
+    in Abort: pulse;
+    out Done: pulse;
+    lifecycle { start: Start; stop: Stop; }
+
+    on boot(lifecycle.start) {
+        after alarm(wall(250ms)) { emit Done; }
+    }
+    on abort(Abort) { cancel alarm; }
+}
+
+overlay AddBridge on script("Script") {
+    ref src: node<Nop> = path("Source");
+    ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    delete old;
+    graph bridge {
+        in Activate: pulse;
+        out Done: pulse;
+        node worker: WallDemo();
+        connect Activate -> worker.in["Start"];
+            connect worker.out["Done"] -> Done;
+    }
+    connect src.out[0] -> bridge.in[0];
+    connect bridge.out[0] -> dst.in[0];
+}
