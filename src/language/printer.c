@@ -1,0 +1,652 @@
+/* Canonical source text of a syntax tree. Formatting a source and parsing the
+ * result gives back an equal tree. */
+#include "ast.h"
+#include "literal.h"
+
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef flow_buffer_t out_t;
+
+static void text(out_t *b, const char *s)
+{
+    flow_append(b, s, strlen(s));
+}
+static void raw(out_t *b, flow_ast_name_t name)
+{
+    flow_append(b, name.text.data, name.text.size);
+}
+static void indent(out_t *b, unsigned depth)
+{
+    flow_printf(b, "%*s", (int)(depth * 4), "");
+}
+
+static bool plain_word(flow_text_t s)
+{
+    if (!s.size || !(isalpha((unsigned char)s.data[0]) || s.data[0] == '_'))
+        return false;
+    for (size_t i = 0; i < s.size; i++)
+        if (!isalnum((unsigned char)s.data[i]) && s.data[i] != '_')
+            return false;
+    return true;
+}
+/* A declared name: bare when it reads back as an identifier, quoted otherwise. */
+static void name(out_t *b, flow_ast_name_t n)
+{
+    if (plain_word(n.text) && !flow_reserved_word(n.text.data, n.text.size))
+        raw(b, n);
+    else
+        flow_literal_write_string(b, n.text);
+}
+
+static void value(out_t *b, const flow_ast_value_t *v, unsigned depth)
+{
+    switch (v->kind) {
+    case FLOW_VALUE_NONE:
+        text(b, "none");
+        break;
+    case FLOW_VALUE_BOOL:
+        text(b, v->as.boolean ? "true" : "false");
+        break;
+    case FLOW_VALUE_UNSIGNED:
+        flow_printf(b, "%llu", (unsigned long long)v->as.unsigned_integer);
+        break;
+    case FLOW_VALUE_SIGNED:
+        flow_printf(b, "%lld", (long long)v->as.signed_integer);
+        break;
+    case FLOW_VALUE_REAL:
+        flow_literal_write_real(b, v->as.real);
+        break;
+    case FLOW_VALUE_TIME:
+        flow_printf(b, "%.17gms", v->as.real);
+        break;
+    case FLOW_VALUE_STRING:
+        flow_literal_write_string(b, v->as.text);
+        break;
+    case FLOW_VALUE_BYTES:
+    case FLOW_VALUE_GUID:
+        flow_printf(b, "%s\"%s\"", v->kind == FLOW_VALUE_BYTES ? "bytes" : "guid", v->as.text.data);
+        break;
+    case FLOW_VALUE_ARRAY:
+        text(b, "[");
+        for (size_t i = 0; i < v->as.array.count; i++) {
+            if (i)
+                text(b, ", ");
+            value(b, v->as.array.items[i], depth + 1);
+        }
+        text(b, "]");
+        break;
+    case FLOW_VALUE_RECORD:
+        text(b, "{");
+        for (size_t i = 0; i < v->as.record.count; i++) {
+            text(b, "\n");
+            indent(b, depth);
+            flow_literal_write_string(b, v->as.record.fields[i].key);
+            text(b, ": ");
+            value(b, v->as.record.fields[i].value, depth + 1);
+            text(b, ",");
+        }
+        text(b, "\n");
+        indent(b, depth ? depth - 1 : 0);
+        text(b, "}");
+        break;
+    }
+}
+
+static void expression(out_t *b, const flow_ast_expr_t *e);
+
+static void arguments(out_t *b, flow_ast_arguments_t list)
+{
+    text(b, "(");
+    for (size_t i = 0; i < list.count; i++) {
+        if (i)
+            text(b, ", ");
+        if (list.items[i].key) {
+            expression(b, list.items[i].key);
+            text(b, ": ");
+        }
+        expression(b, list.items[i].value);
+    }
+    text(b, ")");
+}
+
+/* Compound expressions are always parenthesised, so precedence never has to
+ * be reconstructed by the reader. */
+static void expression(out_t *b, const flow_ast_expr_t *e)
+{
+    switch (e->kind) {
+    case FLOW_EXPR_VALUE:
+        value(b, e->as.value, 1);
+        break;
+    case FLOW_EXPR_LIST:
+        text(b, "[");
+        for (size_t i = 0; i < e->as.list.count; i++) {
+            if (i)
+                text(b, ", ");
+            expression(b, e->as.list.items[i]);
+        }
+        text(b, "]");
+        break;
+    case FLOW_EXPR_UNARY:
+        flow_printf(b, "(%c", e->as.unary.op);
+        expression(b, e->as.unary.operand);
+        text(b, ")");
+        break;
+    case FLOW_EXPR_BINARY:
+        text(b, "(");
+        expression(b, e->as.binary.left);
+        flow_printf(b, " %s ", e->as.binary.op);
+        expression(b, e->as.binary.right);
+        text(b, ")");
+        break;
+    case FLOW_EXPR_CONDITIONAL:
+        text(b, "(");
+        expression(b, e->as.conditional.condition);
+        text(b, " ? ");
+        expression(b, e->as.conditional.then);
+        text(b, " : ");
+        expression(b, e->as.conditional.otherwise);
+        text(b, ")");
+        break;
+    case FLOW_EXPR_PATH: {
+        bool called = false;
+        for (size_t i = 0; i < e->as.path.count; i++)
+            called |= e->as.path.postfix[i].kind == FLOW_POSTFIX_CALL;
+        /* The callee of a call is a built-in word and is never quoted. */
+        if (called)
+            raw(b, e->as.path.name);
+        else
+            name(b, e->as.path.name);
+        for (size_t i = 0; i < e->as.path.count; i++) {
+            const flow_ast_postfix_t *step = &e->as.path.postfix[i];
+            switch (step->kind) {
+            case FLOW_POSTFIX_CALL:
+                arguments(b, step->as.call);
+                break;
+            case FLOW_POSTFIX_INDEX:
+                text(b, "[");
+                expression(b, step->as.index);
+                text(b, "]");
+                break;
+            case FLOW_POSTFIX_MEMBER:
+                text(b, ".");
+                name(b, step->as.member);
+                break;
+            case FLOW_POSTFIX_PORT:
+                text(b, ".");
+                raw(b, step->as.port.lane);
+                text(b, "[");
+                expression(b, step->as.port.index);
+                text(b, "]");
+                break;
+            }
+        }
+        break;
+    }
+    }
+}
+
+static void type_name(out_t *b, flow_ast_type_name_t type)
+{
+    for (size_t i = 0; i < type.count; i++) {
+        flow_ast_name_t segment = type.segments[i];
+        if (i)
+            text(b, ".");
+        /* Qualifiers are identifiers. The last segment is a catalog name and
+         * is quoted whenever it is not shaped like one. */
+        if (i + 1 < type.count || plain_word(segment.text))
+            raw(b, segment);
+        else
+            flow_literal_write_string(b, segment.text);
+    }
+}
+
+static void range(out_t *b, flow_ast_range_t r)
+{
+    expression(b, r.start);
+    text(b, r.inclusive ? " ..= " : " .. ");
+    expression(b, r.end);
+    if (r.step) {
+        text(b, " step ");
+        expression(b, r.step);
+    }
+}
+
+/* " {" through the closing brace, without a final newline. */
+static void block(out_t *b, flow_ast_block_t body, unsigned depth)
+{
+    text(b, " {\n");
+    for (size_t i = 0; i < body.count; i++) {
+        const flow_ast_stmt_t *s = body.items[i];
+        indent(b, depth);
+        switch (s->kind) {
+        case FLOW_STMT_AFTER:
+            text(b, "after ");
+            raw(b, s->as.after.name);
+            text(b, "(");
+            expression(b, s->as.after.duration);
+            text(b, ")");
+            block(b, s->as.after.body, depth + 1);
+            text(b, "\n");
+            continue;
+        case FLOW_STMT_FOR:
+            text(b, "for ");
+            raw(b, s->as.loop.name);
+            text(b, " in ");
+            range(b, s->as.loop.range);
+            block(b, s->as.loop.body, depth + 1);
+            text(b, "\n");
+            continue;
+        case FLOW_STMT_CASE:
+            text(b, "case (");
+            expression(b, s->as.select.value);
+            text(b, ") {\n");
+            for (size_t j = 0; j < s->as.select.arm_count; j++) {
+                const flow_ast_case_arm_t *arm = &s->as.select.arms[j];
+                indent(b, depth + 1);
+                for (size_t k = 0; k < arm->label_count; k++) {
+                    if (k)
+                        text(b, ", ");
+                    expression(b, arm->labels[k]);
+                }
+                text(b, ":");
+                block(b, arm->body, depth + 2);
+                text(b, "\n");
+            }
+            if (s->as.select.has_default) {
+                indent(b, depth + 1);
+                text(b, "default:");
+                block(b, s->as.select.fallback, depth + 2);
+                text(b, "\n");
+            }
+            indent(b, depth);
+            text(b, "}\n");
+            continue;
+        case FLOW_STMT_IF:
+            text(b, "if (");
+            expression(b, s->as.branch.condition);
+            text(b, ")");
+            block(b, s->as.branch.then, depth + 1);
+            if (s->as.branch.has_else) {
+                text(b, " else");
+                block(b, s->as.branch.otherwise, depth + 1);
+            }
+            text(b, "\n");
+            continue;
+        case FLOW_STMT_IF_LET:
+            text(b, s->as.if_let.err ? "if let Err(" : "if let Ok(");
+            raw(b, s->as.if_let.name);
+            text(b, ") = ");
+            expression(b, s->as.if_let.value);
+            block(b, s->as.if_let.then, depth + 1);
+            if (s->as.if_let.has_else) {
+                text(b, " else");
+                block(b, s->as.if_let.otherwise, depth + 1);
+            }
+            text(b, "\n");
+            continue;
+        case FLOW_STMT_UPDATE:
+            text(b, "update");
+            block(b, s->as.update, depth + 1);
+            text(b, "\n");
+            continue;
+        case FLOW_STMT_CANCEL:
+        case FLOW_STMT_GOTO:
+            text(b, s->kind == FLOW_STMT_GOTO ? "goto " : "cancel ");
+            raw(b, s->as.target);
+            break;
+        case FLOW_STMT_RETURN:
+            text(b, "return");
+            break;
+        case FLOW_STMT_EMIT:
+            text(b, "emit ");
+            /* A bare port name may be a word such as `out`. */
+            if (s->as.emit->kind == FLOW_EXPR_PATH && !s->as.emit->as.path.count)
+                raw(b, s->as.emit->as.path.name);
+            else
+                expression(b, s->as.emit);
+            break;
+        case FLOW_STMT_CALL:
+            text(b, "call ");
+            expression(b, s->as.call);
+            break;
+        case FLOW_STMT_LET:
+            text(b, "let ");
+            raw(b, s->as.let.name);
+            if (s->as.let.type.text.data) {
+                text(b, ": ");
+                raw(b, s->as.let.type);
+            }
+            text(b, " = ");
+            expression(b, s->as.let.value);
+            break;
+        case FLOW_STMT_ASSIGN:
+            raw(b, s->as.assign.name);
+            if (s->as.assign.compound)
+                flow_printf(b, " %c= ", s->as.assign.compound);
+            else
+                text(b, " = ");
+            expression(b, s->as.assign.value);
+            break;
+        }
+        text(b, ";\n");
+    }
+    indent(b, depth ? depth - 1 : 0);
+    text(b, "}");
+}
+
+static void items(out_t *b, flow_ast_items_t list, unsigned depth);
+
+static void external(out_t *b, const flow_ast_item_t *item, unsigned depth)
+{
+    indent(b, depth);
+    if (item->kind == FLOW_ITEM_EXTERN_OBJECT) {
+        text(b, "extern object ");
+        name(b, item->as.extern_object.name);
+        text(b, ": ");
+        raw(b, item->as.extern_object.type);
+        text(b, " = ");
+        expression(b, item->as.extern_object.value);
+        text(b, ";\n");
+        return;
+    }
+    text(b, "extern array ");
+    name(b, item->as.extern_array.name);
+    text(b, " {\n");
+    for (size_t i = 0; i < item->as.extern_array.column_count; i++) {
+        indent(b, depth + 1);
+        text(b, "column ");
+        name(b, item->as.extern_array.columns[i].name);
+        text(b, ": ");
+        raw(b, item->as.extern_array.columns[i].type);
+        text(b, ";\n");
+    }
+    indent(b, depth);
+    text(b, "}\n");
+}
+
+static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
+{
+    static const char *const lanes[] = {"in ", "out ", "local ", "setting ", "target "};
+    if (v->kind == FLOW_ITEM_EXTERN_OBJECT || v->kind == FLOW_ITEM_EXTERN_ARRAY) {
+        external(b, v, depth);
+        return;
+    }
+    indent(b, depth);
+    switch (v->kind) {
+    case FLOW_ITEM_REPLACE:
+        text(b, "replace ");
+        raw(b, v->as.replace.old);
+        text(b, " with ");
+        raw(b, v->as.replace.name);
+        block(b, v->as.replace.body, depth + 1);
+        text(b, "\n");
+        return;
+    case FLOW_ITEM_FSM:
+        text(b, "fsm ");
+        raw(b, v->as.fsm.name);
+        text(b, "(initial: ");
+        raw(b, v->as.fsm.initial);
+        text(b, ")");
+        items(b, v->as.fsm.items, depth + 1);
+        return;
+    case FLOW_ITEM_STATE:
+        text(b, "state ");
+        raw(b, v->as.graph.name);
+        items(b, v->as.graph.items, depth + 1);
+        return;
+    case FLOW_ITEM_ENTER:
+    case FLOW_ITEM_EXIT:
+        text(b, v->kind == FLOW_ITEM_ENTER ? "enter" : "exit");
+        block(b, v->as.body, depth + 1);
+        text(b, "\n");
+        return;
+    case FLOW_ITEM_HANDLER:
+        text(b, "on ");
+        raw(b, v->as.handler.name);
+        text(b, "(");
+        expression(b, v->as.handler.event);
+        text(b, ")");
+        block(b, v->as.handler.body, depth + 1);
+        text(b, "\n");
+        return;
+    case FLOW_ITEM_LIFECYCLE:
+        text(b, "lifecycle { start: ");
+        raw(b, v->as.lifecycle.start);
+        text(b, "; stop: ");
+        raw(b, v->as.lifecycle.stop);
+        text(b, "; }\n");
+        return;
+    case FLOW_ITEM_CONST:
+    case FLOW_ITEM_REG:
+        text(b, v->kind == FLOW_ITEM_CONST ? "const " : "reg ");
+        name(b, v->as.variable.name);
+        if (v->as.variable.type.text.data) {
+            text(b, ": ");
+            raw(b, v->as.variable.type);
+        }
+        if (v->as.variable.value) {
+            text(b, " = ");
+            expression(b, v->as.variable.value);
+        }
+        text(b, ";\n");
+        return;
+    case FLOW_ITEM_GENERATE:
+        text(b, "generate ");
+        raw(b, v->as.generate.name);
+        text(b, " for ");
+        raw(b, v->as.generate.variable);
+        text(b, " in ");
+        range(b, v->as.generate.range);
+        items(b, v->as.generate.items, depth + 1);
+        return;
+    case FLOW_ITEM_GRAPH:
+        text(b, "graph ");
+        name(b, v->as.graph.name);
+        items(b, v->as.graph.items, depth + 1);
+        return;
+    case FLOW_ITEM_NODE:
+        text(b, "node ");
+        name(b, v->as.node.name);
+        text(b, ": ");
+        type_name(b, v->as.node.type);
+        if (v->as.node.has_arguments)
+            arguments(b, v->as.node.arguments);
+        if (v->as.node.exact) {
+            text(b, " exact");
+            items(b, v->as.node.body, depth + 1);
+            return;
+        }
+        break;
+    case FLOW_ITEM_REF:
+        text(b, "ref ");
+        name(b, v->as.ref.name);
+        text(b, ": ");
+        raw(b, v->as.ref.object);
+        if (v->as.ref.type.count) {
+            text(b, "<");
+            type_name(b, v->as.ref.type);
+            text(b, ">");
+        }
+        text(b, " = ");
+        expression(b, v->as.ref.selector);
+        break;
+    case FLOW_ITEM_DELETE:
+        text(b, "delete ");
+        name(b, v->as.remove);
+        break;
+    case FLOW_ITEM_DELETE_REGION:
+        text(b, "delete region ");
+        flow_literal_write_string(b, v->as.remove.text);
+        break;
+    case FLOW_ITEM_CONNECT:
+        text(b, "connect ");
+        expression(b, v->as.connect.from);
+        text(b, " -> ");
+        expression(b, v->as.connect.to);
+        break;
+    case FLOW_ITEM_PORT:
+        text(b, lanes[v->as.port.lane]);
+        name(b, v->as.port.name);
+        text(b, ": ");
+        if (v->as.port.pulse)
+            text(b, "pulse");
+        else
+            name(b, v->as.port.type);
+        if (v->as.port.value) {
+            text(b, " = ");
+            expression(b, v->as.port.value);
+        }
+        break;
+    case FLOW_ITEM_GENERATED:
+        text(b, "// generate ");
+        raw(b, v->as.generated);
+        text(b, "\n");
+        return;
+    case FLOW_ITEM_EXTERN_OBJECT:
+    case FLOW_ITEM_EXTERN_ARRAY:
+        break;
+    }
+    text(b, ";\n");
+}
+
+/* " {" through the closing brace and its newline. */
+static void items(out_t *b, flow_ast_items_t list, unsigned depth)
+{
+    text(b, " {\n");
+    for (size_t i = 0; i < list.count; i++)
+        item(b, list.data[i], depth);
+    indent(b, depth ? depth - 1 : 0);
+    text(b, "}\n");
+}
+
+static void attributes(out_t *b, const flow_ast_root_t *root)
+{
+    if (!root->attribute_count)
+        return;
+    text(b, "@[");
+    for (size_t i = 0; i < root->attribute_count; i++) {
+        if (i)
+            text(b, ", ");
+        raw(b, root->attributes[i].name);
+        text(b, " = ");
+        value(b, root->attributes[i].value, 1);
+    }
+    text(b, "]\n");
+}
+
+static void owner(out_t *b, const flow_ast_value_t *file_id)
+{
+    if (file_id->as.unsigned_integer)
+        flow_printf(b, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
+    else
+        text(b, "none");
+}
+
+static void root(out_t *b, const flow_ast_root_t *r)
+{
+    switch (r->kind) {
+    case FLOW_ROOT_IMPORT:
+        text(b, "import ");
+        flow_literal_write_string(b, r->as.import_path);
+        text(b, " as ");
+        raw(b, r->name);
+        text(b, ";\n");
+        break;
+    case FLOW_ROOT_EXTERN:
+        external(b, r->as.item, 0);
+        break;
+    case FLOW_ROOT_CONST:
+        attributes(b, r);
+        text(b, "const ");
+        raw(b, r->name);
+        if (r->as.constant.type.text.data) {
+            text(b, ": ");
+            raw(b, r->as.constant.type);
+        }
+        text(b, " = ");
+        expression(b, r->as.constant.value);
+        text(b, ";\n");
+        break;
+    case FLOW_ROOT_MODULE:
+        attributes(b, r);
+        text(b, "module ");
+        raw(b, r->name);
+        text(b, "(");
+        for (size_t i = 0; i < r->as.module.parameter_count; i++) {
+            const flow_ast_parameter_t *parameter = &r->as.module.parameters[i];
+            if (i)
+                text(b, ", ");
+            raw(b, parameter->name);
+            text(b, ": ");
+            raw(b, parameter->type);
+            if (parameter->fallback) {
+                text(b, " = ");
+                expression(b, parameter->fallback);
+            }
+        }
+        text(b, ")");
+        items(b, r->as.module.items, 1);
+        break;
+    case FLOW_ROOT_OVERLAY:
+        attributes(b, r);
+        text(b, "overlay ");
+        raw(b, r->name);
+        text(b, " on ");
+        expression(b, r->as.overlay.selector);
+        items(b, r->as.overlay.items, 1);
+        break;
+    case FLOW_ROOT_SCRIPT:
+    case FLOW_ROOT_INSTANCE:
+        text(b, "complete script ");
+        raw(b, r->name);
+        text(b, " on ");
+        owner(b, r->as.script.owner);
+        if (r->kind == FLOW_ROOT_INSTANCE) {
+            text(b, " = ");
+            type_name(b, r->as.script.type);
+            arguments(b, r->as.script.arguments);
+            text(b, ";\n");
+        } else
+            items(b, r->as.script.items, 1);
+        break;
+    case FLOW_ROOT_EXACT_SCRIPT:
+        attributes(b, r);
+        text(b, "complete script ");
+        raw(b, r->name);
+        text(b, " on ");
+        owner(b, r->as.script.owner);
+        text(b, " {\n");
+        for (size_t i = 0; i < r->as.script.record_count; i++) {
+            const flow_ast_record_t *record = &r->as.script.records[i];
+            text(b, "    raw ");
+            raw(b, record->object);
+            if (record->object.text.size != 4 || memcmp(record->object.text.data, "self", 4)) {
+                text(b, " ");
+                raw(b, record->symbol);
+            }
+            text(b, " = ");
+            value(b, record->data, 2);
+            text(b, ";\n");
+        }
+        text(b, "}\n\n");
+        break;
+    }
+}
+
+nemoflow_status_t flow_ast_print(const flow_ast_t *ast, char **out, size_t *size)
+{
+    flow_buffer_t b = {0};
+    text(&b, "// NeMoFlow schema 1; base assertions and bounded structural overlays.\n");
+    for (size_t i = 0; i < ast->root_count; i++)
+        root(&b, ast->roots[i]);
+    if (b.failed) {
+        free(b.data);
+        return NEMOFLOW_OUT_OF_MEMORY;
+    }
+    *out = b.data;
+    if (size)
+        *size = b.size;
+    return NEMOFLOW_OK;
+}

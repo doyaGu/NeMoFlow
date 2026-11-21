@@ -17,6 +17,10 @@ set(nemoflow_public_include "${CMAKE_CURRENT_SOURCE_DIR}/include")
 add_library(nemoflow_core_objects OBJECT
     src/core.c
     src/language/syntax.c
+    src/language/lexer.c
+    src/language/literal.c
+    src/language/parser.c
+    src/language/printer.c
     src/language/imports.c
     src/language/expand.c
     src/language/rtl.c
