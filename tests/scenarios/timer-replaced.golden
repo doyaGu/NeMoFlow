@@ -14,5 +14,7 @@ expanded sha256=174dc4be8237f6ce620e24614784fefbe5cfe49ccfb59fd42146d5ed3619ca22
 behavior TimerReplaced visits=11 faults=0 pulses=2 trace sha256=7aeccfa5f5837bb9ecc789053beb50893af913feb072186db7284065648f9dfa size=313
 [lower]
 behavior TimerReplaced graph sha256=fa3152aade33e0064d25943dafb833631f83cb352ec41f0f7fb1d180055aeb03 size=53450
+[build]
+behavior TimerReplaced roles=566 wires=141 objects=566 calls sha256=f106a9c12e879c78f41839812d21ca8e702571805b9a0808c0210328ab5d6e0e size=30148
 [damage]
 cases=314 diagnostics sha256=337f823b7f97085d3d7a4443a318b171f18f0b402683a08c76d0f1d8bd25f119 size=29170

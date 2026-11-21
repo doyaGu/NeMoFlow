@@ -1,7 +1,6 @@
 /* Saved parameter storage: parse pure constructors, bind immutable origin,
  * then use Tier 1 writes. Manager tables are read-only dependencies. */
 #include "storage.h"
-#include "native.h"
 #include "object/nmo_context.h"
 #include "runtime/nmo_workspace.h"
 #include "document/nmo_document_load.h"
@@ -29,125 +28,20 @@ static nmo_status_t fail(nmf_report_t *r, const char *s)
 {
     return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_STORAGE: %s", s);
 }
-static nmo_status_t bytes(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_report_t *r)
-{
-    const char *hex = nmf_literal_text(value, NMF_VALUE_BYTES);
-    if (!hex || strlen(hex) % 2 || strlen(hex) / 2 > STORAGE_LIMIT)
-        return fail(r, "storage requires a bytes literal within the 1 MiB limit");
-    v->byte_count = strlen(hex) / 2;
-    v->bytes = malloc(v->byte_count ? v->byte_count : 1);
-    if (!v->bytes)
-        return NMO_ERR_NOMEM;
-    for (size_t i = 0; i < v->byte_count; i++) {
-        unsigned n;
-        if (sscanf(hex + 2 * i, "%2x", &n) != 1)
-            return fail(r, "invalid storage bytes");
-        v->bytes[i] = (uint8_t)n;
-    }
-    return NMO_OK;
-}
-nmo_status_t nmf_storage_parse(nmo_context_t *ctx, nmf_role_t *v, const nmf_ast_expr_t *value,
-                                const char *def, bool *handled, nmf_report_t *r)
-{
-    *handled = true;
-    const nmo_type_descriptor_t *t =
-        nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), v->type);
-    const nmf_ast_arguments_t *args;
-    const char *call = nmf_literal_call(value, &args);
-    uint64_t number = 0;
-    if (call && args) {
-        if (args->count != 1)
-            return fail(r, "storage constructors require one argument");
-        /* A named argument is not a value of any kind. */
-        const nmf_ast_expr_t *arg = args->items[0].key ? NULL : args->items[0].value;
-        if (eq(call, "saved_value") || eq(call, "object")) {
-            if (!nmf_literal_unsigned(arg, &number) || !number || number >= UINT32_MAX)
-                return fail(r, "storage reference requires a nonzero origin file ID");
-            if (eq(call, "object") && !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF))
-                return fail(r, "object() requires an object reference type");
-            v->extended = true;
-            v->object_value = eq(call, "object");
-            v->storage_mode = v->object_value ? CKPARAM_MODE_OBJECT : CKPARAM_MODE_NONE;
-            if (v->object_value)
-                v->reference_file_id = (uint32_t)number;
-            else
-                v->copy_file_id = (uint32_t)number;
-            return NMO_OK;
-        }
-        if (eq(call, "subchunk")) {
-            if (t->category & NMO_TYPE_CATEGORY_OBJECT_REF ||
-                nmo_guid_equals(v->type, CKPGUID_MESSAGE) ||
-                nmo_guid_equals(v->type, CKPGUID_ATTRIBUTE))
-                return fail(r, "subchunk() requires a non-object, non-manager value type");
-            v->extended = true;
-            v->storage_mode = CKPARAM_MODE_SUBCHUNK;
-            return bytes(v, arg, r);
-        }
-        if (eq(call, "message") || eq(call, "attribute")) {
-            if (!nmo_guid_equals(v->type,
-                                 eq(call, "message") ? CKPGUID_MESSAGE : CKPGUID_ATTRIBUTE))
-                return fail(r, "manager constructor does not match the parameter type");
-            /* The constructor's argument stands for the value from here on. */
-            value = arg;
-            if (args->items[0].key)
-                return fail(r, "manager value requires an exact name or an explicit "
-                               "message(index)/attribute(index)");
-        } else
-            return fail(r, "unknown storage constructor");
-    }
-    if (nmo_guid_equals(v->type, CKPGUID_MESSAGE) || nmo_guid_equals(v->type, CKPGUID_ATTRIBUTE)) {
-        v->extended = true;
-        v->storage_mode = CKPARAM_MODE_MANAGER;
-        v->manager_guid = nmo_guid_equals(v->type, CKPGUID_MESSAGE) ? NMO_MANAGER_GUID_MESSAGE
-                                                                    : NMO_MANAGER_GUID_ATTRIBUTE;
-        if (nmf_literal_is(value, NMF_VALUE_STRING)) {
-            v->symbol = strdup(nmf_literal_text(value, NMF_VALUE_STRING));
-            if (!v->symbol)
-                return NMO_ERR_NOMEM;
-            if (!v->symbol[0])
-                return fail(r, "empty manager names are unused slots");
-        } else if (call && nmf_literal_unsigned(value, &number) && number <= INT32_MAX)
-            v->manager_index = (uint32_t)number;
-        else if (!value) {
-            if (def && def[0]) {
-                v->symbol = strdup(def);
-                if (!v->symbol)
-                    return NMO_ERR_NOMEM;
-            } else
-                v->manager_index = 0;
-        } else
-            return fail(r, "manager value requires an exact name or an explicit "
-                           "message(index)/attribute(index)");
-        return NMO_OK;
-    }
-    if (!(t->category & NMO_TYPE_CATEGORY_OBJECT_REF) &&
-        !nmo_guid_equals(v->type, CKPGUID_STRING) &&
-        (!t->size || (t->category & (NMO_TYPE_CATEGORY_POINTER | NMO_TYPE_CATEGORY_ARRAY)))) {
-        v->extended = true;
-        v->storage_mode = CKPARAM_MODE_BUFFER;
-        if (value)
-            return bytes(v, value, r);
-        if (def && def[0])
-            return fail(r, "dynamic catalog default needs explicit bytes or saved_value()");
-        return NMO_OK;
-    }
-    *handled = false;
-    return NMO_OK;
-}
 /* Decode exactly one saved manager. Holes and ambiguous names are not bindings. */
 static nmo_status_t manager(nmo_document_t *doc, nmo_arena_t *arena, nmf_role_t *v,
                             nmf_report_t *r)
 {
-    if (!((nmo_guid_equals(v->type, CKPGUID_MESSAGE) &&
-           nmo_guid_equals(v->manager_guid, NMO_MANAGER_GUID_MESSAGE)) ||
-          (nmo_guid_equals(v->type, CKPGUID_ATTRIBUTE) &&
-           nmo_guid_equals(v->manager_guid, NMO_MANAGER_GUID_ATTRIBUTE))))
+    if (!((nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_MESSAGE) &&
+           nmo_guid_equals(nmf_libnmo_guid(v->manager_guid), NMO_MANAGER_GUID_MESSAGE)) ||
+          (nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_ATTRIBUTE) &&
+           nmo_guid_equals(nmf_libnmo_guid(v->manager_guid), NMO_MANAGER_GUID_ATTRIBUTE))))
         return fail(r, "manager GUID does not match the declared type");
     const nmo_file_state_t *f = nmo_document_get_file_state(doc);
     nmo_chunk_t *chunk = NULL;
     unsigned found = 0;
     for (uint32_t i = 0; f && i < f->manager_data_count; i++)
-        if (nmo_guid_equals(f->manager_data[i].guid, v->manager_guid)) {
+        if (nmo_guid_equals(f->manager_data[i].guid, nmf_libnmo_guid(v->manager_guid))) {
             found++;
             chunk = f->manager_data[i].chunk;
         }
@@ -161,7 +55,7 @@ static nmo_status_t manager(nmo_document_t *doc, nmo_arena_t *arena, nmf_role_t 
         nmo_deserialize_context_create(arena, NULL, NULL, NMO_DESER_FLAG_FILE_MODE);
     nmo_messagemanager_state_t messages = {0};
     nmo_attributemanager_state_t attributes = {0};
-    bool message = nmo_guid_equals(v->manager_guid, NMO_MANAGER_GUID_MESSAGE);
+    bool message = nmo_guid_equals(nmf_libnmo_guid(v->manager_guid), NMO_MANAGER_GUID_MESSAGE);
     nmo_status_t rc = message ? nmo_messagemanager_deserialize(&messages, chunk, NULL, &d)
                               : nmo_attributemanager_deserialize(&attributes, chunk, NULL, &d);
     if (rc != NMO_OK)
@@ -218,10 +112,14 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
 {
     nmo_document_t *doc = nmo_workspace_get_document(w);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_context_t *ctx = nmf_libnmo_structure(s)->ctx;
+    nmo_arena_t *arena = nmf_libnmo_structure(s)->value_arena;
+    size_t total = nmf_storage_size(s);
     for (size_t i = 0; i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
         if (!v->present || !v->extended)
             continue;
+        size_t before = v->byte_count;
         if (v->copy_file_id) {
             nmo_object_t *source = nmo_object_repository_find_by_file_id(repo, v->copy_file_id);
             const nmo_parameter_state_t *p =
@@ -230,7 +128,7 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
                            source->class_id == NMO_CID_PARAMETER)
                     ? nmo_parameter_get_mutable_state(source)
                     : NULL;
-            if (!p || !p->has_state || !nmo_guid_equals(p->type_guid, v->type))
+            if (!p || !p->has_state || !nmo_guid_equals(p->type_guid, nmf_libnmo_guid(v->type)))
                 return fail(r,
                             "saved_value() requires an origin value parameter of the exact type");
             v->storage_mode = p->mode;
@@ -253,19 +151,19 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
                 } else if (p->object_ref.raw_id)
                     return fail(r, "saved object reference is unresolved");
             } else if (p->mode == CKPARAM_MODE_MANAGER) {
-                v->manager_guid = p->manager_guid;
+                v->manager_guid = (nmf_guid_t){p->manager_guid.d1, p->manager_guid.d2};
                 v->manager_index = p->manager_value;
 
             } else if (p->mode == CKPARAM_MODE_SUBCHUNK && p->subchunk) {
                 /* This is an origin subchunk: its serialized reference tokens are
                    cloned with their file context, as Tier 1 copies them. */
-                v->value_chunk = nmo_chunk_clone(p->subchunk, s->value_arena);
-                if (!v->value_chunk)
+                v->host_value = nmo_chunk_clone(p->subchunk, arena);
+                if (!v->host_value)
                     return NMO_ERR_NOMEM;
                 void *encoded = NULL;
                 size_t length = 0;
                 NMO_RETURN_IF_ERROR(
-                    nmo_chunk_serialize_version1(p->subchunk, &encoded, &length, s->value_arena));
+                    nmo_chunk_serialize_version1(p->subchunk, &encoded, &length, arena));
                 v->byte_count = length;
                 if (length > STORAGE_LIMIT)
                     return fail(r, "saved subchunk exceeds the 1 MiB limit");
@@ -273,19 +171,20 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
                 return fail(r, "saved value has no supported persisted storage mode");
         }
         if (v->storage_mode == CKPARAM_MODE_MANAGER) {
-            if (!v->copy_file_id || nmo_guid_equals(v->type, CKPGUID_MESSAGE) ||
-                nmo_guid_equals(v->type, CKPGUID_ATTRIBUTE))
-                NMO_RETURN_IF_ERROR(manager(doc, s->value_arena, v, r));
+            if (!v->copy_file_id || nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_MESSAGE) ||
+                nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_ATTRIBUTE))
+                NMO_RETURN_IF_ERROR(manager(doc, arena, v, r));
             else {
                 const nmo_file_state_t *f = nmo_document_get_file_state(doc);
                 size_t matches = 0;
                 bool payload = false;
                 for (uint32_t j = 0; f && j < f->manager_data_count; j++)
-                    if (nmo_guid_equals(f->manager_data[j].guid, v->manager_guid)) {
+                    if (nmo_guid_equals(f->manager_data[j].guid,
+                                        nmf_libnmo_guid(v->manager_guid))) {
                         matches++;
                         payload = f->manager_data[j].chunk != NULL;
                     }
-                if (nmo_guid_is_null(v->manager_guid) || matches != 1 || !payload)
+                if (nmo_guid_is_null(nmf_libnmo_guid(v->manager_guid)) || matches != 1 || !payload)
                     return fail(
                         r, "saved manager value requires one immutable origin manager payload");
             }
@@ -294,25 +193,28 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
             nmo_object_t *target =
                 nmo_object_repository_find_by_file_id(repo, v->reference_file_id);
             const nmo_type_descriptor_t *t =
-                nmo_type_registry_find_by_guid(nmo_context_get_type_registry(s->ctx), v->type);
+                nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx),
+                                               nmf_libnmo_guid(v->type));
             if (!target || target->file_id == consumed || !t ||
                 !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF) || !t->object_class_id ||
-                !nmo_type_query_class_is_derived_from(nmo_context_get_type_registry(s->ctx),
+                !nmo_type_query_class_is_derived_from(nmo_context_get_type_registry(ctx),
                                                       target->class_id, t->object_class_id))
                 return fail(r, "object() reference is missing, consumed or incompatible with its "
                                "declared object class");
         }
         if (v->storage_mode == CKPARAM_MODE_SUBCHUNK && !v->copy_file_id) {
+            nmo_chunk_t *chunk = NULL;
             nmo_status_t rc =
-                nmo_chunk_deserialize(v->bytes, v->byte_count, s->value_arena, &v->value_chunk);
-            if (rc != NMO_OK || !no_refs(v->value_chunk, 0))
+                nmo_chunk_deserialize(v->bytes, v->byte_count, arena, &chunk);
+            v->host_value = chunk;
+            if (rc != NMO_OK || !no_refs(v->host_value, 0))
                 return fail(r, "subchunk literal must be valid, reference-free and bounded; use "
                                "saved_value() for origin references");
-            literal_flags(v->value_chunk, true);
+            literal_flags(v->host_value, true);
             void *encoded = NULL;
             size_t size = 0;
             NMO_RETURN_IF_ERROR(
-                nmo_chunk_serialize_version1(v->value_chunk, &encoded, &size, s->value_arena));
+                nmo_chunk_serialize_version1(v->host_value, &encoded, &size, arena));
             if (size > STORAGE_LIMIT)
                 return fail(r, "canonical subchunk exceeds the 1 MiB limit");
             uint8_t *buffer = malloc(size ? size : 1);
@@ -323,7 +225,8 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
             v->bytes = buffer;
             v->byte_count = size;
         }
-        if (nmf_storage_size(s) > 16u * 1024u * 1024u)
+        total += v->byte_count - before;
+        if (total > 16u * 1024u * 1024u)
             return fail(r, "region storage exceeds 16 MiB");
         if (s->protocol < 5)
             return fail(r, "this saved storage contract requires the v5 profile");
@@ -338,7 +241,7 @@ nmo_status_t nmf_storage_seed_script_messages(nmo_script_edit_tx_t *tx, nmf_stru
     for (size_t i = 0; i < s->count; ++i) {
         nmf_role_t *role = &s->roles[i];
         if (role->kind != NMF_ROLE_LOCAL || role->parent < 0 || !role->symbol ||
-            !s->roles[role->parent].native_rtl || !nmo_guid_equals(role->type, CKPGUID_MESSAGE))
+            !s->roles[role->parent].native_rtl || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
             continue;
         NMO_RETURN_IF_ERROR(nmo_object_edit_ensure_message_manager_entry(
             nmo_script_edit_workspace_edit(tx), role->symbol, &role->manager_index));
@@ -358,7 +261,8 @@ nmo_status_t nmf_storage_seed_script_messages(nmo_script_edit_tx_t *tx, nmf_stru
 bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
                         const nmo_parameter_state_t *p)
 {
-    if (!nmo_guid_equals(p->type_guid, v->type) || (int)p->mode != v->storage_mode || !p->has_state)
+    if (!nmo_guid_equals(p->type_guid, nmf_libnmo_guid(v->type)) ||
+        (int)p->mode != v->storage_mode || !p->has_state)
         return false;
     if (p->mode == CKPARAM_MODE_BUFFER)
         return !p->subchunk && !nmo_parameter_object_id(p) && nmo_guid_is_null(p->manager_guid) &&
@@ -366,7 +270,7 @@ bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
                (!v->byte_count || !memcmp(p->buffer_data.data, v->bytes, v->byte_count));
     if (p->mode == CKPARAM_MODE_MANAGER)
         return !p->subchunk && !nmo_parameter_object_id(p) &&
-               nmo_guid_equals(p->manager_guid, v->manager_guid) &&
+               nmo_guid_equals(p->manager_guid, nmf_libnmo_guid(v->manager_guid)) &&
                p->manager_value == v->manager_index;
     if (p->mode == CKPARAM_MODE_OBJECT) {
         nmo_object_t *target =
@@ -377,16 +281,18 @@ bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
     }
     return p->mode == CKPARAM_MODE_SUBCHUNK && nmo_guid_is_null(p->manager_guid) &&
            !p->manager_value && !nmo_parameter_object_id(p) &&
-           nmf_chunks_equal(p->subchunk, v->value_chunk, 0);
+           nmf_chunks_equal(p->subchunk, v->host_value, 0);
 }
 /* Values and types that are stored as more than a fixed buffer. */
 static bool stored_port(nmo_context_t *ctx, const nmf_ast_item_t *v)
 {
     if (v->as.port.lane == NMF_PORT_TARGET)
         return true;
-    nmo_guid_t g;
-    if (v->as.port.pulse || nmf_native_type(ctx, v->as.port.type.text.data, &g, NULL) != NMO_OK)
+    const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
+    nmf_guid_t named;
+    if (v->as.port.pulse || !nmf_type_named(&catalog, v->as.port.type.text.data, &named))
         return false;
+    nmo_guid_t g = nmf_libnmo_guid(named);
     const nmo_type_descriptor_t *t =
         nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), g);
     return t && (nmo_guid_equals(g, CKPGUID_MESSAGE) || nmo_guid_equals(g, CKPGUID_ATTRIBUTE) ||

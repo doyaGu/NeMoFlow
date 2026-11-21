@@ -14,7 +14,8 @@ typedef enum nmf_status {
     NMF_OUT_OF_MEMORY,
     NMF_INVALID_SOURCE,
     NMF_UNSUPPORTED,
-    NMF_SOURCE_UNAVAILABLE
+    NMF_SOURCE_UNAVAILABLE,
+    NMF_HOST_FAILED /* A callback of the host failed; its own status is given alongside. */
 } nmf_status_t;
 
 typedef struct nmf_diagnostic {

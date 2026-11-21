@@ -1,0 +1,47 @@
+#ifndef NMF_BUILD_PROTOTYPES_H
+#define NMF_BUILD_PROTOTYPES_H
+
+#include "../model/arena.h"
+#include "sdk.h"
+
+/* The prototypes of a host's catalog as NeMoFlow holds them. A prototype is
+ * read from the host once, through the catalog of the host interface, and
+ * kept in a cache whose entries stay where they are until it is released. */
+
+typedef struct nmf_slot {
+    const char *name;
+    nmf_guid_t type;
+    const char *value; /* The catalog's default; NULL for none. */
+} nmf_slot_t;
+
+typedef struct nmf_prototype {
+    nmf_guid_t guid;
+    const char *name;
+    uint32_t version, flags;
+    int compatible_class;
+    const char *const *inputs, *const *outputs; /* Pulse ports. */
+    size_t input_count, output_count;
+    const nmf_slot_t *input_parameters, *output_parameters, *locals, *settings;
+    size_t input_parameter_count, output_parameter_count, local_count, setting_count;
+    /* Per local or setting, in the order the prototype declares them: whether
+     * it is a setting. A node made from the prototype keeps this order. */
+    const bool *setting_order;
+} nmf_prototype_t;
+
+typedef struct nmf_prototypes {
+    nmf_catalog_t catalog;
+    nmf_arena_t arena;
+    struct nmf_prototype_entry *first;
+    bool failed; /* Memory ran out, or the host failed to describe a prototype. */
+} nmf_prototypes_t;
+
+void nmf_prototypes_init(nmf_prototypes_t *, const nmf_catalog_t *);
+void nmf_prototypes_release(nmf_prototypes_t *);
+/* The prototype of this name, read on first use; NULL when the catalog has
+ * none or more than one, or when reading it failed. */
+const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *, const char *name);
+
+/* The parameter type a name of the language or of the catalog stands for. */
+bool nmf_type_named(const nmf_catalog_t *, const char *name, nmf_guid_t *out);
+
+#endif

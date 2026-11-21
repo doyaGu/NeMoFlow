@@ -1,5 +1,5 @@
 #include "internal.h"
-#include "literal.h"
+#include "../../src/build/literal.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"

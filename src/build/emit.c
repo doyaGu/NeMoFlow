@@ -1,0 +1,129 @@
+/* From roles to the objects of a host. */
+#include "structure.h"
+
+#include "../model/common.h"
+
+#include <stdlib.h>
+
+/* How a parameter's value is handed to the host. */
+static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects,
+                          const nmf_role_t *v)
+{
+    if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
+        return (nmf_store_t){.form = NMF_STORE_OBJECT, .object = s->roles[v->from].id};
+    if (v->extended) {
+        uint32_t saved = v->copy_file_id ? v->copy_file_id : v->reference_file_id;
+        nmf_object_t object = objects && saved ? objects->saved(objects->user, saved) : 0;
+        if (v->copy_file_id)
+            return (nmf_store_t){.form = NMF_STORE_COPY, .object = object};
+        if (v->storage_mode == NMF_STORAGE_MANAGER)
+            return (nmf_store_t){.form = NMF_STORE_MANAGER,
+                                 .manager = v->manager_guid,
+                                 .index = v->manager_index};
+        if (v->storage_mode == NMF_STORAGE_OBJECT)
+            return (nmf_store_t){.form = NMF_STORE_OBJECT, .object = object};
+        return (nmf_store_t){.form = v->storage_mode == NMF_STORAGE_SUBCHUNK ? NMF_STORE_CHUNK
+                                                                            : NMF_STORE_SIZED,
+                             .bytes = v->bytes,
+                             .size = v->byte_count};
+    }
+    return (nmf_store_t){.form = nmf_guid_equal(v->type, NMF_GUID_STRING) ? NMF_STORE_TEXT
+                                                                         : NMF_STORE_BYTES,
+                         .bytes = v->bytes,
+                         .size = v->byte_count};
+}
+
+/* Whether a new parameter is given a value: an input and a target take
+ * theirs from what they are connected to. */
+static bool valued(const nmf_role_t *v)
+{
+    if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
+        return true;
+    return v->kind != NMF_ROLE_PIN && v->kind != NMF_ROLE_TARGET &&
+           (v->extended || !v->object_value);
+}
+
+static int made(const nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t *objects,
+                nmf_role_t *v, nmf_object_t parent)
+{
+    static const nmf_parameter_kind_t parameters[] = {
+        [NMF_ROLE_PIN] = NMF_PARAMETER_IN,       [NMF_ROLE_POUT] = NMF_PARAMETER_OUT,
+        [NMF_ROLE_LOCAL] = NMF_PARAMETER_LOCAL,  [NMF_ROLE_SETTING] = NMF_PARAMETER_SETTING,
+        [NMF_ROLE_TARGET] = NMF_PARAMETER_TARGET,
+    };
+    switch (v->kind) {
+    case NMF_ROLE_GRAPH:
+        return b->graph(b->user, parent, v->name, &v->id);
+    case NMF_ROLE_NOP:
+    case NMF_ROLE_NATIVE:
+        return b->node(b->user, parent, v->prototype->guid, v->name, v->priority, &v->id);
+    case NMF_ROLE_CLOCK_WAVE:
+        return b->object(b->user, NMF_CLASS_WAVE_SOUND, v->name, &v->id);
+    case NMF_ROLE_IN:
+    case NMF_ROLE_OUT:
+        return b->pulse(b->user, parent, v->kind == NMF_ROLE_OUT, v->name, &v->id);
+    default: {
+        int status = b->parameter(b->user, parent, parameters[v->kind], v->type, v->name, &v->id);
+        if (!status && valued(v)) {
+            nmf_store_t value = stored(s, objects, v);
+            status = b->store(b->user, v->id, &value);
+        }
+        return status;
+    }
+    }
+}
+
+nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
+                                const nmf_objects_t *objects, nmf_object_t parent_id,
+                                nmf_emitted_t *out, nmf_diagnostic_t *d)
+{
+    *out = (nmf_emitted_t){0};
+    /* The present roles by their order. */
+    size_t present = nmf_structure_present(s);
+    int *ordered = malloc((present + 1) * sizeof(*ordered));
+    if (!ordered)
+        return NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < present; i++)
+        ordered[i] = -1;
+    for (size_t i = 0; i < s->count; i++)
+        if (s->roles[i].present && s->roles[i].order < present)
+            ordered[s->roles[i].order] = (int)i;
+
+    nmf_status_t result = NMF_OK;
+    for (size_t n = 0; n < present && result == NMF_OK; n++) {
+        nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
+        if (!v || v->kind == NMF_ROLE_LINK)
+            continue;
+        nmf_object_t parent = v->parent < 0 ? parent_id : s->roles[v->parent].id;
+        if (!parent && !(s->standalone && ordered[n] == s->root)) {
+            result = nmf_core_error(d, NMF_INVALID_SOURCE,
+                                    "E_FLOW_STRUCTURE: role parent was not allocated");
+            break;
+        }
+        out->host_status = made(s, b, objects, v, parent);
+        if (out->host_status)
+            result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot allocate role %s",
+                                    v->key);
+        else
+            out->created++;
+    }
+    for (size_t n = 0; n < present && result == NMF_OK; n++) {
+        nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
+        if (!v || v->kind != NMF_ROLE_LINK || v->parent < 0)
+            continue;
+        out->host_status = b->link(b->user, s->roles[v->parent].id, s->roles[v->from].id,
+                                   s->roles[v->to].id, &v->id);
+        if (out->host_status)
+            result = NMF_HOST_FAILED;
+        else
+            out->created++;
+    }
+    free(ordered);
+    for (size_t i = 0; i < s->wire_count && result == NMF_OK; i++) {
+        out->host_status =
+            b->connect(b->user, s->roles[s->wires[i].from].id, s->roles[s->wires[i].to].id);
+        if (out->host_status)
+            result = NMF_HOST_FAILED;
+    }
+    return result;
+}

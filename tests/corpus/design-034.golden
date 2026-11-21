@@ -14,5 +14,7 @@ expanded sha256=206db21ab351f26368058dd6ae835b18d863b559f25f0407f24b18d32bacea1d
 behavior ActiveDelay visits=12 faults=0 pulses=1 trace sha256=e67681f0fae990be5c11a018d4afa63424bf7dfb8b4ec9601b7d49f49e22fe7e size=321
 [lower]
 behavior ActiveDelay graph sha256=e7e02f2d3415eda4cd2e0aa3f170650458097bf92713a639469ec698fbe99223 size=75568
+[build]
+behavior ActiveDelay roles=809 wires=239 objects=809 calls sha256=9f9b0173d980a7a6136c02049f22d76185cb6e7c3b57cf1887715e4348770b4a size=46804
 [damage]
 cases=276 diagnostics sha256=04460c44a486b87440cc3086822edd6d7d8900ad83b4461ea46744d53c8b35a7 size=25971

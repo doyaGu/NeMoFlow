@@ -19,13 +19,28 @@ foreach(suite IN ITEMS expressions values features search)
     add_test(NAME nmf_core_tree_${suite} COMMAND test_nmf_syntax ${suite})
 endforeach()
 
+# The build layer against a host that exists only in the test.
+add_executable(test_nmf_build build_test.c)
+target_link_libraries(test_nmf_build PRIVATE nmf::build)
+target_compile_features(test_nmf_build PRIVATE c_std_17)
+foreach(suite IN ITEMS prototypes values)
+    add_test(NAME nmf_build_${suite} COMMAND test_nmf_build ${suite})
+endforeach()
+add_executable(test_nmf_structure structure_test.c)
+target_link_libraries(test_nmf_structure PRIVATE nmf::build)
+target_compile_features(test_nmf_structure PRIVATE c_std_17)
+foreach(suite IN ITEMS roles refusals behaviors regions scale)
+    add_test(NAME nmf_build_structure_${suite} COMMAND test_nmf_structure ${suite})
+endforeach()
+
 # Observations of every corpus source are compared with its golden: its
-# parse, canonical text, analysis, expansion, reference run and native graph.
+# parse, canonical text, analysis, expansion, reference run, native graph and
+# what a host is asked to build for it.
 # tests/corpus and the scenario sources are tracked; an optional corpus/ at the
 # repository root holds local sources, such as Level 0 exports of files that
 # cannot be distributed.
 add_executable(test_nmf_corpus corpus_test.c)
-target_link_libraries(test_nmf_corpus PRIVATE nmf::core)
+target_link_libraries(test_nmf_corpus PRIVATE nmf::build)
 target_include_directories(test_nmf_corpus PRIVATE "${NMF_YYJSON_DIR}/src")
 target_compile_features(test_nmf_corpus PRIVATE c_std_17)
 foreach(corpus IN ITEMS tracked local)

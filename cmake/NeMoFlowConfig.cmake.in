@@ -3,6 +3,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/NeMoFlowTargets.cmake")
 
 set(NeMoFlow_core_FOUND TRUE)
+set(NeMoFlow_build_FOUND TRUE)
 set(NeMoFlow_workflow_FOUND TRUE)
 set(NeMoFlow_libnmo_FOUND FALSE)
 if(@NMF_WITH_LIBNMO@ AND "libnmo" IN_LIST NeMoFlow_FIND_COMPONENTS)

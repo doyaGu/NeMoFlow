@@ -14,5 +14,7 @@ expanded sha256=21d79f8cfb7837e301b87f988eab317805eca451bc0c897bb0566eb7e2293452
 behavior Swap visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
 [lower]
 behavior Swap graph sha256=e6c66cae057db74e9afa2d60ec500de2d9fc897e98aa7548feb1eb973c1bb705 size=18727
+[build]
+behavior Swap roles=209 wires=52 objects=209 calls sha256=fb4f57b9622e7865feb4b0a6a9021d6df0063352e3d438972e2f29f2649932a2 size=10688
 [damage]
 cases=466 diagnostics sha256=1bd114abe3f7cad57ed108136a3054873a5dfa622731d8b6f6a70efa0b2725a5 size=44055

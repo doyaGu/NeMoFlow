@@ -29,9 +29,8 @@ typedef struct nmf_guid {
  * link or anything else it holds. Zero is no object. */
 typedef uint64_t nmf_object_t;
 
-/* Classes of the Virtools SDK that NeMoFlow asks a host to create objects
- * of, by their class identifier. */
-enum { NMF_CLASS_WAVE_SOUND = 25 };
+/* Classes of the Virtools SDK that NeMoFlow names, by their class identifier. */
+enum { NMF_CLASS_BEHAVIORAL_OBJECT = 19, NMF_CLASS_WAVE_SOUND = 25 };
 
 typedef enum nmf_parameter_kind {
     NMF_PARAMETER_IN,
@@ -61,6 +60,96 @@ typedef struct nmf_store {
     uint32_t index;
 } nmf_store_t;
 
+/* ---- The catalog ---------------------------------------------------------
+ *
+ * The prototypes a node can be made from and the parameter types the host
+ * knows. NeMoFlow reads a prototype through these calls and keeps its own
+ * copy, so a host hands out nothing it has to keep alive: a string is
+ * borrowed until the catalog is asked again. */
+
+/* A prototype as the host names it. Zero is none. */
+typedef uint64_t nmf_entry_t;
+
+/* What a prototype declares, each kind a list in the order declared. */
+typedef enum nmf_slot_kind {
+    NMF_SLOT_PULSE_IN,
+    NMF_SLOT_PULSE_OUT,
+    NMF_SLOT_IN,    /* input parameters */
+    NMF_SLOT_OUT,   /* output parameters */
+    NMF_SLOT_LOCAL, /* locals and settings, as one list */
+    NMF_SLOT_KINDS
+} nmf_slot_kind_t;
+
+typedef struct nmf_prototype_info {
+    nmf_guid_t guid;
+    const char *name;
+    uint32_t version;
+    uint32_t flags;       /* The behavior flags of the Virtools SDK. */
+    int compatible_class; /* The class its owner has to be of; zero for none given. */
+    size_t slots[NMF_SLOT_KINDS];
+} nmf_prototype_info_t;
+
+typedef struct nmf_slot_info {
+    const char *name;
+    nmf_guid_t type;   /* Of a parameter. */
+    const char *value; /* Its default as the catalog writes it; NULL for none. */
+    bool setting;      /* NMF_SLOT_LOCAL: a setting rather than a local. */
+} nmf_slot_info_t;
+
+/* What a value of a parameter type is. */
+enum {
+    NMF_TYPE_OBJECT = 1 << 0,  /* a reference to an object of `object_class` */
+    NMF_TYPE_POINTER = 1 << 1, /* a pointer that is not saved as such */
+    NMF_TYPE_ARRAY = 1 << 2,   /* an array of varying length */
+    NMF_TYPE_ENUM = 1 << 3,    /* one of a list of named ints */
+    NMF_TYPE_FLAGS = 1 << 4,   /* a set of named bits */
+    NMF_TYPE_SCALAR = 1 << 5   /* one number and nothing else */
+};
+
+typedef struct nmf_type_info {
+    size_t size;      /* The bytes of a value; zero when they vary or are not known. */
+    unsigned traits;  /* NMF_TYPE_* */
+    int object_class; /* For NMF_TYPE_OBJECT; zero for none given. */
+} nmf_type_info_t;
+
+typedef struct nmf_catalog {
+    size_t size;
+    void *user;
+    /* The prototype of this name; zero when there is none or more than one. */
+    nmf_entry_t (*find)(void *user, const char *name);
+    int (*describe)(void *user, nmf_entry_t entry, nmf_prototype_info_t *out);
+    int (*slot)(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
+                nmf_slot_info_t *out);
+    /* The parameter type of this name; false for none. */
+    bool (*type)(void *user, const char *name, nmf_guid_t *out);
+    /* The name a parameter type is written with; NULL for a type without one. */
+    const char *(*type_name)(void *user, nmf_guid_t type);
+    /* The parameter type that refers to objects of a class; false for none. */
+    bool (*class_type)(void *user, int class_id, nmf_guid_t *out);
+    /* What a parameter type holds; false for a type the host does not know. */
+    bool (*type_info)(void *user, nmf_guid_t type, nmf_type_info_t *out);
+    /* Whether parameters of two types may be connected: the same type, or
+     * one derived from the other. */
+    bool (*compatible)(void *user, nmf_guid_t a, nmf_guid_t b);
+} nmf_catalog_t;
+
+/* ---- Objects ------------------------------------------------------------- */
+
+/* Objects that exist before anything is built: those of the document a graph
+ * is added to. A host without one answers that there are none. */
+typedef struct nmf_objects {
+    size_t size;
+    void *user;
+    /* How many saved objects have this name and are of this class or one
+     * derived from it. The number the document saved the last of them under
+     * goes to `saved`. */
+    size_t (*named)(void *user, const char *name, int class_id, uint32_t *saved);
+    /* The object a document saved under this number; zero for none. */
+    nmf_object_t (*saved)(void *user, uint32_t file_id);
+} nmf_objects_t;
+
+/* ---- The builder --------------------------------------------------------- */
+
 /* Making graphs. The host creates what it is asked for and nothing else: a
  * node gets no ports beyond those NeMoFlow adds to it. */
 typedef struct nmf_builder {
@@ -86,8 +175,6 @@ typedef struct nmf_builder {
     int (*connect)(void *user, nmf_object_t from, nmf_object_t to);
     /* An object that is not part of a graph but belongs to what is built. */
     int (*object)(void *user, int class_id, const char *name, nmf_object_t *out);
-    /* The object a document saved under this number; zero for none. */
-    nmf_object_t (*saved)(void *user, uint32_t file_id);
 } nmf_builder_t;
 
 #ifdef __cplusplus

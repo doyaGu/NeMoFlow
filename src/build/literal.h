@@ -1,11 +1,11 @@
-#ifndef NMF_LITERAL_H
-#define NMF_LITERAL_H
+#ifndef NMF_BUILD_LITERAL_H
+#define NMF_BUILD_LITERAL_H
 
-#include "../../src/language/ast.h"
+#include "../language/ast.h"
 
 #include <string.h>
 
-/* How the adapter reads the value written in a declaration: a literal, or a
+/* How the value written in a declaration is read: a literal, or a
  * constructor call such as object(12). Anything else matches none of these
  * and is refused by whoever asked. */
 

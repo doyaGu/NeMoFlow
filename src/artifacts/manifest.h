@@ -2,11 +2,8 @@
 #define NMF_ARTIFACTS_MANIFEST_H
 
 #include "yyjson.h"
+#include "../synthesis/levels.h"
 
-enum { NMF_NATIVE_RTL_LEDGER = 28, NMF_NATIVE_QUEUED_LEDGER = 29,
-       NMF_NATIVE_FRAME_LEDGER = 30, NMF_NATIVE_TIME_LEDGER = 31,
-       NMF_NATIVE_RECEPTION_LEDGER = 32, NMF_NATIVE_FSM_LEDGER = 33,
-       NMF_NATIVE_EDGE_LEDGER = 34, NMF_NATIVE_ANY_LEDGER = 35 };
 const char *nmf_region_kind(unsigned protocol);
 unsigned nmf_region_protocol(const char *kind);
 

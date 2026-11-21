@@ -37,6 +37,7 @@ uses `find_package(NeMoFlow CONFIG REQUIRED)` and links `nmf::core`.
 | Component | Provides |
 | --- | --- |
 | `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds. |
+| `nmf::build` | The host interface (`nmf/host.h`) and what turns declarations into objects of a host through it. |
 | `nmf::workflow` | Document staging and structural comparison through an adapter interface. |
 | `nmf::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
 

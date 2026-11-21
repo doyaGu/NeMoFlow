@@ -14,5 +14,7 @@ expanded sha256=1fbb228b66602880d4474695c2582df7dd56cbc0fe88149d43fc73ea106f0660
 behavior TimerCaptures visits=11 faults=0 pulses=1 trace sha256=7eceef16d0954123669e6c4a9b2b2ba1c294d363bc936e066495be598cd84595 size=524
 [lower]
 behavior TimerCaptures graph sha256=61b251d307c2df5def148a6ba14b953bef6a6339c287c4d3e64d323790d682f4 size=48063
+[build]
+behavior TimerCaptures roles=518 wires=127 objects=518 calls sha256=238bb2adadd0638af1407d8f3613e053a020ed4d7f43482a39061ba46468fb4f size=27243
 [damage]
 cases=346 diagnostics sha256=01ac599640ee56400f4f54d4ab84836dacb1dc6f7938e30796cddbc1e9503274 size=32378

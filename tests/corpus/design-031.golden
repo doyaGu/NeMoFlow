@@ -14,5 +14,7 @@ expanded sha256=9023e53b3c2ef7b9c7c63d7b857c040d144b53c1bb59d4df30c688cc545d0835
 behavior AnyScript visits=12 faults=0 pulses=5 trace sha256=6836cc59f696c1a4a62f680a1b8924b1b5564b930fe7c84f8f519b29401f09af size=450
 [lower]
 behavior AnyScript graph sha256=e13486d405b5681c9354a86fad2c6f20fb9c02393b3ac4e4223c5e3c8bf676aa size=14617
+[build]
+behavior AnyScript roles=159 wires=36 objects=159 calls sha256=ed1a27299217ba800569086064761e8523b3bdd3fac0afc9ec50673f295612ab size=7752
 [damage]
 cases=350 diagnostics sha256=520df5a5ef5fab0603f3f65dac04e951c2aa2a1f66c56fd60ec6b06723f72232 size=32836

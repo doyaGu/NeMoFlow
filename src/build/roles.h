@@ -1,0 +1,68 @@
+#ifndef NMF_BUILD_ROLES_H
+#define NMF_BUILD_ROLES_H
+
+#include "prototypes.h"
+
+/* A role is one thing a structure consists of: a graph, a node, a port, a
+ * parameter, a link. Roles are what declarations are turned into before
+ * anything is asked of a host, and what a host's objects are matched with
+ * afterwards. */
+
+typedef enum nmf_role_kind {
+    NMF_ROLE_GRAPH,
+    NMF_ROLE_NOP,
+    NMF_ROLE_IN,
+    NMF_ROLE_OUT,
+    NMF_ROLE_LINK,
+    NMF_ROLE_NATIVE,
+    NMF_ROLE_PIN,
+    NMF_ROLE_POUT,
+    NMF_ROLE_LOCAL,
+    NMF_ROLE_SETTING,
+    NMF_ROLE_TARGET,
+    NMF_ROLE_CLOCK_WAVE
+} nmf_role_kind_t;
+
+/* How a parameter's value is kept when it is not plain bytes of its type.
+ * The numbers are those a Virtools file saves. */
+typedef enum nmf_storage {
+    NMF_STORAGE_SUBCHUNK = 0, /* a state chunk */
+    NMF_STORAGE_BUFFER = 1,   /* bytes of a length of their own */
+    NMF_STORAGE_OBJECT = 2,   /* a reference to an object */
+    NMF_STORAGE_NONE = 3,     /* decided by the saved value it copies */
+    NMF_STORAGE_MANAGER = 4   /* an entry of a manager's table */
+} nmf_storage_t;
+
+typedef struct nmf_role {
+    char *key, *name;
+    nmf_role_kind_t kind;
+    uint32_t file_id; /* What the document saved it under. */
+    nmf_object_t id;  /* What the host made for it. */
+    int parent, from, to;
+    size_t order;
+    bool present;
+    bool native_rtl;
+    unsigned transition_limit;
+    int priority;
+    const nmf_prototype_t *prototype; /* Borrowed from the structure's prototypes. */
+    /* A parameter's type and value. */
+    nmf_guid_t type;
+    uint8_t *bytes;
+    size_t byte_count;
+    bool object_value; /* It holds a reference to an object. */
+    bool extended;     /* It is kept as `storage_mode` says, not as plain bytes. */
+    int storage_mode;  /* nmf_storage_t */
+    char *symbol;      /* The name of a manager entry. */
+    uint32_t reference_file_id, copy_file_id, manager_index;
+    nmf_guid_t manager_guid;
+    void *host_value; /* What a binding keeps for the value; owned by the binding. */
+    /* Kept by the structure while declarations are read; -1 for none. */
+    uint32_t key_hash;
+    int key_next;                    /* The next role whose key hashes alike. */
+    int first_child, last_child;     /* The present roles under this one, in their order, */
+    int next_sibling;                /* each followed by this. */
+    int name_next;                   /* The next role whose parent and name hash alike. */
+    int source;                      /* The role a data link gives this one its value from. */
+} nmf_role_t;
+
+#endif

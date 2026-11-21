@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "import.h"
-#include "rtl.h"
+#include "../../src/build/literal.h"
+#include "../../src/build/lower.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_context.h"

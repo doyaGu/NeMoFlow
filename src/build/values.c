@@ -1,0 +1,269 @@
+/* The values of parameters: from what a declaration writes, or a catalog
+ * gives as a default, to the bytes or the reference a host stores. */
+#include "values.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { STORAGE_LIMIT = 1024 * 1024, PLAIN_LIMIT = 4096 };
+
+static bool eq(const char *a, const char *b)
+{
+    return a && b && !strcmp(a, b);
+}
+
+/* What went wrong with a plain value, and with one kept in a form of its own. */
+static nmf_status_t fail(nmf_diagnostic_t *d, const char *code, const char *text)
+{
+    if (d) {
+        d->status = NMF_INVALID_SOURCE;
+        snprintf(d->detail, sizeof(d->detail), "%s: %s", code, text);
+    }
+    return NMF_INVALID_SOURCE;
+}
+#define NATIVE(text) fail(d, "E_FLOW_NATIVE", text)
+#define STORAGE(text) fail(d, "E_FLOW_STORAGE", text)
+
+static int digit(char c)
+{
+    return c >= '0' && c <= '9'   ? c - '0'
+           : c >= 'a' && c <= 'f' ? c - 'a' + 10
+           : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                  : -1;
+}
+/* Hexadecimal digits to bytes; false for anything that is not a digit. */
+static bool decode(const char *hex, uint8_t *out, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        int high = digit(hex[2 * i]), low = high < 0 ? -1 : digit(hex[2 * i + 1]);
+        if (low < 0)
+            return false;
+        out[i] = (uint8_t)(high << 4 | low);
+    }
+    return true;
+}
+
+/* A bytes literal of any length up to the limit. */
+static nmf_status_t buffer(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
+{
+    const char *hex = nmf_literal_text(value, NMF_VALUE_BYTES);
+    size_t digits = hex ? strlen(hex) : 0;
+    if (!hex || digits % 2 || digits / 2 > STORAGE_LIMIT)
+        return STORAGE("storage requires a bytes literal within the 1 MiB limit");
+    v->byte_count = digits / 2;
+    v->bytes = malloc(v->byte_count ? v->byte_count : 1);
+    if (!v->bytes)
+        return NMF_OUT_OF_MEMORY;
+    return decode(hex, v->bytes, v->byte_count) ? NMF_OK : STORAGE("invalid storage bytes");
+}
+
+/* Values that are not plain bytes of their type: constructors, entries of a
+ * manager's table and types whose values have a length of their own. */
+static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_ast_expr_t *value,
+                           const char *def, bool *handled, nmf_diagnostic_t *d)
+{
+    bool message = nmf_guid_equal(v->type, NMF_GUID_MESSAGE),
+         attribute = nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE);
+    const nmf_ast_arguments_t *args;
+    const char *call = nmf_literal_call(value, &args);
+    uint64_t number = 0;
+    *handled = true;
+    if (call && args) {
+        if (args->count != 1)
+            return STORAGE("storage constructors require one argument");
+        /* A named argument is not a value of any kind. */
+        const nmf_ast_expr_t *arg = args->items[0].key ? NULL : args->items[0].value;
+        if (eq(call, "saved_value") || eq(call, "object")) {
+            if (!nmf_literal_unsigned(arg, &number) || !number || number >= UINT32_MAX)
+                return STORAGE("storage reference requires a nonzero origin file ID");
+            if (eq(call, "object") && !(t->traits & NMF_TYPE_OBJECT))
+                return STORAGE("object() requires an object reference type");
+            v->extended = true;
+            v->object_value = eq(call, "object");
+            v->storage_mode = v->object_value ? NMF_STORAGE_OBJECT : NMF_STORAGE_NONE;
+            if (v->object_value)
+                v->reference_file_id = (uint32_t)number;
+            else
+                v->copy_file_id = (uint32_t)number;
+            return NMF_OK;
+        }
+        if (eq(call, "subchunk")) {
+            if ((t->traits & NMF_TYPE_OBJECT) || message || attribute)
+                return STORAGE("subchunk() requires a non-object, non-manager value type");
+            v->extended = true;
+            v->storage_mode = NMF_STORAGE_SUBCHUNK;
+            return buffer(v, arg, d);
+        }
+        if (eq(call, "message") || eq(call, "attribute")) {
+            if (!(eq(call, "message") ? message : attribute))
+                return STORAGE("manager constructor does not match the parameter type");
+            /* The constructor's argument stands for the value from here on. */
+            value = arg;
+            if (args->items[0].key)
+                return STORAGE("manager value requires an exact name or an explicit "
+                               "message(index)/attribute(index)");
+        } else
+            return STORAGE("unknown storage constructor");
+    }
+    if (message || attribute) {
+        v->extended = true;
+        v->storage_mode = NMF_STORAGE_MANAGER;
+        v->manager_guid = message ? NMF_GUID_MESSAGE_MANAGER : NMF_GUID_ATTRIBUTE_MANAGER;
+        if (nmf_literal_is(value, NMF_VALUE_STRING)) {
+            v->symbol = strdup(nmf_literal_text(value, NMF_VALUE_STRING));
+            if (!v->symbol)
+                return NMF_OUT_OF_MEMORY;
+            if (!v->symbol[0])
+                return STORAGE("empty manager names are unused slots");
+        } else if (call && nmf_literal_unsigned(value, &number) && number <= INT32_MAX)
+            v->manager_index = (uint32_t)number;
+        else if (!value) {
+            if (def && def[0]) {
+                v->symbol = strdup(def);
+                if (!v->symbol)
+                    return NMF_OUT_OF_MEMORY;
+            } else
+                v->manager_index = 0;
+        } else
+            return STORAGE("manager value requires an exact name or an explicit "
+                           "message(index)/attribute(index)");
+        return NMF_OK;
+    }
+    if (!(t->traits & NMF_TYPE_OBJECT) && !nmf_guid_equal(v->type, NMF_GUID_STRING) &&
+        (!t->size || (t->traits & (NMF_TYPE_POINTER | NMF_TYPE_ARRAY)))) {
+        v->extended = true;
+        v->storage_mode = NMF_STORAGE_BUFFER;
+        if (value)
+            return buffer(v, value, d);
+        if (def && def[0])
+            return STORAGE("dynamic catalog default needs explicit bytes or saved_value()");
+        return NMF_OK;
+    }
+    *handled = false;
+    return NMF_OK;
+}
+
+nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_ast_expr_t *value,
+                              const char *def, nmf_diagnostic_t *d)
+{
+    nmf_type_info_t t = {0};
+    if (!c->type_info(c->user, v->type, &t))
+        return NATIVE("parameter type is absent from the frozen registry");
+    free(v->bytes);
+    v->bytes = NULL;
+    v->byte_count = 0;
+    v->object_value = false;
+    bool handled = false;
+    nmf_status_t status = stored(&t, v, value, def, &handled, d);
+    if (status != NMF_OK || handled)
+        return status;
+
+    if (nmf_guid_equal(v->type, NMF_GUID_MESSAGE) || nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE))
+        return NATIVE("manager-backed values require an explicit existing-manager binding profile");
+    if (t.traits & NMF_TYPE_OBJECT) {
+        if ((value && !nmf_literal_is(value, NMF_VALUE_NONE)) ||
+            (def && def[0] && strcmp(def, "NULL") && strcmp(def, "0")))
+            return NATIVE("object storage currently requires none; external references need an "
+                          "ownership contract");
+        v->object_value = true;
+        return NMF_OK;
+    }
+    if ((t.traits & (NMF_TYPE_POINTER | NMF_TYPE_ARRAY)) || t.size > PLAIN_LIMIT)
+        return NATIVE("custom pointer/array storage is outside the structural value profile");
+    const char *text = nmf_literal_text(value, NMF_VALUE_STRING);
+    if (nmf_guid_equal(v->type, NMF_GUID_STRING)) {
+        if (value && !text)
+            return NATIVE("str storage requires a string literal");
+        if (!text)
+            text = def ? def : "";
+        v->byte_count = strlen(text) + 1;
+        if (v->byte_count > PLAIN_LIMIT)
+            return NATIVE("string storage limit exceeded");
+        v->bytes = malloc(v->byte_count);
+        if (!v->bytes)
+            return NMF_OUT_OF_MEMORY;
+        memcpy(v->bytes, text, v->byte_count);
+        return NMF_OK;
+    }
+    v->byte_count = t.size;
+    if (!t.size)
+        return NATIVE("custom/empty storage requires a future SaveLoad profile");
+    v->bytes = calloc(1, t.size);
+    if (!v->bytes)
+        return NMF_OUT_OF_MEMORY;
+    const char *hex = nmf_literal_text(value, NMF_VALUE_BYTES);
+    if (hex) {
+        if (strlen(hex) != t.size * 2)
+            return NATIVE("buffer literal does not match the exact type width");
+        return decode(hex, v->bytes, t.size) ? NMF_OK : NATIVE("invalid buffer literal");
+    }
+    if (nmf_guid_equal(v->type, NMF_GUID_BOOL)) {
+        uint32_t x = 0;
+        if (value) {
+            if (!nmf_literal_is(value, NMF_VALUE_BOOL))
+                return NATIVE("bool storage requires true/false");
+            x = value->as.value->as.boolean;
+        } else if (def && def[0]) {
+            if (!eq(def, "TRUE") && !eq(def, "FALSE") && !eq(def, "true") && !eq(def, "false") &&
+                !eq(def, "0") && !eq(def, "1"))
+                return NATIVE("unrecognized catalog bool default");
+            x = eq(def, "TRUE") || eq(def, "true") || eq(def, "1");
+        }
+        memcpy(v->bytes, &x, 4);
+        return NMF_OK;
+    }
+    if (nmf_guid_equal(v->type, NMF_GUID_INT) || (t.traits & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS))) {
+        int64_t x = 0;
+        if (value) {
+            uint64_t written;
+            if (!nmf_literal_integer(value) ||
+                (nmf_literal_unsigned(value, &written) && written > INT32_MAX))
+                return NATIVE("integer storage requires an int32 value");
+            x = nmf_literal_unsigned(value, &written) ? (int64_t)written
+                                                      : value->as.value->as.signed_integer;
+        } else if (def && def[0]) {
+            char *end;
+            errno = 0;
+            x = strtoll(def, &end, 0);
+            if (errno || *end)
+                return NATIVE("symbolic catalog default requires an explicit exact body");
+        }
+        if (t.size != 4 || x < INT32_MIN || x > INT32_MAX)
+            return NATIVE("integer width/range mismatch");
+        int32_t n = (int32_t)x;
+        memcpy(v->bytes, &n, 4);
+        return NMF_OK;
+    }
+    if (nmf_guid_equal(v->type, NMF_GUID_FLOAT) || nmf_guid_equal(v->type, NMF_GUID_TIME) ||
+        nmf_guid_equal(v->type, NMF_GUID_ANGLE) || nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE)) {
+        double x = 0;
+        if (nmf_literal_number(value, &x))
+            ;
+        else if (text || (def && def[0])) {
+            const char *written = text ? text : def;
+            char *end;
+            errno = 0;
+            x = strtod(written, &end);
+            if (!text && *end == 'f')
+                end++;
+            if (errno || end == written || *end)
+                return NATIVE("invalid finite float value");
+        } else if (value)
+            return NATIVE("float storage requires a number or numeric string");
+        /* A catalog writes a percentage as a number out of a hundred. */
+        if (!value && nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE))
+            x *= .01;
+        float f = (float)x;
+        if (!isfinite(f))
+            return NATIVE("float storage must be finite binary32");
+        memcpy(v->bytes, &f, 4);
+        return NMF_OK;
+    }
+    if (value || (def && def[0]))
+        return NATIVE("this buffer type requires an exact bytes literal");
+    return NMF_OK;
+}

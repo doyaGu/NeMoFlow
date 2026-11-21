@@ -2,7 +2,7 @@
  * The scope/entry contract is public in nmo_flow.h; unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
-#include "rtl.h"
+#include "../../src/synthesis/levels.h"
 #include "type/nmo_type_guids.h"
 #include "runtime/nmo_workspace.h"
 #include "document/nmo_document_file_state.h"
@@ -82,8 +82,8 @@ static nmo_status_t collect(control_model_t *m, nmo_object_t *o, int parent, uns
         return unknown(m, NMF_SCHEDULE_INVALID_STRUCTURE, fid);
     nmo_behavior_state_t *s = o->state;
     bool fn = (s->flags & CKBEHAVIOR_USEFUNCTION) != 0;
-    bool nop = nmo_guid_equals(s->block_guid, NMO_GUID(NMF_NATIVE_NOP_D1, NMF_NATIVE_NOP_D2)) &&
-               s->block_version == NMF_NATIVE_NOP_VERSION;
+    bool nop = nmo_guid_equals(s->block_guid, nmf_libnmo_guid(NMF_BLOCK_NOP)) &&
+               s->block_version == NMF_BLOCK_NOP_VERSION;
     if (fn && !nop)
         return unknown(m, NMF_SCHEDULE_UNKNOWN_BLOCK, fid);
     uint32_t safe = CKBEHAVIOR_PRIORITY | CKBEHAVIOR_COMPATIBLECLASSID | CKBEHAVIOR_LOCKED;
@@ -806,11 +806,9 @@ nmo_status_t nmf_native_budget(const nmf_structure_t *s, nmf_schedule_report_t *
                 (child->kind == NMF_ROLE_NATIVE || child->kind == NMF_ROLE_NOP)) {
                 ++children;
                 if (child->prototype &&
-                    (nmo_guid_equals(child->prototype->guid, NMO_GUID(NMF_NATIVE_KEEP_ACTIVE_D1,
-                                                                       NMF_NATIVE_KEEP_ACTIVE_D2)) ||
+                    (nmf_guid_equal(child->prototype->guid, NMF_BLOCK_KEEP_ACTIVE) ||
                      (s->protocol >= NMF_NATIVE_RECEPTION_LEDGER &&
-                      nmo_guid_equals(child->prototype->guid, NMO_GUID(NMF_NATIVE_WAIT_MESSAGE_D1,
-                                                                       NMF_NATIVE_WAIT_MESSAGE_D2)))))
+                      nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE))))
                     ++children;
             }
         }
@@ -829,7 +827,7 @@ nmo_status_t nmf_native_budget(const nmf_structure_t *s, nmf_schedule_report_t *
 /* The same scheduler-rule model over two ACTUAL merged documents. New private
  * children start idle; common direct children enumerate pending states. */
 nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *after,
-                                     const nmo_id_remap_t *map, const nmf_catalog_t *catalog,
+                                     const nmo_id_remap_t *map, const nmf_ledger_t *catalog,
                                      nmf_report_t *r)
 {
     nmf_schedule_report_t result = {.status = NMF_SCHEDULE_UNKNOWN,

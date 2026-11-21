@@ -1,7 +1,7 @@
 /* A portable Flow region delta. Replay verifies identities against the input ledger
  * and runs the regular producer instead of loading a replacement graph from JSON. */
 #include "patch.h"
-#include "catalog.h"
+#include "region_ledger.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -217,7 +217,7 @@ nmo_status_t nmf_managed_replay(nmo_context_t *ctx, const char *path, const char
         if (patch.protocol == 1)
             status = nmf_managed_compile_v1(ctx, path, base, target, &opts, r, hook, user, &patch);
         else
-            status = nmf_catalog_compile(ctx, path, base, target, &opts, r, hook, user, &patch);
+            status = nmf_ledger_compile(ctx, path, base, target, &opts, r, hook, user, &patch);
     }
     yyjson_doc_free(patch.doc);
     return status;

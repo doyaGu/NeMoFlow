@@ -3,9 +3,9 @@
  * a memory-only Tier-1 transaction, then compare the entire native document.
  * Reusing that preimage also proves label-only updates preserve the exterior. */
 #include "../../src/artifacts/publication.h"
-#include "catalog.h"
+#include "region_ledger.h"
 #include "patch.h"
-#include "literal.h"
+#include "../../src/build/literal.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
 #include <stdio.h>
@@ -203,8 +203,8 @@ nmo_status_t nmf_managed_compile(nmo_context_t *ctx, const char *source, const c
                                   const char *output, const nmf_compile_options_t *options,
                                   nmf_report_t *r, nmf_artifact_hook_t hook, void *user)
 {
-    if (source && base && output && nmf_catalog_dispatch(source, base, output))
-        return nmf_catalog_compile(ctx, source, base, output, options, r, hook, user, NULL);
+    if (source && base && output && nmf_ledger_dispatch(source, base, output))
+        return nmf_ledger_compile(ctx, source, base, output, options, r, hook, user, NULL);
     return nmf_managed_compile_v1(ctx, source, base, output, options, r, hook, user, NULL);
 }
 static nmo_status_t validate_stage(nmo_context_t *ctx, nmf_stage_t *s, nmf_report_t *r)
@@ -656,7 +656,7 @@ nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
     declaration_t d = {0};
     nmo_status_t status = nmf_group_open(path, true, &g, r);
     if (status == NMO_OK)
-        status = map_is_v2(&g) ? nmf_catalog_validate(ctx, &g, r) : validate(ctx, &g, &d, r);
+        status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, r) : validate(ctx, &g, &d, r);
     decl_dispose(&d);
     nmf_group_dispose(&g);
     return status;
@@ -706,7 +706,7 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
         status = map_error(r, "no committed generation to recover");
         goto done;
     }
-    status = map_is_v2(&g) ? nmf_catalog_validate(ctx, &g, &evidence)
+    status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, &evidence)
                            : validate(ctx, &g, &d, &evidence);
     if (status != NMO_OK) {
         *r = evidence;

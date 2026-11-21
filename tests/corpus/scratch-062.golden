@@ -11,5 +11,6 @@ status=0
 expanded sha256=75da8551b62cc598aacd2a522f3459ce245ef18424618c437de4d807ad4ab7ab size=396
 [run]
 [lower]
+[build]
 [damage]
 cases=326 diagnostics sha256=cbfce0d5af5c65f8cf5de36eeda353f89062e429ccbefd1e5acad06ccae798c3 size=30570

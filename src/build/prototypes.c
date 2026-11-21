@@ -1,0 +1,142 @@
+/* Reading prototypes from a host's catalog into NeMoFlow's own form. */
+#include "prototypes.h"
+
+#include <string.h>
+
+typedef struct nmf_prototype_entry {
+    struct nmf_prototype_entry *next;
+    const char *name; /* As it was asked for. */
+    const nmf_prototype_t *prototype; /* NULL when the catalog has no single one. */
+} entry_t;
+
+void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog)
+{
+    *p = (nmf_prototypes_t){.catalog = *catalog};
+}
+
+void nmf_prototypes_release(nmf_prototypes_t *p)
+{
+    nmf_arena_release(&p->arena);
+    p->first = NULL;
+}
+
+static const char *keep(nmf_prototypes_t *p, const char *text)
+{
+    return text ? nmf_arena_text(&p->arena, text, strlen(text)).data : NULL;
+}
+
+/* One list of slots. Locals and settings come as one list and are told apart
+ * here; `settings` and `order` are unused for the other kinds. */
+static bool slots(nmf_prototypes_t *p, nmf_entry_t entry, nmf_slot_kind_t kind, size_t count,
+                  nmf_slot_t **plain, size_t *plain_count, nmf_slot_t **settings,
+                  size_t *setting_count, bool **order)
+{
+    const nmf_catalog_t *c = &p->catalog;
+    *plain = nmf_arena_alloc(&p->arena, (count + 1) * sizeof(**plain));
+    if (settings) {
+        *settings = nmf_arena_alloc(&p->arena, (count + 1) * sizeof(**settings));
+        *order = nmf_arena_alloc(&p->arena, (count + 1) * sizeof(**order));
+    }
+    if (!*plain || (settings && (!*settings || !*order)))
+        return false;
+    for (size_t i = 0; i < count; i++) {
+        nmf_slot_info_t info = {0};
+        if (c->slot(c->user, entry, kind, i, &info) || !info.name)
+            return false;
+        nmf_slot_t slot = {keep(p, info.name), info.type, keep(p, info.value)};
+        if (!slot.name || (info.value && !slot.value))
+            return false;
+        bool setting = settings && info.setting;
+        if (settings)
+            (*order)[i] = setting;
+        if (setting)
+            (*settings)[(*setting_count)++] = slot;
+        else
+            (*plain)[(*plain_count)++] = slot;
+    }
+    return true;
+}
+
+static const char *const *names(nmf_prototypes_t *p, nmf_entry_t entry, nmf_slot_kind_t kind,
+                                size_t count)
+{
+    const nmf_catalog_t *c = &p->catalog;
+    const char **list = nmf_arena_alloc(&p->arena, (count + 1) * sizeof(*list));
+    for (size_t i = 0; list && i < count; i++) {
+        nmf_slot_info_t info = {0};
+        if (c->slot(c->user, entry, kind, i, &info) || !(list[i] = keep(p, info.name)))
+            return NULL;
+    }
+    return list;
+}
+
+static const nmf_prototype_t *read(nmf_prototypes_t *p, nmf_entry_t entry)
+{
+    const nmf_catalog_t *c = &p->catalog;
+    nmf_prototype_info_t info = {0};
+    nmf_prototype_t *out = nmf_arena_alloc(&p->arena, sizeof(*out));
+    if (!out || c->describe(c->user, entry, &info))
+        return NULL;
+    out->guid = info.guid;
+    out->name = keep(p, info.name);
+    out->version = info.version;
+    out->flags = info.flags;
+    out->compatible_class = info.compatible_class;
+    out->input_count = info.slots[NMF_SLOT_PULSE_IN];
+    out->output_count = info.slots[NMF_SLOT_PULSE_OUT];
+    out->inputs = names(p, entry, NMF_SLOT_PULSE_IN, out->input_count);
+    out->outputs = names(p, entry, NMF_SLOT_PULSE_OUT, out->output_count);
+    nmf_slot_t *in = NULL, *result = NULL, *locals = NULL, *settings = NULL;
+    bool *order = NULL;
+    if (!out->name || !out->inputs || !out->outputs ||
+        !slots(p, entry, NMF_SLOT_IN, info.slots[NMF_SLOT_IN], &in, &out->input_parameter_count,
+               NULL, NULL, NULL) ||
+        !slots(p, entry, NMF_SLOT_OUT, info.slots[NMF_SLOT_OUT], &result,
+               &out->output_parameter_count, NULL, NULL, NULL) ||
+        !slots(p, entry, NMF_SLOT_LOCAL, info.slots[NMF_SLOT_LOCAL], &locals, &out->local_count,
+               &settings, &out->setting_count, &order))
+        return NULL;
+    out->input_parameters = in;
+    out->output_parameters = result;
+    out->locals = locals;
+    out->settings = settings;
+    out->setting_order = order;
+    return out;
+}
+
+const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *p, const char *name)
+{
+    for (const entry_t *e = p->first; e; e = e->next)
+        if (!strcmp(e->name, name))
+            return e->prototype;
+    entry_t *e = nmf_arena_alloc(&p->arena, sizeof(*e));
+    const char *kept = e ? keep(p, name) : NULL;
+    if (!kept) {
+        p->failed = true;
+        return NULL;
+    }
+    nmf_entry_t found = p->catalog.find(p->catalog.user, name);
+    e->name = kept;
+    e->prototype = found ? read(p, found) : NULL;
+    p->failed |= found && !e->prototype;
+    e->next = p->first;
+    p->first = e;
+    return e->prototype;
+}
+
+bool nmf_type_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)
+{
+    const struct {
+        const char *word;
+        nmf_guid_t type;
+    } words[] = {{"int", NMF_GUID_INT},
+                 {"bool", NMF_GUID_BOOL},
+                 {"float", NMF_GUID_FLOAT},
+                 {"str", NMF_GUID_STRING}};
+    for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++)
+        if (!strcmp(name, words[i].word)) {
+            *out = words[i].type;
+            return true;
+        }
+    return c->type(c->user, name, out);
+}

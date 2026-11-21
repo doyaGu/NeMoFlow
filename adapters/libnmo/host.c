@@ -1,0 +1,347 @@
+/* The host interface on libnmo. The catalog reads the context's behavior and
+ * type registries, objects are those of a document's repository, and every
+ * callback of the builder is one step of a script edit transaction. */
+#include "structure.h"
+#include "object/nmo_class_ids.h"
+#include "object/nmo_context.h"
+#include "object/nmo_object_edit.h"
+#include "type/nmo_type_query.h"
+#include "type/nmo_type_system.h"
+#include <stdio.h>
+#include <string.h>
+
+static nmo_guid_t guid(nmf_guid_t g)
+{
+    return NMO_GUID(g.d1, g.d2);
+}
+
+/* ---- The catalog ------------------------------------------------------- */
+
+typedef struct lookup {
+    const char *name;
+    const nmo_behavior_proto_t *found;
+    unsigned count;
+} lookup_t;
+static int visit(const nmo_behavior_proto_t *p, void *user)
+{
+    lookup_t *v = user;
+    if (p->name && !strcmp(p->name, v->name)) {
+        v->found = p;
+        v->count++;
+    }
+    return 0;
+}
+/* An entry is the registry's own prototype, which lives as long as the context. */
+static nmf_entry_t find(void *user, const char *name)
+{
+    lookup_t v = {.name = name};
+    nmo_behavior_registry_foreach(nmo_context_get_bb_registry(user), visit, &v);
+    return v.count == 1 ? (nmf_entry_t)(uintptr_t)v.found : 0;
+}
+static const nmo_behavior_proto_t *prototype(nmf_entry_t entry)
+{
+    return (const nmo_behavior_proto_t *)(uintptr_t)entry;
+}
+static int describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
+{
+    const nmo_behavior_proto_t *p = prototype(entry);
+    (void)user;
+    *out = (nmf_prototype_info_t){
+        .guid = {p->guid.d1, p->guid.d2},
+        .name = p->name,
+        .version = p->version,
+        .flags = p->behavior_flags,
+        .compatible_class = p->compatible_class_id,
+        .slots = {[NMF_SLOT_PULSE_IN] = p->input_count,
+                  [NMF_SLOT_PULSE_OUT] = p->output_count,
+                  [NMF_SLOT_IN] = p->input_param_count,
+                  [NMF_SLOT_OUT] = p->output_param_count,
+                  [NMF_SLOT_LOCAL] = p->local_param_count + p->setting_count},
+    };
+    return NMO_OK;
+}
+static nmf_slot_info_t described(const nmo_behavior_param_desc_t *d, bool setting)
+{
+    return (nmf_slot_info_t){.name = d->name ? d->name : "",
+                             .type = {d->type_guid.d1, d->type_guid.d2},
+                             .value = d->default_value,
+                             .setting = setting};
+}
+static int slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
+                nmf_slot_info_t *out)
+{
+    const nmo_behavior_proto_t *p = prototype(entry);
+    (void)user;
+    switch (kind) {
+    case NMF_SLOT_PULSE_IN:
+    case NMF_SLOT_PULSE_OUT: {
+        bool in = kind == NMF_SLOT_PULSE_IN;
+        if (index >= (in ? p->input_count : p->output_count))
+            return NMO_ERR_INVALID_ARGUMENT;
+        const char *name = (in ? p->inputs : p->outputs)[index];
+        *out = (nmf_slot_info_t){.name = name ? name : ""};
+        return NMO_OK;
+    }
+    case NMF_SLOT_IN:
+        if (index >= p->input_param_count)
+            return NMO_ERR_INVALID_ARGUMENT;
+        *out = described(&p->input_params[index], false);
+        return NMO_OK;
+    case NMF_SLOT_OUT:
+        if (index >= p->output_param_count)
+            return NMO_ERR_INVALID_ARGUMENT;
+        *out = described(&p->output_params[index], false);
+        return NMO_OK;
+    case NMF_SLOT_LOCAL: {
+        /* libnmo keeps locals and settings apart, with the order they were
+         * declared in beside them; without it, the locals come first. */
+        size_t total = (size_t)p->local_param_count + p->setting_count, settings = 0;
+        bool ordered = p->local_order && p->local_order_count == total;
+        if (index >= total)
+            return NMO_ERR_INVALID_ARGUMENT;
+        for (size_t i = 0; ordered && i < index; i++)
+            settings += p->local_order[i] != 0;
+        bool setting = ordered ? p->local_order[index] != 0 : index >= p->local_param_count;
+        if (!ordered && setting)
+            settings = index - p->local_param_count;
+        *out = setting ? described(&p->settings[settings], true)
+                       : described(&p->local_params[index - (ordered ? settings : 0)], false);
+        return NMO_OK;
+    }
+    default:
+        return NMO_ERR_INVALID_ARGUMENT;
+    }
+}
+static bool type(void *user, const char *name, nmf_guid_t *out)
+{
+    nmo_guid_t g;
+    if (nmo_type_registry_name_to_guid(nmo_context_get_type_registry(user), name, &g) != NMO_OK)
+        return false;
+    *out = (nmf_guid_t){g.d1, g.d2};
+    return true;
+}
+static const char *type_name(void *user, nmf_guid_t t)
+{
+    return nmo_type_registry_guid_to_name(nmo_context_get_type_registry(user), NMO_GUID(t.d1, t.d2));
+}
+static bool class_type(void *user, int class_id, nmf_guid_t *out)
+{
+    nmo_guid_t g;
+    if (nmo_type_registry_class_id_to_guid(nmo_context_get_type_registry(user),
+                                           (uint32_t)class_id, &g) != NMO_OK)
+        return false;
+    *out = (nmf_guid_t){g.d1, g.d2};
+    return true;
+}
+
+static bool type_info(void *user, nmf_guid_t type, nmf_type_info_t *out)
+{
+    const nmo_type_descriptor_t *t = nmo_type_registry_find_by_guid(
+        nmo_context_get_type_registry(user), NMO_GUID(type.d1, type.d2));
+    if (!t)
+        return false;
+    *out = (nmf_type_info_t){
+        .size = t->size,
+        .traits = (t->category & NMO_TYPE_CATEGORY_OBJECT_REF ? NMF_TYPE_OBJECT : 0) |
+                  (t->category & NMO_TYPE_CATEGORY_POINTER ? NMF_TYPE_POINTER : 0) |
+                  (t->category & NMO_TYPE_CATEGORY_ARRAY ? NMF_TYPE_ARRAY : 0) |
+                  (t->category & NMO_TYPE_CATEGORY_ENUM ? NMF_TYPE_ENUM : 0) |
+                  (t->category & NMO_TYPE_CATEGORY_FLAGS ? NMF_TYPE_FLAGS : 0) |
+                  (t->category == NMO_TYPE_CATEGORY_SCALAR ? NMF_TYPE_SCALAR : 0),
+        .object_class = (int)t->object_class_id,
+    };
+    return true;
+}
+
+static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
+{
+    return nmo_type_guids_compatible(nmo_context_get_type_registry(user), NMO_GUID(a.d1, a.d2),
+                                     NMO_GUID(b.d1, b.d2));
+}
+
+nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
+{
+    return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
+                           .user = ctx,
+                           .find = find,
+                           .describe = describe,
+                           .slot = slot,
+                           .type = type,
+                           .type_name = type_name,
+                           .class_type = class_type,
+                           .type_info = type_info,
+                           .compatible = compatible};
+}
+
+/* ---- Objects ----------------------------------------------------------- */
+
+static size_t named(void *user, const char *name, int class_id, uint32_t *saved)
+{
+    const nmf_libnmo_origin_t *origin = user;
+    size_t matches = 0;
+    for (size_t i = 0;
+         origin->repository && i < nmo_object_repository_get_count(origin->repository); ++i) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(origin->repository, i);
+        if (o->name && !strcmp(o->name, name) && o->file_id &&
+            nmo_type_query_class_is_derived_from(nmo_context_get_type_registry(origin->ctx),
+                                                 o->class_id, (nmo_class_id_t)class_id)) {
+            ++matches;
+            *saved = o->file_id;
+        }
+    }
+    return matches;
+}
+static nmf_object_t saved(void *user, uint32_t file_id)
+{
+    const nmf_libnmo_origin_t *origin = user;
+    const nmo_object_t *o = origin->repository
+                                ? nmo_object_repository_find_by_file_id(origin->repository, file_id)
+                                : NULL;
+    return o ? o->id : 0;
+}
+
+nmf_objects_t nmf_libnmo_objects(const nmf_libnmo_origin_t *origin)
+{
+    return (nmf_objects_t){
+        .size = sizeof(nmf_objects_t), .user = (void *)origin, .named = named, .saved = saved};
+}
+
+/* ---- The builder ------------------------------------------------------- */
+
+static int graph(void *user, nmf_object_t parent, const char *name, nmf_object_t *out)
+{
+    nmo_script_edit_tx_t *tx = user;
+    uint32_t id = 0;
+    nmo_status_t status = nmo_script_edit_add_graph(tx, (uint32_t)parent, name, &id);
+    *out = id;
+    return status;
+}
+
+static int node(void *user, nmf_object_t parent, nmf_guid_t prototype, const char *name,
+                int priority, nmf_object_t *out)
+{
+    nmo_script_edit_tx_t *tx = user;
+    nmo_script_edit_add_node_options_t options = {.exact_structure = true};
+    uint32_t id = 0;
+    nmo_status_t status =
+        nmo_script_edit_add_node_ex(tx, (uint32_t)parent, guid(prototype), name, &options, &id);
+    *out = id;
+    if (status != NMO_OK || !priority)
+        return status;
+    nmo_script_edit_attributes_t attributes;
+    status = nmo_script_edit_get_attributes(nmo_script_edit_workspace(tx), id, &attributes);
+    if (status != NMO_OK)
+        return status;
+    attributes.priority = priority;
+    return nmo_script_edit_set_attributes(tx, id, &attributes);
+}
+
+static int pulse(void *user, nmf_object_t owner, bool output, const char *name, nmf_object_t *out)
+{
+    uint32_t id = 0;
+    nmo_status_t status = nmo_script_edit_add_io(
+        user, (uint32_t)owner, output ? NMO_SCRIPT_EDIT_IO_OUTPUT : NMO_SCRIPT_EDIT_IO_INPUT, name,
+        &id);
+    *out = id;
+    return status;
+}
+
+static int parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t kind, nmf_guid_t type,
+                     const char *name, nmf_object_t *out)
+{
+    static const nmo_script_edit_parameter_kind_t kinds[] = {
+        [NMF_PARAMETER_IN] = NMO_SCRIPT_EDIT_PARAM_IN,
+        [NMF_PARAMETER_OUT] = NMO_SCRIPT_EDIT_PARAM_OUT,
+        [NMF_PARAMETER_LOCAL] = NMO_SCRIPT_EDIT_PARAM_LOCAL,
+        [NMF_PARAMETER_SETTING] = NMO_SCRIPT_EDIT_PARAM_SETTING,
+        [NMF_PARAMETER_TARGET] = NMO_SCRIPT_EDIT_PARAM_TARGET,
+    };
+    uint32_t id = 0;
+    nmo_status_t status =
+        nmo_script_edit_add_parameter(user, (uint32_t)owner, kinds[kind], guid(type), name, &id);
+    *out = id;
+    return status;
+}
+
+static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
+{
+    nmo_script_edit_tx_t *tx = user;
+    uint32_t id = (uint32_t)parameter;
+    switch (value->form) {
+    case NMF_STORE_BYTES:
+        return nmo_script_edit_set_parameter_bytes(tx, id, value->bytes, value->size);
+    case NMF_STORE_TEXT:
+        return nmo_script_edit_set_parameter_value(tx, id, value->bytes);
+    case NMF_STORE_CHUNK:
+        return nmo_script_edit_set_parameter_subchunk(tx, id, value->bytes, value->size);
+    case NMF_STORE_OBJECT:
+        return value->object ? nmo_script_edit_set_parameter_object(tx, id, (uint32_t)value->object)
+                             : NMO_ERR_NOT_FOUND;
+    case NMF_STORE_COPY:
+        return value->object ? nmo_script_edit_copy_parameter_value(tx, id, (uint32_t)value->object)
+                             : NMO_ERR_NOT_FOUND;
+    case NMF_STORE_MANAGER: {
+        /* libnmo takes a manager entry as text. */
+        char text[64];
+        snprintf(text, sizeof(text), "manager{%08x-%08x}:%u", value->manager.d1, value->manager.d2,
+                 value->index);
+        return nmo_script_edit_set_parameter_value(tx, id, text);
+    }
+    case NMF_STORE_SIZED: {
+        nmo_parameter_write_options_t options = {
+            .resize = true, .manager_entry = nmo_manager_entry_options_default()};
+        NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(
+            nmo_script_edit_workspace_edit(tx), id, value->bytes, value->size, &options));
+        nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+        return NMO_OK;
+    }
+    }
+    return NMO_ERR_INVALID_ARGUMENT;
+}
+
+static int link(void *user, nmf_object_t owner, nmf_object_t from, nmf_object_t to,
+                nmf_object_t *out)
+{
+    uint32_t id = 0;
+    nmo_status_t status = nmo_script_edit_add_behavior_link(user, (uint32_t)owner, (uint32_t)from,
+                                                            (uint32_t)to, 0, &id);
+    *out = id;
+    return status;
+}
+
+static int unlink_(void *user, nmf_object_t owner, nmf_object_t link)
+{
+    return nmo_script_edit_remove_behavior_link(user, (uint32_t)owner, (uint32_t)link);
+}
+
+static int connect(void *user, nmf_object_t from, nmf_object_t to)
+{
+    return nmo_script_edit_connect_parameter(user, (uint32_t)from, (uint32_t)to);
+}
+
+static int object(void *user, int class_id, const char *name, nmf_object_t *out)
+{
+    nmo_script_edit_tx_t *tx = user;
+    nmo_object_create_desc_t desc = {.class_id = (nmo_class_id_t)class_id, .name = name};
+    uint32_t id = 0;
+    nmo_status_t status = nmo_object_edit_create(nmo_script_edit_workspace_edit(tx), &desc, &id);
+    *out = id;
+    if (status == NMO_OK)
+        nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+    return status;
+}
+
+nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
+{
+    return (nmf_builder_t){.size = sizeof(nmf_builder_t),
+                           .user = tx,
+                           .graph = graph,
+                           .node = node,
+                           .pulse = pulse,
+                           .parameter = parameter,
+                           .store = store,
+                           .link = link,
+                           .unlink = unlink_,
+                           .connect = connect,
+                           .object = object};
+}

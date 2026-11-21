@@ -88,13 +88,28 @@ target_include_directories(nmf_workflow PRIVATE "${NMF_YYJSON_DIR}/src")
 target_compile_features(nmf_workflow PRIVATE c_std_17)
 set_target_properties(nmf_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
 
+# What turns declarations into objects of a host, through the host interface.
+add_library(nmf_build STATIC
+    src/build/prototypes.c
+    src/build/values.c
+    src/build/structure.c
+    src/build/declare.c
+    src/build/lower.c
+    src/build/ports.c
+    src/build/emit.c
+)
+add_library(nmf::build ALIAS nmf_build)
+target_link_libraries(nmf_build PUBLIC nmf::core)
+target_compile_features(nmf_build PRIVATE c_std_17)
+set_target_properties(nmf_build PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME build)
+
 if(NMF_WITH_LIBNMO)
     find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
     add_subdirectory(adapters/libnmo)
     add_subdirectory(cli)
 endif()
 
-install(TARGETS nmf_core nmf_workflow EXPORT NeMoFlowTargets
+install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/nmf/core.h include/nmf/host.h include/nmf/workflow.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")

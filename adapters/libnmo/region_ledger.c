@@ -1,11 +1,11 @@
 /* Multi-region requests and append-only ownership ledgers. Deletion is the
  * inverse structural replacement: restore the original edge and route. */
-#include "catalog.h"
+#include "region_ledger.h"
 #include "expand.h"
 #include "import.h"
 #include "patch.h"
-#include "rtl.h"
-#include "native.h"
+#include "../../src/build/lower.h"
+#include "../../src/build/ports.h"
 #include "storage.h"
 #include "../../src/regions/ledger.h"
 #include "structure.h"
@@ -382,7 +382,7 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
 static const char *role_names[] = {"graph",         "graph.input",  "graph.output", "relay",
                                    "relay.input",   "relay.output", "link.entry",   "link.exit",
                                    "link.incoming", "link.outgoing"};
-static yyjson_mut_doc *catalog_map(const nmf_catalog_t *c, const char *generation,
+static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation,
                                    const char *graph, const char *origin, char state_sha[65])
 {
     yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
@@ -466,7 +466,7 @@ static nmo_status_t open_origin(nmo_context_t *ctx, const char *path, nmo_docume
     NMO_RETURN_IF_ERROR(nmo_document_load_file(ctx, path, NULL, doc));
     return nmo_workspace_create(ctx, *doc, w);
 }
-static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_catalog_t *c,
+static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_ledger_t *c,
                                  nmf_report_t *r)
 {
     yyjson_val *map = yyjson_doc_get_root(g->map);
@@ -545,7 +545,7 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_c
     nmo_workspace_t *w = NULL;
     nmo_status_t status = open_origin(ctx, g->paths[2], &doc, &w);
     if (status == NMO_OK)
-        status = nmf_catalog_prepare(w, g->hashes[2], c, r);
+        status = nmf_ledger_prepare(w, g->hashes[2], c, r);
     if (status == NMO_OK && nmf_region_protocol(type) >= 2) {
         char sha[65];
         yyjson_mut_doc *expected = catalog_map(c, g->generation, g->hashes[0], g->hashes[2], sha);
@@ -563,7 +563,7 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_c
     nmo_document_destroy(doc);
     return status;
 }
-static void keep_report(const nmf_catalog_t *c, nmf_report_t *r)
+static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
 {
     r->multi_region = true;
     r->structural_templates = c->protocol >= 3;
@@ -596,13 +596,13 @@ static void keep_report(const nmf_catalog_t *c, nmf_report_t *r)
     if (c->count)
         r->region = c->items[0].plan.region;
 }
-nmo_status_t nmf_catalog_validate(nmo_context_t *ctx, const nmf_group_t *g, nmf_report_t *r)
+nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_group_t *g, nmf_report_t *r)
 {
-    nmf_catalog_t c = {0};
+    nmf_ledger_t c = {0};
     nmo_status_t status = read_catalog(ctx, g, &c, r);
     nmf_libnmo_snapshot_t *expected = NULL, *actual = NULL;
     if (status == NMO_OK)
-        status = nmf_catalog_produce(ctx, g->paths[2], NULL, &c, NULL, true, false, r, &expected);
+        status = nmf_ledger_produce(ctx, g->paths[2], NULL, &c, NULL, true, false, r, &expected);
     nmo_document_t *doc = NULL;
     if (status == NMO_OK)
         status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
@@ -617,7 +617,7 @@ nmo_status_t nmf_catalog_validate(nmo_context_t *ctx, const nmf_group_t *g, nmf_
     nmo_document_destroy(doc);
     nmf_libnmo_snapshot_destroy(expected);
     nmf_libnmo_snapshot_destroy(actual);
-    nmf_catalog_dispose(&c);
+    nmf_ledger_dispose(&c);
     return status;
 }
 static int request_order(const void *a, const void *b)
@@ -630,7 +630,7 @@ static void label_hashes(const nmf_plan_t *p, char hashes[5][65])
     for (size_t i = 0; i < 5; ++i)
         nmf_sha256(labels[i], strlen(labels[i]), hashes[i]);
 }
-static nmo_status_t reconcile_generators(nmf_catalog_t *c, requests_t *q, nmf_report_t *r)
+static nmo_status_t reconcile_generators(nmf_ledger_t *c, requests_t *q, nmf_report_t *r)
 {
     for (size_t i = 0; i < c->count; ++i) {
         nmf_region_item_t *v = &c->items[i];
@@ -658,7 +658,7 @@ static nmo_status_t reconcile_generators(nmf_catalog_t *c, requests_t *q, nmf_re
     }
     return NMO_OK;
 }
-static nmo_status_t merge(nmo_workspace_t *w, const char *origin_sha, nmf_catalog_t *c,
+static nmo_status_t merge(nmo_workspace_t *w, const char *origin_sha, nmf_ledger_t *c,
                           requests_t *q, nmf_report_t *r)
 {
     NMO_RETURN_IF_ERROR(reconcile_generators(c, q, r));
@@ -696,7 +696,7 @@ static nmo_status_t merge(nmo_workspace_t *w, const char *origin_sha, nmf_catalo
         }
         records[choice.index] = (nmf_region_record_t){item->key, item->source, item->active};
     }
-    nmo_status_t status = nmf_catalog_prepare(w, origin_sha, c, r);
+    nmo_status_t status = nmf_ledger_prepare(w, origin_sha, c, r);
     for (size_t i = 0; i < original_count; ++i) {
         if (status == NMO_OK) {
             char after[5][65];
@@ -714,7 +714,7 @@ static bool map2(const nmf_group_t *g)
     const char *kind = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(g->map), "kind"));
     return nmf_region_protocol(kind) >= 2;
 }
-bool nmf_catalog_dispatch(const char *source_path, const char *base_path, const char *output_path)
+bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const char *output_path)
 {
     nmf_group_t base = {0}, out = {0};
     nmf_report_t r = {0};
@@ -779,7 +779,7 @@ static nmo_status_t map_path(const char *arg, const char *expected, nmf_report_t
                  : nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                               "E_FLOW_CAPABILITY: only default .flow-map.json paths are enabled");
 }
-nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
+nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
                                   const char *base_path, const char *output_path,
                                   const nmf_compile_options_t *options,
                                   nmf_report_t *report, nmf_artifact_hook_t hook, void *user,
@@ -799,7 +799,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
     nmf_group_t input = {0}, out = {0};
     nmf_group_locks_t locks = {0};
     nmf_stage_t stage = {0};
-    nmf_catalog_t catalog = {0};
+    nmf_ledger_t catalog = {0};
     requests_t request = {0};
     nmf_buffer_t source = {0}, origin = {0};
     nmf_sources_t sources = {0};
@@ -837,7 +837,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
     memcpy(base_sha, input.exports[0], 65);
     memcpy(origin_sha, input.present ? input.hashes[2] : base_sha, 65);
     if (input.present) {
-        status = map2(&input) ? nmf_catalog_validate(ctx, &input, r)
+        status = map2(&input) ? nmf_ledger_validate(ctx, &input, r)
                               : nmf_libnmo_verify_artifacts(ctx, input.logical, r);
         if (status == NMO_OK)
             status = read_catalog(ctx, &input, &catalog, r);
@@ -873,7 +873,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
         status = nmf_structure_upgrade(&catalog, r);
         if (status != NMO_OK)
             goto done;
-        status = nmf_catalog_prepare(workspace, origin_sha, &catalog, r);
+        status = nmf_ledger_prepare(workspace, origin_sha, &catalog, r);
         if (status != NMO_OK)
             goto done;
     }
@@ -930,7 +930,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
         goto done;
     if (!reuse)
         status =
-            nmf_catalog_produce(ctx, input.present ? input.paths[2] : input.logical,
+            nmf_ledger_produce(ctx, input.present ? input.paths[2] : input.logical,
                                  input.present ? input.paths[0] : input.logical, &catalog, NULL,
                                  true, options && options->require_schedule_preserved, r, NULL);
     if (status != NMO_OK)
@@ -1057,7 +1057,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
     } else {
         status = nmf_artifact_point(hook, user, "graph.before_write");
         if (status == NMO_OK)
-            status = nmf_catalog_produce(
+            status = nmf_ledger_produce(
                 ctx, stage.paths[2], input.present ? input.paths[0] : input.logical, &catalog,
                 stage.paths[0], false, options && options->require_schedule_preserved, r, NULL);
     }
@@ -1103,7 +1103,7 @@ nmo_status_t nmf_catalog_compile(nmo_context_t *ctx, const char *source_path,
     prepared.map = status == NMO_OK ? nmf_strict_json(stage.paths[1], r) : NULL;
     nmf_report_t verification = {0};
     if (status == NMO_OK)
-        status = prepared.map ? nmf_catalog_validate(ctx, &prepared, &verification)
+        status = prepared.map ? nmf_ledger_validate(ctx, &prepared, &verification)
                               : NMO_ERR_INVALID_STATE;
     yyjson_doc_free(prepared.map);
     if (status != NMO_OK) {
@@ -1130,7 +1130,7 @@ done:
         nmf_error(r, status, "E_FLOW_CATALOG: %s", nmo_error_string(status));
     nmo_workspace_destroy(workspace);
     nmo_document_destroy(doc);
-    nmf_catalog_dispose(&catalog);
+    nmf_ledger_dispose(&catalog);
     requests_dispose(&request);
     nmf_group_dispose(&input);
     nmf_group_dispose(&out);

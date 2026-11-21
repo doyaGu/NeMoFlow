@@ -14,5 +14,7 @@ expanded sha256=a7a8ad554fdaa954bdf096848126090ff6601b75eed796718414f66ad6ff2b3c
 behavior Carry visits=12 faults=0 pulses=6 trace sha256=4672c33bc740e5abd7f2c9735ca7902f920692d1923e0c9d625b588e4c279b38 size=431
 [lower]
 behavior Carry graph sha256=46967a5139f07533a95f97282a5e4334439d39ab9fd48157cfbd75c0f01eaa21 size=110512
+[build]
+behavior Carry roles=1173 wires=361 objects=1173 calls sha256=6d2e53810916bbcf9eaa178fc4296a0fea00d279b96224942d6803af3f2cbd56 size=69326
 [damage]
 cases=336 diagnostics sha256=94bb3b0dd19dfb0ab332a88ace2fb1bd2b20bf1795d04c3d7bba39fe4d9ccc24 size=31553

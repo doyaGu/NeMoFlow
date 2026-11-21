@@ -1,0 +1,493 @@
+/* The build layer against a host that exists only here.
+ *
+ *   build_test prototypes|values */
+#include "../src/build/values.h"
+#include "../src/language/frontend.h"
+
+#include <math.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+#define CHECK(condition)                                                                           \
+    do {                                                                                           \
+        if (!(condition)) {                                                                        \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition);                        \
+            failures++;                                                                            \
+        }                                                                                          \
+    } while (0)
+
+/* ---- A catalog of three prototypes, two of them with the same name ------ */
+
+typedef struct fake_slot {
+    nmf_slot_kind_t kind;
+    const char *name;
+    nmf_guid_t type;
+    const char *value;
+    bool setting;
+} fake_slot_t;
+
+typedef struct fake_prototype {
+    const char *name;
+    nmf_guid_t guid;
+    uint32_t version, flags;
+    int compatible_class;
+    const fake_slot_t *slots;
+    size_t slot_count;
+} fake_prototype_t;
+
+static const nmf_guid_t integer = {0x5a5716fd, 0x44e276d7}, boolean = {0x1ad52a8e, 0x5e741920},
+                        angle = {0x11111111, 0x22222222};
+
+static const fake_slot_t keep_active[] = {
+    {NMF_SLOT_PULSE_IN, "Reset", {0, 0}, NULL, false},
+    {NMF_SLOT_PULSE_IN, "In 1", {0, 0}, NULL, false},
+    {NMF_SLOT_PULSE_OUT, "Out Reset", {0, 0}, NULL, false},
+    {NMF_SLOT_PULSE_OUT, "Out 1", {0, 0}, NULL, false},
+    /* A setting declared before a local. */
+    {NMF_SLOT_LOCAL, "One at a time ?", {0x1ad52a8e, 0x5e741920}, "FALSE", true},
+    {NMF_SLOT_LOCAL, "", {0x5a5716fd, 0x44e276d7}, NULL, false},
+};
+static const fake_slot_t rotate[] = {
+    {NMF_SLOT_PULSE_IN, "In", {0, 0}, NULL, false},
+    {NMF_SLOT_PULSE_OUT, "Out", {0, 0}, NULL, false},
+    {NMF_SLOT_IN, "Angle", {0x11111111, 0x22222222}, "0:90", false},
+    {NMF_SLOT_IN, "Hierarchy", {0x1ad52a8e, 0x5e741920}, "TRUE", false},
+    {NMF_SLOT_OUT, "Done", {0x1ad52a8e, 0x5e741920}, NULL, false},
+};
+static const fake_prototype_t prototypes[] = {
+    {"Keep Active", {0x7160133a, 0x1f2532fe}, 65536, 0x30, 19, keep_active, 6},
+    {"Rotate", {0xaaaa0001, 0xbbbb0001}, 131072, 0x00040000, 33, rotate, 5},
+    {"Twin", {0xaaaa0002, 0xbbbb0002}, 65536, 0, 0, NULL, 0},
+    {"Twin", {0xaaaa0003, 0xbbbb0003}, 65536, 0, 0, NULL, 0},
+};
+enum { PROTOTYPES = sizeof(prototypes) / sizeof(*prototypes) };
+
+typedef struct fake_host {
+    unsigned finds, describes; /* How often the catalog was asked. */
+    bool broken;               /* It cannot describe what it found. */
+} fake_host_t;
+
+static nmf_entry_t find(void *user, const char *name)
+{
+    fake_host_t *host = user;
+    nmf_entry_t found = 0;
+    unsigned matches = 0;
+    host->finds++;
+    for (size_t i = 0; i < PROTOTYPES; i++)
+        if (!strcmp(prototypes[i].name, name)) {
+            found = i + 1;
+            matches++;
+        }
+    return matches == 1 ? found : 0;
+}
+static int describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
+{
+    fake_host_t *host = user;
+    const fake_prototype_t *p = &prototypes[entry - 1];
+    host->describes++;
+    if (host->broken)
+        return 7;
+    *out = (nmf_prototype_info_t){.guid = p->guid,
+                                  .name = p->name,
+                                  .version = p->version,
+                                  .flags = p->flags,
+                                  .compatible_class = p->compatible_class};
+    for (size_t i = 0; i < p->slot_count; i++)
+        out->slots[p->slots[i].kind]++;
+    return 0;
+}
+static int slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
+                nmf_slot_info_t *out)
+{
+    const fake_prototype_t *p = &prototypes[entry - 1];
+    (void)user;
+    for (size_t i = 0; i < p->slot_count; i++)
+        if (p->slots[i].kind == kind && !index--) {
+            /* The text is handed out from storage that the next call reuses. */
+            static char name[64], value[64];
+            snprintf(name, sizeof(name), "%s", p->slots[i].name);
+            snprintf(value, sizeof(value), "%s", p->slots[i].value ? p->slots[i].value : "");
+            *out = (nmf_slot_info_t){.name = name,
+                                     .type = p->slots[i].type,
+                                     .value = p->slots[i].value ? value : NULL,
+                                     .setting = p->slots[i].setting};
+            return 0;
+        }
+    return 1;
+}
+/* The parameter types the host knows, besides those of the language. */
+typedef struct fake_type {
+    const char *name;
+    nmf_guid_t guid;
+    nmf_type_info_t info;
+} fake_type_t;
+static const fake_type_t types[] = {
+    {"Angle", {0x11111111, 0x22222222}, {4, 0, 0}},
+    {"Integer", {0x5a5716fd, 0x44e276d7}, {4, 0, 0}},
+    {"Boolean", {0x1ad52a8e, 0x5e741920}, {4, 0, 0}},
+    {"Float", {0x47884c3f, 0x432c2c20}, {4, 0, 0}},
+    {"String", {0x6bd010e2, 0x115617ea}, {0, 0, 0}},
+    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {4, 0, 0}},
+    {"Turn", {0x11262cf5, 0x30b0233a}, {4, 0, 0}},
+    {"Time", {0x54b4422b, 0x730f0f4f}, {4, 0, 0}},
+    {"Message", {0x03881e12, 0x5ba34e2b}, {4, 0, 0}},
+    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {4, 0, 0}},
+    {"Vector", {0x33330001, 0x44440001}, {12, 0, 0}},
+    {"Mode", {0x33330002, 0x44440002}, {4, NMF_TYPE_ENUM, 0}},
+    {"Entity", {0x33330003, 0x44440003}, {4, NMF_TYPE_OBJECT, 33}},
+    {"Buffer", {0x33330004, 0x44440004}, {0, 0, 0}},
+    {"Handle", {0x33330005, 0x44440005}, {4, NMF_TYPE_POINTER, 0}},
+    {"Huge", {0x33330006, 0x44440006}, {8192, 0, 0}},
+    {"Wide", {0x33330007, 0x44440007}, {8, NMF_TYPE_FLAGS, 0}},
+};
+enum { TYPES = sizeof(types) / sizeof(*types) };
+
+static bool type(void *user, const char *name, nmf_guid_t *out)
+{
+    (void)user;
+    for (size_t i = 0; i < TYPES; i++)
+        if (!strcmp(types[i].name, name)) {
+            *out = types[i].guid;
+            return true;
+        }
+    return false;
+}
+static bool type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
+{
+    (void)user;
+    for (size_t i = 0; i < TYPES; i++)
+        if (nmf_guid_equal(types[i].guid, guid)) {
+            *out = types[i].info;
+            return true;
+        }
+    return false;
+}
+
+static nmf_catalog_t catalog(fake_host_t *host)
+{
+    return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
+                           .user = host,
+                           .find = find,
+                           .describe = describe,
+                           .slot = slot,
+                           .type = type,
+                           .type_info = type_info};
+}
+
+static void test_prototypes(void)
+{
+    fake_host_t host = {0};
+    nmf_catalog_t c = catalog(&host);
+    nmf_prototypes_t cache;
+    nmf_prototypes_init(&cache, &c);
+
+    const nmf_prototype_t *p = nmf_prototypes_find(&cache, "Rotate");
+    CHECK(p && !strcmp(p->name, "Rotate") && p->guid.d1 == 0xaaaa0001 && p->version == 131072);
+    CHECK(p && (p->flags & NMF_BEHAVIOR_TARGETABLE) && p->compatible_class == 33);
+    CHECK(p && p->input_count == 1 && !strcmp(p->inputs[0], "In"));
+    CHECK(p && p->output_count == 1 && !strcmp(p->outputs[0], "Out"));
+    CHECK(p && p->input_parameter_count == 2 && !strcmp(p->input_parameters[0].name, "Angle") &&
+          nmf_guid_equal(p->input_parameters[0].type, angle) &&
+          !strcmp(p->input_parameters[0].value, "0:90"));
+    /* Each string is the prototype's own, not the host's reused storage. */
+    CHECK(p && !strcmp(p->input_parameters[1].name, "Hierarchy") &&
+          !strcmp(p->input_parameters[1].value, "TRUE"));
+    CHECK(p && p->output_parameter_count == 1 && !p->output_parameters[0].value &&
+          nmf_guid_equal(p->output_parameters[0].type, boolean));
+    CHECK(p && !p->local_count && !p->setting_count);
+
+    /* Locals and settings come as one list and keep its order. */
+    const nmf_prototype_t *k = nmf_prototypes_find(&cache, "Keep Active");
+    CHECK(k && k->local_count == 1 && k->setting_count == 1);
+    CHECK(k && !strcmp(k->settings[0].name, "One at a time ?") && !strcmp(k->locals[0].name, ""));
+    CHECK(k && k->setting_order[0] && !k->setting_order[1]);
+    CHECK(k && nmf_guid_equal(k->locals[0].type, integer) && !k->locals[0].value);
+
+    /* A prototype is read once and stays where it is. */
+    unsigned asked = host.describes;
+    CHECK(nmf_prototypes_find(&cache, "Rotate") == p && host.describes == asked);
+    /* A name the catalog has twice, or not at all, is no prototype; that is
+     * remembered as well. */
+    asked = host.finds;
+    CHECK(!nmf_prototypes_find(&cache, "Twin") && !nmf_prototypes_find(&cache, "Absent"));
+    CHECK(!nmf_prototypes_find(&cache, "Twin") && host.finds == asked + 2);
+    CHECK(!cache.failed);
+    nmf_prototypes_release(&cache);
+
+    /* A host that cannot describe what it found. */
+    host.broken = true;
+    nmf_prototypes_init(&cache, &c);
+    CHECK(!nmf_prototypes_find(&cache, "Rotate") && cache.failed);
+    nmf_prototypes_release(&cache);
+
+    /* The words of the language come before the catalog's names. */
+    nmf_guid_t g = {0};
+    CHECK(nmf_type_named(&c, "int", &g) && nmf_guid_equal(g, NMF_GUID_INT));
+    CHECK(nmf_type_named(&c, "bool", &g) && nmf_guid_equal(g, NMF_GUID_BOOL));
+    CHECK(nmf_type_named(&c, "float", &g) && nmf_guid_equal(g, NMF_GUID_FLOAT));
+    CHECK(nmf_type_named(&c, "str", &g) && nmf_guid_equal(g, NMF_GUID_STRING));
+    CHECK(nmf_type_named(&c, "Angle", &g) && nmf_guid_equal(g, angle));
+    CHECK(!nmf_type_named(&c, "Unknown", &g));
+}
+
+/* ---- Values --------------------------------------------------------------
+ *
+ * Each case is a local of a module: its type and the value written for it.
+ * A name that starts with `d` has no written value where the test gives a
+ * catalog default instead. */
+
+typedef struct encoded {
+    nmf_role_t role;
+    nmf_status_t status;
+    nmf_diagnostic_t diagnostic;
+} encoded_t;
+
+static const nmf_ast_t *cases;
+static nmf_catalog_t case_catalog;
+
+static encoded_t encode(const char *name, const char *def)
+{
+    encoded_t e = {0};
+    const nmf_ast_items_t *items = &cases->roots[0]->as.module.items;
+    for (size_t i = 0; i < items->count; i++) {
+        const nmf_ast_item_t *item = items->data[i];
+        if (item->kind != NMF_ITEM_PORT || strcmp(item->as.port.name.text.data, name))
+            continue;
+        if (!nmf_type_named(&case_catalog, item->as.port.type.text.data, &e.role.type))
+            e.role.type = (nmf_guid_t){0xdead, 0xbeef};
+        e.status =
+            nmf_value_encode(&case_catalog, &e.role, item->as.port.value, def, &e.diagnostic);
+        return e;
+    }
+    fprintf(stderr, "no case named %s\n", name);
+    failures++;
+    e.status = NMF_INVALID_ARGUMENT;
+    return e;
+}
+static void drop(encoded_t *e)
+{
+    free(e->role.bytes);
+    free(e->role.symbol);
+}
+/* A plain value of exactly these bytes. */
+static bool plain(const char *name, const char *def, const void *bytes, size_t size)
+{
+    encoded_t e = encode(name, def);
+    bool ok = e.status == NMF_OK && !e.role.extended && !e.role.object_value &&
+              e.role.byte_count == size && !memcmp(e.role.bytes, bytes, size);
+    if (!ok)
+        fprintf(stderr, "  %s: status %d, %zu bytes, %s\n", name, (int)e.status, e.role.byte_count,
+                e.diagnostic.detail);
+    drop(&e);
+    return ok;
+}
+static bool integer_is(const char *name, const char *def, int32_t value)
+{
+    return plain(name, def, &value, 4);
+}
+static bool real_is(const char *name, const char *def, float value)
+{
+    return plain(name, def, &value, 4);
+}
+/* Refused as invalid source, with a message that starts with `code` and
+ * contains `text`. */
+static bool refused(const char *name, const char *def, const char *code, const char *text)
+{
+    encoded_t e = encode(name, def);
+    bool ok = e.status == NMF_INVALID_SOURCE && e.diagnostic.status == NMF_INVALID_SOURCE &&
+              !strncmp(e.diagnostic.detail, code, strlen(code)) &&
+              e.diagnostic.detail[strlen(code)] == ':' && strstr(e.diagnostic.detail, text);
+    if (!ok)
+        fprintf(stderr, "  %s: status %d, %s\n", name, (int)e.status, e.diagnostic.detail);
+    drop(&e);
+    return ok;
+}
+
+static void test_values(void)
+{
+    static const char source[] =
+        "module Values() {\n"
+        " local i_negative: int = -1; local i_large: int = 3000000000; local i_text: int = \"1\";\n"
+        " local d_int: int; local i_real: int = 1.5;\n"
+        " local b_true: bool = true; local b_number: bool = 1; local d_bool: bool;\n"
+        " local f_real: float = -1.25e-2; local f_whole: float = 3; local f_text: float = \"2.5\";\n"
+        " local f_bad: float = \"abc\"; local f_bool: float = true; local d_float: float;\n"
+        " local f_huge: float = 1e60;\n"
+        " local p_written: Percentage = 0.5; local d_percentage: Percentage;\n"
+        " local a_written: Turn = 2; local a_time: Time = 250; local a_other: Angle = 2;\n"
+        " local s_written: str = \"hi\"; local s_number: str = 4; local d_str: str;\n"
+        " local v_bytes: Vector = bytes\"000000000000803f00000040\";\n"
+        " local v_short: Vector = bytes\"0000\"; local v_number: Vector = 1; local d_vector: Vector;\n"
+        " local m_written: Mode = 2; local w_written: Wide = 1;\n"
+        " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
+        " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
+        " local i_object: int = object(12); local i_saved: int = saved_value(7);\n"
+        " local i_two: int = saved_value(7, 8); local i_named: int = saved_value(id: 7);\n"
+        " local i_unknown: int = stored(7);\n"
+        " local v_chunk: Vector = subchunk(bytes\"0102\"); local e_chunk: Entity = subchunk(bytes\"01\");\n"
+        " local g_name: Message = message(\"Go\"); local g_index: Message = message(3);\n"
+        " local g_plain: Message = \"Stop\"; local g_number: Message = 3; local d_message: Message;\n"
+        " local g_empty: Message = message(\"\"); local g_other: Message = attribute(\"x\");\n"
+        " local t_name: Attribute = attribute(\"Floor\");\n"
+        " local u_bytes: Buffer = bytes\"010203\"; local u_number: Buffer = 4; local d_buffer: Buffer;\n"
+        " local h_bytes: Handle = bytes\"0a0B\";\n"
+        " local x_huge: Huge = bytes\"00\"; local x_absent: Absent = 1;\n"
+        "}\n";
+    fake_host_t host = {0};
+    nmf_diagnostic_t d = {0};
+    nmf_ast_t *tree = nmf_core_parse_tree(source, strlen(source), &d);
+    if (!tree) {
+        fprintf(stderr, "%s\n", d.detail);
+        failures++;
+        return;
+    }
+    cases = tree;
+    case_catalog = catalog(&host);
+
+    /* Integers are 32 bits wide, written or taken from the catalog. */
+    CHECK(integer_is("i_negative", NULL, -1));
+    CHECK(integer_is("d_int", NULL, 0) && integer_is("d_int", "", 0));
+    CHECK(integer_is("d_int", "12", 12) && integer_is("d_int", "0x10", 16));
+    CHECK(integer_is("i_negative", "12", -1)); /* What is written wins. */
+    CHECK(refused("i_large", NULL, "E_FLOW_NATIVE", "int32"));
+    CHECK(refused("i_text", NULL, "E_FLOW_NATIVE", "int32"));
+    CHECK(refused("i_real", NULL, "E_FLOW_NATIVE", "int32"));
+    CHECK(refused("d_int", "Stop", "E_FLOW_NATIVE", "symbolic catalog default"));
+    CHECK(refused("d_int", "99999999999", "E_FLOW_NATIVE", "width/range"));
+    /* So are the values of an enumeration; a set of bits of another width is
+     * not written as a number. */
+    CHECK(integer_is("m_written", NULL, 2));
+    CHECK(refused("w_written", NULL, "E_FLOW_NATIVE", "width/range"));
+
+    CHECK(integer_is("b_true", NULL, 1) && integer_is("d_bool", NULL, 0));
+    CHECK(integer_is("d_bool", "TRUE", 1) && integer_is("d_bool", "FALSE", 0) &&
+          integer_is("d_bool", "1", 1) && integer_is("d_bool", "false", 0));
+    CHECK(refused("b_number", NULL, "E_FLOW_NATIVE", "true/false"));
+    CHECK(refused("d_bool", "maybe", "E_FLOW_NATIVE", "bool default"));
+
+    CHECK(real_is("f_real", NULL, -1.25e-2f) && real_is("f_whole", NULL, 3.0f));
+    CHECK(real_is("f_text", NULL, 2.5f) && real_is("d_float", NULL, 0.0f));
+    CHECK(real_is("d_float", "1.5f", 1.5f) && real_is("d_float", "-2", -2.0f));
+    CHECK(real_is("a_written", NULL, 2.0f) && real_is("a_time", NULL, 250.0f));
+    /* A type of four bytes that is none of these is not a number. */
+    CHECK(refused("a_other", NULL, "E_FLOW_NATIVE", "exact bytes literal"));
+    CHECK(refused("f_bad", NULL, "E_FLOW_NATIVE", "finite float"));
+    CHECK(refused("f_bool", NULL, "E_FLOW_NATIVE", "number or numeric string"));
+    CHECK(refused("f_huge", NULL, "E_FLOW_NATIVE", "binary32"));
+    CHECK(refused("d_float", "1.5x", "E_FLOW_NATIVE", "finite float"));
+    /* A catalog writes a percentage out of a hundred; a source writes the
+     * fraction. */
+    CHECK(real_is("p_written", NULL, 0.5f) && real_is("d_percentage", "50", 0.5f));
+
+    CHECK(plain("s_written", NULL, "hi", 3) && plain("d_str", NULL, "", 1));
+    CHECK(plain("d_str", "Hello", "Hello", 6) && plain("s_written", "Hello", "hi", 3));
+    CHECK(refused("s_number", NULL, "E_FLOW_NATIVE", "string literal"));
+
+    /* Any other type of a fixed size takes exactly its bytes. */
+    static const float vector[3] = {0.0f, 1.0f, 2.0f};
+    static const uint8_t zeros[12];
+    CHECK(plain("v_bytes", NULL, vector, sizeof(vector)) && plain("d_vector", NULL, zeros, 12));
+    CHECK(refused("v_short", NULL, "E_FLOW_NATIVE", "exact type width"));
+    CHECK(refused("v_number", NULL, "E_FLOW_NATIVE", "exact bytes literal"));
+    CHECK(refused("d_vector", "0,0,0", "E_FLOW_NATIVE", "exact bytes literal"));
+    CHECK(refused("x_huge", NULL, "E_FLOW_NATIVE", "structural value profile"));
+    CHECK(refused("x_absent", NULL, "E_FLOW_NATIVE", "absent from the frozen registry"));
+
+    /* A reference to an object is none, or names what a document saved. */
+    encoded_t e = encode("e_none", NULL);
+    CHECK(e.status == NMF_OK && e.role.object_value && !e.role.extended && !e.role.bytes);
+    drop(&e);
+    e = encode("d_entity", "NULL");
+    CHECK(e.status == NMF_OK && e.role.object_value && !e.role.byte_count);
+    drop(&e);
+    CHECK(refused("e_number", NULL, "E_FLOW_NATIVE", "requires none"));
+    CHECK(refused("d_entity", "Level", "E_FLOW_NATIVE", "requires none"));
+    e = encode("e_object", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.object_value &&
+          e.role.storage_mode == NMF_STORAGE_OBJECT && e.role.reference_file_id == 12 &&
+          !e.role.copy_file_id);
+    drop(&e);
+    CHECK(refused("e_zero", NULL, "E_FLOW_STORAGE", "nonzero origin file ID"));
+    CHECK(refused("i_object", NULL, "E_FLOW_STORAGE", "object reference type"));
+    e = encode("i_saved", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && !e.role.object_value &&
+          e.role.storage_mode == NMF_STORAGE_NONE && e.role.copy_file_id == 7 && !e.role.bytes);
+    drop(&e);
+    CHECK(refused("i_two", NULL, "E_FLOW_STORAGE", "one argument"));
+    CHECK(refused("i_named", NULL, "E_FLOW_STORAGE", "nonzero origin file ID"));
+    CHECK(refused("i_unknown", NULL, "E_FLOW_STORAGE", "unknown storage constructor"));
+
+    e = encode("v_chunk", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.storage_mode == NMF_STORAGE_SUBCHUNK &&
+          e.role.byte_count == 2 && e.role.bytes[0] == 1 && e.role.bytes[1] == 2);
+    drop(&e);
+    CHECK(refused("e_chunk", NULL, "E_FLOW_STORAGE", "non-object"));
+
+    /* An entry of a manager's table, by its name or by its number. */
+    e = encode("g_name", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.storage_mode == NMF_STORAGE_MANAGER &&
+          nmf_guid_equal(e.role.manager_guid, NMF_GUID_MESSAGE_MANAGER) && e.role.symbol &&
+          !strcmp(e.role.symbol, "Go") && !e.role.bytes);
+    drop(&e);
+    e = encode("g_index", NULL);
+    CHECK(e.status == NMF_OK && !e.role.symbol && e.role.manager_index == 3);
+    drop(&e);
+    e = encode("g_plain", NULL);
+    CHECK(e.status == NMF_OK && e.role.symbol && !strcmp(e.role.symbol, "Stop"));
+    drop(&e);
+    e = encode("d_message", "Hello");
+    CHECK(e.status == NMF_OK && e.role.symbol && !strcmp(e.role.symbol, "Hello"));
+    drop(&e);
+    e = encode("d_message", NULL);
+    CHECK(e.status == NMF_OK && !e.role.symbol && !e.role.manager_index &&
+          e.role.storage_mode == NMF_STORAGE_MANAGER);
+    drop(&e);
+    e = encode("t_name", NULL);
+    CHECK(e.status == NMF_OK && nmf_guid_equal(e.role.manager_guid, NMF_GUID_ATTRIBUTE_MANAGER) &&
+          e.role.symbol && !strcmp(e.role.symbol, "Floor"));
+    drop(&e);
+    CHECK(refused("g_number", NULL, "E_FLOW_STORAGE", "exact name or an explicit"));
+    CHECK(refused("g_empty", NULL, "E_FLOW_STORAGE", "unused slots"));
+    CHECK(refused("g_other", NULL, "E_FLOW_STORAGE", "does not match the parameter type"));
+
+    /* A value with a length of its own is bytes and nothing else. */
+    e = encode("u_bytes", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.storage_mode == NMF_STORAGE_BUFFER &&
+          e.role.byte_count == 3 && !memcmp(e.role.bytes, "\1\2\3", 3));
+    drop(&e);
+    e = encode("d_buffer", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.storage_mode == NMF_STORAGE_BUFFER &&
+          !e.role.byte_count);
+    drop(&e);
+    e = encode("h_bytes", NULL);
+    CHECK(e.status == NMF_OK && e.role.extended && e.role.byte_count == 2 &&
+          e.role.bytes[0] == 0x0a && e.role.bytes[1] == 0x0b);
+    drop(&e);
+    CHECK(refused("u_number", NULL, "E_FLOW_STORAGE", "bytes literal"));
+    CHECK(refused("d_buffer", "1,2", "E_FLOW_STORAGE", "dynamic catalog default"));
+
+    /* Encoding again replaces what the role held. */
+    e = encode("s_written", NULL);
+    nmf_status_t again = nmf_value_encode(&case_catalog, &e.role, NULL, "longer text", NULL);
+    CHECK(again == NMF_OK && e.role.byte_count == 12 && !strcmp((char *)e.role.bytes, "longer text"));
+    drop(&e);
+
+    cases = NULL;
+    nmf_ast_destroy(tree);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "prototypes"))
+        test_prototypes();
+    else if (argc == 2 && !strcmp(argv[1], "values"))
+        test_values();
+    else {
+        fprintf(stderr, "usage: build_test prototypes|values\n");
+        return EXIT_FAILURE;
+    }
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

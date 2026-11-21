@@ -25,7 +25,7 @@ static nmo_status_t fail(nmf_report_t *r, const char *s)
 {
     return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_REGION: %s", s);
 }
-void nmf_catalog_dispose(nmf_catalog_t *c)
+void nmf_ledger_dispose(nmf_ledger_t *c)
 {
     for (size_t i = 0; i < c->count; ++i) {
         free(c->items[i].source);
@@ -70,7 +70,7 @@ static nmo_status_t legacy_ids(nmo_object_repository_t *repo, const nmf_plan_t *
     free(objects);
     return status;
 }
-nmo_status_t nmf_catalog_prepare(nmo_workspace_t *w, const char *sha, nmf_catalog_t *c,
+nmo_status_t nmf_ledger_prepare(nmo_workspace_t *w, const char *sha, nmf_ledger_t *c,
                                   nmf_report_t *r)
 {
     if (c->protocol >= 3)
@@ -147,7 +147,7 @@ nmo_status_t nmf_catalog_prepare(nmo_workspace_t *w, const char *sha, nmf_catalo
     }
     return NMO_OK;
 }
-static bool active_consumes(const nmf_catalog_t *c, uint32_t id, size_t *index)
+static bool active_consumes(const nmf_ledger_t *c, uint32_t id, size_t *index)
 {
     for (size_t i = 0; i < c->count; ++i)
         if (c->items[i].active && c->items[i].plan.link_file_id == id) {
@@ -157,7 +157,7 @@ static bool active_consumes(const nmf_catalog_t *c, uint32_t id, size_t *index)
         }
     return false;
 }
-static bool root_changed(const nmf_catalog_t *c, uint32_t id)
+static bool root_changed(const nmf_ledger_t *c, uint32_t id)
 {
     for (size_t i = 0; i < c->count; ++i)
         if (c->items[i].active && c->items[i].plan.root_file_id == id)
@@ -192,7 +192,7 @@ static nmo_status_t map_lane(nmo_object_repository_t *base, nmo_object_repositor
     return NMO_OK;
 }
 static nmo_status_t audit_origin(nmo_document_t *origin, nmo_document_t *edited,
-                                 const nmf_catalog_t *c, nmf_report_t *r)
+                                 const nmf_ledger_t *c, nmf_report_t *r)
 {
     nmo_object_repository_t *br = nmo_document_get_repository(origin),
                             *er = nmo_document_get_repository(edited);
@@ -297,7 +297,7 @@ static nmo_status_t audit_origin(nmo_document_t *origin, nmo_document_t *edited,
     return status;
 }
 typedef struct batch_state {
-    nmf_catalog_t *catalog;
+    nmf_ledger_t *catalog;
     nmo_document_t *origin, *before;
     nmo_workspace_t *before_workspace;
     const char *sha;
@@ -332,7 +332,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
     nmo_workspace_t *w = nmo_behavior_execution_workspace(e);
     nmo_document_t *doc = nmo_workspace_get_document(w);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    NMO_RETURN_IF_ERROR(nmf_catalog_prepare(w, s->sha, s->catalog, s->report));
+    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(w, s->sha, s->catalog, s->report));
     size_t original = nmo_object_repository_get_count(repo), active = 0;
     for (size_t i = 0; i < s->catalog->count; ++i)
         if (s->catalog->items[i].active) {
@@ -405,7 +405,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
         return status == NMO_OK ? NMO_ERR_INVALID_STATE : status;
     nmo_id_remap_t *table = nmo_save_id_remap_plan_get_table(map);
     if (s->compare_exterior)
-        status = nmf_catalog_outside(s->before, doc, table, s->order, s->order_count, s->catalog,
+        status = nmf_ledger_outside(s->before, doc, table, s->order, s->order_count, s->catalog,
                                       s->report);
     unsigned actions[NMF_REGION_LIMIT];
     if (!s->compare_exterior)
@@ -473,8 +473,8 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
     s->save.changed_object_count = s->changed_count;
     return NMO_OK;
 }
-nmo_status_t nmf_catalog_produce(nmo_context_t *ctx, const char *origin, const char *before,
-                                  nmf_catalog_t *catalog, const char *output, bool dry,
+nmo_status_t nmf_ledger_produce(nmo_context_t *ctx, const char *origin, const char *before,
+                                  nmf_ledger_t *catalog, const char *output, bool dry,
                                   bool strict, nmf_report_t *r,
                                   nmf_libnmo_snapshot_t **out_expected)
 {

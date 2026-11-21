@@ -14,5 +14,7 @@ expanded sha256=3a33ec66526338767214ec9140153de39de0d266a35fb8f9c0c3a5b128ac04c2
 behavior LeavingTimers visits=12 faults=0 pulses=4 trace sha256=fdceabdb98683fa118fc79128889d91a9d6a849ee9ea855149eccfbf27e11b0f size=559
 [lower]
 behavior LeavingTimers graph sha256=dc6ceefa8633bd34a7a84b0f56f5a56fc82a745559397452a105b5495f8accfb size=69864
+[build]
+behavior LeavingTimers roles=730 wires=179 objects=730 calls sha256=a6d9dcebc02121c8347a78d3de89c5a91a3f69fcfc11faff426b17d3cb3837d5 size=38933
 [damage]
 cases=384 diagnostics sha256=ac2fd26968c2281090d819282a655a15e3f2667ce20c1c4847a8ad433544ac71 size=36459

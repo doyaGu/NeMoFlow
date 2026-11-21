@@ -1,6 +1,6 @@
 #include "internal.h"
 #include "file_stage.h"
-#include "rtl.h"
+#include "../../src/build/lower.h"
 #include "structure.h"
 #include "import.h"
 #include "expand.h"

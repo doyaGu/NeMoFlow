@@ -1,49 +1,18 @@
 #ifndef NMF_STRUCTURE_H
 #define NMF_STRUCTURE_H
-#include "catalog.h"
+#include "region_ledger.h"
 #include "extension/nmo_behavior_registry.h"
-#include "nmf/host.h"
+#include "../../src/build/structure.h"
+#include "../../src/build/values.h"
+#include "object/nmo_object_enum_defs.h"
 enum { NMF_ROLE_LIMIT = 1024, NMF_STRUCT_TOTAL_LIMIT = 8192 };
-typedef enum nmf_role_kind {
-    NMF_ROLE_GRAPH,
-    NMF_ROLE_NOP,
-    NMF_ROLE_IN,
-    NMF_ROLE_OUT,
-    NMF_ROLE_LINK,
-    NMF_ROLE_NATIVE,
-    NMF_ROLE_PIN,
-    NMF_ROLE_POUT,
-    NMF_ROLE_LOCAL,
-    NMF_ROLE_SETTING,
-    NMF_ROLE_TARGET,
-    NMF_ROLE_CLOCK_WAVE
-} nmf_role_kind_t;
-typedef struct nmf_role {
-    char *key, *name;
-    nmf_role_kind_t kind;
-    uint32_t file_id; /* What the document saved it under. */
-    nmf_object_t id;  /* What the host made for it. */
-    int parent, from, to;
-    size_t order;
-    bool present;
-    bool native_rtl;
-    unsigned transition_limit;
-    int priority;
-    const nmo_behavior_proto_t *prototype; /* borrowed immutable catalog */
-    nmo_guid_t type;
-    uint8_t *bytes;
-    size_t byte_count;
-    bool object_value;
-    bool extended;
-    int storage_mode;
-    char *symbol;
-    uint32_t reference_file_id, copy_file_id, manager_index;
-    nmo_guid_t manager_guid;
-    nmo_chunk_t *value_chunk;
-} nmf_role_t;
-typedef struct nmf_wire {
-    int owner, from, to;
-} nmf_wire_t;
+/* A role's storage mode is the number libnmo keeps for a saved parameter. */
+_Static_assert(NMF_STORAGE_SUBCHUNK == (int)CKPARAM_MODE_SUBCHUNK &&
+                   NMF_STORAGE_BUFFER == (int)CKPARAM_MODE_BUFFER &&
+                   NMF_STORAGE_OBJECT == (int)CKPARAM_MODE_OBJECT &&
+                   NMF_STORAGE_NONE == (int)CKPARAM_MODE_NONE &&
+                   NMF_STORAGE_MANAGER == (int)CKPARAM_MODE_MANAGER,
+               "storage modes");
 /* column == -1 denotes the world position of a bound entity. */
 typedef struct nmf_resource_effect {
     uint32_t file_id;
@@ -51,25 +20,38 @@ typedef struct nmf_resource_effect {
     bool write;
 } nmf_resource_effect_t;
 
-typedef struct nmf_structure {
-    nmo_arena_t *value_arena;
-    unsigned protocol;
-    nmo_context_t *ctx;              /* borrowed for static validation */
-    nmo_object_repository_t *origin; /* borrowed while building the plan */
+/* What this binding keeps with a structure. Every structure here is made by
+ * nmf_structure_create, so a pointer to one is a pointer to this. */
+typedef struct nmf_libnmo_structure {
+    nmf_structure_t build;
+    nmo_context_t *ctx;       /* Borrowed; its catalog is the structure's. */
+    nmo_arena_t *value_arena; /* The chunks that values are kept as. */
     nmf_resource_effect_t *resource_effects;
     size_t resource_effect_count;
-    nmf_wire_t *wires;
-    size_t wire_count;
-    nmf_role_t *roles;
-    size_t count;
-    int root, in, out, incoming, outgoing;
-    bool seeded, legacy_single, standalone;
-} nmf_structure_t;
-/* The builder of the host interface for one script edit transaction. */
+} nmf_libnmo_structure_t;
+static inline nmf_libnmo_structure_t *nmf_libnmo_structure(const nmf_structure_t *s)
+{
+    return (nmf_libnmo_structure_t *)s;
+}
+/* An empty structure; NULL when memory runs out. */
+nmf_structure_t *nmf_structure_create(void);
+/* The host interface on libnmo; see host.c. The catalog is that of a
+ * context, the objects are those of a repository, and the builder works in
+ * one script edit transaction. */
+typedef struct nmf_libnmo_origin {
+    nmo_context_t *ctx;
+    const nmo_object_repository_t *repository; /* NULL for none. */
+} nmf_libnmo_origin_t;
+nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *);
+nmf_objects_t nmf_libnmo_objects(const nmf_libnmo_origin_t *);
 nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *);
+static inline nmo_guid_t nmf_libnmo_guid(nmf_guid_t g)
+{
+    return NMO_GUID(g.d1, g.d2);
+}
 void nmf_structure_destroy(nmf_structure_t *);
-nmo_status_t nmf_structure_upgrade(nmf_catalog_t *, nmf_report_t *);
-nmo_status_t nmf_structure_prepare(nmo_workspace_t *, const char *, nmf_catalog_t *,
+nmo_status_t nmf_structure_upgrade(nmf_ledger_t *, nmf_report_t *);
+nmo_status_t nmf_structure_prepare(nmo_workspace_t *, const char *, nmf_ledger_t *,
                                     nmf_report_t *);
 size_t nmf_structure_count(const nmf_region_item_t *);
 bool nmf_structure_valid(nmo_object_repository_t *, const nmf_plan_t *);

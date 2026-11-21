@@ -1,10 +1,8 @@
 #ifndef NMF_STORAGE_H
 #define NMF_STORAGE_H
 #include "structure.h"
-#include "literal.h"
+#include "../../src/build/literal.h"
 #include "object/builtin/nmo_parameter_schemas.h"
-nmo_status_t nmf_storage_parse(nmo_context_t *, nmf_role_t *, const nmf_ast_expr_t *, const char *,
-                                bool *, nmf_report_t *);
 nmo_status_t nmf_storage_bind(nmo_workspace_t *, nmf_structure_t *, uint32_t,
                                nmf_report_t *);
 nmo_status_t nmf_storage_seed_script_messages(nmo_script_edit_tx_t *, nmf_structure_t *);

@@ -12,7 +12,7 @@ static uint32_t identity(nmo_object_repository_t *repo, const nmo_id_remap_t *ma
     uint32_t out = 0;
     return map && nmo_id_remap_lookup_id(map, id, &out) == NMO_OK ? out : nmf_file_id(repo, id);
 }
-static bool owned(const nmf_catalog_t *c, uint32_t id)
+static bool owned(const nmf_ledger_t *c, uint32_t id)
 {
     for (size_t i = 0; i < c->count; ++i)
         if (c->items[i].action) {
@@ -30,7 +30,7 @@ static bool owned(const nmf_catalog_t *c, uint32_t id)
         }
     return false;
 }
-static bool owner(const nmf_catalog_t *c, uint32_t id)
+static bool owner(const nmf_ledger_t *c, uint32_t id)
 {
     for (size_t i = 0; i < c->count; ++i)
         if (c->items[i].action && c->items[i].plan.root_file_id == id)
@@ -38,7 +38,7 @@ static bool owner(const nmf_catalog_t *c, uint32_t id)
     return false;
 }
 static nmo_status_t filter_lane(nmo_object_repository_t *repo, const nmo_id_remap_t *map,
-                                const nmf_catalog_t *c, const nmo_array_t *in, nmo_arena_t *arena,
+                                const nmf_ledger_t *c, const nmo_array_t *in, nmo_arena_t *arena,
                                 nmo_array_t *out)
 {
     *out = *in;
@@ -71,7 +71,7 @@ static void restore(projection_t *p)
     memset(p, 0, sizeof(*p));
 }
 static nmo_status_t project(nmo_document_t *doc, const nmo_id_remap_t *map, const uint32_t *order,
-                            size_t count, const nmf_catalog_t *c, projection_t *p)
+                            size_t count, const nmf_ledger_t *c, projection_t *p)
 {
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
@@ -121,9 +121,9 @@ static nmo_status_t project(nmo_document_t *doc, const nmo_id_remap_t *map, cons
     }
     return NMO_OK;
 }
-nmo_status_t nmf_catalog_outside(nmo_document_t *before, nmo_document_t *after,
+nmo_status_t nmf_ledger_outside(nmo_document_t *before, nmo_document_t *after,
                                   const nmo_id_remap_t *map, const uint32_t *order, size_t count,
-                                  const nmf_catalog_t *catalog, nmf_report_t *r)
+                                  const nmf_ledger_t *catalog, nmf_report_t *r)
 {
     projection_t a = {0}, b = {0};
     nmo_status_t status =

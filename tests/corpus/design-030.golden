@@ -14,5 +14,7 @@ expanded sha256=f9efb4695e2031a423e0db2562e1cf2f574eec5454ee7bce4319d3f7215489d6
 behavior EdgeScript visits=11 faults=0 pulses=6 trace sha256=9fdb47826104eda033245adf5dc6fd39a632cfeea285cc57127a4c1a3683ee3c size=444
 [lower]
 behavior EdgeScript graph sha256=0ba7469e9eaa9531aad551c86962a394d98174edc914d3fcd2e926de9219a448 size=64258
+[build]
+behavior EdgeScript roles=654 wires=158 objects=654 calls sha256=85601333f73fc637d9f2ecd4245089d39a2df30d8770d88f4089499dcc964fc5 size=34102
 [damage]
 cases=490 diagnostics sha256=0fa7f20a8a0931b78f57ae6a10b7f2ab51d1258c0485227cebc7514bb6695a41 size=46206

@@ -6,13 +6,17 @@
  *
  * LIST holds one source path per line. A golden stores digests of the parsed
  * tree, the canonical text and the expanded program, the analysis outcome,
- * a digest of what each behavior does under a fixed series of accesses, and
- * a digest of the diagnostics produced by damaged copies of the source. */
+ * a digest of what each behavior does under a fixed series of accesses, of
+ * its native graph and of what a host is asked to build for it, and a
+ * digest of the diagnostics produced by damaged copies of the source. */
 #include "nmf/core.h"
 
 #include "../src/behavior/interpret.h"
+#include "../src/build/lower.h"
+#include "../src/build/structure.h"
 #include "../src/synthesis/native.h"
 #include "behaviors.h"
+#include "fake_host.h"
 #include "tree_dump.h"
 
 enum { DAMAGE_POINTS = 256 };
@@ -151,6 +155,42 @@ static void damaged(nmf_buffer_t *log, const char *source, size_t size, size_t a
         yyjson_mut_doc_free(doc);
     } else
         outcome(log, d.status, &d);
+}
+
+/* A behavior as a script of its own, handed to a host that writes down what
+ * it is asked: the roles it becomes and every call of the builder. */
+static void built(const char *name, nmf_ast_items_t declarations, unsigned protocol,
+                  nmf_buffer_t *out, bool full)
+{
+    fake_host_t host = {0};
+    const nmf_catalog_t catalog = fake_catalog(&host);
+    const nmf_builder_t builder = fake_builder(&host);
+    const nmf_objects_t objects = fake_objects(&host);
+    const nmf_ast_root_t script = {
+        .kind = NMF_ROOT_SCRIPT,
+        .name = {.text = {name, strlen(name)}},
+        .as.script.items = declarations,
+    };
+    nmf_structure_t s;
+    nmf_diagnostic_t d = {0};
+    nmf_emitted_t made = {0};
+    nmf_structure_init(&s, &catalog);
+    s.protocol = protocol;
+    nmf_status_t status = nmf_structure_declare_script(&s, &script, &d);
+    if (status == NMF_OK)
+        status = nmf_structure_emit(&s, &builder, &objects, 0, &made, &d);
+    nmf_printf(out, "behavior %s ", name);
+    if (status == NMF_OK) {
+        nmf_printf(out, "roles=%zu wires=%zu objects=%zu ", s.count, s.wire_count, made.created);
+        digest(out, "calls", host.log.data ? host.log.data : "", host.log.size);
+        if (full && host.log.data)
+            nmf_append(out, host.log.data, host.log.size);
+    } else
+        nmf_printf(out, "is not built: status=%d detail=%s\n", (int)status, d.detail);
+    if (host.log.failed || status == NMF_OUT_OF_MEMORY)
+        out->failed = true;
+    nmf_structure_release(&s);
+    fake_host_release(&host);
 }
 
 static bool observe(const char *path, nmf_buffer_t *out, bool full)
@@ -304,6 +344,12 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
                 yyjson_mut_doc_free(graph);
                 free(targets);
             }
+            /* What a host is asked to build for each behavior, at the level
+             * the source asks for. */
+            nmf_printf(out, "[build]\n");
+            unsigned protocol = nmf_native_rtl_demand(set.tree).protocol;
+            for (size_t i = 0; i < set.count; i++)
+                built(set.items[i].name, set.items[i].declarations, protocol, out, full);
             behaviors_close(&set);
         }
     }

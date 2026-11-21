@@ -1,0 +1,98 @@
+#ifndef NMF_BUILD_STRUCTURE_H
+#define NMF_BUILD_STRUCTURE_H
+
+#include "../language/ast.h"
+#include "roles.h"
+
+/* A structure is what one script, or one graph added to a script, consists
+ * of: its roles and the data links between them. It is made from
+ * declarations, without a host, and then handed to a host's builder.
+ *
+ * A structure can be made again from other declarations. Roles are kept by
+ * their keys, so a role that is declared again is the same role and keeps
+ * what was recorded for it; one that is not declared any more stays in the
+ * list and is not present. */
+
+/* A data link: `to` reads, or is written from, `from`, inside the graph
+ * `owner`. */
+typedef struct nmf_wire {
+    int owner, from, to;
+} nmf_wire_t;
+
+typedef struct nmf_structure {
+    unsigned protocol; /* The level it may be made at; see synthesis/levels.h. */
+    nmf_prototypes_t prototypes;
+    nmf_role_t *roles;
+    size_t count;
+    nmf_wire_t *wires;
+    size_t wire_count;
+    /* The graph itself and, for a graph added to a script, its one pulse
+     * input and output and the links that lead to and from them. */
+    int root, in, out, incoming, outgoing;
+    /* How a graph added to a script names its roles: on its own as a script,
+     * or as a region whose first ten roles a ledger of the first kind
+     * recorded. */
+    bool standalone, seeded, legacy_single;
+    /* What the structure may grow to; zero for no limit. */
+    struct {
+        size_t roles, wires, storage;
+    } limits;
+    size_t storage; /* The bytes of the values declared so far. */
+    /* Kept by the role list. */
+    size_t capacity, wire_capacity, table_size;
+    int *keys, *names; /* Hash tables: the first role of each chain, or -1. */
+} nmf_structure_t;
+
+/* An empty structure whose prototypes come from this catalog. */
+void nmf_structure_init(nmf_structure_t *, const nmf_catalog_t *);
+void nmf_structure_release(nmf_structure_t *);
+
+/* A role that was recorded earlier, before anything is declared: it is not
+ * present until a declaration names its key again. False when memory runs
+ * out or the key is already there. */
+bool nmf_structure_record(nmf_structure_t *, const char *key, nmf_role_kind_t, uint32_t file_id);
+/* The role of a key; -1 for none. */
+int nmf_structure_find(const nmf_structure_t *, const char *key);
+/* The number of roles that are present. */
+size_t nmf_structure_present(const nmf_structure_t *);
+
+/* For what reads declarations: start over with nothing present and no data
+ * links, and make the role of a key present. A role is added when its key is
+ * new; -1 with the reason reported, or without one when memory ran out. */
+void nmf_structure_begin(nmf_structure_t *);
+int nmf_structure_role(nmf_structure_t *, const char *key, nmf_role_kind_t, const char *name,
+                       int parent, int from, int to, size_t *order, nmf_diagnostic_t *);
+/* The first present role of this parent and name, and the next one after a
+ * role; -1 for none. */
+int nmf_structure_named(const nmf_structure_t *, int parent, const char *name);
+int nmf_structure_named_next(const nmf_structure_t *, int role);
+/* A data link, after those there are; false when memory runs out. */
+bool nmf_structure_wire(nmf_structure_t *, int owner, int from, int to);
+
+/* Make the structure from the declarations of a script: the root's own
+ * declarations become the graph of the script. */
+nmf_status_t nmf_structure_declare_script(nmf_structure_t *, const nmf_ast_root_t *script,
+                                          nmf_diagnostic_t *);
+/* Make it from a region: an elaborated overlay that selects a link, removes
+ * it and puts one graph in its place. `objects` are the saved objects a
+ * message may be addressed to; NULL for none. */
+nmf_status_t nmf_structure_declare_region(nmf_structure_t *, const nmf_objects_t *objects,
+                                          const nmf_ast_t *region, nmf_diagnostic_t *);
+
+/* What became of handing a structure to a host. */
+typedef struct nmf_emitted {
+    size_t created;  /* The objects the host made. */
+    int host_status; /* What a callback returned, for NMF_HOST_FAILED. */
+} nmf_emitted_t;
+
+/* Ask the host for every present role: graphs, nodes, ports and parameters
+ * in the order declared, then the pulse links, then the data links. The
+ * graph of the structure is made inside `parent`; a script of its own has
+ * none. Each role's `id` is what the host made for it. `objects` resolves
+ * the saved objects that values refer to. The links to and from a region's
+ * graph are left to the caller. */
+nmf_status_t nmf_structure_emit(nmf_structure_t *, const nmf_builder_t *,
+                                const nmf_objects_t *objects, nmf_object_t parent,
+                                nmf_emitted_t *, nmf_diagnostic_t *);
+
+#endif

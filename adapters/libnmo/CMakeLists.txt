@@ -4,18 +4,16 @@ add_library(nmf_libnmo STATIC
     sha256.c
     core_bridge.c
     import.c
-    native_rtl.c
     storage.c
-    native.c
     structure.c
-    builder.c
+    host.c
     export.c
     oracle.c
     compile.c
     artifact.c
     patch.c
     region.c
-    catalog.c
+    region_ledger.c
     batch.c
     region_oracle.c
     plan.c
@@ -25,7 +23,7 @@ add_library(nmf_libnmo STATIC
     schedule.c
 )
 add_library(nmf::libnmo ALIAS nmf_libnmo)
-target_link_libraries(nmf_libnmo PUBLIC nmf::workflow nmo::edit)
+target_link_libraries(nmf_libnmo PUBLIC nmf::workflow nmf::build nmo::edit)
 target_include_directories(nmf_libnmo PRIVATE "${NMF_YYJSON_DIR}/src")
 target_compile_features(nmf_libnmo PRIVATE c_std_17)
 if(UNIX)
