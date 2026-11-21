@@ -267,7 +267,7 @@ nmo_status_t flow_native_rtl_lower(nmo_context_t *ctx, const nmo_object_reposito
     if (!flow_native_scalar_supported(&rtl))
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
-                          "closed integer arithmetic and synchronous scalar actions");
+                          "closed integer arithmetic, exact integer equality and synchronous scalar actions");
     if (!catalog(ctx))
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "
@@ -282,6 +282,10 @@ nmo_status_t flow_native_rtl_lower(nmo_context_t *ctx, const nmo_object_reposito
     if (rtl.any && protocol < FLOW_NATIVE_ANY_LEDGER)
         return flow_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: any requires the native pulse union ledger");
+    if (flow_native_scalar_needs_integer_equality(&rtl) && !integer_switch_catalog(ctx))
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
+                          "integer Switch On Parameter");
     for (size_t i = 0; i < rtl.stmt_count; ++i)
         if (rtl.stmts[i].op == RTL_GOTO) {
             if (!integer_switch_catalog(ctx))

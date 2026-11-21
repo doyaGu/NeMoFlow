@@ -31,6 +31,7 @@ static int flow_result(nmo_status_t status, const nmo_flow_report_t *r, bool jso
             "\"structure.raw.v1\":\"verified\",\"structure.oracle.v1\":\"verified\","
             "\"structure.complete.new.v1\":\"verified\","
             "\"behavior.native-sync.v1\":\"verified\","
+            "\"behavior.native-int-equality.v1\":\"verified\","
             "\"behavior.native-zero-frame.v1\":\"verified\","
             "\"behavior.native-frame.v1\":\"verified\","
             "\"behavior.native-activity-time.v1\":\"verified\","

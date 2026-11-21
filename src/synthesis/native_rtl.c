@@ -198,6 +198,7 @@ static yyjson_mut_val *typed_field(native_graph_t *, yyjson_mut_val *, const cha
                                   const char *, const char *);
 static void field_value(native_graph_t *, yyjson_mut_val *, const char *,
                         const char *, const char *, int32_t);
+static endpoint_t int_match(native_graph_t *, endpoint_t, const char *, endpoint_t, endpoint_t);
 
 /* Length-prefix the scope component so declarations with punctuation
  * retain unique saved role names. */
@@ -349,6 +350,26 @@ static endpoint_t time_test(native_graph_t *s, int operation, const char *a, con
     return pin(node, "in", 0);
 }
 
+static bool closed_expression(const flow_rtl_t *p, int id)
+{
+    const flow_rtl_expr_t *x = &p->exprs[id];
+    if (x->op == RTL_LITERAL)
+        return true;
+    if (x->op < RTL_NOT || x->op > RTL_SELECT || !closed_expression(p, x->a))
+        return false;
+    if (x->op <= RTL_NEG)
+        return true;
+    return closed_expression(p, x->b) &&
+           (x->op != RTL_SELECT || closed_expression(p, x->c));
+}
+
+static bool dynamic_integer_equality(const flow_rtl_t *p, int id)
+{
+    const flow_rtl_expr_t *x = &p->exprs[id];
+    return (x->op == RTL_EQ || x->op == RTL_NE) && !x->bounds.constant &&
+           p->exprs[x->a].type == RTL_INT && !closed_expression(p, id);
+}
+
 static endpoint_t value_into(native_graph_t *s, int id, const char *dst, const char *event,
                               unsigned slot, endpoint_t next, endpoint_t fail);
 static endpoint_t test(native_graph_t *s, int id, const char *event,
@@ -391,6 +412,16 @@ static endpoint_t value_into(native_graph_t *s, int id, const char *dst, const c
         endpoint_t yes = value_into(s, x->b, dst, event, slot, next, fail);
         endpoint_t no = value_into(s, x->c, dst, event, slot, next, fail);
         return test(s, x->a, "gate", yes, no, fail);
+    }
+    if (dynamic_integer_equality(s->rtl, id)) {
+        const char *left = local(s, name(s, "int_left", 0), RTL_INT, 0);
+        const char *right = local(s, name(s, "int_right", 0), RTL_INT, 0);
+        endpoint_t yes = copy(s, RTL_BOOL, s->one, dst, event, slot, next, false);
+        endpoint_t no = copy(s, RTL_BOOL, s->zero, dst, event, slot, next, false);
+        bool equal = x->op == RTL_EQ;
+        endpoint_t match = int_match(s, named(left), right, equal ? yes : no, equal ? no : yes);
+        endpoint_t sample_right = value_into(s, x->b, right, "int_right_value", 0, match, fail);
+        return value_into(s, x->a, left, "int_left_value", 0, sample_right, fail);
     }
     if (x->a >= 0 && s->rtl->exprs[x->a].type == RTL_TIME) {
         const char *a = local(s, name(s, "time_operand", 0), RTL_TIME, 0);
@@ -1412,18 +1443,6 @@ static void dispatch(native_graph_t *s)
         fsm_connect(s, done);
 }
 
-static bool closed_expression(const flow_rtl_t *p, int id)
-{
-    const flow_rtl_expr_t *x = &p->exprs[id];
-    if (x->op == RTL_LITERAL)
-        return true;
-    if (x->op < RTL_NOT || x->op > RTL_SELECT || !closed_expression(p, x->a))
-        return false;
-    if (x->op <= RTL_NEG)
-        return true;
-    return closed_expression(p, x->b) &&
-           (x->op != RTL_SELECT || closed_expression(p, x->c));
-}
 bool flow_native_scalar_supported(const flow_rtl_t *p)
 {
     if (p->extended || p->effects || p->entity)
@@ -1439,6 +1458,8 @@ bool flow_native_scalar_supported(const flow_rtl_t *p)
             return false;
     for (size_t i = 0; i < p->expr_count; ++i) {
         const flow_rtl_expr_t *x = &p->exprs[i];
+        if (dynamic_integer_equality(p, (int)i))
+            continue;
         if (x->a >= 0 && p->exprs[x->a].type == RTL_TIME &&
             (x->op == RTL_NEG || x->op == RTL_ADD || x->op == RTL_SUB ||
              (x->op >= RTL_EQ && x->op <= RTL_GE)))
@@ -1451,6 +1472,14 @@ bool flow_native_scalar_supported(const flow_rtl_t *p)
             return false;
     }
     return true;
+}
+
+bool flow_native_scalar_needs_integer_equality(const flow_rtl_t *ir)
+{
+    for (size_t i = 0; i < ir->expr_count; ++i)
+        if (dynamic_integer_equality(ir, (int)i))
+            return true;
+    return false;
 }
 
 bool flow_native_scalar_needs_frame(const flow_rtl_t *ir)

@@ -9,6 +9,7 @@
 #define FLOW_NATIVE_TIME_QUANTA_PER_MS 0x1p28
 
 bool flow_native_scalar_supported(const flow_rtl_t *ir);
+bool flow_native_scalar_needs_integer_equality(const flow_rtl_t *ir);
 bool flow_native_scalar_needs_frame(const flow_rtl_t *ir);
 /* Takes checked IR in the scalar subset. The returned structure declarations
  * and their strings belong to the destination document. */

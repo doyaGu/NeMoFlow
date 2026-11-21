@@ -88,6 +88,8 @@ The exported `merge.level0.nmf` describes the saved graph structure and is bound
 to the base file for structural round-trip checking. Runtime compatibility depends
 on the building blocks and the host. The compiler checks required catalog
 signatures and rejects unsupported features, including wall-clock timers.
+Dynamic `int` equality and inequality use the native `Switch On Parameter`
+block with two integer inputs.
 
 ### Edit an existing graph
 

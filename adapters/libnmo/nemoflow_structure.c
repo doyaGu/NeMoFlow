@@ -404,8 +404,9 @@ static nmo_status_t native_contract(flow_structure_t *s, int at, yyjson_mut_val 
             nmo_guid_equals(p->guid, NMO_GUID(0x15151652u, 0xaeefffd5u)) &&
             (nmo_guid_equals(type, CKPGUID_INT) || nmo_guid_equals(type, CKPGUID_BOOL));
         bool typed_switch = s->roles[at].parent >= 0 && s->roles[s->roles[at].parent].native_rtl &&
-            s->protocol >= FLOW_NATIVE_FRAME_LEDGER && is(v, "in") &&
+            is(v, "in") &&
             nmo_guid_equals(p->guid, NMO_GUID(0x4c42aace, 0x1da45635)) &&
+            nmo_guid_equals(d->type_guid, CKPGUID_FLOAT) &&
             nmo_guid_equals(type, CKPGUID_INT);
         bool typed_time = s->roles[at].parent >= 0 && s->roles[s->roles[at].parent].native_rtl &&
             s->protocol >= FLOW_NATIVE_TIME_LEDGER && nmo_guid_equals(type, CKPGUID_TIME) &&
