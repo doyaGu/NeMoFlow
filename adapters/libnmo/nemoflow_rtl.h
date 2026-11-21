@@ -2,7 +2,8 @@
 #define NMO_FLOW_RTL_H
 
 #include "nemoflow_internal.h"
-#include "../../src/language/behavior.h"
+#include "nemoflow_literal.h"
+#include "../../src/behavior/model.h"
 
 #define FLOW_NATIVE_NOP_D1 0x302561c4u
 #define FLOW_NATIVE_NOP_D2 0x0d282980u
@@ -12,9 +13,14 @@
 #define FLOW_NATIVE_WAIT_MESSAGE_D1 0x4587ffeeu
 #define FLOW_NATIVE_WAIT_MESSAGE_D2 0x4587ffddu
 
-unsigned flow_native_rtl_protocol(yyjson_mut_val *);
+/* The ledger protocol the declarations of a source need, and whether they
+ * register timers or sample frames. */
+unsigned flow_native_rtl_protocol(const flow_ast_t *);
+bool flow_native_rtl_timed(const flow_ast_t *);
+/* Lower the behavior written as the declarations of a graph to the
+ * declarations of an ordinary graph, allocated in the arena. */
 nmo_status_t flow_native_rtl_lower(nmo_context_t *, const nmo_object_repository_t *, unsigned,
-                                   yyjson_mut_val *, yyjson_mut_doc *, yyjson_mut_val **, unsigned *,
-                                   nmo_flow_report_t *);
+                                   flow_ast_items_t items, flow_arena_t *,
+                                   flow_ast_items_t *out, unsigned *, nmo_flow_report_t *);
 
 #endif

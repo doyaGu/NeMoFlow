@@ -25,8 +25,9 @@ typedef struct edge_storage {
     const char *previous, *sample, *ready;
 } edge_storage_t;
 typedef struct native_graph {
-    yyjson_mut_doc *doc;
-    yyjson_mut_val *items;
+    flow_arena_t *out;      /* Owns the declarations. */
+    flow_ast_items_t items; /* The declarations of the graph, in order. */
+    flow_ast_item_t spare;  /* Written to in place of a declaration that could not be allocated. */
     const flow_behavior_t *b;
     flow_arena_t arena; /* Owns the tables below. */
     /* The reactions the dispatcher treats as events, in the order written:
@@ -91,62 +92,131 @@ static endpoint_t named(const char *name)
 {
     return (endpoint_t){.name = name};
 }
-static yyjson_mut_val *endpoint(native_graph_t *s, endpoint_t port)
+/* ---- Declarations ------------------------------------------------------ */
+
+static void *make(native_graph_t *s, size_t size)
 {
-    yyjson_mut_val *v = yyjson_mut_obj(s->doc);
-    if (!port.name || !v || !yyjson_mut_obj_add_strcpy(s->doc, v, "name", port.name) ||
-        (port.lane && (!yyjson_mut_obj_add_str(s->doc, v, "port", port.lane) ||
-                       !yyjson_mut_obj_add_uint(s->doc, v, "index", port.slot))))
-        s->failed = true;
-    return v;
+    void *memory = flow_arena_alloc(s->out, size);
+    s->failed |= !memory;
+    return memory;
 }
-static yyjson_mut_val *decl(native_graph_t *s, yyjson_mut_val *items, const char *kind, const char *name)
+static flow_ast_name_t label(native_graph_t *s, const char *text)
 {
-    yyjson_mut_val *v = yyjson_mut_obj(s->doc);
-    if (!v || !yyjson_mut_obj_add_str(s->doc, v, "kind", kind) ||
-        (name && !yyjson_mut_obj_add_strcpy(s->doc, v, "name", name)) ||
-        !yyjson_mut_arr_append(items, v))
+    flow_ast_name_t result = {.text = flow_arena_text(s->out, text, strlen(text))};
+    s->failed |= !result.text.data;
+    return result;
+}
+/* Append a declaration. A list is full whenever its length is a power of two. */
+static flow_ast_item_t *add(native_graph_t *s, flow_ast_items_t *list, flow_item_kind_t kind)
+{
+    flow_ast_item_t *item = make(s, sizeof(*item));
+    if (item && !(list->count & (list->count - 1))) {
+        flow_ast_item_t **grown = make(s, (list->count ? list->count * 2 : 1) * sizeof(*grown));
+        if (grown && list->count)
+            memcpy(grown, list->data, list->count * sizeof(*grown));
+        if (grown)
+            list->data = grown;
+        else
+            item = NULL;
+    }
+    if (!item)
+        return &s->spare;
+    item->kind = kind;
+    list->data[list->count++] = item;
+    return item;
+}
+static flow_ast_expr_t *constant(native_graph_t *s, flow_ast_value_t value)
+{
+    flow_ast_expr_t *e = make(s, sizeof(*e));
+    flow_ast_value_t *v = make(s, sizeof(*v));
+    if (!e || !v)
+        return NULL;
+    *v = value;
+    e->kind = FLOW_EXPR_VALUE;
+    e->as.value = v;
+    return e;
+}
+static flow_ast_expr_t *integer(native_graph_t *s, int64_t n)
+{
+    return constant(s, (flow_ast_value_t){.kind = FLOW_VALUE_SIGNED, .as.signed_integer = n});
+}
+static flow_ast_expr_t *reference(native_graph_t *s, endpoint_t port)
+{
+    flow_ast_expr_t *e = make(s, sizeof(*e));
+    if (!e || !port.name) {
         s->failed = true;
-    return v;
+        return NULL;
+    }
+    e->kind = FLOW_EXPR_PATH;
+    e->as.path.name = label(s, port.name);
+    if (port.lane) {
+        flow_ast_postfix_t *step = make(s, sizeof(*step));
+        if (!step)
+            return NULL;
+        step->kind = FLOW_POSTFIX_PORT;
+        step->as.port.lane = label(s, port.lane);
+        step->as.port.index = constant(
+            s, (flow_ast_value_t){.kind = FLOW_VALUE_UNSIGNED, .as.unsigned_integer = port.slot});
+        e->as.path.postfix = step;
+        e->as.path.count = 1;
+    }
+    return e;
+}
+/* A port of a node or of the graph itself; a pulse until it is given a type. */
+static flow_ast_item_t *port(native_graph_t *s, flow_ast_items_t *list, flow_port_kind_t lane,
+                             const char *name)
+{
+    flow_ast_item_t *item = add(s, list, FLOW_ITEM_PORT);
+    item->as.port.lane = lane;
+    item->as.port.name = label(s, name);
+    item->as.port.pulse = true;
+    return item;
 }
 static void link(native_graph_t *s, endpoint_t from, endpoint_t to)
 {
     if (!to.name)
         return; /* A terminal with no outgoing pulse. */
-    yyjson_mut_val *v = decl(s, s->items, "connect", NULL);
-    if (!v || !yyjson_mut_obj_add_val(s->doc, v, "from", endpoint(s, from)) ||
-        !yyjson_mut_obj_add_val(s->doc, v, "to", endpoint(s, to)))
-        s->failed = true;
+    flow_ast_item_t *item = add(s, &s->items, FLOW_ITEM_CONNECT);
+    item->as.connect.from = reference(s, from);
+    item->as.connect.to = reference(s, to);
 }
 static const char *name(native_graph_t *s, const char *kind, unsigned slot)
 {
-    char buffer[80];
-    snprintf(buffer, sizeof(buffer), "$flow.%s.%u.%u", kind, slot, s->serial++);
-    const char *str = yyjson_mut_get_str(yyjson_mut_strcpy(s->doc, buffer));
-    s->failed |= str == NULL;
-    return str;
+    int length = snprintf(NULL, 0, "$flow.%s.%u.%u", kind, slot, s->serial);
+    char *text = length < 0 ? NULL : make(s, (size_t)length + 1);
+    if (!text) {
+        s->failed = true;
+        return "";
+    }
+    snprintf(text, (size_t)length + 1, "$flow.%s.%u.%u", kind, slot, s->serial++);
+    return text;
 }
-static void type(native_graph_t *s, yyjson_mut_val *v, flow_type_t t)
+static void typed(native_graph_t *s, flow_ast_item_t *item, const char *type_name)
 {
-    const char *kind = t == FLOW_TYPE_TIME ? "Time" : t == FLOW_TYPE_BOOL ? "bool" : "int";
-    s->failed |= !v || !yyjson_mut_obj_add_str(s->doc, v, "type", kind);
+    item->as.port.pulse = false;
+    item->as.port.type = label(s, type_name);
+}
+static void type(native_graph_t *s, flow_ast_item_t *item, flow_type_t t)
+{
+    typed(s, item, t == FLOW_TYPE_TIME ? "Time" : t == FLOW_TYPE_BOOL ? "bool" : "int");
 }
 
-static const char *local(native_graph_t *s, const char *label, flow_type_t t, int32_t initial)
+static const char *local(native_graph_t *s, const char *name, flow_type_t t, int32_t initial)
 {
-    yyjson_mut_val *v = decl(s, s->items, "local", label);
-    type(s, v, t);
-    yyjson_mut_val *value;
+    flow_ast_item_t *item = port(s, &s->items, FLOW_PORT_LOCAL, name);
+    type(s, item, t);
     if (t == FLOW_TYPE_TIME) {
         float number;
         memcpy(&number, &initial, sizeof(number));
-        value = yyjson_mut_real(s->doc, number);
+        item->as.port.value =
+            constant(s, (flow_ast_value_t){.kind = FLOW_VALUE_REAL, .as.real = number});
+    } else if (t == FLOW_TYPE_BOOL) {
+        item->as.port.value =
+            constant(s, (flow_ast_value_t){.kind = FLOW_VALUE_BOOL, .as.boolean = initial != 0});
     } else {
-        value = t == FLOW_TYPE_BOOL ? yyjson_mut_bool(s->doc, initial != 0)
-                              : yyjson_mut_sint(s->doc, initial);
+        item->as.port.value = integer(s, initial);
     }
-    s->failed |= !v || !value || !yyjson_mut_obj_add_val(s->doc, v, "value", value);
-    return label;
+    return name;
 }
 
 static const char *literal(native_graph_t *s, flow_type_t t, int32_t value)
@@ -155,18 +225,25 @@ static const char *literal(native_graph_t *s, flow_type_t t, int32_t value)
         return value ? s->one : s->zero;
     return local(s, name(s, "literal", 0), t, value);
 }
-static yyjson_mut_val *native(native_graph_t *s, const char *label, const char *prototype,
-                             const char *input, bool high)
+/* A node of a catalog prototype with its first input. The caller adds the
+ * rest of its ports. */
+static flow_ast_items_t *native(native_graph_t *s, const char *name, const char *prototype,
+                                const char *input, bool high)
 {
     /* Latches outrank the dispatcher. Stable, unique priorities also identify
      * the nodes when the file stores their original prototype names. */
-    yyjson_mut_val *v = decl(s, s->items, "node", label), *ports = yyjson_mut_arr(s->doc);
-    if (!v || !ports || !yyjson_mut_obj_add_str(s->doc, v, "prototype", prototype) ||
-        !yyjson_mut_obj_add_val(s->doc, v, "items", ports) ||
-        !yyjson_mut_obj_add_uint(s->doc, v, "native_priority", s->serial + (high ? 4096u : 0u)))
-        s->failed = true;
-    decl(s, ports, "in", input);
-    return ports;
+    flow_ast_item_t *item = add(s, &s->items, FLOW_ITEM_NODE);
+    flow_ast_name_t *segment = make(s, sizeof(*segment));
+    item->as.node.name = label(s, name);
+    if (segment) {
+        *segment = label(s, prototype);
+        item->as.node.type = (flow_ast_type_name_t){segment, 1};
+    }
+    item->as.node.exact = true;
+    item->as.node.prioritized = true;
+    item->as.node.priority = s->serial + (high ? 4096u : 0u);
+    port(s, &item->as.node.body, FLOW_PORT_IN, input);
+    return &item->as.node.body;
 }
 static endpoint_t copy_between(native_graph_t *s, flow_type_t t, endpoint_t src,
                                endpoint_t dst, const char *event, unsigned slot,
@@ -175,10 +252,10 @@ static endpoint_t copy_between(native_graph_t *s, flow_type_t t, endpoint_t src,
     if (s->failed)
         return (endpoint_t){0};
     const char *label = name(s, event, slot);
-    yyjson_mut_val *ports = native(s, label, "Identity", "In", high);
-    decl(s, ports, "out", "Out");
-    type(s, decl(s, ports, "in", "pIn 0"), t);
-    type(s, decl(s, ports, "out", "pOut 0"), t);
+    flow_ast_items_t *ports = native(s, label, "Identity", "In", high);
+    port(s, ports, FLOW_PORT_OUT, "Out");
+    type(s, port(s, ports, FLOW_PORT_IN, "pIn 0"), t);
+    type(s, port(s, ports, FLOW_PORT_OUT, "pOut 0"), t);
     link(s, src, pin(label, "pin", 0));
     link(s, pin(label, "pout", 0), dst);
     link(s, pin(label, "out", 0), next);
@@ -194,10 +271,10 @@ static endpoint_t branch_at(native_graph_t *s, const char *label, const char *co
 {
     if (s->failed)
         return (endpoint_t){0};
-    yyjson_mut_val *ports = native(s, label, "Binary Switch", "In", high);
-    decl(s, ports, "out", "True");
-    decl(s, ports, "out", "False");
-    type(s, decl(s, ports, "in", "Condition"), FLOW_TYPE_BOOL);
+    flow_ast_items_t *ports = native(s, label, "Binary Switch", "In", high);
+    port(s, ports, FLOW_PORT_OUT, "True");
+    port(s, ports, FLOW_PORT_OUT, "False");
+    type(s, port(s, ports, FLOW_PORT_IN, "Condition"), FLOW_TYPE_BOOL);
     link(s, named(condition), pin(label, "pin", 0));
     link(s, pin(label, "out", 0), yes);
     link(s, pin(label, "out", 1), no);
@@ -222,16 +299,16 @@ static endpoint_t pulse(native_graph_t *s, const char *event, unsigned slot,
     if (s->failed)
         return (endpoint_t){0};
     const char *label = name(s, event, slot);
-    decl(s, native(s, label, "Nop", "In", false), "out", "Out");
+    port(s, native(s, label, "Nop", "In", false), FLOW_PORT_OUT, "Out");
     link(s, pin(label, "out", 0), next);
     link(s, pin(label, "out", 0), out);
     return pin(label, "in", 0);
 }
 
-static yyjson_mut_val *typed_field(native_graph_t *, yyjson_mut_val *, const char *,
-                                  const char *, const char *);
-static void field_value(native_graph_t *, yyjson_mut_val *, const char *,
-                        const char *, const char *, int32_t);
+static flow_ast_item_t *typed_field(native_graph_t *, flow_ast_items_t *, flow_port_kind_t,
+                                    const char *, const char *);
+static void field_value(native_graph_t *, flow_ast_items_t *, flow_port_kind_t, const char *,
+                        const char *, int32_t);
 static endpoint_t int_match(native_graph_t *, endpoint_t, const char *, endpoint_t, endpoint_t);
 
 /* Length-prefix the scope component so declarations with punctuation
@@ -240,13 +317,9 @@ static const char *qualified(native_graph_t *s, const char *prefix, const char *
                               const char *member)
 {
     int length = snprintf(NULL, 0, "%s%zu:%s.%s", prefix, strlen(scope), scope, member);
-    char *buffer = length < 0 ? NULL : malloc((size_t)length + 1);
-    const char *result = NULL;
-    if (buffer) {
-        snprintf(buffer, (size_t)length + 1, "%s%zu:%s.%s", prefix, strlen(scope), scope, member);
-        result = yyjson_mut_get_str(yyjson_mut_strcpy(s->doc, buffer));
-        free(buffer);
-    }
+    char *result = length < 0 ? NULL : make(s, (size_t)length + 1);
+    if (result)
+        snprintf(result, (size_t)length + 1, "%s%zu:%s.%s", prefix, strlen(scope), scope, member);
     s->failed |= result == NULL;
     return result;
 }
@@ -317,25 +390,36 @@ static void create_events(native_graph_t *s, const uint32_t *targets)
             scope->wait = scope->name
                 ? qualified(s, "$flow.message.", scope->name, "wait") : "$flow.message.wait";
             ++s->serial;
-            yyjson_mut_val *ports = native(s, scope->wait, "Wait Message", "In", true);
+            flow_ast_items_t *ports = native(s, scope->wait, "Wait Message", "In", true);
             uint32_t target = targets[event->owner];
             if (target) {
                 const char *binding = scope->name
                     ? qualified(s, "$flow.message.", scope->name, "target") : "$flow.message.target";
-                yyjson_mut_val *field =
-                    typed_field(s, s->items, "local", binding, "Behavioral Object");
-                yyjson_mut_val *value = yyjson_mut_obj(s->doc), *args = yyjson_mut_arr(s->doc);
-                s->failed |= !yyjson_mut_obj_add_str(s->doc, value, "name", "object") ||
-                             !yyjson_mut_arr_append(args, yyjson_mut_uint(s->doc, target)) ||
-                             !yyjson_mut_obj_add_val(s->doc, value, "args", args) ||
-                             !yyjson_mut_obj_add_val(s->doc, field, "value", value);
-                typed_field(s, ports, "target", "Target", "Behavioral Object");
+                /* The saved object, written as object(file id). */
+                flow_ast_expr_t *object = make(s, sizeof(*object));
+                flow_ast_postfix_t *call = make(s, sizeof(*call));
+                flow_ast_argument_t *argument = make(s, sizeof(*argument));
+                if (object && call && argument) {
+                    argument->value = constant(s, (flow_ast_value_t){
+                                                      .kind = FLOW_VALUE_UNSIGNED,
+                                                      .as.unsigned_integer = target});
+                    call->kind = FLOW_POSTFIX_CALL;
+                    call->as.call = (flow_ast_arguments_t){argument, 1};
+                    object->kind = FLOW_EXPR_PATH;
+                    object->as.path.name = label(s, "object");
+                    object->as.path.postfix = call;
+                    object->as.path.count = 1;
+                }
+                typed_field(s, &s->items, FLOW_PORT_LOCAL, binding, "Behavioral Object")
+                    ->as.port.value = object;
+                typed_field(s, ports, FLOW_PORT_TARGET, "Target", "Behavioral Object");
                 link(s, named(binding), pin(scope->wait, "target", 0));
             }
-            decl(s, ports, "in", "Stop");
-            decl(s, ports, "out", "Out");
-            yyjson_mut_val *message = typed_field(s, ports, "in", "Message", "Message");
-            s->failed |= !yyjson_mut_obj_add_strcpy(s->doc, message, "value", event->message.data);
+            port(s, ports, FLOW_PORT_IN, "Stop");
+            port(s, ports, FLOW_PORT_OUT, "Out");
+            typed_field(s, ports, FLOW_PORT_IN, "Message", "Message")->as.port.value =
+                constant(s, (flow_ast_value_t){.kind = FLOW_VALUE_STRING,
+                                               .as.text = label(s, event->message.data).text});
         }
     }
 }
@@ -354,12 +438,12 @@ static endpoint_t time_math(native_graph_t *s, int operation, const char *a, con
                             const char *result, endpoint_t next)
 {
     const char *node = name(s, "time_math", 0);
-    yyjson_mut_val *ports = native(s, node, "Mini Calculator", "In", false);
-    decl(s, ports, "out", "Out");
-    field_value(s, ports, "in", "Operator", "Binary Operator", operation);
-    typed_field(s, ports, "in", "a", "Time");
-    typed_field(s, ports, "in", "b", "Time");
-    typed_field(s, ports, "out", "x", "Time");
+    flow_ast_items_t *ports = native(s, node, "Mini Calculator", "In", false);
+    port(s, ports, FLOW_PORT_OUT, "Out");
+    field_value(s, ports, FLOW_PORT_IN, "Operator", "Binary Operator", operation);
+    typed_field(s, ports, FLOW_PORT_IN, "a", "Time");
+    typed_field(s, ports, FLOW_PORT_IN, "b", "Time");
+    typed_field(s, ports, FLOW_PORT_OUT, "x", "Time");
     link(s, named(a), pin(node, "pin", 1));
     link(s, named(b), pin(node, "pin", 2));
     link(s, pin(node, "pout", 0), named(result));
@@ -371,12 +455,12 @@ static endpoint_t time_test(native_graph_t *s, int operation, const char *a, con
                             endpoint_t yes, endpoint_t no)
 {
     const char *node = name(s, "time_test", 0);
-    yyjson_mut_val *ports = native(s, node, "Test", "In", false);
-    decl(s, ports, "out", "True");
-    decl(s, ports, "out", "False");
-    field_value(s, ports, "in", "Test", "Comparison Operator", operation);
-    typed_field(s, ports, "in", "A", "Time");
-    typed_field(s, ports, "in", "B", "Time");
+    flow_ast_items_t *ports = native(s, node, "Test", "In", false);
+    port(s, ports, FLOW_PORT_OUT, "True");
+    port(s, ports, FLOW_PORT_OUT, "False");
+    field_value(s, ports, FLOW_PORT_IN, "Test", "Comparison Operator", operation);
+    typed_field(s, ports, FLOW_PORT_IN, "A", "Time");
+    typed_field(s, ports, FLOW_PORT_IN, "B", "Time");
     link(s, named(a), pin(node, "pin", 1));
     link(s, named(b), pin(node, "pin", 2));
     link(s, pin(node, "out", 0), yes);
@@ -896,7 +980,7 @@ static endpoint_t clear_events(native_graph_t *s, unsigned owner, endpoint_t nex
 static endpoint_t relay(native_graph_t *s, const char *label)
 {
     ++s->serial;
-    decl(s, native(s, label, "Nop", "In", false), "out", "Out");
+    port(s, native(s, label, "Nop", "In", false), FLOW_PORT_OUT, "Out");
     return pin(label, "in", 0);
 }
 
@@ -1018,16 +1102,16 @@ static visit_pump_t create_pump(native_graph_t *s)
                       .arming = local(s, "$flow.visit_arming", FLOW_TYPE_BOOL, 0),
                       .ran = local(s, "$flow.visit_ran", FLOW_TYPE_BOOL, 0)};
     ++s->serial;
-    yyjson_mut_val *ports = native(s, v.block, "Keep Active", "Reset", true);
-    decl(s, ports, "in", "In 1");
-    decl(s, ports, "out", "Out Reset");
-    decl(s, ports, "out", "Out 1");
-    yyjson_mut_val *setting = decl(s, ports, "setting", "One at a time ?");
+    flow_ast_items_t *ports = native(s, v.block, "Keep Active", "Reset", true);
+    port(s, ports, FLOW_PORT_IN, "In 1");
+    port(s, ports, FLOW_PORT_OUT, "Out Reset");
+    port(s, ports, FLOW_PORT_OUT, "Out 1");
+    flow_ast_item_t *setting = port(s, ports, FLOW_PORT_SETTING, "One at a time ?");
     type(s, setting, FLOW_TYPE_BOOL);
-    yyjson_mut_val *state = decl(s, ports, "local", "");
+    setting->as.port.value = constant(s, (flow_ast_value_t){.kind = FLOW_VALUE_BOOL});
+    flow_ast_item_t *state = port(s, ports, FLOW_PORT_LOCAL, "");
     type(s, state, FLOW_TYPE_INT);
-    s->failed |= !yyjson_mut_obj_add_val(s->doc, setting, "value", yyjson_mut_false(s->doc)) ||
-                 !yyjson_mut_obj_add_int(s->doc, state, "value", 0);
+    state->as.port.value = integer(s, 0);
     return v;
 }
 
@@ -1053,31 +1137,31 @@ static endpoint_t finish_visit(native_graph_t *s, visit_pump_t pump)
     return next;
 }
 
-static yyjson_mut_val *typed_field(native_graph_t *s, yyjson_mut_val *ports, const char *kind,
-                                  const char *label, const char *type_name)
+static flow_ast_item_t *typed_field(native_graph_t *s, flow_ast_items_t *ports,
+                                    flow_port_kind_t lane, const char *name,
+                                    const char *type_name)
 {
-    yyjson_mut_val *field = decl(s, ports, kind, label);
-    s->failed |= !yyjson_mut_obj_add_str(s->doc, field, "type", type_name);
+    flow_ast_item_t *field = port(s, ports, lane, name);
+    typed(s, field, type_name);
     return field;
 }
 
-static void field_value(native_graph_t *s, yyjson_mut_val *ports, const char *kind,
-                        const char *label, const char *type_name, int32_t value)
+static void field_value(native_graph_t *s, flow_ast_items_t *ports, flow_port_kind_t lane,
+                        const char *name, const char *type_name, int32_t value)
 {
-    yyjson_mut_val *field = typed_field(s, ports, kind, label, type_name);
-    s->failed |= !yyjson_mut_obj_add_int(s->doc, field, "value", value);
+    typed_field(s, ports, lane, name, type_name)->as.port.value = integer(s, value);
 }
 
 static endpoint_t int_match(native_graph_t *s, endpoint_t value, const char *key,
                               endpoint_t yes, endpoint_t no)
 {
     const char *node = name(s, "integer_match", 0);
-    yyjson_mut_val *ports = native(s, node, "Switch On Parameter", "In", false);
-    decl(s, ports, "out", "None");
-    decl(s, ports, "out", "Out 1");
-    typed_field(s, ports, "in", "Test", "int");
-    typed_field(s, ports, "in", "Pin 1", "int");
-    field_value(s, ports, "setting", "Float epsilon", "float", 0);
+    flow_ast_items_t *ports = native(s, node, "Switch On Parameter", "In", false);
+    port(s, ports, FLOW_PORT_OUT, "None");
+    port(s, ports, FLOW_PORT_OUT, "Out 1");
+    typed_field(s, ports, FLOW_PORT_IN, "Test", "int");
+    typed_field(s, ports, FLOW_PORT_IN, "Pin 1", "int");
+    field_value(s, ports, FLOW_PORT_SETTING, "Float epsilon", "float", 0);
     link(s, value, pin(node, "pin", 0));
     link(s, named(key), pin(node, "pin", 1));
     link(s, pin(node, "out", 0), no);
@@ -1206,16 +1290,16 @@ static endpoint_t advance_timers(native_graph_t *s, endpoint_t next)
             continue;
         }
         const char *counter = name(s, "timer_count", (unsigned)i);
-        yyjson_mut_val *ports = native(s, counter, "Counter", "In", false);
-        decl(s, ports, "in", "Loop In");
-        decl(s, ports, "out", "Out");
-        decl(s, ports, "out", "Loop Out");
+        flow_ast_items_t *ports = native(s, counter, "Counter", "In", false);
+        port(s, ports, FLOW_PORT_IN, "Loop In");
+        port(s, ports, FLOW_PORT_OUT, "Out");
+        port(s, ports, FLOW_PORT_OUT, "Loop Out");
         /* The reset execution counts the first *subsequent* frame. With
          * start=1 and limit=N-1 the counter never exceeds INT32_MAX. */
-        field_value(s, ports, "in", "Count", "int", s->b->timers[i].frames - 1);
-        field_value(s, ports, "in", "Start Index", "int", 1);
-        field_value(s, ports, "in", "Step", "int", 1);
-        field_value(s, ports, "out", "Value", "int", 0);
+        field_value(s, ports, FLOW_PORT_IN, "Count", "int", s->b->timers[i].frames - 1);
+        field_value(s, ports, FLOW_PORT_IN, "Start Index", "int", 1);
+        field_value(s, ports, FLOW_PORT_IN, "Step", "int", 1);
+        field_value(s, ports, FLOW_PORT_OUT, "Value", "int", 0);
         endpoint_t due = copy(s, FLOW_TYPE_BOOL, s->one, timer->ready, "timer_due_set",
                                (unsigned)i, next, false);
         link(s, pin(counter, "out", 0), due);
@@ -1235,9 +1319,9 @@ static endpoint_t sample_delta(native_graph_t *s, endpoint_t next)
     const char *sample = name(s, "time_sample", 0);
     const char *raw = local(s, name(s, "time_delta", 0), FLOW_TYPE_TIME, 0);
     const char *max = time_local(s, name(s, "time_max", 0), FLT_MAX);
-    yyjson_mut_val *ports = native(s, sample, "Get Delta Time", "In", false);
-    decl(s, ports, "out", "Out");
-    typed_field(s, ports, "out", "Delta Time", "Time");
+    flow_ast_items_t *ports = native(s, sample, "Get Delta Time", "In", false);
+    port(s, ports, FLOW_PORT_OUT, "Out");
+    typed_field(s, ports, FLOW_PORT_OUT, "Delta Time", "Time");
     link(s, pin(sample, "pout", 0), named(raw));
     endpoint_t invalid = copy(s, FLOW_TYPE_BOOL, s->one, s->fault, "time_fault", 0, next, false);
     endpoint_t saturated = copy(s, FLOW_TYPE_TIME, s->time.limit, s->time.high,
@@ -1261,18 +1345,18 @@ static endpoint_t observe_frame(native_graph_t *s, const char *fresh_tick, const
         clock = name(s, "frame_sample", 0);
     const char *resource = "$flow.clock.wave";
     const char *target = "$flow.clock.target";
-    decl(s, s->items, "clock_wave", resource);
-    yyjson_mut_val *local_target = typed_field(s, s->items, "local", target, "Wave Sound");
-    s->failed |= !yyjson_mut_obj_add_str(s->doc, local_target, "object_role", resource);
-    yyjson_mut_val *sample = native(s, clock, "Get Sound Spectrum", "In", false);
-    typed_field(s, sample, "target", "Target", "Wave Sound");
-    decl(s, sample, "out", "Out");
-    field_value(s, sample, "in", "Start Frequency", "int", 0);
-    field_value(s, sample, "in", "End Frequency", "int", 44100);
-    field_value(s, sample, "out", "Value", "Percentage", 0);
-    field_value(s, sample, "setting", "Band Count", "int", 128);
-    field_value(s, sample, "local", "Tick", "int", 0);
-    typed_field(s, sample, "local", "Band", "Buffer");
+    add(s, &s->items, FLOW_ITEM_CLOCK_WAVE)->as.resource = label(s, resource);
+    typed_field(s, &s->items, FLOW_PORT_LOCAL, target, "Wave Sound")->as.port.role =
+        label(s, resource);
+    flow_ast_items_t *sample = native(s, clock, "Get Sound Spectrum", "In", false);
+    typed_field(s, sample, FLOW_PORT_TARGET, "Target", "Wave Sound");
+    port(s, sample, FLOW_PORT_OUT, "Out");
+    field_value(s, sample, FLOW_PORT_IN, "Start Frequency", "int", 0);
+    field_value(s, sample, FLOW_PORT_IN, "End Frequency", "int", 44100);
+    field_value(s, sample, FLOW_PORT_OUT, "Value", "Percentage", 0);
+    field_value(s, sample, FLOW_PORT_SETTING, "Band Count", "int", 128);
+    field_value(s, sample, FLOW_PORT_LOCAL, "Tick", "int", 0);
+    typed_field(s, sample, FLOW_PORT_LOCAL, "Band", "Buffer");
     link(s, named(target), pin(clock, "target", 0));
 
     endpoint_t tick = pin(clock, "local", 0);
@@ -1291,12 +1375,12 @@ static endpoint_t observe_frame(native_graph_t *s, const char *fresh_tick, const
     }
 
     const char *compare = name(s, "frame_compare", 0);
-    yyjson_mut_val *compare_ports = native(s, compare, "Switch On Parameter", "In", false);
-    decl(s, compare_ports, "out", "None");
-    decl(s, compare_ports, "out", "Out 1");
-    typed_field(s, compare_ports, "in", "Test", "int");
-    typed_field(s, compare_ports, "in", "Pin 1", "int");
-    field_value(s, compare_ports, "setting", "Float epsilon", "float", 0);
+    flow_ast_items_t *compare_ports = native(s, compare, "Switch On Parameter", "In", false);
+    port(s, compare_ports, FLOW_PORT_OUT, "None");
+    port(s, compare_ports, FLOW_PORT_OUT, "Out 1");
+    typed_field(s, compare_ports, FLOW_PORT_IN, "Test", "int");
+    typed_field(s, compare_ports, FLOW_PORT_IN, "Pin 1", "int");
+    field_value(s, compare_ports, FLOW_PORT_SETTING, "Float epsilon", "float", 0);
     link(s, tick, pin(compare, "pin", 0));
     link(s, named(last), pin(compare, "pin", 1));
     link(s, pin(compare, "out", 0), fresh);
@@ -1795,18 +1879,19 @@ static bool prepare(native_graph_t *s)
     return true;
 }
 
-yyjson_mut_val *flow_native_scalar_graph(const flow_behavior_t *b, const uint32_t *message_targets,
-                                         yyjson_mut_doc *doc)
+bool flow_native_scalar_graph(const flow_behavior_t *b, const uint32_t *message_targets,
+                              flow_arena_t *arena, flow_ast_items_t *out)
 {
-    native_graph_t graph = {.doc = doc, .items = yyjson_mut_arr(doc), .b = b};
-    if (!graph.items || !prepare(&graph)) {
+    native_graph_t graph = {.out = arena, .b = b};
+    *out = (flow_ast_items_t){0};
+    if (!prepare(&graph)) {
         flow_arena_release(&graph.arena);
-        return NULL;
+        return false;
     }
     for (size_t i = 0; i < b->input_count; ++i)
-        decl(&graph, graph.items, "in", b->inputs[i].name.data);
+        port(&graph, &graph.items, FLOW_PORT_IN, b->inputs[i].name.data);
     for (size_t i = 0; i < b->output_count; ++i)
-        decl(&graph, graph.items, "out", b->outputs[i].name.data);
+        port(&graph, &graph.items, FLOW_PORT_OUT, b->outputs[i].name.data);
     graph.zero = local(&graph, "$flow.false", FLOW_TYPE_BOOL, 0);
     graph.one = local(&graph, "$flow.true", FLOW_TYPE_BOOL, 1);
     for (size_t i = 0; i < b->register_count; ++i)
@@ -1865,5 +1950,8 @@ yyjson_mut_val *flow_native_scalar_graph(const flow_behavior_t *b, const uint32_
     create_events(&graph, message_targets);
     dispatch(&graph);
     flow_arena_release(&graph.arena);
-    return graph.failed ? NULL : graph.items;
+    if (graph.failed)
+        return false;
+    *out = graph.items;
+    return true;
 }

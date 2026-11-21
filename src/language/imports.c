@@ -6,22 +6,6 @@
 
 enum { LIBRARY_TOTAL = 8 * FLOW_LIBRARY_SIZE };
 
-static const char *str(yyjson_mut_val *v, const char *key)
-{
-    return yyjson_mut_get_str(yyjson_mut_obj_get(v, key));
-}
-static bool is_import(yyjson_mut_val *v)
-{
-    const char *kind = str(v, "kind");
-    return kind && !strcmp(kind, "import");
-}
-bool flow_source_has_imports(yyjson_mut_doc *ast)
-{
-    size_t i, n;
-    yyjson_mut_val *v;
-    yyjson_mut_arr_foreach(yyjson_mut_doc_get_root(ast), i, n, v) if (is_import(v)) return true;
-    return false;
-}
 static nemoflow_status_t import_error(nemoflow_diagnostic_t *r, nemoflow_status_t code, const char *path,
                                  const char *reason)
 {
@@ -147,7 +131,6 @@ void flow_sources_dispose(flow_sources_t *s)
 {
     for (size_t i = 0; i < s->count; ++i) {
         flow_ast_destroy(s->units[i].tree);
-        yyjson_mut_doc_free(s->units[i].ast);
         free(s->units[i].path);
     }
 }

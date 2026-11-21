@@ -25,6 +25,7 @@ typedef struct parser {
     flow_arena_t *arena;
     flow_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
+    bool scoped;         /* The text was printed from an elaborated tree. */
     bool failed;
 } parser_t;
 
@@ -275,10 +276,11 @@ static bool structural_name(parser_t *p, flow_ast_name_t *out)
     return true;
 }
 /* Dots and brackets in a name are how elaboration writes the scope of a
- * generated declaration, so source text may not use them. */
+ * generated declaration, so source text may not use them. Text printed from
+ * an elaborated tree has them. */
 static void unscoped(parser_t *p, flow_ast_name_t name)
 {
-    if (name.text.data && strpbrk(name.text.data, ".[]"))
+    if (!p->scoped && name.text.data && strpbrk(name.text.data, ".[]"))
         fail_at(p, name.span, "A declared name cannot contain '.', '[' or ']'");
 }
 static bool binding_name(parser_t *p, flow_ast_name_t *out)
@@ -1552,7 +1554,7 @@ static bool root(parser_t *p, flow_ast_root_t *out)
     return need_word(p, "script") && script(p, out);
 }
 
-flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics)
+static flow_ast_t *parse(flow_source_t source, flow_diagnostics_t *diagnostics, bool scoped)
 {
     flow_arena_t arena = {0};
     flow_ast_t *ast = flow_arena_alloc(&arena, sizeof(*ast));
@@ -1564,7 +1566,7 @@ flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
     ast->source = (flow_source_t){source.path, text.data, text.size};
-    parser_t p = {.arena = &arena, .diagnostics = diagnostics};
+    parser_t p = {.arena = &arena, .diagnostics = diagnostics, .scoped = scoped};
     flow_lexer_start(&p.lex, ast->source);
     if (p.lex.error)
         fail(&p, p.lex.error);
@@ -1593,6 +1595,16 @@ flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics
     ast->root_count = roots.count;
     ast->arena = arena;
     return ast;
+}
+
+flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics)
+{
+    return parse(source, diagnostics, false);
+}
+
+flow_ast_t *flow_ast_parse_elaborated(flow_source_t source, flow_diagnostics_t *diagnostics)
+{
+    return parse(source, diagnostics, true);
 }
 
 void flow_ast_destroy(flow_ast_t *ast)

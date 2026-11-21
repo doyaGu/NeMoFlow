@@ -4,8 +4,6 @@
 #include "../behavior/model.h"
 #include "../model/common.h"
 
-#include "yyjson.h"
-
 /* Activity time uses a fixed dyadic lattice in milliseconds. */
 #define FLOW_NATIVE_TIME_LIMIT_MS 0x1p18f
 #define FLOW_NATIVE_TIME_COARSE_MS 0x1p-5f
@@ -31,9 +29,13 @@ typedef struct flow_native_needs {
 } flow_native_needs_t;
 void flow_native_scalar_needs(const flow_behavior_t *, flow_native_needs_t *out);
 
-/* Takes a supported behavior. The returned structure declarations and their
- * strings belong to the destination document; NULL when memory runs out. */
-yyjson_mut_val *flow_native_scalar_graph(const flow_behavior_t *, const uint32_t *message_targets,
-                                         yyjson_mut_doc *doc);
+/* The graph of a supported behavior as the declarations of a graph body: its
+ * ports, then locals, nodes of catalog prototypes written with their exact
+ * ports, and connections. `message_targets` gives, per scope and the module
+ * first, the file ID of the object a scope's messages are addressed to, or 0
+ * for the owner. The declarations are allocated in `arena`; false when memory
+ * runs out. */
+bool flow_native_scalar_graph(const flow_behavior_t *, const uint32_t *message_targets,
+                              flow_arena_t *arena, flow_ast_items_t *out);
 
 #endif

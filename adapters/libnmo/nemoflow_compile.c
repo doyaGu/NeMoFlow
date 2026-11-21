@@ -58,12 +58,12 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
         memset(s->report, 0, sizeof(*s->report));
     nmo_workspace_t *workspace = nmo_behavior_execution_workspace(execution);
     flow_plan_dispose(&s->plan);
-    yyjson_mut_doc *ast = flow_source_parse(s->source, s->size, s->report);
+    flow_ast_t *ast = flow_source_parse(s->source, s->size, s->report);
     if (!ast)
         return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
                                                               : NMO_ERR_INVALID_ARGUMENT;
     nmo_status_t status = flow_plan_build(workspace, s->sha, ast, &s->plan, s->report);
-    yyjson_mut_doc_free(ast);
+    flow_ast_destroy(ast);
     if (status != NMO_OK)
         return status;
     if (s->require_schedule_preserved && s->plan.schedule.status != NMO_FLOW_SCHEDULE_PRESERVED)
@@ -112,7 +112,7 @@ nmo_status_t nmo_flow_compile_ex(nmo_context_t *ctx, const char *source_path, co
                                NULL);
 }
 typedef struct new_script {
-    yyjson_mut_val *declaration;
+    const flow_ast_root_t *declaration;
     unsigned protocol;
     nmo_flow_report_t *report;
     nmo_flow_snapshot_t *expected;
@@ -163,20 +163,20 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
     return status;
 }
 
-static nmo_status_t validate_new_source(yyjson_mut_doc *ast, nmo_flow_report_t *r)
+/* A new file is one complete script on no owner, with whatever it imports
+ * and instantiates. */
+static nmo_status_t validate_new_source(const flow_ast_t *ast, nmo_flow_report_t *r)
 {
-    size_t i, count, scripts = 0;
-    yyjson_mut_val *root;
-    yyjson_mut_arr_foreach(yyjson_mut_doc_get_root(ast), i, count, root)
-    {
-        const char *kind = yyjson_mut_get_str(yyjson_mut_obj_get(root, "kind"));
-        if (kind && (!strcmp(kind, "module") || !strcmp(kind, "const") || !strcmp(kind, "import")))
+    size_t scripts = 0;
+    for (size_t i = 0; i < ast->root_count; i++) {
+        const flow_ast_root_t *root = ast->roots[i];
+        if (root->kind == FLOW_ROOT_MODULE || root->kind == FLOW_ROOT_CONST ||
+            root->kind == FLOW_ROOT_IMPORT)
             continue;
-        if (!kind || strcmp(kind, "complete"))
+        if (root->kind != FLOW_ROOT_SCRIPT && root->kind != FLOW_ROOT_INSTANCE)
             return flow_error(r, NMO_ERR_NOT_SUPPORTED,
                               "E_FLOW_NEW: --new requires a complete script without base bindings");
-        if (yyjson_mut_get_uint(yyjson_mut_obj_get(root, "owner")) ||
-            yyjson_mut_obj_size(yyjson_mut_obj_get(root, "attrs")))
+        if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
             return flow_error(r, NMO_ERR_NOT_SUPPORTED,
                               "E_FLOW_NEW: use an unannotated complete script on none");
         ++scripts;
@@ -208,7 +208,7 @@ nmo_status_t nmo_flow_compile_new(nmo_context_t *ctx, const char *source_path,
     flow_buffer_t source = {0}, output = {0};
     flow_sources_t sources = {0};
     const flow_group_t input_group = {0}, output_group = {.logical = (char *)output_path};
-    yyjson_mut_doc *expanded = NULL;
+    flow_ast_t *elaborated = NULL;
     flow_file_stage_t saved = {0};
     nmo_save_options_t save = nmo_save_options_default();
     new_script_t script = {.save = &save, .report = r};
@@ -222,23 +222,27 @@ nmo_status_t nmo_flow_compile_new(nmo_context_t *ctx, const char *source_path,
     if (status == NMO_OK)
         status = flow_sources_open(&sources, source_path, &source, &input_group, &output_group, r);
     if (status == NMO_OK)
-        status = validate_new_source(sources.units[0].ast, r);
+        status = validate_new_source(sources.units[0].tree, r);
     if (status == NMO_OK)
-        status = flow_source_expand(ctx, &sources, &expanded, r);
+        status = flow_source_elaborate(ctx, &sources, &elaborated, r);
     if (status != NMO_OK)
         goto done;
     r->standalone = true;
-    r->synchronous_rtl = flow_rtl_source(expanded);
+    r->synchronous_rtl = flow_ast_has_behavior(elaborated);
     if (r->synchronous_rtl) {
-        r->queued_timers = flow_rtl_timed_items(yyjson_mut_doc_get_root(expanded));
-        script.protocol = flow_native_rtl_protocol(yyjson_mut_doc_get_root(expanded));
+        r->queued_timers = flow_native_rtl_timed(elaborated);
+        script.protocol = flow_native_rtl_protocol(elaborated);
         r->activity_time = script.protocol == FLOW_NATIVE_TIME_LEDGER;
         r->native_reception = script.protocol == FLOW_NATIVE_RECEPTION_LEDGER;
         r->native_fsm = script.protocol == FLOW_NATIVE_FSM_LEDGER;
         r->native_edges = script.protocol == FLOW_NATIVE_EDGE_LEDGER;
         r->native_any = script.protocol == FLOW_NATIVE_ANY_LEDGER;
     }
-    script.declaration = yyjson_mut_arr_get(yyjson_mut_doc_get_root(expanded), 0);
+    if (!elaborated->root_count) {
+        status = NMO_ERR_INVALID_ARGUMENT;
+        goto done;
+    }
+    script.declaration = elaborated->roots[0];
     saved = (flow_file_stage_t){
         .context = ctx, .options = opts, .save = &save, .action = create_script,
         .user = &script, .report = r, .expected = &script.expected,
@@ -283,7 +287,7 @@ done:
     nmo_flow_snapshot_destroy(script.expected);
     free(script.order);
     flow_file_stage_dispose(&saved);
-    yyjson_mut_doc_free(expanded);
+    flow_ast_destroy(elaborated);
     flow_sources_dispose(&sources);
     if (stage)
         (void)nmo_platform_remove(stage);

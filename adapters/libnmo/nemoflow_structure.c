@@ -29,25 +29,108 @@
 #include <string.h>
 #include <stdio.h>
 
-static yyjson_mut_val *get(yyjson_mut_val *v, const char *k)
-{
-    return yyjson_mut_obj_get(v, k);
-}
-static const char *str(yyjson_mut_val *v, const char *k)
-{
-    return yyjson_mut_get_str(get(v, k));
-}
 static bool eq(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
 }
-static bool is(yyjson_mut_val *v, const char *kind)
-{
-    return eq(str(v, "kind"), kind);
-}
 static nmo_status_t fail(nmo_flow_report_t *r, const char *s)
 {
     return flow_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_STRUCTURE: %s", s);
+}
+
+/* ---- Reading declarations ---------------------------------------------- */
+
+static bool lane(const flow_ast_item_t *v, flow_port_kind_t kind)
+{
+    return v->kind == FLOW_ITEM_PORT && v->as.port.lane == kind;
+}
+/* The type a port names; NULL for a pulse. */
+static const char *port_type(const flow_ast_item_t *v)
+{
+    return v->kind == FLOW_ITEM_PORT && !v->as.port.pulse ? v->as.port.type.text.data : NULL;
+}
+/* The name a declaration introduces, or NULL when it has none. */
+static const char *declared(const flow_ast_item_t *v)
+{
+    switch (v->kind) {
+    case FLOW_ITEM_PORT:
+        return v->as.port.name.text.data;
+    case FLOW_ITEM_NODE:
+        return v->as.node.name.text.data;
+    case FLOW_ITEM_GRAPH:
+    case FLOW_ITEM_STATE:
+        return v->as.graph.name.text.data;
+    case FLOW_ITEM_CLOCK_WAVE:
+        return v->as.resource.text.data;
+    case FLOW_ITEM_REG:
+    case FLOW_ITEM_CONST:
+        return v->as.variable.name.text.data;
+    case FLOW_ITEM_REF:
+        return v->as.ref.name.text.data;
+    case FLOW_ITEM_DELETE:
+    case FLOW_ITEM_DELETE_REGION:
+        return v->as.remove.text.data;
+    case FLOW_ITEM_GENERATED:
+        return v->as.generated.text.data;
+    case FLOW_ITEM_REPLACE:
+        return v->as.replace.name.text.data;
+    case FLOW_ITEM_GENERATE:
+        return v->as.generate.name.text.data;
+    case FLOW_ITEM_HANDLER:
+        return v->as.handler.name.text.data;
+    case FLOW_ITEM_FSM:
+        return v->as.fsm.name.text.data;
+    case FLOW_ITEM_EXTERN_OBJECT:
+        return v->as.extern_object.name.text.data;
+    case FLOW_ITEM_EXTERN_ARRAY:
+        return v->as.extern_array.name.text.data;
+    case FLOW_ITEM_CONNECT:
+    case FLOW_ITEM_LIFECYCLE:
+    case FLOW_ITEM_ENTER:
+    case FLOW_ITEM_EXIT:
+        break;
+    }
+    return NULL;
+}
+/* The catalog prototype a node names and what qualifies it. */
+static const char *prototype_name(const flow_ast_item_t *v, const char **qualifier)
+{
+    flow_ast_type_name_t type = v->as.node.type;
+    *qualifier = type.count == 2 ? type.segments[0].text.data : type.count > 2 ? "" : NULL;
+    return type.count ? type.segments[type.count - 1].text.data : NULL;
+}
+
+/* One end of a connection: a declaration by name, or a port of a node. */
+typedef struct endpoint_ref {
+    const char *name, *lane;
+    const flow_ast_expr_t *index;
+} endpoint_ref_t;
+
+static bool endpoint_ref(const flow_ast_expr_t *e, endpoint_ref_t *out)
+{
+    *out = (endpoint_ref_t){0};
+    if (flow_literal_is(e, FLOW_VALUE_STRING)) {
+        out->name = flow_literal_text(e, FLOW_VALUE_STRING);
+        return true;
+    }
+    if (!e || e->kind != FLOW_EXPR_PATH)
+        return false;
+    out->name = e->as.path.name.text.data;
+    for (size_t i = 0; i < e->as.path.count; i++) {
+        const flow_ast_postfix_t *step = &e->as.path.postfix[i];
+        if (step->kind != FLOW_POSTFIX_PORT)
+            return false; /* Calls, members and indices do not name an endpoint. */
+        out->lane = step->as.port.lane.text.data;
+        out->index = step->as.port.index;
+    }
+    return out->name != NULL;
+}
+/* Whether a port index selects the port at `ordinal` or the one called `name`. */
+static bool selects(const flow_ast_expr_t *index, size_t ordinal, const char *name)
+{
+    uint64_t number;
+    return (flow_literal_unsigned(index, &number) && number == ordinal) ||
+           eq(name, flow_literal_text(index, FLOW_VALUE_STRING));
 }
 static nmo_object_t *object(nmo_object_repository_t *r, uint32_t id)
 {
@@ -184,7 +267,8 @@ static bool native_kind(flow_role_kind_t k)
 {
     return k == FLOW_ROLE_NOP || k == FLOW_ROLE_NATIVE;
 }
-static int data_port(flow_structure_t *s, int parent, flow_role_kind_t kind, yyjson_mut_val *index)
+static int data_port(flow_structure_t *s, int parent, flow_role_kind_t kind,
+                     const flow_ast_expr_t *index)
 {
     int found = -1;
     size_t ordinal = 0;
@@ -193,8 +277,7 @@ static int data_port(flow_structure_t *s, int parent, flow_role_kind_t kind, yyj
             flow_role_t *p = &s->roles[i];
             if (!p->present || p->parent != parent || p->kind != kind || p->order != order)
                 continue;
-            if ((yyjson_mut_is_uint(index) && yyjson_mut_get_uint(index) == ordinal) ||
-                eq(p->name, yyjson_mut_get_str(index))) {
+            if (selects(index, ordinal, p->name)) {
                 if (found >= 0)
                     return -1;
                 found = (int)i;
@@ -203,13 +286,13 @@ static int data_port(flow_structure_t *s, int parent, flow_role_kind_t kind, yyj
         }
     return found;
 }
-static int data_endpoint(flow_structure_t *s, int owner, yyjson_mut_val *v)
+static int data_endpoint(flow_structure_t *s, int owner, const flow_ast_expr_t *v)
 {
-    const char *name = yyjson_mut_is_str(v) ? yyjson_mut_get_str(v) : str(v, "name"),
-               *dir = str(v, "port");
+    endpoint_ref_t ref;
     int found = -1;
-    if (!name || get(v, "args") || get(v, "access"))
+    if (!endpoint_ref(v, &ref))
         return -1;
+    const char *name = ref.name, *dir = ref.lane;
     for (size_t i = 0; i < s->count; i++) {
         flow_role_t *p = &s->roles[i];
         if (!p->present || p->parent != owner || !eq(p->name, name))
@@ -225,7 +308,7 @@ static int data_endpoint(flow_structure_t *s, int owner, yyjson_mut_val *v)
                     : eq(dir, "target") ? FLOW_ROLE_TARGET
                                         : -1;
             if (k >= 0)
-                at = data_port(s, (int)i, (flow_role_kind_t)k, get(v, "index"));
+                at = data_port(s, (int)i, (flow_role_kind_t)k, ref.index);
         }
         if (at >= 0) {
             if (found >= 0)
@@ -278,22 +361,23 @@ static nmo_status_t wire(flow_structure_t *s, int owner, int from, int to, nmo_f
     s->wires[s->wire_count++] = (flow_wire_t){owner, from, to};
     return NMO_OK;
 }
-static nmo_status_t parameter(flow_structure_t *s, int owner, yyjson_mut_val *v, size_t *order,
-                              nmo_flow_report_t *r)
+static nmo_status_t parameter(flow_structure_t *s, int owner, const flow_ast_item_t *v,
+                              size_t *order, nmo_flow_report_t *r)
 {
-    if (!native_kind(s->roles[owner].kind) && (!str(v, "name") || !str(v, "name")[0]))
+    const flow_ast_expr_t *value = v->as.port.value;
+    if (!native_kind(s->roles[owner].kind) && (!declared(v) || !declared(v)[0]))
         return fail(r, "graph data declarations require a nonempty name");
     nmo_guid_t type;
-    NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, str(v, "type"), &type, r));
-    flow_role_kind_t kind = is(v, "target")  ? FLOW_ROLE_TARGET
-                            : is(v, "in")    ? FLOW_ROLE_PIN
-                            : is(v, "out")   ? FLOW_ROLE_POUT
-                            : is(v, "local") ? FLOW_ROLE_LOCAL
-                                             : FLOW_ROLE_SETTING;
+    NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, port_type(v), &type, r));
+    flow_role_kind_t kind = lane(v, FLOW_PORT_TARGET)  ? FLOW_ROLE_TARGET
+                            : lane(v, FLOW_PORT_IN)    ? FLOW_ROLE_PIN
+                            : lane(v, FLOW_PORT_OUT)   ? FLOW_ROLE_POUT
+                            : lane(v, FLOW_PORT_LOCAL) ? FLOW_ROLE_LOCAL
+                                                       : FLOW_ROLE_SETTING;
     if ((kind == FLOW_ROLE_SETTING || kind == FLOW_ROLE_TARGET) &&
         !native_kind(s->roles[owner].kind))
         return fail(r, "target/setting requires a native BB catalog slot");
-    const char *name = str(v, "name"), *tag = kind == FLOW_ROLE_TARGET  ? "target"
+    const char *name = declared(v), *tag = kind == FLOW_ROLE_TARGET  ? "target"
                                               : kind == FLOW_ROLE_PIN   ? "pin"
                                               : kind == FLOW_ROLE_POUT  ? "pout"
                                               : kind == FLOW_ROLE_LOCAL ? "local"
@@ -312,7 +396,7 @@ static nmo_status_t parameter(flow_structure_t *s, int owner, yyjson_mut_val *v,
     if (at < 0)
         return NMO_ERR_VALIDATION_FAILED;
     s->roles[at].type = type;
-    const char *object_role = str(v, "object_role");
+    const char *object_role = v->as.port.role.text.data;
     if (object_role) {
         if (!s->roles[owner].native_rtl || kind != FLOW_ROLE_LOCAL ||
             s->protocol < FLOW_NATIVE_FRAME_LEDGER || !nmo_guid_equals(type, CKPGUID_WAVESOUND))
@@ -329,8 +413,8 @@ static nmo_status_t parameter(flow_structure_t *s, int owner, yyjson_mut_val *v,
         return fail(r, "unbound private clock object");
     }
     if (kind != FLOW_ROLE_PIN && kind != FLOW_ROLE_TARGET)
-        return flow_native_value(s->ctx, &s->roles[at], get(v, "value"), NULL, r);
-    if (get(v, "value")) {
+        return flow_native_value(s->ctx, &s->roles[at], value, NULL, r);
+    if (value) {
         int holder = native_kind(s->roles[owner].kind) ? s->roles[owner].parent : owner;
         flow_buffer_t b = {0};
         flow_printf(&b, "%s/value", s->roles[at].key);
@@ -340,55 +424,53 @@ static nmo_status_t parameter(flow_structure_t *s, int owner, yyjson_mut_val *v,
         if (local < 0)
             return NMO_ERR_VALIDATION_FAILED;
         s->roles[local].type = type;
-        NMO_RETURN_IF_ERROR(flow_native_value(s->ctx, &s->roles[local], get(v, "value"), NULL, r));
+        NMO_RETURN_IF_ERROR(flow_native_value(s->ctx, &s->roles[local], value, NULL, r));
         return wire(s, holder, local, at, r);
     }
     return NMO_OK;
 }
-static nmo_status_t native_contract(flow_structure_t *s, int at, yyjson_mut_val *items,
+static nmo_status_t native_contract(flow_structure_t *s, int at, flow_ast_items_t items,
                                     nmo_flow_report_t *r)
 {
     const nmo_behavior_proto_t *p = s->roles[at].prototype;
     unsigned targets = 0, ins = 0, outs = 0, pins = 0, pouts = 0, li = 0, si = 0, total = 0;
-    size_t i, n;
-    yyjson_mut_val *v;
-    yyjson_mut_arr_foreach(items, i, n, v)
-    {
-        bool typed = str(v, "type") != NULL;
-        if (is(v, "target")) {
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *v = items.data[i];
+        bool typed = port_type(v) != NULL;
+        if (lane(v, FLOW_PORT_TARGET)) {
             nmo_guid_t actual, expected;
             uint32_t cid = p->compatible_class_id ? p->compatible_class_id : NMO_CID_BEOBJECT;
             if (!(p->behavior_flags & CKBEHAVIOR_TARGETABLE) || targets++ || s->protocol < 5 ||
                 nmo_type_registry_class_id_to_guid(nmo_context_get_type_registry(s->ctx), cid,
                                                    &expected) != NMO_OK)
                 return fail(r, "target slot requires a v5 targetable catalog signature");
-            NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, str(v, "type"), &actual, r));
+            NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, port_type(v), &actual, r));
             if (!nmo_guid_equals(actual, expected))
                 return fail(r, "target parameter type differs from catalog compatible class");
             continue;
         }
 
         const nmo_behavior_param_desc_t *d = NULL;
-        if (is(v, "in") && !typed) {
+        if (lane(v, FLOW_PORT_IN) && !typed) {
             ins++;
             continue;
         }
-        if (is(v, "out") && !typed) {
+        if (lane(v, FLOW_PORT_OUT) && !typed) {
             outs++;
             continue;
         }
-        if (is(v, "in") && pins < p->input_param_count)
+        if (lane(v, FLOW_PORT_IN) && pins < p->input_param_count)
             d = &p->input_params[pins++];
-        else if (is(v, "out") && pouts < p->output_param_count)
+        else if (lane(v, FLOW_PORT_OUT) && pouts < p->output_param_count)
             d = &p->output_params[pouts++];
-        else if ((is(v, "local") || is(v, "setting")) &&
+        else if ((lane(v, FLOW_PORT_LOCAL) || lane(v, FLOW_PORT_SETTING)) &&
                  total < p->local_param_count + p->setting_count) {
             bool setting =
                 p->local_order && p->local_order_count == p->local_param_count + p->setting_count
                     ? p->local_order[total] != 0
                     : total >= p->local_param_count;
             total++;
-            if (setting != is(v, "setting"))
+            if (setting != lane(v, FLOW_PORT_SETTING))
                 return fail(r, "native local/setting declaration order differs from catalog");
             if (setting && si < p->setting_count)
                 d = &p->settings[si++];
@@ -398,13 +480,13 @@ static nmo_status_t native_contract(flow_structure_t *s, int at, yyjson_mut_val 
         if (!d)
             return fail(r, "exact native body differs from catalog parameter signature");
         nmo_guid_t type;
-        NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, str(v, "type"), &type, r));
+        NMO_RETURN_IF_ERROR(flow_native_type(s->ctx, port_type(v), &type, r));
         bool typed_identity = s->roles[at].parent >= 0 &&
             s->roles[s->roles[at].parent].native_rtl &&
             nmo_guid_equals(p->guid, NMO_GUID(0x15151652u, 0xaeefffd5u)) &&
             (nmo_guid_equals(type, CKPGUID_INT) || nmo_guid_equals(type, CKPGUID_BOOL));
         bool typed_switch = s->roles[at].parent >= 0 && s->roles[s->roles[at].parent].native_rtl &&
-            is(v, "in") &&
+            lane(v, FLOW_PORT_IN) &&
             nmo_guid_equals(p->guid, NMO_GUID(0x4c42aace, 0x1da45635)) &&
             nmo_guid_equals(d->type_guid, CKPGUID_FLOAT) &&
             nmo_guid_equals(type, CKPGUID_INT);
@@ -428,7 +510,7 @@ static nmo_status_t native_contract(flow_structure_t *s, int at, yyjson_mut_val 
                ? NMO_OK
                : fail(r, "exact native body omits catalog ports or storage");
 }
-static int port(flow_structure_t *s, int parent, bool output, yyjson_mut_val *index)
+static int port(flow_structure_t *s, int parent, bool output, const flow_ast_expr_t *index)
 {
     int found = -1;
     size_t ordinal = 0;
@@ -438,8 +520,7 @@ static int port(flow_structure_t *s, int parent, bool output, yyjson_mut_val *in
             if (!v->present || v->parent != parent ||
                 v->kind != (output ? FLOW_ROLE_OUT : FLOW_ROLE_IN) || v->order != order)
                 continue;
-            if ((yyjson_mut_is_uint(index) && yyjson_mut_get_uint(index) == ordinal) ||
-                eq(v->name, yyjson_mut_get_str(index))) {
+            if (selects(index, ordinal, v->name)) {
                 if (found >= 0)
                     return -1;
                 found = (int)i;
@@ -448,12 +529,12 @@ static int port(flow_structure_t *s, int parent, bool output, yyjson_mut_val *in
         }
     return found;
 }
-static int endpoint(flow_structure_t *s, int owner, yyjson_mut_val *v, bool from)
+static int endpoint(flow_structure_t *s, int owner, const flow_ast_expr_t *v, bool from)
 {
-    const char *name = yyjson_mut_is_str(v) ? yyjson_mut_get_str(v) : str(v, "name"),
-               *direction = str(v, "port");
-    if (!name || get(v, "args") || get(v, "access"))
+    endpoint_ref_t ref;
+    if (!endpoint_ref(v, &ref))
         return -1;
+    const char *name = ref.name, *direction = ref.lane;
     int found = -1;
     for (size_t i = 0; i < s->count; ++i) {
         flow_role_t *p = &s->roles[i];
@@ -464,7 +545,7 @@ static int endpoint(flow_structure_t *s, int owner, yyjson_mut_val *v, bool from
                 return -1;
             found = (int)i;
         } else if (direction && behavior_kind(p->kind) && eq(direction, from ? "out" : "in")) {
-            int at = port(s, (int)i, from, get(v, "index"));
+            int at = port(s, (int)i, from, ref.index);
             if (at < 0 || found >= 0)
                 return -1;
             found = at;
@@ -486,12 +567,12 @@ static int add_link(flow_structure_t *s, int parent, int from, int to, size_t *o
     free(b.data);
     return index;
 }
-static nmo_status_t graph(flow_structure_t *s, int owner, yyjson_mut_val *items, size_t *order,
+static nmo_status_t graph(flow_structure_t *s, int owner, flow_ast_items_t items, size_t *order,
                           unsigned depth, nmo_flow_report_t *r)
 {
     if (depth > 32)
         return fail(r, "graph nesting limit exceeded");
-    if (flow_rtl_items(items)) {
+    if (flow_behavior_items(items)) {
         if (s->protocol < FLOW_NATIVE_RTL_LEDGER || s->roles[owner].kind != FLOW_ROLE_GRAPH)
             return fail(r, "native scalar RTL requires a native RTL graph ledger");
         const nmo_type_registry_t *types = nmo_context_get_type_registry(s->ctx);
@@ -503,28 +584,25 @@ static nmo_status_t graph(flow_structure_t *s, int owner, yyjson_mut_val *items,
             return flow_error(
                 r, NMO_ERR_NOT_SUPPORTED,
                 "E_FLOW_CAPABILITY: native-sync.scalar.v1 requires fixed int/bool Locals");
-        yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-        if (!d)
-            return NMO_ERR_NOMEM;
-        yyjson_mut_val *lowered = NULL;
+        /* The behavior becomes the declarations of an ordinary graph. */
+        flow_arena_t arena = {0};
+        flow_ast_items_t lowered;
         nmo_status_t status = flow_native_rtl_lower(s->ctx, s->standalone ? NULL : s->origin,
-                                                     s->protocol, items, d, &lowered,
+                                                     s->protocol, items, &arena, &lowered,
                                                      &s->roles[owner].transition_limit, r);
         if (status == NMO_OK) {
             s->roles[owner].native_rtl = true;
             status = graph(s, owner, lowered, order, depth, r);
         }
-        yyjson_mut_doc_free(d);
+        flow_arena_release(&arena);
         return status;
     }
     /* Predeclare graphs, native nodes and ports; connect order is explicit. */
-    size_t i, n;
-    yyjson_mut_val *v;
-    yyjson_mut_arr_foreach(items, i, n, v)
-    {
-        if (is(v, "connect"))
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *v = items.data[i];
+        if (v->kind == FLOW_ITEM_CONNECT)
             continue;
-        const char *name = str(v, "name");
+        const char *name = declared(v);
         if (!name)
             return fail(r, "unnamed structural declaration");
         for (size_t j = 0; j < s->count; ++j)
@@ -532,9 +610,10 @@ static nmo_status_t graph(flow_structure_t *s, int owner, yyjson_mut_val *items,
                 s->roles[j].parent == owner && eq(s->roles[j].name, name))
                 return fail(r, "duplicate name in instantiated graph");
         int at = -1;
-        if ((is(v, "in") || is(v, "out")) && !str(v, "type")) {
-            const char *tag = is(v, "in") ? "input" : "output";
-            flow_role_kind_t kind = is(v, "in") ? FLOW_ROLE_IN : FLOW_ROLE_OUT;
+        bool in = lane(v, FLOW_PORT_IN), out = lane(v, FLOW_PORT_OUT);
+        if ((in || out) && !port_type(v)) {
+            const char *tag = in ? "input" : "output";
+            flow_role_kind_t kind = in ? FLOW_ROLE_IN : FLOW_ROLE_OUT;
             if (owner == s->root && !s->standalone) {
                 flow_buffer_t b = {0};
                 flow_printf(&b, "graph.%s", tag);
@@ -542,20 +621,20 @@ static nmo_status_t graph(flow_structure_t *s, int owner, yyjson_mut_val *items,
                 free(b.data);
             } else
                 at = named_role(s, owner, tag, name, kind, order, r);
-        } else if (is(v, "clock_wave") && name && s->roles[owner].native_rtl &&
+        } else if (v->kind == FLOW_ITEM_CLOCK_WAVE && s->roles[owner].native_rtl &&
                    s->protocol >= FLOW_NATIVE_FRAME_LEDGER) {
             at = named_role(s, owner, "clock_wave", name, FLOW_ROLE_CLOCK_WAVE, order, r);
-        } else if (is(v, "local") || is(v, "setting") || is(v, "in") || is(v, "out") ||
-                   is(v, "target")) {
+        } else if (v->kind == FLOW_ITEM_PORT) {
             NMO_RETURN_IF_ERROR(parameter(s, owner, v, order, r));
             if (flow_storage_size(s) > 16u * 1024u * 1024u)
                 return fail(r, "region storage exceeds 16 MiB");
             continue;
-        } else if (is(v, "graph") || is(v, "node")) {
+        } else if (v->kind == FLOW_ITEM_GRAPH || v->kind == FLOW_ITEM_NODE) {
+            bool node = v->kind == FLOW_ITEM_NODE;
+            const char *qualifier = NULL;
             const nmo_behavior_proto_t *proto =
-                is(v, "node") ? flow_native_find(s->ctx, str(v, "prototype")) : NULL;
-            if (is(v, "node") &&
-                (!proto || (str(v, "qualifier") && !eq(str(v, "qualifier"), "virtools"))))
+                node ? flow_native_find(s->ctx, prototype_name(v, &qualifier)) : NULL;
+            if (node && (!proto || (qualifier && !eq(qualifier, "virtools"))))
                 return fail(r, "unknown or ambiguous native prototype");
             bool nop = proto && nmo_guid_equals(proto->guid, NMO_GUID(0x302561C4, 0x0D282980));
             if (proto && !nop) {
@@ -566,35 +645,67 @@ static nmo_status_t graph(flow_structure_t *s, int owner, yyjson_mut_val *items,
                               : role(s, b.data, FLOW_ROLE_NATIVE, name, owner, -1, -1, order, r);
                 free(b.data);
             } else
-                at = named_role(s, owner, is(v, "graph") ? "graph" : "node", name,
-                                is(v, "graph") ? FLOW_ROLE_GRAPH : FLOW_ROLE_NOP, order, r);
+                at = named_role(s, owner, node ? "node" : "graph", name,
+                                node ? FLOW_ROLE_NOP : FLOW_ROLE_GRAPH, order, r);
             if (at >= 0) {
+                flow_ast_items_t body = {0};
+                nmo_status_t status = NMO_OK;
+                if (!flow_ast_item_children(v, &body))
+                    body = (flow_ast_items_t){0};
                 s->roles[at].prototype = proto;
-                if (s->roles[owner].native_rtl && get(v, "native_priority"))
-                    s->roles[at].priority = (int)yyjson_mut_get_int(get(v, "native_priority"));
-                if (proto)
-                    NMO_RETURN_IF_ERROR(native_contract(s, at, get(v, "items"), r));
-                NMO_RETURN_IF_ERROR(graph(s, at, get(v, "items"), order, depth + 1, r));
+                if (node && s->roles[owner].native_rtl && v->as.node.prioritized)
+                    s->roles[at].priority = (int)v->as.node.priority;
+                if (status == NMO_OK && proto)
+                    status = native_contract(s, at, body, r);
+                if (status == NMO_OK)
+                    status = graph(s, at, body, order, depth + 1, r);
+                NMO_RETURN_IF_ERROR(status);
             }
         } else
             return fail(r, "unsupported graph statement after elaboration");
         if (at < 0)
             return r->detail[0] ? NMO_ERR_VALIDATION_FAILED : NMO_ERR_NOMEM;
     }
-    yyjson_mut_arr_foreach(items, i, n, v) if (is(v, "connect"))
-    {
-        int a = endpoint(s, owner, get(v, "from"), true),
-            b = endpoint(s, owner, get(v, "to"), false);
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *v = items.data[i];
+        if (v->kind != FLOW_ITEM_CONNECT)
+            continue;
+        int a = endpoint(s, owner, v->as.connect.from, true),
+            b = endpoint(s, owner, v->as.connect.to, false);
         if (a >= 0 && b >= 0) {
             if (add_link(s, owner, a, b, order, r) < 0)
                 return NMO_ERR_VALIDATION_FAILED;
         } else
-            NMO_RETURN_IF_ERROR(wire(s, owner, data_endpoint(s, owner, get(v, "from")),
-                                     data_endpoint(s, owner, get(v, "to")), r));
+            NMO_RETURN_IF_ERROR(wire(s, owner, data_endpoint(s, owner, v->as.connect.from),
+                                     data_endpoint(s, owner, v->as.connect.to), r));
     }
     return NMO_OK;
 }
-static nmo_status_t build(flow_structure_t *s, yyjson_mut_doc *ast, nmo_flow_report_t *r)
+/* The declarations of a root that has a body. */
+static flow_ast_items_t root_items(const flow_ast_root_t *root)
+{
+    switch (root->kind) {
+    case FLOW_ROOT_OVERLAY:
+        return root->as.overlay.items;
+    case FLOW_ROOT_MODULE:
+        return root->as.module.items;
+    case FLOW_ROOT_SCRIPT:
+    case FLOW_ROOT_INSTANCE:
+    case FLOW_ROOT_EXACT_SCRIPT:
+        return root->as.script.items;
+    default:
+        return (flow_ast_items_t){0};
+    }
+}
+/* Whether one end of a boundary connection is the given port of the graph. */
+static bool boundary(const flow_ast_expr_t *e, const char *graph, const char *direction,
+                     const char *port_name)
+{
+    endpoint_ref_t ref;
+    return endpoint_ref(e, &ref) && eq(ref.name, graph) && eq(ref.lane, direction) &&
+           selects(ref.index, 0, port_name);
+}
+static nmo_status_t build(flow_structure_t *s, const flow_ast_t *ast, nmo_flow_report_t *r)
 {
     free(s->wires);
     s->wires = NULL;
@@ -603,19 +714,20 @@ static nmo_status_t build(flow_structure_t *s, yyjson_mut_doc *ast, nmo_flow_rep
         s->roles[i].present = s->roles[i].native_rtl = false;
         s->roles[i].id = 0;
     }
-    yyjson_mut_val *root = yyjson_mut_arr_get(yyjson_mut_doc_get_root(ast), 0),
-                   *items = get(root, "items"), *g = yyjson_mut_arr_get(items, 4);
-    if (yyjson_mut_arr_size(yyjson_mut_doc_get_root(ast)) != 1 || yyjson_mut_arr_size(items) != 7 ||
-        !is(g, "graph"))
+    flow_ast_items_t items = ast->root_count == 1 ? root_items(ast->roots[0]) : (flow_ast_items_t){0};
+    if (ast->root_count != 1 || items.count != 7 || items.data[4]->kind != FLOW_ITEM_GRAPH)
         return fail(r, "region must lower to an anchored graph unit");
-    yyjson_mut_val *body = get(g, "items"), *node = yyjson_mut_arr_get(body, 2);
-    s->legacy_single = s->seeded && yyjson_mut_arr_size(body) == 5 && is(node, "node") &&
-                       eq(str(node, "prototype"), "Nop");
+    const flow_ast_item_t *g = items.data[4];
+    flow_ast_items_t body = g->as.graph.items;
+    const flow_ast_item_t *node = body.count > 2 ? body.data[2] : NULL;
+    const char *qualifier = NULL, *graph_name = g->as.graph.name.text.data;
+    s->legacy_single = s->seeded && body.count == 5 && node && node->kind == FLOW_ITEM_NODE &&
+                       eq(prototype_name(node, &qualifier), "Nop");
     size_t order = 0;
-    s->root = role(s, "graph", FLOW_ROLE_GRAPH, str(g, "name"), -1, -1, -1, &order, r);
+    s->root = role(s, "graph", FLOW_ROLE_GRAPH, graph_name, -1, -1, -1, &order, r);
     if (s->root < 0)
         return NMO_ERR_NOMEM;
-    NMO_RETURN_IF_ERROR(graph(s, s->root, get(g, "items"), &order, 0, r));
+    NMO_RETURN_IF_ERROR(graph(s, s->root, body, &order, 0, r));
     s->in = s->out = -1;
     for (size_t i = 0; i < s->count; ++i)
         if (s->roles[i].present && s->roles[i].parent == s->root) {
@@ -632,23 +744,28 @@ static nmo_status_t build(flow_structure_t *s, yyjson_mut_doc *ast, nmo_flow_rep
         }
     if (s->in < 0 || s->out < 0)
         return fail(r, "bridge graph requires one input and one output");
-    yyjson_mut_val *entry = yyjson_mut_arr_get(items, 5), *exit = yyjson_mut_arr_get(items, 6);
-    yyjson_mut_val *gin = get(entry, "to"), *gout = get(exit, "from");
-    if (!is(entry, "connect") || !is(exit, "connect") || !eq(str(gin, "name"), str(g, "name")) ||
-        !eq(str(gout, "name"), str(g, "name")) || !eq(str(gin, "port"), "in") ||
-        !eq(str(gout, "port"), "out") ||
-        !((yyjson_mut_is_uint(get(gin, "index")) && !yyjson_mut_get_uint(get(gin, "index"))) ||
-          eq(yyjson_mut_get_str(get(gin, "index")), s->roles[s->in].name)) ||
-        !((yyjson_mut_is_uint(get(gout, "index")) && !yyjson_mut_get_uint(get(gout, "index"))) ||
-          eq(yyjson_mut_get_str(get(gout, "index")), s->roles[s->out].name)))
+    const flow_ast_item_t *entry = items.data[5], *exit = items.data[6];
+    if (entry->kind != FLOW_ITEM_CONNECT || exit->kind != FLOW_ITEM_CONNECT ||
+        !boundary(entry->as.connect.to, graph_name, "in", s->roles[s->in].name) ||
+        !boundary(exit->as.connect.from, graph_name, "out", s->roles[s->out].name))
         return fail(r, "region boundary must select its unique pulse input/output");
     s->incoming = role(s, "link.incoming", FLOW_ROLE_LINK, NULL, -1, -1, s->in, &order, r);
     s->outgoing = role(s, "link.outgoing", FLOW_ROLE_LINK, NULL, -1, s->out, -1, &order, r);
     return s->incoming >= 0 && s->outgoing >= 0 ? NMO_OK : NMO_ERR_NOMEM;
 }
+/* Build from the text of a region. */
+static nmo_status_t build_source(flow_structure_t *s, const char *source, nmo_flow_report_t *r)
+{
+    flow_ast_t *tree = flow_region_parse(source, r);
+    if (!tree)
+        return NMO_ERR_INVALID_ARGUMENT;
+    nmo_status_t status = build(s, tree, r);
+    flow_ast_destroy(tree);
+    return status;
+}
 /* A synthetic ONE-Nop body reuses the established anchor/reference gate only.
  * The actual instantiated topology has its own independent role oracle. */
-static yyjson_mut_doc *anchor_ast(yyjson_mut_doc *ast, nmo_flow_report_t *r)
+static flow_ast_t *anchor_ast(const flow_ast_t *ast, nmo_flow_report_t *r)
 {
     static const char unit[] =
         "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
@@ -657,29 +774,52 @@ static yyjson_mut_doc *anchor_ast(yyjson_mut_doc *ast, nmo_flow_report_t *r)
         "Activate:pulse;out Done:pulse;node relay:Nop exact {in Activate:pulse;out Done:pulse;}connect "
         "Activate -> relay.in[0];connect relay.out[0] -> Done;}connect src.out[0] -> "
         "bridge.in[0];connect bridge.out[0] -> dst.in[0];}";
-    yyjson_mut_doc *d = flow_source_parse(unit, strlen(unit), r);
+    const flow_ast_root_t *root = ast->root_count ? ast->roots[0] : NULL;
+    if (!root || root->kind != FLOW_ROOT_OVERLAY || root->as.overlay.items.count < 7 ||
+        root->as.overlay.items.data[4]->kind != FLOW_ITEM_GRAPH ||
+        root->as.overlay.items.data[5]->kind != FLOW_ITEM_CONNECT ||
+        root->as.overlay.items.data[6]->kind != FLOW_ITEM_CONNECT)
+        return NULL;
+    flow_ast_t *d = flow_source_parse(unit, strlen(unit), r);
     if (!d)
         return NULL;
-    yyjson_mut_val *root = yyjson_mut_arr_get(yyjson_mut_doc_get_root(ast), 0),
-                   *orig = get(root, "items"),
-                   *probe = yyjson_mut_arr_get(yyjson_mut_doc_get_root(d), 0),
-                   *list = get(probe, "items");
-    yyjson_mut_obj_put(probe, yyjson_mut_str(d, "name"),
-                       yyjson_mut_val_mut_copy(d, get(root, "name")));
-    yyjson_mut_obj_put(probe, yyjson_mut_str(d, "selector"),
-                       yyjson_mut_val_mut_copy(d, get(root, "selector")));
-    yyjson_mut_obj_put(probe, yyjson_mut_str(d, "attrs"),
-                       yyjson_mut_val_mut_copy(d, get(root, "attrs")));
-    for (size_t i = 0; i < 7; ++i)
-        if (i != 4)
-            yyjson_mut_arr_replace(list, i,
-                                   yyjson_mut_val_mut_copy(d, yyjson_mut_arr_get(orig, i)));
-    yyjson_mut_val *g = yyjson_mut_arr_get(list, 4), *old = yyjson_mut_arr_get(orig, 4);
-    yyjson_mut_obj_put(g, yyjson_mut_str(d, "name"), yyjson_mut_val_mut_copy(d, get(old, "name")));
-    yyjson_mut_obj_put(get(yyjson_mut_arr_get(list, 5), "to"), yyjson_mut_str(d, "index"),
-                       yyjson_mut_uint(d, 0));
-    yyjson_mut_obj_put(get(yyjson_mut_arr_get(list, 6), "from"), yyjson_mut_str(d, "index"),
-                       yyjson_mut_uint(d, 0));
+    /* The probe borrows the region's own declarations, which outlive it. */
+    flow_ast_root_t *probe = d->roots[0];
+    flow_ast_item_t **orig = root->as.overlay.items.data, **list = probe->as.overlay.items.data;
+    probe->name = root->name;
+    probe->as.overlay.selector = root->as.overlay.selector;
+    probe->attributes = root->attributes;
+    probe->attribute_count = root->attribute_count;
+    for (size_t i = 0; i < 4; ++i)
+        list[i] = orig[i];
+    list[4]->as.graph.name = orig[4]->as.graph.name;
+    /* The boundary may name its port by label; the probe's has only one. */
+    flow_ast_expr_t *first = list[5]->as.connect.to->as.path.postfix[0].as.port.index;
+    for (size_t i = 5; i < 7; ++i) {
+        const flow_ast_expr_t *written = i == 5 ? orig[i]->as.connect.to : orig[i]->as.connect.from;
+        flow_ast_item_t *edge = flow_arena_alloc(&d->arena, sizeof(*edge));
+        flow_ast_expr_t *end = flow_arena_alloc(&d->arena, sizeof(*end));
+        size_t steps = written->kind == FLOW_EXPR_PATH ? written->as.path.count : 0;
+        flow_ast_postfix_t *postfix =
+            flow_arena_alloc(&d->arena, (steps ? steps : 1) * sizeof(*postfix));
+        if (!edge || !end || !postfix) {
+            flow_ast_destroy(d);
+            return NULL;
+        }
+        *edge = *orig[i];
+        *end = *written;
+        if (steps) {
+            memcpy(postfix, written->as.path.postfix, steps * sizeof(*postfix));
+            if (postfix[steps - 1].kind == FLOW_POSTFIX_PORT)
+                postfix[steps - 1].as.port.index = first;
+            end->as.path.postfix = postfix;
+        }
+        if (i == 5)
+            edge->as.connect.to = end;
+        else
+            edge->as.connect.from = end;
+        list[i] = edge;
+    }
     return d;
 }
 static uint32_t fixed_array_target(nmo_object_repository_t *repo, nmo_object_id_t id)
@@ -772,7 +912,7 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, flow_region_item_t
                          nmo_flow_report_t *r)
 {
     flow_plan_dispose(&v->plan);
-    yyjson_mut_doc *ast = flow_source_parse(v->source, strlen(v->source), r);
+    flow_ast_t *ast = flow_region_parse(v->source, r);
     if (!ast)
         return NMO_ERR_INVALID_ARGUMENT;
     char *canonical = NULL;
@@ -781,13 +921,13 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, flow_region_item_t
     bool exact = printed == NMO_OK && canonical && !strcmp(canonical, v->source);
     free(canonical);
     if (!exact) {
-        yyjson_mut_doc_free(ast);
+        flow_ast_destroy(ast);
         return printed == NMO_OK ? fail(r, "noncanonical structural region declaration") : printed;
     }
     if (!v->structure) {
         v->structure = calloc(1, sizeof(*v->structure));
         if (!v->structure) {
-            yyjson_mut_doc_free(ast);
+            flow_ast_destroy(ast);
             return NMO_ERR_NOMEM;
         }
     }
@@ -796,7 +936,7 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, flow_region_item_t
     v->structure->origin = nmo_document_get_repository(nmo_workspace_get_document(w));
     nmo_status_t status = build(v->structure, ast, r);
     v->structure->origin = NULL;
-    yyjson_mut_doc *probe = status == NMO_OK ? anchor_ast(ast, r) : NULL;
+    flow_ast_t *probe = status == NMO_OK ? anchor_ast(ast, r) : NULL;
     nmo_flow_report_t bound = {0};
     if (status == NMO_OK)
         status =
@@ -805,22 +945,17 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, flow_region_item_t
         flow_error(r, status, "%s", bound.detail);
     if (status == NMO_OK && v->active)
         status = check_native_array_peers(w, &v->plan, v->structure, r);
+    if (status == NMO_OK)
+        status = flow_storage_bind(w, v->structure, v->plan.link_file_id, r);
     if (status == NMO_OK) {
         flow_structure_t *s = v->structure;
-        status = flow_storage_bind(w, s, v->plan.link_file_id, r);
-        if (status != NMO_OK) {
-            yyjson_mut_doc_free(probe);
-            yyjson_mut_doc_free(ast);
-            return status;
-        }
         free(v->plan.graph_in);
         v->plan.graph_in = strdup(s->roles[s->in].name);
         free(v->plan.graph_out);
         v->plan.graph_out = strdup(s->roles[s->out].name);
         v->plan.structure = s;
         flow_buffer_t key = {0};
-        yyjson_mut_val *root = yyjson_mut_arr_get(yyjson_mut_doc_get_root(ast), 0);
-        const char *overlay = str(root, "name"), *name = v->plan.graph_name;
+        const char *overlay = ast->roots[0]->name.text.data, *name = v->plan.graph_name;
         flow_printf(&key, "script:%u/overlay:%zu:%s/graph:%zu:%s", v->plan.root_file_id,
                     strlen(overlay), overlay, strlen(name), name);
         char actual[65];
@@ -832,18 +967,14 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, flow_region_item_t
             memcpy(v->key, actual, 65);
         flow_sha256(v->source, strlen(v->source), v->plan.region.after_sha256);
     }
-    yyjson_mut_doc_free(probe);
-    yyjson_mut_doc_free(ast);
+    flow_ast_destroy(probe);
+    flow_ast_destroy(ast);
     return status;
 }
 static nmo_status_t seed_roles(nmo_context_t *ctx, flow_region_item_t *item, nmo_flow_report_t *r)
 {
     flow_structure_t expected = {.ctx = ctx};
-    yyjson_mut_doc *ast = flow_source_parse(item->seed_source, strlen(item->seed_source), r);
-    if (!ast)
-        return NMO_ERR_INVALID_ARGUMENT;
-    nmo_status_t status = build(&expected, ast, r);
-    yyjson_mut_doc_free(ast);
+    nmo_status_t status = build_source(&expected, item->seed_source, r);
     if (status == NMO_OK && expected.count != 10)
         status = fail(r, "v2 seed does not describe ten bridge roles");
     if (status == NMO_OK && !item->structure) {
@@ -924,11 +1055,14 @@ nmo_status_t flow_structure_prepare(nmo_workspace_t *w, const char *sha, flow_ca
     for (size_t i = 0; i < c->count && status == NMO_OK; ++i) {
         flow_region_item_t *v = &c->items[i];
         if (c->protocol == 3) {
-            yyjson_mut_doc *source = flow_source_parse(v->source, strlen(v->source), r);
-            bool valid = source != NULL;
+            flow_ast_t *source = flow_region_parse(v->source, r);
             bool native = source && flow_source_uses_native(source);
-            yyjson_mut_doc_free(source);
-            if (!valid || native) {
+            flow_ast_destroy(source);
+            if (!source) {
+                status = NMO_ERR_INVALID_ARGUMENT;
+                break;
+            }
+            if (native) {
                 status = fail(r, "v3 profile does not authorize native parameter structure");
                 break;
             }
@@ -1517,7 +1651,7 @@ static nmo_status_t graph_body(nmo_arena_t *arena, const flow_structure_t *s, in
         }
     return NMO_OK;
 }
-nmo_status_t flow_structure_create_script(nmo_behavior_execution_t *e, yyjson_mut_val *decl,
+nmo_status_t flow_structure_create_script(nmo_behavior_execution_t *e, const flow_ast_root_t *decl,
                                           unsigned protocol, flow_plan_t *p, nmo_flow_report_t *r)
 {
     nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
@@ -1535,10 +1669,10 @@ nmo_status_t flow_structure_create_script(nmo_behavior_execution_t *e, yyjson_mu
     if (!s->value_arena)
         return NMO_ERR_NOMEM;
     size_t order = 0;
-    s->root = role(s, "graph", FLOW_ROLE_GRAPH, str(decl, "name"), -1, -1, -1, &order, r);
+    s->root = role(s, "graph", FLOW_ROLE_GRAPH, decl->name.text.data, -1, -1, -1, &order, r);
     if (s->root < 0)
         return NMO_ERR_NOMEM;
-    NMO_RETURN_IF_ERROR(graph(s, s->root, get(decl, "items"), &order, 0, r));
+    NMO_RETURN_IF_ERROR(graph(s, s->root, root_items(decl), &order, 0, r));
     if (protocol >= FLOW_NATIVE_RECEPTION_LEDGER)
         NMO_RETURN_IF_ERROR(flow_storage_seed_script_messages(tx, s));
     NMO_RETURN_IF_ERROR(apply_roles(tx, repo, 0, p, r));

@@ -20,18 +20,21 @@ nmo_status_t flow_read(const char *path, flow_buffer_t *b);
 nmo_status_t flow_read_limited(const char *path, flow_buffer_t *b, size_t limit);
 nmo_status_t flow_write(const char *path, const void *data, size_t size);
 uint32_t flow_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id);
-yyjson_mut_val *flow_bytes(yyjson_mut_doc *d, const void *data, size_t size);
-yyjson_mut_val *flow_guid(yyjson_mut_doc *d, nmo_guid_t guid);
-yyjson_mut_val *flow_chunk(yyjson_mut_doc *d, const nmo_chunk_t *chunk, unsigned depth);
 nmo_status_t flow_state_chunk(nmo_document_t *document, nmo_object_t *object, nmo_arena_t *arena,
                               const nmo_id_remap_t *remap, nmo_chunk_t **out_chunk);
 nmo_status_t flow_file_remap(nmo_document_t *document, nmo_arena_t *arena,
                              nmo_id_remap_t **out_remap);
 nmo_status_t flow_prepare_interfaces(nmo_object_repository_t *repo);
-yyjson_mut_doc *flow_source_parse(const char *source, size_t size, nmo_flow_report_t *report);
-nmo_status_t flow_source_print(yyjson_mut_doc *doc, char **out, size_t *size);
-yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
-                                  nmo_flow_report_t *report);
+/* The syntax tree of a source text; NULL with the reason reported. */
+flow_ast_t *flow_source_parse(const char *source, size_t size, nmo_flow_report_t *report);
+/* The syntax tree of a region's text as a ledger records it: the canonical
+ * text of an elaborated overlay, whose names may be scoped. */
+flow_ast_t *flow_region_parse(const char *text, nmo_flow_report_t *report);
+/* The canonical text of a tree. */
+nmo_status_t flow_source_print(const flow_ast_t *, char **out, size_t *size);
+/* The complete source a document decompiles to: one exact script per root. */
+flow_ast_t *flow_source_build(nmo_workspace_t *workspace, const char *sha,
+                              nmo_flow_report_t *report);
 typedef enum flow_edit_kind { FLOW_KEEP, FLOW_VALUE, FLOW_BRIDGE } flow_edit_kind_t;
 struct flow_structure;
 typedef struct flow_plan {
@@ -50,14 +53,14 @@ typedef struct flow_plan {
     nmo_flow_schedule_report_t schedule;
     nmo_flow_region_report_t region;
 } flow_plan_t;
-nmo_status_t flow_plan_build(nmo_workspace_t *workspace, const char *sha, yyjson_mut_doc *ast,
+nmo_status_t flow_plan_build(nmo_workspace_t *workspace, const char *sha, const flow_ast_t *ast,
                              flow_plan_t *plan, nmo_flow_report_t *report);
-nmo_status_t flow_plan_structure(nmo_workspace_t *, const char *, yyjson_mut_doc *, flow_plan_t *,
+nmo_status_t flow_plan_structure(nmo_workspace_t *, const char *, const flow_ast_t *, flow_plan_t *,
                                  nmo_flow_report_t *);
 nmo_status_t flow_region_fingerprint(nmo_workspace_t *, flow_plan_t *);
 bool flow_new_bridge_valid(nmo_object_repository_t *, const flow_plan_t *);
 nmo_status_t flow_require_isolated_context(nmo_context_t *, nmo_flow_report_t *);
-nmo_status_t flow_complete_plan(nmo_workspace_t *workspace, const char *sha, yyjson_mut_doc *ast,
+nmo_status_t flow_complete_plan(nmo_workspace_t *workspace, const char *sha, const flow_ast_t *ast,
                                 flow_plan_t *plan, nmo_flow_report_t *report);
 nmo_status_t flow_plan_apply(nmo_behavior_execution_t *execution, flow_plan_t *plan,
                              nmo_flow_report_t *report);

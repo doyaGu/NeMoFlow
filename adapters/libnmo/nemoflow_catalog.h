@@ -30,8 +30,11 @@ nmo_status_t flow_catalog_validate(nmo_context_t *, const flow_group_t *, nmo_fl
 nmo_status_t flow_catalog_compile(nmo_context_t *, const char *, const char *, const char *,
                                   const nmo_flow_compile_options_t *, nmo_flow_report_t *,
                                   flow_artifact_hook_t, void *, const struct flow_patch *);
-nmo_status_t flow_validate_read_ref(nmo_workspace_t *, uint32_t, const char *, yyjson_mut_val *,
-                                    yyjson_mut_val *, nmo_flow_report_t *);
+/* Check a reference of an overlay that no region claims: it must name a
+ * direct child of the script of the kind it declares. */
+nmo_status_t flow_validate_read_ref(nmo_workspace_t *, uint32_t owner, const char *sha,
+                                    const flow_ast_root_t *overlay, const flow_ast_item_t *ref,
+                                    nmo_flow_report_t *);
 bool flow_catalog_dispatch(const char *, const char *, const char *);
 nmo_status_t flow_region_v1_import(nmo_context_t *, const flow_group_t *, char **,
                                    nmo_flow_report_t *);

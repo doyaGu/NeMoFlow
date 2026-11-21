@@ -79,7 +79,7 @@ nmo_status_t flow_sources_open(flow_sources_t *s, const char *path, const flow_b
         return NMO_ERR_INVALID_ARGUMENT;
     }
     flow_sha256(bytes->data, bytes->size, entry->sha);
-    if (!flow_source_has_imports(entry->ast))
+    if (!flow_ast_has_imports(entry->tree))
         return NMO_OK;
     entry->path = nmo_platform_canonical_path(path);
     if (!entry->path || !regular_library(entry->path))

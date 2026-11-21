@@ -59,7 +59,7 @@ nmo_status_t flow_native_type(nmo_context_t *ctx, const char *name, nmo_guid_t *
 }
 /* Values use canonical buffers. Object references currently admit null only;
  * manager and custom SaveLoad storage are rejected before transaction creation. */
-nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_val *value,
+nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, const flow_ast_expr_t *value,
                                const char *def, nmo_flow_report_t *r)
 {
     const nmo_type_descriptor_t *t =
@@ -78,7 +78,7 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
         return fail(r,
                     "manager-backed values require an explicit existing-manager binding profile");
     if (t->category & NMO_TYPE_CATEGORY_OBJECT_REF) {
-        if ((value && !yyjson_mut_is_null(value)) ||
+        if ((value && !flow_literal_is(value, FLOW_VALUE_NONE)) ||
             (def && def[0] && strcmp(def, "NULL") && strcmp(def, "0")))
             return fail(r, "object storage currently requires none; external references need an "
                            "ownership contract");
@@ -88,7 +88,7 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
     if (t->category & (NMO_TYPE_CATEGORY_POINTER | NMO_TYPE_CATEGORY_ARRAY) || t->size > 4096)
         return fail(r, "custom pointer/array storage is outside the structural value profile");
     bool string = nmo_guid_equals(v->type, CKPGUID_STRING);
-    const char *text = yyjson_mut_get_str(value);
+    const char *text = flow_literal_text(value, FLOW_VALUE_STRING);
     if (string) {
         if (value && !text)
             return fail(r, "str storage requires a string literal");
@@ -109,7 +109,7 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
     v->bytes = calloc(1, t->size);
     if (!v->bytes)
         return NMO_ERR_NOMEM;
-    const char *hex = yyjson_mut_get_str(yyjson_mut_obj_get(value, "$bytes"));
+    const char *hex = flow_literal_text(value, FLOW_VALUE_BYTES);
     if (hex) {
         if (strlen(hex) != t->size * 2)
             return fail(r, "buffer literal does not match the exact type width");
@@ -124,9 +124,9 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
     if (nmo_guid_equals(v->type, CKPGUID_BOOL)) {
         uint32_t x = 0;
         if (value) {
-            if (!yyjson_mut_is_bool(value))
+            if (!flow_literal_is(value, FLOW_VALUE_BOOL))
                 return fail(r, "bool storage requires true/false");
-            x = yyjson_mut_get_bool(value);
+            x = value->as.value->as.boolean;
         } else if (def && def[0]) {
             if (!eq(def, "TRUE") && !eq(def, "FALSE") && !eq(def, "true") && !eq(def, "false") &&
                 !eq(def, "0") && !eq(def, "1"))
@@ -140,10 +140,12 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
         (t->category & (NMO_TYPE_CATEGORY_ENUM | NMO_TYPE_CATEGORY_FLAGS))) {
         int64_t x = 0;
         if (value) {
-            if (!yyjson_mut_is_int(value) ||
-                (yyjson_mut_is_uint(value) && yyjson_mut_get_uint(value) > INT32_MAX))
+            uint64_t written;
+            if (!flow_literal_integer(value) ||
+                (flow_literal_unsigned(value, &written) && written > INT32_MAX))
                 return fail(r, "integer storage requires an int32 value");
-            x = yyjson_mut_get_sint(value);
+            x = flow_literal_unsigned(value, &written) ? (int64_t)written
+                                                       : value->as.value->as.signed_integer;
         } else if (def && def[0]) {
             char *end;
             errno = 0;
@@ -163,8 +165,8 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
                     nmo_guid_equals(v->type, CKPGUID_PERCENTAGE);
     if (floating) {
         double x = 0;
-        if (value && yyjson_mut_is_num(value))
-            x = yyjson_mut_get_num(value);
+        if (flow_literal_number(value, &x))
+            ;
         else if (text || (def && def[0])) {
             char *end;
             errno = 0;
@@ -187,35 +189,118 @@ nmo_status_t flow_native_value(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_va
         return fail(r, "this buffer type requires an exact bytes literal");
     return NMO_OK;
 }
-static yyjson_mut_val *port(yyjson_mut_doc *d, const char *kind, const char *name, const char *type)
+/* ---- Default ports ----------------------------------------------------- */
+
+typedef struct ports {
+    flow_arena_t *arena;
+    flow_ast_items_t items;
+    bool failed;
+} ports_t;
+
+static flow_ast_name_t label(ports_t *p, const char *text)
 {
-    yyjson_mut_val *p = yyjson_mut_obj(d);
-    yyjson_mut_obj_add_str(d, p, "kind", kind);
-    yyjson_mut_obj_add_strcpy(d, p, "name", name);
-    if (type)
-        yyjson_mut_obj_add_strcpy(d, p, "type", type);
-    return p;
+    flow_ast_name_t name = {.text = flow_arena_text(p->arena, text, strlen(text))};
+    p->failed |= !name.text.data;
+    return name;
 }
-yyjson_mut_val *flow_native_body(nmo_context_t *ctx, yyjson_mut_doc *d,
-                                 const nmo_behavior_proto_t *p, nmo_flow_report_t *r)
+static flow_ast_expr_t *literal(ports_t *p, flow_ast_value_t value)
 {
-    yyjson_mut_val *body = yyjson_mut_arr(d);
+    flow_ast_expr_t *e = flow_arena_alloc(p->arena, sizeof(*e));
+    flow_ast_value_t *v = flow_arena_alloc(p->arena, sizeof(*v));
+    if (!e || !v) {
+        p->failed = true;
+        return NULL;
+    }
+    *v = value;
+    e->kind = FLOW_EXPR_VALUE;
+    e->as.value = v;
+    return e;
+}
+/* A bytes literal: lower-case hexadecimal digits. */
+static flow_ast_expr_t *bytes_literal(ports_t *p, const uint8_t *data, size_t size)
+{
+    static const char digits[] = "0123456789abcdef";
+    char *hex = malloc(size * 2 + 1);
+    if (!hex) {
+        p->failed = true;
+        return NULL;
+    }
+    for (size_t i = 0; i < size; i++) {
+        hex[i * 2] = digits[data[i] >> 4];
+        hex[i * 2 + 1] = digits[data[i] & 15];
+    }
+    flow_ast_value_t value = {.kind = FLOW_VALUE_BYTES,
+                              .as.text = flow_arena_text(p->arena, hex, size * 2)};
+    free(hex);
+    p->failed |= !value.as.text.data;
+    return literal(p, value);
+}
+/* name(argument) */
+static flow_ast_expr_t *constructor(ports_t *p, const char *name, flow_ast_expr_t *argument)
+{
+    flow_ast_expr_t *e = flow_arena_alloc(p->arena, sizeof(*e));
+    flow_ast_postfix_t *call = flow_arena_alloc(p->arena, sizeof(*call));
+    flow_ast_argument_t *item = flow_arena_alloc(p->arena, sizeof(*item));
+    if (!e || !call || !item) {
+        p->failed = true;
+        return NULL;
+    }
+    item->value = argument;
+    call->kind = FLOW_POSTFIX_CALL;
+    call->as.call = (flow_ast_arguments_t){item, 1};
+    e->kind = FLOW_EXPR_PATH;
+    e->as.path.name = label(p, name);
+    e->as.path.postfix = call;
+    e->as.path.count = 1;
+    return e;
+}
+static flow_ast_item_t *port(ports_t *p, flow_port_kind_t lane, const char *name, const char *type)
+{
+    flow_ast_item_t *item = flow_arena_alloc(p->arena, sizeof(*item));
+    flow_ast_item_t **grown = NULL;
+    if (item && !(p->items.count & (p->items.count - 1))) {
+        grown = flow_arena_alloc(p->arena,
+                                 (p->items.count ? p->items.count * 2 : 1) * sizeof(*grown));
+        if (grown && p->items.count)
+            memcpy(grown, p->items.data, p->items.count * sizeof(*grown));
+        if (grown)
+            p->items.data = grown;
+        else
+            item = NULL;
+    }
+    if (!item) {
+        p->failed = true;
+        return NULL;
+    }
+    item->kind = FLOW_ITEM_PORT;
+    item->as.port.lane = lane;
+    item->as.port.name = label(p, name);
+    item->as.port.pulse = type == NULL;
+    if (type)
+        item->as.port.type = label(p, type);
+    p->items.data[p->items.count++] = item;
+    return item;
+}
+
+nmo_status_t flow_native_ports(nmo_context_t *ctx, const nmo_behavior_proto_t *p,
+                               flow_arena_t *arena, flow_ast_items_t *out, nmo_flow_report_t *r)
+{
+    ports_t body = {.arena = arena};
+    *out = (flow_ast_items_t){0};
     if (p->behavior_flags & CKBEHAVIOR_TARGETABLE) {
         nmo_guid_t type;
         uint32_t cid = p->compatible_class_id ? p->compatible_class_id : NMO_CID_BEOBJECT;
         if (nmo_type_registry_class_id_to_guid(nmo_context_get_type_registry(ctx), cid, &type) !=
-            NMO_OK) {
-            fail(r, "native target class has no registered parameter type");
-            return NULL;
-        }
+            NMO_OK)
+            return fail(r, "native target class has no registered parameter type");
         const char *name = nmo_type_registry_guid_to_name(nmo_context_get_type_registry(ctx), type);
-        yyjson_mut_arr_append(body, port(d, "target", "Target", name));
+        port(&body, FLOW_PORT_TARGET, "Target", name);
     }
 
     for (uint32_t i = 0; i < p->input_count; i++)
-        yyjson_mut_arr_append(body, port(d, "in", p->inputs[i], NULL));
+        port(&body, FLOW_PORT_IN, p->inputs[i], NULL);
     for (uint32_t i = 0; i < p->output_count; i++)
-        yyjson_mut_arr_append(body, port(d, "out", p->outputs[i], NULL));
+        port(&body, FLOW_PORT_OUT, p->outputs[i], NULL);
     uint32_t li = 0, si = 0, total = p->local_param_count + p->setting_count;
     for (uint32_t lane = 0; lane < 3; lane++)
         for (uint32_t i = 0; i < (lane == 0   ? p->input_param_count
@@ -231,81 +316,84 @@ yyjson_mut_val *flow_native_body(nmo_context_t *ctx, yyjson_mut_doc *d,
                                                                 : &p->local_params[li++];
             const char *type =
                 nmo_type_registry_guid_to_name(nmo_context_get_type_registry(ctx), desc->type_guid);
-            if (!type) {
-                fail(r, "catalog parameter type has no stable name");
-                return NULL;
-            }
-            yyjson_mut_val *q = port(d,
-                                     lane == 0   ? "in"
-                                     : lane == 1 ? "out"
-                                     : setting   ? "setting"
-                                                 : "local",
-                                     desc->name, type);
-            if (lane != 0 || desc->default_value) {
+            if (!type)
+                return fail(r, "catalog parameter type has no stable name");
+            flow_ast_item_t *q = port(&body,
+                                      lane == 0   ? FLOW_PORT_IN
+                                      : lane == 1 ? FLOW_PORT_OUT
+                                      : setting   ? FLOW_PORT_SETTING
+                                                  : FLOW_PORT_LOCAL,
+                                      desc->name, type);
+            if (q && (lane != 0 || desc->default_value)) {
                 flow_role_t v = {.type = desc->type_guid};
                 nmo_status_t rc = flow_native_value(ctx, &v, NULL, desc->default_value, r);
                 if (rc != NMO_OK) {
                     free(v.bytes);
                     free(v.symbol);
-                    return NULL;
+                    return rc;
                 }
-                yyjson_mut_val *value =
-                    v.object_value ? yyjson_mut_null(d) : flow_bytes(d, v.bytes, v.byte_count);
+                flow_ast_expr_t *value =
+                    v.object_value ? literal(&body, (flow_ast_value_t){.kind = FLOW_VALUE_NONE})
+                                   : bytes_literal(&body, v.bytes, v.byte_count);
                 if (v.extended && v.storage_mode == CKPARAM_MODE_MANAGER) {
-                    value = yyjson_mut_obj(d);
-                    yyjson_mut_val *args = yyjson_mut_arr(d);
-                    yyjson_mut_obj_add_str(d, value, "name",
-                                           nmo_guid_equals(v.type, CKPGUID_MESSAGE) ? "message"
-                                                                                    : "attribute");
-                    yyjson_mut_obj_add_val(d, value, "args", args);
-                    yyjson_mut_arr_append(args, v.symbol ? yyjson_mut_strcpy(d, v.symbol)
-                                                         : yyjson_mut_uint(d, v.manager_index));
+                    flow_ast_value_t slot = {.kind = FLOW_VALUE_UNSIGNED,
+                                             .as.unsigned_integer = v.manager_index};
+                    if (v.symbol)
+                        slot = (flow_ast_value_t){.kind = FLOW_VALUE_STRING,
+                                                  .as.text = label(&body, v.symbol).text};
+                    value = constructor(&body,
+                                        nmo_guid_equals(v.type, CKPGUID_MESSAGE) ? "message"
+                                                                                 : "attribute",
+                                        literal(&body, slot));
                 }
                 /* Strings have text syntax; all fixed-width defaults freeze exact bytes. */
                 if (nmo_guid_equals(v.type, CKPGUID_STRING))
-                    value = yyjson_mut_strcpy(d, (char *)v.bytes);
-                yyjson_mut_obj_add_val(d, q, "value", value);
+                    value = literal(&body,
+                                    (flow_ast_value_t){.kind = FLOW_VALUE_STRING,
+                                                       .as.text = label(&body, (char *)v.bytes).text});
+                q->as.port.value = value;
                 free(v.bytes);
                 free(v.symbol);
             }
-            yyjson_mut_arr_append(body, q);
         }
-    return body;
+    if (body.failed)
+        return NMO_ERR_NOMEM;
+    *out = body.items;
+    return NMO_OK;
 }
-bool flow_source_uses_native(yyjson_mut_doc *doc)
+
+/* Anything beyond pulse ports and Nop relays is native parameter structure. */
+typedef struct templates {
+    const flow_ast_t *tree;
+} templates_t;
+static bool native_item(const flow_ast_item_t *v, void *user)
 {
-    const char *modules[64];
-    size_t module_count = 0, i0, n0;
-    yyjson_mut_val *root;
-    yyjson_mut_arr_foreach(
-        yyjson_mut_doc_get_root(doc), i0, n0,
-        root) if (eq(yyjson_mut_get_str(yyjson_mut_obj_get(root, "kind")), "module") &&
-                  module_count < 64) modules[module_count++] =
-        yyjson_mut_get_str(yyjson_mut_obj_get(root, "name"));
-    yyjson_mut_val *stack[8192];
-    size_t n = 1;
-    stack[0] = yyjson_mut_doc_get_root(doc);
-    while (n) {
-        yyjson_mut_val *v, *a = stack[--n];
-        size_t i, m;
-        yyjson_mut_arr_foreach(a, i, m, v)
-        {
-            const char *k = yyjson_mut_get_str(yyjson_mut_obj_get(v, "kind"));
-            const char *proto = yyjson_mut_get_str(yyjson_mut_obj_get(v, "prototype"));
-            bool templ = false;
-            for (size_t j = 0; j < module_count; j++)
-                if (eq(proto, modules[j]))
-                    templ = true;
-            if (eq(k, "local") || eq(k, "setting") || eq(k, "target") ||
-                ((eq(k, "in") || eq(k, "out")) && yyjson_mut_obj_get(v, "type")) ||
-                (eq(k, "node") && !templ && !eq(proto, "Nop")))
-                return true;
-            if (yyjson_mut_obj_get(v, "items")) {
-                if (n == 8192)
-                    return true;
-                stack[n++] = yyjson_mut_obj_get(v, "items");
-            }
-        }
+    const templates_t *templates = user;
+    if (v->kind == FLOW_ITEM_PORT)
+        return !v->as.port.pulse ||
+               (v->as.port.lane != FLOW_PORT_IN && v->as.port.lane != FLOW_PORT_OUT);
+    if (v->kind != FLOW_ITEM_NODE)
+        return false;
+    if (!v->as.node.type.count)
+        return true;
+    flow_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
+    if (leaf.size == 3 && !memcmp(leaf.data, "Nop", 3))
+        return false;
+    /* An instance of a module of this source is not a native node. */
+    for (size_t i = 0; i < templates->tree->root_count; i++) {
+        const flow_ast_root_t *root = templates->tree->roots[i];
+        if (root->kind == FLOW_ROOT_MODULE && root->name.text.size == leaf.size &&
+            !memcmp(root->name.text.data, leaf.data, leaf.size))
+            return false;
     }
+    return true;
+}
+bool flow_source_uses_native(const flow_ast_t *tree)
+{
+    const flow_ast_search_t search = {.item = native_item, .user = &(templates_t){tree}};
+    flow_ast_items_t items;
+    for (size_t i = 0; i < tree->root_count; i++)
+        if (flow_ast_root_children(tree->roots[i], &items) && flow_ast_search_items(&search, items))
+            return true;
     return false;
 }

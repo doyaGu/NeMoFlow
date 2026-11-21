@@ -70,7 +70,7 @@ nmo_status_t flow_structure_prepare(nmo_workspace_t *, const char *, flow_catalo
 size_t flow_structure_count(const flow_region_item_t *);
 bool flow_structure_valid(nmo_object_repository_t *, const flow_plan_t *);
 nmo_status_t flow_structure_apply(nmo_behavior_execution_t *, flow_plan_t *, nmo_flow_report_t *);
-nmo_status_t flow_structure_create_script(nmo_behavior_execution_t *, yyjson_mut_val *,
+nmo_status_t flow_structure_create_script(nmo_behavior_execution_t *, const flow_ast_root_t *,
                                           unsigned, flow_plan_t *, nmo_flow_report_t *);
 nmo_status_t flow_native_budget(const flow_structure_t *, nmo_flow_schedule_report_t *,
                               nmo_flow_report_t *);

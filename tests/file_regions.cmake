@@ -1,0 +1,425 @@
+# Managed regions through the command line: overlays compiled onto a small
+# base, then compiled again on top of their own result.
+file(REMOVE_RECURSE "${SCRATCH}")
+file(MAKE_DIRECTORY "${SCRATCH}")
+unset(ENV{NMO_DATA_DIR})
+
+# Run the CLI in the scratch directory and require its exit status. A third
+# argument is a pattern its output has to match.
+function(run code)
+    set(arguments ${ARGN})
+    list(FIND arguments MATCHES at)
+    set(pattern "")
+    if(NOT at EQUAL -1)
+        math(EXPR next "${at} + 1")
+        list(GET arguments ${next} pattern)
+        list(SUBLIST arguments 0 ${at} arguments)
+    endif()
+    execute_process(COMMAND "${CLI}" ${arguments} WORKING_DIRECTORY "${SCRATCH}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL code)
+        message(SEND_ERROR "nemoflow ${arguments}: expected ${code}, got ${result}\n${output}${error}")
+    endif()
+    if(pattern AND NOT "${output}${error}" MATCHES "${pattern}")
+        message(SEND_ERROR "nemoflow ${arguments}: expected '${pattern}'\n${output}${error}")
+    endif()
+endfunction()
+function(managed code source base output)
+    run(${code} compile ${source} ${base} -o ${output} --managed ${ARGN})
+endfunction()
+function(same_file a b)
+    file(SHA256 "${SCRATCH}/${a}" left)
+    file(SHA256 "${SCRATCH}/${b}" right)
+    if(NOT left STREQUAL right)
+        message(SEND_ERROR "${a} and ${b} differ")
+    endif()
+endfunction()
+# The ledger of a managed graph: its kind and, per region, its name and state.
+# The text of each region is left in region_<its name as an identifier>.
+function(ledger graph kind)
+    file(READ "${SCRATCH}/${graph}.flow-map.json" map)
+    string(JSON actual GET "${map}" kind)
+    if(NOT actual STREQUAL kind)
+        message(SEND_ERROR "${graph}: expected a ${kind} ledger, got ${actual}")
+    endif()
+    # A single-bridge ledger holds its one region without a list.
+    string(JSON count ERROR_VARIABLE none LENGTH "${map}" regions)
+    set(regions "")
+    if(NOT none AND count GREATER 0)
+        math(EXPR last "${count} - 1")
+        foreach(i RANGE ${last})
+            string(JSON name GET "${map}" regions ${i} name)
+            string(JSON state GET "${map}" regions ${i} state)
+            string(JSON text GET "${map}" regions ${i} region_source)
+            list(APPEND regions "${name}=${state}")
+            string(MAKE_C_IDENTIFIER "${name}" id)
+            set(region_${id} "${text}" PARENT_SCOPE)
+        endforeach()
+    endif()
+    # The ledger orders regions by their keys, not by where they are written.
+    set(expected ${ARGN})
+    list(SORT regions)
+    list(SORT expected)
+    if(NOT "${regions}" STREQUAL "${expected}")
+        message(SEND_ERROR "${graph}: expected regions '${expected}', got '${regions}'")
+    endif()
+endfunction()
+
+# Two relays, each feeding a graph: two edges an overlay can replace.
+file(WRITE "${SCRATCH}/base.nmf" [=[
+complete script Main on none {
+    in Start: pulse;
+    node Source: Nop exact { in In: pulse; out Out: pulse; }
+    graph Target {
+        in In: pulse; out Out: pulse;
+        node inner: Nop exact { in In: pulse; out Out: pulse; }
+        connect In -> inner.in[0]; connect inner.out[0] -> Out;
+    }
+    node Source2: Nop exact { in In: pulse; out Out: pulse; }
+    graph Target2 {
+        in In: pulse; out Out: pulse;
+        node inner: Nop exact { in In: pulse; out Out: pulse; }
+        connect In -> inner.in[0]; connect inner.out[0] -> Out;
+    }
+    connect Start -> Source.in[0]; connect Source.out[0] -> Target.in[0];
+    connect Start -> Source2.in[0]; connect Source2.out[0] -> Target2.in[0];
+}
+]=])
+run(0 compile --new base.nmf -o base.nms)
+
+set(first [=[
+    ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+]=])
+set(first_wires "    connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];\n")
+set(relay [=[
+    graph bridge {
+        in Activate: pulse; out Done: pulse;
+        node relay: Nop exact { in In: pulse; out Out: pulse; }
+        connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+    }
+]=])
+# The second region names its boundary ports by label.
+set(second [=[
+    ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
+    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
+    graph bridge2 {
+        in Activate: pulse; out Done: pulse;
+        node a: Nop exact { in In: pulse; out Out: pulse; }
+        node b: Nop exact { in In: pulse; out Out: pulse; }
+        connect Activate -> a.in[0]; connect a.out[0] -> b.in[0]; connect b.out[0] -> Done;
+    }
+    connect src2.out[0] -> bridge2.in["Activate"]; connect bridge2.out["Done"] -> dst2.in[0];
+]=])
+set(SCRIPT Main)
+function(overlay file body)
+    file(WRITE "${SCRATCH}/${file}" "${HEAD}overlay Edit on script(\"${SCRIPT}\") {\n${body}}\n")
+endfunction()
+
+# ---- One bridge: the single-region ledger --------------------------------
+overlay(bridge.nmf "${first}${relay}${first_wires}")
+string(REPLACE "relay" "hop" renamed "${relay}")
+string(REPLACE "Activate" "Go" renamed "${renamed}")
+overlay(renamed.nmf "${first}${renamed}${first_wires}")
+overlay(empty.nmf "")
+managed(0 bridge.nmf base.nms one.nms MATCHES "region created")
+ledger(one.nms bridge.v1)
+run(0 check bridge.nmf base.nms)
+run(0 check bridge.nmf base.nms --managed)
+run(0 compile bridge.nmf base.nms -o plain.nms MATCHES "1 changed, 10 created, 1 deleted")
+same_file(one.nms plain.nms)
+managed(0 bridge.nmf one.nms again.nms MATCHES "region reused")
+same_file(one.nms again.nms)
+managed(0 empty.nmf one.nms kept.nms MATCHES "region reused")
+same_file(one.nms kept.nms)
+# New labels are an update of the same region, not a new one.
+managed(0 renamed.nmf one.nms labels.nms MATCHES "region reused.*Delta: 2 changed, 0 created, 0 deleted")
+run(2 compare one.nms labels.nms MATCHES "E_FLOW_ORACLE")
+run(0 decompile labels.nms -o labels.nmf)
+run(0 check labels.nmf labels.nms)
+run(0 recover one.nms --dry-run)
+managed(0 bridge.nmf base.nms dry.nms --dry-run)
+if(EXISTS "${SCRATCH}/dry.nms")
+    message(SEND_ERROR "A dry run wrote its output")
+endif()
+managed(0 bridge.nmf base.nms patched.nms --emit-patch bridge.patch.json)
+run(0 apply-patch bridge.patch.json base.nms -o replayed.nms MATCHES "patch replay matched")
+same_file(patched.nms replayed.nms)
+
+# What a bridge may not be, and what its references must name.
+set(shape "supported overlay is one exact zero-delay edge")
+function(malformed file from to)
+    file(READ "${SCRATCH}/bridge.nmf" text)
+    string(FIND "${text}" "${from}" at)
+    if(at EQUAL -1)
+        message(SEND_ERROR "bridge.nmf has no ${from}")
+    endif()
+    string(REPLACE "${from}" "${to}" text "${text}")
+    file(WRITE "${SCRATCH}/${file}" "${text}")
+endfunction()
+malformed(delayed.nmf "delay: 0, current_delay: 0" "delay: 1, current_delay: 0")
+run(2 compile delayed.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(lingering.nmf "delay: 0, current_delay: 0" "delay: 0, current_delay: 1")
+run(2 compile lingering.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(second-input.nmf "bridge.in[0]" "bridge.in[1]")
+run(2 compile second-input.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(other-source.nmf "connect src.out[0] -> bridge" "connect src.in[0] -> bridge")
+run(2 compile other-source.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(other-removed.nmf "delete old;" "delete src;")
+run(2 compile other-removed.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(typed-relay.nmf "node relay: Nop exact" "node relay: Identity exact")
+run(2 compile typed-relay.nmf base.nms -o no.nms MATCHES "${shape}")
+# The edge has to exist: Source has one output.
+file(READ "${SCRATCH}/bridge.nmf" text)
+string(REPLACE "src.out[0]" "src.out[1]" text "${text}")
+file(WRITE "${SCRATCH}/no-port.nmf" "${text}")
+run(2 compile no-port.nmf base.nms -o no.nms MATCHES "E_FLOW_BINDING: control port selector must be unique")
+run(2 compile --new bridge.nmf -o no.nms MATCHES "E_FLOW_NEW: --new requires a complete script")
+string(REPLACE "node<Nop>" "node<bb.Nop>" foreign "${first}")
+overlay(foreign.nmf "${foreign}${relay}${first_wires}")
+managed(2 foreign.nmf base.nms no.nms MATCHES "E_FLOW_TYPE_NAMESPACE: namespace 'bb'")
+string(REPLACE "\"Source\"" "\"Nowhere\"" missing "${first}")
+overlay(missing.nmf "${missing}${relay}${first_wires}")
+managed(2 missing.nmf base.nms no.nms MATCHES "E_FLOW_BINDING: unique direct-child ref required")
+run(2 compile missing.nmf base.nms -o no.nms MATCHES "E_FLOW_BINDING")
+string(REPLACE "bridge {" "loose {" loose "${relay}")
+overlay(loose.nmf "${first}${relay}${first_wires}${loose}")
+managed(2 loose.nmf base.nms no.nms MATCHES "region requires explicit boundary connections")
+set(HEAD "@[base_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"]\n")
+overlay(stale.nmf "${first}${relay}${first_wires}")
+unset(HEAD)
+managed(2 stale.nmf base.nms no.nms MATCHES "E_FLOW_PRECONDITION")
+# A reference no region uses is only checked.
+set(watch "    ref watch: node<Nop> = path(\"Source2\"); ref far: graph = path(\"Target2\");\n")
+overlay(watching.nmf "${first}${relay}${first_wires}${watch}")
+managed(0 watching.nmf base.nms watching.nms MATCHES "region created")
+
+# ---- Several regions: the structural ledger ------------------------------
+overlay(two.nmf "${first}${relay}${first_wires}${second}")
+overlay(drop.nmf "    delete region \"bridge2\";\n")
+overlay(stray.nmf "    delete region \"nothing\";\n")
+managed(0 two.nmf base.nms two.nms MATCHES "region created")
+ledger(two.nms regions.v3 bridge=active bridge2=active)
+managed(0 two.nmf two.nms two-again.nms MATCHES "region reused")
+same_file(two.nms two-again.nms)
+managed(0 drop.nmf two.nms dropped.nms)
+ledger(dropped.nms regions.v3 bridge=active bridge2=deleted)
+managed(2 stray.nmf two.nms no.nms MATCHES "delete region does not name an owned region")
+# An overlay may assert the graph it is compiled onto; the ledger keeps the
+# original base, so the next generation still reads its own text.
+file(SHA256 "${SCRATCH}/two.nms" current)
+set(HEAD "@[base_sha256 = \"${current}\"]\n")
+overlay(asserting.nmf "${first}${relay}${first_wires}${second}")
+unset(HEAD)
+managed(0 asserting.nmf two.nms asserted.nms MATCHES "region reused")
+managed(0 two.nmf asserted.nms asserted-again.nms MATCHES "region reused")
+# A region is found by its boundary and by the edge it replaces.
+string(REPLACE "-> bridge2.in[\"Activate\"]" "-> bridge2.out[\"Done\"]" inverted "${second}")
+string(REPLACE "bridge2.out[\"Done\"] -> dst2" "bridge2.in[\"Activate\"] -> dst2" inverted "${inverted}")
+overlay(inverted.nmf "${first}${relay}${first_wires}${inverted}")
+managed(2 inverted.nmf base.nms no.nms MATCHES "region requires explicit boundary connections")
+string(REPLACE "edge(src2.out[0], dst2.in[0]," "edge(src2.out[0], dst.in[0]," elsewhere "${second}")
+overlay(elsewhere.nmf "${first}${relay}${first_wires}${elsewhere}")
+managed(2 elsewhere.nmf base.nms no.nms MATCHES "unbound region endpoint or consumed anchor")
+set(SCRIPT Nowhere)
+overlay(nowhere.nmf "${first}${relay}${first_wires}${second}")
+set(SCRIPT Main)
+managed(2 nowhere.nmf base.nms no.nms MATCHES "script selector is missing or ambiguous")
+managed(0 two.nmf dropped.nms restored.nms)
+ledger(restored.nms regions.v3 bridge=active bridge2=active)
+same_file(two.nms restored.nms)
+# A single-region ledger is taken over when a second region arrives.
+managed(0 two.nmf one.nms upgraded.nms)
+ledger(upgraded.nms regions.v3 bridge=active bridge2=active)
+run(2 compile two.nmf base.nms -o no.nms MATCHES "E_FLOW_CAPABILITY")
+managed(0 two.nmf base.nms two-patched.nms --emit-patch two.patch.json)
+run(0 apply-patch two.patch.json base.nms -o two-replayed.nms MATCHES "patch replay matched")
+same_file(two-patched.nms two-replayed.nms)
+run(0 decompile two.nms -o two-back.nmf)
+run(0 check two-back.nmf two.nms)
+
+# ---- Native nodes and stored values ---------------------------------------
+set(identity [=[
+    graph bridge {
+        in Activate: pulse; out Done: pulse;
+        node id: Identity;
+        connect Activate -> id.in[0]; connect id.out[0] -> Done;
+    }
+]=])
+overlay(native.nmf "${first}${identity}${first_wires}")
+managed(0 native.nmf base.nms native.nms)
+ledger(native.nms regions.v4 bridge=active)
+# The ledger records the node with the ports its prototype gives it.
+if(NOT region_bridge MATCHES "node id: Identity exact {")
+    message(SEND_ERROR "Expected the native node's ports in the region text:\n${region_bridge}")
+endif()
+managed(0 native.nmf native.nms native-again.nms MATCHES "region reused")
+same_file(native.nms native-again.nms)
+set(locals [=[
+    graph bridge {
+        in Activate: pulse; out Done: pulse;
+        local Note: String = "hi"; local Count: Integer = 3;
+        node relay: Nop exact { in In: pulse; out Out: pulse; }
+        connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+    }
+]=])
+overlay(stored.nmf "${first}${locals}${first_wires}")
+managed(0 stored.nmf base.nms stored-fresh.nms)
+ledger(stored-fresh.nms regions.v4 bridge=active)
+managed(0 stored.nmf native.nms stored.nms)
+ledger(stored.nms regions.v4 bridge=active)
+if(NOT region_bridge MATCHES "local Note: String = \"hi\";")
+    message(SEND_ERROR "Expected the stored value in the region text:\n${region_bridge}")
+endif()
+# Going back to a plain relay keeps the ledger the region has reached.
+managed(0 bridge.nmf stored.nms plain-again.nms)
+ledger(plain-again.nms regions.v4 bridge=active)
+
+# ---- A behavior inside a region --------------------------------------------
+set(HEAD [=[
+module Toggle() {
+    in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+    reg seen: bool = false;
+    lifecycle { start: Start; stop: Stop; }
+    on run(Run) { seen = !seen; BODY }
+}
+]=])
+set(instance [=[
+    graph bridge {
+        in Activate: pulse; out Done: pulse;
+        node toggle: Toggle();
+        connect Activate -> toggle.in["Start"]; connect Activate -> toggle.in["Run"];
+        connect toggle.out["Done"] -> Done;
+    }
+]=])
+set(module "${HEAD}")
+string(REPLACE "BODY" "if (seen) { emit Done; }" HEAD "${module}")
+overlay(toggle.nmf "${first}${instance}${first_wires}")
+string(REPLACE "BODY" "after wait(frames(2)) { emit Done; }" HEAD "${module}")
+overlay(timed.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 toggle.nmf base.nms toggle.nms MATCHES "Phase 2A")
+ledger(toggle.nms regions.v28 bridge=active)
+managed(0 toggle.nmf toggle.nms toggle-again.nms MATCHES "region reused")
+same_file(toggle.nms toggle-again.nms)
+# The lowered graph orders its nodes by priority, and the export says so.
+run(0 decompile toggle.nms -o toggle-back.nmf)
+file(READ "${SCRATCH}/toggle-back.nmf" lowered)
+if(NOT lowered MATCHES "\"priority\": 1[0-9],")
+    message(SEND_ERROR "Expected node priorities in the export of a lowered behavior")
+endif()
+run(0 check toggle-back.nmf toggle.nms)
+# A timer needs a later ledger, which the same region moves to.
+managed(0 timed.nmf toggle.nms timed.nms)
+ledger(timed.nms regions.v30 bridge=active)
+managed(0 timed.nmf base.nms timed-fresh.nms --emit-patch timed.patch.json)
+run(0 apply-patch timed.patch.json base.nms -o timed-replayed.nms MATCHES "patch replay matched")
+same_file(timed-fresh.nms timed-replayed.nms)
+
+# A state machine needs a later one still.
+string(REPLACE "reg seen: bool = false;" "" machine "${module}")
+string(REPLACE "on run(Run) { seen = !seen; BODY }" [=[fsm phase(initial: Off) {
+        state Off { on rise(Run) { goto On; } }
+        state On { on fall(Run) { emit Done; goto Off; } }
+    }]=] machine "${machine}")
+string(REPLACE "rise(Run)" "run(Run)" machine "${machine}")
+string(REPLACE "fall(Run)" "again(Run)" machine "${machine}")
+set(HEAD "${machine}")
+overlay(machine.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 machine.nmf base.nms machine.nms)
+ledger(machine.nms regions.v33 bridge=active)
+
+# ---- Generated regions ------------------------------------------------------
+# Their declarations carry scoped names, which only the ledger may hold.
+foreach(bound IN ITEMS 0 1 2)
+    file(WRITE "${SCRATCH}/routes${bound}.nmf" "
+const Sources = [\"Source\", \"Source2\"];
+const Targets = [\"Target\", \"Target2\"];
+module Relay() {
+    in Activate: pulse; out Done: pulse;
+    node relay: Nop exact { in In: pulse; out Out: pulse; }
+    connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+}
+overlay Edit on script(\"Main\") {
+    generate routes for i in 0 .. ${bound} {
+        ref src: node<Nop> = path(Sources[i]); ref dst: graph = path(Targets[i]);
+        ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+        node bridge: Relay();
+        connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];
+    }
+}
+")
+endforeach()
+managed(0 routes2.nmf base.nms routes.nms MATCHES "region created")
+ledger(routes.nms regions.v3 "routes[0].bridge=active" "routes[1].bridge=active")
+set(generated "${region_routes_1__bridge}")
+if(NOT generated MATCHES "ref \"routes\\[1\\]\\.src\": node<Nop> = path\\(\"Source2\"\\);")
+    message(SEND_ERROR "Expected scoped names in the region text:\n${generated}")
+endif()
+managed(0 routes2.nmf routes.nms routes-again.nms MATCHES "region reused")
+same_file(routes.nms routes-again.nms)
+# Shrinking the range removes the regions it no longer generates.
+managed(0 routes1.nmf routes.nms fewer.nms)
+ledger(fewer.nms regions.v3 "routes[0].bridge=active" "routes[1].bridge=deleted")
+managed(0 routes2.nmf fewer.nms regrown.nms)
+ledger(regrown.nms regions.v3 "routes[0].bridge=active" "routes[1].bridge=active")
+same_file(routes.nms regrown.nms)
+managed(0 routes0.nmf routes.nms none.nms)
+ledger(none.nms regions.v3 "routes[0].bridge=deleted" "routes[1].bridge=deleted")
+run(0 compare base.nms none.nms)
+# A source may not write such a name itself.
+overlay(scoped.nmf "${first}${relay}${first_wires}")
+file(READ "${SCRATCH}/scoped.nmf" text)
+string(REPLACE "graph bridge" "graph \"routes[0].bridge\"" text "${text}")
+file(WRITE "${SCRATCH}/scoped.nmf" "${text}")
+managed(2 scoped.nmf base.nms no.nms MATCHES "A declared name cannot contain")
+
+# ---- A complete source edits one stored value -------------------------------
+file(WRITE "${SCRATCH}/valued.nmf" [=[
+complete script Valued on none {
+    in Go: pulse; out Done: pulse;
+    local Count: Integer = 1; local On: Boolean = true;
+    node relay: Nop exact { in In: pulse; out Out: pulse; }
+    connect Go -> relay.in[0]; connect relay.out[0] -> Done;
+}
+]=])
+run(0 compile --new valued.nmf -o valued.nms)
+run(0 decompile valued.nms -o valued-back.nmf)
+run(0 check valued-back.nmf valued.nms MATCHES "base assertions matched")
+file(READ "${SCRATCH}/valued-back.nmf" exported)
+function(edited file from to)
+    string(FIND "${exported}" "${from}" at)
+    if(at EQUAL -1)
+        message(SEND_ERROR "The export has no ${from}")
+    endif()
+    string(LENGTH "${from}" length)
+    string(SUBSTRING "${exported}" 0 ${at} before)
+    math(EXPR rest "${at} + ${length}")
+    string(SUBSTRING "${exported}" ${rest} -1 after)
+    file(WRITE "${SCRATCH}/${file}" "${before}${to}${after}")
+endfunction()
+edited(seven.nmf "bytes\"01000000\"" "bytes\"07000000\"")
+run(0 check seven.nmf valued.nms MATCHES "1 changed, 0 created, 0 deleted")
+run(0 compile seven.nmf valued.nms -o seven.nms)
+run(0 decompile seven.nms -o seven-back.nmf)
+file(READ "${SCRATCH}/seven-back.nmf" after)
+if(NOT after MATCHES "bytes\"07000000\"" OR after STREQUAL exported)
+    message(SEND_ERROR "The edited value was not written")
+endif()
+# Everything else a complete source says asserts the base.
+edited(wide.nmf "bytes\"01000000\"" "bytes\"0100000000\"")
+run(2 check wide.nmf valued.nms MATCHES "one fixed int/bool Local buffer edit")
+edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
+run(2 check priority.nmf valued.nms
+    MATCHES "mismatch at source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
+edited(name.nmf "script_" "renamed_")
+run(2 check name.nmf valued.nms MATCHES "mismatch at source\\[0\\]\\.name")
+edited(extra-field.nmf "\"has_flags\": 1," "\"has_flags\": 1, \"extra\": 1,")
+run(2 check extra-field.nmf valued.nms MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data;")
+edited(other-field.nmf "\"has_flags\": 1," "\"had_flags\": 1,")
+run(2 check other-field.nmf valued.nms
+    MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+edited(missing-field.nmf "\"has_flags\": 1," "")
+run(2 check missing-field.nmf valued.nms
+    MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")

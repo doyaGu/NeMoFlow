@@ -20,13 +20,12 @@ add_library(nemoflow_core_objects OBJECT
     src/language/literal.c
     src/language/parser.c
     src/language/printer.c
-    src/language/ast_tree.c
-    src/language/tree.c
-    src/language/tree_checks.c
+    src/language/compare.c
+    src/language/features.c
+    src/language/source.c
     src/language/imports.c
     src/language/static.c
     src/language/elaborate.c
-    src/language/tree_ast.c
     src/behavior/check.c
     src/behavior/bounds.c
     src/behavior/world.c

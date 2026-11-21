@@ -232,69 +232,6 @@ uint32_t flow_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id)
     (void)nmo_object_repository_get_unresolved_ref_raw(repo, id, &raw);
     return raw;
 }
-yyjson_mut_val *flow_bytes(yyjson_mut_doc *d, const void *p, size_t n)
-{
-    if (n > (SIZE_MAX - 1) / 2 || (n && !p))
-        return NULL;
-    char *hex = malloc(n * 2 + 1);
-    if (!hex)
-        return NULL;
-    static const char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < n; i++) {
-        unsigned byte = ((const unsigned char *)p)[i];
-        hex[i * 2] = digits[byte >> 4];
-        hex[i * 2 + 1] = digits[byte & 15];
-    }
-    hex[n * 2] = 0;
-    yyjson_mut_val *v = yyjson_mut_obj(d);
-    bool ok = v && yyjson_mut_obj_add_strcpy(d, v, "$bytes", hex);
-    free(hex);
-    return ok ? v : NULL;
-}
-yyjson_mut_val *flow_guid(yyjson_mut_doc *d, nmo_guid_t g)
-{
-    char s[18];
-    snprintf(s, sizeof(s), "%08x-%08x", g.d1, g.d2);
-    yyjson_mut_val *v = yyjson_mut_obj(d);
-    return v && yyjson_mut_obj_add_strcpy(d, v, "$guid", s) ? v : NULL;
-}
-static yyjson_mut_val *words(yyjson_mut_doc *d, const nmo_chunk_array_t *a)
-{
-    yyjson_mut_val *v = yyjson_mut_arr(d);
-    if (!v || (a->count && !a->data))
-        return NULL;
-    const uint32_t *p = a->data;
-    for (size_t i = 0; i < a->count; i++)
-        if (!yyjson_mut_arr_add_uint(d, v, p[i]))
-            return NULL;
-    return v;
-}
-yyjson_mut_val *flow_chunk(yyjson_mut_doc *d, const nmo_chunk_t *c, unsigned depth)
-{
-    if (!c)
-        return yyjson_mut_null(d);
-    if (depth > 64 || (c->chunks.count && !c->chunks.data))
-        return NULL;
-    yyjson_mut_val *v = yyjson_mut_obj(d), *children = yyjson_mut_arr(d);
-    if (!v || !children)
-        return NULL;
-    bool ok = yyjson_mut_obj_add_uint(d, v, "class_id", c->class_id) &&
-              yyjson_mut_obj_add_uint(d, v, "data_version", c->data_version) &&
-              yyjson_mut_obj_add_uint(d, v, "chunk_version", c->chunk_version) &&
-              yyjson_mut_obj_add_uint(d, v, "chunk_class_id", c->chunk_class_id) &&
-              yyjson_mut_obj_add_uint(
-                  d, v, "options",
-                  c->chunk_options & ~(NMO_CHUNK_DONTDELETE_PTR | NMO_CHUNK_DONTDELETE_PARSER)) &&
-              yyjson_mut_obj_add_val(d, v, "data", words(d, &c->data)) &&
-              yyjson_mut_obj_add_val(d, v, "ids", words(d, &c->ids)) &&
-              yyjson_mut_obj_add_val(d, v, "chunk_refs", words(d, &c->chunk_refs)) &&
-              yyjson_mut_obj_add_val(d, v, "managers", words(d, &c->managers));
-    for (size_t i = 0; ok && i < c->chunks.count; i++)
-        ok = yyjson_mut_arr_append(children,
-                                   flow_chunk(d, ((nmo_chunk_t **)c->chunks.data)[i], depth + 1));
-    ok = ok && yyjson_mut_obj_add_val(d, v, "chunks", children);
-    return ok ? v : NULL;
-}
 nmo_status_t flow_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_arena_t *arena,
                               const nmo_id_remap_t *remap, nmo_chunk_t **out)
 {

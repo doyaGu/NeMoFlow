@@ -5,23 +5,22 @@
 #include "../../src/artifacts/publication.h"
 #include "nemoflow_catalog.h"
 #include "nemoflow_patch.h"
+#include "nemoflow_literal.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/* A source as the single-region producer sees it: its tree, its canonical
+ * text, and whether it is one overlay and whether that overlay is empty. */
 typedef struct declaration {
-    yyjson_mut_doc *ast;
-    yyjson_mut_val *root;
+    flow_ast_t *ast;
+    const flow_ast_root_t *root; /* The only root, when there is exactly one. */
     char *text;
     size_t size;
     bool overlay, omitted;
 } declaration_t;
-static const char *getstr(yyjson_mut_val *v, const char *k)
-{
-    return yyjson_mut_get_str(yyjson_mut_obj_get(v, k));
-}
 static bool equal(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
@@ -32,7 +31,7 @@ static nmo_status_t map_error(nmo_flow_report_t *r, const char *text)
 }
 static void decl_dispose(declaration_t *d)
 {
-    yyjson_mut_doc_free(d->ast);
+    flow_ast_destroy(d->ast);
     free(d->text);
     memset(d, 0, sizeof(*d));
 }
@@ -42,21 +41,25 @@ static nmo_status_t decl_open(const char *text, size_t size, declaration_t *d, n
     d->ast = flow_source_parse(text, size, r);
     if (!d->ast)
         return NMO_ERR_INVALID_ARGUMENT;
-    yyjson_mut_val *roots = yyjson_mut_doc_get_root(d->ast);
-    if (yyjson_mut_arr_size(roots) == 1) {
-        d->root = yyjson_mut_arr_get(roots, 0);
-        d->overlay = equal(getstr(d->root, "kind"), "overlay");
-        d->omitted = d->overlay && yyjson_mut_arr_size(yyjson_mut_obj_get(d->root, "items")) == 0;
+    if (d->ast->root_count == 1) {
+        d->root = d->ast->roots[0];
+        d->overlay = d->root->kind == FLOW_ROOT_OVERLAY;
+        d->omitted = d->overlay && !d->root->as.overlay.items.count;
     }
     return flow_source_print(d->ast, &d->text, &d->size);
 }
-static yyjson_mut_val *graph(const declaration_t *d)
+/* The bridge of a declaration: the graph that replaces the edge. */
+static const flow_ast_item_t *graph(const declaration_t *d)
 {
-    return yyjson_mut_arr_get(yyjson_mut_obj_get(d->root, "items"), 4);
+    const flow_ast_item_t *v =
+        d->overlay && d->root->as.overlay.items.count > 4 ? d->root->as.overlay.items.data[4] : NULL;
+    return v && v->kind == FLOW_ITEM_GRAPH ? v : NULL;
 }
 static void key(const declaration_t *d, uint32_t root, char out[65])
 {
-    const char *a = getstr(d->root, "name"), *b = getstr(graph(d), "name");
+    const flow_ast_item_t *bridge = graph(d);
+    const char *a = d->root ? d->root->name.text.data : NULL,
+               *b = bridge ? bridge->as.graph.name.text.data : NULL;
     flow_buffer_t bytes = {0};
     if (!a || !b) {
         out[0] = 0;
@@ -250,19 +253,30 @@ static void unchanged(nmo_flow_report_t *r, const nmo_flow_report_t *origin)
     r->managed = true;
     r->artifact_written = false;
 }
+/* The five labels of a bridge: its relay, its two ports and the relay's. */
+static void labels(const declaration_t *d, const char *out[5])
+{
+    const flow_ast_item_t *bridge = graph(d);
+    flow_ast_items_t items = bridge ? bridge->as.graph.items : (flow_ast_items_t){0};
+    const flow_ast_item_t *relay =
+        items.count > 2 && items.data[2]->kind == FLOW_ITEM_NODE ? items.data[2] : NULL;
+    flow_ast_items_t ports = relay && relay->as.node.exact ? relay->as.node.body
+                                                           : (flow_ast_items_t){0};
+    out[0] = relay ? relay->as.node.name.text.data : NULL;
+    for (size_t i = 0; i < 2; i++) {
+        out[1 + i] = items.count > i && items.data[i]->kind == FLOW_ITEM_PORT
+                         ? items.data[i]->as.port.name.text.data
+                         : NULL;
+        out[3 + i] = ports.count > i && ports.data[i]->kind == FLOW_ITEM_PORT
+                         ? ports.data[i]->as.port.name.text.data
+                         : NULL;
+    }
+}
 static size_t renamed(const declaration_t *a, const declaration_t *b)
 {
-    yyjson_mut_val *ag = yyjson_mut_obj_get(graph(a), "items"),
-                   *bg = yyjson_mut_obj_get(graph(b), "items");
-    yyjson_mut_val *an = yyjson_mut_arr_get(ag, 2), *bn = yyjson_mut_arr_get(bg, 2);
-    const char *x[] = {getstr(an, "name"), getstr(yyjson_mut_arr_get(ag, 0), "name"),
-                       getstr(yyjson_mut_arr_get(ag, 1), "name"),
-                       getstr(yyjson_mut_arr_get(yyjson_mut_obj_get(an, "items"), 0), "name"),
-                       getstr(yyjson_mut_arr_get(yyjson_mut_obj_get(an, "items"), 1), "name")};
-    const char *y[] = {getstr(bn, "name"), getstr(yyjson_mut_arr_get(bg, 0), "name"),
-                       getstr(yyjson_mut_arr_get(bg, 1), "name"),
-                       getstr(yyjson_mut_arr_get(yyjson_mut_obj_get(bn, "items"), 0), "name"),
-                       getstr(yyjson_mut_arr_get(yyjson_mut_obj_get(bn, "items"), 1), "name")};
+    const char *x[5], *y[5];
+    labels(a, x);
+    labels(b, y);
     size_t count = 0;
     for (size_t i = 0; i < 5; ++i)
         if (!equal(x[i], y[i]))
@@ -383,12 +397,12 @@ nmo_status_t flow_managed_compile_v1(nmo_context_t *ctx, const char *source_path
             goto done;
         }
         if (current.omitted) {
-            yyjson_mut_val *attrs = yyjson_mut_obj_get(current.root, "attrs");
-            const char *sha = getstr(attrs, "base_sha256");
-            if (!equal(getstr(current.root, "name"), getstr(old.root, "name")) ||
-                !yyjson_mut_equals(yyjson_mut_obj_get(current.root, "selector"),
-                                   yyjson_mut_obj_get(old.root, "selector")) ||
-                yyjson_mut_obj_get(attrs, "file_id") ||
+            const char *sha = flow_root_attribute_text(current.root, "base_sha256");
+            if (!old.overlay ||
+                !equal(current.root->name.text.data, old.root->name.text.data) ||
+                !flow_ast_expr_equal(current.root->as.overlay.selector,
+                                     old.root->as.overlay.selector) ||
+                flow_root_attribute(current.root, "file_id") ||
                 (sha && !equal(sha, base_sha) && !equal(sha, input.hashes[2]))) {
                 status =
                     map_error(r, "omitted region selector/precondition does not match its owner");

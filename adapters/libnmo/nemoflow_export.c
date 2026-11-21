@@ -1,4 +1,5 @@
 #include "nemoflow_internal.h"
+#include "nemoflow_literal.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"
@@ -36,73 +37,206 @@ static const char *raw_kind(uint32_t c)
         return NULL;
     }
 }
-static yyjson_mut_val *reference(yyjson_mut_doc *d, nmo_object_repository_t *repo,
-                                 const nmo_ref_t *r)
+/* ---- Raw records ------------------------------------------------------- */
+
+/* The records of a decompiled file are values of the syntax tree, built in the
+ * arena of the tree that will hold them. A failed allocation or an object
+ * that cannot be represented sets `failed`. */
+typedef struct records {
+    flow_arena_t *arena;
+    nmo_object_repository_t *repo;
+    bool failed;
+} records_t;
+
+static flow_ast_value_t *make(records_t *b, flow_value_kind_t kind)
 {
-    yyjson_mut_val *v = yyjson_mut_obj(d);
-    uint32_t id = r->state == NMO_REF_RESOLVED ? flow_file_id(repo, r->id) : r->raw_id;
-    if (!v || !yyjson_mut_obj_add_uint(d, v, "state", r->state) ||
-        !yyjson_mut_obj_add_uint(d, v, "id", id))
-        return NULL;
+    flow_ast_value_t *v = flow_arena_alloc(b->arena, sizeof(*v));
+    if (v)
+        v->kind = kind;
+    else
+        b->failed = true;
     return v;
 }
-static yyjson_mut_val *lane(yyjson_mut_doc *d, nmo_object_repository_t *repo, const nmo_array_t *a)
+static flow_ast_value_t *number(records_t *b, uint64_t x)
 {
-    yyjson_mut_val *v = yyjson_mut_arr(d);
-    const nmo_behavior_ref_t *r = a->data;
-    if (!v || (a->count && !r))
+    flow_ast_value_t *v = make(b, FLOW_VALUE_UNSIGNED);
+    if (v)
+        v->as.unsigned_integer = x;
+    return v;
+}
+/* Written with a sign only when it has one, as the text reads back. */
+static flow_ast_value_t *integer(records_t *b, int64_t x)
+{
+    if (x >= 0)
+        return number(b, (uint64_t)x);
+    flow_ast_value_t *v = make(b, FLOW_VALUE_SIGNED);
+    if (v)
+        v->as.signed_integer = x;
+    return v;
+}
+static flow_ast_value_t *bytes(records_t *b, const void *p, size_t n)
+{
+    static const char digits[] = "0123456789abcdef";
+    flow_ast_value_t *v = make(b, FLOW_VALUE_BYTES);
+    char *hex = n <= (SIZE_MAX - 1) / 2 && (!n || p) ? flow_arena_alloc(b->arena, n * 2 + 1) : NULL;
+    if (!v || !hex) {
+        b->failed = true;
         return NULL;
+    }
+    for (size_t i = 0; i < n; i++) {
+        unsigned byte = ((const unsigned char *)p)[i];
+        hex[i * 2] = digits[byte >> 4];
+        hex[i * 2 + 1] = digits[byte & 15];
+    }
+    v->as.text = (flow_text_t){hex, n * 2};
+    return v;
+}
+static flow_ast_value_t *guid(records_t *b, nmo_guid_t g)
+{
+    flow_ast_value_t *v = make(b, FLOW_VALUE_GUID);
+    flow_buffer_t text = {0};
+    flow_printf(&text, "%08x-%08x", g.d1, g.d2);
+    if (v && !text.failed)
+        v->as.text = flow_arena_text(b->arena, text.data, text.size);
+    if (!v || text.failed || !v->as.text.data)
+        b->failed = true;
+    free(text.data);
+    return v;
+}
+/* A record under construction; its fields keep the order they are added in. */
+typedef struct record {
+    flow_ast_value_t *value;
+    size_t capacity;
+} record_t;
+static record_t record(records_t *b)
+{
+    return (record_t){make(b, FLOW_VALUE_RECORD), 0};
+}
+static void put(records_t *b, record_t *r, const char *key, flow_ast_value_t *value)
+{
+    if (!r->value || !value) {
+        b->failed = true;
+        return;
+    }
+    size_t count = r->value->as.record.count;
+    if (count == r->capacity) {
+        size_t capacity = r->capacity ? r->capacity * 2 : 16;
+        flow_ast_field_t *fields = flow_arena_alloc(b->arena, capacity * sizeof(*fields));
+        if (!fields) {
+            b->failed = true;
+            return;
+        }
+        if (count)
+            memcpy(fields, r->value->as.record.fields, count * sizeof(*fields));
+        r->value->as.record.fields = fields;
+        r->capacity = capacity;
+    }
+    flow_text_t name = flow_arena_text(b->arena, key, strlen(key));
+    if (!name.data) {
+        b->failed = true;
+        return;
+    }
+    r->value->as.record.fields[count] = (flow_ast_field_t){name, value};
+    r->value->as.record.count = count + 1;
+}
+static flow_ast_value_t *list(records_t *b, size_t count)
+{
+    flow_ast_value_t *v = make(b, FLOW_VALUE_ARRAY);
+    if (!v)
+        return NULL;
+    v->as.array.items = flow_arena_alloc(b->arena, (count ? count : 1) * sizeof(*v->as.array.items));
+    v->as.array.count = count;
+    if (!v->as.array.items)
+        b->failed = true;
+    return v->as.array.items ? v : NULL;
+}
+static flow_ast_value_t *words(records_t *b, const nmo_chunk_array_t *a)
+{
+    flow_ast_value_t *v = a->count && !a->data ? NULL : list(b, a->count);
+    const uint32_t *p = a->data;
+    if (!v) {
+        b->failed = true;
+        return NULL;
+    }
+    for (size_t i = 0; i < a->count; i++)
+        v->as.array.items[i] = number(b, p[i]);
+    return v;
+}
+static flow_ast_value_t *chunk(records_t *b, const nmo_chunk_t *c, unsigned depth)
+{
+    if (!c)
+        return make(b, FLOW_VALUE_NONE);
+    if (depth > 64 || (c->chunks.count && !c->chunks.data)) {
+        b->failed = true;
+        return NULL;
+    }
+    record_t v = record(b);
+    put(b, &v, "class_id", number(b, c->class_id));
+    put(b, &v, "data_version", number(b, c->data_version));
+    put(b, &v, "chunk_version", number(b, c->chunk_version));
+    put(b, &v, "chunk_class_id", number(b, c->chunk_class_id));
+    put(b, &v, "options",
+        number(b, c->chunk_options & ~(NMO_CHUNK_DONTDELETE_PTR | NMO_CHUNK_DONTDELETE_PARSER)));
+    put(b, &v, "data", words(b, &c->data));
+    put(b, &v, "ids", words(b, &c->ids));
+    put(b, &v, "chunk_refs", words(b, &c->chunk_refs));
+    put(b, &v, "managers", words(b, &c->managers));
+    flow_ast_value_t *children = list(b, c->chunks.count);
+    for (size_t i = 0; children && !b->failed && i < c->chunks.count; i++)
+        children->as.array.items[i] = chunk(b, ((nmo_chunk_t **)c->chunks.data)[i], depth + 1);
+    put(b, &v, "chunks", children);
+    return v.value;
+}
+static flow_ast_value_t *reference(records_t *b, const nmo_ref_t *r)
+{
+    record_t v = record(b);
+    put(b, &v, "state", number(b, r->state));
+    put(b, &v, "id", number(b, r->state == NMO_REF_RESOLVED ? flow_file_id(b->repo, r->id) : r->raw_id));
+    return v.value;
+}
+static flow_ast_value_t *lane(records_t *b, const nmo_array_t *a)
+{
+    const nmo_behavior_ref_t *r = a->data;
+    flow_ast_value_t *v = a->count && !r ? NULL : list(b, a->count);
+    if (!v) {
+        b->failed = true;
+        return NULL;
+    }
     for (size_t i = 0; i < a->count; i++) {
-        yyjson_mut_val *entry = yyjson_mut_obj(d);
-        if (!entry || !yyjson_mut_obj_add_val(d, entry, "ref", reference(d, repo, &r[i].ref)) ||
-            !yyjson_mut_obj_add_val(d, entry, "chunk", flow_chunk(d, r[i].chunk, 0)) ||
-            !yyjson_mut_arr_append(v, entry))
-            return NULL;
+        record_t entry = record(b);
+        put(b, &entry, "ref", reference(b, &r[i].ref));
+        put(b, &entry, "chunk", chunk(b, r[i].chunk, 0));
+        v->as.array.items[i] = entry.value;
     }
     return v;
 }
-#define PUT_U(key, x)                                                                              \
-    do {                                                                                           \
-        if (!yyjson_mut_obj_add_uint(d, v, key, (uint64_t)(x)))                                    \
-            return NULL;                                                                           \
-    } while (0)
-#define PUT_I(key, x)                                                                              \
-    do {                                                                                           \
-        if (!yyjson_mut_obj_add_sint(d, v, key, (int64_t)(x)))                                     \
-            return NULL;                                                                           \
-    } while (0)
-#define PUT_V(key, x)                                                                              \
-    do {                                                                                           \
-        if (!yyjson_mut_obj_add_val(d, v, key, (x)))                                               \
-            return NULL;                                                                           \
-    } while (0)
-#define PUT_R(key, x) PUT_V(key, reference(d, repo, &(x)))
-static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document, nmo_object_t *o,
-                                     size_t ordinal, nmo_arena_t *arena,
-                                     const nmo_id_remap_t *remap, nmo_status_t *status)
+#define PUT_U(key, x) put(b, &v, key, number(b, (uint64_t)(x)))
+#define PUT_I(key, x) put(b, &v, key, integer(b, (int64_t)(x)))
+#define PUT_V(key, x) put(b, &v, key, (x))
+#define PUT_R(key, x) PUT_V(key, reference(b, &(x)))
+static flow_ast_value_t *object_record(records_t *b, nmo_document_t *document, nmo_object_t *o,
+                                       size_t ordinal, nmo_arena_t *arena,
+                                       const nmo_id_remap_t *remap, nmo_status_t *status)
 {
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
-    yyjson_mut_val *v = yyjson_mut_obj(d);
-    if (!v)
-        return NULL;
+    record_t v = record(b);
     PUT_U("schema", 1);
     PUT_U("file_id", o->file_id);
     PUT_U("class_id", o->class_id);
     PUT_U("file_order", ordinal);
     PUT_U("object_flags", o->flags);
     PUT_U("save_flags", o->save_flags);
-    PUT_V("raw_name", o->name ? flow_bytes(d, o->name, strlen(o->name)) : yyjson_mut_null(d));
-    PUT_V("type_guid", flow_guid(d, o->type_guid));
-    PUT_V("original", flow_chunk(d, o->chunk, 0));
+    PUT_V("raw_name", o->name ? bytes(b, o->name, strlen(o->name)) : make(b, FLOW_VALUE_NONE));
+    PUT_V("type_guid", guid(b, o->type_guid));
+    PUT_V("original", chunk(b, o->chunk, 0));
     nmo_chunk_t *state_chunk = NULL;
     *status = flow_state_chunk(document, o, arena, remap, &state_chunk);
     if (*status != NMO_OK)
         return NULL;
-    PUT_V("saved_state", flow_chunk(d, state_chunk, 0));
+    PUT_V("saved_state", chunk(b, state_chunk, 0));
     void *state = o->state;
     if (!state) {
         PUT_U("opaque", 1);
-        return v;
+        return v.value;
     }
     switch (o->class_id) {
     case NMO_CID_BEHAVIOR: {
@@ -116,21 +250,21 @@ static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document
         PUT_U("behavior_save_flags", s->save_flags);
         PUT_U("has_save_flags", s->has_save_flags);
         PUT_U("legacy_identifiers", s->use_legacy_identifiers);
-        PUT_V("prototype", flow_guid(d, s->block_guid));
+        PUT_V("prototype", guid(b, s->block_guid));
         PUT_U("version", s->block_version);
         PUT_R("target", s->target_parameter);
-        PUT_V("children", lane(d, repo, &s->sub_behaviors));
-        PUT_V("links", lane(d, repo, &s->sub_behavior_links));
-        PUT_V("operations", lane(d, repo, &s->operations));
-        PUT_V("in_parameters", lane(d, repo, &s->in_parameters));
-        PUT_V("out_parameters", lane(d, repo, &s->out_parameters));
-        PUT_V("local_parameters", lane(d, repo, &s->local_parameters));
-        PUT_V("inputs", lane(d, repo, &s->inputs));
-        PUT_V("outputs", lane(d, repo, &s->outputs));
+        PUT_V("children", lane(b, &s->sub_behaviors));
+        PUT_V("links", lane(b, &s->sub_behavior_links));
+        PUT_V("operations", lane(b, &s->operations));
+        PUT_V("in_parameters", lane(b, &s->in_parameters));
+        PUT_V("out_parameters", lane(b, &s->out_parameters));
+        PUT_V("local_parameters", lane(b, &s->local_parameters));
+        PUT_V("inputs", lane(b, &s->inputs));
+        PUT_V("outputs", lane(b, &s->outputs));
         PUT_U("single_activity", s->single_activity_flags);
         PUT_U("has_single_activity", s->has_single_activity);
         PUT_U("has_interface", s->has_interface);
-        PUT_V("interface_original", flow_chunk(d, s->interface_chunk, 0));
+        PUT_V("interface_original", chunk(b, s->interface_chunk, 0));
         break;
     }
     case NMO_CID_BEHAVIORIO: {
@@ -149,7 +283,7 @@ static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document
     }
     case NMO_CID_PARAMETERIN: {
         nmo_parameterin_state_t *s = state;
-        PUT_V("parameter_type", flow_guid(d, s->type_guid));
+        PUT_V("parameter_type", guid(b, s->type_guid));
         PUT_R("owner", s->owner);
         PUT_R("source", s->source);
         PUT_U("is_shared", s->is_shared);
@@ -158,7 +292,7 @@ static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document
     }
     case NMO_CID_PARAMETEROPERATION: {
         nmo_parameteroperation_state_t *s = state;
-        PUT_V("operation", flow_guid(d, s->operation_guid));
+        PUT_V("operation", guid(b, s->operation_guid));
         PUT_R("owner", s->owner);
         PUT_R("in1", s->in1.ref);
         PUT_R("in2", s->in2.ref);
@@ -167,14 +301,14 @@ static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document
     }
     default: {
         nmo_parameter_state_t *s = state;
-        PUT_V("parameter_type", flow_guid(d, s->type_guid));
+        PUT_V("parameter_type", guid(b, s->type_guid));
         PUT_U("storage", s->mode);
         PUT_U("has_state", s->has_state);
-        PUT_V("buffer", flow_bytes(d, s->buffer_data.data, s->buffer_data.count));
+        PUT_V("buffer", bytes(b, s->buffer_data.data, s->buffer_data.count));
         PUT_R("object", s->object_ref);
-        PUT_V("manager", flow_guid(d, s->manager_guid));
+        PUT_V("manager", guid(b, s->manager_guid));
         PUT_U("manager_value", s->manager_value);
-        PUT_V("subchunk", flow_chunk(d, s->subchunk, 0));
+        PUT_V("subchunk", chunk(b, s->subchunk, 0));
         if (o->class_id == NMO_CID_PARAMETERLOCAL) {
             nmo_parameterlocal_state_t *local = state;
             PUT_R("owner", local->owner);
@@ -183,39 +317,47 @@ static yyjson_mut_val *object_record(yyjson_mut_doc *d, nmo_document_t *document
         } else if (o->class_id == NMO_CID_PARAMETEROUT) {
             nmo_parameterout_state_t *output = state;
             PUT_R("owner", output->owner);
-            yyjson_mut_val *destinations = yyjson_mut_arr(d);
-            if (output->destination_count && !output->destination_ids)
-                return NULL;
-            for (uint32_t i = 0; i < output->destination_count; i++)
-                if (!yyjson_mut_arr_append(destinations,
-                                           reference(d, repo, &output->destination_ids[i])))
-                    return NULL;
+            flow_ast_value_t *destinations =
+                output->destination_count && !output->destination_ids
+                    ? NULL
+                    : list(b, output->destination_count);
+            for (uint32_t i = 0; destinations && i < output->destination_count; i++)
+                destinations->as.array.items[i] = reference(b, &output->destination_ids[i]);
             PUT_V("destinations", destinations);
             PUT_U("has_destinations", output->has_destinations);
         }
         break;
     }
     }
-    return v;
+    return v.value;
 }
 #undef PUT_U
 #undef PUT_I
 #undef PUT_V
 #undef PUT_R
-static bool append_record(yyjson_mut_doc *d, yyjson_mut_val *records, const char *kind,
-                          nmo_document_t *document, nmo_object_t *o, size_t ordinal,
-                          nmo_arena_t *arena, const nmo_id_remap_t *remap, nmo_status_t *status)
+
+static flow_ast_name_t word(records_t *b, const char *text)
 {
-    yyjson_mut_val *decl = yyjson_mut_obj(d);
-    char symbol[32];
-    snprintf(symbol, sizeof(symbol), "o_%u", o->file_id);
-    yyjson_mut_val *record = object_record(d, document, o, ordinal, arena, remap, status);
-    return decl && record && yyjson_mut_obj_add_strcpy(d, decl, "kind", kind) &&
-           yyjson_mut_obj_add_strcpy(d, decl, "symbol", !strcmp(kind, "self") ? "self" : symbol) &&
-           yyjson_mut_obj_add_val(d, decl, "data", record) && yyjson_mut_arr_append(records, decl);
+    flow_ast_name_t name = {.text = flow_arena_text(b->arena, text, strlen(text))};
+    if (!name.text.data)
+        b->failed = true;
+    return name;
 }
-yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
-                                  nmo_flow_report_t *report)
+static bool describe(records_t *b, flow_ast_record_t *out, const char *kind, nmo_document_t *document,
+                     nmo_object_t *o, size_t ordinal, nmo_arena_t *arena,
+                     const nmo_id_remap_t *remap, nmo_status_t *status)
+{
+    flow_buffer_t symbol = {0};
+    flow_printf(&symbol, "o_%u", o->file_id);
+    out->object = word(b, kind);
+    out->symbol = word(b, !strcmp(kind, "self") ? "self" : symbol.failed ? "" : symbol.data);
+    out->data = object_record(b, document, o, ordinal, arena, remap, status);
+    bool ok = !symbol.failed && !b->failed && out->data;
+    free(symbol.data);
+    return ok;
+}
+flow_ast_t *flow_source_build(nmo_workspace_t *workspace, const char *sha,
+                              nmo_flow_report_t *report)
 {
     if (!workspace || !sha || strlen(sha) != 64) {
         flow_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
@@ -238,11 +380,13 @@ yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
         return NULL;
     size_t root_count = 0;
     const nmo_object_id_t *root_ids = nmo_script_model_roots(model, &root_count);
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
+    flow_arena_t tree = {0};
+    records_t b = {.arena = &tree, .repo = repo};
+    flow_ast_t *ast = flow_arena_alloc(&tree, sizeof(*ast));
     nmo_arena_t *arena = nmo_arena_create(NULL, 65536);
     nmo_arena_t *map_arena = nmo_arena_create(NULL, 65536);
     nmo_id_remap_t *remap = NULL;
-    if (!d || !arena || !map_arena) {
+    if (!ast || !arena || !map_arena) {
         status = NMO_ERR_NOMEM;
         goto fail;
     }
@@ -253,9 +397,12 @@ yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
     status = flow_file_remap(document, map_arena, &remap);
     if (status != NMO_OK)
         goto fail;
-    yyjson_mut_val *roots = yyjson_mut_arr(d);
-    yyjson_mut_doc_set_root(d, roots);
     size_t count = nmo_object_repository_get_count(repo);
+    ast->roots = flow_arena_alloc(&tree, root_count * sizeof(*ast->roots));
+    if (!ast->roots) {
+        status = NMO_ERR_NOMEM;
+        goto fail;
+    }
     /* Raw records carry explicit native ownership. Non-root records are listed
        once, in file order, under the first root, including foreign parameters.
        The enclosing source block does not transfer their native ownership. */
@@ -266,26 +413,40 @@ yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
             status = NMO_ERR_NOT_SUPPORTED;
             goto fail;
         }
-        yyjson_mut_val *root = yyjson_mut_obj(d), *attrs = yyjson_mut_obj(d),
-                       *records = yyjson_mut_arr(d);
-        char name[32];
-        snprintf(name, sizeof(name), "script_%u", o->file_id);
-        if (!root || !attrs || !records ||
-            !yyjson_mut_obj_add_uint(d, attrs, "file_id", o->file_id) ||
-            !yyjson_mut_obj_add_strcpy(d, attrs, "base_sha256", sha) ||
-            !yyjson_mut_obj_add_val(d, root, "attrs", attrs) ||
-            !yyjson_mut_obj_add_strcpy(d, root, "name", name) ||
-            !yyjson_mut_obj_add_uint(
-                d, root, "owner", flow_file_id(repo, root_node ? root_node->owner_object_id : 0)) ||
-            !yyjson_mut_obj_add_val(d, root, "records", records) ||
-            !yyjson_mut_arr_append(roots, root)) {
+        flow_ast_root_t *root = flow_arena_alloc(&tree, sizeof(*root));
+        flow_ast_attribute_t *attributes = flow_arena_alloc(&tree, 2 * sizeof(*attributes));
+        /* Every object but the roots is a record of the first root. */
+        flow_ast_record_t *records =
+            flow_arena_alloc(&tree, (r ? 1 : count + 1) * sizeof(*records));
+        flow_ast_value_t *digest = make(&b, FLOW_VALUE_STRING);
+        flow_buffer_t name = {0};
+        flow_printf(&name, "script_%u", o->file_id);
+        if (!root || !attributes || !records || !digest || name.failed) {
+            free(name.data);
+            status = NMO_ERR_NOMEM;
+            goto fail;
+        }
+        digest->as.text = flow_arena_text(&tree, sha, 64);
+        attributes[0] = (flow_ast_attribute_t){word(&b, "file_id"), number(&b, o->file_id)};
+        attributes[1] = (flow_ast_attribute_t){word(&b, "base_sha256"), digest};
+        root->kind = FLOW_ROOT_EXACT_SCRIPT;
+        root->attributes = attributes;
+        root->attribute_count = 2;
+        root->name = word(&b, name.data);
+        free(name.data);
+        root->as.script.owner =
+            number(&b, flow_file_id(repo, root_node ? root_node->owner_object_id : 0));
+        root->as.script.records = records;
+        ast->roots[ast->root_count++] = root;
+        if (b.failed || !digest->as.text.data) {
             status = NMO_ERR_NOMEM;
             goto fail;
         }
         size_t ordinal = 0;
         while (ordinal < count && nmo_object_repository_get_by_index(repo, ordinal) != o)
             ordinal++;
-        if (!append_record(d, records, "self", document, o, ordinal, arena, remap, &status))
+        if (!describe(&b, &records[root->as.script.record_count++], "self", document, o, ordinal,
+                      arena, remap, &status))
             goto fail;
         if (report) {
             report->roots++;
@@ -307,7 +468,8 @@ yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
                 }
             if (is_root)
                 continue;
-            if (!append_record(d, records, kind, document, item, i, arena, remap, &status))
+            if (!describe(&b, &records[root->as.script.record_count++], kind, document, item, i,
+                          arena, remap, &status))
                 goto fail;
             if (report) {
                 report->objects++;
@@ -320,13 +482,14 @@ yyjson_mut_doc *flow_source_build(nmo_workspace_t *workspace, const char *sha,
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
-    return d;
+    ast->arena = tree;
+    return ast;
 fail:
     if (status == NMO_OK)
         status = NMO_ERR_NOMEM;
     flow_error(report, status, "E_FLOW_STRUCTURE: cannot export complete Level 0 (status %d)",
                status);
-    yyjson_mut_doc_free(d);
+    flow_arena_release(&tree);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
@@ -342,127 +505,245 @@ nmo_status_t nmo_flow_decompile(nmo_workspace_t *workspace, const char *sha, cha
         *size = 0;
     if (report)
         memset(report, 0, sizeof(*report));
-    yyjson_mut_doc *d = flow_source_build(workspace, sha, report);
-    if (!d)
+    flow_ast_t *tree = flow_source_build(workspace, sha, report);
+    if (!tree)
         return nmo_last_error_code() != NMO_OK ? nmo_last_error_code() : NMO_ERR_NOT_SUPPORTED;
-    nmo_status_t status = flow_source_print(d, out, size);
-    yyjson_mut_doc_free(d);
+    nmo_status_t status = flow_source_print(tree, out, size);
+    flow_ast_destroy(tree);
     return status;
 }
-static void first_difference(yyjson_mut_val *a, yyjson_mut_val *b, char *path, size_t capacity)
+
+/* ---- Comparing a source with the base ---------------------------------- */
+
+/* A complete source asserts the base: it must say what the base decompiles
+ * to, except for the one value it is allowed to change. */
+typedef struct comparison {
+    const flow_ast_value_t *accepted; /* The base's value that the source replaces. */
+    flow_buffer_t path;               /* Where the source first departs. */
+} comparison_t;
+
+static bool same_name(flow_ast_name_t a, flow_ast_name_t b)
 {
-    if (yyjson_mut_is_obj(a) && yyjson_mut_is_obj(b)) {
-        size_t i, n;
-        yyjson_mut_val *key, *v;
-        yyjson_mut_obj_foreach(a, i, n, key, v)
-        {
-            const char *name = yyjson_mut_get_str(key);
-            yyjson_mut_val *other = yyjson_mut_obj_get(b, name);
-            if (!other || !yyjson_mut_equals(v, other)) {
-                size_t used = strlen(path);
-                snprintf(path + used, capacity - used, ".%s", name);
-                if (other)
-                    first_difference(v, other, path, capacity);
-                return;
-            }
-        }
-    } else if (yyjson_mut_is_arr(a) && yyjson_mut_is_arr(b)) {
-        size_t i, n;
-        yyjson_mut_val *v;
-        yyjson_mut_arr_foreach(a, i, n, v)
-        {
-            yyjson_mut_val *other = yyjson_mut_arr_get(b, i);
-            if (!other || !yyjson_mut_equals(v, other)) {
-                size_t used = strlen(path);
-                snprintf(path + used, capacity - used, "[%zu]", i);
-                if (other)
-                    first_difference(v, other, path, capacity);
-                return;
-            }
-        }
-    } else if (yyjson_mut_is_num(a) && yyjson_mut_is_num(b)) {
-        size_t used = strlen(path);
-        snprintf(path + used, capacity - used, " (%lld != %lld)", (long long)yyjson_mut_get_sint(a),
-                 (long long)yyjson_mut_get_sint(b));
-    }
+    return a.text.size == b.text.size &&
+           (!a.text.size || !memcmp(a.text.data, b.text.data, a.text.size));
 }
-nmo_status_t flow_complete_plan(nmo_workspace_t *workspace, const char *sha, yyjson_mut_doc *input,
-                                flow_plan_t *plan, nmo_flow_report_t *report)
+static bool same(const comparison_t *c, const flow_ast_value_t *expected,
+                 const flow_ast_value_t *actual)
 {
-    yyjson_mut_doc *expected = flow_source_build(workspace, sha, report);
+    if (expected == c->accepted)
+        return true;
+    if (expected->kind == FLOW_VALUE_RECORD && actual->kind == FLOW_VALUE_RECORD) {
+        if (expected->as.record.count != actual->as.record.count)
+            return false;
+        for (size_t i = 0; i < expected->as.record.count; i++) {
+            const flow_ast_field_t *field = &expected->as.record.fields[i];
+            const flow_ast_value_t *other = flow_ast_record_field(actual, field->key.data);
+            if (!other || !same(c, field->value, other))
+                return false;
+        }
+        return true;
+    }
+    if (expected->kind == FLOW_VALUE_ARRAY && actual->kind == FLOW_VALUE_ARRAY) {
+        if (expected->as.array.count != actual->as.array.count)
+            return false;
+        for (size_t i = 0; i < expected->as.array.count; i++)
+            if (!same(c, expected->as.array.items[i], actual->as.array.items[i]))
+                return false;
+        return true;
+    }
+    return flow_ast_value_equal(expected, actual);
+}
+static bool whole(const flow_ast_value_t *v, long long *out)
+{
+    if (v->kind == FLOW_VALUE_UNSIGNED)
+        *out = (long long)v->as.unsigned_integer;
+    else if (v->kind == FLOW_VALUE_SIGNED)
+        *out = (long long)v->as.signed_integer;
+    return v->kind == FLOW_VALUE_UNSIGNED || v->kind == FLOW_VALUE_SIGNED;
+}
+/* Extend the path to the first place two unequal values differ. */
+static void locate(comparison_t *c, const flow_ast_value_t *expected,
+                   const flow_ast_value_t *actual)
+{
+    long long x, y;
+    if (expected->kind == FLOW_VALUE_RECORD && actual->kind == FLOW_VALUE_RECORD) {
+        for (size_t i = 0; i < expected->as.record.count; i++) {
+            const flow_ast_field_t *field = &expected->as.record.fields[i];
+            const flow_ast_value_t *other = flow_ast_record_field(actual, field->key.data);
+            if (other && same(c, field->value, other))
+                continue;
+            flow_printf(&c->path, ".%s", field->key.data);
+            if (other)
+                locate(c, field->value, other);
+            return;
+        }
+    } else if (expected->kind == FLOW_VALUE_ARRAY && actual->kind == FLOW_VALUE_ARRAY) {
+        for (size_t i = 0; i < expected->as.array.count; i++) {
+            const flow_ast_value_t *other =
+                i < actual->as.array.count ? actual->as.array.items[i] : NULL;
+            if (other && same(c, expected->as.array.items[i], other))
+                continue;
+            flow_printf(&c->path, "[%zu]", i);
+            if (other)
+                locate(c, expected->as.array.items[i], other);
+            return;
+        }
+    } else if (whole(expected, &x) && whole(actual, &y))
+        flow_printf(&c->path, " (%lld != %lld)", x, y);
+}
+/* Whether a root of the source says what the base's root does; when it does
+ * not, the path is extended to the first difference. */
+static bool same_root(comparison_t *c, const flow_ast_root_t *expected,
+                      const flow_ast_root_t *actual)
+{
+    if (actual->kind != FLOW_ROOT_EXACT_SCRIPT)
+        return false;
+    for (size_t i = 0; i < expected->attribute_count; i++) {
+        const flow_ast_attribute_t *attribute = &expected->attributes[i];
+        const flow_ast_value_t *other = flow_root_attribute(actual, attribute->name.text.data);
+        if (other && same(c, attribute->value, other))
+            continue;
+        flow_printf(&c->path, ".attrs.%s", attribute->name.text.data);
+        if (other)
+            locate(c, attribute->value, other);
+        return false;
+    }
+    if (expected->attribute_count != actual->attribute_count) {
+        flow_printf(&c->path, ".attrs");
+        return false;
+    }
+    if (!same_name(expected->name, actual->name)) {
+        flow_printf(&c->path, ".name");
+        return false;
+    }
+    if (!same(c, expected->as.script.owner, actual->as.script.owner)) {
+        flow_printf(&c->path, ".owner");
+        locate(c, expected->as.script.owner, actual->as.script.owner);
+        return false;
+    }
+    for (size_t i = 0; i < expected->as.script.record_count; i++) {
+        const flow_ast_record_t *record = &expected->as.script.records[i];
+        const flow_ast_record_t *other =
+            i < actual->as.script.record_count ? &actual->as.script.records[i] : NULL;
+        if (other && same_name(record->object, other->object) &&
+            same_name(record->symbol, other->symbol) && same(c, record->data, other->data))
+            continue;
+        flow_printf(&c->path, ".records[%zu]", i);
+        if (!other)
+            return false;
+        if (!same_name(record->object, other->object))
+            flow_printf(&c->path, ".kind");
+        else if (!same_name(record->symbol, other->symbol))
+            flow_printf(&c->path, ".symbol");
+        else {
+            flow_printf(&c->path, ".data");
+            locate(c, record->data, other->data);
+        }
+        return false;
+    }
+    if (expected->as.script.record_count != actual->as.script.record_count) {
+        flow_printf(&c->path, ".records");
+        return false;
+    }
+    return true;
+}
+/* The edit a source makes to one stored buffer, if it is one the plan can
+ * carry: four bytes of a plain int or bool Local. */
+static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const flow_ast_value_t *original,
+                                const flow_ast_value_t *edited, flow_plan_t *plan,
+                                nmo_flow_report_t *report)
+{
+    const flow_ast_value_t *file_id = flow_ast_record_field(original, "file_id");
+    uint32_t id = file_id && file_id->kind == FLOW_VALUE_UNSIGNED
+                      ? (uint32_t)file_id->as.unsigned_integer
+                      : 0;
+    nmo_object_t *obj = NULL;
+    for (size_t k = 0; k < nmo_object_repository_get_count(repo); ++k) {
+        nmo_object_t *o = nmo_object_repository_get_by_index(repo, k);
+        if (o->file_id == id) {
+            obj = o;
+            break;
+        }
+    }
+    nmo_parameterlocal_state_t *s =
+        obj && obj->class_id == NMO_CID_PARAMETERLOCAL ? obj->state : NULL;
+    bool is_int = s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
+    bool is_bool = s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
+    const char *bytes = edited->kind == FLOW_VALUE_BYTES ? edited->as.text.data : NULL;
+    if (plan->kind != FLOW_KEEP || !s || (!is_int && !is_bool) || s->is_setting || s->is_myself ||
+        !s->base.has_state || s->base.mode != CKPARAM_MODE_BUFFER ||
+        s->base.buffer_data.count != 4 || !bytes || strlen(bytes) != 8 || obj->fidelity_canonical)
+        return flow_error(report, NMO_ERR_NOT_SUPPORTED,
+                          "E_FLOW_CAPABILITY: one fixed int/bool Local buffer edit is "
+                          "supported; all other fields assert the base");
+    unsigned x[4];
+    if (sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) != 4)
+        return NMO_ERR_INVALID_ARGUMENT;
+    for (size_t k = 0; k < 4; ++k)
+        plan->value[k] = (uint8_t)x[k];
+    if (is_bool && (x[0] > 1 || x[1] || x[2] || x[3]))
+        return flow_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1");
+    plan->kind = FLOW_VALUE;
+    plan->value_file_id = id;
+    return NMO_OK;
+}
+nmo_status_t flow_complete_plan(nmo_workspace_t *workspace, const char *sha,
+                                const flow_ast_t *input, flow_plan_t *plan,
+                                nmo_flow_report_t *report)
+{
+    flow_ast_t *expected = flow_source_build(workspace, sha, report);
     if (!expected)
         return NMO_ERR_NOT_SUPPORTED;
-    size_t i, n, j, m;
-    yyjson_mut_val *root, *decl;
     nmo_object_repository_t *repo =
         nmo_document_get_repository(nmo_workspace_get_document(workspace));
-    yyjson_mut_arr_foreach(yyjson_mut_doc_get_root(expected), i, n, root)
-    {
-        yyjson_mut_val *other_root = yyjson_mut_arr_get(yyjson_mut_doc_get_root(input), i);
-        yyjson_mut_arr_foreach(yyjson_mut_obj_get(root, "records"), j, m, decl)
-        {
-            yyjson_mut_val *original = yyjson_mut_obj_get(decl, "data");
-            yyjson_mut_val *other = yyjson_mut_obj_get(
-                yyjson_mut_arr_get(yyjson_mut_obj_get(other_root, "records"), j), "data");
-            yyjson_mut_val *a = yyjson_mut_obj_get(original, "buffer");
-            yyjson_mut_val *b = yyjson_mut_obj_get(other, "buffer");
-            if (!a || !b || yyjson_mut_equals(a, b))
+    comparison_t c = {0};
+    nmo_status_t status = NMO_OK;
+    /* A changed buffer is the declared delta; it is settled before anything
+     * else is compared. */
+    for (size_t i = 0; i < expected->root_count && status == NMO_OK; i++) {
+        const flow_ast_root_t *root = expected->roots[i];
+        const flow_ast_root_t *other =
+            i < input->root_count && input->roots[i]->kind == FLOW_ROOT_EXACT_SCRIPT
+                ? input->roots[i]
+                : NULL;
+        for (size_t j = 0; j < root->as.script.record_count && status == NMO_OK; j++) {
+            const flow_ast_value_t *original = root->as.script.records[j].data;
+            const flow_ast_value_t *a = flow_ast_record_field(original, "buffer");
+            const flow_ast_value_t *b =
+                other && j < other->as.script.record_count
+                    ? flow_ast_record_field(other->as.script.records[j].data, "buffer")
+                    : NULL;
+            if (!a || !b || flow_ast_value_equal(a, b))
                 continue;
-            uint32_t id = (uint32_t)yyjson_mut_get_uint(yyjson_mut_obj_get(original, "file_id"));
-            nmo_object_t *obj = NULL;
-            for (size_t k = 0; k < nmo_object_repository_get_count(repo); ++k) {
-                nmo_object_t *o = nmo_object_repository_get_by_index(repo, k);
-                if (o->file_id == id) {
-                    obj = o;
-                    break;
-                }
-            }
-            nmo_parameterlocal_state_t *s =
-                obj && obj->class_id == NMO_CID_PARAMETERLOCAL ? obj->state : NULL;
-            bool is_int =
-                s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
-            bool is_bool =
-                s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
-            const char *bytes = yyjson_mut_get_str(yyjson_mut_obj_get(b, "$bytes"));
-            if (plan->kind != FLOW_KEEP || !s || obj->class_id != NMO_CID_PARAMETERLOCAL ||
-                (!is_int && !is_bool) || s->is_setting || s->is_myself || !s->base.has_state ||
-                s->base.mode != CKPARAM_MODE_BUFFER || s->base.buffer_data.count != 4 || !bytes ||
-                strlen(bytes) != 8 || obj->fidelity_canonical) {
-                yyjson_mut_doc_free(expected);
-                return flow_error(report, NMO_ERR_NOT_SUPPORTED,
-                                  "E_FLOW_CAPABILITY: one fixed int/bool Local buffer edit is "
-                                  "supported; all other fields assert the base");
-            }
-            unsigned x[4];
-            if (sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) != 4) {
-                yyjson_mut_doc_free(expected);
-                return NMO_ERR_INVALID_ARGUMENT;
-            }
-            for (size_t k = 0; k < 4; ++k)
-                plan->value[k] = (uint8_t)x[k];
-            if (is_bool && (x[0] > 1 || x[1] || x[2] || x[3])) {
-                yyjson_mut_doc_free(expected);
-                return flow_error(report, NMO_ERR_INVALID_ARGUMENT,
-                                  "E_FLOW_VALUE: Boolean must be 0 or 1");
-            }
-            plan->kind = FLOW_VALUE;
-            plan->value_file_id = id;
-            yyjson_mut_obj_put(other, yyjson_mut_str(input, "buffer"),
-                               yyjson_mut_val_mut_copy(input, a));
+            status = buffer_edit(repo, original, b, plan, report);
+            c.accepted = a;
         }
     }
-    bool same =
-        yyjson_mut_equals(yyjson_mut_doc_get_root(input), yyjson_mut_doc_get_root(expected));
-    char path[160] = "source";
-    if (!same)
-        first_difference(yyjson_mut_doc_get_root(expected), yyjson_mut_doc_get_root(input), path,
-                         sizeof(path));
-    yyjson_mut_doc_free(expected);
-    if (!same)
-        return flow_error(report, NMO_ERR_INVALID_STATE,
-                          "E_FLOW_PRECONDITION: mismatch at %s; fields outside the declared delta "
-                          "are base assertions",
-                          path);
+    if (status != NMO_OK) {
+        flow_ast_destroy(expected);
+        return status;
+    }
+    bool matches = true;
+    flow_printf(&c.path, "source");
+    for (size_t i = 0; matches && i < expected->root_count; i++) {
+        size_t mark = c.path.size;
+        flow_printf(&c.path, "[%zu]", i);
+        matches = i < input->root_count && same_root(&c, expected->roots[i], input->roots[i]);
+        if (matches)
+            c.path.size = mark;
+    }
+    matches = matches && expected->root_count == input->root_count;
+    flow_ast_destroy(expected);
+    if (!matches)
+        status = c.path.failed
+                     ? NMO_ERR_NOMEM
+                     : flow_error(report, NMO_ERR_INVALID_STATE,
+                                  "E_FLOW_PRECONDITION: mismatch at %.*s; fields outside the "
+                                  "declared delta are base assertions",
+                                  (int)(c.path.size < 159 ? c.path.size : 159), c.path.data);
+    free(c.path.data);
+    if (status != NMO_OK)
+        return status;
     if (report && plan->kind == FLOW_VALUE) {
         report->changed_objects = 1;
         report->schedule_preserved = false;
@@ -476,13 +757,13 @@ nmo_status_t nmo_flow_check(nmo_workspace_t *workspace, const char *sha, const c
 {
     if (report)
         memset(report, 0, sizeof(*report));
-    yyjson_mut_doc *input = flow_source_parse(source, size, report);
+    flow_ast_t *input = flow_source_parse(source, size, report);
     if (!input)
         return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
                                                               : NMO_ERR_INVALID_ARGUMENT;
     flow_plan_t plan = {0};
     nmo_status_t status = flow_plan_build(workspace, sha, input, &plan, report);
     flow_plan_dispose(&plan);
-    yyjson_mut_doc_free(input);
+    flow_ast_destroy(input);
     return status;
 }

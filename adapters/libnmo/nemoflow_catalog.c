@@ -17,21 +17,9 @@
 #include <string.h>
 #include <stdio.h>
 
-static yyjson_mut_val *get(yyjson_mut_val *v, const char *k)
-{
-    return yyjson_mut_obj_get(v, k);
-}
-static const char *str(yyjson_mut_val *v, const char *k)
-{
-    return yyjson_mut_get_str(get(v, k));
-}
 static bool eq(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
-}
-static bool kind(yyjson_mut_val *v, const char *s)
-{
-    return eq(str(v, "kind"), s);
 }
 static nmo_status_t fail(nmo_flow_report_t *r, const char *s)
 {
@@ -118,38 +106,48 @@ static yyjson_mut_doc *request_operations(const requests_t *q)
     yyjson_mut_doc_free(d);
     return NULL;
 }
-static char *unit_source(yyjson_mut_val *root, yyjson_mut_val *const *items, size_t count,
+/* The text of one region: the overlay holding only that region's
+ * declarations, asserting the original base. */
+static char *unit_source(const flow_ast_root_t *root, flow_ast_item_t **items, size_t count,
                          const char *origin_sha)
 {
-    yyjson_mut_doc *d = yyjson_mut_doc_new(NULL);
-    if (!d)
+    flow_ast_root_t unit = *root;
+    flow_ast_value_t digest = {.kind = FLOW_VALUE_STRING,
+                               .as.text = {origin_sha, strlen(origin_sha)}};
+    flow_ast_attribute_t *attributes =
+        calloc(root->attribute_count ? root->attribute_count : 1, sizeof(*attributes));
+    if (!attributes)
         return NULL;
-    yyjson_mut_val *roots = yyjson_mut_arr(d), *copy = yyjson_mut_val_mut_copy(d, root),
-                   *list = yyjson_mut_arr(d);
-    yyjson_mut_doc_set_root(d, roots);
-    bool ok = copy && list && yyjson_mut_arr_append(roots, copy) &&
-              yyjson_mut_obj_put(copy, yyjson_mut_str(d, "items"), list);
-    yyjson_mut_val *attrs = get(copy, "attrs");
-    if (get(attrs, "base_sha256"))
-        ok = ok && yyjson_mut_obj_put(attrs, yyjson_mut_str(d, "base_sha256"),
-                                      yyjson_mut_strcpy(d, origin_sha));
-    for (size_t i = 0; i < count && ok; ++i)
-        ok = yyjson_mut_arr_append(list, yyjson_mut_val_mut_copy(d, items[i]));
+    for (size_t i = 0; i < root->attribute_count; i++) {
+        attributes[i] = root->attributes[i];
+        if (flow_name_is(attributes[i].name, "base_sha256"))
+            attributes[i].value = &digest;
+    }
+    unit.attributes = attributes;
+    unit.as.overlay.items = (flow_ast_items_t){items, count};
+    flow_ast_root_t *roots[] = {&unit};
+    const flow_ast_t tree = {.roots = roots, .root_count = 1};
     char *out = NULL;
     size_t n = 0;
-    if (ok && flow_source_print(d, &out, &n) != NMO_OK) {
+    if (flow_source_print(&tree, &out, &n) != NMO_OK) {
         free(out);
         out = NULL;
     }
-    yyjson_mut_doc_free(d);
+    free(attributes);
     return out;
 }
-static nmo_status_t root_identity(nmo_workspace_t *w, yyjson_mut_val *root, uint32_t *out,
+/* The script an overlay selects: script("name"), which one root must match. */
+static nmo_status_t root_identity(nmo_workspace_t *w, const flow_ast_root_t *root, uint32_t *out,
                                   nmo_flow_report_t *r)
 {
-    yyjson_mut_val *selector = get(root, "selector"), *args = get(selector, "args");
-    const char *name = yyjson_mut_get_str(yyjson_mut_arr_get(args, 0));
-    if (!eq(str(selector, "name"), "script") || yyjson_mut_arr_size(args) != 1 || !name)
+    const flow_ast_arguments_t *selector =
+        root->kind == FLOW_ROOT_OVERLAY
+            ? flow_literal_called(root->as.overlay.selector, "script", 1)
+            : NULL;
+    const char *name = selector && !selector->items[0].key
+                           ? flow_literal_text(selector->items[0].value, FLOW_VALUE_STRING)
+                           : NULL;
+    if (!name)
         return fail(r, "unique script selector required");
     nmo_script_model_t *model = NULL;
     NMO_RETURN_IF_ERROR(nmo_script_model_build(w, &model));
@@ -166,30 +164,53 @@ static nmo_status_t root_identity(nmo_workspace_t *w, yyjson_mut_val *root, uint
     nmo_script_model_destroy(model);
     return matches == 1 ? NMO_OK : fail(r, "script selector is missing or ambiguous");
 }
+/* The name a declaration introduces into its overlay, or NULL. */
+static const char *declared(const flow_ast_item_t *v)
+{
+    return v->kind == FLOW_ITEM_REF     ? v->as.ref.name.text.data
+           : v->kind == FLOW_ITEM_GRAPH ? v->as.graph.name.text.data
+                                        : NULL;
+}
+static bool ref_of(const flow_ast_item_t *v, const char *object)
+{
+    return v->kind == FLOW_ITEM_REF && flow_name_is(v->as.ref.object, object);
+}
+/* Whether an endpoint is a port of `lane` on the declaration `name`. */
+static bool boundary(const flow_ast_expr_t *e, const char *name, const char *lane)
+{
+    if (e->kind != FLOW_EXPR_PATH || !flow_name_is(e->as.path.name, name) || !e->as.path.count)
+        return false;
+    const flow_ast_postfix_t *last = &e->as.path.postfix[e->as.path.count - 1];
+    return last->kind == FLOW_POSTFIX_PORT && flow_name_is(last->as.port.lane, lane);
+}
+static const char *endpoint_name(const flow_ast_expr_t *e)
+{
+    return e->kind == FLOW_EXPR_PATH ? e->as.path.name.text.data : NULL;
+}
+/* Split the overlays of a source into region requests. A region is a graph
+ * with the two bound endpoints it sits between, the edge it replaces, that
+ * edge's removal and the two connections through the graph. */
 static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sources,
                                   const char *origin_sha, const char *base_sha, requests_t *q,
                                   nmo_flow_report_t *r)
 {
-    yyjson_mut_doc *d = sources->units[0].ast, *expanded = NULL;
-    q->structural = flow_source_uses_templates(d);
+    nmo_context_t *ctx = nmo_document_get_context(nmo_workspace_get_document(w));
+    const flow_ast_t *d = sources->units[0].tree;
+    flow_ast_t *elaborated = NULL;
+    q->structural = flow_ast_needs_elaboration(d);
     if (q->structural) {
-        NMO_RETURN_IF_ERROR(flow_source_expand(
-            nmo_document_get_context(nmo_workspace_get_document(w)), sources, &expanded, r));
-        d = expanded;
+        NMO_RETURN_IF_ERROR(flow_source_elaborate(ctx, sources, &elaborated, r));
+        d = elaborated;
     }
     q->native = flow_source_uses_native(d);
-    q->storage =
-        flow_source_uses_storage(nmo_document_get_context(nmo_workspace_get_document(w)), d);
-    if (flow_rtl_source(d))
-        q->rtl_protocol = flow_native_rtl_protocol(yyjson_mut_doc_get_root(d));
-    yyjson_mut_val *roots = yyjson_mut_doc_get_root(d);
+    q->storage = flow_source_uses_storage(ctx, d);
+    if (flow_ast_has_behavior(d))
+        q->rtl_protocol = flow_native_rtl_protocol(d);
     nmo_status_t status = NMO_OK;
     bool complete = false, overlay = false;
-    size_t ri, rn;
-    yyjson_mut_val *root;
-    yyjson_mut_arr_foreach(roots, ri, rn, root)
-    {
-        if (!get(root, "kind")) {
+    for (size_t ri = 0; ri < d->root_count; ri++) {
+        const flow_ast_root_t *root = d->roots[ri];
+        if (root->kind == FLOW_ROOT_EXACT_SCRIPT) {
             complete = true;
             continue;
         }
@@ -198,48 +219,43 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
         status = root_identity(w, root, &owner, r);
         if (status != NMO_OK)
             break;
-        const char *module = str(root, "name"), *hash = str(get(root, "attrs"), "base_sha256");
-        if (get(get(root, "attrs"), "file_id") ||
-            (hash && !eq(hash, origin_sha) && !eq(hash, base_sha))) {
+        const char *module = root->name.text.data;
+        const char *asserted = flow_root_attribute_text(root, "base_sha256");
+        if (flow_root_attribute(root, "file_id") ||
+            (asserted && !eq(asserted, origin_sha) && !eq(asserted, base_sha))) {
             status = fail(r, "overlay base assertion mismatch");
             break;
         }
-        yyjson_mut_val *items = get(root, "items");
-        size_t count = yyjson_mut_arr_size(items);
+        flow_ast_item_t **items = root->as.overlay.items.data;
+        size_t count = root->as.overlay.items.count;
         bool *used = calloc(count ? count : 1, sizeof(bool));
         if (!used) {
             status = NMO_ERR_NOMEM;
             break;
         }
         /* One lexical declaration environment per overlay, with reusable refs. */
-        for (size_t i = 0; i < count && status == NMO_OK; ++i) {
-            yyjson_mut_val *v = yyjson_mut_arr_get(items, i);
-            if (!kind(v, "ref") && !kind(v, "graph"))
-                continue;
-            for (size_t j = 0; j < i; ++j) {
-                yyjson_mut_val *other = yyjson_mut_arr_get(items, j);
-                if ((kind(other, "ref") || kind(other, "graph")) &&
-                    eq(str(v, "name"), str(other, "name")))
+        for (size_t i = 0; i < count && status == NMO_OK; ++i)
+            for (size_t j = 0; declared(items[i]) && j < i; ++j)
+                if (eq(declared(items[i]), declared(items[j])))
                     status = fail(r, "duplicate declaration name in overlay");
-            }
-        }
         for (size_t i = 0; i < count && status == NMO_OK; ++i) {
-            yyjson_mut_val *v = yyjson_mut_arr_get(items, i);
-            if (kind(v, "generate_scope")) {
+            flow_ast_item_t *v = items[i];
+            if (v->kind == FLOW_ITEM_GENERATED) {
+                const char *path = v->as.generated.text.data;
                 if (q->scope_count == 128) {
                     status = fail(r, "selected generator scope limit exceeded");
                     break;
                 }
                 for (size_t j = 0; j < q->scope_count; ++j)
                     if (q->scopes[j].owner == owner && eq(q->scopes[j].overlay, module) &&
-                        eq(q->scopes[j].path, str(v, "name")))
+                        eq(q->scopes[j].path, path))
                         status = fail(r, "duplicate writes to the same generator scope");
                 if (status != NMO_OK)
                     break;
                 generator_scope_t *scope = &q->scopes[q->scope_count++];
                 scope->owner = owner;
                 scope->overlay = strdup(module);
-                scope->path = strdup(str(v, "name"));
+                scope->path = strdup(path);
                 if (!scope->overlay || !scope->path) {
                     status = NMO_ERR_NOMEM;
                     break;
@@ -247,35 +263,33 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
                 used[i] = true;
                 continue;
             }
-            if (kind(v, "delete_region")) {
+            if (v->kind == FLOW_ITEM_DELETE_REGION) {
                 char key[65];
-                flow_region_key(owner, module, str(v, "name"), key);
+                flow_region_key(owner, module, v->as.remove.text.data, key);
                 status = add_request(q, key, NULL, true, r);
                 used[i] = true;
                 continue;
             }
-            if (!kind(v, "graph"))
+            if (v->kind != FLOW_ITEM_GRAPH)
                 continue;
-            yyjson_mut_val *graph_items = get(v, "items");
-            if (yyjson_mut_arr_size(graph_items) != 5 ||
-                !kind(yyjson_mut_arr_get(graph_items, 2), "node"))
+            /* Anything but one relay between two pulses is structure. */
+            flow_ast_items_t body = v->as.graph.items;
+            if (body.count != 5 || body.data[2]->kind != FLOW_ITEM_NODE)
                 q->structural = true;
-            const char *name = str(v, "name");
+            const char *name = v->as.graph.name.text.data;
             size_t incoming = SIZE_MAX, outgoing = SIZE_MAX;
             for (size_t j = 0; j < count; ++j) {
-                yyjson_mut_val *edge = yyjson_mut_arr_get(items, j);
-                if (!kind(edge, "connect"))
+                const flow_ast_item_t *edge = items[j];
+                if (edge->kind != FLOW_ITEM_CONNECT)
                     continue;
-                if (eq(str(get(edge, "to"), "name"), name) &&
-                    eq(str(get(edge, "to"), "port"), "in")) {
+                if (boundary(edge->as.connect.to, name, "in")) {
                     if (incoming != SIZE_MAX) {
                         status = fail(r, "ambiguous incoming region connection");
                         break;
                     }
                     incoming = j;
                 }
-                if (eq(str(get(edge, "from"), "name"), name) &&
-                    eq(str(get(edge, "from"), "port"), "out")) {
+                if (boundary(edge->as.connect.from, name, "out")) {
                     if (outgoing != SIZE_MAX) {
                         status = fail(r, "ambiguous outgoing region connection");
                         break;
@@ -289,28 +303,29 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
                 status = fail(r, "region requires explicit boundary connections");
                 break;
             }
-            yyjson_mut_val *in = yyjson_mut_arr_get(items, incoming),
-                           *out = yyjson_mut_arr_get(items, outgoing);
-            yyjson_mut_val *from = get(in, "from"), *to = get(out, "to");
+            const flow_ast_expr_t *from = items[incoming]->as.connect.from,
+                                  *to = items[outgoing]->as.connect.to;
             size_t src = SIZE_MAX, dst = SIZE_MAX, anchor = SIZE_MAX, del = SIZE_MAX;
             for (size_t j = 0; j < count; ++j) {
-                yyjson_mut_val *ref = yyjson_mut_arr_get(items, j);
-                if (!kind(ref, "ref"))
+                const flow_ast_item_t *ref = items[j];
+                if (ref->kind != FLOW_ITEM_REF)
                     continue;
-                if (eq(str(ref, "type"), "node") && eq(str(ref, "name"), str(from, "name")))
+                if (ref_of(ref, "node") && eq(ref->as.ref.name.text.data, endpoint_name(from)))
                     src = j;
-                if (eq(str(ref, "type"), "graph") && eq(str(ref, "name"), str(to, "name")))
+                if (ref_of(ref, "graph") && eq(ref->as.ref.name.text.data, endpoint_name(to)))
                     dst = j;
-                if (!eq(str(ref, "type"), "link"))
+                if (!ref_of(ref, "link"))
                     continue;
-                yyjson_mut_val *value = get(ref, "value"), *args = get(value, "args");
-                if (!eq(str(value, "name"), "edge") ||
-                    !yyjson_mut_equals(yyjson_mut_arr_get(args, 0), from) ||
-                    !yyjson_mut_equals(yyjson_mut_arr_get(args, 1), to))
+                const flow_ast_arguments_t *arguments;
+                const char *constructor = flow_literal_call(ref->as.ref.selector, &arguments);
+                if (!eq(constructor, "edge") || !arguments || arguments->count < 2 ||
+                    arguments->items[0].key || arguments->items[1].key ||
+                    !flow_ast_expr_equal(arguments->items[0].value, from) ||
+                    !flow_ast_expr_equal(arguments->items[1].value, to))
                     continue;
-                for (size_t k = 0; k < count; ++k) {
-                    yyjson_mut_val *deletion = yyjson_mut_arr_get(items, k);
-                    if (kind(deletion, "delete") && eq(str(deletion, "name"), str(ref, "name"))) {
+                for (size_t k = 0; k < count; ++k)
+                    if (items[k]->kind == FLOW_ITEM_DELETE &&
+                        eq(items[k]->as.remove.text.data, ref->as.ref.name.text.data)) {
                         if (anchor != SIZE_MAX) {
                             status = fail(r, "ambiguous consumed anchor");
                             break;
@@ -318,7 +333,6 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
                         anchor = j;
                         del = k;
                     }
-                }
             }
             if (status != NMO_OK)
                 break;
@@ -332,13 +346,8 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
                     status = fail(r, "a statement is owned by more than one region");
             if (status != NMO_OK)
                 break;
-            yyjson_mut_val *unit[] = {yyjson_mut_arr_get(items, src),
-                                      yyjson_mut_arr_get(items, dst),
-                                      yyjson_mut_arr_get(items, anchor),
-                                      yyjson_mut_arr_get(items, del),
-                                      v,
-                                      in,
-                                      out};
+            flow_ast_item_t *unit[] = {items[src], items[dst], items[anchor], items[del], v,
+                                       items[incoming], items[outgoing]};
             char *source = unit_source(root, unit, 7, origin_sha);
             if (!source) {
                 status = NMO_ERR_NOMEM;
@@ -353,10 +362,9 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
         }
         for (size_t i = 0; i < count && status == NMO_OK; ++i)
             if (!used[i]) {
-                yyjson_mut_val *v = yyjson_mut_arr_get(items, i);
-                if (kind(v, "ref") && (eq(str(v, "type"), "graph") || eq(str(v, "type"), "node"))) {
-                    status = flow_validate_read_ref(w, owner, origin_sha, get(root, "attrs"), v, r);
-                } else
+                if (ref_of(items[i], "graph") || ref_of(items[i], "node"))
+                    status = flow_validate_read_ref(w, owner, origin_sha, root, items[i], r);
+                else
                     status = fail(r, "unclaimed statement or unsupported cross-region dependency");
             }
         free(used);
@@ -368,7 +376,7 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const flow_sources_t *sour
     if (complete && sources->import_count && status == NMO_OK)
         status = fail(r, "imports require managed structural overlays");
     q->complete = complete;
-    yyjson_mut_doc_free(expanded);
+    flow_ast_destroy(elaborated);
     return status;
 }
 static const char *role_names[] = {"graph",         "graph.input",  "graph.output", "relay",
@@ -717,37 +725,44 @@ bool flow_catalog_dispatch(const char *source_path, const char *base_path, const
     if (map2(&base) || map2(&out))
         yes = true;
     flow_buffer_t source = {0};
-    yyjson_mut_doc *ast = NULL;
+    flow_ast_t *ast = NULL;
     if (flow_read(source_path, &source) == NMO_OK)
         ast = flow_source_parse(source.data, source.size, &r);
-    if (ast && flow_source_uses_templates(ast))
+    if (ast && flow_ast_needs_elaboration(ast))
         yes = true;
     if (ast && !yes) {
-        yyjson_mut_val *roots = yyjson_mut_doc_get_root(ast), *root = yyjson_mut_arr_get(roots, 0),
-                       *items = get(root, "items");
-        if (yyjson_mut_arr_size(roots) != 1)
+        /* A single overlay of one bridge, or of nothing, on a bridge.v1 base
+         * stays with the single-region producer. */
+        const flow_ast_root_t *root = ast->root_count == 1 ? ast->roots[0] : NULL;
+        bool overlay = root && root->kind == FLOW_ROOT_OVERLAY;
+        flow_ast_items_t items = overlay ? root->as.overlay.items : (flow_ast_items_t){0};
+        if (!root)
             yes = true;
-        else if (!kind(root, "overlay"))
+        else if (!overlay || !items.count)
             yes = !base.present;
-        else if (!yyjson_mut_arr_size(items))
-            yes = !base.present;
-        else if (yyjson_mut_arr_size(items) != 7 || !kind(yyjson_mut_arr_get(items, 4), "graph"))
+        else if (items.count != 7 || items.data[4]->kind != FLOW_ITEM_GRAPH)
             yes = true;
         else if (base.present) {
             const char *old =
                 yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(base.map), "region_source"));
-            yyjson_mut_doc *prior = old ? flow_source_parse(old, strlen(old), &r) : NULL;
-            yyjson_mut_val *previous =
-                prior ? yyjson_mut_arr_get(yyjson_mut_doc_get_root(prior), 0) : NULL;
-            if (!previous || !eq(str(root, "name"), str(previous, "name")) ||
-                !eq(str(yyjson_mut_arr_get(items, 4), "name"),
-                    str(yyjson_mut_arr_get(get(previous, "items"), 4), "name")) ||
-                !yyjson_mut_equals(get(root, "selector"), get(previous, "selector")))
+            flow_ast_t *prior = old ? flow_source_parse(old, strlen(old), &r) : NULL;
+            const flow_ast_root_t *previous =
+                prior && prior->root_count && prior->roots[0]->kind == FLOW_ROOT_OVERLAY
+                    ? prior->roots[0]
+                    : NULL;
+            const flow_ast_item_t *graph =
+                previous && previous->as.overlay.items.count > 4
+                    ? previous->as.overlay.items.data[4]
+                    : NULL;
+            if (!previous || !eq(root->name.text.data, previous->name.text.data) || !graph ||
+                graph->kind != FLOW_ITEM_GRAPH ||
+                !eq(items.data[4]->as.graph.name.text.data, graph->as.graph.name.text.data) ||
+                !flow_ast_expr_equal(root->as.overlay.selector, previous->as.overlay.selector))
                 yes = true;
-            yyjson_mut_doc_free(prior);
+            flow_ast_destroy(prior);
         }
     }
-    yyjson_mut_doc_free(ast);
+    flow_ast_destroy(ast);
     free(source.data);
     flow_group_dispose(&base);
     flow_group_dispose(&out);

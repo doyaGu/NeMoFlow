@@ -12,6 +12,6 @@ expanded sha256=3b23c6939db7ff5eef909005ce3be59e2b403fd7c595a7b81a4e285bbfb1b3a1
 [run]
 behavior TimerScript visits=11 faults=0 pulses=1 trace sha256=07748d82a0ff186e3dc9400dfcc2421416380d79b73eca54726929be96d30866 size=267
 [lower]
-behavior TimerScript graph sha256=8eaa1b8eed50c7e9d164846290ac34d20ecbc93026b647a8933a77a061c404e8 size=75296
+behavior TimerScript graph sha256=a40115ebabc56cb489943e659c6e0780b039a1281045d114628afd20bd1daeab size=75296
 [damage]
 cases=314 diagnostics sha256=aeee921bdf129d229f36719557d44a9c8c3c6da94025e663cf6396aa160fcd35 size=29526

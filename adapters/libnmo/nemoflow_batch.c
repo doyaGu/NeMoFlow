@@ -85,7 +85,7 @@ nmo_status_t flow_catalog_prepare(nmo_workspace_t *w, const char *sha, flow_cata
     for (size_t i = 0; i < c->count; ++i) {
         flow_region_item_t *item = &c->items[i];
         flow_plan_dispose(&item->plan);
-        yyjson_mut_doc *ast = flow_source_parse(item->source, strlen(item->source), r);
+        flow_ast_t *ast = flow_region_parse(item->source, r);
         if (!ast)
             return NMO_ERR_INVALID_ARGUMENT;
         char *canonical = NULL;
@@ -97,8 +97,7 @@ nmo_status_t flow_catalog_prepare(nmo_workspace_t *w, const char *sha, flow_cata
         nmo_flow_report_t one = {0};
         if (status == NMO_OK)
             status = flow_plan_structure(w, sha, ast, &item->plan, &one);
-        yyjson_mut_val *root = yyjson_mut_arr_get(yyjson_mut_doc_get_root(ast), 0);
-        const char *overlay = yyjson_mut_get_str(yyjson_mut_obj_get(root, "name"));
+        const char *overlay = ast->root_count ? ast->roots[0]->name.text.data : NULL;
         if (status == NMO_OK && item->plan.kind == FLOW_BRIDGE && overlay) {
             char actual[65];
             if (!flow_region_key(item->plan.root_file_id, overlay, item->plan.graph_name, actual))
@@ -109,7 +108,7 @@ nmo_status_t flow_catalog_prepare(nmo_workspace_t *w, const char *sha, flow_cata
                 memcpy(item->key, actual, sizeof(item->key));
         } else if (status == NMO_OK)
             status = fail(r, "catalog declarations must be bridge units");
-        yyjson_mut_doc_free(ast);
+        flow_ast_destroy(ast);
         if (status != NMO_OK) {
             if (one.detail[0])
                 flow_error(r, status, "%s", one.detail);

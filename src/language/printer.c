@@ -504,6 +504,11 @@ static void item(out_t *b, const flow_ast_item_t *v, unsigned depth)
         raw(b, v->as.generated);
         text(b, "\n");
         return;
+    case FLOW_ITEM_CLOCK_WAVE:
+        text(b, "// clock wave ");
+        raw(b, v->as.resource);
+        text(b, "\n");
+        return;
     case FLOW_ITEM_EXTERN_OBJECT:
     case FLOW_ITEM_EXTERN_ARRAY:
         break;

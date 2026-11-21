@@ -11,6 +11,14 @@ foreach(suite IN ITEMS syntax expansion types effects conflicts)
     add_test(NAME nemoflow_core_${suite} COMMAND test_nemoflow_core ${suite})
 endforeach()
 
+# What is asked of a syntax tree before it is elaborated.
+add_executable(test_nemoflow_syntax syntax_test.c)
+target_link_libraries(test_nemoflow_syntax PRIVATE nemoflow::core)
+target_compile_features(test_nemoflow_syntax PRIVATE c_std_17)
+foreach(suite IN ITEMS expressions values features search)
+    add_test(NAME nemoflow_core_tree_${suite} COMMAND test_nemoflow_syntax ${suite})
+endforeach()
+
 # Observations of every corpus source are compared with its golden: its
 # parse, canonical text, analysis, expansion, reference run and native graph.
 # tests/corpus and the scenario sources are tracked; an optional corpus/ at the
@@ -105,4 +113,9 @@ if(TARGET nemoflow_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/integer-equality"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integer_equality_cli.cmake")
+    add_test(NAME nemoflow_file_regions
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nemoflow_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-regions"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_regions.cmake")
 endif()

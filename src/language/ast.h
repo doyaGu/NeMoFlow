@@ -265,7 +265,10 @@ typedef enum flow_item_kind {
     FLOW_ITEM_EXTERN_ARRAY,
     /* Elaborated trees only: a generator of an overlay was expanded here, so
      * its instances are compared as one set even when the set is empty. */
-    FLOW_ITEM_GENERATED
+    FLOW_ITEM_GENERATED,
+    /* Synthesized graphs only: the wave sound whose spectrum block counts
+     * frames. A local names it with `role` to be bound to it. */
+    FLOW_ITEM_CLOCK_WAVE
 } flow_item_kind_t;
 
 struct flow_ast_item {
@@ -281,6 +284,7 @@ struct flow_ast_item {
             bool pulse;           /* Otherwise `type` names the data type. */
             flow_ast_name_t type;
             flow_ast_expr_t *value; /* Optional default or stored value. */
+            flow_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
         } port;
         struct {
             flow_ast_name_t name, type; /* A const's type is optional. */
@@ -294,8 +298,11 @@ struct flow_ast_item {
             flow_ast_items_t body; /* The exact structure, when given. */
             bool exact;
             /* Catalog entry of a native prototype written without a body. Set
-             * by elaboration; the consumer supplies the prototype's ports. */
+             * by elaboration; whoever owns the catalog supplies the ports. */
             const void *prototype;
+            /* Synthesized graphs only: the node's execution priority. */
+            bool prioritized;
+            unsigned priority;
         } node;
         struct {
             flow_ast_name_t name;
@@ -312,6 +319,7 @@ struct flow_ast_item {
         } ref;
         flow_ast_name_t remove; /* DELETE names a declaration; DELETE_REGION a region. */
         flow_ast_name_t generated; /* GENERATED: the generator's scoped name. */
+        flow_ast_name_t resource;  /* CLOCK_WAVE: its name. */
         struct {
             flow_ast_name_t old, name;
             flow_ast_block_t body;
@@ -419,10 +427,46 @@ typedef struct flow_ast {
 /* Parse one source. On failure the result is NULL and `diagnostics` holds the
  * reason; the source text is borrowed only for the duration of the call. */
 flow_ast_t *flow_ast_parse(flow_source_t source, flow_diagnostics_t *diagnostics);
+/* Parse text that was printed from an elaborated tree. Its declarations may
+ * carry the scoped names elaboration gives them, such as "routes[0].relay",
+ * which a source may not write. */
+flow_ast_t *flow_ast_parse_elaborated(flow_source_t source, flow_diagnostics_t *diagnostics);
 void flow_ast_destroy(flow_ast_t *);
 
 /* Canonical source text of a tree. */
 nemoflow_status_t flow_ast_print(const flow_ast_t *, char **out, size_t *size);
+
+/* Whether two values or expressions say the same thing; see compare.c. */
+bool flow_ast_value_equal(const flow_ast_value_t *, const flow_ast_value_t *);
+bool flow_ast_expr_equal(const flow_ast_expr_t *, const flow_ast_expr_t *);
+/* The value of a record's field, or NULL. */
+const flow_ast_value_t *flow_ast_record_field(const flow_ast_value_t *record, const char *key);
+
+/* The declarations nested in a declaration or held by a top-level one; false
+ * when it holds none. */
+bool flow_ast_item_children(const flow_ast_item_t *, flow_ast_items_t *out);
+bool flow_ast_root_children(const flow_ast_root_t *, flow_ast_items_t *out);
+
+/* A search through declarations and everything written inside them. Each
+ * question may be NULL; the search ends with true at the first one answered
+ * true. */
+typedef struct flow_ast_search {
+    bool (*item)(const flow_ast_item_t *, void *user);
+    bool (*statement)(const flow_ast_stmt_t *, void *user);
+    bool (*expression)(const flow_ast_expr_t *, void *user);
+    bool (*value)(const flow_ast_value_t *, void *user);
+    void *user;
+} flow_ast_search_t;
+bool flow_ast_search_items(const flow_ast_search_t *, flow_ast_items_t);
+bool flow_ast_search_block(const flow_ast_search_t *, flow_ast_block_t);
+bool flow_ast_search_expr(const flow_ast_search_t *, const flow_ast_expr_t *);
+
+/* What a source uses, asked before it is elaborated; see features.c. */
+bool flow_ast_has_imports(const flow_ast_t *);
+bool flow_ast_has_behavior(const flow_ast_t *);
+/* Whether the source is more than plain structure: anything that elaboration
+ * has to expand, evaluate or lower. */
+bool flow_ast_needs_elaboration(const flow_ast_t *);
 
 /* Words that cannot name a declaration. */
 bool flow_reserved_word(const char *text, size_t size);

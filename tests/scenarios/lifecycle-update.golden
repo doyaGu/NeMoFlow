@@ -12,6 +12,6 @@ expanded sha256=7cf500bfd6d846e96118440dba6f0a57f1de47cedfb15cdb5fb7465118070c50
 [run]
 behavior NativeScript visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
 [lower]
-behavior NativeScript graph sha256=ba039c2b478a7a67667c210411908fcea89356f821b7c83b565bc2f587dadf71 size=37359
+behavior NativeScript graph sha256=c62d0f3792a487207ce31d53ee88f8b8b9be6f4c04af9088884ee377fa9ac1c9 size=37359
 [damage]
 cases=420 diagnostics sha256=aa5f4ce9b906128be42cd08d617f3d9c6a216f78afb17f628b906d467e6ed61e size=39645

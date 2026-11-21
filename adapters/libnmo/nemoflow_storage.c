@@ -29,13 +29,9 @@ static nmo_status_t fail(nmo_flow_report_t *r, const char *s)
 {
     return flow_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_STORAGE: %s", s);
 }
-static const char *str(yyjson_mut_val *v, const char *k)
+static nmo_status_t bytes(flow_role_t *v, const flow_ast_expr_t *value, nmo_flow_report_t *r)
 {
-    return yyjson_mut_get_str(yyjson_mut_obj_get(v, k));
-}
-static nmo_status_t bytes(flow_role_t *v, yyjson_mut_val *value, nmo_flow_report_t *r)
-{
-    const char *hex = str(value, "$bytes");
+    const char *hex = flow_literal_text(value, FLOW_VALUE_BYTES);
     if (!hex || strlen(hex) % 2 || strlen(hex) / 2 > STORAGE_LIMIT)
         return fail(r, "storage requires a bytes literal within the 1 MiB limit");
     v->byte_count = strlen(hex) / 2;
@@ -50,20 +46,22 @@ static nmo_status_t bytes(flow_role_t *v, yyjson_mut_val *value, nmo_flow_report
     }
     return NMO_OK;
 }
-nmo_status_t flow_storage_parse(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_val *value,
+nmo_status_t flow_storage_parse(nmo_context_t *ctx, flow_role_t *v, const flow_ast_expr_t *value,
                                 const char *def, bool *handled, nmo_flow_report_t *r)
 {
     *handled = true;
     const nmo_type_descriptor_t *t =
         nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), v->type);
-    const char *call = str(value, "name");
-    yyjson_mut_val *args = yyjson_mut_obj_get(value, "args"), *arg = yyjson_mut_arr_get(args, 0);
+    const flow_ast_arguments_t *args;
+    const char *call = flow_literal_call(value, &args);
+    uint64_t number = 0;
     if (call && args) {
-        if (yyjson_mut_arr_size(args) != 1)
+        if (args->count != 1)
             return fail(r, "storage constructors require one argument");
+        /* A named argument is not a value of any kind. */
+        const flow_ast_expr_t *arg = args->items[0].key ? NULL : args->items[0].value;
         if (eq(call, "saved_value") || eq(call, "object")) {
-            if (!yyjson_mut_is_uint(arg) || !yyjson_mut_get_uint(arg) ||
-                yyjson_mut_get_uint(arg) >= UINT32_MAX)
+            if (!flow_literal_unsigned(arg, &number) || !number || number >= UINT32_MAX)
                 return fail(r, "storage reference requires a nonzero origin file ID");
             if (eq(call, "object") && !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF))
                 return fail(r, "object() requires an object reference type");
@@ -71,9 +69,9 @@ nmo_status_t flow_storage_parse(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_v
             v->object_value = eq(call, "object");
             v->storage_mode = v->object_value ? CKPARAM_MODE_OBJECT : CKPARAM_MODE_NONE;
             if (v->object_value)
-                v->reference_file_id = (uint32_t)yyjson_mut_get_uint(arg);
+                v->reference_file_id = (uint32_t)number;
             else
-                v->copy_file_id = (uint32_t)yyjson_mut_get_uint(arg);
+                v->copy_file_id = (uint32_t)number;
             return NMO_OK;
         }
         if (eq(call, "subchunk")) {
@@ -89,7 +87,11 @@ nmo_status_t flow_storage_parse(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_v
             if (!nmo_guid_equals(v->type,
                                  eq(call, "message") ? CKPGUID_MESSAGE : CKPGUID_ATTRIBUTE))
                 return fail(r, "manager constructor does not match the parameter type");
+            /* The constructor's argument stands for the value from here on. */
             value = arg;
+            if (args->items[0].key)
+                return fail(r, "manager value requires an exact name or an explicit "
+                               "message(index)/attribute(index)");
         } else
             return fail(r, "unknown storage constructor");
     }
@@ -98,14 +100,14 @@ nmo_status_t flow_storage_parse(nmo_context_t *ctx, flow_role_t *v, yyjson_mut_v
         v->storage_mode = CKPARAM_MODE_MANAGER;
         v->manager_guid = nmo_guid_equals(v->type, CKPGUID_MESSAGE) ? NMO_MANAGER_GUID_MESSAGE
                                                                     : NMO_MANAGER_GUID_ATTRIBUTE;
-        if (yyjson_mut_is_str(value)) {
-            v->symbol = strdup(yyjson_mut_get_str(value));
+        if (flow_literal_is(value, FLOW_VALUE_STRING)) {
+            v->symbol = strdup(flow_literal_text(value, FLOW_VALUE_STRING));
             if (!v->symbol)
                 return NMO_ERR_NOMEM;
             if (!v->symbol[0])
                 return fail(r, "empty manager names are unused slots");
-        } else if (call && yyjson_mut_is_uint(value) && yyjson_mut_get_uint(value) <= INT32_MAX)
-            v->manager_index = (uint32_t)yyjson_mut_get_uint(value);
+        } else if (call && flow_literal_unsigned(value, &number) && number <= INT32_MAX)
+            v->manager_index = (uint32_t)number;
         else if (!value) {
             if (def && def[0]) {
                 v->symbol = strdup(def);
@@ -406,47 +408,72 @@ bool flow_storage_valid(nmo_object_repository_t *repo, const flow_role_t *v,
            !p->manager_value && !nmo_parameter_object_id(p) &&
            flow_chunks_equal(p->subchunk, v->value_chunk, 0);
 }
-bool flow_source_uses_storage(nmo_context_t *ctx, yyjson_mut_doc *doc)
+/* Values and types that are stored as more than a fixed buffer. */
+static bool stored_port(nmo_context_t *ctx, const flow_ast_item_t *v)
 {
-    yyjson_mut_val *stack[8192];
-    size_t n = 1;
-    stack[0] = yyjson_mut_doc_get_root(doc);
-    while (n) {
-        yyjson_mut_val *v, *a = stack[--n];
-        size_t i, m;
-        yyjson_mut_arr_foreach(a, i, m, v)
-        {
-            const char *kind = str(v, "kind");
-            if (eq(kind, "target"))
-                return true;
-            yyjson_mut_val *value = yyjson_mut_obj_get(v, "value");
-            if (yyjson_mut_obj_get(value, "args") &&
-                (eq(str(value, "name"), "object") || eq(str(value, "name"), "saved_value") ||
-                 eq(str(value, "name"), "subchunk") || eq(str(value, "name"), "message") ||
-                 eq(str(value, "name"), "attribute")))
-                return true;
-            const char *type = str(v, "type");
-            if (type &&
-                (eq(kind, "in") || eq(kind, "out") || eq(kind, "local") || eq(kind, "setting"))) {
-                nmo_guid_t g;
-                if (flow_native_type(ctx, type, &g, NULL) == NMO_OK) {
-                    const nmo_type_descriptor_t *t =
-                        nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), g);
-                    if (t && (nmo_guid_equals(g, CKPGUID_MESSAGE) ||
-                              nmo_guid_equals(g, CKPGUID_ATTRIBUTE) ||
-                              ((!t->size || t->category & (NMO_TYPE_CATEGORY_POINTER |
-                                                           NMO_TYPE_CATEGORY_ARRAY)) &&
-                               !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF) &&
-                               !nmo_guid_equals(g, CKPGUID_STRING))))
-                        return true;
-                }
-            }
-            if (yyjson_mut_obj_get(v, "items")) {
-                if (n == 8192)
-                    return true;
-                stack[n++] = yyjson_mut_obj_get(v, "items");
-            }
+    if (v->as.port.lane == FLOW_PORT_TARGET)
+        return true;
+    nmo_guid_t g;
+    if (v->as.port.pulse || flow_native_type(ctx, v->as.port.type.text.data, &g, NULL) != NMO_OK)
+        return false;
+    const nmo_type_descriptor_t *t =
+        nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), g);
+    return t && (nmo_guid_equals(g, CKPGUID_MESSAGE) || nmo_guid_equals(g, CKPGUID_ATTRIBUTE) ||
+                 ((!t->size || t->category & (NMO_TYPE_CATEGORY_POINTER | NMO_TYPE_CATEGORY_ARRAY)) &&
+                  !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF) &&
+                  !nmo_guid_equals(g, CKPGUID_STRING)));
+}
+static bool stored_value(const flow_ast_expr_t *value)
+{
+    static const char *const constructors[] = {"object", "saved_value", "subchunk", "message",
+                                               "attribute"};
+    const flow_ast_arguments_t *arguments;
+    const char *name = flow_literal_call(value, &arguments);
+    if (!name || !arguments)
+        return false;
+    for (size_t i = 0; i < sizeof(constructors) / sizeof(*constructors); i++)
+        if (!strcmp(name, constructors[i]))
+            return true;
+    return false;
+}
+static bool stored(nmo_context_t *ctx, flow_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *v = items.data[i];
+        flow_ast_items_t children;
+        bool found = false;
+        switch (v->kind) {
+        case FLOW_ITEM_PORT:
+            found = stored_port(ctx, v) || stored_value(v->as.port.value);
+            break;
+        case FLOW_ITEM_REG:
+        case FLOW_ITEM_CONST:
+            found = stored_value(v->as.variable.value);
+            break;
+        case FLOW_ITEM_REF:
+            found = stored_value(v->as.ref.selector);
+            break;
+        case FLOW_ITEM_EXTERN_OBJECT:
+            found = stored_value(v->as.extern_object.value);
+            break;
+        default:
+            break;
         }
+        if (found || (flow_ast_item_children(v, &children) && stored(ctx, children)))
+            return true;
+    }
+    return false;
+}
+bool flow_source_uses_storage(nmo_context_t *ctx, const flow_ast_t *tree)
+{
+    flow_ast_items_t items;
+    for (size_t i = 0; i < tree->root_count; i++) {
+        const flow_ast_root_t *root = tree->roots[i];
+        if ((root->kind == FLOW_ROOT_CONST && stored_value(root->as.constant.value)) ||
+            (root->kind == FLOW_ROOT_EXTERN && root->as.item->kind == FLOW_ITEM_EXTERN_OBJECT &&
+             stored_value(root->as.item->as.extern_object.value)) ||
+            (flow_ast_root_children(root, &items) && stored(ctx, items)))
+            return true;
     }
     return false;
 }

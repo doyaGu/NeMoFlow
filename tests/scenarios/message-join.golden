@@ -12,6 +12,6 @@ expanded sha256=bd2e08882b75a1123097653b5303da48f6b3e990eaccfb79ffe72074e79e1f93
 [run]
 behavior Receive visits=13 faults=0 pulses=12 trace sha256=5ea9f4dcfc04b08e7e1c42035312633df26f373fda657d0f57aae26e3a48e0f7 size=492
 [lower]
-behavior Receive graph sha256=18e7c162fe86ce0697662cbdda7b1af90fa2a3de60f7afefbb2f514ed07299f0 size=36293
+behavior Receive graph sha256=f1bec5a4f76e99b19fd5f0b8552dbdc2ef9d46957b19cfdd78b85bd112a9320e size=36293
 [damage]
 cases=408 diagnostics sha256=462a5f2e9a432d910718ceb845354973474bb698096e0d5d0f91ccadba9cd410 size=37878

@@ -13,6 +13,7 @@
 #include "../src/behavior/interpret.h"
 #include "../src/synthesis/native_rtl.h"
 #include "behaviors.h"
+#include "tree_dump.h"
 
 enum { DAMAGE_POINTS = 256 };
 
@@ -137,7 +138,9 @@ static void damaged(flow_buffer_t *log, const char *source, size_t size, size_t 
     memcpy(scratch + at, source + at + removed, size - at - removed);
     size_t n = size - removed;
     nemoflow_diagnostic_t d = {0};
-    yyjson_mut_doc *doc = flow_core_parse(scratch, n, &d);
+    flow_ast_t *tree = flow_core_parse_tree(scratch, n, &d);
+    yyjson_mut_doc *doc = tree ? tree_dump(tree) : NULL;
+    flow_ast_destroy(tree);
     flow_printf(log, "%zu-%zu ", at, removed);
     if (doc) {
         char *json = yyjson_mut_write(doc, 0, NULL);
@@ -159,8 +162,12 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
 
     flow_printf(out, "[parse]\n");
     nemoflow_diagnostic_t d = {0};
-    yyjson_mut_doc *doc = flow_core_parse(source, size, &d);
-    outcome(out, doc ? NEMOFLOW_OK : d.status, &d);
+    flow_ast_t *tree = flow_core_parse_tree(source, size, &d);
+    yyjson_mut_doc *doc = tree ? tree_dump(tree) : NULL;
+    flow_ast_destroy(tree);
+    if (tree && !doc)
+        out->failed = true;
+    outcome(out, tree ? NEMOFLOW_OK : d.status, &d);
     if (doc) {
         char *json = yyjson_mut_write(doc, 0, NULL);
         digest(out, "tree", json ? json : "", json ? strlen(json) : 0);
@@ -256,9 +263,14 @@ static bool observe(const char *path, flow_buffer_t *out, bool full)
                 }
                 uint32_t *targets = calloc(b->state_count + 1, sizeof(*targets));
                 yyjson_mut_doc *graph = yyjson_mut_doc_new(NULL);
+                flow_arena_t arena = {0};
+                flow_ast_items_t declarations;
                 yyjson_mut_val *items =
-                    targets && graph ? flow_native_scalar_graph(b, targets, graph) : NULL;
+                    targets && graph && flow_native_scalar_graph(b, targets, &arena, &declarations)
+                        ? tree_dump_items(graph, declarations)
+                        : NULL;
                 char *json = items ? yyjson_mut_val_write(items, 0, NULL) : NULL;
+                flow_arena_release(&arena);
                 flow_printf(out, "behavior %s ", set.items[i].name);
                 if (json) {
                     digest(out, "graph", json, strlen(json));

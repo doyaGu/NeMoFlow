@@ -21,69 +21,57 @@
 #include <string.h>
 
 static const nmo_guid_t nop = NMO_GUID_INIT(0x302561C4, 0x0D282980);
-static yyjson_mut_val *get(yyjson_mut_val *v, const char *key)
-{
-    return yyjson_mut_obj_get(v, key);
-}
-static const char *str(yyjson_mut_val *v, const char *key)
-{
-    return yyjson_mut_get_str(get(v, key));
-}
 static bool eq(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
-}
-static bool is(yyjson_mut_val *v, const char *key, const char *s)
-{
-    return eq(str(v, key), s);
-}
-static yyjson_mut_val *at(yyjson_mut_val *v, size_t i)
-{
-    return yyjson_mut_arr_get(v, i);
-}
-static yyjson_mut_val *args(yyjson_mut_val *v, const char *name, size_t n)
-{
-    yyjson_mut_val *a = get(v, "args");
-    return is(v, "name", name) && yyjson_mut_arr_size(a) == n ? a : NULL;
 }
 static nmo_object_t *by_file(nmo_object_repository_t *repo, uint32_t id)
 {
     nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, id);
     return o && o->file_id == id ? o : NULL;
 }
-static bool endpoint(yyjson_mut_val *v, const char *name, const char *port, const char *label)
+/* `name` alone, or its first port of a lane: name.in[0] or name.in["label"]. */
+static bool endpoint(const flow_ast_expr_t *e, const char *name, const char *port,
+                     const char *label)
 {
-    if (!is(v, "name", name))
+    if (!e || e->kind != FLOW_EXPR_PATH || !flow_name_is(e->as.path.name, name))
         return false;
     if (!port)
-        return yyjson_mut_obj_size(v) == 1;
-    if (!is(v, "port", port) || yyjson_mut_obj_size(v) != 3)
+        return !e->as.path.count;
+    const flow_ast_postfix_t *step = e->as.path.postfix;
+    uint64_t index;
+    if (e->as.path.count != 1 || step->kind != FLOW_POSTFIX_PORT ||
+        !flow_name_is(step->as.port.lane, port))
         return false;
-    yyjson_mut_val *index = get(v, "index");
-    return label ? eq(yyjson_mut_get_str(index), label)
-                 : yyjson_mut_is_uint(index) && yyjson_mut_get_uint(index) == 0;
+    return label ? eq(flow_literal_text(step->as.port.index, FLOW_VALUE_STRING), label)
+                 : flow_literal_unsigned(step->as.port.index, &index) && !index;
 }
-static bool connection(yyjson_mut_val *v, const char *from, const char *fp, const char *fl,
+static bool connection(const flow_ast_item_t *v, const char *from, const char *fp, const char *fl,
                        const char *to, const char *tp, const char *tl)
 {
-    return is(v, "kind", "connect") && endpoint(get(v, "from"), from, fp, fl) &&
-           endpoint(get(v, "to"), to, tp, tl);
+    return v->kind == FLOW_ITEM_CONNECT && endpoint(v->as.connect.from, from, fp, fl) &&
+           endpoint(v->as.connect.to, to, tp, tl);
 }
+/* The direct child a selector names: path("name"), or file_id(n) when the
+ * declaration asserts the base it was read from. */
 static nmo_object_t *bind_path(nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
-                               yyjson_mut_val *v, const char *sha, yyjson_mut_val *attrs)
+                               const flow_ast_expr_t *v, const char *sha,
+                               const flow_ast_root_t *declaration)
 {
-    yyjson_mut_val *a = args(v, "path", 1);
-    const char *name = yyjson_mut_get_str(at(a, 0));
-    yyjson_mut_val *f = args(v, "file_id", 1);
-    uint32_t id = f ? (uint32_t)yyjson_mut_get_uint(at(f, 0)) : 0;
+    const flow_ast_arguments_t *a = flow_literal_called(v, "path", 1),
+                               *f = flow_literal_called(v, "file_id", 1);
+    const char *name =
+        a && !a->items[0].key ? flow_literal_text(a->items[0].value, FLOW_VALUE_STRING) : NULL;
+    uint64_t id = 0;
     /* A file identity is meaningful only with a matching base digest. */
-    if (f && (!yyjson_mut_is_uint(at(f, 0)) || !is(attrs, "base_sha256", sha)))
+    if (f && (f->items[0].key || !flow_literal_unsigned(f->items[0].value, &id) ||
+              !eq(flow_root_attribute_text(declaration, "base_sha256"), sha)))
         return NULL;
     nmo_object_t *found = NULL;
     for (size_t i = 0; i < root->sub_behaviors.count; ++i) {
         nmo_object_t *o = nmo_object_repository_find_by_id(
             repo, nmo_behavior_ref_array_get_id(&root->sub_behaviors, i));
-        if (o && ((name && eq(o->name, name)) || (f && id && o->file_id == id))) {
+        if (o && ((name && eq(o->name, name)) || (f && (uint32_t)id && o->file_id == (uint32_t)id))) {
             if (found)
                 return NULL;
             found = o;
@@ -91,48 +79,68 @@ static nmo_object_t *bind_path(nmo_object_repository_t *repo, const nmo_behavior
     }
     return found;
 }
-nmo_status_t flow_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const char *sha,
-                                    yyjson_mut_val *attrs, yyjson_mut_val *v, nmo_flow_report_t *r)
+/* Only the virtools namespace qualifies a catalog name in this profile. */
+static nmo_status_t check_namespace(flow_ast_type_name_t type, nmo_flow_report_t *r)
 {
-    const char *q = str(v, "qualifier");
-    if (q && !eq(q, "virtools"))
-        return flow_error(r, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_TYPE_NAMESPACE: namespace '%s' is not available in this profile",
-                          q);
+    if (type.count < 2 || (type.count == 2 && flow_name_is(type.segments[0], "virtools")))
+        return NMO_OK;
+    flow_buffer_t qualifier = {0};
+    for (size_t i = 0; i + 1 < type.count; i++)
+        flow_printf(&qualifier, "%s%s", i ? "." : "", type.segments[i].text.data);
+    nmo_status_t status =
+        qualifier.failed
+            ? NMO_ERR_NOMEM
+            : flow_error(r, NMO_ERR_NOT_SUPPORTED,
+                         "E_FLOW_TYPE_NAMESPACE: namespace '%s' is not available in this profile",
+                         qualifier.data);
+    free(qualifier.data);
+    return status;
+}
+nmo_status_t flow_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const char *sha,
+                                    const flow_ast_root_t *declaration, const flow_ast_item_t *v,
+                                    nmo_flow_report_t *r)
+{
+    NMO_RETURN_IF_ERROR(check_namespace(v->as.ref.type, r));
     nmo_document_t *doc = nmo_workspace_get_document(w);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = by_file(repo, owner);
-    nmo_object_t *o =
-        root && root->state ? bind_path(repo, root->state, get(v, "value"), sha, attrs) : NULL;
+    nmo_object_t *o = root && root->state
+                          ? bind_path(repo, root->state, v->as.ref.selector, sha, declaration)
+                          : NULL;
     if (!o || o->class_id != NMO_CID_BEHAVIOR || !o->state)
         return flow_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_BINDING: unique direct-child ref required");
     nmo_behavior_state_t *state = o->state;
-    if (is(v, "type", "graph") && !(state->flags & CKBEHAVIOR_BUILDINGBLOCK))
+    if (flow_name_is(v->as.ref.object, "graph") && !(state->flags & CKBEHAVIOR_BUILDINGBLOCK))
         return NMO_OK;
     const nmo_behavior_proto_t *p = nmo_behavior_registry_find(
         nmo_context_get_bb_registry(nmo_document_get_context(doc)), state->block_guid);
-    if (is(v, "type", "node") && (state->flags & CKBEHAVIOR_BUILDINGBLOCK) && p &&
-        eq(p->name, str(v, "prototype")) && p->version == state->block_version)
+    if (flow_name_is(v->as.ref.object, "node") && (state->flags & CKBEHAVIOR_BUILDINGBLOCK) && p &&
+        eq(p->name, flow_type_leaf(v->as.ref.type)) && p->version == state->block_version)
         return NMO_OK;
     return flow_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_CAPABILITY: ref type/catalog mismatch");
 }
+/* The control port an endpoint such as node.out[0] names on a bound node. */
 static nmo_object_t *bind_port(nmo_object_repository_t *repo, nmo_object_t *node, bool out,
-                               yyjson_mut_val *ep)
+                               const flow_ast_expr_t *ep)
 {
-    if (!node || node->class_id != NMO_CID_BEHAVIOR || !node->state || !get(ep, "port"))
+    const flow_ast_postfix_t *step =
+        ep->kind == FLOW_EXPR_PATH && ep->as.path.count
+            ? &ep->as.path.postfix[ep->as.path.count - 1]
+            : NULL;
+    if (!node || node->class_id != NMO_CID_BEHAVIOR || !node->state || !step ||
+        step->kind != FLOW_POSTFIX_PORT || !flow_name_is(step->as.port.lane, out ? "out" : "in"))
         return NULL;
     nmo_behavior_state_t *s = node->state;
     nmo_array_t *lane = out ? &s->outputs : &s->inputs;
-    yyjson_mut_val *index = get(ep, "index");
-    if (!is(ep, "port", out ? "out" : "in"))
-        return NULL;
+    const char *label = flow_literal_text(step->as.port.index, FLOW_VALUE_STRING);
+    uint64_t index = 0;
+    bool numbered = flow_literal_unsigned(step->as.port.index, &index);
     nmo_object_t *found = NULL;
     for (size_t i = 0; i < lane->count; ++i) {
         nmo_object_t *o =
             nmo_object_repository_find_by_id(repo, nmo_behavior_ref_array_get_id(lane, i));
-        if (o && ((yyjson_mut_is_uint(index) && yyjson_mut_get_uint(index) == i) ||
-                  eq(o->name, yyjson_mut_get_str(index)))) {
+        if (o && ((numbered && index == i) || eq(o->name, label))) {
             if (found)
                 return NULL;
             found = o;
@@ -323,40 +331,61 @@ static nmo_status_t no_external_link_refs(nmo_document_t *doc, nmo_object_t *roo
     nmo_arena_destroy(scratch);
     return status;
 }
-static nmo_status_t check_type_names(yyjson_mut_val *items, nmo_flow_report_t *r)
+static nmo_status_t check_type_names(flow_ast_items_t items, nmo_flow_report_t *r)
 {
-    size_t i, n;
-    yyjson_mut_val *item;
-    yyjson_mut_arr_foreach(items, i, n, item)
-    {
-        const char *q = str(item, "qualifier");
-        if (get(item, "prototype") && q && !eq(q, "virtools"))
-            return flow_error(
-                r, NMO_ERR_NOT_SUPPORTED,
-                "E_FLOW_TYPE_NAMESPACE: namespace '%s' is not available in this profile", q);
-        if (get(item, "items"))
-            NMO_RETURN_IF_ERROR(check_type_names(get(item, "items"), r));
+    for (size_t i = 0; i < items.count; i++) {
+        const flow_ast_item_t *item = items.data[i];
+        flow_ast_items_t children;
+        if (item->kind == FLOW_ITEM_NODE)
+            NMO_RETURN_IF_ERROR(check_namespace(item->as.node.type, r));
+        if (item->kind == FLOW_ITEM_REF)
+            NMO_RETURN_IF_ERROR(check_namespace(item->as.ref.type, r));
+        if (flow_ast_item_children(item, &children))
+            NMO_RETURN_IF_ERROR(check_type_names(children, r));
     }
     return NMO_OK;
 }
-static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, yyjson_mut_doc *ast,
+static bool ref_of(const flow_ast_item_t *v, const char *object)
+{
+    return v->kind == FLOW_ITEM_REF && flow_name_is(v->as.ref.object, object);
+}
+static bool port_of(const flow_ast_item_t *v, flow_port_kind_t lane)
+{
+    return v->kind == FLOW_ITEM_PORT && v->as.port.lane == lane;
+}
+/* delay: 0 */
+static bool zero(const flow_ast_argument_t *argument, const char *key)
+{
+    uint64_t value;
+    return argument->key && argument->key->kind == FLOW_EXPR_PATH &&
+           flow_name_is(argument->key->as.path.name, key) &&
+           flow_literal_unsigned(argument->value, &value) && !value;
+}
+static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const flow_ast_t *ast,
                                flow_plan_t *plan, nmo_flow_report_t *r, bool analyze)
 {
-    yyjson_mut_val *roots = yyjson_mut_doc_get_root(ast), *overlay = at(roots, 0);
-    if (!get(overlay, "kind")) {
+    if (!ast->root_count || ast->roots[0]->kind == FLOW_ROOT_EXACT_SCRIPT) {
         NMO_RETURN_IF_ERROR(flow_complete_plan(workspace, sha, ast, plan, r));
         return analyze ? flow_schedule_analyze(workspace, plan, r)
                        : flow_region_fingerprint(workspace, plan);
     }
-    NMO_RETURN_IF_ERROR(check_type_names(get(overlay, "items"), r));
-    if (yyjson_mut_arr_size(roots) != 1)
+    const flow_ast_root_t *overlay = ast->roots[0];
+    flow_ast_items_t items = {0};
+    if (flow_ast_root_children(overlay, &items))
+        NMO_RETURN_IF_ERROR(check_type_names(items, r));
+    if (ast->root_count != 1)
         goto shape;
-    yyjson_mut_val *attrs = get(overlay, "attrs"), *hash = get(attrs, "base_sha256");
-    if ((hash && !is(attrs, "base_sha256", sha)) || get(attrs, "file_id"))
+    const flow_ast_value_t *hash = flow_root_attribute(overlay, "base_sha256");
+    if ((hash && !eq(flow_root_attribute_text(overlay, "base_sha256"), sha)) ||
+        flow_root_attribute(overlay, "file_id"))
         return flow_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_PRECONDITION: overlay base digest/root attributes mismatch");
-    yyjson_mut_val *sel = args(get(overlay, "selector"), "script", 1);
-    const char *script = yyjson_mut_get_str(at(sel, 0));
+    const flow_ast_arguments_t *sel =
+        overlay->kind == FLOW_ROOT_OVERLAY
+            ? flow_literal_called(overlay->as.overlay.selector, "script", 1)
+            : NULL;
+    const char *script =
+        sel && !sel->items[0].key ? flow_literal_text(sel->items[0].value, FLOW_VALUE_STRING) : NULL;
     if (!script)
         goto shape;
     nmo_script_model_t *model = NULL;
@@ -382,47 +411,51 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, yyjs
         return flow_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_BINDING: script selector must match exactly one root");
     nmo_behavior_state_t *rs = root->state;
-    yyjson_mut_val *items = get(overlay, "items");
-    yyjson_mut_val *sr = at(items, 0), *tr = at(items, 1), *lr = at(items, 2), *del = at(items, 3),
-                   *graph = at(items, 4);
-    const char *sn = str(sr, "name"), *tn = str(tr, "name"), *ln = str(lr, "name"),
-               *gn = str(graph, "name");
-    if (yyjson_mut_arr_size(items) != 7 || !is(sr, "kind", "ref") || !is(sr, "type", "node") ||
-        !str(sr, "prototype") || !is(tr, "kind", "ref") || !is(tr, "type", "graph") ||
-        get(tr, "prototype") || !is(lr, "kind", "ref") || !is(lr, "type", "link") ||
-        get(lr, "prototype") || !is(del, "kind", "delete") || !is(del, "name", ln) ||
-        !is(graph, "kind", "graph") || !sn || !tn || !ln || !gn || eq(sn, tn) || eq(sn, ln) ||
+    /* Two bound endpoints, the edge between them, its removal, the graph that
+     * takes its place and the two connections through that graph. */
+    if (items.count != 7)
+        goto shape;
+    const flow_ast_item_t *sr = items.data[0], *tr = items.data[1], *lr = items.data[2],
+                          *del = items.data[3], *graph = items.data[4];
+    if (!ref_of(sr, "node") || !sr->as.ref.type.count || !ref_of(tr, "graph") ||
+        tr->as.ref.type.count || !ref_of(lr, "link") || lr->as.ref.type.count ||
+        del->kind != FLOW_ITEM_DELETE || graph->kind != FLOW_ITEM_GRAPH)
+        goto shape;
+    const char *sn = sr->as.ref.name.text.data, *tn = tr->as.ref.name.text.data,
+               *ln = lr->as.ref.name.text.data, *gn = graph->as.graph.name.text.data;
+    if (!flow_name_is(del->as.remove, ln) || !sn || !tn || !ln || !gn || eq(sn, tn) || eq(sn, ln) ||
         eq(sn, gn) || eq(tn, ln) || eq(tn, gn) || eq(ln, gn))
         goto shape;
-    yyjson_mut_val *gi = get(graph, "items"), *ni = get(at(gi, 2), "items");
-    const char *gin = str(at(gi, 0), "name"), *gout = str(at(gi, 1), "name"),
-               *nn = str(at(gi, 2), "name");
-    const char *nin = str(at(ni, 0), "name"), *nout = str(at(ni, 1), "name");
-    if (yyjson_mut_arr_size(gi) != 5 || yyjson_mut_arr_size(ni) != 2 ||
-        !is(at(gi, 0), "kind", "in") || !is(at(gi, 1), "kind", "out") ||
-        !is(at(gi, 2), "kind", "node") || !is(at(gi, 2), "prototype", "Nop") ||
-        !is(at(ni, 0), "kind", "in") || !is(at(ni, 1), "kind", "out") || !gin || !gout || !nn ||
-        !nin || !nout || eq(gin, gout) || eq(gin, nn) || eq(gout, nn) || eq(nin, nout) ||
-        !connection(at(gi, 3), gin, NULL, NULL, nn, "in", NULL) ||
-        !connection(at(gi, 4), nn, "out", NULL, gout, NULL, NULL))
+    flow_ast_items_t gi = graph->as.graph.items;
+    if (gi.count != 5 || !port_of(gi.data[0], FLOW_PORT_IN) || !port_of(gi.data[1], FLOW_PORT_OUT) ||
+        gi.data[2]->kind != FLOW_ITEM_NODE || !gi.data[2]->as.node.exact ||
+        !eq(flow_type_leaf(gi.data[2]->as.node.type), "Nop"))
         goto shape;
-    yyjson_mut_val *edge = args(get(lr, "value"), "edge", 4);
-    yyjson_mut_val *se = at(edge, 0), *te = at(edge, 1);
-    if (!edge || !is(se, "name", sn) || !is(te, "name", tn) ||
-        !is(get(at(edge, 2), "key"), "name", "delay") ||
-        !yyjson_mut_is_uint(get(at(edge, 2), "value")) ||
-        yyjson_mut_get_uint(get(at(edge, 2), "value")) ||
-        !is(get(at(edge, 3), "key"), "name", "current_delay") ||
-        !yyjson_mut_is_uint(get(at(edge, 3), "value")) ||
-        yyjson_mut_get_uint(get(at(edge, 3), "value")) || !is(at(items, 5), "kind", "connect") ||
-        !yyjson_mut_equals(get(at(items, 5), "from"), se) ||
-        !endpoint(get(at(items, 5), "to"), gn, "in", NULL) ||
-        !is(at(items, 6), "kind", "connect") ||
-        !endpoint(get(at(items, 6), "from"), gn, "out", NULL) ||
-        !yyjson_mut_equals(get(at(items, 6), "to"), te))
+    flow_ast_items_t ni = gi.data[2]->as.node.body;
+    if (ni.count != 2 || !port_of(ni.data[0], FLOW_PORT_IN) || !port_of(ni.data[1], FLOW_PORT_OUT))
         goto shape;
-    nmo_object_t *source = bind_path(repo, rs, get(sr, "value"), sha, attrs),
-                 *target = bind_path(repo, rs, get(tr, "value"), sha, attrs);
+    const char *gin = gi.data[0]->as.port.name.text.data, *gout = gi.data[1]->as.port.name.text.data,
+               *nn = gi.data[2]->as.node.name.text.data;
+    const char *nin = ni.data[0]->as.port.name.text.data, *nout = ni.data[1]->as.port.name.text.data;
+    if (!gin || !gout || !nn || !nin || !nout || eq(gin, gout) || eq(gin, nn) || eq(gout, nn) ||
+        eq(nin, nout) || !connection(gi.data[3], gin, NULL, NULL, nn, "in", NULL) ||
+        !connection(gi.data[4], nn, "out", NULL, gout, NULL, NULL))
+        goto shape;
+    const flow_ast_arguments_t *edge = flow_literal_called(lr->as.ref.selector, "edge", 4);
+    if (!edge || edge->items[0].key || edge->items[1].key)
+        goto shape;
+    const flow_ast_expr_t *se = edge->items[0].value, *te = edge->items[1].value;
+    const flow_ast_item_t *enter = items.data[5], *leave = items.data[6];
+    if (se->kind != FLOW_EXPR_PATH || !flow_name_is(se->as.path.name, sn) ||
+        te->kind != FLOW_EXPR_PATH || !flow_name_is(te->as.path.name, tn) ||
+        !zero(&edge->items[2], "delay") || !zero(&edge->items[3], "current_delay") ||
+        enter->kind != FLOW_ITEM_CONNECT || !flow_ast_expr_equal(enter->as.connect.from, se) ||
+        !endpoint(enter->as.connect.to, gn, "in", NULL) || leave->kind != FLOW_ITEM_CONNECT ||
+        !endpoint(leave->as.connect.from, gn, "out", NULL) ||
+        !flow_ast_expr_equal(leave->as.connect.to, te))
+        goto shape;
+    nmo_object_t *source = bind_path(repo, rs, sr->as.ref.selector, sha, overlay),
+                 *target = bind_path(repo, rs, tr->as.ref.selector, sha, overlay);
     if (!source || !target || source == target || !source->state || !target->state ||
         source->class_id != NMO_CID_BEHAVIOR || target->class_id != NMO_CID_BEHAVIOR)
         return flow_error(r, NMO_ERR_INVALID_STATE,
@@ -432,7 +465,7 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, yyjs
         nmo_context_get_bb_registry(nmo_document_get_context(doc));
     const nmo_behavior_proto_t *sp = nmo_behavior_registry_find(registry, ss->block_guid),
                                *np = nmo_behavior_registry_find(registry, nop);
-    if (!sp || !eq(sp->name, str(sr, "prototype")) || ss->block_version != sp->version ||
+    if (!sp || !eq(sp->name, flow_type_leaf(sr->as.ref.type)) || ss->block_version != sp->version ||
         !(ss->flags & CKBEHAVIOR_BUILDINGBLOCK) || (ts->flags & CKBEHAVIOR_BUILDINGBLOCK) || !np ||
         np->version != 65536 || np->compatible_class_id != 19 || np->behavior_flags != 384 ||
         np->input_count != 1 || np->output_count != 1 || np->input_param_count ||
@@ -530,18 +563,18 @@ shape:
                       "by one graph containing one Nop (§4.5)");
 }
 
-nmo_status_t flow_plan_build(nmo_workspace_t *w, const char *sha, yyjson_mut_doc *ast,
+nmo_status_t flow_plan_build(nmo_workspace_t *w, const char *sha, const flow_ast_t *ast,
                              flow_plan_t *p, nmo_flow_report_t *r)
 {
-    if (flow_rtl_source(ast))
+    if (flow_ast_has_behavior(ast))
         return flow_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: RTL needs a managed region or a complete new script");
-    if (flow_source_has_imports(ast))
+    if (flow_ast_has_imports(ast))
         return flow_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: imports require managed file compilation");
     return plan_build(w, sha, ast, p, r, true);
 }
-nmo_status_t flow_plan_structure(nmo_workspace_t *w, const char *sha, yyjson_mut_doc *ast,
+nmo_status_t flow_plan_structure(nmo_workspace_t *w, const char *sha, const flow_ast_t *ast,
                                  flow_plan_t *p, nmo_flow_report_t *r)
 {
     return plan_build(w, sha, ast, p, r, false);

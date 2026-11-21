@@ -1,18 +1,19 @@
-/* Syntax tree to the JSON tree that expansion, checking and the file adapter
- * still read. Member names and their order are part of that contract. This
- * file goes away once those consumers take the typed representations. */
-#include "ast.h"
-#include "frontend.h"
+#ifndef NEMOFLOW_TESTS_TREE_DUMP_H
+#define NEMOFLOW_TESTS_TREE_DUMP_H
+
+/* A syntax tree written out as JSON, so that a test can record all of it in
+ * one digest. Member names and their order are what the goldens were taken
+ * with; changing either changes every digest. */
+#include "../src/language/ast.h"
+#include "../src/model/common.h"
+#include "yyjson.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 typedef struct tree {
     yyjson_mut_doc *doc;
-    /* Supplies the ports of a native prototype written without a body. */
-    const flow_frontend_catalog_t *catalog;
-    nemoflow_diagnostic_t *report;
-    bool failed, rejected;
+    bool failed;
 } tree_t;
 
 typedef yyjson_mut_val json_t;
@@ -419,18 +420,17 @@ static json_t *item(tree_t *t, const flow_ast_item_t *v)
             put(t, o, "arguments", arguments(t, v->as.node.arguments));
         if (v->as.node.exact)
             put(t, o, "items", items(t, v->as.node.body));
-        else if (v->as.node.prototype && t->catalog) {
-            json_t *body = t->catalog->body(t->catalog->user, t->doc, v->as.node.prototype, t->report);
-            if (body)
-                put(t, o, "items", body);
-            else
-                t->rejected = true;
-        }
+        if (v->as.node.prioritized)
+            put(t, o, "native_priority", checked(t, yyjson_mut_uint(t->doc, v->as.node.priority)));
         put_kind(t, o, "node");
         break;
     case FLOW_ITEM_GENERATED:
         put_name(t, o, "name", v->as.generated);
         put_kind(t, o, "generate_scope");
+        break;
+    case FLOW_ITEM_CLOCK_WAVE:
+        put_name(t, o, "name", v->as.resource);
+        put_kind(t, o, "clock_wave");
         break;
     case FLOW_ITEM_PORT:
         put_name(t, o, "name", v->as.port.name);
@@ -438,6 +438,8 @@ static json_t *item(tree_t *t, const flow_ast_item_t *v)
             put_name(t, o, "type", v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
+        if (v->as.port.role.text.data)
+            put_name(t, o, "object_role", v->as.port.role);
         put_kind(t, o, lanes[v->as.port.lane]);
         break;
     }
@@ -543,45 +545,30 @@ static json_t *root(tree_t *t, const flow_ast_root_t *r)
     return o;
 }
 
-static nemoflow_status_t convert(const flow_ast_t *ast, const flow_frontend_catalog_t *catalog,
-                                 yyjson_mut_doc **out, nemoflow_diagnostic_t *report)
+/* The declarations of a graph body as a JSON array of `doc`; NULL when memory
+ * runs out. */
+static yyjson_mut_val *tree_dump_items(yyjson_mut_doc *doc, flow_ast_items_t list)
 {
-    tree_t t = {.doc = yyjson_mut_doc_new(NULL), .catalog = catalog, .report = report};
-    *out = NULL;
+    tree_t t = {.doc = doc};
+    json_t *converted = items(&t, list);
+    return t.failed ? NULL : converted;
+}
+
+/* A whole tree; NULL when memory runs out. */
+static yyjson_mut_doc *tree_dump(const flow_ast_t *ast)
+{
+    tree_t t = {.doc = yyjson_mut_doc_new(NULL)};
     if (!t.doc)
-        return NEMOFLOW_OUT_OF_MEMORY;
+        return NULL;
     json_t *roots = array(&t);
     yyjson_mut_doc_set_root(t.doc, roots);
-    for (size_t i = 0; roots && !t.rejected && i < ast->root_count; i++)
+    for (size_t i = 0; roots && i < ast->root_count; i++)
         append(&t, roots, root(&t, ast->roots[i]));
-    if (t.failed || t.rejected) {
+    if (t.failed) {
         yyjson_mut_doc_free(t.doc);
-        return t.rejected ? NEMOFLOW_INVALID_SOURCE : NEMOFLOW_OUT_OF_MEMORY;
+        return NULL;
     }
-    *out = t.doc;
-    return NEMOFLOW_OK;
+    return t.doc;
 }
 
-yyjson_mut_doc *flow_ast_to_tree(const flow_ast_t *ast)
-{
-    yyjson_mut_doc *doc;
-    convert(ast, NULL, &doc, NULL);
-    return doc;
-}
-
-nemoflow_status_t flow_core_expand(const flow_frontend_catalog_t *catalog,
-                                   const flow_sources_t *sources, yyjson_mut_doc **out,
-                                   nemoflow_diagnostic_t *report)
-{
-    flow_diagnostics_t diagnostics = {0};
-    *out = NULL;
-    flow_ast_t *ast = flow_elaborate(catalog, sources, &diagnostics);
-    nemoflow_status_t status =
-        ast ? convert(ast, catalog, out, report)
-            : flow_diagnostics_report(&diagnostics, &sources->units[0].tree->source, report);
-    if (status == NEMOFLOW_OUT_OF_MEMORY)
-        flow_core_error(report, status, "E_FLOW_MEMORY: allocation failed");
-    flow_diagnostics_release(&diagnostics);
-    flow_ast_destroy(ast);
-    return status;
-}
+#endif

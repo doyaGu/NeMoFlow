@@ -27,19 +27,28 @@ nmo_status_t flow_core_status(nmo_flow_report_t *report, nemoflow_status_t statu
     return code;
 }
 
-yyjson_mut_doc *flow_source_parse(const char *source, size_t size, nmo_flow_report_t *report)
+flow_ast_t *flow_source_parse(const char *source, size_t size, nmo_flow_report_t *report)
 {
     nemoflow_diagnostic_t diagnostic = {0};
-    yyjson_mut_doc *doc = flow_core_parse(source, size, &diagnostic);
-    if (!doc)
+    flow_ast_t *tree = flow_core_parse_tree(source, size, &diagnostic);
+    if (!tree)
         flow_core_status(report, diagnostic.status, &diagnostic);
-    return doc;
+    return tree;
 }
 
-nmo_status_t flow_source_print(yyjson_mut_doc *doc, char **out, size_t *size)
+flow_ast_t *flow_region_parse(const char *text, nmo_flow_report_t *report)
+{
+    nemoflow_diagnostic_t diagnostic = {0};
+    flow_ast_t *tree = flow_core_parse_elaborated(text, strlen(text), &diagnostic);
+    if (!tree)
+        flow_core_status(report, diagnostic.status, &diagnostic);
+    return tree;
+}
+
+nmo_status_t flow_source_print(const flow_ast_t *tree, char **out, size_t *size)
 {
     const nemoflow_diagnostic_t diagnostic = {0};
-    return flow_core_status(NULL, flow_core_print(doc, out, size), &diagnostic);
+    return flow_core_status(NULL, flow_ast_print(tree, out, size), &diagnostic);
 }
 
 nmo_status_t nmo_flow_format(const char *source, size_t size, char **out, size_t *out_size,
@@ -54,35 +63,54 @@ nmo_status_t nmo_flow_format(const char *source, size_t size, char **out, size_t
     return flow_core_status(report, status, &diagnostic);
 }
 
-nmo_status_t flow_source_names_valid(yyjson_mut_doc *doc, nmo_flow_report_t *report)
-{
-    nemoflow_diagnostic_t diagnostic = {0};
-    nemoflow_status_t status = flow_core_names_valid(doc, &diagnostic);
-    return flow_core_status(report, status, &diagnostic);
-}
-
 static const void *find_native(void *user, const char *name)
 {
     return flow_native_find(user, name);
 }
 
-static yyjson_mut_val *native_body(void *user, yyjson_mut_doc *doc, const void *prototype,
-                                    nemoflow_diagnostic_t *diagnostic)
+/* Give every native node written without a body the ports of its prototype,
+ * so that what is built, compared and recorded says all of its structure. */
+static nmo_status_t explicit_bodies(nmo_context_t *ctx, flow_arena_t *arena, flow_ast_items_t items,
+                                    nmo_flow_report_t *report)
 {
-    nmo_flow_report_t report = {0};
-    yyjson_mut_val *body = flow_native_body(user, doc, prototype, &report);
-    if (!body && report.detail[0])
-        flow_core_error(diagnostic, NEMOFLOW_INVALID_SOURCE, "%s", report.detail);
-    return body;
+    for (size_t i = 0; i < items.count; i++) {
+        flow_ast_item_t *v = items.data[i];
+        flow_ast_items_t children;
+        if (v->kind == FLOW_ITEM_NODE && !v->as.node.exact && v->as.node.prototype) {
+            nmo_flow_report_t local = {0};
+            nmo_status_t status =
+                flow_native_ports(ctx, v->as.node.prototype, arena, &v->as.node.body, &local);
+            if (status != NMO_OK)
+                return local.detail[0]
+                           ? flow_error(report, NMO_ERR_VALIDATION_FAILED, "%s", local.detail)
+                           : status;
+            v->as.node.exact = true;
+        } else if (flow_ast_item_children(v, &children))
+            NMO_RETURN_IF_ERROR(explicit_bodies(ctx, arena, children, report));
+    }
+    return NMO_OK;
 }
 
-nmo_status_t flow_source_expand(nmo_context_t *ctx, const flow_sources_t *sources,
-                                 yyjson_mut_doc **out, nmo_flow_report_t *report)
+nmo_status_t flow_source_elaborate(nmo_context_t *ctx, const flow_sources_t *sources,
+                                   flow_ast_t **out, nmo_flow_report_t *report)
 {
-    const flow_frontend_catalog_t catalog = {
-        .user = ctx, .find = find_native, .body = native_body,
-    };
+    const flow_frontend_catalog_t catalog = {.user = ctx, .find = find_native};
+    flow_diagnostics_t diagnostics = {0};
     nemoflow_diagnostic_t diagnostic = {0};
-    nemoflow_status_t status = flow_core_expand(&catalog, sources, out, &diagnostic);
-    return flow_core_status(report, status, &diagnostic);
+    nemoflow_status_t status = NEMOFLOW_OK;
+    *out = flow_elaborate(&catalog, sources, &diagnostics);
+    if (!*out)
+        status = flow_diagnostics_report(&diagnostics, &sources->units[0].tree->source, &diagnostic);
+    flow_diagnostics_release(&diagnostics);
+    NMO_RETURN_IF_ERROR(flow_core_status(report, status, &diagnostic));
+    flow_ast_items_t items;
+    nmo_status_t explicit = NMO_OK;
+    for (size_t i = 0; explicit == NMO_OK && i < (*out)->root_count; i++)
+        if (flow_ast_root_children((*out)->roots[i], &items))
+            explicit = explicit_bodies(ctx, &(*out)->arena, items, report);
+    if (explicit != NMO_OK) {
+        flow_ast_destroy(*out);
+        *out = NULL;
+    }
+    return explicit;
 }
