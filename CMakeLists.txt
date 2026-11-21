@@ -85,7 +85,7 @@ target_compile_features(nemoflow_workflow PRIVATE c_std_17)
 set_target_properties(nemoflow_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
 
 if(NEMOFLOW_WITH_LIBNMO)
-    find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit)
+    find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
     add_subdirectory(adapters/libnmo)
     add_subdirectory(cli)
 endif()

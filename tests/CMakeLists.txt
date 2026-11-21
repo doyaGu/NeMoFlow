@@ -71,6 +71,20 @@ if(TARGET nemoflow_libnmo)
         COMMAND test_nemoflow_save_layout "${CMAKE_CURRENT_BINARY_DIR}/save-layout.nms")
 endif()
 
+# Scenarios that native graphs can express are compiled, run in the libnmo
+# engine and compared with the reference interpreter.
+if(TARGET nemoflow_libnmo AND TARGET nmo::bb_virtools)
+    add_executable(test_nemoflow_engine engine_test.c)
+    target_link_libraries(test_nemoflow_engine PRIVATE nemoflow::libnmo nmo::bb_virtools)
+    target_include_directories(test_nemoflow_engine PRIVATE "${NEMOFLOW_YYJSON_DIR}/src")
+    target_compile_features(test_nemoflow_engine PRIVATE c_std_17)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine")
+    add_test(NAME nemoflow_file_engine
+        COMMAND test_nemoflow_engine "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/engine"
+            "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/engine.required")
+endif()
+
 if(TARGET nemoflow_cli)
     add_test(NAME nemoflow_file_cli
         COMMAND "${CMAKE_COMMAND}"
