@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=89d2b267d2b9dd4a7062a68a06f51aa0e22a31847e0bef14599c0960a26ec5c8 size=188
+[format]
+status=0
+text sha256=1dceeb777c0aac3b5282a06d7cc13f0e383c2cc40952a567d85dc7421a987194 size=155
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: Types 'int' and 'Integer' have the same guid but differ in their names
+[damage]
+cases=168 diagnostics sha256=c4da777d0408b393e62805380811d37590f8cb4c5dc1caa25af7e18cb2c3f2ff size=15911

@@ -2,6 +2,8 @@
  * and a host's catalog gives the parameter types they are written with. */
 #include "catalog.h"
 
+#include "contract_type.h"
+
 #include "prototypes.h"
 #include "values.h"
 #include "../model/common.h"
@@ -119,6 +121,10 @@ static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 {
     return types_of(user)->compatible(types_of(user)->user, a, b);
 }
+static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
+{
+    return nmf_type_member(types_of(user), guid, index, out);
+}
 
 /* ---- Resolving a block against the host's types ------------------------- */
 
@@ -153,8 +159,7 @@ static nmf_status_t class_of(const nmf_catalog_t *types, const char *block, cons
 {
     nmf_type_info_t info = {0};
     nmf_guid_t canonical;
-    if (!types->type_info(types->user, guid, &info) || !(info.traits & NMF_TYPE_OBJECT) ||
-        !info.object_class)
+    if (!types->type_info(types->user, guid, &info) || !info.object_class)
         return nmf_core_error(d, NMF_INVALID_SOURCE,
                               "E_FLOW_NATIVE: block '%.60s': %s '%.60s' does not refer to "
                               "objects of a class",
@@ -171,6 +176,34 @@ static nmf_status_t class_of(const nmf_catalog_t *types, const char *block, cons
     return NMF_OK;
 }
 
+/* The type a slot or class names: a declared type is the host's of its guid,
+ * which has to be the one declared; any other is the host's of that name. */
+static nmf_status_t typed(const nmf_catalog_t *types, const char *block, const char *written,
+                          const nmf_extern_type_t *declared, nmf_guid_t *out, nmf_diagnostic_t *d)
+{
+    if (!declared) {
+        if (nmf_type_named(types, written, out))
+            return NMF_OK;
+        return nmf_core_error(d, NMF_INVALID_SOURCE,
+                              "E_FLOW_NATIVE: block '%.60s': the host has no parameter type "
+                              "'%.60s'",
+                              block, written);
+    }
+    nmf_extern_type_info_t info;
+    nmf_extern_type_describe(declared, &info);
+    *out = info.guid;
+    nmf_buffer_t why = {0};
+    nmf_status_t status = NMF_OK;
+    if (!nmf_contract_type(types, declared, &why))
+        status = why.failed ? NMF_OUT_OF_MEMORY
+                            : nmf_core_error(d, NMF_INVALID_SOURCE,
+                                             "E_FLOW_NATIVE: block '%.60s': type '%.60s' is not "
+                                             "the host's type of its guid: %.120s",
+                                             block, info.name, why.data);
+    free(why.data);
+    return status;
+}
+
 static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_t *d)
 {
     const nmf_catalog_t *types = &c->types;
@@ -184,11 +217,9 @@ static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_
             nmf_block_slot(e->block, (nmf_slot_kind_t)kind, i, &s);
             if (!s.type)
                 continue;
-            if (!nmf_type_named(types, s.type, &e->types[kind][i]))
-                return nmf_core_error(d, NMF_INVALID_SOURCE,
-                                      "E_FLOW_NATIVE: block '%.60s': the host has no parameter "
-                                      "type '%.60s'",
-                                      name, s.type);
+            nmf_status_t status = typed(types, name, s.type, s.declared, &e->types[kind][i], d);
+            if (status != NMF_OK)
+                return status;
             if (s.value) {
                 nmf_status_t status = check_default(types, name, &s, e->types[kind][i], d);
                 if (status != NMF_OK)
@@ -201,11 +232,9 @@ static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_
     nmf_guid_t guid;
     if (!cls)
         return NMF_OK;
-    if (!nmf_type_named(types, cls, &guid))
-        return nmf_core_error(d, NMF_INVALID_SOURCE,
-                              "E_FLOW_NATIVE: block '%.60s': the host has no parameter type "
-                              "'%.60s'",
-                              name, cls);
+    nmf_status_t status = typed(types, name, cls, e->info.compatible_declared, &guid, d);
+    if (status != NMF_OK)
+        return status;
     return class_of(types, name, e->info.target ? "the target's type" : "the compatible class",
                     cls, guid, &e->class_id, d);
 }
@@ -262,7 +291,8 @@ static nmf_status_t create(const void *blocks, size_t total,
                                .class_type = class_type,
                                .type_info = type_info,
                                .compatible = compatible,
-                               .lookup = lookup};
+                               .lookup = lookup,
+                               .member = member};
     nmf_status_t status = NMF_OK;
     size_t name_count = 0;
     for (size_t i = 0; i < total && status == NMF_OK; i++) {

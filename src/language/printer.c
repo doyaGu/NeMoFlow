@@ -478,7 +478,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         name(b, v->as.graph.name);
         items(b, v->as.graph.items, depth + 1);
         return;
-    case NMF_ITEM_BLOCK:
+    case NMF_ITEM_DECLARATION:
         definition(b, v->as.definition, depth);
         return;
     case NMF_ITEM_NODE:
@@ -576,11 +576,40 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
 }
 
 /* A block declaration, at the indentation of `depth`. */
+static void type_declaration(out_t *b, const nmf_ast_root_t *r)
+{
+    static const char *const bodies[] = {[NMF_TYPE_BODY_ENUM] = "enum",
+                                         [NMF_TYPE_BODY_FLAGS] = "flags",
+                                         [NMF_TYPE_BODY_STRUCT] = "struct"};
+    text(b, "extern type ");
+    name(b, r->name);
+    if (r->as.type.body != NMF_TYPE_BODY_PLAIN) {
+        nmf_printf(b, " = %s { ", bodies[r->as.type.body]);
+        for (size_t i = 0; i < r->as.type.member_count; i++) {
+            const nmf_ast_member_t *m = &r->as.type.members[i];
+            if (i)
+                text(b, ", ");
+            name(b, m->name);
+            text(b, ": ");
+            if (r->as.type.body == NMF_TYPE_BODY_STRUCT)
+                name(b, m->type);
+            else
+                value(b, m->value, 0);
+        }
+        text(b, " }");
+    }
+    text(b, ";\n");
+}
+
 static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 {
     if (r->attribute_count) {
         attributes(b, r);
         indent(b, depth);
+    }
+    if (r->kind == NMF_ROOT_TYPE) {
+        type_declaration(b, r);
+        return;
     }
     text(b, r->as.block.external ? "extern block " : "block ");
     name(b, r->name);
@@ -681,6 +710,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         text(b, "}\n\n");
         break;
     case NMF_ROOT_BLOCK:
+    case NMF_ROOT_TYPE:
         definition(b, r, 0);
         break;
     }

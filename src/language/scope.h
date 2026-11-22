@@ -8,7 +8,8 @@
 /* The lexical scopes of a program's sources and what each declares by name
  * (§3.16.2). A scope is a source's top level, or the items of one script,
  * overlay, graph, state, state machine, generator or block body; scopes 0 to
- * count-1 are the sources' top levels, in the order of the sources.
+ * count-1 are the sources' top levels, in the order of the sources, and the
+ * scope around them all is the standard declaration's (standard.c).
  *
  * A block name written alone means the nearest declaration of it, and a
  * compile-time value (a constant, a block's parameter, a generator's
@@ -20,11 +21,12 @@
 
 #define NMF_NO_SCOPE ((size_t)-1)
 #define NMF_NO_BLOCK ((size_t)-1)
+#define NMF_NO_TYPE ((size_t)-1)
 
 typedef struct nmf_scope {
-    size_t parent;         /* NMF_NO_SCOPE for a top level. */
+    size_t parent;         /* NMF_NO_SCOPE for the standard declaration's. */
     size_t unit;           /* The source. */
-    size_t depth;          /* 0 for a top level. */
+    size_t depth;          /* 0 for the standard declaration, 1 for a top level. */
     const char *path;      /* Its place, such as "Demo.inner"; NULL for a top level. */
     nmf_ast_items_t items; /* Empty for a top level, whose declarations are roots. */
     size_t block;          /* The block whose body it is; NMF_NO_BLOCK for none. */
@@ -40,6 +42,14 @@ typedef struct nmf_scope_block {
     size_t body;  /* The scope of its own items. */
 } nmf_scope_block_t;
 
+/* A type declaration (extern type, §3.10.13). Declarations are numbered by
+ * their place in nmf_scopes_t.types. */
+typedef struct nmf_scope_type {
+    const nmf_ast_root_t *root;
+    size_t unit;  /* The source that declares it. */
+    size_t scope; /* The scope it is declared in. */
+} nmf_scope_type_t;
+
 typedef struct nmf_scopes {
     nmf_scope_t *items;
     size_t count, capacity;
@@ -47,12 +57,16 @@ typedef struct nmf_scopes {
      * inner, the sources in their order. */
     nmf_scope_block_t *blocks;
     size_t block_count, block_capacity;
+    /* Every type declaration, in the same order as the blocks. */
+    nmf_scope_type_t *types;
+    size_t type_count, type_capacity;
     nmf_set_t names, numbers; /* The indexes behind the calls below. */
+    size_t standard; /* The scope of the standard declaration, around every top level. */
 } nmf_scopes_t;
 
-/* Find the scopes of the sources and what each declares. A block declared
- * twice in one scope, and a compile-time name that hides one of its kind
- * declared around it, are reported. What is allocated goes into the
+/* Find the scopes of the sources and what each declares. A block or a type
+ * declared twice in one scope, and a compile-time name that hides one of its
+ * kind declared around it, are reported. What is allocated goes into the
  * evaluation's arena. False after a diagnostic. */
 bool nmf_scopes_build(nmf_scopes_t *, nmf_static_t *, const nmf_sources_t *);
 
@@ -73,6 +87,11 @@ size_t nmf_scopes_locate(const nmf_scopes_t *, nmf_ast_items_t items);
 size_t nmf_scopes_resolve(const nmf_scopes_t *, size_t scope, nmf_ast_type_name_t type);
 /* The number of a block declaration. */
 size_t nmf_scopes_find_block(const nmf_scopes_t *, const nmf_ast_root_t *root);
+/* The type a name written in a type's place means from `scope`: the nearest
+ * declaration of it. NMF_NO_TYPE for none, when the name is the host's. */
+size_t nmf_scopes_resolve_type(const nmf_scopes_t *, size_t scope, nmf_text_t name);
+/* The number of a type declaration. */
+size_t nmf_scopes_find_type(const nmf_scopes_t *, const nmf_ast_root_t *root);
 /* The scope that binds the compile-time value a name means from `scope`;
  * NMF_NO_SCOPE for none. */
 size_t nmf_scopes_find_value(const nmf_scopes_t *, size_t scope, nmf_text_t name);

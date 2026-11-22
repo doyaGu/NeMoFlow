@@ -1,0 +1,2 @@
+extern type X;
+script S on none { }

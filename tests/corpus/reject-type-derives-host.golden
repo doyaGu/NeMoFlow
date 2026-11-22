@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=fa8bdb4beb2c39c6b3548f6e7676512f08e4eb2ae5e758d4b91c4c6188d4029a size=209
+[format]
+status=0
+text sha256=136bb05b7b9671b8424968d9cdc4438579d332e27b7619ec6dec4ed6f212d795 size=176
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=52 detail=E_FLOW_STATIC 1:52: Type 'Percentage' derives from 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
+[damage]
+cases=210 diagnostics sha256=965abdf0cef8206eb00ceeb2db43b7de137254066d043b726773f2e8e6a867fe size=19613

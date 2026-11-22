@@ -7,6 +7,7 @@
 
 #include "../behavior/model.h"
 #include "../model/common.h"
+#include "../../include/nmf/block.h"
 #include "../../include/nmf/native.h"
 
 #include <stdlib.h>
@@ -241,9 +242,16 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
     return nmf_structure_wire(s, owner, from, to) ? NMF_OK : NMF_OUT_OF_MEMORY;
 }
 
-/* The type a declaration names. */
+/* The type a declaration names: a declared type by its guid, which
+ * elaboration has checked is the host's; any other by the host's name. */
 static nmf_status_t typed(const declaring_t *c, const nmf_ast_item_t *v, nmf_guid_t *out)
 {
+    if (v->as.port.declared) {
+        nmf_extern_type_info_t info;
+        nmf_extern_type_describe(v->as.port.declared, &info);
+        *out = info.guid;
+        return NMF_OK;
+    }
     if (nmf_type_named(&c->s->prototypes.catalog, port_type(v), out))
         return NMF_OK;
     return nmf_core_error(c->d, NMF_INVALID_SOURCE,
@@ -451,6 +459,14 @@ static int add_link(declaring_t *c, int parent, int from, int to)
 
 static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth);
 
+/* A value kept as one word as it is: no members, no class, no manager. */
+static bool plain_word(const nmf_type_info_t *t)
+{
+    return t->size == 4 && !(t->flags & (NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_ENUM | NMF_TYPE_FLAGS |
+                                         NMF_TYPE_STRUCT)) &&
+           !t->object_class && !t->saved_by.d1 && !t->saved_by.d2;
+}
+
 /* A behavior becomes the declarations of an ordinary graph. */
 static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth)
 {
@@ -460,9 +476,8 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
         return fail(c->d, "native scalar RTL requires a native RTL graph ledger");
     nmf_type_info_t integer = {0}, boolean = {0};
     if (!catalog->type_info(catalog->user, NMF_GUID_INT, &integer) ||
-        !catalog->type_info(catalog->user, NMF_GUID_BOOL, &boolean) || integer.size != 4 ||
-        boolean.size != 4 || integer.traits != NMF_TYPE_SCALAR ||
-        boolean.traits != NMF_TYPE_SCALAR)
+        !catalog->type_info(catalog->user, NMF_GUID_BOOL, &boolean) || !plain_word(&integer) ||
+        !plain_word(&boolean))
         return nmf_core_error(
             c->d, NMF_UNSUPPORTED,
             "E_FLOW_CAPABILITY: native-sync.scalar.v1 requires fixed int/bool Locals");

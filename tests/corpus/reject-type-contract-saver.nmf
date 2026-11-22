@@ -1,0 +1,2 @@
+@[guid: guid"03881E12-5BA34E2B", size: 4] extern type Message;
+script S on none { local m: Message = "Hit"; }

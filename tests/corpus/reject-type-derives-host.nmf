@@ -1,0 +1,2 @@
+@[guid: guid"F3C84B4E-0FFACC34", size: 4, derives: "Float"] extern type Percentage;
+script S on none { }

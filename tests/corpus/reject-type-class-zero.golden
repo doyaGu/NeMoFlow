@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=d4323b3d7b8c59616aee7a6ed4b933dffb80e9344be83702c81ee9ab06c63cbe size=192
+[format]
+status=0
+text sha256=8928a65f1ef740b831a24d6371b8388eaea608d05d07b43fead03a1a83d71cb5 size=159
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=50 detail=E_FLOW_STATIC 1:50: The attribute 'class' cannot be zero; leave it out for none
+[damage]
+cases=176 diagnostics sha256=032d73651438e9d1257ea912eb774e88a469654a01d44c79f155386e8e0b1ee7 size=16702

@@ -352,8 +352,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put(t, o, "value", expression(t, v->as.extern_object.value));
         put_kind(t, o, "extern_object");
         break;
-    case NMF_ITEM_BLOCK:
-        put_kind(t, o, "block_in_place");
+    case NMF_ITEM_DECLARATION:
+        put_kind(t, o, "declared_in_place");
         put(t, o, "definition", root(t, v->as.definition));
         break;
     case NMF_ITEM_EXTERN_ARRAY: {
@@ -544,6 +544,26 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_name(t, o, "name", r->name);
         put(t, o, "params", parameters);
         put(t, o, "items", items(t, r->as.block.items));
+        break;
+    }
+    case NMF_ROOT_TYPE: {
+        static const char *const bodies[] = {"plain", "enum", "flags", "struct"};
+        json_t *members = array(t);
+        for (size_t i = 0; i < r->as.type.member_count; i++) {
+            const nmf_ast_member_t *m = &r->as.type.members[i];
+            json_t *entry = object(t);
+            put_name(t, entry, "name", m->name);
+            if (r->as.type.body == NMF_TYPE_BODY_STRUCT)
+                put_name(t, entry, "type", m->type);
+            else
+                put(t, entry, "value", value(t, m->value));
+            append(t, members, entry);
+        }
+        put_kind(t, o, "extern_type");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "body", checked(t, yyjson_mut_str(t->doc, bodies[r->as.type.body])));
+        put(t, o, "members", members);
         break;
     }
     case NMF_ROOT_EXTERN:

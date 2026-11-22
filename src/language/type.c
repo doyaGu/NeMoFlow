@@ -1,0 +1,411 @@
+/* The types sources declare with `extern type` (§3.10.13) and the rules a
+ * declaration follows without a host: its identity, how its values are
+ * kept, its members, one declaration per guid. A declaration names the
+ * types it is made of by their declarations, so that what it says does not
+ * depend on any host's names. Where types are and what names mean is
+ * scope.c; whether the host's type of a guid is the one declared is checked
+ * where the type is used. */
+#include "type.h"
+
+#include "../model/parameter_types.h"
+
+#include <stdint.h>
+#include <string.h>
+
+typedef struct declaring {
+    nmf_static_t *st;
+    const nmf_sources_t *sources;
+    const nmf_scopes_t *scopes;
+    nmf_extern_types_t *types;
+} declaring_t;
+
+#define fail(d, span, ...) nmf_static_fail((d)->st, (span), __VA_ARGS__)
+
+static const char *const body_words[] = {"", "an enum", "a flags type", "a structure"};
+
+/* ---- Identity and storage ---------------------------------------------- */
+
+/* A guid that is written and is not zero. */
+static bool nonzero_guid(declaring_t *d, const nmf_ast_attribute_t *a, nmf_guid_t *out)
+{
+    const char *key = a->name.text.data;
+    if (!nmf_ast_guid(a->value, out)) {
+        fail(d, a->value->span, "The attribute '%s' is written guid\"XXXXXXXX-XXXXXXXX\"", key);
+        return false;
+    }
+    if (!out->d1 && !out->d2) {
+        fail(d, a->value->span, "The attribute '%s' cannot be zero%s", key,
+             strcmp(key, "guid") ? "; leave it out for none" : "");
+        return false;
+    }
+    return true;
+}
+
+static bool unsigned_32(declaring_t *d, const nmf_ast_attribute_t *a, uint64_t max, uint32_t *out)
+{
+    if (a->value->kind != NMF_VALUE_UNSIGNED || a->value->as.unsigned_integer > max) {
+        fail(d, a->value->span, "The attribute '%s' is an unsigned %s-bit integer",
+             a->name.text.data, max == UINT32_MAX ? "32" : "31");
+        return false;
+    }
+    *out = (uint32_t)a->value->as.unsigned_integer;
+    return true;
+}
+
+/* A flag of how values are kept: written, it is true. */
+static bool flag(declaring_t *d, const nmf_ast_attribute_t *a, unsigned bit, unsigned *flags)
+{
+    if (a->value->kind != NMF_VALUE_BOOL || !a->value->as.boolean) {
+        fail(d, a->value->span, "The attribute '%s' is written 'true'; leave it out for false",
+             a->name.text.data);
+        return false;
+    }
+    *flags |= bit;
+    return true;
+}
+
+/* A type a declaration is made of: one declared where the declaration can
+ * see it. */
+static bool part(declaring_t *d, const nmf_extern_type_t *t, nmf_text_t name, nmf_span_t span,
+                 const char *what, size_t *out)
+{
+    *out = nmf_scopes_resolve_type(d->scopes, t->declaration->scope, name);
+    if (*out != NMF_NO_TYPE)
+        return true;
+    fail(d, span,
+         "Type '%s' %s '%s', which is not a declared type; a type declaration names the types "
+         "it is made of by their declarations",
+         t->name, what, name.data);
+    return false;
+}
+
+/* The original registers every enum, flags and structure alike (CK2.dll,
+ * RegisterNewEnum, RegisterNewFlags, RegisterNewStructure): an enum and
+ * flags are kept as an Integer, a structure as one word per member, none
+ * of them with a class, a manager or flags of their own. */
+static bool stored_as_body(declaring_t *d, nmf_extern_type_t *t)
+{
+    static const char *const kept[] = {"size",     "derives",       "class",
+                                       "saved_by", "variable_size", "no_endian_conversion"};
+    static const unsigned body_flags[] = {0, NMF_TYPE_ENUM, NMF_TYPE_FLAGS, NMF_TYPE_STRUCT};
+    const nmf_ast_root_t *root = t->declaration->root;
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); i++) {
+        const nmf_ast_attribute_t *a = nmf_ast_attribute(root, kept[i]);
+        if (a) {
+            fail(d, a->name.span,
+                 "Type '%s' is %s, kept as every %s is; '%s' is not written", t->name,
+                 body_words[t->body], body_words[t->body] + (t->body == NMF_TYPE_BODY_ENUM ? 3 : 2),
+                 kept[i]);
+            return false;
+        }
+    }
+    t->info.flags = body_flags[t->body];
+    t->info.size = t->body == NMF_TYPE_BODY_STRUCT ? 4 * root->as.type.member_count : 4;
+    if (t->body != NMF_TYPE_BODY_STRUCT)
+        t->info.derived_from = NMF_GUID_INT;
+    return true;
+}
+
+static bool stored_plain(declaring_t *d, nmf_extern_type_t *t)
+{
+    const nmf_ast_root_t *root = t->declaration->root;
+    const nmf_ast_attribute_t *a = nmf_ast_attribute(root, "size");
+    uint32_t n;
+    if (!a) {
+        fail(d, root->name.span,
+             "Type '%s' has no 'size'; a type without a body is written "
+             "'@[guid: guid\"XXXXXXXX-XXXXXXXX\", size: N] extern type Name;'",
+             t->name);
+        return false;
+    }
+    if (!unsigned_32(d, a, UINT32_MAX, &n))
+        return false;
+    t->info.size = n;
+    if ((a = nmf_ast_attribute(root, "derives"))) {
+        if (a->value->kind != NMF_VALUE_STRING || !a->value->as.text.size) {
+            fail(d, a->value->span, "The attribute 'derives' names a type, as a string");
+            return false;
+        }
+        if (!part(d, t, a->value->as.text, a->value->span, "derives from", &t->derives))
+            return false;
+    }
+    if ((a = nmf_ast_attribute(root, "class"))) {
+        if (!unsigned_32(d, a, INT32_MAX, &n))
+            return false;
+        if (!n) {
+            fail(d, a->value->span, "The attribute 'class' cannot be zero; leave it out for none");
+            return false;
+        }
+        t->info.object_class = (int)n;
+    }
+    if ((a = nmf_ast_attribute(root, "saved_by")) && !nonzero_guid(d, a, &t->info.saved_by))
+        return false;
+    if ((a = nmf_ast_attribute(root, "variable_size")) &&
+        !flag(d, a, NMF_TYPE_VARIABLE_SIZE, &t->info.flags))
+        return false;
+    if ((a = nmf_ast_attribute(root, "no_endian_conversion")) &&
+        !flag(d, a, NMF_TYPE_NO_ENDIAN_CONVERSION, &t->info.flags))
+        return false;
+    return true;
+}
+
+/* ---- Members ----------------------------------------------------------- */
+
+static bool member_value(declaring_t *d, const nmf_ast_value_t *v, int32_t *out)
+{
+    if (v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
+        *out = (int32_t)v->as.unsigned_integer;
+        return true;
+    }
+    if (v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN) {
+        *out = (int32_t)v->as.signed_integer;
+        return true;
+    }
+    fail(d, v->span, "A member's value is an integer of 32 bits");
+    return false;
+}
+
+static bool members(declaring_t *d, nmf_extern_type_t *t)
+{
+    const nmf_ast_root_t *root = t->declaration->root;
+    size_t count = root->as.type.member_count;
+    if (!count) {
+        fail(d, root->name.span, "Type '%s' is %s without members", t->name, body_words[t->body]);
+        return false;
+    }
+    bool structure = t->body == NMF_TYPE_BODY_STRUCT;
+    t->members = nmf_static_alloc(d->st, count * sizeof(*t->members));
+    t->holds = structure ? nmf_static_alloc(d->st, count * sizeof(*t->holds)) : NULL;
+    if (!t->members || (structure && !t->holds))
+        return false;
+    t->info.members = count;
+    nmf_set_t names = {.same = nmf_set_same_text};
+    bool ok = true;
+    for (size_t i = 0; ok && i < count; i++) {
+        const nmf_ast_member_t *m = &root->as.type.members[i];
+        t->members[i] = (nmf_type_member_t){.name = m->name.text.data};
+        const void *there = nmf_set_add(&names, nmf_hash_text(m->name.text), &m->name.text);
+        if (!there) {
+            nmf_static_out_of_memory(d->st);
+            ok = false;
+        } else if (there != &m->name.text) {
+            fail(d, m->name.span, "Member '%s' is declared twice", m->name.text.data);
+            ok = false;
+        } else if (structure)
+            ok = part(d, t, m->type.text, m->type.span, "holds", &t->holds[i]);
+        else
+            ok = member_value(d, m->value, &t->members[i].value);
+    }
+    nmf_set_release(&names);
+    return ok;
+}
+
+static void describe(declaring_t *d, nmf_extern_type_t *t)
+{
+    const nmf_scope_type_t *where = t->declaration;
+    const nmf_ast_root_t *root = where->root;
+    t->name = root->name.text.data;
+    /* As the caller named it, without the virtual root of sources in memory. */
+    const char *path = d->sources->units[where->unit].path;
+    t->path = path && path[0] == '/' ? path + 1 : path;
+    t->place = d->scopes->items[where->scope].path;
+    t->body = root->as.type.body;
+    t->derives = NMF_NO_TYPE;
+    const nmf_ast_attribute_t *guid = nmf_ast_attribute(root, "guid");
+    if (!guid) {
+        fail(d, root->name.span,
+             "Type '%s' has no 'guid'; a type's identity is written "
+             "'@[guid: guid\"XXXXXXXX-XXXXXXXX\"]'",
+             t->name);
+        return;
+    }
+    if (!nonzero_guid(d, guid, &t->guid))
+        return;
+    if (t->body == NMF_TYPE_BODY_PLAIN)
+        stored_plain(d, t);
+    else if (stored_as_body(d, t))
+        members(d, t);
+}
+
+/* What a declaration is made of, by the guids of those declarations. */
+static void name_parts(declaring_t *d, nmf_extern_type_t *t)
+{
+    if (t->derives != NMF_NO_TYPE)
+        t->info.derived_from = d->types->items[t->derives].guid;
+    for (size_t i = 0; t->holds && i < t->info.members; i++)
+        t->members[i].type = d->types->items[t->holds[i]].guid;
+}
+
+/* ---- Between declarations ---------------------------------------------- */
+
+/* No type derives from itself: the original finds what a type derives from
+ * by following the chain. */
+static bool derivation_ends(declaring_t *d)
+{
+    const nmf_extern_type_t *types = d->types->items;
+    for (size_t i = 0; i < d->types->count; i++) {
+        size_t at = types[i].derives;
+        for (size_t step = 0; at != NMF_NO_TYPE && at != i && step < d->types->count; step++)
+            at = types[at].derives;
+        if (at == i) {
+            d->st->source = nmf_sources_text(d->sources, types[i].declaration->unit);
+            fail(d, types[i].declaration->root->name.span, "Type '%s' derives from itself",
+                 types[i].name);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* No structure holds itself: the original creates a structure's members
+ * with it, and would never stop. A walk from each type, marking where it has
+ * been. */
+static bool holding_ends(declaring_t *d)
+{
+    size_t n = d->types->count;
+    if (!n)
+        return true;
+    unsigned char *state = nmf_static_alloc(d->st, n);
+    size_t *stack = nmf_static_alloc(d->st, n * sizeof(*stack));
+    size_t *next = nmf_static_alloc(d->st, n * sizeof(*next));
+    if (!state || !stack || !next)
+        return false;
+    memset(state, 0, n); /* 0 not seen, 1 on the walk, 2 done */
+    for (size_t first = 0; first < n; first++) {
+        if (state[first])
+            continue;
+        size_t depth = 0;
+        stack[depth] = first;
+        next[depth] = 0;
+        state[first] = 1;
+        while (depth != (size_t)-1) {
+            const nmf_extern_type_t *t = &d->types->items[stack[depth]];
+            if (!t->holds || next[depth] == t->info.members) {
+                state[stack[depth]] = 2;
+                depth--;
+                continue;
+            }
+            size_t to = t->holds[next[depth]++];
+            if (state[to] == 2)
+                continue;
+            if (state[to] == 1) {
+                const nmf_extern_type_t *u = &d->types->items[to];
+                d->st->source = nmf_sources_text(d->sources, u->declaration->unit);
+                fail(d, u->declaration->root->name.span, "Type '%s' holds itself", u->name);
+                return false;
+            }
+            state[to] = 1;
+            depth++;
+            stack[depth] = to;
+            next[depth] = 0;
+        }
+    }
+    return true;
+}
+
+/* The first part in which two declarations differ; NULL for none. */
+static const char *difference(const nmf_extern_type_t *a, const nmf_extern_type_t *b)
+{
+    const nmf_type_info_t *x = &a->info, *y = &b->info;
+    if (strcmp(a->name, b->name))
+        return "their names";
+    if (x->size != y->size)
+        return "their sizes";
+    if (x->flags != y->flags)
+        return a->body != b->body ? "their bodies" : "how their values are kept";
+    if (!nmf_guid_equal(x->derived_from, y->derived_from))
+        return "what they derive from";
+    if (x->object_class != y->object_class)
+        return "their classes";
+    if (!nmf_guid_equal(x->saved_by, y->saved_by))
+        return "the managers that save them";
+    if (x->members != y->members)
+        return "their members";
+    for (size_t i = 0; i < x->members; i++) {
+        const nmf_type_member_t *m = &a->members[i], *n = &b->members[i];
+        if (strcmp(m->name, n->name) || m->value != n->value || !nmf_guid_equal(m->type, n->type))
+            return "their members";
+    }
+    return NULL;
+}
+
+static bool same_guid(const void *a, const void *b)
+{
+    return nmf_guid_equal(((const nmf_extern_type_t *)a)->guid,
+                          ((const nmf_extern_type_t *)b)->guid);
+}
+
+/* One guid is one type with one name: declarations of it say the same.
+ * Each is compared with the first of its guid. */
+static bool one_declaration_per_guid(declaring_t *d)
+{
+    nmf_set_t guids = {.same = same_guid};
+    bool ok = true;
+    for (size_t j = 0; ok && j < d->types->count; j++) {
+        const nmf_extern_type_t *b = &d->types->items[j];
+        const nmf_extern_type_t *a = nmf_set_add(&guids, nmf_hash_guid(b->guid), b);
+        if (!a) {
+            nmf_static_out_of_memory(d->st);
+            ok = false;
+        } else if (a != b) {
+            const char *differs = difference(a, b);
+            if (differs) {
+                d->st->source = nmf_sources_text(d->sources, b->declaration->unit);
+                fail(d, nmf_ast_attribute(b->declaration->root, "guid")->value->span,
+                     "Types '%s' and '%s' have the same guid but differ in %s", a->name, b->name,
+                     differs);
+                ok = false;
+            }
+        }
+    }
+    nmf_set_release(&guids);
+    return ok;
+}
+
+bool nmf_extern_types_declare(nmf_static_t *st, const nmf_sources_t *sources,
+                              const nmf_scopes_t *scopes, nmf_extern_types_t *out)
+{
+    declaring_t d = {.st = st, .sources = sources, .scopes = scopes, .types = out};
+    *out = (nmf_extern_types_t){0};
+    out->count = scopes->type_count;
+    out->items = out->count ? nmf_static_alloc(st, out->count * sizeof(*out->items)) : NULL;
+    if (out->count && !out->items)
+        return false;
+    for (size_t i = 0; i < out->count && !st->failed; i++) {
+        out->items[i] = (nmf_extern_type_t){.declaration = &scopes->types[i]};
+        st->source = nmf_sources_text(sources, scopes->types[i].unit);
+        describe(&d, &out->items[i]);
+    }
+    for (size_t i = 0; i < out->count && !st->failed; i++)
+        name_parts(&d, &out->items[i]);
+    return !st->failed && derivation_ends(&d) && holding_ends(&d) && one_declaration_per_guid(&d);
+}
+
+const nmf_extern_type_t *nmf_extern_types_resolve(const nmf_extern_types_t *types,
+                                                  const nmf_scopes_t *scopes, size_t scope,
+                                                  nmf_text_t name)
+{
+    size_t number = scope == NMF_NO_SCOPE || !name.data
+                        ? NMF_NO_TYPE
+                        : nmf_scopes_resolve_type(scopes, scope, name);
+    return number == NMF_NO_TYPE ? NULL : &types->items[number];
+}
+
+/* ---- What the public interface gives ----------------------------------- */
+
+void nmf_extern_type_describe(const nmf_extern_type_t *type, nmf_extern_type_info_t *out)
+{
+    if (!out)
+        return;
+    *out = type ? (nmf_extern_type_info_t){type->name, type->path, type->place, type->guid,
+                                           type->info}
+                : (nmf_extern_type_info_t){0};
+}
+
+bool nmf_extern_type_member(const nmf_extern_type_t *type, size_t index, nmf_type_member_t *out)
+{
+    if (!type || !out || index >= type->info.members)
+        return false;
+    *out = type->members[index];
+    return true;
+}

@@ -156,6 +156,12 @@ const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *p, nmf_guid_t gui
     return kept_entry(p, NULL, guid, p->catalog.lookup(p->catalog.user, guid));
 }
 
+bool nmf_type_member(const nmf_catalog_t *c, nmf_guid_t type, size_t index, nmf_type_member_t *out)
+{
+    return c->size >= offsetof(nmf_catalog_t, member) + sizeof(c->member) && c->member &&
+           c->member(c->user, type, index, out);
+}
+
 bool nmf_type_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)
 {
     const struct {

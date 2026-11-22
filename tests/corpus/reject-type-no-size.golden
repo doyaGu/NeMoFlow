@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=9d24da97986fbb4395373ec4b251c64b50f37f55bab196964e9e67829e740ebe size=173
+[format]
+status=0
+text sha256=1010bda8f7db56d05c3ff10e3d133a0976d03b66ae097c7ea6e197c2bd4081cf size=140
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Type 'X' has no 'size'; a type without a body is written '@[guid: guid"XXXXXXXX-XXXXXXXX", size: N] extern type Name;'
+[damage]
+cases=138 diagnostics sha256=2000f9c357c9f42989febd5b0086cfa8475f03e25380c78945f81dc95dfc559f size=13198

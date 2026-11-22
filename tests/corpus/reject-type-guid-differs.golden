@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=a4909b7ac7a54db5a77ff640a222e6d921f781683c151e5187f91c780d12c49a size=379
+[format]
+status=0
+text sha256=f18106bb31a8c24e77f9a160f6293e6b5354863dcf79d8e37b47940a1b736c47 size=242
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=38 detail=E_FLOW_STATIC 2:38: Types 'X' and 'Y' have the same guid but differ in their names
+[damage]
+cases=294 diagnostics sha256=fe66b0a3ccb4ab8be97dd215acb236e087ebe6a074430e9e8751a3560044315d size=28979

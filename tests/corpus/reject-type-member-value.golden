@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=af8855b1542a4c74611fe85eaa6fe6702bdb6d0212ad820186533670c17efb9d size=203
+[format]
+status=0
+text sha256=c1ad86ec872e0ab5dbae7bcb3e6e01ff39bbb4bcd22fd2222373460b0d375c87 size=165
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=60 detail=E_FLOW_STATIC 1:60: A member's value is an integer of 32 bits
+[damage]
+cases=188 diagnostics sha256=f333a76b7ab7dc9a0aa42735d6ecafff55e10ce7df088946d64ea23a32aef280 size=18469

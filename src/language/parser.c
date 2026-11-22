@@ -1224,12 +1224,12 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             advance(p);
             item.as.body = block(p, 0);
         } else if (p->lex.kind == '@' || at_word(p, "block") ||
-                   (at_word(p, "extern") && next_word(p, "block"))) {
-            /* A block defined in place. */
+                   (at_word(p, "extern") && (next_word(p, "block") || next_word(p, "type")))) {
+            /* A block or a type declared in place. */
             nmf_ast_root_t *definition = allocate(p, sizeof(*definition));
             if (!definition || !definition_in_place(p, definition, depth + 1))
                 break;
-            item.kind = NMF_ITEM_BLOCK;
+            item.kind = NMF_ITEM_DECLARATION;
             item.as.definition = definition;
         } else if (word(p, "extern")) {
             external(p, &item);
@@ -1401,10 +1401,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
 
 static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *name)
 {
-    for (size_t i = 0; i < root->attribute_count; i++)
-        if (!strcmp(root->attributes[i].name.text.data, name))
-            return root->attributes[i].value;
-    return NULL;
+    const nmf_ast_attribute_t *a = nmf_ast_attribute(root, name);
+    return a ? a->value : NULL;
 }
 
 /* The attributes each kind of declaration may carry. */
@@ -1412,6 +1410,10 @@ static const char *const script_attributes[] = {"file_id", "base_sha256", NULL};
 static const char *const block_attributes[] = {"guid",     "version",  "compatible_class",
                                                "variable", "creates",  "messages",
                                                "editor",   NULL};
+/* What a type's declaration writes of the host's type (§3.10.13). */
+static const char *const type_attributes[] = {
+    "guid", "size", "derives", "class", "saved_by", "variable_size", "no_endian_conversion",
+    NULL};
 
 static bool listed(const char *const *list, const char *name)
 {
@@ -1442,7 +1444,8 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
         if (!a.name.text.data)
             break;
         if (!listed(script_attributes, a.name.text.data) &&
-            !listed(block_attributes, a.name.text.data)) {
+            !listed(block_attributes, a.name.text.data) &&
+            !listed(type_attributes, a.name.text.data)) {
             fail_at(p, a.name.span, "Unknown attribute '%s'", a.name.text.data);
             break;
         }
@@ -1651,18 +1654,73 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
     return !p->failed;
 }
 
-/* A block declared inside a graph: attributes, then block or extern block. */
+/* extern type Name;  or  extern type Name = enum { "Name": N, ... }, the
+ * same with flags, or struct { name: Type, ... }. */
+static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, type_attributes);
+    if (other) {
+        fail_at(p, other->name.span, "A type cannot have the attribute '%s'", other->name.text.data);
+        return false;
+    }
+    root->kind = NMF_ROOT_TYPE;
+    if (!structural_name(p, &root->name))
+        return false;
+    if (take(p, '=')) {
+        nmf_type_body_t body = word(p, "enum")    ? NMF_TYPE_BODY_ENUM
+                               : word(p, "flags")  ? NMF_TYPE_BODY_FLAGS
+                               : word(p, "struct") ? NMF_TYPE_BODY_STRUCT
+                                                   : NMF_TYPE_BODY_PLAIN;
+        if (body == NMF_TYPE_BODY_PLAIN) {
+            fail(p, "A type's body is enum { ... }, flags { ... } or struct { ... }; a type "
+                    "without one is written 'extern type Name;'");
+            return false;
+        }
+        struct {
+            nmf_ast_member_t *items;
+            size_t count, capacity;
+        } list = {0};
+        need(p, '{');
+        while (!p->failed && p->lex.kind != '}') {
+            nmf_ast_member_t m = {0};
+            if (!structural_name(p, &m.name) || !need(p, ':'))
+                break;
+            if (body == NMF_TYPE_BODY_STRUCT)
+                single_type(p, &m.type);
+            else
+                m.value = value(p, 0);
+            if (p->failed)
+                break;
+            PUSH(p, list, m);
+            if (!take(p, ','))
+                break;
+        }
+        need(p, '}');
+        root->as.type.body = body;
+        root->as.type.members = list.items;
+        root->as.type.member_count = list.count;
+    }
+    need(p, ';');
+    return !p->failed;
+}
+
+/* A declaration inside a graph: attributes, then block, extern block or
+ * extern type. */
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
 {
     size_t start = p->lex.span.begin;
     if (take(p, '@') && !attributes(p, out))
         return false;
-    bool external = word(p, "extern");
-    if (!word(p, "block")) {
-        fail_at(p, span_from(p, start), "Only a block declared inside a graph can have attributes");
+    bool external = word(p, "extern"), ok;
+    if (external && word(p, "type"))
+        ok = type_declaration(p, out);
+    else if (word(p, "block"))
+        ok = block_declaration(p, out, external, depth);
+    else {
+        fail_at(p, span_from(p, start),
+                "Only a block or a type declared inside a graph can have attributes");
         return false;
     }
-    bool ok = block_declaration(p, out, external, depth);
     out->span = span_from(p, start);
     return ok;
 }
@@ -1676,6 +1734,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     if (word(p, "extern")) {
         if (word(p, "block"))
             return block_declaration(p, out, true, 0);
+        if (word(p, "type"))
+            return type_declaration(p, out);
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
         out->kind = NMF_ROOT_EXTERN;

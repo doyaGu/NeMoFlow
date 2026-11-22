@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=cf16e136022bd0879d4322dec3867db819efcdb574a4c571c470480305347ace size=204
+[format]
+status=0
+text sha256=d74d399faee6044a5738b2a84d6198ea1527e7bb0aa1f26953fd1b674c3b0e54 size=165
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=65 detail=E_FLOW_STATIC 1:65: Type 'Pair' holds 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
+[damage]
+cases=188 diagnostics sha256=4987c9ef8f385cf36d3e2359f656935d941e64330d8280015f94f89a0c9aee1d size=18779

@@ -83,21 +83,35 @@ typedef struct nmf_slot_info {
     bool literal;
 } nmf_slot_info_t;
 
-/* What a value of a parameter type is. */
+/* How the original keeps the values of a parameter type: the flags of its
+ * type description, with the Virtools SDK's values (CKPARAMETERTYPE_*). */
 enum {
-    NMF_TYPE_OBJECT = 1 << 0,  /* a reference to an object of `object_class` */
-    NMF_TYPE_POINTER = 1 << 1, /* a pointer that is not saved as such */
-    NMF_TYPE_ARRAY = 1 << 2,   /* an array of varying length */
-    NMF_TYPE_ENUM = 1 << 3,    /* one of a list of named ints */
-    NMF_TYPE_FLAGS = 1 << 4,   /* a set of named bits */
-    NMF_TYPE_SCALAR = 1 << 5   /* one number and nothing else */
+    NMF_TYPE_VARIABLE_SIZE = 0x01,        /* values vary in size */
+    NMF_TYPE_HIDDEN = 0x04,               /* not offered in the editor */
+    NMF_TYPE_FLAGS = 0x08,                /* a set of named bits */
+    NMF_TYPE_STRUCT = 0x10,               /* member parameters, one per member */
+    NMF_TYPE_ENUM = 0x20,                 /* one of a list of named ints */
+    NMF_TYPE_USER = 0x40,                 /* made in the editor */
+    NMF_TYPE_NO_ENDIAN_CONVERSION = 0x80  /* saved as it is, without swapping bytes */
 };
 
+/* A parameter type as the original describes it (CKParameterTypeDesc). */
 typedef struct nmf_type_info {
-    size_t size;      /* The bytes of a value; zero when they vary or are not known. */
-    unsigned traits;  /* NMF_TYPE_* */
-    int object_class; /* For NMF_TYPE_OBJECT; zero for none given. */
+    size_t size;             /* The bytes a value is created with (DefaultSize). */
+    unsigned flags;          /* NMF_TYPE_* */
+    int object_class;        /* The class its values refer to; zero for none (Cid). */
+    nmf_guid_t derived_from; /* The type it derives from; zero for none. */
+    nmf_guid_t saved_by;     /* The manager that saves its values; zero for none. */
+    size_t members;          /* An enum's, flags' or structure's: see `member`. */
 } nmf_type_info_t;
+
+/* A member of an enum or flags (its name and value) or of a structure (its
+ * name and type). */
+typedef struct nmf_type_member {
+    const char *name;
+    int32_t value;   /* NMF_TYPE_ENUM, NMF_TYPE_FLAGS */
+    nmf_guid_t type; /* NMF_TYPE_STRUCT */
+} nmf_type_member_t;
 
 typedef struct nmf_catalog {
     size_t size;
@@ -113,15 +127,21 @@ typedef struct nmf_catalog {
     const char *(*type_name)(void *user, nmf_guid_t type);
     /* The parameter type that refers to objects of a class; false for none. */
     bool (*class_type)(void *user, int class_id, nmf_guid_t *out);
-    /* What a parameter type holds; false for a type the host does not know. */
+    /* How a parameter type is described; false for a type the host does not
+     * know. */
     bool (*type_info)(void *user, nmf_guid_t type, nmf_type_info_t *out);
     /* Whether parameters of two types may be connected: the same type, or
      * one derived from the other. */
     bool (*compatible)(void *user, nmf_guid_t a, nmf_guid_t b);
     /* The prototype of this guid; zero for none. An `extern block` names the
-     * prototype it declares by its guid. Last, so that a host built before
-     * it is told apart by `size`. */
+     * prototype it declares by its guid. A host built before it is told apart
+     * by `size`. */
     nmf_entry_t (*lookup)(void *user, nmf_guid_t guid);
+    /* A member of an enum, flags or structure, in the type's order; false
+     * past the last. An `extern type` names its members, and a catalog may
+     * write an enum's default by name. Last, so that a host built before it
+     * is told apart by `size`. */
+    bool (*member)(void *user, nmf_guid_t type, size_t index, nmf_type_member_t *out);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

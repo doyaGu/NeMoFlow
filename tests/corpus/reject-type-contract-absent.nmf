@@ -1,0 +1,2 @@
+@[guid: guid"4E4D4602-00000009", size: 4] extern type Real;
+script S on none { local r: Real = 1.5; }

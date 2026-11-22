@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=dc8cbc13d6844302573a8b34ac16ad02da6c0c8a335a21e6d7ede558ee04e88c size=137
+[format]
+status=0
+text sha256=b4847ee157a3eb55dce049ede93939e1fe64cb0a024883ab5a7d6d5872293ebe size=107
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=13 detail=E_FLOW_STATIC 1:13: Type 'X' has no 'guid'; a type's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
+[damage]
+cases=72 diagnostics sha256=67f4dff2c4450a957d55449dfdd72f70822ceeb0484ac3a2936e8d3c8f002f20 size=6779

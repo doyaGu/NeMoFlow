@@ -191,7 +191,10 @@ nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count, nmf_sou
 
     parsed->count = 1;
     nmf_source_unit_t *entry = &parsed->units[0];
-    nmf_status_t status = nmf_ast_parse(sources[0].text, sources[0].size, &entry->tree, diagnostic);
+    nmf_status_t status = nmf_sources_standard(parsed, diagnostic);
+    if (status != NMF_OK)
+        return status;
+    status = nmf_ast_parse(sources[0].text, sources[0].size, &entry->tree, diagnostic);
     if (status != NMF_OK)
         return status;
     /* Paths of sources held in memory are under a virtual root. */
@@ -213,4 +216,6 @@ void nmf_sources_dispose(nmf_sources_t *s)
         nmf_ast_destroy(s->units[i].tree);
         free(s->units[i].path);
     }
+    nmf_ast_destroy(s->units[NMF_SOURCE_STANDARD].tree);
+    s->units[NMF_SOURCE_STANDARD].tree = NULL;
 }

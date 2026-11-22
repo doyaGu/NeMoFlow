@@ -1,0 +1,16 @@
+[parse]
+status=0
+tree sha256=2019bdad1b2cce6a9aa58874fd7f1a4f945791cf02c6bc81c3a356a07e60f9d5 size=313
+[format]
+status=0
+text sha256=7b98e7fa4ea3eb6456da14a70ae29211081f98341f7a335ca64e6830393d4915 size=202
+stable=1
+faithful=1
+[analyze]
+status=0
+expanded sha256=47ce9a89e2facd57406f9a5f39dc3d87f0aa655dd803391b2c36fa7b3eed1c3f size=113
+[run]
+[lower]
+[build]
+[damage]
+cases=258 diagnostics sha256=4398cf08192c1381ae092ccd7e95bc055ec08b3ab318adc3e1bad24dfe5aa6f4 size=25278

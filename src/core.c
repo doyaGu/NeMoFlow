@@ -192,6 +192,17 @@ const nmf_block_t *nmf_program_block(const nmf_program_t *program, size_t index)
     return program && index < program->blocks.count ? &program->blocks.items[index] : NULL;
 }
 
+size_t nmf_program_type_count(const nmf_program_t *program)
+{
+    return program ? program->blocks.types.count : 0;
+}
+
+const nmf_extern_type_t *nmf_program_type(const nmf_program_t *program, size_t index)
+{
+    return program && index < program->blocks.types.count ? &program->blocks.types.items[index]
+                                                          : NULL;
+}
+
 void nmf_program_destroy(nmf_program_t *program)
 {
     if (!program)

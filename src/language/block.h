@@ -2,7 +2,7 @@
 #define NMF_LANGUAGE_BLOCK_H
 
 #include "nmf/block.h"
-#include "scope.h"
+#include "type.h"
 
 /* The blocks a program declares (§3.10, §3.16), at a file's top level or in
  * place, and the rules a declaration follows without a host: its identity,
@@ -24,9 +24,11 @@ typedef struct nmf_blocks {
     nmf_block_t *items; /* Numbered like the declarations of `scopes`. */
     size_t count;
     nmf_scopes_t scopes;
+    nmf_extern_types_t types; /* The types the scopes declare, which slots may name. */
 } nmf_blocks_t;
 
-/* Find the scopes of every source, then declare and check its blocks.
+/* Find the scopes of every source, check the types they declare, then
+ * declare and check its blocks.
  * Constants are already declared in `globals`, one scope per source, and
  * what is allocated goes into the evaluation's arena. False after a
  * diagnostic. */

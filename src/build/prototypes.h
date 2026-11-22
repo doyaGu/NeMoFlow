@@ -50,6 +50,10 @@ bool nmf_prototypes_can_lookup(const nmf_prototypes_t *);
  * none or cannot say, or when reading it failed. */
 const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *, nmf_guid_t guid);
 
+/* A member of an enum, flags or structure (nmf_catalog_t.member); false past
+ * the last, or when the catalog cannot say. */
+bool nmf_type_member(const nmf_catalog_t *, nmf_guid_t type, size_t index, nmf_type_member_t *out);
+
 /* The parameter type a name of the language or of the catalog stands for. */
 bool nmf_type_named(const nmf_catalog_t *, const char *name, nmf_guid_t *out);
 

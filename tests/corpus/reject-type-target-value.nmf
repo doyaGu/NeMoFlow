@@ -1,0 +1,2 @@
+@[guid: guid"4E4D4602-00000003", version: 1] extern block B { in In; target T: str; }
+script S on none { }

@@ -36,7 +36,9 @@ add_library(nmf_core_objects OBJECT
     src/language/imports.c
     src/language/static.c
     src/language/elaborate.c
+    src/language/standard.c
     src/language/scope.c
+    src/language/type.c
     src/language/block.c
     src/language/block_graph.c
     src/behavior/check.c
@@ -113,6 +115,7 @@ add_library(nmf_build STATIC
     src/build/script.c
     src/build/catalog.c
     src/build/contract.c
+    src/build/contract_type.c
 )
 add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)

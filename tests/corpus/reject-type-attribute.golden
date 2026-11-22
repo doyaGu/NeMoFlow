@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: A type cannot have the attribute 'version'
+[format]
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: A type cannot have the attribute 'version'
+[analyze]
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: A type cannot have the attribute 'version'
+[damage]
+cases=180 diagnostics sha256=14f24568f78cb70811e7d3132d429709748138a7740af21ee771676973c5d9b6 size=17567

@@ -2,8 +2,10 @@
 #include "script.h"
 
 #include "contract.h"
+#include "contract_type.h"
 #include "lower.h"
 #include "ports.h"
+#include "../model/set.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 typedef struct asking {
     nmf_prototypes_t prototypes;
     nmf_buffer_t why; /* The last difference found. */
+    nmf_set_t agreed; /* Declared types found to be the host's, each asked once. */
 } asking_t;
 
 static const void *find_native(void *user, const char *name)
@@ -26,6 +29,22 @@ static const void *declared_native(void *user, const nmf_block_t *block, const c
     nmf_append(&a->why, "", 1);
     *why = a->why.failed ? NULL : a->why.data;
     return found;
+}
+
+static bool declared_type(void *user, const nmf_extern_type_t *type, const char **why)
+{
+    asking_t *a = user;
+    uint64_t hash = nmf_hash_pointer(type);
+    if (nmf_set_find(&a->agreed, hash, type))
+        return true;
+    a->why.size = 0;
+    bool same = nmf_contract_type(&a->prototypes.catalog, type, &a->why);
+    nmf_append(&a->why, "", 1);
+    *why = a->why.failed ? NULL : a->why.data;
+    /* Not remembering one only means asking again. */
+    if (same)
+        (void)nmf_set_add(&a->agreed, hash, type);
+    return same;
 }
 
 static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *arena,
@@ -53,10 +72,12 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
                               nmf_ast_t **out, nmf_diagnostic_t *d)
 {
     /* A node keeps the prototype it names until its ports are written out below. */
-    asking_t asking = {0};
+    asking_t asking = {.agreed = {.same = nmf_set_same_pointer}};
     nmf_prototypes_init(&asking.prototypes, host);
-    const nmf_frontend_catalog_t catalog = {
-        .user = &asking, .find = find_native, .declared = declared_native};
+    const nmf_frontend_catalog_t catalog = {.user = &asking,
+                                            .find = find_native,
+                                            .declared = declared_native,
+                                            .declared_type = declared_type};
     nmf_diagnostics_t diagnostics = {0};
     nmf_status_t status = NMF_OK;
     *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);
@@ -68,6 +89,7 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
         if (nmf_ast_root_children((*out)->roots[i], &items))
             status = explicit_bodies(host, &(*out)->arena, items, d);
     nmf_prototypes_release(&asking.prototypes);
+    nmf_set_release(&asking.agreed);
     free(asking.why.data);
     if (status != NMF_OK) {
         nmf_ast_destroy(*out);
@@ -83,7 +105,7 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
         const nmf_ast_root_t *root = ast->roots[i];
         /* Declarations bind nothing of a document. */
         if (root->kind == NMF_ROOT_CONST || root->kind == NMF_ROOT_IMPORT ||
-            root->kind == NMF_ROOT_BLOCK)
+            root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE)
             continue;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             return nmf_core_error(

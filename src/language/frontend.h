@@ -5,6 +5,9 @@
 #include "../model/common.h"
 
 enum { NMF_SOURCE_LIMIT = 64, NMF_IMPORT_LIMIT = 256, NMF_LIBRARY_SIZE = 1024 * 1024 };
+/* The unit of the standard declaration (standard.c): every source set has
+ * it, past the sources it counts. */
+enum { NMF_SOURCE_STANDARD = NMF_SOURCE_LIMIT };
 
 /* The entry file of a compilation and the libraries it imports. */
 typedef struct nmf_source_unit {
@@ -20,7 +23,9 @@ typedef struct nmf_import {
 } nmf_import_t;
 
 typedef struct nmf_sources {
-    nmf_source_unit_t units[NMF_SOURCE_LIMIT];
+    /* units[0, count) are the sources; units[NMF_SOURCE_STANDARD] is the
+     * standard declaration, which has no path. */
+    nmf_source_unit_t units[NMF_SOURCE_LIMIT + 1];
     nmf_import_t imports[NMF_IMPORT_LIMIT];
     size_t count, import_count, library_bytes;
 } nmf_sources_t;
@@ -38,14 +43,21 @@ typedef nmf_status_t (*nmf_read_source_fn)(void *, const char *, size_t, nmf_buf
  * returns is kept on the node for whoever supplies its ports. `declared`
  * gives the prototype an extern block declares: the host's of its guid,
  * which has to be what the declaration says; NULL otherwise, with the first
- * difference in `why` (borrowed until the next call). */
+ * difference in `why` (borrowed until the next call). `declared_type` says
+ * whether the host's type of a declared type's guid is the one declared,
+ * the same way. */
 typedef struct nmf_block nmf_block_t;
+typedef struct nmf_extern_type nmf_extern_type_t;
 typedef struct nmf_frontend_catalog {
     void *user;
     const void *(*find)(void *, const char *);
     const void *(*declared)(void *, const nmf_block_t *, const char **why);
+    bool (*declared_type)(void *, const nmf_extern_type_t *, const char **why);
 } nmf_frontend_catalog_t;
 
+/* Parse the standard declaration into its unit. The entry's parsers below
+ * call it. */
+nmf_status_t nmf_sources_standard(nmf_sources_t *, nmf_diagnostic_t *);
 /* Parse the entry file into unit 0. */
 nmf_status_t nmf_core_parse_entry(nmf_sources_t *, const char *, size_t,
                                         nmf_diagnostic_t *);

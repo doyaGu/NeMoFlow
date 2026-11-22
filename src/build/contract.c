@@ -2,6 +2,7 @@
 #include "contract.h"
 
 #include "catalog.h"
+#include "contract_type.h"
 #include "values.h"
 
 #include <stdlib.h>
@@ -132,11 +133,42 @@ static void differ(const nmf_catalog_t *c, const nmf_prototype_t *a, const nmf_p
     }
 }
 
+/* The declared types a block's slots and class name are the host's of their
+ * guids. */
+static bool types_differ(const nmf_catalog_t *c, const nmf_block_t *block,
+                         const nmf_block_info_t *info, nmf_buffer_t *why)
+{
+    static const char *const kinds[] = {"", "", "pin", "pout", "local"};
+    for (size_t kind = NMF_SLOT_IN; kind < NMF_SLOT_KINDS; kind++)
+        for (size_t i = 0; i < info->slots[kind]; i++) {
+            nmf_block_slot_t s;
+            nmf_block_slot(block, (nmf_slot_kind_t)kind, i, &s);
+            if (!s.declared)
+                continue;
+            nmf_printf(why, "the type of %s slot '%s', '%s': ", s.setting ? "setting" : kinds[kind],
+                       s.name, s.type);
+            size_t at = why->size;
+            if (!nmf_contract_type(c, s.declared, why) && why->size > at)
+                return true;
+            why->size = 0;
+        }
+    if (info->compatible_declared) {
+        nmf_printf(why, "its compatible class, '%s': ", info->compatible_class);
+        size_t at = why->size;
+        if (!nmf_contract_type(c, info->compatible_declared, why) && why->size > at)
+            return true;
+        why->size = 0;
+    }
+    return why->failed;
+}
+
 const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_block_t *block,
                                               nmf_buffer_t *why)
 {
     nmf_block_info_t info;
     nmf_block_describe(block, &info);
+    if (types_differ(&host->catalog, block, &info, why))
+        return NULL;
     nmf_build_catalog_t *own = NULL;
     nmf_diagnostic_t d = {0};
     if (nmf_build_catalog_blocks(&block, 1, &host->catalog, &own, &d) != NMF_OK) {

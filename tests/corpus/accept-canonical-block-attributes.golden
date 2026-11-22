@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=1 detail=E_FLOW_STATIC 3:1: A constant cannot have attributes
 [damage]
-cases=278 diagnostics sha256=76e2f5903e9b36a008b999af0fd9296adec3c3ef45d73391183540cb1c572721 size=26265
+cases=278 diagnostics sha256=0105580663034e8ba4615232682481e944d49956d102411b723eb29ee51a9e0a size=26275

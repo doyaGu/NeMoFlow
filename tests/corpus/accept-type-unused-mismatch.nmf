@@ -1,0 +1,3 @@
+// A type is checked against the host where it is used.
+@[guid: guid"11262CF5-30B0233A", size: 8, derives: "float"] extern type Angle;
+script S on none { local r: float = 1.5; }

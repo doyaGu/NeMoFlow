@@ -374,6 +374,16 @@ static void test_refusals(void)
                   "unbound/ambiguous data endpoint"));
 }
 
+/* The fake host's types, with a Boolean that is an enum. */
+static bool boolean_enum_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
+{
+    if (!fake_type_info(user, guid, out))
+        return false;
+    if (nmf_guid_equal(guid, NMF_GUID_BOOL))
+        out->flags |= NMF_TYPE_ENUM;
+    return true;
+}
+
 static void test_behaviors(void)
 {
     /* A behavior is lowered to blocks of the catalog before it is declared,
@@ -409,6 +419,28 @@ static void test_behaviors(void)
           !strncmp(m.d.detail, "E_FLOW_CAPABILITY:", 18));
     m.s.protocol = 5;
     CHECK(!declare(&m, clock) && m.status == NMF_INVALID_SOURCE);
+    made_close(&m);
+
+    /* Scalar registers are locals kept as one word as they are: a host whose
+     * Boolean is anything else cannot hold them. */
+    static const char scalar[] = "script Flag on none {\n"
+                                 " in Start; in Stop; in Flip; out Done;\n"
+                                 " lifecycle(start: Start, stop: Stop);\n"
+                                 " reg on_: bool = false;\n"
+                                 " on flip(Flip) { on_ = !on_; if on_ { emit Done; } }\n"
+                                 "}\n";
+    made_open(&m);
+    m.s.protocol = NMF_NATIVE_RTL_LEDGER;
+    bool plain = declare(&m, scalar);
+    if (!plain)
+        fprintf(stderr, "scalar behavior: %s\n", m.d.detail);
+    CHECK(plain);
+    made_close(&m);
+    made_open(&m);
+    m.s.protocol = NMF_NATIVE_RTL_LEDGER;
+    m.s.prototypes.catalog.type_info = boolean_enum_info;
+    CHECK(!declare(&m, scalar) && m.status == NMF_UNSUPPORTED &&
+          strstr(m.d.detail, "native-sync.scalar.v1 requires fixed int/bool Locals"));
     made_close(&m);
 }
 
@@ -717,6 +749,21 @@ static bool skewed_class_type(void *user, int class_id, nmf_guid_t *out)
 }
 
 /* The declarations restate the table: every prototype the same, slot by slot. */
+/* A source with every `from` in it written as `to`. */
+static nmf_buffer_t replaced(const char *source, const char *from, const char *to)
+{
+    nmf_buffer_t changed = {0};
+    const char *rest = source;
+    CHECK(strstr(rest, from));
+    for (const char *at; (at = strstr(rest, from)); rest = at + strlen(from)) {
+        nmf_append(&changed, rest, (size_t)(at - rest));
+        nmf_append(&changed, to, strlen(to));
+    }
+    nmf_append(&changed, rest, strlen(rest));
+    CHECK(!changed.failed);
+    return changed;
+}
+
 static void test_catalog(void)
 {
     fake_host_t host = {0};
@@ -768,6 +815,17 @@ static void test_catalog(void)
         {"@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Integer\"]\n"
          "extern block A { in In; }",
          "block 'A': the compatible class 'Integer' does not refer to objects of a class"},
+        /* A declared type is the host's of its guid, which has to be the one
+         * declared; so is the class a declared type names. */
+        {"@[guid: guid\"F3C84B4E-0FFACC34\", size: 8, derives: \"float\"] extern type Share;\n"
+         "@[guid: guid\"4E4D4601-00000001\", version: 1] extern block A { pin X: Share; }",
+         "block 'A': type 'Share' is not the host's type of its guid: its size: declared 8, the "
+         "host's is 4"},
+        {"@[guid: guid\"4BF74E5E-45F409EF\", size: 4, class: 25] extern type Sound;\n"
+         "@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Sound\"]\n"
+         "extern block A { in In; }",
+         "block 'A': type 'Sound' is not the host's type of its guid: what it derives from: "
+         "declared none"},
     };
     const nmf_catalog_t types = table;
     for (size_t i = 0; i < sizeof(unresolved) / sizeof(*unresolved); i++) {
@@ -780,6 +838,59 @@ static void test_catalog(void)
               !made && strstr(d.detail, unresolved[i].reason));
         if (!strstr(d.detail, unresolved[i].reason))
             fprintf(stderr, "%s\n", d.detail);
+        nmf_program_destroy(program);
+    }
+
+    /* A program's types: the standard declaration's first, then its own, each
+     * as a host's catalog describes a type. */
+    {
+        static const char declaring[] =
+            "@[guid: guid\"79B90856-75D070FF\"] extern type Test = enum { Equal: 1, Unequal: 2 };\n"
+            "script S on none { graph g {\n"
+            "    @[guid: guid\"4E4D4602-00000002\"] extern type Pair = struct { A: Test, B: int };\n"
+            "} }\n";
+        const nmf_source_t source = {"game/types.nmf", declaring, sizeof(declaring) - 1};
+        nmf_program_t *program = NULL;
+        nmf_diagnostic_t d = {0};
+        CHECK(nmf_program_analyze(&source, 1, &program, &d) == NMF_OK);
+        CHECK(nmf_program_type_count(program) == 8 && !nmf_program_type(program, 8));
+        nmf_extern_type_info_t info;
+        /* The language gives these their meaning by guid. */
+        static const struct {
+            const char *word;
+            nmf_guid_t guid;
+        } words[] = {{"int", NMF_GUID_INT},     {"bool", NMF_GUID_BOOL},  {"float", NMF_GUID_FLOAT},
+                     {"str", NMF_GUID_STRING},  {"time", NMF_GUID_TIME},
+                     {"vec3", {0x48824eae, 0x2fe47960}}};
+        for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++) {
+            nmf_extern_type_describe(nmf_program_type(program, i), &info);
+            CHECK(!strcmp(info.name, words[i].word) && nmf_guid_equal(info.guid, words[i].guid) &&
+                  !info.path && !info.place);
+        }
+        nmf_extern_type_describe(nmf_program_type(program, 0), &info);
+        CHECK(info.type.size == 4 && !info.type.flags);
+        nmf_extern_type_describe(nmf_program_type(program, 1), &info);
+        CHECK(nmf_guid_equal(info.type.derived_from, NMF_GUID_INT));
+        nmf_extern_type_describe(nmf_program_type(program, 4), &info);
+        CHECK(nmf_guid_equal(info.type.derived_from, NMF_GUID_FLOAT));
+        nmf_extern_type_describe(nmf_program_type(program, 3), &info);
+        CHECK(!strcmp(info.name, "str") && info.type.size == 64 &&
+              info.type.flags == (NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION));
+        nmf_extern_type_describe(nmf_program_type(program, 6), &info);
+        CHECK(!strcmp(info.name, "Test") && !strcmp(info.path, "game/types.nmf") && !info.place &&
+              info.type.flags == NMF_TYPE_ENUM && info.type.size == 4 &&
+              nmf_guid_equal(info.type.derived_from, NMF_GUID_INT) && info.type.members == 2);
+        nmf_type_member_t m;
+        CHECK(nmf_extern_type_member(nmf_program_type(program, 6), 1, &m) &&
+              !strcmp(m.name, "Unequal") && m.value == 2 &&
+              !nmf_extern_type_member(nmf_program_type(program, 6), 2, &m));
+        const nmf_extern_type_t *pair = nmf_program_type(program, 7);
+        nmf_extern_type_describe(pair, &info);
+        CHECK(!strcmp(info.place, "S.g") && info.type.flags == NMF_TYPE_STRUCT &&
+              info.type.size == 8 && nmf_guid_equal(info.type.derived_from, (nmf_guid_t){0}));
+        CHECK(nmf_extern_type_member(pair, 0, &m) && !strcmp(m.name, "A") &&
+              nmf_guid_equal(m.type, NMF_GUID_COMPARISON_OPERATOR) &&
+              nmf_extern_type_member(pair, 1, &m) && nmf_guid_equal(m.type, NMF_GUID_INT));
         nmf_program_destroy(program);
     }
 
@@ -920,16 +1031,7 @@ static void test_catalog(void)
     fake_host_release(&host);
     for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); i++) {
         /* Every place it is written, so that a renamed block is still used. */
-        nmf_buffer_t changed = {0};
-        const char *rest = spectrum;
-        CHECK(strstr(rest, changes[i].from));
-        for (const char *at; (at = strstr(rest, changes[i].from));
-             rest = at + strlen(changes[i].from)) {
-            nmf_append(&changed, rest, (size_t)(at - rest));
-            nmf_append(&changed, changes[i].to, strlen(changes[i].to));
-        }
-        nmf_append(&changed, rest, strlen(rest));
-        CHECK(!changed.failed);
+        nmf_buffer_t changed = replaced(spectrum, changes[i].from, changes[i].to);
         const nmf_source_t source = {"main.nmf", changed.data, changed.size};
         nmf_status_t status = script(&host, &source, 1, NULL, NULL, &built, &d);
         if (status != NMF_INVALID_SOURCE || !strstr(d.detail, changes[i].reported))
@@ -940,6 +1042,113 @@ static void test_catalog(void)
         free(changed.data);
         fake_host_release(&host);
     }
+    /* Every part of an extern type's contract is checked against the host's
+     * type of its guid where the type is used: each change below is the first
+     * difference reported. One that is not used is not asked about. */
+    static const char typed[] =
+        "@[guid: guid\"79B90856-75D070FF\"]\n"
+        "extern type Test = enum { \"Equal\": 1, \"Not Equal\": 2, \"Less than\": 3,\n"
+        "    \"Less or equal\": 4, \"Greater than\": 5, \"Greater or equal\": 6 };\n"
+        "@[guid: guid\"F3C84B4E-0FFACC34\", size: 4, derives: \"float\"] extern type Share;\n"
+        "@[guid: guid\"03881E12-5BA34E2B\", size: 4, saved_by: guid\"466A0FAC-00000000\"]\n"
+        "extern type Heard;\n"
+        "@[guid: guid\"4D082C90-0C8339A2\", size: 10, variable_size: true,\n"
+        "  no_endian_conversion: true] extern type Data;\n"
+        "@[guid: guid\"0B0B0013-0B0B0013\", size: 4, class: 19] extern type Behaving;\n"
+        "@[guid: guid\"4BF74E5E-45F409EF\", size: 4, class: 25, derives: \"Behaving\"]\n"
+        "extern type Sound;\n"
+        "@[guid: guid\"11262CF5-30B0233A\", size: 8] extern type Unused;\n"
+        "script S on none {\n"
+        "    local t: Test = 2; local s: Share = 0.5; local h: Heard = \"Hit\";\n"
+        "    local d: Data = bytes\"01\"; local w: Sound = none;\n"
+        "    local b: bool = true; local f: float = 1; local x: str = \"x\"; local n: int = 1;\n"
+        "    local k: time = 2; local v: vec3 = bytes\"000000000000000000000000\";\n"
+        "}\n";
+    static const struct {
+        const char *from, *to, *type, *reported;
+    } type_changes[] = {
+        {"\"Not Equal\": 2", "\"Unequal\": 2", "Test",
+         "member 1: declared 'Unequal', the host's is 'Not Equal'"},
+        {"\"Less than\": 3", "\"Less than\": 7", "Test",
+         "the value of member 'Less than': declared 7, the host's is 3"},
+        {", \"Greater or equal\": 6", "", "Test", "its members: 5 declared, the host's has 6"},
+        {"= enum", "= flags", "Test",
+         "how its values are kept: declared flags, the host's are an enum"},
+        {"size: 4, derives: \"float\"", "size: 8, derives: \"float\"", "Share",
+         "its size: declared 8, the host's is 4"},
+        {"derives: \"float\"", "derives: \"int\"", "Share",
+         "what it derives from: declared 'Integer', the host's is 'Float'"},
+        {", saved_by: guid\"466A0FAC-00000000\"", "", "Heard",
+         "the manager that saves its values: declared none, the host's is 466A0FAC-00000000"},
+        {"variable_size: true,\n  no_endian_conversion: true", "variable_size: true", "Data",
+         "how its values are kept: declared of variable size, the host's are of variable size, "
+         "without endian conversion"},
+        {"class: 25", "class: 26", "Sound",
+         "the class its values refer to: declared 26, the host's is 25"},
+        {"class: 25, derives: \"Behaving\"", "class: 25", "Sound",
+         "what it derives from: declared none, the host's is 'Behavioral Object'"},
+        {"guid\"F3C84B4E-0FFACC34\"", "guid\"F3C84B4E-0FFACC35\"", "Share",
+         "the host has no type of guid F3C84B4E-0FFACC35"},
+    };
+    const nmf_source_t as_declared = {"main.nmf", typed, sizeof(typed) - 1};
+    nmf_status_t typed_status = script(&host, &as_declared, 1, NULL, NULL, &built, &d);
+    if (typed_status != NMF_OK)
+        fprintf(stderr, "declared types: %s\n", d.detail);
+    CHECK(typed_status == NMF_OK && built.graph);
+    fake_host_release(&host);
+    for (size_t i = 0; i < sizeof(type_changes) / sizeof(*type_changes); i++) {
+        nmf_buffer_t changed = replaced(typed, type_changes[i].from, type_changes[i].to);
+        const nmf_source_t source = {"main.nmf", changed.data, changed.size};
+        nmf_status_t status = script(&host, &source, 1, NULL, NULL, &built, &d);
+        nmf_buffer_t lead = {0};
+        nmf_printf(&lead, "Type '%s' is not the host's type of its guid: %s", type_changes[i].type,
+                   type_changes[i].reported);
+        if (status != NMF_INVALID_SOURCE || !lead.data || !strstr(d.detail, lead.data))
+            fprintf(stderr, "type change %zu: %s\n", i, d.detail);
+        CHECK(status == NMF_INVALID_SOURCE && lead.data && strstr(d.detail, lead.data) &&
+              !host.log.size);
+        free(lead.data);
+        free(changed.data);
+        fake_host_release(&host);
+    }
+    /* A host built before members could be asked about cannot say whether an
+     * enum is the one declared. */
+    {
+        const nmf_catalog_t full = fake_catalog(&host);
+        nmf_catalog_t older = full;
+        older.size = offsetof(nmf_catalog_t, member);
+        const nmf_objects_t objects = fake_objects(&host);
+        const nmf_builder_t builder = fake_builder(&host);
+        const nmf_host_t whole = {sizeof(whole), &older, &objects, &builder};
+        CHECK(nmf_build_script(&as_declared, 1, &whole, NULL, &built, &d) == NMF_INVALID_SOURCE &&
+              strstr(d.detail, "Type 'Test' is not the host's type of its guid: the host does "
+                               "not list its members"));
+        fake_host_release(&host);
+    }
+    /* A declared type in an extern block's slot is part of its contract. */
+    static const char calculating[] =
+        "@[guid: guid\"2CE46C85-4B791332\"] extern type Op = enum { \"+\": 1, \"-\": 2, \"*\": 3,\n"
+        "    \"/\": 4 };\n"
+        "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
+        "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 0;\n"
+        "    pin a: float = 0; pin b: float = 0; pout x: float; }\n"
+        "script S on none { in In; node c: \"Mini Calculator\"; connect In -> c.in[0]; }\n";
+    const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
+    nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
+    if (calculated != NMF_OK)
+        fprintf(stderr, "declared slot type: %s\n", d.detail);
+    CHECK(calculated == NMF_OK && built.graph);
+    fake_host_release(&host);
+    nmf_buffer_t miscalculating = replaced(calculating, "\"/\": 4", "\"/\": 5");
+    const nmf_source_t miscalculator = {"main.nmf", miscalculating.data, miscalculating.size};
+    CHECK(script(&host, &miscalculator, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "Block 'Mini Calculator' is not the host's prototype of its guid: "
+                           "the type of pin slot 'Operator', 'Op': the value of member '/': "
+                           "declared 5, the host's is 4") &&
+          !host.log.size);
+    free(miscalculating.data);
+    fake_host_release(&host);
+
     /* Two prototypes of one source, each by its own guid; and a host that
      * is itself a program's catalog, which names prototypes by guid too. */
     static const char counted[] =

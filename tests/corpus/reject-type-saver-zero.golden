@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=4a44c12f3d2e59801bbc47b38caa9192702c5dd563803f1960b278b2b6eb0882 size=223
+[format]
+status=0
+text sha256=0ec13641372ad99ee52516dfa8182d8792e05bb21296257f9166c9789cd5353d size=184
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=53 detail=E_FLOW_STATIC 1:53: The attribute 'saved_by' cannot be zero; leave it out for none
+[damage]
+cases=226 diagnostics sha256=aa38e085fec1b94d71feb4ec4280ea57dc7526a1856b4098a7117f87efa1a920 size=21600

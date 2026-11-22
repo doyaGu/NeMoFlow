@@ -144,22 +144,38 @@ static bool class_type(void *user, int class_id, nmf_guid_t *out)
     return true;
 }
 
+static const nmo_type_descriptor_t *descriptor(void *user, nmf_guid_t type)
+{
+    return nmo_type_registry_find_by_guid(nmo_context_get_type_registry(user),
+                                          NMO_GUID(type.d1, type.d2));
+}
+
+/* A type as the engine's table records it. A type libnmo has that the table
+ * does not list is described by what libnmo keeps of it, with no flags. */
 static bool type_info(void *user, nmf_guid_t type, nmf_type_info_t *out)
 {
-    const nmo_type_descriptor_t *t = nmo_type_registry_find_by_guid(
-        nmo_context_get_type_registry(user), NMO_GUID(type.d1, type.d2));
+    const nmo_type_descriptor_t *t = descriptor(user, type);
     if (!t)
         return false;
+    const nmo_type_engine_desc_t *e = &t->engine;
     *out = (nmf_type_info_t){
-        .size = t->size,
-        .traits = (t->category & NMO_TYPE_CATEGORY_OBJECT_REF ? NMF_TYPE_OBJECT : 0) |
-                  (t->category & NMO_TYPE_CATEGORY_POINTER ? NMF_TYPE_POINTER : 0) |
-                  (t->category & NMO_TYPE_CATEGORY_ARRAY ? NMF_TYPE_ARRAY : 0) |
-                  (t->category & NMO_TYPE_CATEGORY_ENUM ? NMF_TYPE_ENUM : 0) |
-                  (t->category & NMO_TYPE_CATEGORY_FLAGS ? NMF_TYPE_FLAGS : 0) |
-                  (t->category == NMO_TYPE_CATEGORY_SCALAR ? NMF_TYPE_SCALAR : 0),
+        .size = e->known ? e->default_size : t->size,
+        .flags = e->known ? e->parameter_flags : 0,
         .object_class = (int)t->object_class_id,
+        .derived_from = e->known ? (nmf_guid_t){e->derived_from.d1, e->derived_from.d2}
+                                 : (nmf_guid_t){t->base_type.d1, t->base_type.d2},
+        .saved_by = {e->saver_manager.d1, e->saver_manager.d2},
+        .members = e->member_count,
     };
+    return true;
+}
+static bool member(void *user, nmf_guid_t type, size_t index, nmf_type_member_t *out)
+{
+    const nmo_type_descriptor_t *t = descriptor(user, type);
+    if (!t || index >= t->engine.member_count)
+        return false;
+    const nmo_type_engine_member_t *m = &t->engine.members[index];
+    *out = (nmf_type_member_t){m->name, m->value, {m->type.d1, m->type.d2}};
     return true;
 }
 
@@ -181,7 +197,8 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .class_type = class_type,
                            .type_info = type_info,
                            .compatible = compatible,
-                           .lookup = lookup};
+                           .lookup = lookup,
+                           .member = member};
 }
 
 /* ---- Objects ----------------------------------------------------------- */

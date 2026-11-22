@@ -1,0 +1,2 @@
+@[guid: guid"5A5716FD-44E276D7", size: 4] extern type Integer;
+script S on none { }

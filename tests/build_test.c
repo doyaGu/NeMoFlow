@@ -125,23 +125,27 @@ typedef struct fake_type {
     nmf_type_info_t info;
 } fake_type_t;
 static const fake_type_t types[] = {
-    {"Angle", {0x11111111, 0x22222222}, {4, 0, 0}},
-    {"Integer", {0x5a5716fd, 0x44e276d7}, {4, 0, 0}},
-    {"Boolean", {0x1ad52a8e, 0x5e741920}, {4, 0, 0}},
-    {"Float", {0x47884c3f, 0x432c2c20}, {4, 0, 0}},
-    {"String", {0x6bd010e2, 0x115617ea}, {0, 0, 0}},
-    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {4, 0, 0}},
-    {"Turn", {0x11262cf5, 0x30b0233a}, {4, 0, 0}},
-    {"Time", {0x54b4422b, 0x730f0f4f}, {4, 0, 0}},
-    {"Message", {0x03881e12, 0x5ba34e2b}, {4, 0, 0}},
-    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {4, 0, 0}},
-    {"Vector", {0x33330001, 0x44440001}, {12, 0, 0}},
-    {"Mode", {0x33330002, 0x44440002}, {4, NMF_TYPE_ENUM, 0}},
-    {"Entity", {0x33330003, 0x44440003}, {4, NMF_TYPE_OBJECT, 33}},
-    {"Buffer", {0x33330004, 0x44440004}, {0, 0, 0}},
-    {"Handle", {0x33330005, 0x44440005}, {4, NMF_TYPE_POINTER, 0}},
-    {"Huge", {0x33330006, 0x44440006}, {8192, 0, 0}},
-    {"Wide", {0x33330007, 0x44440007}, {8, NMF_TYPE_FLAGS, 0}},
+    {"Angle", {0x11111111, 0x22222222}, {.size = 4}},
+    {"Integer", {0x5a5716fd, 0x44e276d7}, {.size = 4}},
+    {"Boolean", {0x1ad52a8e, 0x5e741920}, {.size = 4, .derived_from = {0x5a5716fd, 0x44e276d7}}},
+    {"Float", {0x47884c3f, 0x432c2c20}, {.size = 4}},
+    {"String",
+     {0x6bd010e2, 0x115617ea},
+     {.size = 64, .flags = NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION}},
+    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {.size = 4}},
+    {"Turn", {0x11262cf5, 0x30b0233a}, {.size = 4}},
+    {"Time", {0x54b4422b, 0x730f0f4f}, {.size = 4, .derived_from = {0x47884c3f, 0x432c2c20}}},
+    {"Message", {0x03881e12, 0x5ba34e2b}, {.size = 4, .saved_by = {0x466a0fac, 0}}},
+    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {.size = 4, .saved_by = {0x3d242466, 0}}},
+    {"Vector", {0x48824eae, 0x2fe47960}, {.size = 12}},
+    {"Mode", {0x33330002, 0x44440002}, {.size = 4, .flags = NMF_TYPE_ENUM, .members = 2}},
+    {"Pairing", {0x33330008, 0x44440008}, {.size = 8, .flags = NMF_TYPE_STRUCT, .members = 2}},
+    {"Entity", {0x33330003, 0x44440003}, {.size = 4, .object_class = 33}},
+    {"Buffer", {0x33330004, 0x44440004}, {.size = 0}},
+    {"Handle", {0x33330005, 0x44440005}, {.size = 4, .flags = NMF_TYPE_VARIABLE_SIZE}},
+    {"Huge", {0x33330006, 0x44440006}, {.size = 8192}},
+    {"Lettering", {0x33330009, 0x44440009}, {.size = 4, .saved_by = {0x64fb5810, 0x73262d3b}}},
+    {"Wide", {0x33330007, 0x44440007}, {.size = 8, .flags = NMF_TYPE_FLAGS}},
 };
 enum { TYPES = sizeof(types) / sizeof(*types) };
 
@@ -166,6 +170,18 @@ static bool type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
     return false;
 }
 
+/* Mode's members, which a catalog may write a default with. */
+static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
+{
+    static const nmf_type_member_t modes[] = {{.name = "Slow", .value = 1},
+                                              {.name = "Fast", .value = 2}};
+    (void)user;
+    if (!nmf_guid_equal(guid, (nmf_guid_t){0x33330002, 0x44440002}) || index >= 2)
+        return false;
+    *out = modes[index];
+    return true;
+}
+
 static nmf_catalog_t catalog(fake_host_t *host)
 {
     return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
@@ -174,7 +190,8 @@ static nmf_catalog_t catalog(fake_host_t *host)
                            .describe = describe,
                            .slot = slot,
                            .type = type,
-                           .type_info = type_info};
+                           .type_info = type_info,
+                           .member = member};
 }
 
 static void test_prototypes(void)
@@ -225,6 +242,13 @@ static void test_prototypes(void)
 
     /* The words of the language come before the catalog's names. */
     nmf_guid_t g = {0};
+    /* Members are asked of a host whose table has the call. */
+    nmf_type_member_t member_of;
+    nmf_guid_t mode = {0x33330002, 0x44440002};
+    CHECK(nmf_type_member(&c, mode, 1, &member_of) && !strcmp(member_of.name, "Fast"));
+    nmf_catalog_t short_table = c;
+    short_table.size = offsetof(nmf_catalog_t, member);
+    CHECK(!nmf_type_member(&short_table, mode, 1, &member_of));
     CHECK(nmf_type_named(&c, "int", &g) && nmf_guid_equal(g, NMF_GUID_INT));
     CHECK(nmf_type_named(&c, "bool", &g) && nmf_guid_equal(g, NMF_GUID_BOOL));
     CHECK(nmf_type_named(&c, "float", &g) && nmf_guid_equal(g, NMF_GUID_FLOAT));
@@ -321,7 +345,8 @@ static void test_values(void)
         " local s_written: str = \"hi\"; local s_number: str = 4; local d_str: str;\n"
         " local v_bytes: Vector = bytes\"000000000000803f00000040\";\n"
         " local v_short: Vector = bytes\"0000\"; local v_number: Vector = 1; local d_vector: Vector;\n"
-        " local m_written: Mode = 2; local w_written: Wide = 1;\n"
+        " local m_written: Mode = 2; local w_written: Wide = 1; local d_mode: Mode;\n"
+        " local q_pair: Pairing = bytes\"0000000000000000\";\n"
         " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
         " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
         " local i_object: int = object(12); local i_saved: int = saved_value(7);\n"
@@ -331,7 +356,7 @@ static void test_values(void)
         " local g_name: Message = message(\"Go\"); local g_index: Message = message(3);\n"
         " local g_plain: Message = \"Stop\"; local g_number: Message = 3; local d_message: Message;\n"
         " local g_empty: Message = message(\"\"); local g_other: Message = attribute(\"x\");\n"
-        " local t_name: Attribute = attribute(\"Floor\");\n"
+        " local t_name: Attribute = attribute(\"Floor\"); local l_font: Lettering = \"Arial\";\n"
         " local u_bytes: Buffer = bytes\"010203\"; local u_number: Buffer = 4; local d_buffer: Buffer;\n"
         " local h_bytes: Handle = bytes\"0a0B\";\n"
         " local x_huge: Huge = bytes\"00\"; local x_absent: Absent = 1;\n"
@@ -362,6 +387,11 @@ static void test_values(void)
      * not written as a number. */
     CHECK(integer_is("m_written", NULL, 2));
     CHECK(refused("w_written", NULL, "E_FLOW_NATIVE", "width/range"));
+    /* A catalog may write an enum's default by the name of a member. */
+    CHECK(integer_is("d_mode", "Fast", 2) && integer_is("d_mode", "1", 1));
+    CHECK(refused("d_mode", "Medium", "E_FLOW_NATIVE", "symbolic catalog default"));
+    /* A structure's value is its member parameters, which no literal writes. */
+    CHECK(refused("q_pair", NULL, "E_FLOW_NATIVE", "member parameters"));
 
     CHECK(integer_is("b_true", NULL, 1) && integer_is("d_bool", NULL, 0));
     CHECK(integer_is("d_bool", "TRUE", 1) && integer_is("d_bool", "FALSE", 0) &&
@@ -426,6 +456,14 @@ static void test_values(void)
           e.role.byte_count == 2 && e.role.bytes[0] == 1 && e.role.bytes[1] == 2);
     drop(&e);
     CHECK(refused("e_chunk", NULL, "E_FLOW_STORAGE", "non-object"));
+
+    /* An entry of the table of the manager that saves the type's values,
+     * whichever manager that is. */
+    e = encode("l_font", NULL);
+    CHECK(e.status == NMF_OK && e.role.storage_mode == NMF_STORAGE_MANAGER &&
+          nmf_guid_equal(e.role.manager_guid, (nmf_guid_t){0x64fb5810, 0x73262d3b}) &&
+          e.role.symbol && !strcmp(e.role.symbol, "Arial"));
+    drop(&e);
 
     /* An entry of a manager's table, by its name or by its number. */
     e = encode("g_name", NULL);

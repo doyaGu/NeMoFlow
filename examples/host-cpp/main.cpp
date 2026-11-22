@@ -83,13 +83,21 @@ bool type_info(void *, nmf_guid_t type, nmf_type_info_t *out)
     const nmf_guid_t integer = {0x5a5716fd, 0x44e276d7};
     if (type.d1 != integer.d1 || type.d2 != integer.d2)
         return false;
-    *out = nmf_type_info_t{4, NMF_TYPE_SCALAR, 0};
+    *out = nmf_type_info_t{};
+    out->size = 4; // an Integer: one word, kept as it is
+
     return true;
 }
 
 bool compatible(void *, nmf_guid_t a, nmf_guid_t b)
 {
     return a.d1 == b.d1 && a.d2 == b.d2;
+}
+
+// Its one type is no enum, flags or structure: it has no members.
+bool member(void *, nmf_guid_t, size_t, nmf_type_member_t *)
+{
+    return false;
 }
 
 // ---- The builder -------------------------------------------------------------
@@ -248,8 +256,9 @@ int main(int argc, char **argv)
     nmf_diagnostic_t d;
 
     // Build the script in the host.
-    nmf_catalog_t catalog = {sizeof catalog, nullptr, find,       describe,   slot,  type,
-                             type_name,      class_type, type_info, compatible, lookup};
+    nmf_catalog_t catalog = {sizeof catalog, nullptr,    find,      describe,   slot,
+                             type,           type_name,  class_type, type_info, compatible,
+                             lookup,         member};
     Log log;
     nmf_builder_t builder = {sizeof builder, &log, graph, node, pulse, parameter, store,
                              link, unlink, connect, object, message};

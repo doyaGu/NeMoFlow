@@ -1111,6 +1111,20 @@ static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, 
     return e->st.failed ? NULL : o;
 }
 
+/* The declared type a port's type names from where it is; NULL for the
+ * host's. Where it is used, the host's type of its guid has to be it. */
+static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    const nmf_extern_type_t *type = nmf_extern_types_resolve(
+        &e->blocks.types, &e->blocks.scopes, e->active->scope, v->as.port.type.text);
+    const char *why = NULL;
+    if (type && e->catalog && e->catalog->declared_type &&
+        !e->catalog->declared_type(e->catalog->user, type, &why))
+        fail(e, v->as.port.type.span, "Type '%s' is not the host's type of its guid: %s",
+             v->as.port.type.text.data, why ? why : "it could not be read");
+    return type;
+}
+
 /* `env` is the items' own scope of compile-time values, empty so far. A
  * behavior's graph that holds structure beside the behavior is expanded
  * like any graph, with what belongs to the behavior kept as written. */
@@ -1138,7 +1152,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             const nmf_ast_item_t *v = input.data[i];
             if (!nmf_static_charge(&e->st, v->span))
                 return;
-            if (v->kind == NMF_ITEM_BLOCK)
+            if (v->kind == NMF_ITEM_DECLARATION)
                 continue; /* A definition is not part of the graph it is written in. */
             if (v->kind != NMF_ITEM_NODE || called_node(e, v))
                 append(e, output, v);
@@ -1148,12 +1162,12 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     symbols_t syms = {.parent = outer, .prefix = prefix};
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
-        if (v->kind == NMF_ITEM_BLOCK && overlay) {
+        if (v->kind == NMF_ITEM_DECLARATION && overlay) {
             fail(e, v->span, "A block is declared in a graph of the overlay, not at its top level");
             return;
         }
         if (v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
-            v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_BLOCK)
+            v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
         if (!name && behavior && v->kind == NMF_ITEM_LIFECYCLE)
@@ -1183,7 +1197,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         if (!nmf_static_charge(&e->st, v->span))
             return;
         nmf_ast_item_t *o;
-        if (behavior && v->kind != NMF_ITEM_BLOCK && !nmf_behavior_beside(input, v)) {
+        if (behavior && v->kind != NMF_ITEM_DECLARATION && !nmf_behavior_beside(input, v)) {
             if (v->kind == NMF_ITEM_CONST)
                 nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
                                  v->as.variable.name.span);
@@ -1246,11 +1260,13 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         case NMF_ITEM_NODE:
             expand_node(e, env, v, prefix, depth, output);
             break;
-        case NMF_ITEM_BLOCK:
+        case NMF_ITEM_DECLARATION:
             break; /* A definition makes nothing; its instances do. */
         case NMF_ITEM_PORT:
             if ((o = clone(e, v))) {
                 o->as.port.name = scoped(e, prefix, v->as.port.name);
+                if (!v->as.port.pulse)
+                    o->as.port.declared = port_type(e, v);
                 if (v->as.port.value)
                     o->as.port.value =
                         (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v->as.port.value, 0);
@@ -1394,6 +1410,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_CONST:
         case NMF_ROOT_EXTERN:
         case NMF_ROOT_BLOCK:
+        case NMF_ROOT_TYPE:
             break;
         case NMF_ROOT_EXACT_SCRIPT:
             roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */

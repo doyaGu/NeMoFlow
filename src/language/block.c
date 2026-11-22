@@ -29,19 +29,24 @@ static const nmf_ast_root_t *root_of(const nmf_block_t *block)
     return block->declaration->root;
 }
 
-static const nmf_ast_attribute_t *attribute(const nmf_ast_root_t *root, const char *name)
+
+/* The type a name means from a scope of the block: one declared there or
+ * around it; NULL for the host's. */
+static const nmf_extern_type_t *declared(declaring_t *d, size_t scope, nmf_text_t name)
 {
-    for (size_t i = 0; i < root->attribute_count; i++)
-        if (!strcmp(root->attributes[i].name.text.data, name))
-            return &root->attributes[i];
-    return NULL;
+    return nmf_extern_types_resolve(&d->blocks->types, &d->blocks->scopes, scope, name);
 }
 
-/* The words the language has for value types that slots may use. */
-static bool value_word(nmf_text_t type)
+/* A type that names a class refers to its objects: a declared one has a
+ * class (the language's types are values); the host's is checked where
+ * the host is known. */
+static bool names_a_class(declaring_t *d, const nmf_extern_type_t *type, nmf_text_t name,
+                          nmf_span_t span, const char *what)
 {
-    return nmf_text_is(type, "int") || nmf_text_is(type, "bool") || nmf_text_is(type, "float") ||
-           nmf_text_is(type, "str");
+    if (!type || type->info.object_class)
+        return true;
+    fail(d, span, "%s; '%s' is a value type", what, name.data);
+    return false;
 }
 
 /* ---- Identity and flags ------------------------------------------------ */
@@ -110,20 +115,6 @@ static bool flag_set(declaring_t *d, const nmf_ast_attribute_t *a, const word_t 
     return ok && !b.failed;
 }
 
-static bool hex_word(const char *text, uint32_t *out)
-{
-    uint32_t value = 0;
-    for (size_t i = 0; i < 8; i++) {
-        char c = text[i];
-        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-        if (digit < 0)
-            return false;
-        value = value << 4 | (uint32_t)digit;
-    }
-    *out = value;
-    return true;
-}
-
 /* What only an extern block may write, and why a block with a body does not. */
 static const struct {
     const char *key;
@@ -141,17 +132,17 @@ static bool identity(declaring_t *d, nmf_block_t *block)
     const char *name = root->name.text.data;
     for (size_t i = 0; !block->info.external && i < sizeof(external_only) / sizeof(*external_only);
          i++) {
-        const nmf_ast_attribute_t *a = attribute(root, external_only[i].key);
+        const nmf_ast_attribute_t *a = nmf_ast_attribute(root, external_only[i].key);
         if (a) {
             fail(d, a->name.span, "A block definition %s; '%s' is written only on an extern block",
                  external_only[i].reason, external_only[i].key);
             return false;
         }
     }
-    const nmf_ast_attribute_t *guid = attribute(root, "guid"), *version = attribute(root, "version");
+    const nmf_ast_attribute_t *guid = nmf_ast_attribute(root, "guid"), *version = nmf_ast_attribute(root, "version");
     if (!guid && !version && !block->info.external) {
         /* A block without identity: no prototype, nothing a prototype has. */
-        const nmf_ast_attribute_t *cls = attribute(root, "compatible_class");
+        const nmf_ast_attribute_t *cls = nmf_ast_attribute(root, "compatible_class");
         if (cls) {
             fail(d, cls->name.span, "A block without identity is no prototype; "
                                     "'compatible_class' is written only on a block with identity");
@@ -166,9 +157,7 @@ static bool identity(declaring_t *d, nmf_block_t *block)
              name, guid ? "version" : "guid");
         return false;
     }
-    if (guid->value->kind != NMF_VALUE_GUID || guid->value->as.text.size != 17 ||
-        !hex_word(guid->value->as.text.data, &block->info.guid.d1) ||
-        !hex_word(guid->value->as.text.data + 9, &block->info.guid.d2)) {
+    if (!nmf_ast_guid(guid->value, &block->info.guid)) {
         fail(d, guid->value->span, "The attribute 'guid' is written guid\"XXXXXXXX-XXXXXXXX\"");
         return false;
     }
@@ -184,7 +173,7 @@ static bool identity(declaring_t *d, nmf_block_t *block)
     block->info.version = (uint32_t)version->value->as.unsigned_integer;
     block->info.identity = true;
 
-    const nmf_ast_attribute_t *cls = attribute(root, "compatible_class");
+    const nmf_ast_attribute_t *cls = nmf_ast_attribute(root, "compatible_class");
     if (cls) {
         if (block->info.target) {
             fail(d, cls->name.span,
@@ -199,14 +188,13 @@ static bool identity(declaring_t *d, nmf_block_t *block)
                  "refers to its objects, as a string");
             return false;
         }
-        if (value_word(cls->value->as.text)) {
-            fail(d, cls->value->span,
-                 "The attribute 'compatible_class' names a type that refers to objects; '%s' is "
-                 "a value type",
-                 cls->value->as.text.data);
-            return false;
-        }
         block->info.compatible_class = cls->value->as.text.data;
+        block->info.compatible_declared =
+            declared(d, block->declaration->scope, cls->value->as.text);
+        if (!names_a_class(d, block->info.compatible_declared, cls->value->as.text,
+                           cls->value->span,
+                           "The attribute 'compatible_class' names a type that refers to objects"))
+            return false;
     }
     static const struct {
         const char *key;
@@ -216,7 +204,7 @@ static bool identity(declaring_t *d, nmf_block_t *block)
                 {"messages", messages_words},
                 {"editor", editor_words}};
     for (size_t i = 0; i < sizeof(sets) / sizeof(*sets); i++) {
-        const nmf_ast_attribute_t *a = attribute(root, sets[i].key);
+        const nmf_ast_attribute_t *a = nmf_ast_attribute(root, sets[i].key);
         if (a && !flag_set(d, a, sets[i].words, &block->info.flags))
             return false;
     }
@@ -331,14 +319,18 @@ static bool slot_shape(declaring_t *d, nmf_block_t *block)
             continue;
         nmf_block_slot_t *slot = &block->slots[kind][filled[kind]++];
         *slot = (nmf_block_slot_t){.name = v->as.port.name.text.data, .setting = setting};
-        if (!v->as.port.pulse)
+        if (!v->as.port.pulse) {
             slot->type = v->as.port.type.text.data;
+            slot->declared = declared(d, block->declaration->body, v->as.port.type.text);
+        }
     }
     /* A target makes a block targetable, and its type names the class. */
     if (target) {
         block->info.flags |= NMF_BEHAVIOR_TARGETABLE;
         block->info.target = target->as.port.name.text.data;
         block->info.compatible_class = target->as.port.type.text.data;
+        block->info.compatible_declared =
+            declared(d, block->declaration->body, target->as.port.type.text);
     }
     return true;
 }
@@ -367,11 +359,11 @@ static bool slot_rules(declaring_t *d, nmf_block_t *block)
                 fail(d, v->as.port.name.span, "'%s' is declared twice in this block", name->data);
             ok = there == name;
         }
-        if (ok && role == THE_TARGET && value_word(v->as.port.type.text)) {
-            fail(d, v->as.port.type.span, "A target refers to an object; '%s' is a value type",
-                 v->as.port.type.text.data);
+        if (ok && role == THE_TARGET &&
+            !names_a_class(d, block->info.compatible_declared, v->as.port.type.text,
+                           v->as.port.type.span, "A target refers to an object"))
             ok = false;
-        } else if (ok && role == THE_TARGET && v->as.port.value) {
+        else if (ok && role == THE_TARGET && v->as.port.value) {
             fail(d, v->as.port.value->span,
                  "A block's target has no default; what it targets is set where a node is made");
             ok = false;
@@ -623,7 +615,7 @@ static bool one_prototype_per_guid(declaring_t *d)
         }
         if (a == b)
             continue;
-        const nmf_ast_attribute_t *guid = attribute(root_of(b), "guid");
+        const nmf_ast_attribute_t *guid = nmf_ast_attribute(root_of(b), "guid");
         d->st->source = nmf_sources_text(d->sources, b->declaration->unit);
         if (!a->info.external || !b->info.external) {
             fail(d, guid->value->span,
@@ -652,7 +644,8 @@ bool nmf_blocks_declare(nmf_static_t *st, nmf_static_scope_t *globals,
 {
     declaring_t d = {.st = st, .globals = globals, .sources = sources, .blocks = out};
     *out = (nmf_blocks_t){0};
-    if (!nmf_scopes_build(&out->scopes, st, sources))
+    if (!nmf_scopes_build(&out->scopes, st, sources) ||
+        !nmf_extern_types_declare(st, sources, &out->scopes, &out->types))
         return false;
     out->count = out->scopes.block_count;
     out->items = out->count ? nmf_static_alloc(st, out->count * sizeof(*out->items)) : NULL;

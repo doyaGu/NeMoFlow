@@ -67,7 +67,8 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
                            const char *def, bool *handled, nmf_diagnostic_t *d)
 {
     bool message = nmf_guid_equal(v->type, NMF_GUID_MESSAGE),
-         attribute = nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE);
+         attribute = nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE),
+         manager = !nmf_guid_equal(t->saved_by, (nmf_guid_t){0}), object = t->object_class != 0;
     const nmf_ast_arguments_t *args;
     const char *call = nmf_literal_call(value, &args);
     uint64_t number = 0;
@@ -80,7 +81,7 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
         if (eq(call, "saved_value") || eq(call, "object")) {
             if (!nmf_literal_unsigned(arg, &number) || !number || number >= UINT32_MAX)
                 return STORAGE("storage reference requires a nonzero origin file ID");
-            if (eq(call, "object") && !(t->traits & NMF_TYPE_OBJECT))
+            if (eq(call, "object") && !object)
                 return STORAGE("object() requires an object reference type");
             v->extended = true;
             v->object_value = eq(call, "object");
@@ -92,7 +93,7 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
             return NMF_OK;
         }
         if (eq(call, "subchunk")) {
-            if ((t->traits & NMF_TYPE_OBJECT) || message || attribute)
+            if (object || manager)
                 return STORAGE("subchunk() requires a non-object, non-manager value type");
             v->extended = true;
             v->storage_mode = NMF_STORAGE_SUBCHUNK;
@@ -109,10 +110,10 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
         } else
             return STORAGE("unknown storage constructor");
     }
-    if (message || attribute) {
+    if (manager) {
         v->extended = true;
         v->storage_mode = NMF_STORAGE_MANAGER;
-        v->manager_guid = message ? NMF_GUID_MESSAGE_MANAGER : NMF_GUID_ATTRIBUTE_MANAGER;
+        v->manager_guid = t->saved_by;
         if (nmf_literal_is(value, NMF_VALUE_STRING)) {
             v->symbol = strdup(nmf_literal_text(value, NMF_VALUE_STRING));
             if (!v->symbol)
@@ -133,8 +134,8 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
                            "message(index)/attribute(index)");
         return NMF_OK;
     }
-    if (!(t->traits & NMF_TYPE_OBJECT) && !nmf_guid_equal(v->type, NMF_GUID_STRING) &&
-        (!t->size || (t->traits & (NMF_TYPE_POINTER | NMF_TYPE_ARRAY)))) {
+    if (!object && !nmf_guid_equal(v->type, NMF_GUID_STRING) &&
+        (!t->size || (t->flags & NMF_TYPE_VARIABLE_SIZE))) {
         v->extended = true;
         v->storage_mode = NMF_STORAGE_BUFFER;
         if (value)
@@ -145,6 +146,18 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     }
     *handled = false;
     return NMF_OK;
+}
+
+/* A member of an enum or flags, named as a catalog writes a default. */
+static bool member_named(const nmf_catalog_t *c, nmf_guid_t type, const char *name, int32_t *out)
+{
+    nmf_type_member_t m;
+    for (size_t i = 0; nmf_type_member(c, type, i, &m); i++)
+        if (eq(m.name, name)) {
+            *out = m.value;
+            return true;
+        }
+    return false;
 }
 
 nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_ast_expr_t *value,
@@ -162,9 +175,7 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     if (status != NMF_OK || handled)
         return status;
 
-    if (nmf_guid_equal(v->type, NMF_GUID_MESSAGE) || nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE))
-        return NATIVE("manager-backed values require an explicit existing-manager binding profile");
-    if (t.traits & NMF_TYPE_OBJECT) {
+    if (t.object_class) {
         if ((value && !nmf_literal_is(value, NMF_VALUE_NONE)) ||
             (def && def[0] && strcmp(def, "NULL") && strcmp(def, "0")))
             return NATIVE("object storage currently requires none; external references need an "
@@ -172,8 +183,11 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         v->object_value = true;
         return NMF_OK;
     }
-    if ((t.traits & (NMF_TYPE_POINTER | NMF_TYPE_ARRAY)) || t.size > PLAIN_LIMIT)
-        return NATIVE("custom pointer/array storage is outside the structural value profile");
+    if (t.flags & NMF_TYPE_STRUCT)
+        return NATIVE("a structure's value is its member parameters, outside the structural "
+                      "value profile");
+    if (t.size > PLAIN_LIMIT)
+        return NATIVE("a value larger than 4 KiB is outside the structural value profile");
     const char *text = nmf_literal_text(value, NMF_VALUE_STRING);
     if (nmf_guid_equal(v->type, NMF_GUID_STRING)) {
         if (value && !text)
@@ -216,7 +230,8 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         memcpy(v->bytes, &x, 4);
         return NMF_OK;
     }
-    if (nmf_guid_equal(v->type, NMF_GUID_INT) || (t.traits & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS))) {
+    bool named = t.flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS);
+    if (nmf_guid_equal(v->type, NMF_GUID_INT) || named) {
         int64_t x = 0;
         if (value) {
             uint64_t written;
@@ -229,8 +244,12 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             char *end;
             errno = 0;
             x = strtoll(def, &end, 0);
-            if (errno || *end)
-                return NATIVE("symbolic catalog default requires an explicit exact body");
+            int32_t member;
+            if (errno || *end) {
+                if (!named || !member_named(c, v->type, def, &member))
+                    return NATIVE("symbolic catalog default requires an explicit exact body");
+                x = member;
+            }
         }
         if (t.size != 4 || x < INT32_MIN || x > INT32_MAX)
             return NATIVE("integer width/range mismatch");

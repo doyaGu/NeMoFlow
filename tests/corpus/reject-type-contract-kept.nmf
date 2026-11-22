@@ -1,0 +1,2 @@
+@[guid: guid"4D082C90-0C8339A2", size: 10, variable_size: true] extern type Buffer;
+script S on none { local data: Buffer = bytes"0102"; }

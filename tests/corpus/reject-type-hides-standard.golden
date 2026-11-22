@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=91b5e97503c5c14f3c264e18263bcfc2e51e4572c6e8d495fca20358bd968418 size=184
+[format]
+status=0
+text sha256=2e0eb5e7cc3c6e56408b587d10ecbeba29e86904fb366f6f471ea5f7c1950408 size=151
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=55 detail=E_FLOW_STATIC 1:55: 'int' is a type of the standard declaration, which no declaration hides
+[damage]
+cases=160 diagnostics sha256=9677fd7ecdbb0f5f4f804929f1fd5bd0fec91076da0906e036e39591457c90fa size=15251

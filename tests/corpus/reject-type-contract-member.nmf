@@ -1,0 +1,2 @@
+@[guid: guid"2CE46C85-4B791332"] extern type Op = enum { "+": 1, "-": 2, "x": 3, "/": 4 };
+script S on none { local o: Op = 1; }

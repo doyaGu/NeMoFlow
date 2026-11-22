@@ -264,7 +264,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_EXIT,
     NMF_ITEM_EXTERN_OBJECT,
     NMF_ITEM_EXTERN_ARRAY,
-    NMF_ITEM_BLOCK, /* A block defined in place: `definition`. */
+    NMF_ITEM_DECLARATION, /* A block or a type declared in place: `definition`. */
     /* Elaborated trees only: a generator of an overlay was expanded here, so
      * its instances are compared as one set even when the set is empty. */
     NMF_ITEM_GENERATED,
@@ -287,6 +287,9 @@ struct nmf_ast_item {
             nmf_ast_name_t type;
             nmf_ast_expr_t *value; /* Optional default or stored value. */
             nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
+            /* Elaborated trees: the declared type `type` names; NULL for a
+             * pulse, or when it names the host's. */
+            const struct nmf_extern_type *declared;
         } port;
         struct {
             nmf_ast_name_t name, type; /* A const's type is optional. */
@@ -354,8 +357,9 @@ struct nmf_ast_item {
             nmf_ast_column_t *columns;
             size_t column_count;
         } extern_array;
-        /* BLOCK: a root of kind NMF_ROOT_BLOCK. A definition is not part of
-         * the graph it is written in; only its instances are. */
+        /* DECLARATION: a root of kind NMF_ROOT_BLOCK or NMF_ROOT_TYPE. A
+         * declaration is not part of the graph it is written in; only the
+         * instances of a block are. */
         const struct nmf_ast_root *definition;
     } as;
 };
@@ -378,6 +382,22 @@ typedef struct nmf_ast_record {
     nmf_ast_value_t *data; /* Always a record. */
 } nmf_ast_record_t;
 
+/* A member of a type: of an enum or flags, a name and its integer; of a
+ * structure, a name and its type. */
+typedef struct nmf_ast_member {
+    nmf_ast_name_t name;
+    nmf_ast_value_t *value; /* ENUM, FLAGS */
+    nmf_ast_name_t type;    /* STRUCT */
+} nmf_ast_member_t;
+
+/* What the body of an extern type says it is (§3.10.13). */
+typedef enum nmf_type_body {
+    NMF_TYPE_BODY_PLAIN, /* no body: a value kept as `size` bytes */
+    NMF_TYPE_BODY_ENUM,
+    NMF_TYPE_BODY_FLAGS,
+    NMF_TYPE_BODY_STRUCT
+} nmf_type_body_t;
+
 typedef enum nmf_root_kind {
     NMF_ROOT_IMPORT,
     NMF_ROOT_CONST,
@@ -386,7 +406,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_SCRIPT,       /* script with a body */
     NMF_ROOT_INSTANCE,     /* script Name on owner = Template(...); */
     NMF_ROOT_EXACT_SCRIPT, /* anchored script of raw records */
-    NMF_ROOT_BLOCK         /* block or extern block */
+    NMF_ROOT_BLOCK,        /* block or extern block */
+    NMF_ROOT_TYPE          /* extern type */
 } nmf_root_kind_t;
 
 typedef struct nmf_ast_root {
@@ -421,6 +442,11 @@ typedef struct nmf_ast_root {
             nmf_ast_parameter_t *parameters; /* Compile-time parameters. */
             size_t parameter_count;
         } block;
+        struct {
+            nmf_type_body_t body;
+            nmf_ast_member_t *members;
+            size_t member_count;
+        } type;
     } as;
 } nmf_ast_root_t;
 
@@ -460,6 +486,10 @@ nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *);
  * file_id(...) or path(...). */
 bool nmf_ast_names_saved(const nmf_ast_expr_t *);
 bool nmf_ast_root_children(const nmf_ast_root_t *, nmf_ast_items_t *out);
+/* The attribute of this name a declaration writes; NULL for none. */
+const nmf_ast_attribute_t *nmf_ast_attribute(const nmf_ast_root_t *, const char *name);
+/* The guid a literal writes, guid"XXXXXXXX-XXXXXXXX"; false for anything else. */
+bool nmf_ast_guid(const nmf_ast_value_t *, nmf_guid_t *out);
 
 /* A search through declarations and everything written inside them. Each
  * question may be NULL; the search ends with true at the first one answered

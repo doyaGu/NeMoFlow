@@ -1,0 +1,3 @@
+@[guid: guid"4E4D4602-00000001"] extern type X = struct { A: Y };
+@[guid: guid"4E4D4602-00000002"] extern type Y = struct { B: int, C: X };
+script S on none { }

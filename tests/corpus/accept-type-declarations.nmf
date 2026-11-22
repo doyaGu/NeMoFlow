@@ -1,0 +1,29 @@
+// Types declared as the original describes them, used on ports and in an
+// extern block's slots, and types that are declared but not used.
+@[guid: guid"F3C84B4E-0FFACC34", size: 4, derives: "float"] extern type Percentage;
+@[guid: guid"79B90856-75D070FF"]
+extern type "Comparison Operator" = enum {
+    "Equal": 1, "Not Equal": 2, "Less than": 3, "Less or equal": 4, "Greater than": 5,
+    "Greater or equal": 6
+};
+@[guid: guid"03881E12-5BA34E2B", size: 4, saved_by: guid"466A0FAC-00000000"] extern type Message;
+@[guid: guid"4D082C90-0C8339A2", size: 10, variable_size: true, no_endian_conversion: true]
+extern type Buffer;
+@[guid: guid"2CE46C85-4B791332"] extern type Op = enum { "+": 1, "-": 2, "*": 3, "/": 4 };
+@[guid: guid"4E4D4602-00000001"] extern type Mode = flags { Fast: 1, Loud: 2, Last: -2147483648 };
+@[guid: guid"4E4D4602-00000002"] extern type Pair = struct { Share: Percentage, Count: int };
+@[guid: guid"55BC3115-1DFE1E40", version: 0x00010000]
+extern block "Mini Calculator" { in In; out Out; pin Operator: Op = 0; pin a: float = 0; pin b: float = 0; pout x: float; }
+script Demo on none {
+    in Start;
+    local share: Percentage = 0.25;
+    local test: "Comparison Operator" = 3;
+    local heard: Message = "Hit";
+    local data: Buffer = bytes"0102";
+    node add: "Mini Calculator";
+    connect Start -> add.in[0];
+    graph inner {
+        @[guid: guid"54B4422B-730F0F4F", size: 4, derives: "float"] extern type Delay;
+        local wait: Delay = 250;
+    }
+}

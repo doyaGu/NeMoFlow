@@ -51,6 +51,34 @@ bool nmf_ast_names_saved(const nmf_ast_expr_t *e)
            nmf_text_is(name, "file_id") || nmf_text_is(name, "path");
 }
 
+const nmf_ast_attribute_t *nmf_ast_attribute(const nmf_ast_root_t *root, const char *name)
+{
+    for (size_t i = 0; i < root->attribute_count; i++)
+        if (!strcmp(root->attributes[i].name.text.data, name))
+            return &root->attributes[i];
+    return NULL;
+}
+
+static bool hex_word(const char *text, uint32_t *out)
+{
+    uint32_t value = 0;
+    for (size_t i = 0; i < 8; i++) {
+        char c = text[i];
+        int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (digit < 0)
+            return false;
+        value = value << 4 | (uint32_t)digit;
+    }
+    *out = value;
+    return true;
+}
+
+bool nmf_ast_guid(const nmf_ast_value_t *v, nmf_guid_t *out)
+{
+    return v && v->kind == NMF_VALUE_GUID && v->as.text.size == 17 &&
+           hex_word(v->as.text.data, &out->d1) && hex_word(v->as.text.data + 9, &out->d2);
+}
+
 bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
 {
     switch (item->kind) {
@@ -361,7 +389,7 @@ static bool elaborated(const nmf_ast_item_t *v, void *user)
     case NMF_ITEM_CONST:
     case NMF_ITEM_REPLACE:
     case NMF_ITEM_EXTERN_ARRAY:
-    case NMF_ITEM_BLOCK:
+    case NMF_ITEM_DECLARATION:
         return true;
     case NMF_ITEM_PORT:
         /* Only pulse inputs and outputs are plain. */
@@ -391,6 +419,7 @@ bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
         case NMF_ROOT_IMPORT:
         case NMF_ROOT_CONST:
         case NMF_ROOT_BLOCK:
+        case NMF_ROOT_TYPE:
             return true;
         case NMF_ROOT_EXTERN:
             if (root->as.item->kind == NMF_ITEM_EXTERN_ARRAY ||

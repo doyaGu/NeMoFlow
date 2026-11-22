@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=43e671d2519ef952428be9ea5d58835e14acd27d59ba623d441aa725e6f2e392 size=248
+[format]
+status=0
+text sha256=dd279e9089cbff2aef1c6831831d466c3cc0761a311cd8e162d17f757f80c7c2 size=186
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=80 detail=E_FLOW_STATIC 1:80: A target refers to an object; 'str' is a value type
+[damage]
+cases=214 diagnostics sha256=a727a00c3fc93b5cfb04bbd3ae0effc0f2167e2f8f94a4f4f87fccab5224f935 size=20429

@@ -44,6 +44,9 @@ nmf_status_t nmf_core_parse_entry(nmf_sources_t *sources, const char *source, si
 {
     nmf_source_unit_t *entry = &sources->units[0];
     sources->count = 1;
+    nmf_status_t status = nmf_sources_standard(sources, report);
+    if (status != NMF_OK)
+        return status;
     entry->tree = parse(source, size, report);
     if (!entry->tree)
         return report ? report->status : NMF_INVALID_SOURCE;

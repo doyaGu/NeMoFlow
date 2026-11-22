@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=b979be5b74b01801884833e25b0589f038517e5c57b6a60eb67681576b317279 size=459
+[format]
+status=0
+text sha256=a3c456a15948af60476c450d714eb1e523f1616fb3b1c2f99d7a0cc67dacb0fd size=278
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=23 detail=E_FLOW_STATIC 4:23: Types 'X' and 'X' have the same guid but differ in their sizes
+[damage]
+cases=270 diagnostics sha256=8fc10c0d4440295ae5a0dac61c1afd4efd3a9e570544b266c21e10796ca681e4 size=25274

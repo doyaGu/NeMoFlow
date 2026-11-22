@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=e5e8a828e94fd297a9777e96730af2e0fc6b34c969015a4484177986a7080930 size=194
+[format]
+status=0
+text sha256=16ed97422da51b65ee6585c2457a14b825fcf724246f21325a0842fdc66a7b8f size=161
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=52 detail=E_FLOW_STATIC 1:52: The attribute 'derives' names a type, as a string
+[damage]
+cases=180 diagnostics sha256=69ab0efba497caf8fe7b77d1584f24921b32c912fac5952402d336f4651cca58 size=17055

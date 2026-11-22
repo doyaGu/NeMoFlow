@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=db639e8d8e60abc6c6fbc8797075baeb1311b19292cfa46d91e47fcc9e57ffab size=204
+[format]
+status=0
+text sha256=1fc4b69878687a6b18221a0ecc4d793eb22a5a40bc66791446914bfbd603aab1 size=171
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=58 detail=E_FLOW_STATIC 1:58: The attribute 'variable_size' is written 'true'; leave it out for false
+[damage]
+cases=200 diagnostics sha256=f265aa466dc19f0945d9981b3a57363997aefa087c11cd911e6a7bb4e755babd size=19008

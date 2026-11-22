@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=c3afe2608b4918e75e62702f8a01e5a3ef6fcff2d682600cfa9f143365d75dde size=328
+[format]
+status=0
+text sha256=1a98d4f2f5fe617ce10f544553df576640cb9fea213851fd7df8f02751fff46f size=234
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=69 detail=E_FLOW_STATIC 1:69: Type 'X' derives from itself
+[damage]
+cases=326 diagnostics sha256=31309bc08827ca9a2309f18433bd9a79d2e3e4fb791b8123222084296dc67190 size=31031

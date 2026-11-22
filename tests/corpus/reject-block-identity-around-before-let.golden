@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=9e24de2690909cdc1aac110c60b747a65020056eb8bdde7ba4bd22d35bd3ce56 size=630
+tree sha256=63a2b402fe7fa2054373ebeec2330242abd33e65de8e370f5d8b34fd4aee0e87 size=633
 [format]
 status=0
 text sha256=e24cf5e376794ca3f05ea527e3534b61f36b2ffea352f8d09930c1615e30ae09 size=386
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: A block with identity cannot use 'i', a compile-time value of the place it is defined in
 [damage]
-cases=386 diagnostics sha256=64cd69c09f83a6dc8e274c603ad801c8d850ecc817b8a299a9bfa5fb5ba7fa79 size=37160
+cases=386 diagnostics sha256=614a534473acfa88bbf7554878445c58a25fc0b8304196b063d2db7a4b9dd0a9 size=37320

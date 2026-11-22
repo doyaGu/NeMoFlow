@@ -22,26 +22,46 @@ typedef struct fake_type {
 
 #define FAKE_GUID_BEHAVIORAL_OBJECT ((nmf_guid_t){0x0b0b0013, 0x0b0b0013})
 #define FAKE_GUID_BUFFER ((nmf_guid_t){0x4d082c90, 0x0c8339a2})
-#define FAKE_GUID_VECTOR ((nmf_guid_t){0x0b0b0001, 0x0b0b0001})
+#define FAKE_GUID_VECTOR ((nmf_guid_t){0x48824eae, 0x2fe47960})
 
+#define FAKE_INT {0x5a5716fd, 0x44e276d7}
+#define FAKE_BOOL {0x1ad52a8e, 0x5e741920}
+#define FAKE_FLOAT {0x47884c3f, 0x432c2c20}
+
+/* As the original describes them (its engine's type table). */
+static const nmf_type_member_t fake_binary_members[] = {
+    {.name = "+", .value = 1}, {.name = "-", .value = 2}, {.name = "*", .value = 3},
+    {.name = "/", .value = 4}};
+static const nmf_type_member_t fake_comparison_members[] = {
+    {.name = "Equal", .value = 1},         {.name = "Not Equal", .value = 2},
+    {.name = "Less than", .value = 3},     {.name = "Less or equal", .value = 4},
+    {.name = "Greater than", .value = 5},  {.name = "Greater or equal", .value = 6}};
 static const fake_type_t fake_types[] = {
-    {"Integer", {0x5a5716fd, 0x44e276d7}, {4, NMF_TYPE_SCALAR, 0}},
-    {"Boolean", {0x1ad52a8e, 0x5e741920}, {4, NMF_TYPE_SCALAR, 0}},
-    {"Float", {0x47884c3f, 0x432c2c20}, {4, NMF_TYPE_SCALAR, 0}},
-    {"String", {0x6bd010e2, 0x115617ea}, {0, 0, 0}},
-    {"Time", {0x54b4422b, 0x730f0f4f}, {4, NMF_TYPE_SCALAR, 0}},
-    {"Angle", {0x11262cf5, 0x30b0233a}, {4, NMF_TYPE_SCALAR, 0}},
-    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {4, NMF_TYPE_SCALAR, 0}},
-    {"Message", {0x03881e12, 0x5ba34e2b}, {4, 0, 0}},
-    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {4, 0, 0}},
-    {"Binary Operator", {0x2ce46c85, 0x4b791332}, {4, NMF_TYPE_ENUM, 0}},
-    {"Comparison Operator", {0x79b90856, 0x75d070ff}, {4, NMF_TYPE_ENUM, 0}},
-    {"Wave Sound", {0x4bf74e5e, 0x45f409ef}, {4, NMF_TYPE_OBJECT, NMF_CLASS_WAVE_SOUND}},
+    {"Integer", FAKE_INT, {.size = 4}},
+    {"Boolean", FAKE_BOOL, {.size = 4, .derived_from = FAKE_INT}},
+    {"Float", FAKE_FLOAT, {.size = 4}},
+    {"String", {0x6bd010e2, 0x115617ea},
+     {.size = 64, .flags = NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION}},
+    {"Time", {0x54b4422b, 0x730f0f4f}, {.size = 4, .derived_from = FAKE_FLOAT}},
+    {"Angle", {0x11262cf5, 0x30b0233a}, {.size = 4, .derived_from = FAKE_FLOAT}},
+    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {.size = 4, .derived_from = FAKE_FLOAT}},
+    {"Message", {0x03881e12, 0x5ba34e2b}, {.size = 4, .saved_by = {0x466a0fac, 0}}},
+    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {.size = 4, .saved_by = {0x3d242466, 0}}},
+    {"Binary Operator", {0x2ce46c85, 0x4b791332},
+     {.size = 4, .flags = NMF_TYPE_ENUM, .derived_from = FAKE_INT, .members = 4}},
+    {"Comparison Operator", {0x79b90856, 0x75d070ff},
+     {.size = 4, .flags = NMF_TYPE_ENUM, .derived_from = FAKE_INT, .members = 6}},
+    {"Wave Sound", {0x4bf74e5e, 0x45f409ef},
+     {.size = 4,
+      .object_class = NMF_CLASS_WAVE_SOUND,
+      .derived_from = {0x0b0b0013, 0x0b0b0013}}},
     {"Behavioral Object",
      {0x0b0b0013, 0x0b0b0013},
-     {4, NMF_TYPE_OBJECT, NMF_CLASS_BEHAVIORAL_OBJECT}},
-    {"Buffer", {0x4d082c90, 0x0c8339a2}, {0, 0, 0}},
-    {"Vector", {0x0b0b0001, 0x0b0b0001}, {12, 0, 0}},
+     {.size = 4, .object_class = NMF_CLASS_BEHAVIORAL_OBJECT}},
+    {"Buffer", {0x4d082c90, 0x0c8339a2},
+     {.size = 10,
+      .flags = NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_HIDDEN | NMF_TYPE_NO_ENDIAN_CONVERSION}},
+    {"Vector", {0x48824eae, 0x2fe47960}, {.size = 12}},
 };
 enum { FAKE_TYPES = sizeof(fake_types) / sizeof(*fake_types) };
 
@@ -64,9 +84,6 @@ typedef struct fake_block {
 
 #define FAKE_IN(name) {NMF_SLOT_PULSE_IN, name, {0, 0}, NULL, false}
 #define FAKE_OUT(name) {NMF_SLOT_PULSE_OUT, name, {0, 0}, NULL, false}
-#define FAKE_INT {0x5a5716fd, 0x44e276d7}
-#define FAKE_BOOL {0x1ad52a8e, 0x5e741920}
-#define FAKE_FLOAT {0x47884c3f, 0x432c2c20}
 
 static const fake_slot_t fake_nop[] = {FAKE_IN("In"), FAKE_OUT("Out")};
 static const fake_slot_t fake_identity[] = {
@@ -339,8 +356,7 @@ static bool fake_class_type(void *user, int class_id, nmf_guid_t *out)
 {
     (void)user;
     for (size_t i = 0; i < FAKE_TYPES; i++)
-        if ((fake_types[i].info.traits & NMF_TYPE_OBJECT) &&
-            fake_types[i].info.object_class == class_id) {
+        if (fake_types[i].info.object_class == class_id) {
             *out = fake_types[i].guid;
             return true;
         }
@@ -353,6 +369,20 @@ static bool fake_type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
     if (t)
         *out = t->info;
     return t != NULL;
+}
+static bool fake_member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
+{
+    (void)user;
+    const nmf_type_member_t *members = nmf_guid_equal(guid, NMF_GUID_BINARY_OPERATOR)
+                                           ? fake_binary_members
+                                       : nmf_guid_equal(guid, NMF_GUID_COMPARISON_OPERATOR)
+                                           ? fake_comparison_members
+                                           : NULL;
+    const fake_type_t *t = fake_type_of(guid);
+    if (!members || index >= t->info.members)
+        return false;
+    *out = members[index];
+    return true;
 }
 /* The same type, or a sound where any behavioral object is asked for. */
 static bool fake_compatible(void *user, nmf_guid_t a, nmf_guid_t b)
@@ -373,7 +403,8 @@ static nmf_catalog_t fake_table(fake_host_t *host)
                            .class_type = fake_class_type,
                            .type_info = fake_type_info,
                            .compatible = fake_compatible,
-                           .lookup = fake_lookup};
+                           .lookup = fake_lookup,
+                           .member = fake_member};
 }
 
 /* The declared blocks as a catalog; the parameter types are the table's. */
@@ -389,7 +420,8 @@ static const nmf_catalog_t *fake_declared_table(void)
                                             .type_name = fake_type_name,
                                             .class_type = fake_class_type,
                                             .type_info = fake_type_info,
-                                            .compatible = fake_compatible};
+                                            .compatible = fake_compatible,
+                                            .member = fake_member};
         nmf_diagnostic_t d = {0};
         if (nmf_program_analyze(sources, 3, &fake_declared_catalog.program, &d) != NMF_OK ||
             nmf_build_catalog_create(fake_declared_catalog.program, &types,

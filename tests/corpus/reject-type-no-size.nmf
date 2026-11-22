@@ -1,0 +1,2 @@
+@[guid: guid"4E4D4602-00000001"] extern type X;
+script S on none { }
