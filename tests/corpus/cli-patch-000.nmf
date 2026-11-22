@@ -1,6 +1,6 @@
 module WallCandidate() {
-            in Start:pulse; in Stop:pulse; out Done:pulse;
-            lifecycle { start:Start; stop:Stop; }
+            in Start; in Stop; out Done;
+            lifecycle(start: Start, stop: Stop);
             on boot(lifecycle.start) { after task(250ms) { emit Done; } }
         }
         

@@ -4,8 +4,8 @@ overlay AddBridge on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: SwapDemo();
         connect Activate -> worker.in["Start"];
         connect Activate -> worker.in["Swap"];

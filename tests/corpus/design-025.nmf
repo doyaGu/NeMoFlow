@@ -1,7 +1,7 @@
 module TimedDemo() {
-    in Start: pulse; in Stop: pulse; in Work: pulse; in Abort: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start; in Stop; in Work; in Abort;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
     reg score: int = 1; reg sampled: bool = false;
     on begin(lifecycle.start) { after delayed(frames(2)) { score = 9; emit Done; } }
     on tick(frame) { sampled = !sampled; }

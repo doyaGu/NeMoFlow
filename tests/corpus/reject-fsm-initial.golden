@@ -5,4 +5,4 @@ status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected 'initial' but found 
 [analyze]
 status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected 'initial' but found 'first'
 [damage]
-cases=102 diagnostics sha256=371eeeea7640abb32ffc50a8f125b26cdd085daa4ee3af4100e92d62578ff775 size=9767
+cases=84 diagnostics sha256=fc996cbf92bfe187920a1550260aa1fbbd4e282e499a48de39cd62163c17693f size=8002

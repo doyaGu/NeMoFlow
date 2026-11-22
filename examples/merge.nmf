@@ -1,11 +1,11 @@
-complete script MergePulses on none {
-    in Start: pulse;
-    in Stop: pulse;
-    in Left: pulse;
-    in Right: pulse;
-    out Done: pulse;
+script MergePulses on none {
+    in Start;
+    in Stop;
+    in Left;
+    in Right;
+    out Done;
 
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
 
     on merged(any(Left, Right)) {
         emit Done;

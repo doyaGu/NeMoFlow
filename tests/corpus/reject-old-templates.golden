@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=62ea85bbd100c14c4fa768a6a02f229b62e0706b178ff289be02acf6f3d84732 size=232
+[format]
+status=0
+text sha256=4eb1a55c99306647c6c2b9eecde4322e86bac4156e4537dbfd4afe63b6ed4301 size=144
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=28 detail=E_FLOW_STATIC 2:28: The declarations of this file are written 'file.M'; 'templates' is no longer a namespace
+[damage]
+cases=130 diagnostics sha256=9552171ed79ec468e83bc1c6fa78dc15c8495a044f1bba77926a856c31b91dbe size=12444

@@ -1,5 +1,5 @@
-@[file_id = 7, base_sha256 = "abababababababababababababababababababababababababababababababab"]
-complete script S on none {
+@[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
+script S on none {
 
  raw self = { name: "S", flags: 0x10, priority: -2, zero: -0, list: [1, -1, 2.5, -2.5e-3, 1e21, 0.1],
               nested: { "key with space": [true, false, none], deep: { a: { b: [ ] } } },

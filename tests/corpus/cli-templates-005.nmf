@@ -1,7 +1,7 @@
 module MultiPort() {
- in Activate:pulse;out Done:pulse;
+ in Activate;out Done;
  graph inner {
-  in X:pulse;in Y:pulse;out P:pulse;out Q:pulse;
+  in X;in Y;out P;out Q;
   node left:Nop;node right:Nop;
   connect X -> left.in[0];connect Y -> right.in[0];
   connect left.out[0] -> P;connect right.out[0] -> Q;

@@ -1,10 +1,10 @@
 module StateDemo() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Work: pulse;
-    in Abort: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Work;
+    in Abort;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
 
     fsm Mode(initial: Idle) {
         state Idle {

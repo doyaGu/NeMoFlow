@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+[format]
+status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+[analyze]
+status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+[damage]
+cases=72 diagnostics sha256=fda1f5847e992848788783ede4e514f076b2c4672bfe01c689e3aa4551e921dc size=7605

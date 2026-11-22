@@ -161,15 +161,15 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
      * left it before the unit runs: the pulses of one visit reach the unit in
      * one execution. */
     if (b->input_count) {
-        nmf_printf(&out, "module FlowDrivers() {\n in Go: pulse;\n");
+        nmf_printf(&out, "module FlowDrivers() {\n in Go;\n");
         for (size_t i = 0; i < b->input_count; i++)
-            nmf_printf(&out, " out Pulse%zu: pulse;\n node drive_%zu: Sequencer;\n"
+            nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n"
                               " connect Go -> drive_%zu.in[1];\n"
                               " connect drive_%zu.out[1] -> Pulse%zu;\n",
                         i, i, i, i, i);
         nmf_printf(&out, "}\n");
     }
-    nmf_printf(&out, "complete script Harness on none {\n in Go: pulse;\n"
+    nmf_printf(&out, "script Harness on none {\n in Go;\n"
                       " node unit: FlowUnit();\n");
     if (b->input_count)
         nmf_printf(&out, " node drivers: FlowDrivers();\n connect Go -> drivers.in[\"Go\"];\n");

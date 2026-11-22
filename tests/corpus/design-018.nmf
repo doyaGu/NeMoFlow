@@ -1,19 +1,19 @@
 const ActorId = 1;
 const CurveValueId = 99;
 module StoredListener(event: str = "Custom Ping") {
-    in Activate: pulse;
-    out Done: pulse;
+    in Activate;
+    out Done;
     local actor: "Behavioral Object" = object(ActorId);
     local ping: Message = message(event);
     local attribute_id: Attribute = attribute("Energy");
     local scratch: Buffer = bytes"0001020304";
     local curve: "2D Curve" = saved_value(CurveValueId);
-    node listener: "Wait Message" exact {
+    node listener: "Wait Message" {
         target Target: "Behavioral Object";
-        in In: pulse;
-        in Stop: pulse;
-        out Out: pulse;
-        in Message: Message;
+        in In;
+        in Stop;
+        out Out;
+        pin Message: Message;
     }
     connect actor -> listener.target[0];
     connect ping -> listener.pin["Message"];

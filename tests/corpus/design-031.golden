@@ -3,13 +3,13 @@ status=0
 tree sha256=ddd2378d9bae9abc738e15e2909fdc68eb392cc23b5ca5d6d6e9f80269c8fe8c size=745
 [format]
 status=0
-text sha256=6325829c71b2c7cd67a2564a90e32809767d55d349feeede9195807f4d4d98f4 size=462
+text sha256=f37c431e27efc4ca594c2e149c9ad786eefa7b7ea424ae9d58265f09438ff363 size=415
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior AnyScript inputs=4 outputs=1 registers=1 handlers=2 statements=3
-expanded sha256=9023e53b3c2ef7b9c7c63d7b857c040d144b53c1bb59d4df30c688cc545d0835 size=432
+expanded sha256=a407ceb9257c5a27245bb69b26e201653326190a313d7791089eb75c0c000cfd size=385
 [run]
 behavior AnyScript visits=12 faults=0 pulses=5 trace sha256=6836cc59f696c1a4a62f680a1b8924b1b5564b930fe7c84f8f519b29401f09af size=450
 [lower]
@@ -17,4 +17,4 @@ behavior AnyScript graph sha256=e13486d405b5681c9354a86fad2c6f20fb9c02393b3ac4e4
 [build]
 behavior AnyScript roles=159 wires=36 objects=159 calls sha256=ed1a27299217ba800569086064761e8523b3bdd3fac0afc9ec50673f295612ab size=7752
 [damage]
-cases=350 diagnostics sha256=520df5a5ef5fab0603f3f65dac04e951c2aa2a1f66c56fd60ec6b06723f72232 size=32836
+cases=304 diagnostics sha256=4c33add50e695fa531c2a9fe6d66bcddc7ebdcedc9440f167e76a25e1f14ff6f size=28523

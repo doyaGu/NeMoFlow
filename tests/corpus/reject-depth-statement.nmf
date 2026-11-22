@@ -1,6 +1,6 @@
-complete script S on none {
- in A: pulse; out B: pulse; reg r: int = 0;
+script S on none {
+ in A; out B; reg r: int = 0;
  on a(A) {
-if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {if (true) {}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
  }
 }

@@ -19,7 +19,7 @@ endif()
 run_cli(decompile "${graph}" -o "${exported}")
 file(READ "${exported}" raw)
 if(NOT raw MATCHES "^// NeMoFlow schema 1" OR
-   NOT raw MATCHES "complete script script_1" OR NOT raw MATCHES "base_sha256")
+   NOT raw MATCHES "script script_1" OR NOT raw MATCHES "base_sha256")
     message(FATAL_ERROR "Expected a Level 0 export of the merge example")
 endif()
 run_cli(check "${exported}" "${graph}")
@@ -27,9 +27,9 @@ run_cli(compare "${graph}" "${graph}")
 
 set(unsupported "${SCRATCH}/unsupported.nmf")
 file(WRITE "${unsupported}" [=[
-complete script WallWitness on none {
-    in Start: pulse; in Stop: pulse; out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+script WallWitness on none {
+    in Start; in Stop; out Done;
+    lifecycle(start: Start, stop: Stop);
     on boot(lifecycle.start) { after timer(wall(250ms)) { emit Done; } }
 }
 ]=])

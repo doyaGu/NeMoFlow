@@ -1,11 +1,11 @@
 module AnyDemo() {
-    in Start: pulse; in Stop: pulse;
-    in Work: pulse; in Ack: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start; in Stop;
+    in Work; in Ack;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
     reg handled: bool = false;
 
     on merged(any(Work, Ack)) { handled = true; emit Done; }
     on cleanup(lifecycle.stop) { handled = false; }
 }
-complete script AnyScript on none = AnyDemo();
+script AnyScript on none = AnyDemo();

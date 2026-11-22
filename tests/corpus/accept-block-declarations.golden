@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=9a21e78da4a243cd7f7974c77796597088970f28b5f1ba1bb542f4cac81fab67 size=960
+[format]
+status=0
+text sha256=4bdb054f12076126947e09690b8816b3dd44cd8687f5b724f4a795074078c226 size=606
+stable=1
+faithful=1
+[analyze]
+status=4 line=1 column=1 detail=E_FLOW_CAPABILITY 1:1: Block declarations are parsed but not yet checked or built
+[damage]
+cases=444 diagnostics sha256=f401816412f16c4165ff713ec0420c2c553e3325c03d47281b6a73fd7c5cac83 size=41360

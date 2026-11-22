@@ -143,7 +143,9 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declarati
     const char *source = yyjson_get_str(yyjson_obj_get(map, "region_source"));
     if (!source)
         return map_error(r, "missing canonical region declaration");
-    NMO_RETURN_IF_ERROR(decl_open(source, strlen(source), d, r));
+    if (decl_open(source, strlen(source), d, r) != NMO_OK)
+        return map_error(r, "the ownership map was written by an older NeMoFlow and its stored "
+                            "source no longer parses");
     if (!d->overlay || d->omitted || !equal(source, d->text))
         return map_error(r, "invalid canonical bridge declaration");
     nmf_compile_options_t opts = {.dry_run = true};

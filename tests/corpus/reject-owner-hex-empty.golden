@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: A hexadecimal integer needs digits
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: A hexadecimal integer needs digits
 [format]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: A hexadecimal integer needs digits
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: A hexadecimal integer needs digits
 [analyze]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: A hexadecimal integer needs digits
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: A hexadecimal integer needs digits
 [damage]
-cases=88 diagnostics sha256=4e96a54486a7a9bb1dcfface2be62189b3e5bc6a7c874f65e783959011605f55 size=8512
+cases=70 diagnostics sha256=6590b77aa4ffaf2d3be4d276c057619cdc7ca7da2642fd617e6860d4da6079dc size=6747

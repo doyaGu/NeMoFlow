@@ -1,10 +1,10 @@
 module EdgeDemo() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Work: pulse;
-    out Done: pulse;
-    out Changed: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Work;
+    out Done;
+    out Changed;
+    lifecycle(start: Start, stop: Stop);
 
     reg flag: bool = false;
 
@@ -21,8 +21,8 @@ overlay AddBridge on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: EdgeDemo();
         connect Activate -> worker.in["Start"];
             connect worker.out["Done"] -> Done;

@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=1ab7dfaa43b6d1af38c745329a825048cf17222f0d824d19187aecd201d980ed size=1193
+tree sha256=587efa2408eda5f8bb140732bdb3e9bbca6fdfa20e6812afaa1b79efcfad188f size=1238
 [format]
 status=0
-text sha256=003c35ce4c29ff5cd9d2970f3a3055108ac187892775164c3f74e98f239e626b size=690
+text sha256=8524ca5332f4f30bfd117b11c8d9cd9216146cf36a03ae6b031727f9f005fd2e size=668
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior Penalty inputs=2 outputs=2 registers=0 handlers=2 statements=9
-expanded sha256=4b2fc77e180f2084eb203915e102075d1f9919be2381f2967c45ba3505655303 size=706
+expanded sha256=5e9038f9278663b907dbfdce407825a5eb2c8d237b5aed23b1885201a98a32c9 size=684
 [run]
 behavior Penalty visits=12 faults=0 pulses=10 trace sha256=b3ad9a82fdd4061a9a94b626e71fd61d9c4880c012951454a3e5cef79c0ca469 size=917
 [lower]
@@ -17,4 +17,4 @@ behavior Penalty has no native graph
 [build]
 behavior Penalty is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=472 diagnostics sha256=0c470480cabdd7f6c25c97f9b77219f89433e922db2ae98470deae64f689df4b size=43857
+cases=452 diagnostics sha256=e5ed5bb69ecb514003b91b3dad80c772fb41f1ada65571e4e73ac593b1db6bc2 size=41807

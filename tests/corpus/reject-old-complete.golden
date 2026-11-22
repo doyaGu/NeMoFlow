@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+[format]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+[analyze]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+[damage]
+cases=60 diagnostics sha256=621b8fc40c2a836c88e9ad05d5a06c03d67512002269355f2f31fa67ec51d952 size=6858

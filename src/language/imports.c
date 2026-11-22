@@ -60,7 +60,7 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
             continue;
         }
         const char *alias = decl->name.text.data;
-        if (!strcmp(alias, "virtools") || !strcmp(alias, "templates"))
+        if (!strcmp(alias, "virtools") || !strcmp(alias, "file"))
             return import_error(r, NMF_INVALID_SOURCE, alias, "reserved namespace alias");
         for (size_t j = 0; j < s->import_count; ++j)
             if (s->imports[j].from == from && !strcmp(alias, s->imports[j].alias))

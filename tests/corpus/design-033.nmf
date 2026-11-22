@@ -1,16 +1,16 @@
-complete script Swap on none {
-    in Start: pulse;
-    in Stop: pulse;
-    in SwapValues: pulse;
-    out Done: pulse;
+script Swap on none {
+    in Start;
+    in Stop;
+    in SwapValues;
+    out Done;
     reg a: int = 7;
     reg b: int = 11;
     reg ready: bool = true;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
 
     on swap(SwapValues) {
         let old = a;
-        if (ready) {
+        if ready {
             update { b = old; a = b; }
             ready = false;
             emit Done;

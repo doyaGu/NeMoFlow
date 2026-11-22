@@ -1,7 +1,7 @@
 module EdgeDemo() {
-    in Start: pulse; in Stop: pulse; in Work: pulse;
-    out Up: pulse; out Down: pulse; out Moved: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start; in Stop; in Work;
+    out Up; out Down; out Moved;
+    lifecycle(start: Start, stop: Stop);
     reg flag: bool = false;
 
     on boot(lifecycle.start) { flag = true; }
@@ -10,4 +10,4 @@ module EdgeDemo() {
     on lowered(fall(flag)) { emit Down; }
     on changed(change(flag)) { emit Moved; }
 }
-complete script EdgeScript on none = EdgeDemo();
+script EdgeScript on none = EdgeDemo();

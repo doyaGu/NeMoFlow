@@ -5,4 +5,4 @@ status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An extern declaration cannot 
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An extern declaration cannot have attributes
 [damage]
-cases=110 diagnostics sha256=d0b4acc2d4019c6dda8ebb88b4186ba26ee69779fae3d931a717f6ae7ab3dc22 size=10856
+cases=108 diagnostics sha256=a8f5e3d31c37dc76ae7b7e40f19198b4e1d904c3eee7767e60c278c4f0795354 size=10662

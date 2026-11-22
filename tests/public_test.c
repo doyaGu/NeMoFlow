@@ -16,9 +16,9 @@ static int failures;
     } while (0)
 
 static const char penalty[] =
-    "extern array Energy { column Points: int; column \"Bonus Points\": int; }\n"
-    "complete script Penalty on none {\n"
-    " in Hit: pulse; in Probe: pulse; out Done: pulse; out Missing: pulse;\n"
+    "extern array Energy = object(\"Energy\") { column Points: int; column \"Bonus Points\": int; }\n"
+    "script Penalty on none {\n"
+    " in Hit; in Probe; out Done; out Missing;\n"
     " on hit(Hit) {\n"
     "   if let Ok(points) = read(Energy[0].Points) {\n"
     "     let _ = write(Energy[0].Points, points - 200);\n"
@@ -30,17 +30,17 @@ static const char penalty[] =
 
 static const char shaker[] =
     "extern object trap: Entity3D = object(\"Trap_01\");\n"
-    "complete script Shaker on none {\n"
-    " in Start: pulse; in Stop: pulse; in ShakeTime: time = 1.5s; out Done: pulse;\n"
-    " lifecycle { start: Start; stop: Stop; }\n"
+    "script Shaker on none {\n"
+    " in Start; in Stop; pin ShakeTime: time = 1.5s; out Done;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
     " reg origin: vec3;\n"
-    " on init(lifecycle.start) { let position = GetPosition(trap); origin = position; }\n"
+    " on init(lifecycle.start) { let position = position(trap); origin = position; }\n"
     "}\n";
 
 static const char witness[] =
-    "complete script Witness on none {\n"
-    " in Start: pulse; in Stop: pulse; in Move: pulse; out Heard: pulse; out Due: pulse;\n"
-    " lifecycle { start: Start; stop: Stop; }\n"
+    "script Witness on none {\n"
+    " in Start; in Stop; in Move; out Heard; out Due;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
     " fsm Mode(initial: Idle) {\n"
     "   state Idle {\n"
     "     enter { after timeout(frames(1)) { emit Due; } }\n"
@@ -53,16 +53,16 @@ static const char witness[] =
 
 static const char bell[] =
     "extern object ringer: Entity3D = object(\"Bell_01\");\n"
-    "complete script Bell on none {\n"
-    " in Start: pulse; in Stop: pulse; out Rang: pulse;\n"
-    " lifecycle { start: Start; stop: Stop; }\n"
+    "script Bell on none {\n"
+    " in Start; in Stop; out Rang;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
     " on rang(message(\"Ring\", target: ringer)) { emit Rang; }\n"
     "}\n";
 
 static const char clock[] =
-    "complete script Clock on none {\n"
-    " in Start: pulse; in Stop: pulse; in Run: pulse; out Tick: pulse; out Done: pulse;\n"
-    " lifecycle { start: Start; stop: Stop; }\n"
+    "script Clock on none {\n"
+    " in Start; in Stop; in Run; out Tick; out Done;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
     " on observed(frame) { emit Tick; }\n"
     " on arm(Run) { after task(frames(2)) { emit Done; } }\n"
     "}\n";
@@ -265,7 +265,7 @@ static void synthesis(void)
     size_t size = 0, again_size = 0;
     nmf_diagnostic_t d;
     CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_OK && size == strlen(text));
-    CHECK(text && strstr(text, "complete script Clock on none {\n") &&
+    CHECK(text && strstr(text, "script Clock on none {\n") &&
           strstr(text, "\"$flow.fault\": bool = false;"));
     const uint32_t owners[1] = {0};
     CHECK(nmf_native_graph(b, owners, &again, &again_size, &d) == NMF_OK);
@@ -299,7 +299,7 @@ static void syntax(void)
     CHECK(nmf_ast_print(tree, &text, &size) == NMF_OK && size == strlen(text));
     nmf_free(text);
     nmf_ast_destroy(tree);
-    CHECK(nmf_ast_parse("complete script", 15, &tree, &d) == NMF_INVALID_SOURCE && !tree &&
+    CHECK(nmf_ast_parse("script", 15, &tree, &d) == NMF_INVALID_SOURCE && !tree &&
           d.status == NMF_INVALID_SOURCE && d.line == 1);
     CHECK(nmf_ast_parse(clock, strlen(clock), NULL, &d) == NMF_INVALID_ARGUMENT);
     CHECK(!strcmp(nmf_status_name(NMF_HOST_FAILED), "host failed") &&

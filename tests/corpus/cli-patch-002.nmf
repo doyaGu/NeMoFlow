@@ -2,7 +2,7 @@ overlay AddBridge on script("Script") {
             ref src: node<Nop> =path("Source"); ref dst: graph =path("Target");
             ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
             graph bridge {
-                in Activate:pulse; out Done:pulse;
+                in Activate; out Done;
                 node worker: Merge();
                 connect Activate -> worker.in["Start"];
                 connect Activate -> worker.in["A"];

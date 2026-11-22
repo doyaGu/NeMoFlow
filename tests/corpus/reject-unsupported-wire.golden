@@ -5,4 +5,4 @@ status=4 line=2 column=2 detail=E_FLOW_CAPABILITY 2:2: 'wire' declarations are n
 [analyze]
 status=4 line=2 column=2 detail=E_FLOW_CAPABILITY 2:2: 'wire' declarations are not enabled here
 [damage]
-cases=96 diagnostics sha256=5e5f1b2b055c116ae03fdd4077eddae9be7fd5c324f34f8745092f8fc12bcaad size=9457
+cases=78 diagnostics sha256=43650f1cdd1881153b5e21d0dd3b09ceefc7a49aeb63db119135939be62aaeaf size=7692

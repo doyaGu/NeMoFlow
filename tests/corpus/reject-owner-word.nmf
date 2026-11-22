@@ -1,1 +1,1 @@
-complete script S on object(file_id(x)) { }
+script S on object(file_id(x)) { }

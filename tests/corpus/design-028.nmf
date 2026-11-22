@@ -1,11 +1,11 @@
 module EventDemo() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Work: pulse;
-    in Ack: pulse;
-    out Done: pulse;
-    out Notified: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Work;
+    in Ack;
+    out Done;
+    out Notified;
+    lifecycle(start: Start, stop: Stop);
     reg seenMessage: bool = false;
     reg seenJoin: bool = false;
     on hit(message("Custom Ping", target: self)) { seenMessage = true; emit Notified; }
@@ -14,4 +14,4 @@ module EventDemo() {
     on cleanup(lifecycle.stop) { seenMessage = false; seenJoin = false; }
 }
 
-complete script EventScript on none = EventDemo();
+script EventScript on none = EventDemo();

@@ -1,7 +1,7 @@
-complete script UpdateRepeats on none {
-    in Start: pulse; in Stop: pulse; in Run: pulse;
+script UpdateRepeats on none {
+    in Start; in Stop; in Run;
     reg a: bool = false; reg b: bool = true; reg n: int = 1; reg m: int = 2;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on run(Run) {
         update {
             a = true;

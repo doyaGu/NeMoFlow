@@ -5,4 +5,4 @@ status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected self, behavior, io, 
 [analyze]
 status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected self, behavior, io, parameter, operation or link but found 'widget'
 [damage]
-cases=306 diagnostics sha256=a9bf33bca0d1b0c272dadc3b9bd4af8758de2acdfbb5512f79cc06d08d3f69f7 size=32420
+cases=284 diagnostics sha256=770259d32803350b1285724d33c0abdcea251a9a1cb074fd3046ff77d986c88b size=30179

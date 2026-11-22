@@ -570,6 +570,12 @@ static const module_definition_t *find_module(const elaboration_t *e, size_t uni
 }
 static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 {
+    if (type.count > 1 && named(type.segments[0].text, "templates")) {
+        fail(e, type.segments[0].span,
+             "The declarations of this file are written 'file.%s'; 'templates' is no longer a "
+             "namespace", type.segments[type.count - 1].text.data);
+        return (nmf_text_t){0};
+    }
     nmf_buffer_t b = {0};
     for (size_t i = 0; i + 1 < type.count; i++)
         nmf_printf(&b, "%s%s", i ? "." : "", type.segments[i].text.data);
@@ -583,7 +589,7 @@ static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 static const module_definition_t *module_named(const elaboration_t *e, nmf_text_t scope,
                                                nmf_text_t name)
 {
-    if (!scope.size || named(scope, "templates"))
+    if (!scope.size || named(scope, "file"))
         return find_module(e, e->unit, name);
     for (size_t i = 0; i < e->sources->import_count; i++) {
         const nmf_import_t *import = &e->sources->imports[i];
@@ -863,7 +869,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     const void *native =
         !scope.size || named(scope, "virtools") ? native_named(e, leaf.text) : NULL;
     if (definition && native && !scope.size) {
-        fail(e, leaf.span, "'%s' is both a module and a native prototype; write templates.%s or "
+        fail(e, leaf.span, "'%s' is both a module and a native prototype; write file.%s or "
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);
         return;
     }
@@ -975,6 +981,17 @@ static void generate(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
 /* Elaborate the items of one graph into `output`. `outer` holds the
  * enclosing generated scopes of the same graph; `overlay` is set at the top
  * level of an overlay, where replacements are allowed and behaviors are not. */
+/* In an overlay, dots and brackets in a name are how regions of generators
+ * are written ("routes[0].bridge"), so a source may not write them there. */
+static bool region_name(elaboration_t *e, bool overlay, nmf_ast_name_t name)
+{
+    if (!overlay || !name.text.data || !strpbrk(name.text.data, ".[]"))
+        return true;
+    fail(e, name.span, "A declared name cannot contain '.', '[' or ']' in an overlay, where they "
+                       "write the scope of generated regions");
+    return false;
+}
+
 static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *outer,
                    nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix, unsigned depth,
                    bool overlay)
@@ -1049,7 +1066,7 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
         case NMF_ITEM_REPLACE:
             if (!overlay)
                 fail(e, v->span, "replace is available at the top level of an overlay");
-            else
+            else if (region_name(e, overlay, v->as.replace.name))
                 replacement(e, &env, &syms, v, input, output);
             break;
         case NMF_ITEM_GENERATE:
@@ -1074,14 +1091,14 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
             }
             break;
         case NMF_ITEM_REF:
-            if ((o = clone(e, v))) {
+            if (region_name(e, overlay, v->as.ref.name) && (o = clone(e, v))) {
                 o->as.ref.name = scoped(e, prefix, v->as.ref.name);
                 o->as.ref.selector = selector(e, &env, &syms, v->as.ref.selector);
                 append(e, output, o);
             }
             break;
         case NMF_ITEM_GRAPH:
-            if ((o = clone(e, v))) {
+            if (region_name(e, overlay, v->as.graph.name) && (o = clone(e, v))) {
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
                 expand(e, &env, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
@@ -1256,6 +1273,11 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
             break;
         case NMF_ROOT_EXACT_SCRIPT:
             roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */
+            break;
+        case NMF_ROOT_BLOCK:
+            nmf_diagnostics_add(e.st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e.st.source, root->span,
+                                "Block declarations are parsed but not yet checked or built");
+            e.st.failed = true;
             break;
         default:
             if ((roots[count] = elaborate_root(&e, root)))

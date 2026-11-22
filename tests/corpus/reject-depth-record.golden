@@ -5,4 +5,4 @@ status=3 line=3 column=274 detail=E_FLOW_SYNTAX 3:274: Values are nested too dee
 [analyze]
 status=3 line=3 column=274 detail=E_FLOW_SYNTAX 3:274: Values are nested too deeply
 [damage]
-cases=500 diagnostics sha256=cbf6ffeceb0821c44caef9f0e681ffb1cdf094652f944dd7427ab1d0e798c40e size=48753
+cases=492 diagnostics sha256=42f16468a340a52505fe2b0e4eb3831856bac4b2e2cf1a11bd8b0409cfad4e18 size=47861

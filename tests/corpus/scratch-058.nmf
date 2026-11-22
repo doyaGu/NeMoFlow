@@ -1,8 +1,8 @@
 module WorkUnit() {
- in Start: pulse; in Stop: pulse; in Run: pulse; in Abort: pulse;
- out Done: pulse; out Phase: pulse; out Stale: pulse;
+ in Start; in Stop; in Run; in Abort;
+ out Done; out Phase; out Stale;
  reg a: int = 7; reg b: int = 11; reg ready: bool = true;
- lifecycle { start: Start; stop: Stop; }
+ lifecycle(start: Start, stop: Stop);
  on work(Run) {
    let seed = a;
    after first(frames(0)) {
@@ -20,7 +20,7 @@ overlay NativeEdit on script("Script") {
  ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
  delete old;
  graph queuedRegion {
-   in Activate: pulse; out Done: pulse;
+   in Activate; out Done;
    node worker: WorkUnit();
    connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
  }

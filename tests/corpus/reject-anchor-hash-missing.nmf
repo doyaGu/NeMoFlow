@@ -1,1 +1,1 @@
-@[file_id = 1] complete script S on none { }
+@[file_id: 1] script S on none { }

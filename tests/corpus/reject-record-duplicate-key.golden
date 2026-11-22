@@ -5,4 +5,4 @@ status=3 line=3 column=21 detail=E_FLOW_SYNTAX 3:21: Duplicate record key
 [analyze]
 status=3 line=3 column=21 detail=E_FLOW_SYNTAX 3:21: Duplicate record key
 [damage]
-cases=310 diagnostics sha256=77807cd18cad0a7dd37b5c74c961d2e34b9bca03d7e93243bfba93f6e99f5f4b size=30633
+cases=288 diagnostics sha256=4286b153b5c0838870da7a9e7209a024f799c58f5022fd22d985c38e98558c39 size=28500

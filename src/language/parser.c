@@ -25,7 +25,6 @@ typedef struct parser {
     nmf_arena_t *arena;
     nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
-    bool scoped;         /* The text was printed from an elaborated tree. */
     bool failed;
 } parser_t;
 
@@ -202,9 +201,10 @@ static void *reserve(parser_t *p, void *items, size_t count, size_t *capacity, s
 bool nmf_reserved_word(const char *text, size_t size)
 {
     static const char *const reserved[] = {
-        "module",    "complete", "script",   "overlay", "on",     "extern",    "object",
-        "parameter", "column",   "in",       "out",     "const",  "reg",       "local",
-        "setting",   "this",     "pulse",    "wire",    "graph",  "node",      "operation",
+        "module",    "script",   "overlay",  "on",      "extern", "object",    "parameter",
+        "column",    "in",       "out",      "pin",     "pout",   "const",     "reg",
+        "local",     "setting",  "target",   "this",    "pulse",  "wire",      "graph",
+        "node",      "operation",
         "raw",       "io",       "behavior", "connect", "link",   "expose",    "as",
         "ref",       "delete",   "region",   "replace", "with",   "lifecycle", "generate",
         "for",       "step",     "let",      "update",  "if",     "else",      "case",
@@ -274,14 +274,6 @@ static bool structural_name(parser_t *p, nmf_ast_name_t *out)
         return false;
     }
     return true;
-}
-/* Dots and brackets in a name are how elaboration writes the scope of a
- * generated declaration, so source text may not use them. Text printed from
- * an elaborated tree has them. */
-static void unscoped(parser_t *p, nmf_ast_name_t name)
-{
-    if (!p->scoped && name.text.data && strpbrk(name.text.data, ".[]"))
-        fail_at(p, name.span, "A declared name cannot contain '.', '[' or ']'");
 }
 static bool binding_name(parser_t *p, nmf_ast_name_t *out)
 {
@@ -597,6 +589,12 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
     while (!p->failed && p->lex.kind != ')') {
         nmf_ast_argument_t argument = {.value = selector(p, depth)};
         if (take(p, ':')) {
+            const nmf_ast_expr_t *key = argument.value;
+            bool name = key && ((key->kind == NMF_EXPR_PATH && !key->as.path.count) ||
+                                (key->kind == NMF_EXPR_VALUE &&
+                                 key->as.value->kind == NMF_VALUE_STRING));
+            if (key && !name)
+                fail_at(p, key->span, "An argument's key is a name or a quoted name");
             argument.key = argument.value;
             argument.value = selector(p, depth);
         }
@@ -863,6 +861,30 @@ static nmf_ast_type_name_t type_name(parser_t *p)
     return (nmf_ast_type_name_t){segments.items, segments.count};
 }
 
+/* A type where the tree holds one name. It is written like every other type;
+ * a qualified one is not supported here yet. */
+static bool single_type(parser_t *p, nmf_ast_name_t *out)
+{
+    size_t begin = p->lex.span.begin;
+    if (at_word(p, "pulse")) {
+        fail(p, "A pulse port is declared with 'in' or 'out' and no type");
+        return false;
+    }
+    nmf_ast_type_name_t type = type_name(p);
+    if (p->failed)
+        return false;
+    if (type.count != 1) {
+        fail_at(p, span_from(p, begin), "A qualified type name is not supported here");
+        return false;
+    }
+    if (!type.segments[0].text.size) {
+        fail_at(p, span_from(p, begin), "A type name cannot be empty");
+        return false;
+    }
+    *out = type.segments[0];
+    return true;
+}
+
 /* ---- Statements -------------------------------------------------------- */
 
 static nmf_ast_block_t block(parser_t *p, unsigned depth);
@@ -905,10 +927,10 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             otherwise = &s.as.if_let.otherwise;
             has_else = &s.as.if_let.has_else;
         } else {
+            /* The head ends where the block begins; parentheses around it are
+             * an ordinary parenthesized expression. */
             s.kind = NMF_STMT_IF;
-            need(p, '(');
             s.as.branch.condition = selector(p, 0);
-            need(p, ')');
             then = &s.as.branch.then;
             otherwise = &s.as.branch.otherwise;
             has_else = &s.as.branch.has_else;
@@ -931,9 +953,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.update = block(p, depth + 1);
     } else if (word(p, "case")) {
         s.kind = NMF_STMT_CASE;
-        need(p, '(');
         s.as.select.value = selector(p, 0);
-        need(p, ')');
         struct {
             nmf_ast_case_arm_t *items;
             size_t count, capacity;
@@ -995,7 +1015,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.kind = NMF_STMT_LET;
         binding_name(p, &s.as.let.name);
         if (take(p, ':'))
-            identifier(p, &s.as.let.type);
+            single_type(p, &s.as.let.type);
         need(p, '=');
         s.as.let.value = selector(p, 0);
         need(p, ';');
@@ -1043,14 +1063,14 @@ static bool ref_object(const parser_t *p)
            at_word(p, "parameter") || at_word(p, "object");
 }
 
-/* extern object name: Type = selector;  or  extern array name { column ... } */
+/* extern object name: Type = selector;  or  extern array name = selector { column ... } */
 static void external(parser_t *p, nmf_ast_item_t *item)
 {
     if (word(p, "object")) {
         item->kind = NMF_ITEM_EXTERN_OBJECT;
         identifier(p, &item->as.extern_object.name);
         need(p, ':');
-        identifier(p, &item->as.extern_object.type);
+        single_type(p, &item->as.extern_object.type);
         need(p, '=');
         item->as.extern_object.value = selector(p, 0);
         need(p, ';');
@@ -1059,6 +1079,12 @@ static void external(parser_t *p, nmf_ast_item_t *item)
     item->kind = NMF_ITEM_EXTERN_ARRAY;
     need_word(p, "array");
     identifier(p, &item->as.extern_array.name);
+    if (!p->failed && p->lex.kind == '{') {
+        fail(p, "An array is written 'extern array name = object(\"Name\") { ... }'");
+        return;
+    }
+    need(p, '=');
+    item->as.extern_array.object = selector(p, 0);
     struct {
         nmf_ast_column_t *items;
         size_t count, capacity;
@@ -1069,7 +1095,7 @@ static void external(parser_t *p, nmf_ast_item_t *item)
         need_word(p, "column");
         structural_name(p, &column.name);
         need(p, ':');
-        identifier(p, &column.type);
+        single_type(p, &column.type);
         need(p, ';');
         PUSH(p, columns, column);
     }
@@ -1088,20 +1114,57 @@ static nmf_ast_arguments_t type_arguments(parser_t *p, bool *present)
     return list;
 }
 
-static bool port_kind(const parser_t *p, nmf_port_kind_t *lane)
+/* The seven slot words: in and out declare pulses, the others parameters. */
+static bool slot_kind(const parser_t *p, nmf_port_kind_t *lane, bool *pulse)
 {
-    static const char *const words[] = {"in", "out", "local", "setting", "target"};
+    static const struct {
+        const char *word;
+        nmf_port_kind_t lane;
+        bool pulse;
+    } words[] = {
+        {"in", NMF_PORT_IN, true},           {"out", NMF_PORT_OUT, true},
+        {"pin", NMF_PORT_IN, false},         {"pout", NMF_PORT_OUT, false},
+        {"local", NMF_PORT_LOCAL, false},    {"setting", NMF_PORT_SETTING, false},
+        {"target", NMF_PORT_TARGET, false},
+    };
     for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++)
-        if (at_word(p, words[i])) {
-            *lane = (nmf_port_kind_t)i;
+        if (at_word(p, words[i].word)) {
+            *lane = words[i].lane;
+            *pulse = words[i].pulse;
             return true;
         }
     return false;
 }
 
-/* `labels` is set inside the exact body of a node, whose port names are the
- * prototype's own and may hold any characters. */
-static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
+/* The fields of `lifecycle(start: ..., stop: ...)`, each once, in either order. */
+static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
+{
+    bool start = false, stop = false;
+    need(p, '(');
+    while (!p->failed && p->lex.kind != ')') {
+        bool is_start = at_word(p, "start");
+        if (!is_start && !at_word(p, "stop")) {
+            fail(p, "A lifecycle has the fields start and stop, not %s", found(p).text);
+            return;
+        }
+        if (is_start ? start : stop) {
+            fail(p, "Duplicate lifecycle field %s", found(p).text);
+            return;
+        }
+        advance(p);
+        need(p, ':');
+        identifier(p, is_start ? &item->as.lifecycle.start : &item->as.lifecycle.stop);
+        *(is_start ? &start : &stop) = true;
+        if (!take(p, ','))
+            break;
+    }
+    need(p, ')');
+    if (!p->failed && (!start || !stop))
+        fail(p, "A lifecycle names both start and stop");
+    need(p, ';');
+}
+
+static nmf_ast_items_t items(parser_t *p, unsigned depth)
 {
     struct {
         nmf_ast_item_t **items;
@@ -1117,6 +1180,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
         size_t begin = p->lex.span.begin;
         nmf_ast_item_t item = {0};
         nmf_port_kind_t lane;
+        bool pulse;
         if (word(p, "fsm")) {
             item.kind = NMF_ITEM_FSM;
             identifier(p, &item.as.fsm.name);
@@ -1125,11 +1189,11 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             need(p, ':');
             identifier(p, &item.as.fsm.initial);
             need(p, ')');
-            item.as.fsm.items = items(p, depth + 1, false);
+            item.as.fsm.items = items(p, depth + 1);
         } else if (word(p, "state")) {
             item.kind = NMF_ITEM_STATE;
             identifier(p, &item.as.graph.name);
-            item.as.graph.items = items(p, depth + 1, false);
+            item.as.graph.items = items(p, depth + 1);
         } else if (at_word(p, "enter") || at_word(p, "exit")) {
             item.kind = at_word(p, "enter") ? NMF_ITEM_ENTER : NMF_ITEM_EXIT;
             advance(p);
@@ -1146,22 +1210,17 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             item.kind = NMF_ITEM_REG;
             identifier(p, &item.as.variable.name);
             need(p, ':');
-            identifier(p, &item.as.variable.type);
+            single_type(p, &item.as.variable.type);
             if (take(p, '='))
                 item.as.variable.value = selector(p, 0);
             need(p, ';');
         } else if (word(p, "lifecycle")) {
             item.kind = NMF_ITEM_LIFECYCLE;
-            need(p, '{');
-            need_word(p, "start");
-            need(p, ':');
-            identifier(p, &item.as.lifecycle.start);
-            need(p, ';');
-            need_word(p, "stop");
-            need(p, ':');
-            identifier(p, &item.as.lifecycle.stop);
-            need(p, ';');
-            need(p, '}');
+            if (p->lex.kind == '{') {
+                fail(p, "A lifecycle is written 'lifecycle(start: Start, stop: Stop);'");
+                break;
+            }
+            lifecycle_fields(p, &item);
         } else if (word(p, "on")) {
             item.kind = NMF_ITEM_HANDLER;
             identifier(p, &item.as.handler.name);
@@ -1172,12 +1231,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
         } else if (word(p, "const")) {
             item.kind = NMF_ITEM_CONST;
             identifier(p, &item.as.variable.name);
-            if (take(p, ':')) {
-                if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
-                    fail(p, "Expected a type name but found %s", found(p).text);
-                else
-                    item.as.variable.type = word_name(p);
-            }
+            if (take(p, ':'))
+                single_type(p, &item.as.variable.type);
             need(p, '=');
             item.as.variable.value = selector(p, 0);
             need(p, ';');
@@ -1188,7 +1243,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
             identifier(p, &item.as.generate.variable);
             need_word(p, "in");
             item.as.generate.range = range(p);
-            item.as.generate.items = items(p, depth + 1, false);
+            item.as.generate.items = items(p, depth + 1);
         } else if (word(p, "ref")) {
             item.kind = NMF_ITEM_REF;
             if (ref_object(p)) {
@@ -1196,7 +1251,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
                 break;
             }
             structural_name(p, &item.as.ref.name);
-            unscoped(p, item.as.ref.name);
             need(p, ':');
             if (p->failed)
                 break;
@@ -1239,45 +1293,52 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, bool labels)
         } else if (word(p, "graph")) {
             item.kind = NMF_ITEM_GRAPH;
             structural_name(p, &item.as.graph.name);
-            unscoped(p, item.as.graph.name);
-            item.as.graph.items = items(p, depth + 1, false);
+            item.as.graph.items = items(p, depth + 1);
         } else if (word(p, "node")) {
             item.kind = NMF_ITEM_NODE;
             structural_name(p, &item.as.node.name);
-            unscoped(p, item.as.node.name);
             need(p, ':');
             item.as.node.type = type_name(p);
             if (p->lex.kind == '(')
                 item.as.node.arguments = type_arguments(p, &item.as.node.has_arguments);
             if (!take(p, ';')) {
-                if (!word(p, "exact")) {
-                    if (p->lex.kind == '{')
-                        fail(p, "A node body is written 'node name: Prototype exact { ... }'");
-                    else
-                        fail(p, "Expected ';' or 'exact' but found %s", found(p).text);
+                if (at_word(p, "exact")) {
+                    fail(p, "A node body is written 'node name: Prototype { ... }'; 'exact' is "
+                            "no longer written");
                     break;
                 }
+                if (p->lex.kind != '{') {
+                    fail(p, "Expected ';' or a body but found %s", found(p).text);
+                    break;
+                }
+                /* A body is the node's exact slots. */
                 item.as.node.exact = true;
-                item.as.node.body = items(p, depth + 1, true);
+                item.as.node.body = items(p, depth + 1);
             }
-        } else if (port_kind(p, &lane)) {
+        } else if (slot_kind(p, &lane, &pulse)) {
+            const char *word_text = lane == NMF_PORT_IN ? "in" : "out";
             advance(p);
             item.kind = NMF_ITEM_PORT;
             item.as.port.lane = lane;
+            item.as.port.pulse = pulse;
             /* A quoted port label may be empty; an identifier label may not. */
             bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item.as.port.name)
                                                          : structural_name(p, &item.as.port.name);
             if (have && has_nul(item.as.port.name.text))
                 fail_at(p, item.as.port.name.span, "A port name cannot contain NUL");
-            if (have && !labels)
-                unscoped(p, item.as.port.name);
-            need(p, ':');
-            if (word(p, "pulse")) {
-                item.as.port.pulse = true;
-                if (lane != NMF_PORT_IN && lane != NMF_PORT_OUT)
-                    fail_at(p, span_from(p, begin), "Only in and out ports can carry a pulse");
+            if (pulse) {
+                if (!p->failed && p->lex.kind == ':') {
+                    advance(p);
+                    if (at_word(p, "pulse"))
+                        fail(p, "A pulse port is written '%s NAME;' without a type", word_text);
+                    else
+                        fail(p, "A parameter is written 'p%s NAME: Type'; '%s' declares a pulse",
+                             word_text, word_text);
+                    break;
+                }
             } else {
-                structural_name(p, &item.as.port.type);
+                need(p, ':');
+                single_type(p, &item.as.port.type);
                 if (take(p, '='))
                     item.as.port.value = selector(p, 0);
             }
@@ -1312,7 +1373,21 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
     return NULL;
 }
 
-/* @[file_id = 7, base_sha256 = "..."] before a declaration. */
+/* The attributes each kind of declaration may carry. */
+static const char *const script_attributes[] = {"file_id", "base_sha256", NULL};
+static const char *const block_attributes[] = {"guid",     "version",  "compatible_class",
+                                               "variable", "creates",  "messages",
+                                               "editor",   NULL};
+
+static bool listed(const char *const *list, const char *name)
+{
+    for (; *list; list++)
+        if (!strcmp(*list, name))
+            return true;
+    return false;
+}
+
+/* @[file_id: 7, base_sha256: "..."] before a declaration. */
 static bool attributes(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1323,12 +1398,17 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed) {
         nmf_ast_attribute_t a = {0};
-        bool have = identifier(p, &a.name);
         root->attributes = list.items;
         root->attribute_count = list.count;
-        if (!have)
+        if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
+            fail(p, "Expected an attribute name but found %s", found(p).text);
             break;
-        if (strcmp(a.name.text.data, "file_id") && strcmp(a.name.text.data, "base_sha256")) {
+        }
+        a.name = word_name(p);
+        if (!a.name.text.data)
+            break;
+        if (!listed(script_attributes, a.name.text.data) &&
+            !listed(block_attributes, a.name.text.data)) {
             fail_at(p, a.name.span, "Unknown attribute '%s'", a.name.text.data);
             break;
         }
@@ -1336,7 +1416,11 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
             fail_at(p, a.name.span, "Duplicate attribute '%s'", a.name.text.data);
             break;
         }
-        if (!need(p, '='))
+        if (!p->failed && p->lex.kind == '=') {
+            fail(p, "Attributes are written '@[key: value]'");
+            break;
+        }
+        if (!need(p, ':'))
             break;
         a.value = value(p, 0);
         if (!a.value)
@@ -1354,12 +1438,8 @@ static void constant(parser_t *p, nmf_ast_root_t *root)
 {
     root->kind = NMF_ROOT_CONST;
     identifier(p, &root->name);
-    if (take(p, ':')) {
-        if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
-            fail(p, "Expected a type name but found %s", found(p).text);
-        else
-            root->as.constant.type = word_name(p);
-    }
+    if (take(p, ':'))
+        single_type(p, &root->as.constant.type);
     need(p, '=');
     root->as.constant.value = selector(p, 0);
     need(p, ';');
@@ -1378,10 +1458,7 @@ static void module(parser_t *p, nmf_ast_root_t *root)
         nmf_ast_parameter_t parameter = {0};
         identifier(p, &parameter.name);
         need(p, ':');
-        if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
-            fail(p, "Expected a type name but found %s", found(p).text);
-        else
-            parameter.type = word_name(p);
+        single_type(p, &parameter.type);
         if (take(p, '='))
             parameter.fallback = selector(p, 0);
         PUSH(p, parameters, parameter);
@@ -1391,7 +1468,7 @@ static void module(parser_t *p, nmf_ast_root_t *root)
     need(p, ')');
     root->as.module.parameters = parameters.items;
     root->as.module.parameter_count = parameters.count;
-    root->as.module.items = items(p, 0, false);
+    root->as.module.items = items(p, 0);
 }
 
 /* The raw records of an anchored script: raw kind symbol = { ... }; */
@@ -1445,9 +1522,23 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
     return need(p, '}');
 }
 
-/* complete script Name on owner ...; false abandons the declaration. */
+/* script Name on owner ...; false abandons the declaration. */
+/* An attribute the kind of declaration does not take, or NULL. */
+static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *root, const char *const *allowed)
+{
+    for (size_t i = 0; i < root->attribute_count; i++)
+        if (!listed(allowed, root->attributes[i].name.text.data))
+            return &root->attributes[i];
+    return NULL;
+}
+
 static bool script(parser_t *p, nmf_ast_root_t *root)
 {
+    const nmf_ast_attribute_t *other = foreign(root, script_attributes);
+    if (other) {
+        fail_at(p, other->name.span, "A script cannot have the attribute '%s'", other->name.text.data);
+        return false;
+    }
     const nmf_ast_value_t *anchor = attribute(root, "file_id"),
                            *hash = attribute(root, "base_sha256");
     bool anchored = anchor || hash;
@@ -1464,7 +1555,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     }
     if (p->failed)
         return false;
-    if (!identifier(p, &root->name) || !need_word(p, "on"))
+    if (!structural_name(p, &root->name) || !need_word(p, "on"))
         return false;
     size_t begin = p->lex.span.begin;
     uint64_t owner = 0;
@@ -1496,9 +1587,30 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         need(p, ';');
     } else {
         root->kind = NMF_ROOT_SCRIPT;
-        root->as.script.items = items(p, 0, false);
+        root->as.script.items = items(p, 0);
     }
     return true;
+}
+
+/* block Name { slots and implementation }  or  extern block Name { slots } */
+static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external)
+{
+    const nmf_ast_attribute_t *other = foreign(root, block_attributes);
+    if (other) {
+        fail_at(p, other->name.span, "A block cannot have the attribute '%s'", other->name.text.data);
+        return false;
+    }
+    root->kind = NMF_ROOT_BLOCK;
+    root->as.block.external = external;
+    if (!structural_name(p, &root->name))
+        return false;
+    root->as.block.items = items(p, 0);
+    for (size_t i = 0; external && !p->failed && i < root->as.block.items.count; i++)
+        if (root->as.block.items.data[i]->kind != NMF_ITEM_PORT)
+            fail_at(p, root->as.block.items.data[i]->span,
+                    "An extern block declares only slots: in, out, pin, pout, local, setting and "
+                    "target");
+    return !p->failed;
 }
 
 static bool root(parser_t *p, nmf_ast_root_t *out)
@@ -1508,6 +1620,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     if (annotated && !attributes(p, out))
         return false;
     if (word(p, "extern")) {
+        if (word(p, "block"))
+            return block_declaration(p, out, true);
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
         out->kind = NMF_ROOT_EXTERN;
@@ -1543,18 +1657,27 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             return false;
         out->kind = NMF_ROOT_OVERLAY;
         out->as.overlay.selector = selector(p, 0);
-        out->as.overlay.items = items(p, 0, false);
+        out->as.overlay.items = items(p, 0);
         return true;
     }
-    if (!at_word(p, "complete")) {
-        fail(p, "Expected a declaration but found %s", found(p).text);
-        return false;
+    if (word(p, "script"))
+        return script(p, out);
+    if (word(p, "block"))
+        return block_declaration(p, out, false);
+    if (at_word(p, "complete")) {
+        size_t q = p->lex.cursor;
+        while (q < p->lex.source.size && isspace((unsigned char)p->lex.source.text[q]))
+            q++;
+        if (p->lex.source.size - q >= 6 && !memcmp(p->lex.source.text + q, "script", 6)) {
+            fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
+            return false;
+        }
     }
-    advance(p);
-    return need_word(p, "script") && script(p, out);
+    fail(p, "Expected a declaration but found %s", found(p).text);
+    return false;
 }
 
-static nmf_ast_t *parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, bool scoped)
+nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
@@ -1566,7 +1689,7 @@ static nmf_ast_t *parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, boo
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
     ast->source = (nmf_source_t){source.path, text.data, text.size};
-    parser_t p = {.arena = &arena, .diagnostics = diagnostics, .scoped = scoped};
+    parser_t p = {.arena = &arena, .diagnostics = diagnostics};
     nmf_lexer_start(&p.lex, ast->source);
     if (p.lex.error)
         fail(&p, p.lex.error);
@@ -1597,15 +1720,6 @@ static nmf_ast_t *parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, boo
     return ast;
 }
 
-nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
-{
-    return parse(source, diagnostics, false);
-}
-
-nmf_ast_t *nmf_syntax_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics)
-{
-    return parse(source, diagnostics, true);
-}
 
 void nmf_ast_destroy(nmf_ast_t *ast)
 {

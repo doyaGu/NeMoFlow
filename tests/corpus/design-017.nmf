@@ -1,26 +1,26 @@
 module CountRegion(count: int = 4) {
-    in Activate: pulse;
-    out Done: pulse;
-    in limit: int = count;
-    out result: int = 0;
+    in Activate;
+    out Done;
+    pin limit: int = count;
+    pout result: int = 0;
     local latest: int = -1;
     local label: str = "counter value";
     local fraction: float = -1.25e-2;
-    node counter: Counter exact {
-        in In: pulse;
-        in "Loop In": pulse;
-        out Out: pulse;
-        out "Loop Out": pulse;
-        in Count: int;
-        in "Start Index": int = 1;
-        in Step: int = 1;
-        out Value: int = 0;
+    node counter: Counter {
+        in In;
+        in "Loop In";
+        out Out;
+        out "Loop Out";
+        pin Count: int;
+        pin "Start Index": int = 1;
+        pin Step: int = 1;
+        pout Value: int = 0;
     }
-    node keeper: "Keep Active" exact {
-        in Reset: pulse;
-        in "In 1": pulse;
-        out "Out Reset": pulse;
-        out "Out 1": pulse;
+    node keeper: "Keep Active" {
+        in Reset;
+        in "In 1";
+        out "Out Reset";
+        out "Out 1";
         setting "One at a time ?": bool = false;
         local "": int = 0;
     }

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+[format]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+[analyze]
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+[damage]
+cases=132 diagnostics sha256=df393ec9787a59e8863d63925a1ab109fa460efcda7bdbc3df56f3747d41e0ff size=14179

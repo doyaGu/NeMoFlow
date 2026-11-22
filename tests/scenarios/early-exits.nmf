@@ -1,33 +1,33 @@
-extern array Energy { column Points: int; }
-complete script Exits on none {
- in Start:pulse; in Stop:pulse; in Scan:pulse; in Pick:pulse; in Flip:pulse; in Go:pulse;
- out Seen:pulse; out Late:pulse; out Armed:pulse; out Heard:pulse; out Rose:pulse;
- out In:pulse; out Due:pulse;
+extern array Energy = object("Energy") { column Points: int; }
+script Exits on none {
+ in Start; in Stop; in Scan; in Pick; in Flip; in Go;
+ out Seen; out Late; out Armed; out Heard; out Rose;
+ out In; out Due;
  reg n:int = 0; reg quiet:bool = false; reg level:bool = false; reg exits:int = 0;
- lifecycle { start:Start; stop:Stop; }
+ lifecycle(start: Start, stop: Stop);
  on scan(Scan) {
    for i in 0..5 {
      n += 1;
-     if (i == 2) { return; }
+     if i == 2 { return; }
      emit Seen;
    }
    emit Late;
  }
  on pick(Pick) {
-   case (n % 7) { 3: { if let Ok(points) = read(Energy[0].Points) { n = points; return; } emit Late; }
+   case n % 7 { 3: { if let Ok(points) = read(Energy[0].Points) { n = points; return; } emit Late; }
               default: { return; } }
    emit Seen;
-   after soon(frames(1)) { if (quiet) { return; } emit Due; }
+   after soon(frames(1)) { if quiet { return; } emit Due; }
  }
  fsm Gate(initial: Shut) {
    state Shut {
-     enter { emit In; if (quiet) { return; } emit Armed; }
-     exit { exits += 1; if (quiet) { return; } quiet = true; }
+     enter { emit In; if quiet { return; } emit Armed; }
+     exit { exits += 1; if quiet { return; } quiet = true; }
      on flip(Flip) { level = !level; }
      on rose(rise(level)) { emit Rose; }
      on heard(message("Knock")) { emit Heard; }
      on go(Go) {
-       for i in 0..4 { if (i == 1) { goto Shut; } emit Seen; }
+       for i in 0..4 { if i == 1 { goto Shut; } emit Seen; }
        emit Late;
      }
    }

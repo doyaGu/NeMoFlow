@@ -1,2 +1,2 @@
-module Relay() { in Run: pulse; out Done: pulse; connect Run -> Done; }
-complete script Standalone on none = Relay();
+module Relay() { in Run; out Done; connect Run -> Done; }
+script Standalone on none = Relay();

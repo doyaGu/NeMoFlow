@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=543222b644ca2692bf4eef4d0f9ef515a27d53700d9b6c13cb2f1d8c17f3cef0 size=1183
+tree sha256=0027a3ef6895bf3a3700b26c0bbda73e54f0d3a4a75464154df50309227ad82d size=1228
 [format]
 status=0
-text sha256=398c70a26a296dfb92c067ca3493e5995904424534d11e908ff0b5129cf7dd2d size=568
+text sha256=6dcd508a7808530ea53e977d66d837a5edba0e8478d4b3af5b4331f3c6d31783 size=587
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior deduct_points inputs=1 outputs=1 registers=0 handlers=1 statements=4
-expanded sha256=9155aee0819a9c96c8358a94b532507974587b83237ddd730c3a5e7d94e465d8 size=809
+expanded sha256=01f74090d227b7d1bda065ad233090d2d1f35cf4dba2287400033cc73743f054 size=814
 [run]
 behavior deduct_points visits=11 faults=0 pulses=5 trace sha256=2a4876d691517a75518e28983e255ef5df3a688cc604967ef47ef53e5f76ac4a size=607
 [lower]
@@ -17,4 +17,4 @@ behavior deduct_points has no native graph
 [build]
 behavior deduct_points is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=350 diagnostics sha256=7b9f3833587be70b491902a1b972921eba8f71a2d4e1f8e83414e8ce162fe86a size=32894
+cases=362 diagnostics sha256=4301ba856bc6a65e73d9f44d2118dfc18565195ba20e4a97ce73a739e4f31562 size=33873

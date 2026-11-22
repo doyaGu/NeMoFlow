@@ -1,10 +1,10 @@
-complete script Counter on none {
-    in Start: pulse; in Stop: pulse; in Hit: pulse;
-    out Third: pulse;
+script Counter on none {
+    in Start; in Stop; in Hit;
+    out Third;
     reg hits: int = 0;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on hit(Hit) {
         hits += 1;
-        if (hits == 3) { emit Third; hits = 0; }
+        if hits == 3 { emit Third; hits = 0; }
     }
 }

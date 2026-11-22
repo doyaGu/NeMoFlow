@@ -1,7 +1,7 @@
 module SwapDemo() {
-    in Start: pulse; in Stop: pulse; in Swap: pulse; in Fault: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start; in Stop; in Swap; in Fault;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
     reg a: int = 1;
     reg b: int = 2;
     reg enabled: bool = true; reg x: int = 3; reg y: int = 4;
@@ -10,9 +10,9 @@ module SwapDemo() {
         update {
             enabled = !enabled;
             a = b;
-            if (enabled) {
+            if enabled {
                 b = a;
-                if (true) { a = 7; }
+                if true { a = 7; }
             } else {
                 b = 9;
             }
@@ -23,7 +23,7 @@ module SwapDemo() {
         fail_next = !fail_next;
         update {
             x = y;
-            if (fail_next) { y = 1 / 0; }
+            if fail_next { y = 1 / 0; }
             else { y = x; }
         }
         emit Done;

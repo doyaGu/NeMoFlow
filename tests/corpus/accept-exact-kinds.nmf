@@ -1,5 +1,5 @@
-@[file_id = 7, base_sha256 = "abababababababababababababababababababababababababababababababab"]
-complete script S on object(file_id(0)) {
+@[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
+script S on object(file_id(0)) {
  raw self = { };
  raw behavior b = { a: 1 };
  raw io i = { a: 1 };

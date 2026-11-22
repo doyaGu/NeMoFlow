@@ -1,0 +1,9 @@
+@[guid: guid"4E4D4601-00000001", version: 1]
+block "Every Third" {
+ in Start; in Stop; in Hit; out Third;
+ reg hits: int = 0;
+ lifecycle(start: Start, stop: Stop);
+ on hit(Hit) { hits += 1; if hits == 3 { emit Third; hits = 0; } }
+}
+@[guid: guid"4587FFEE-4587FFDD", version: 0x00010000, compatible_class: "BeObject", messages: ["receive"]]
+extern block "Wait Message" { in In; in Stop; out Out; pin Message: Message; target Target: BeObject; }

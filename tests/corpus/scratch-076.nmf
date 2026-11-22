@@ -1,5 +1,5 @@
 
-extern array Energy {
+extern array Energy = object("Energy") {
     column Points: int;
 }
 

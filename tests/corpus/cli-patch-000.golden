@@ -3,7 +3,7 @@ status=0
 tree sha256=dd0eea0a5f4b9a963d418bcc8f445785d1497505c6b976bbbe843cb708053299 size=402
 [format]
 status=0
-text sha256=88c5ae3033219ebd3859a6b13963615d42cac1b70838b8a7ea364a70dc973e49 size=304
+text sha256=bcd95e7c12b0acca8840b9bd34c0f44157f6d21d004d9aed8ae7e0be8948c7ca size=280
 stable=1
 faithful=1
 [analyze]
@@ -13,4 +13,4 @@ expanded sha256=8af506a969b5ce1006884ba9fee90faaf54f006cd40ff8242015d2ede9a2477b
 [lower]
 [build]
 [damage]
-cases=452 diagnostics sha256=65f85c3eb9946cbc2acf7c0e348281443d18a8e5915b16ed0db3e05fb32b249a size=41984
+cases=414 diagnostics sha256=21beb50d63c226b7e1ccff319373f767e3588d2f4614b45cea232731b742c3e4 size=38913

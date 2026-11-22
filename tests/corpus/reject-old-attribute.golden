@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+[format]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+[analyze]
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+[damage]
+cases=236 diagnostics sha256=d97112a0af61a6af076e53264123b0b0f4af34145029fc4093134240338c41e9 size=22839

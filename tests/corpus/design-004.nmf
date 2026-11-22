@@ -1,11 +1,8 @@
 module ConflictingSwap() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Swap: pulse;
-    lifecycle {
-        start: Start;
-        stop: Stop;
-    }
+    in Start;
+    in Stop;
+    in Swap;
+    lifecycle(start: Start, stop: Stop);
     reg a: int = 1;
     reg b: int = 2;
     on first(Swap) { a = b; }

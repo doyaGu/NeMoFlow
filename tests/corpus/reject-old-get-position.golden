@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=a535f6fc61990dcc670002ecc6224b8cdaa8ce8137b1e1015a6057d74c0865e3 size=580
+[format]
+status=0
+text sha256=8392c69d4b954c5f12a64e4bfb529de09acd77a5be326cfb84f149641f9f0f29 size=340
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=37 detail=E_FLOW_RTL 6:37: An entity's position is read with 'position(entity)'
+[damage]
+cases=454 diagnostics sha256=d524c26f5e50070f68ce41dcb1092ab683ed1f87929830721f3c8f2ea6d2f9f5 size=42570

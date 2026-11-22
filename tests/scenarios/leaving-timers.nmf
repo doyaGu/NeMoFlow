@@ -1,8 +1,8 @@
-complete script LeavingTimers on none {
-    in Start: pulse; in Stop: pulse; in Go: pulse; in Back: pulse;
-    out Late: pulse; out Arrived: pulse; out Stopped: pulse;
+script LeavingTimers on none {
+    in Start; in Stop; in Go; in Back;
+    out Late; out Arrived; out Stopped;
     reg fired: bool = false;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on halt(lifecycle.stop) { emit Stopped; }
     fsm Mode(initial: Slow) {
         state Slow {

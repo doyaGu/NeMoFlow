@@ -68,10 +68,10 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             return nmf_core_error(
                 d, NMF_UNSUPPORTED,
-                "E_FLOW_NEW: --new requires a complete script without base bindings");
+                "E_FLOW_NEW: --new requires a script without base bindings");
         if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
             return nmf_core_error(d, NMF_UNSUPPORTED,
-                                  "E_FLOW_NEW: use an unannotated complete script on none");
+                                  "E_FLOW_NEW: use an unannotated script on none");
         ++scripts;
     }
     if (scripts != 1)

@@ -5,4 +5,4 @@ status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A member name cannot be emp
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A member name cannot be empty or contain NUL
 [damage]
-cases=100 diagnostics sha256=730ec67882263ab971236b98d5cac954c9f30df9f345383d60d314a8d0c71c8e size=9846
+cases=82 diagnostics sha256=dd3ed91968b1ad556cc1c4895e236d25769f0d54a3ca6f6ca4c5d7a1cfdb15cb size=8081

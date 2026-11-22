@@ -3,13 +3,13 @@ status=0
 tree sha256=bb12cb507c9e0c56e453e646b7edda40658c4a1da3cccb6734e9b293cf7f8c59 size=4774
 [format]
 status=0
-text sha256=100c9f5879c10380f1a4ad252de9bf85566ac743786b9ad317ab061125d9f119 size=2371
+text sha256=17243b5abe9ffd5f508bf0459a07dbe84fb6206bb4707992fa052ab98c904b51 size=2212
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior StepPatterns inputs=8 outputs=9 registers=14 handlers=6 statements=41
-expanded sha256=100c9f5879c10380f1a4ad252de9bf85566ac743786b9ad317ab061125d9f119 size=2371
+expanded sha256=17243b5abe9ffd5f508bf0459a07dbe84fb6206bb4707992fa052ab98c904b51 size=2212
 [run]
 behavior StepPatterns visits=16 faults=5 pulses=14 trace sha256=ac80d1f8cce0e422d32e8481e89cbbfd930073e51844887609a3918e62c763da size=1925
 [lower]
@@ -17,4 +17,4 @@ behavior StepPatterns graph sha256=6b0a735db03148f95adb5574ade3089ccfd69bf73d1ca
 [build]
 behavior StepPatterns roles=932 wires=227 objects=932 calls sha256=d52ed011d1de44df5e4fa3b894d1b9342b4a991561b29ebabe0ff0982d29b5d3 size=49087
 [damage]
-cases=478 diagnostics sha256=a4cecbabf03f207fad05bbfb6abdf00ef59e3082c0f7b174ae0e86f05996b980 size=45478
+cases=510 diagnostics sha256=d3f58db44a8eeec5dbeadc1cad41ee3e9155017817501c53a70fb0f9bbd62b31 size=48872

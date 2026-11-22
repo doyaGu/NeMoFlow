@@ -67,18 +67,18 @@ endfunction()
 
 # Two relays, each feeding a graph: two edges an overlay can replace.
 file(WRITE "${SCRATCH}/base.nmf" [=[
-complete script Main on none {
-    in Start: pulse;
-    node Source: Nop exact { in In: pulse; out Out: pulse; }
+script Main on none {
+    in Start;
+    node Source: Nop { in In; out Out; }
     graph Target {
-        in In: pulse; out Out: pulse;
-        node inner: Nop exact { in In: pulse; out Out: pulse; }
+        in In; out Out;
+        node inner: Nop { in In; out Out; }
         connect In -> inner.in[0]; connect inner.out[0] -> Out;
     }
-    node Source2: Nop exact { in In: pulse; out Out: pulse; }
+    node Source2: Nop { in In; out Out; }
     graph Target2 {
-        in In: pulse; out Out: pulse;
-        node inner: Nop exact { in In: pulse; out Out: pulse; }
+        in In; out Out;
+        node inner: Nop { in In; out Out; }
         connect In -> inner.in[0]; connect inner.out[0] -> Out;
     }
     connect Start -> Source.in[0]; connect Source.out[0] -> Target.in[0];
@@ -94,8 +94,8 @@ set(first [=[
 set(first_wires "    connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];\n")
 set(relay [=[
     graph bridge {
-        in Activate: pulse; out Done: pulse;
-        node relay: Nop exact { in In: pulse; out Out: pulse; }
+        in Activate; out Done;
+        node relay: Nop { in In; out Out; }
         connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
     }
 ]=])
@@ -104,9 +104,9 @@ set(second [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
     ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
     graph bridge2 {
-        in Activate: pulse; out Done: pulse;
-        node a: Nop exact { in In: pulse; out Out: pulse; }
-        node b: Nop exact { in In: pulse; out Out: pulse; }
+        in Activate; out Done;
+        node a: Nop { in In; out Out; }
+        node b: Nop { in In; out Out; }
         connect Activate -> a.in[0]; connect a.out[0] -> b.in[0]; connect b.out[0] -> Done;
     }
     connect src2.out[0] -> bridge2.in["Activate"]; connect bridge2.out["Done"] -> dst2.in[0];
@@ -167,14 +167,14 @@ malformed(other-source.nmf "connect src.out[0] -> bridge" "connect src.in[0] -> 
 run(2 compile other-source.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(other-removed.nmf "delete old;" "delete src;")
 run(2 compile other-removed.nmf base.nms -o no.nms MATCHES "${shape}")
-malformed(typed-relay.nmf "node relay: Nop exact" "node relay: Identity exact")
+malformed(typed-relay.nmf "node relay: Nop {" "node relay: Identity {")
 run(2 compile typed-relay.nmf base.nms -o no.nms MATCHES "${shape}")
 # The edge has to exist: Source has one output.
 file(READ "${SCRATCH}/bridge.nmf" text)
 string(REPLACE "src.out[0]" "src.out[1]" text "${text}")
 file(WRITE "${SCRATCH}/no-port.nmf" "${text}")
 run(2 compile no-port.nmf base.nms -o no.nms MATCHES "E_FLOW_BINDING: control port selector must be unique")
-run(2 compile --new bridge.nmf -o no.nms MATCHES "E_FLOW_NEW: --new requires a complete script")
+run(2 compile --new bridge.nmf -o no.nms MATCHES "E_FLOW_NEW: --new requires a script")
 string(REPLACE "node<Nop>" "node<bb.Nop>" foreign "${first}")
 overlay(foreign.nmf "${foreign}${relay}${first_wires}")
 managed(2 foreign.nmf base.nms no.nms MATCHES "E_FLOW_TYPE_NAMESPACE: namespace 'bb'")
@@ -185,7 +185,7 @@ run(2 compile missing.nmf base.nms -o no.nms MATCHES "E_FLOW_BINDING")
 string(REPLACE "bridge {" "loose {" loose "${relay}")
 overlay(loose.nmf "${first}${relay}${first_wires}${loose}")
 managed(2 loose.nmf base.nms no.nms MATCHES "region requires explicit boundary connections")
-set(HEAD "@[base_sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"]\n")
+set(HEAD "@[base_sha256: \"0000000000000000000000000000000000000000000000000000000000000000\"]\n")
 overlay(stale.nmf "${first}${relay}${first_wires}")
 unset(HEAD)
 managed(2 stale.nmf base.nms no.nms MATCHES "E_FLOW_PRECONDITION")
@@ -208,7 +208,7 @@ managed(2 stray.nmf two.nms no.nms MATCHES "delete region does not name an owned
 # An overlay may assert the graph it is compiled onto; the ledger keeps the
 # original base, so the next generation still reads its own text.
 file(SHA256 "${SCRATCH}/two.nms" current)
-set(HEAD "@[base_sha256 = \"${current}\"]\n")
+set(HEAD "@[base_sha256: \"${current}\"]\n")
 overlay(asserting.nmf "${first}${relay}${first_wires}${second}")
 unset(HEAD)
 managed(0 asserting.nmf two.nms asserted.nms MATCHES "region reused")
@@ -241,7 +241,7 @@ run(0 check two-back.nmf two.nms)
 # ---- Native nodes and stored values ---------------------------------------
 set(identity [=[
     graph bridge {
-        in Activate: pulse; out Done: pulse;
+        in Activate; out Done;
         node id: Identity;
         connect Activate -> id.in[0]; connect id.out[0] -> Done;
     }
@@ -250,16 +250,16 @@ overlay(native.nmf "${first}${identity}${first_wires}")
 managed(0 native.nmf base.nms native.nms)
 ledger(native.nms regions.v4 bridge=active)
 # The ledger records the node with the ports its prototype gives it.
-if(NOT region_bridge MATCHES "node id: Identity exact {")
+if(NOT region_bridge MATCHES "node id: Identity {")
     message(SEND_ERROR "Expected the native node's ports in the region text:\n${region_bridge}")
 endif()
 managed(0 native.nmf native.nms native-again.nms MATCHES "region reused")
 same_file(native.nms native-again.nms)
 set(locals [=[
     graph bridge {
-        in Activate: pulse; out Done: pulse;
+        in Activate; out Done;
         local Note: String = "hi"; local Count: Integer = 3;
-        node relay: Nop exact { in In: pulse; out Out: pulse; }
+        node relay: Nop { in In; out Out; }
         connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
     }
 ]=])
@@ -278,15 +278,15 @@ ledger(plain-again.nms regions.v4 bridge=active)
 # ---- A behavior inside a region --------------------------------------------
 set(HEAD [=[
 module Toggle() {
-    in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+    in Start; in Stop; in Run; out Done;
     reg seen: bool = false;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on run(Run) { seen = !seen; BODY }
 }
 ]=])
 set(instance [=[
     graph bridge {
-        in Activate: pulse; out Done: pulse;
+        in Activate; out Done;
         node toggle: Toggle();
         connect Activate -> toggle.in["Start"]; connect Activate -> toggle.in["Run"];
         connect toggle.out["Done"] -> Done;
@@ -337,8 +337,8 @@ foreach(bound IN ITEMS 0 1 2)
 const Sources = [\"Source\", \"Source2\"];
 const Targets = [\"Target\", \"Target2\"];
 module Relay() {
-    in Activate: pulse; out Done: pulse;
-    node relay: Nop exact { in In: pulse; out Out: pulse; }
+    in Activate; out Done;
+    node relay: Nop { in In; out Out; }
     connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
 }
 overlay Edit on script(\"Main\") {
@@ -377,10 +377,10 @@ managed(2 scoped.nmf base.nms no.nms MATCHES "A declared name cannot contain")
 
 # ---- A complete source edits one stored value -------------------------------
 file(WRITE "${SCRATCH}/valued.nmf" [=[
-complete script Valued on none {
-    in Go: pulse; out Done: pulse;
+script Valued on none {
+    in Go; out Done;
     local Count: Integer = 1; local On: Boolean = true;
-    node relay: Nop exact { in In: pulse; out Out: pulse; }
+    node relay: Nop { in In; out Out; }
     connect Go -> relay.in[0]; connect relay.out[0] -> Done;
 }
 ]=])

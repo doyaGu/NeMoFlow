@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=22 detail=E_FLOW_SYNTAX 1:22: Expected 'object' but found 'script'
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'object' but found 'script'
 [format]
-status=3 line=1 column=22 detail=E_FLOW_SYNTAX 1:22: Expected 'object' but found 'script'
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'object' but found 'script'
 [analyze]
-status=3 line=1 column=22 detail=E_FLOW_SYNTAX 1:22: Expected 'object' but found 'script'
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'object' but found 'script'
 [damage]
-cases=72 diagnostics sha256=177b69db6b2da5edbdc2bdc62eadb98218c33facdac0d8b23addc8dfe02a58b6 size=6922
+cases=54 diagnostics sha256=4f363147c50eda087b50227d78ef7181ace6f8004efee3188085d41c7c75d597 size=5157

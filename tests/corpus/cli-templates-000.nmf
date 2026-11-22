@@ -1,6 +1,6 @@
 module Chain(count: int = 2) {
-    in Activate: pulse;
-    out Done: pulse;
+    in Activate;
+    out Done;
     generate bank for i in 0..count { node relay: Nop; }
     generate entry for i in 0..(count > 0 ? 1 : 0) {
         connect Activate -> bank[0].relay.in[0];

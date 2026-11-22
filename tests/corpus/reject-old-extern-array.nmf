@@ -1,0 +1,2 @@
+extern array Energy { column Points: int; }
+script S on none { }

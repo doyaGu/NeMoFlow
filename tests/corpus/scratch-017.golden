@@ -5,4 +5,4 @@ status=3 line=2 column=1 detail=E_FLOW_SYNTAX 2:1: Expected a declaration but fo
 [analyze]
 status=3 line=2 column=1 detail=E_FLOW_SYNTAX 2:1: Expected a declaration but found the end of the source
 [damage]
-cases=68 diagnostics sha256=6d602a844c4bfac15a55db38d32071a182cb2af3ee9722e35f73d85c0a5851ae size=6762
+cases=50 diagnostics sha256=307506047f8d86cb53033b2bea061a1007efdfd367eddc026e58470747376953 size=4999

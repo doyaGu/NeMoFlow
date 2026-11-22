@@ -1,6 +1,6 @@
-complete script Calc on none {
- in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+script Calc on none {
+ in Start; in Stop; in Run; out Done;
  reg a: int = 5; reg b: int = 3;
- lifecycle { start: Start; stop: Stop; }
+ lifecycle(start: Start, stop: Stop);
  on run(Run) { a += b; b *= a; a %= 4; a -= 7; b /= -2; emit Done; }
 }

@@ -37,6 +37,9 @@ bool nmf_ast_root_children(const nmf_ast_root_t *root, nmf_ast_items_t *out)
     case NMF_ROOT_SCRIPT:
         *out = root->as.script.items;
         return true;
+    case NMF_ROOT_BLOCK:
+        *out = root->as.block.items;
+        return true;
     default:
         return false;
     }
@@ -317,6 +320,7 @@ bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
         case NMF_ROOT_IMPORT:
         case NMF_ROOT_CONST:
         case NMF_ROOT_MODULE:
+        case NMF_ROOT_BLOCK:
             return true;
         case NMF_ROOT_EXTERN:
             if (root->as.item->kind == NMF_ITEM_EXTERN_ARRAY ||
@@ -326,6 +330,17 @@ bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
         case NMF_ROOT_OVERLAY:
             if (nmf_ast_search_expr(&search, root->as.overlay.selector))
                 return true;
+            /* A name written like the scope of a generated region is refused
+             * by elaboration. */
+            for (size_t j = 0; j < root->as.overlay.items.count; j++) {
+                const nmf_ast_item_t *v = root->as.overlay.items.data[j];
+                const nmf_ast_name_t *name = v->kind == NMF_ITEM_GRAPH     ? &v->as.graph.name
+                                             : v->kind == NMF_ITEM_REF     ? &v->as.ref.name
+                                             : v->kind == NMF_ITEM_REPLACE ? &v->as.replace.name
+                                                                           : NULL;
+                if (name && name->text.data && strpbrk(name->text.data, ".[]"))
+                    return true;
+            }
             break;
         default:
             break;

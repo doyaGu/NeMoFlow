@@ -28,7 +28,7 @@ static void rejects_syntax(const char *text, const char *message)
 
 static void parses_and_formats(void)
 {
-    const char source[] = "complete script Plain on none { in Run: pulse; out Done: pulse; }";
+    const char source[] = "script Plain on none { in Run; out Done; }";
     char *first = NULL, *second = NULL;
     size_t first_size = 0, second_size = 0;
     nmf_diagnostic_t diagnostic;
@@ -48,12 +48,12 @@ static void parses_and_formats(void)
     const char overlay[] =
         "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
         " ref dst: graph = path(\"Target\");"
-        " graph bridge { node relay: Nop exact { in Activate: pulse; } } }";
+        " graph bridge { node relay: Nop { in Activate; } } }";
     REQUIRE(nmf_ast_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
             == NMF_OK);
     REQUIRE(strstr(first, "ref src: node<Nop> = path(\"Source\");"));
     REQUIRE(strstr(first, "ref dst: graph = path(\"Target\");"));
-    REQUIRE(strstr(first, "node relay: Nop exact {"));
+    REQUIRE(strstr(first, "node relay: Nop {"));
     REQUIRE(nmf_ast_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
     REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
     nmf_free(second);
@@ -63,20 +63,43 @@ static void parses_and_formats(void)
                    "ref name: kind = selector;");
     rejects_syntax("overlay Probe on script(\"Script\") { ref src: Nop = path(\"Source\"); }",
                    "Expected node, graph, link, parameter or object but found 'Nop'");
+    /* Every form the language had before R1 is refused with the new one. */
     rejects_syntax("overlay Probe on script(\"Script\") {"
-                   " graph bridge { node relay: Nop { in Activate: pulse; } } }",
-                   "node name: Prototype exact { ... }");
+                   " graph bridge { node relay: Nop exact { in Activate; } } }",
+                   "'exact' is no longer written");
+    rejects_syntax("complete script Plain on none { }", "'complete' is no longer written");
+    rejects_syntax("script Plain on none { in Run: pulse; }", "written 'in NAME;' without a type");
+    rejects_syntax("script Plain on none { in Count: int = 3; }", "written 'pin NAME: Type'");
+    rejects_syntax("script Plain on none { out Value: int; }", "written 'pout NAME: Type'");
+    rejects_syntax("@[file_id = 1] script Plain on none { }", "written '@[key: value]'");
+    rejects_syntax("script Plain on none { in A; in B; lifecycle { start: A; stop: B; } }",
+                   "lifecycle(start: Start, stop: Stop);");
+    rejects_syntax("extern array Energy { column Points: int; }",
+                   "extern array name = object(\"Name\")");
+    rejects_syntax("script Plain on none { pin P: pulse; }", "declared with 'in' or 'out'");
+    rejects_syntax("script Plain on none { node n: Nop(a.b: 1); }", "a name or a quoted name");
+    rejects_syntax("extern block X { in A; reg r: int = 0; }", "declares only slots");
+    rejects_syntax("script S on none { in A; lifecycle(start: A); }", "names both start and stop");
+    rejects_syntax("script S on none { in A; lifecycle(start: A, start: A, stop: A); }",
+                   "Duplicate lifecycle field");
+    rejects_syntax("script S on none { in A; lifecycle(begin: A, stop: A); }",
+                   "fields start and stop");
+    rejects_syntax("script S on none { reg r: lib.Type = 0; }", "qualified type name");
+    rejects_syntax("script S on none { pin p: \"\"; }", "type name cannot be empty");
+    rejects_syntax("@[file_id: 1] block X { in A; }", "cannot have the attribute 'file_id'");
+    rejects_syntax("@[guid: guid\"00000001-00000002\"] script S on none { }",
+                   "cannot have the attribute 'guid'");
     rejects_syntax("module Trap(self: Entity3D) { }", "'self' is a reserved word");
-    rejects_syntax("complete script Plain on none { in self: pulse; }", "'self' is a reserved word");
-    rejects_syntax("complete script Plain on none { in Run: pulse }", "Expected ';' but found '}'");
-    rejects_syntax("complete script Plain none { }", "Expected 'on' but found 'none'");
+    rejects_syntax("script Plain on none { in self; }", "'self' is a reserved word");
+    rejects_syntax("script Plain on none { in Run }", "Expected ';' but found '}'");
+    rejects_syntax("script Plain none { }", "Expected 'on' but found 'none'");
 }
 
 static void expands_imported_templates(void)
 {
     char entry[] =
         "import \"lib/wrapper.nmf\" as modules;\n"
-        "complete script Example on none = modules.Wrap();\n";
+        "script Example on none = modules.Wrap();\n";
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
         "module Wrap() {\n"
@@ -85,8 +108,8 @@ static void expands_imported_templates(void)
         "}\n";
     char worker[] =
         "module Worker() {\n"
-        "    in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;\n"
-        "    reg score: int = 0; lifecycle { start: Start; stop: Stop; }\n"
+        "    in Start; in Stop; in Run; out Done;\n"
+        "    reg score: int = 0; lifecycle(start: Start, stop: Stop);\n"
         "    on run(Run) { score += 1; emit Done; }\n"
         "}\n";
     const nmf_source_t sources[] = {
@@ -150,15 +173,23 @@ static void checks_types_and_bounds(void)
     rejects("import \"../outside.nmf\" as library;\n", NMF_INVALID_ARGUMENT,
             "inside the entry directory");
     rejects("module Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
-            "complete script Invalid on none = Chain(count: true);",
-            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:41: Parameter 'count' of module 'Chain' must be int");
-    rejects("complete script Invalid on none {\n"
-            " in Work: pulse; reg score: int = 0;\n"
-            " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
+            "script Invalid on none = Chain(count: true);",
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:32: Parameter 'count' of module 'Chain' must be int");
+    /* An overlay may not write a region name like a generated one. */
+    rejects("overlay E on script(\"S\") { graph \"routes[0].bridge\" { in A; } }",
+            NMF_INVALID_SOURCE, "cannot contain '.', '[' or ']' in an overlay");
+    /* An extern array names its object. */
+    rejects("extern array Energy = path(\"E\") { column Points: int; }\n"
+            "script S on none { in Hit; out Done;"
+            " on hit(Hit) { let _ = read(Energy[0].Points); emit Done; } }",
+            NMF_INVALID_SOURCE, "names its array object as object(");
+    rejects("script Invalid on none {\n"
+            " in Work; reg score: int = 0;\n"
+            " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
             " on work(Work) { score = false; }\n"
             "}", NMF_INVALID_SOURCE, "E_FLOW_RTL");
-    rejects("complete script Invalid on none {\n"
-            " in Work: pulse; out Done: pulse;\n"
+    rejects("script Invalid on none {\n"
+            " in Work; out Done;\n"
             " on work(Work) { for i in 0..1000 { emit Done; } }\n"
             "}", NMF_INVALID_SOURCE, "range");
 }
@@ -175,83 +206,83 @@ static void accepts(const char *text)
     nmf_program_destroy(program);
 }
 
-#define LIFECYCLE " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
-#define SCRIPT(body) "complete script Checked on none {\n" LIFECYCLE body "}"
+#define LIFECYCLE " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
+#define SCRIPT(body) "script Checked on none {\n" LIFECYCLE body "}"
 #define CONFLICT(where, what) "E_FLOW_RTL_CONFLICT " where ": " what " without ordering"
 
 /* Handlers that can meet in a frame and use one resource with a write. */
 static void checks_conflicts(void)
 {
     /* A column is one resource whatever the row; reads are shared. */
-    rejects("extern array Energy { column Points: int; column Bonus: int; }\n"
-            SCRIPT(" in A: pulse; in B: pulse; out Done: pulse;\n"
+    rejects("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
+            SCRIPT(" in A; in B; out Done;\n"
                    " on first(A) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
                    " on second(B) { let _ = write(Energy[1].Points, 5); }\n"),
             NMF_INVALID_SOURCE,
             CONFLICT("6:17", "first and second access array column Energy.Points"));
-    accepts("extern array Energy { column Points: int; column Bonus: int; }\n"
-            SCRIPT(" in A: pulse; in B: pulse; in C: pulse; out Done: pulse;\n"
+    accepts("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
+            SCRIPT(" in A; in B; in C; out Done;\n"
                    " on first(A) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
                    " on again(C) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
                    " on second(B) { let _ = write(Energy[0].Bonus, 5); }\n"));
     /* Entities declared apart can be the same saved object. */
     rejects("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object same: Entity3D = object(\"Trap_01\");\n"
-            SCRIPT(" in A: pulse; in B: pulse; node shake: Translate;\n"
-                   " on look(A) { let position = GetPosition(trap); }\n"
+            SCRIPT(" in A; in B; node shake: Translate;\n"
+                   " on look(A) { let position = position(trap); }\n"
                    " on move(B) { call shake(target: same, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"),
             NMF_INVALID_SOURCE, CONFLICT("7:15", "look and move access entity Trap_01"));
     accepts("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object other: Entity3D = object(\"Trap_02\");\n"
-            SCRIPT(" in A: pulse; in B: pulse; in C: pulse; node shake: Translate;\n"
-                   " on look(A) { let position = GetPosition(trap); }\n"
-                   " on peek(C) { let position = GetPosition(trap); }\n"
+            SCRIPT(" in A; in B; in C; node shake: Translate;\n"
+                   " on look(A) { let position = position(trap); }\n"
+                   " on peek(C) { let position = position(trap); }\n"
                    " on move(B) { call shake(target: other, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"));
     /* States of one machine are never current together. */
-    accepts(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
+    accepts(SCRIPT(" in A; in B; reg n: int = 0;\n"
                    " fsm Mode(initial: One) {\n"
                    "  state One { on a(A) { n = 1; } on go(B) { goto Two; } }\n"
                    "  state Two { on b(A) { n = 2; } on back(B) { goto One; } }\n"
                    " }\n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
                    " fsm Mode(initial: One) { state One { on a(A) { n = 1; } on b(B) { n = 2; } } }\n"),
             NMF_INVALID_SOURCE, CONFLICT("4:68", "a and b access register n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
                    " fsm Mode(initial: One) { state One { on a(A) { n = 1; } } }\n"
                    " fsm Gear(initial: Up) { state Up { on b(B) { n = 2; } } }\n"),
             NMF_INVALID_SOURCE, CONFLICT("5:47", "a and b access register n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
                    " on top(A) { n = 3; }\n"
                    " fsm Mode(initial: One) { state One { on b(B) { let seen = n; } } }\n"),
             NMF_INVALID_SOURCE, CONFLICT("5:60", "top and b access register n"));
     /* A transition runs the exit and enter blocks inside the handler that
      * asked for it; the blocks are not handlers of their own. */
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
                    " on top(A) { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
                    "  state One { on go(B) { goto Two; } }\n"
                    "  state Two { enter { n = 2; } }\n"
                    " }\n"),
             NMF_INVALID_SOURCE, CONFLICT("7:23", "top and go access register n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
                    " on top(A) { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
                    "  state One { exit { n = 1; } on go(B) { goto Two; } }\n"
                    "  state Two { }\n"
                    " }\n"),
             NMF_INVALID_SOURCE, CONFLICT("6:22", "top and go access register n"));
-    accepts(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg n: int = 0; reg m: int = 0;\n"
+    accepts(SCRIPT(" in A; in B; out Done; reg n: int = 0; reg m: int = 0;\n"
                    " on top(A) { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
                    "  state One { enter { n = 2; } exit { n = 1; } on stay(B) { emit Done; } }\n"
                    " }\n"));
     /* The lifecycle's handlers are barriers. */
-    accepts(SCRIPT(" in A: pulse; reg n: int = 0;\n"
+    accepts(SCRIPT(" in A; reg n: int = 0;\n"
                    " on boot(lifecycle.start) { n = 1; }\n"
                    " on halt(lifecycle.stop) { n = 2; }\n"
                    " on work(A) { n += 1; }\n"));
     /* What a constant rules out does not count. */
-    accepts(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg n: int = 0;\n"
+    accepts(SCRIPT(" in A; in B; out Done; reg n: int = 0;\n"
                    " on work(A) { n += 1; }\n"
                    " on other(B) {\n"
                    "  if (false) { n = 0; }\n"
@@ -260,7 +291,7 @@ static void checks_conflicts(void)
                    "  let chosen = true ? 1 : n;\n"
                    "  for i in 0..0 { n = 9; }\n"
                    " }\n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg n: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; out Done; reg n: int = 0;\n"
                    " on work(A) { n += 1; }\n"
                    " on other(B) {\n"
                    "  case (1) { 1: { n = 5; } default: { emit Done; } }\n"
@@ -268,15 +299,15 @@ static void checks_conflicts(void)
             NMF_INVALID_SOURCE, CONFLICT("6:19", "work and other access register n"));
     /* Arming reads the duration; a local the callback uses was read where it
      * was bound; the callback is a handler of its own. */
-    rejects(SCRIPT(" in A: pulse; in B: pulse; out Done: pulse; reg wait: time = 10ms;\n"
+    rejects(SCRIPT(" in A; in B; out Done; reg wait: time = 10ms;\n"
                    " on arm(A) { after later(wait) { emit Done; } }\n"
                    " on set(B) { wait = 20ms; }\n"),
             NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register wait"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
                    " on arm(A) { let saved = n; after later(frames(1)) { m = saved; } }\n"
                    " on set(B) { n = 1; }\n"),
             NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register n"));
-    rejects(SCRIPT(" in A: pulse; in B: pulse; reg n: int = 0; reg m: int = 0;\n"
+    rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
                    " on arm(A) { after later(frames(1)) { m = 1; } }\n"
                    " on set(B) { m = 2; }\n"),
             NMF_INVALID_SOURCE, CONFLICT("4:39", "set and later access register m"));
@@ -284,22 +315,22 @@ static void checks_conflicts(void)
 
 static void checks_effects(void)
 {
-    rejects("complete script Conflict on none {\n"
-            " in Work: pulse; out Done: pulse; reg score: int = 0;\n"
-            " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
+    rejects("script Conflict on none {\n"
+            " in Work; out Done; reg score: int = 0;\n"
+            " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
             " on work(Work) { score += 1; }\n"
             " on sample(change(score)) { let snapshot = score; emit Done; }\n"
             "}", NMF_INVALID_SOURCE, "work and sample access register score");
-    rejects("complete script Conflict on none {\n"
-            " in Start: pulse; in Stop: pulse; in Work: pulse; reg score: int = 0;\n"
-            " lifecycle { start: Start; stop: Stop; }\n"
+    rejects("script Conflict on none {\n"
+            " in Start; in Stop; in Work; reg score: int = 0;\n"
+            " lifecycle(start: Start, stop: Stop);\n"
             " on boot(lifecycle.start) { after pending(frames(2)) { score = 3; } }\n"
             " on read(Work) { let snapshot = score; }\n"
             "}", NMF_INVALID_SOURCE, "read and pending access register score");
     const char valid[] =
-        "complete script Safe on none {\n"
-        " in Work: pulse; in Trigger: pulse; out Done: pulse; reg score: int = 0;\n"
-        " in Start: pulse; in Stop: pulse; lifecycle { start: Start; stop: Stop; }\n"
+        "script Safe on none {\n"
+        " in Work; in Trigger; out Done; reg score: int = 0;\n"
+        " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
         " on work(Work) { score += 1; }\n"
         " on sample(change(score)) { emit Done; }\n"
         " on notify(Trigger) { if (false) { let unused = score; } emit Done; }\n"

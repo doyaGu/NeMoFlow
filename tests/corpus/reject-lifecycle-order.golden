@@ -1,8 +1,0 @@
-[parse]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected 'start' but found 'stop'
-[format]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected 'start' but found 'stop'
-[analyze]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected 'start' but found 'stop'
-[damage]
-cases=128 diagnostics sha256=ef836defbe11ebcde370707eb40231492446edc11907f9daecf566546c1d7dfe size=12255

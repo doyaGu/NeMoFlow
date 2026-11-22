@@ -1,6 +1,6 @@
-complete script Relay on none {
-    in Start: pulse;
-    out Done: pulse;
+script Relay on none {
+    in Start;
+    out Done;
     local hops: int = 3;
     node relay: Nop;
     connect Start -> relay.in[0];

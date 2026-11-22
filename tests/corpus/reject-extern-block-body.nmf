@@ -1,0 +1,1 @@
+extern block X { in A; reg r: int = 0; }

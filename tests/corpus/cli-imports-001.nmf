@@ -1,7 +1,7 @@
 
 import "../shared/chain parts.nmf" as inner;
 module Chain() {
-    in Activate: pulse; out Done: pulse;
+    in Activate; out Done;
     node nested: inner.Chain();
     connect Activate -> nested.in[0];
     connect nested.out[0] -> Done;

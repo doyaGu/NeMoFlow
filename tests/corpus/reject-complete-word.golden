@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [format]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [analyze]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'script'
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [damage]
-cases=40 diagnostics sha256=dfb4b774084173528d805f4f7d025b9fa3199ea4a1029781aacf45520c7aa7ca size=3880
+cases=44 diagnostics sha256=25ca1179f207aa0cafaaf1a3bae970d894b4715ff84fa3c9ab89b547cca1e3b4 size=4345

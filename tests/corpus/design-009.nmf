@@ -1,10 +1,10 @@
 module EdgeDemo() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Work: pulse;
-    out Done: pulse;
-    out Changed: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Work;
+    out Done;
+    out Changed;
+    lifecycle(start: Start, stop: Stop);
 
     reg flag: bool = false;
 

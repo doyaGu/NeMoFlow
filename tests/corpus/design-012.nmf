@@ -6,11 +6,11 @@ overlay AddBridge on script("Gameplay_Energy") {
     delete old;
 
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
-        node relay: Nop exact {
-            in Activate: pulse;
-            out Done: pulse;
+        in Activate;
+        out Done;
+        node relay: Nop {
+            in Activate;
+            out Done;
         }
         connect Activate -> relay.in[0];
         connect relay.out[0] -> Done;

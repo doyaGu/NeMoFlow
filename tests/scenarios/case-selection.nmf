@@ -1,10 +1,10 @@
-complete script Pick on none {
- in Start: pulse; in Stop: pulse; in Pick: pulse; out Low: pulse; out Three: pulse; out Other: pulse;
+script Pick on none {
+ in Start; in Stop; in Pick; out Low; out Three; out Other;
  reg sel: int = 0;
- lifecycle { start: Start; stop: Stop; }
+ lifecycle(start: Start, stop: Stop);
  on pick(Pick) {
    sel += 1;
-   case (sel) { 1, 2: { emit Low; } 3: { emit Three; } default: { emit Other; } }
-   case (sel == 3) { true: { emit Three; } }
+   case sel { 1, 2: { emit Low; } 3: { emit Three; } default: { emit Other; } }
+   case sel == 3 { true: { emit Three; } }
  }
 }

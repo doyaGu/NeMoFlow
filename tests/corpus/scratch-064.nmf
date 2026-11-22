@@ -1,9 +1,9 @@
 module TimeTimer(Lag: time = 1.5ms) {
-    in Start: pulse;
-    in Stop: pulse;
-    in Abort: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Abort;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
 
     on startup(lifecycle.start) {
         after report(Lag) { emit Done; }
@@ -17,8 +17,8 @@ overlay AddBridge on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: TimeTimer(Lag: 2.5ms);
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;

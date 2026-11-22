@@ -5,4 +5,4 @@ status=3 line=3 column=19 detail=E_FLOW_SYNTAX 3:19: Integer does not fit a 32-b
 [analyze]
 status=3 line=3 column=19 detail=E_FLOW_SYNTAX 3:19: Integer does not fit a 32-bit field
 [damage]
-cases=318 diagnostics sha256=83900d369df9228cb8149ab7438a0eb4d546c26626129a0d7bd7d2b4dc406dc6 size=31708
+cases=296 diagnostics sha256=7bb41e27496c84febcc584561dc494f88bc9632dcfc26c7148086475a9f1202c size=29545

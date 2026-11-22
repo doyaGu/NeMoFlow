@@ -1,5 +1,5 @@
 module Worker() {
-    in Activate: pulse; out Done: pulse;
+    in Activate; out Done;
     node first: Nop;
     node check: "NemoFlow Check Int v1";
     on visit(Activate) { call first(); call check(expected: 10, actual: 10); emit Done; }
@@ -12,7 +12,7 @@ overlay EnergyPenalty on script("Gameplay_Energy") {
 
     delete old;
     graph deduct_points {
-      in Activate: pulse; out Done: pulse;
+      in Activate; out Done;
       node worker: Worker();
       connect Activate -> worker.in[0];
       connect worker.out[0] -> Done;

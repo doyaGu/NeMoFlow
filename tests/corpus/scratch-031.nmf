@@ -1,4 +1,4 @@
-module Relay() {in Start:pulse;out Done:pulse;node relay:Nop;connect Start -> relay.in[0];connect relay.out[0] -> Done;}
+module Relay() {in Start;out Done;node relay:Nop;connect Start -> relay.in[0];connect relay.out[0] -> Done;}
 const Sources=["Source","Source2"];
 const Targets=["Target","Target2"];
 overlay Routes on script("Script") {

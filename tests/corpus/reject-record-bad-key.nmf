@@ -1,4 +1,4 @@
-@[file_id = 7, base_sha256 = "abababababababababababababababababababababababababababababababab"]
-complete script S on none {
+@[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
+script S on none {
  raw self = { 5: 1 };
 }

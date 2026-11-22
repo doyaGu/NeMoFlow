@@ -1,12 +1,12 @@
-extern array Energy { column Points: int; column "Bonus Points": int; }
-complete script Penalty on none {
- in Hit: pulse; in Probe: pulse; out Done: pulse; out Missing: pulse;
+extern array Energy = object("Energy") { column Points: int; column "Bonus Points": int; }
+script Penalty on none {
+ in Hit; in Probe; out Done; out Missing;
  on hit(Hit) {
    if let Ok(points) = read(Energy[0].Points) { let _ = write(Energy[0].Points, points - 200); }
    emit Done;
  }
  on probe(Probe) {
    let found = read(Energy[3]."Bonus Points");
-   if let Err(reason) = found { if (reason == NotFound) { emit Missing; } } else { emit Done; }
+   if let Err(reason) = found { if reason == NotFound { emit Missing; } } else { emit Done; }
  }
 }

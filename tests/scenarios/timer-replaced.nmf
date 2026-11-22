@@ -1,6 +1,6 @@
-complete script TimerReplaced on none {
-    in Start: pulse; in Stop: pulse; in Go: pulse; out Outer: pulse; out Inner: pulse;
-    lifecycle { start: Start; stop: Stop; }
+script TimerReplaced on none {
+    in Start; in Stop; in Go; out Outer; out Inner;
+    lifecycle(start: Start, stop: Stop);
     on go(Go) {
         after outer(frames(2)) {
             emit Outer;

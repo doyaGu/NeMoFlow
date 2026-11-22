@@ -1,19 +1,19 @@
-complete script UpdateShapes on none {
-    in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;
+script UpdateShapes on none {
+    in Start; in Stop; in Run; out Done;
     reg a: int = 1; reg b: int = 2; reg p: bool = false; reg q: bool = true;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on run(Run) {
         update {
             a = b;
-            if (p) {
+            if p {
                 a = 3;
                 b = a;
-                if (q) { b = 4; } else { a = 5; }
+                if q { b = 4; } else { a = 5; }
             }
             b = 6;
             p = q && !p;
         }
-        if (p) { return; }
+        if p { return; }
         emit Done;
     }
 }

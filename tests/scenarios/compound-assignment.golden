@@ -3,13 +3,13 @@ status=0
 tree sha256=e6ba4c00cdc230babe93fce99d2d935e2ce0bf48cbabd8fc0ba65dce594daaff size=710
 [format]
 status=0
-text sha256=3d7b461706aff00ee42761ee07727a62db1da632d47c6d222995b74eea134f47 size=393
+text sha256=63e0b83a12239e4c6dad48335e828e5483590d8ffe841f55f61c78464fd68778 size=353
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior Calc inputs=3 outputs=1 registers=2 handlers=1 statements=6
-expanded sha256=3d7b461706aff00ee42761ee07727a62db1da632d47c6d222995b74eea134f47 size=393
+expanded sha256=63e0b83a12239e4c6dad48335e828e5483590d8ffe841f55f61c78464fd68778 size=353
 [run]
 behavior Calc visits=11 faults=0 pulses=4 trace sha256=8290cac280836af4dbafa69ae607f1f1ebee15a34c2f881312e7a808090dbe40 size=567
 [lower]
@@ -17,4 +17,4 @@ behavior Calc has no native graph
 [build]
 behavior Calc is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=484 diagnostics sha256=bb3380ecb88a3926cb0b9c53910d0e80fa4aff1be135adb49d48895435fac00b size=45683
+cases=404 diagnostics sha256=2893638d1284658ef6cd919ccec7d22b87d77ea7dddb86996cb17e818a9a4c14 size=38555

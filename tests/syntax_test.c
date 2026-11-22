@@ -71,9 +71,9 @@ static void compares_expressions(void)
 static void compares_values(void)
 {
     nmf_ast_t *tree = parsed(
-        "@[file_id = 1, base_sha256 = "
+        "@[file_id: 1, base_sha256: "
         "\"0000000000000000000000000000000000000000000000000000000000000000\"]\n"
-        "complete script s on none {\n"
+        "script s on none {\n"
         " raw self = {\"a\": 1, \"b\": [-0, 2.5, bytes\"00ff\", guid\"00000001-00000002\", none, "
         "true, \"t\", -3],};\n"
         " raw io o_2 = {\"b\": [0, 2.5, bytes\"00ff\", guid\"00000001-00000002\", none, true, "
@@ -118,8 +118,8 @@ static void compares_values(void)
            " connect src.out[0] -> bridge.in[0];\n"                                               \
            " connect bridge.out[0] -> dst.in[0];\n" after "}\n"
 #define RELAY                                                                                     \
-    "  in Activate: pulse;\n  out Done: pulse;\n"                                                 \
-    "  node relay: Nop exact { in Activate: pulse; out Done: pulse; }\n"                          \
+    "  in Activate;\n  out Done;\n"                                                 \
+    "  node relay: Nop { in Activate; out Done; }\n"                          \
     "  connect Activate -> relay.in[0];\n  connect relay.out[0] -> Done;\n"
 
 static void uses(const char *text, bool imports, bool behavior, bool elaboration)
@@ -143,10 +143,10 @@ static void finds_features(void)
     uses(BRIDGE("module M() {\n}\n", RELAY, ""), false, false, true);
     /* Parameters, native nodes and nodes without their exact structure. */
     uses(BRIDGE("", RELAY "  local Count: Integer = 1;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  in Amount: Integer;\n", ""), false, false, true);
+    uses(BRIDGE("", RELAY "  pin Amount: Integer;\n", ""), false, false, true);
     uses(BRIDGE("", RELAY "  node test: Test;\n", ""), false, false, true);
     uses(BRIDGE("", RELAY "  node other: Nop;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  node test: Test exact { in In: pulse; }\n", ""), false, false, true);
+    uses(BRIDGE("", RELAY "  node test: Test { in In; }\n", ""), false, false, true);
     /* Anything that has to be computed or expanded. */
     uses(BRIDGE("", RELAY, " connect src.out[1 + 0] -> bridge.in[0];\n"), false, false, true);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(str(\"S\", 1));\n"), false, false, true);
@@ -154,8 +154,8 @@ static void finds_features(void)
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(lib.name);\n"), false, false, true);
     uses(BRIDGE("", RELAY, " generate g for i in 0 .. 2 {\n }\n"), false, false, true);
     /* A behavior, at any depth. */
-    uses(BRIDGE("", "  in Start: pulse;\n  reg n: int = 0;\n", ""), false, true, true);
-    uses(BRIDGE("", RELAY "  graph inner {\n   in Go: pulse;\n   out Done: pulse;\n"
+    uses(BRIDGE("", "  in Start;\n  reg n: int = 0;\n", ""), false, true, true);
+    uses(BRIDGE("", RELAY "  graph inner {\n   in Go;\n   out Done;\n"
                           "   on go(Go) { emit Done; }\n  }\n",
                 ""),
          false, true, true);
@@ -175,10 +175,10 @@ static bool emits(const nmf_ast_stmt_t *v, void *user)
 static void searches(void)
 {
     nmf_ast_t *tree = parsed(
-        "complete script S on none {\n"
-        " in Go: pulse;\n out Done: pulse;\n reg n: int = 0;\n"
+        "script S on none {\n"
+        " in Go;\n out Done;\n reg n: int = 0;\n"
         " graph inner {\n"
-        "  in Go: pulse;\n  out Done: pulse;\n  reg m: int = 0;\n"
+        "  in Go;\n  out Done;\n  reg m: int = 0;\n"
         "  on go(Go) {\n"
         "   case (m) {\n    1: { if (m == 2) { after late(250ms) { emit Done; } } }\n"
         "    default: { m = 3; }\n   }\n"

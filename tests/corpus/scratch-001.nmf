@@ -1,15 +1,15 @@
 
 module FrameTimer() {
-    in Start: pulse;
-    in Stop: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
     reg ticks: int = 0;
 
     on startup(lifecycle.start) {
         let before = ticks;
         after report(frames(2)) {
-            if (ticks == before + 3) { emit Done; }
+            if ticks == before + 3 { emit Done; }
         }
     }
     on tick(frame) { ticks += 1; }
@@ -22,8 +22,8 @@ overlay AddBridge on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: FrameTimer();
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;

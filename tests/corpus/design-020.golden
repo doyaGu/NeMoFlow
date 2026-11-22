@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: lib/relays.nmf
 [damage]
-cases=364 diagnostics sha256=5ac25f099dfe4a594cae3ead3ae5b0472e605cb89f8b6d43787a2716ac44920e size=34177
+cases=364 diagnostics sha256=ae750ce867cdd5fd01bedd97a2de7440ce1af11072bd2df71863c413725b59c2 size=34172

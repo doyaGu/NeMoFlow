@@ -1,10 +1,10 @@
-complete script LetShapes on none {
-    in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse; out Late: pulse;
+script LetShapes on none {
+    in Start; in Stop; in Run; out Done; out Late;
     reg a: int = 1; reg flag: bool = false; reg wait: time = 5ms;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on run(Run) {
         let before = a;
-        if (flag) {
+        if flag {
             let x = a;
             let y = flag;
             update { a = x; flag = !y; }
@@ -14,7 +14,7 @@ complete script LetShapes on none {
             after first(z) {
                 let inner = before;
                 after second(frames(2)) {
-                    if (inner == before) { emit Late; }
+                    if inner == before { emit Late; }
                 }
                 emit Done;
             }

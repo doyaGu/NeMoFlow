@@ -1,7 +1,7 @@
-complete script EdgeWitness on none {
- in Start:pulse; in Stop:pulse; in Work:pulse;
- out Up:pulse; out Down:pulse; out BoolChanged:pulse; out IntChanged:pulse; out TimeChanged:pulse;
- lifecycle { start:Start; stop:Stop; }
+script EdgeWitness on none {
+ in Start; in Stop; in Work;
+ out Up; out Down; out BoolChanged; out IntChanged; out TimeChanged;
+ lifecycle(start: Start, stop: Stop);
  reg flag:bool = false;
  reg number:int = 16777216;
  reg duration:time = 1ms;

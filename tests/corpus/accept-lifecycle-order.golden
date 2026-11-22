@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=8d2c5bd79000329edb9fda529c126e8f237ac67255a2bae363b27fbb183a8afc size=107
+[format]
+status=0
+text sha256=9d52ddaaec848282497ca92371f980ebda97f00ae294131d1258b95f4039eddf size=126
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A lifecycle names two different input pulses as start and stop
+[damage]
+cases=104 diagnostics sha256=b1327a3feb9841638980fe881102fa5d8b7a860f57dae0e98e2bc5a397d2eec6 size=10288

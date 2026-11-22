@@ -353,6 +353,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     case NMF_ITEM_EXTERN_ARRAY: {
         json_t *columns = array(t);
         put_name(t, o, "name", v->as.extern_array.name);
+        put(t, o, "object", expression(t, v->as.extern_array.object));
         put(t, o, "columns", columns);
         for (size_t i = 0; i < v->as.extern_array.column_count; i++) {
             json_t *column = object(t);
@@ -539,6 +540,12 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "records", records);
         break;
     }
+    case NMF_ROOT_BLOCK:
+        put_kind(t, o, r->as.block.external ? "extern_block" : "block");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "items", items(t, r->as.block.items));
+        break;
     case NMF_ROOT_EXTERN:
         break;
     }

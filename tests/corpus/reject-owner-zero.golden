@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: The owner's file ID must be positive; write 'none' for no owner
 [format]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: The owner's file ID must be positive; write 'none' for no owner
 [analyze]
-status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: The owner's file ID must be positive; write 'none' for no owner
 [damage]
-cases=86 diagnostics sha256=79444b9f9667fd8a169b1ee23a00abf60240b6e44cb5bb786ef70c4652e3d220 size=8521
+cases=68 diagnostics sha256=bf89a5bb3d3f4765efa5132bd665ba1efb43d9b23910c7a3b3b9747c5e0600b6 size=6756

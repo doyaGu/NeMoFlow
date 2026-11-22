@@ -35,9 +35,6 @@ typedef struct nmf_frontend_catalog {
     const void *(*find)(void *, const char *);
 } nmf_frontend_catalog_t;
 
-/* Parse text printed from an elaborated tree, where declarations may carry
- * scoped names, reporting the first diagnostic on failure. */
-nmf_ast_t *nmf_core_parse_elaborated(const char *, size_t, nmf_diagnostic_t *);
 /* Parse the entry file into unit 0. */
 nmf_status_t nmf_core_parse_entry(nmf_sources_t *, const char *, size_t,
                                         nmf_diagnostic_t *);

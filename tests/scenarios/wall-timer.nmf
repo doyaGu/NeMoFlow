@@ -1,11 +1,11 @@
-complete script WallWitness on none {
- in Start:pulse; in Stop:pulse; in Run:pulse; in Abort:pulse;
- out Done:pulse; out Stale:pulse; out Stopped:pulse; out Deferred:pulse;
- lifecycle { start:Start; stop:Stop; }
+script WallWitness on none {
+ in Start; in Stop; in Run; in Abort;
+ out Done; out Stale; out Stopped; out Deferred;
+ lifecycle(start: Start, stop: Stop);
  on arm(Run) {
    let captured = true;
    after task(wall(1ms)) {
-     if (captured) { emit Done; } cancel backup;
+     if captured { emit Done; } cancel backup;
      after deferred(wall(0ms)) { emit Deferred; }
    }
    after backup(wall(1ms)) { emit Stale; }

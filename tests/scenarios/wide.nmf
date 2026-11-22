@@ -1,17 +1,17 @@
-complete script Wide on none {
-    in Start: pulse; in Stop: pulse; in Rotate: pulse;
-    in P0: pulse; in P1: pulse; in P2: pulse; in P3: pulse; in P4: pulse; in P5: pulse;
-    out O0: pulse; out O1: pulse; out O2: pulse; out O3: pulse; out O4: pulse; out O5: pulse;
+script Wide on none {
+    in Start; in Stop; in Rotate;
+    in P0; in P1; in P2; in P3; in P4; in P5;
+    out O0; out O1; out O2; out O3; out O4; out O5;
     reg v0: int = 0; reg v1: int = 1; reg v2: int = 2; reg v3: int = 3; reg v4: int = 4; reg v5: int = 5; reg v6: int = 6; reg v7: int = 7; reg v8: int = 8; reg v9: int = 9; reg v10: int = 10; reg v11: int = 11; reg v12: int = 12; reg v13: int = 13; reg v14: int = 14; reg v15: int = 15; reg v16: int = 16; reg v17: int = 17; reg v18: int = 18; reg v19: int = 19; reg v20: int = 20; reg v21: int = 21; reg v22: int = 22; reg v23: int = 23; reg v24: int = 24; reg v25: int = 25; reg v26: int = 26;
     reg seen0: bool = false; reg seen1: bool = false; reg seen2: bool = false; reg seen3: bool = false; reg seen4: bool = false; reg seen5: bool = false;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on rotate(Rotate) {
         update { v0 = v1; v1 = v2; v2 = v0; v26 = v0; }
     }
-    on p0(P0) { if (seen0) { emit O0; } seen0 = true; }
-    on p1(P1) { if (seen1) { emit O1; } seen1 = true; }
-    on p2(P2) { if (seen2) { emit O2; } seen2 = true; }
-    on p3(P3) { if (seen3) { emit O3; } seen3 = true; }
-    on p4(P4) { if (seen4) { emit O4; } seen4 = true; }
-    on p5(P5) { if (seen5) { emit O5; } seen5 = true; }
+    on p0(P0) { if seen0 { emit O0; } seen0 = true; }
+    on p1(P1) { if seen1 { emit O1; } seen1 = true; }
+    on p2(P2) { if seen2 { emit O2; } seen2 = true; }
+    on p3(P3) { if seen3 { emit O3; } seen3 = true; }
+    on p4(P4) { if seen4 { emit O4; } seen4 = true; }
+    on p5(P5) { if seen5 { emit O5; } seen5 = true; }
 }

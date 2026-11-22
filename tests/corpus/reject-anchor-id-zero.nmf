@@ -1,1 +1,1 @@
-@[file_id = 0, base_sha256 = "abababababababababababababababababababababababababababababababab"] complete script S on none { }
+@[file_id: 0, base_sha256: "abababababababababababababababababababababababababababababababab"] script S on none { }

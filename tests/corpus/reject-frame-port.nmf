@@ -1,0 +1,5 @@
+script S on none {
+ in Start; in Stop; in frame; out Done;
+ lifecycle(start: Start, stop: Stop);
+ on go(frame) { emit Done; }
+}

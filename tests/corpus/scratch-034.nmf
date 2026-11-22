@@ -1,10 +1,10 @@
 module MergeDemo() {
-    in Start: pulse;
-    in Stop: pulse;
-    in Left: pulse;
-    in Right: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Left;
+    in Right;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
 
     on merged(any(Left, Right)) { emit Done; }
 }
@@ -15,8 +15,8 @@ overlay AddBridge on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: MergeDemo();
         connect Activate -> worker.in["Start"];
         connect Activate -> worker.in["Left"];

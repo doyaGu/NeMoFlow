@@ -3,7 +3,7 @@ overlay NativeEdit on script("Gameplay_Energy") {
  ref old: link = edge(delay.out["Out"], life.in[0], delay: 0, current_delay: 0);
  delete old;
  graph nativeRegion {
-   in Activate: pulse; out Done: pulse;
+   in Activate; out Done;
    node worker: WorkUnit();
    connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
  }

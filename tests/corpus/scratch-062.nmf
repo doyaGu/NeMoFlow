@@ -1,5 +1,5 @@
-complete script SequenceWitness on none {
-    in Start: pulse;
+script SequenceWitness on none {
+    in Start;
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;
     node done: virtools.Nop;

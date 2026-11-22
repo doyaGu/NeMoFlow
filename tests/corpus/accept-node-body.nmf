@@ -1,0 +1,3 @@
+script S on none {
+ node n: Nop { in A; }
+}

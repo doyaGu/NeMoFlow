@@ -3,10 +3,10 @@ status=0
 tree sha256=4f3fe97dbf1f6af8b3a4d64b0715d94cca0830dba850ff2770769bbb92d7262d size=276
 [format]
 status=0
-text sha256=7a3fa0104222569d360826f4aac627137a05288b05bfd57e33a6696a8865fe06 size=149
+text sha256=77bda6e4ccfdc1600614683ceb29678f3a112b5d9e48231f6f6d7e9e90909305 size=140
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: 'lifecycle' is not a constant
 [damage]
-cases=146 diagnostics sha256=5d9ce11a9acdffaf595138a4eb59a5bac345e04a3f3e4f28fc7f59eb9bf2239f size=13765
+cases=128 diagnostics sha256=264f63af412c86d713aa7e4c75915f8f83ddda7bc66ceb190ce6380f7e4ea3cb size=12000

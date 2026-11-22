@@ -1,9 +1,9 @@
 module TimeTimer(Lag: time = 1.5ms) {
-    in Start: pulse;
-    in Stop: pulse;
-    in Abort: pulse;
-    out Done: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start;
+    in Stop;
+    in Abort;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
 
     on startup(lifecycle.start) {
         after report(Lag) { emit Done; }

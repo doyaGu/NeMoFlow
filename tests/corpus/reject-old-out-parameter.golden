@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+[format]
+status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+[analyze]
+status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+[damage]
+cases=66 diagnostics sha256=82c021e1be622f7c02e7f992b7f973157312b7c0d2be881198969317d7e2de9f size=6866

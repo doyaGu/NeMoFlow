@@ -3,14 +3,14 @@ set(source "${SCRATCH}/compare.nmf")
 set(graph "${SCRATCH}/compare.nms")
 set(exported "${SCRATCH}/exported.nmf")
 file(WRITE "${source}" [=[
-complete script Compare on none {
-    in Start: pulse; in Stop: pulse; in Run: pulse;
-    out Equal: pulse; out Different: pulse;
+script Compare on none {
+    in Start; in Stop; in Run;
+    out Equal; out Different;
     reg left: int = 16777216;
     reg right: int = 16777217;
     reg result: bool = false;
     reg fail_next: bool = false;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     on run(Run) {
         if (fail_next) {
             result = left == 1 / 0;

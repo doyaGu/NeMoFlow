@@ -1,6 +1,6 @@
 module RelayChain(count: int = 2) {
-    in Activate: pulse;
-    out Done: pulse;
+    in Activate;
+    out Done;
     generate bank for i in 0..count { node relay: Nop; }
     connect Activate -> bank[0].relay.in[0];
     generate wires for i in 0..(count - 1) {

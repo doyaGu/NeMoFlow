@@ -37,12 +37,18 @@ nmf_ast_t *nmf_source_parse(const char *source, size_t size, nmf_report_t *repor
     return tree;
 }
 
+/* The source text an ownership map keeps was printed by the NeMoFlow that
+ * wrote the map; text that no longer parses comes from an older one. */
 nmf_ast_t *nmf_region_parse(const char *text, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
-    nmf_ast_t *tree = nmf_core_parse_elaborated(text, strlen(text), &diagnostic);
-    if (!tree)
-        nmf_core_status(report, diagnostic.status, &diagnostic);
+    nmf_ast_t *tree = NULL;
+    if (nmf_ast_parse(text, strlen(text), &tree, &diagnostic) != NMF_OK) {
+        const nmf_diagnostic_t quiet = {0};
+        nmf_error(report, nmf_core_status(NULL, diagnostic.status, &quiet),
+                  "E_FLOW_MAP: the ownership map was written by an older NeMoFlow and its stored "
+                  "source no longer parses (%s)", diagnostic.detail);
+    }
     return tree;
 }
 

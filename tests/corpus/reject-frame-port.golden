@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=747492097e731b8b59eb18f8b0dba51e035a42eac32de46d3b9ac3a33e50f07c size=319
+[format]
+status=0
+text sha256=707a6e5bff870d3450eeee5cbcb721b047d6cf9f8ad81f7941b82333d0fa57f4 size=232
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=8 detail=E_FLOW_RTL 4:8: frame is the per-frame event here; rename the input pulse
+[damage]
+cases=256 diagnostics sha256=0c5b73984867c016d8b1c630e82cbd06dd506f43cd9882c832473716a6671f0a size=24493

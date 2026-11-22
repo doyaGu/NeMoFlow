@@ -1,10 +1,10 @@
 extern object trap: Entity3D = object("Trap_01");
-complete script Shaker on none {
- in Start: pulse; in Stop: pulse; in Shake: pulse; in ShakeTime: time = 1.5s; out Done: pulse;
- lifecycle { start: Start; stop: Stop; }
+script Shaker on none {
+ in Start; in Stop; in Shake; pin ShakeTime: time = 1.5s; out Done;
+ lifecycle(start: Start, stop: Stop);
  reg origin: vec3;
  node shake: Translate; node restore: "Set Position";
- on init(lifecycle.start) { let position = GetPosition(trap); origin = position; }
+ on init(lifecycle.start) { let position = position(trap); origin = position; }
  on rattle(Shake) {
    call shake(target: trap, "Translate Vector": vec3(0.0, -0.5, 0.0));
    let saved = origin;

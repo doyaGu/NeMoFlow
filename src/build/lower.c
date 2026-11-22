@@ -396,7 +396,7 @@ static bool entity_expression(const nmf_ast_expr_t *e, void *user)
     const nmf_ast_arguments_t *arguments;
     (void)user;
     return nmf_literal_call(e, &arguments) && arguments &&
-           (named(e->as.path.name, "vec3") || named(e->as.path.name, "GetPosition"));
+           (named(e->as.path.name, "vec3") || named(e->as.path.name, "position"));
 }
 static bool uses_entities(nmf_ast_items_t items)
 {

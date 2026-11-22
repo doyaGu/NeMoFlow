@@ -1,7 +1,7 @@
-complete script Receive on none {
- in Start:pulse; in Stop:pulse; in A:pulse; in B:pulse; in C:pulse;
- out Joined:pulse; out OtherJoin:pulse; out Heard:pulse; out Echo:pulse;
- lifecycle { start:Start; stop:Stop; }
+script Receive on none {
+ in Start; in Stop; in A; in B; in C;
+ out Joined; out OtherJoin; out Heard; out Echo;
+ lifecycle(start: Start, stop: Stop);
  on join(all(A,B)) { emit Joined; } on other(all(B,C)) { emit OtherJoin; }
  on heard(message(" Custom Ping ", target: self)) { emit Heard; }
  on echo(message(" Custom Ping ")) { emit Echo; }

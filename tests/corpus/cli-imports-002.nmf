@@ -1,12 +1,12 @@
 
 const Event: str = "Custom Ping";
 module Listener() {
-    in Activate: pulse; out Done: pulse;
+    in Activate; out Done;
     local payload: Buffer = bytes"010203";
-    node listener: virtools."Wait Message" exact {
+    node listener: virtools."Wait Message" {
         target Target: "Behavioral Object" = object(1);
-        in In: pulse; in Stop: pulse; out Out: pulse;
-        in Message: Message = message(Event);
+        in In; in Stop; out Out;
+        pin Message: Message = message(Event);
     }
     connect Activate -> listener.in[0];
     connect listener.out[0] -> Done;

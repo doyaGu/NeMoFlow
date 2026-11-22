@@ -1,6 +1,6 @@
 module CheckScore() {
-    in Activate: pulse;
-    out Done: pulse;
+    in Activate;
+    out Done;
 
     node check: "NeMoFlow Check Int v1";
     on score(Activate) {

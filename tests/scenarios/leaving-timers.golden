@@ -3,13 +3,13 @@ status=0
 tree sha256=2508040bef4ae5ad2f8b6257cee6cdfe2fbf1e6d29bdabb7fab8fcb052a14065 size=1070
 [format]
 status=0
-text sha256=3a33ec66526338767214ec9140153de39de0d266a35fb8f9c0c3a5b128ac04c2 size=847
+text sha256=ded9ee7959447da66006cfff06f40fcb2138c92354d474302068d099fcfc82bb size=786
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior LeavingTimers inputs=4 outputs=3 registers=1 handlers=3 statements=7
-expanded sha256=3a33ec66526338767214ec9140153de39de0d266a35fb8f9c0c3a5b128ac04c2 size=847
+expanded sha256=ded9ee7959447da66006cfff06f40fcb2138c92354d474302068d099fcfc82bb size=786
 [run]
 behavior LeavingTimers visits=12 faults=0 pulses=4 trace sha256=fdceabdb98683fa118fc79128889d91a9d6a849ee9ea855149eccfbf27e11b0f size=559
 [lower]
@@ -17,4 +17,4 @@ behavior LeavingTimers graph sha256=dc6ceefa8633bd34a7a84b0f56f5a56fc82a74555939
 [build]
 behavior LeavingTimers roles=730 wires=179 objects=730 calls sha256=a6d9dcebc02121c8347a78d3de89c5a91a3f69fcfc11faff426b17d3cb3837d5 size=38933
 [damage]
-cases=384 diagnostics sha256=ac2fd26968c2281090d819282a655a15e3f2667ce20c1c4847a8ad433544ac71 size=36459
+cases=342 diagnostics sha256=ab148145620525084a76d5080ba3ad2e42e60abd046971267d4ae2739a04d2c3 size=32530

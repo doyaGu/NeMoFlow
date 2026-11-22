@@ -1,5 +1,5 @@
 module Relay() {
-    in Activate: pulse; out Done: pulse;
+    in Activate; out Done;
     node relay: Nop;
     connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
 }

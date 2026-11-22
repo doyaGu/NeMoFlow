@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A block cannot have the attribute 'file_id'
+[format]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A block cannot have the attribute 'file_id'
+[analyze]
+status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A block cannot have the attribute 'file_id'
+[damage]
+cases=64 diagnostics sha256=cb7253d18977454014f8ea38701df9e89aa11dc60e880c289d1261088a569d4d size=6161

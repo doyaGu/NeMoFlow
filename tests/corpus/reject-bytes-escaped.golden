@@ -5,4 +5,4 @@ status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: bytes must be followed dire
 [analyze]
 status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: bytes must be followed directly by a quoted string without escapes
 [damage]
-cases=334 diagnostics sha256=6b9685aac9890509a960eaee093ad08c13e4c89d2d369609d8c225c91e73452b size=34429
+cases=312 diagnostics sha256=934b0af27b0ee7fe6cbb0a0fcbf5e2b8128f00ffba81897b7a6cfb17c0f609f2 size=32204

@@ -189,6 +189,33 @@ static void expression(out_t *b, const nmf_ast_expr_t *e)
     }
 }
 
+/* The head of an if or a case: the expression without its outer parentheses,
+ * since the block that follows already ends it. */
+static void head(out_t *b, const nmf_ast_expr_t *e)
+{
+    switch (e->kind) {
+    case NMF_EXPR_BINARY:
+        expression(b, e->as.binary.left);
+        nmf_printf(b, " %s ", e->as.binary.op);
+        expression(b, e->as.binary.right);
+        return;
+    case NMF_EXPR_UNARY:
+        nmf_printf(b, "%c", e->as.unary.op);
+        expression(b, e->as.unary.operand);
+        return;
+    case NMF_EXPR_CONDITIONAL:
+        expression(b, e->as.conditional.condition);
+        text(b, " ? ");
+        expression(b, e->as.conditional.then);
+        text(b, " : ");
+        expression(b, e->as.conditional.otherwise);
+        return;
+    default:
+        expression(b, e);
+        return;
+    }
+}
+
 static void type_name(out_t *b, nmf_ast_type_name_t type)
 {
     for (size_t i = 0; i < type.count; i++) {
@@ -241,9 +268,9 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, "\n");
             continue;
         case NMF_STMT_CASE:
-            text(b, "case (");
-            expression(b, s->as.select.value);
-            text(b, ") {\n");
+            text(b, "case ");
+            head(b, s->as.select.value);
+            text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
                 indent(b, depth + 1);
@@ -266,9 +293,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, "}\n");
             continue;
         case NMF_STMT_IF:
-            text(b, "if (");
-            expression(b, s->as.branch.condition);
-            text(b, ")");
+            text(b, "if ");
+            head(b, s->as.branch.condition);
             block(b, s->as.branch.then, depth + 1);
             if (s->as.branch.has_else) {
                 text(b, " else");
@@ -318,7 +344,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             raw(b, s->as.let.name);
             if (s->as.let.type.text.data) {
                 text(b, ": ");
-                raw(b, s->as.let.type);
+                name(b, s->as.let.type);
             }
             text(b, " = ");
             expression(b, s->as.let.value);
@@ -347,7 +373,7 @@ static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
         text(b, "extern object ");
         name(b, item->as.extern_object.name);
         text(b, ": ");
-        raw(b, item->as.extern_object.type);
+        name(b, item->as.extern_object.type);
         text(b, " = ");
         expression(b, item->as.extern_object.value);
         text(b, ";\n");
@@ -355,13 +381,15 @@ static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
     }
     text(b, "extern array ");
     name(b, item->as.extern_array.name);
+    text(b, " = ");
+    expression(b, item->as.extern_array.object);
     text(b, " {\n");
     for (size_t i = 0; i < item->as.extern_array.column_count; i++) {
         indent(b, depth + 1);
         text(b, "column ");
         name(b, item->as.extern_array.columns[i].name);
         text(b, ": ");
-        raw(b, item->as.extern_array.columns[i].type);
+        name(b, item->as.extern_array.columns[i].type);
         text(b, ";\n");
     }
     indent(b, depth);
@@ -371,6 +399,7 @@ static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
 {
     static const char *const lanes[] = {"in ", "out ", "local ", "setting ", "target "};
+    static const char *const parameters[] = {"pin ", "pout "};
     if (v->kind == NMF_ITEM_EXTERN_OBJECT || v->kind == NMF_ITEM_EXTERN_ARRAY) {
         external(b, v, depth);
         return;
@@ -414,11 +443,11 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         text(b, "\n");
         return;
     case NMF_ITEM_LIFECYCLE:
-        text(b, "lifecycle { start: ");
+        text(b, "lifecycle(start: ");
         raw(b, v->as.lifecycle.start);
-        text(b, "; stop: ");
+        text(b, ", stop: ");
         raw(b, v->as.lifecycle.stop);
-        text(b, "; }\n");
+        text(b, ");\n");
         return;
     case NMF_ITEM_CONST:
     case NMF_ITEM_REG:
@@ -426,7 +455,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         name(b, v->as.variable.name);
         if (v->as.variable.type.text.data) {
             text(b, ": ");
-            raw(b, v->as.variable.type);
+            name(b, v->as.variable.type);
         }
         if (v->as.variable.value) {
             text(b, " = ");
@@ -456,7 +485,6 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         if (v->as.node.has_arguments)
             arguments(b, v->as.node.arguments);
         if (v->as.node.exact) {
-            text(b, " exact");
             items(b, v->as.node.body, depth + 1);
             return;
         }
@@ -489,13 +517,13 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         expression(b, v->as.connect.to);
         break;
     case NMF_ITEM_PORT:
-        text(b, lanes[v->as.port.lane]);
+        text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
+                                                                      : lanes[v->as.port.lane]);
         name(b, v->as.port.name);
-        text(b, ": ");
-        if (v->as.port.pulse)
-            text(b, "pulse");
-        else
+        if (!v->as.port.pulse) {
+            text(b, ": ");
             name(b, v->as.port.type);
+        }
         if (v->as.port.value) {
             text(b, " = ");
             expression(b, v->as.port.value);
@@ -537,7 +565,7 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
         if (i)
             text(b, ", ");
         raw(b, root->attributes[i].name);
-        text(b, " = ");
+        text(b, ": ");
         value(b, root->attributes[i].value, 1);
     }
     text(b, "]\n");
@@ -570,7 +598,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         raw(b, r->name);
         if (r->as.constant.type.text.data) {
             text(b, ": ");
-            raw(b, r->as.constant.type);
+            name(b, r->as.constant.type);
         }
         text(b, " = ");
         expression(b, r->as.constant.value);
@@ -587,7 +615,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
                 text(b, ", ");
             raw(b, parameter->name);
             text(b, ": ");
-            raw(b, parameter->type);
+            name(b, parameter->type);
             if (parameter->fallback) {
                 text(b, " = ");
                 expression(b, parameter->fallback);
@@ -606,8 +634,8 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_SCRIPT:
     case NMF_ROOT_INSTANCE:
-        text(b, "complete script ");
-        raw(b, r->name);
+        text(b, "script ");
+        name(b, r->name);
         text(b, " on ");
         owner(b, r->as.script.owner);
         if (r->kind == NMF_ROOT_INSTANCE) {
@@ -620,8 +648,8 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_EXACT_SCRIPT:
         attributes(b, r);
-        text(b, "complete script ");
-        raw(b, r->name);
+        text(b, "script ");
+        name(b, r->name);
         text(b, " on ");
         owner(b, r->as.script.owner);
         text(b, " {\n");
@@ -638,6 +666,12 @@ static void root(out_t *b, const nmf_ast_root_t *r)
             text(b, ";\n");
         }
         text(b, "}\n\n");
+        break;
+    case NMF_ROOT_BLOCK:
+        attributes(b, r);
+        text(b, r->as.block.external ? "extern block " : "block ");
+        name(b, r->name);
+        items(b, r->as.block.items, 1);
         break;
     }
 }

@@ -215,7 +215,7 @@ static void scan_expr(usage_t *u, const nmf_ast_expr_t *e)
         scan_expr(u, e->as.conditional.otherwise);
         break;
     case NMF_EXPR_PATH:
-        u->entity |= calls(e, "vec3") || calls(e, "GetPosition");
+        u->entity |= calls(e, "vec3") || calls(e, "position");
         for (size_t i = 0; i < e->as.path.count; i++) {
             const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if (step->kind == NMF_POSTFIX_CALL)
@@ -306,12 +306,7 @@ static void scan_block(usage_t *u, nmf_ast_block_t block)
 }
 static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
 {
-    /* An input named `frame` makes `on x(frame)` an ordinary pulse handler. */
-    bool frame_port = false;
-    for (size_t i = 0; module && i < items.count; i++)
-        frame_port |= items.data[i]->kind == NMF_ITEM_PORT &&
-                      items.data[i]->as.port.lane == NMF_PORT_IN &&
-                      named(items.data[i]->as.port.name.text, "frame");
+    (void)module;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
@@ -343,7 +338,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             u->subscriptions |= calls(event, "message") || calls(event, "all");
             u->any |= calls(event, "any");
             u->edges |= calls(event, "rise") || calls(event, "fall") || calls(event, "change");
-            u->timed |= !frame_port && bare(event) && named(event->as.path.name.text, "frame");
+            u->timed |= bare(event) && named(event->as.path.name.text, "frame");
             scan_expr(u, event);
             scan_block(u, v->as.handler.body);
             break;
@@ -1191,13 +1186,17 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             a->kind = NMF_ACTION_LET;
             nmf_value_t *value;
             if (calls(s->as.let.value, "GetPosition")) {
+                fail(c, s->as.let.value->span, "An entity's position is read with 'position(entity)'");
+                break;
+            }
+            if (calls(s->as.let.value, "position")) {
                 const nmf_ast_expr_t *call = s->as.let.value;
-                int entity = call_of(call, "GetPosition") && arguments_of(call).count == 1 &&
+                int entity = call_of(call, "position") && arguments_of(call).count == 1 &&
                                      !arguments_of(call).items[0].key
                                  ? find_entity(c, arguments_of(call).items[0].value)
                                  : -1;
                 if (entity < 0) {
-                    fail(c, call->span, "GetPosition takes one declared Entity3D");
+                    fail(c, call->span, "position takes one declared Entity3D");
                     break;
                 }
                 value = new_value(c, NMF_FORM_POSITION, NMF_TYPE_VEC3, call->span);
@@ -1360,12 +1359,25 @@ static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *e
         fail(c, value->span, "A message target is self, a declared Entity3D or object(\"exact name\")");
 }
 
+/* object("exact name"): how a saved object is named. */
+static bool object_selector(const nmf_ast_expr_t *e)
+{
+    nmf_text_t text;
+    return call_of(e, "object") && arguments_of(e).count == 1 && !arguments_of(e).items[0].key &&
+           exact_string(arguments_of(e).items[0].value, &text);
+}
+
 /* A plain event: an input pulse, frame, lifecycle.start or lifecycle.stop. */
 static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_t *out)
 {
     if (bare(event)) {
         int input = find_named(c->inputs.items, c->inputs.count, event->as.path.name.text);
-        if (input < 0 && frame_event(event)) {
+        /* In an event, frame is always the per-frame event. */
+        if (frame_event(event)) {
+            if (input >= 0) {
+                fail(c, event->span, "frame is the per-frame event here; rename the input pulse");
+                return true;
+            }
             out->trigger = NMF_TRIGGER_FRAME;
             return true;
         }
@@ -1621,6 +1633,11 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
             fail(c, v->span, "An extern array has a unique name and at least one column");
             return;
         }
+        if (!object_selector(v->as.extern_array.object)) {
+            fail(c, v->as.extern_array.object ? v->as.extern_array.object->span : v->span,
+                 "An extern array names its array object as object(\"exact name\")");
+            return;
+        }
         for (size_t i = 0; i < v->as.extern_array.column_count; i++) {
             const nmf_ast_column_t *column = &v->as.extern_array.columns[i];
             if (column->name.text.size > 255 || !named(column->type.text, "int")) {
@@ -1738,7 +1755,7 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
         if (b->start < 0 || b->stop < 0 || b->start == b->stop)
             fail(&c, lifecycle->span, "A lifecycle names two different input pulses as start and stop");
     } else if (!c.failed && (c.registers.count || uses.timed))
-        fail(&c, whole, "A behavior with %s needs 'lifecycle { start: ...; stop: ...; }'",
+        fail(&c, whole, "A behavior with %s needs 'lifecycle(start: ..., stop: ...);'",
              uses.fsm             ? "a state machine"
              : uses.edges         ? "rise, fall or change handlers"
              : uses.any           ? "any(...) handlers"

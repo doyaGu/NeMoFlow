@@ -5,4 +5,4 @@ status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: Invalid string escape or enco
 [analyze]
 status=3 line=2 column=5 detail=E_FLOW_SYNTAX 2:5: Invalid string escape or encoding
 [damage]
-cases=98 diagnostics sha256=6fcde0e34f0a3e5adc543f51764b4b56074849c788493188f96b3b9464526c61 size=9157
+cases=66 diagnostics sha256=de55092aaea18c5cfb13a2819e528c3b9f477e7ff8c82d689d29f93d07544cd5 size=6125

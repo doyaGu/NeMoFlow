@@ -1,7 +1,7 @@
-complete script StateWitness on none {
- in Start:pulse; in Stop:pulse; in Move:pulse; in One:pulse; in Two:pulse;
- out Entered:pulse; out Frame:pulse; out Heard:pulse; out Other:pulse;
- lifecycle { start:Start; stop:Stop; }
+script StateWitness on none {
+ in Start; in Stop; in Move; in One; in Two;
+ out Entered; out Frame; out Heard; out Other;
+ lifecycle(start: Start, stop: Stop);
  fsm Mode(initial: Only) {
    state Only {
      enter { emit Entered; }

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=3 column=17 detail=E_FLOW_SYNTAX 3:17: Expected a name but found '"Delete_All_Loaded_NMO"'
+status=3 line=4 column=5 detail=E_FLOW_SYNTAX 4:5: Expected 'raw' but found 'sequence'
 [format]
-status=3 line=3 column=17 detail=E_FLOW_SYNTAX 3:17: Expected a name but found '"Delete_All_Loaded_NMO"'
+status=3 line=4 column=5 detail=E_FLOW_SYNTAX 4:5: Expected 'raw' but found 'sequence'
 [analyze]
-status=3 line=3 column=17 detail=E_FLOW_SYNTAX 3:17: Expected a name but found '"Delete_All_Loaded_NMO"'
+status=3 line=4 column=5 detail=E_FLOW_SYNTAX 4:5: Expected 'raw' but found 'sequence'
 [damage]
-cases=476 diagnostics sha256=79ce3a0f761ac64171a4f5786a80cf51ea5f5fe1f317f73cd7a69490d72985f1 size=51687
+cases=470 diagnostics sha256=393e1633731de591ebec5c4893ae638e2139a8550dce038b443425cc47748335 size=44492

@@ -105,16 +105,16 @@ static size_t calls(const fake_host_t *host, const char *prefix)
 }
 
 static const char counting[] =
-    "complete script Demo on none {\n"
-    " in Start: pulse; out Done: pulse;\n"
-    " in limit: int = 3;\n"
+    "script Demo on none {\n"
+    " in Start; out Done;\n"
+    " pin limit: int = 3;\n"
     " local label: str = \"hi\";\n"
     " local latest: int = -1;\n"
-    " node counter: Counter exact {\n"
-    "  in In: pulse; in \"Loop In\": pulse; out Out: pulse; out \"Loop Out\": pulse;\n"
-    "  in Count: int; in \"Start Index\": int = 1; in Step: int = 1; out Value: int = 0;\n"
+    " node counter: Counter {\n"
+    "  in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
+    "  pin Count: int; pin \"Start Index\": int = 1; pin Step: int = 1; pout Value: int = 0;\n"
     " }\n"
-    " node relay: Nop exact { in In: pulse; out Out: pulse; }\n"
+    " node relay: Nop { in In; out Out; }\n"
     " connect Start -> counter.in[0];\n"
     " connect counter.out[0] -> relay.in[\"In\"];\n"
     " connect relay.out[0] -> Done;\n"
@@ -202,12 +202,12 @@ static void test_roles(void)
      * those that are gone are not present. */
     int counter_at = nmf_structure_find(&m.s, "graph/node:7:counter/998f000f-f000f899");
     m.s.roles[counter_at].file_id = 77;
-    CHECK(declare(&m, "complete script Demo on none {\n"
-                      " in Start: pulse; out Done: pulse;\n"
-                      " node counter: Counter exact {\n"
-                      "  in In: pulse; in \"Loop In\": pulse; out Out: pulse;\n"
-                      "  out \"Loop Out\": pulse;\n"
-                      "  in Count: int; in \"Start Index\": int; in Step: int; out Value: int;\n"
+    CHECK(declare(&m, "script Demo on none {\n"
+                      " in Start; out Done;\n"
+                      " node counter: Counter {\n"
+                      "  in In; in \"Loop In\"; out Out;\n"
+                      "  out \"Loop Out\";\n"
+                      "  pin Count: int; pin \"Start Index\": int; pin Step: int; pout Value: int;\n"
                       " }\n"
                       " connect Start -> counter.in[0];\n"
                       " connect counter.out[1] -> Done;\n"
@@ -223,7 +223,7 @@ static void test_roles(void)
     /* Values that are not plain bytes of their type are handed over in the
      * form they are kept in; a reference to nothing is not handed over. */
     made_open(&m);
-    CHECK(declare(&m, "complete script Forms on none {\n"
+    CHECK(declare(&m, "script Forms on none {\n"
                       " local payload: Buffer = bytes\"010203\";\n"
                       " local chunk: Vector = subchunk(bytes\"0a0b\");\n"
                       " local go: Message = message(\"Go\");\n"
@@ -262,11 +262,11 @@ static void test_roles(void)
     /* A name belongs to the graph it is declared in: the same one may be
      * used again inside another. */
     made_open(&m);
-    CHECK(declare(&m, "complete script Nested on none {\n"
-                      " in Go: pulse; out Done: pulse;\n"
+    CHECK(declare(&m, "script Nested on none {\n"
+                      " in Go; out Done;\n"
                       " graph inner {\n"
-                      "  in Go: pulse; out Done: pulse;\n"
-                      "  node relay: Nop exact { in In: pulse; out Out: pulse; }\n"
+                      "  in Go; out Done;\n"
+                      "  node relay: Nop { in In; out Out; }\n"
                       "  connect Go -> relay.in[0]; connect relay.out[0] -> Done;\n"
                       " }\n"
                       " connect Go -> inner.in[0]; connect inner.out[\"Done\"] -> Done;\n"
@@ -279,10 +279,10 @@ static void test_roles(void)
     /* An input or a target that is written with a value reads it from a
      * local made for it. */
     made_open(&m);
-    CHECK(declare(&m, "complete script Waiting on none {\n"
-                      " node wait: \"Wait Message\" exact {\n"
-                      "  in In: pulse; in Stop: pulse; out Out: pulse;\n"
-                      "  in Message: Message = message(\"Go\");\n"
+    CHECK(declare(&m, "script Waiting on none {\n"
+                      " node wait: \"Wait Message\" {\n"
+                      "  in In; in Stop; out Out;\n"
+                      "  pin Message: Message = message(\"Go\");\n"
                       "  target Target: \"Behavioral Object\" = none;\n"
                       " }\n"
                       "}\n"));
@@ -314,59 +314,59 @@ static void test_roles(void)
 
 static void test_refusals(void)
 {
-    CHECK(refused("complete script S on none { node a: Absent exact { } }",
+    CHECK(refused("script S on none { node a: Absent { } }",
                   "unknown or ambiguous native prototype"));
-    CHECK(refused("complete script S on none { node a: Twin exact { } }",
+    CHECK(refused("script S on none { node a: Twin { } }",
                   "unknown or ambiguous native prototype"));
-    CHECK(refused("complete script S on none { node a: Nop exact { in In: pulse; } }",
+    CHECK(refused("script S on none { node a: Nop { in In; } }",
                   "omits catalog ports"));
-    CHECK(refused("complete script S on none { node a: Nop exact { out Out: pulse; } }",
+    CHECK(refused("script S on none { node a: Nop { out Out; } }",
                   "omits catalog ports"));
-    CHECK(refused_unchecked("complete script S on none { in a: pulse; out a: pulse; }",
+    CHECK(refused_unchecked("script S on none { in a; out a; }",
                             "duplicate name in instantiated graph"));
-    CHECK(refused_unchecked("complete script S on none { local a: int = 0; graph a { } }",
+    CHECK(refused_unchecked("script S on none { local a: int = 0; graph a { } }",
                             "duplicate name in instantiated graph"));
-    CHECK(refused("complete script S on none { node a: Nop exact {"
-                  " in In: pulse; out Out: pulse; in x: int; } }",
+    CHECK(refused("script S on none { node a: Nop {"
+                  " in In; out Out; pin x: int; } }",
                   "differs from catalog parameter signature"));
-    CHECK(refused("complete script S on none { node a: Counter exact {"
-                  " in In: pulse; in \"Loop In\": pulse; out Out: pulse; out \"Loop Out\": pulse;"
-                  " in Count: int; in \"Start Index\": int; in Step: bool; out Value: int; } }",
+    CHECK(refused("script S on none { node a: Counter {"
+                  " in In; in \"Loop In\"; out Out; out \"Loop Out\";"
+                  " pin Count: int; pin \"Start Index\": int; pin Step: bool; pout Value: int; } }",
                   "parameter type differs from catalog"));
-    CHECK(refused("complete script S on none { node a: \"Keep Active\" exact {"
-                  " in Reset: pulse; in \"In 1\": pulse; out \"Out Reset\": pulse;"
-                  " out \"Out 1\": pulse; local \"\": int = 0;"
+    CHECK(refused("script S on none { node a: \"Keep Active\" {"
+                  " in Reset; in \"In 1\"; out \"Out Reset\";"
+                  " out \"Out 1\"; local \"\": int = 0;"
                   " setting \"One at a time ?\": bool = false; } }",
                   "declaration order differs from catalog"));
-    CHECK(refused("complete script S on none { node a: Nop exact {"
-                  " in In: pulse; out Out: pulse; target T: \"Behavioral Object\"; } }",
+    CHECK(refused("script S on none { node a: Nop {"
+                  " in In; out Out; target T: \"Behavioral Object\"; } }",
                   "targetable catalog signature"));
-    CHECK(refused("complete script S on none { local a: Unknown = 0; }",
+    CHECK(refused("script S on none { local a: Unknown = 0; }",
                   "unknown exact parameter type name"));
-    CHECK(refused("complete script S on none { local a: int = true; }", "int32"));
-    CHECK(refused("complete script S on none { setting a: int = 0; }",
+    CHECK(refused("script S on none { local a: int = true; }", "int32"));
+    CHECK(refused("script S on none { setting a: int = 0; }",
                   "requires a native BB catalog slot"));
-    CHECK(refused("complete script S on none { in a: pulse; out b: pulse; connect b -> a; }",
+    CHECK(refused("script S on none { in a; out b; connect b -> a; }",
                   "unbound/ambiguous data endpoint"));
-    CHECK(refused("complete script S on none { local a: int = 0; in c: bool; connect a -> c; }",
+    CHECK(refused("script S on none { local a: int = 0; pin c: bool; connect a -> c; }",
                   "identical type GUIDs"));
-    CHECK(refused("complete script S on none { local a: int = 0; in b: int = 1;"
+    CHECK(refused("script S on none { local a: int = 0; pin b: int = 1;"
                   " connect a -> b; }",
                   "multiple producers"));
-    CHECK(refused("complete script S on none { in a: int; in b: int;"
+    CHECK(refused("script S on none { pin a: int; pin b: int;"
                   " connect a -> b; connect b -> a; }",
                   "cyclic parameter reference"));
-    CHECK(refused("complete script S on none { local a: int = 0; local b: int = 0;"
+    CHECK(refused("script S on none { local a: int = 0; local b: int = 0;"
                   " connect a -> b; }",
                   "unsupported data source/destination direction"));
-    CHECK(refused("complete script S on none {"
-                  " node a: Nop exact { in In: pulse; out Out: pulse; }"
-                  " node b: Nop exact { in In: pulse; out Out: pulse; }"
+    CHECK(refused("script S on none {"
+                  " node a: Nop { in In; out Out; }"
+                  " node b: Nop { in In; out Out; }"
                   " connect a.out[0] -> b.in[0]; connect a.out[0] -> b.in[0]; }",
                   "duplicate role path"));
-    CHECK(refused("complete script S on none {"
-                  " node a: Nop exact { in In: pulse; out Out: pulse; }"
-                  " node b: Nop exact { in In: pulse; out Out: pulse; }"
+    CHECK(refused("script S on none {"
+                  " node a: Nop { in In; out Out; }"
+                  " node b: Nop { in In; out Out; }"
                   " connect a.out[1] -> b.in[0]; }",
                   "unbound/ambiguous data endpoint"));
 }
@@ -376,9 +376,9 @@ static void test_behaviors(void)
     /* A behavior is lowered to blocks of the catalog before it is declared,
      * at the level the structure allows. */
     static const char clock[] =
-        "complete script Clock on none {\n"
-        " in Start:pulse; in Stop:pulse; in Run:pulse; in Abort:pulse;\n"
-        " out Tick:pulse; out Done:pulse; lifecycle { start:Start; stop:Stop; }\n"
+        "script Clock on none {\n"
+        " in Start; in Stop; in Run; in Abort;\n"
+        " out Tick; out Done; lifecycle(start: Start, stop: Stop);\n"
         " reg suppress:bool = true;\n"
         " on arm(Run) {\n"
         "   let prevent = suppress; suppress = false;\n"
@@ -416,8 +416,8 @@ static void test_regions(void)
         "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
         "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
-        "Activate:pulse;out Done:pulse;node relay:Nop exact {in Activate:pulse;out "
-        "Done:pulse;}connect Activate -> relay.in[0];connect relay.out[0] -> Done;}connect "
+        "Activate;out Done;node relay:Nop {in Activate;out "
+        "Done;}connect Activate -> relay.in[0];connect relay.out[0] -> Done;}connect "
         "src.out[0] -> bridge.in[0];connect bridge.out[0] -> dst.in[0];}";
     made_t m;
     nmf_emitted_t out;
@@ -448,8 +448,8 @@ static void test_regions(void)
         "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
         "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
-        "Activate:pulse;out Done:pulse;graph listener {in Start:pulse;in Stop:pulse;out "
-        "Done:pulse;lifecycle {start:Start;stop:Stop;}on heard(message(\"Custom Ping\", target: "
+        "Activate;out Done;graph listener {in Start;in Stop;out "
+        "Done;lifecycle(start: Start, stop: Stop);on heard(message(\"Custom Ping\", target: "
         "object(\"Door\"))) {emit Done;}}connect Activate -> listener.in[\"Start\"];connect "
         "listener.out[\"Done\"] -> Done;}connect src.out[0] -> bridge.in[0];connect "
         "bridge.out[0] -> dst.in[0];}";
@@ -470,7 +470,7 @@ static void test_regions(void)
     }
     /* Anything else is not a region. */
     static const char loose[] = "overlay Probe on script(\"Script\") {graph bridge {in "
-                                "Activate:pulse;out Done:pulse;}}";
+                                "Activate;out Done;}}";
     nmf_ast_parse(loose, strlen(loose), &region, &m.d);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
@@ -484,9 +484,9 @@ static void test_scale(void)
     /* Many roles: finding one does not depend on how many there are. */
     enum { CHAIN = 20000 };
     nmf_buffer_t source = {0};
-    nmf_printf(&source, "complete script Chain on none {\n in Start: pulse; out Done: pulse;\n");
+    nmf_printf(&source, "script Chain on none {\n in Start; out Done;\n");
     for (int i = 0; i < CHAIN; i++)
-        nmf_printf(&source, " node n%d: Nop exact { in In: pulse; out Out: pulse; }\n", i);
+        nmf_printf(&source, " node n%d: Nop { in In; out Out; }\n", i);
     nmf_printf(&source, " connect Start -> n0.in[0];\n");
     for (int i = 1; i < CHAIN; i++)
         nmf_printf(&source, " connect n%d.out[0] -> n%d.in[0];\n", i - 1, i);
@@ -518,11 +518,11 @@ static void test_scale(void)
      * however many others share a place in the table with it. */
     enum { GRAPHS = 3000 };
     source = (nmf_buffer_t){0};
-    nmf_printf(&source, "complete script Many on none {\n in Go: pulse; out Done: pulse;\n");
+    nmf_printf(&source, "script Many on none {\n in Go; out Done;\n");
     for (int i = 0; i < GRAPHS; i++)
         nmf_printf(&source,
-                   " graph g%d { in Go: pulse; out Done: pulse;"
-                   " node relay: Nop exact { in In: pulse; out Out: pulse; }"
+                   " graph g%d { in Go; out Done;"
+                   " node relay: Nop { in In; out Out; }"
                    " connect Go -> relay.in[0]; connect relay.out[0] -> Done; }\n",
                    i);
     nmf_printf(&source, " connect Go -> g0.in[0];\n");
@@ -547,9 +547,9 @@ static void test_scale(void)
 /* ---- The public entry --------------------------------------------------- */
 
 static const char receiving[] =
-    "complete script Receive on none {\n"
-    " in Start: pulse; in Stop: pulse; out Heard: pulse;\n"
-    " lifecycle { start: Start; stop: Stop; }\n"
+    "script Receive on none {\n"
+    " in Start; in Stop; out Heard;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
     " on heard(message(\"Ping\")) { emit Heard; }\n"
     "}\n";
 
@@ -597,9 +597,9 @@ static void test_script(void)
 
     /* One that keeps time. */
     static const char clock[] =
-        "complete script Clock on none {\n"
-        " in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;\n"
-        " lifecycle { start: Start; stop: Stop; }\n"
+        "script Clock on none {\n"
+        " in Start; in Stop; in Run; out Done;\n"
+        " lifecycle(start: Start, stop: Stop);\n"
         " on arm(Run) { after task(frames(2)) { emit Done; } }\n"
         "}\n";
     const nmf_source_t timed[] = {{"main.nmf", clock, sizeof(clock) - 1}};
@@ -616,9 +616,9 @@ static void test_script(void)
 
     /* Imports are found among the sources. */
     static const char entry[] = "import \"parts/relay.nmf\" as parts;\n"
-                                "complete script Main on none = parts.Relay();\n";
+                                "script Main on none = parts.Relay();\n";
     static const char relay[] = "module Relay() {\n"
-                                " in In: pulse; out Out: pulse;\n"
+                                " in In; out Out;\n"
                                 " node relay: Nop;\n"
                                 " connect In -> relay.in[0];\n"
                                 " connect relay.out[0] -> Out;\n"
@@ -643,10 +643,10 @@ static void test_script(void)
     const nmf_host_t empty = {sizeof(empty), NULL, NULL, NULL};
     CHECK(nmf_build_script(plain, 1, &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT);
 
-    /* Only one complete script on no owner. */
-    static const char two[] = "complete script A on none { }\ncomplete script B on none { }\n";
-    static const char owned[] = "complete script A on object(file_id(5)) { }\n";
-    static const char none[] = "module M() { in In: pulse; }\n";
+    /* Only one script on no owner. */
+    static const char two[] = "script A on none { }\nscript B on none { }\n";
+    static const char owned[] = "script A on object(file_id(5)) { }\n";
+    static const char none[] = "module M() { in In; }\n";
     const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
     const nmf_source_t empty_set[] = {{"main.nmf", none, sizeof(none) - 1}};
@@ -658,9 +658,9 @@ static void test_script(void)
           strstr(d.detail, "on none"));
     /* An anchored script is written with its saved records, a kind of its own. */
     static const char anchored[] =
-        "@[file_id = 7, base_sha256 = "
+        "@[file_id: 7, base_sha256: "
         "\"abababababababababababababababababababababababababababababababab\"]\n"
-        "complete script S on none {\n}\n";
+        "script S on none {\n}\n";
     const nmf_source_t exact[] = {{"main.nmf", anchored, sizeof(anchored) - 1}};
     CHECK(script(&host, exact, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(d.detail, "without base bindings"));

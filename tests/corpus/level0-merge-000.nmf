@@ -1,6 +1,6 @@
 // NeMoFlow schema 1; base assertions and bounded structural overlays.
-@[file_id = 1, base_sha256 = "374e9d9f420818e74c3dc37b1c2eb876963b678a63ec037c40573e2d6fb23948"]
-complete script script_1 on none {
+@[file_id: 1, base_sha256: "374e9d9f420818e74c3dc37b1c2eb876963b678a63ec037c40573e2d6fb23948"]
+script script_1 on none {
     raw self = {
         "schema": 1,
         "file_id": 1,

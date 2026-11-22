@@ -1,8 +1,8 @@
 module StateDemo() {
-    in Start: pulse; in Stop: pulse;
-    in Work: pulse; in Next: pulse; in Mark: pulse;
-    out Done: pulse; out Heard: pulse; out Joined: pulse;
-    lifecycle { start: Start; stop: Stop; }
+    in Start; in Stop;
+    in Work; in Next; in Mark;
+    out Done; out Heard; out Joined;
+    lifecycle(start: Start, stop: Stop);
     reg stage: int = 0;
     on stopped(lifecycle.stop) { stage = 0; }
 
@@ -24,4 +24,4 @@ module StateDemo() {
         }
     }
 }
-complete script StateScript on none = StateDemo();
+script StateScript on none = StateDemo();

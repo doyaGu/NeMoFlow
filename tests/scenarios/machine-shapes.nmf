@@ -1,13 +1,13 @@
-complete script MachineShapes on none {
-    in Start: pulse; in Stop: pulse; in Go: pulse; out A: pulse; out B: pulse;
+script MachineShapes on none {
+    in Start; in Stop; in Go; out A; out B;
     reg n: int = 0; reg limit: time = 20ms; reg armed: bool = false;
-    lifecycle { start: Start; stop: Stop; }
+    lifecycle(start: Start, stop: Stop);
     fsm Mode(initial: One) {
         state One {
             enter {
                 after hop(frames(1)) {
-                    if (armed) {
-                        if (limit > 10ms) { goto Two; }
+                    if armed {
+                        if limit > 10ms { goto Two; }
                     } else {
                         armed = true;
                         goto One;
@@ -15,7 +15,7 @@ complete script MachineShapes on none {
                     emit B;
                 }
             }
-            exit { let last = n; if (last == 0) { n = 2; } }
+            exit { let last = n; if last == 0 { n = 2; } }
             on go(Go) { emit A; }
         }
         state Two {

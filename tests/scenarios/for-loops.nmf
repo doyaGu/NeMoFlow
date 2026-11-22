@@ -1,7 +1,7 @@
-complete script Loops on none {
- in Start: pulse; in Stop: pulse; in Loop: pulse; in Span: pulse; in Drain: pulse; out Done: pulse; out Step: pulse;
+script Loops on none {
+ in Start; in Stop; in Loop; in Span; in Drain; out Done; out Step;
  reg m: int = 0; reg lim: int = 7; reg fuel: int = 6;
- lifecycle { start: Start; stop: Stop; }
+ lifecycle(start: Start, stop: Stop);
  on loop(Loop) {
    m = 0;
    for i in 0..3 { m += i; }

@@ -1,7 +1,7 @@
 module Data(count: int = 4) {
-    in Activate: pulse; out Done: pulse;
-    in limit: int = count;
-    out result: int = 0;
+    in Activate; out Done;
+    pin limit: int = count;
+    pout result: int = 0;
     local latest: int = -1;
     local label: str = "counter value";
     local fraction: float = -1.25e-2;

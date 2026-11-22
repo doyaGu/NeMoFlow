@@ -2,15 +2,12 @@
 extern object trap: Entity3D = object("Trap_01");
 
 module TrapPlatform(platform: Entity3D) {
-    in Start: pulse;
-    in Stop: pulse;
-    in ShakeTime: time = 1.5s;
-    out Dropped: pulse;
+    in Start;
+    in Stop;
+    pin ShakeTime: time = 1.5s;
+    out Dropped;
 
-    lifecycle {
-        start: Start;
-        stop: Stop;
-    }
+    lifecycle(start: Start, stop: Stop);
 
     reg hits: int = 0;
     node shake: Translate;
@@ -26,7 +23,7 @@ module TrapPlatform(platform: Entity3D) {
         state Idle {
             on hit(message("PlayerHit", target: platform)) {
                 hits += 1;
-                if (hits >= 3) {
+                if hits >= 3 {
                     goto Falling;
                 } else {
                     goto Shaking;
@@ -60,8 +57,8 @@ overlay InstallTrap on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     graph bridge {
-        in Activate: pulse;
-        out Done: pulse;
+        in Activate;
+        out Done;
         node worker: TrapPlatform(platform: trap);
         connect Activate -> worker.in["Start"];
         connect worker.out["Dropped"] -> Done;

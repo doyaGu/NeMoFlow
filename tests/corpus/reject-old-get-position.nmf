@@ -1,0 +1,7 @@
+extern object trap: Entity3D = object("Trap_01");
+script S on none {
+ in Start; in Stop; out Done;
+ reg origin: vec3;
+ lifecycle(start: Start, stop: Stop);
+ on init(lifecycle.start) { let p = GetPosition(trap); origin = p; }
+}

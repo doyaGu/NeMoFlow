@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: A pulse port is declared with 'in' or 'out' and no type
 [format]
-status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: A pulse port is declared with 'in' or 'out' and no type
 [analyze]
-status=3 line=2 column=2 detail=E_FLOW_SYNTAX 2:2: Only in and out ports can carry a pulse
+status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: A pulse port is declared with 'in' or 'out' and no type
 [damage]
-cases=98 diagnostics sha256=6f7fad2f88efe1a7239ad53287db1124898b367092732a32d998b3cd997ae3ed size=9460
+cases=80 diagnostics sha256=4bc1ae0a4ac9a96a82bfec4713ed2b105be6927de515b69d7648276f411df665 size=7919

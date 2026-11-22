@@ -1,7 +1,7 @@
-complete script EdgeWitness on none {
- in Start:pulse; in Stop:pulse; in Work:pulse;
- lifecycle { start:Start; stop:Stop; }
- out ColdIn:pulse; out HotIn:pulse; out Moved:pulse; out Stale:pulse;
+script EdgeWitness on none {
+ in Start; in Stop; in Work;
+ lifecycle(start: Start, stop: Stop);
+ out ColdIn; out HotIn; out Moved; out Stale;
  reg flag:bool = true; reg invert:bool = false;
  fsm Mode(initial: Cold) {
    state Cold {

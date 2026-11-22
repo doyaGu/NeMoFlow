@@ -348,7 +348,8 @@ struct nmf_ast_item {
             nmf_ast_expr_t *value;
         } extern_object;
         struct {
-            nmf_ast_name_t name;
+            nmf_ast_name_t name;     /* How the source refers to it. */
+            nmf_ast_expr_t *object;  /* Which array object it is: object("..."). */
             nmf_ast_column_t *columns;
             size_t column_count;
         } extern_array;
@@ -379,9 +380,10 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXTERN, /* `item` holds the declaration. */
     NMF_ROOT_MODULE,
     NMF_ROOT_OVERLAY,
-    NMF_ROOT_SCRIPT,       /* complete script with a body */
-    NMF_ROOT_INSTANCE,     /* complete script Name on owner = Template(...); */
-    NMF_ROOT_EXACT_SCRIPT  /* anchored complete script of raw records */
+    NMF_ROOT_SCRIPT,       /* script with a body */
+    NMF_ROOT_INSTANCE,     /* script Name on owner = Template(...); */
+    NMF_ROOT_EXACT_SCRIPT, /* anchored script of raw records */
+    NMF_ROOT_BLOCK         /* block or extern block */
 } nmf_root_kind_t;
 
 typedef struct nmf_ast_root {
@@ -415,6 +417,10 @@ typedef struct nmf_ast_root {
             nmf_ast_record_t *records;     /* EXACT_SCRIPT */
             size_t record_count;
         } script;
+        struct {
+            nmf_ast_items_t items; /* Slots, then for a definition its implementation. */
+            bool external;         /* Implemented by the host: slots only. */
+        } block;
     } as;
 } nmf_ast_root_t;
 
@@ -425,13 +431,10 @@ struct nmf_ast {
     size_t root_count;
 };
 
-/* Parse one source. On failure the result is NULL and `diagnostics` holds the
- * reason; the source text is borrowed only for the duration of the call. */
+/* Parse one source, or text printed from a tree: the two are written the same
+ * way. On failure the result is NULL and `diagnostics` holds the reason; the
+ * source text is borrowed only for the duration of the call. */
 nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
-/* Parse text that was printed from an elaborated tree. Its declarations may
- * carry the scoped names elaboration gives them, such as "routes[0].relay",
- * which a source may not write. */
-nmf_ast_t *nmf_syntax_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);

@@ -5,4 +5,4 @@ status=3 line=3 column=2 detail=E_FLOW_SYNTAX 3:2: Expected 'raw' but found 'in'
 [analyze]
 status=3 line=3 column=2 detail=E_FLOW_SYNTAX 3:2: Expected 'raw' but found 'in'
 [damage]
-cases=282 diagnostics sha256=f128e26f2481663b571fb144dd9531aa94ac3068993f7ac323789de3194b2e67 size=27723
+cases=246 diagnostics sha256=8898cf57ba1a5efe0557b3555eafbe07e43450d057a7bfa93618ff4ff36cc4ad size=24344
