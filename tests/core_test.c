@@ -154,6 +154,86 @@ static void expands_imported_templates(void)
     nmf_program_destroy(program);
 }
 
+/* The trace of a behavior through a fixed sequence of accesses, with the
+ * name of one output written another way. */
+static char *trace_of(const char *text, size_t behavior, const char *output, const char *as)
+{
+    const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic;
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
+    REQUIRE(nmf_program_analyze(sources, 1, &program, &diagnostic) == NMF_OK);
+    const nmf_behavior_t *b = nmf_program_behavior(program, behavior);
+    REQUIRE(b && nmf_world_create(b, &world) == NMF_OK &&
+            nmf_interpreter_create(b, world, &in) == NMF_OK);
+    /* Start, the relayed pulse twice, Go alone, stop, restart, relayed. */
+    const uint32_t visits[] = {1, 8, 8, 4, 2, 1, 8 | 4};
+    for (size_t i = 0; i < sizeof(visits) / sizeof(*visits); i++) {
+        nmf_visit_result_t result;
+        REQUIRE(nmf_interpreter_visit(in, visits[i], i + 1, 16, &result) == NMF_OK);
+    }
+    size_t size;
+    const char *trace = nmf_interpreter_trace(in, &size);
+    char *out = calloc(size + 1, 1);
+    REQUIRE(out);
+    for (size_t at = 0, end = 0; at < size; at = end) {
+        const char *line = trace + at;
+        const char *newline = memchr(line, '\n', size - at);
+        end = newline ? (size_t)(newline - trace) + 1 : size;
+        size_t length = end - at, mention = strlen(output);
+        if (length > 5 + mention && !memcmp(line, "emit ", 5) &&
+            !memcmp(line + 5, output, mention) && line[5 + mention] == '\n') {
+            strcat(out, "emit ");
+            strcat(out, as);
+            strcat(out, "\n");
+        } else
+            strncat(out, line, length);
+    }
+    nmf_interpreter_destroy(in);
+    nmf_world_destroy(world);
+    nmf_program_destroy(program);
+    return out;
+}
+
+/* A behavior beside structure behaves as the same behavior in a graph of its
+ * own, wired to the structure through ports (§3.16, U2): the siblings' ports
+ * are the boundary of its accesses. */
+static void behaves_beside_structure(void)
+{
+    static const char beside[] = "script S on none {\n"
+                                 " in Start; in Stop; in Go; out Done;\n"
+                                 " lifecycle(start: Start, stop: Stop);\n"
+                                 " reg lit: bool = false;\n"
+                                 " node relay: Nop; node back: Nop;\n"
+                                 " connect Go -> relay.in[0]; connect back.out[0] -> Done;\n"
+                                 " on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }\n"
+                                 " on stopped(lifecycle.stop) { emit Done; }\n"
+                                 "}\n";
+    static const char apart[] = "script S on none {\n"
+                                " in Start; in Stop; in Go; out Done;\n"
+                                " node relay: Nop; node back: Nop;\n"
+                                " graph b {\n"
+                                "  in Start; in Stop; in Go; in Relayed; out Done; out Back;\n"
+                                "  lifecycle(start: Start, stop: Stop);\n"
+                                "  reg lit: bool = false;\n"
+                                "  on toggled(Relayed) { lit = !lit; emit Back; }\n"
+                                "  on stopped(lifecycle.stop) { emit Done; }\n"
+                                " }\n"
+                                " connect Start -> b.in[0]; connect Stop -> b.in[1];\n"
+                                " connect Go -> relay.in[0]; connect relay.out[0] -> b.in[3];\n"
+                                " connect b.out[1] -> back.in[0]; connect back.out[0] -> Done;\n"
+                                " connect b.out[0] -> Done;\n"
+                                "}\n";
+    char *one = trace_of(beside, 0, "back.in[0]", "Back");
+    char *two = trace_of(apart, 0, "Back", "Back");
+    if (strcmp(one, two))
+        fprintf(stderr, "beside:\n%s\napart:\n%s\n", one, two);
+    REQUIRE(!strcmp(one, two) && strstr(one, "emit Back") && strstr(one, "write lit = true"));
+    free(one);
+    free(two);
+}
+
 static void rejects(const char *text, nmf_status_t expected, const char *message)
 {
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
@@ -351,8 +431,10 @@ int main(int argc, char **argv)
     REQUIRE(argc == 2);
     if (!strcmp(argv[1], "syntax"))
         parses_and_formats();
-    else if (!strcmp(argv[1], "expansion"))
+    else if (!strcmp(argv[1], "expansion")) {
         expands_imported_templates();
+        behaves_beside_structure();
+    }
     else if (!strcmp(argv[1], "types"))
         checks_types_and_bounds();
     else if (!strcmp(argv[1], "effects"))

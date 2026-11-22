@@ -1,0 +1,7 @@
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    on toggled(Go) { lit = !lit; emit relay.out[0]; }
+}

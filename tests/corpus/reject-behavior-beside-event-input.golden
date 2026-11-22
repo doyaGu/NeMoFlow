@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=6fde553a2962d182aada88a3cee4187b59e055823bf0bde614cddb64de8db924 size=506
+[format]
+status=0
+text sha256=b76c5737a63fc97b8648a7580f996395aa15d79e578b704079230ba467e8f2a6 size=291
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=16 detail=E_FLOW_RTL 6:16: A handler waits on an output pulse of a node beside it, written n.out[k]
+[damage]
+cases=388 diagnostics sha256=2054e63e0c4a97a7e8d148a9baa4a5518a5cf7da63bff04dc00dbee07a190a15 size=36900

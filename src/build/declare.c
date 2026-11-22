@@ -220,8 +220,12 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
            (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL)) ||
           (a->kind == NMF_ROLE_POUT && (b->kind == NMF_ROLE_LOCAL || b->kind == NMF_ROLE_POUT))))
         return fail(c->d, "unsupported data source/destination direction");
-    /* The locals of a lowered behavior are written from more than one place. */
-    bool shared = s->roles[owner].native_rtl && b->parent == owner && b->kind == NMF_ROLE_LOCAL;
+    /* The locals of a lowered behavior are written from more than one place,
+     * all of them made by lowering. */
+    bool lowered = (a->kind == NMF_ROLE_LOCAL && a->parent == owner) ||
+                   (a->parent >= 0 && s->roles[a->parent].synthesized);
+    bool shared = s->roles[owner].native_rtl && b->parent == owner &&
+                  b->kind == NMF_ROLE_LOCAL && lowered;
     if (b->source >= 0 && !shared)
         return fail(c->d, "parameter has multiple producers or a value plus an explicit source");
     int at = from;
@@ -332,7 +336,7 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
     const nmf_catalog_t *catalog = &s->prototypes.catalog;
     /* Inside a lowered behavior a few blocks are used at other types than
      * the catalog writes them with. */
-    bool lowered = s->roles[at].parent >= 0 && s->roles[s->roles[at].parent].native_rtl;
+    bool lowered = s->roles[at].synthesized;
     size_t targets = 0, ins = 0, outs = 0, pins = 0, pouts = 0, li = 0, si = 0, total = 0;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
@@ -537,8 +541,10 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
                 if (!nmf_ast_item_children(v, &body))
                     body = (nmf_ast_items_t){0};
                 s->roles[at].prototype = proto;
-                if (node && s->roles[owner].native_rtl && v->as.node.prioritized)
+                if (node && s->roles[owner].native_rtl && v->as.node.prioritized) {
                     s->roles[at].priority = (int)v->as.node.priority;
+                    s->roles[at].synthesized = true;
+                }
                 if (proto)
                     status = native_contract(c, at, body);
                 if (status == NMF_OK)

@@ -62,10 +62,14 @@ typedef enum nmf_trigger {
 
 /* What a behavior declares, each kind a list in source order. */
 typedef enum nmf_member_kind {
-    NMF_MEMBER_INPUT,      /* input pulse ports; bit i of an access is input i */
-    NMF_MEMBER_OUTPUT,     /* output pulse ports */
+    /* The pulses an access receives, bit i of an access being input i: the
+     * graph's input pulses, then the output pulses of the nodes beside the
+     * behavior that its handlers wait on, written "n.out[0]". */
+    NMF_MEMBER_INPUT,
+    /* The pulses it sends: the graph's output pulses, then the input pulses
+     * of the nodes beside it that it emits to, written "n.in[0]". */
+    NMF_MEMBER_OUTPUT,
     NMF_MEMBER_REGISTER,
-    NMF_MEMBER_TIME_INPUT,
     NMF_MEMBER_COLUMN,     /* array columns it reads or writes */
     NMF_MEMBER_ENTITY,
     NMF_MEMBER_TIMER,
@@ -83,7 +87,7 @@ typedef struct nmf_member {
      * for the behavior's owner), by its exact name. */
     const char *object;
     const char *message;   /* What a message reaction waits for. */
-    nmf_type_t type;       /* Of a register or a time input; NMF_TYPE_INVALID otherwise. */
+    nmf_type_t type;       /* Of a register; NMF_TYPE_INVALID otherwise. */
     nmf_trigger_t trigger; /* Of a reaction. */
 } nmf_member_t;
 
@@ -93,6 +97,9 @@ typedef struct nmf_behavior_info {
     size_t handlers;   /* Reactions other than enter and exit blocks. */
     size_t statements; /* In the reactions, counting a timer's callback where it is armed. */
     int start, stop;   /* The lifecycle's inputs, or -1. */
+    /* The graph's interface, described like a block's (nmf_behavior_slot in
+     * nmf/block.h): its pulse ports and its time inputs. */
+    size_t slots[NMF_SLOT_KINDS];
 } nmf_behavior_info_t;
 
 void nmf_behavior_describe(const nmf_behavior_t *behavior, nmf_behavior_info_t *out);

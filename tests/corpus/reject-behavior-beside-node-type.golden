@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=a979951c086b383ac7ed865addab6b4d502bad4909924c247b817e30d40df81d size=743
+[format]
+status=0
+text sha256=41290437a693db5b4f2a46ee4e2e0121f851c16b8a9e1063877a60b51cbf4cda size=418
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior S inputs=4 outputs=1 registers=1 handlers=1 statements=1
+expanded sha256=41290437a693db5b4f2a46ee4e2e0121f851c16b8a9e1063877a60b51cbf4cda size=418
+[run]
+behavior S visits=12 faults=0 pulses=0 trace sha256=c0621cde75dcb542e0e9e4b1e128b381e9e353c860c38d8c2b5e375710b974e2 size=334
+[lower]
+behavior S graph sha256=79ea891ef436ef316e37c32ea5444cc5a09616b9f7780b583d82afcb3e35e30d size=14017
+[build]
+behavior S is not built: status=3 detail=E_FLOW_STRUCTURE: exact native parameter type differs from catalog
+[damage]
+cases=286 diagnostics sha256=aee6a8543b2c724a8e0b503356b69c1d5ab060dfb433ead5a9b2602733028964 size=26802

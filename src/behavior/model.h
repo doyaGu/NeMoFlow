@@ -138,16 +138,21 @@ struct nmf_action {
     } as;
 };
 
-typedef struct nmf_named {
-    nmf_text_t name;
+/* A pulse the behavior's accesses receive or send: a pulse port of its own
+ * graph, or (§3.16, U2) a pulse port of a node beside it in that graph. */
+typedef struct nmf_pulse {
+    nmf_text_t name; /* The port's name; for a sibling's port, as written: "n.out[0]". */
     nmf_span_t span;
-} nmf_named_t;
+    nmf_text_t node; /* The sibling; empty for a port of the graph. */
+    unsigned slot;   /* Which of the sibling's ports. */
+} nmf_pulse_t;
 
 typedef struct nmf_register {
     nmf_text_t name;
     nmf_span_t span;
     nmf_type_t type;
     int32_t initial[3];
+    const char *literal; /* A time input's default as a NeMoFlow literal. */
 } nmf_register_t;
 
 typedef struct nmf_column {
@@ -215,7 +220,9 @@ typedef struct nmf_state {
 struct nmf_behavior {
     nmf_arena_t arena;
     const char *name; /* Set by whoever knows the graph it was declared as. */
-    nmf_named_t *inputs, *outputs;
+    /* The graph's own pulse ports in source order, then the siblings' ports
+     * its handlers wait on or emit to, in the order they are first written. */
+    nmf_pulse_t *inputs, *outputs;
     size_t input_count, output_count;
     int start, stop; /* The lifecycle inputs, or -1. */
     nmf_register_t *time_inputs, *registers;
@@ -245,8 +252,15 @@ struct nmf_behavior {
 };
 
 /* Whether a graph's items make it a behavior: it declares a register, a
- * handler, a lifecycle or a state machine. */
+ * handler, a lifecycle or a state machine. The other declarations of such a
+ * graph are its structure, beside the behavior (§3.16, U2), except for the
+ * nodes the behavior calls, which are its own. */
 bool nmf_behavior_items(nmf_ast_items_t items);
+/* Whether a behavior's handlers call the node of that name. */
+bool nmf_behavior_calls(nmf_ast_items_t items, nmf_text_t name);
+/* Whether an item of a behavior's graph is structure beside the behavior: a
+ * node it does not call, a graph, a generator or a connection. */
+bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *);
 
 /* Check the items of one behavior graph. On failure the result is NULL and
  * `diagnostics` holds the reason, located in `source`. */

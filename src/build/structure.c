@@ -144,7 +144,7 @@ void nmf_structure_begin(nmf_structure_t *s)
     s->storage = 0;
     for (size_t i = 0; i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
-        v->present = v->native_rtl = false;
+        v->present = v->native_rtl = v->synthesized = false;
         v->id = 0;
         v->first_child = v->last_child = v->next_sibling = v->name_next = v->source = -1;
     }

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f4f02e24d6a4e87330b972c0dfb4c9e75db8d9e67bf4a4ec5c20a8088af90347 size=546
+[format]
+status=0
+text sha256=1fe5958f5d3f33f87da28fc63554afbf88a29b5a991f633eeb243811c84811df size=302
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=23 detail=E_FLOW_STATIC 6:23: 'nowhere' is not declared in this graph
+[damage]
+cases=410 diagnostics sha256=7425f6d56b28d0c61baccbde4525ed4e65e901d2f26cd258835d0a9de079ea84 size=38951

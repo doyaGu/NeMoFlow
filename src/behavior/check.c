@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { EXPRESSION_DEPTH = 32, INPUT_PORTS = 32 };
@@ -48,7 +49,9 @@ typedef struct checker {
     const nmf_source_t *source;
     bool failed;
     nmf_behavior_t *b;
-    VECTOR(nmf_named_t) inputs, outputs;
+    nmf_ast_items_t items; /* The behavior's graph. */
+    VECTOR(nmf_pulse_t) inputs, outputs;
+    VECTOR(nmf_text_t) siblings; /* The structure beside the behavior: nodes and graphs. */
     VECTOR(nmf_register_t) time_inputs, registers;
     VECTOR(nmf_column_t) columns;
     VECTOR(nmf_instance_t) instances;
@@ -79,15 +82,18 @@ static void fail(checker_t *c, nmf_span_t span, const char *format, ...)
     va_end(args);
     nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_BEHAVIOR, c->source, span, "%s", message);
 }
+static void out_of_memory(checker_t *c)
+{
+    if (!c->failed)
+        nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_MEMORY, c->source, (nmf_span_t){0},
+                             "Out of memory");
+    c->failed = true;
+}
 static void *allocate(checker_t *c, size_t size)
 {
     void *memory = nmf_arena_alloc(c->arena, size);
-    if (!memory) {
-        if (!c->failed)
-            nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_MEMORY, c->source,
-                                 (nmf_span_t){0}, "Out of memory");
-        c->failed = true;
-    }
+    if (!memory)
+        out_of_memory(c);
     return memory;
 }
 static void *reserve(checker_t *c, void *items, size_t count, size_t *capacity, size_t size)
@@ -160,6 +166,40 @@ static const char *type_text(nmf_type_t type)
     return names[type];
 }
 
+static bool calls_named(const nmf_ast_stmt_t *s, void *user)
+{
+    return s->kind == NMF_STMT_CALL && nmf_text_equal(nmf_ast_callee(s->as.call), *(nmf_text_t *)user);
+}
+bool nmf_behavior_calls(nmf_ast_items_t items, nmf_text_t name)
+{
+    /* The handlers of the graph and of its states, not those of graphs
+     * nested in it. */
+    const nmf_ast_search_t search = {.statement = calls_named, .user = &name, .shallow = true};
+    if (nmf_ast_search_items(&search, items))
+        return true;
+    for (size_t i = 0; i < items.count; i++) {
+        nmf_ast_items_t states;
+        if ((items.data[i]->kind == NMF_ITEM_FSM || items.data[i]->kind == NMF_ITEM_STATE) &&
+            nmf_ast_item_children(items.data[i], &states) && nmf_behavior_calls(states, name))
+            return true;
+    }
+    return false;
+}
+
+bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
+{
+    switch (v->kind) {
+    case NMF_ITEM_NODE:
+        return !nmf_behavior_calls(items, v->as.node.name.text);
+    case NMF_ITEM_GRAPH:
+    case NMF_ITEM_GENERATE:
+    case NMF_ITEM_CONNECT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool nmf_behavior_items(nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count; i++)
@@ -178,6 +218,7 @@ bool nmf_behavior_items(nmf_ast_items_t items)
 /* ---- What the behavior uses -------------------------------------------- */
 
 typedef struct usage {
+    nmf_ast_items_t behavior; /* The graph, for the nodes it calls. */
     bool effects, timed, time, subscriptions, edges, any, wall, entity, fsm;
 } usage_t;
 
@@ -312,7 +353,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             scan_expr(u, v->as.variable.value);
             break;
         case NMF_ITEM_NODE:
-            if (v->as.node.type.count) {
+            if (v->as.node.type.count && nmf_behavior_calls(u->behavior, v->as.node.name.text)) {
                 nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
                 u->entity |= nmf_text_is(leaf, "Translate") || nmf_text_is(leaf, "Set Position");
             }
@@ -355,13 +396,31 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
 
 /* ---- Names ------------------------------------------------------------- */
 
-static int find_named(const nmf_named_t *items, size_t count, nmf_text_t name)
+/* A pulse by name. A name written alone is a port of the graph: a sibling's
+ * port is named with brackets, which no name written alone has. */
+static int find_pulse(const nmf_pulse_t *items, size_t count, nmf_text_t name)
 {
     for (size_t i = 0; i < count; i++)
         if (nmf_text_equal(items[i].name, name))
             return (int)i;
     return -1;
 }
+static bool is_sibling(const checker_t *c, nmf_text_t name)
+{
+    for (size_t i = 0; i < c->siblings.count; i++)
+        if (nmf_text_equal(c->siblings.items[i], name))
+            return true;
+    return false;
+}
+/* n.out[k] or n.in[k] as elaboration leaves it: a name and one port. */
+static const nmf_ast_postfix_t *port_of(const nmf_ast_expr_t *e)
+{
+    return e && e->kind == NMF_EXPR_PATH && e->as.path.count == 1 &&
+                   e->as.path.postfix[0].kind == NMF_POSTFIX_PORT
+               ? &e->as.path.postfix[0]
+               : NULL;
+}
+static int sibling_pulse(checker_t *, const nmf_ast_expr_t *, bool input);
 static int find_register(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->registers.count; i++)
@@ -402,8 +461,10 @@ static int find_local(const checker_t *c, nmf_text_t name)
 static bool declared(const checker_t *c, nmf_text_t name)
 {
     if (find_time_input(c, name) >= 0 || find_register(c, name) >= 0 ||
-        find_named(c->inputs.items, c->inputs.count, name) >= 0 ||
-        find_named(c->outputs.items, c->outputs.count, name) >= 0 || find_instance(c, name) >= 0)
+        find_pulse(c->inputs.items, c->inputs.count, name) >= 0 ||
+        find_pulse(c->outputs.items, c->outputs.count, name) >= 0 || find_instance(c, name) >= 0)
+        return true;
+    if (is_sibling(c, name))
         return true;
     for (size_t i = 0; i < c->entities.count; i++)
         if (nmf_text_equal(c->entities.items[i].name, name))
@@ -1233,13 +1294,15 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             break;
         case NMF_STMT_EMIT: {
             a->kind = NMF_ACTION_EMIT;
-            int output = bare(s->as.emit) ? find_named(c->outputs.items, c->outputs.count,
+            int output = bare(s->as.emit) ? find_pulse(c->outputs.items, c->outputs.count,
                                                        s->as.emit->as.path.name.text)
-                                          : -1;
+                         : port_of(s->as.emit) && !c->exiting ? sibling_pulse(c, s->as.emit, false)
+                                                              : -1;
             if (c->exiting)
                 fail(c, s->span, "An exit block cannot emit");
             else if (output < 0)
-                fail(c, s->as.emit->span, "emit takes an output pulse of this behavior");
+                fail(c, s->as.emit->span,
+                     "emit takes an output pulse of this behavior or n.in[k] of a node beside it");
             else
                 a->as.output = (unsigned)output;
             break;
@@ -1263,6 +1326,56 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
 }
 
 /* ---- Events ------------------------------------------------------------ */
+
+/* A pulse port of a node beside the behavior, written n.out[k] for an event
+ * and n.in[k] for an emit: its place among the inputs or the outputs, added
+ * where it is first written; -1 after a diagnostic. */
+static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
+{
+    const nmf_ast_postfix_t *port = port_of(e);
+    const char *lane = input ? "out" : "in";
+    int32_t slot = -1;
+    if (!port || !is_sibling(c, e->as.path.name.text) ||
+        !nmf_text_is(port->as.port.lane.text, lane) ||
+        literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0) {
+        fail(c, e->span,
+             input ? "A handler waits on an output pulse of a node beside it, written n.out[k]"
+                   : "emit sends to an input pulse of a node beside it, written n.in[k]");
+        return -1;
+    }
+    nmf_text_t node = e->as.path.name.text;
+    const nmf_pulse_t *pulses = input ? c->inputs.items : c->outputs.items;
+    size_t count = input ? c->inputs.count : c->outputs.count;
+    for (size_t i = 0; i < count; i++)
+        if (pulses[i].node.size && nmf_text_equal(pulses[i].node, node) &&
+            pulses[i].slot == (unsigned)slot)
+            return (int)i;
+    if (input && count == INPUT_PORTS) {
+        fail(c, e->span, "A behavior has at most %d input pulses", INPUT_PORTS);
+        return -1;
+    }
+    nmf_buffer_t text = {0};
+    nmf_printf(&text, "%s.%s[%d]", node.data, lane, (int)slot);
+    nmf_text_t name = text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
+    free(text.data);
+    if (!name.data) {
+        out_of_memory(c);
+        return -1;
+    }
+    nmf_pulse_t pulse = {name, e->span, node, (unsigned)slot};
+    if (input)
+        PUSH(c, c->inputs, pulse);
+    else
+        PUSH(c, c->outputs, pulse);
+    return c->failed ? -1 : (int)count;
+}
+/* An input pulse: a port of the graph by name, or a sibling's output. */
+static int input_pulse(checker_t *c, const nmf_ast_expr_t *e)
+{
+    if (bare(e))
+        return find_pulse(c->inputs.items, c->inputs.count, e->as.path.name.text);
+    return port_of(e) ? sibling_pulse(c, e, true) : -1;
+}
 
 static nmf_trigger_t edge_trigger(const nmf_ast_expr_t *event)
 {
@@ -1315,9 +1428,9 @@ static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *e
     if (any || all) {
         for (size_t i = 0; i < args.count; i++) {
             const nmf_ast_expr_t *arg = args.items[i].key ? NULL : args.items[i].value;
-            int slot = bare(arg) ? find_named(c->inputs.items, c->inputs.count,
-                                              arg->as.path.name.text)
-                                 : -1;
+            int slot = input_pulse(c, arg);
+            if (c->failed)
+                return;
             if (slot < 0 || slot == c->b->start || slot == c->b->stop ||
                 (out->inputs & (UINT32_C(1) << slot))) {
                 fail(c, args.items[i].value->span,
@@ -1362,7 +1475,7 @@ static bool object_selector(const nmf_ast_expr_t *e)
 static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_t *out)
 {
     if (bare(event)) {
-        int input = find_named(c->inputs.items, c->inputs.count, event->as.path.name.text);
+        int input = find_pulse(c->inputs.items, c->inputs.count, event->as.path.name.text);
         /* In an event, frame is always the per-frame event. */
         if (frame_event(event)) {
             if (input >= 0) {
@@ -1376,6 +1489,12 @@ static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_
             return false;
         out->trigger = NMF_TRIGGER_PULSE;
         out->inputs = UINT32_C(1) << input;
+        return true;
+    }
+    if (port_of(event)) {
+        int input = sibling_pulse(c, event, true);
+        out->trigger = NMF_TRIGGER_PULSE;
+        out->inputs = input < 0 ? 0 : UINT32_C(1) << input;
         return true;
     }
     if (c->b->start >= 0 && event && event->kind == NMF_EXPR_PATH && event->as.path.count == 1 &&
@@ -1525,7 +1644,7 @@ static void check_state(checker_t *c, unsigned owner)
         if (composite_event(event))
             composite(c, &reaction, event);
         else if (frame_event(event)) {
-            if (find_named(c->inputs.items, c->inputs.count, event->as.path.name.text) >= 0)
+            if (find_pulse(c->inputs.items, c->inputs.count, event->as.path.name.text) >= 0)
                 fail(c, event->span, "frame is the per-frame event here; rename the input pulse");
             if (has_frame)
                 fail(c, event->span, "A state has at most one frame handler");
@@ -1543,8 +1662,19 @@ static void check_state(checker_t *c, unsigned owner)
     }
 }
 
-static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
-                    const nmf_ast_item_t **lifecycle)
+/* A node or graph beside the behavior: its structure, which the behavior
+ * reaches only through ports. */
+static void sibling(checker_t *c, const nmf_ast_item_t *v)
+{
+    const nmf_ast_name_t *name = nmf_ast_item_name(v);
+    if (declared(c, name->text)) {
+        fail(c, name->span, "'%s' is already declared", name->text.data);
+        return;
+    }
+    PUSH(c, c->siblings, name->text);
+}
+
+static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t **lifecycle)
 {
     int32_t words[3] = {0};
     nmf_text_t text;
@@ -1571,7 +1701,16 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
                 fail(c, v->span, "A time input has a unique name and a time literal as its default");
                 return;
             }
-            nmf_register_t entry = {name.text, name.span, NMF_TYPE_TIME, {words[0]}};
+            nmf_buffer_t text = {0};
+            nmf_ast_write_expr(&text, v->as.port.value);
+            nmf_text_t written =
+                text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
+            free(text.data);
+            if (!written.data) {
+                out_of_memory(c);
+                return;
+            }
+            nmf_register_t entry = {name.text, name.span, NMF_TYPE_TIME, {words[0]}, written.data};
             PUSH(c, c->time_inputs, entry);
             return;
         }
@@ -1585,7 +1724,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
             fail(c, v->span, "A behavior has at most %d input pulses", INPUT_PORTS);
             return;
         }
-        nmf_named_t port = {name.text, name.span};
+        nmf_pulse_t port = {.name = name.text, .span = name.span};
         if (input)
             PUSH(c, c->inputs, port);
         else
@@ -1603,7 +1742,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
                              "a literal of that type as its initial value");
             return;
         }
-        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}};
+        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}, NULL};
         PUSH(c, c->registers, entry);
         return;
     }
@@ -1647,7 +1786,16 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
         }
         return;
     }
+    case NMF_ITEM_GRAPH:
+        sibling(c, v);
+        return;
+    case NMF_ITEM_CONNECT:
+        return; /* Checked once every name is known. */
     case NMF_ITEM_NODE: {
+        if (!nmf_behavior_calls(c->items, v->as.node.name.text)) {
+            sibling(c, v);
+            return;
+        }
         nmf_ast_type_name_t type = v->as.node.type;
         nmf_text_t leaf = type.count ? type.segments[type.count - 1].text : (nmf_text_t){0};
         bool native = type.count == 1 ||
@@ -1656,13 +1804,11 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
                                     nmf_text_is(leaf, "Translate")      ? NMF_INSTANCE_TRANSLATE
                                     : nmf_text_is(leaf, "Set Position") ? NMF_INSTANCE_SET_POSITION
                                                                   : NMF_INSTANCE_NOP};
-        /* An instance exists to be called, and only these prototypes have a
-         * verified synchronous protocol. */
-        if (!uses->effects || !native ||
-            (instance.kind == NMF_INSTANCE_NOP && !nmf_text_is(leaf, "Nop")) || v->as.node.exact ||
-            v->as.node.has_arguments || declared(c, instance.name)) {
-            fail(c, v->span, "A behavior can declare Nop, Translate and \"Set Position\" nodes "
-                             "that it calls; wire other nodes in a separate structural graph");
+        /* Only these prototypes have a verified synchronous protocol. */
+        if (!native || (instance.kind == NMF_INSTANCE_NOP && !nmf_text_is(leaf, "Nop")) ||
+            v->as.node.exact || v->as.node.has_arguments || declared(c, instance.name)) {
+            fail(c, v->span, "A node the behavior calls is a Nop, Translate or \"Set Position\" "
+                             "node declared once, without a body or arguments");
             return;
         }
         PUSH(c, c->instances, instance);
@@ -1685,6 +1831,33 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
     }
 }
 
+/* A connection beside the behavior. A register is a local of the graph and
+ * may feed a parameter of a sibling; only handlers write it, and the nodes
+ * the behavior calls are its own. */
+static void connection(checker_t *c, const nmf_ast_item_t *v)
+{
+    const nmf_ast_expr_t *from = v->as.connect.from, *to = v->as.connect.to;
+    const nmf_ast_expr_t *ends[] = {from, to};
+    for (size_t i = 0; i < 2; i++)
+        if (ends[i] && ends[i]->kind == NMF_EXPR_PATH &&
+            find_instance(c, ends[i]->as.path.name.text) >= 0) {
+            fail(c, ends[i]->span, "Node '%s' is called by the behavior and is not wired",
+                 ends[i]->as.path.name.text.data);
+            return;
+        }
+    if (bare(to) && find_register(c, to->as.path.name.text) >= 0) {
+        fail(c, to->span, "Only the handlers write register '%s'", to->as.path.name.text.data);
+        return;
+    }
+    const nmf_ast_postfix_t *port = port_of(to);
+    if (bare(from) && find_register(c, from->as.path.name.text) >= 0 &&
+        !(port && nmf_text_is(port->as.port.lane.text, "pin") &&
+          is_sibling(c, to->as.path.name.text)))
+        fail(c, to ? to->span : v->span,
+             "Register '%s' feeds a parameter of a node beside the behavior, written n.pin[k]",
+             from->as.path.name.text.data);
+}
+
 static void module_handler(checker_t *c, const nmf_ast_item_t *v)
 {
     nmf_ast_name_t name = v->as.handler.name;
@@ -1692,8 +1865,9 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     nmf_reaction_t reaction = {.name = name.text, .span = v->span, .entity = -1};
     bool composed = composite_event(event);
     if (!composed && !plain_event(c, event, &reaction)) {
-        fail(c, event->span, "Handler '%s' needs an input pulse, frame, lifecycle.start, "
-                             "lifecycle.stop or an event such as message(...)", name.text.data);
+        fail(c, event->span, "Handler '%s' needs an input pulse, an output of a node beside it, "
+                             "frame, lifecycle.start, lifecycle.stop or an event such as "
+                             "message(...)", name.text.data);
         return;
     }
     bool duplicate = declared(c, name.text), taken = false;
@@ -1730,19 +1904,23 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
         return NULL;
     }
     b->start = b->stop = -1;
-    checker_t c = {.arena = &arena, .diagnostics = diagnostics, .source = source, .b = b};
+    checker_t c = {
+        .arena = &arena, .diagnostics = diagnostics, .source = source, .b = b, .items = items};
     nmf_span_t whole = items.count ? items.data[0]->span : (nmf_span_t){0};
-    usage_t uses = {0};
+    usage_t uses = {.behavior = items};
     scan_items(&uses, items, true);
     uses.time |= uses.entity;
     uses.timed |= uses.fsm || uses.subscriptions || uses.edges || uses.any || uses.wall || uses.time;
 
     const nmf_ast_item_t *lifecycle = NULL;
     for (size_t i = 0; i < items.count && !c.failed; i++)
-        declare(&c, items.data[i], &uses, &lifecycle);
+        declare(&c, items.data[i], &lifecycle);
+    for (size_t i = 0; i < items.count && !c.failed; i++)
+        if (items.data[i]->kind == NMF_ITEM_CONNECT)
+            connection(&c, items.data[i]);
     if (!c.failed && lifecycle) {
-        b->start = find_named(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.start.text);
-        b->stop = find_named(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.stop.text);
+        b->start = find_pulse(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.start.text);
+        b->stop = find_pulse(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.stop.text);
         if (b->start < 0 || b->stop < 0 || b->start == b->stop)
             fail(&c, lifecycle->span, "A lifecycle names two different input pulses as start and stop");
     } else if (!c.failed && (c.registers.count || uses.timed))

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=92110817d21d73e46a9e608a43c8e4895390f43b210ca7414d7feddb8a3662e6 size=566
+[format]
+status=0
+text sha256=cb48b08c94baa27bd2e5742db65ea5df82b85fd4506375a078f1c141840d8ffa size=314
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=20 detail=E_FLOW_RTL 6:20: Register 'lit' feeds a parameter of a node beside the behavior, written n.pin[k]
+[damage]
+cases=434 diagnostics sha256=a49b409492bf4f8948f594dfaad80ed4880abd27c43beef2b1edadadc2f26aa5 size=41339

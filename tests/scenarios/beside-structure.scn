@@ -1,0 +1,14 @@
+# Go reaches the behavior through a Nop beside it; what it emits leaves through another.
+visit 1 0 Start
+expect emits
+visit 2 0 Go relay.out[0]
+expect emits back.in[0]
+expect reg lit 1
+visit 3 0 Go relay.out[0]
+expect emits back.in[0]
+expect reg lit 0
+visit 4 0 Stop
+expect emits Done
+visit 5 0 Start Go relay.out[0]
+expect emits back.in[0]
+expect reg lit 1

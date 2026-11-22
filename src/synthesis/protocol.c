@@ -757,7 +757,7 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
                                           acknowledge, observed, true));
     }
     for (size_t i = 0; i < b->input_count; i++)
-        nmf_graph_link(g, nmf_named(b->inputs[i].name.data),
+        nmf_graph_link(g, nmf_native_pulse(&b->inputs[i], true),
                         nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes), nmf_named(pending[i]),
                                         "latch", (unsigned)i, batch, true));
     if (n->fsm.fail.name)
@@ -765,6 +765,12 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
 }
 
 /* ---- The graph --------------------------------------------------------- */
+
+nmf_pin_t nmf_native_pulse(const nmf_pulse_t *p, bool input)
+{
+    return p->node.size ? nmf_pin(p->node.data, input ? "out" : "in", p->slot)
+                        : nmf_named(p->name.data);
+}
 
 static bool prepare(nmf_native_t *n)
 {
@@ -836,10 +842,13 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
     nmf_graph_t *g = &n.graph;
     bool ok = prepare(&n);
     if (ok) {
+        /* The graph's own ports; the siblings' are declared beside it. */
         for (size_t i = 0; i < b->input_count; i++)
-            nmf_graph_port(g, NMF_PORT_IN, b->inputs[i].name.data);
+            if (!b->inputs[i].node.size)
+                nmf_graph_port(g, NMF_PORT_IN, b->inputs[i].name.data);
         for (size_t i = 0; i < b->output_count; i++)
-            nmf_graph_port(g, NMF_PORT_OUT, b->outputs[i].name.data);
+            if (!b->outputs[i].node.size)
+                nmf_graph_port(g, NMF_PORT_OUT, b->outputs[i].name.data);
         g->no = nmf_graph_local(g, "$flow.false", NMF_TYPE_BOOL, 0);
         g->yes = nmf_graph_local(g, "$flow.true", NMF_TYPE_BOOL, 1);
         for (size_t i = 0; i < b->register_count; i++)

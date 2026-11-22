@@ -28,6 +28,14 @@ static const char penalty[] =
     " on probe(Probe) { let _ = read(Energy[3].\"Bonus Points\"); emit Done; }\n"
     "}\n";
 
+static const char beside[] = "script Beside on none {\n"
+                             " in Start; in Stop; in Go; out Done;\n"
+                             " lifecycle(start: Start, stop: Stop);\n"
+                             " reg lit: bool = false;\n"
+                             " node relay: Nop; node back: Nop;\n"
+                             " connect Go -> relay.in[0]; connect back.out[0] -> Done;\n"
+                             " on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }\n"
+                             "}\n";
 static const char shaker[] =
     "extern object trap: Entity3D = object(\"Trap_01\");\n"
     "script Shaker on none {\n"
@@ -96,11 +104,33 @@ static void members(void)
     b = nmf_program_behavior(program, 0);
     CHECK(nmf_behavior_member(b, NMF_MEMBER_ENTITY, 0, &m) && !strcmp(m.name, "trap") &&
           !strcmp(m.object, "Trap_01"));
-    CHECK(nmf_behavior_member(b, NMF_MEMBER_TIME_INPUT, 0, &m) && !strcmp(m.name, "ShakeTime") &&
-          m.type == NMF_TYPE_TIME);
+    /* A time input is part of the graph's interface, a slot like a block's. */
+    nmf_block_slot_t slot;
+    nmf_behavior_info_t shaking;
+    nmf_behavior_describe(b, &shaking);
+    CHECK(shaking.slots[NMF_SLOT_IN] == 1 && shaking.slots[NMF_SLOT_PULSE_OUT] == 1 &&
+          nmf_behavior_slot(b, NMF_SLOT_IN, 0, &slot) && !strcmp(slot.name, "ShakeTime") &&
+          !strcmp(slot.type, "time") && slot.value && !strcmp(slot.value, "1500ms") &&
+          !nmf_behavior_slot(b, NMF_SLOT_IN, 1, &slot));
+    CHECK(nmf_behavior_slot(b, NMF_SLOT_PULSE_OUT, 0, &slot) && !strcmp(slot.name, "Done") &&
+          !slot.type && !nmf_behavior_slot(b, NMF_SLOT_OUT, 0, &slot));
     CHECK(nmf_behavior_member(b, NMF_MEMBER_REGISTER, 0, &m) && m.type == NMF_TYPE_VEC3);
     CHECK(nmf_behavior_member(b, NMF_MEMBER_OUTPUT, 0, &m) && !strcmp(m.name, "Done") &&
           m.type == NMF_TYPE_INVALID);
+    nmf_program_destroy(program);
+
+    /* A behavior beside structure: its accesses also receive and send the
+     * ports of its siblings, which are not slots of its graph. */
+    program = analyze(beside);
+    b = nmf_program_behavior(program, 0);
+    nmf_behavior_info_t mixed;
+    nmf_behavior_describe(b, &mixed);
+    CHECK(mixed.members[NMF_MEMBER_INPUT] == 4 && mixed.members[NMF_MEMBER_OUTPUT] == 2 &&
+          mixed.slots[NMF_SLOT_PULSE_IN] == 3 && mixed.slots[NMF_SLOT_PULSE_OUT] == 1);
+    CHECK(nmf_behavior_member(b, NMF_MEMBER_INPUT, 3, &m) && !strcmp(m.name, "relay.out[0]"));
+    CHECK(nmf_behavior_member(b, NMF_MEMBER_OUTPUT, 1, &m) && !strcmp(m.name, "back.in[0]"));
+    CHECK(nmf_behavior_slot(b, NMF_SLOT_PULSE_IN, 2, &slot) && !strcmp(slot.name, "Go") &&
+          !nmf_behavior_slot(b, NMF_SLOT_PULSE_IN, 3, &slot));
     nmf_program_destroy(program);
 
     program = analyze(witness);

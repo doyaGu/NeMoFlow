@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=ef5a0add6c212a863ffc9bc580b8fbf8cf2bad38d1c2532783ca99bfb0365db9 size=479
+[format]
+status=0
+text sha256=34f698a62361958df3b9dea36cb7af1bc1122f853d52bb4caf1b8d7d10fce88b size=280
+stable=1
+faithful=1
+[analyze]
+status=3 line=5 column=10 detail=E_FLOW_STATIC 5:10: 'lit' is declared twice in this graph
+[damage]
+cases=366 diagnostics sha256=a7121bf3bc6e2715c3f393c8eed2e953437c48899563d157b07efe114257d142 size=34852

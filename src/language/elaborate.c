@@ -655,8 +655,18 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
 static nmf_ast_block_t rewrite(elaboration_t *, nmf_static_scope_t *, symbols_t *,
                                 nmf_ast_block_t, const nmf_ast_expr_t *to);
 
-/* Inside a replacement, emitting to the replaced edge's destination means
- * leaving the region through its Done port. */
+/* The port of a node beside a behavior, written n.out[k] or n.in[k]. */
+static bool sibling_port(const nmf_ast_expr_t *v)
+{
+    return v && v->kind == NMF_EXPR_PATH && v->as.path.count &&
+           v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_PORT;
+}
+
+/* The statements of a body with what they emit to resolved. Inside a
+ * replacement (`to` set), emitting to the replaced edge's destination means
+ * leaving the region through its Done port. In a behavior (`to` NULL), an
+ * emit to the port of a node beside it names that port like any end of a
+ * connection. */
 static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *env,
                                           symbols_t *syms, const nmf_ast_stmt_t *s,
                                           const nmf_ast_expr_t *to)
@@ -667,6 +677,12 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
     *out = *s;
     switch (s->kind) {
     case NMF_STMT_EMIT: {
+        if (!to) {
+            if (sibling_port(s->as.emit) &&
+                !(out->as.emit = endpoint(e, env, syms, s->as.emit)))
+                return NULL;
+            break;
+        }
         const nmf_ast_expr_t *target = endpoint(e, env, syms, s->as.emit);
         if (!target)
             return NULL;
@@ -1000,7 +1016,94 @@ static bool region_name(elaboration_t *e, bool overlay, nmf_ast_name_t name)
     return false;
 }
 
-/* `env` is the items' own scope of compile-time values, empty so far. */
+/* ---- Behaviors beside structure (§3.16, U2) ---------------------------- */
+
+static bool has_structure(nmf_ast_items_t behavior)
+{
+    for (size_t i = 0; i < behavior.count; i++)
+        if (nmf_behavior_beside(behavior, behavior.data[i]))
+            return true;
+    return false;
+}
+
+/* A node a behavior calls keeps its name; a block of the same name would
+ * make it ambiguous. */
+static bool called_node(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    if (v->as.node.type.count != 1)
+        return true;
+    nmf_ast_name_t leaf = v->as.node.type.segments[0];
+    const nmf_block_t *block = nmf_blocks_resolve(&e->blocks, e->active->scope, v->as.node.type);
+    if (block && !block->info.external && native_named(e, leaf.text)) {
+        fail(e, leaf.span, "'%s' is both a block and a native prototype; write virtools.%s for "
+                           "the native one",
+             leaf.text.data, leaf.text.data);
+        return false;
+    }
+    return true;
+}
+
+/* A handler's event with the ports of nodes beside the behavior resolved:
+ * n.out[k] alone, or among the arguments of any(...) and all(...). */
+static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
+                                const nmf_ast_expr_t *v)
+{
+    if (sibling_port(v))
+        return endpoint(e, env, syms, v);
+    nmf_text_t callee = nmf_ast_callee(v);
+    if (!nmf_text_is(callee, "any") && !nmf_text_is(callee, "all"))
+        return (nmf_ast_expr_t *)v;
+    nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
+    nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
+    nmf_ast_postfix_t *steps =
+        out ? nmf_static_alloc(&e->st, v->as.path.count * sizeof(*steps)) : NULL;
+    nmf_ast_argument_t *items =
+        steps ? nmf_static_alloc(&e->st, (args.count + 1) * sizeof(*items)) : NULL;
+    if (!items)
+        return NULL;
+    *out = *v;
+    memcpy(steps, v->as.path.postfix, v->as.path.count * sizeof(*steps));
+    for (size_t i = 0; i < args.count && !e->st.failed; i++) {
+        items[i] = args.items[i];
+        if (sibling_port(args.items[i].value))
+            items[i].value = endpoint(e, env, syms, args.items[i].value);
+    }
+    steps[0].as.call.items = items;
+    out->as.path.postfix = steps;
+    return e->st.failed ? NULL : out;
+}
+
+/* A handler, a state machine, or what a state holds, with the ports of the
+ * nodes beside the behavior that it waits on or emits to resolved. */
+static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
+                                     const nmf_ast_item_t *v)
+{
+    nmf_ast_item_t *o = clone(e, v);
+    nmf_ast_items_t children;
+    if (!o)
+        return NULL;
+    if (v->kind == NMF_ITEM_HANDLER) {
+        o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
+        o->as.handler.body = rewrite(e, env, syms, v->as.handler.body, NULL);
+    } else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
+        o->as.body = rewrite(e, env, syms, v->as.body, NULL);
+    else if ((v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) &&
+             nmf_ast_item_children(v, &children)) {
+        nmf_ast_item_t **items = nmf_static_alloc(&e->st, (children.count + 1) * sizeof(*items));
+        for (size_t i = 0; items && i < children.count && !e->st.failed; i++)
+            items[i] = behavior_item(e, env, syms, children.data[i]);
+        nmf_ast_items_t mapped = {items, children.count};
+        if (v->kind == NMF_ITEM_FSM)
+            o->as.fsm.items = mapped;
+        else
+            o->as.graph.items = mapped;
+    }
+    return e->st.failed ? NULL : o;
+}
+
+/* `env` is the items' own scope of compile-time values, empty so far. A
+ * behavior's graph that holds structure beside the behavior is expanded
+ * like any graph, with what belongs to the behavior kept as written. */
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
                          unsigned depth, bool overlay)
@@ -1010,31 +1113,25 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
-    if (nmf_behavior_items(input)) {
+    bool behavior = nmf_behavior_items(input);
+    if (behavior) {
         if (overlay) {
             fail(e, input.data[0]->span,
                  "Registers and handlers belong in a graph of the overlay, not at its top level");
             return;
         }
         dependencies(e, parent, input, NULL, output);
+    }
+    if (behavior && !has_structure(input)) {
+        /* A behavior alone, kept as written. */
         for (size_t i = 0; i < input.count && !e->st.failed; i++) {
             const nmf_ast_item_t *v = input.data[i];
             if (!nmf_static_charge(&e->st, v->span))
                 return;
             if (v->kind == NMF_ITEM_BLOCK)
                 continue; /* A definition is not part of the graph it is written in. */
-            if (v->kind == NMF_ITEM_NODE && v->as.node.type.count == 1) {
-                nmf_ast_name_t leaf = v->as.node.type.segments[0];
-                const nmf_block_t *block =
-                    nmf_blocks_resolve(&e->blocks, e->active->scope, v->as.node.type);
-                if (block && !block->info.external && native_named(e, leaf.text)) {
-                    fail(e, leaf.span, "'%s' is both a block and a native prototype; write "
-                                       "virtools.%s for the native one", leaf.text.data,
-                         leaf.text.data);
-                    return;
-                }
-            }
-            append(e, output, v);
+            if (v->kind != NMF_ITEM_NODE || called_node(e, v))
+                append(e, output, v);
         }
         return;
     }
@@ -1049,6 +1146,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_BLOCK)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
+        if (!name && behavior && v->kind == NMF_ITEM_LIFECYCLE)
+            continue;
         if (!name) {
             fail(e, v->span, "enter and exit belong inside a state");
             return;
@@ -1074,6 +1173,16 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         if (!nmf_static_charge(&e->st, v->span))
             return;
         nmf_ast_item_t *o;
+        if (behavior && v->kind != NMF_ITEM_BLOCK && !nmf_behavior_beside(input, v)) {
+            if (v->kind == NMF_ITEM_CONST)
+                nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
+                                 v->as.variable.name.span);
+            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM)
+                append(e, output, behavior_item(e, env, &syms, v));
+            else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
+                append(e, output, v);
+            continue;
+        }
         switch (v->kind) {
         case NMF_ITEM_CONST:
             /* Evaluated here so that an unused constant is still checked. */

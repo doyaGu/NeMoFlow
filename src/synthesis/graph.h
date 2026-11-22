@@ -127,6 +127,10 @@ bool nmf_native_transfers(nmf_native_t *, int entry);
 
 /* ---- protocol.c -------------------------------------------------------- */
 
+/* Where a pulse of the behavior arrives or goes: a port of the graph, or the
+ * port of a node beside the behavior in that graph. */
+nmf_pin_t nmf_native_pulse(const nmf_pulse_t *, bool input);
+
 /* Start (`arm`) or stop the wait of a scope; nothing for a scope without one. */
 nmf_pin_t nmf_native_wait(nmf_native_t *, unsigned owner, bool arm, nmf_pin_t next);
 /* Forget which inputs of a join have arrived. */

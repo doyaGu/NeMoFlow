@@ -1,0 +1,11 @@
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    connect Go -> relay.in[0];
+    fsm Mode(initial: Off) {
+        state Off { on up(relay.out[0]) { goto On; } }
+        state On { enter { lit = true; emit relay.in[0]; } on down(Go) { goto Off; } }
+    }
+}

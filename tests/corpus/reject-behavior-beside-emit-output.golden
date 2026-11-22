@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=7e3575532b52f2e671911551ea038a3958ffa3e0677a8be2da437e7a696405af size=546
+[format]
+status=0
+text sha256=54d5630b045850b20f6a9c40f1fc56bd04c2063f904db6ebea9c3fcfcb62ac52 size=309
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=39 detail=E_FLOW_RTL 6:39: emit sends to an input pulse of a node beside it, written n.in[k]
+[damage]
+cases=408 diagnostics sha256=7b48b0098eac91d4215a4d4b6a067dc57f19531219217813e1ad86c812f8164b size=38817

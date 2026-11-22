@@ -354,7 +354,7 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
                                  at(r, s->otherwise), false);
     case NMF_STEP_EMIT:
         return nmf_block_fork(g, "emit", s->as.output, at(r, s->next),
-                               nmf_named(b->outputs[s->as.output].name.data));
+                               nmf_native_pulse(&b->outputs[s->as.output], false));
     case NMF_STEP_SUBSCRIBE: {
         unsigned reaction = s->as.subscribe.reaction;
         const nmf_reaction_t *subscriber = &b->reactions[reaction];

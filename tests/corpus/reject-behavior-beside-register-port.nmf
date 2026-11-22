@@ -1,0 +1,8 @@
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    connect lit -> relay.in[0];
+    on toggled(Go) { lit = !lit; }
+}

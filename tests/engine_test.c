@@ -33,6 +33,15 @@
  * And when the interpreter has a timer running or a frame to handle, the
  * graph must be visited in the frame even if nothing arrives.
  *
+ * A behavior beside structure (§3.16, U2) is driven the same way through
+ * its graph's own inputs; its siblings pulse what they do. It is watched at
+ * its boundary instead, on nodes the lowering names: a latch of a sibling's
+ * output is an arrival, a fork that emits is an output (to a sibling or to
+ * the graph's output, which the structure may also reach), and every
+ * execution of the batch entry is one access. A sibling's pulse arrives
+ * while the graph runs and opens an access of its own, so one execution of
+ * the graph may hold several.
+ *
  * The frame numbers and `expect` lines of a scenario are not used: they
  * belong to the access sequence the scenario wrote down, which the engine
  * does not follow when it groups pulses differently. */
@@ -70,16 +79,44 @@ typedef struct event {
     nmo_object_id_t object;
 } event_t;
 
+/* A node the lowering made that tells what a behavior beside structure
+ * does: the latch of input `index`, a fork that emits output `index`, or
+ * where every access begins. */
+typedef enum mark_kind { LATCH, FORK, BATCH } mark_kind_t;
+typedef struct mark {
+    nmo_object_id_t node;
+    mark_kind_t kind;
+    unsigned index;
+} mark_t;
+
 typedef struct run {
     const nmf_behavior_t *b;
     nmo_engine_t *engine;
     nmo_object_id_t harness, unit, driver_graph, *drivers, *sinks;
     uint32_t pulses; /* Inputs to pulse in the frame being stepped. */
     bool entered;    /* Something inside the compiled graph ran since it last executed. */
+    /* A behavior beside structure is watched at its boundary: what its
+     * latches take in from its siblings, what its forks emit, to its
+     * siblings and to its graph's outputs (which the structure may reach
+     * too), and where each access begins. A sibling's pulse arrives while
+     * the graph runs and opens an access of its own, so one execution of
+     * the graph may hold several. */
+    bool beside;
+    mark_t *marks;
+    size_t mark_count;
     event_t *events;
     size_t count, capacity;
     bool failed;
 } run_t;
+
+/* The graph's own pulse ports, which come before the siblings' (§3.16, U2). */
+static size_t own_ports(const nmf_pulse_t *pulses, size_t count)
+{
+    size_t own = 0;
+    while (own < count && !pulses[own].node.size)
+        own++;
+    return own;
+}
 
 static void record(run_t *r, event_kind_t kind, size_t index, nmo_object_id_t object)
 {
@@ -120,7 +157,8 @@ static void observe(const nmo_engine_event_t *event, void *user)
     if (event->kind != NMO_ENGINE_EVENT_EXECUTE)
         return;
     if (event->behavior_id == r->unit) {
-        record(r, VISITED, r->entered, 0);
+        if (!r->beside)
+            record(r, VISITED, r->entered, 0);
         r->entered = false;
         return;
     }
@@ -131,8 +169,16 @@ static void observe(const nmo_engine_event_t *event, void *user)
             return;
     for (size_t i = 0; i < r->b->output_count; i++)
         if (event->behavior_id == r->sinks[i]) {
-            record(r, EMITTED, i, 0);
+            if (!r->beside)
+                record(r, EMITTED, i, 0);
             return;
+        }
+    for (size_t i = 0; i < r->mark_count; i++)
+        if (event->behavior_id == r->marks[i].node) {
+            const event_kind_t kinds[] = {[LATCH] = PULSED, [FORK] = EMITTED, [BATCH] = VISITED};
+            record(r, kinds[r->marks[i].kind], r->marks[i].kind == BATCH ? 1 : r->marks[i].index,
+                   0);
+            break;
         }
     /* Every other behavior of the file is part of the compiled graph. */
     r->entered = true;
@@ -160,9 +206,11 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
     /* The drivers share a graph of their own, so every pulse of a frame has
      * left it before the unit runs: the pulses of one visit reach the unit in
      * one execution. */
-    if (b->input_count) {
+    size_t inputs = own_ports(b->inputs, b->input_count);
+    size_t outputs = own_ports(b->outputs, b->output_count);
+    if (inputs) {
         nmf_printf(&out, "block FlowDrivers {\n in Go;\n");
-        for (size_t i = 0; i < b->input_count; i++)
+        for (size_t i = 0; i < inputs; i++)
             nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n"
                               " connect Go -> drive_%zu.in[1];\n"
                               " connect drive_%zu.out[1] -> Pulse%zu;\n",
@@ -171,12 +219,12 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
     }
     nmf_printf(&out, "script Harness on none {\n in Go;\n"
                       " node unit: FlowUnit;\n");
-    if (b->input_count)
+    if (inputs)
         nmf_printf(&out, " node drivers: FlowDrivers;\n connect Go -> drivers.in[\"Go\"];\n");
-    for (size_t i = 0; i < b->input_count; i++)
+    for (size_t i = 0; i < inputs; i++)
         nmf_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
                     b->inputs[i].name.data);
-    for (size_t i = 0; i < b->output_count; i++)
+    for (size_t i = 0; i < outputs; i++)
         nmf_printf(&out, " node sink_%zu: Nop;\n connect unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                     b->outputs[i].name.data, i);
     nmf_printf(&out, "}\n");
@@ -282,7 +330,9 @@ static char *invented(const nmf_behavior_t *b, const char *stem, const char *see
         state = (state ^ (unsigned char)*p) * UINT64_C(0x100000001B3);
     for (const char *p = seed; *p; p++)
         state = (state ^ (unsigned char)*p) * UINT64_C(0x100000001B3);
-    for (size_t i = 0; i < b->input_count; i++)
+    /* Only the graph's own inputs are driven; its siblings pulse what they do. */
+    size_t inputs = own_ports(b->inputs, b->input_count);
+    for (size_t i = 0; i < inputs; i++)
         if (!plain(b->inputs[i].name.data))
             return NULL;
     for (size_t frame = 1; frame <= frames; frame++) {
@@ -294,7 +344,7 @@ static char *invented(const nmf_behavior_t *b, const char *stem, const char *see
         }
         nmf_printf(&out, "visit %zu %s", frame,
                     durations[draw(&state) % (sizeof(durations) / sizeof(*durations))]);
-        for (size_t i = 0; i < b->input_count; i++) {
+        for (size_t i = 0; i < inputs; i++) {
             unsigned odds = (int)i == b->stop ? 16 : (int)i != b->start ? 3 : frame == 1 ? 1 : 12;
             if (draw(&state) % odds == 0)
                 nmf_printf(&out, " \"%s\"", b->inputs[i].name.data);
@@ -467,12 +517,12 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     r.sinks = calloc(b->output_count + 1, sizeof(*r.sinks));
     registers = calloc(b->register_count + 1, sizeof(*registers));
     bool found = harness_script && r.unit && r.drivers && r.sinks && registers;
-    for (size_t i = 0; found && i < b->input_count; i++) {
+    for (size_t i = 0; found && i < own_ports(b->inputs, b->input_count); i++) {
         char node[32];
         snprintf(node, sizeof(node), "drive_%zu", i);
         found = (r.drivers[i] = behavior_named(repo, node)) != 0;
     }
-    for (size_t i = 0; found && i < b->output_count; i++) {
+    for (size_t i = 0; found && i < own_ports(b->outputs, b->output_count); i++) {
         char node[32];
         snprintf(node, sizeof(node), "sink_%zu", i);
         found = (r.sinks[i] = behavior_named(repo, node)) != 0;
@@ -485,6 +535,27 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         goto done;
     }
     fault = local_named(repo, "$flow.fault");
+    /* What a behavior beside structure does is read off the nodes named
+     * "$flow.latch.<input>.<n>", "$flow.emit.<output>.<n>" and
+     * "$flow.batch.0.<n>". */
+    r.beside = own_ports(b->inputs, b->input_count) < b->input_count ||
+               own_ports(b->outputs, b->output_count) < b->output_count;
+    r.marks = calloc(nmo_object_repository_get_count(repo) + 1, sizeof(*r.marks));
+    for (size_t i = 0; r.marks && i < nmo_object_repository_get_count(repo); i++) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        bool latch = o->name && !strncmp(o->name, "$flow.latch.", 12);
+        bool fork = o->name && !strncmp(o->name, "$flow.emit.", 11);
+        if (o->class_id == NMO_CID_BEHAVIOR && r.beside && o->name &&
+            !strncmp(o->name, "$flow.batch.", 12))
+            r.marks[r.mark_count++] = (mark_t){o->id, BATCH, 0};
+        if (o->class_id != NMO_CID_BEHAVIOR || (!latch && !fork))
+            continue;
+        unsigned long index = strtoul(o->name + (latch ? 12 : 11), NULL, 10);
+        const nmf_pulse_t *pulses = latch ? b->inputs : b->outputs;
+        size_t count = latch ? b->input_count : b->output_count;
+        if (index < count && (pulses[index].node.size || (fork && r.beside)))
+            r.marks[r.mark_count++] = (mark_t){o->id, fork ? FORK : LATCH, (unsigned)index};
+    }
 
     nmo_workspace_edit_t *edit = NULL;
     nmo_object_create_desc_t owner_desc = {.class_id = NMO_CID_BEOBJECT, .name = "Scenario owner"};
@@ -714,6 +785,7 @@ done:
     free(sent);
     free(r.drivers);
     free(r.sinks);
+    free(r.marks);
     free(registers);
     free(trace.data);
     free(harness_path.data);

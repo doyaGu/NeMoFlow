@@ -13,6 +13,7 @@
 
 #include "../src/behavior/interpret.h"
 #include "../src/build/lower.h"
+#include "../src/build/ports.h"
 #include "../src/build/script.h"
 #include "../src/synthesis/native.h"
 #include "behaviors.h"
@@ -168,6 +169,37 @@ static void damaged(nmf_buffer_t *log, const char *source, size_t size, size_t a
         outcome(log, d.status, &d);
 }
 
+/* The nodes of a source with the ports of their prototypes, as a build from
+ * sources writes them out (nmf_build_expand): what the structure beside a
+ * behavior needs. Nodes that are written out already, and the nodes a
+ * behavior calls, stay as they are. */
+static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalog_t *catalog,
+                                  nmf_arena_t *arena, nmf_ast_items_t items, bool behavior)
+{
+    nmf_ast_item_t **copy = nmf_arena_alloc(arena, (items.count + 1) * sizeof(*copy));
+    for (size_t i = 0; copy && i < items.count; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+        if (!item)
+            return (nmf_ast_items_t){0};
+        *item = *v;
+        copy[i] = item;
+        nmf_ast_type_name_t type = v->as.node.type;
+        const nmf_prototype_t *found =
+            v->kind == NMF_ITEM_NODE && !v->as.node.exact && type.count &&
+                    !(behavior && nmf_behavior_calls(items, v->as.node.name.text))
+                ? nmf_prototypes_find(prototypes, type.segments[type.count - 1].text.data)
+                : NULL;
+        nmf_diagnostic_t d;
+        if (found && nmf_native_ports(catalog, found, arena, &item->as.node.body, &d) == NMF_OK)
+            item->as.node.exact = true;
+        else if (v->kind == NMF_ITEM_GRAPH)
+            item->as.graph.items = with_ports(prototypes, catalog, arena, v->as.graph.items,
+                                              nmf_behavior_items(v->as.graph.items));
+    }
+    return copy ? (nmf_ast_items_t){copy, items.count} : (nmf_ast_items_t){0};
+}
+
 /* A behavior as a script of its own, handed to a host that writes down what
  * it is asked: the roles it becomes and every call of the builder. */
 static void built(const char *name, nmf_ast_items_t declarations, unsigned protocol,
@@ -177,10 +209,13 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
     const nmf_catalog_t catalog = fake_catalog(&host);
     const nmf_builder_t builder = fake_builder(&host);
     const nmf_objects_t objects = fake_objects(&host);
+    nmf_prototypes_t prototypes;
+    nmf_arena_t arena = {0};
+    nmf_prototypes_init(&prototypes, &catalog);
     const nmf_ast_root_t script = {
         .kind = NMF_ROOT_SCRIPT,
         .name = {.text = {name, strlen(name)}},
-        .as.script.items = declarations,
+        .as.script.items = with_ports(&prototypes, &catalog, &arena, declarations, true),
     };
     nmf_structure_t s;
     nmf_diagnostic_t d = {0};
@@ -196,9 +231,11 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
             nmf_append(out, host.log.data, host.log.size);
     } else
         nmf_printf(out, "is not built: status=%d detail=%s\n", (int)status, d.detail);
-    if (host.log.failed || status == NMF_OUT_OF_MEMORY)
+    if (host.log.failed || status == NMF_OUT_OF_MEMORY || arena.failed)
         out->failed = true;
     nmf_structure_release(&s);
+    nmf_prototypes_release(&prototypes);
+    nmf_arena_release(&arena);
     fake_host_release(&host);
 }
 

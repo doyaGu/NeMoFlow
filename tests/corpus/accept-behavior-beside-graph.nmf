@@ -1,0 +1,9 @@
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    graph inner { in A; out B; connect A -> B; }
+    connect Go -> inner.in[0];
+    on passed(inner.out[0]) { lit = !lit; emit Done; }
+    on again(Go) { emit inner.in[0]; }
+}

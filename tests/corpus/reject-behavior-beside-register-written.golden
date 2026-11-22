@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=7b4d8b57cb366aeba2d769bd650918000fcb16b080031abf13237ec20faf7f9c size=571
+[format]
+status=0
+text sha256=421339219ccea47f6c3156f63abcee270530c6107099122b0d893c492e752291 size=319
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=29 detail=E_FLOW_RTL 6:29: Only the handlers write register 'lit'
+[damage]
+cases=444 diagnostics sha256=9c4a1586729877bfa794b7cf9eb679b0d8385831cf1200ac318f1e1e05a4f960 size=42294

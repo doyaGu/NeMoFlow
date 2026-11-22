@@ -42,6 +42,9 @@ typedef struct nmf_role {
     size_t order;
     bool present;
     bool native_rtl;
+    /* A node that lowering made for a behavior, beside which the graph may
+     * hold the structure its source wrote (§3.16, U2). */
+    bool synthesized;
     unsigned transition_limit;
     int priority;
     const nmf_prototype_t *prototype; /* Borrowed from the structure's prototypes. */

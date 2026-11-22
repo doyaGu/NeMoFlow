@@ -1,0 +1,14 @@
+# visit 1 0 Start
+write lit = false
+# visit 2 0 Go relay.out[0]
+write lit = true
+emit back.in[0]
+# visit 3 0 Go relay.out[0]
+write lit = false
+emit back.in[0]
+# visit 4 0 Stop
+emit Done
+# visit 5 0 Start Go relay.out[0]
+write lit = false
+write lit = true
+emit back.in[0]

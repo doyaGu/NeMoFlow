@@ -84,7 +84,8 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
     return NMF_OK;
 }
 
-/* Check every behavior among the graphs of `items`. */
+/* Check every behavior among the graphs of `items`. A behavior's graph may
+ * hold graphs of its own beside it, with behaviors of their own. */
 static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
                                      const nmf_source_t *source, nmf_diagnostic_t *diagnostic)
 {
@@ -97,7 +98,9 @@ static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
         nmf_status_t status =
             nmf_behavior_items(body)
                 ? check_behavior(program, item->as.graph.name.text.data, body, written, diagnostic)
-                : check_items(program, body, written, diagnostic);
+                : NMF_OK;
+        if (status == NMF_OK)
+            status = check_items(program, body, written, diagnostic);
         if (status != NMF_OK)
             return status;
     }
@@ -116,7 +119,9 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
         nmf_status_t status =
             nmf_behavior_items(body)
                 ? check_behavior(program, root->name.text.data, body, written, diagnostic)
-                : check_items(program, body, written, diagnostic);
+                : NMF_OK;
+        if (status == NMF_OK)
+            status = check_items(program, body, written, diagnostic);
         if (status != NMF_OK)
             return status;
     }
@@ -213,17 +218,47 @@ void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
     out->stop = b->stop;
     const size_t counts[NMF_MEMBER_KINDS] = {
         [NMF_MEMBER_INPUT] = b->input_count,     [NMF_MEMBER_OUTPUT] = b->output_count,
-        [NMF_MEMBER_REGISTER] = b->register_count, [NMF_MEMBER_TIME_INPUT] = b->time_input_count,
-        [NMF_MEMBER_COLUMN] = b->column_count,   [NMF_MEMBER_ENTITY] = b->entity_count,
+        [NMF_MEMBER_REGISTER] = b->register_count, [NMF_MEMBER_COLUMN] = b->column_count,
+        [NMF_MEMBER_ENTITY] = b->entity_count,
         [NMF_MEMBER_TIMER] = b->timer_count,     [NMF_MEMBER_STATE] = b->state_count,
         [NMF_MEMBER_REACTION] = b->reaction_count,
     };
     memcpy(out->members, counts, sizeof(counts));
+    for (size_t i = 0; i < b->input_count; i++)
+        out->slots[NMF_SLOT_PULSE_IN] += !b->inputs[i].node.size;
+    for (size_t i = 0; i < b->output_count; i++)
+        out->slots[NMF_SLOT_PULSE_OUT] += !b->outputs[i].node.size;
+    out->slots[NMF_SLOT_IN] = b->time_input_count;
     for (size_t i = 0; i < b->reaction_count; i++) {
         out->statements += statements(b, b->reactions[i].body);
         out->handlers += b->reactions[i].trigger != NMF_TRIGGER_ENTER &&
                          b->reactions[i].trigger != NMF_TRIGGER_EXIT;
     }
+}
+
+bool nmf_behavior_slot(const nmf_behavior_t *b, nmf_slot_kind_t kind, size_t index,
+                       nmf_block_slot_t *out)
+{
+    if (!b || !out)
+        return false;
+    *out = (nmf_block_slot_t){0};
+    if (kind == NMF_SLOT_IN) {
+        if (index >= b->time_input_count)
+            return false;
+        *out = (nmf_block_slot_t){.name = b->time_inputs[index].name.data,
+                                  .type = "time",
+                                  .value = b->time_inputs[index].literal};
+        return true;
+    }
+    if (kind != NMF_SLOT_PULSE_IN && kind != NMF_SLOT_PULSE_OUT)
+        return false;
+    /* The graph's own ports come first; the siblings' follow them. */
+    const nmf_pulse_t *pulses = kind == NMF_SLOT_PULSE_IN ? b->inputs : b->outputs;
+    size_t count = kind == NMF_SLOT_PULSE_IN ? b->input_count : b->output_count;
+    if (index >= count || pulses[index].node.size)
+        return false;
+    out->name = pulses[index].name.data;
+    return true;
 }
 
 /* The name of a scope: NULL for the module, otherwise the state's. */
@@ -250,15 +285,11 @@ bool nmf_behavior_member(const nmf_behavior_t *b, nmf_member_kind_t kind, size_t
         out->name = b->outputs[index].name.data;
         return true;
     case NMF_MEMBER_REGISTER:
-    case NMF_MEMBER_TIME_INPUT: {
-        bool reg = kind == NMF_MEMBER_REGISTER;
-        if (index >= (reg ? b->register_count : b->time_input_count))
+        if (index >= b->register_count)
             return false;
-        const nmf_register_t *r = reg ? &b->registers[index] : &b->time_inputs[index];
-        out->name = r->name.data;
-        out->type = r->type;
+        out->name = b->registers[index].name.data;
+        out->type = b->registers[index].type;
         return true;
-    }
     case NMF_MEMBER_COLUMN:
         if (index >= b->column_count)
             return false;

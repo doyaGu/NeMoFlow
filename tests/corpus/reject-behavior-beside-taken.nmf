@@ -1,0 +1,8 @@
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    on one(relay.out[0]) { lit = true; }
+    on two(relay.out[0]) { lit = false; }
+}

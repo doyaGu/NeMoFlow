@@ -231,13 +231,17 @@ static bool named(nmf_ast_name_t name, const char *text)
 
 static void demand(nmf_ast_items_t items, nmf_native_demand_t *out)
 {
-    if (!nmf_behavior_items(items)) {
+    bool behavior = nmf_behavior_items(items);
+    /* The graphs beside a behavior are graphs of their own; its states are
+     * part of it. */
+    for (size_t i = 0; i < items.count; i++) {
         nmf_ast_items_t children;
-        for (size_t i = 0; i < items.count; i++)
-            if (nmf_ast_item_children(items.data[i], &children))
-                demand(children, out);
-        return;
+        if ((!behavior || items.data[i]->kind == NMF_ITEM_GRAPH) &&
+            nmf_ast_item_children(items.data[i], &children))
+            demand(children, out);
     }
+    if (!behavior)
+        return;
     /* A behavior that does not check is reported when its graph is built. */
     const nmf_source_t unlocated = {0};
     nmf_diagnostics_t diagnostics = {0};
@@ -398,12 +402,37 @@ static bool entity_expression(const nmf_ast_expr_t *e, void *user)
     return nmf_literal_call(e, &arguments) && arguments &&
            (named(e->as.path.name, "vec3") || named(e->as.path.name, "position"));
 }
+/* What the behavior itself holds; the structure beside it is built as
+ * structure. */
 static bool uses_entities(nmf_ast_items_t items)
 {
     static const nmf_ast_search_t search = {
         .item = entity_item, .statement = entity_statement, .expression = entity_expression,
     };
-    return nmf_ast_search_items(&search, items);
+    for (size_t i = 0; i < items.count; i++)
+        if (!nmf_behavior_beside(items, items.data[i]) &&
+            nmf_ast_search_items(&search, (nmf_ast_items_t){&items.data[i], 1}))
+            return true;
+    return false;
+}
+
+/* The lowered behavior with the structure beside it: one graph. */
+static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_items_t *out)
+{
+    size_t count = out->count;
+    for (size_t i = 0; i < items.count; i++)
+        count += nmf_behavior_beside(items, items.data[i]);
+    if (count == out->count)
+        return NMF_OK;
+    nmf_ast_item_t **all = nmf_arena_alloc(arena, count * sizeof(*all));
+    if (!all)
+        return NMF_OUT_OF_MEMORY;
+    memcpy(all, out->data, out->count * sizeof(*all));
+    for (size_t i = 0, at = out->count; i < items.count; i++)
+        if (nmf_behavior_beside(items, items.data[i]))
+            all[at++] = items.data[i];
+    *out = (nmf_ast_items_t){all, count};
+    return NMF_OK;
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
@@ -435,6 +464,8 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
     nmf_status_t lowered = targets ? lower(prototypes, objects, protocol, b, targets, arena, out,
                                            transition_limit, report)
                                    : NMF_OUT_OF_MEMORY;
+    if (lowered == NMF_OK)
+        lowered = beside(items, arena, out);
     free(targets);
     nmf_behavior_destroy(b);
     return lowered;

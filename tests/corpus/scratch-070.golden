@@ -7,6 +7,14 @@ text sha256=ead62cddf36ffe5797c41a9b013560cbb72af5621d3207977736bfc45291cdb6 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=14 column=5 detail=E_FLOW_RTL 14:5: A behavior can declare Nop, Translate and "Set Position" nodes that it calls; wire other nodes in a separate structural graph
+status=0
+behavior worker inputs=2 outputs=1 registers=2 handlers=3 statements=11
+expanded sha256=f8ada987a947730c5d252496ea9116c787f9db689a3e8663a48c88b2b802205f size=2027
+[run]
+behavior worker visits=10 faults=0 pulses=0 trace sha256=03eb54db1e87f320962cd3a008d27b2d19b5dd775ffca6672caa13eb29c60b43 size=585
+[lower]
+behavior worker has no native graph
+[build]
+behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
 [damage]
 cases=478 diagnostics sha256=5ee5fce63bde95ccf186a216d966e7fffcddb9ddd775150179dc8bb356300f81 size=45450
