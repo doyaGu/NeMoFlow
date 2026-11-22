@@ -7,7 +7,7 @@
 
 #include "../behavior/model.h"
 #include "../model/common.h"
-#include "../synthesis/levels.h"
+#include "../../include/nmf/native.h"
 
 #include <stdlib.h>
 #include <string.h>

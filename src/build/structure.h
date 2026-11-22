@@ -20,7 +20,7 @@ typedef struct nmf_wire {
 } nmf_wire_t;
 
 typedef struct nmf_structure {
-    unsigned protocol; /* The level it may be made at; see synthesis/levels.h. */
+    unsigned protocol; /* The level it may be made at; see nmf/native.h. */
     nmf_prototypes_t prototypes;
     nmf_role_t *roles;
     size_t count;

@@ -29,15 +29,17 @@ cmake --build "$scratch/example"
 "$scratch/example/check-source" examples/merge.nmf
 ```
 
-The last command reports one checked behavior. The [example consumer](examples/check-source)
-uses `find_package(NeMoFlow CONFIG REQUIRED)` and links `nmf::core`.
+The last command reports one checked behavior, runs it for reference from its
+source and from its step form, and synthesizes its native graph. The
+[example consumer](examples/check-source) uses `find_package(NeMoFlow CONFIG REQUIRED)`
+and links `nmf::core`.
 
 ## Libraries and file support
 
 | Component | Provides |
 | --- | --- |
-| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds. |
-| `nmf::build` | The host interface (`nmf/host.h`) and what turns declarations into objects of a host through it. |
+| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds; the step form of behaviors, their reference interpreter, and native synthesis. |
+| `nmf::build` | The host interface (`nmf/host.h`) and `nmf_build_script` (`nmf/build.h`), which makes a script in a host through it. |
 | `nmf::workflow` | Document staging and structural comparison through an adapter interface. |
 | `nmf::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
 
@@ -55,6 +57,24 @@ target_link_libraries(app PRIVATE nmf::workflow)
 
 To use the adapter in a C application, request `COMPONENTS libnmo` from NeMoFlow
 and link `nmf::libnmo`. Pass both installation prefixes to that application.
+
+### Embedding
+
+Each part of the core has a public header in `include/nmf/`: `syntax.h`,
+`behavior.h`, `steps.h`, `interpreter.h` and `native.h`, gathered by `core.h`.
+They are C17 and can be included from C++. A host implements the callbacks of
+`host.h`; [`examples/host-cpp`](examples/host-cpp) is one written in C++.
+
+NeMoFlow can also be built as part of another CMake project, without
+installing it first. It then builds its libraries only; `NMF_BUILD_TESTS`,
+`NMF_BUILD_CLI` and `NMF_INSTALL` turn the rest back on.
+
+```cmake
+add_subdirectory(path/to/NeMoFlow nemoflow EXCLUDE_FROM_ALL)
+target_link_libraries(app PRIVATE nmf::build)
+```
+
+Both examples take `-DNMF_SOURCE_DIR=path/to/NeMoFlow` to be built this way.
 
 ### Build and try the file CLI
 

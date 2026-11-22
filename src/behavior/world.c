@@ -30,22 +30,28 @@ static bool is(nmf_text_t text, const char *name)
     return name && strlen(name) == text.size && !memcmp(text.data, name, text.size);
 }
 
-nmf_world_t *nmf_world_create(const nmf_behavior_t *b)
+nmf_status_t nmf_world_create(const nmf_behavior_t *b, nmf_world_t **out)
 {
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!b)
+        return NMF_INVALID_ARGUMENT;
     nmf_world_t *w = calloc(1, sizeof(*w));
     if (!w)
-        return NULL;
+        return NMF_OUT_OF_MEMORY;
     w->b = b;
     w->time_inputs = calloc(b->time_input_count ? b->time_input_count : 1, sizeof(*w->time_inputs));
     w->columns = calloc(b->column_count ? b->column_count : 1, sizeof(*w->columns));
     w->entities = calloc(b->entity_count ? b->entity_count : 1, sizeof(*w->entities));
     if (!w->time_inputs || !w->columns || !w->entities) {
         nmf_world_destroy(w);
-        return NULL;
+        return NMF_OUT_OF_MEMORY;
     }
     for (size_t i = 0; i < b->time_input_count; i++)
         w->time_inputs[i] = b->time_inputs[i].initial[0];
-    return w;
+    *out = w;
+    return NMF_OK;
 }
 
 void nmf_world_destroy(nmf_world_t *w)
@@ -66,17 +72,17 @@ void nmf_world_wall_clock(nmf_world_t *w, bool available, uint64_t nanoseconds)
     w->wall.now = nanoseconds;
 }
 
-bool nmf_world_time_input(nmf_world_t *w, const char *name, float milliseconds)
+nmf_status_t nmf_world_time_input(nmf_world_t *w, const char *name, float milliseconds)
 {
     for (size_t i = 0; i < w->b->time_input_count; i++)
         if (is(w->b->time_inputs[i].name, name)) {
             memcpy(&w->time_inputs[i], &milliseconds, sizeof(milliseconds));
-            return true;
+            return NMF_OK;
         }
-    return false;
+    return NMF_INVALID_ARGUMENT;
 }
 
-bool nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows)
+nmf_status_t nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows)
 {
     bool found = false;
     for (size_t i = 0; i < w->b->column_count; i++) {
@@ -85,17 +91,17 @@ bool nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows)
             continue;
         int32_t *cells = realloc(column->cells, (rows ? rows : 1) * sizeof(*cells));
         if (!cells)
-            return false;
+            return NMF_OUT_OF_MEMORY;
         for (size_t row = column->rows; row < rows; row++)
             cells[row] = 0;
         column->cells = cells;
         column->rows = rows;
         found = true;
     }
-    return found;
+    return found ? NMF_OK : NMF_INVALID_ARGUMENT;
 }
 
-bool nmf_world_array_exists(nmf_world_t *w, const char *array, bool exists)
+nmf_status_t nmf_world_array_exists(nmf_world_t *w, const char *array, bool exists)
 {
     bool found = false;
     for (size_t i = 0; i < w->b->column_count; i++)
@@ -103,31 +109,32 @@ bool nmf_world_array_exists(nmf_world_t *w, const char *array, bool exists)
             w->columns[i].missing = !exists;
             found = true;
         }
-    return found;
+    return found ? NMF_OK : NMF_INVALID_ARGUMENT;
 }
 
-bool nmf_world_cell(nmf_world_t *w, const char *array, const char *column, size_t row,
-                     int32_t value)
+nmf_status_t nmf_world_cell(nmf_world_t *w, const char *array, const char *column, size_t row,
+                            int32_t value)
 {
     for (size_t i = 0; i < w->b->column_count; i++)
         if (is(w->b->columns[i].array, array) && is(w->b->columns[i].column, column) &&
             row < w->columns[i].rows) {
             w->columns[i].cells[row] = value;
-            return true;
+            return NMF_OK;
         }
-    return false;
+    return NMF_INVALID_ARGUMENT;
 }
 
-bool nmf_world_entity(nmf_world_t *w, const char *name, bool exists, const float position[3])
+nmf_status_t nmf_world_entity(nmf_world_t *w, const char *name, bool exists,
+                              const float position[3])
 {
     for (size_t i = 0; i < w->b->entity_count; i++)
         if (is(w->b->entities[i].name, name)) {
             w->entities[i].missing = !exists;
             if (position)
                 memcpy(w->entities[i].position, position, sizeof(w->entities[i].position));
-            return true;
+            return NMF_OK;
         }
-    return false;
+    return NMF_INVALID_ARGUMENT;
 }
 
 bool nmf_world_sample_wall(nmf_world_t *w, uint64_t *nanoseconds)

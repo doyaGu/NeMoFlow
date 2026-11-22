@@ -6,7 +6,7 @@
 #include "format/nmo_id_remap.h"
 #include "object/nmo_object_repository.h"
 #include "runtime/nmo_document.h"
-#include "yyjson.h"
+#include "../../src/model/json.h"
 #include "edit/nmo_behavior_execute.h"
 #include "session/nmo_serializer.h"
 #include "format/nmo_interface_chunk.h"

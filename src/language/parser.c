@@ -1597,12 +1597,12 @@ static nmf_ast_t *parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, boo
     return ast;
 }
 
-nmf_ast_t *nmf_ast_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 {
     return parse(source, diagnostics, false);
 }
 
-nmf_ast_t *nmf_ast_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_syntax_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 {
     return parse(source, diagnostics, true);
 }

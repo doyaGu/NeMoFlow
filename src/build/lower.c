@@ -5,7 +5,7 @@
 
 #include "literal.h"
 #include "../model/common.h"
-#include "../synthesis/levels.h"
+#include "../../include/nmf/native.h"
 #include "../synthesis/native.h"
 
 #include <stdlib.h>
@@ -229,18 +229,6 @@ static bool named(nmf_ast_name_t name, const char *text)
     return name.text.size == size && !memcmp(name.text.data, text, size);
 }
 
-/* The ledger one behavior needs: the richest of what it declares. */
-static unsigned behavior_protocol(const nmf_behavior_t *b, bool timed)
-{
-    return b->uses.any             ? NMF_NATIVE_ANY_LEDGER
-           : b->uses.edges         ? NMF_NATIVE_EDGE_LEDGER
-           : b->machine_count      ? NMF_NATIVE_FSM_LEDGER
-           : b->uses.subscriptions ? NMF_NATIVE_RECEPTION_LEDGER
-           : b->uses.time          ? NMF_NATIVE_TIME_LEDGER
-           : timed                 ? NMF_NATIVE_FRAME_LEDGER
-                                   : NMF_NATIVE_RTL_LEDGER;
-}
-
 static void demand(nmf_ast_items_t items, nmf_native_demand_t *out)
 {
     if (!nmf_behavior_items(items)) {
@@ -257,11 +245,8 @@ static void demand(nmf_ast_items_t items, nmf_native_demand_t *out)
     nmf_diagnostics_release(&diagnostics);
     if (!b)
         return;
-    /* Timers and frame handlers are visited by the pump. */
-    bool timed = b->timer_count != 0;
-    for (size_t i = 0; i < b->reaction_count; i++)
-        timed |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
-    unsigned protocol = behavior_protocol(b, timed);
+    bool timed;
+    unsigned protocol = nmf_native_level(b, &timed);
     out->timed |= timed;
     if (protocol > out->protocol)
         out->protocol = protocol;
@@ -288,7 +273,7 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
                           "E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native "
                           "monotonic clock that advances during pause and is readable by the graph");
     nmf_native_needs_t needs;
-    if (!nmf_native_scalar_needs(b, &needs))
+    if (nmf_native_assess(b, &needs) != NMF_OK)
         return NMF_OUT_OF_MEMORY;
     if (!needs.supported)
         return nmf_core_error(report, NMF_UNSUPPORTED,

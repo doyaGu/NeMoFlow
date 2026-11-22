@@ -1,23 +1,13 @@
 #ifndef NMF_BEHAVIOR_MODEL_H
 #define NMF_BEHAVIOR_MODEL_H
 
+#include "../../include/nmf/behavior.h"
 #include "../language/ast.h"
 
 /* A checked behavior: one graph that declares registers, handlers or state
  * machines, with every name resolved and every expression typed. This is the
  * meaning of the source, independent of how it is built from native blocks.
  * Everything belongs to the behavior's arena. */
-
-typedef enum nmf_type {
-    NMF_TYPE_INT,
-    NMF_TYPE_BOOL,
-    NMF_TYPE_TIME,         /* binary32 milliseconds */
-    NMF_TYPE_VEC3,
-    NMF_TYPE_ARRAY_ERROR,
-    NMF_TYPE_READ_RESULT,  /* Result<int, ArrayError> */
-    NMF_TYPE_WRITE_RESULT, /* Result<None, ArrayError> */
-    NMF_TYPE_INVALID
-} nmf_type_t;
 
 /* What is known about an int or bool value before the behavior runs. */
 typedef struct nmf_interval {
@@ -197,21 +187,6 @@ typedef struct nmf_timer_slot {
     bool armed; /* Some action starts it. */
 } nmf_timer_slot_t;
 
-typedef enum nmf_trigger {
-    NMF_TRIGGER_PULSE,   /* one input pulse */
-    NMF_TRIGGER_START,   /* lifecycle.start */
-    NMF_TRIGGER_STOP,    /* lifecycle.stop */
-    NMF_TRIGGER_FRAME,   /* once per active frame */
-    NMF_TRIGGER_MESSAGE,
-    NMF_TRIGGER_ALL,     /* every listed input has arrived */
-    NMF_TRIGGER_ANY,     /* at least one listed input arrived */
-    NMF_TRIGGER_RISE,
-    NMF_TRIGGER_FALL,
-    NMF_TRIGGER_CHANGE,
-    NMF_TRIGGER_ENTER,   /* a state becomes current */
-    NMF_TRIGGER_EXIT
-} nmf_trigger_t;
-
 /* A handler, or the enter or exit block of a state. */
 typedef struct nmf_reaction {
     nmf_text_t name;
@@ -237,8 +212,9 @@ typedef struct nmf_state {
     int enter, exit; /* Indices into reactions, or -1. */
 } nmf_state_t;
 
-typedef struct nmf_behavior {
+struct nmf_behavior {
     nmf_arena_t arena;
+    const char *name; /* Set by whoever knows the graph it was declared as. */
     nmf_named_t *inputs, *outputs;
     size_t input_count, output_count;
     int start, stop; /* The lifecycle inputs, or -1. */
@@ -266,7 +242,7 @@ typedef struct nmf_behavior {
         bool timers;   /* anything driven by frames or time */
         bool frame_handler, time, subscriptions, edges, any, wall, entities;
     } uses;
-} nmf_behavior_t;
+};
 
 /* Whether a graph's items make it a behavior: it declares a register, a
  * handler, a lifecycle or a state machine. */

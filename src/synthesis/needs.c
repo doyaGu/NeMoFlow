@@ -58,13 +58,37 @@ static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_
     }
 }
 
-bool nmf_native_scalar_needs(const nmf_behavior_t *b, nmf_native_needs_t *out)
+nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
 {
+    /* Timers and frame handlers are visited by the pump. */
+    bool pumped = b->timer_count != 0;
+    for (size_t i = 0; i < b->reaction_count; i++)
+        pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
+    if (timed)
+        *timed = pumped;
+    return b->uses.any             ? NMF_NATIVE_ANY_LEDGER
+           : b->uses.edges         ? NMF_NATIVE_EDGE_LEDGER
+           : b->machine_count      ? NMF_NATIVE_FSM_LEDGER
+           : b->uses.subscriptions ? NMF_NATIVE_RECEPTION_LEDGER
+           : b->uses.time          ? NMF_NATIVE_TIME_LEDGER
+           : pumped                ? NMF_NATIVE_FRAME_LEDGER
+                                   : NMF_NATIVE_RTL_LEDGER;
+}
+
+nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
+{
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = (nmf_native_needs_t){0};
+    if (!b)
+        return NMF_INVALID_ARGUMENT;
     *out = (nmf_native_needs_t){.frame = b->uses.frame_handler || b->uses.edges};
-    nmf_steps_t *steps = nmf_steps_build(b);
-    bool *reachable = steps ? malloc((steps->count + 1) * sizeof(*reachable)) : NULL;
-    int *stack = steps ? malloc((steps->count + 1) * sizeof(*stack)) : NULL;
-    bool ok = reachable && stack && nmf_steps_fold(steps);
+    out->level = nmf_native_level(b, &out->timed);
+    nmf_steps_t *steps = NULL;
+    bool ok = nmf_steps_build(b, &steps) == NMF_OK;
+    bool *reachable = ok ? malloc((steps->count + 1) * sizeof(*reachable)) : NULL;
+    int *stack = ok ? malloc((steps->count + 1) * sizeof(*stack)) : NULL;
+    ok = reachable && stack && nmf_steps_fold(steps) == NMF_OK;
     if (ok) {
         /* What a graph has no place for: values that are not scalars, arrays,
          * entities, private instances, time inputs and the wall clock. */
@@ -95,5 +119,5 @@ bool nmf_native_scalar_needs(const nmf_behavior_t *b, nmf_native_needs_t *out)
         out->frame |= timer->clock == NMF_CLOCK_ACTIVITY ||
                       (timer->clock == NMF_CLOCK_FRAMES && timer->frames > 0);
     }
-    return ok;
+    return ok ? NMF_OK : NMF_OUT_OF_MEMORY;
 }

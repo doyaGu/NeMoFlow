@@ -24,8 +24,13 @@ foreach(source IN LISTS sources)
             string(FIND "${resolved}" "${CORE_ROOT}/include/" public_header)
             if(resolved STREQUAL adapter_header OR
                (NOT source_header EQUAL 0 AND NOT public_header EQUAL 0 AND
-                NOT resolved STREQUAL "${YYJSON_ROOT}/yyjson.h"))
+                NOT resolved STREQUAL "${YYJSON_ROOT}/yyjson.h" AND
+                NOT resolved STREQUAL "${YYJSON_ROOT}/yyjson.c"))
                 message(FATAL_ERROR "Forbidden core include in ${source}: ${header}")
+            endif()
+            # yyjson only under NeMoFlow's names, through one header.
+            if(header MATCHES "yyjson\\.[ch]$" AND NOT source MATCHES "/src/model/json\\.[ch]$")
+                message(FATAL_ERROR "yyjson included other than through src/model/json.h in ${source}")
             endif()
         elseif(NOT line MATCHES "<(${c17_headers})\\.h>")
             message(FATAL_ERROR "Non-standard core include in ${source}: ${line}")

@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "file_stage.h"
 #include "../../src/build/lower.h"
+#include "../../src/build/script.h"
 #include "structure.h"
 #include "import.h"
 #include "expand.h"
@@ -163,29 +164,6 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
     return status;
 }
 
-/* A new file is one complete script on no owner, with whatever it imports
- * and instantiates. */
-static nmo_status_t validate_new_source(const nmf_ast_t *ast, nmf_report_t *r)
-{
-    size_t scripts = 0;
-    for (size_t i = 0; i < ast->root_count; i++) {
-        const nmf_ast_root_t *root = ast->roots[i];
-        if (root->kind == NMF_ROOT_MODULE || root->kind == NMF_ROOT_CONST ||
-            root->kind == NMF_ROOT_IMPORT)
-            continue;
-        if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
-            return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_NEW: --new requires a complete script without base bindings");
-        if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
-            return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_NEW: use an unannotated complete script on none");
-        ++scripts;
-    }
-    if (scripts != 1)
-        return nmf_error(r, NMO_ERR_NOT_SUPPORTED, "E_FLOW_NEW: expected exactly one script");
-    return NMO_OK;
-}
-
 nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                                   const char *output_path, const nmf_compile_options_t *o,
                                   nmf_report_t *report)
@@ -207,6 +185,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
 
     nmf_buffer_t source = {0}, output = {0};
     nmf_sources_t sources = {0};
+    nmf_diagnostic_t checked = {0};
     const nmf_group_t input_group = {0}, output_group = {.logical = (char *)output_path};
     nmf_ast_t *elaborated = NULL;
     nmf_file_stage_t saved = {0};
@@ -222,7 +201,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     if (status == NMO_OK)
         status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group, r);
     if (status == NMO_OK)
-        status = validate_new_source(sources.units[0].tree, r);
+        status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, &checked), &checked);
     if (status == NMO_OK)
         status = nmf_source_elaborate(ctx, &sources, &elaborated, r);
     if (status != NMO_OK)

@@ -184,6 +184,7 @@ typedef struct fake_host {
     unsigned fail_at;    /* The call of the builder that fails; 0 for none. */
     int fail_with;       /* What it returns. */
     const char *saved[4]; /* The names of the saved objects, numbered from 1. */
+    nmf_buffer_t messages; /* The message types, each name with its terminator. */
 } fake_host_t;
 
 enum { FAKE_SAVED_BASE = 1000000 };
@@ -429,6 +430,25 @@ static int fake_object(void *user, int class_id, const char *name, nmf_object_t 
                name);
     return 0;
 }
+static int fake_message(void *user, const char *name, uint32_t *index)
+{
+    fake_host_t *host = user;
+    if (fake_fails(host))
+        return host->fail_with;
+    const char *known = host->messages.data;
+    size_t offset = 0;
+    uint32_t n = 0;
+    for (; offset < host->messages.size; offset += strlen(known + offset) + 1, n++)
+        if (!strcmp(known + offset, name))
+            break;
+    bool added = offset >= host->messages.size;
+    if (added)
+        nmf_append(&host->messages, name, strlen(name) + 1);
+    *index = n;
+    nmf_printf(&host->log, "message \"%s\" index %u%s\n", name, (unsigned)n,
+               added ? " added" : "");
+    return 0;
+}
 static nmf_builder_t fake_builder(fake_host_t *host)
 {
     return (nmf_builder_t){.size = sizeof(nmf_builder_t),
@@ -441,11 +461,13 @@ static nmf_builder_t fake_builder(fake_host_t *host)
                            .link = fake_link,
                            .unlink = fake_unlink,
                            .connect = fake_connect,
-                           .object = fake_object};
+                           .object = fake_object,
+                           .message = fake_message};
 }
 static void fake_host_release(fake_host_t *host)
 {
     free(host->log.data);
+    free(host->messages.data);
     *host = (fake_host_t){0};
 }
 

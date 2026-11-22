@@ -1,0 +1,188 @@
+/* A script of its own, from sources to the objects of a host. */
+#include "script.h"
+
+#include "lower.h"
+#include "ports.h"
+
+#include <string.h>
+
+static const void *find_native(void *user, const char *name)
+{
+    return nmf_prototypes_find(user, name);
+}
+
+static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *arena,
+                                    nmf_ast_items_t items, nmf_diagnostic_t *d)
+{
+    for (size_t i = 0; i < items.count; i++) {
+        nmf_ast_item_t *v = items.data[i];
+        nmf_ast_items_t children;
+        if (v->kind == NMF_ITEM_NODE && !v->as.node.exact && v->as.node.prototype) {
+            nmf_status_t status =
+                nmf_native_ports(catalog, v->as.node.prototype, arena, &v->as.node.body, d);
+            if (status != NMF_OK)
+                return status;
+            v->as.node.exact = true;
+        } else if (nmf_ast_item_children(v, &children)) {
+            nmf_status_t status = explicit_bodies(catalog, arena, children, d);
+            if (status != NMF_OK)
+                return status;
+        }
+    }
+    return NMF_OK;
+}
+
+nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *sources,
+                              nmf_ast_t **out, nmf_diagnostic_t *d)
+{
+    /* A node keeps the prototype it names until its ports are written out below. */
+    nmf_prototypes_t prototypes;
+    nmf_prototypes_init(&prototypes, host);
+    const nmf_frontend_catalog_t catalog = {.user = &prototypes, .find = find_native};
+    nmf_diagnostics_t diagnostics = {0};
+    nmf_status_t status = NMF_OK;
+    *out = nmf_elaborate(&catalog, sources, &diagnostics);
+    if (!*out)
+        status = nmf_diagnostics_report(&diagnostics, &sources->units[0].tree->source, d);
+    nmf_diagnostics_release(&diagnostics);
+    nmf_ast_items_t items;
+    for (size_t i = 0; status == NMF_OK && i < (*out)->root_count; i++)
+        if (nmf_ast_root_children((*out)->roots[i], &items))
+            status = explicit_bodies(host, &(*out)->arena, items, d);
+    nmf_prototypes_release(&prototypes);
+    if (status != NMF_OK) {
+        nmf_ast_destroy(*out);
+        *out = NULL;
+    }
+    return status;
+}
+
+nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
+{
+    size_t scripts = 0;
+    for (size_t i = 0; i < ast->root_count; i++) {
+        const nmf_ast_root_t *root = ast->roots[i];
+        if (root->kind == NMF_ROOT_MODULE || root->kind == NMF_ROOT_CONST ||
+            root->kind == NMF_ROOT_IMPORT)
+            continue;
+        if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
+            return nmf_core_error(
+                d, NMF_UNSUPPORTED,
+                "E_FLOW_NEW: --new requires a complete script without base bindings");
+        if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
+            return nmf_core_error(d, NMF_UNSUPPORTED,
+                                  "E_FLOW_NEW: use an unannotated complete script on none");
+        ++scripts;
+    }
+    if (scripts != 1)
+        return nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: expected exactly one script");
+    return NMF_OK;
+}
+
+nmf_status_t nmf_structure_seed_messages(nmf_structure_t *s, const nmf_builder_t *b,
+                                         nmf_emitted_t *made, nmf_diagnostic_t *d)
+{
+    for (size_t i = 0; i < s->count; ++i) {
+        nmf_role_t *role = &s->roles[i];
+        if (role->kind != NMF_ROLE_LOCAL || role->parent < 0 || !role->symbol ||
+            !s->roles[role->parent].native_rtl || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
+            continue;
+        if (!b->message)
+            return nmf_core_error(d, NMF_UNSUPPORTED,
+                                  "E_FLOW_CAPABILITY: the host cannot add message types");
+        int status = b->message(b->user, role->symbol, &role->manager_index);
+        if (status) {
+            made->host_status = status;
+            return NMF_HOST_FAILED;
+        }
+    }
+    return NMF_OK;
+}
+
+nmf_status_t nmf_structure_make_script(nmf_structure_t *s, const nmf_ast_root_t *script,
+                                       const nmf_builder_t *b, const nmf_objects_t *objects,
+                                       nmf_emitted_t *made, nmf_diagnostic_t *d)
+{
+    *made = (nmf_emitted_t){0};
+    nmf_status_t status = nmf_structure_declare_script(s, script, d);
+    if (status == NMF_OK && s->protocol >= NMF_NATIVE_RECEPTION_LEDGER)
+        status = nmf_structure_seed_messages(s, b, made, d);
+    if (status == NMF_OK)
+        status = nmf_structure_emit(s, b, objects, 0, made, d);
+    return status;
+}
+
+/* ---- The public entry --------------------------------------------------- */
+
+/* A table as this header declares it: what a host built against an older
+ * header lacks is left empty. */
+static void adopt(void *table, size_t full, const void *given, size_t size)
+{
+    memset(table, 0, full);
+    memcpy(table, given, size < full ? size : full);
+}
+
+nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const nmf_host_t *host,
+                              const nmf_build_limits_t *limits, nmf_script_t *out,
+                              nmf_diagnostic_t *diagnostic)
+{
+    nmf_diagnostic_t local = {0};
+    nmf_diagnostic_t *d = diagnostic ? diagnostic : &local;
+    *d = (nmf_diagnostic_t){0};
+    if (out)
+        *out = (nmf_script_t){.level = NMF_NATIVE_RTL_LEDGER};
+    if (!out || !host || host->size < offsetof(nmf_host_t, builder) + sizeof(host->builder) ||
+        !host->catalog || !host->builder || host->catalog->size < sizeof(size_t) ||
+        host->builder->size < sizeof(size_t) || (host->objects && host->objects->size < sizeof(size_t)))
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT,
+                              "E_FLOW_HOST: expected a host with a catalog and a builder");
+    nmf_catalog_t catalog;
+    nmf_builder_t builder;
+    nmf_objects_t objects;
+    adopt(&catalog, sizeof(catalog), host->catalog, host->catalog->size);
+    adopt(&builder, sizeof(builder), host->builder, host->builder->size);
+    if (host->objects)
+        adopt(&objects, sizeof(objects), host->objects, host->objects->size);
+    catalog.size = sizeof(catalog);
+    builder.size = sizeof(builder);
+    objects.size = sizeof(objects);
+
+    nmf_sources_t loaded = {0};
+    nmf_ast_t *elaborated = NULL;
+    nmf_structure_t s;
+    nmf_structure_init(&s, &catalog);
+    nmf_status_t status = nmf_sources_load(sources, count, &loaded, d);
+    if (status == NMF_OK)
+        status = nmf_build_check_new(loaded.units[0].tree, d);
+    if (status == NMF_OK)
+        status = nmf_build_expand(&catalog, &loaded, &elaborated, d);
+    if (status == NMF_OK && !elaborated->root_count)
+        status = nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_NEW: expected exactly one script");
+    if (status == NMF_OK) {
+        if (nmf_ast_has_behavior(elaborated)) {
+            nmf_native_demand_t demand = nmf_native_rtl_demand(elaborated);
+            s.protocol = demand.protocol;
+            out->level = (nmf_native_level_t)demand.protocol;
+            out->timed = demand.timed;
+        }
+        if (limits) {
+            s.limits.roles = limits->roles;
+            s.limits.wires = limits->wires;
+            s.limits.storage = limits->storage;
+        }
+        nmf_emitted_t made = {0};
+        status = nmf_structure_make_script(&s, elaborated->roots[0], &builder,
+                                           host->objects ? &objects : NULL, &made, d);
+        out->objects = made.created;
+        out->host_status = made.host_status;
+        if (status == NMF_OK)
+            out->graph = s.roles[s.root].id;
+    }
+    nmf_structure_release(&s);
+    nmf_ast_destroy(elaborated);
+    nmf_sources_dispose(&loaded);
+    if (status == NMF_OUT_OF_MEMORY && !d->detail[0])
+        nmf_core_error(d, status, "E_FLOW_NEW: allocation failed");
+    d->status = status;
+    return status;
+}

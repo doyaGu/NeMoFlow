@@ -17,10 +17,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-void nmf_free(void *p)
-{
-    free(p);
-}
 const nmf_capability_t *nmf_capability(const char *key)
 {
     static const nmf_capability_t capabilities[] = {

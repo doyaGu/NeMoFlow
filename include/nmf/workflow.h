@@ -1,9 +1,7 @@
 #ifndef NMF_WORKFLOW_H
 #define NMF_WORKFLOW_H
 
-#include "core.h"
-
-#include <stdint.h>
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C" {

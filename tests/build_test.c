@@ -338,7 +338,8 @@ static void test_values(void)
         "}\n";
     fake_host_t host = {0};
     nmf_diagnostic_t d = {0};
-    nmf_ast_t *tree = nmf_core_parse_tree(source, strlen(source), &d);
+    nmf_ast_t *tree = NULL;
+    nmf_ast_parse(source, strlen(source), &tree, &d);
     if (!tree) {
         fprintf(stderr, "%s\n", d.detail);
         failures++;

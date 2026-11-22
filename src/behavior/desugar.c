@@ -538,13 +538,18 @@ static int leave(builder_t *d, unsigned owner)
     return entry;
 }
 
-nmf_steps_t *nmf_steps_build(const nmf_behavior_t *b)
+nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
 {
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!b)
+        return NMF_INVALID_ARGUMENT;
     nmf_arena_t arena = {0};
     nmf_steps_t *steps = nmf_arena_alloc(&arena, sizeof(*steps));
     builder_t d = {.arena = &arena, .b = b, .cells = b->local_slots, .exit = NMF_STEP_END};
     if (!steps)
-        return NULL;
+        return NMF_OUT_OF_MEMORY;
     steps->model = b;
     steps->reactions = nmf_arena_alloc(&arena, (b->reaction_count + 1) * sizeof(*steps->reactions));
     steps->samples = nmf_arena_alloc(&arena, (b->reaction_count + 1) * sizeof(*steps->samples));
@@ -585,13 +590,14 @@ nmf_steps_t *nmf_steps_build(const nmf_behavior_t *b)
     }
     if (arena.failed) {
         nmf_arena_release(&arena);
-        return NULL;
+        return NMF_OUT_OF_MEMORY;
     }
     steps->items = d.steps;
     steps->count = d.count;
     steps->cell_count = d.cells;
     steps->arena = arena;
-    return steps;
+    *out = steps;
+    return NMF_OK;
 }
 
 void nmf_steps_destroy(nmf_steps_t *steps)

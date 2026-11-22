@@ -70,16 +70,17 @@ static bool open_scenario(scenario_t *s, const char *source_path, const char *wa
         if (!wanted || !strcmp(wanted, s->set.items[i].name))
             s->behavior = s->set.items[i].model;
     if (s->behavior)
-        s->world = nmf_world_create(s->behavior);
+        nmf_world_create(s->behavior, &s->world);
     if (s->world && lowered)
-        s->steps = nmf_steps_build(s->behavior);
-    if (s->steps && form == SIMPLIFIED && !nmf_steps_fold(s->steps)) {
+        nmf_steps_build(s->behavior, &s->steps);
+    if (s->steps && form == SIMPLIFIED && nmf_steps_fold(s->steps) != NMF_OK) {
         nmf_steps_destroy(s->steps);
         s->steps = NULL;
     }
-    if (s->world && (!lowered || s->steps))
-        s->interpreter = lowered ? nmf_interpreter_create_steps(s->steps, s->world)
-                              : nmf_interpreter_create(s->behavior, s->world);
+    if (s->world && lowered && s->steps)
+        nmf_interpreter_create_steps(s->steps, s->world, &s->interpreter);
+    else if (s->world && !lowered)
+        nmf_interpreter_create(s->behavior, s->world, &s->interpreter);
     if (!s->interpreter)
         fprintf(stderr, "%s: no behavior to run: %s\n", source_path, s->set.error);
     return s->interpreter != NULL;
@@ -147,21 +148,22 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
         if (strcmp(w[0], "expect"))
             nmf_printf(out, "# %s\n", echo);
         if (!strcmp(w[0], "rows")) {
-            REQUIRE(n == 3 && nmf_world_array_rows(world, w[1], strtoul(w[2], NULL, 10)));
+            REQUIRE(n == 3 && nmf_world_array_rows(world, w[1], strtoul(w[2], NULL, 10)) == NMF_OK);
         } else if (!strcmp(w[0], "cell")) {
             REQUIRE(n == 5 && nmf_world_cell(world, w[1], w[2], strtoul(w[3], NULL, 10),
-                                                    (int32_t)strtol(w[4], NULL, 10)));
+                                             (int32_t)strtol(w[4], NULL, 10)) == NMF_OK);
         } else if (!strcmp(w[0], "array")) {
-            REQUIRE(n == 3 && nmf_world_array_exists(world, w[1], !strcmp(w[2], "back")));
+            REQUIRE(n == 3 && nmf_world_array_exists(world, w[1], !strcmp(w[2], "back")) == NMF_OK);
         } else if (!strcmp(w[0], "entity")) {
             float position[3];
             if (n == 5)
                 for (int i = 0; i < 3; i++)
                     position[i] = strtof(w[2 + i], NULL);
-            REQUIRE((n == 5 && nmf_world_entity(world, w[1], true, position)) ||
-                    (n == 3 && nmf_world_entity(world, w[1], !strcmp(w[2], "back"), NULL)));
+            REQUIRE((n == 5 && nmf_world_entity(world, w[1], true, position) == NMF_OK) ||
+                    (n == 3 &&
+                     nmf_world_entity(world, w[1], !strcmp(w[2], "back"), NULL) == NMF_OK));
         } else if (!strcmp(w[0], "input")) {
-            REQUIRE(n == 3 && nmf_world_time_input(world, w[1], strtof(w[2], NULL)));
+            REQUIRE(n == 3 && nmf_world_time_input(world, w[1], strtof(w[2], NULL)) == NMF_OK);
         } else if (!strcmp(w[0], "wall")) {
             REQUIRE(n == 2);
             if (!strcmp(w[1], "unavailable"))
@@ -183,8 +185,12 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
             }
             REQUIRE(known);
             visit.size = 0;
-            last = nmf_interpreter_visit(in, pulses, strtoull(w[1], NULL, 10), strtod(w[2], NULL),
-                                          &visit);
+            REQUIRE(nmf_interpreter_visit(in, pulses, strtoull(w[1], NULL, 10),
+                                          strtod(w[2], NULL), &last) == NMF_OK);
+            size_t size;
+            const char *trace = nmf_interpreter_trace(in, &size);
+            nmf_append(&visit, trace, size);
+            nmf_interpreter_clear_trace(in);
             nmf_append(out, visit.data ? visit.data : "", visit.size);
         } else if (!strcmp(w[0], "expect") && n >= 2) {
             const char *outputs[WORDS];

@@ -35,10 +35,8 @@ typedef struct nmf_frontend_catalog {
     const void *(*find)(void *, const char *);
 } nmf_frontend_catalog_t;
 
-/* Parse into a syntax tree, reporting the first diagnostic on failure. */
-nmf_ast_t *nmf_core_parse_tree(const char *, size_t, nmf_diagnostic_t *);
-/* The same for text printed from an elaborated tree, where declarations may
- * carry scoped names. */
+/* Parse text printed from an elaborated tree, where declarations may carry
+ * scoped names, reporting the first diagnostic on failure. */
 nmf_ast_t *nmf_core_parse_elaborated(const char *, size_t, nmf_diagnostic_t *);
 /* Parse the entry file into unit 0. */
 nmf_status_t nmf_core_parse_entry(nmf_sources_t *, const char *, size_t,
@@ -51,6 +49,11 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, const nmf_sources_t *,
  * caller. The reader fills a buffer owned and released by the import walker. */
 nmf_status_t nmf_core_load_imports(nmf_sources_t *, nmf_read_source_fn, void *,
                                          nmf_diagnostic_t *);
+/* Parse sources held in memory: sources[0] is the entry and the others are
+ * found by canonical path when it imports them. The set is borrowed for the
+ * call; the units own what they parsed. */
+nmf_status_t nmf_sources_load(const nmf_source_t *, size_t count, nmf_sources_t *,
+                              nmf_diagnostic_t *);
 void nmf_sources_dispose(nmf_sources_t *);
 
 #endif

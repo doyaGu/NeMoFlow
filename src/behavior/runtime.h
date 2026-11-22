@@ -80,7 +80,7 @@ struct nmf_interpreter {
     bool fault;
     unsigned destination; /* A state's index plus one after goto. */
     unsigned pulses;
-    nmf_buffer_t *trace;
+    nmf_buffer_t trace; /* Since it was last cleared. */
     /* For the model engine. */
     bool returning;
     nmf_pending_update_t *update;

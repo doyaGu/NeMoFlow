@@ -6,7 +6,7 @@
 #include "../behavior/model.h"
 
 /* What the behaviors of an elaborated source ask for: the highest level any
- * of them needs (see synthesis/levels.h), and whether any registers timers
+ * of them needs (see nmf/native.h), and whether any registers timers
  * or handles frames. Both come from the checked behaviors, not from how they
  * are written. */
 typedef struct nmf_native_demand {

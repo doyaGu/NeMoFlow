@@ -1,7 +1,7 @@
 #ifndef NMF_MODEL_COMMON_H
 #define NMF_MODEL_COMMON_H
 
-#include "../../include/nmf/core.h"
+#include "../../include/nmf/common.h"
 #include <stdbool.h>
 #include <stdint.h>
 

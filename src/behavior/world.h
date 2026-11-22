@@ -1,26 +1,13 @@
 #ifndef NMF_BEHAVIOR_WORLD_H
 #define NMF_BEHAVIOR_WORLD_H
 
+#include "../../include/nmf/interpreter.h"
 #include "model.h"
 
-/* The surroundings of a behavior while it is executed for reference: the
- * monotonic clock, its time inputs, the arrays it reads and writes and the
- * entities it moves. A test sets these up and changes them between accesses;
- * an interpreter reads and writes them through the functions at the end. */
-typedef struct nmf_world nmf_world_t;
-
-/* The behavior must outlive the world. NULL when memory runs out. */
-nmf_world_t *nmf_world_create(const nmf_behavior_t *);
-void nmf_world_destroy(nmf_world_t *);
-
-/* Each returns false for a name the behavior does not declare. */
-void nmf_world_wall_clock(nmf_world_t *, bool available, uint64_t nanoseconds);
-bool nmf_world_time_input(nmf_world_t *, const char *name, float milliseconds);
-bool nmf_world_array_rows(nmf_world_t *, const char *array, size_t rows);
-bool nmf_world_array_exists(nmf_world_t *, const char *array, bool exists);
-bool nmf_world_cell(nmf_world_t *, const char *array, const char *column, size_t row,
-                     int32_t value);
-bool nmf_world_entity(nmf_world_t *, const char *name, bool exists, const float position[3]);
+/* The surroundings of a behavior while it is executed for reference
+ * (nmf/interpreter.h). A test sets them up and changes them between
+ * accesses; an interpreter reads and writes them through the functions
+ * below. */
 
 /* ---- For interpreters -------------------------------------------------- */
 

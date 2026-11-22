@@ -4,96 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct behavior {
-    const char *name;
-    nmf_behavior_t *model;
-    size_t handlers, statements;
-} behavior_t;
-
 struct nmf_program {
     nmf_sources_t sources; /* The elaborated tree borrows from these. */
     nmf_ast_t *tree;
-    behavior_t *behaviors;
+    nmf_behavior_t **behaviors;
     size_t count, capacity;
 };
-
-typedef struct source_set {
-    const nmf_source_t *sources;
-    size_t count;
-} source_set_t;
-
-static bool canonical_path(const char *path)
-{
-    if (!path || !*path || strlen(path) > 4096 || strpbrk(path, "\\:"))
-        return false;
-    for (const unsigned char *p = (const unsigned char *)path; *p; ++p)
-        if (*p < 32 || *p == 127)
-            return false;
-
-    const char *part = path;
-    for (;;) {
-        const char *slash = strchr(part, '/');
-        size_t len = slash ? (size_t)(slash - part) : strlen(part);
-        if (!len || (len == 1 && *part == '.') || (len == 2 && !memcmp(part, "..", 2)))
-            return false;
-        if (!slash)
-            return true;
-        part = slash + 1;
-    }
-}
-
-static nmf_status_t read_memory(void *user, const char *path, size_t limit,
-                                     nmf_buffer_t *bytes, nmf_diagnostic_t *diagnostic)
-{
-    const source_set_t *set = user;
-    for (size_t i = 0; i < set->count; ++i) {
-        const nmf_source_t *source = &set->sources[i];
-        if (strcmp(path + 1, source->path))
-            continue;
-        if (source->size > limit)
-            return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
-                                   "E_FLOW_IMPORT: library source byte limit exceeded: %.150s",
-                                   source->path);
-        nmf_append(bytes, source->text, source->size);
-        return bytes->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
-    }
-    return nmf_core_error(diagnostic, NMF_SOURCE_UNAVAILABLE,
-                           "E_FLOW_IMPORT: source unavailable: %.180s", path + 1);
-}
-
-static nmf_status_t load_sources(const nmf_source_t *sources, size_t count,
-                                      nmf_sources_t *parsed, nmf_diagnostic_t *diagnostic)
-{
-    for (size_t i = 0; i < count; ++i) {
-        if (!canonical_path(sources[i].path) || !sources[i].text)
-            return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
-                                   "E_FLOW_SOURCE: expected canonical source paths and text");
-        for (size_t j = 0; j < i; ++j)
-            if (!strcmp(sources[i].path, sources[j].path))
-                return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
-                                       "E_FLOW_SOURCE: duplicate path %.180s", sources[i].path);
-    }
-
-    parsed->count = 1;
-    nmf_source_unit_t *entry = &parsed->units[0];
-    entry->tree = nmf_core_parse_tree(sources[0].text, sources[0].size, diagnostic);
-    if (!entry->tree)
-        return diagnostic->status;
-    bool imports = false;
-    for (size_t i = 0; i < entry->tree->root_count; i++)
-        imports |= entry->tree->roots[i]->kind == NMF_ROOT_IMPORT;
-    if (!imports)
-        return NMF_OK;
-
-    const size_t len = strlen(sources[0].path);
-    entry->path = malloc(len + 2);
-    if (!entry->path)
-        return NMF_OUT_OF_MEMORY;
-    entry->path[0] = '/';
-    memcpy(entry->path + 1, sources[0].path, len + 1);
-    source_set_t set = {.sources = sources, .count = count};
-    return nmf_core_load_imports(parsed, read_memory, &set, diagnostic);
-}
 
 /* The statements of a block as a caller is told: the callback of a timer
  * counts where the timer is armed, and a read or write written inside an
@@ -138,7 +54,7 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
 {
     if (program->count == program->capacity) {
         size_t capacity = program->capacity ? program->capacity * 2 : 4;
-        behavior_t *next = realloc(program->behaviors, capacity * sizeof(*next));
+        nmf_behavior_t **next = realloc(program->behaviors, capacity * sizeof(*next));
         if (!next)
             return NMF_OUT_OF_MEMORY;
         program->behaviors = next;
@@ -161,13 +77,8 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
         nmf_behavior_destroy(model);
         return status;
     }
-    behavior_t *behavior = &program->behaviors[program->count++];
-    *behavior = (behavior_t){.name = name, .model = model};
-    for (size_t i = 0; i < model->reaction_count; i++)
-        behavior->statements += statements(model, model->reactions[i].body);
-    for (size_t i = 0; i < model->reaction_count; i++)
-        behavior->handlers += model->reactions[i].trigger != NMF_TRIGGER_ENTER &&
-                              model->reactions[i].trigger != NMF_TRIGGER_EXIT;
+    model->name = name;
+    program->behaviors[program->count++] = model;
     return NMF_OK;
 }
 
@@ -210,8 +121,8 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
     return NMF_OK;
 }
 
-nmf_status_t nmf_analyze(const nmf_source_t *sources, size_t count,
-                                   nmf_program_t **out, nmf_diagnostic_t *diagnostic)
+nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
+                                 nmf_program_t **out, nmf_diagnostic_t *diagnostic)
 {
     nmf_diagnostic_t local = {0};
     if (!diagnostic)
@@ -219,20 +130,20 @@ nmf_status_t nmf_analyze(const nmf_source_t *sources, size_t count,
     *diagnostic = (nmf_diagnostic_t){0};
     if (out)
         *out = NULL;
-    if (!sources || count == 0 || count > NMF_SOURCE_LIMIT || !out)
+    if (!out)
         return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
-                               "E_FLOW_SOURCE: expected a bounded source set and program output");
+                              "E_FLOW_SOURCE: expected a bounded source set and program output");
 
     nmf_program_t *program = calloc(1, sizeof(*program));
     if (!program)
         return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
-    nmf_status_t status = load_sources(sources, count, &program->sources, diagnostic);
+    nmf_status_t status = nmf_sources_load(sources, count, &program->sources, diagnostic);
     if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {0};
         program->tree = nmf_elaborate(NULL, &program->sources, &diagnostics);
         if (!program->tree)
             status = nmf_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
-                                             diagnostic);
+                                            diagnostic);
         nmf_diagnostics_release(&diagnostics);
     }
     if (status == NMF_OK)
@@ -249,17 +160,9 @@ nmf_status_t nmf_analyze(const nmf_source_t *sources, size_t count,
     return NMF_OK;
 }
 
-nmf_status_t nmf_program_print(const nmf_program_t *program,
-                                         char **out, size_t *out_size)
+const nmf_ast_t *nmf_program_ast(const nmf_program_t *program)
 {
-    if (!out)
-        return NMF_INVALID_ARGUMENT;
-    *out = NULL;
-    if (out_size)
-        *out_size = 0;
-    if (!program)
-        return NMF_INVALID_ARGUMENT;
-    return nmf_ast_print(program->tree, out, out_size);
+    return program ? program->tree : NULL;
 }
 
 size_t nmf_program_behavior_count(const nmf_program_t *program)
@@ -267,20 +170,9 @@ size_t nmf_program_behavior_count(const nmf_program_t *program)
     return program ? program->count : 0;
 }
 
-bool nmf_program_behavior(const nmf_program_t *program, size_t index,
-                                nmf_behavior_info_t *out)
+const nmf_behavior_t *nmf_program_behavior(const nmf_program_t *program, size_t index)
 {
-    if (!program || index >= program->count || !out)
-        return false;
-    const behavior_t *behavior = &program->behaviors[index];
-    const nmf_behavior_t *model = behavior->model;
-    *out = (nmf_behavior_info_t){
-        .name = behavior->name,
-        .inputs = model->input_count, .outputs = model->output_count,
-        .registers = model->register_count,
-        .handlers = behavior->handlers, .statements = behavior->statements,
-    };
-    return true;
+    return program && index < program->count ? program->behaviors[index] : NULL;
 }
 
 void nmf_program_destroy(nmf_program_t *program)
@@ -288,14 +180,134 @@ void nmf_program_destroy(nmf_program_t *program)
     if (!program)
         return;
     for (size_t i = 0; i < program->count; i++)
-        nmf_behavior_destroy(program->behaviors[i].model);
+        nmf_behavior_destroy(program->behaviors[i]);
     nmf_ast_destroy(program->tree);
     nmf_sources_dispose(&program->sources);
     free(program->behaviors);
     free(program);
 }
 
-void nmf_text_free(char *text)
+/* ---- Behaviors --------------------------------------------------------- */
+
+void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
 {
-    free(text);
+    if (!out)
+        return;
+    *out = (nmf_behavior_info_t){.start = -1, .stop = -1};
+    if (!b)
+        return;
+    out->name = b->name;
+    out->start = b->start;
+    out->stop = b->stop;
+    const size_t counts[NMF_MEMBER_KINDS] = {
+        [NMF_MEMBER_INPUT] = b->input_count,     [NMF_MEMBER_OUTPUT] = b->output_count,
+        [NMF_MEMBER_REGISTER] = b->register_count, [NMF_MEMBER_TIME_INPUT] = b->time_input_count,
+        [NMF_MEMBER_COLUMN] = b->column_count,   [NMF_MEMBER_ENTITY] = b->entity_count,
+        [NMF_MEMBER_TIMER] = b->timer_count,     [NMF_MEMBER_STATE] = b->state_count,
+        [NMF_MEMBER_REACTION] = b->reaction_count,
+    };
+    memcpy(out->members, counts, sizeof(counts));
+    for (size_t i = 0; i < b->reaction_count; i++) {
+        out->statements += statements(b, b->reactions[i].body);
+        out->handlers += b->reactions[i].trigger != NMF_TRIGGER_ENTER &&
+                         b->reactions[i].trigger != NMF_TRIGGER_EXIT;
+    }
+}
+
+/* The name of a scope: NULL for the module, otherwise the state's. */
+static const char *scope(const nmf_behavior_t *b, unsigned owner)
+{
+    return owner ? b->states[owner - 1].name.data : NULL;
+}
+
+bool nmf_behavior_member(const nmf_behavior_t *b, nmf_member_kind_t kind, size_t index,
+                         nmf_member_t *out)
+{
+    if (!b || !out)
+        return false;
+    *out = (nmf_member_t){.type = NMF_TYPE_INVALID};
+    switch (kind) {
+    case NMF_MEMBER_INPUT:
+        if (index >= b->input_count)
+            return false;
+        out->name = b->inputs[index].name.data;
+        return true;
+    case NMF_MEMBER_OUTPUT:
+        if (index >= b->output_count)
+            return false;
+        out->name = b->outputs[index].name.data;
+        return true;
+    case NMF_MEMBER_REGISTER:
+    case NMF_MEMBER_TIME_INPUT: {
+        bool reg = kind == NMF_MEMBER_REGISTER;
+        if (index >= (reg ? b->register_count : b->time_input_count))
+            return false;
+        const nmf_register_t *r = reg ? &b->registers[index] : &b->time_inputs[index];
+        out->name = r->name.data;
+        out->type = r->type;
+        return true;
+    }
+    case NMF_MEMBER_COLUMN:
+        if (index >= b->column_count)
+            return false;
+        out->name = b->columns[index].column.data;
+        out->owner = b->columns[index].array.data;
+        return true;
+    case NMF_MEMBER_ENTITY:
+        if (index >= b->entity_count)
+            return false;
+        out->name = b->entities[index].name.data;
+        out->object = b->entities[index].object.data;
+        return true;
+    case NMF_MEMBER_TIMER:
+        if (index >= b->timer_count)
+            return false;
+        out->name = b->timers[index].name.data;
+        out->owner = scope(b, b->timers[index].owner);
+        return true;
+    case NMF_MEMBER_STATE:
+        if (index >= b->state_count)
+            return false;
+        out->name = b->states[index].name.data;
+        out->owner = b->machines[b->states[index].machine].name.data;
+        return true;
+    case NMF_MEMBER_REACTION: {
+        if (index >= b->reaction_count)
+            return false;
+        const nmf_reaction_t *r = &b->reactions[index];
+        out->name = r->name.data;
+        out->owner = scope(b, r->owner);
+        out->trigger = r->trigger;
+        if (r->trigger == NMF_TRIGGER_MESSAGE) {
+            out->message = r->message.data;
+            out->object = r->entity >= 0 ? b->entities[r->entity].object.data
+                          : r->target.size ? r->target.data
+                                           : NULL;
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+/* ---- Shared ------------------------------------------------------------ */
+
+const char *nmf_status_name(nmf_status_t status)
+{
+    static const char *const names[] = {
+        [NMF_OK] = "ok",
+        [NMF_INVALID_ARGUMENT] = "invalid argument",
+        [NMF_OUT_OF_MEMORY] = "out of memory",
+        [NMF_INVALID_SOURCE] = "invalid source",
+        [NMF_UNSUPPORTED] = "unsupported",
+        [NMF_SOURCE_UNAVAILABLE] = "source unavailable",
+        [NMF_HOST_FAILED] = "host failed",
+    };
+    return (unsigned)status < sizeof(names) / sizeof(*names) ? names[status] : "unknown status";
+}
+
+void nmf_free(void *memory)
+{
+    free(memory);
 }

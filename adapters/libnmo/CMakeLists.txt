@@ -30,6 +30,9 @@ if(UNIX)
     target_compile_definitions(nmf_libnmo PRIVATE _POSIX_C_SOURCE=200809L)
 endif()
 set_target_properties(nmf_libnmo PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME libnmo)
-install(TARGETS nmf_libnmo EXPORT NeMoFlowLibnmoTargets ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES "${NMF_SOURCE_ROOT}/include/nmf/libnmo.h"
-    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
+if(NMF_INSTALL)
+    install(TARGETS nmf_libnmo EXPORT NeMoFlowLibnmoTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(FILES "${NMF_SOURCE_ROOT}/include/nmf/libnmo.h"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
+endif()

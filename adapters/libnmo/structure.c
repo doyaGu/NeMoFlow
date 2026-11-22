@@ -3,6 +3,7 @@
 #include "structure.h"
 #include "../../src/regions/ledger.h"
 #include "../../src/build/ports.h"
+#include "../../src/build/script.h"
 #include "storage.h"
 #include "../../src/artifacts/manifest.h"
 #include "behavior/nmo_script_model.h"
@@ -613,18 +614,25 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
     return NMO_OK;
 }
 /* Ask the host for every role of the plan's structure. */
+/* What became of handing roles to the host, as a status of libnmo. */
+static nmo_status_t emitted(nmf_plan_t *p, nmf_status_t status, const nmf_emitted_t *made,
+                            const nmf_diagnostic_t *d, nmf_report_t *r)
+{
+    p->created_count += made->created;
+    if (status != NMF_HOST_FAILED)
+        return nmf_core_status(r, status, d);
+    /* The host's own status goes on unchanged. */
+    return d->detail[0] ? nmf_error(r, (nmo_status_t)made->host_status, "%s", d->detail)
+                        : (nmo_status_t)made->host_status;
+}
+
 static nmo_status_t apply_roles(const nmf_builder_t *b, const nmf_objects_t *objects,
                                 nmf_object_t root_id, nmf_plan_t *p, nmf_report_t *r)
 {
     nmf_diagnostic_t d = {0};
     nmf_emitted_t made;
     nmf_status_t status = nmf_structure_emit(p->structure, b, objects, root_id, &made, &d);
-    p->created_count += made.created;
-    if (status != NMF_HOST_FAILED)
-        return nmf_core_status(r, status, &d);
-    /* The host's own status goes on unchanged. */
-    return d.detail[0] ? nmf_error(r, (nmo_status_t)made.host_status, "%s", d.detail)
-                       : (nmo_status_t)made.host_status;
+    return emitted(p, status, &made, &d, r);
 }
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
@@ -1004,16 +1012,15 @@ nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *e, const nmf_
     bound->value_arena = nmo_arena_create(NULL, 4096);
     if (!bound->value_arena)
         return NMO_ERR_NOMEM;
-    nmf_diagnostic_t declared = {0};
     limit(s);
-    NMO_RETURN_IF_ERROR(
-        nmf_core_status(r, nmf_structure_declare_script(s, decl, &declared), &declared));
-    if (protocol >= NMF_NATIVE_RECEPTION_LEDGER)
-        NMO_RETURN_IF_ERROR(nmf_storage_seed_script_messages(tx, s));
     const nmf_libnmo_origin_t origin = {bound->ctx, repo};
     nmf_builder_t builder = nmf_libnmo_builder(tx);
     nmf_objects_t objects = nmf_libnmo_objects(&origin);
-    NMO_RETURN_IF_ERROR(apply_roles(&builder, &objects, 0, p, r));
+    nmf_diagnostic_t declared = {0};
+    nmf_emitted_t made;
+    nmf_status_t made_status =
+        nmf_structure_make_script(s, decl, &builder, &objects, &made, &declared);
+    NMO_RETURN_IF_ERROR(emitted(p, made_status, &made, &declared, r));
     if (!nmf_structure_valid(repo, p))
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: new script violates role manifest");
 

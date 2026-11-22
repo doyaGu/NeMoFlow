@@ -1,6 +1,7 @@
 #ifndef NMF_LANGUAGE_AST_H
 #define NMF_LANGUAGE_AST_H
 
+#include "../../include/nmf/syntax.h"
 #include "../model/arena.h"
 #include "../model/diagnostic.h"
 
@@ -417,24 +418,20 @@ typedef struct nmf_ast_root {
     } as;
 } nmf_ast_root_t;
 
-typedef struct nmf_ast {
+struct nmf_ast {
     nmf_arena_t arena;
     nmf_source_t source;
     nmf_ast_root_t **roots;
     size_t root_count;
-} nmf_ast_t;
+};
 
 /* Parse one source. On failure the result is NULL and `diagnostics` holds the
  * reason; the source text is borrowed only for the duration of the call. */
-nmf_ast_t *nmf_ast_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
+nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
 /* Parse text that was printed from an elaborated tree. Its declarations may
  * carry the scoped names elaboration gives them, such as "routes[0].relay",
  * which a source may not write. */
-nmf_ast_t *nmf_ast_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics);
-void nmf_ast_destroy(nmf_ast_t *);
-
-/* Canonical source text of a tree. */
-nmf_status_t nmf_ast_print(const nmf_ast_t *, char **out, size_t *size);
+nmf_ast_t *nmf_syntax_parse_elaborated(nmf_source_t source, nmf_diagnostics_t *diagnostics);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);

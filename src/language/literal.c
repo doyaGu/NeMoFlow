@@ -1,6 +1,6 @@
 #include "literal.h"
 
-#include "yyjson.h"
+#include "../model/json.h"
 
 #include <stdlib.h>
 

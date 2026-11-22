@@ -1,8 +1,8 @@
 #ifndef NMF_ARTIFACTS_MANIFEST_H
 #define NMF_ARTIFACTS_MANIFEST_H
 
-#include "yyjson.h"
-#include "../synthesis/levels.h"
+#include "../model/json.h"
+#include "../../include/nmf/native.h"
 
 const char *nmf_region_kind(unsigned protocol);
 unsigned nmf_region_protocol(const char *kind);

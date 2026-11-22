@@ -266,8 +266,10 @@ static void round(fold_t *f)
     }
 }
 
-bool nmf_steps_fold(nmf_steps_t *steps)
+nmf_status_t nmf_steps_fold(nmf_steps_t *steps)
 {
+    if (!steps)
+        return NMF_INVALID_ARGUMENT;
     const nmf_behavior_t *b = steps->model;
     size_t scopes = b->state_count + 1;
     fold_t f = {.steps = steps};
@@ -304,6 +306,7 @@ bool nmf_steps_fold(nmf_steps_t *steps)
             round(&f);
         } while (f.changed && --rounds);
         retarget(&f);
+        steps->folded = true;
     }
     free(f.entries);
     free(f.reachable);
@@ -312,5 +315,5 @@ bool nmf_steps_fold(nmf_steps_t *steps)
     free(f.writers);
     free(f.writer);
     free(f.read);
-    return ok;
+    return ok ? NMF_OK : NMF_OUT_OF_MEMORY;
 }

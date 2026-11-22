@@ -1,0 +1,58 @@
+#ifndef NMF_COMMON_H
+#define NMF_COMMON_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* What every part of NeMoFlow shares. The conventions of all its headers:
+ *
+ * - A call that can fail returns nmf_status_t. Where there is more to say,
+ *   it writes the detail into a diagnostic the caller may pass; NULL is
+ *   allowed for one.
+ * - A call that makes something takes `out` last before the diagnostic and
+ *   sets it to NULL when it fails. What it makes is released with the
+ *   matching *_destroy, which accepts NULL.
+ * - What is handed in is borrowed for the duration of the call unless a
+ *   header says it has to outlive a handle.
+ * - A const pointer handed out belongs to the handle it came from and stays
+ *   valid until that handle is destroyed or changed as documented.
+ * - Text and other memory handed out to keep is released with nmf_free. */
+
+typedef enum nmf_status {
+    NMF_OK,
+    NMF_INVALID_ARGUMENT,
+    NMF_OUT_OF_MEMORY,
+    NMF_INVALID_SOURCE,
+    NMF_UNSUPPORTED,
+    NMF_SOURCE_UNAVAILABLE,
+    NMF_HOST_FAILED /* A callback of the host failed; its own status is given alongside. */
+} nmf_status_t;
+
+typedef struct nmf_diagnostic {
+    nmf_status_t status;
+    size_t line, column; /* One-based, or zero when no token is available. */
+    char detail[256];
+} nmf_diagnostic_t;
+
+/* One source text. A set of them is an entry, sources[0], and the files it
+ * imports, found by their canonical path relative to a virtual root. */
+typedef struct nmf_source {
+    const char *path; /* Canonical and relative; optional for a lone source. */
+    const char *text;
+    size_t size;
+} nmf_source_t;
+
+/* A short English name of a status, such as "invalid source". */
+const char *nmf_status_name(nmf_status_t status);
+
+void nmf_free(void *memory);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,10 +1,11 @@
 #ifndef NMF_SYNTHESIS_NATIVE_H
 #define NMF_SYNTHESIS_NATIVE_H
 
+#include "../../include/nmf/native.h"
 #include "../behavior/model.h"
 #include "../model/common.h"
 
-/* A behavior as a graph of ordinary catalog blocks.
+/* A behavior as a graph of ordinary catalog blocks (nmf/native.h).
  *
  * The graph is built from the behavior's step form after folding. What it
  * can hold is decided one step at a time: int, bool and time storage; copies;
@@ -17,22 +18,9 @@
 #define NMF_NATIVE_TIME_COARSE_MS 0x1p-5f
 #define NMF_NATIVE_TIME_QUANTA_PER_MS 0x1p28
 
-/* Which blocks and protocols the graph of a behavior needs. */
-typedef struct nmf_native_needs {
-    bool supported;        /* Every step has a block pattern. */
-    bool integer_equality; /* An int == or != decided while the graph runs. */
-    bool frame;            /* A sample of the frame counter in every visit. */
-    bool transitions;      /* Some handler asks for a state transition. */
-    bool reception;        /* Handlers other than the module's own pulse,
-                              lifecycle and frame handlers. */
-    bool time_arithmetic, time_comparison;
-    bool activity_time;    /* A timer on engine time. */
-    bool frame_counter;    /* A timer of one or more frames. */
-    /* A literal duration of an activity timer that the lattice cannot hold. */
-    bool duration_off_lattice;
-} nmf_native_needs_t;
-/* False when memory runs out. */
-bool nmf_native_scalar_needs(const nmf_behavior_t *, nmf_native_needs_t *out);
+/* The level one behavior needs: the richest of what it declares. `timed`
+ * says whether it registers timers or handles frames. */
+nmf_native_level_t nmf_native_level(const nmf_behavior_t *, bool *timed);
 
 /* The graph of a supported behavior as the declarations of a graph body: its
  * ports, then locals, nodes of catalog prototypes written with their exact

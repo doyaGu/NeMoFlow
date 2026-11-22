@@ -1,9 +1,7 @@
 #ifndef NMF_HOST_H
 #define NMF_HOST_H
 
-#include "core.h"
-
-#include <stdint.h>
+#include "common.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -175,7 +173,19 @@ typedef struct nmf_builder {
     int (*connect)(void *user, nmf_object_t from, nmf_object_t to);
     /* An object that is not part of a graph but belongs to what is built. */
     int (*object)(void *user, int class_id, const char *name, nmf_object_t *out);
+    /* The index of a message type, which the host adds when it has none of
+     * that name. */
+    int (*message)(void *user, const char *name, uint32_t *index);
 } nmf_builder_t;
+
+/* ---- A host as a whole --------------------------------------------------- */
+
+typedef struct nmf_host {
+    size_t size;
+    const nmf_catalog_t *catalog;
+    const nmf_objects_t *objects; /* NULL for a host with no objects of its own. */
+    const nmf_builder_t *builder;
+} nmf_host_t;
 
 #ifdef __cplusplus
 }

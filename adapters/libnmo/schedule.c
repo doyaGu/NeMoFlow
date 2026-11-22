@@ -2,7 +2,7 @@
  * The scope/entry contract is public in nmo_flow.h; unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
-#include "../../src/synthesis/levels.h"
+#include "nmf/native.h"
 #include "type/nmo_type_guids.h"
 #include "runtime/nmo_workspace.h"
 #include "document/nmo_document_file_state.h"

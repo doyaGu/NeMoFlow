@@ -17,7 +17,8 @@
 static nmf_ast_t *parsed(const char *text)
 {
     nmf_diagnostic_t d = {0};
-    nmf_ast_t *tree = nmf_core_parse_tree(text, strlen(text), &d);
+    nmf_ast_t *tree = NULL;
+    nmf_ast_parse(text, strlen(text), &tree, &d);
     if (!tree)
         fprintf(stderr, "%s\n%s\n", text, d.detail);
     REQUIRE(tree);

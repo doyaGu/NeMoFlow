@@ -1,0 +1,61 @@
+#ifndef NMF_MODEL_JSON_NAMES_H
+#define NMF_MODEL_JSON_NAMES_H
+
+/* Every function the bundled yyjson defines, under a name of NeMoFlow's own.
+ * A program that links NeMoFlow and another copy of yyjson then has two sets
+ * of functions instead of one set defined twice. Regenerate the list when
+ * yyjson is updated: every global symbol of the compiled yyjson.c. */
+#define unsafe_yyjson_equals nmf_unsafe_yyjson_equals
+#define unsafe_yyjson_mut_equals nmf_unsafe_yyjson_mut_equals
+#define unsafe_yyjson_mut_ptr_getx nmf_unsafe_yyjson_mut_ptr_getx
+#define unsafe_yyjson_mut_ptr_putx nmf_unsafe_yyjson_mut_ptr_putx
+#define unsafe_yyjson_mut_ptr_removex nmf_unsafe_yyjson_mut_ptr_removex
+#define unsafe_yyjson_mut_ptr_replacex nmf_unsafe_yyjson_mut_ptr_replacex
+#define unsafe_yyjson_ptr_getx nmf_unsafe_yyjson_ptr_getx
+#define unsafe_yyjson_str_pool_grow nmf_unsafe_yyjson_str_pool_grow
+#define unsafe_yyjson_val_pool_grow nmf_unsafe_yyjson_val_pool_grow
+#define yyjson_alc_dyn_free nmf_yyjson_alc_dyn_free
+#define yyjson_alc_dyn_new nmf_yyjson_alc_dyn_new
+#define yyjson_alc_pool_init nmf_yyjson_alc_pool_init
+#define yyjson_doc_mut_copy nmf_yyjson_doc_mut_copy
+#define yyjson_incr_free nmf_yyjson_incr_free
+#define yyjson_incr_new nmf_yyjson_incr_new
+#define yyjson_incr_read nmf_yyjson_incr_read
+#define yyjson_locate_pos nmf_yyjson_locate_pos
+#define yyjson_merge_patch nmf_yyjson_merge_patch
+#define yyjson_mut_doc_free nmf_yyjson_mut_doc_free
+#define yyjson_mut_doc_imut_copy nmf_yyjson_mut_doc_imut_copy
+#define yyjson_mut_doc_mut_copy nmf_yyjson_mut_doc_mut_copy
+#define yyjson_mut_doc_new nmf_yyjson_mut_doc_new
+#define yyjson_mut_doc_set_str_pool_size nmf_yyjson_mut_doc_set_str_pool_size
+#define yyjson_mut_doc_set_val_pool_size nmf_yyjson_mut_doc_set_val_pool_size
+#define yyjson_mut_merge_patch nmf_yyjson_mut_merge_patch
+#define yyjson_mut_patch nmf_yyjson_mut_patch
+#define yyjson_mut_val_imut_copy nmf_yyjson_mut_val_imut_copy
+#define yyjson_mut_val_mut_copy nmf_yyjson_mut_val_mut_copy
+#define yyjson_mut_val_write_buf nmf_yyjson_mut_val_write_buf
+#define yyjson_mut_val_write_file nmf_yyjson_mut_val_write_file
+#define yyjson_mut_val_write_fp nmf_yyjson_mut_val_write_fp
+#define yyjson_mut_val_write_opts nmf_yyjson_mut_val_write_opts
+#define yyjson_mut_write_buf nmf_yyjson_mut_write_buf
+#define yyjson_mut_write_file nmf_yyjson_mut_write_file
+#define yyjson_mut_write_fp nmf_yyjson_mut_write_fp
+#define yyjson_mut_write_opts nmf_yyjson_mut_write_opts
+#define yyjson_patch nmf_yyjson_patch
+#define yyjson_read_file nmf_yyjson_read_file
+#define yyjson_read_fp nmf_yyjson_read_fp
+#define yyjson_read_number nmf_yyjson_read_number
+#define yyjson_read_opts nmf_yyjson_read_opts
+#define yyjson_val_mut_copy nmf_yyjson_val_mut_copy
+#define yyjson_val_write_buf nmf_yyjson_val_write_buf
+#define yyjson_val_write_file nmf_yyjson_val_write_file
+#define yyjson_val_write_fp nmf_yyjson_val_write_fp
+#define yyjson_val_write_opts nmf_yyjson_val_write_opts
+#define yyjson_version nmf_yyjson_version
+#define yyjson_write_buf nmf_yyjson_write_buf
+#define yyjson_write_file nmf_yyjson_write_file
+#define yyjson_write_fp nmf_yyjson_write_fp
+#define yyjson_write_number nmf_yyjson_write_number
+#define yyjson_write_opts nmf_yyjson_write_opts
+
+#endif

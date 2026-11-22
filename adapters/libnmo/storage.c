@@ -235,29 +235,6 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
 }
 /* A newly created script owns its saved Message table. Managed overlays
  * instead resolve the same parameter against their immutable preimage. */
-nmo_status_t nmf_storage_seed_script_messages(nmo_script_edit_tx_t *tx, nmf_structure_t *s)
-{
-    bool seeded = false;
-    for (size_t i = 0; i < s->count; ++i) {
-        nmf_role_t *role = &s->roles[i];
-        if (role->kind != NMF_ROLE_LOCAL || role->parent < 0 || !role->symbol ||
-            !s->roles[role->parent].native_rtl || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
-            continue;
-        NMO_RETURN_IF_ERROR(nmo_object_edit_ensure_message_manager_entry(
-            nmo_script_edit_workspace_edit(tx), role->symbol, &role->manager_index));
-        seeded = true;
-    }
-    if (seeded) {
-        nmo_document_t *doc = nmo_workspace_get_document(nmo_script_edit_workspace(tx));
-        const nmo_file_state_t *f = nmo_document_get_file_state(doc);
-        /* Capture the newly authored chunk with the FILE bit used by the
-         * serializer. The full reload oracle still compares the payload. */
-        for (uint32_t i = 0; i < f->manager_data_count; ++i)
-            if (nmo_guid_equals(f->manager_data[i].guid, NMO_MANAGER_GUID_MESSAGE))
-                f->manager_data[i].chunk->chunk_options |= NMO_CHUNK_OPTION_FILE;
-    }
-    return NMO_OK;
-}
 bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
                         const nmo_parameter_state_t *p)
 {

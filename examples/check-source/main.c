@@ -1,3 +1,6 @@
+/* Check a source with the core alone: parse and check it, then for each
+ * behavior build its step form, run it for reference and synthesize its
+ * native graph. Only the public header is used. */
 #include <nmf/core.h>
 
 #include <stdint.h>
@@ -28,6 +31,76 @@ static char *read_source(const char *path, size_t *size)
     return text;
 }
 
+/* Start the behavior, then send it each other input in a frame of its own. */
+static nmf_status_t run(const nmf_behavior_t *behavior, const nmf_steps_t *steps)
+{
+    nmf_behavior_info_t info;
+    nmf_behavior_describe(behavior, &info);
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *interpreter = NULL;
+    nmf_status_t status = nmf_world_create(behavior, &world);
+    if (status == NMF_OK)
+        status = steps ? nmf_interpreter_create_steps(steps, world, &interpreter)
+                       : nmf_interpreter_create(behavior, world, &interpreter);
+    uint64_t frame = 1;
+    for (int input = -1; status == NMF_OK && input < (int)info.members[NMF_MEMBER_INPUT];
+         input++) {
+        if (input >= 0 && (input == info.start || input == info.stop))
+            continue;
+        uint32_t pulses = input < 0 ? (info.start >= 0 ? UINT32_C(1) << info.start : 0)
+                                    : UINT32_C(1) << input;
+        nmf_visit_result_t result;
+        status = nmf_interpreter_visit(interpreter, pulses, frame++, 16, &result);
+        size_t size;
+        const char *trace = nmf_interpreter_trace(interpreter, &size);
+        if (!steps)
+            fwrite(trace, 1, size, stdout);
+        nmf_interpreter_clear_trace(interpreter);
+    }
+    nmf_interpreter_destroy(interpreter);
+    nmf_world_destroy(world);
+    return status;
+}
+
+static nmf_status_t inspect(const nmf_behavior_t *behavior)
+{
+    nmf_behavior_info_t info;
+    nmf_behavior_describe(behavior, &info);
+    printf("behavior %s: %zu inputs, %zu outputs, %zu registers, %zu handlers\n", info.name,
+           info.members[NMF_MEMBER_INPUT], info.members[NMF_MEMBER_OUTPUT],
+           info.members[NMF_MEMBER_REGISTER], info.handlers);
+
+    nmf_status_t status = run(behavior, NULL);
+    nmf_steps_t *steps = NULL;
+    if (status == NMF_OK)
+        status = nmf_steps_build(behavior, &steps);
+    if (status == NMF_OK) {
+        size_t before = nmf_steps_count(steps);
+        status = nmf_steps_fold(steps);
+        if (status == NMF_OK)
+            printf("  steps: %zu, %zu after folding\n", before, nmf_steps_count(steps));
+    }
+    /* The step form runs to the same observations. */
+    if (status == NMF_OK)
+        status = run(behavior, steps);
+    nmf_steps_destroy(steps);
+
+    nmf_native_needs_t needs;
+    if (status == NMF_OK)
+        status = nmf_native_assess(behavior, &needs);
+    if (status == NMF_OK && needs.supported) {
+        char *graph = NULL;
+        size_t size = 0;
+        nmf_diagnostic_t diagnostic;
+        status = nmf_native_graph(behavior, NULL, &graph, &size, &diagnostic);
+        if (status == NMF_OK)
+            printf("  native graph at level %d: %zu bytes of source\n", (int)needs.level, size);
+        nmf_free(graph);
+    } else if (status == NMF_OK)
+        printf("  no native graph\n");
+    return status;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -46,15 +119,19 @@ int main(int argc, char **argv)
     const nmf_source_t source = {.path = "main.nmf", .text = text, .size = size};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_analyze(&source, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(&source, 1, &program, &diagnostic);
     free(text);
     if (status != NMF_OK) {
         fprintf(stderr, "%s:%zu:%zu: %s\n", argv[1], diagnostic.line, diagnostic.column,
-                diagnostic.detail[0] ? diagnostic.detail : "Analysis failed");
+                diagnostic.detail[0] ? diagnostic.detail : nmf_status_name(status));
         return EXIT_FAILURE;
     }
 
     printf("%s: checked behaviors: %zu\n", argv[1], nmf_program_behavior_count(program));
+    for (size_t i = 0; status == NMF_OK && i < nmf_program_behavior_count(program); i++)
+        status = inspect(nmf_program_behavior(program, i));
     nmf_program_destroy(program);
-    return EXIT_SUCCESS;
+    if (status != NMF_OK)
+        fprintf(stderr, "%s: %s\n", argv[1], nmf_status_name(status));
+    return status == NMF_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

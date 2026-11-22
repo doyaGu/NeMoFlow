@@ -22,16 +22,24 @@ static nmf_ast_t *parse(const char *source, size_t size, nmf_diagnostic_t *repor
         nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_SYNTAX, NULL, (nmf_span_t){at, at + 1},
                              "The source contains a NUL byte");
     } else
-        ast = elaborated ? nmf_ast_parse_elaborated(text, &diagnostics)
-                         : nmf_ast_parse(text, &diagnostics);
+        ast = elaborated ? nmf_syntax_parse_elaborated(text, &diagnostics)
+                         : nmf_syntax_parse(text, &diagnostics);
     if (!ast)
         nmf_diagnostics_report(&diagnostics, &text, report);
     nmf_diagnostics_release(&diagnostics);
     return ast;
 }
-nmf_ast_t *nmf_core_parse_tree(const char *source, size_t size, nmf_diagnostic_t *report)
+nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
+                           nmf_diagnostic_t *diagnostic)
 {
-    return parse(source, size, report, false);
+    nmf_diagnostic_t local = {0};
+    if (!diagnostic)
+        diagnostic = &local;
+    *diagnostic = (nmf_diagnostic_t){0};
+    if (!out)
+        return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT, "E_FLOW_SOURCE: expected a tree output");
+    *out = parse(text, size, diagnostic, false);
+    return *out ? NMF_OK : diagnostic->status;
 }
 nmf_ast_t *nmf_core_parse_elaborated(const char *source, size_t size,
                                        nmf_diagnostic_t *report)
@@ -48,8 +56,8 @@ nmf_status_t nmf_core_parse_entry(nmf_sources_t *sources, const char *source, si
         return report ? report->status : NMF_INVALID_SOURCE;
     return NMF_OK;
 }
-nmf_status_t nmf_format(const char *source, size_t size, char **out, size_t *out_size,
-                                  nmf_diagnostic_t *report)
+nmf_status_t nmf_ast_format(const char *source, size_t size, char **out, size_t *out_size,
+                            nmf_diagnostic_t *report)
 {
     nmf_diagnostic_t local = {0};
     nmf_diagnostic_t *diagnostic = report ? report : &local;

@@ -6,7 +6,7 @@
  * with; changing either changes every digest. */
 #include "../src/language/ast.h"
 #include "../src/model/common.h"
-#include "yyjson.h"
+#include "../src/model/json.h"
 
 #include <stdlib.h>
 #include <string.h>

@@ -501,8 +501,8 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         goto done;
     }
     nmo_engine_set_trace(r.engine, observe, &r);
-    world = nmf_world_create(b);
-    in = world ? nmf_interpreter_create(b, world) : NULL;
+    if (nmf_world_create(b, &world) == NMF_OK)
+        nmf_interpreter_create(b, world, &in);
     if (!in || nmo_engine_start(r.engine, NMO_ENGINE_START_ALL) != NMO_OK) {
         nmf_printf(summary, "%s: cannot start\n", stem);
         goto done;
@@ -591,7 +591,14 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
                 if (last)
                     break;
                 size_t before = trace.size;
-                model_fault = nmf_interpreter_visit(in, arrived, frames, delta, &trace).fault;
+                nmf_visit_result_t result;
+                if (nmf_interpreter_visit(in, arrived, frames, delta, &result) != NMF_OK)
+                    trace.failed = true;
+                model_fault = result.fault;
+                size_t size;
+                const char *observed = nmf_interpreter_trace(in, &size);
+                nmf_append(&trace, observed, size);
+                nmf_interpreter_clear_trace(in);
                 model_outputs = emitted(b, trace.data ? trace.data + before : "",
                                         trace.size - before);
                 arrived = 0;

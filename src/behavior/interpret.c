@@ -22,7 +22,7 @@ void nmf_runtime_note(nmf_interpreter_t *in, const char *format, ...)
     if (text) {
         vsnprintf(text, (size_t)n + 1, format, args);
         text[n] = '\n';
-        nmf_append(in->trace, text, (size_t)n + 1);
+        nmf_append(&in->trace, text, (size_t)n + 1);
     } else
         in->memory_failed = true;
     va_end(args);
@@ -428,14 +428,18 @@ static void callbacks(nmf_interpreter_t *in)
     free(selected);
 }
 
-nmf_visit_result_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint64_t frame,
-                                           double delta, nmf_buffer_t *trace)
+nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint64_t frame,
+                                   double delta, nmf_visit_result_t *result)
 {
+    if (result)
+        *result = (nmf_visit_result_t){0};
+    if (!in)
+        return NMF_INVALID_ARGUMENT;
     const nmf_behavior_t *b = in->b;
     bool start = b->start >= 0 && (pulses >> b->start & 1u);
     bool stop = b->stop >= 0 && (pulses >> b->stop & 1u);
     bool fresh = !in->saw_frame || frame != in->last_frame;
-    in->trace = trace;
+    in->memory_failed = false;
     in->fault = false;
     in->pulses = 0;
     in->visit_frame = frame;
@@ -489,7 +493,26 @@ nmf_visit_result_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses,
         edges(in);
         callbacks(in);
     }
-    return (nmf_visit_result_t){in->fault, in->pulses};
+    if (result)
+        *result = (nmf_visit_result_t){in->fault, in->pulses};
+    return in->memory_failed || in->trace.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
+const char *nmf_interpreter_trace(const nmf_interpreter_t *in, size_t *size)
+{
+    if (size)
+        *size = in && !in->trace.failed ? in->trace.size : 0;
+    return in && in->trace.data && !in->trace.failed ? in->trace.data : "";
+}
+
+void nmf_interpreter_clear_trace(nmf_interpreter_t *in)
+{
+    if (!in)
+        return;
+    in->trace.size = 0;
+    in->trace.failed = false;
+    if (in->trace.data)
+        in->trace.data[0] = '\0';
 }
 
 /* ---- Surroundings ------------------------------------------------------ */
@@ -587,12 +610,17 @@ static void *zeroed(size_t count, size_t size)
     return calloc(count ? count : 1, size);
 }
 
-static nmf_interpreter_t *create(const nmf_behavior_t *b, const nmf_steps_t *steps,
-                                  nmf_world_t *world)
+static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nmf_world_t *world,
+                           nmf_interpreter_t **out)
 {
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!b || !world)
+        return NMF_INVALID_ARGUMENT;
     nmf_interpreter_t *in = calloc(1, sizeof(*in));
     if (!in)
-        return NULL;
+        return NMF_OUT_OF_MEMORY;
     in->b = b;
     in->steps = steps;
     in->engine = steps ? &nmf_steps_engine : &nmf_model_engine;
@@ -610,22 +638,30 @@ static nmf_interpreter_t *create(const nmf_behavior_t *b, const nmf_steps_t *ste
         ok = (in->timers[i].captures = zeroed(b->timers[i].capture_count, sizeof(int32_t))) != NULL;
     if (!ok) {
         nmf_interpreter_destroy(in);
-        return NULL;
+        return b->machine_count > 64 ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
     }
     /* Registers hold their initial values until the first start replaces them. */
     for (size_t i = 0; i < b->register_count; i++)
         memcpy(in->registers[i], b->registers[i].initial, sizeof(in->registers[i]));
-    return in;
+    *out = in;
+    return NMF_OK;
 }
 
-nmf_interpreter_t *nmf_interpreter_create(const nmf_behavior_t *b, nmf_world_t *world)
+nmf_status_t nmf_interpreter_create(const nmf_behavior_t *b, nmf_world_t *world,
+                                    nmf_interpreter_t **out)
 {
-    return create(b, NULL, world);
+    return create(b, NULL, world, out);
 }
 
-nmf_interpreter_t *nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t *world)
+nmf_status_t nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t *world,
+                                          nmf_interpreter_t **out)
 {
-    return create(steps->model, steps, world);
+    if (!steps) {
+        if (out)
+            *out = NULL;
+        return NMF_INVALID_ARGUMENT;
+    }
+    return create(steps->model, steps, world, out);
 }
 
 void nmf_interpreter_destroy(nmf_interpreter_t *in)
@@ -641,5 +677,6 @@ void nmf_interpreter_destroy(nmf_interpreter_t *in)
     free(in->scopes);
     free(in->current);
     free(in->update);
+    free(in->trace.data);
     free(in);
 }

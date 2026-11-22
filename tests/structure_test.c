@@ -3,7 +3,7 @@
  *
  *   structure_test roles|refusals|behaviors|regions|scale */
 #include "../src/build/structure.h"
-#include "../src/synthesis/levels.h"
+#include "nmf/build.h"
 #include "behaviors.h"
 #include "fake_host.h"
 
@@ -69,7 +69,8 @@ static bool refused_unchecked(const char *source, const char *reason)
 {
     made_t m;
     made_open(&m);
-    nmf_ast_t *tree = nmf_core_parse_tree(source, strlen(source), &m.d);
+    nmf_ast_t *tree = NULL;
+    nmf_ast_parse(source, strlen(source), &tree, &m.d);
     bool ok = tree &&
               nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_INVALID_SOURCE &&
               strstr(m.d.detail, reason);
@@ -422,7 +423,8 @@ static void test_regions(void)
     nmf_emitted_t out;
     made_open(&m);
     const nmf_objects_t objects = fake_objects(&m.host);
-    nmf_ast_t *region = nmf_core_parse_tree(unit, strlen(unit), &m.d);
+    nmf_ast_t *region = NULL;
+    nmf_ast_parse(unit, strlen(unit), &region, &m.d);
     CHECK(region != NULL);
     if (region) {
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_OK);
@@ -451,7 +453,7 @@ static void test_regions(void)
         "object(\"Door\"))) {emit Done;}}connect Activate -> listener.in[\"Start\"];connect "
         "listener.out[\"Done\"] -> Done;}connect src.out[0] -> bridge.in[0];connect "
         "bridge.out[0] -> dst.in[0];}";
-    region = nmf_core_parse_tree(listening, strlen(listening), &m.d);
+    nmf_ast_parse(listening, strlen(listening), &region, &m.d);
     CHECK(region != NULL);
     if (region) {
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_UNSUPPORTED &&
@@ -469,7 +471,7 @@ static void test_regions(void)
     /* Anything else is not a region. */
     static const char loose[] = "overlay Probe on script(\"Script\") {graph bridge {in "
                                 "Activate:pulse;out Done:pulse;}}";
-    region = nmf_core_parse_tree(loose, strlen(loose), &m.d);
+    nmf_ast_parse(loose, strlen(loose), &region, &m.d);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
           strstr(m.d.detail, "anchored graph unit"));
@@ -494,8 +496,9 @@ static void test_scale(void)
     made_open(&m);
     /* More declarations than a source may expand into; they are read as
      * they are written. */
-    nmf_ast_t *tree =
-        source.failed ? NULL : nmf_core_parse_tree(source.data, source.size, &m.d);
+    nmf_ast_t *tree = NULL;
+    if (!source.failed)
+        nmf_ast_parse(source.data, source.size, &tree, &m.d);
     CHECK(tree != NULL);
     if (tree) {
         const size_t roles = 3 + 3 * (size_t)CHAIN + CHAIN + 1;
@@ -527,7 +530,9 @@ static void test_scale(void)
         nmf_printf(&source, " connect g%d.out[0] -> g%d.in[0];\n", i - 1, i);
     nmf_printf(&source, " connect g%d.out[0] -> Done;\n}\n", GRAPHS - 1);
     made_open(&m);
-    tree = source.failed ? NULL : nmf_core_parse_tree(source.data, source.size, &m.d);
+    tree = NULL;
+    if (!source.failed)
+        nmf_ast_parse(source.data, source.size, &tree, &m.d);
     CHECK(tree != NULL);
     if (tree) {
         CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_OK);
@@ -539,6 +544,130 @@ static void test_scale(void)
     free(source.data);
 }
 
+/* ---- The public entry --------------------------------------------------- */
+
+static const char receiving[] =
+    "complete script Receive on none {\n"
+    " in Start: pulse; in Stop: pulse; out Heard: pulse;\n"
+    " lifecycle { start: Start; stop: Stop; }\n"
+    " on heard(message(\"Ping\")) { emit Heard; }\n"
+    "}\n";
+
+/* Build a script from sources through the public entry; the host's log
+ * starts empty. */
+static nmf_status_t script(fake_host_t *host, const nmf_source_t *sources, size_t count,
+                           const nmf_builder_t *builder, const nmf_build_limits_t *limits,
+                           nmf_script_t *out, nmf_diagnostic_t *d)
+{
+    const nmf_catalog_t catalog = fake_catalog(host);
+    const nmf_objects_t objects = fake_objects(host);
+    const nmf_builder_t own = fake_builder(host);
+    const nmf_host_t whole = {sizeof(whole), &catalog, &objects, builder ? builder : &own};
+    return nmf_build_script(sources, count, &whole, limits, out, d);
+}
+
+static void test_script(void)
+{
+    fake_host_t host = {0};
+    nmf_script_t out;
+    nmf_diagnostic_t d;
+    const nmf_source_t plain[] = {{"main.nmf", counting, sizeof(counting) - 1}};
+
+    /* Structure alone: the same calls as declaring and emitting it. */
+    CHECK(script(&host, plain, 1, NULL, NULL, &out, &d) == NMF_OK);
+    CHECK(host.log.data && !strcmp(host.log.data, counting_calls));
+    CHECK(out.graph == 1 && out.objects == 24 && out.level == NMF_NATIVE_RTL_LEDGER &&
+          !out.timed && !out.host_status);
+    fake_host_release(&host);
+
+    /* A behavior that waits for a message: its type first, then the graph. */
+    const nmf_source_t listen[] = {{"main.nmf", receiving, sizeof(receiving) - 1}};
+    CHECK(script(&host, listen, 1, NULL, NULL, &out, &d) == NMF_OK);
+    CHECK(out.level == NMF_NATIVE_RECEPTION_LEDGER && !out.timed && out.graph);
+    CHECK(host.log.data && !strncmp(host.log.data, "message \"Ping\" index 0 added\n", 29));
+    CHECK(calls(&host, "message") == 1 && calls(&host, "graph #") >= 1);
+    fake_host_release(&host);
+
+    /* A host that fails to add the message type. */
+    host.fail_at = 1;
+    host.fail_with = 78;
+    CHECK(script(&host, listen, 1, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 78 && !out.objects && !out.graph);
+    fake_host_release(&host);
+
+    /* One that keeps time. */
+    static const char clock[] =
+        "complete script Clock on none {\n"
+        " in Start: pulse; in Stop: pulse; in Run: pulse; out Done: pulse;\n"
+        " lifecycle { start: Start; stop: Stop; }\n"
+        " on arm(Run) { after task(frames(2)) { emit Done; } }\n"
+        "}\n";
+    const nmf_source_t timed[] = {{"main.nmf", clock, sizeof(clock) - 1}};
+    CHECK(script(&host, timed, 1, NULL, NULL, &out, &d) == NMF_OK);
+    CHECK(out.level == NMF_NATIVE_FRAME_LEDGER && out.timed && !calls(&host, "message"));
+    fake_host_release(&host);
+
+    /* A host built before message types were asked for cannot build it. */
+    nmf_builder_t older = fake_builder(&host);
+    older.size = offsetof(nmf_builder_t, message);
+    CHECK(script(&host, listen, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "cannot add message types") && !host.log.size);
+    fake_host_release(&host);
+
+    /* Imports are found among the sources. */
+    static const char entry[] = "import \"parts/relay.nmf\" as parts;\n"
+                                "complete script Main on none = parts.Relay();\n";
+    static const char relay[] = "module Relay() {\n"
+                                " in In: pulse; out Out: pulse;\n"
+                                " node relay: Nop;\n"
+                                " connect In -> relay.in[0];\n"
+                                " connect relay.out[0] -> Out;\n"
+                                "}\n";
+    const nmf_source_t imported[] = {{"main.nmf", entry, sizeof(entry) - 1},
+                                     {"parts/relay.nmf", relay, sizeof(relay) - 1}};
+    CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_OK);
+    /* The node written without a body has the ports of its prototype. */
+    CHECK(calls(&host, "node #") == 1 && calls(&host, "pulse #") == 4 && out.objects == 8);
+    fake_host_release(&host);
+
+    /* What a host cannot or will not do. */
+    host.fail_at = 3;
+    host.fail_with = 77;
+    CHECK(script(&host, plain, 1, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 77 && out.objects == 2 && !out.graph);
+    fake_host_release(&host);
+    const nmf_build_limits_t limits = {.roles = 23};
+    CHECK(script(&host, plain, 1, NULL, &limits, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "role limit exceeded") && !host.log.size);
+    fake_host_release(&host);
+    const nmf_host_t empty = {sizeof(empty), NULL, NULL, NULL};
+    CHECK(nmf_build_script(plain, 1, &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT);
+
+    /* Only one complete script on no owner. */
+    static const char two[] = "complete script A on none { }\ncomplete script B on none { }\n";
+    static const char owned[] = "complete script A on object(file_id(5)) { }\n";
+    static const char none[] = "module M() { in In: pulse; }\n";
+    const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
+    const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
+    const nmf_source_t empty_set[] = {{"main.nmf", none, sizeof(none) - 1}};
+    CHECK(script(&host, twice, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "exactly one script"));
+    CHECK(script(&host, empty_set, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "exactly one script"));
+    CHECK(script(&host, bound, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "on none"));
+    /* An anchored script is written with its saved records, a kind of its own. */
+    static const char anchored[] =
+        "@[file_id = 7, base_sha256 = "
+        "\"abababababababababababababababababababababababababababababababab\"]\n"
+        "complete script S on none {\n}\n";
+    const nmf_source_t exact[] = {{"main.nmf", anchored, sizeof(anchored) - 1}};
+    CHECK(script(&host, exact, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "without base bindings"));
+    CHECK(!host.log.size);
+    fake_host_release(&host);
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
@@ -548,12 +677,13 @@ int main(int argc, char **argv)
                   {"refusals", test_refusals},
                   {"behaviors", test_behaviors},
                   {"regions", test_regions},
-                  {"scale", test_scale}};
+                  {"scale", test_scale},
+                  {"script", test_script}};
     for (size_t i = 0; argc == 2 && i < sizeof(suites) / sizeof(*suites); i++)
         if (!strcmp(argv[1], suites[i].name)) {
             suites[i].run();
             return failures ? EXIT_FAILURE : EXIT_SUCCESS;
         }
-    fprintf(stderr, "usage: structure_test roles|refusals|behaviors|regions|scale\n");
+    fprintf(stderr, "usage: structure_test roles|refusals|behaviors|regions|scale|script\n");
     return EXIT_FAILURE;
 }

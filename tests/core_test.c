@@ -19,7 +19,7 @@ static void rejects_syntax(const char *text, const char *message)
     char *out = NULL;
     size_t size = 0;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_format(text, strlen(text), &out, &size, &diagnostic);
+    nmf_status_t status = nmf_ast_format(text, strlen(text), &out, &size, &diagnostic);
     if (status != NMF_INVALID_SOURCE || !strstr(diagnostic.detail, message))
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
     REQUIRE(status == NMF_INVALID_SOURCE && !out && size == 0);
@@ -32,15 +32,15 @@ static void parses_and_formats(void)
     char *first = NULL, *second = NULL;
     size_t first_size = 0, second_size = 0;
     nmf_diagnostic_t diagnostic;
-    REQUIRE(nmf_format(source, sizeof(source) - 1, &first, &first_size, &diagnostic)
+    REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &first, &first_size, &diagnostic)
             == NMF_OK);
-    REQUIRE(nmf_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
     REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
-    nmf_text_free(second);
-    nmf_text_free(first);
+    nmf_free(second);
+    nmf_free(first);
 
     const char broken[] = "// header\n/* still open";
-    REQUIRE(nmf_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
+    REQUIRE(nmf_ast_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
             == NMF_INVALID_SOURCE);
     REQUIRE(!first && first_size == 0 && diagnostic.line == 2 && diagnostic.column == 1);
     REQUIRE(strstr(diagnostic.detail, "E_FLOW_SYNTAX 2:1: Unterminated comment"));
@@ -49,15 +49,15 @@ static void parses_and_formats(void)
         "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
         " ref dst: graph = path(\"Target\");"
         " graph bridge { node relay: Nop exact { in Activate: pulse; } } }";
-    REQUIRE(nmf_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
+    REQUIRE(nmf_ast_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
             == NMF_OK);
     REQUIRE(strstr(first, "ref src: node<Nop> = path(\"Source\");"));
     REQUIRE(strstr(first, "ref dst: graph = path(\"Target\");"));
     REQUIRE(strstr(first, "node relay: Nop exact {"));
-    REQUIRE(nmf_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
     REQUIRE(first_size == second_size && !memcmp(first, second, first_size));
-    nmf_text_free(second);
-    nmf_text_free(first);
+    nmf_free(second);
+    nmf_free(first);
 
     rejects_syntax("overlay Probe on script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
                    "ref name: kind = selector;");
@@ -96,7 +96,7 @@ static void expands_imported_templates(void)
     };
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_analyze(sources, 3, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 3, &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && program);
@@ -106,19 +106,27 @@ static void expands_imported_templates(void)
     memset(worker, 0, sizeof(worker));
     REQUIRE(nmf_program_behavior_count(program) == 2);
     nmf_behavior_info_t first, second;
-    REQUIRE(nmf_program_behavior(program, 0, &first));
-    REQUIRE(nmf_program_behavior(program, 1, &second));
-    REQUIRE(!nmf_program_behavior(program, 2, &second));
+    REQUIRE(nmf_program_behavior(program, 0) && nmf_program_behavior(program, 1));
+    REQUIRE(!nmf_program_behavior(program, 2));
+    nmf_behavior_describe(nmf_program_behavior(program, 0), &first);
+    nmf_behavior_describe(nmf_program_behavior(program, 1), &second);
     REQUIRE(!strcmp(first.name, "bank[0].worker"));
     REQUIRE(!strcmp(second.name, "bank[1].worker"));
-    REQUIRE(first.inputs == 3 && first.outputs == 1 && first.registers == 1 &&
-            first.handlers == 1 && first.statements == 2);
+    REQUIRE(first.members[NMF_MEMBER_INPUT] == 3 && first.members[NMF_MEMBER_OUTPUT] == 1 &&
+            first.members[NMF_MEMBER_REGISTER] == 1 && first.handlers == 1 &&
+            first.statements == 2 && first.start == 0 && first.stop == 1);
+    nmf_member_t member;
+    REQUIRE(nmf_behavior_member(nmf_program_behavior(program, 0), NMF_MEMBER_INPUT, 2, &member));
+    REQUIRE(!strcmp(member.name, "Run"));
+    REQUIRE(nmf_behavior_member(nmf_program_behavior(program, 0), NMF_MEMBER_REGISTER, 0, &member));
+    REQUIRE(!strcmp(member.name, "score") && member.type == NMF_TYPE_INT);
+    REQUIRE(!nmf_behavior_member(nmf_program_behavior(program, 0), NMF_MEMBER_REGISTER, 1, &member));
     char *expanded = NULL;
-    REQUIRE(nmf_program_print(program, &expanded, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
     REQUIRE(strstr(expanded, "bank[1].worker"));
     REQUIRE(strstr(expanded, "virtools.\"Wait Message\""));
     REQUIRE(!strstr(expanded, "generate") && !strstr(expanded, "import "));
-    nmf_text_free(expanded);
+    nmf_free(expanded);
     nmf_program_destroy(program);
 }
 
@@ -127,7 +135,7 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
     if (status != expected || !strstr(diagnostic.detail, message))
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
     REQUIRE(status == expected && diagnostic.status == status && !program);
@@ -160,7 +168,7 @@ static void accepts(const char *text)
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && program);
@@ -299,7 +307,7 @@ static void checks_effects(void)
     const nmf_source_t sources[] = {SOURCE("main.nmf", valid)};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && nmf_program_behavior_count(program) == 1);

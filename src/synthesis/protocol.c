@@ -12,6 +12,8 @@
  * visit while anything is still pending. */
 #include "graph.h"
 
+#include <stdlib.h>
+
 #include <string.h>
 
 /* ---- Small blocks ------------------------------------------------------ */
@@ -823,9 +825,10 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
                               nmf_arena_t *arena, nmf_ast_items_t *out)
 {
     nmf_native_needs_t needs;
-    nmf_steps_t *steps = nmf_steps_build(b);
+    nmf_steps_t *steps = NULL;
     *out = (nmf_ast_items_t){0};
-    if (!steps || !nmf_steps_fold(steps) || !nmf_native_scalar_needs(b, &needs)) {
+    if (nmf_steps_build(b, &steps) != NMF_OK || nmf_steps_fold(steps) != NMF_OK ||
+        nmf_native_assess(b, &needs) != NMF_OK) {
         nmf_steps_destroy(steps);
         return false;
     }
@@ -855,4 +858,50 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
     if (ok)
         *out = g->items;
     return ok;
+}
+
+nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_targets,
+                              char **out, size_t *size, nmf_diagnostic_t *diagnostic)
+{
+    nmf_diagnostic_t local = {0};
+    if (!diagnostic)
+        diagnostic = &local;
+    *diagnostic = (nmf_diagnostic_t){0};
+    if (size)
+        *size = 0;
+    if (!out || !b)
+        return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
+                              "E_FLOW_NATIVE: expected a behavior and a text output");
+    *out = NULL;
+    nmf_native_needs_t needs;
+    if (nmf_native_assess(b, &needs) != NMF_OK)
+        return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_NATIVE: allocation failed");
+    if (!needs.supported)
+        return nmf_core_error(diagnostic, NMF_UNSUPPORTED,
+                              "E_FLOW_CAPABILITY: behavior %.120s has no native graph",
+                              b->name ? b->name : "");
+    uint32_t *owners = message_targets ? NULL : calloc(b->state_count + 1, sizeof(*owners));
+    nmf_ast_t tree = {0};
+    nmf_ast_items_t items;
+    nmf_status_t status = NMF_OUT_OF_MEMORY;
+    if ((message_targets || owners) &&
+        nmf_native_scalar_graph(b, message_targets ? message_targets : owners, &tree.arena, &items)) {
+        /* Printed as a script of its own on no owner. */
+        const char *name = b->name ? b->name : "behavior";
+        nmf_ast_value_t none = {.kind = NMF_VALUE_UNSIGNED};
+        nmf_ast_root_t script = {
+            .kind = NMF_ROOT_SCRIPT,
+            .name = {.text = {name, strlen(name)}},
+            .as.script = {.owner = &none, .items = items},
+        };
+        nmf_ast_root_t *roots[] = {&script};
+        tree.roots = roots;
+        tree.root_count = 1;
+        status = nmf_ast_print(&tree, out, size);
+    }
+    nmf_arena_release(&tree.arena);
+    free(owners);
+    if (status != NMF_OK)
+        return nmf_core_error(diagnostic, status, "E_FLOW_NATIVE: allocation failed");
+    return NMF_OK;
 }

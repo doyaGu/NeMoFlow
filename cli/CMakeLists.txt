@@ -6,4 +6,6 @@ set_target_properties(nmf_cli PROPERTIES
 target_link_libraries(nmf_cli PRIVATE nmf::libnmo)
 target_compile_features(nmf_cli PRIVATE c_std_17)
 target_compile_definitions(nmf_cli PRIVATE NMF_DEFAULT_DATA_DIR="${libnmo_DATA_DIR}")
-install(TARGETS nmf_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+if(NMF_INSTALL)
+    install(TARGETS nmf_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()

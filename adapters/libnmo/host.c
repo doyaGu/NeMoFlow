@@ -2,9 +2,14 @@
  * type registries, objects are those of a document's repository, and every
  * callback of the builder is one step of a script edit transaction. */
 #include "structure.h"
+#include "document/nmo_document_file_state.h"
+#include "format/nmo_chunk_api.h"
+#include "format/nmo_data.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
+#include "object/nmo_manager_guids.h"
 #include "object/nmo_object_edit.h"
+#include "runtime/nmo_workspace.h"
 #include "type/nmo_type_query.h"
 #include "type/nmo_type_system.h"
 #include <stdio.h>
@@ -331,6 +336,23 @@ static int object(void *user, int class_id, const char *name, nmf_object_t *out)
     return status;
 }
 
+static int message(void *user, const char *name, uint32_t *index)
+{
+    nmo_script_edit_tx_t *tx = user;
+    nmo_status_t status =
+        nmo_object_edit_ensure_message_manager_entry(nmo_script_edit_workspace_edit(tx), name, index);
+    if (status != NMO_OK)
+        return status;
+    /* Capture the newly authored chunk with the FILE bit used by the
+     * serializer. The full reload oracle still compares the payload. */
+    nmo_document_t *doc = nmo_workspace_get_document(nmo_script_edit_workspace(tx));
+    const nmo_file_state_t *f = nmo_document_get_file_state(doc);
+    for (uint32_t i = 0; i < f->manager_data_count; ++i)
+        if (nmo_guid_equals(f->manager_data[i].guid, NMO_MANAGER_GUID_MESSAGE))
+            f->manager_data[i].chunk->chunk_options |= NMO_CHUNK_OPTION_FILE;
+    return NMO_OK;
+}
+
 nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
 {
     return (nmf_builder_t){.size = sizeof(nmf_builder_t),
@@ -343,5 +365,6 @@ nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
                            .link = link,
                            .unlink = unlink_,
                            .connect = connect,
-                           .object = object};
+                           .object = object,
+                           .message = message};
 }

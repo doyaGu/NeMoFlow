@@ -2,6 +2,7 @@
  * Virtools Level 0 and bounded bridge/value/managed-region edits. */
 #ifndef NMF_LIBNMO_H
 #define NMF_LIBNMO_H
+#include "common.h"
 #include "nmo_types.h"
 #include "core/nmo_error.h"
 #include <stdbool.h>
@@ -224,7 +225,6 @@ nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *expected,
                                                const nmf_libnmo_snapshot_t *actual,
                                                nmf_report_t *report);
 void nmf_libnmo_snapshot_destroy(nmf_libnmo_snapshot_t *snapshot);
-void nmf_free(void *memory);
 #ifdef __cplusplus
 }
 #endif

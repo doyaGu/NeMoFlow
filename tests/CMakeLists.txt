@@ -29,7 +29,7 @@ endforeach()
 add_executable(test_nmf_structure structure_test.c)
 target_link_libraries(test_nmf_structure PRIVATE nmf::build)
 target_compile_features(test_nmf_structure PRIVATE c_std_17)
-foreach(suite IN ITEMS roles refusals behaviors regions scale)
+foreach(suite IN ITEMS roles refusals behaviors regions scale script)
     add_test(NAME nmf_build_structure_${suite} COMMAND test_nmf_structure ${suite})
 endforeach()
 
@@ -82,6 +82,67 @@ add_test(NAME nmf_core_dependency_audit
         "-DYYJSON_ROOT=${NMF_YYJSON_DIR}/src"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_dependencies.cmake"
 )
+
+# The core as an embedder sees it, through its public header alone.
+add_executable(test_nmf_public public_test.c)
+target_link_libraries(test_nmf_public PRIVATE nmf::core)
+target_compile_features(test_nmf_public PRIVATE c_std_17)
+add_test(NAME nmf_core_public COMMAND test_nmf_public)
+
+# Each public header compiles by itself, as C and, given a compiler for it,
+# as C++, with every warning an error.
+set(nmf_public_headers common syntax behavior steps interpreter native core host build workflow)
+include(CheckLanguage)
+check_language(CXX)
+if(CMAKE_CXX_COMPILER)
+    enable_language(CXX)
+endif()
+set(header_sources "")
+foreach(header IN LISTS nmf_public_headers)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${header}.c")
+    file(WRITE "${source}" "#include <nmf/${header}.h>\nint nmf_header_${header};\n")
+    list(APPEND header_sources "${source}")
+    if(CMAKE_CXX_COMPILER)
+        set(source "${CMAKE_CURRENT_BINARY_DIR}/headers/${header}.cpp")
+        file(WRITE "${source}" "#include <nmf/${header}.h>\nint nmf_header_${header}_cpp;\n")
+        list(APPEND header_sources "${source}")
+    endif()
+endforeach()
+add_library(test_nmf_headers OBJECT ${header_sources})
+target_link_libraries(test_nmf_headers PRIVATE nmf::build nmf::workflow)
+set_target_properties(test_nmf_headers PROPERTIES C_STANDARD 17 C_EXTENSIONS OFF
+                                                   CXX_STANDARD 17 CXX_EXTENSIONS OFF)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_nmf_headers PRIVATE -Wall -Wextra -pedantic -Werror)
+endif()
+
+# The examples, each built with NeMoFlow as a part of its own project.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    set(example_flags "-Wall -Wextra -Werror")
+else()
+    set(example_flags "")
+endif()
+add_test(NAME nmf_example_c
+    COMMAND "${CMAKE_CTEST_COMMAND}"
+        --build-and-test "${NMF_SOURCE_ROOT}/examples/check-source"
+            "${CMAKE_CURRENT_BINARY_DIR}/example-c"
+        --build-generator "${CMAKE_GENERATOR}"
+        --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_C_FLAGS=${example_flags}"
+        --test-command check-source "${NMF_SOURCE_ROOT}/examples/merge.nmf")
+if(CMAKE_CXX_COMPILER)
+    add_test(NAME nmf_example_cpp
+        COMMAND "${CMAKE_CTEST_COMMAND}"
+            --build-and-test "${NMF_SOURCE_ROOT}/examples/host-cpp"
+                "${CMAKE_CURRENT_BINARY_DIR}/example-cpp"
+            --build-generator "${CMAKE_GENERATOR}"
+            --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}"
+                "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+                "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                "-DCMAKE_CXX_FLAGS=${example_flags}"
+            --test-command host-cpp "${NMF_SOURCE_ROOT}/examples/host-cpp/relay.nmf"
+                "${NMF_SOURCE_ROOT}/examples/host-cpp/counter.nmf")
+endif()
 
 get_target_property(workflow_links nmf_workflow LINK_LIBRARIES)
 if(NOT workflow_links STREQUAL "nmf::core")

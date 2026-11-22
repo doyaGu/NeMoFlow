@@ -2,6 +2,7 @@
  * a step is followed by the one printed below it unless it says otherwise. */
 #include "steps.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static void operand(const nmf_steps_t *steps, const nmf_operand_t *o, nmf_buffer_t *out)
@@ -161,7 +162,7 @@ static void routine(const nmf_steps_t *steps, int entry, int *low, nmf_buffer_t 
     *low = entry + 1;
 }
 
-void nmf_steps_print(const nmf_steps_t *steps, nmf_buffer_t *out)
+void nmf_steps_write(const nmf_steps_t *steps, nmf_buffer_t *out)
 {
     const nmf_behavior_t *b = steps->model;
     int low = 0;
@@ -203,4 +204,33 @@ void nmf_steps_print(const nmf_steps_t *steps, nmf_buffer_t *out)
     routine(steps, steps->stop, &low, out);
     nmf_printf(out, "start:\n");
     routine(steps, steps->start, &low, out);
+}
+
+nmf_status_t nmf_steps_print(const nmf_steps_t *steps, char **out, size_t *size)
+{
+    if (size)
+        *size = 0;
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!steps)
+        return NMF_INVALID_ARGUMENT;
+    if (steps->folded)
+        return NMF_UNSUPPORTED;
+    nmf_buffer_t text = {0};
+    nmf_steps_write(steps, &text);
+    nmf_append(&text, "", 1);
+    if (text.failed) {
+        free(text.data);
+        return NMF_OUT_OF_MEMORY;
+    }
+    *out = text.data;
+    if (size)
+        *size = text.size - 1;
+    return NMF_OK;
+}
+
+size_t nmf_steps_count(const nmf_steps_t *steps)
+{
+    return steps ? steps->count : 0;
 }

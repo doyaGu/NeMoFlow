@@ -13,7 +13,7 @@
 
 #include "../src/behavior/interpret.h"
 #include "../src/build/lower.h"
-#include "../src/build/structure.h"
+#include "../src/build/script.h"
 #include "../src/synthesis/native.h"
 #include "behaviors.h"
 #include "fake_host.h"
@@ -67,10 +67,14 @@ static void outcome(nmf_buffer_t *out, nmf_status_t status, const nmf_diagnostic
 static void exercise(const nmf_behavior_t *b, const nmf_steps_t *steps, nmf_buffer_t *log,
                      unsigned *visits, unsigned *faults, unsigned *pulses)
 {
-    nmf_world_t *world = nmf_world_create(b);
-    nmf_interpreter_t *in = !world ? NULL
-                             : steps ? nmf_interpreter_create_steps(steps, world)
-                                    : nmf_interpreter_create(b, world);
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
+    if (nmf_world_create(b, &world) == NMF_OK) {
+        if (steps)
+            nmf_interpreter_create_steps(steps, world, &in);
+        else
+            nmf_interpreter_create(b, world, &in);
+    }
     if (!in) {
         nmf_world_destroy(world);
         log->failed = true;
@@ -92,7 +96,13 @@ static void exercise(const nmf_behavior_t *b, const nmf_steps_t *steps, nmf_buff
         nmf_world_wall_clock(world, true, wall);                                                  \
         nmf_printf(log, "# frame %llu inputs %x\n", (unsigned long long)frame,                    \
                     (unsigned)(inputs));                                                           \
-        nmf_visit_result_t r_ = nmf_interpreter_visit(in, (inputs), frame, 16, log);             \
+        nmf_visit_result_t r_;                                                                     \
+        size_t size_;                                                                              \
+        if (nmf_interpreter_visit(in, (inputs), frame, 16, &r_) != NMF_OK)                         \
+            log->failed = true;                                                                    \
+        const char *trace_ = nmf_interpreter_trace(in, &size_);                                    \
+        nmf_append(log, trace_, size_);                                                            \
+        nmf_interpreter_clear_trace(in);                                                           \
         *visits += 1;                                                                              \
         *faults += r_.fault;                                                                       \
         *pulses += r_.pulses;                                                                      \
@@ -142,7 +152,8 @@ static void damaged(nmf_buffer_t *log, const char *source, size_t size, size_t a
     memcpy(scratch + at, source + at + removed, size - at - removed);
     size_t n = size - removed;
     nmf_diagnostic_t d = {0};
-    nmf_ast_t *tree = nmf_core_parse_tree(scratch, n, &d);
+    nmf_ast_t *tree = NULL;
+    nmf_ast_parse(scratch, n, &tree, &d);
     yyjson_mut_doc *doc = tree ? tree_dump(tree) : NULL;
     nmf_ast_destroy(tree);
     nmf_printf(log, "%zu-%zu ", at, removed);
@@ -176,9 +187,7 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
     nmf_emitted_t made = {0};
     nmf_structure_init(&s, &catalog);
     s.protocol = protocol;
-    nmf_status_t status = nmf_structure_declare_script(&s, &script, &d);
-    if (status == NMF_OK)
-        status = nmf_structure_emit(&s, &builder, &objects, 0, &made, &d);
+    nmf_status_t status = nmf_structure_make_script(&s, &script, &builder, &objects, &made, &d);
     nmf_printf(out, "behavior %s ", name);
     if (status == NMF_OK) {
         nmf_printf(out, "roles=%zu wires=%zu objects=%zu ", s.count, s.wire_count, made.created);
@@ -202,7 +211,8 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
 
     nmf_printf(out, "[parse]\n");
     nmf_diagnostic_t d = {0};
-    nmf_ast_t *tree = nmf_core_parse_tree(source, size, &d);
+    nmf_ast_t *tree = NULL;
+    nmf_ast_parse(source, size, &tree, &d);
     yyjson_mut_doc *doc = tree ? tree_dump(tree) : NULL;
     nmf_ast_destroy(tree);
     if (tree && !doc)
@@ -221,7 +231,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     char *text = NULL;
     size_t text_size = 0;
     memset(&d, 0, sizeof(d));
-    nmf_status_t status = nmf_format(source, size, &text, &text_size, &d);
+    nmf_status_t status = nmf_ast_format(source, size, &text, &text_size, &d);
     outcome(out, status, &d);
     if (status == NMF_OK) {
         digest(out, "text", text, text_size);
@@ -230,12 +240,13 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
         /* Canonical text is a fixed point of the formatter. */
         char *again = NULL;
         size_t again_size = 0;
-        nmf_status_t second = nmf_format(text, text_size, &again, &again_size, NULL);
+        nmf_status_t second = nmf_ast_format(text, text_size, &again, &again_size, NULL);
         nmf_printf(out, "stable=%d\n", second == NMF_OK && again_size == text_size &&
                                              !memcmp(again, text, text_size));
-        nmf_text_free(again);
+        nmf_free(again);
         /* Canonical text says what the source said. */
-        nmf_ast_t *reread = nmf_core_parse_tree(text, text_size, NULL);
+        nmf_ast_t *reread = NULL;
+        nmf_ast_parse(text, text_size, &reread, NULL);
         yyjson_mut_doc *redone = reread ? tree_dump(reread) : NULL;
         char *read_back = redone ? yyjson_mut_write(redone, 0, NULL) : NULL;
         nmf_printf(out, "faithful=%d\n", written && read_back && !strcmp(written, read_back));
@@ -243,31 +254,33 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
         yyjson_mut_doc_free(redone);
         nmf_ast_destroy(reread);
     }
-    nmf_text_free(text);
+    nmf_free(text);
     free(written);
 
     nmf_printf(out, "[analyze]\n");
     const nmf_source_t sources[] = {{"main.nmf", source, size}};
     nmf_program_t *program = NULL;
     memset(&d, 0, sizeof(d));
-    status = nmf_analyze(sources, 1, &program, &d);
+    status = nmf_program_analyze(sources, 1, &program, &d);
     outcome(out, status, &d);
     if (status == NMF_OK) {
         nmf_behavior_info_t info;
-        for (size_t i = 0; nmf_program_behavior(program, i, &info); i++)
+        for (size_t i = 0; i < nmf_program_behavior_count(program); i++) {
+            nmf_behavior_describe(nmf_program_behavior(program, i), &info);
             nmf_printf(out, "behavior %s inputs=%zu outputs=%zu registers=%zu handlers=%zu "
-                             "statements=%zu\n",
-                        info.name, info.inputs, info.outputs, info.registers, info.handlers,
-                        info.statements);
+                            "statements=%zu\n",
+                       info.name, info.members[NMF_MEMBER_INPUT], info.members[NMF_MEMBER_OUTPUT],
+                       info.members[NMF_MEMBER_REGISTER], info.handlers, info.statements);
+        }
         char *expanded = NULL;
         size_t expanded_size = 0;
-        if (nmf_program_print(program, &expanded, &expanded_size) == NMF_OK) {
+        if (nmf_ast_print(nmf_program_ast(program), &expanded, &expanded_size) == NMF_OK) {
             digest(out, "expanded", expanded, expanded_size);
             if (full)
                 nmf_append(out, expanded, expanded_size);
         } else
             nmf_printf(out, "expanded unavailable\n");
-        nmf_text_free(expanded);
+        nmf_free(expanded);
         nmf_program_destroy(program);
         /* A source with imports has no behaviors to open from one text. */
         behavior_set_t set;
@@ -276,7 +289,8 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
             for (size_t i = 0; i < set.count; i++) {
                 nmf_buffer_t log = {0}, lowered = {0};
                 unsigned visits = 0, faults = 0, pulses = 0, unused[3] = {0};
-                nmf_steps_t *steps = nmf_steps_build(set.items[i].model);
+                nmf_steps_t *steps = NULL;
+                nmf_steps_build(set.items[i].model, &steps);
                 exercise(set.items[i].model, NULL, &log, &visits, &faults, &pulses);
                 if (steps)
                     exercise(set.items[i].model, steps, &lowered, &unused[0], &unused[1],
@@ -290,10 +304,10 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
                         nmf_append(out, lowered.data, lowered.size);
                 }
                 if (full && steps)
-                    nmf_steps_print(steps, out);
+                    nmf_steps_write(steps, out);
                 /* And folding must not change what the step form does. */
                 nmf_buffer_t simplified = {0};
-                if (steps && nmf_steps_fold(steps))
+                if (steps && nmf_steps_fold(steps) == NMF_OK)
                     exercise(set.items[i].model, steps, &simplified, &unused[0], &unused[1],
                              &unused[2]);
                 if (steps && (simplified.failed || simplified.size != log.size ||
@@ -317,7 +331,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
             for (size_t i = 0; i < set.count; i++) {
                 const nmf_behavior_t *b = set.items[i].model;
                 nmf_native_needs_t needs;
-                if (!nmf_native_scalar_needs(b, &needs))
+                if (nmf_native_assess(b, &needs) != NMF_OK)
                     out->failed = true;
                 if (!needs.supported) {
                     nmf_printf(out, "behavior %s has no native graph\n", set.items[i].name);

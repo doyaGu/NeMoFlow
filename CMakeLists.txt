@@ -3,12 +3,22 @@ cmake_minimum_required(VERSION 3.15)
 project(NeMoFlow VERSION 0.1.0 LANGUAGES C)
 
 set(NMF_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+# Built on its own, or as part of another project (add_subdirectory or
+# FetchContent). As a part it builds its libraries only, unless asked for
+# more, and leaves the project's own settings alone.
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(nmf_top_level ON)
     include(CTest)
+    set(nmf_tests_default ${BUILD_TESTING})
+else()
+    set(nmf_top_level OFF)
+    set(nmf_tests_default OFF)
 endif()
 
-option(NMF_WITH_LIBNMO "Build the Virtools file adapter and nemoflow CLI using installed libnmo" OFF)
-option(NMF_BUILD_TESTS "Build NeMoFlow tests" ${BUILD_TESTING})
+option(NMF_WITH_LIBNMO "Build the libnmo binding (nmf::libnmo), with libnmo's nmo::edit" OFF)
+option(NMF_BUILD_CLI "Build the nemoflow command line tool; needs NMF_WITH_LIBNMO" ${nmf_top_level})
+option(NMF_BUILD_TESTS "Build NeMoFlow tests" ${nmf_tests_default})
+option(NMF_INSTALL "Install NeMoFlow's libraries, headers and package files" ${nmf_top_level})
 set(NMF_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -51,6 +61,9 @@ target_include_directories(nmf_core_objects PRIVATE
     "${nmf_public_include}"
     "${NMF_YYJSON_DIR}/src"
 )
+# The bundled JSON implementation, under NeMoFlow's own names so that it
+# cannot clash with another copy of yyjson in the same program.
+target_sources(nmf_core_objects PRIVATE src/model/json.c)
 set_target_properties(nmf_core_objects PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
@@ -58,11 +71,7 @@ set_target_properties(nmf_core_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON
 )
 
-# Bundle the pinned JSON implementation so core and workflow are self-contained.
-add_library(nmf_core STATIC
-    $<TARGET_OBJECTS:nmf_core_objects>
-    "${NMF_YYJSON_DIR}/src/yyjson.c"
-)
+add_library(nmf_core STATIC $<TARGET_OBJECTS:nmf_core_objects>)
 add_library(nmf::core ALIAS nmf_core)
 target_include_directories(nmf_core PUBLIC
     $<BUILD_INTERFACE:${nmf_public_include}>
@@ -97,6 +106,7 @@ add_library(nmf_build STATIC
     src/build/lower.c
     src/build/ports.c
     src/build/emit.c
+    src/build/script.c
 )
 add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)
@@ -104,14 +114,29 @@ target_compile_features(nmf_build PRIVATE c_std_17)
 set_target_properties(nmf_build PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME build)
 
 if(NMF_WITH_LIBNMO)
-    find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
+    # A project that builds libnmo itself has its targets already.
+    if(NOT TARGET nmo::edit)
+        find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
+    endif()
     add_subdirectory(adapters/libnmo)
-    add_subdirectory(cli)
+    if(NMF_BUILD_CLI)
+        add_subdirectory(cli)
+    endif()
 endif()
 
+if(NMF_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
+if(NOT NMF_INSTALL)
+    return()
+endif()
 install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/nmf/core.h include/nmf/host.h include/nmf/workflow.h
+install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
+              include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
+              include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/workflow.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-party" RENAME yyjson-LICENSE)
@@ -127,8 +152,3 @@ write_basic_package_version_file(NeMoFlowConfigVersion.cmake COMPATIBILITY SameM
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/NeMoFlowConfigVersion.cmake"
     DESTINATION "${nmf_cmake_dir}")
-
-if(NMF_BUILD_TESTS)
-    enable_testing()
-    add_subdirectory(tests)
-endif()

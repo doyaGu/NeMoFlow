@@ -1,9 +1,10 @@
 #ifndef NMF_BEHAVIOR_STEPS_H
 #define NMF_BEHAVIOR_STEPS_H
 
+#include "../../include/nmf/steps.h"
 #include "model.h"
 
-/* The step form of a behavior: its bodies as flat steps of nine operations
+/* The step form of a behavior (nmf/steps.h): its bodies as flat steps of nine operations
  * with explicit successors. Expressions become one computation per step,
  * short-circuit operators and conditionals become tests, update blocks
  * become captures followed by ordered stores, and what a scope sets up and
@@ -121,7 +122,7 @@ typedef struct nmf_sample {
     nmf_operand_t value;
 } nmf_sample_t;
 
-typedef struct nmf_steps {
+struct nmf_steps {
     nmf_arena_t arena;
     const nmf_behavior_t *model;
     nmf_step_t *items;
@@ -140,20 +141,14 @@ typedef struct nmf_steps {
     int *arrive, *leave;
     int start; /* Registers take their initial values, then lifecycle.start. */
     int stop;  /* lifecycle.stop */
-} nmf_steps_t;
+    bool folded; /* Simplified, which leaves it unprintable. */
+};
 
-/* NULL when memory runs out. */
-nmf_steps_t *nmf_steps_build(const nmf_behavior_t *);
-/* Simplify a step form in place, without changing what any routine does:
- * computations on literals are done now, a cell that only ever holds one
- * literal is replaced by it, a test that can go only one way is skipped, and
- * so is a computation nothing reads. A computation on literals that fails
- * stays, to fail when it runs. False when memory runs out; the form is then
- * still valid. The simplified form cannot be printed. */
-bool nmf_steps_fold(nmf_steps_t *);
-void nmf_steps_destroy(nmf_steps_t *);
-/* The step form as text, one routine after another. */
-void nmf_steps_print(const nmf_steps_t *, nmf_buffer_t *);
+/* Folding (nmf_steps_fold) keeps a computation on literals that fails, to
+ * fail when it runs. */
+
+/* The step form as text, one routine after another, added to `out`. */
+void nmf_steps_write(const nmf_steps_t *, nmf_buffer_t *out);
 
 /* The type of the value a capture leaves in its cell. */
 nmf_type_t nmf_capture_type(const nmf_step_t *capture);
