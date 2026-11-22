@@ -373,7 +373,9 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
     }
     if (complete && overlay && status == NMO_OK)
         status = fail(r, "mixed complete/overlay requests are not enabled");
-    if (complete && sources->import_count && status == NMO_OK)
+    /* Imported files can change, and what they expand to with them; a
+     * library only declares. */
+    if (complete && nmf_sources_has_file_imports(sources) && status == NMO_OK)
         status = fail(r, "imports require managed structural overlays");
     q->complete = complete;
     nmf_ast_destroy(elaborated);
@@ -596,9 +598,10 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     if (c->count)
         r->region = c->items[0].plan.region;
 }
-nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_group_t *g, nmf_report_t *r)
+nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_group_t *g,
+                                 const nmf_libraries_t *libraries, nmf_report_t *r)
 {
-    nmf_ledger_t c = {0};
+    nmf_ledger_t c = {.libraries = libraries};
     nmo_status_t status = read_catalog(ctx, g, &c, r);
     nmf_libnmo_snapshot_t *expected = NULL, *actual = NULL;
     if (status == NMO_OK)
@@ -799,7 +802,8 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     nmf_group_t input = {0}, out = {0};
     nmf_group_locks_t locks = {0};
     nmf_stage_t stage = {0};
-    nmf_ledger_t catalog = {0};
+    const nmf_libraries_t *libraries = options ? options->libraries : NULL;
+    nmf_ledger_t catalog = {.libraries = libraries};
     requests_t request = {0};
     nmf_buffer_t source = {0}, origin = {0};
     nmf_sources_t sources = {0};
@@ -837,8 +841,8 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     memcpy(base_sha, input.exports[0], 65);
     memcpy(origin_sha, input.present ? input.hashes[2] : base_sha, 65);
     if (input.present) {
-        status = map2(&input) ? nmf_ledger_validate(ctx, &input, r)
-                              : nmf_libnmo_verify_artifacts(ctx, input.logical, r);
+        status = map2(&input) ? nmf_ledger_validate(ctx, &input, libraries, r)
+                              : nmf_libnmo_verify_artifacts(ctx, input.logical, libraries, r);
         if (status == NMO_OK)
             status = read_catalog(ctx, &input, &catalog, r);
         if (status != NMO_OK)
@@ -862,7 +866,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     } else {
         status = nmf_read(source_path, &source);
         if (status == NMO_OK)
-            status = nmf_sources_open(&sources, source_path, &source, &input, &out, r);
+            status = nmf_sources_open(&sources, source_path, &source, &input, &out, libraries, r);
         if (status == NMO_OK)
             status = read_requests(workspace, &sources, origin_sha, base_sha, &request,
                                    r);
@@ -886,7 +890,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     else if (request.native && catalog.protocol < 4)
         catalog.protocol = 4;
     if (request.complete) {
-        nmf_compile_options_t check = {.dry_run = true};
+        nmf_compile_options_t check = {.libraries = libraries, .dry_run = true};
         nmf_report_t raw = {0};
         status = nmf_compile_single(ctx, NULL, source.data, source.size,
                                      input.present ? input.paths[0] : input.logical, NULL, &check,
@@ -1005,7 +1009,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     if (dry) {
         if (patch)
             status = nmf_patch_recheck(patch, source_path, r);
-        else if (sources.import_count)
+        else if (nmf_sources_has_file_imports(&sources))
             status = nmf_sources_recheck(&sources, source_path, r);
         if (input.present)
             memcpy(r->generation, input.generation, 65);
@@ -1103,7 +1107,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     prepared.map = status == NMO_OK ? nmf_strict_json(stage.paths[1], r) : NULL;
     nmf_report_t verification = {0};
     if (status == NMO_OK)
-        status = prepared.map ? nmf_ledger_validate(ctx, &prepared, &verification)
+        status = prepared.map ? nmf_ledger_validate(ctx, &prepared, libraries, &verification)
                               : NMO_ERR_INVALID_STATE;
     yyjson_doc_free(prepared.map);
     if (status != NMO_OK) {

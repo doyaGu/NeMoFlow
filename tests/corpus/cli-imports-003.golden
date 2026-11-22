@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: native.nmf
 [damage]
-cases=60 diagnostics sha256=07237bedca2d24bb78bb447fd595d4154ca86729ed71038d14c45a606284dca3 size=5208
+cases=60 diagnostics sha256=bdd16cfbcb3bc1186be0243ee6cbabc4d3eb7d61ce6baf8eb711dd33c4a5a78e size=5277

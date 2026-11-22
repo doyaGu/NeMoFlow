@@ -11,18 +11,19 @@
  * own values, the same for every host. Classes are in the host interface,
  * behavior flags and parameter types in the model. */
 
-/* Prototypes of the building blocks library that graphs are made of. */
+/* Prototypes of the original's blocks whose nodes NeMoFlow gives a meaning
+ * to by their guid, as the language gives parameter types theirs: what a
+ * Nop passes on, which slots of Identity, Switch On Parameter, Mini
+ * Calculator and Test take a type from their link, what Keep Active and
+ * Wait Message keep running. The libraries declare the same guids (a test
+ * holds them to it). */
 #define NMF_BLOCK_NOP ((nmf_guid_t){0x302561c4, 0x0d282980})
 #define NMF_BLOCK_IDENTITY ((nmf_guid_t){0x15151652, 0xaeefffd5})
-#define NMF_BLOCK_BINARY_SWITCH ((nmf_guid_t){0xeb506901, 0x984afccc})
 #define NMF_BLOCK_SWITCH_ON_PARAMETER ((nmf_guid_t){0x4c42aace, 0x1da45635})
 #define NMF_BLOCK_KEEP_ACTIVE ((nmf_guid_t){0x7160133a, 0x1f2532fe})
 #define NMF_BLOCK_WAIT_MESSAGE ((nmf_guid_t){0x4587ffee, 0x4587ffdd})
-#define NMF_BLOCK_GET_SOUND_SPECTRUM ((nmf_guid_t){0x47082a75, 0x112b7c1b})
-#define NMF_BLOCK_COUNTER ((nmf_guid_t){0x998f000f, 0xf000f899})
 #define NMF_BLOCK_MINI_CALCULATOR ((nmf_guid_t){0x55bc3115, 0x1dfe1e40})
 #define NMF_BLOCK_TEST ((nmf_guid_t){0x17d66d26, 0x726b7dec})
-#define NMF_BLOCK_GET_DELTA_TIME ((nmf_guid_t){0x47dc3232, 0x64bf203a})
 enum { NMF_BLOCK_NOP_VERSION = 65536 };
 
 #endif

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: A qualified type name is not supported here
+[format]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: A qualified type name is not supported here
+[analyze]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: A qualified type name is not supported here
+[damage]
+cases=186 diagnostics sha256=7e746b3eb4b28228a405e3c40c6f5d2d635e7035e4645c12f843942c719e1d20 size=19383

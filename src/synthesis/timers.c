@@ -111,7 +111,7 @@ nmf_pin_t nmf_native_sample_delta(nmf_native_t *n, nmf_pin_t next)
     const char *zero = n->clock.zero;
     nmf_ast_items_t *ports = nmf_graph_node(g, sample, "Get Delta Time", "In", false);
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
-    nmf_node_field(g, ports, NMF_PORT_OUT, "Delta Time", "Time");
+    nmf_node_field(g, ports, NMF_PORT_OUT, "Delta Time", "time");
     nmf_graph_link(g, nmf_pin(sample, "pout", 0), nmf_named(raw));
     /* A duration that is negative, not finite or off the lattice is an
      * error; one beyond the limit counts as the limit. */

@@ -24,8 +24,8 @@ typedef struct nmf_extern_type nmf_extern_type_t;
 
 /* The program's blocks, each declaration once however often it is expanded:
  * the entry's in source order, outer before inner, then those of the files
- * it imports, each file in the order its first import was read. NULL past
- * the last. */
+ * and libraries it imports, each in the order its first import was read.
+ * NULL past the last. */
 size_t nmf_program_block_count(const nmf_program_t *program);
 const nmf_block_t *nmf_program_block(const nmf_program_t *program, size_t index);
 

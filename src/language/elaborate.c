@@ -828,6 +828,30 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
 
 /* ---- Graph bodies ------------------------------------------------------ */
 
+/* The declared type a port's type names from where it is, or at the top
+ * level its qualifier names; NULL for the host's of a name written alone.
+ * A qualified name that names nothing is reported. */
+static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    const nmf_extern_type_t *type;
+    (void)nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->active->scope,
+                                   v->as.port.type, &type);
+    return type;
+}
+
+/* The same, for a port that is used: the host's type of its guid has to be
+ * the one declared. */
+static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    const nmf_extern_type_t *type = named_type(e, v);
+    const char *why = NULL;
+    if (type && e->catalog && e->catalog->declared_type &&
+        !e->catalog->declared_type(e->catalog->user, type, &why))
+        fail(e, v->as.port.type.name.span, "Type '%s' is not the host's type of its guid: %s",
+             v->as.port.type.name.text.data, why ? why : "it could not be read");
+    return type;
+}
+
 /* The body of an instance written with one: the slots of the block it is
  * made of, in their order, kinds, names and types, with the values the
  * instance gives them. */
@@ -847,10 +871,18 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
         }
         const nmf_ast_item_t *want = v->as.node.body.data[i];
         const nmf_ast_item_t *have = next < items.count ? items.data[next] : NULL;
+        /* A type is the slot's when it means the same: one declaration, or
+         * one host name. */
+        const nmf_extern_type_t *wanted =
+            want->kind == NMF_ITEM_PORT && !want->as.port.pulse ? named_type(e, want) : NULL;
+        if (e->st.failed)
+            return;
+        bool same_type = have && nmf_extern_types_same(want->as.port.type.name.text.data, wanted,
+                                                       have->as.port.type.name.text.data,
+                                                       have->as.port.declared);
         if (want->kind != NMF_ITEM_PORT || !have || want->as.port.lane != have->as.port.lane ||
             want->as.port.pulse != have->as.port.pulse ||
-            !nmf_text_equal(want->as.port.name.text, have->as.port.name.text) ||
-            !nmf_text_equal(want->as.port.type.text, have->as.port.type.text)) {
+            !nmf_text_equal(want->as.port.name.text, have->as.port.name.text) || !same_type) {
             fail(e, want->span, "The body of '%s' lists the slots of block '%s' in their order, "
                                 "kinds, names and types",
                  v->as.node.name.text.data, block->info.name);
@@ -1111,20 +1143,6 @@ static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, 
     return e->st.failed ? NULL : o;
 }
 
-/* The declared type a port's type names from where it is; NULL for the
- * host's. Where it is used, the host's type of its guid has to be it. */
-static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
-{
-    const nmf_extern_type_t *type = nmf_extern_types_resolve(
-        &e->blocks.types, &e->blocks.scopes, e->active->scope, v->as.port.type.text);
-    const char *why = NULL;
-    if (type && e->catalog && e->catalog->declared_type &&
-        !e->catalog->declared_type(e->catalog->user, type, &why))
-        fail(e, v->as.port.type.span, "Type '%s' is not the host's type of its guid: %s",
-             v->as.port.type.text.data, why ? why : "it could not be read");
-    return type;
-}
-
 /* `env` is the items' own scope of compile-time values, empty so far. A
  * behavior's graph that holds structure beside the behavior is expanded
  * like any graph, with what belongs to the behavior kept as written. */
@@ -1355,7 +1373,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         /* A script is a graph: an instance of a block with a body. */
         const nmf_block_t *definition =
             e->st.failed ? NULL
-                         : nmf_blocks_resolve(&e->blocks, nmf_scopes_top_of(e->unit), type);
+                         : nmf_blocks_resolve(&e->blocks, nmf_scopes_top_of(&e->blocks.scopes, e->unit), type);
         if (definition && definition->info.external) {
             fail(e, leaf.span, "A script is a graph; '%s' is an extern block, which cannot be one",
                  leaf.text.data);
@@ -1392,7 +1410,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
                        .sources = sources,
                        .catalog = catalog};
     nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
-    e.globals = nmf_arena_alloc(&arena, sources->count * sizeof(*e.globals));
+    /* One per unit, the standard declaration included, numbered as the units are. */
+    e.globals = nmf_arena_alloc(&arena, NMF_SOURCE_UNITS * sizeof(*e.globals));
     nmf_ast_root_t **roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
     size_t count = 0;
     if (!ast || !e.globals || !roots)

@@ -92,9 +92,10 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
     return status;
 }
 nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path, const char *base_path,
-                              const char *output_path, bool dry_run, nmf_report_t *report)
+                              const char *output_path, bool dry_run,
+                              const nmf_libraries_t *libraries, nmf_report_t *report)
 {
-    nmf_compile_options_t options = {.dry_run = dry_run};
+    nmf_compile_options_t options = {.libraries = libraries, .dry_run = dry_run};
     return nmf_libnmo_compile_ex(ctx, source_path, base_path, output_path, &options, report);
 }
 nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path, const char *base_path,
@@ -115,6 +116,7 @@ nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path, 
 typedef struct new_script {
     const nmf_ast_root_t *declaration;
     unsigned protocol;
+    const nmf_libraries_t *libraries;
     nmf_report_t *report;
     nmf_libnmo_snapshot_t *expected;
     nmo_save_options_t *save;
@@ -126,7 +128,7 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
     new_script_t *s = data;
     nmf_plan_t plan = {0};
     nmo_status_t status = nmf_structure_create_script(execution, s->declaration, s->protocol,
-                                                       &plan, s->report);
+                                                       s->libraries, &plan, s->report);
     if (status == NMO_OK) {
         nmo_document_t *doc = nmo_workspace_get_document(
             nmo_behavior_execution_workspace(execution));
@@ -190,7 +192,8 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     nmf_ast_t *elaborated = NULL;
     nmf_file_stage_t saved = {0};
     nmo_save_options_t save = nmo_save_options_default();
-    new_script_t script = {.save = &save, .report = r};
+    const nmf_libraries_t *libraries = o ? o->libraries : NULL;
+    new_script_t script = {.save = &save, .report = r, .libraries = libraries};
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     opts.label = "nemoflow-new";
     opts.dry_run = dry;
@@ -199,7 +202,8 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     if (status == NMO_OK)
         status = nmf_read(source_path, &source);
     if (status == NMO_OK)
-        status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group, r);
+        status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group,
+                                  libraries, r);
     if (status == NMO_OK)
         status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, &checked), &checked);
     if (status == NMO_OK)

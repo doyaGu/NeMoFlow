@@ -275,6 +275,20 @@ static bool structural_name(parser_t *p, nmf_ast_name_t *out)
     }
     return true;
 }
+/* A member of a type's body. One of an enum or flags type is named as the
+ * original names it, which can be the empty name, written "". */
+static bool member_name(parser_t *p, nmf_type_body_t body, nmf_ast_name_t *out)
+{
+    if (body == NMF_TYPE_BODY_STRUCT || p->lex.kind != NMF_TOKEN_STRING)
+        return structural_name(p, out);
+    if (!string(p, out))
+        return false;
+    if (has_nul(out->text)) {
+        fail_at(p, out->span, "A name cannot contain NUL");
+        return false;
+    }
+    return true;
+}
 static bool binding_name(parser_t *p, nmf_ast_name_t *out)
 {
     if (at_word(p, "_")) {
@@ -861,9 +875,10 @@ static nmf_ast_type_name_t type_name(parser_t *p)
     return (nmf_ast_type_name_t){segments.items, segments.count};
 }
 
-/* A type where the tree holds one name. It is written like every other type;
- * a qualified one is not supported here yet. */
-static bool single_type(parser_t *p, nmf_ast_name_t *out)
+/* A type where a declared type may be named: `Name`, or `Qualifier.Name` for
+ * one at the top level of a library imported under that alias, or of this
+ * file (`file`). */
+static bool qualified_type(parser_t *p, nmf_ast_type_ref_t *out)
 {
     size_t begin = p->lex.span.begin;
     if (at_word(p, "pulse")) {
@@ -873,16 +888,45 @@ static bool single_type(parser_t *p, nmf_ast_name_t *out)
     nmf_ast_type_name_t type = type_name(p);
     if (p->failed)
         return false;
-    if (type.count != 1) {
-        fail_at(p, span_from(p, begin), "A qualified type name is not supported here");
+    if (type.count != 1 && type.count != 2) {
+        fail_at(p, span_from(p, begin), "A type is named 'Name' or 'Qualifier.Name'");
         return false;
     }
-    if (!type.segments[0].text.size) {
+    if (!type.segments[type.count - 1].text.size) {
         fail_at(p, span_from(p, begin), "A type name cannot be empty");
         return false;
     }
-    *out = type.segments[0];
+    out->qualifier = type.count == 2 ? type.segments[0] : (nmf_ast_name_t){0};
+    out->name = type.segments[type.count - 1];
     return true;
+}
+
+/* A type where only the language's or the host's are named: one name. */
+static bool single_type(parser_t *p, nmf_ast_name_t *out)
+{
+    size_t begin = p->lex.span.begin;
+    nmf_ast_type_ref_t type;
+    if (!qualified_type(p, &type))
+        return false;
+    if (type.qualifier.text.data) {
+        fail_at(p, span_from(p, begin), "A qualified type name is not supported here");
+        return false;
+    }
+    *out = type.name;
+    return true;
+}
+
+/* An attribute whose value is a type, named as in a type's place. */
+static nmf_ast_value_t *type_value(parser_t *p)
+{
+    size_t begin = p->lex.span.begin;
+    nmf_ast_type_ref_t type;
+    if (!qualified_type(p, &type))
+        return NULL;
+    nmf_ast_value_t *v = new_value(p, NMF_VALUE_TYPE, begin);
+    if (v)
+        v->as.type = type;
+    return v;
 }
 
 /* ---- Statements -------------------------------------------------------- */
@@ -1372,7 +1416,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 }
             } else {
                 need(p, ':');
-                single_type(p, &item.as.port.type);
+                qualified_type(p, &item.as.port.type);
                 if (take(p, '='))
                     item.as.port.value = selector(p, 0);
             }
@@ -1405,22 +1449,32 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
     return a ? a->value : NULL;
 }
 
-/* The attributes each kind of declaration may carry. */
-static const char *const script_attributes[] = {"file_id", "base_sha256", NULL};
-static const char *const block_attributes[] = {"guid",     "version",  "compatible_class",
-                                               "variable", "creates",  "messages",
-                                               "editor",   NULL};
-/* What a type's declaration writes of the host's type (§3.10.13). */
-static const char *const type_attributes[] = {
-    "guid", "size", "derives", "class", "saved_by", "variable_size", "no_endian_conversion",
-    NULL};
+/* The attributes declarations may carry: the kinds of declaration that take
+ * each, and whether its value is a type, named as in a type's place. A
+ * type's declaration writes what the host's type is (§3.10.13). */
+enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4 };
+static const struct {
+    const char *name;
+    unsigned on;
+    bool type;
+} known_attributes[] = {
+    {"file_id", ON_SCRIPT, false},         {"base_sha256", ON_SCRIPT, false},
+    {"guid", ON_BLOCK | ON_TYPE, false},   {"version", ON_BLOCK, false},
+    {"compatible_class", ON_BLOCK, true},  {"variable", ON_BLOCK, false},
+    {"creates", ON_BLOCK, false},          {"messages", ON_BLOCK, false},
+    {"editor", ON_BLOCK, false},           {"size", ON_TYPE, false},
+    {"derives", ON_TYPE, true},            {"class", ON_TYPE, false},
+    {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
+    {"no_endian_conversion", ON_TYPE, false},
+};
 
-static bool listed(const char *const *list, const char *name)
+/* The attribute of a name; -1 for none. */
+static int known_attribute(nmf_text_t name)
 {
-    for (; *list; list++)
-        if (!strcmp(*list, name))
-            return true;
-    return false;
+    for (size_t i = 0; i < sizeof(known_attributes) / sizeof(*known_attributes); i++)
+        if (nmf_text_is(name, known_attributes[i].name))
+            return (int)i;
+    return -1;
 }
 
 /* @[file_id: 7, base_sha256: "..."] before a declaration. */
@@ -1443,9 +1497,8 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
         a.name = word_name(p);
         if (!a.name.text.data)
             break;
-        if (!listed(script_attributes, a.name.text.data) &&
-            !listed(block_attributes, a.name.text.data) &&
-            !listed(type_attributes, a.name.text.data)) {
+        int known = known_attribute(a.name.text);
+        if (known < 0) {
             fail_at(p, a.name.span, "Unknown attribute '%s'", a.name.text.data);
             break;
         }
@@ -1459,7 +1512,7 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
         }
         if (!need(p, ':'))
             break;
-        a.value = value(p, 0);
+        a.value = known_attributes[known].type ? type_value(p) : value(p, 0);
         if (!a.value)
             break;
         PUSH(p, list, a);
@@ -1564,17 +1617,17 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
 
 /* script Name on owner ...; false abandons the declaration. */
 /* An attribute the kind of declaration does not take, or NULL. */
-static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *root, const char *const *allowed)
+static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *root, unsigned kind)
 {
     for (size_t i = 0; i < root->attribute_count; i++)
-        if (!listed(allowed, root->attributes[i].name.text.data))
+        if (!(known_attributes[known_attribute(root->attributes[i].name.text)].on & kind))
             return &root->attributes[i];
     return NULL;
 }
 
 static bool script(parser_t *p, nmf_ast_root_t *root)
 {
-    const nmf_ast_attribute_t *other = foreign(root, script_attributes);
+    const nmf_ast_attribute_t *other = foreign(root, ON_SCRIPT);
     if (other) {
         fail_at(p, other->name.span, "A script cannot have the attribute '%s'", other->name.text.data);
         return false;
@@ -1637,7 +1690,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
  * nested `depth` graphs deep. */
 static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, unsigned depth)
 {
-    const nmf_ast_attribute_t *other = foreign(root, block_attributes);
+    const nmf_ast_attribute_t *other = foreign(root, ON_BLOCK);
     if (other) {
         fail_at(p, other->name.span, "A block cannot have the attribute '%s'", other->name.text.data);
         return false;
@@ -1658,7 +1711,7 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
  * same with flags, or struct { name: Type, ... }. */
 static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
 {
-    const nmf_ast_attribute_t *other = foreign(root, type_attributes);
+    const nmf_ast_attribute_t *other = foreign(root, ON_TYPE);
     if (other) {
         fail_at(p, other->name.span, "A type cannot have the attribute '%s'", other->name.text.data);
         return false;
@@ -1683,10 +1736,10 @@ static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
         need(p, '{');
         while (!p->failed && p->lex.kind != '}') {
             nmf_ast_member_t m = {0};
-            if (!structural_name(p, &m.name) || !need(p, ':'))
+            if (!member_name(p, body, &m.name) || !need(p, ':'))
                 break;
             if (body == NMF_TYPE_BODY_STRUCT)
-                single_type(p, &m.type);
+                qualified_type(p, &m.type);
             else
                 m.value = value(p, 0);
             if (p->failed)
@@ -1749,10 +1802,20 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             fail_at(p, span_from(p, start), "An import cannot have attributes");
             return false;
         }
+        /* A file by its path; a library by its name. */
         nmf_ast_name_t path_text = {0};
         out->kind = NMF_ROOT_IMPORT;
-        string(p, &path_text);
-        out->as.import_path = path_text.text;
+        out->as.import.library = p->lex.kind == NMF_TOKEN_IDENTIFIER;
+        if (out->as.import.library)
+            identifier(p, &path_text);
+        else
+            string(p, &path_text);
+        out->as.import.path = path_text.text;
+        if (out->as.import.library && !p->failed && !at_word(p, "as")) {
+            fail(p, "Expected 'as' after the name of a library; a file is imported by "
+                    "its path in quotes, 'import \"path\" as Alias;'");
+            return false;
+        }
         need_word(p, "as");
         identifier(p, &out->name);
         need(p, ';');

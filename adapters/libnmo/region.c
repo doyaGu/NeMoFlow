@@ -642,7 +642,7 @@ done:
     return status;
 }
 nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
-                                       nmf_report_t *report)
+                                         const nmf_libraries_t *libraries, nmf_report_t *report)
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
@@ -658,7 +658,8 @@ nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
     declaration_t d = {0};
     nmo_status_t status = nmf_group_open(path, true, &g, r);
     if (status == NMO_OK)
-        status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, r) : validate(ctx, &g, &d, r);
+        status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, r)
+                               : validate(ctx, &g, &d, r);
     decl_dispose(&d);
     nmf_group_dispose(&g);
     return status;
@@ -686,7 +687,8 @@ static int repair_recovery_exports(void *user)
 }
 
 nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
-                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user)
+                                 const nmf_libraries_t *libraries, nmf_report_t *report,
+                                 nmf_artifact_hook_t hook, void *user)
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
@@ -708,7 +710,7 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
         status = map_error(r, "no committed generation to recover");
         goto done;
     }
-    status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, &evidence)
+    status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, &evidence)
                            : validate(ctx, &g, &d, &evidence);
     if (status != NMO_OK) {
         *r = evidence;
@@ -732,7 +734,8 @@ done:
     nmf_group_dispose(&g);
     return status;
 }
-nmo_status_t nmf_libnmo_recover(nmo_context_t *ctx, const char *path, bool dry, nmf_report_t *r)
+nmo_status_t nmf_libnmo_recover(nmo_context_t *ctx, const char *path, bool dry,
+                                const nmf_libraries_t *libraries, nmf_report_t *r)
 {
-    return nmf_managed_recover(ctx, path, dry, r, NULL, NULL);
+    return nmf_managed_recover(ctx, path, dry, libraries, r, NULL, NULL);
 }

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=62 detail=E_FLOW_SYNTAX 2:62: A name cannot be empty or contain NUL
+[format]
+status=3 line=2 column=62 detail=E_FLOW_SYNTAX 2:62: A name cannot be empty or contain NUL
+[analyze]
+status=3 line=2 column=62 detail=E_FLOW_SYNTAX 2:62: A name cannot be empty or contain NUL
+[damage]
+cases=350 diagnostics sha256=6495f9a4d409e10adae139e6c8b73f01218a0d31eb293cac3ed516876a461e9a size=34524

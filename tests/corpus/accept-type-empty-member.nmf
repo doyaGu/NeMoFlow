@@ -1,0 +1,5 @@
+// A member of an enum or flags type is named as the original names it, the
+// empty name included.
+@[guid: guid"4E4D4605-00000001"] extern type Effect = enum { None: 0, TexGen: 1, "": 7 };
+@[guid: guid"4E4D4605-00000002"] extern type Marks = flags { "": 1, Seen: 2 };
+script Main on none { local e: Effect = 7; local m: Marks = 3; }

@@ -1,0 +1,2 @@
+import Logics as L;
+script S on none { node n: L.Missing; }

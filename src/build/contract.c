@@ -27,11 +27,18 @@ static const char *type_name(const nmf_catalog_t *c, nmf_guid_t type)
     return name ? name : "(unnamed)";
 }
 
+/* Whether a slot has a default of its own. A catalog writes "" for a
+ * parameter declared without one, which keeps the type's own default. */
+static bool has_default(const nmf_slot_t *s)
+{
+    return s->literal || (s->value && s->value[0]);
+}
+
 /* Two defaults are the same value when the host keeps them the same way. */
 static bool same_value(const nmf_catalog_t *c, nmf_guid_t type, const nmf_slot_t *a,
                        const nmf_slot_t *b)
 {
-    bool has_a = a->value || a->literal, has_b = b->value || b->literal;
+    bool has_a = has_default(a), has_b = has_default(b);
     if (!has_a || !has_b)
         return has_a == has_b;
     nmf_role_t x = {.type = type}, y = {.type = type};
@@ -86,9 +93,9 @@ static bool slots_differ(nmf_buffer_t *why, const nmf_catalog_t *c, const char *
                        a[i].name, type_name(c, a[i].type), type_name(c, b[i].type));
         else if (!same_value(c, a[i].type, &a[i], &b[i]))
             nmf_printf(why, "the default of %s slot '%s'%s", kind, a[i].name,
-                       !a[i].value && !a[i].literal   ? ": declared none, the host's has one"
-                       : !b[i].value && !b[i].literal ? ": declared one, the host's has none"
-                                                      : "");
+                       !has_default(&a[i])   ? ": declared none, the host's has one"
+                       : !has_default(&b[i]) ? ": declared one, the host's has none"
+                                             : "");
         else
             continue;
         return true;
@@ -176,7 +183,7 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
         return NULL;
     }
     nmf_prototypes_t declared;
-    nmf_prototypes_init(&declared, nmf_build_catalog_table(own));
+    nmf_prototypes_init(&declared, nmf_build_catalog_table(own), NULL);
     const nmf_prototype_t *mine = nmf_prototypes_lookup(&declared, info.guid);
     /* A host that cannot name a prototype by its guid is asked by name. */
     const nmf_prototype_t *theirs = nmf_prototypes_can_lookup(host)

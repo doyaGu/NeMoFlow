@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=b2216785a5fd00a38c0bd26d1bd8a75d539f832bba28e0341773ad55b1bc289f size=176
+[format]
+status=0
+text sha256=d98c28c4c9510ed00ebf54a8d32107301b984e263a6e464ea1b6085c65cfccc8 size=135
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: There is no block 'Missing' in 'L'
+[damage]
+cases=120 diagnostics sha256=f71d96850328af8d62905e4faa311fdc7fc332b7746405d9d0b4c2a130075daf size=12221

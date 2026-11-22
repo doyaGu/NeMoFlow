@@ -75,6 +75,11 @@ static size_t number_of(const nmf_scopes_t *s, const void *at, size_t none)
 
 /* ---- Lookups ------------------------------------------------------------- */
 
+size_t nmf_scopes_top_of(const nmf_scopes_t *s, size_t unit)
+{
+    return unit == NMF_SOURCE_STANDARD ? s->standard : unit;
+}
+
 bool nmf_scopes_is_top(const nmf_scopes_t *s, size_t scope)
 {
     return s->items[scope].parent == s->standard;
@@ -95,10 +100,38 @@ size_t nmf_scopes_find_type(const nmf_scopes_t *s, const nmf_ast_root_t *root)
     return number_of(s, root, NMF_NO_TYPE);
 }
 
-size_t nmf_scopes_resolve_type(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+/* The top level a qualifier names from `scope`: `file`, its own source's;
+ * an import's alias, the imported unit's. NMF_NO_SCOPE for none. */
+static size_t qualified_top(const nmf_scopes_t *s, size_t scope, nmf_text_t qualifier)
 {
-    const name_t *n = nearest(s, scope, NAME_TYPE, name);
+    size_t unit = s->items[scope].unit;
+    if (!nmf_text_is(qualifier, "file")) {
+        const name_t *alias = find(s, nmf_scopes_top_of(s, unit), NAME_ALIAS, qualifier);
+        if (!alias)
+            return NMF_NO_SCOPE;
+        unit = alias->to;
+    }
+    return nmf_scopes_top_of(s, unit);
+}
+
+size_t nmf_scopes_resolve_type(const nmf_scopes_t *s, size_t scope, nmf_ast_type_ref_t type)
+{
+    nmf_text_t qualifier = type.qualifier.text, name = type.name.text;
+    if (scope == NMF_NO_SCOPE || !name.data)
+        return NMF_NO_TYPE;
+    const name_t *n = !qualifier.data ? nearest(s, scope, NAME_TYPE, name)
+                                      : find(s, qualified_top(s, scope, qualifier), NAME_TYPE, name);
     return n ? n->to : NMF_NO_TYPE;
+}
+
+size_t nmf_scopes_require_type(nmf_static_t *st, const nmf_scopes_t *s, size_t scope,
+                               nmf_ast_type_ref_t type)
+{
+    size_t found = nmf_scopes_resolve_type(s, scope, type);
+    if (found == NMF_NO_TYPE && type.qualifier.text.data)
+        nmf_static_fail(st, type.name.span, "There is no type '%s' in '%s'",
+                        type.name.text.data, type.qualifier.text.data);
+    return found;
 }
 
 size_t nmf_scopes_resolve(const nmf_scopes_t *s, size_t scope, nmf_ast_type_name_t type)
@@ -106,19 +139,9 @@ size_t nmf_scopes_resolve(const nmf_scopes_t *s, size_t scope, nmf_ast_type_name
     if (scope == NMF_NO_SCOPE || !type.count || type.count > 2)
         return NMF_NO_BLOCK;
     nmf_text_t leaf = type.segments[type.count - 1].text;
-    const name_t *n;
-    if (type.count == 2) {
-        nmf_text_t qualifier = type.segments[0].text;
-        size_t unit = s->items[scope].unit;
-        if (!nmf_text_is(qualifier, "file")) {
-            const name_t *alias = find(s, nmf_scopes_top_of(unit), NAME_ALIAS, qualifier);
-            if (!alias)
-                return NMF_NO_BLOCK;
-            unit = alias->to;
-        }
-        n = find(s, nmf_scopes_top_of(unit), NAME_BLOCK, leaf);
-    } else
-        n = nearest(s, scope, NAME_BLOCK, leaf);
+    const name_t *n = type.count == 1
+                          ? nearest(s, scope, NAME_BLOCK, leaf)
+                          : find(s, qualified_top(s, scope, type.segments[0].text), NAME_BLOCK, leaf);
     return n ? n->to : NMF_NO_BLOCK;
 }
 
@@ -132,7 +155,7 @@ const nmf_ast_item_t *nmf_scopes_find_extern(const nmf_scopes_t *s, size_t scope
 {
     const name_t *n = scope == NMF_NO_SCOPE
                           ? NULL
-                          : find(s, nmf_scopes_top_of(s->items[scope].unit), NAME_EXTERN, name);
+                          : find(s, nmf_scopes_top_of(s, s->items[scope].unit), NAME_EXTERN, name);
     return n ? n->item : NULL;
 }
 
@@ -427,14 +450,14 @@ bool nmf_scopes_build(nmf_scopes_t *s, nmf_static_t *st, const nmf_sources_t *so
     }
     for (size_t i = 0; i < sources->import_count && !st->failed; i++) {
         const nmf_import_t *import = &sources->imports[i];
-        name_t *n = add(&b, nmf_scopes_top_of(import->from), NAME_ALIAS,
+        name_t *n = add(&b, nmf_scopes_top_of(s, import->from), NAME_ALIAS,
                         (nmf_text_t){import->alias, strlen(import->alias)});
         if (n)
             n->to = import->to;
     }
     top_level(&b, sources->units[NMF_SOURCE_STANDARD].tree, s->standard);
     for (size_t unit = 0; unit < sources->count && !st->failed; unit++)
-        top_level(&b, sources->units[unit].tree, nmf_scopes_top_of(unit));
+        top_level(&b, sources->units[unit].tree, nmf_scopes_top_of(s, unit));
     if (!st->failed)
         unhidden(&b);
     free(b.nested);

@@ -37,9 +37,15 @@ typedef struct nmf_prototypes {
     nmf_arena_t arena;
     struct nmf_prototype_entry *first;
     bool failed; /* Memory ran out, or the host failed to describe a prototype. */
+    /* Where the libraries synthesis builds from are, borrowed; NULL for
+     * none. What they are and what of them the host has is library.h's,
+     * read on first use. */
+    const nmf_libraries_t *libraries;
+    struct nmf_build_library *library;
 } nmf_prototypes_t;
 
-void nmf_prototypes_init(nmf_prototypes_t *, const nmf_catalog_t *);
+/* A cache of the catalog's prototypes. `libraries` has to outlive its use. */
+void nmf_prototypes_init(nmf_prototypes_t *, const nmf_catalog_t *, const nmf_libraries_t *);
 void nmf_prototypes_release(nmf_prototypes_t *);
 /* The prototype of this name, read on first use; NULL when the catalog has
  * none or more than one, or when reading it failed. */

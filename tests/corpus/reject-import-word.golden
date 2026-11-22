@@ -1,8 +1,12 @@
 [parse]
-status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+status=0
+tree sha256=26bd255b1612c6b6c3af23adbaf972e5837add2da4e1539ba937fe7ac665c2d6 size=44
 [format]
-status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+status=0
+text sha256=7942540b7faba1d15fb19509e07f12aeacbddd710b45294d1e0fecd1128294d0 size=86
+stable=1
+faithful=1
 [analyze]
-status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a quoted string but found 'x'
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: no library has this name: x
 [damage]
-cases=28 diagnostics sha256=cbd4ff332ea02ec11dc0b6caf82600afff55198307723512179fa891d70ac5a3 size=2692
+cases=28 diagnostics sha256=79493c9f034a3a11c32160efd20c8f33399136ffe3fd19d1f985dff9b83c3f6a size=3251

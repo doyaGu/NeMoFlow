@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: loop.nmf
 [damage]
-cases=50 diagnostics sha256=43d7e53c24b689a4cb09fca586496daedc519e2e49b9bf8f09e3c5af4d2cc8ff size=4353
+cases=50 diagnostics sha256=7d74463ba07419ebd0101ac084cf0cebbde141c99977f97704468c6dec3765fb size=4424

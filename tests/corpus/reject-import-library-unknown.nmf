@@ -1,0 +1,2 @@
+import things as T;
+script S on none { }

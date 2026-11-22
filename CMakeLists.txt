@@ -21,6 +21,13 @@ option(NMF_BUILD_TESTS "Build NeMoFlow tests" ${nmf_tests_default})
 option(NMF_INSTALL "Install NeMoFlow's libraries, headers and package files" ${nmf_top_level})
 set(NMF_YYJSON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/yyjson")
 include(GNUInstallDirs)
+# The libraries generated from the original (library/): where they are
+# installed. The command line looks there, then in the source tree's, after
+# the directories it is given.
+set(NMF_LIBRARY_DIR "${CMAKE_CURRENT_SOURCE_DIR}/library")
+set(NMF_LIBRARY_INSTALL_DIR "${CMAKE_INSTALL_DATADIR}/nemoflow/library")
+set(NMF_DEFAULT_LIBRARY_DIR "${CMAKE_INSTALL_FULLDATADIR}/nemoflow/library" CACHE PATH
+    "Where the nemoflow command looks for installed libraries")
 include(CMakePackageConfigHelpers)
 set(nmf_public_include "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -36,7 +43,8 @@ add_library(nmf_core_objects OBJECT
     src/language/imports.c
     src/language/static.c
     src/language/elaborate.c
-    src/language/standard.c
+    src/language/generate.c
+    src/language/library_path.c
     src/language/scope.c
     src/language/type.c
     src/language/block.c
@@ -57,6 +65,8 @@ add_library(nmf_core_objects OBJECT
     src/model/support.c
     src/model/sha256.c
     src/model/set.c
+    src/model/original_values.c
+    src/model/parameter_types.c
     src/synthesis/blocks.c
     src/synthesis/bodies.c
     src/synthesis/timers.c
@@ -116,6 +126,7 @@ add_library(nmf_build STATIC
     src/build/catalog.c
     src/build/contract.c
     src/build/contract_type.c
+    src/build/library.c
 )
 add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)
@@ -146,7 +157,9 @@ install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
 install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/workflow.h
+              include/nmf/library.h include/nmf/export.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
+install(DIRECTORY library/ DESTINATION "${NMF_LIBRARY_INSTALL_DIR}" FILES_MATCHING PATTERN "*.nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES deps/yyjson/LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}/third-party" RENAME yyjson-LICENSE)
 

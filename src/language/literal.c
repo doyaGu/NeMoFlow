@@ -1,7 +1,9 @@
 #include "literal.h"
+#include "ast.h"
 
 #include "../model/json.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 
 bool nmf_literal_decode_string(nmf_arena_t *arena, const char *token, size_t size,
@@ -41,4 +43,27 @@ void nmf_literal_write_real(nmf_buffer_t *b, double value)
 {
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     write_scalar(b, doc, doc ? yyjson_mut_real(doc, value) : NULL);
+}
+
+bool nmf_literal_word(nmf_text_t text)
+{
+    if (!text.size || !(isalpha((unsigned char)text.data[0]) || text.data[0] == '_'))
+        return false;
+    for (size_t i = 0; i < text.size; i++)
+        if (!isalnum((unsigned char)text.data[i]) && text.data[i] != '_')
+            return false;
+    return true;
+}
+
+bool nmf_literal_plain_name(nmf_text_t name)
+{
+    return nmf_literal_word(name) && !nmf_reserved_word(name.data, name.size);
+}
+
+void nmf_literal_write_name(nmf_buffer_t *b, nmf_text_t name)
+{
+    if (nmf_literal_plain_name(name))
+        nmf_append(b, name.data, name.size);
+    else
+        nmf_literal_write_string(b, name);
 }

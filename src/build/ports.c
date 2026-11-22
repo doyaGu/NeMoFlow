@@ -98,7 +98,7 @@ static nmf_ast_item_t *port(ports_t *p, nmf_port_kind_t lane, const char *name, 
     item->as.port.name = label(p, name);
     item->as.port.pulse = type == NULL;
     if (type)
-        item->as.port.type = label(p, type);
+        item->as.port.type.name = label(p, type);
     p->items.data[p->items.count++] = item;
     return item;
 }

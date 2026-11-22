@@ -5,267 +5,15 @@
 #define NMF_TEST_FAKE_HOST_H
 
 #include "../src/build/sdk.h"
+#include "../src/model/arena.h"
 #include "../src/model/common.h"
 #include "nmf/build.h"
+#include "libraries.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* ---- The catalog -------------------------------------------------------- */
-
-typedef struct fake_type {
-    const char *name;
-    nmf_guid_t guid;
-    nmf_type_info_t info;
-} fake_type_t;
-
-#define FAKE_GUID_BEHAVIORAL_OBJECT ((nmf_guid_t){0x0b0b0013, 0x0b0b0013})
-#define FAKE_GUID_BUFFER ((nmf_guid_t){0x4d082c90, 0x0c8339a2})
-#define FAKE_GUID_VECTOR ((nmf_guid_t){0x48824eae, 0x2fe47960})
-
-#define FAKE_INT {0x5a5716fd, 0x44e276d7}
-#define FAKE_BOOL {0x1ad52a8e, 0x5e741920}
-#define FAKE_FLOAT {0x47884c3f, 0x432c2c20}
-
-/* As the original describes them (its engine's type table). */
-static const nmf_type_member_t fake_binary_members[] = {
-    {.name = "+", .value = 1}, {.name = "-", .value = 2}, {.name = "*", .value = 3},
-    {.name = "/", .value = 4}};
-static const nmf_type_member_t fake_comparison_members[] = {
-    {.name = "Equal", .value = 1},         {.name = "Not Equal", .value = 2},
-    {.name = "Less than", .value = 3},     {.name = "Less or equal", .value = 4},
-    {.name = "Greater than", .value = 5},  {.name = "Greater or equal", .value = 6}};
-static const fake_type_t fake_types[] = {
-    {"Integer", FAKE_INT, {.size = 4}},
-    {"Boolean", FAKE_BOOL, {.size = 4, .derived_from = FAKE_INT}},
-    {"Float", FAKE_FLOAT, {.size = 4}},
-    {"String", {0x6bd010e2, 0x115617ea},
-     {.size = 64, .flags = NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION}},
-    {"Time", {0x54b4422b, 0x730f0f4f}, {.size = 4, .derived_from = FAKE_FLOAT}},
-    {"Angle", {0x11262cf5, 0x30b0233a}, {.size = 4, .derived_from = FAKE_FLOAT}},
-    {"Percentage", {0xf3c84b4e, 0x0ffacc34}, {.size = 4, .derived_from = FAKE_FLOAT}},
-    {"Message", {0x03881e12, 0x5ba34e2b}, {.size = 4, .saved_by = {0x466a0fac, 0}}},
-    {"Attribute", {0x3ea34ee9, 0x09fa5366}, {.size = 4, .saved_by = {0x3d242466, 0}}},
-    {"Binary Operator", {0x2ce46c85, 0x4b791332},
-     {.size = 4, .flags = NMF_TYPE_ENUM, .derived_from = FAKE_INT, .members = 4}},
-    {"Comparison Operator", {0x79b90856, 0x75d070ff},
-     {.size = 4, .flags = NMF_TYPE_ENUM, .derived_from = FAKE_INT, .members = 6}},
-    {"Wave Sound", {0x4bf74e5e, 0x45f409ef},
-     {.size = 4,
-      .object_class = NMF_CLASS_WAVE_SOUND,
-      .derived_from = {0x0b0b0013, 0x0b0b0013}}},
-    {"Behavioral Object",
-     {0x0b0b0013, 0x0b0b0013},
-     {.size = 4, .object_class = NMF_CLASS_BEHAVIORAL_OBJECT}},
-    {"Buffer", {0x4d082c90, 0x0c8339a2},
-     {.size = 10,
-      .flags = NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_HIDDEN | NMF_TYPE_NO_ENDIAN_CONVERSION}},
-    {"Vector", {0x48824eae, 0x2fe47960}, {.size = 12}},
-};
-enum { FAKE_TYPES = sizeof(fake_types) / sizeof(*fake_types) };
-
-typedef struct fake_slot {
-    nmf_slot_kind_t kind;
-    const char *name;
-    nmf_guid_t type;
-    const char *value;
-    bool setting;
-} fake_slot_t;
-
-typedef struct fake_block {
-    const char *name;
-    nmf_guid_t guid;
-    uint32_t version, flags;
-    int compatible_class;
-    const fake_slot_t *slots;
-    size_t slot_count;
-} fake_block_t;
-
-#define FAKE_IN(name) {NMF_SLOT_PULSE_IN, name, {0, 0}, NULL, false}
-#define FAKE_OUT(name) {NMF_SLOT_PULSE_OUT, name, {0, 0}, NULL, false}
-
-static const fake_slot_t fake_nop[] = {FAKE_IN("In"), FAKE_OUT("Out")};
-static const fake_slot_t fake_identity[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("Out"),
-    {NMF_SLOT_IN, "pIn 0", FAKE_FLOAT, NULL, false},
-    {NMF_SLOT_OUT, "pOut 0", FAKE_FLOAT, NULL, false},
-};
-static const fake_slot_t fake_binary_switch[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("True"),
-    FAKE_OUT("False"),
-    {NMF_SLOT_IN, "Condition", FAKE_BOOL, "FALSE", false},
-};
-static const fake_slot_t fake_switch_on_parameter[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("None"),
-    FAKE_OUT("Out 1"),
-    {NMF_SLOT_IN, "Test", FAKE_FLOAT, "0", false},
-    {NMF_SLOT_IN, "Pin 1", FAKE_FLOAT, "0", false},
-    {NMF_SLOT_LOCAL, "Float epsilon", FAKE_FLOAT, "0", true},
-};
-static const fake_slot_t fake_keep_active[] = {
-    FAKE_IN("Reset"),
-    FAKE_IN("In 1"),
-    FAKE_OUT("Out Reset"),
-    FAKE_OUT("Out 1"),
-    {NMF_SLOT_LOCAL, "One at a time ?", FAKE_BOOL, "FALSE", true},
-    {NMF_SLOT_LOCAL, "", FAKE_INT, NULL, false},
-};
-static const fake_slot_t fake_wait_message[] = {
-    FAKE_IN("In"),
-    FAKE_IN("Stop"),
-    FAKE_OUT("Out"),
-    {NMF_SLOT_IN, "Message", {0x03881e12, 0x5ba34e2b}, NULL, false},
-};
-static const fake_slot_t fake_get_sound_spectrum[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("Out"),
-    {NMF_SLOT_IN, "Start Frequency", FAKE_INT, "0", false},
-    {NMF_SLOT_IN, "End Frequency", FAKE_INT, "0", false},
-    {NMF_SLOT_OUT, "Band", {0xf3c84b4e, 0x0ffacc34}, NULL, false},
-    {NMF_SLOT_LOCAL, "Band Count", FAKE_INT, "1", true},
-    {NMF_SLOT_LOCAL, "Tick", FAKE_INT, "0", false},
-    {NMF_SLOT_LOCAL, "Spectrum", {0x4d082c90, 0x0c8339a2}, NULL, false},
-};
-static const fake_slot_t fake_counter[] = {
-    FAKE_IN("In"),
-    FAKE_IN("Loop In"),
-    FAKE_OUT("Out"),
-    FAKE_OUT("Loop Out"),
-    {NMF_SLOT_IN, "Count", FAKE_INT, "10", false},
-    {NMF_SLOT_IN, "Start Index", FAKE_INT, "0", false},
-    {NMF_SLOT_IN, "Step", FAKE_INT, "1", false},
-    {NMF_SLOT_OUT, "Value", FAKE_INT, NULL, false},
-};
-static const fake_slot_t fake_mini_calculator[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("Out"),
-    {NMF_SLOT_IN, "Operator", {0x2ce46c85, 0x4b791332}, "0", false},
-    {NMF_SLOT_IN, "a", FAKE_FLOAT, "0", false},
-    {NMF_SLOT_IN, "b", FAKE_FLOAT, "0", false},
-    {NMF_SLOT_OUT, "x", FAKE_FLOAT, NULL, false},
-};
-static const fake_slot_t fake_test[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("True"),
-    FAKE_OUT("False"),
-    {NMF_SLOT_IN, "Test", {0x79b90856, 0x75d070ff}, "0", false},
-    {NMF_SLOT_IN, "A", FAKE_FLOAT, "0", false},
-    {NMF_SLOT_IN, "B", FAKE_FLOAT, "0", false},
-};
-static const fake_slot_t fake_get_delta_time[] = {
-    FAKE_IN("In"),
-    FAKE_OUT("Out"),
-    {NMF_SLOT_OUT, "Delta Time", {0x54b4422b, 0x730f0f4f}, NULL, false},
-};
-
-#define FAKE_BLOCK(name, d1, d2, version, flags, class_id, slots)                                  \
-    {name, {d1, d2}, version, flags, class_id, slots, sizeof(slots) / sizeof(*slots)}
-static const fake_block_t fake_blocks[] = {
-    FAKE_BLOCK("Nop", 0x302561c4, 0x0d282980, 65536,
-               NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_VARIABLE_OUTPUTS, 19, fake_nop),
-    FAKE_BLOCK("Identity", 0x15151652, 0xaeefffd5, 65536,
-               NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS, 19,
-               fake_identity),
-    FAKE_BLOCK("Binary Switch", 0xeb506901, 0x984afccc, 65536, 0, 19, fake_binary_switch),
-    FAKE_BLOCK("Switch On Parameter", 0x4c42aace, 0x1da45635, 65536,
-               NMF_BEHAVIOR_VARIABLE_OUTPUTS | NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
-                   NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS,
-               19, fake_switch_on_parameter),
-    FAKE_BLOCK("Keep Active", 0x7160133a, 0x1f2532fe, 65536,
-               NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_OUTPUTS, 19, fake_keep_active),
-    FAKE_BLOCK("Wait Message", 0x4587ffee, 0x4587ffdd, 65536,
-               NMF_BEHAVIOR_MESSAGE_RECEIVER | NMF_BEHAVIOR_TARGETABLE, 19, fake_wait_message),
-    FAKE_BLOCK("Get Sound Spectrum", 0x47082a75, 0x112b7c1b, 65536, NMF_BEHAVIOR_TARGETABLE, 25,
-               fake_get_sound_spectrum),
-    FAKE_BLOCK("Counter", 0x998f000f, 0xf000f899, 131072, 0, 19, fake_counter),
-    FAKE_BLOCK("Mini Calculator", 0x55bc3115, 0x1dfe1e40, 65536, 0, 19, fake_mini_calculator),
-    FAKE_BLOCK("Test", 0x17d66d26, 0x726b7dec, 65536,
-               NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS, 19,
-               fake_test),
-    FAKE_BLOCK("Get Delta Time", 0x47dc3232, 0x64bf203a, 131072, 0, 19, fake_get_delta_time),
-    /* Two of a name: a catalog has no single prototype for it. */
-    {"Twin", {0x0b0b0101, 0x0b0b0101}, 65536, 0, 19, NULL, 0},
-    {"Twin", {0x0b0b0102, 0x0b0b0102}, 65536, 0, 19, NULL, 0},
-};
-enum { FAKE_BLOCKS = sizeof(fake_blocks) / sizeof(*fake_blocks) };
-
-/* The same blocks, declared in the language: a program that can stand in for
- * the table above. Twin is declared in two files, so the catalog still has no
- * single prototype of that name. */
-static const char fake_declarations[] =
-    "import \"twin-a.nmf\" as A;\n"
-    "import \"twin-b.nmf\" as B;\n"
-    "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
-    "extern block Nop { in In; out Out; }\n"
-    "@[guid: guid\"15151652-AEEFFFD5\", version: 0x00010000, variable: [\"pin\"], creates: [\"pout\"]]\n"
-    "extern block Identity { in In; out Out; pin \"pIn 0\": Float; pout \"pOut 0\": Float; }\n"
-    "@[guid: guid\"EB506901-984AFCCC\", version: 0x00010000]\n"
-    "extern block \"Binary Switch\" { in In; out True; out False; pin Condition: Boolean = false; }\n"
-    "@[guid: guid\"4C42AACE-1DA45635\", version: 0x00010000, variable: [\"out\", \"pin\"],\n"
-    "  creates: [\"pin\"]]\n"
-    "extern block \"Switch On Parameter\" {\n"
-    "    in In; out None; out \"Out 1\";\n"
-    "    pin Test: Float = 0; pin \"Pin 1\": Float = 0; setting \"Float epsilon\": Float = 0;\n"
-    "}\n"
-    "@[guid: guid\"7160133A-1F2532FE\", version: 0x00010000, variable: [\"in\"], creates: [\"out\"]]\n"
-    "extern block \"Keep Active\" {\n"
-    "    in Reset; in \"In 1\"; out \"Out Reset\"; out \"Out 1\";\n"
-    "    setting \"One at a time ?\": Boolean = false; local \"\": Integer;\n"
-    "}\n"
-    "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
-    "extern block \"Wait Message\" {\n"
-    "    in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
-    "}\n"
-    "@[guid: guid\"47082A75-112B7C1B\", version: 0x00010000]\n"
-    "extern block \"Get Sound Spectrum\" {\n"
-    "    in In; out Out;\n"
-    "    pin \"Start Frequency\": Integer = 0; pin \"End Frequency\": Integer = 0;\n"
-    "    pout Band: Percentage;\n"
-    "    setting \"Band Count\": Integer = 1; local Tick: Integer = 0; local Spectrum: Buffer;\n"
-    "    target Target: \"Wave Sound\";\n"
-    "}\n"
-    "@[guid: guid\"998F000F-F000F899\", version: 0x00020000]\n"
-    "extern block Counter {\n"
-    "    in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
-    "    pin Count: Integer = 10; pin \"Start Index\": Integer = 0; pin Step: Integer = 1;\n"
-    "    pout Value: Integer;\n"
-    "}\n"
-    "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
-    "extern block \"Mini Calculator\" {\n"
-    "    in In; out Out;\n"
-    "    pin Operator: \"Binary Operator\" = 0; pin a: Float = 0; pin b: Float = 0; pout x: Float;\n"
-    "}\n"
-    "@[guid: guid\"17D66D26-726B7DEC\", version: 0x00010000, variable: [\"pin\"], creates: [\"pin\"]]\n"
-    "extern block Test {\n"
-    "    in In; out True; out False;\n"
-    "    pin Test: \"Comparison Operator\" = 0; pin A: Float = 0; pin B: Float = 0;\n"
-    "}\n"
-    "@[guid: guid\"47DC3232-64BF203A\", version: 0x00020000]\n"
-    "extern block \"Get Delta Time\" { in In; out Out; pout \"Delta Time\": Time; }\n";
-static const char fake_twin_a[] =
-    "@[guid: guid\"0B0B0101-0B0B0101\", version: 0x00010000] extern block Twin { }\n";
-static const char fake_twin_b[] =
-    "@[guid: guid\"0B0B0102-0B0B0102\", version: 0x00010000] extern block Twin { }\n";
-
-/* Whether fake_catalog gives the declared blocks rather than the table. */
-static bool fake_declared;
-
-/* The program of the declarations and the catalog made from it, for the
- * whole of a test's run. */
-static struct {
-    nmf_program_t *program;
-    nmf_build_catalog_t *catalog;
-} fake_declared_catalog;
-
-static void fake_declared_release(void)
-{
-    nmf_build_catalog_destroy(fake_declared_catalog.catalog);
-    nmf_program_destroy(fake_declared_catalog.program);
-}
 
 /* ---- The host ----------------------------------------------------------- */
 
@@ -281,13 +29,238 @@ typedef struct fake_host {
 
 enum { FAKE_SAVED_BASE = 1000000 };
 
+/* ---- The catalog --------------------------------------------------------
+ *
+ * The blocks are those of the libraries synthesis builds from, Logics and
+ * MP3Reader, and the parameter types those of the library `types` and the
+ * standard declaration, all as the original declares them. The fake host
+ * spells types as the original names them, and its table writes defaults in
+ * a catalog's own form (TRUE, 0.001f, an enum's member by name, 0%). Twin is
+ * declared in two files, so the declared catalog has no single prototype of
+ * that name. */
+
+static const char fake_world[] =
+    "import Logics as L;\n"
+    "import MP3Reader as M;\n"
+    "import \"twin-a.nmf\" as A;\n"
+    "import \"twin-b.nmf\" as B;\n";
+static const char fake_twin_a[] =
+    "@[guid: guid\"0B0B0101-0B0B0101\", version: 0x00010000] extern block Twin { }\n";
+static const char fake_twin_b[] =
+    "@[guid: guid\"0B0B0102-0B0B0102\", version: 0x00010000] extern block Twin { }\n";
+
+/* The original's names of the types the language has words for; every
+ * other type is named as `types` declares it. */
+static const struct {
+    const char *name;
+    nmf_guid_t guid;
+} fake_words[] = {
+    {"Integer", {0x5a5716fd, 0x44e276d7}}, {"Boolean", {0x1ad52a8e, 0x5e741920}},
+    {"Float", {0x47884c3f, 0x432c2c20}},   {"String", {0x6bd010e2, 0x115617ea}},
+    {"Time", {0x54b4422b, 0x730f0f4f}},    {"Vector", {0x48824eae, 0x2fe47960}},
+};
+enum { FAKE_WORDS = sizeof(fake_words) / sizeof(*fake_words) };
+
+typedef struct fake_slot {
+    nmf_slot_kind_t kind;
+    const char *name;
+    nmf_guid_t type;
+    const char *value; /* In a catalog's own form. */
+    bool setting;
+} fake_slot_t;
+
+typedef struct fake_block {
+    const char *name;
+    nmf_guid_t guid;
+    uint32_t version, flags;
+    int compatible_class;
+    const fake_slot_t *slots;
+    size_t slot_count;
+} fake_block_t;
+
+/* Whether fake_catalog gives the declared blocks rather than the table. */
+static bool fake_declared;
+
+/* What the fake host has, made once for the whole of a test's run: the
+ * program of its declarations, its table and the catalog the program makes. */
+static struct {
+    nmf_program_t *program;
+    nmf_arena_t arena; /* The table and its text. */
+    fake_block_t *blocks;
+    size_t block_count;
+    nmf_build_catalog_t *catalog;
+} fake_world_state;
+
+static void fake_world_release(void)
+{
+    nmf_build_catalog_destroy(fake_world_state.catalog);
+    nmf_program_destroy(fake_world_state.program);
+    nmf_arena_release(&fake_world_state.arena);
+}
+
+static void fake_world_failed(const char *what)
+{
+    fprintf(stderr, "the fake host: %s\n", what);
+    exit(EXIT_FAILURE);
+}
+
+/* The declaration of a type the world has. */
+static const nmf_extern_type_t *fake_declaration(nmf_guid_t guid);
+
+/* A default written as a NeMoFlow literal, in a catalog's own form. */
+static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
+{
+    if (!literal)
+        return NULL;
+    nmf_buffer_t b = {0};
+    nmf_extern_type_info_t info = {0};
+    nmf_extern_type_describe(fake_declaration(type), &info);
+    char *end;
+    double x = strtod(literal, &end);
+    nmf_type_member_t m;
+    if (nmf_guid_equal(type, NMF_GUID_BOOL))
+        nmf_printf(&b, "%s", !strcmp(literal, "true") ? "TRUE" : "FALSE");
+    else if (info.type.flags & NMF_TYPE_ENUM) {
+        for (size_t i = 0; nmf_extern_type_member(fake_declaration(type), i, &m); i++)
+            if (m.value == (int32_t)x)
+                nmf_printf(&b, "%s", m.name);
+    } else if (info.type.flags & NMF_TYPE_FLAGS) {
+        /* The names of the members it has, as the original lists them. */
+        uint32_t rest = (uint32_t)x;
+        for (size_t i = 0; nmf_extern_type_member(fake_declaration(type), i, &m); i++)
+            if (m.value && m.name[0] && (rest & (uint32_t)m.value) == (uint32_t)m.value) {
+                nmf_printf(&b, "%s%s", rest == (uint32_t)x ? "" : ",", m.name);
+                rest &= ~(uint32_t)m.value;
+            }
+        if (rest || !x) {
+            b.size = 0;
+            nmf_printf(&b, "%s", literal);
+        }
+    } else if (nmf_guid_equal(type, NMF_GUID_PERCENTAGE))
+        nmf_printf(&b, "%g%%", x * 100);
+    else if (nmf_guid_equal(type, NMF_GUID_TIME)) {
+        long ms = (long)x;
+        nmf_printf(&b, "%ldm %lds %ldms", ms / 60000, ms / 1000 % 60, ms % 1000);
+    } else if (nmf_guid_equal(type, NMF_GUID_ANGLE)) {
+        double turns = floor(x / (2 * M_PI));
+        nmf_printf(&b, "%d:%g", (int)turns, (x - turns * 2 * M_PI) * 180 / M_PI);
+    }
+    else if (nmf_guid_equal(type, NMF_GUID_FLOAT))
+        nmf_printf(&b, "%sf", literal);
+    else if (literal[0] == '"') /* a string with no escapes */
+        nmf_append(&b, literal + 1, strlen(literal) - 2);
+    else
+        nmf_printf(&b, "%s", literal);
+    nmf_text_t kept = b.failed ? (nmf_text_t){0}
+                               : nmf_arena_text(&fake_world_state.arena, b.data ? b.data : "",
+                                                b.size);
+    free(b.data);
+    if (!kept.data)
+        fake_world_failed("out of memory");
+    return kept.data;
+}
+
+static bool fake_type(void *user, const char *name, nmf_guid_t *out);
+
+/* The table: the synthesis libraries' blocks, as a host's catalog holds
+ * them. A slot of a type no library declares names the host's type, and the
+ * host has no block whose slot names a type it does not have. */
+static void fake_table_make(void)
+{
+    const nmf_program_t *program = fake_world_state.program;
+    nmf_arena_t *arena = &fake_world_state.arena;
+    size_t n = nmf_program_block_count(program);
+    fake_block_t *blocks = nmf_arena_alloc(arena, n * sizeof(*blocks));
+    if (!blocks)
+        fake_world_failed("out of memory");
+    for (size_t i = 0; i < n; i++) {
+        const nmf_block_t *block = nmf_program_block(program, i);
+        nmf_block_info_t info;
+        nmf_block_describe(block, &info);
+        if (!info.path || (strcmp(info.path, "Logics") && strcmp(info.path, "MP3Reader")))
+            continue;
+        nmf_extern_type_info_t cls = {0};
+        nmf_extern_type_describe(info.compatible_declared, &cls);
+        size_t count = 0;
+        for (size_t kind = 0; kind < NMF_SLOT_KINDS; kind++)
+            count += info.slots[kind];
+        fake_slot_t *slots = nmf_arena_alloc(arena, (count + 1) * sizeof(*slots));
+        if (!slots)
+            fake_world_failed("out of memory");
+        size_t at = 0;
+        bool typed = true;
+        for (size_t kind = 0; kind < NMF_SLOT_KINDS; kind++)
+            for (size_t j = 0; typed && j < info.slots[kind]; j++) {
+                nmf_block_slot_t s;
+                nmf_block_slot(block, (nmf_slot_kind_t)kind, j, &s);
+                nmf_extern_type_info_t type = {0};
+                nmf_extern_type_describe(s.declared, &type);
+                typed = !s.type || s.declared || fake_type(NULL, s.type, &type.guid);
+                if (typed)
+                    slots[at++] = (fake_slot_t){(nmf_slot_kind_t)kind, s.name, type.guid,
+                                                fake_catalog_form(s.value, type.guid), s.setting};
+            }
+        if (!typed)
+            continue;
+        fake_world_state.blocks = blocks;
+        blocks[fake_world_state.block_count++] = (fake_block_t){
+            info.name, info.guid, info.version, info.flags,
+            cls.type.object_class ? cls.type.object_class : NMF_CLASS_BEHAVIORAL_OBJECT, slots,
+            count};
+    }
+}
+
+static const nmf_catalog_t *fake_types_table(void);
+
+static void fake_world_make(void)
+{
+    if (fake_world_state.program)
+        return;
+    static const nmf_source_t sources[] = {
+        {"catalog/blocks.nmf", fake_world, sizeof(fake_world) - 1},
+        {"catalog/twin-a.nmf", fake_twin_a, sizeof(fake_twin_a) - 1},
+        {"catalog/twin-b.nmf", fake_twin_b, sizeof(fake_twin_b) - 1}};
+    nmf_diagnostic_t d = {0};
+    if (nmf_program_analyze(sources, 3, test_libraries(), &fake_world_state.program, &d) != NMF_OK)
+        fake_world_failed(d.detail);
+    atexit(fake_world_release);
+    fake_table_make();
+    if (nmf_build_catalog_create(fake_world_state.program, fake_types_table(),
+                                 &fake_world_state.catalog, &d) != NMF_OK)
+        fake_world_failed(d.detail);
+}
+
+static const nmf_extern_type_t *fake_declaration(nmf_guid_t guid)
+{
+    fake_world_make();
+    for (size_t i = 0; i < nmf_program_type_count(fake_world_state.program); i++) {
+        nmf_extern_type_info_t info;
+        nmf_extern_type_describe(nmf_program_type(fake_world_state.program, i), &info);
+        if (nmf_guid_equal(info.guid, guid))
+            return nmf_program_type(fake_world_state.program, i);
+    }
+    return NULL;
+}
+
+/* The blocks of the table, for tests that go through them. */
+static size_t fake_block_count(void)
+{
+    fake_world_make();
+    return fake_world_state.block_count;
+}
+static const fake_block_t *fake_block(size_t i)
+{
+    fake_world_make();
+    return &fake_world_state.blocks[i];
+}
+
 static nmf_entry_t fake_find(void *user, const char *name)
 {
     nmf_entry_t found = 0;
     unsigned matches = 0;
     (void)user;
-    for (size_t i = 0; i < FAKE_BLOCKS; i++)
-        if (!strcmp(fake_blocks[i].name, name)) {
+    for (size_t i = 0; i < fake_block_count(); i++)
+        if (!strcmp(fake_block(i)->name, name)) {
             found = i + 1;
             matches++;
         }
@@ -296,14 +269,16 @@ static nmf_entry_t fake_find(void *user, const char *name)
 static nmf_entry_t fake_lookup(void *user, nmf_guid_t guid)
 {
     (void)user;
-    for (size_t i = 0; i < FAKE_BLOCKS; i++)
-        if (nmf_guid_equal(fake_blocks[i].guid, guid))
+    for (size_t i = 0; i < fake_block_count(); i++)
+        if (nmf_guid_equal(fake_block(i)->guid, guid))
             return i + 1;
     return 0;
 }
 static int fake_describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
 {
-    const fake_block_t *p = &fake_blocks[entry - 1];
+    if (!entry || entry > fake_block_count())
+        return 1;
+    const fake_block_t *p = fake_block(entry - 1);
     (void)user;
     *out = (nmf_prototype_info_t){.guid = p->guid,
                                   .name = p->name,
@@ -317,7 +292,9 @@ static int fake_describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *ou
 static int fake_slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
                      nmf_slot_info_t *out)
 {
-    const fake_block_t *p = &fake_blocks[entry - 1];
+    if (!entry || entry > fake_block_count())
+        return 1;
+    const fake_block_t *p = fake_block(entry - 1);
     (void)user;
     for (size_t i = 0; i < p->slot_count; i++)
         if (p->slots[i].kind == kind && !index--) {
@@ -329,68 +306,103 @@ static int fake_slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t
         }
     return 1;
 }
-static const fake_type_t *fake_type_of(nmf_guid_t guid)
+/* The fake host's type of a number, NMF_NO_ENTRY past the last: the words
+ * first, then the declared types that are not. */
+static bool fake_type_at(size_t i, const char **name, nmf_guid_t *guid)
 {
-    for (size_t i = 0; i < FAKE_TYPES; i++)
-        if (nmf_guid_equal(fake_types[i].guid, guid))
-            return &fake_types[i];
-    return NULL;
+    if (i < FAKE_WORDS) {
+        *name = fake_words[i].name;
+        *guid = fake_words[i].guid;
+        return true;
+    }
+    fake_world_make();
+    const nmf_program_t *program = fake_world_state.program;
+    for (size_t j = 0, n = FAKE_WORDS; j < nmf_program_type_count(program); j++) {
+        nmf_extern_type_info_t info;
+        nmf_extern_type_describe(nmf_program_type(program, j), &info);
+        bool word = false;
+        for (size_t w = 0; w < FAKE_WORDS; w++)
+            word |= nmf_guid_equal(fake_words[w].guid, info.guid);
+        if (!word && n++ == i) {
+            *name = info.name;
+            *guid = info.guid;
+            return true;
+        }
+    }
+    return false;
 }
 static bool fake_type(void *user, const char *name, nmf_guid_t *out)
 {
     (void)user;
-    for (size_t i = 0; i < FAKE_TYPES; i++)
-        if (!strcmp(fake_types[i].name, name)) {
-            *out = fake_types[i].guid;
+    const char *at;
+    for (size_t i = 0; fake_type_at(i, &at, out); i++)
+        if (!strcmp(at, name))
             return true;
-        }
     return false;
 }
 static const char *fake_type_name(void *user, nmf_guid_t guid)
 {
-    const fake_type_t *t = fake_type_of(guid);
     (void)user;
-    return t ? t->name : NULL;
+    const char *name;
+    nmf_guid_t at;
+    for (size_t i = 0; fake_type_at(i, &name, &at); i++)
+        if (nmf_guid_equal(at, guid))
+            return name;
+    return NULL;
+}
+static bool fake_type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
+{
+    (void)user;
+    const nmf_extern_type_t *declared = fake_type_name(NULL, guid) ? fake_declaration(guid) : NULL;
+    nmf_extern_type_info_t info;
+    nmf_extern_type_describe(declared, &info);
+    if (declared)
+        *out = info.type;
+    return declared != NULL;
 }
 static bool fake_class_type(void *user, int class_id, nmf_guid_t *out)
 {
     (void)user;
-    for (size_t i = 0; i < FAKE_TYPES; i++)
-        if (fake_types[i].info.object_class == class_id) {
-            *out = fake_types[i].guid;
+    nmf_type_info_t info;
+    const char *name;
+    for (size_t i = 0; fake_type_at(i, &name, out); i++)
+        if (fake_type_info(NULL, *out, &info) && info.object_class == class_id)
             return true;
-        }
     return false;
-}
-static bool fake_type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
-{
-    const fake_type_t *t = fake_type_of(guid);
-    (void)user;
-    if (t)
-        *out = t->info;
-    return t != NULL;
 }
 static bool fake_member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
 {
     (void)user;
-    const nmf_type_member_t *members = nmf_guid_equal(guid, NMF_GUID_BINARY_OPERATOR)
-                                           ? fake_binary_members
-                                       : nmf_guid_equal(guid, NMF_GUID_COMPARISON_OPERATOR)
-                                           ? fake_comparison_members
-                                           : NULL;
-    const fake_type_t *t = fake_type_of(guid);
-    if (!members || index >= t->info.members)
-        return false;
-    *out = members[index];
-    return true;
+    return fake_type_name(NULL, guid) && nmf_extern_type_member(fake_declaration(guid), index, out);
 }
-/* The same type, or a sound where any behavioral object is asked for. */
+/* The same type, or one it derives from. */
 static bool fake_compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 {
     (void)user;
-    return nmf_guid_equal(a, b) || (nmf_guid_equal(a, NMF_GUID_WAVE_SOUND) &&
-                                    nmf_guid_equal(b, FAKE_GUID_BEHAVIORAL_OBJECT));
+    nmf_type_info_t info;
+    /* A chain of derivation ends: the declarations are checked. */
+    for (;;) {
+        if (nmf_guid_equal(a, b))
+            return true;
+        if (!fake_type_info(NULL, a, &info))
+            return false;
+        a = info.derived_from;
+    }
 }
+
+/* The parameter types alone, for the catalog the declarations make. */
+static const nmf_catalog_t *fake_types_table(void)
+{
+    static const nmf_catalog_t types = {.size = sizeof(nmf_catalog_t),
+                                        .type = fake_type,
+                                        .type_name = fake_type_name,
+                                        .class_type = fake_class_type,
+                                        .type_info = fake_type_info,
+                                        .compatible = fake_compatible,
+                                        .member = fake_member};
+    return &types;
+}
+
 static nmf_catalog_t fake_table(fake_host_t *host)
 {
     return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
@@ -410,32 +422,12 @@ static nmf_catalog_t fake_table(fake_host_t *host)
 /* The declared blocks as a catalog; the parameter types are the table's. */
 static const nmf_catalog_t *fake_declared_table(void)
 {
-    if (!fake_declared_catalog.catalog) {
-        static const nmf_source_t sources[] = {
-            {"catalog/blocks.nmf", fake_declarations, sizeof(fake_declarations) - 1},
-            {"catalog/twin-a.nmf", fake_twin_a, sizeof(fake_twin_a) - 1},
-            {"catalog/twin-b.nmf", fake_twin_b, sizeof(fake_twin_b) - 1}};
-        static const nmf_catalog_t types = {.size = sizeof(nmf_catalog_t),
-                                            .type = fake_type,
-                                            .type_name = fake_type_name,
-                                            .class_type = fake_class_type,
-                                            .type_info = fake_type_info,
-                                            .compatible = fake_compatible,
-                                            .member = fake_member};
-        nmf_diagnostic_t d = {0};
-        if (nmf_program_analyze(sources, 3, &fake_declared_catalog.program, &d) != NMF_OK ||
-            nmf_build_catalog_create(fake_declared_catalog.program, &types,
-                                       &fake_declared_catalog.catalog, &d) != NMF_OK) {
-            fprintf(stderr, "the declared catalog: %s\n", d.detail);
-            exit(EXIT_FAILURE);
-        }
-        atexit(fake_declared_release);
-    }
-    return nmf_build_catalog_table(fake_declared_catalog.catalog);
+    fake_world_make();
+    return nmf_build_catalog_table(fake_world_state.catalog);
 }
 
 /* The catalog a test builds against: the table, or the declarations that
- * restate it. */
+ * it is made from. */
 static nmf_catalog_t fake_catalog(fake_host_t *host)
 {
     return fake_declared ? *fake_declared_table() : fake_table(host);

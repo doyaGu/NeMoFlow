@@ -23,5 +23,7 @@ typedef struct nmf_cli_request {
 } nmf_cli_request_t;
 
 int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request);
+/* `nemoflow library ...`: argv[0] is "library". */
+int nmf_cli_library(int argc, char **argv);
 
 #endif

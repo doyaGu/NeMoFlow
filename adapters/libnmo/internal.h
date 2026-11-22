@@ -122,7 +122,8 @@ nmo_status_t nmf_managed_compile(nmo_context_t *ctx, const char *source_path,
                                   const nmf_compile_options_t *options,
                                   nmf_report_t *report, nmf_artifact_hook_t hook, void *user);
 nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry_run,
-                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user);
+                                 const nmf_libraries_t *libraries, nmf_report_t *report,
+                                 nmf_artifact_hook_t hook, void *user);
 nmo_status_t nmf_managed_replay(nmo_context_t *ctx, const char *patch_path, const char *base_path,
                                  const char *output_path, const nmf_compile_options_t *options,
                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user);

@@ -31,10 +31,14 @@ static const nmf_ast_root_t *root_of(const nmf_block_t *block)
 
 
 /* The type a name means from a scope of the block: one declared there or
- * around it; NULL for the host's. */
-static const nmf_extern_type_t *declared(declaring_t *d, size_t scope, nmf_text_t name)
+ * around it, or at the top level its qualifier names; NULL for the host's of
+ * a name written alone. False after a diagnostic: a qualified name that
+ * names nothing. */
+static bool declared(declaring_t *d, size_t scope, nmf_ast_type_ref_t type,
+                     const nmf_extern_type_t **out)
 {
-    return nmf_extern_types_resolve(&d->blocks->types, &d->blocks->scopes, scope, name);
+    return nmf_extern_types_require(d->st, &d->blocks->types, &d->blocks->scopes, scope, type,
+                                    out);
 }
 
 /* A type that names a class refers to its objects: a declared one has a
@@ -182,17 +186,11 @@ static bool identity(declaring_t *d, nmf_block_t *block)
                  name);
             return false;
         }
-        if (cls->value->kind != NMF_VALUE_STRING || !cls->value->as.text.size) {
-            fail(d, cls->value->span,
-                 "The attribute 'compatible_class' names a class by the parameter type that "
-                 "refers to its objects, as a string");
-            return false;
-        }
-        block->info.compatible_class = cls->value->as.text.data;
-        block->info.compatible_declared =
-            declared(d, block->declaration->scope, cls->value->as.text);
-        if (!names_a_class(d, block->info.compatible_declared, cls->value->as.text,
-                           cls->value->span,
+        nmf_ast_name_t type = cls->value->as.type.name;
+        block->info.compatible_class = type.text.data;
+        if (!declared(d, block->declaration->scope, cls->value->as.type,
+                      &block->info.compatible_declared) ||
+            !names_a_class(d, block->info.compatible_declared, type.text, cls->value->span,
                            "The attribute 'compatible_class' names a type that refers to objects"))
             return false;
     }
@@ -320,17 +318,19 @@ static bool slot_shape(declaring_t *d, nmf_block_t *block)
         nmf_block_slot_t *slot = &block->slots[kind][filled[kind]++];
         *slot = (nmf_block_slot_t){.name = v->as.port.name.text.data, .setting = setting};
         if (!v->as.port.pulse) {
-            slot->type = v->as.port.type.text.data;
-            slot->declared = declared(d, block->declaration->body, v->as.port.type.text);
+            slot->type = v->as.port.type.name.text.data;
+            if (!declared(d, block->declaration->body, v->as.port.type, &slot->declared))
+                return false;
         }
     }
     /* A target makes a block targetable, and its type names the class. */
     if (target) {
         block->info.flags |= NMF_BEHAVIOR_TARGETABLE;
         block->info.target = target->as.port.name.text.data;
-        block->info.compatible_class = target->as.port.type.text.data;
-        block->info.compatible_declared =
-            declared(d, block->declaration->body, target->as.port.type.text);
+        block->info.compatible_class = target->as.port.type.name.text.data;
+        if (!declared(d, block->declaration->body, target->as.port.type,
+                      &block->info.compatible_declared))
+            return false;
     }
     return true;
 }
@@ -360,8 +360,8 @@ static bool slot_rules(declaring_t *d, nmf_block_t *block)
             ok = there == name;
         }
         if (ok && role == THE_TARGET &&
-            !names_a_class(d, block->info.compatible_declared, v->as.port.type.text,
-                           v->as.port.type.span, "A target refers to an object"))
+            !names_a_class(d, block->info.compatible_declared, v->as.port.type.name.text,
+                           v->as.port.type.name.span, "A target refers to an object"))
             ok = false;
         else if (ok && role == THE_TARGET && v->as.port.value) {
             fail(d, v->as.port.value->span,
@@ -486,7 +486,7 @@ static bool default_value(declaring_t *d, nmf_static_scope_t *body, const nmf_as
              "A default is a value of its own; it cannot refer to a saved object");
         return false;
     }
-    if (!typed_default(d, v->as.port.type.text, value, v->as.port.value->span))
+    if (!typed_default(d, v->as.port.type.name.text, value, v->as.port.value->span))
         return false;
     slot->value = expression_text(d, value);
     *kept = value;
@@ -575,7 +575,8 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
         return "their names";
     if (a->info.version != b->info.version)
         return "their versions";
-    if (!same_words(a->info.compatible_class, b->info.compatible_class))
+    if (!nmf_extern_types_same(a->info.compatible_class, a->info.compatible_declared,
+                   b->info.compatible_class, b->info.compatible_declared))
         return "their compatible classes";
     if (!same_words(a->info.target, b->info.target))
         return "their targets";
@@ -585,7 +586,8 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
         bool differs = a->info.slots[kind] != b->info.slots[kind];
         for (size_t i = 0; !differs && i < a->info.slots[kind]; i++) {
             const nmf_block_slot_t *s = &a->slots[kind][i], *t = &b->slots[kind][i];
-            differs = strcmp(s->name, t->name) || !same_words(s->type, t->type) ||
+            differs = strcmp(s->name, t->name) ||
+                      !nmf_extern_types_same(s->type, s->declared, t->type, t->declared) ||
                       s->setting != t->setting ||
                       !same_default(s->type, a->defaults[kind][i], b->defaults[kind][i]);
         }
@@ -598,7 +600,8 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
 }
 
 /* Declarations of one guid are one prototype: extern blocks that say the
- * same. Each is compared with the first of its guid. */
+ * same. Each is compared with the first of its guid. A clash is reported at
+ * the later one, or at a source's when the other is a library's. */
 static bool one_prototype_per_guid(declaring_t *d)
 {
     nmf_set_t guids = {.same = same_guid};
@@ -615,8 +618,11 @@ static bool one_prototype_per_guid(declaring_t *d)
         }
         if (a == b)
             continue;
-        const nmf_ast_attribute_t *guid = nmf_ast_attribute(root_of(b), "guid");
-        d->st->source = nmf_sources_text(d->sources, b->declaration->unit);
+        const nmf_block_t *at =
+            nmf_sources_blame_first(d->sources, a->declaration->unit, b->declaration->unit) ? a
+                                                                                            : b;
+        const nmf_ast_attribute_t *guid = nmf_ast_attribute(root_of(at), "guid");
+        d->st->source = nmf_sources_text(d->sources, at->declaration->unit);
         if (!a->info.external || !b->info.external) {
             fail(d, guid->value->span,
                  "Blocks '%s' and '%s' have the same guid; a block definition is a prototype of "

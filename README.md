@@ -26,11 +26,12 @@ cmake --install "$scratch/core" --prefix "$scratch/install"
 cmake -S examples/check-source -B "$scratch/example" \
   -DCMAKE_PREFIX_PATH="$scratch/install"
 cmake --build "$scratch/example"
-"$scratch/example/check-source" examples/merge.nmf
+"$scratch/example/check-source" examples/merge.nmf "$scratch/install/share/nemoflow/library"
 ```
 
 The last command reports one checked behavior, runs it for reference from its
-source and from its step form, and synthesizes its native graph. The
+source and from its step form, and synthesizes its native graph. Its second
+argument is where the libraries of declarations are (see below). The
 [example consumer](examples/check-source) uses `find_package(NeMoFlow CONFIG REQUIRED)`
 and links `nmf::core`.
 
@@ -38,7 +39,7 @@ and links `nmf::core`.
 
 | Component | Provides |
 | --- | --- |
-| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds; the step form of behaviors, their reference interpreter, and native synthesis. |
+| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds; the step form of behaviors, their reference interpreter, and native synthesis; libraries of declarations found by name (`nmf/library.h`) and generated from the original's export (`nmf/export.h`). |
 | `nmf::build` | The host interface (`nmf/host.h`) and `nmf_build_script` (`nmf/build.h`), which makes a script in a host through it. |
 | `nmf::workflow` | Document staging and structural comparison through an adapter interface. |
 | `nmf::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
@@ -102,7 +103,15 @@ cli="$scratch/install/bin/nemoflow"
 ```
 
 The CLI uses the building-block catalogs installed by libnmo. Set `--data-dir`
-or `NMO_DATA_DIR` to select a catalog directory. On Windows, add libnmo's `bin`
+or `NMO_DATA_DIR` to select a catalog directory.
+
+Sources see the original's parameter types and building blocks through
+libraries of declarations: the standard declaration, `types`, and one library
+per DLL (`import Logics as L;`). They are generated from libnmo's export into
+`library/` and installed in `share/nemoflow/library`. The CLI reads them from
+each `--library DIR` in order, then from the installed directory, then from the
+source tree's `library/`. To regenerate them:
+`nemoflow library generate --from path/to/libnmo/data -o library`. On Windows, add libnmo's `bin`
 directory to `PATH` when using a shared build.
 
 The exported `merge.level0.nmf` describes the saved graph structure and is bound

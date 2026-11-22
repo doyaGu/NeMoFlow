@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=36c7fa4926405474bd1dd7e52f8b02f4fe48d02c69feaeca4780a7965a809347 size=261
+[format]
+status=0
+text sha256=83f1432d4d312322877c67ed23347dd52c73424f5513083888e229d594ca2434 size=188
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Types 'Share' and 'Percentage' have the same guid but differ in their names
+[damage]
+cases=234 diagnostics sha256=06478fad5ca8a93eed7e214cde015fb6fc350f2344fc1bc6f0b9e5b3ad11ec98 size=22812

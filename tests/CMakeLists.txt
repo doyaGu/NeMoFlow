@@ -4,6 +4,9 @@ if(core_object_links OR (core_links AND NOT core_links STREQUAL "m"))
     message(FATAL_ERROR "NeMoFlow core must link independently of host libraries")
 endif()
 
+# Where the tests read the libraries generated from the original.
+add_compile_definitions(NMF_TEST_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
+
 add_executable(test_nmf_core core_test.c)
 target_link_libraries(test_nmf_core PRIVATE nmf::core)
 target_compile_features(test_nmf_core PRIVATE c_std_17)
@@ -102,7 +105,8 @@ add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
 # Each public header compiles by itself, as C and, given a compiler for it,
 # as C++, with every warning an error.
-set(nmf_public_headers common syntax behavior block steps interpreter native core host build workflow)
+set(nmf_public_headers common syntax behavior block steps interpreter native core host build workflow
+    library export)
 include(CheckLanguage)
 check_language(CXX)
 if(CMAKE_CXX_COMPILER)
@@ -140,7 +144,7 @@ add_test(NAME nmf_example_c
         --build-generator "${CMAKE_GENERATOR}"
         --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}"
             "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_C_FLAGS=${example_flags}"
-        --test-command check-source "${NMF_SOURCE_ROOT}/examples/merge.nmf")
+        --test-command check-source "${NMF_SOURCE_ROOT}/examples/merge.nmf" "${NMF_LIBRARY_DIR}")
 if(CMAKE_CXX_COMPILER)
     add_test(NAME nmf_example_cpp
         COMMAND "${CMAKE_CTEST_COMMAND}"
@@ -151,7 +155,7 @@ if(CMAKE_CXX_COMPILER)
                 "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
                 "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
                 "-DCMAKE_CXX_FLAGS=${example_flags}"
-            --test-command host-cpp "${NMF_SOURCE_ROOT}/examples/host-cpp/relay.nmf"
+            --test-command host-cpp "${NMF_LIBRARY_DIR}" "${NMF_SOURCE_ROOT}/examples/host-cpp/relay.nmf"
                 "${NMF_SOURCE_ROOT}/examples/host-cpp/counter.nmf")
 endif()
 
@@ -203,6 +207,7 @@ if(TARGET nmf_cli)
     add_test(NAME nmf_file_cli
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSOURCE=${NMF_SOURCE_ROOT}/examples/merge.nmf"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-cli"
@@ -210,12 +215,21 @@ if(TARGET nmf_cli)
     add_test(NAME nmf_file_integer_equality
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/integer-equality"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/integer_equality_cli.cmake")
+    add_test(NAME nmf_library_generated
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DEXPORT=${libnmo_DATA_DIR}"
+            "-DLIBRARY=${NMF_LIBRARY_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/library-generated"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/library_generated.cmake")
     add_test(NAME nmf_file_regions
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-regions"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_regions.cmake")
 endif()

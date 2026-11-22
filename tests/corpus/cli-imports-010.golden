@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=0 column=0 detail=E_FLOW_IMPORT: reserved namespace alias: virtools
 [damage]
-cases=60 diagnostics sha256=c3ec973051b62613e9d44290b3de57ff57e9303c7bb3472aa6edd19fdb433de0 size=5243
+cases=60 diagnostics sha256=d36242fb8be17c6436ad903bb47e96ef94bd51f8ded32fb53eef37f7ba603c5d size=5314

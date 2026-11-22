@@ -43,8 +43,9 @@ typedef struct nmf_structure {
     int *keys, *names; /* Hash tables: the first role of each chain, or -1. */
 } nmf_structure_t;
 
-/* An empty structure whose prototypes come from this catalog. */
-void nmf_structure_init(nmf_structure_t *, const nmf_catalog_t *);
+/* An empty structure whose prototypes come from this catalog, and the blocks
+ * synthesis builds from from these libraries (nmf_prototypes_init). */
+void nmf_structure_init(nmf_structure_t *, const nmf_catalog_t *, const nmf_libraries_t *);
 void nmf_structure_release(nmf_structure_t *);
 
 /* A role that was recorded earlier, before anything is declared: it is not

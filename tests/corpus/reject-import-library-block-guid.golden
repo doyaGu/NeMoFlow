@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=3080829d38f75cabf8418b082314a200e142ca1315838ed7c0c2858bfc77cb40 size=293
+[format]
+status=0
+text sha256=053176336e6f82c69ce77503552892366cacb18eb42cc07fdd98bc7a95d32c3b size=211
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=9 detail=E_FLOW_STATIC 4:9: Blocks 'Relay' and 'Nop' have the same guid but differ in their names
+[damage]
+cases=458 diagnostics sha256=04b07f339bf237008e5b53295ea6c930c29ca5ab966f3b985f14a36aa4a936b0 size=42033

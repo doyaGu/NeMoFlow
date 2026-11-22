@@ -1,0 +1,2 @@
+import types as T;
+script S on none { local p: T.Missing = 0.5; }

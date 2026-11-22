@@ -23,6 +23,13 @@ typedef struct nmf_ast_name {
     nmf_span_t span;
 } nmf_ast_name_t;
 
+/* A type where a declared type may be named: `Name`, or `Qualifier.Name`
+ * where the qualifier is an import's alias or `file`. */
+typedef struct nmf_ast_type_ref {
+    nmf_ast_name_t qualifier; /* Empty for none. */
+    nmf_ast_name_t name;
+} nmf_ast_type_ref_t;
+
 /* ---- Literal values ---------------------------------------------------- */
 
 typedef enum nmf_value_kind {
@@ -36,7 +43,8 @@ typedef enum nmf_value_kind {
     NMF_VALUE_BYTES,    /* Lower-case hexadecimal digits. */
     NMF_VALUE_GUID,     /* "xxxxxxxx-xxxxxxxx", lower case. */
     NMF_VALUE_ARRAY,
-    NMF_VALUE_RECORD
+    NMF_VALUE_RECORD,
+    NMF_VALUE_TYPE /* A type named where an attribute takes one: `Name` or `Qualifier.Name`. */
 } nmf_value_kind_t;
 
 typedef struct nmf_ast_field {
@@ -61,6 +69,7 @@ struct nmf_ast_value {
             nmf_ast_field_t *fields;
             size_t count;
         } record;
+        nmf_ast_type_ref_t type;
     } as;
 };
 
@@ -283,8 +292,8 @@ struct nmf_ast_item {
         struct {
             nmf_port_kind_t lane;
             nmf_ast_name_t name;
-            bool pulse;           /* Otherwise `type` names the data type. */
-            nmf_ast_name_t type;
+            bool pulse;              /* Otherwise `type` names the data type. */
+            nmf_ast_type_ref_t type; /* A synthesized port's has no qualifier. */
             nmf_ast_expr_t *value; /* Optional default or stored value. */
             nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
             /* Elaborated trees: the declared type `type` names; NULL for a
@@ -302,8 +311,11 @@ struct nmf_ast_item {
             bool has_arguments;
             nmf_ast_items_t body; /* The exact structure, when given. */
             bool exact;
-            /* Catalog entry of a native prototype written without a body. Set
-             * by elaboration; whoever owns the catalog supplies the ports. */
+            /* The catalog's prototype of the node, set by whoever found it
+             * in a cache of prototypes and good while that cache lives:
+             * elaboration, for a native node, whose ports the owner of the
+             * catalog then supplies; lowering, for a node of a behavior's
+             * graph. */
             const void *prototype;
             /* Synthesized graphs only: the node's execution priority. */
             bool prioritized;
@@ -386,8 +398,8 @@ typedef struct nmf_ast_record {
  * structure, a name and its type. */
 typedef struct nmf_ast_member {
     nmf_ast_name_t name;
-    nmf_ast_value_t *value; /* ENUM, FLAGS */
-    nmf_ast_name_t type;    /* STRUCT */
+    nmf_ast_value_t *value;  /* ENUM, FLAGS */
+    nmf_ast_type_ref_t type; /* STRUCT */
 } nmf_ast_member_t;
 
 /* What the body of an extern type says it is (§3.10.13). */
@@ -418,7 +430,10 @@ typedef struct nmf_ast_root {
     size_t attribute_count;
     nmf_ast_name_t name;
     union {
-        nmf_text_t import_path;
+        struct {
+            nmf_text_t path; /* A file's, or a library's name. */
+            bool library;    /* Written as a name: a library, found by its name. */
+        } import;
         struct {
             nmf_ast_name_t type; /* Optional. */
             nmf_ast_expr_t *value;
@@ -467,6 +482,8 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
                                                   nmf_diagnostics_t *diagnostics);
 /* An expression's canonical text, appended to `out`. */
 void nmf_ast_write_expr(nmf_buffer_t *out, const nmf_ast_expr_t *expression);
+/* A declaration as the canonical text writes it, without the file's header. */
+void nmf_ast_write_root(nmf_buffer_t *out, const nmf_ast_root_t *root);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);

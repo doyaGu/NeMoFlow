@@ -29,6 +29,30 @@ void nmf_append(nmf_buffer_t *b, const void *p, size_t n)
     b->size += n;
     b->data[b->size] = 0;
 }
+char *nmf_text_copy(const char *text)
+{
+    size_t size = strlen(text) + 1;
+    char *copy = malloc(size);
+    if (copy)
+        memcpy(copy, text, size);
+    return copy;
+}
+
+nmf_status_t nmf_file_read(const char *path, size_t limit, nmf_buffer_t *out)
+{
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return NMF_SOURCE_UNAVAILABLE;
+    char block[4096];
+    size_t n, start = out->size;
+    while ((n = fread(block, 1, sizeof(block), file)) > 0 && !out->failed &&
+           out->size - start <= limit)
+        nmf_append(out, block, n);
+    nmf_status_t status = out->failed ? NMF_OUT_OF_MEMORY : ferror(file) ? NMF_INVALID_SOURCE : NMF_OK;
+    fclose(file);
+    return status;
+}
+
 void nmf_printf(nmf_buffer_t *b, const char *fmt, ...)
 {
     va_list ap, copy;

@@ -31,13 +31,15 @@ typedef struct nmf_script {
 } nmf_script_t;
 
 /* Make the one complete script that sources declare on no owner, with what
- * it imports and instantiates: sources[0] is the entry, as for
- * nmf_program_analyze. Native nodes take their ports from the host's
- * catalog and behaviors are built as graphs of its blocks.
+ * it imports and instantiates: sources[0] is the entry and `libraries` has
+ * the libraries, as for nmf_program_analyze. Native nodes take their ports
+ * from the host's catalog and behaviors are built as graphs of its blocks,
+ * as the libraries Logics and MP3Reader declare them.
  *
  * When this fails after the host made something, what it made stays; a host
  * that wants all or nothing undoes it, as a transaction would. */
-nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const nmf_host_t *host,
+nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
+                              const nmf_libraries_t *libraries, const nmf_host_t *host,
                               const nmf_build_limits_t *limits, nmf_script_t *out,
                               nmf_diagnostic_t *diagnostic);
 

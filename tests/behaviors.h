@@ -4,6 +4,7 @@
 
 #include "../src/behavior/model.h"
 #include "../src/language/frontend.h"
+#include "libraries.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,7 +69,7 @@ static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
     nmf_diagnostic_t diagnostic = {0};
     nmf_diagnostics_t diagnostics = {0};
     memset(set, 0, sizeof(*set));
-    bool ok = nmf_core_parse_entry(&set->sources, text, size, &diagnostic) == NMF_OK;
+    bool ok = nmf_core_parse_entry(&set->sources, text, size, test_libraries(), &diagnostic) == NMF_OK;
     const nmf_source_t *entry = ok ? &set->sources.units[0].tree->source : NULL;
     if (ok)
         ok = (set->tree = nmf_elaborate(NULL, &set->sources, NULL, &diagnostics)) != NULL;

@@ -1,4 +1,5 @@
 #include "nmf/core.h"
+#include "libraries.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,7 +121,7 @@ static void expands_imported_templates(void)
     };
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(sources, 3, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 3, test_libraries(), &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && program);
@@ -163,7 +164,7 @@ static char *trace_of(const char *text, size_t behavior, const char *output, con
     nmf_diagnostic_t diagnostic;
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
-    REQUIRE(nmf_program_analyze(sources, 1, &program, &diagnostic) == NMF_OK);
+    REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic) == NMF_OK);
     const nmf_behavior_t *b = nmf_program_behavior(program, behavior);
     REQUIRE(b && nmf_world_create(b, &world) == NMF_OK &&
             nmf_interpreter_create(b, world, &in) == NMF_OK);
@@ -239,7 +240,7 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
     if (status != expected || !strstr(diagnostic.detail, message))
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
     REQUIRE(status == expected && diagnostic.status == status && !program);
@@ -280,7 +281,7 @@ static void accepts(const char *text)
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && program);
@@ -419,7 +420,7 @@ static void checks_effects(void)
     const nmf_source_t sources[] = {SOURCE("main.nmf", valid)};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(sources, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
     if (status != NMF_OK)
         fprintf(stderr, "%s\n", diagnostic.detail);
     REQUIRE(status == NMF_OK && nmf_program_behavior_count(program) == 1);

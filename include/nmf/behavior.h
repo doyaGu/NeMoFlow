@@ -17,10 +17,12 @@ typedef struct nmf_behavior nmf_behavior_t;
 
 /* Parse, expand and check sources: sources[0] is the entry and the others
  * are what it imports, found by canonical path. Imports are relative to the
- * file that writes them and stay inside the entry's directory. Names of
- * native prototypes stay symbolic. */
+ * file that writes them and stay inside the entry's directory. The standard
+ * declaration and the libraries the sources import by name are read from
+ * `libraries`. Names of native prototypes stay symbolic. */
 nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
-                                 nmf_program_t **out, nmf_diagnostic_t *diagnostic);
+                                 const nmf_libraries_t *libraries, nmf_program_t **out,
+                                 nmf_diagnostic_t *diagnostic);
 
 /* The expanded tree: templates instantiated, imports resolved and generated
  * declarations written out. */

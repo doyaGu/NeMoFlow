@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=a9b40e86a8810ce2a95201da8fd22caa7da898265267a509d35aaef66991724c size=211
+tree sha256=af4c5fc1bd331e778a8f321aea3f466d3c533d6d091d3b1090019aa6364e1f91 size=221
 [format]
 status=0
-text sha256=007e5b6b5dbf74105f7551a31bd7c770d2cc97ab77fd57f32807eb0a9a26bd8f size=173
+text sha256=093e0d3c2d0a4b90ad1fef4d915dec9251ca1bfd7ce6e13fd4dfb3908b1a78c7 size=171
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=34 detail=E_FLOW_STATIC 1:34: Type 'X' is a flags type, kept as every flags type is; 'derives' is not written
 [damage]
-cases=204 diagnostics sha256=a9796d22e796239152ebde3480cd53320a83276b91f3109e478f7ccc8aed6770 size=20091
+cases=204 diagnostics sha256=45893e5d59e64835e2f17fa56e8e53ed32fac2e2fbbdaae44bda048d0704a16a size=20062

@@ -13,5 +13,13 @@
 bool nmf_literal_decode_string(nmf_arena_t *, const char *token, size_t size, nmf_text_t *out);
 void nmf_literal_write_string(nmf_buffer_t *, nmf_text_t text);
 void nmf_literal_write_real(nmf_buffer_t *, double value);
+/* Whether a text is shaped like an identifier: a letter or `_`, then
+ * letters, digits and `_`. */
+bool nmf_literal_word(nmf_text_t text);
+/* Whether a name reads back unquoted: shaped like an identifier and not a
+ * reserved word. A declared name is written bare when it does, quoted
+ * otherwise. */
+bool nmf_literal_plain_name(nmf_text_t name);
+void nmf_literal_write_name(nmf_buffer_t *, nmf_text_t name);
 
 #endif

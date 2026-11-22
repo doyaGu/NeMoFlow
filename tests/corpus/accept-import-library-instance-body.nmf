@@ -1,0 +1,4 @@
+// An instance body names a slot's type as it means the same type.
+import types as T;
+block Hold { in In; out Out; pin Level: T.Percentage = 0.5; }
+script S on none { in Start; node h: Hold { in In; out Out; pin Level: T.Percentage = 0.25; } }

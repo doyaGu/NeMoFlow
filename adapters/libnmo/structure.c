@@ -61,17 +61,19 @@ void nmf_structure_destroy(nmf_structure_t *s)
     nmo_arena_destroy(bound->value_arena);
     free(bound);
 }
-/* Give a structure the context it is checked against; its prototypes come
- * from that context's catalog. */
-static void attach(nmf_structure_t *s, nmo_context_t *ctx)
+/* Give a structure the context it is checked against and the libraries its
+ * behaviors are built from; its prototypes come from that context's
+ * catalog. */
+static void attach(nmf_structure_t *s, nmo_context_t *ctx, const nmf_libraries_t *libraries)
 {
     nmf_libnmo_structure_t *bound = nmf_libnmo_structure(s);
-    if (bound->ctx != ctx) {
+    if (bound->ctx != ctx || bound->libraries != libraries) {
         nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
         nmf_prototypes_release(&s->prototypes);
-        nmf_prototypes_init(&s->prototypes, &catalog);
+        nmf_prototypes_init(&s->prototypes, &catalog, libraries);
     }
     bound->ctx = ctx;
+    bound->libraries = libraries;
 }
 size_t nmf_structure_count(const nmf_region_item_t *v)
 {
@@ -318,7 +320,7 @@ static const nmf_resource_effect_t *conflicting_regions(const nmf_libnmo_structu
     return NULL;
 }
 static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t *v,
-                         nmf_report_t *r)
+                         const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_plan_dispose(&v->plan);
     nmf_ast_t *ast = nmf_region_parse(v->source, r);
@@ -340,7 +342,7 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t 
             return NMO_ERR_NOMEM;
         }
     }
-    attach(v->structure, nmo_document_get_context(nmo_workspace_get_document(w)));
+    attach(v->structure, nmo_document_get_context(nmo_workspace_get_document(w)), libraries);
     nmf_libnmo_structure(v->structure)->resource_effect_count = 0;
     nmo_status_t status = build(
         v->structure, nmo_document_get_repository(nmo_workspace_get_document(w)), ast, r);
@@ -379,12 +381,13 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t 
     nmf_ast_destroy(ast);
     return status;
 }
-static nmo_status_t seed_roles(nmo_context_t *ctx, nmf_region_item_t *item, nmf_report_t *r)
+static nmo_status_t seed_roles(nmo_context_t *ctx, nmf_region_item_t *item,
+                               const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_structure_t *expected = nmf_structure_create();
     if (!expected)
         return NMO_ERR_NOMEM;
-    attach(expected, ctx);
+    attach(expected, ctx, libraries);
     nmo_status_t status = build_source(expected, item->seed_source, r);
     if (status == NMO_OK && expected->count != 10)
         status = fail(r, "v2 seed does not describe ten bridge roles");
@@ -422,6 +425,7 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
     nmf_ledger_t *seeds = calloc(1, sizeof(*seeds));
     if (!seeds)
         return NMO_ERR_NOMEM;
+    seeds->libraries = c->libraries;
     bool ended = false;
     nmo_status_t status = NMO_OK;
     for (size_t i = 0; i < c->count; ++i) {
@@ -447,7 +451,8 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
         for (size_t j = 0; j < 10; ++j)
             if (v->ids[j] > highest)
                 highest = v->ids[j];
-        status = seed_roles(nmo_document_get_context(nmo_workspace_get_document(w)), v, r);
+        status = seed_roles(nmo_document_get_context(nmo_workspace_get_document(w)), v,
+                            c->libraries, r);
     }
     nmf_role_pool_t pool;
     size_t total = 0, storage_total = 0;
@@ -493,7 +498,7 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
             break;
         }
         nmo_arena_reset(bound->value_arena);
-        status = plan(w, sha, v, r);
+        status = plan(w, sha, v, c->libraries, r);
         if (status != NMO_OK)
             break;
         storage_total += nmf_storage_size(v->structure);
@@ -997,7 +1002,8 @@ static nmo_status_t graph_body(nmo_arena_t *arena, const nmf_structure_t *s, int
     return NMO_OK;
 }
 nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *e, const nmf_ast_root_t *decl,
-                                          unsigned protocol, nmf_plan_t *p, nmf_report_t *r)
+                                          unsigned protocol, const nmf_libraries_t *libraries,
+                                          nmf_plan_t *p, nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
@@ -1008,7 +1014,7 @@ nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *e, const nmf_
     nmf_libnmo_structure_t *bound = nmf_libnmo_structure(s);
     p->structure = s;
     s->protocol = protocol;
-    attach(s, nmo_document_get_context(doc));
+    attach(s, nmo_document_get_context(doc), libraries);
     bound->value_arena = nmo_arena_create(NULL, 4096);
     if (!bound->value_arena)
         return NMO_ERR_NOMEM;

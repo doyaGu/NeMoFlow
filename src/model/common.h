@@ -18,6 +18,12 @@ static inline bool nmf_guid_equal(nmf_guid_t a, nmf_guid_t b)
 
 void nmf_append(nmf_buffer_t *, const void *, size_t);
 void nmf_printf(nmf_buffer_t *, const char *, ...);
+/* A copy of a string on the heap; NULL when memory runs out. */
+char *nmf_text_copy(const char *);
+/* Append a file's bytes to `out`, up to one byte past `limit`, so that a
+ * larger file shows as one. NMF_SOURCE_UNAVAILABLE when it cannot be
+ * opened, NMF_INVALID_SOURCE when reading it fails. */
+nmf_status_t nmf_file_read(const char *path, size_t limit, nmf_buffer_t *out);
 void nmf_sha256(const void *, size_t, char hex[65]);
 nmf_status_t nmf_core_error(nmf_diagnostic_t *, nmf_status_t, const char *, ...);
 

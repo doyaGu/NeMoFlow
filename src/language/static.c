@@ -283,6 +283,7 @@ static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
     case NMF_VALUE_GUID:
     case NMF_VALUE_ARRAY:
     case NMF_VALUE_RECORD:
+    case NMF_VALUE_TYPE:
         break;
     }
     nmf_static_fail(c, e->span, "A GUID or record is not a static value here");

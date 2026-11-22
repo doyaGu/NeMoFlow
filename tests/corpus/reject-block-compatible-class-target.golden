@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=1cfeeb9fe6763a52e8b7bf40aaee2bac3401b44f66bc41a75036ea4f9796232c size=229
+tree sha256=5f6402ce86effadab5278375060fff3a722fb51a18174d6dc8f1af0c8135b740 size=239
 [format]
 status=0
 text sha256=143943e16c0725d6c89bfa3962d3db1bc8470b48ca64088ab707dfddae2ac635 size=211
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Block 'A' has a target, whose type is its compatible class; 'compatible_class' is not written
 [damage]
-cases=264 diagnostics sha256=b5cf6c1b500d875cad69389e42929373681c2d1f38793a5f96e309ed7be3b1fa size=24388
+cases=264 diagnostics sha256=014bad5a5724a14234642d04e312c50f2127505f92b214fe37d72ee60ce3a9c4 size=24369

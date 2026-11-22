@@ -1,0 +1,3 @@
+// A structure's member is a parameter of its own, and has a name.
+@[guid: guid"4E4D4605-00000003"] extern type Pair = struct { "": int, Count: int };
+script Main on none { }

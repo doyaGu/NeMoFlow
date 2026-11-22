@@ -1,8 +1,11 @@
 /* The build layer against a host that exists only here.
  *
  *   build_test prototypes|values */
+#include "../src/build/sdk.h"
 #include "../src/build/values.h"
 #include "../src/language/frontend.h"
+#include "nmf/core.h"
+#include "libraries.h"
 
 #include <math.h>
 
@@ -199,7 +202,7 @@ static void test_prototypes(void)
     fake_host_t host = {0};
     nmf_catalog_t c = catalog(&host);
     nmf_prototypes_t cache;
-    nmf_prototypes_init(&cache, &c);
+    nmf_prototypes_init(&cache, &c, test_libraries());
 
     const nmf_prototype_t *p = nmf_prototypes_find(&cache, "Rotate");
     CHECK(p && !strcmp(p->name, "Rotate") && p->guid.d1 == 0xaaaa0001 && p->version == 131072);
@@ -236,7 +239,7 @@ static void test_prototypes(void)
 
     /* A host that cannot describe what it found. */
     host.broken = true;
-    nmf_prototypes_init(&cache, &c);
+    nmf_prototypes_init(&cache, &c, test_libraries());
     CHECK(!nmf_prototypes_find(&cache, "Rotate") && cache.failed);
     nmf_prototypes_release(&cache);
 
@@ -280,7 +283,7 @@ static encoded_t encode(const char *name, const char *def)
         const nmf_ast_item_t *item = items->data[i];
         if (item->kind != NMF_ITEM_PORT || strcmp(item->as.port.name.text.data, name))
             continue;
-        if (!nmf_type_named(&case_catalog, item->as.port.type.text.data, &e.role.type))
+        if (!nmf_type_named(&case_catalog, item->as.port.type.name.text.data, &e.role.type))
             e.role.type = (nmf_guid_t){0xdead, 0xbeef};
         e.status =
             nmf_value_encode(&case_catalog, &e.role, item->as.port.value, def, &e.diagnostic);
@@ -518,10 +521,49 @@ static void test_values(void)
     nmf_ast_destroy(tree);
 }
 
+/* The guids NeMoFlow gives a meaning to are those of the blocks of their
+ * names that the library Logics declares. */
+static void test_block_guids(void)
+{
+    static const struct {
+        const char *name;
+        nmf_guid_t guid;
+    } known[] = {{"Nop", NMF_BLOCK_NOP},
+                 {"Identity", NMF_BLOCK_IDENTITY},
+                 {"Switch On Parameter", NMF_BLOCK_SWITCH_ON_PARAMETER},
+                 {"Keep Active", NMF_BLOCK_KEEP_ACTIVE},
+                 {"Wait Message", NMF_BLOCK_WAIT_MESSAGE},
+                 {"Mini Calculator", NMF_BLOCK_MINI_CALCULATOR},
+                 {"Test", NMF_BLOCK_TEST}};
+    static const char text[] = "import Logics as L;\n";
+    const nmf_source_t source = {"guids.nmf", text, sizeof(text) - 1};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
+    for (size_t k = 0; k < sizeof(known) / sizeof(*known); k++) {
+        bool found = false;
+        for (size_t i = 0; i < nmf_program_block_count(program); i++) {
+            nmf_block_info_t info;
+            nmf_block_describe(nmf_program_block(program, i), &info);
+            if (!strcmp(info.name, known[k].name)) {
+                found = nmf_guid_equal(info.guid, known[k].guid) &&
+                        (k || info.version == NMF_BLOCK_NOP_VERSION);
+                break;
+            }
+        }
+        if (!found)
+            fprintf(stderr, "block '%s'\n", known[k].name);
+        CHECK(found);
+    }
+    nmf_program_destroy(program);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "prototypes"))
+    if (argc == 2 && !strcmp(argv[1], "prototypes")) {
         test_prototypes();
+        test_block_guids();
+    }
     else if (argc == 2 && !strcmp(argv[1], "values"))
         test_values();
     else {

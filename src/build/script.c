@@ -59,7 +59,11 @@ static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *a
             if (status != NMF_OK)
                 return status;
             v->as.node.exact = true;
-        } else if (nmf_ast_item_children(v, &children)) {
+        }
+        /* The prototype belongs to the cache of this expansion, which goes. */
+        if (v->kind == NMF_ITEM_NODE)
+            v->as.node.prototype = NULL;
+        else if (nmf_ast_item_children(v, &children)) {
             nmf_status_t status = explicit_bodies(catalog, arena, children, d);
             if (status != NMF_OK)
                 return status;
@@ -73,7 +77,7 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
 {
     /* A node keeps the prototype it names until its ports are written out below. */
     asking_t asking = {.agreed = {.same = nmf_set_same_pointer}};
-    nmf_prototypes_init(&asking.prototypes, host);
+    nmf_prototypes_init(&asking.prototypes, host, NULL);
     const nmf_frontend_catalog_t catalog = {.user = &asking,
                                             .find = find_native,
                                             .declared = declared_native,
@@ -164,7 +168,8 @@ static void adopt(void *table, size_t full, const void *given, size_t size)
     memcpy(table, given, size < full ? size : full);
 }
 
-nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const nmf_host_t *host,
+nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
+                              const nmf_libraries_t *libraries, const nmf_host_t *host,
                               const nmf_build_limits_t *limits, nmf_script_t *out,
                               nmf_diagnostic_t *diagnostic)
 {
@@ -192,8 +197,8 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const n
     nmf_sources_t loaded = {0};
     nmf_ast_t *elaborated = NULL;
     nmf_structure_t s;
-    nmf_structure_init(&s, &catalog);
-    nmf_status_t status = nmf_sources_load(sources, count, &loaded, d);
+    nmf_structure_init(&s, &catalog, libraries);
+    nmf_status_t status = nmf_sources_load(sources, count, libraries, &loaded, d);
     if (status == NMF_OK)
         status = nmf_build_check_new(loaded.units[0].tree, d);
     if (status == NMF_OK)

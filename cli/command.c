@@ -219,7 +219,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
         status = nmf_libnmo_compile_ex(ctx, input, base, base, &options, &report);
         return nmf_result(status, &report, request->json, true, action);
     case NMF_CLI_RECOVER:
-        status = nmf_libnmo_recover(ctx, input, options.dry_run, &report);
+        status = nmf_libnmo_recover(ctx, input, options.dry_run, options.libraries, &report);
         return nmf_result(status, &report, request->json, options.dry_run, action);
     case NMF_CLI_APPLY:
         status = nmf_libnmo_apply_patch(ctx, input, base, output, &options, &report);
@@ -239,7 +239,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
     char *source = NULL;
     size_t source_size = 0;
-    status = nmf_libnmo_verify_artifacts(ctx, input, &report);
+    status = nmf_libnmo_verify_artifacts(ctx, input, options.libraries, &report);
     if (status == NMO_OK) {
         memset(&report, 0, sizeof(report));
         status = nmo_document_load_file(ctx, input, NULL, &document);
@@ -247,7 +247,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     if (status == NMO_OK && action == NMF_CLI_COMPARE) {
         status = nmf_libnmo_snapshot_capture(document, &before);
         if (status == NMO_OK)
-            status = nmf_libnmo_verify_artifacts(ctx, base, &report);
+            status = nmf_libnmo_verify_artifacts(ctx, base, options.libraries, &report);
         if (status == NMO_OK) {
             memset(&report, 0, sizeof(report));
             status = nmo_document_load_file(ctx, base, NULL, &other);

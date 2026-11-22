@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f3b2c03059b358d2c1d0dfebad9e78a378fab86f5bc7d2a61e627eb2b3518668 size=511
+[format]
+status=0
+text sha256=907ed963da891c7290e58ed35cb0efc53297386c99241a1c027ad575f8c52927 size=294
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=61 detail=E_FLOW_STATIC 4:61: The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
+[damage]
+cases=258 diagnostics sha256=d6887bd440f085f1a4a791ae289ea30ea93b828049e7e4f972e39ecb6e66c8ec size=23845

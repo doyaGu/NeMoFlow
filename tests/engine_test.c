@@ -481,7 +481,8 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
 
     nmf_report_t report = {0};
     nmo_status_t compiled =
-        nmf_libnmo_compile_new(ctx, harness_path.data, graph_path.data, NULL, &report);
+        nmf_libnmo_compile_new(ctx, harness_path.data, graph_path.data,
+                               &(nmf_compile_options_t){.libraries = test_libraries()}, &report);
     if (compiled == NMO_ERR_NOT_SUPPORTED || strstr(report.detail, "E_FLOW_RTL_CONFLICT")) {
         nmf_printf(summary, "%s: not lowered: %s\n", stem, report.detail);
         outcome = NOT_LOWERED;

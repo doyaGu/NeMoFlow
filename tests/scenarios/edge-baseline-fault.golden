@@ -13,8 +13,8 @@ expanded sha256=bf84e77b3e82275a5583d8c98e0d7c3a87d6a8350d9f47efb5eca81a9ebe3bcb
 [run]
 behavior EdgeWitness visits=11 faults=2 pulses=0 trace sha256=b37f24f8d3a7c124a23c64e2f1ba62a6f4309f337ca3d65a1803ffbfda5b4cb5 size=221
 [lower]
-behavior EdgeWitness graph sha256=f64300443a040e3df18a9ccb96184a1f8934efca32c33717e43c77555f3b538d size=36713
+behavior EdgeWitness graph sha256=69aaebd9ee9aebdb49a8d9474daa9f82bcd71b6438e055a0a694e1d493fc5162 size=36725
 [build]
-behavior EdgeWitness roles=390 wires=90 objects=390 calls sha256=d8adc2a834b17a7cc72069d753bab42c4627747cfe02cafb9b147e8cbeee6966 size=20179
+behavior EdgeWitness roles=390 wires=90 objects=390 calls sha256=713a00b296ed8ae04775f9c027a7aa99a9510d3cade86c4fe3bed09f7832514e size=20191
 [damage]
 cases=382 diagnostics sha256=889a2bc17f1f6d1ad31180469565af41ddff2182c647caba3a945806d1c15ced size=36234

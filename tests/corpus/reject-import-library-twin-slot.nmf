@@ -1,0 +1,6 @@
+// Two declarations of one guid: spelled the same, the slots' types differ.
+import types as T;
+script S on none {
+    graph a { @[guid: guid"4E4D4603-00000012", version: 1] extern block Gauge { in In; pin Level: T.Percentage; } }
+    graph b { @[guid: guid"4E4D4603-00000012", version: 1] extern block Gauge { in In; pin Level: Percentage; } }
+}

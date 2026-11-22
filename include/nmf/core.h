@@ -12,5 +12,7 @@
 #include "steps.h"
 #include "interpreter.h"
 #include "native.h"
+#include "library.h"
+#include "export.h"
 
 #endif

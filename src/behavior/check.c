@@ -343,8 +343,8 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            u->entity |= v->as.port.lane == NMF_PORT_IN && nmf_text_is(v->as.port.type.text, "time");
-            u->entity |= nmf_text_is(v->as.port.type.text, "vec3");
+            u->entity |= v->as.port.lane == NMF_PORT_IN && nmf_text_is(v->as.port.type.name.text, "time");
+            u->entity |= nmf_text_is(v->as.port.type.name.text, "vec3");
             scan_expr(u, v->as.port.value);
             break;
         case NMF_ITEM_REG:
@@ -1696,7 +1696,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
     case NMF_ITEM_PORT: {
         nmf_ast_name_t name = v->as.port.name;
         bool input = v->as.port.lane == NMF_PORT_IN;
-        if (input && nmf_text_is(v->as.port.type.text, "time")) {
+        if (input && nmf_text_is(v->as.port.type.name.text, "time")) {
             if (declared(c, name.text) || literal(v->as.port.value, words) != NMF_TYPE_TIME) {
                 fail(c, v->span, "A time input has a unique name and a time literal as its default");
                 return;

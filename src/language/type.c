@@ -23,6 +23,7 @@ typedef struct declaring {
 
 static const char *const body_words[] = {"", "an enum", "a flags type", "a structure"};
 
+
 /* ---- Identity and storage ---------------------------------------------- */
 
 /* A guid that is written and is not zero. */
@@ -65,17 +66,19 @@ static bool flag(declaring_t *d, const nmf_ast_attribute_t *a, unsigned bit, uns
 }
 
 /* A type a declaration is made of: one declared where the declaration can
- * see it. */
-static bool part(declaring_t *d, const nmf_extern_type_t *t, nmf_text_t name, nmf_span_t span,
+ * see it, or at the top level its qualifier names. */
+static bool part(declaring_t *d, const nmf_extern_type_t *t, nmf_ast_type_ref_t type,
                  const char *what, size_t *out)
 {
-    *out = nmf_scopes_resolve_type(d->scopes, t->declaration->scope, name);
+    d->st->source = nmf_sources_text(d->sources, t->declaration->unit);
+    *out = nmf_scopes_require_type(d->st, d->scopes, t->declaration->scope, type);
     if (*out != NMF_NO_TYPE)
         return true;
-    fail(d, span,
-         "Type '%s' %s '%s', which is not a declared type; a type declaration names the types "
-         "it is made of by their declarations",
-         t->name, what, name.data);
+    if (!d->st->failed)
+        fail(d, type.name.span,
+             "Type '%s' %s '%s', which is not a declared type; a type declaration names the "
+             "types it is made of by their declarations",
+             t->name, what, type.name.text.data);
     return false;
 }
 
@@ -121,14 +124,9 @@ static bool stored_plain(declaring_t *d, nmf_extern_type_t *t)
     if (!unsigned_32(d, a, UINT32_MAX, &n))
         return false;
     t->info.size = n;
-    if ((a = nmf_ast_attribute(root, "derives"))) {
-        if (a->value->kind != NMF_VALUE_STRING || !a->value->as.text.size) {
-            fail(d, a->value->span, "The attribute 'derives' names a type, as a string");
-            return false;
-        }
-        if (!part(d, t, a->value->as.text, a->value->span, "derives from", &t->derives))
-            return false;
-    }
+    if ((a = nmf_ast_attribute(root, "derives")) &&
+        !part(d, t, a->value->as.type, "derives from", &t->derives))
+        return false;
     if ((a = nmf_ast_attribute(root, "class"))) {
         if (!unsigned_32(d, a, INT32_MAX, &n))
             return false;
@@ -192,7 +190,7 @@ static bool members(declaring_t *d, nmf_extern_type_t *t)
             fail(d, m->name.span, "Member '%s' is declared twice", m->name.text.data);
             ok = false;
         } else if (structure)
-            ok = part(d, t, m->type.text, m->type.span, "holds", &t->holds[i]);
+            ok = part(d, t, m->type, "holds", &t->holds[i]);
         else
             ok = member_value(d, m->value, &t->members[i].value);
     }
@@ -329,6 +327,43 @@ static const char *difference(const nmf_extern_type_t *a, const nmf_extern_type_
     return NULL;
 }
 
+/* The standard declaration declares the language's words and nothing else,
+ * each the type of the guid the language gives the word. */
+static bool the_words(declaring_t *d)
+{
+    bool declared[NMF_WORD_COUNT] = {0};
+    d->st->source = nmf_sources_text(d->sources, NMF_SOURCE_STANDARD);
+    for (size_t i = 0; i < d->types->count; i++) {
+        const nmf_extern_type_t *t = &d->types->items[i];
+        if (t->declaration->unit != NMF_SOURCE_STANDARD)
+            continue;
+        const nmf_word_t *word = nmf_word_of_name(t->name);
+        if (!word) {
+            fail(d, t->declaration->root->name.span,
+                 "'%s' is not a word of the language, and the standard declaration declares "
+                 "only them",
+                 t->name);
+            return false;
+        }
+        if (!nmf_guid_equal(t->guid, word->guid)) {
+            fail(d, nmf_ast_attribute(t->declaration->root, "guid")->value->span,
+                 "The standard declaration gives '%s' the guid %08X-%08X; the language's '%s' is "
+                 "%08X-%08X",
+                 t->name, (unsigned)t->guid.d1, (unsigned)t->guid.d2, t->name,
+                 (unsigned)word->guid.d1, (unsigned)word->guid.d2);
+            return false;
+        }
+        declared[word - nmf_words] = true;
+    }
+    for (size_t w = 0; w < NMF_WORD_COUNT; w++)
+        if (!declared[w]) {
+            fail(d, (nmf_span_t){0}, "The standard declaration does not declare '%s'",
+                 nmf_words[w].word);
+            return false;
+        }
+    return true;
+}
+
 static bool same_guid(const void *a, const void *b)
 {
     return nmf_guid_equal(((const nmf_extern_type_t *)a)->guid,
@@ -336,7 +371,8 @@ static bool same_guid(const void *a, const void *b)
 }
 
 /* One guid is one type with one name: declarations of it say the same.
- * Each is compared with the first of its guid. */
+ * Each is compared with the first of its guid. A difference is reported at
+ * the later one, or at a source's when the other is a library's. */
 static bool one_declaration_per_guid(declaring_t *d)
 {
     nmf_set_t guids = {.same = same_guid};
@@ -350,8 +386,12 @@ static bool one_declaration_per_guid(declaring_t *d)
         } else if (a != b) {
             const char *differs = difference(a, b);
             if (differs) {
-                d->st->source = nmf_sources_text(d->sources, b->declaration->unit);
-                fail(d, nmf_ast_attribute(b->declaration->root, "guid")->value->span,
+                const nmf_extern_type_t *at =
+                    nmf_sources_blame_first(d->sources, a->declaration->unit, b->declaration->unit)
+                        ? a
+                        : b;
+                d->st->source = nmf_sources_text(d->sources, at->declaration->unit);
+                fail(d, nmf_ast_attribute(at->declaration->root, "guid")->value->span,
                      "Types '%s' and '%s' have the same guid but differ in %s", a->name, b->name,
                      differs);
                 ok = false;
@@ -378,17 +418,25 @@ bool nmf_extern_types_declare(nmf_static_t *st, const nmf_sources_t *sources,
     }
     for (size_t i = 0; i < out->count && !st->failed; i++)
         name_parts(&d, &out->items[i]);
-    return !st->failed && derivation_ends(&d) && holding_ends(&d) && one_declaration_per_guid(&d);
+    return !st->failed && the_words(&d) && derivation_ends(&d) && holding_ends(&d) &&
+           one_declaration_per_guid(&d);
 }
 
-const nmf_extern_type_t *nmf_extern_types_resolve(const nmf_extern_types_t *types,
-                                                  const nmf_scopes_t *scopes, size_t scope,
-                                                  nmf_text_t name)
+bool nmf_extern_types_require(nmf_static_t *st, const nmf_extern_types_t *types,
+                              const nmf_scopes_t *scopes, size_t scope, nmf_ast_type_ref_t type,
+                              const nmf_extern_type_t **out)
 {
-    size_t number = scope == NMF_NO_SCOPE || !name.data
-                        ? NMF_NO_TYPE
-                        : nmf_scopes_resolve_type(scopes, scope, name);
-    return number == NMF_NO_TYPE ? NULL : &types->items[number];
+    size_t number = nmf_scopes_require_type(st, scopes, scope, type);
+    *out = number == NMF_NO_TYPE ? NULL : &types->items[number];
+    return *out || !type.qualifier.text.data;
+}
+
+bool nmf_extern_types_same(const char *a, const nmf_extern_type_t *x, const char *b,
+                           const nmf_extern_type_t *y)
+{
+    if (!x != !y)
+        return false;
+    return x ? nmf_guid_equal(x->guid, y->guid) : a == b || (a && b && !strcmp(a, b));
 }
 
 /* ---- What the public interface gives ----------------------------------- */

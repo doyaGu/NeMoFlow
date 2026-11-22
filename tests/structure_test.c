@@ -32,7 +32,7 @@ static void made_open(made_t *m)
 {
     memset(m, 0, sizeof(*m));
     const nmf_catalog_t catalog = fake_catalog(&m->host);
-    nmf_structure_init(&m->s, &catalog);
+    nmf_structure_init(&m->s, &catalog, test_libraries());
     m->s.protocol = NMF_NATIVE_ANY_LEDGER;
 }
 /* Declare the script a source consists of; the structure keeps its roles
@@ -374,6 +374,42 @@ static void test_refusals(void)
                   "unbound/ambiguous data endpoint"));
 }
 
+/* The fake host, with a Nop whose pulses are named the way they are not. */
+static int renamed_nop_slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
+                            nmf_slot_info_t *out)
+{
+    int status = fake_slot(user, entry, kind, index, out);
+    if (!status && !strcmp(fake_block(entry - 1)->name, "Nop"))
+        out->name = kind == NMF_SLOT_PULSE_IN ? "In" : "Out";
+    return status;
+}
+/* The same host, writing "" for a parameter declared without a default, as
+ * a catalog does. */
+static int empty_default_slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t index,
+                              nmf_slot_info_t *out)
+{
+    int status = fake_slot(user, entry, kind, index, out);
+    if (!status && kind >= NMF_SLOT_IN && !out->value)
+        out->value = "";
+    return status;
+}
+/* A host that names no prototype by its name: it has them by their guids. */
+static nmf_entry_t found_by_no_name(void *user, const char *name)
+{
+    (void)user;
+    (void)name;
+    return 0;
+}
+/* The fake host's types, with a Time that derives from nothing. */
+static bool underived_time_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
+{
+    if (!fake_type_info(user, guid, out))
+        return false;
+    if (nmf_guid_equal(guid, NMF_GUID_TIME))
+        out->derived_from = (nmf_guid_t){0};
+    return true;
+}
+
 /* The fake host's types, with a Boolean that is an enum. */
 static bool boolean_enum_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
 {
@@ -441,6 +477,46 @@ static void test_behaviors(void)
     m.s.prototypes.catalog.type_info = boolean_enum_info;
     CHECK(!declare(&m, scalar) && m.status == NMF_UNSUPPORTED &&
           strstr(m.d.detail, "native-sync.scalar.v1 requires fixed int/bool Locals"));
+    made_close(&m);
+
+    /* A behavior's graph is made of the built-in library's blocks: a host
+     * whose Nop is not the library's is refused with the first difference. */
+    made_open(&m);
+    m.s.protocol = NMF_NATIVE_RTL_LEDGER;
+    m.s.prototypes.catalog.slot = renamed_nop_slot;
+    CHECK(!declare(&m, scalar) && m.status == NMF_UNSUPPORTED &&
+          strstr(m.d.detail, "requires the exact Identity, Binary Switch and Nop catalog "
+                             "signatures: 'Nop': input pulse 0: declared 'In 0', the host's is 'In'"));
+    made_close(&m);
+    /* "" is no default of its own; a host that names no prototype still has
+     * the library's blocks by their guids, which the graph is made from. */
+    made_open(&m);
+    m.s.protocol = NMF_NATIVE_RTL_LEDGER;
+    m.s.prototypes.catalog.slot = empty_default_slot;
+    m.s.prototypes.catalog.find = found_by_no_name;
+    plain = declare(&m, scalar);
+    if (!plain)
+        fprintf(stderr, "by guid: %s\n", m.d.detail);
+    CHECK(plain);
+    made_close(&m);
+    /* The types its ports are written with are the library's too. */
+    static const char timed[] = "script Wait on none {\n"
+                                " in Start; in Stop; in Go; out Done;\n"
+                                " lifecycle(start: Start, stop: Stop);\n"
+                                " reg delay: time = 0ms;\n"
+                                " on go(Go) { delay = 2ms; emit Done; }\n"
+                                "}\n";
+    made_open(&m);
+    plain = declare(&m, timed);
+    if (!plain)
+        fprintf(stderr, "time register: %s\n", m.d.detail);
+    CHECK(plain);
+    made_close(&m);
+    made_open(&m);
+    m.s.prototypes.catalog.type_info = underived_time_info;
+    CHECK(!declare(&m, timed) && m.status == NMF_UNSUPPORTED &&
+          strstr(m.d.detail, "a behavior's graph needs type 'time' as the synthesis libraries "
+                             "declare it: what it derives from"));
     made_close(&m);
 }
 
@@ -598,7 +674,7 @@ static nmf_status_t script(fake_host_t *host, const nmf_source_t *sources, size_
     const nmf_objects_t objects = fake_objects(host);
     const nmf_builder_t own = fake_builder(host);
     const nmf_host_t whole = {sizeof(whole), &catalog, &objects, builder ? builder : &own};
-    return nmf_build_script(sources, count, &whole, limits, out, d);
+    return nmf_build_script(sources, count, test_libraries(), &whole, limits, out, d);
 }
 
 static void test_script(void)
@@ -676,7 +752,7 @@ static void test_script(void)
           strstr(d.detail, "role limit exceeded") && !host.log.size);
     fake_host_release(&host);
     const nmf_host_t empty = {sizeof(empty), NULL, NULL, NULL};
-    CHECK(nmf_build_script(plain, 1, &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT);
+    CHECK(nmf_build_script(plain, 1, test_libraries(), &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT);
 
     /* Only one script on no owner. */
     static const char two[] = "script A on none { }\nscript B on none { }\n";
@@ -744,11 +820,10 @@ static bool skewed_class_type(void *user, int class_id, nmf_guid_t *out)
 {
     (void)user;
     (void)class_id;
-    *out = FAKE_GUID_BUFFER;
+    *out = (nmf_guid_t){0x4d082c90, 0x0c8339a2}; /* Buffer */
     return true;
 }
 
-/* The declarations restate the table: every prototype the same, slot by slot. */
 /* A source with every `from` in it written as `to`. */
 static nmf_buffer_t replaced(const char *source, const char *from, const char *to)
 {
@@ -764,12 +839,13 @@ static nmf_buffer_t replaced(const char *source, const char *from, const char *t
     return changed;
 }
 
+/* The declarations restate the table: every prototype the same, slot by slot. */
 static void test_catalog(void)
 {
     fake_host_t host = {0};
     const nmf_catalog_t table = fake_table(&host), *declared = fake_declared_table();
-    for (size_t i = 0; i < FAKE_BLOCKS; i++) {
-        const char *name = fake_blocks[i].name;
+    for (size_t i = 0; i < fake_block_count(); i++) {
+        const char *name = fake_block(i)->name;
         nmf_entry_t x = table.find(table.user, name), y = declared->find(declared->user, name);
         CHECK(!x == !y);
         if (!x || !y)
@@ -794,7 +870,7 @@ static void test_catalog(void)
     }
     /* Twin is declared twice under one name: no single prototype. */
     CHECK(!declared->find(declared->user, "Twin") && !declared->find(declared->user, "Missing"));
-    CHECK(declared->describe(declared->user, 99, &(nmf_prototype_info_t){0}) != 0);
+    CHECK(declared->describe(declared->user, 99999, &(nmf_prototype_info_t){0}) != 0);
     CHECK(declared->slot(declared->user, declared->find(declared->user, "Nop"), NMF_SLOT_IN, 0,
                          &(nmf_slot_info_t){0}) != 0);
 
@@ -833,7 +909,7 @@ static void test_catalog(void)
         nmf_program_t *program = NULL;
         nmf_build_catalog_t *made = (nmf_build_catalog_t *)&made;
         nmf_diagnostic_t d = {0};
-        CHECK(nmf_program_analyze(&source, 1, &program, &d) == NMF_OK);
+        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
         CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_INVALID_SOURCE &&
               !made && strstr(d.detail, unresolved[i].reason));
         if (!strstr(d.detail, unresolved[i].reason))
@@ -852,30 +928,32 @@ static void test_catalog(void)
         const nmf_source_t source = {"game/types.nmf", declaring, sizeof(declaring) - 1};
         nmf_program_t *program = NULL;
         nmf_diagnostic_t d = {0};
-        CHECK(nmf_program_analyze(&source, 1, &program, &d) == NMF_OK);
+        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
         CHECK(nmf_program_type_count(program) == 8 && !nmf_program_type(program, 8));
         nmf_extern_type_info_t info;
-        /* The language gives these their meaning by guid. */
+        /* The language gives these their meaning by guid; the standard
+         * declaration, the library "standard", declares them in the order
+         * the original registers them. */
         static const struct {
             const char *word;
             nmf_guid_t guid;
         } words[] = {{"int", NMF_GUID_INT},     {"bool", NMF_GUID_BOOL},  {"float", NMF_GUID_FLOAT},
                      {"str", NMF_GUID_STRING},  {"time", NMF_GUID_TIME},
                      {"vec3", {0x48824eae, 0x2fe47960}}};
+        nmf_extern_type_info_t word[6];
         for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++) {
-            nmf_extern_type_describe(nmf_program_type(program, i), &info);
-            CHECK(!strcmp(info.name, words[i].word) && nmf_guid_equal(info.guid, words[i].guid) &&
-                  !info.path && !info.place);
+            size_t at = 0;
+            do
+                nmf_extern_type_describe(nmf_program_type(program, at), &word[i]);
+            while (strcmp(word[i].name, words[i].word) && ++at < 6);
+            CHECK(at < 6 && nmf_guid_equal(word[i].guid, words[i].guid) &&
+                  !strcmp(word[i].path, "standard") && !word[i].place);
         }
-        nmf_extern_type_describe(nmf_program_type(program, 0), &info);
-        CHECK(info.type.size == 4 && !info.type.flags);
-        nmf_extern_type_describe(nmf_program_type(program, 1), &info);
-        CHECK(nmf_guid_equal(info.type.derived_from, NMF_GUID_INT));
-        nmf_extern_type_describe(nmf_program_type(program, 4), &info);
-        CHECK(nmf_guid_equal(info.type.derived_from, NMF_GUID_FLOAT));
-        nmf_extern_type_describe(nmf_program_type(program, 3), &info);
-        CHECK(!strcmp(info.name, "str") && info.type.size == 64 &&
-              info.type.flags == (NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION));
+        CHECK(word[0].type.size == 4 && !word[0].type.flags);
+        CHECK(nmf_guid_equal(word[1].type.derived_from, NMF_GUID_INT));
+        CHECK(nmf_guid_equal(word[4].type.derived_from, NMF_GUID_FLOAT));
+        CHECK(word[3].type.size == 64 &&
+              word[3].type.flags == (NMF_TYPE_VARIABLE_SIZE | NMF_TYPE_NO_ENDIAN_CONVERSION));
         nmf_extern_type_describe(nmf_program_type(program, 6), &info);
         CHECK(!strcmp(info.name, "Test") && !strcmp(info.path, "game/types.nmf") && !info.place &&
               info.type.flags == NMF_TYPE_ENUM && info.type.size == 4 &&
@@ -909,7 +987,7 @@ static void test_catalog(void)
     nmf_program_t *program = NULL;
     nmf_build_catalog_t *made = NULL;
     nmf_diagnostic_t d = {0};
-    CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
+    CHECK(nmf_program_analyze(sources, 2, test_libraries(), &program, &d) == NMF_OK &&
           nmf_build_catalog_create(program, &types, &made, &d) == NMF_OK);
     const nmf_catalog_t *c = nmf_build_catalog_table(made);
     nmf_entry_t e = c ? c->find(c->user, "E") : 0;
@@ -927,7 +1005,7 @@ static void test_catalog(void)
     const nmf_builder_t builder = fake_builder(&host);
     const nmf_host_t whole = {sizeof(whole), c, &objects, &builder};
     nmf_script_t made_script;
-    CHECK(c && nmf_build_script(&using, 1, &whole, NULL, &made_script, &d) == NMF_OK &&
+    CHECK(c && nmf_build_script(&using, 1, test_libraries(), &whole, NULL, &made_script, &d) == NMF_OK &&
           host.log.data && strstr(host.log.data, " \"Level\"\n") &&
           strstr(host.log.data, " bytes 0000803e\n"));
     fake_host_release(&host);
@@ -940,7 +1018,7 @@ static void test_catalog(void)
     const nmf_source_t aimed = {"main.nmf", targeted, sizeof(targeted) - 1};
     nmf_catalog_t skewed = types;
     skewed.class_type = skewed_class_type;
-    CHECK(nmf_program_analyze(&aimed, 1, &program, &d) == NMF_OK);
+    CHECK(nmf_program_analyze(&aimed, 1, test_libraries(), &program, &d) == NMF_OK);
     CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_OK);
     nmf_build_catalog_destroy(made);
     CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
@@ -951,7 +1029,7 @@ static void test_catalog(void)
         "@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Wave Sound\"]\n"
         "extern block A { in In; }\n";
     const nmf_source_t owned = {"main.nmf", classed, sizeof(classed) - 1};
-    CHECK(nmf_program_analyze(&owned, 1, &program, &d) == NMF_OK);
+    CHECK(nmf_program_analyze(&owned, 1, test_libraries(), &program, &d) == NMF_OK);
     CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
           strstr(d.detail,
                  "the compatible class 'Wave Sound' is not the type of its class, 'Buffer'"));
@@ -970,7 +1048,7 @@ static void test_catalog(void)
     /* With the prototype there, the declaration takes nothing away. */
     static const char present[] =
         "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
-        "extern block Nop { in In; out Out; }\n"
+        "extern block Nop { in \"In 0\"; out \"Out 0\"; }\n"
         "script S on none { in In; node m: Nop; connect In -> m.in[0]; }\n";
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
@@ -983,10 +1061,10 @@ static void test_catalog(void)
         "@[guid: guid\"47082A75-112B7C1B\", version: 0x00010000]\n"
         "extern block \"Get Sound Spectrum\" {\n"
         "    in In; out Out;\n"
-        "    pin \"Start Frequency\": Integer = 0; pin \"End Frequency\": Integer = 0;\n"
-        "    pout Band: Percentage;\n"
-        "    setting \"Band Count\": Integer = 1; local Tick: Integer = 0;\n"
-        "    local Spectrum: Buffer;\n"
+        "    pin \"Start Frequency\": Integer = 0; pin \"End Frequency\": Integer = 44100;\n"
+        "    pout Value: Percentage = 0;\n"
+        "    setting \"Band Count\": Integer = 128; local Tick: Integer = 0;\n"
+        "    local Band: Buffer;\n"
         "    target Target: \"Wave Sound\";\n"
         "}\n"
         "script S on none { in In; node s: \"Get Sound Spectrum\"; connect In -> s.in[0]; }\n";
@@ -1005,22 +1083,23 @@ static void test_catalog(void)
         {"in In; out Out;", "in In; out Done;", "output pulse 0: declared 'Done'"},
         {"pin \"Start Frequency\": Integer", "pin Start: Integer",
          "pin slot 0: declared 'Start', the host's is 'Start Frequency'"},
-        {"pin \"End Frequency\": Integer = 0;", "pin \"End Frequency\": Float = 0;",
+        {"pin \"End Frequency\": Integer = 44100;", "pin \"End Frequency\": Float = 44100;",
          "the type of pin slot 'End Frequency': declared Float, the host's is Integer"},
         {"pin \"Start Frequency\": Integer = 0;", "pin \"Start Frequency\": Integer = 5;",
          "the default of pin slot 'Start Frequency'"},
         {"pin \"Start Frequency\": Integer = 0;", "pin \"Start Frequency\": Integer;",
          "the default of pin slot 'Start Frequency': declared none, the host's has one"},
-        {"pout Band: Percentage;", "pout Band: Integer;", "the type of pout slot 'Band'"},
-        {"pout Band: Percentage;", "", "its pout slots: 0 declared, the host's has 1"},
+        {"pout Value: Percentage = 0;", "pout Value: Integer = 0;",
+         "the type of pout slot 'Value'"},
+        {"pout Value: Percentage = 0;", "", "its pout slots: 0 declared, the host's has 1"},
         {"local Tick: Integer = 0;", "local Tick: Integer = 3;",
          "the default of local slot 'Tick'"},
-        {"local Spectrum: Buffer;", "local Spectrum: Buffer; local Extra: Integer;",
+        {"local Band: Buffer;", "local Band: Buffer; local Extra: Integer;",
          "its local slots: 3 declared, the host's has 2"},
-        {"setting \"Band Count\": Integer = 1;", "setting \"Band Count\": Integer = 2;",
+        {"setting \"Band Count\": Integer = 128;", "setting \"Band Count\": Integer = 2;",
          "the default of setting slot 'Band Count'"},
-        {"setting \"Band Count\": Integer = 1; local Tick: Integer = 0;",
-         "local Tick: Integer = 0; setting \"Band Count\": Integer = 1;",
+        {"setting \"Band Count\": Integer = 128; local Tick: Integer = 0;",
+         "local Tick: Integer = 0; setting \"Band Count\": Integer = 128;",
          "the order of its locals and settings at 0"},
         {"guid\"47082A75-112B7C1B\"", "guid\"47082A75-112B7C1C\"",
          "the host has no prototype of guid 47082A75-112B7C1C"},
@@ -1054,9 +1133,13 @@ static void test_catalog(void)
         "extern type Heard;\n"
         "@[guid: guid\"4D082C90-0C8339A2\", size: 10, variable_size: true,\n"
         "  no_endian_conversion: true] extern type Data;\n"
-        "@[guid: guid\"0B0B0013-0B0B0013\", size: 4, class: 19] extern type Behaving;\n"
-        "@[guid: guid\"4BF74E5E-45F409EF\", size: 4, class: 25, derives: \"Behaving\"]\n"
-        "extern type Sound;\n"
+        "@[guid: guid\"30EC20AB-6DF6517D\", size: 4, class: 1] extern type Basic;\n"
+        "@[guid: guid\"5BDF2D37-64EA731F\", size: 4, class: 11, derives: Basic] extern type Scene;\n"
+        "@[guid: guid\"71D80779-402F42F3\", size: 4, class: 19, derives: Scene]\n"
+        "extern type Behaving;\n"
+        "@[guid: guid\"40194410-3A773F80\", size: 4, class: 24, derives: Behaving]\n"
+        "extern type Noise;\n"
+        "@[guid: guid\"4BF74E5E-45F409EF\", size: 4, class: 25, derives: Noise] extern type Sound;\n"
         "@[guid: guid\"11262CF5-30B0233A\", size: 8] extern type Unused;\n"
         "script S on none {\n"
         "    local t: Test = 2; local s: Share = 0.5; local h: Heard = \"Hit\";\n"
@@ -1085,8 +1168,8 @@ static void test_catalog(void)
          "without endian conversion"},
         {"class: 25", "class: 26", "Sound",
          "the class its values refer to: declared 26, the host's is 25"},
-        {"class: 25, derives: \"Behaving\"", "class: 25", "Sound",
-         "what it derives from: declared none, the host's is 'Behavioral Object'"},
+        {"class: 25, derives: Noise", "class: 25", "Sound",
+         "what it derives from: declared none, the host's is 'Sound'"},
         {"guid\"F3C84B4E-0FFACC34\"", "guid\"F3C84B4E-0FFACC35\"", "Share",
          "the host has no type of guid F3C84B4E-0FFACC35"},
     };
@@ -1120,7 +1203,7 @@ static void test_catalog(void)
         const nmf_objects_t objects = fake_objects(&host);
         const nmf_builder_t builder = fake_builder(&host);
         const nmf_host_t whole = {sizeof(whole), &older, &objects, &builder};
-        CHECK(nmf_build_script(&as_declared, 1, &whole, NULL, &built, &d) == NMF_INVALID_SOURCE &&
+        CHECK(nmf_build_script(&as_declared, 1, test_libraries(), &whole, NULL, &built, &d) == NMF_INVALID_SOURCE &&
               strstr(d.detail, "Type 'Test' is not the host's type of its guid: the host does "
                                "not list its members"));
         fake_host_release(&host);
@@ -1130,8 +1213,8 @@ static void test_catalog(void)
         "@[guid: guid\"2CE46C85-4B791332\"] extern type Op = enum { \"+\": 1, \"-\": 2, \"*\": 3,\n"
         "    \"/\": 4 };\n"
         "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
-        "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 0;\n"
-        "    pin a: float = 0; pin b: float = 0; pout x: float; }\n"
+        "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 1;\n"
+        "    pin a: float; pin b: float; pout x: float; }\n"
         "script S on none { in In; node c: \"Mini Calculator\"; connect In -> c.in[0]; }\n";
     const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
     nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
@@ -1153,12 +1236,12 @@ static void test_catalog(void)
      * is itself a program's catalog, which names prototypes by guid too. */
     static const char counted[] =
         "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
-        "extern block Nop { in In; out Out; }\n"
+        "extern block Nop { in \"In 0\"; out \"Out 0\"; }\n"
         "@[guid: guid\"998F000F-F000F899\", version: 0x00020000]\n"
         "extern block Counter {\n"
         "    in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
-        "    pin Count: Integer = 10; pin \"Start Index\": Integer = 0; pin Step: Integer = 1;\n"
-        "    pout Value: Integer;\n"
+        "    pin Count: Integer = 10; pin \"Start Index\": Integer = 1; pin Step: Integer = 1;\n"
+        "    pout Value: Integer = 0;\n"
         "}\n"
         "script S on none { in In; node n: Nop; node c: Counter;\n"
         "  connect In -> n.in[0]; connect n.out[0] -> c.in[0]; }\n";
@@ -1205,7 +1288,7 @@ static void test_catalog(void)
     /* What it is made from has to be there. */
     const nmf_catalog_t untyped = {.size = sizeof(untyped)};
     CHECK(nmf_build_catalog_create(NULL, &types, &made, &d) == NMF_INVALID_ARGUMENT && !made);
-    CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
+    CHECK(nmf_program_analyze(sources, 2, test_libraries(), &program, &d) == NMF_OK &&
           nmf_build_catalog_create(program, &untyped, &made, &d) == NMF_INVALID_ARGUMENT &&
           !made && !nmf_build_catalog_table(NULL));
     nmf_program_destroy(program);

@@ -1,6 +1,7 @@
 /* Check a source with the core alone: parse and check it, then for each
  * behavior build its step form, run it for reference and synthesize its
- * native graph. Only the public header is used. */
+ * native graph. Only the public header is used. The libraries, the
+ * standard declaration among them, are read from a directory. */
 #include <nmf/core.h>
 
 #include <stdint.h>
@@ -103,8 +104,14 @@ static nmf_status_t inspect(const nmf_behavior_t *behavior)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s SOURCE.nmf\n", argv[0]);
+    if (argc != 3) {
+        fprintf(stderr, "Usage: %s SOURCE.nmf LIBRARY_DIR\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+    nmf_library_path_t *libraries = NULL;
+    const char *directory = argv[2];
+    if (nmf_library_path_create(&directory, 1, &libraries, NULL) != NMF_OK) {
+        fprintf(stderr, "Out of memory\n");
         return EXIT_FAILURE;
     }
 
@@ -112,6 +119,7 @@ int main(int argc, char **argv)
     char *text = read_source(argv[1], &size);
     if (!text) {
         fprintf(stderr, "Could not read %s\n", argv[1]);
+        nmf_library_path_destroy(libraries);
         return EXIT_FAILURE;
     }
 
@@ -119,8 +127,10 @@ int main(int argc, char **argv)
     const nmf_source_t source = {.path = "main.nmf", .text = text, .size = size};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(&source, 1, &program, &diagnostic);
+    nmf_status_t status = nmf_program_analyze(
+        &source, 1, nmf_library_path_libraries(libraries), &program, &diagnostic);
     free(text);
+    nmf_library_path_destroy(libraries);
     if (status != NMF_OK) {
         fprintf(stderr, "%s:%zu:%zu: %s\n", argv[1], diagnostic.line, diagnostic.column,
                 diagnostic.detail[0] ? diagnostic.detail : nmf_status_name(status));

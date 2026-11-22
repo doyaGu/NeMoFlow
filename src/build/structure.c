@@ -18,10 +18,11 @@ static uint32_t name_hash(int parent, const char *name)
     return hashed(name, (uint32_t)parent * 0x9e3779b9u);
 }
 
-void nmf_structure_init(nmf_structure_t *s, const nmf_catalog_t *catalog)
+void nmf_structure_init(nmf_structure_t *s, const nmf_catalog_t *catalog,
+                        const nmf_libraries_t *libraries)
 {
     *s = (nmf_structure_t){.root = -1, .in = -1, .out = -1, .incoming = -1, .outgoing = -1};
-    nmf_prototypes_init(&s->prototypes, catalog);
+    nmf_prototypes_init(&s->prototypes, catalog, libraries);
 }
 
 void nmf_structure_release(nmf_structure_t *s)

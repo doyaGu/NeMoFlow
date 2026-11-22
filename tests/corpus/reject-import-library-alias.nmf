@@ -1,0 +1,1 @@
+script S on none { local p: Q.Percentage = 0.5; }

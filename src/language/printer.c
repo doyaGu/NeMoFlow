@@ -3,7 +3,6 @@
 #include "ast.h"
 #include "literal.h"
 
-#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -22,22 +21,19 @@ static void indent(out_t *b, unsigned depth)
     nmf_printf(b, "%*s", (int)(depth * 4), "");
 }
 
-static bool plain_word(nmf_text_t s)
-{
-    if (!s.size || !(isalpha((unsigned char)s.data[0]) || s.data[0] == '_'))
-        return false;
-    for (size_t i = 0; i < s.size; i++)
-        if (!isalnum((unsigned char)s.data[i]) && s.data[i] != '_')
-            return false;
-    return true;
-}
-/* A declared name: bare when it reads back as an identifier, quoted otherwise. */
 static void name(out_t *b, nmf_ast_name_t n)
 {
-    if (plain_word(n.text) && !nmf_reserved_word(n.text.data, n.text.size))
-        raw(b, n);
-    else
-        nmf_literal_write_string(b, n.text);
+    nmf_literal_write_name(b, n.text);
+}
+
+/* A type in a place a declared type may be named: `Name` or `Qualifier.Name`. */
+static void type_reference(out_t *b, nmf_ast_type_ref_t type)
+{
+    if (type.qualifier.text.data) {
+        name(b, type.qualifier);
+        text(b, ".");
+    }
+    name(b, type.name);
 }
 
 static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
@@ -90,6 +86,9 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         text(b, "\n");
         indent(b, depth ? depth - 1 : 0);
         text(b, "}");
+        break;
+    case NMF_VALUE_TYPE:
+        type_reference(b, v->as.type);
         break;
     }
 }
@@ -156,7 +155,7 @@ static void expression(out_t *b, const nmf_ast_expr_t *e)
         /* The callee of a call is a built-in word and is never quoted. Neither
          * is a word that stands alone, such as `self`: in quotes it would
          * read back as a string. */
-        if (called || (!e->as.path.count && plain_word(e->as.path.name.text)))
+        if (called || (!e->as.path.count && nmf_literal_word(e->as.path.name.text)))
             raw(b, e->as.path.name);
         else
             name(b, e->as.path.name);
@@ -224,7 +223,7 @@ static void type_name(out_t *b, nmf_ast_type_name_t type)
             text(b, ".");
         /* Qualifiers are identifiers. The last segment is a catalog name and
          * is quoted whenever it is not shaped like one. */
-        if (i + 1 < type.count || plain_word(segment.text))
+        if (i + 1 < type.count || nmf_literal_word(segment.text))
             raw(b, segment);
         else
             nmf_literal_write_string(b, segment.text);
@@ -526,7 +525,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         name(b, v->as.port.name);
         if (!v->as.port.pulse) {
             text(b, ": ");
-            name(b, v->as.port.type);
+            type_reference(b, v->as.port.type);
         }
         if (v->as.port.value) {
             text(b, " = ");
@@ -592,7 +591,7 @@ static void type_declaration(out_t *b, const nmf_ast_root_t *r)
             name(b, m->name);
             text(b, ": ");
             if (r->as.type.body == NMF_TYPE_BODY_STRUCT)
-                name(b, m->type);
+                type_reference(b, m->type);
             else
                 value(b, m->value, 0);
         }
@@ -645,7 +644,10 @@ static void root(out_t *b, const nmf_ast_root_t *r)
     switch (r->kind) {
     case NMF_ROOT_IMPORT:
         text(b, "import ");
-        nmf_literal_write_string(b, r->as.import_path);
+        if (r->as.import.library)
+            nmf_append(b, r->as.import.path.data, r->as.import.path.size);
+        else
+            nmf_literal_write_string(b, r->as.import.path);
         text(b, " as ");
         raw(b, r->name);
         text(b, ";\n");
@@ -719,6 +721,11 @@ static void root(out_t *b, const nmf_ast_root_t *r)
 void nmf_ast_write_expr(nmf_buffer_t *b, const nmf_ast_expr_t *e)
 {
     expression(b, e);
+}
+
+void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
+{
+    root(b, r);
 }
 
 nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)

@@ -40,11 +40,11 @@ nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
     return *out ? NMF_OK : diagnostic->status;
 }
 nmf_status_t nmf_core_parse_entry(nmf_sources_t *sources, const char *source, size_t size,
-                                        nmf_diagnostic_t *report)
+                                  const nmf_libraries_t *libraries, nmf_diagnostic_t *report)
 {
     nmf_source_unit_t *entry = &sources->units[0];
     sources->count = 1;
-    nmf_status_t status = nmf_sources_standard(sources, report);
+    nmf_status_t status = nmf_sources_standard(sources, libraries, report);
     if (status != NMF_OK)
         return status;
     entry->tree = parse(source, size, report);

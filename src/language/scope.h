@@ -8,8 +8,9 @@
 /* The lexical scopes of a program's sources and what each declares by name
  * (§3.16.2). A scope is a source's top level, or the items of one script,
  * overlay, graph, state, state machine, generator or block body; scopes 0 to
- * count-1 are the sources' top levels, in the order of the sources, and the
- * scope around them all is the standard declaration's (standard.c).
+ * count-1 are the top levels of the sources and the libraries they import,
+ * in the order of the units, and the scope around them all is the standard
+ * declaration's.
  *
  * A block name written alone means the nearest declaration of it, and a
  * compile-time value (a constant, a block's parameter, a generator's
@@ -70,11 +71,9 @@ typedef struct nmf_scopes {
  * evaluation's arena. False after a diagnostic. */
 bool nmf_scopes_build(nmf_scopes_t *, nmf_static_t *, const nmf_sources_t *);
 
-/* The scope of a source's top level. */
-static inline size_t nmf_scopes_top_of(size_t unit)
-{
-    return unit;
-}
+/* The scope of a unit's top level: a source's, a library's or the standard
+ * declaration's. */
+size_t nmf_scopes_top_of(const nmf_scopes_t *, size_t unit);
 /* Whether a scope is a source's top level. */
 bool nmf_scopes_is_top(const nmf_scopes_t *, size_t scope);
 /* The scope of a source's list of items, by where the list is; NMF_NO_SCOPE
@@ -87,9 +86,16 @@ size_t nmf_scopes_locate(const nmf_scopes_t *, nmf_ast_items_t items);
 size_t nmf_scopes_resolve(const nmf_scopes_t *, size_t scope, nmf_ast_type_name_t type);
 /* The number of a block declaration. */
 size_t nmf_scopes_find_block(const nmf_scopes_t *, const nmf_ast_root_t *root);
-/* The type a name written in a type's place means from `scope`: the nearest
- * declaration of it. NMF_NO_TYPE for none, when the name is the host's. */
-size_t nmf_scopes_resolve_type(const nmf_scopes_t *, size_t scope, nmf_text_t name);
+/* The type a name written in a type's place means from `scope`: written
+ * alone, the nearest declaration of it; `file.Name`, one at the top level of
+ * the scope's source; `Alias.Name`, one at the top level of the unit
+ * imported under that alias. NMF_NO_TYPE for none: a name alone is then the
+ * host's, and a qualified one names nothing. */
+size_t nmf_scopes_resolve_type(const nmf_scopes_t *, size_t scope, nmf_ast_type_ref_t type);
+/* The same, reporting through `st` a qualified name that names nothing; the
+ * caller says which source `st` reports in. */
+size_t nmf_scopes_require_type(nmf_static_t *, const nmf_scopes_t *, size_t scope,
+                               nmf_ast_type_ref_t type);
 /* The number of a type declaration. */
 size_t nmf_scopes_find_type(const nmf_scopes_t *, const nmf_ast_root_t *root);
 /* The scope that binds the compile-time value a name means from `scope`;

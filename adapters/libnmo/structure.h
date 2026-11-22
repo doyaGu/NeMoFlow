@@ -25,6 +25,7 @@ typedef struct nmf_resource_effect {
 typedef struct nmf_libnmo_structure {
     nmf_structure_t build;
     nmo_context_t *ctx;       /* Borrowed; its catalog is the structure's. */
+    const nmf_libraries_t *libraries; /* Borrowed; what behaviors are built from. */
     nmo_arena_t *value_arena; /* The chunks that values are kept as. */
     nmf_resource_effect_t *resource_effects;
     size_t resource_effect_count;
@@ -57,7 +58,8 @@ size_t nmf_structure_count(const nmf_region_item_t *);
 bool nmf_structure_valid(nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *, nmf_plan_t *, nmf_report_t *);
 nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *, const nmf_ast_root_t *,
-                                          unsigned, nmf_plan_t *, nmf_report_t *);
+                                          unsigned, const nmf_libraries_t *, nmf_plan_t *,
+                                          nmf_report_t *);
 nmo_status_t nmf_native_budget(const nmf_structure_t *, nmf_schedule_report_t *,
                               nmf_report_t *);
 nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *, nmf_plan_t *,

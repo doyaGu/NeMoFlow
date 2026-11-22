@@ -13,8 +13,8 @@ expanded sha256=2d350d801421ed1918362c03248a7dd54400407ed1890b7c0b761eb7c481f218
 [run]
 behavior StateWitness visits=13 faults=1 pulses=9 trace sha256=8700f35eb74cd437c6b13ea4273171c86b9c75732e57809ff1b190cb1c19713b size=549
 [lower]
-behavior StateWitness graph sha256=c8a999eeb425614748633a5fad1936aaadac7be912cc8a6725793e47d2cbf35a size=78619
+behavior StateWitness graph sha256=334322e739cb91045b8fa8056a977690dff4cdcafc4092274e6e39ef72a5b3ca size=78675
 [build]
-behavior StateWitness roles=817 wires=183 objects=817 calls sha256=fa712807a6dc658fee584d12077663636dd129c87ffd1047832ddf2162812176 size=42486
+behavior StateWitness roles=817 wires=183 objects=817 calls sha256=62458563960cddf01a44aa573bbf5a8d71a8d907ca20c8c828c052f976164c05 size=42542
 [damage]
 cases=358 diagnostics sha256=95d8a2fab58005c45df54355c0036846f82aa2fe6dab8e68d2d48891f7cf74cc size=34264

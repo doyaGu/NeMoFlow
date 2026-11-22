@@ -267,7 +267,7 @@ static bool stored_port(nmo_context_t *ctx, const nmf_ast_item_t *v)
         return true;
     const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
     nmf_guid_t named;
-    if (v->as.port.pulse || !nmf_type_named(&catalog, v->as.port.type.text.data, &named))
+    if (v->as.port.pulse || !nmf_type_named(&catalog, v->as.port.type.name.text.data, &named))
         return false;
     nmo_guid_t g = nmf_libnmo_guid(named);
     const nmo_type_descriptor_t *t =

@@ -35,10 +35,15 @@ typedef struct nmf_extern_types {
 bool nmf_extern_types_declare(nmf_static_t *, const nmf_sources_t *, const nmf_scopes_t *,
                               nmf_extern_types_t *out);
 
-/* The type a name means from `scope` (nmf_scopes_resolve_type); NULL when
- * the name is the host's. */
-const nmf_extern_type_t *nmf_extern_types_resolve(const nmf_extern_types_t *,
-                                                  const nmf_scopes_t *, size_t scope,
-                                                  nmf_text_t name);
+/* The type a name means from `scope` (nmf_scopes_require_type); NULL for
+ * none: the host's, for a name written alone. False after a diagnostic: a
+ * qualified name that names nothing. */
+bool nmf_extern_types_require(nmf_static_t *, const nmf_extern_types_t *, const nmf_scopes_t *,
+                              size_t scope, nmf_ast_type_ref_t type,
+                              const nmf_extern_type_t **out);
+/* Whether two uses of a type mean one: one declaration's guid, however it
+ * is written, or, both naming the host's, one name. */
+bool nmf_extern_types_same(const char *a, const nmf_extern_type_t *x, const char *b,
+                           const nmf_extern_type_t *y);
 
 #endif

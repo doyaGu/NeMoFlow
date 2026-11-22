@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=c189cff13fd47a8b53eb90cfc86b15608d003b760137f9a13f3bcc06dc2135fc size=182
+[format]
+status=0
+text sha256=5eb5816e0cafcde6104a429d96cc662734f77e6d129391f75bf0dbb173394d21 size=135
+stable=1
+faithful=1
+[analyze]
+status=3 line=3 column=31 detail=E_FLOW_STATIC 3:31: There is no type 'int' in 'T'
+[damage]
+cases=322 diagnostics sha256=c54d120e1c4373276045bb46ba52d9542d11cfc26ff632a42ce9c1591d9e2273 size=28823

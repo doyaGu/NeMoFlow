@@ -133,6 +133,10 @@ typedef struct nmf_report {
     char detail[256];
 } nmf_report_t;
 typedef struct nmf_compile_options {
+    /** Where the standard declaration and the libraries sources import by
+     * name are, and the libraries behaviors are built from (nmf/common.h).
+     * Needed whenever sources are read or behaviors built. */
+    const nmf_libraries_t *libraries;
     bool dry_run;
     /** Require the finite entry contract above to preserve observable
      * executions, pulse arrivals/returns and budget completion. Unknown or
@@ -174,7 +178,7 @@ nmo_status_t nmf_file_sha256(const char *path, char out_hex[65]);
  * before loading base, since plugin callbacks have no rollback guarantee. */
 nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path,
                                       const char *base_path, const char *output_path, bool dry_run,
-                                      nmf_report_t *report);
+                                      const nmf_libraries_t *libraries, nmf_report_t *report);
 /** Extended compile and managed preflight. Managed overlays may create, update
  * or inverse-delete up to 64 cumulative bridge records across script roots.
  * Omitted records retain their state; deletion restores the original edge/route
@@ -210,13 +214,16 @@ nmo_status_t nmf_libnmo_apply_patch(nmo_context_t *ctx, const char *patch_path,
                                            const nmf_compile_options_t *options,
                                            nmf_report_t *report);
 /** Validate a managed input's manifest, exports, provenance and native topology.
- * An ordinary file without a manifest is accepted as an unmanaged input. */
+ * An ordinary file without a manifest is accepted as an unmanaged input.
+ * Behaviors are built again from the libraries to compare. */
 nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
+                                               const nmf_libraries_t *libraries,
                                                nmf_report_t *report);
 /** Verify a committed group and repair missing/known-old default exports.
- * Never reruns graph edits. Unknown user edits are conflicts. POSIX adapter only. */
+ * Never reruns graph edits. Unknown user edits are conflicts. POSIX adapter only.
+ * Behaviors are built again from the libraries to verify. */
 nmo_status_t nmf_libnmo_recover(nmo_context_t *ctx, const char *output_path, bool dry_run,
-                                      nmf_report_t *report);
+                                      const nmf_libraries_t *libraries, nmf_report_t *report);
 /** Independent full-document snapshot: native schema state AND original chunks.
  * No script-model or decompiler dependency. Snapshot owns all compared bytes. */
 nmo_status_t nmf_libnmo_snapshot_capture(nmo_document_t *document,

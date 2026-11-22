@@ -146,7 +146,7 @@ static nmf_ast_item_t *port(nmf_graph_t *g, nmf_ast_items_t *list, nmf_port_kind
 }
 static const char *type_name(nmf_type_t t)
 {
-    return t == NMF_TYPE_TIME ? "Time" : t == NMF_TYPE_BOOL ? "bool" : "int";
+    return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" : "int";
 }
 
 void nmf_graph_port(nmf_graph_t *g, nmf_port_kind_t lane, const char *name)
@@ -234,7 +234,7 @@ nmf_ast_item_t *nmf_node_field(nmf_graph_t *g, nmf_ast_items_t *ports, nmf_port_
 {
     nmf_ast_item_t *field = port(g, ports, lane, name);
     field->as.port.pulse = false;
-    field->as.port.type = label(g, type);
+    field->as.port.type.name = label(g, type);
     return field;
 }
 
@@ -283,7 +283,7 @@ nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pi
     if (g->failed)
         return (nmf_pin_t){0};
     const char *node = nmf_graph_name(g, kind, slot);
-    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In", false), NMF_PORT_OUT, "Out");
+    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
     nmf_graph_link(g, nmf_pin(node, "out", 0), next);
     nmf_graph_link(g, nmf_pin(node, "out", 0), also);
     return nmf_pin(node, "in", 0);
@@ -291,7 +291,7 @@ nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pi
 
 nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
 {
-    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In", false), NMF_PORT_OUT, "Out");
+    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
     return nmf_pin(node, "in", 0);
 }
 
@@ -323,9 +323,9 @@ nmf_pin_t nmf_block_time_math(nmf_graph_t *g, nmf_time_math_t operation, const c
     nmf_ast_items_t *ports = nmf_graph_node(g, node, "Mini Calculator", "In", false);
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
     nmf_node_integer(g, ports, NMF_PORT_IN, "Operator", "Binary Operator", operation);
-    nmf_node_field(g, ports, NMF_PORT_IN, "a", "Time");
-    nmf_node_field(g, ports, NMF_PORT_IN, "b", "Time");
-    nmf_node_field(g, ports, NMF_PORT_OUT, "x", "Time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "a", "time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "b", "time");
+    nmf_node_field(g, ports, NMF_PORT_OUT, "x", "time");
     nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
     nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
     nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named(result));
@@ -343,8 +343,8 @@ nmf_pin_t nmf_block_time_test(nmf_graph_t *g, nmf_time_test_t operation, const c
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
     nmf_node_integer(g, ports, NMF_PORT_IN, "Test", "Comparison Operator", operation);
-    nmf_node_field(g, ports, NMF_PORT_IN, "A", "Time");
-    nmf_node_field(g, ports, NMF_PORT_IN, "B", "Time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "A", "time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "B", "time");
     nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
     nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
     nmf_graph_link(g, nmf_pin(node, "out", 0), yes);

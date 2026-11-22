@@ -1,4 +1,5 @@
 #include "command.h"
+#include "nmf/library.h"
 #include "object/nmo_context.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,7 @@ static const char *const actions[] = {"decompile", "compile", "check", "compare"
 
 static void usage(FILE *out)
 {
-    fputs("Usage: nemoflow [--format text|json] [--data-dir DIR] COMMAND\n"
+    fputs("Usage: nemoflow [--format text|json] [--data-dir DIR] [--library DIR]... COMMAND\n"
           "\n"
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
@@ -17,9 +18,12 @@ static void usage(FILE *out)
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
+          "  library generate --from EXPORT_DIR -o|--output DIR\n"
           "\n"
           "compile, apply-patch and recover accept --dry-run.\n"
-          "compile and apply-patch accept --require-schedule-preserved.\n", out);
+          "compile and apply-patch accept --require-schedule-preserved.\n"
+          "Libraries are looked for in each --library DIR, in order, then in\n"
+          NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
 }
 
 int main(int argc, char **argv)
@@ -44,10 +48,23 @@ int main(int argc, char **argv)
     };
     const char *pos[3];
     size_t count = 0;
+    /* The directories of libraries, then the installed one and the source
+     * tree's, so that a build that is not installed finds them too. */
+    const char **directories = malloc(((size_t)argc + 2) * sizeof(*directories));
+    size_t directory_count = 0;
+    if (!directories) {
+        fprintf(stderr, "Error: out of memory\n");
+        return NMF_CLI_INTERNAL;
+    }
     bool positional_only = false;
     for (int i = 1; i < argc; ++i) {
         const char *arg = argv[i];
         if (positional_only || arg[0] != '-') {
+            /* `library` has words of its own after it. */
+            if (!count && !strcmp(arg, "library")) {
+                free(directories);
+                return nmf_cli_library(argc - i, argv + i);
+            }
             if (count == sizeof(pos) / sizeof(*pos))
                 goto invalid;
             pos[count++] = arg;
@@ -55,7 +72,14 @@ int main(int argc, char **argv)
             positional_only = true;
         } else if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) {
             usage(stdout);
+            free(directories);
             return NMF_CLI_OK;
+        } else if (!strcmp(arg, "--library")) {
+            if (++i == argc)
+                goto invalid;
+            directories[directory_count++] = argv[i];
+        } else if (!strncmp(arg, "--library=", 10)) {
+            directories[directory_count++] = arg + 10;
         } else {
             bool matched = false;
             for (size_t j = 0; j < sizeof(strings) / sizeof(*strings); ++j) {
@@ -118,16 +142,31 @@ int main(int argc, char **argv)
         if (!data_dir || !*data_dir)
             data_dir = NMF_DEFAULT_DATA_DIR;
     }
+    directories[directory_count++] = NMF_DEFAULT_LIBRARY_DIR;
+    if (strcmp(NMF_DEFAULT_LIBRARY_DIR, NMF_SOURCE_LIBRARY_DIR))
+        directories[directory_count++] = NMF_SOURCE_LIBRARY_DIR;
+    nmf_library_path_t *path = NULL;
+    nmf_diagnostic_t made = {0};
+    if (nmf_library_path_create(directories, directory_count, &path, &made) != NMF_OK) {
+        fprintf(stderr, "Error: %s\n", made.detail);
+        free(directories);
+        return NMF_CLI_INTERNAL;
+    }
+    free(directories);
+    request.options.libraries = nmf_library_path_libraries(path);
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     if (!ctx) {
         fprintf(stderr, "Error: could not initialize libnmo\n");
+        nmf_library_path_destroy(path);
         return NMF_CLI_INTERNAL;
     }
     int result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
+    nmf_library_path_destroy(path);
     return result;
 
 invalid:
+    free(directories);
     usage(stderr);
     return NMF_CLI_USAGE;
 }

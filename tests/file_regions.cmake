@@ -15,7 +15,7 @@ function(run code)
         list(GET arguments ${next} pattern)
         list(SUBLIST arguments 0 ${at} arguments)
     endif()
-    execute_process(COMMAND "${CLI}" ${arguments} WORKING_DIRECTORY "${SCRATCH}"
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" ${arguments} WORKING_DIRECTORY "${SCRATCH}"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL code)
         message(SEND_ERROR "nemoflow ${arguments}: expected ${code}, got ${result}\n${output}${error}")

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=6c77a4e1c19c3de195bb2d79ea5768a9d8b6729aa63303431e4334dd0654cec6 size=878
+[format]
+status=0
+text sha256=51ebd4435175e681ebec291e12489d4fd798cd7d82350a7e3767e0832629c535 size=543
+stable=1
+faithful=1
+[analyze]
+status=3 line=8 column=17 detail=E_FLOW_STATIC 8:17: Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
+[damage]
+cases=490 diagnostics sha256=9f21fcdc09eebd4ae214103d40a1991d8748d09c266c572d900067890c7a5a53 size=46433

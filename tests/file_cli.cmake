@@ -4,7 +4,7 @@ set(graph "${SCRATCH}/merge.nms")
 set(exported "${SCRATCH}/exported.nmf")
 
 function(run_cli)
-    execute_process(COMMAND "${CLI}" ${ARGN}
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "nemoflow ${ARGN} failed: ${result}\n${output}${error}")
@@ -34,7 +34,7 @@ script WallWitness on none {
 }
 ]=])
 file(SHA256 "${graph}" before)
-execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" compile --new "${unsupported}" -o "${graph}"
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" --data-dir "${DATA_DIR}" compile --new "${unsupported}" -o "${graph}"
     RESULT_VARIABLE result ERROR_VARIABLE error)
 file(SHA256 "${graph}" after)
 if(NOT result EQUAL 2 OR NOT error MATCHES "behavior\\.native-wall\\.v1" OR NOT before STREQUAL after)

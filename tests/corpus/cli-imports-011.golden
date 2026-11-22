@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=0 column=0 detail=E_FLOW_IMPORT: reserved namespace alias: file
 [damage]
-cases=52 diagnostics sha256=7786c25be1dda6e5ab549d1da867b5da697808383043b0a2c57ae7eb1d26ca92 size=4531
+cases=52 diagnostics sha256=d7aacdcaef1c245cf592e7ebaa5bd20093c8b9edb80c13a741ebc60c30c4deb4 size=4602

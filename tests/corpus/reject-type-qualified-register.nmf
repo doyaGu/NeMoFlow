@@ -1,0 +1,2 @@
+import types as T;
+script S on none { in Go; reg n: T.Percentage = 0; on go(Go) { n = 1; } }

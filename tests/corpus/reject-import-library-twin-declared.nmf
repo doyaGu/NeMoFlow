@@ -1,0 +1,10 @@
+// Two declarations of one guid: their slots are of declared types spelled
+// alike, but the types are not the same.
+import types as T;
+script S on none {
+    graph a { @[guid: guid"4E4D4603-00000013", version: 1] extern block Gauge { in In; pin Level: T.Percentage; } }
+    graph b {
+        @[guid: guid"4E4D4603-00000014", size: 4, derives: float] extern type Percentage;
+        @[guid: guid"4E4D4603-00000013", version: 1] extern block Gauge { in In; pin Level: Percentage; }
+    }
+}

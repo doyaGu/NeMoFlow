@@ -211,7 +211,7 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
     const nmf_objects_t objects = fake_objects(&host);
     nmf_prototypes_t prototypes;
     nmf_arena_t arena = {0};
-    nmf_prototypes_init(&prototypes, &catalog);
+    nmf_prototypes_init(&prototypes, &catalog, test_libraries());
     const nmf_ast_root_t script = {
         .kind = NMF_ROOT_SCRIPT,
         .name = {.text = {name, strlen(name)}},
@@ -220,7 +220,7 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
     nmf_structure_t s;
     nmf_diagnostic_t d = {0};
     nmf_emitted_t made = {0};
-    nmf_structure_init(&s, &catalog);
+    nmf_structure_init(&s, &catalog, test_libraries());
     s.protocol = protocol;
     nmf_status_t status = nmf_structure_make_script(&s, &script, &builder, &objects, &made, &d);
     nmf_printf(out, "behavior %s ", name);
@@ -298,7 +298,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     const nmf_source_t sources[] = {{"main.nmf", source, size}};
     nmf_program_t *program = NULL;
     memset(&d, 0, sizeof(d));
-    status = nmf_program_analyze(sources, 1, &program, &d);
+    status = nmf_program_analyze(sources, 1, test_libraries(), &program, &d);
     outcome(out, status, &d);
     if (status == NMF_OK) {
         nmf_behavior_info_t info;

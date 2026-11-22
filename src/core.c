@@ -129,7 +129,8 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
 }
 
 nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
-                                 nmf_program_t **out, nmf_diagnostic_t *diagnostic)
+                                 const nmf_libraries_t *libraries, nmf_program_t **out,
+                                 nmf_diagnostic_t *diagnostic)
 {
     nmf_diagnostic_t local = {0};
     if (!diagnostic)
@@ -144,7 +145,7 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
     nmf_program_t *program = calloc(1, sizeof(*program));
     if (!program)
         return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
-    nmf_status_t status = nmf_sources_load(sources, count, &program->sources, diagnostic);
+    nmf_status_t status = nmf_sources_load(sources, count, libraries, &program->sources, diagnostic);
     if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {0};
         program->tree = nmf_elaborate(NULL, &program->sources, &program->blocks, &diagnostics);

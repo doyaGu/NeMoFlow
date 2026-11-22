@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: leaf.nmf
 [damage]
-cases=50 diagnostics sha256=e03fa3eacaa4c9a2ef2da3c513b64983d3f41a72a28c86fe310a6e6fdaa8cd40 size=4353
+cases=50 diagnostics sha256=daa968bb2da740a31bbd23784eb0a93c5be979454941db4924dadfdb4f962401 size=4424

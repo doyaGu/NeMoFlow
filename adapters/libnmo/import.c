@@ -69,11 +69,11 @@ static nmf_status_t read_import(void *user, const char *path, size_t limit,
 }
 nmo_status_t nmf_sources_open(nmf_sources_t *s, const char *path, const nmf_buffer_t *bytes,
                                const nmf_group_t *input, const nmf_group_t *output,
-                               nmf_report_t *r)
+                               const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_source_unit_t *entry = &s->units[0];
     nmf_diagnostic_t syntax = {0};
-    nmf_status_t parsed = nmf_core_parse_entry(s, bytes->data, bytes->size, &syntax);
+    nmf_status_t parsed = nmf_core_parse_entry(s, bytes->data, bytes->size, libraries, &syntax);
     if (parsed != NMF_OK) {
         nmf_core_status(r, parsed, &syntax);
         return NMO_ERR_INVALID_ARGUMENT;
@@ -86,7 +86,7 @@ nmo_status_t nmf_sources_open(nmf_sources_t *s, const char *path, const nmf_buff
         return import_error(r, NMO_ERR_INVALID_ARGUMENT, path, "cannot resolve entry file");
     file_imports_t imports = {.input = input, .output = output, .report = r};
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_core_load_imports(s, read_import, &imports, &diagnostic);
+    nmf_status_t status = nmf_core_load_imports(s, read_import, &imports, libraries, &diagnostic);
     return imports.failure != NMO_OK ? imports.failure : nmf_core_status(r, status, &diagnostic);
 }
 nmo_status_t nmf_sources_recheck(const nmf_sources_t *s, const char *entry, nmf_report_t *r)
@@ -106,6 +106,8 @@ nmo_status_t nmf_sources_recheck(const nmf_sources_t *s, const char *entry, nmf_
     }
     for (size_t i = 1; i < s->count; ++i) {
         const nmf_source_unit_t *unit = &s->units[i];
+        if (unit->library)
+            continue;
         nmf_buffer_t bytes = {0};
         nmo_status_t status = read_library(unit->path, &bytes, NMF_LIBRARY_SIZE, r);
         if (status == NMO_OK)

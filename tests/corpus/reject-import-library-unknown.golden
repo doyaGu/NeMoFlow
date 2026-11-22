@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=817ff666a56227c335db995e9e5704a155f82eda2745b5cf2790b7ff052db59b size=112
+[format]
+status=0
+text sha256=8897dfc5dc435b2f819d505e501d72d678bcd09f6ab0d94f92d18dcd8c3e161e size=112
+stable=1
+faithful=1
+[analyze]
+status=5 line=0 column=0 detail=E_FLOW_IMPORT: no library has this name: things
+[damage]
+cases=82 diagnostics sha256=ae3d4597524e9c7080f1aacfb355cb6186c1d770a8e3cfac712be11924a62e1f size=8555

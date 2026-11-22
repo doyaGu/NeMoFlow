@@ -1,0 +1,3 @@
+import types as T;
+@[guid: guid"4E4D4603-00000010", version: 1] extern block Gauge { in In; pin Level: T.Missing; }
+script S on none { }

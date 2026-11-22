@@ -80,6 +80,9 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
                 return false;
         }
         return true;
+    case NMF_VALUE_TYPE:
+        return same_text(a->as.type.qualifier.text, b->as.type.qualifier.text) &&
+               same_text(a->as.type.name.text, b->as.type.name.text);
     default:
         return false;
     }

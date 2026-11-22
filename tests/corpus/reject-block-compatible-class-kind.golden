@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=6e32cdebc2944b42fe27bffcb09309e179149025c74e3fea32840a64f01016c8 size=165
+status=3 line=1 column=64 detail=E_FLOW_SYNTAX 1:64: Expected a type name but found '25'
 [format]
-status=0
-text sha256=b8b5275722aea34fe08ebbebded8b7f490d5de067a00e7fa6f93d0ce052a763e size=168
-stable=1
-faithful=1
+status=3 line=1 column=64 detail=E_FLOW_SYNTAX 1:64: Expected a type name but found '25'
 [analyze]
-status=3 line=1 column=64 detail=E_FLOW_STATIC 1:64: The attribute 'compatible_class' names a class by the parameter type that refers to its objects, as a string
+status=3 line=1 column=64 detail=E_FLOW_SYNTAX 1:64: Expected a type name but found '25'
 [damage]
-cases=186 diagnostics sha256=327f209f16e12e852fa7ff02db2984c6d8461b31168013bfb9903422405e81f8 size=17611
+cases=186 diagnostics sha256=1c146ae832063a7d40928a3978d6b890f96dbec98b52503004b3646bfd116031 size=17562

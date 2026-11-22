@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=c3afe2608b4918e75e62702f8a01e5a3ef6fcff2d682600cfa9f143365d75dde size=328
+tree sha256=8cc6d9d2b2e5b3257a06341357c9157b307c1d18b3e66adc7df52414445f2803 size=348
 [format]
 status=0
-text sha256=1a98d4f2f5fe617ce10f544553df576640cb9fea213851fd7df8f02751fff46f size=234
+text sha256=270635b8e5950ed836b95ecb9ddabe1b03af41dbb2012c3db0e8e649877c078d size=230
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=69 detail=E_FLOW_STATIC 1:69: Type 'X' derives from itself
 [damage]
-cases=326 diagnostics sha256=31309bc08827ca9a2309f18433bd9a79d2e3e4fb791b8123222084296dc67190 size=31031
+cases=326 diagnostics sha256=b9d63c5c8941be17922a9b8128d282c419e71112049ac9e49bb7962e6d1b3419 size=31029

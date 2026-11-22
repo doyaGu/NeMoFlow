@@ -1,147 +1,40 @@
 /* Behaviors as graphs of catalog blocks: whether the catalog has the blocks
- * a behavior needs, exactly as NeMoFlow expects them, and the declarations
- * of the graph. */
+ * a behavior needs, as the synthesis libraries declare them, and the
+ * declarations of the graph. */
 #include "lower.h"
 
+#include "library.h"
 #include "literal.h"
 #include "../model/common.h"
 #include "../../include/nmf/native.h"
 #include "../synthesis/native.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
-static bool catalog(nmf_prototypes_t *prototypes)
+/* Whether the host has each of these blocks of the synthesis libraries as it is
+ * declared there: the prototype of its guid, with the same contract. The
+ * first difference goes to `why`. The list ends with NULL. */
+static bool agree(nmf_prototypes_t *prototypes, nmf_buffer_t *why, const char *name, ...)
 {
-    const nmf_prototype_t *id = nmf_prototypes_find(prototypes, "Identity");
-    const nmf_prototype_t *sw = nmf_prototypes_find(prototypes, "Binary Switch");
-    const nmf_prototype_t *nop = nmf_prototypes_find(prototypes, "Nop");
-    return id && nmf_guid_equal(id->guid, NMF_BLOCK_IDENTITY) &&
-           id->version == 65536 && id->input_count == 1 && id->output_count == 1 &&
-           id->input_parameter_count == 1 && id->output_parameter_count == 1 &&
-           id->input_parameters && id->output_parameters &&
-           nmf_guid_equal(id->input_parameters[0].type, NMF_GUID_FLOAT) &&
-           nmf_guid_equal(id->output_parameters[0].type, NMF_GUID_FLOAT) &&
-           id->flags == (NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
-                                  NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS) &&
-           id->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT && id->local_count == 0 &&
-           id->setting_count == 0 &&
-           sw && nmf_guid_equal(sw->guid, NMF_BLOCK_BINARY_SWITCH) &&
-           sw->version == 65536 && !sw->flags && sw->input_count == 1 &&
-           sw->output_count == 2 && sw->outputs && sw->outputs[0] && sw->outputs[1] &&
-           strcmp(sw->outputs[0], "True") == 0 &&
-           strcmp(sw->outputs[1], "False") == 0 && sw->input_parameter_count == 1 && sw->input_parameters &&
-           nmf_guid_equal(sw->input_parameters[0].type, NMF_GUID_BOOL) &&
-           sw->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT && sw->output_parameter_count == 0 &&
-           sw->local_count == 0 && sw->setting_count == 0 &&
-           nop && nmf_guid_equal(nop->guid, NMF_BLOCK_NOP) &&
-           nop->version == NMF_BLOCK_NOP_VERSION && nop->input_count == 1 &&
-           nop->output_count == 1 && nop->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT &&
-           nop->flags == (NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_VARIABLE_OUTPUTS) &&
-           nop->input_parameter_count == 0 && nop->output_parameter_count == 0 &&
-           nop->local_count == 0 && nop->setting_count == 0;
+    va_list names;
+    va_start(names, name);
+    bool same = true;
+    for (; same && name; name = va_arg(names, const char *)) {
+        nmf_buffer_t difference = {0};
+        same = nmf_build_library_agree_block(prototypes, name, &difference) != NULL;
+        if (!same)
+            nmf_printf(why, ": '%s': %s", name, difference.data ? difference.data : "");
+        free(difference.data);
+    }
+    va_end(names);
+    return same;
 }
-
-static bool visit_pump_catalog(nmf_prototypes_t *prototypes)
+/* What `why` says, for the end of a message. */
+static const char *said(const nmf_buffer_t *why)
 {
-    const nmf_prototype_t *p = nmf_prototypes_find(prototypes, "Keep Active");
-    return p && nmf_guid_equal(p->guid, NMF_BLOCK_KEEP_ACTIVE) &&
-           p->version == 65536 && p->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT &&
-           p->flags == (NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_OUTPUTS) &&
-           p->input_count == 2 && p->inputs && p->inputs[0] && p->inputs[1] &&
-           !strcmp(p->inputs[0], "Reset") && !strcmp(p->inputs[1], "In 1") &&
-           p->output_count == 2 && p->outputs && p->outputs[0] && p->outputs[1] &&
-           !strcmp(p->outputs[0], "Out Reset") && !strcmp(p->outputs[1], "Out 1") &&
-           p->input_parameter_count == 0 && p->output_parameter_count == 0 &&
-           p->local_count == 1 && p->locals &&
-           nmf_guid_equal(p->locals[0].type, NMF_GUID_INT) &&
-           p->setting_count == 1 && p->settings &&
-           nmf_guid_equal(p->settings[0].type, NMF_GUID_BOOL) &&
-           p->setting_order[0] && !p->setting_order[1];
-}
-
-static bool port_names(const char *const *actual, unsigned count, const char *const *expected)
-{
-    if (!actual)
-        return false;
-    for (unsigned i = 0; i < count; ++i)
-        if (!actual[i] || strcmp(actual[i], expected[i]))
-            return false;
-    return true;
-}
-
-static bool integer_switch_catalog(nmf_prototypes_t *prototypes)
-{
-    const nmf_prototype_t *match = nmf_prototypes_find(prototypes, "Switch On Parameter");
-    const char *in[] = {"In"}, *branches[] = {"None", "Out 1"};
-    return match && nmf_guid_equal(match->guid, NMF_BLOCK_SWITCH_ON_PARAMETER) &&
-           match->version == 65536 && match->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT &&
-           match->flags == (NMF_BEHAVIOR_VARIABLE_OUTPUTS | NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
-                                     NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS) &&
-           match->input_count == 1 && port_names(match->inputs, 1, in) &&
-           match->output_count == 2 && port_names(match->outputs, 2, branches) &&
-           match->input_parameter_count == 2 && match->input_parameters &&
-           nmf_guid_equal(match->input_parameters[0].type, NMF_GUID_FLOAT) &&
-           nmf_guid_equal(match->input_parameters[1].type, NMF_GUID_FLOAT) &&
-           match->output_parameter_count == 0 && match->local_count == 0 &&
-           match->setting_count == 1 && match->settings &&
-           nmf_guid_equal(match->settings[0].type, NMF_GUID_FLOAT);
-}
-
-static bool frame_catalog(nmf_prototypes_t *prototypes)
-{
-    const nmf_prototype_t *sample = nmf_prototypes_find(prototypes, "Get Sound Spectrum");
-    const char *in[] = {"In"}, *out[] = {"Out"};
-    return sample && nmf_guid_equal(sample->guid, NMF_BLOCK_GET_SOUND_SPECTRUM) &&
-           sample->version == 65536 && sample->compatible_class == NMF_CLASS_WAVE_SOUND &&
-           sample->flags == NMF_BEHAVIOR_TARGETABLE &&
-           sample->input_count == 1 && port_names(sample->inputs, 1, in) &&
-           sample->output_count == 1 && port_names(sample->outputs, 1, out) &&
-           sample->input_parameter_count == 2 && sample->input_parameters &&
-           nmf_guid_equal(sample->input_parameters[0].type, NMF_GUID_INT) &&
-           nmf_guid_equal(sample->input_parameters[1].type, NMF_GUID_INT) &&
-           sample->output_parameter_count == 1 && sample->output_parameters &&
-           nmf_guid_equal(sample->output_parameters[0].type, NMF_GUID_PERCENTAGE) &&
-           sample->local_count == 2 && sample->locals &&
-           sample->locals[0].name && !strcmp(sample->locals[0].name, "Tick") &&
-           nmf_guid_equal(sample->locals[0].type, NMF_GUID_INT) &&
-           nmf_guid_equal(sample->locals[1].type, (nmf_guid_t){0x4d082c90, 0x0c8339a2}) &&
-           sample->setting_count == 1 && sample->settings &&
-           nmf_guid_equal(sample->settings[0].type, NMF_GUID_INT) &&
-           sample->setting_order[0] && !sample->setting_order[1] && !sample->setting_order[2] &&
-           integer_switch_catalog(prototypes);
-}
-
-static bool counter_catalog(nmf_prototypes_t *prototypes)
-{
-    const nmf_prototype_t *p = nmf_prototypes_find(prototypes, "Counter");
-    const char *inputs[] = {"In", "Loop In"}, *outputs[] = {"Out", "Loop Out"};
-    return p && nmf_guid_equal(p->guid, NMF_BLOCK_COUNTER) &&
-           p->version == 131072 && p->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT && !p->flags &&
-           p->input_count == 2 && port_names(p->inputs, 2, inputs) &&
-           p->output_count == 2 && port_names(p->outputs, 2, outputs) &&
-           p->input_parameter_count == 3 && p->input_parameters &&
-           nmf_guid_equal(p->input_parameters[0].type, NMF_GUID_INT) &&
-           nmf_guid_equal(p->input_parameters[1].type, NMF_GUID_INT) &&
-           nmf_guid_equal(p->input_parameters[2].type, NMF_GUID_INT) &&
-           p->output_parameter_count == 1 && p->output_parameters &&
-           nmf_guid_equal(p->output_parameters[0].type, NMF_GUID_INT) &&
-           p->local_count == 0 && p->setting_count == 0;
-}
-
-static bool wait_catalog(nmf_prototypes_t *prototypes)
-{
-    const nmf_prototype_t *p = nmf_prototypes_find(prototypes, "Wait Message");
-    const char *in[] = {"In", "Stop"}, *out[] = {"Out"};
-    return p && nmf_guid_equal(p->guid, NMF_BLOCK_WAIT_MESSAGE) &&
-           p->version == 65536 && p->compatible_class == NMF_CLASS_BEHAVIORAL_OBJECT &&
-           p->flags == (NMF_BEHAVIOR_MESSAGE_RECEIVER | NMF_BEHAVIOR_TARGETABLE) &&
-           p->input_count == 2 && port_names(p->inputs, 2, in) &&
-           p->output_count == 1 && port_names(p->outputs, 1, out) &&
-           p->input_parameter_count == 1 && p->input_parameters && p->input_parameters[0].name &&
-           !strcmp(p->input_parameters[0].name, "Message") &&
-           nmf_guid_equal(p->input_parameters[0].type, NMF_GUID_MESSAGE) &&
-           p->output_parameter_count == 0 && p->local_count == 0 && p->setting_count == 0;
+    return why->data && !why->failed ? why->data : "";
 }
 
 static nmf_status_t message_target(const nmf_objects_t *objects, const char *name, uint32_t *out,
@@ -188,37 +81,18 @@ static nmf_status_t message_bindings(nmf_prototypes_t *prototypes, const nmf_obj
         domain = machine;
         keys[event->owner] = event;
     }
-    if (status == NMF_OK && domain != -2 && !wait_catalog(prototypes))
+    nmf_buffer_t why = {0};
+    if (status == NMF_OK && domain != -2 && !agree(prototypes, &why, "Wait Message", NULL))
         status = nmf_core_error(r, NMF_UNSUPPORTED,
-                            "E_FLOW_CAPABILITY: behavior.native-message.v1 requires exact Wait Message v1");
+                            "E_FLOW_CAPABILITY: behavior.native-message.v1 requires exact Wait "
+                            "Message v1%s",
+                            said(&why));
+    free(why.data);
     for (size_t i = 0; status == NMF_OK && domain != -2 && i <= b->state_count; ++i)
         if (keys[i])
             status = message_target(objects, keys[i]->target.data, &targets[i], r);
     free(keys);
     return status;
-}
-
-static bool time_catalog(nmf_prototypes_t *prototypes, const char *name, nmf_guid_t guid, unsigned version,
-                         uint32_t flags, unsigned in_count, const nmf_guid_t *inputs,
-                         unsigned out_count, const nmf_guid_t *outputs, bool branch)
-{
-    const nmf_prototype_t *p = nmf_prototypes_find(prototypes, name);
-    const char *in[] = {"In"}, *out[] = {"Out"}, *branches[] = {"True", "False"};
-    if (!p || !nmf_guid_equal(p->guid, guid) || p->version != version ||
-        p->compatible_class != NMF_CLASS_BEHAVIORAL_OBJECT || p->flags != flags ||
-        p->input_count != 1 || !port_names(p->inputs, 1, in) || p->output_count != (branch ? 2 : 1) ||
-        !port_names(p->outputs, p->output_count, branch ? branches : out) ||
-        p->input_parameter_count != in_count || (in_count && !p->input_parameters) ||
-        p->output_parameter_count != out_count || (out_count && !p->output_parameters) ||
-        p->local_count || p->setting_count)
-        return false;
-    for (unsigned i = 0; i < in_count; ++i)
-        if (!nmf_guid_equal(p->input_parameters[i].type, inputs[i]))
-            return false;
-    for (unsigned i = 0; i < out_count; ++i)
-        if (!nmf_guid_equal(p->output_parameters[i].type, outputs[i]))
-            return false;
-    return true;
 }
 
 /* ---- What the behaviors of a source ask of the ledger ------------------- */
@@ -267,10 +141,48 @@ nmf_native_demand_t nmf_native_rtl_demand(const nmf_ast_t *tree)
     return result;
 }
 
-static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                          unsigned protocol, const nmf_behavior_t *b, uint32_t *targets,
-                          nmf_arena_t *arena, nmf_ast_items_t *out, unsigned *transition_limit,
-                          nmf_diagnostic_t *report)
+/* A graph synthesis made is written with the synthesis libraries: each node
+ * is made from the host's prototype that their block of its name agrees
+ * with, and each typed port has their type of its name, which the host has
+ * as declared. */
+static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnostic_t *report)
+{
+    nmf_status_t status = NMF_OK;
+    for (size_t i = 0; status == NMF_OK && i < items.count; i++) {
+        nmf_ast_item_t *v = items.data[i];
+        nmf_buffer_t why = {0};
+        if (v->kind == NMF_ITEM_NODE) {
+            nmf_ast_type_name_t type = v->as.node.type;
+            const char *name = type.count ? type.segments[type.count - 1].text.data : "";
+            if (!(v->as.node.prototype = nmf_build_library_agree_block(p, name, &why)))
+                status = nmf_core_error(report, NMF_UNSUPPORTED,
+                                        "E_FLOW_CAPABILITY: a behavior's graph needs '%.60s' as "
+                                        "the synthesis libraries declare it: %s",
+                                        name, said(&why));
+        } else if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.type.name.text.data) {
+            const char *name = v->as.port.type.name.text.data;
+            const nmf_extern_type_t *type = nmf_build_library_find_type(p, name, &why);
+            if (!type || !nmf_build_library_agree_type(p, type, &why))
+                status = nmf_core_error(report, NMF_UNSUPPORTED,
+                                        "E_FLOW_CAPABILITY: a behavior's graph needs type '%.60s' "
+                                        "as the synthesis libraries declare it: %s",
+                                        name, said(&why));
+            v->as.port.declared = type;
+        }
+        free(why.data);
+        nmf_ast_items_t children;
+        if (status == NMF_OK && nmf_ast_item_children(v, &children))
+            status = bind(p, children, report);
+    }
+    return status;
+}
+
+/* `why` is where the first difference of a block the host does not have as
+ * the synthesis libraries declare it goes. */
+static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
+                            unsigned protocol, const nmf_behavior_t *b, uint32_t *targets,
+                            nmf_arena_t *arena, nmf_ast_items_t *out, unsigned *transition_limit,
+                            nmf_buffer_t *why, nmf_diagnostic_t *report)
 {
     if (b->uses.wall)
         return nmf_core_error(report, NMF_UNSUPPORTED,
@@ -283,11 +195,12 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
                           "closed integer arithmetic, exact integer equality and synchronous scalar actions");
-    if (!catalog(prototypes))
+    if (!agree(prototypes, why, "Identity", "Binary Switch", "Nop", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "
-                          "Nop catalog signatures",
-                          b->uses.any ? "behavior.native-any.v1" : "native-sync.scalar.v1");
+                          "Nop catalog signatures%s",
+                          b->uses.any ? "behavior.native-any.v1" : "native-sync.scalar.v1",
+                          said(why));
     if (b->machine_count && protocol < NMF_NATIVE_FSM_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: fsm requires the native state machine ledger");
@@ -297,15 +210,17 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
     if (b->uses.any && protocol < NMF_NATIVE_ANY_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: any requires the native pulse union ledger");
-    if (needs.integer_equality && !integer_switch_catalog(prototypes))
+    if (needs.integer_equality && !agree(prototypes, why, "Switch On Parameter", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
-                          "integer Switch On Parameter");
+                          "integer Switch On Parameter%s",
+                          said(why));
     if (needs.transitions) {
-        if (!integer_switch_catalog(prototypes))
+        if (!agree(prototypes, why, "Switch On Parameter", NULL))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: behavior.native-fsm.v1 requires exact "
-                              "integer Switch On Parameter");
+                              "integer Switch On Parameter%s",
+                              said(why));
         /* One transition from admitted events and one from the frozen
          * timer batch per machine. */
         *transition_limit = 2u * (unsigned)b->machine_count;
@@ -321,44 +236,56 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
     if (b->timer_count && protocol < NMF_NATIVE_QUEUED_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: zero-frame timers require the queued timer ledger");
-    if (needs.frame && (protocol < NMF_NATIVE_FRAME_LEDGER || !frame_catalog(prototypes)))
+    if (needs.frame && (protocol < NMF_NATIVE_FRAME_LEDGER ||
+                        !agree(prototypes, why, "Get Sound Spectrum", "Switch On Parameter", NULL)))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the native Get Sound Spectrum / "
-                          "integer Switch On Parameter catalog signatures",
-                          b->uses.edges ? "behavior.native-edge.v1" : "behavior.native-frame.v1");
-    if (needs.frame_counter && !counter_catalog(prototypes))
+                          "integer Switch On Parameter catalog signatures%s",
+                          b->uses.edges ? "behavior.native-edge.v1" : "behavior.native-frame.v1",
+                          said(why));
+    if (needs.frame_counter && !agree(prototypes, why, "Counter", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: positive frame timers require native Counter v2");
+                          "E_FLOW_CAPABILITY: positive frame timers require native Counter v2%s",
+                          said(why));
     if (b->uses.time) {
-        const nmf_guid_t binary[] = {NMF_GUID_BINARY_OPERATOR, NMF_GUID_FLOAT, NMF_GUID_FLOAT};
-        const nmf_guid_t comparison[] = {NMF_GUID_COMPARISON_OPERATOR, NMF_GUID_FLOAT, NMF_GUID_FLOAT};
-        const nmf_guid_t time[] = {NMF_GUID_TIME}, scalar[] = {NMF_GUID_FLOAT};
         bool math = needs.activity_time || protocol < NMF_NATIVE_EDGE_LEDGER;
         bool test = math || needs.time_comparison;
         math |= needs.time_arithmetic;
         if (protocol < NMF_NATIVE_TIME_LEDGER ||
-            (math && !time_catalog(prototypes, "Mini Calculator", NMF_BLOCK_MINI_CALCULATOR,
-                                   65536, 0, 3, binary, 1, scalar, false)) ||
-            ((test || math) && !time_catalog(prototypes, "Test", NMF_BLOCK_TEST, 65536,
-                          NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS,
-                          3, comparison, 0, NULL, true)) ||
-            (needs.activity_time &&
-             !time_catalog(prototypes, "Get Delta Time", NMF_BLOCK_GET_DELTA_TIME,
-                           131072, 0, 0, NULL, 1, time, false)))
+            (math && !agree(prototypes, why, "Mini Calculator", NULL)) ||
+            ((test || math) && !agree(prototypes, why, "Test", NULL)) ||
+            (needs.activity_time && !agree(prototypes, why, "Get Delta Time", NULL)))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: %s is missing an exact Time catalog signature "
-                              "for Test, Mini Calculator or Get Delta Time v2",
-                              b->uses.edges ? "behavior.native-edge.v1" : "native activity time");
+                              "for Test, Mini Calculator or Get Delta Time v2%s",
+                              b->uses.edges ? "behavior.native-edge.v1" : "native activity time",
+                              said(why));
     }
     if (needs.duration_off_lattice)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: native activity-time literals must be "
                           "within 262144 ms on the 2^-28 ms lattice");
-    if ((b->timer_count || needs.frame) && !visit_pump_catalog(prototypes))
+    if ((b->timer_count || needs.frame) && !agree(prototypes, why, "Keep Active", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: active frame sampling and timers require the exact Keep Active signature");
+                          "E_FLOW_CAPABILITY: active frame sampling and timers require the exact "
+                          "Keep Active signature%s",
+                          said(why));
 
-    return nmf_native_scalar_graph(b, targets, arena, out) ? NMF_OK : NMF_OUT_OF_MEMORY;
+    if (!nmf_native_scalar_graph(b, targets, arena, out))
+        return NMF_OUT_OF_MEMORY;
+    return bind(prototypes, *out, report);
+}
+
+static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
+                          unsigned protocol, const nmf_behavior_t *b, uint32_t *targets,
+                          nmf_arena_t *arena, nmf_ast_items_t *out, unsigned *transition_limit,
+                          nmf_diagnostic_t *report)
+{
+    nmf_buffer_t why = {0};
+    nmf_status_t status = lowered(prototypes, objects, protocol, b, targets, arena, out,
+                                  transition_limit, &why, report);
+    free(why.data);
+    return status;
 }
 
 /* Entities, vectors and time inputs: what the native scalar graph cannot
@@ -371,8 +298,8 @@ static bool entity_item(const nmf_ast_item_t *v, void *user)
         return true;
     case NMF_ITEM_PORT:
         return !v->as.port.pulse &&
-               (named(v->as.port.type, "vec3") ||
-                (v->as.port.lane == NMF_PORT_IN && named(v->as.port.type, "time")));
+               (named(v->as.port.type.name, "vec3") ||
+                (v->as.port.lane == NMF_PORT_IN && named(v->as.port.type.name, "time")));
     case NMF_ITEM_REG:
     case NMF_ITEM_CONST:
         return named(v->as.variable.type, "vec3");

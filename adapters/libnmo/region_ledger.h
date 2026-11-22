@@ -19,6 +19,7 @@ typedef struct nmf_ledger {
     nmf_region_item_t items[NMF_REGION_LIMIT];
     size_t count;
     unsigned protocol;
+    const nmf_libraries_t *libraries; /* Borrowed: what its behaviors are built from. */
 } nmf_ledger_t;
 void nmf_ledger_dispose(nmf_ledger_t *);
 nmo_status_t nmf_ledger_prepare(nmo_workspace_t *, const char *, nmf_ledger_t *,
@@ -26,7 +27,8 @@ nmo_status_t nmf_ledger_prepare(nmo_workspace_t *, const char *, nmf_ledger_t *,
 nmo_status_t nmf_ledger_produce(nmo_context_t *, const char *origin, const char *before,
                                   nmf_ledger_t *, const char *output, bool dry_run, bool strict,
                                   nmf_report_t *, nmf_libnmo_snapshot_t **);
-nmo_status_t nmf_ledger_validate(nmo_context_t *, const nmf_group_t *, nmf_report_t *);
+nmo_status_t nmf_ledger_validate(nmo_context_t *, const nmf_group_t *, const nmf_libraries_t *,
+                                 nmf_report_t *);
 nmo_status_t nmf_ledger_compile(nmo_context_t *, const char *, const char *, const char *,
                                   const nmf_compile_options_t *, nmf_report_t *,
                                   nmf_artifact_hook_t, void *, const struct nmf_patch *);

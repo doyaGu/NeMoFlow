@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
+[format]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
+[analyze]
+status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
+[damage]
+cases=100 diagnostics sha256=236ceefc89ddc1a9a0a05c8f8d2ec7cb1cdc0896fec6920f7ae65054f965d944 size=15857

@@ -13,8 +13,8 @@ expanded sha256=ef4e74bd96a7d0061ecde3dd0b364d6bb96cf5641ef1c323100e1efab7b5ac6e
 [run]
 behavior worker visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
 [lower]
-behavior worker graph sha256=8491d6b4a29636b721b3bf76b4c3c3f5b33b3e3d762c037877dbcdd23372df3f size=27255
+behavior worker graph sha256=edc94dd7b5db50e72a06038a9257601c191eece62b8b32485f91671a07aeeaab size=27263
 [build]
-behavior worker roles=301 wires=73 objects=301 calls sha256=727d0f734e31d6b86461f1a6f03ec9c97cc2a4620e449814e35a01d7a49d47d7 size=15791
+behavior worker roles=301 wires=73 objects=301 calls sha256=459fa091843cc963ab61bb5212f7df7ceef1c0692ca016f4b84b5f0397b09296 size=15799
 [damage]
 cases=392 diagnostics sha256=08438bb22bcad8cf11dc4e6ae17acefb24cba5b837537643121fbb884c8bde3f size=37413

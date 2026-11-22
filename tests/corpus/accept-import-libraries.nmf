@@ -1,0 +1,27 @@
+// Every library generated from the original, imported together: their
+// declarations agree, one guid one type and one block.
+import BuildingBlocksAddons1 as L1;
+import Cameras as L2;
+import Characters as L3;
+import Collisions as L4;
+import Controllers as L5;
+import Grids as L6;
+import Interface as L7;
+import Lights as L8;
+import Logics as L9;
+import MP3Reader as L10;
+import Materials as L11;
+import MeshModifiers as L12;
+import MidiManager as L13;
+import Narratives as L14;
+import Sounds as L15;
+import TT_DatabaseManager_RT as L16;
+import TT_Gravity_RT as L17;
+import TT_InterfaceManager_RT as L18;
+import TT_ParticleSystems_RT as L19;
+import TT_Toolbox_RT as L20;
+import Visuals as L21;
+import WorldEnvironments as L22;
+import _3DTransfo as L23;
+import physics_RT as L24;
+import types as L25;

@@ -1,0 +1,3 @@
+// The standard declaration is around every source; it is not imported.
+import standard as S;
+script Main on none { }

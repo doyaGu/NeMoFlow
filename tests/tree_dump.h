@@ -45,6 +45,14 @@ static void put_name(tree_t *t, json_t *o, const char *key, nmf_ast_name_t name)
 {
     put(t, o, key, string(t, name.text));
 }
+/* A type where a declared type may be named, with its qualifier when it
+ * has one. */
+static void put_type_ref(tree_t *t, json_t *o, nmf_ast_type_ref_t type)
+{
+    if (type.qualifier.text.data)
+        put_name(t, o, "type_qualifier", type.qualifier);
+    put_name(t, o, "type", type.name);
+}
 static void put_kind(tree_t *t, json_t *o, const char *kind)
 {
     put(t, o, "kind", checked(t, yyjson_mut_str(t->doc, kind)));
@@ -93,6 +101,12 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
             if (!key || !item || !yyjson_mut_obj_add(o, key, item))
                 t->failed = true;
         }
+        return o;
+    case NMF_VALUE_TYPE:
+        o = object(t);
+        if (v->as.type.qualifier.text.data)
+            put(t, o, "qualifier", string(t, v->as.type.qualifier.text));
+        put(t, o, "$type", string(t, v->as.type.name.text));
         return o;
     }
     return NULL;
@@ -442,7 +456,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     case NMF_ITEM_PORT:
         put_name(t, o, "name", v->as.port.name);
         if (!v->as.port.pulse)
-            put_name(t, o, "type", v->as.port.type);
+            put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
         if (v->as.port.role.text.data)
@@ -481,7 +495,7 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
     switch (r->kind) {
     case NMF_ROOT_IMPORT:
         put_kind(t, o, "import");
-        put(t, o, "path", string(t, r->as.import_path));
+        put(t, o, r->as.import.library ? "library" : "path", string(t, r->as.import.path));
         put_name(t, o, "name", r->name);
         break;
     case NMF_ROOT_CONST:
@@ -554,7 +568,7 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             json_t *entry = object(t);
             put_name(t, entry, "name", m->name);
             if (r->as.type.body == NMF_TYPE_BODY_STRUCT)
-                put_name(t, entry, "type", m->type);
+                put_type_ref(t, entry, m->type);
             else
                 put(t, entry, "value", value(t, m->value));
             append(t, members, entry);

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -243,17 +244,27 @@ int run(const nmf_behavior_t *behavior)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2 && argc != 3) {
-        std::cerr << "Usage: " << argv[0] << " SCRIPT.nmf [BEHAVIORS.nmf]\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "Usage: " << argv[0] << " LIBRARY_DIR SCRIPT.nmf [BEHAVIORS.nmf]\n";
         return 1;
     }
     std::string text, behaviors;
-    if (!read(argv[1], text) || (argc == 3 && !read(argv[2], behaviors))) {
+    if (!read(argv[2], text) || (argc == 4 && !read(argv[3], behaviors))) {
         std::cerr << "Could not read the sources\n";
         return 1;
     }
     const nmf_source_t source = {"main.nmf", text.data(), text.size()};
     nmf_diagnostic_t d;
+
+    // The libraries, the standard declaration among them, from a directory.
+    const char *directory = argv[1];
+    nmf_library_path_t *path = nullptr;
+    nmf_status_t status = nmf_library_path_create(&directory, 1, &path, &d);
+    if (status != NMF_OK)
+        return fail("libraries", status, d);
+    std::unique_ptr<nmf_library_path_t, void (*)(nmf_library_path_t *)> kept(
+        path, nmf_library_path_destroy);
+    const nmf_libraries_t *libraries = nmf_library_path_libraries(path);
 
     // Build the script in the host.
     nmf_catalog_t catalog = {sizeof catalog, nullptr,    find,      describe,   slot,
@@ -264,18 +275,18 @@ int main(int argc, char **argv)
                              link, unlink, connect, object, message};
     const nmf_host_t host = {sizeof host, &catalog, nullptr, &builder};
     nmf_script_t script;
-    nmf_status_t status = nmf_build_script(&source, 1, &host, nullptr, &script, &d);
+    status = nmf_build_script(&source, 1, libraries, &host, nullptr, &script, &d);
     if (status != NMF_OK)
         return fail("build", status, d);
     std::cout << log.text.str() << "script #" << script.graph << ", " << script.objects
               << " objects, level " << script.level << "\n";
 
     // Run behaviors for reference.
-    if (argc != 3)
+    if (argc != 4)
         return 0;
     const nmf_source_t second = {"main.nmf", behaviors.data(), behaviors.size()};
     nmf_program_t *program = nullptr;
-    status = nmf_program_analyze(&second, 1, &program, &d);
+    status = nmf_program_analyze(&second, 1, libraries, &program, &d);
     if (status != NMF_OK)
         return fail("analyze", status, d);
     int failed = 0;

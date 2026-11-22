@@ -46,17 +46,76 @@ static char *library_path(const char *owner, size_t root_len, const char *name, 
     path[pos] = '\0';
     return path;
 }
-static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
-                                 nmf_read_source_fn read_source, void *reader,
+/* What reads the units a set imports: files by their path, libraries by
+ * their name. */
+typedef struct loader {
+    nmf_read_source_fn read_source;
+    void *reader;
+    const nmf_libraries_t *libraries;
+    size_t root_len;
+} loader_t;
+
+/* The bytes a unit may still have, past what the set read already. */
+static size_t byte_limit(const nmf_sources_t *s)
+{
+    size_t limit = LIBRARY_TOTAL - s->library_bytes;
+    return limit > NMF_LIBRARY_SIZE ? NMF_LIBRARY_SIZE : limit;
+}
+static nmf_status_t parse_unit(nmf_sources_t *s, nmf_source_unit_t *unit, const char *text,
+                               size_t size, nmf_diagnostic_t *r)
+{
+    s->library_bytes += size;
+    nmf_sha256(text, size, unit->sha);
+    nmf_diagnostic_t syntax = {0};
+    if (nmf_ast_parse(text, size, &unit->tree, &syntax) != NMF_OK)
+        return nmf_core_error(r, NMF_INVALID_SOURCE,
+                              "E_FLOW_IMPORT: invalid library syntax in %.90s: %.110s",
+                              unit->path, syntax.detail);
+    return NMF_OK;
+}
+static nmf_status_t read_file(nmf_sources_t *s, const loader_t *l, nmf_source_unit_t *unit,
+                              nmf_diagnostic_t *r)
+{
+    nmf_buffer_t bytes = {0};
+    nmf_status_t status = l->read_source(l->reader, unit->path, byte_limit(s), &bytes, r);
+    if (status == NMF_OK)
+        status = parse_unit(s, unit, bytes.data ? bytes.data : "", bytes.size, r);
+    free(bytes.data);
+    return status;
+}
+/* Read the library of `name` from the libraries into `unit`. */
+static nmf_status_t read_library(nmf_sources_t *s, const nmf_libraries_t *libraries,
+                                 const char *name, nmf_source_unit_t *unit, nmf_diagnostic_t *r)
+{
+    unit->library = true;
+    if (!(unit->path = nmf_text_copy(name)))
+        return NMF_OUT_OF_MEMORY;
+    const char *text = NULL;
+    size_t size = 0;
+    nmf_status_t status = libraries && libraries->read
+                              ? libraries->read(libraries->user, name, &text, &size)
+                              : NMF_SOURCE_UNAVAILABLE;
+    if (status == NMF_SOURCE_UNAVAILABLE)
+        return import_error(r, status, name, "no library has this name");
+    if (status != NMF_OK || (!text && size))
+        return import_error(r, status != NMF_OK ? status : NMF_HOST_FAILED, name,
+                            "the library could not be read");
+    if (size > byte_limit(s))
+        return import_error(r, NMF_INVALID_SOURCE, name, "library source byte limit exceeded");
+    return parse_unit(s, unit, text ? text : "", size, r);
+}
+static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *l,
                                  nmf_diagnostic_t *r)
 {
     nmf_source_unit_t *unit = &s->units[from];
     for (size_t i = 0; i < unit->tree->root_count; i++) {
         const nmf_ast_root_t *decl = unit->tree->roots[i];
         if (decl->kind != NMF_ROOT_IMPORT) {
-            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK)
+            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK &&
+                decl->kind != NMF_ROOT_TYPE)
                 return import_error(r, NMF_INVALID_SOURCE, unit->path,
-                                    "library may contain only imports, constants and blocks");
+                                    "library may contain only imports, constants, blocks and "
+                                    "types");
             continue;
         }
         const char *alias = decl->name.text.data;
@@ -69,13 +128,25 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
         if (s->import_count == NMF_IMPORT_LIMIT)
             return import_error(r, NMF_INVALID_SOURCE, unit->path,
                                 "import count limit exceeded");
-        const char *name = decl->as.import_path.data;
-        char *path = library_path(unit->path, root_len, name, decl->as.import_path.size);
-        if (!path)
+        /* A library is named, a file is found by its path. */
+        const char *name = decl->as.import.path.data;
+        const bool library = decl->as.import.library;
+        char *path = NULL;
+        if (library) {
+            if (!strcmp(name, NMF_LIBRARY_STANDARD))
+                return import_error(r, NMF_INVALID_SOURCE, name,
+                                    "the standard declaration is around every source and is "
+                                    "not imported");
+        } else if (unit->library)
+            return import_error(r, NMF_INVALID_SOURCE, name,
+                                "a library imports only other libraries, by their names");
+        else if (!(path = library_path(unit->path, l->root_len, name,
+                                       decl->as.import.path.size)))
             return import_error(r, NMF_INVALID_ARGUMENT, name,
                                 "expected a relative path inside the entry directory");
+        const char *key = library ? name : path;
         size_t to = 0;
-        while (to < s->count && strcmp(path, s->units[to].path))
+        while (to < s->count && (s->units[to].library != library || strcmp(key, s->units[to].path)))
             ++to;
         if (to < s->count) {
             free(path);
@@ -89,43 +160,57 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
             return import_error(r, NMF_INVALID_SOURCE, name,
                                 "source file count limit exceeded");
         }
-        nmf_source_unit_t *library = &s->units[s->count++];
-        library->path = path;
-        library->loading = true;
+        nmf_source_unit_t *imported = &s->units[s->count++];
+        imported->loading = true;
         s->imports[s->import_count++] = (nmf_import_t){alias, from, to};
-        nmf_buffer_t bytes = {0};
-        size_t limit = LIBRARY_TOTAL - s->library_bytes;
-        if (limit > NMF_LIBRARY_SIZE)
-            limit = NMF_LIBRARY_SIZE;
-        nmf_status_t status = read_source(reader, path, limit, &bytes, r);
-        if (status == NMF_OK) {
-            s->library_bytes += bytes.size;
-            nmf_sha256(bytes.data, bytes.size, library->sha);
-            nmf_diagnostic_t syntax = {0};
-            if (nmf_ast_parse(bytes.data ? bytes.data : "", bytes.size, &library->tree, &syntax) !=
-                NMF_OK)
-                status = nmf_core_error(r, NMF_INVALID_SOURCE,
-                                    "E_FLOW_IMPORT: invalid library syntax in %.90s: %.110s", name,
-                                    syntax.detail);
+        nmf_status_t status;
+        if (library)
+            status = read_library(s, l->libraries, name, imported, r);
+        else {
+            imported->path = path;
+            status = read_file(s, l, imported, r);
         }
-        free(bytes.data);
         if (status == NMF_OK)
-            status = load_imports(s, to, root_len, read_source, reader, r);
+            status = load_imports(s, to, l, r);
         if (status != NMF_OK)
             return status;
-        library->loading = false;
+        imported->loading = false;
     }
     return NMF_OK;
 }
 nmf_status_t nmf_core_load_imports(nmf_sources_t *sources, nmf_read_source_fn read_source,
-                                         void *reader, nmf_diagnostic_t *diagnostic)
+                                   void *reader, const nmf_libraries_t *libraries,
+                                   nmf_diagnostic_t *diagnostic)
 {
     nmf_source_unit_t *entry = &sources->units[0];
     entry->loading = true;
-    size_t root_len = (size_t)(strrchr(entry->path, '/') - entry->path);
-    nmf_status_t status = load_imports(sources, 0, root_len, read_source, reader, diagnostic);
+    const loader_t loader = {read_source, reader, libraries,
+                             (size_t)(strrchr(entry->path, '/') - entry->path)};
+    nmf_status_t status = load_imports(sources, 0, &loader, diagnostic);
     entry->loading = false;
     return status;
+}
+
+nmf_status_t nmf_sources_standard(nmf_sources_t *s, const nmf_libraries_t *libraries,
+                                  nmf_diagnostic_t *r)
+{
+    nmf_source_unit_t *unit = &s->units[NMF_SOURCE_STANDARD];
+    if (unit->tree)
+        return NMF_OK;
+    nmf_status_t status = read_library(s, libraries, NMF_LIBRARY_STANDARD, unit, r);
+    for (size_t i = 0; status == NMF_OK && i < unit->tree->root_count; i++)
+        if (unit->tree->roots[i]->kind != NMF_ROOT_TYPE)
+            status = import_error(r, NMF_INVALID_SOURCE, NMF_LIBRARY_STANDARD,
+                                  "the standard declaration declares types only");
+    return status;
+}
+
+bool nmf_sources_has_file_imports(const nmf_sources_t *s)
+{
+    for (size_t i = 1; i < s->count; i++)
+        if (!s->units[i].library)
+            return true;
+    return false;
 }
 /* ---- Sources held in memory -------------------------------------------- */
 
@@ -173,7 +258,8 @@ static nmf_status_t read_memory(void *user, const char *path, size_t limit, nmf_
                           "E_FLOW_IMPORT: source unavailable: %.180s", path + 1);
 }
 
-nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count, nmf_sources_t *parsed,
+nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count,
+                              const nmf_libraries_t *libraries, nmf_sources_t *parsed,
                               nmf_diagnostic_t *diagnostic)
 {
     if (!sources || count == 0 || count > NMF_SOURCE_LIMIT)
@@ -189,12 +275,9 @@ nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count, nmf_sou
                                       "E_FLOW_SOURCE: duplicate path %.180s", sources[i].path);
     }
 
-    parsed->count = 1;
     nmf_source_unit_t *entry = &parsed->units[0];
-    nmf_status_t status = nmf_sources_standard(parsed, diagnostic);
-    if (status != NMF_OK)
-        return status;
-    status = nmf_ast_parse(sources[0].text, sources[0].size, &entry->tree, diagnostic);
+    nmf_status_t status =
+        nmf_core_parse_entry(parsed, sources[0].text, sources[0].size, libraries, diagnostic);
     if (status != NMF_OK)
         return status;
     /* Paths of sources held in memory are under a virtual root. */
@@ -207,7 +290,7 @@ nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count, nmf_sou
     if (!nmf_ast_has_imports(entry->tree))
         return NMF_OK;
     source_set_t set = {.sources = sources, .count = count};
-    return nmf_core_load_imports(parsed, read_memory, &set, diagnostic);
+    return nmf_core_load_imports(parsed, read_memory, &set, libraries, diagnostic);
 }
 
 void nmf_sources_dispose(nmf_sources_t *s)
@@ -216,6 +299,8 @@ void nmf_sources_dispose(nmf_sources_t *s)
         nmf_ast_destroy(s->units[i].tree);
         free(s->units[i].path);
     }
-    nmf_ast_destroy(s->units[NMF_SOURCE_STANDARD].tree);
-    s->units[NMF_SOURCE_STANDARD].tree = NULL;
+    nmf_source_unit_t *standard = &s->units[NMF_SOURCE_STANDARD];
+    nmf_ast_destroy(standard->tree);
+    free(standard->path);
+    *standard = (nmf_source_unit_t){0};
 }

@@ -27,7 +27,7 @@ script Compare on none {
 ]=])
 
 function(run_cli)
-    execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" ${ARGN}
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" --data-dir "${DATA_DIR}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "nemoflow ${ARGN} failed: ${result}\n${output}${error}")
@@ -59,7 +59,7 @@ endif()
 file(WRITE "${blocks}" "${modified}")
 
 file(SHA256 "${graph}" before)
-execute_process(COMMAND "${CLI}" --data-dir "${reduced}" compile --new "${source}" -o "${graph}"
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" --data-dir "${reduced}" compile --new "${source}" -o "${graph}"
     RESULT_VARIABLE result ERROR_VARIABLE error OUTPUT_QUIET)
 file(SHA256 "${graph}" after)
 if(NOT result EQUAL 2 OR NOT error MATCHES "behavior\\.native-int-equality\\.v1"

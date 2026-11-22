@@ -47,6 +47,18 @@ typedef struct nmf_source {
     size_t size;
 } nmf_source_t;
 
+/* Where libraries are found: libraries of declarations a source sees by
+ * name rather than by path (nmf/library.h). The standard declaration, which
+ * every source sees, is the library named "standard"; a source imports any
+ * other by its name, `import Logics as L;`. `read` gives the text of the
+ * library of `name`, and NMF_SOURCE_UNAVAILABLE when there is none of that
+ * name. The text stays the resolver's; it has to stay valid until `read` is
+ * called again or the call that was given the resolver returns. */
+typedef struct nmf_libraries {
+    void *user;
+    nmf_status_t (*read)(void *user, const char *name, const char **text, size_t *size);
+} nmf_libraries_t;
+
 /* An identifier the Virtools SDK defines: a prototype, a parameter type or a
  * manager. */
 typedef struct nmf_guid {

@@ -44,7 +44,7 @@ static bool lane(const nmf_ast_item_t *v, nmf_port_kind_t kind)
 /* The type a port names; NULL for a pulse. */
 static const char *port_type(const nmf_ast_item_t *v)
 {
-    return v->kind == NMF_ITEM_PORT && !v->as.port.pulse ? v->as.port.type.text.data : NULL;
+    return v->kind == NMF_ITEM_PORT && !v->as.port.pulse ? v->as.port.type.name.text.data : NULL;
 }
 /* The name a declaration introduces, or NULL when it has none. Besides the
  * names a source declares, a structure keys what elaborated trees add and
@@ -537,8 +537,12 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
         } else if (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_NODE) {
             bool node = v->kind == NMF_ITEM_NODE;
             const char *qualifier = NULL;
+            /* A node of a behavior's graph is bound to its prototype already. */
             const nmf_prototype_t *proto =
-                node ? nmf_prototypes_find(&s->prototypes, prototype_name(v, &qualifier)) : NULL;
+                !node                  ? NULL
+                : v->as.node.prototype ? v->as.node.prototype
+                                       : nmf_prototypes_find(&s->prototypes,
+                                                             prototype_name(v, &qualifier));
             if (node && (!proto || (qualifier && !eq(qualifier, "virtools"))))
                 return fail(c->d, "unknown or ambiguous native prototype");
             bool nop = proto && nmf_guid_equal(proto->guid, NMF_BLOCK_NOP);

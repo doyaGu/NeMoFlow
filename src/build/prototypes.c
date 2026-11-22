@@ -1,6 +1,10 @@
 /* Reading prototypes from a host's catalog into NeMoFlow's own form. */
 #include "prototypes.h"
 
+#include "library.h"
+
+#include "nmf/behavior.h"
+
 #include <stddef.h>
 #include <string.h>
 
@@ -11,10 +15,11 @@ typedef struct nmf_prototype_entry {
     const nmf_prototype_t *prototype; /* NULL when the catalog has no single one. */
 } entry_t;
 
-void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog)
+void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog,
+                         const nmf_libraries_t *libraries)
 {
     /* A host built before the last calls were added hands a shorter table. */
-    *p = (nmf_prototypes_t){0};
+    *p = (nmf_prototypes_t){.libraries = libraries};
     memcpy(&p->catalog, catalog,
            catalog->size && catalog->size < sizeof(*catalog) ? catalog->size : sizeof(*catalog));
 }
@@ -22,7 +27,9 @@ void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog)
 void nmf_prototypes_release(nmf_prototypes_t *p)
 {
     nmf_arena_release(&p->arena);
+    nmf_build_library_release(p->library);
     p->first = NULL;
+    p->library = NULL;
 }
 
 static const char *keep(nmf_prototypes_t *p, const char *text)
@@ -164,17 +171,10 @@ bool nmf_type_member(const nmf_catalog_t *c, nmf_guid_t type, size_t index, nmf_
 
 bool nmf_type_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)
 {
-    const struct {
-        const char *word;
-        nmf_guid_t type;
-    } words[] = {{"int", NMF_GUID_INT},
-                 {"bool", NMF_GUID_BOOL},
-                 {"float", NMF_GUID_FLOAT},
-                 {"str", NMF_GUID_STRING}};
-    for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++)
-        if (!strcmp(name, words[i].word)) {
-            *out = words[i].type;
-            return true;
-        }
+    const nmf_word_t *word = nmf_word_of_name(name);
+    if (word) {
+        *out = word->guid;
+        return true;
+    }
     return c->type(c->user, name, out);
 }

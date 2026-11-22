@@ -2,6 +2,8 @@
  * gives as a default, to the bytes or the reference a host stores. */
 #include "values.h"
 
+#include "../model/original_values.h"
+
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -149,11 +151,18 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
 }
 
 /* A member of an enum or flags, named as a catalog writes a default. */
-static bool member_named(const nmf_catalog_t *c, nmf_guid_t type, const char *name, int32_t *out)
+/* The value of a member of a type of the catalog, by its name. */
+typedef struct catalog_type {
+    const nmf_catalog_t *catalog;
+    nmf_guid_t type;
+} catalog_type_t;
+
+static bool catalog_member(void *user, const char *name, size_t length, int32_t *out)
 {
+    const catalog_type_t *t = user;
     nmf_type_member_t m;
-    for (size_t i = 0; nmf_type_member(c, type, i, &m); i++)
-        if (eq(m.name, name)) {
+    for (size_t i = 0; nmf_type_member(t->catalog, t->type, i, &m); i++)
+        if (m.name && strlen(m.name) == length && !memcmp(m.name, name, length)) {
             *out = m.value;
             return true;
         }
@@ -222,10 +231,10 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
                 return NATIVE("bool storage requires true/false");
             x = value->as.value->as.boolean;
         } else if (def && def[0]) {
-            if (!eq(def, "TRUE") && !eq(def, "FALSE") && !eq(def, "true") && !eq(def, "false") &&
-                !eq(def, "0") && !eq(def, "1"))
+            bool yes;
+            if (!nmf_original_read_bool(def, &yes))
                 return NATIVE("unrecognized catalog bool default");
-            x = eq(def, "TRUE") || eq(def, "true") || eq(def, "1");
+            x = yes;
         }
         memcpy(v->bytes, &x, 4);
         return NMF_OK;
@@ -246,7 +255,9 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             x = strtoll(def, &end, 0);
             int32_t member;
             if (errno || *end) {
-                if (!named || !member_named(c, v->type, def, &member))
+                catalog_type_t named_type = {c, v->type};
+                if (!named || !nmf_original_read_members(def, t.flags & NMF_TYPE_FLAGS, catalog_member,
+                                                    &named_type, &member))
                     return NATIVE("symbolic catalog default requires an explicit exact body");
                 x = member;
             }
@@ -262,20 +273,29 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         double x = 0;
         if (nmf_literal_number(value, &x))
             ;
-        else if (text || (def && def[0])) {
-            const char *written = text ? text : def;
+        else if (nmf_literal_is(value, NMF_VALUE_TIME) && nmf_guid_equal(v->type, NMF_GUID_TIME))
+            x = value->as.value->as.real; /* Milliseconds, as the type keeps them. */
+        else if (text) {
             char *end;
             errno = 0;
-            x = strtod(written, &end);
-            if (!text && *end == 'f')
-                end++;
-            if (errno || end == written || *end)
+            x = strtod(text, &end);
+            if (errno || end == text || *end)
                 return NATIVE("invalid finite float value");
         } else if (value)
             return NATIVE("float storage requires a number or numeric string");
-        /* A catalog writes a percentage as a number out of a hundred. */
-        if (!value && nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE))
-            x *= .01;
+        else if (def && def[0]) {
+            /* A catalog writes these as the original does; a time or an angle
+             * may also be a plain number. */
+            bool read = nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE)
+                            ? nmf_original_read_percentage(def, &x)
+                        : nmf_guid_equal(v->type, NMF_GUID_TIME)
+                            ? nmf_original_read_time(def, &x) || nmf_original_read_float(def, &x)
+                        : nmf_guid_equal(v->type, NMF_GUID_ANGLE)
+                            ? nmf_original_read_angle(def, &x) || nmf_original_read_float(def, &x)
+                            : nmf_original_read_float(def, &x);
+            if (!read)
+                return NATIVE("invalid finite float value");
+        }
         float f = (float)x;
         if (!isfinite(f))
             return NATIVE("float storage must be finite binary32");

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=9de5eae12fddc4fc6ad6f15702938ca1f46ca3927ea262e6fbc691cbe3142664 size=324
+[format]
+status=0
+text sha256=94cb57f71a382a0fdd9bc60c69617661e0275aa5d9dd2be09d16f52d947ac26c size=216
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=87 detail=E_FLOW_STATIC 2:87: There is no type 'Missing' in 'T'
+[damage]
+cases=274 diagnostics sha256=87cad7f57fc016ed7175b9466a9e30fde91c4811eb1663f20fe397fcb03ce113 size=26745
