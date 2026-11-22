@@ -1,6 +1,7 @@
 #ifndef NMF_BUILD_H
 #define NMF_BUILD_H
 
+#include "block.h"
 #include "host.h"
 #include "native.h"
 
@@ -39,6 +40,21 @@ typedef struct nmf_script {
 nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const nmf_host_t *host,
                               const nmf_build_limits_t *limits, nmf_script_t *out,
                               nmf_diagnostic_t *diagnostic);
+
+/* A program as a catalog: the prototypes are its extern blocks, one for each
+ * guid, and the parameter types are those of `types`, a host's catalog whose
+ * prototypes are not asked for. Each slot's type, each block's class and
+ * each default are resolved against `types` when the catalog is made, so
+ * asking it never fails; a default is given as the literal its declaration
+ * writes. The program and `types`, with what its `user` points to, have to
+ * outlive it. */
+typedef struct nmf_program_catalog nmf_program_catalog_t;
+
+nmf_status_t nmf_program_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
+                                        nmf_program_catalog_t **out, nmf_diagnostic_t *diagnostic);
+/* The catalog itself, valid until it is destroyed. */
+const nmf_catalog_t *nmf_program_catalog_table(const nmf_program_catalog_t *catalog);
+void nmf_program_catalog_destroy(nmf_program_catalog_t *catalog);
 
 #ifdef __cplusplus
 }

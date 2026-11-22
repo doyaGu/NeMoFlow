@@ -39,9 +39,11 @@ typedef struct nmf_frontend_catalog {
 nmf_status_t nmf_core_parse_entry(nmf_sources_t *, const char *, size_t,
                                         nmf_diagnostic_t *);
 /* Elaborate the entry of a loaded source set; see elaborate.c. The result
- * borrows from the units' trees. */
+ * borrows from the units' trees. The blocks every unit declares go to
+ * `blocks` (block.h), which may be NULL; they live in the result's arena. */
+struct nmf_blocks;
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, const nmf_sources_t *,
-                           nmf_diagnostics_t *);
+                         struct nmf_blocks *blocks, nmf_diagnostics_t *);
 /* The entry tree and its canonical slash-separated path are supplied by the
  * caller. The reader fills a buffer owned and released by the import walker. */
 nmf_status_t nmf_core_load_imports(nmf_sources_t *, nmf_read_source_fn, void *,

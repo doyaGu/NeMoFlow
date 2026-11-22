@@ -453,8 +453,10 @@ int main(int argc, char **argv)
         free(out.data);
         return EXIT_SUCCESS;
     }
-    if (argc == 3 && (!strcmp(argv[1], "check") || !strcmp(argv[1], "update")))
+    /* "declared": the host's catalog is the program that declares its blocks. */
+    fake_declared = argc == 4 && !strcmp(argv[3], "declared");
+    if ((argc == 3 || fake_declared) && (!strcmp(argv[1], "check") || !strcmp(argv[1], "update")))
         return run_list(argv[2], argv[1][0] == 'u');
-    fprintf(stderr, "usage: corpus_test check|update LIST | dump SOURCE\n");
+    fprintf(stderr, "usage: corpus_test check|update LIST [declared] | dump SOURCE\n");
     return EXIT_FAILURE;
 }

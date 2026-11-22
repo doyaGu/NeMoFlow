@@ -676,6 +676,11 @@ static void root(out_t *b, const nmf_ast_root_t *r)
     }
 }
 
+void nmf_ast_write_expr(nmf_buffer_t *b, const nmf_ast_expr_t *e)
+{
+    expression(b, e);
+}
+
 nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
 {
     nmf_buffer_t b = {0};

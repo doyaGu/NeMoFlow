@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=af7b35e0fed549b753499dc734e78882e4f0ca9e090d1709a7d820790b9b509e size=254
+[format]
+status=0
+text sha256=542e6e7fd92bcf284af735930e2acbad2da9f24dfdce4e7e17cfc58b284da282 size=214
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Blocks 'A' and 'B' have the same guid; a block definition is a prototype of its own
+[damage]
+cases=270 diagnostics sha256=acd1d6b63d0e03d3f6f739b0bed129a617d9f936ce537cdcae7bc24071377cd0 size=25747

@@ -36,6 +36,7 @@ add_library(nmf_core_objects OBJECT
     src/language/imports.c
     src/language/static.c
     src/language/elaborate.c
+    src/language/block.c
     src/behavior/check.c
     src/behavior/bounds.c
     src/behavior/world.c
@@ -107,6 +108,7 @@ add_library(nmf_build STATIC
     src/build/ports.c
     src/build/emit.c
     src/build/script.c
+    src/build/catalog.c
 )
 add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)
@@ -135,7 +137,7 @@ endif()
 install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
-              include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
+              include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/workflow.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")

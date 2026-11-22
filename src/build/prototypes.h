@@ -1,6 +1,7 @@
 #ifndef NMF_BUILD_PROTOTYPES_H
 #define NMF_BUILD_PROTOTYPES_H
 
+#include "../language/ast.h"
 #include "../model/arena.h"
 #include "sdk.h"
 
@@ -11,7 +12,10 @@
 typedef struct nmf_slot {
     const char *name;
     nmf_guid_t type;
-    const char *value; /* The catalog's default; NULL for none. */
+    /* The default: in the catalog's own form, or written as a NeMoFlow
+     * literal. At most one of them; neither for none. */
+    const char *value;
+    const nmf_ast_expr_t *literal;
 } nmf_slot_t;
 
 typedef struct nmf_prototype {

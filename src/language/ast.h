@@ -435,6 +435,12 @@ struct nmf_ast {
  * way. On failure the result is NULL and `diagnostics` holds the reason; the
  * source text is borrowed only for the duration of the call. */
 nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
+/* One expression written by itself, such as a default a catalog gives as a
+ * literal. Its nodes go into `arena`; NULL when the text is anything else. */
+const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char *text, size_t size,
+                                                  nmf_diagnostics_t *diagnostics);
+/* An expression's canonical text, appended to `out`. */
+void nmf_ast_write_expr(nmf_buffer_t *out, const nmf_ast_expr_t *expression);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);

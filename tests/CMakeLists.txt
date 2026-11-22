@@ -29,8 +29,14 @@ endforeach()
 add_executable(test_nmf_structure structure_test.c)
 target_link_libraries(test_nmf_structure PRIVATE nmf::build)
 target_compile_features(test_nmf_structure PRIVATE c_std_17)
-foreach(suite IN ITEMS roles refusals behaviors regions scale script)
+foreach(suite IN ITEMS roles refusals behaviors regions scale script catalog)
     add_test(NAME nmf_build_structure_${suite} COMMAND test_nmf_structure ${suite})
+endforeach()
+# The same structures when the host's catalog is the program that declares
+# its blocks as extern blocks.
+foreach(suite IN ITEMS roles refusals behaviors regions scale script)
+    add_test(NAME nmf_build_structure_${suite}_declared
+        COMMAND test_nmf_structure ${suite} declared)
 endforeach()
 
 # Observations of every corpus source are compared with its golden: its
@@ -60,6 +66,11 @@ foreach(corpus IN ITEMS tracked local)
         file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list" "${corpus_lines}\n")
         add_test(NAME nmf_core_corpus_${corpus}
             COMMAND test_nmf_corpus check "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list")
+        if(corpus STREQUAL "tracked")
+            add_test(NAME nmf_core_corpus_${corpus}_declared
+                COMMAND test_nmf_corpus check "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list"
+                        declared)
+        endif()
     endif()
 endforeach()
 
@@ -91,7 +102,7 @@ add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
 # Each public header compiles by itself, as C and, given a compiler for it,
 # as C++, with every warning an error.
-set(nmf_public_headers common syntax behavior steps interpreter native core host build workflow)
+set(nmf_public_headers common syntax behavior block steps interpreter native core host build workflow)
 include(CheckLanguage)
 check_language(CXX)
 if(CMAKE_CXX_COMPILER)

@@ -1,11 +1,13 @@
 /* Elaboration: from the syntax trees of an entry file and its libraries to
  * one tree that holds only scripts and overlays. Constants are evaluated,
- * module templates instantiated, generators unrolled and every structural
- * name given its scope. Nothing here reads a file or runs behavior.
+ * blocks declared and checked, module templates instantiated, generators
+ * unrolled and every structural name given its scope. Nothing here reads a
+ * file or runs behavior.
  *
  * The result shares unchanged subtrees with the trees it was made from, so
  * those must stay alive for as long as it is used. */
 #include "../behavior/model.h"
+#include "block.h"
 #include "frontend.h"
 #include "static.h"
 
@@ -41,6 +43,7 @@ typedef struct elaboration {
     module_definition_t *modules;
     size_t module_count, module_capacity;
     nmf_static_scope_t *globals; /* One scope per source unit. */
+    nmf_blocks_t blocks;         /* Of every source unit. */
     const module_definition_t *stack[NESTING];
     size_t depth;
     size_t unit; /* The unit whose text is being elaborated. */
@@ -866,8 +869,19 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     nmf_ast_name_t leaf = type.segments[type.count - 1];
     nmf_text_t scope = qualifier(e, type);
     const module_definition_t *definition = module_named(e, scope, leaf.text);
-    const void *native =
-        !scope.size || named(scope, "virtools") ? native_named(e, leaf.text) : NULL;
+    const nmf_block_t *block =
+        named(scope, "virtools") ? NULL
+                                 : nmf_blocks_find(&e->blocks, e->sources, e->unit, scope, leaf.text);
+    const void *native = !scope.size || named(scope, "virtools") || block
+                             ? native_named(e, leaf.text)
+                             : NULL;
+    if (block && !block->info.external) {
+        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, leaf.span,
+                            "'%s' is a block definition; its instances are not built yet",
+                            leaf.text.data);
+        e->st.failed = true;
+        return;
+    }
     if (definition && native && !scope.size) {
         fail(e, leaf.span, "'%s' is both a module and a native prototype; write file.%s or "
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);
@@ -887,12 +901,16 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         }
         return;
     }
-    if (scope.size && !named(scope, "virtools")) {
-        fail(e, leaf.span, "There is no module '%s' in '%s'", leaf.text.data, scope.data);
+    if (scope.size && !named(scope, "virtools") && !block) {
+        fail(e, leaf.span, "There is no module or block '%s' in '%s'", leaf.text.data, scope.data);
         return;
     }
     if (!native && e->catalog) {
-        fail(e, leaf.span, "'%s' is neither a module nor a native prototype", leaf.text.data);
+        if (block)
+            fail(e, leaf.span, "'%s' is declared as an extern block, but the host has no prototype "
+                               "of that name", leaf.text.data);
+        else
+            fail(e, leaf.span, "'%s' is neither a module nor a native prototype", leaf.text.data);
         return;
     }
     if (v->as.node.arguments.count) {
@@ -903,6 +921,9 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     if (!node)
         return;
     node->as.node.name = scoped(e, prefix, v->as.node.name);
+    /* An extern block is the host's prototype of its name. */
+    if (block)
+        node->as.node.type = (nmf_ast_type_name_t){&type.segments[type.count - 1], 1};
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.has_arguments = false;
     if (v->as.node.exact) {
@@ -1246,7 +1267,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
 }
 
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
-                           nmf_diagnostics_t *diagnostics)
+                           nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     const nmf_ast_t *entry = sources->units[0].tree;
@@ -1261,6 +1282,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         out_of_memory(&e);
     for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
         declare_unit(&e, unit);
+    if (!e.st.failed)
+        nmf_blocks_declare(&e.st, e.globals, sources, &e.blocks);
     e.st.source = &entry->source;
     e.unit = 0;
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
@@ -1270,14 +1293,10 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_CONST:
         case NMF_ROOT_EXTERN:
         case NMF_ROOT_MODULE:
+        case NMF_ROOT_BLOCK:
             break;
         case NMF_ROOT_EXACT_SCRIPT:
             roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */
-            break;
-        case NMF_ROOT_BLOCK:
-            nmf_diagnostics_add(e.st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e.st.source, root->span,
-                                "Block declarations are parsed but not yet checked or built");
-            e.st.failed = true;
             break;
         default:
             if ((roots[count] = elaborate_root(&e, root)))
@@ -1296,5 +1315,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     ast->roots = roots;
     ast->root_count = count;
     ast->arena = arena;
+    if (blocks)
+        *blocks = e.blocks;
     return ast;
 }

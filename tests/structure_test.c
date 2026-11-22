@@ -1,8 +1,10 @@
 /* Structures against a host that exists only here: declarations become
- * roles and roles become calls of the host's builder.
+ * roles and roles become calls of the host's builder. With "declared", the
+ * host's catalog is the program that declares its blocks.
  *
- *   structure_test roles|refusals|behaviors|regions|scale */
+ *   structure_test roles|refusals|behaviors|regions|scale|script|catalog [declared] */
 #include "../src/build/structure.h"
+#include "../src/build/values.h"
 #include "nmf/build.h"
 #include "behaviors.h"
 #include "fake_host.h"
@@ -668,22 +670,218 @@ static void test_script(void)
     fake_host_release(&host);
 }
 
+/* ---- The declared catalog ------------------------------------------------ */
+
+/* A default as a role holds it: what both catalogs give has to be stored
+ * alike. */
+static bool same_default(const nmf_catalog_t *a, const nmf_slot_info_t *x, const nmf_catalog_t *b,
+                         const nmf_slot_info_t *y)
+{
+    nmf_role_t u = {.type = x->type}, v = {.type = y->type};
+    nmf_arena_t arena = {0};
+    nmf_diagnostics_t diagnostics = {0};
+    const nmf_ast_expr_t *p = x->literal && x->value ? nmf_syntax_parse_expression(
+                                                           &arena, x->value, strlen(x->value),
+                                                           &diagnostics)
+                                                     : NULL;
+    const nmf_ast_expr_t *q = y->literal && y->value ? nmf_syntax_parse_expression(
+                                                           &arena, y->value, strlen(y->value),
+                                                           &diagnostics)
+                                                     : NULL;
+    nmf_diagnostic_t d = {0};
+    bool same = (!x->literal || !x->value || p) && (!y->literal || !y->value || q) &&
+                nmf_value_encode(a, &u, p, x->literal ? NULL : x->value, &d) == NMF_OK &&
+                nmf_value_encode(b, &v, q, y->literal ? NULL : y->value, &d) == NMF_OK &&
+                u.byte_count == v.byte_count &&
+                (!u.byte_count || !memcmp(u.bytes, v.bytes, u.byte_count)) &&
+                u.object_value == v.object_value && u.extended == v.extended &&
+                u.storage_mode == v.storage_mode && u.manager_index == v.manager_index &&
+                (u.symbol == v.symbol || (u.symbol && v.symbol && !strcmp(u.symbol, v.symbol)));
+    free(u.bytes);
+    free(u.symbol);
+    free(v.bytes);
+    free(v.symbol);
+    nmf_diagnostics_release(&diagnostics);
+    nmf_arena_release(&arena);
+    return same;
+}
+
+/* A host whose classes all refer to buffers. */
+static bool skewed_class_type(void *user, int class_id, nmf_guid_t *out)
+{
+    (void)user;
+    (void)class_id;
+    *out = FAKE_GUID_BUFFER;
+    return true;
+}
+
+/* The declarations restate the table: every prototype the same, slot by slot. */
+static void test_catalog(void)
+{
+    fake_host_t host = {0};
+    const nmf_catalog_t table = fake_table(&host), *declared = fake_declared_table();
+    for (size_t i = 0; i < FAKE_BLOCKS; i++) {
+        const char *name = fake_blocks[i].name;
+        nmf_entry_t x = table.find(table.user, name), y = declared->find(declared->user, name);
+        CHECK(!x == !y);
+        if (!x || !y)
+            continue;
+        nmf_prototype_info_t p = {0}, q = {0};
+        CHECK(!table.describe(table.user, x, &p) && !declared->describe(declared->user, y, &q));
+        CHECK(nmf_guid_equal(p.guid, q.guid) && !strcmp(p.name, q.name) &&
+              p.version == q.version && p.flags == q.flags &&
+              p.compatible_class == q.compatible_class);
+        for (size_t kind = 0; kind < NMF_SLOT_KINDS; kind++) {
+            CHECK(p.slots[kind] == q.slots[kind]);
+            for (size_t j = 0; j < p.slots[kind] && j < q.slots[kind]; j++) {
+                nmf_slot_info_t s = {0}, t = {0};
+                CHECK(!table.slot(table.user, x, (nmf_slot_kind_t)kind, j, &s) &&
+                      !declared->slot(declared->user, y, (nmf_slot_kind_t)kind, j, &t));
+                CHECK(!strcmp(s.name, t.name) && nmf_guid_equal(s.type, t.type) &&
+                      s.setting == t.setting && !s.literal && (!t.value || t.literal));
+                if (kind != NMF_SLOT_PULSE_IN && kind != NMF_SLOT_PULSE_OUT)
+                    CHECK(same_default(&table, &s, declared, &t));
+            }
+        }
+    }
+    /* Twin is declared twice under one name: no single prototype. */
+    CHECK(!declared->find(declared->user, "Twin") && !declared->find(declared->user, "Missing"));
+    CHECK(declared->describe(declared->user, 99, &(nmf_prototype_info_t){0}) != 0);
+    CHECK(declared->slot(declared->user, declared->find(declared->user, "Nop"), NMF_SLOT_IN, 0,
+                         &(nmf_slot_info_t){0}) != 0);
+
+    /* What the host's types cannot resolve is refused when the catalog is made. */
+    static const struct {
+        const char *source, *reason;
+    } unresolved[] = {
+        {"@[guid: guid\"4E4D4601-00000001\", version: 1] extern block A { pin X: Mystery; }",
+         "block 'A': the host has no parameter type 'Mystery'"},
+        {"@[guid: guid\"4E4D4601-00000001\", version: 1]\n"
+         "extern block A { pin X: Integer = \"ten\"; }",
+         "integer storage requires an int32 value (the default of 'X' in block 'A')"},
+        {"@[guid: guid\"4E4D4601-00000001\", version: 1] extern block A { target T: Integer; }",
+         "the target's type refers to objects of no class 'Integer'"},
+        {"@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Mystery\"]\n"
+         "extern block A { in In; }",
+         "the host has no parameter type 'Mystery'"},
+        {"@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Integer\"]\n"
+         "extern block A { in In; }",
+         "not a type that refers to objects of a class: 'Integer'"},
+    };
+    const nmf_catalog_t types = table;
+    for (size_t i = 0; i < sizeof(unresolved) / sizeof(*unresolved); i++) {
+        const nmf_source_t source = {"main.nmf", unresolved[i].source, strlen(unresolved[i].source)};
+        nmf_program_t *program = NULL;
+        nmf_program_catalog_t *made = (nmf_program_catalog_t *)&made;
+        nmf_diagnostic_t d = {0};
+        CHECK(nmf_program_analyze(&source, 1, &program, &d) == NMF_OK);
+        CHECK(nmf_program_catalog_create(program, &types, &made, &d) == NMF_INVALID_SOURCE &&
+              !made && strstr(d.detail, unresolved[i].reason));
+        if (!strstr(d.detail, unresolved[i].reason))
+            fprintf(stderr, "%s\n", d.detail);
+        nmf_program_destroy(program);
+    }
+
+    /* Definitions are not the host's; extern blocks of one guid are one entry,
+     * and a class named by its type is that type's. */
+    static const char main_source[] =
+        "import \"other.nmf\" as other;\n"
+        "@[guid: guid\"4E4D4601-00000001\", version: 1] block D { in In; }\n"
+        "@[guid: guid\"4E4D4601-00000002\", version: 1, compatible_class: \"Wave Sound\"]\n"
+        "extern block E { in In; pin Level: Percentage = 0.25; }\n";
+    static const char other_source[] =
+        "@[guid: guid\"4E4D4601-00000002\", version: 1, compatible_class: \"Wave Sound\"]\n"
+        "extern block E { in In; pin Level: Percentage = 0.25; }\n";
+    const nmf_source_t sources[] = {{"game/main.nmf", main_source, sizeof(main_source) - 1},
+                                    {"game/other.nmf", other_source, sizeof(other_source) - 1}};
+    nmf_program_t *program = NULL;
+    nmf_program_catalog_t *made = NULL;
+    nmf_diagnostic_t d = {0};
+    CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
+          nmf_program_catalog_create(program, &types, &made, &d) == NMF_OK);
+    const nmf_catalog_t *c = nmf_program_catalog_table(made);
+    nmf_entry_t e = c ? c->find(c->user, "E") : 0;
+    nmf_prototype_info_t p = {0};
+    nmf_slot_info_t level = {0};
+    CHECK(c && !c->find(c->user, "D") && e == 1 && !c->describe(c->user, e, &p) &&
+          p.compatible_class == NMF_CLASS_WAVE_SOUND && p.slots[NMF_SLOT_IN] == 1 &&
+          !c->slot(c->user, e, NMF_SLOT_IN, 0, &level) && level.literal &&
+          !strcmp(level.value, "0.25") && nmf_guid_equal(level.type, NMF_GUID_PERCENTAGE));
+    /* A node made from it stores the default the literal writes: a quarter,
+     * where a host's own text "0.25" would be a quarter of a percent. */
+    static const char user_source[] = "script S on none { in In; node e: E; connect In -> e.in[0]; }\n";
+    const nmf_source_t using = {"main.nmf", user_source, sizeof(user_source) - 1};
+    const nmf_objects_t objects = fake_objects(&host);
+    const nmf_builder_t builder = fake_builder(&host);
+    const nmf_host_t whole = {sizeof(whole), c, &objects, &builder};
+    nmf_script_t made_script;
+    CHECK(c && nmf_build_script(&using, 1, &whole, NULL, &made_script, &d) == NMF_OK &&
+          host.log.data && strstr(host.log.data, " \"Level\"\n") &&
+          strstr(host.log.data, " bytes 0000803e\n"));
+    fake_host_release(&host);
+    nmf_program_catalog_destroy(made);
+    nmf_program_destroy(program);
+
+    /* A target's type is the one its class refers to through the host. */
+    static const char targeted[] =
+        "@[guid: guid\"4E4D4601-00000001\", version: 1] extern block A { target T: \"Wave Sound\"; }\n";
+    const nmf_source_t aimed = {"main.nmf", targeted, sizeof(targeted) - 1};
+    nmf_catalog_t skewed = types;
+    skewed.class_type = skewed_class_type;
+    CHECK(nmf_program_analyze(&aimed, 1, &program, &d) == NMF_OK);
+    CHECK(nmf_program_catalog_create(program, &types, &made, &d) == NMF_OK);
+    nmf_program_catalog_destroy(made);
+    CHECK(nmf_program_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "the target's type is not the one of its class 'Wave Sound'"));
+    nmf_program_destroy(program);
+
+    /* A node of an extern block is the host's prototype of that name. */
+    static const char missing[] =
+        "@[guid: guid\"4E4D4601-00000009\", version: 1] extern block Missing { in In; }\n"
+        "script S on none { in In; node m: Missing; connect In -> m.in[0]; }\n";
+    const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
+    nmf_script_t built;
+    CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "'Missing' is declared as an extern block, but the host has no "
+                           "prototype of that name") &&
+          !host.log.size);
+    /* With the prototype there, the declaration takes nothing away. */
+    static const char present[] =
+        "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
+        "extern block Nop { in In; out Out; }\n"
+        "script S on none { in In; node m: Nop; connect In -> m.in[0]; }\n";
+    const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
+    CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
+    fake_host_release(&host);
+
+    /* What it is made from has to be there. */
+    const nmf_catalog_t untyped = {.size = sizeof(untyped)};
+    CHECK(nmf_program_catalog_create(NULL, &types, &made, &d) == NMF_INVALID_ARGUMENT && !made);
+    CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
+          nmf_program_catalog_create(program, &untyped, &made, &d) == NMF_INVALID_ARGUMENT &&
+          !made && !nmf_program_catalog_table(NULL));
+    nmf_program_destroy(program);
+    nmf_program_catalog_destroy(NULL);
+    fake_host_release(&host);
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
         const char *name;
         void (*run)(void);
-    } suites[] = {{"roles", test_roles},
-                  {"refusals", test_refusals},
-                  {"behaviors", test_behaviors},
-                  {"regions", test_regions},
-                  {"scale", test_scale},
-                  {"script", test_script}};
-    for (size_t i = 0; argc == 2 && i < sizeof(suites) / sizeof(*suites); i++)
+    } suites[] = {{"roles", test_roles},     {"refusals", test_refusals},
+                  {"behaviors", test_behaviors}, {"regions", test_regions},
+                  {"scale", test_scale},     {"script", test_script},
+                  {"catalog", test_catalog}};
+    fake_declared = argc == 3 && !strcmp(argv[2], "declared");
+    for (size_t i = 0; (argc == 2 || fake_declared) && i < sizeof(suites) / sizeof(*suites); i++)
         if (!strcmp(argv[1], suites[i].name)) {
             suites[i].run();
             return failures ? EXIT_FAILURE : EXIT_SUCCESS;
         }
-    fprintf(stderr, "usage: structure_test roles|refusals|behaviors|regions|scale|script\n");
+    fprintf(stderr,
+            "usage: structure_test roles|refusals|behaviors|regions|scale|script|catalog "
+            "[declared]\n");
     return EXIT_FAILURE;
 }

@@ -1,0 +1,1 @@
+@[guid: guid"00000000-00000000", version: 1] extern block A { in In; }

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=a8975ad76bb1beb9f7da8b07991d03c2539fbadc6d724b3b4b2ff359c722d9b8 size=363
+[format]
+status=0
+text sha256=9fb1c89d8043bbb663ddf922c46bc347f4d535c0bab4b178fcfe857e27ca18b3 size=226
+stable=1
+faithful=1
+[analyze]
+status=4 line=2 column=35 detail=E_FLOW_CAPABILITY 2:35: 'A' is a block definition; its instances are not built yet
+[damage]
+cases=270 diagnostics sha256=a09f3aca5e684a2ef0583bd8a97263c7736b645ea43a15f037ab87254b06e5bb size=25870

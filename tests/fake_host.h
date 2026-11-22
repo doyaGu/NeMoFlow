@@ -6,6 +6,7 @@
 
 #include "../src/build/sdk.h"
 #include "../src/model/common.h"
+#include "nmf/build.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -175,6 +176,80 @@ static const fake_block_t fake_blocks[] = {
 };
 enum { FAKE_BLOCKS = sizeof(fake_blocks) / sizeof(*fake_blocks) };
 
+/* The same blocks, declared in the language: a program that can stand in for
+ * the table above. Twin is declared in two files, so the catalog still has no
+ * single prototype of that name. */
+static const char fake_declarations[] =
+    "import \"twin-a.nmf\" as A;\n"
+    "import \"twin-b.nmf\" as B;\n"
+    "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
+    "extern block Nop { in In; out Out; }\n"
+    "@[guid: guid\"15151652-AEEFFFD5\", version: 0x00010000, variable: [\"pin\"], creates: [\"pout\"]]\n"
+    "extern block Identity { in In; out Out; pin \"pIn 0\": Float; pout \"pOut 0\": Float; }\n"
+    "@[guid: guid\"EB506901-984AFCCC\", version: 0x00010000]\n"
+    "extern block \"Binary Switch\" { in In; out True; out False; pin Condition: Boolean = false; }\n"
+    "@[guid: guid\"4C42AACE-1DA45635\", version: 0x00010000, variable: [\"out\", \"pin\"],\n"
+    "  creates: [\"pin\"]]\n"
+    "extern block \"Switch On Parameter\" {\n"
+    "    in In; out None; out \"Out 1\";\n"
+    "    pin Test: Float = 0; pin \"Pin 1\": Float = 0; setting \"Float epsilon\": Float = 0;\n"
+    "}\n"
+    "@[guid: guid\"7160133A-1F2532FE\", version: 0x00010000, variable: [\"in\"], creates: [\"out\"]]\n"
+    "extern block \"Keep Active\" {\n"
+    "    in Reset; in \"In 1\"; out \"Out Reset\"; out \"Out 1\";\n"
+    "    setting \"One at a time ?\": Boolean = false; local \"\": Integer;\n"
+    "}\n"
+    "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
+    "extern block \"Wait Message\" {\n"
+    "    in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
+    "}\n"
+    "@[guid: guid\"47082A75-112B7C1B\", version: 0x00010000]\n"
+    "extern block \"Get Sound Spectrum\" {\n"
+    "    in In; out Out;\n"
+    "    pin \"Start Frequency\": Integer = 0; pin \"End Frequency\": Integer = 0;\n"
+    "    pout Band: Percentage;\n"
+    "    setting \"Band Count\": Integer = 1; local Tick: Integer = 0; local Spectrum: Buffer;\n"
+    "    target Target: \"Wave Sound\";\n"
+    "}\n"
+    "@[guid: guid\"998F000F-F000F899\", version: 0x00020000]\n"
+    "extern block Counter {\n"
+    "    in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
+    "    pin Count: Integer = 10; pin \"Start Index\": Integer = 0; pin Step: Integer = 1;\n"
+    "    pout Value: Integer;\n"
+    "}\n"
+    "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
+    "extern block \"Mini Calculator\" {\n"
+    "    in In; out Out;\n"
+    "    pin Operator: \"Binary Operator\" = 0; pin a: Float = 0; pin b: Float = 0; pout x: Float;\n"
+    "}\n"
+    "@[guid: guid\"17D66D26-726B7DEC\", version: 0x00010000, variable: [\"pin\"], creates: [\"pin\"]]\n"
+    "extern block Test {\n"
+    "    in In; out True; out False;\n"
+    "    pin Test: \"Comparison Operator\" = 0; pin A: Float = 0; pin B: Float = 0;\n"
+    "}\n"
+    "@[guid: guid\"47DC3232-64BF203A\", version: 0x00020000]\n"
+    "extern block \"Get Delta Time\" { in In; out Out; pout \"Delta Time\": Time; }\n";
+static const char fake_twin_a[] =
+    "@[guid: guid\"0B0B0101-0B0B0101\", version: 0x00010000] extern block Twin { }\n";
+static const char fake_twin_b[] =
+    "@[guid: guid\"0B0B0102-0B0B0102\", version: 0x00010000] extern block Twin { }\n";
+
+/* Whether fake_catalog gives the declared blocks rather than the table. */
+static bool fake_declared;
+
+/* The program of the declarations and the catalog made from it, for the
+ * whole of a test's run. */
+static struct {
+    nmf_program_t *program;
+    nmf_program_catalog_t *catalog;
+} fake_declared_catalog;
+
+static void fake_declared_release(void)
+{
+    nmf_program_catalog_destroy(fake_declared_catalog.catalog);
+    nmf_program_destroy(fake_declared_catalog.program);
+}
+
 /* ---- The host ----------------------------------------------------------- */
 
 typedef struct fake_host {
@@ -278,7 +353,7 @@ static bool fake_compatible(void *user, nmf_guid_t a, nmf_guid_t b)
     return nmf_guid_equal(a, b) || (nmf_guid_equal(a, NMF_GUID_WAVE_SOUND) &&
                                     nmf_guid_equal(b, FAKE_GUID_BEHAVIORAL_OBJECT));
 }
-static nmf_catalog_t fake_catalog(fake_host_t *host)
+static nmf_catalog_t fake_table(fake_host_t *host)
 {
     return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
                            .user = host,
@@ -290,6 +365,39 @@ static nmf_catalog_t fake_catalog(fake_host_t *host)
                            .class_type = fake_class_type,
                            .type_info = fake_type_info,
                            .compatible = fake_compatible};
+}
+
+/* The declared blocks as a catalog; the parameter types are the table's. */
+static const nmf_catalog_t *fake_declared_table(void)
+{
+    if (!fake_declared_catalog.catalog) {
+        static const nmf_source_t sources[] = {
+            {"catalog/blocks.nmf", fake_declarations, sizeof(fake_declarations) - 1},
+            {"catalog/twin-a.nmf", fake_twin_a, sizeof(fake_twin_a) - 1},
+            {"catalog/twin-b.nmf", fake_twin_b, sizeof(fake_twin_b) - 1}};
+        static const nmf_catalog_t types = {.size = sizeof(nmf_catalog_t),
+                                            .type = fake_type,
+                                            .type_name = fake_type_name,
+                                            .class_type = fake_class_type,
+                                            .type_info = fake_type_info,
+                                            .compatible = fake_compatible};
+        nmf_diagnostic_t d = {0};
+        if (nmf_program_analyze(sources, 3, &fake_declared_catalog.program, &d) != NMF_OK ||
+            nmf_program_catalog_create(fake_declared_catalog.program, &types,
+                                       &fake_declared_catalog.catalog, &d) != NMF_OK) {
+            fprintf(stderr, "the declared catalog: %s\n", d.detail);
+            exit(EXIT_FAILURE);
+        }
+        atexit(fake_declared_release);
+    }
+    return nmf_program_catalog_table(fake_declared_catalog.catalog);
+}
+
+/* The catalog a test builds against: the table, or the declarations that
+ * restate it. */
+static nmf_catalog_t fake_catalog(fake_host_t *host)
+{
+    return fake_declared ? *fake_declared_table() : fake_table(host);
 }
 
 static size_t fake_named(void *user, const char *name, int class_id, uint32_t *saved)

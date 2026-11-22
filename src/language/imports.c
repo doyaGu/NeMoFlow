@@ -54,9 +54,11 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
     for (size_t i = 0; i < unit->tree->root_count; i++) {
         const nmf_ast_root_t *decl = unit->tree->roots[i];
         if (decl->kind != NMF_ROOT_IMPORT) {
-            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_MODULE)
+            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_MODULE &&
+                decl->kind != NMF_ROOT_BLOCK)
                 return import_error(r, NMF_INVALID_SOURCE, unit->path,
-                                    "library may contain only imports, constants and modules");
+                                    "library may contain only imports, constants, modules and "
+                                    "blocks");
             continue;
         }
         const char *alias = decl->name.text.data;
@@ -194,15 +196,15 @@ nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count, nmf_sou
     nmf_status_t status = nmf_ast_parse(sources[0].text, sources[0].size, &entry->tree, diagnostic);
     if (status != NMF_OK)
         return status;
-    if (!nmf_ast_has_imports(entry->tree))
-        return NMF_OK;
-
+    /* Paths of sources held in memory are under a virtual root. */
     const size_t len = strlen(sources[0].path);
     entry->path = malloc(len + 2);
     if (!entry->path)
         return NMF_OUT_OF_MEMORY;
     entry->path[0] = '/';
     memcpy(entry->path + 1, sources[0].path, len + 1);
+    if (!nmf_ast_has_imports(entry->tree))
+        return NMF_OK;
     source_set_t set = {.sources = sources, .count = count};
     return nmf_core_load_imports(parsed, read_memory, &set, diagnostic);
 }

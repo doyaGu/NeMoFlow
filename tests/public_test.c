@@ -289,6 +289,124 @@ static void synthesis(void)
     nmf_program_destroy(program);
 }
 
+static const char game[] =
+    "import \"parts.nmf\" as parts;\n"
+    "@[guid: guid\"4E4D4601-00000001\", version: 1]\n"
+    "block \"Every Third\" {\n"
+    " in Start; in Stop; in Hit; out Third;\n"
+    " reg hits: int = 0;\n"
+    " lifecycle(start: Start, stop: Stop);\n"
+    " on hit(Hit) { hits += 1; if hits == 3 { emit Third; hits = 0; } }\n"
+    " on heard(message(\"Reset\")) { hits = 0; }\n"
+    "}\n"
+    "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
+    "extern block \"Wait Message\" {\n"
+    " in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
+    "}\n"
+    "script Demo on none {\n"
+    " in Start; out Done;\n"
+    " node wait: \"Wait Message\";\n"
+    " node pick: parts.Picker;\n"
+    " connect Start -> wait.in[0];\n"
+    " connect wait.out[0] -> Done;\n"
+    "}\n";
+
+/* A library of blocks: one of its own, and Wait Message declared again with
+ * the same contract. */
+static const char parts[] =
+    "const Count: int = 10;\n"
+    "@[guid: guid\"4E4D4601-00000002\", version: 0x00020000, compatible_class: \"3D Entity\",\n"
+    "  variable: [\"pin\", \"out\"], creates: [\"local\"], editor: [\"parameters\"]]\n"
+    "extern block Picker {\n"
+    " in In; out \"Out 1\";\n"
+    " pin Count: int = Count; pin Rate: float = 0.5; pout Hit: bool = false;\n"
+    " setting Mode: Integer = 2; local Tick: int; setting Fallback: Message = message(\"Hit\");\n"
+    "}\n"
+    "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
+    "extern block \"Wait Message\" {\n"
+    " in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
+    "}\n";
+
+static bool slot_is(const nmf_block_t *block, nmf_lane_t lane, size_t index, const char *name,
+                    const char *type, const char *value, bool setting)
+{
+    nmf_block_slot_t s;
+    return nmf_block_slot(block, lane, index, &s) && !strcmp(s.name, name) &&
+           (type ? s.type && !strcmp(s.type, type) : !s.type) &&
+           (value ? s.value && !strcmp(s.value, value) : !s.value) && s.setting == setting;
+}
+
+static void blocks(void)
+{
+    const nmf_source_t sources[] = {{"game/main.nmf", game, strlen(game)},
+                                    {"game/parts.nmf", parts, strlen(parts)}};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d;
+    CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK);
+    CHECK(nmf_program_block_count(program) == 4 && !nmf_program_block(program, 4));
+
+    /* A definition: the message handler makes it a receiver. */
+    nmf_block_info_t info;
+    const nmf_block_t *third = nmf_program_block(program, 0);
+    nmf_block_describe(third, &info);
+    CHECK(!strcmp(info.name, "Every Third") && !strcmp(info.path, "game/main.nmf") &&
+          info.guid.d1 == 0x4e4d4601 && info.guid.d2 == 1 && info.version == 1 &&
+          !info.external && info.flags == 0x00020000 && !info.compatible_class);
+    CHECK(info.slots[NMF_LANE_IN] == 3 && info.slots[NMF_LANE_OUT] == 1 &&
+          !info.slots[NMF_LANE_PIN] && !info.slots[NMF_LANE_LOCAL] && !info.slots[NMF_LANE_TARGET]);
+    CHECK(slot_is(third, NMF_LANE_IN, 2, "Hit", NULL, NULL, false) &&
+          !nmf_block_slot(third, NMF_LANE_IN, 3, &(nmf_block_slot_t){0}) &&
+          !nmf_block_slot(third, NMF_LANES, 0, &(nmf_block_slot_t){0}));
+
+    /* A target makes a block targetable, and its type is the class. */
+    nmf_block_describe(nmf_program_block(program, 1), &info);
+    CHECK(info.external && info.flags == (0x00020000 | 0x00040000) &&
+          !strcmp(info.compatible_class, "Behavioral Object") && info.slots[NMF_LANE_TARGET] == 1);
+
+    /* The library's blocks follow the entry's. */
+    const nmf_block_t *picker = nmf_program_block(program, 2);
+    nmf_block_describe(picker, &info);
+    CHECK(!strcmp(info.name, "Picker") && !strcmp(info.path, "game/parts.nmf") &&
+          info.version == 0x00020000 && !strcmp(info.compatible_class, "3D Entity") &&
+          info.flags == (0x00000200 | 0x00000100 | 0x40000000 | 0x00080000));
+    CHECK(info.slots[NMF_LANE_PIN] == 2 && info.slots[NMF_LANE_POUT] == 1 &&
+          info.slots[NMF_LANE_LOCAL] == 3);
+    CHECK(slot_is(picker, NMF_LANE_PIN, 0, "Count", "int", "10", false) &&
+          slot_is(picker, NMF_LANE_PIN, 1, "Rate", "float", "0.5", false) &&
+          slot_is(picker, NMF_LANE_POUT, 0, "Hit", "bool", "false", false) &&
+          slot_is(picker, NMF_LANE_LOCAL, 0, "Mode", "Integer", "2", true) &&
+          slot_is(picker, NMF_LANE_LOCAL, 1, "Tick", "int", NULL, false) &&
+          slot_is(picker, NMF_LANE_LOCAL, 2, "Fallback", "Message", "message(\"Hit\")", true));
+    nmf_block_describe(nmf_program_block(program, 3), &info);
+    CHECK(!strcmp(info.name, "Wait Message") && !strcmp(info.path, "game/parts.nmf"));
+
+    /* A node of an imported extern block is the host's prototype of its name. */
+    char *text = NULL;
+    CHECK(nmf_ast_print(nmf_program_ast(program), &text, NULL) == NMF_OK &&
+          strstr(text, "node pick: Picker;") && strstr(text, "node wait: \"Wait Message\";"));
+    nmf_free(text);
+    nmf_program_destroy(program);
+    nmf_block_describe(NULL, &info);
+    CHECK(!info.name && !nmf_program_block_count(NULL) && !nmf_program_block(NULL, 0));
+
+    /* Declarations of one guid are one prototype: they have to say the same. */
+    static const char other[] =
+        "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
+        "extern block \"Wait Message\" {\n"
+        " in In; in Stop; out Out; pin Message: Message = message(\"Go\");\n"
+        " target Target: \"Behavioral Object\";\n"
+        "}\n";
+    const nmf_source_t differing[] = {sources[0], {"game/parts.nmf", other, strlen(other)}};
+    CHECK(nmf_program_analyze(differing, 2, &program, &d) == NMF_INVALID_SOURCE && !program &&
+          strstr(d.detail, "the same guid but differ in their pin slots"));
+
+    /* A library holds no scripts. */
+    static const char script[] = "script S on none { in In; }\n";
+    const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
+    CHECK(nmf_program_analyze(scripted, 2, &program, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "only imports, constants, modules and blocks"));
+}
+
 static void syntax(void)
 {
     nmf_ast_t *tree = NULL;
@@ -309,6 +427,7 @@ static void syntax(void)
 int main(void)
 {
     syntax();
+    blocks();
     members();
     execution();
     steps();

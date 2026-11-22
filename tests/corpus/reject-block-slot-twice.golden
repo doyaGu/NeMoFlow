@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=78d3a229fa9d6a3945f62563dbf4920ffc14c3cab5b2098658651edef58e8163 size=151
+[format]
+status=0
+text sha256=827b164717262544e2766f78774030031645e4b20ab15df14b78c990b56a2551 size=151
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=67 detail=E_FLOW_STATIC 1:67: 'Go' is declared twice in this block
+[damage]
+cases=144 diagnostics sha256=c1a7854ac1171cd5ad436d4b0017ddcc30e0ddd447bc72f0be108efb9f4c9179 size=13637

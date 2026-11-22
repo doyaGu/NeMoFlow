@@ -7,6 +7,6 @@ text sha256=6055947ada057898850da58188e217692c9e6f5f13053e04661ef799fe116140 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=11 column=24 detail=E_FLOW_STATIC 11:24: There is no module 'Nop' in 'bb'
+status=3 line=11 column=24 detail=E_FLOW_STATIC 11:24: There is no module or block 'Nop' in 'bb'
 [damage]
 cases=390 diagnostics sha256=d840e79ddb0d66635e528ed54c2f3d7001672265844464b43311856a4ce862b9 size=36902

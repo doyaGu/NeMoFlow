@@ -41,7 +41,7 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
     const nmf_frontend_catalog_t catalog = {.user = &prototypes, .find = find_native};
     nmf_diagnostics_t diagnostics = {0};
     nmf_status_t status = NMF_OK;
-    *out = nmf_elaborate(&catalog, sources, &diagnostics);
+    *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);
     if (!*out)
         status = nmf_diagnostics_report(&diagnostics, &sources->units[0].tree->source, d);
     nmf_diagnostics_release(&diagnostics);
@@ -62,8 +62,9 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
     size_t scripts = 0;
     for (size_t i = 0; i < ast->root_count; i++) {
         const nmf_ast_root_t *root = ast->roots[i];
+        /* Declarations bind nothing of a document. */
         if (root->kind == NMF_ROOT_MODULE || root->kind == NMF_ROOT_CONST ||
-            root->kind == NMF_ROOT_IMPORT)
+            root->kind == NMF_ROOT_IMPORT || root->kind == NMF_ROOT_BLOCK)
             continue;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             return nmf_core_error(

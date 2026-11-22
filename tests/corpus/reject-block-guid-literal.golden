@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=6c158aa05822c792e0b78b7a162fd9a3227d8ae1349272d5c247f42dfdc19631 size=121
+[format]
+status=0
+text sha256=21b82ebbdbfa5e3d221fefc1ca57b5718dbd1c9d8684f66680138c618d635e95 size=142
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: The attribute 'guid' is written guid"XXXXXXXX-XXXXXXXX"
+[damage]
+cases=134 diagnostics sha256=d49e38a0234a0b0d4044963885be11390b0fe00cd8c0ce7e91e4b065e2943c84 size=11971

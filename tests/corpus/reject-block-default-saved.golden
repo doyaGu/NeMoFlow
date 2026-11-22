@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=418a33e8a22eab96eef2017af85d8bc0865ddf54951f8910a859ad8e991e0fe2 size=217
+[format]
+status=0
+text sha256=35dc81c22d606d039557413863649260596ed13a6c7eaacc91e28f9df9625e98 size=187
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=96 detail=E_FLOW_STATIC 1:96: A default is a value of its own; it cannot refer to a saved object
+[damage]
+cases=216 diagnostics sha256=8c008156b9b00dfcba60837ea601997a58497022da612ad92cc5b9c476451e68 size=20166

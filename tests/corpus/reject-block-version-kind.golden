@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=6f15126528cff335b04aaca6c8fab440d8ac92495c992d00b479370bd5777734 size=134
+[format]
+status=0
+text sha256=96b939b524a609fcf3f022f232add2f6b17e01af3af5a172edd25ed300ae1d3d size=149
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=43 detail=E_FLOW_STATIC 1:43: The attribute 'version' is an unsigned 32-bit integer
+[damage]
+cases=148 diagnostics sha256=e48975653c30bcc99cebe2b30c5f83366c7c690aca5aebd53e71117b1281fe3a size=14128

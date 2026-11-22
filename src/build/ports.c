@@ -140,9 +140,9 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
                                       : setting   ? NMF_PORT_SETTING
                                                   : NMF_PORT_LOCAL,
                                       desc->name, type);
-            if (q && (lane != 0 || desc->value)) {
+            if (q && (lane != 0 || desc->value || desc->literal)) {
                 nmf_role_t v = {.type = desc->type};
-                nmf_status_t rc = nmf_value_encode(catalog, &v, NULL, desc->value, r);
+                nmf_status_t rc = nmf_value_encode(catalog, &v, desc->literal, desc->value, r);
                 if (rc != NMF_OK) {
                     free(v.bytes);
                     free(v.symbol);

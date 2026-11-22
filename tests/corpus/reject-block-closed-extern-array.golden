@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=710f1068e6d16306529241e82dd384395ab8195284fb72bfc1be22d55f697ab8 size=237
+[format]
+status=0
+text sha256=e4714f5e6960fa3a0a14f96f4c05ac2a60809032d878e9ad19eefbafabe8f9e9 size=203
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block definition is closed: it cannot declare an extern array
+[damage]
+cases=224 diagnostics sha256=697250ddfe6c36f17f17c69aec0838ffc5fe7f2bcf5dc60d710027e8dc514951 size=21157

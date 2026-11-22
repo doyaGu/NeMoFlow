@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=fe617b2c19ff39d277f02bf0529fbf063e540bc49e42af8f096ddac9c5dd6c2f size=153
+[format]
+status=0
+text sha256=b8b5275722aea34fe08ebbebded8b7f490d5de067a00e7fa6f93d0ce052a763e size=168
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=64 detail=E_FLOW_STATIC 1:64: The attribute 'compatible_class' names a class by the parameter type that refers to its objects, as a string
+[damage]
+cases=186 diagnostics sha256=9f1715583cd5ebe72131230d02e06dcde0c7ef86c95eddcf38b17ab205297cb4 size=17611

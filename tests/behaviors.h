@@ -73,7 +73,7 @@ static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
     bool ok = set->sources.units[0].tree != NULL;
     const nmf_source_t *entry = ok ? &set->sources.units[0].tree->source : NULL;
     if (ok)
-        ok = (set->tree = nmf_elaborate(NULL, &set->sources, &diagnostics)) != NULL;
+        ok = (set->tree = nmf_elaborate(NULL, &set->sources, NULL, &diagnostics)) != NULL;
     for (size_t i = 0; ok && i < set->tree->root_count; i++) {
         const nmf_ast_root_t *root = set->tree->roots[i];
         const nmf_source_t *source = root->origin ? root->origin : entry;

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=ee2318baf74aafece6c121786e43707cffdc1647f6e8b3c98dc7b395bf38ac84 size=483
+[format]
+status=0
+text sha256=6c12db2940c9b38dee58cbb24d3dd678a3894032d2d10cc0059f87da84366a3e size=283
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: Block 'A' instantiates itself through 'B'
+[damage]
+cases=376 diagnostics sha256=0564561628d4e3a91bad88180674c82c7795869098f6ca1e1e2c1b0b94ec3f16 size=36087

@@ -1721,6 +1721,22 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 }
 
 
+const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char *text, size_t size,
+                                                  nmf_diagnostics_t *diagnostics)
+{
+    parser_t p = {.arena = arena, .diagnostics = diagnostics};
+    nmf_lexer_start(&p.lex, (nmf_source_t){NULL, text, size});
+    if (p.lex.error)
+        fail(&p, p.lex.error);
+    const nmf_ast_expr_t *e = p.failed ? NULL : selector(&p, 0);
+    if (!p.failed && p.lex.kind != NMF_TOKEN_END)
+        fail(&p, "Expected the end of the expression but found %s", found(&p).text);
+    if (!p.failed && arena->failed)
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
+                            "Out of memory");
+    return p.failed || arena->failed ? NULL : e;
+}
+
 void nmf_ast_destroy(nmf_ast_t *ast)
 {
     if (!ast)

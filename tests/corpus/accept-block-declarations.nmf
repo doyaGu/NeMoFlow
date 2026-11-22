@@ -1,9 +1,27 @@
+// Blocks declared and defined, and nodes made from the declared ones.
 @[guid: guid"4E4D4601-00000001", version: 1]
 block "Every Third" {
  in Start; in Stop; in Hit; out Third;
  reg hits: int = 0;
  lifecycle(start: Start, stop: Stop);
  on hit(Hit) { hits += 1; if hits == 3 { emit Third; hits = 0; } }
+ on heard(message("Reset")) { hits = 0; }
 }
-@[guid: guid"4587FFEE-4587FFDD", version: 0x00010000, compatible_class: "BeObject", messages: ["receive"]]
-extern block "Wait Message" { in In; in Stop; out Out; pin Message: Message; target Target: BeObject; }
+@[guid: guid"4587FFEE-4587FFDD", version: 0x00010000, messages: ["receive"]]
+extern block "Wait Message" { in In; in Stop; out Out; pin Message: Message; target Target: "Behavioral Object"; }
+const Count: int = 10;
+@[guid: guid"4E4D4601-00000002", version: 0x00020000, compatible_class: "3D Entity",
+  variable: ["pin", "out"], creates: ["pin", "local"], editor: ["settings", "parameters"]]
+extern block Picker {
+ in In; out "Out 1";
+ pin Count: int = Count; pin Rate: float = 0.5; pin Label: str = "fast";
+ pout Hit: bool = false;
+ setting Mode: Integer = 2; local Tick: int; setting Fallback: Message = message("Hit");
+}
+script Demo on none {
+ in Start; out Done;
+ node wait: "Wait Message";
+ node pick: file.Picker;
+ connect Start -> wait.in[0];
+ connect wait.out[0] -> Done;
+}

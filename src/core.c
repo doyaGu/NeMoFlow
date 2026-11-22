@@ -1,4 +1,5 @@
 #include "behavior/model.h"
+#include "language/block.h"
 #include "language/frontend.h"
 
 #include <stdlib.h>
@@ -7,6 +8,7 @@
 struct nmf_program {
     nmf_sources_t sources; /* The elaborated tree borrows from these. */
     nmf_ast_t *tree;
+    nmf_blocks_t blocks; /* In the tree's arena. */
     nmf_behavior_t **behaviors;
     size_t count, capacity;
 };
@@ -140,7 +142,7 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
     nmf_status_t status = nmf_sources_load(sources, count, &program->sources, diagnostic);
     if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {0};
-        program->tree = nmf_elaborate(NULL, &program->sources, &diagnostics);
+        program->tree = nmf_elaborate(NULL, &program->sources, &program->blocks, &diagnostics);
         if (!program->tree)
             status = nmf_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
                                             diagnostic);
@@ -173,6 +175,16 @@ size_t nmf_program_behavior_count(const nmf_program_t *program)
 const nmf_behavior_t *nmf_program_behavior(const nmf_program_t *program, size_t index)
 {
     return program && index < program->count ? program->behaviors[index] : NULL;
+}
+
+size_t nmf_program_block_count(const nmf_program_t *program)
+{
+    return program ? program->blocks.count : 0;
+}
+
+const nmf_block_t *nmf_program_block(const nmf_program_t *program, size_t index)
+{
+    return program && index < program->blocks.count ? &program->blocks.items[index] : NULL;
 }
 
 void nmf_program_destroy(nmf_program_t *program)

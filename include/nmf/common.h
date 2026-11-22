@@ -47,6 +47,12 @@ typedef struct nmf_source {
     size_t size;
 } nmf_source_t;
 
+/* An identifier the Virtools SDK defines: a prototype, a parameter type or a
+ * manager. */
+typedef struct nmf_guid {
+    uint32_t d1, d2;
+} nmf_guid_t;
+
 /* A short English name of a status, such as "invalid source". */
 const char *nmf_status_name(nmf_status_t status);
 

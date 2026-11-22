@@ -43,8 +43,15 @@ static bool slots(nmf_prototypes_t *p, nmf_entry_t entry, nmf_slot_kind_t kind, 
         nmf_slot_info_t info = {0};
         if (c->slot(c->user, entry, kind, i, &info) || !info.name)
             return false;
-        nmf_slot_t slot = {keep(p, info.name), info.type, keep(p, info.value)};
-        if (!slot.name || (info.value && !slot.value))
+        nmf_slot_t slot = {keep(p, info.name), info.type, NULL, NULL};
+        if (info.value && info.literal) {
+            nmf_diagnostics_t diagnostics = {0};
+            slot.literal = nmf_syntax_parse_expression(&p->arena, info.value, strlen(info.value),
+                                                       &diagnostics);
+            nmf_diagnostics_release(&diagnostics);
+        } else
+            slot.value = keep(p, info.value);
+        if (!slot.name || (info.value && !slot.value && !slot.literal))
             return false;
         bool setting = settings && info.setting;
         if (settings)

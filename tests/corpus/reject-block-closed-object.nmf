@@ -1,0 +1,2 @@
+@[guid: guid"4E4D4601-00000001", version: 1]
+block A { in In; out Out; on heard(message("Ping", target: object("Trap_01"))) { emit Out; } }
