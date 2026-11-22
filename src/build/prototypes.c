@@ -1,17 +1,22 @@
 /* Reading prototypes from a host's catalog into NeMoFlow's own form. */
 #include "prototypes.h"
 
+#include <stddef.h>
 #include <string.h>
 
 typedef struct nmf_prototype_entry {
     struct nmf_prototype_entry *next;
-    const char *name; /* As it was asked for. */
+    const char *name; /* As it was asked for; NULL when asked for by guid. */
+    nmf_guid_t guid;
     const nmf_prototype_t *prototype; /* NULL when the catalog has no single one. */
 } entry_t;
 
 void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog)
 {
-    *p = (nmf_prototypes_t){.catalog = *catalog};
+    /* A host built before the last calls were added hands a shorter table. */
+    *p = (nmf_prototypes_t){0};
+    memcpy(&p->catalog, catalog,
+           catalog->size && catalog->size < sizeof(*catalog) ? catalog->size : sizeof(*catalog));
 }
 
 void nmf_prototypes_release(nmf_prototypes_t *p)
@@ -111,24 +116,44 @@ static const nmf_prototype_t *read(nmf_prototypes_t *p, nmf_entry_t entry)
     return out;
 }
 
-const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *p, const char *name)
+/* A prototype asked for once and kept. */
+static const nmf_prototype_t *kept_entry(nmf_prototypes_t *p, const char *name, nmf_guid_t guid,
+                                         nmf_entry_t found)
 {
-    for (const entry_t *e = p->first; e; e = e->next)
-        if (!strcmp(e->name, name))
-            return e->prototype;
     entry_t *e = nmf_arena_alloc(&p->arena, sizeof(*e));
-    const char *kept = e ? keep(p, name) : NULL;
-    if (!kept) {
+    if (!e || (name && !(name = keep(p, name)))) {
         p->failed = true;
         return NULL;
     }
-    nmf_entry_t found = p->catalog.find(p->catalog.user, name);
-    e->name = kept;
+    *e = (entry_t){.next = p->first, .name = name, .guid = guid};
     e->prototype = found ? read(p, found) : NULL;
     p->failed |= found && !e->prototype;
-    e->next = p->first;
     p->first = e;
     return e->prototype;
+}
+
+const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *p, const char *name)
+{
+    for (const entry_t *e = p->first; e; e = e->next)
+        if (e->name && !strcmp(e->name, name))
+            return e->prototype;
+    return kept_entry(p, name, (nmf_guid_t){0}, p->catalog.find(p->catalog.user, name));
+}
+
+bool nmf_prototypes_can_lookup(const nmf_prototypes_t *p)
+{
+    return p->catalog.size >= offsetof(nmf_catalog_t, lookup) + sizeof(p->catalog.lookup) &&
+           p->catalog.lookup;
+}
+
+const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *p, nmf_guid_t guid)
+{
+    if (!nmf_prototypes_can_lookup(p))
+        return NULL;
+    for (const entry_t *e = p->first; e; e = e->next)
+        if (!e->name && nmf_guid_equal(e->guid, guid))
+            return e->prototype;
+    return kept_entry(p, NULL, guid, p->catalog.lookup(p->catalog.user, guid));
 }
 
 bool nmf_type_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)

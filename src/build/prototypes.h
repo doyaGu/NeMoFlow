@@ -44,6 +44,11 @@ void nmf_prototypes_release(nmf_prototypes_t *);
 /* The prototype of this name, read on first use; NULL when the catalog has
  * none or more than one, or when reading it failed. */
 const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *, const char *name);
+/* Whether the catalog can name a prototype by its guid. */
+bool nmf_prototypes_can_lookup(const nmf_prototypes_t *);
+/* The prototype of this guid, read on first use; NULL when the catalog has
+ * none or cannot say, or when reading it failed. */
+const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *, nmf_guid_t guid);
 
 /* The parameter type a name of the language or of the catalog stands for. */
 bool nmf_type_named(const nmf_catalog_t *, const char *name, nmf_guid_t *out);

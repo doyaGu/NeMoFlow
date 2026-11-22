@@ -276,6 +276,14 @@ static nmf_entry_t fake_find(void *user, const char *name)
         }
     return matches == 1 ? found : 0;
 }
+static nmf_entry_t fake_lookup(void *user, nmf_guid_t guid)
+{
+    (void)user;
+    for (size_t i = 0; i < FAKE_BLOCKS; i++)
+        if (nmf_guid_equal(fake_blocks[i].guid, guid))
+            return i + 1;
+    return 0;
+}
 static int fake_describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
 {
     const fake_block_t *p = &fake_blocks[entry - 1];
@@ -364,7 +372,8 @@ static nmf_catalog_t fake_table(fake_host_t *host)
                            .type_name = fake_type_name,
                            .class_type = fake_class_type,
                            .type_info = fake_type_info,
-                           .compatible = fake_compatible};
+                           .compatible = fake_compatible,
+                           .lookup = fake_lookup};
 }
 
 /* The declared blocks as a catalog; the parameter types are the table's. */

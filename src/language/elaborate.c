@@ -880,8 +880,18 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     bool host = nmf_text_is(scope, "virtools");
     const nmf_block_t *block = host ? NULL : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
     bool body = block && !block->info.external;
-    const void *native =
-        !scope.size || host || (block && !body) ? native_named(e, leaf.text) : NULL;
+    const void *native = NULL;
+    if (block && !body && e->catalog && e->catalog->declared) {
+        /* An extern block is the host's prototype of its guid, which has to
+         * be what it declares. */
+        const char *why = NULL;
+        if (!(native = e->catalog->declared(e->catalog->user, block, &why))) {
+            fail(e, leaf.span, "Block '%s' is not the host's prototype of its guid: %s",
+                 block->info.name, why ? why : "it could not be read");
+            return;
+        }
+    } else if (!scope.size || host || (block && !body))
+        native = native_named(e, leaf.text);
     if (body && native && !scope.size) {
         fail(e, leaf.span, "'%s' is both a block and a native prototype; write file.%s or "
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);

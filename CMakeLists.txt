@@ -112,6 +112,7 @@ add_library(nmf_build STATIC
     src/build/emit.c
     src/build/script.c
     src/build/catalog.c
+    src/build/contract.c
 )
 add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)

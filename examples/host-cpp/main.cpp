@@ -31,6 +31,12 @@ nmf_entry_t find(void *, const char *name)
     return std::strcmp(name, "Nop") == 0 ? 1 : 0;
 }
 
+// An extern block names the prototype it declares by its guid.
+nmf_entry_t lookup(void *, nmf_guid_t guid)
+{
+    return guid.d1 == nop_guid.d1 && guid.d2 == nop_guid.d2 ? 1 : 0;
+}
+
 int describe(void *, nmf_entry_t entry, nmf_prototype_info_t *out)
 {
     if (entry != 1)
@@ -242,8 +248,8 @@ int main(int argc, char **argv)
     nmf_diagnostic_t d;
 
     // Build the script in the host.
-    nmf_catalog_t catalog = {sizeof catalog, nullptr, find, describe, slot,
-                             type, type_name, class_type, type_info, compatible};
+    nmf_catalog_t catalog = {sizeof catalog, nullptr, find,       describe,   slot,  type,
+                             type_name,      class_type, type_info, compatible, lookup};
     Log log;
     nmf_builder_t builder = {sizeof builder, &log, graph, node, pulse, parameter, store,
                              link, unlink, connect, object, message};

@@ -1,12 +1,13 @@
 /* A program as a catalog: the extern blocks it declares are the prototypes,
  * and a host's catalog gives the parameter types they are written with. */
-#include "nmf/build.h"
+#include "catalog.h"
 
 #include "prototypes.h"
 #include "values.h"
 #include "../model/common.h"
 #include "../model/set.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,7 +31,7 @@ struct nmf_build_catalog {
     listed_t *listed;
     size_t count;
     named_t *names;
-    nmf_set_t by_name;
+    nmf_set_t by_name, by_guid;
 };
 
 static bool same_name(const void *a, const void *b)
@@ -56,6 +57,13 @@ static nmf_entry_t find(void *user, const char *name)
     const named_t key = {.name = name};
     const named_t *n = nmf_set_find(&c->by_name, nmf_hash_string(name), &key);
     return n && n->count == 1 ? n->entry : 0;
+}
+static nmf_entry_t lookup(void *user, nmf_guid_t guid)
+{
+    const nmf_build_catalog_t *c = user;
+    listed_t key = {.info.guid = guid};
+    const listed_t *e = nmf_set_find(&c->by_guid, nmf_hash_guid(guid), &key);
+    return e ? (nmf_entry_t)(e - c->listed) + 1 : 0;
 }
 static int describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
 {
@@ -204,8 +212,20 @@ static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_
 
 /* ---- Making one --------------------------------------------------------- */
 
-nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
-                                      nmf_build_catalog_t **out, nmf_diagnostic_t *d)
+static const nmf_block_t *program_block(const void *blocks, size_t index)
+{
+    return nmf_program_block(blocks, index);
+}
+static const nmf_block_t *listed_block(const void *blocks, size_t index)
+{
+    return ((const nmf_block_t *const *)blocks)[index];
+}
+
+/* A catalog of the extern blocks among `total`, each found by `block`. */
+static nmf_status_t create(const void *blocks, size_t total,
+                           const nmf_block_t *(*block)(const void *, size_t),
+                           const nmf_catalog_t *types, nmf_build_catalog_t **out,
+                           nmf_diagnostic_t *d)
 {
     nmf_diagnostic_t local = {0};
     if (!d)
@@ -213,12 +233,14 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
     *d = (nmf_diagnostic_t){0};
     if (out)
         *out = NULL;
-    if (!program || !out || !types || types->size < sizeof(*types) || !types->type ||
-        !types->type_name || !types->class_type || !types->type_info || !types->compatible)
+    /* The types are asked for by every call before `lookup`. */
+    if (!blocks || !out || !types ||
+        types->size < offsetof(nmf_catalog_t, compatible) + sizeof(types->compatible) ||
+        !types->type || !types->type_name || !types->class_type || !types->type_info ||
+        !types->compatible)
         return nmf_core_error(d, NMF_INVALID_ARGUMENT,
                               "E_FLOW_NATIVE: expected a program and a catalog of parameter types");
     nmf_build_catalog_t *c = calloc(1, sizeof(*c));
-    size_t total = nmf_program_block_count(program);
     if (c) {
         c->listed = calloc(total + 1, sizeof(*c->listed));
         c->names = calloc(total + 1, sizeof(*c->names));
@@ -227,8 +249,9 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
         nmf_build_catalog_destroy(c);
         return nmf_core_error(d, NMF_OUT_OF_MEMORY, "E_FLOW_NATIVE: allocation failed");
     }
-    c->types = *types;
+    memcpy(&c->types, types, types->size < sizeof(*types) ? types->size : sizeof(*types));
     c->by_name.same = same_name;
+    c->by_guid.same = same_guid;
     c->table = (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
                                .user = c,
                                .find = find,
@@ -238,19 +261,19 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
                                .type_name = type_name,
                                .class_type = class_type,
                                .type_info = type_info,
-                               .compatible = compatible};
-    nmf_set_t guids = {.same = same_guid};
+                               .compatible = compatible,
+                               .lookup = lookup};
     nmf_status_t status = NMF_OK;
     size_t name_count = 0;
     for (size_t i = 0; i < total && status == NMF_OK; i++) {
         listed_t *e = &c->listed[c->count];
-        e->block = nmf_program_block(program, i);
+        e->block = block(blocks, i);
         nmf_block_describe(e->block, &e->info);
         if (!e->info.external)
             continue;
         /* Extern blocks of one guid are one prototype; analysis made sure
          * they say the same. */
-        const listed_t *there = nmf_set_add(&guids, nmf_hash_guid(e->info.guid), e);
+        const listed_t *there = nmf_set_add(&c->by_guid, nmf_hash_guid(e->info.guid), e);
         if (!there) {
             status = NMF_OUT_OF_MEMORY;
             break;
@@ -271,7 +294,6 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
         if (status == NMF_OK)
             status = resolve(c, e, d);
     }
-    nmf_set_release(&guids);
     if (status != NMF_OK) {
         nmf_build_catalog_destroy(c);
         if (status == NMF_OUT_OF_MEMORY && !d->detail[0])
@@ -281,6 +303,20 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
     }
     *out = c;
     return NMF_OK;
+}
+
+nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
+                                      nmf_build_catalog_t **out, nmf_diagnostic_t *d)
+{
+    return create(program, program ? nmf_program_block_count(program) : 0, program_block, types,
+                  out, d);
+}
+
+nmf_status_t nmf_build_catalog_blocks(const nmf_block_t *const *blocks, size_t count,
+                                      const nmf_catalog_t *types, nmf_build_catalog_t **out,
+                                      nmf_diagnostic_t *d)
+{
+    return create(blocks, count, listed_block, types, out, d);
 }
 
 const nmf_catalog_t *nmf_build_catalog_table(const nmf_build_catalog_t *c)
@@ -296,6 +332,7 @@ void nmf_build_catalog_destroy(nmf_build_catalog_t *c)
         for (size_t kind = 0; kind < NMF_SLOT_KINDS; kind++)
             free(c->listed[i].types[kind]);
     nmf_set_release(&c->by_name);
+    nmf_set_release(&c->by_guid);
     free(c->listed);
     free(c->names);
     free(c);

@@ -118,6 +118,10 @@ typedef struct nmf_catalog {
     /* Whether parameters of two types may be connected: the same type, or
      * one derived from the other. */
     bool (*compatible)(void *user, nmf_guid_t a, nmf_guid_t b);
+    /* The prototype of this guid; zero for none. An `extern block` names the
+     * prototype it declares by its guid. Last, so that a host built before
+     * it is told apart by `size`. */
+    nmf_entry_t (*lookup)(void *user, nmf_guid_t guid);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

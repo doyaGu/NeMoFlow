@@ -846,15 +846,15 @@ static void test_catalog(void)
                  "the compatible class 'Wave Sound' is not the type of its class, 'Buffer'"));
     nmf_program_destroy(program);
 
-    /* A node of an extern block is the host's prototype of that name. */
+    /* A node of an extern block is the host's prototype of its guid. */
     static const char missing[] =
         "@[guid: guid\"4E4D4601-00000009\", version: 1] extern block Missing { in In; }\n"
         "script S on none { in In; node m: Missing; connect In -> m.in[0]; }\n";
     const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
     nmf_script_t built;
     CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "'Missing' is declared as an extern block, but the host has no "
-                           "prototype of that name") &&
+          strstr(d.detail, "Block 'Missing' is not the host's prototype of its guid: the host "
+                           "has no prototype of guid 4E4D4601-00000009") &&
           !host.log.size);
     /* With the prototype there, the declaration takes nothing away. */
     static const char present[] =
@@ -864,6 +864,106 @@ static void test_catalog(void)
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
     fake_host_release(&host);
+
+    /* Every part of an extern block's contract is checked against the host's
+     * prototype of its guid, before anything is built: each change of the
+     * host's Get Sound Spectrum below is the first difference reported. */
+    static const char spectrum[] =
+        "@[guid: guid\"47082A75-112B7C1B\", version: 0x00010000]\n"
+        "extern block \"Get Sound Spectrum\" {\n"
+        "    in In; out Out;\n"
+        "    pin \"Start Frequency\": Integer = 0; pin \"End Frequency\": Integer = 0;\n"
+        "    pout Band: Percentage;\n"
+        "    setting \"Band Count\": Integer = 1; local Tick: Integer = 0;\n"
+        "    local Spectrum: Buffer;\n"
+        "    target Target: \"Wave Sound\";\n"
+        "}\n"
+        "script S on none { in In; node s: \"Get Sound Spectrum\"; connect In -> s.in[0]; }\n";
+    static const struct {
+        const char *from, *to, *reported;
+    } changes[] = {
+        {"\"Get Sound Spectrum\"", "Spectrum",
+         "its name: declared 'Spectrum', the host's is 'Get Sound Spectrum'"},
+        {"version: 0x00010000]", "version: 0x00010001]",
+         "its version: declared 0x00010001, the host's is 0x00010000"},
+        {"version: 0x00010000]", "version: 0x00010000, variable: [\"pin\"]]", "its behavior flags"},
+        {"target Target: \"Wave Sound\";", "target Target: \"Behavioral Object\";",
+         "its compatible class: declared Behavioral Object, the host's is Wave Sound"},
+        {"in In; out Out;", "in Go; out Out;", "input pulse 0: declared 'Go', the host's is 'In'"},
+        {"in In; out Out;", "in In; in Again; out Out;", "its input pulses: 2 declared"},
+        {"in In; out Out;", "in In; out Done;", "output pulse 0: declared 'Done'"},
+        {"pin \"Start Frequency\": Integer", "pin Start: Integer",
+         "pin slot 0: declared 'Start', the host's is 'Start Frequency'"},
+        {"pin \"End Frequency\": Integer = 0;", "pin \"End Frequency\": Float = 0;",
+         "the type of pin slot 'End Frequency': declared Float, the host's is Integer"},
+        {"pin \"Start Frequency\": Integer = 0;", "pin \"Start Frequency\": Integer = 5;",
+         "the default of pin slot 'Start Frequency'"},
+        {"pin \"Start Frequency\": Integer = 0;", "pin \"Start Frequency\": Integer;",
+         "the default of pin slot 'Start Frequency': declared none, the host's has one"},
+        {"pout Band: Percentage;", "pout Band: Integer;", "the type of pout slot 'Band'"},
+        {"pout Band: Percentage;", "", "its pout slots: 0 declared, the host's has 1"},
+        {"local Tick: Integer = 0;", "local Tick: Integer = 3;",
+         "the default of local slot 'Tick'"},
+        {"local Spectrum: Buffer;", "local Spectrum: Buffer; local Extra: Integer;",
+         "its local slots: 3 declared, the host's has 2"},
+        {"setting \"Band Count\": Integer = 1;", "setting \"Band Count\": Integer = 2;",
+         "the default of setting slot 'Band Count'"},
+        {"setting \"Band Count\": Integer = 1; local Tick: Integer = 0;",
+         "local Tick: Integer = 0; setting \"Band Count\": Integer = 1;",
+         "the order of its locals and settings at 0"},
+        {"guid\"47082A75-112B7C1B\"", "guid\"47082A75-112B7C1C\"",
+         "the host has no prototype of guid 47082A75-112B7C1C"},
+    };
+    const nmf_source_t exact = {"main.nmf", spectrum, sizeof(spectrum) - 1};
+    CHECK(script(&host, &exact, 1, NULL, NULL, &built, &d) != NMF_INVALID_SOURCE ||
+          !strstr(d.detail, "is not the host's prototype"));
+    fake_host_release(&host);
+    for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); i++) {
+        /* Every place it is written, so that a renamed block is still used. */
+        nmf_buffer_t changed = {0};
+        const char *rest = spectrum;
+        CHECK(strstr(rest, changes[i].from));
+        for (const char *at; (at = strstr(rest, changes[i].from));
+             rest = at + strlen(changes[i].from)) {
+            nmf_append(&changed, rest, (size_t)(at - rest));
+            nmf_append(&changed, changes[i].to, strlen(changes[i].to));
+        }
+        nmf_append(&changed, rest, strlen(rest));
+        CHECK(!changed.failed);
+        const nmf_source_t source = {"main.nmf", changed.data, changed.size};
+        nmf_status_t status = script(&host, &source, 1, NULL, NULL, &built, &d);
+        if (status != NMF_INVALID_SOURCE || !strstr(d.detail, changes[i].reported))
+            fprintf(stderr, "change %zu: %s\n", i, d.detail);
+        CHECK(status == NMF_INVALID_SOURCE && strstr(d.detail, "Block '") &&
+              strstr(d.detail, "is not the host's prototype of its guid") &&
+              strstr(d.detail, changes[i].reported) && !host.log.size);
+        free(changed.data);
+        fake_host_release(&host);
+    }
+    /* Two prototypes of one source, each by its own guid; and a host that
+     * is itself a program's catalog, which names prototypes by guid too. */
+    static const char counted[] =
+        "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
+        "extern block Nop { in In; out Out; }\n"
+        "@[guid: guid\"998F000F-F000F899\", version: 0x00020000]\n"
+        "extern block Counter {\n"
+        "    in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
+        "    pin Count: Integer = 10; pin \"Start Index\": Integer = 0; pin Step: Integer = 1;\n"
+        "    pout Value: Integer;\n"
+        "}\n"
+        "script S on none { in In; node n: Nop; node c: Counter;\n"
+        "  connect In -> n.in[0]; connect n.out[0] -> c.in[0]; }\n";
+    const nmf_source_t both = {"main.nmf", counted, sizeof(counted) - 1};
+    const bool asked = fake_declared;
+    for (int declared = 0; declared < 2; declared++) {
+        fake_declared = declared;
+        nmf_status_t status = script(&host, &both, 1, NULL, NULL, &built, &d);
+        if (status != NMF_OK)
+            fprintf(stderr, "two prototypes: %s\n", d.detail);
+        CHECK(status == NMF_OK && built.graph);
+        fake_host_release(&host);
+    }
+    fake_declared = asked;
 
     /* A block with a body whose name a host prototype also has is ambiguous. */
     static const char twin_name[] =

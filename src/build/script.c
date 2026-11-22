@@ -1,14 +1,31 @@
 /* A script of its own, from sources to the objects of a host. */
 #include "script.h"
 
+#include "contract.h"
 #include "lower.h"
 #include "ports.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+/* What elaboration asks of the host's catalog. */
+typedef struct asking {
+    nmf_prototypes_t prototypes;
+    nmf_buffer_t why; /* The last difference found. */
+} asking_t;
 
 static const void *find_native(void *user, const char *name)
 {
-    return nmf_prototypes_find(user, name);
+    return nmf_prototypes_find(&((asking_t *)user)->prototypes, name);
+}
+static const void *declared_native(void *user, const nmf_block_t *block, const char **why)
+{
+    asking_t *a = user;
+    a->why.size = 0;
+    const nmf_prototype_t *found = nmf_contract_prototype(&a->prototypes, block, &a->why);
+    nmf_append(&a->why, "", 1);
+    *why = a->why.failed ? NULL : a->why.data;
+    return found;
 }
 
 static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *arena,
@@ -36,9 +53,10 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
                               nmf_ast_t **out, nmf_diagnostic_t *d)
 {
     /* A node keeps the prototype it names until its ports are written out below. */
-    nmf_prototypes_t prototypes;
-    nmf_prototypes_init(&prototypes, host);
-    const nmf_frontend_catalog_t catalog = {.user = &prototypes, .find = find_native};
+    asking_t asking = {0};
+    nmf_prototypes_init(&asking.prototypes, host);
+    const nmf_frontend_catalog_t catalog = {
+        .user = &asking, .find = find_native, .declared = declared_native};
     nmf_diagnostics_t diagnostics = {0};
     nmf_status_t status = NMF_OK;
     *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);
@@ -49,7 +67,8 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
     for (size_t i = 0; status == NMF_OK && i < (*out)->root_count; i++)
         if (nmf_ast_root_children((*out)->roots[i], &items))
             status = explicit_bodies(host, &(*out)->arena, items, d);
-    nmf_prototypes_release(&prototypes);
+    nmf_prototypes_release(&asking.prototypes);
+    free(asking.why.data);
     if (status != NMF_OK) {
         nmf_ast_destroy(*out);
         *out = NULL;

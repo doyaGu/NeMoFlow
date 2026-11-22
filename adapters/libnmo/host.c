@@ -43,6 +43,11 @@ static nmf_entry_t find(void *user, const char *name)
     nmo_behavior_registry_foreach(nmo_context_get_bb_registry(user), visit, &v);
     return v.count == 1 ? (nmf_entry_t)(uintptr_t)v.found : 0;
 }
+static nmf_entry_t lookup(void *user, nmf_guid_t g)
+{
+    return (nmf_entry_t)(uintptr_t)nmo_behavior_registry_find(nmo_context_get_bb_registry(user),
+                                                              guid(g));
+}
 static const nmo_behavior_proto_t *prototype(nmf_entry_t entry)
 {
     return (const nmo_behavior_proto_t *)(uintptr_t)entry;
@@ -175,7 +180,8 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .type_name = type_name,
                            .class_type = class_type,
                            .type_info = type_info,
-                           .compatible = compatible};
+                           .compatible = compatible,
+                           .lookup = lookup};
 }
 
 /* ---- Objects ----------------------------------------------------------- */

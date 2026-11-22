@@ -35,10 +35,15 @@ typedef nmf_status_t (*nmf_read_source_fn)(void *, const char *, size_t, nmf_buf
                                                   nmf_diagnostic_t *);
 
 /* How elaboration asks whether a name is a native prototype. What `find`
- * returns is kept on the node for whoever supplies its ports. */
+ * returns is kept on the node for whoever supplies its ports. `declared`
+ * gives the prototype an extern block declares: the host's of its guid,
+ * which has to be what the declaration says; NULL otherwise, with the first
+ * difference in `why` (borrowed until the next call). */
+typedef struct nmf_block nmf_block_t;
 typedef struct nmf_frontend_catalog {
     void *user;
     const void *(*find)(void *, const char *);
+    const void *(*declared)(void *, const nmf_block_t *, const char **why);
 } nmf_frontend_catalog_t;
 
 /* Parse the entry file into unit 0. */
