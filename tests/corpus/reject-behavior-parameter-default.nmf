@@ -1,0 +1,7 @@
+// The default of a slot a behavior reads is a literal of its type.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    pin Count: int = true;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { if Count == 1 { emit Done; } }
+}

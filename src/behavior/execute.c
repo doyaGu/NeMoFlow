@@ -3,7 +3,7 @@
 
 #include <math.h>
 
-/* The words of an operand. False for a time input that is not finite. */
+/* The words of an operand. False for a time parameter that is not finite. */
 static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t out[3])
 {
     size_t size = nmf_type_width(o->type) * sizeof(*out);
@@ -20,9 +20,9 @@ static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t ou
     case NMF_OPERAND_REGISTER:
         memcpy(out, in->registers[o->index], size);
         return true;
-    case NMF_OPERAND_TIME_INPUT:
-        out[0] = nmf_world_time_input_bits(in->world, o->index);
-        return isfinite(nmf_word_float(out[0]));
+    case NMF_OPERAND_PARAMETER:
+        out[0] = nmf_world_parameter_word(in->world, o->index);
+        return o->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     }
     return false;
 }

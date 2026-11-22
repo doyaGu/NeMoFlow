@@ -35,6 +35,13 @@ typedef struct nmf_blocks {
 bool nmf_blocks_declare(nmf_static_t *, nmf_static_scope_t *globals, const nmf_sources_t *,
                         nmf_blocks_t *out);
 
+/* An inline instance of a block with identity is a graph that keeps the
+ * identity in a local of its own (§3.10.6): a string, the guid and the
+ * version, "4E4D4601-00000001 1". */
+#define NMF_BLOCK_IDENTITY_LOCAL "$flow.block"
+void nmf_block_identity_write(nmf_buffer_t *, nmf_guid_t guid, uint32_t version);
+bool nmf_block_identity_read(const char *text, nmf_guid_t *guid, uint32_t *version);
+
 /* The block a node's type names from `scope` (nmf_scopes_resolve); NULL for
  * none. */
 const nmf_block_t *nmf_blocks_resolve(const nmf_blocks_t *, size_t scope, nmf_ast_type_name_t type);

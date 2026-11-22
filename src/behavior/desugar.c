@@ -60,12 +60,13 @@ static nmf_operand_t number(int32_t n)
 }
 
 /* A value that needs no steps: a literal, or something that cannot change
- * between the place it is written and the step that uses it. A time input is
- * not one, because reading it can fail. */
+ * between the place it is written and the step that uses it. A parameter of
+ * type time is not one, because reading it can fail. */
 static bool atom(const nmf_value_t *v)
 {
     return v->form == NMF_FORM_LITERAL || v->form == NMF_FORM_REGISTER ||
-           v->form == NMF_FORM_LOCAL;
+           v->form == NMF_FORM_LOCAL ||
+           (v->form == NMF_FORM_PARAMETER && v->type != NMF_TYPE_TIME);
 }
 /* The operand that reads a leaf where it lives. */
 static nmf_operand_t leaf(const nmf_value_t *v)
@@ -77,7 +78,7 @@ static nmf_operand_t leaf(const nmf_value_t *v)
     } else
         o.kind = v->form == NMF_FORM_REGISTER ? NMF_OPERAND_REGISTER
                  : v->form == NMF_FORM_LOCAL  ? NMF_OPERAND_CELL
-                                               : NMF_OPERAND_TIME_INPUT;
+                                               : NMF_OPERAND_PARAMETER;
     return o;
 }
 /* Where a value will be found once it is evaluated. */
@@ -151,7 +152,7 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_LITERAL:
     case NMF_FORM_REGISTER:
     case NMF_FORM_LOCAL:
-    case NMF_FORM_TIME_INPUT:
+    case NMF_FORM_PARAMETER:
         return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(v), none, next);
     case NMF_FORM_POSITION: {
         nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = v->span, .next = next};

@@ -388,10 +388,14 @@ typedef struct nmf_ast_parameter {
     nmf_ast_expr_t *fallback; /* Optional default. */
 } nmf_ast_parameter_t;
 
+/* An item of an anchored script: a raw record of one object, or a node that
+ * stands for every object of an inline instance of a block with identity
+ * (§3.10.14 B4), named by its graph's name. */
 typedef struct nmf_ast_record {
-    nmf_ast_name_t object; /* self, behavior, io, parameter, operation or link */
-    nmf_ast_name_t symbol; /* "self" for the script's own record. */
-    nmf_ast_value_t *data; /* Always a record. */
+    nmf_ast_name_t object; /* self, behavior, io, parameter, operation, link or node */
+    nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
+    nmf_ast_value_t *data; /* A raw record's: always a record. */
+    nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
 } nmf_ast_record_t;
 
 /* A member of a type: of an enum or flags, a name and its integer; of a
@@ -487,6 +491,7 @@ void nmf_ast_write_root(nmf_buffer_t *out, const nmf_ast_root_t *root);
 
 /* Whether two values or expressions say the same thing; see compare.c. */
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);
+bool nmf_ast_type_name_equal(nmf_ast_type_name_t, nmf_ast_type_name_t);
 bool nmf_ast_expr_equal(const nmf_ast_expr_t *, const nmf_ast_expr_t *);
 /* The value of a record's field, or NULL. */
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);

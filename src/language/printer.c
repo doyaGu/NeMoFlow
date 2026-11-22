@@ -699,6 +699,14 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         text(b, " {\n");
         for (size_t i = 0; i < r->as.script.record_count; i++) {
             const nmf_ast_record_t *record = &r->as.script.records[i];
+            if (!record->data) {
+                text(b, "    node ");
+                name(b, record->symbol);
+                text(b, ": ");
+                type_name(b, record->type);
+                text(b, ";\n");
+                continue;
+            }
             text(b, "    raw ");
             raw(b, record->object);
             if (record->object.text.size != 4 || memcmp(record->object.text.data, "self", 4)) {

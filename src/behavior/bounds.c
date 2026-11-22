@@ -76,7 +76,8 @@ nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
         return x->type == NMF_TYPE_BOOL ? any_bool : any_int;
     case NMF_FORM_LOCAL:
         return x->bounds; /* Set from the capture by the checker. */
-    case NMF_FORM_TIME_INPUT:
+    case NMF_FORM_PARAMETER:
+        return x->type == NMF_TYPE_BOOL ? any_bool : any_int;
     case NMF_FORM_POSITION:
         return any_int;
     case NMF_FORM_UNARY: {

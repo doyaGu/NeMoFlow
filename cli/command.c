@@ -262,7 +262,9 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
         if (status == NMO_OK)
             status = nmf_file_sha256(input, sha);
         if (status == NMO_OK)
-            status = nmf_libnmo_decompile(workspace, sha, &source, &source_size, &report);
+            status = nmf_libnmo_decompile(workspace, sha, options.libraries, request->imports,
+                                          request->import_count, &source, &source_size,
+                                          &report);
         if (status == NMO_OK && output) {
             status = write_source(output, source, source_size);
             report.artifact_written = status == NMO_OK;

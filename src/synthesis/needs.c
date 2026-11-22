@@ -91,8 +91,11 @@ nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
     ok = reachable && stack && nmf_steps_fold(steps) == NMF_OK;
     if (ok) {
         /* What a graph has no place for: values that are not scalars, arrays,
-         * entities, private instances, time inputs and the wall clock. */
-        out->supported = nmf_native_reach(steps, reachable, stack) && !b->time_input_count &&
+         * entities, private instances, time parameters and the wall clock. */
+        bool timed_parameter = false;
+        for (size_t i = 0; i < b->parameter_count; i++)
+            timed_parameter |= b->parameters[i].type == NMF_TYPE_TIME;
+        out->supported = nmf_native_reach(steps, reachable, stack) && !timed_parameter &&
                          !b->column_count && !b->instance_count && !b->entity_count;
         for (size_t i = 0; i < steps->count; i++)
             if (reachable[i])

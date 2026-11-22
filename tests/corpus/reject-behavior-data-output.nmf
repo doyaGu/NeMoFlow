@@ -1,0 +1,7 @@
+// A behavior writes no data outputs.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    pout Level: int;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { emit Done; }
+}

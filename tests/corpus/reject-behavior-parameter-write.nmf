@@ -1,0 +1,7 @@
+// A behavior reads the slots of its graph and does not write them.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    pin Open: bool = true;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { Open = false; emit Done; }
+}

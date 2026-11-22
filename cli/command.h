@@ -19,6 +19,10 @@ typedef struct nmf_cli_request {
     nmf_cli_action_t action;
     const char *input, *base, *output;
     nmf_compile_options_t options;
+    /* The libraries a decompile writes the instances of their blocks with
+     * identity from, as nodes. */
+    const char *const *imports;
+    size_t import_count;
     bool json, create_new;
 } nmf_cli_request_t;
 

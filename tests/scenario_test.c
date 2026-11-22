@@ -12,7 +12,7 @@
  *   array ARRAY gone|back
  *   entity NAME X Y Z            place an entity
  *   entity NAME gone|back
- *   input NAME MILLISECONDS      set a time input
+ *   input NAME VALUE             set a parameter (a time in milliseconds)
  *   wall NANOSECONDS             set the monotonic clock
  *   wall unavailable
  *   send "MESSAGE" [to OBJECT]   deliver a message; default target is the owner
@@ -163,7 +163,7 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
                     (n == 3 &&
                      nmf_world_entity(world, w[1], !strcmp(w[2], "back"), NULL) == NMF_OK));
         } else if (!strcmp(w[0], "input")) {
-            REQUIRE(n == 3 && nmf_world_time_input(world, w[1], strtof(w[2], NULL)) == NMF_OK);
+            REQUIRE(n == 3 && nmf_world_parameter(world, w[1], strtod(w[2], NULL)) == NMF_OK);
         } else if (!strcmp(w[0], "wall")) {
             REQUIRE(n == 2);
             if (!strcmp(w[1], "unavailable"))

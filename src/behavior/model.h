@@ -26,7 +26,7 @@ typedef enum nmf_value_form {
     NMF_FORM_LITERAL,    /* `words` */
     NMF_FORM_REGISTER,   /* `index` into registers */
     NMF_FORM_LOCAL,      /* `index` is a local slot */
-    NMF_FORM_TIME_INPUT, /* `index` into time inputs */
+    NMF_FORM_PARAMETER,  /* `index` into parameters */
     NMF_FORM_POSITION,   /* world position of entity `index` */
     NMF_FORM_UNARY,
     NMF_FORM_BINARY,
@@ -152,8 +152,19 @@ typedef struct nmf_register {
     nmf_span_t span;
     nmf_type_t type;
     int32_t initial[3];
-    const char *literal; /* A time input's default as a NeMoFlow literal. */
 } nmf_register_t;
+
+/* A slot of the behavior's graph that its handlers read and never write
+ * (§3.10.5): an input parameter, a local or a setting of type int, bool or
+ * time. The graph's other data slots are kept as they are written. */
+typedef struct nmf_parameter {
+    nmf_text_t name;
+    nmf_span_t span;
+    nmf_type_t type;
+    nmf_port_kind_t lane; /* NMF_PORT_IN, NMF_PORT_LOCAL or NMF_PORT_SETTING */
+    int32_t initial;
+    const char *literal; /* Its default as a NeMoFlow literal; NULL for none. */
+} nmf_parameter_t;
 
 typedef struct nmf_column {
     nmf_text_t array, column;
@@ -225,8 +236,10 @@ struct nmf_behavior {
     nmf_pulse_t *inputs, *outputs;
     size_t input_count, output_count;
     int start, stop; /* The lifecycle inputs, or -1. */
-    nmf_register_t *time_inputs, *registers;
-    size_t time_input_count, register_count;
+    nmf_parameter_t *parameters;
+    size_t parameter_count;
+    nmf_register_t *registers;
+    size_t register_count;
     nmf_column_t *columns;
     size_t column_count;
     nmf_instance_t *instances;

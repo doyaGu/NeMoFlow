@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=e272bd98ba32a396496236f0aceb1c8ab1fb1c97d4a02296e87237f990a3ec98 size=369
+[format]
+status=0
+text sha256=b5d838facdeb4a322a7aada52f791d78e1ea9cd22a75ca2bbaea6d4110c105a2 size=261
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A behavior's graph has no target
+[damage]
+cases=406 diagnostics sha256=43fb2acb3237ac664883603406f8170ff3e733a2ed873176561dc4f106b048e6 size=37439

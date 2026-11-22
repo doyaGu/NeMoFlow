@@ -14,7 +14,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf]\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]...\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -52,8 +52,12 @@ int main(int argc, char **argv)
      * tree's, so that a build that is not installed finds them too. */
     const char **directories = malloc(((size_t)argc + 2) * sizeof(*directories));
     size_t directory_count = 0;
-    if (!directories) {
+    const char **imports = malloc((size_t)argc * sizeof(*imports));
+    size_t import_count = 0;
+    if (!directories || !imports) {
         fprintf(stderr, "Error: out of memory\n");
+        free(directories);
+        free(imports);
         return NMF_CLI_INTERNAL;
     }
     bool positional_only = false;
@@ -63,6 +67,7 @@ int main(int argc, char **argv)
             /* `library` has words of its own after it. */
             if (!count && !strcmp(arg, "library")) {
                 free(directories);
+                free(imports);
                 return nmf_cli_library(argc - i, argv + i);
             }
             if (count == sizeof(pos) / sizeof(*pos))
@@ -73,6 +78,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(arg, "--help") || !strcmp(arg, "-h")) {
             usage(stdout);
             free(directories);
+            free(imports);
             return NMF_CLI_OK;
         } else if (!strcmp(arg, "--library")) {
             if (++i == argc)
@@ -80,6 +86,12 @@ int main(int argc, char **argv)
             directories[directory_count++] = argv[i];
         } else if (!strncmp(arg, "--library=", 10)) {
             directories[directory_count++] = arg + 10;
+        } else if (!strcmp(arg, "--import")) {
+            if (++i == argc)
+                goto invalid;
+            imports[import_count++] = argv[i];
+        } else if (!strncmp(arg, "--import=", 9)) {
+            imports[import_count++] = arg + 9;
         } else {
             bool matched = false;
             for (size_t j = 0; j < sizeof(strings) / sizeof(*strings); ++j) {
@@ -129,6 +141,7 @@ int main(int argc, char **argv)
         (request.output && !writes && !decompile) ||
         (request.options.dry_run && !writes && !recover) ||
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
+        (import_count && !decompile) ||
         (request.json && decompile && !request.output) ||
         (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
         (!writes && (request.options.map_input_path || request.options.map_output_path ||
@@ -150,23 +163,29 @@ int main(int argc, char **argv)
     if (nmf_library_path_create(directories, directory_count, &path, &made) != NMF_OK) {
         fprintf(stderr, "Error: %s\n", made.detail);
         free(directories);
+        free(imports);
         return NMF_CLI_INTERNAL;
     }
     free(directories);
     request.options.libraries = nmf_library_path_libraries(path);
+    request.imports = imports;
+    request.import_count = import_count;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     if (!ctx) {
         fprintf(stderr, "Error: could not initialize libnmo\n");
         nmf_library_path_destroy(path);
+        free(imports);
         return NMF_CLI_INTERNAL;
     }
     int result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
     nmf_library_path_destroy(path);
+    free(imports);
     return result;
 
 invalid:
     free(directories);
+    free(imports);
     usage(stderr);
     return NMF_CLI_USAGE;
 }

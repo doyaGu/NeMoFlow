@@ -16,7 +16,7 @@ typedef struct entity_state {
 
 struct nmf_world {
     const nmf_behavior_t *b;
-    int32_t *time_inputs;
+    int32_t *parameters;
     array_column_t *columns;
     entity_state_t *entities;
     struct {
@@ -41,15 +41,15 @@ nmf_status_t nmf_world_create(const nmf_behavior_t *b, nmf_world_t **out)
     if (!w)
         return NMF_OUT_OF_MEMORY;
     w->b = b;
-    w->time_inputs = calloc(b->time_input_count ? b->time_input_count : 1, sizeof(*w->time_inputs));
+    w->parameters = calloc(b->parameter_count ? b->parameter_count : 1, sizeof(*w->parameters));
     w->columns = calloc(b->column_count ? b->column_count : 1, sizeof(*w->columns));
     w->entities = calloc(b->entity_count ? b->entity_count : 1, sizeof(*w->entities));
-    if (!w->time_inputs || !w->columns || !w->entities) {
+    if (!w->parameters || !w->columns || !w->entities) {
         nmf_world_destroy(w);
         return NMF_OUT_OF_MEMORY;
     }
-    for (size_t i = 0; i < b->time_input_count; i++)
-        w->time_inputs[i] = b->time_inputs[i].initial[0];
+    for (size_t i = 0; i < b->parameter_count; i++)
+        w->parameters[i] = b->parameters[i].initial;
     *out = w;
     return NMF_OK;
 }
@@ -60,7 +60,7 @@ void nmf_world_destroy(nmf_world_t *w)
         return;
     for (size_t i = 0; w->columns && i < w->b->column_count; i++)
         free(w->columns[i].cells);
-    free(w->time_inputs);
+    free(w->parameters);
     free(w->columns);
     free(w->entities);
     free(w);
@@ -72,13 +72,25 @@ void nmf_world_wall_clock(nmf_world_t *w, bool available, uint64_t nanoseconds)
     w->wall.now = nanoseconds;
 }
 
-nmf_status_t nmf_world_time_input(nmf_world_t *w, const char *name, float milliseconds)
+nmf_status_t nmf_world_parameter(nmf_world_t *w, const char *name, double value)
 {
-    for (size_t i = 0; i < w->b->time_input_count; i++)
-        if (is(w->b->time_inputs[i].name, name)) {
-            memcpy(&w->time_inputs[i], &milliseconds, sizeof(milliseconds));
+    for (size_t i = 0; i < w->b->parameter_count; i++) {
+        const nmf_parameter_t *p = &w->b->parameters[i];
+        if (!is(p->name, name))
+            continue;
+        if (p->type == NMF_TYPE_TIME) {
+            float milliseconds = (float)value;
+            memcpy(&w->parameters[i], &milliseconds, sizeof(milliseconds));
             return NMF_OK;
         }
+        bool fits = p->type == NMF_TYPE_BOOL ? value == 0 || value == 1
+                                             : value >= INT32_MIN && value <= INT32_MAX &&
+                                                   value == (double)(int32_t)value;
+        if (!fits)
+            return NMF_INVALID_ARGUMENT;
+        w->parameters[i] = (int32_t)value;
+        return NMF_OK;
+    }
     return NMF_INVALID_ARGUMENT;
 }
 
@@ -147,9 +159,9 @@ bool nmf_world_sample_wall(nmf_world_t *w, uint64_t *nanoseconds)
     return true;
 }
 
-int32_t nmf_world_time_input_bits(const nmf_world_t *w, unsigned index)
+int32_t nmf_world_parameter_word(const nmf_world_t *w, unsigned index)
 {
-    return w->time_inputs[index];
+    return w->parameters[index];
 }
 
 nmf_cell_result_t nmf_world_read(const nmf_world_t *w, unsigned column, int32_t row,

@@ -347,8 +347,8 @@ static void test_refusals(void)
     CHECK(refused("script S on none { local a: Unknown = 0; }",
                   "unknown exact parameter type name"));
     CHECK(refused("script S on none { local a: int = true; }", "int32"));
-    CHECK(refused("script S on none { setting a: int = 0; }",
-                  "requires a native BB catalog slot"));
+    CHECK(refused("script S on none { target t: \"Behavioral Object\"; }",
+                  "a graph's target is not built yet"));
     CHECK(refused("script S on none { in a; out b; connect b -> a; }",
                   "unbound/ambiguous data endpoint"));
     CHECK(refused("script S on none { local a: int = 0; pin c: bool; connect a -> c; }",
@@ -740,6 +740,54 @@ static void test_script(void)
     /* The node written without a body has the ports of its prototype. */
     CHECK(calls(&host, "node #") == 1 && calls(&host, "pulse #") == 4 && out.objects == 8);
     fake_host_release(&host);
+
+    /* An inline instance of a block with identity is built as the graph
+     * written out by hand, with the identity in a local; so is a script that
+     * is one. */
+#define GATE_BODY                                                                                \
+    " in Start; in Stop; in Go; out Done; out Skipped;\n"                                        \
+    " pin Open: bool = true; setting Limit: int = 2;\n"                                          \
+    " lifecycle(start: Start, stop: Stop);\n"                                                    \
+    " reg mode: int = 0;\n"                                                                      \
+    " on go(Go) { if Open && mode == Limit { mode = 0; emit Done; }\n"                           \
+    "             else { mode = 2; emit Skipped; } }\n"
+#define GATE_WIRING                                                                              \
+    " connect Start -> g.in[0]; connect Stop -> g.in[1]; connect Go -> g.in[2];\n"               \
+    " connect g.out[0] -> Finished; connect g.out[1] -> Missed;\n"
+#define GATE_IDENTITY " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n"
+    static const char gate[] = "@[guid: guid\"4E4D4601-00000002\", version: 1]\n"
+                               "block Gate {\n" GATE_BODY "}\n";
+    static const char instance[] = "script Demo on none {\n"
+                                   " in Start; in Stop; in Go; out Finished; out Missed;\n"
+                                   " node g: Gate;\n" GATE_WIRING "}\n";
+    static const char by_hand[] = "script Demo on none {\n"
+                                  " in Start; in Stop; in Go; out Finished; out Missed;\n"
+                                  " graph g {\n" GATE_BODY GATE_IDENTITY " }\n" GATE_WIRING "}\n";
+    static const char root[] = "script Demo on none = Gate;\n";
+    static const char root_by_hand[] = "script Demo on none {\n" GATE_BODY GATE_IDENTITY "}\n";
+#undef GATE_BODY
+#undef GATE_WIRING
+#undef GATE_IDENTITY
+    const struct {
+        const char *made, *written;
+    } pairs[] = {{instance, by_hand}, {root, root_by_hand}};
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(*pairs); i++) {
+        nmf_buffer_t made = {0};
+        nmf_printf(&made, "%s%s", gate, pairs[i].made);
+        const nmf_source_t from_block[] = {{"main.nmf", made.data, made.size}};
+        const nmf_source_t written[] = {{"main.nmf", pairs[i].written, strlen(pairs[i].written)}};
+        fake_host_t other = {0};
+        nmf_script_t a, b;
+        CHECK(!made.failed && script(&host, from_block, 1, NULL, NULL, &a, &d) == NMF_OK);
+        CHECK(script(&other, written, 1, NULL, NULL, &b, &d) == NMF_OK);
+        CHECK(host.log.data && other.log.data && host.log.size == other.log.size &&
+              !memcmp(host.log.data, other.log.data, host.log.size));
+        CHECK(a.objects == b.objects && a.level == b.level && a.objects > 100);
+        CHECK(strstr(host.log.data, "$flow.block"));
+        free(made.data);
+        fake_host_release(&host);
+        fake_host_release(&other);
+    }
 
     /* What a host cannot or will not do. */
     host.fail_at = 3;

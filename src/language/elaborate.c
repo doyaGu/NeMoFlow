@@ -539,13 +539,33 @@ static nmf_static_scope_t *definition_site(const elaboration_t *e, const nmf_blo
             return a->env;
     return NULL;
 }
-/* A block with identity is a prototype, whose instances are built later. */
-static void not_built(elaboration_t *e, nmf_ast_name_t leaf)
+/* An inline instance of a block with identity keeps the identity in a local
+ * of its graph (§3.10.6), after the items the block's body makes. */
+static void keep_identity(elaboration_t *e, const nmf_block_t *block, nmf_span_t span,
+                          nmf_ast_items_t *items)
 {
-    nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, leaf.span,
-                        "'%s' is a block with identity; its instances are not built yet",
-                        leaf.text.data);
-    e->st.failed = true;
+    if (!block->info.identity)
+        return;
+    nmf_buffer_t text = {0};
+    nmf_block_identity_write(&text, block->info.guid, block->info.version);
+    nmf_text_t kept =
+        text.failed ? (nmf_text_t){0} : nmf_arena_text(e->st.arena, text.data, text.size);
+    free(text.data);
+    nmf_ast_item_t *local = new_item(e, NMF_ITEM_PORT, span);
+    nmf_ast_item_t **all = nmf_static_alloc(&e->st, (items->count + 1) * sizeof(*all));
+    if (!kept.data || !local || !all) {
+        nmf_static_out_of_memory(&e->st);
+        return;
+    }
+    local->as.port.lane = NMF_PORT_LOCAL;
+    local->as.port.name =
+        (nmf_ast_name_t){.text = literal(NMF_BLOCK_IDENTITY_LOCAL), .quoted = true, .span = span};
+    local->as.port.type.name = (nmf_ast_name_t){.text = literal("str"), .span = span};
+    local->as.port.value = (nmf_ast_expr_t *)nmf_static_make_string(&e->st, kept, span);
+    if (items->count)
+        memcpy(all, items->data, items->count * sizeof(*all));
+    all[items->count] = local;
+    *items = (nmf_ast_items_t){all, items->count + 1};
 }
 static const void *native_named(const elaboration_t *e, nmf_text_t name)
 {
@@ -929,17 +949,15 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);
         return;
     }
-    if (body && block->info.identity) {
-        not_built(e, leaf);
-        return;
-    }
     if (body) {
-        /* A block without identity: its instance is a graph. */
+        /* A block with a body: its instance is a graph (with identity,
+         * inline). */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
         if (graph && instantiate(e, env, v->as.node.arguments, v->span, block, depth,
                                  &graph->as.graph.items)) {
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
+            keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
             graph->origin = nmf_sources_text(e->sources, block->declaration->unit);
             append(e, output, graph);
@@ -1383,10 +1401,6 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
             fail(e, leaf.span, "'%s' is not a block that a script can instantiate", leaf.text.data);
             return NULL;
         }
-        if (definition->info.identity) {
-            not_built(e, leaf);
-            return NULL;
-        }
         out->kind = NMF_ROOT_SCRIPT;
         out->origin = nmf_sources_text(e->sources, definition->declaration->unit);
         out->as.script.type = (nmf_ast_type_name_t){0};
@@ -1394,6 +1408,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         if (!instantiate(e, globals, root->as.script.arguments, root->span, definition, 0,
                          &out->as.script.items))
             return NULL;
+        keep_identity(e, definition, root->span, &out->as.script.items);
     } else if (root->kind == NMF_ROOT_SCRIPT) {
         expand(e, globals, NULL, root->as.script.items, &body, (nmf_text_t){0}, 0, false);
         out->as.script.items = (nmf_ast_items_t){body.items, body.count};

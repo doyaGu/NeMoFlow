@@ -92,8 +92,9 @@ bool nmf_extern_type_member(const nmf_extern_type_t *type, size_t index, nmf_typ
 bool nmf_block_slot(const nmf_block_t *block, nmf_slot_kind_t kind, size_t index,
                     nmf_block_slot_t *out);
 /* A behavior's graph has an interface like a block's: its pulse ports and
- * its time inputs (a time input is an input of type "time" with its
- * default). False past the last slot of that kind. */
+ * the slots its handlers read, the input parameters, locals and settings of
+ * type int, bool or time, with their defaults. False past the last slot of
+ * that kind. */
 bool nmf_behavior_slot(const nmf_behavior_t *behavior, nmf_slot_kind_t kind, size_t index,
                        nmf_block_slot_t *out);
 

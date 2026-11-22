@@ -158,3 +158,13 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
     }
     return false;
 }
+
+bool nmf_ast_type_name_equal(nmf_ast_type_name_t a, nmf_ast_type_name_t b)
+{
+    if (a.count != b.count)
+        return false;
+    for (size_t i = 0; i < a.count; i++)
+        if (!same_text(a.segments[i].text, b.segments[i].text))
+            return false;
+    return true;
+}

@@ -32,9 +32,12 @@ nmf_ast_t *nmf_source_parse(const char *source, size_t size, nmf_report_t *repor
 nmf_ast_t *nmf_region_parse(const char *text, nmf_report_t *report);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
-/* The complete source a document decompiles to: one exact script per root. */
+/* The complete source a document decompiles to: one exact script per root,
+ * and each of `instances` (instances.h; NULL for none) written as a node of
+ * its block, imported from its library, in place of its objects' records. */
+struct nmf_block_instances;
 nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
-                              nmf_report_t *report);
+                            const struct nmf_block_instances *instances, nmf_report_t *report);
 typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE } nmf_edit_kind_t;
 struct nmf_structure;
 typedef struct nmf_plan {
@@ -54,14 +57,16 @@ typedef struct nmf_plan {
     nmf_region_report_t region;
 } nmf_plan_t;
 nmo_status_t nmf_plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
-                             nmf_plan_t *plan, nmf_report_t *report);
+                            const struct nmf_block_instances *instances, nmf_plan_t *plan,
+                            nmf_report_t *report);
 nmo_status_t nmf_plan_structure(nmo_workspace_t *, const char *, const nmf_ast_t *, nmf_plan_t *,
                                  nmf_report_t *);
 nmo_status_t nmf_region_fingerprint(nmo_workspace_t *, nmf_plan_t *);
 bool nmf_new_bridge_valid(nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_require_isolated_context(nmo_context_t *, nmf_report_t *);
 nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
-                                nmf_plan_t *plan, nmf_report_t *report);
+                               const struct nmf_block_instances *instances, nmf_plan_t *plan,
+                               nmf_report_t *report);
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *execution, nmf_plan_t *plan,
                              nmf_report_t *report);
 void nmf_plan_dispose(nmf_plan_t *plan);

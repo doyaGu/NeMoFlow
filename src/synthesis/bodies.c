@@ -18,7 +18,7 @@ static bool scalar(nmf_type_t type)
 static bool held(const nmf_operand_t *o)
 {
     return o->kind == NMF_OPERAND_NONE ||
-           (o->kind != NMF_OPERAND_TIME_INPUT && scalar(o->type));
+           ((o->kind != NMF_OPERAND_PARAMETER || o->type != NMF_TYPE_TIME) && scalar(o->type));
 }
 static bool comparison(nmf_compute_t compute)
 {
@@ -36,8 +36,9 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
     /* Folding computes whatever has only literals to read. What is left of
      * that kind is a computation that fails. */
     if (a->kind == NMF_OPERAND_LITERAL && b->kind != NMF_OPERAND_CELL &&
-        b->kind != NMF_OPERAND_REGISTER && c->kind != NMF_OPERAND_CELL &&
-        c->kind != NMF_OPERAND_REGISTER)
+        b->kind != NMF_OPERAND_REGISTER && b->kind != NMF_OPERAND_PARAMETER &&
+        c->kind != NMF_OPERAND_CELL && c->kind != NMF_OPERAND_REGISTER &&
+        c->kind != NMF_OPERAND_PARAMETER)
         return NMF_CAPTURE_FAILS;
     if (compute == NMF_COMPUTE_NOT)
         return NMF_CAPTURE_NOT;
@@ -195,6 +196,9 @@ const char *nmf_native_operand(nmf_native_t *n, const nmf_operand_t *o)
         return nmf_native_cell(n, o->index);
     case NMF_OPERAND_REGISTER:
         return n->registers[o->index];
+    case NMF_OPERAND_PARAMETER:
+        /* The graph's slot of that name, which the synthesized graph keeps. */
+        return n->b->parameters[o->index].name.data;
     default:
         n->failed = true; /* Checked before building. */
         return "";

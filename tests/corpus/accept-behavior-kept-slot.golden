@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=4f6b0d4c72a769c96f3e89737d8b7cea96570e6e33b957815dc4c2d3786f9cce size=370
+[format]
+status=0
+text sha256=77aec255af949bff827507cc1b35a8330939d6cb3b0e03f26972edb17ad7ac1c size=255
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior S inputs=3 outputs=1 registers=0 handlers=1 statements=1
+expanded sha256=77aec255af949bff827507cc1b35a8330939d6cb3b0e03f26972edb17ad7ac1c size=255
+[run]
+behavior S visits=11 faults=0 pulses=4 trace sha256=227bd7f0abc3c0e2404bed6a3b8e81e6a481d3ccc88cf7aee13200f55d2d367d size=249
+[lower]
+behavior S graph sha256=0d5cd0096c95ea43263f8716df26fdfe33ef190a713113fd7b31c9ccad3b32da size=9983
+[build]
+behavior S roles=116 wires=26 objects=116 calls sha256=3224cdaf76587a85b41fe6c9c7904b7e933126c4164529160121857a00a4fc11 size=5546
+[damage]
+cases=474 diagnostics sha256=796a2e3b4a588aed456b2fd7ce33af080c642b231af4729f2e02aca15f41cf9b size=43279

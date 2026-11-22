@@ -2,6 +2,10 @@ accept-behavior-beside
 accept-behavior-beside-any
 accept-behavior-beside-graph
 accept-behavior-beside-state
+accept-behavior-kept-slot
+accept-behavior-parameter-read
+accept-block-identity-gate
+accept-script-identity-gate
 activity-timer
 activity-timer-cancel
 activity-timer-carry

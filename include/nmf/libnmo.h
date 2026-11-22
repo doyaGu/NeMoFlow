@@ -153,10 +153,15 @@ typedef struct nmf_compile_options {
 } nmf_compile_options_t;
 const char *nmf_schedule_status_name(nmf_schedule_status_t status);
 const char *nmf_schedule_reason_name(nmf_schedule_reason_t reason);
-/** Owned text; free with nmf_free(). Exports all roots and raw records. */
+/** Owned text; free with nmf_free(). Exports all roots and raw records. A
+ * graph that is exactly an inline instance of a block with identity that one
+ * of the libraries `imports` names declares (found through `libraries`) is
+ * written `node name: Library.Block;` in place of its objects' records, with
+ * `import Library as Library;`. */
 nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *base_sha256,
-                                        char **out_source, size_t *out_size,
-                                        nmf_report_t *report);
+                                  const nmf_libraries_t *libraries, const char *const *imports,
+                                  size_t import_count, char **out_source, size_t *out_size,
+                                  nmf_report_t *report);
 /** Check exact assertions or the bounded Phase 1B edit subset. No writes.
  * For one known four-byte int/bool Local, only `buffer` may change in an
  * exported raw record; original/saved_state and all other fields assert
@@ -166,7 +171,8 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *base_s
  * endpoint/highlight data and all other layout entries are preserved; the
  * new graph/Nop use explicit fixed sizes and local coordinates. */
 nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *base_sha256,
-                                    const char *source, size_t size, nmf_report_t *report);
+                              const char *source, size_t size, const nmf_libraries_t *libraries,
+                              nmf_report_t *report);
 /** Canonical parse/print. Does not authorize unsupported syntax or edits. */
 nmo_status_t nmf_libnmo_format(const char *source, size_t size, char **out_source,
                                      size_t *out_size, nmf_report_t *report);

@@ -184,8 +184,8 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
          i = nmf_structure_named_next(s, i)) {
         const nmf_role_t *p = &s->roles[i];
         int at = -1;
-        if (!ref.lane &&
-            (p->kind == NMF_ROLE_LOCAL || p->kind == NMF_ROLE_PIN || p->kind == NMF_ROLE_POUT))
+        if (!ref.lane && (p->kind == NMF_ROLE_LOCAL || p->kind == NMF_ROLE_SETTING ||
+                          p->kind == NMF_ROLE_PIN || p->kind == NMF_ROLE_POUT))
             at = i;
         if (ref.lane && behavior_kind(p->kind)) {
             int k = eq(ref.lane, "pin")      ? NMF_ROLE_PIN
@@ -218,7 +218,8 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
                               "object source for a target");
     }
     if (!(((b->kind == NMF_ROLE_PIN || b->kind == NMF_ROLE_TARGET) &&
-           (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL)) ||
+           (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL ||
+            a->kind == NMF_ROLE_SETTING)) ||
           (a->kind == NMF_ROLE_POUT && (b->kind == NMF_ROLE_LOCAL || b->kind == NMF_ROLE_POUT))))
         return fail(c->d, "unsupported data source/destination direction");
     /* The locals of a lowered behavior are written from more than one place,
@@ -284,8 +285,8 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
                            : lane(v, NMF_PORT_OUT)   ? NMF_ROLE_POUT
                            : lane(v, NMF_PORT_LOCAL) ? NMF_ROLE_LOCAL
                                                      : NMF_ROLE_SETTING;
-    if ((kind == NMF_ROLE_SETTING || kind == NMF_ROLE_TARGET) && !native)
-        return fail(c->d, "target/setting requires a native BB catalog slot");
+    if (kind == NMF_ROLE_TARGET && !native)
+        return fail(c->d, "a graph's target is not built yet");
     const char *name = declared(v), *tag = kind == NMF_ROLE_TARGET  ? "target"
                                            : kind == NMF_ROLE_PIN   ? "pin"
                                            : kind == NMF_ROLE_POUT  ? "pout"

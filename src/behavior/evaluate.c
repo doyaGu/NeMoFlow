@@ -21,9 +21,9 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
     case NMF_FORM_LOCAL:
         memcpy(out, in->cells + v->index, nmf_type_width(v->type) * sizeof(*out));
         return true;
-    case NMF_FORM_TIME_INPUT:
-        out[0] = nmf_world_time_input_bits(in->world, v->index);
-        return isfinite(nmf_word_float(out[0]));
+    case NMF_FORM_PARAMETER:
+        out[0] = nmf_world_parameter_word(in->world, v->index);
+        return v->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     case NMF_FORM_POSITION:
         return nmf_runtime_position(in, v->index, out);
     case NMF_FORM_SELECT:

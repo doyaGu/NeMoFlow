@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "instances.h"
 #include "../../src/build/literal.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
@@ -356,8 +357,46 @@ static bool describe(records_t *b, nmf_ast_record_t *out, const char *kind, nmo_
     free(symbol.data);
     return ok;
 }
+/* The node an instance is written as, `node name: Alias.Block;`. */
+static bool instance_record(records_t *b, const nmf_block_instance_t *instance,
+                            nmf_ast_record_t *out)
+{
+    nmf_ast_name_t *segments = nmf_arena_alloc(b->arena, 2 * sizeof(*segments));
+    if (!segments)
+        return false;
+    segments[0] = word(b, instance->alias);
+    segments[1] = word(b, instance->block);
+    *out = (nmf_ast_record_t){.object = word(b, "node"), .symbol = word(b, instance->name),
+                              .type = {segments, 2}};
+    return !b->failed;
+}
+/* The imports of the libraries the instances' blocks are in, each once. */
+static size_t instance_imports(records_t *b, const nmf_block_instances_t *instances, nmf_ast_t *ast)
+{
+    size_t added = 0;
+    for (size_t i = 0; instances && i < instances->count; i++) {
+        const nmf_block_instance_t *it = &instances->items[i];
+        bool seen = false;
+        for (size_t j = 0; j < i; j++)
+            seen |= !strcmp(instances->items[j].alias, it->alias);
+        nmf_ast_root_t *root = seen ? NULL : nmf_arena_alloc(b->arena, sizeof(*root));
+        if (seen)
+            continue;
+        if (!root) {
+            b->failed = true;
+            return added;
+        }
+        root->kind = NMF_ROOT_IMPORT;
+        root->name = word(b, it->alias);
+        root->as.import.path = word(b, it->library).text;
+        root->as.import.library = true;
+        ast->roots[ast->root_count++] = root;
+        added++;
+    }
+    return added;
+}
 nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
-                              nmf_report_t *report)
+                            const nmf_block_instances_t *instances, nmf_report_t *report)
 {
     if (!workspace || !sha || strlen(sha) != 64) {
         nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
@@ -386,6 +425,7 @@ nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
     nmo_arena_t *arena = nmo_arena_create(NULL, 65536);
     nmo_arena_t *map_arena = nmo_arena_create(NULL, 65536);
     nmo_id_remap_t *remap = NULL;
+    bool *written = NULL; /* Per instance: its node is in the records already. */
     if (!ast || !arena || !map_arena) {
         status = NMO_ERR_NOMEM;
         goto fail;
@@ -398,8 +438,10 @@ nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
     if (status != NMO_OK)
         goto fail;
     size_t count = nmo_object_repository_get_count(repo);
-    ast->roots = nmf_arena_alloc(&tree, root_count * sizeof(*ast->roots));
-    if (!ast->roots) {
+    size_t instance_count = instances ? instances->count : 0;
+    ast->roots = nmf_arena_alloc(&tree, (root_count + instance_count) * sizeof(*ast->roots));
+    written = calloc(instance_count + 1, sizeof(*written));
+    if (!ast->roots || !written || (instance_imports(&b, instances, ast), b.failed)) {
         status = NMO_ERR_NOMEM;
         goto fail;
     }
@@ -468,6 +510,21 @@ nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
                 }
             if (is_root)
                 continue;
+            /* An instance is one node where its first object is. */
+            const nmf_block_instance_t *instance =
+                nmf_block_instances_owner(instances, item->file_id);
+            if (instance) {
+                size_t k = (size_t)(instance - instances->items);
+                if (!written[k] &&
+                    !instance_record(&b, instance, &records[root->as.script.record_count++])) {
+                    status = NMO_ERR_NOMEM;
+                    goto fail;
+                }
+                written[k] = true;
+                if (report)
+                    report->objects++;
+                continue;
+            }
             if (!describe(&b, &records[root->as.script.record_count++], kind, document, item, i,
                           arena, remap, &status))
                 goto fail;
@@ -479,6 +536,7 @@ nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
             nmo_arena_reset(arena);
         }
     }
+    free(written);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
@@ -489,14 +547,17 @@ fail:
         status = NMO_ERR_NOMEM;
     nmf_error(report, status, "E_FLOW_STRUCTURE: cannot export complete Level 0 (status %d)",
                status);
+    free(written);
     nmf_arena_release(&tree);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
     return NULL;
 }
-nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha, char **out,
-                                size_t *size, nmf_report_t *report)
+nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
+                                  const nmf_libraries_t *libraries, const char *const *imports,
+                                  size_t import_count, char **out, size_t *size,
+                                  nmf_report_t *report)
 {
     if (!out)
         return NMO_ERR_INVALID_ARGUMENT;
@@ -505,7 +566,20 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha, c
         *size = 0;
     if (report)
         memset(report, 0, sizeof(*report));
-    nmf_ast_t *tree = nmf_source_build(workspace, sha, report);
+    /* The libraries named here, each imported under its name. */
+    nmf_library_import_t *named = calloc(import_count + 1, sizeof(*named));
+    if (!named)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < import_count; i++)
+        named[i] = (nmf_library_import_t){imports[i], imports[i]};
+    nmf_block_instances_t instances = {0};
+    nmo_status_t found =
+        nmf_block_instances_find(workspace, libraries, named, import_count, &instances, report);
+    free(named);
+    if (found != NMO_OK)
+        return found;
+    nmf_ast_t *tree = nmf_source_build(workspace, sha, &instances, report);
+    nmf_block_instances_dispose(&instances);
     if (!tree)
         return nmo_last_error_code() != NMO_OK ? nmo_last_error_code() : NMO_ERR_NOT_SUPPORTED;
     nmo_status_t status = nmf_source_print(tree, out, size);
@@ -596,6 +670,14 @@ static void locate(comparison_t *c, const nmf_ast_value_t *expected,
 static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
                       const nmf_ast_root_t *actual)
 {
+    if (expected->kind == NMF_ROOT_IMPORT) {
+        bool same_import = actual->kind == NMF_ROOT_IMPORT && actual->as.import.library &&
+                           same_name(expected->name, actual->name) &&
+                           nmf_text_equal(expected->as.import.path, actual->as.import.path);
+        if (!same_import)
+            nmf_printf(&c->path, ".import");
+        return same_import;
+    }
     if (actual->kind != NMF_ROOT_EXACT_SCRIPT)
         return false;
     for (size_t i = 0; i < expected->attribute_count; i++) {
@@ -626,7 +708,9 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         const nmf_ast_record_t *other =
             i < actual->as.script.record_count ? &actual->as.script.records[i] : NULL;
         if (other && same_name(record->object, other->object) &&
-            same_name(record->symbol, other->symbol) && same(c, record->data, other->data))
+            same_name(record->symbol, other->symbol) && !record->data == !other->data &&
+            (record->data ? same(c, record->data, other->data)
+                          : nmf_ast_type_name_equal(record->type, other->type)))
             continue;
         nmf_printf(&c->path, ".records[%zu]", i);
         if (!other)
@@ -635,6 +719,8 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
             nmf_printf(&c->path, ".kind");
         else if (!same_name(record->symbol, other->symbol))
             nmf_printf(&c->path, ".symbol");
+        else if (!record->data || !other->data)
+            nmf_printf(&c->path, ".type");
         else {
             nmf_printf(&c->path, ".data");
             locate(c, record->data, other->data);
@@ -687,11 +773,50 @@ static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_val
     plan->value_file_id = id;
     return NMO_OK;
 }
-nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
-                                const nmf_ast_t *input, nmf_plan_t *plan,
-                                nmf_report_t *report)
+static bool names(nmf_ast_name_t name, const char *text)
 {
-    nmf_ast_t *expected = nmf_source_build(workspace, sha, report);
+    return name.text.size == strlen(text) && !memcmp(name.text.data, text, name.text.size);
+}
+/* A node of the source the base has no instance for: building its block
+ * afresh does not make the base's objects. */
+static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_block_instances_t *instances,
+                                     nmf_report_t *report)
+{
+    for (size_t i = 0; i < input->root_count; i++) {
+        const nmf_ast_root_t *root = input->roots[i];
+        for (size_t j = 0; root->kind == NMF_ROOT_EXACT_SCRIPT && j < root->as.script.record_count;
+             j++) {
+            const nmf_ast_record_t *node = &root->as.script.records[j];
+            if (node->data)
+                continue;
+            bool found = false;
+            for (size_t k = 0; !found && instances && k < instances->count; k++) {
+                const nmf_block_instance_t *it = &instances->items[k];
+                found = node->type.count == 2 && names(node->symbol, it->name) &&
+                        names(node->type.segments[0], it->alias) &&
+                        names(node->type.segments[1], it->block);
+            }
+            if (found)
+                continue;
+            const nmf_ast_name_t *alias = node->type.count == 2 ? &node->type.segments[0] : NULL;
+            const nmf_ast_name_t *block = &node->type.segments[node->type.count - 1];
+            return nmf_error(report, NMO_ERR_INVALID_STATE,
+                             "E_FLOW_PRECONDITION: node %.*s at source[%zu].records[%zu] is not "
+                             "an instance of %.*s%s%.*s in the base: the block built afresh "
+                             "does not make the base's objects",
+                             (int)node->symbol.text.size, node->symbol.text.data, i, j,
+                             alias ? (int)alias->text.size : 0, alias ? alias->text.data : "",
+                             alias ? "." : "", (int)block->text.size, block->text.data);
+        }
+    }
+    return NMO_OK;
+}
+nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
+                               const nmf_ast_t *input, const nmf_block_instances_t *instances,
+                               nmf_plan_t *plan, nmf_report_t *report)
+{
+    NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
+    nmf_ast_t *expected = nmf_source_build(workspace, sha, instances, report);
     if (!expected)
         return NMO_ERR_NOT_SUPPORTED;
     nmo_object_repository_t *repo =
@@ -702,6 +827,8 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
      * else is compared. */
     for (size_t i = 0; i < expected->root_count && status == NMO_OK; i++) {
         const nmf_ast_root_t *root = expected->roots[i];
+        if (root->kind != NMF_ROOT_EXACT_SCRIPT)
+            continue;
         const nmf_ast_root_t *other =
             i < input->root_count && input->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT
                 ? input->roots[i]
@@ -753,7 +880,8 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
     return NMO_OK;
 }
 nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *sha, const char *source,
-                            size_t size, nmf_report_t *report)
+                              size_t size, const nmf_libraries_t *libraries,
+                              nmf_report_t *report)
 {
     if (report)
         memset(report, 0, sizeof(*report));
@@ -762,7 +890,12 @@ nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *sha, const
         return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
                                                               : NMO_ERR_INVALID_ARGUMENT;
     nmf_plan_t plan = {0};
-    nmo_status_t status = nmf_plan_build(workspace, sha, input, &plan, report);
+    nmf_block_instances_t instances = {0};
+    nmo_status_t status =
+        nmf_block_instances_of_source(workspace, libraries, input, &instances, report);
+    if (status == NMO_OK)
+        status = nmf_plan_build(workspace, sha, input, &instances, &plan, report);
+    nmf_block_instances_dispose(&instances);
     nmf_plan_dispose(&plan);
     nmf_ast_destroy(input);
     return status;

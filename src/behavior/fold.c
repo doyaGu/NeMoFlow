@@ -168,7 +168,8 @@ static bool pure(const nmf_step_t *s)
 {
     switch (s->as.capture.compute) {
     case NMF_COMPUTE_COPY:
-        return s->as.capture.a.kind != NMF_OPERAND_TIME_INPUT;
+        return s->as.capture.a.kind != NMF_OPERAND_PARAMETER ||
+               s->as.capture.a.type != NMF_TYPE_TIME;
     case NMF_COMPUTE_NEGATE:
         return s->as.capture.a.type == NMF_TYPE_TIME;
     case NMF_COMPUTE_EQ:

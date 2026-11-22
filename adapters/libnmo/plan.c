@@ -2,6 +2,7 @@
 #include "import.h"
 #include "../../src/build/literal.h"
 #include "../../src/build/lower.h"
+#include "instances.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_context.h"
@@ -362,11 +363,22 @@ static bool zero(const nmf_ast_argument_t *argument, const char *key)
            nmf_name_is(argument->key->as.path.name, key) &&
            nmf_literal_unsigned(argument->value, &value) && !value;
 }
-static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
-                               nmf_plan_t *plan, nmf_report_t *r, bool analyze)
+/* Whether a source is anchored: exact scripts, after the libraries it
+ * imports by name for the instances it writes as nodes. */
+static bool anchored(const nmf_ast_t *ast)
 {
-    if (!ast->root_count || ast->roots[0]->kind == NMF_ROOT_EXACT_SCRIPT) {
-        NMO_RETURN_IF_ERROR(nmf_complete_plan(workspace, sha, ast, plan, r));
+    size_t i = 0;
+    while (i < ast->root_count && ast->roots[i]->kind == NMF_ROOT_IMPORT &&
+           ast->roots[i]->as.import.library)
+        i++;
+    return i == ast->root_count || ast->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT;
+}
+static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
+                               const nmf_block_instances_t *instances, nmf_plan_t *plan,
+                               nmf_report_t *r, bool analyze)
+{
+    if (anchored(ast)) {
+        NMO_RETURN_IF_ERROR(nmf_complete_plan(workspace, sha, ast, instances, plan, r));
         return analyze ? nmf_schedule_analyze(workspace, plan, r)
                        : nmf_region_fingerprint(workspace, plan);
     }
@@ -565,20 +577,21 @@ shape:
 }
 
 nmo_status_t nmf_plan_build(nmo_workspace_t *w, const char *sha, const nmf_ast_t *ast,
-                             nmf_plan_t *p, nmf_report_t *r)
+                            const nmf_block_instances_t *instances, nmf_plan_t *p, nmf_report_t *r)
 {
     if (nmf_ast_has_behavior(ast))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: RTL needs a managed region or a complete new script");
-    if (nmf_ast_has_imports(ast))
+    /* An anchored source imports the libraries of the nodes it writes. */
+    if (nmf_ast_has_imports(ast) && !anchored(ast))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: imports require managed file compilation");
-    return plan_build(w, sha, ast, p, r, true);
+    return plan_build(w, sha, ast, instances, p, r, true);
 }
 nmo_status_t nmf_plan_structure(nmo_workspace_t *w, const char *sha, const nmf_ast_t *ast,
                                  nmf_plan_t *p, nmf_report_t *r)
 {
-    return plan_build(w, sha, ast, p, r, false);
+    return plan_build(w, sha, ast, NULL, p, r, false);
 }
 
 static int id_compare(const void *a, const void *b)

@@ -212,6 +212,12 @@ if(TARGET nmf_cli)
             "-DSOURCE=${NMF_SOURCE_ROOT}/examples/merge.nmf"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-cli"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_cli.cmake")
+    add_test(NAME nmf_file_instances
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DLIBRARY=${NMF_LIBRARY_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-instances"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_instances.cmake")
     add_test(NAME nmf_file_integer_equality
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

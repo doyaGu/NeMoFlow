@@ -52,7 +52,9 @@ typedef struct checker {
     nmf_ast_items_t items; /* The behavior's graph. */
     VECTOR(nmf_pulse_t) inputs, outputs;
     VECTOR(nmf_text_t) siblings; /* The structure beside the behavior: nodes and graphs. */
-    VECTOR(nmf_register_t) time_inputs, registers;
+    VECTOR(nmf_parameter_t) parameters;
+    VECTOR(nmf_register_t) registers;
+    VECTOR(nmf_text_t) slots; /* The graph's data slots the behavior does not read. */
     VECTOR(nmf_column_t) columns;
     VECTOR(nmf_instance_t) instances;
     VECTOR(nmf_entity_t) entities;
@@ -428,10 +430,10 @@ static int find_register(const checker_t *c, nmf_text_t name)
             return (int)i;
     return -1;
 }
-static int find_time_input(const checker_t *c, nmf_text_t name)
+static int find_parameter(const checker_t *c, nmf_text_t name)
 {
-    for (size_t i = 0; i < c->time_inputs.count; i++)
-        if (nmf_text_equal(c->time_inputs.items[i].name, name))
+    for (size_t i = 0; i < c->parameters.count; i++)
+        if (nmf_text_equal(c->parameters.items[i].name, name))
             return (int)i;
     return -1;
 }
@@ -460,7 +462,10 @@ static int find_local(const checker_t *c, nmf_text_t name)
 /* Whether a module-level declaration already has the name. */
 static bool declared(const checker_t *c, nmf_text_t name)
 {
-    if (find_time_input(c, name) >= 0 || find_register(c, name) >= 0 ||
+    for (size_t i = 0; i < c->slots.count; i++)
+        if (nmf_text_equal(c->slots.items[i], name))
+            return true;
+    if (find_parameter(c, name) >= 0 || find_register(c, name) >= 0 ||
         find_pulse(c->inputs.items, c->inputs.count, name) >= 0 ||
         find_pulse(c->outputs.items, c->outputs.count, name) >= 0 || find_instance(c, name) >= 0)
         return true;
@@ -705,12 +710,12 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
                     v->index = (unsigned)i;
                 return finish(v);
             }
-            if ((i = find_time_input(c, name)) >= 0) {
+            if ((i = find_parameter(c, name)) >= 0) {
                 if (c->sampling) {
                     fail(c, e->span, "rise, fall and change sample registers and constants only");
                     return NULL;
                 }
-                v = new_value(c, NMF_FORM_TIME_INPUT, NMF_TYPE_TIME, e->span);
+                v = new_value(c, NMF_FORM_PARAMETER, c->parameters.items[i].type, e->span);
                 if (v)
                     v->index = (unsigned)i;
                 return finish(v);
@@ -728,7 +733,15 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
                     v->words[0] = 1;
                 return finish(v);
             }
-            fail(c, e->span, "'%s' is not a register, local, input or constant of this behavior",
+            for (size_t j = 0; j < c->slots.count; j++)
+                if (nmf_text_equal(c->slots.items[j], name)) {
+                    fail(c, e->span,
+                         "'%s' is a slot of a type a behavior does not read; it reads int, bool "
+                         "and time slots",
+                         name.data);
+                    return NULL;
+                }
+            fail(c, e->span, "'%s' is not a register, local, slot or constant of this behavior",
                  name.data);
             return NULL;
         }
@@ -773,6 +786,11 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
 {
     nmf_text_t name = s->as.assign.name.text;
     int reg = find_register(c, name);
+    if (reg < 0 && find_local(c, name) < 0 && find_parameter(c, name) >= 0) {
+        fail(c, s->as.assign.name.span,
+             "'%s' is a slot of the graph, which a behavior reads and does not write", name.data);
+        return;
+    }
     if (reg < 0 || find_local(c, name) >= 0) {
         fail(c, s->as.assign.name.span, "'%s' is not a register that can be assigned", name.data);
         return;
@@ -1674,6 +1692,59 @@ static void sibling(checker_t *c, const nmf_ast_item_t *v)
     PUSH(c, c->siblings, name->text);
 }
 
+
+/* A data slot of the behavior's graph (§3.10.5). An input parameter, local or
+ * setting of type int, bool or time is a parameter its handlers read, from
+ * its default or, for a time, a time literal; any other is kept as written
+ * and not read. A behavior writes no data outputs and has no target. */
+static void data_slot(checker_t *c, const nmf_ast_item_t *v)
+{
+    nmf_ast_name_t name = v->as.port.name;
+    nmf_port_kind_t lane = v->as.port.lane;
+    if (lane == NMF_PORT_OUT || lane == NMF_PORT_TARGET) {
+        fail(c, v->span, lane == NMF_PORT_OUT ? "A behavior writes no data outputs"
+                                              : "A behavior's graph has no target");
+        return;
+    }
+    if (declared(c, name.text)) {
+        fail(c, v->span, "'%s' is declared twice in this behavior", name.text.data);
+        return;
+    }
+    nmf_text_t type =
+        v->as.port.type.qualifier.text.data ? (nmf_text_t){0} : v->as.port.type.name.text;
+    nmf_type_t read = nmf_text_is(type, "int")    ? NMF_TYPE_INT
+                      : nmf_text_is(type, "bool") ? NMF_TYPE_BOOL
+                      : nmf_text_is(type, "time") ? NMF_TYPE_TIME
+                                                  : NMF_TYPE_INVALID;
+    if (read == NMF_TYPE_INVALID) {
+        PUSH(c, c->slots, name.text);
+        return;
+    }
+    int32_t initial = 0;
+    if ((v->as.port.value || read == NMF_TYPE_TIME) &&
+        literal(v->as.port.value, &initial) != read) {
+        fail(c, v->span, read == NMF_TYPE_TIME
+                             ? "A time parameter has a time literal as its default"
+                             : "The default of '%s' is a literal of its type",
+             name.text.data);
+        return;
+    }
+    const char *written = NULL;
+    if (v->as.port.value) {
+        nmf_buffer_t text = {0};
+        nmf_ast_write_expr(&text, v->as.port.value);
+        nmf_text_t kept =
+            text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
+        free(text.data);
+        if (!(written = kept.data)) {
+            out_of_memory(c);
+            return;
+        }
+    }
+    nmf_parameter_t entry = {name.text, name.span, read, lane, initial, written};
+    PUSH(c, c->parameters, entry);
+}
+
 static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t **lifecycle)
 {
     int32_t words[3] = {0};
@@ -1696,28 +1767,12 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
     case NMF_ITEM_PORT: {
         nmf_ast_name_t name = v->as.port.name;
         bool input = v->as.port.lane == NMF_PORT_IN;
-        if (input && nmf_text_is(v->as.port.type.name.text, "time")) {
-            if (declared(c, name.text) || literal(v->as.port.value, words) != NMF_TYPE_TIME) {
-                fail(c, v->span, "A time input has a unique name and a time literal as its default");
-                return;
-            }
-            nmf_buffer_t text = {0};
-            nmf_ast_write_expr(&text, v->as.port.value);
-            nmf_text_t written =
-                text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
-            free(text.data);
-            if (!written.data) {
-                out_of_memory(c);
-                return;
-            }
-            nmf_register_t entry = {name.text, name.span, NMF_TYPE_TIME, {words[0]}, written.data};
-            PUSH(c, c->time_inputs, entry);
+        if (!v->as.port.pulse) {
+            data_slot(c, v);
             return;
         }
-        if ((!input && v->as.port.lane != NMF_PORT_OUT) || !v->as.port.pulse || v->as.port.value ||
-            declared(c, name.text)) {
-            fail(c, v->span, "A behavior has uniquely named pulse ports and time inputs; wire data "
-                             "in a separate structural graph");
+        if (v->as.port.value || declared(c, name.text)) {
+            fail(c, v->span, "A behavior's pulse ports have unique names and no values");
             return;
         }
         if (input && c->inputs.count == INPUT_PORTS) {
@@ -1742,7 +1797,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
                              "a literal of that type as its initial value");
             return;
         }
-        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}, NULL};
+        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}};
         PUSH(c, c->registers, entry);
         return;
     }
@@ -1956,7 +2011,7 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     }
     b->inputs = c.inputs.items, b->input_count = c.inputs.count;
     b->outputs = c.outputs.items, b->output_count = c.outputs.count;
-    b->time_inputs = c.time_inputs.items, b->time_input_count = c.time_inputs.count;
+    b->parameters = c.parameters.items, b->parameter_count = c.parameters.count;
     b->registers = c.registers.items, b->register_count = c.registers.count;
     b->columns = c.columns.items, b->column_count = c.columns.count;
     b->instances = c.instances.items, b->instance_count = c.instances.count;

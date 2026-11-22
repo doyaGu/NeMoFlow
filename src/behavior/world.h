@@ -13,8 +13,9 @@
 
 /* Read the clock. False when it is unavailable or ran backwards. */
 bool nmf_world_sample_wall(nmf_world_t *, uint64_t *nanoseconds);
-/* The bits of a time input's current value. */
-int32_t nmf_world_time_input_bits(const nmf_world_t *, unsigned index);
+/* The word of a parameter's current value: an int, a bool, or the bits of a
+ * time. */
+int32_t nmf_world_parameter_word(const nmf_world_t *, unsigned index);
 
 typedef enum nmf_cell_result {
     NMF_CELL_OK,

@@ -1,0 +1,8 @@
+// A slot of a type a behavior does not read is kept on the graph, and
+// reading it is an error.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    pin Label: str = "gate";
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { if Label == 1 { emit Done; } }
+}

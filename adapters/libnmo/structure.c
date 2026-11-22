@@ -1001,13 +1001,12 @@ static nmo_status_t graph_body(nmo_arena_t *arena, const nmf_structure_t *s, int
         }
     return NMO_OK;
 }
-nmo_status_t nmf_structure_create_script(nmo_behavior_execution_t *e, const nmf_ast_root_t *decl,
+nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast_root_t *decl,
                                           unsigned protocol, const nmf_libraries_t *libraries,
                                           nmf_plan_t *p, nmf_report_t *r)
 {
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
+    nmo_document_t *doc = nmo_workspace_get_document(nmo_script_edit_workspace(tx));
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
     nmf_structure_t *s = nmf_structure_create();
     if (!s)
         return NMO_ERR_NOMEM;

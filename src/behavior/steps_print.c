@@ -19,8 +19,8 @@ static void operand(const nmf_steps_t *steps, const nmf_operand_t *o, nmf_buffer
     case NMF_OPERAND_REGISTER:
         nmf_printf(out, "%s", b->registers[o->index].name.data);
         break;
-    case NMF_OPERAND_TIME_INPUT:
-        nmf_printf(out, "%s", b->time_inputs[o->index].name.data);
+    case NMF_OPERAND_PARAMETER:
+        nmf_printf(out, "%s", b->parameters[o->index].name.data);
         break;
     case NMF_OPERAND_LITERAL:
         memcpy(f, o->words, sizeof(f));

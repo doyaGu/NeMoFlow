@@ -66,7 +66,7 @@ static void value(analysis_t *a, const nmf_value_t *v)
     switch (v->form) {
     case NMF_FORM_LITERAL:
     case NMF_FORM_LOCAL:
-    case NMF_FORM_TIME_INPUT:
+    case NMF_FORM_PARAMETER:
         break;
     case NMF_FORM_REGISTER:
         if (!a->sampling)

@@ -22,7 +22,7 @@ typedef enum nmf_operand_kind {
     NMF_OPERAND_REGISTER,  /* read when the step runs */
     /* Read when the step runs, which fails when the input is not finite. Only
      * a capture that copies reads one. */
-    NMF_OPERAND_TIME_INPUT
+    NMF_OPERAND_PARAMETER  /* read when the step runs; a time can be one that fails */
 } nmf_operand_kind_t;
 
 typedef struct nmf_operand {

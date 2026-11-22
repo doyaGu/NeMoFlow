@@ -188,7 +188,7 @@ static void execution(void)
     CHECK(nmf_world_cell(world, "Energy", "Absent", 0, 500) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_world_array_rows(world, "Absent", 1) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_world_array_exists(world, "Absent", false) == NMF_INVALID_ARGUMENT);
-    CHECK(nmf_world_time_input(world, "Absent", 1) == NMF_INVALID_ARGUMENT);
+    CHECK(nmf_world_parameter(world, "Absent", 1) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_world_entity(world, "Absent", true, NULL) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_interpreter_create(b, world, &in) == NMF_OK);
 
@@ -216,7 +216,7 @@ static void execution(void)
     CHECK(nmf_world_create(b, &world) == NMF_OK);
     const float position[3] = {1, 2, 3};
     CHECK(nmf_world_entity(world, "trap", true, position) == NMF_OK);
-    CHECK(nmf_world_time_input(world, "ShakeTime", 2) == NMF_OK);
+    CHECK(nmf_world_parameter(world, "ShakeTime", 2) == NMF_OK);
     CHECK(nmf_interpreter_create(b, world, &in) == NMF_OK);
     CHECK(nmf_interpreter_visit(in, 1, 1, 16, &r) == NMF_OK && nmf_interpreter_active(in));
     const int32_t *origin = nmf_interpreter_register(in, "origin");
@@ -772,6 +772,85 @@ static void generated(void)
     CHECK(nmf_export_generate(&original, NULL, &d) == NMF_INVALID_ARGUMENT);
 }
 
+/* An inline instance of a block with identity, a script that is one and the
+ * graph written out by hand mean the same: access after access, they make
+ * the same trace. The pin and the setting they read hold their defaults
+ * until the world sets them. */
+static void identity_instances(void)
+{
+#define GATE_BODY                                                                                \
+    " in Start; in Stop; in Go; out Done; out Skipped;\n"                                        \
+    " pin Open: bool = true; setting Limit: int = 2;\n"                                          \
+    " lifecycle(start: Start, stop: Stop);\n"                                                    \
+    " reg mode: int = 0;\n"                                                                      \
+    " on go(Go) { if Open && mode == Limit { mode = 0; emit Done; }\n"                           \
+    "             else { mode = 2; emit Skipped; } }\n"
+#define GATE "@[guid: guid\"4E4D4601-00000002\", version: 1]\nblock Gate {\n" GATE_BODY "}\n"
+    static const char *const sources[] = {
+        GATE "script Demo on none { in Start; in Stop; in Go; node g: Gate;\n"
+             " connect Start -> g.in[0]; connect Stop -> g.in[1]; connect Go -> g.in[2]; }\n",
+        GATE "script Demo on none = Gate;\n",
+        "script Demo on none {\n" GATE_BODY
+        " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n}\n",
+    };
+#undef GATE
+#undef GATE_BODY
+    char *traces[3] = {0};
+    size_t sizes[3] = {0};
+    for (size_t i = 0; i < 3; i++) {
+        nmf_program_t *program = analyze(sources[i]);
+        const nmf_behavior_t *b = nmf_program_behavior(program, 0);
+        nmf_behavior_info_t info;
+        nmf_behavior_describe(b, &info);
+        nmf_block_slot_t open, limit;
+        CHECK(info.slots[NMF_SLOT_IN] == 1 && info.slots[NMF_SLOT_LOCAL] == 1 &&
+              info.slots[NMF_SLOT_PULSE_IN] == 3);
+        CHECK(nmf_behavior_slot(b, NMF_SLOT_IN, 0, &open) && !strcmp(open.name, "Open") &&
+              !strcmp(open.type, "bool") && !strcmp(open.value, "true") && !open.setting);
+        CHECK(nmf_behavior_slot(b, NMF_SLOT_LOCAL, 0, &limit) && !strcmp(limit.name, "Limit") &&
+              limit.setting && !nmf_behavior_slot(b, NMF_SLOT_LOCAL, 1, &limit));
+        nmf_world_t *world = NULL;
+        nmf_interpreter_t *in = NULL;
+        CHECK(nmf_world_create(b, &world) == NMF_OK);
+        /* Values a slot cannot hold, and names that are not slots it reads. */
+        CHECK(nmf_world_parameter(world, "Open", 2) == NMF_INVALID_ARGUMENT);
+        CHECK(nmf_world_parameter(world, "Limit", 0.5) == NMF_INVALID_ARGUMENT);
+        CHECK(nmf_world_parameter(world, "Limit", 4294967296.0) == NMF_INVALID_ARGUMENT);
+        CHECK(nmf_world_parameter(world, "$flow.block", 0) == NMF_INVALID_ARGUMENT);
+        CHECK(nmf_world_parameter(world, "mode", 0) == NMF_INVALID_ARGUMENT);
+        CHECK(nmf_interpreter_create(b, world, &in) == NMF_OK);
+        nmf_visit_result_t r;
+        /* Start; then Go misses, matches and misses; then a closed gate
+         * misses where it would match, and so does an open one whose limit
+         * is lowered. */
+        const uint32_t visits[] = {1, 4, 4, 4, 4, 4};
+        for (size_t v = 0; v < sizeof(visits) / sizeof(*visits); v++) {
+            if (v == 4)
+                CHECK(nmf_world_parameter(world, "Open", 0) == NMF_OK);
+            if (v == 5) {
+                CHECK(nmf_world_parameter(world, "Open", 1) == NMF_OK);
+                CHECK(nmf_world_parameter(world, "Limit", 0) == NMF_OK);
+            }
+            CHECK(nmf_interpreter_visit(in, visits[v], v + 1, 16, &r) == NMF_OK && !r.fault);
+        }
+        size_t size = 0;
+        const char *trace = nmf_interpreter_trace(in, &size);
+        traces[i] = malloc(size + 1);
+        if (traces[i])
+            memcpy(traces[i], trace, size + 1);
+        sizes[i] = size;
+        nmf_interpreter_destroy(in);
+        nmf_world_destroy(world);
+        nmf_program_destroy(program);
+    }
+    const char *done = traces[0] ? strstr(traces[0], "emit Done") : NULL;
+    CHECK(done && !strstr(done + 1, "emit Done") && strstr(traces[0], "emit Skipped"));
+    for (size_t i = 1; i < 3; i++)
+        CHECK(traces[0] && traces[i] && sizes[i] == sizes[0] && !strcmp(traces[i], traces[0]));
+    for (size_t i = 0; i < 3; i++)
+        free(traces[i]);
+}
+
 int main(void)
 {
     syntax();
@@ -783,5 +862,6 @@ int main(void)
     execution();
     steps();
     synthesis();
+    identity_instances();
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

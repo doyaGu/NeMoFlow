@@ -288,8 +288,8 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
     return status;
 }
 
-/* Entities, vectors and time inputs: what the native scalar graph cannot
- * hold. */
+/* Entities, vectors and time parameters: what the native scalar graph
+ * cannot hold. */
 static bool entity_item(const nmf_ast_item_t *v, void *user)
 {
     (void)user;
@@ -343,12 +343,20 @@ static bool uses_entities(nmf_ast_items_t items)
     return false;
 }
 
-/* The lowered behavior with the structure beside it: one graph. */
+/* What of a behavior's graph goes into the lowered graph as it is written:
+ * the structure beside the behavior, and the graph's data slots, which the
+ * synthesized nodes read by name. */
+static bool kept(nmf_ast_items_t items, const nmf_ast_item_t *v)
+{
+    return nmf_behavior_beside(items, v) || (v->kind == NMF_ITEM_PORT && !v->as.port.pulse);
+}
+
+/* The lowered behavior with what it keeps: one graph. */
 static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_items_t *out)
 {
     size_t count = out->count;
     for (size_t i = 0; i < items.count; i++)
-        count += nmf_behavior_beside(items, items.data[i]);
+        count += kept(items, items.data[i]);
     if (count == out->count)
         return NMF_OK;
     nmf_ast_item_t **all = nmf_arena_alloc(arena, count * sizeof(*all));
@@ -356,7 +364,7 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
         return NMF_OUT_OF_MEMORY;
     memcpy(all, out->data, out->count * sizeof(*all));
     for (size_t i = 0, at = out->count; i < items.count; i++)
-        if (nmf_behavior_beside(items, items.data[i]))
+        if (kept(items, items.data[i]))
             all[at++] = items.data[i];
     *out = (nmf_ast_items_t){all, count};
     return NMF_OK;

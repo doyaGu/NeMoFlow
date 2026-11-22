@@ -100,7 +100,7 @@ typedef struct nmf_behavior_info {
     size_t statements; /* In the reactions, counting a timer's callback where it is armed. */
     int start, stop;   /* The lifecycle's inputs, or -1. */
     /* The graph's interface, described like a block's (nmf_behavior_slot in
-     * nmf/block.h): its pulse ports and its time inputs. */
+     * nmf/block.h): its pulse ports and the slots its handlers read. */
     size_t slots[NMF_SLOT_KINDS];
 } nmf_behavior_info_t;
 

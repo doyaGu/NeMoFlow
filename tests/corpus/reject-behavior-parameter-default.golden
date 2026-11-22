@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=bedd975bc2c26601e93e301cbd62009694c3095f9ecb199152e09cfccd43aa61 size=461
+[format]
+status=0
+text sha256=a5a15c0ee6f9f57ef2ce776ca07563d1f2b9c6f74b01a45f399722f63e90f3f9 size=291
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: The default of 'Count' is a literal of its type
+[damage]
+cases=488 diagnostics sha256=5f6bd5982deb23c2f25a31a501564c577830323e2ea5084e33bc509892fe44c5 size=44947

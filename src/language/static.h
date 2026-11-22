@@ -72,5 +72,6 @@ bool nmf_static_entity(const nmf_ast_expr_t *);
 bool nmf_static_typed(nmf_ast_name_t type, const nmf_ast_expr_t *value);
 
 const nmf_ast_expr_t *nmf_static_make_int(nmf_static_t *, int64_t, nmf_span_t);
+const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *, nmf_text_t, nmf_span_t);
 
 #endif

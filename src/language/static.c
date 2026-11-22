@@ -196,6 +196,11 @@ static const nmf_ast_expr_t *make_string(nmf_static_t *c, const char *data, size
     return e;
 }
 
+const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *c, nmf_text_t text, nmf_span_t span)
+{
+    return make_string(c, text.data, text.size, span);
+}
+
 bool nmf_static_int(const nmf_ast_expr_t *e, int64_t *out)
 {
     if (!e || e->kind != NMF_EXPR_VALUE)

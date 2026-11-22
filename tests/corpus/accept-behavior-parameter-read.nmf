@@ -1,0 +1,13 @@
+// A behavior reads its graph's input parameters, locals and settings of int
+// and bool; each holds its default until the world sets it.
+script Gauge on none {
+    in Start; in Stop; in Go; out High; out Low;
+    pin Armed: bool = true;
+    local Threshold: int = 2;
+    setting Step: int = 2;
+    lifecycle(start: Start, stop: Stop);
+    reg level: int = 0;
+    on go(Go) {
+        if Armed && level == Threshold { level = 0; emit High; } else { level = Step; emit Low; }
+    }
+}

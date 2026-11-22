@@ -14,7 +14,7 @@ extern "C" {
  *
  * The surroundings are explicit inputs: which pulses arrive, the engine
  * frame and its duration, delivered messages, and a world that holds the
- * clock, time inputs, arrays and entities. Everything the behavior does that
+ * clock, the parameters the behavior reads, arrays and entities. Everything the behavior does that
  * its surroundings can notice is written to a trace, one line each:
  *
  *   write hits = 3              a register was stored
@@ -37,8 +37,8 @@ extern "C" {
 typedef struct nmf_world nmf_world_t;
 
 /* The behavior has to outlive the world. Arrays start out with no rows,
- * entities at the origin, time inputs at their initial values and the
- * clock unavailable. */
+ * entities at the origin, parameters at their defaults and the clock
+ * unavailable. */
 nmf_status_t nmf_world_create(const nmf_behavior_t *behavior, nmf_world_t **out);
 void nmf_world_destroy(nmf_world_t *world);
 
@@ -46,7 +46,10 @@ void nmf_world_destroy(nmf_world_t *world);
 void nmf_world_wall_clock(nmf_world_t *world, bool available, uint64_t nanoseconds);
 /* Each of these fails with NMF_INVALID_ARGUMENT for a name the behavior does
  * not declare, or a row an array does not have. */
-nmf_status_t nmf_world_time_input(nmf_world_t *world, const char *name, float milliseconds);
+/* A parameter the behavior reads (an input parameter, local or setting of
+ * its graph): an int's value, false or true as 0 or 1, a time in
+ * milliseconds. */
+nmf_status_t nmf_world_parameter(nmf_world_t *world, const char *name, double value);
 nmf_status_t nmf_world_array_rows(nmf_world_t *world, const char *array, size_t rows);
 nmf_status_t nmf_world_array_exists(nmf_world_t *world, const char *array, bool exists);
 nmf_status_t nmf_world_cell(nmf_world_t *world, const char *array, const char *column,

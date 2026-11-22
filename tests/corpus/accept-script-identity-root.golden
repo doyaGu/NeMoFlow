@@ -7,6 +7,10 @@ text sha256=13df79d5648e2c53d43df041339fbebbd656074d4c08a7d6b629c2df131d5d88 siz
 stable=1
 faithful=1
 [analyze]
-status=4 line=2 column=20 detail=E_FLOW_CAPABILITY 2:20: 'A' is a block with identity; its instances are not built yet
+status=0
+expanded sha256=480b8844e77876a107fba1aeb0b88db3e0be9f8b4b45656edfb392ed1874e5f3 size=157
+[run]
+[lower]
+[build]
 [damage]
 cases=172 diagnostics sha256=4f6d9e9a6abd11725356949a195a3433117f3203c6544209a5c6842f5d4350ce size=16265

@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "file_stage.h"
 #include "../../src/build/lower.h"
+#include "instances.h"
 #include "../../src/build/script.h"
 #include "structure.h"
 #include "import.h"
@@ -51,6 +52,7 @@ typedef struct compile_state {
     nmf_plan_t plan;
     nmo_save_options_t *save;
     bool require_schedule_preserved;
+    nmf_block_instances_t instances; /* What an anchored source may write as nodes. */
 } compile_state_t;
 static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data)
 {
@@ -63,7 +65,8 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
     if (!ast)
         return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
                                                               : NMO_ERR_INVALID_ARGUMENT;
-    nmo_status_t status = nmf_plan_build(workspace, s->sha, ast, &s->plan, s->report);
+    nmo_status_t status =
+        nmf_plan_build(workspace, s->sha, ast, &s->instances, &s->plan, s->report);
     nmf_ast_destroy(ast);
     if (status != NMO_OK)
         return status;
@@ -127,8 +130,9 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
 {
     new_script_t *s = data;
     nmf_plan_t plan = {0};
-    nmo_status_t status = nmf_structure_create_script(execution, s->declaration, s->protocol,
-                                                       s->libraries, &plan, s->report);
+    nmo_status_t status =
+        nmf_structure_create_script(nmo_behavior_execution_transaction(execution), s->declaration,
+                                    s->protocol, s->libraries, &plan, s->report);
     if (status == NMO_OK) {
         nmo_document_t *doc = nmo_workspace_get_document(
             nmo_behavior_execution_workspace(execution));
@@ -327,6 +331,14 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     status = nmo_document_load_file(ctx, base_path, NULL, &state.base);
     if (status != NMO_OK)
         goto done;
+    /* The nodes an anchored source may write, found in a load of the base of
+     * their own. A source that does not parse is reported by the action. */
+    nmf_ast_t *anchored = nmf_source_parse(source.data, source.size, NULL);
+    status = nmf_block_instances_of_file(ctx, base_path, options ? options->libraries : NULL,
+                                         anchored, &state.instances, report);
+    nmf_ast_destroy(anchored);
+    if (status != NMO_OK)
+        goto done;
     /* The action supplies the authoritative changed set and, for a bridge,
        a complete file order. All other chunks retain their original bytes. */
     save.flags |= NMO_SAVE_CHANGED_OBJECTS_ONLY;
@@ -385,6 +397,7 @@ done:
     nmf_libnmo_snapshot_destroy(state.before);
     nmf_file_stage_dispose(&saved);
     nmo_document_destroy(state.base);
+    nmf_block_instances_dispose(&state.instances);
     nmf_plan_dispose(&state.plan);
     if (stage)
         (void)nmo_platform_remove(stage);

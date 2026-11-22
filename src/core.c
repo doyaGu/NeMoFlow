@@ -240,7 +240,8 @@ void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
         out->slots[NMF_SLOT_PULSE_IN] += !b->inputs[i].node.size;
     for (size_t i = 0; i < b->output_count; i++)
         out->slots[NMF_SLOT_PULSE_OUT] += !b->outputs[i].node.size;
-    out->slots[NMF_SLOT_IN] = b->time_input_count;
+    for (size_t i = 0; i < b->parameter_count; i++)
+        out->slots[b->parameters[i].lane == NMF_PORT_IN ? NMF_SLOT_IN : NMF_SLOT_LOCAL]++;
     for (size_t i = 0; i < b->reaction_count; i++) {
         out->statements += statements(b, b->reactions[i].body);
         out->handlers += b->reactions[i].trigger != NMF_TRIGGER_ENTER &&
@@ -254,13 +255,21 @@ bool nmf_behavior_slot(const nmf_behavior_t *b, nmf_slot_kind_t kind, size_t ind
     if (!b || !out)
         return false;
     *out = (nmf_block_slot_t){0};
-    if (kind == NMF_SLOT_IN) {
-        if (index >= b->time_input_count)
-            return false;
-        *out = (nmf_block_slot_t){.name = b->time_inputs[index].name.data,
-                                  .type = "time",
-                                  .value = b->time_inputs[index].literal};
-        return true;
+    if (kind == NMF_SLOT_IN || kind == NMF_SLOT_LOCAL) {
+        /* The parameters of that kind, in the order they are declared. */
+        static const char *const words[] = {[NMF_TYPE_INT] = "int", [NMF_TYPE_BOOL] = "bool",
+                                            [NMF_TYPE_TIME] = "time"};
+        for (size_t i = 0; i < b->parameter_count; i++) {
+            const nmf_parameter_t *p = &b->parameters[i];
+            if ((p->lane == NMF_PORT_IN) != (kind == NMF_SLOT_IN) || index--)
+                continue;
+            *out = (nmf_block_slot_t){.name = p->name.data,
+                                      .type = words[p->type],
+                                      .value = p->literal,
+                                      .setting = p->lane == NMF_PORT_SETTING};
+            return true;
+        }
+        return false;
     }
     if (kind != NMF_SLOT_PULSE_IN && kind != NMF_SLOT_PULSE_OUT)
         return false;

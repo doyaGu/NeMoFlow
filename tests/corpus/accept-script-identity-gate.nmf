@@ -1,0 +1,14 @@
+// A script that is an instance of a block with identity keeps the identity in
+// a local of its own.
+@[guid: guid"4E4D4601-00000002", version: 1]
+block Gate {
+    in Start; in Stop; in Go; out Done; out Skipped;
+    pin Open: bool = true;
+    setting Limit: int = 2;
+    lifecycle(start: Start, stop: Stop);
+    reg mode: int = 0;
+    on go(Go) {
+        if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
+    }
+}
+script Demo on none = Gate;

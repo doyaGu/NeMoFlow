@@ -11,6 +11,7 @@
 #include "../model/behavior_flags.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -698,5 +699,24 @@ bool nmf_block_slot(const nmf_block_t *block, nmf_slot_kind_t kind, size_t index
     if (!block || !out || (unsigned)kind >= NMF_SLOT_KINDS || index >= block->info.slots[kind])
         return false;
     *out = block->slots[kind][index];
+    return true;
+}
+
+/* ---- The identity of an inline instance --------------------------------- */
+
+void nmf_block_identity_write(nmf_buffer_t *b, nmf_guid_t guid, uint32_t version)
+{
+    nmf_printf(b, "%08X-%08X %u", guid.d1, guid.d2, version);
+}
+
+bool nmf_block_identity_read(const char *text, nmf_guid_t *guid, uint32_t *version)
+{
+    unsigned d1, d2, v;
+    int end = -1;
+    if (!text || strlen(text) < 19 || text[8] != '-' || text[17] != ' ' ||
+        sscanf(text, "%8X-%8X %u%n", &d1, &d2, &v, &end) != 3 || end < 0 || text[end])
+        return false;
+    *guid = (nmf_guid_t){d1, d2};
+    *version = v;
     return true;
 }

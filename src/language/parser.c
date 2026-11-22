@@ -1564,7 +1564,9 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     root->as.block.parameter_count = list.count;
 }
 
-/* The raw records of an anchored script: raw kind symbol = { ... }; */
+/* The items of an anchored script: raw records, `raw kind symbol = { ... };`,
+ * and nodes that stand for instances of blocks with identity,
+ * `node name: Alias.Block;`. */
 static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1575,8 +1577,22 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
-        if (!need_word(p, "raw"))
+        if (at_word(p, "node")) {
+            record.object = word_name(p);
+            if (!structural_name(p, &record.symbol) || !need(p, ':'))
+                return false;
+            record.type = type_name(p);
+            if (p->failed || !need(p, ';'))
+                return false;
+        } else if (!need_word(p, "raw"))
             return false;
+        if (record.data == NULL && record.type.count) {
+            for (size_t i = 0; i < list.count; i++)
+                if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
+                    fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
+            PUSH(p, list, record);
+            continue;
+        }
         if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
             fail(p, "Expected a raw record kind but found %s", found(p).text);
             return false;

@@ -533,7 +533,10 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             json_t *entry = object(t);
             put_name(t, entry, "kind", record->object);
             put_name(t, entry, "symbol", record->symbol);
-            put(t, entry, "data", value(t, record->data));
+            if (record->data)
+                put(t, entry, "data", value(t, record->data));
+            else
+                put_type(t, entry, record->type);
             append(t, records, entry);
         }
         put(t, o, "attrs", attributes(t, r));

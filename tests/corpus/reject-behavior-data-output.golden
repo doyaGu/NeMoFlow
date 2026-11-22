@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=02b5c6bbd62506ee90e4d71c68158300b67d9e577c35cc1243eba76064cfbf81 size=356
+[format]
+status=0
+text sha256=87aa6e6731abda5f49b0ab9058274543408b3cf323978c31c9f21be9024834ac size=247
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A behavior writes no data outputs
+[damage]
+cases=380 diagnostics sha256=4815766d5c15449b31f813fc021c12a43b3c55c245ae1f8e7cd64ea4a189356a size=35465

@@ -8,6 +8,7 @@ add_library(nmf_libnmo STATIC
     structure.c
     host.c
     export.c
+    instances.c
     oracle.c
     compile.c
     artifact.c

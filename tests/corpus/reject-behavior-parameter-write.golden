@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=17719dc9fb5b4aaceecc5aa0e717d68cca8e7851d7251938e5af2a7dcc18b18d size=414
+[format]
+status=0
+text sha256=9f96dc4c01c18bd52fe873c0cf6879cd719a1d25116e45c7458069201bc912c5 size=275
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: 'Open' is a slot of the graph, which a behavior reads and does not write
+[damage]
+cases=480 diagnostics sha256=2346ca26f926354aadda5da5da94560128e52f3831c46055bdcb80ffd1132932 size=44115
