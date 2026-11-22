@@ -789,6 +789,52 @@ static void test_script(void)
         fake_host_release(&other);
     }
 
+    /* A link to a pin replaces its declared default: the library's for an
+     * extern block, by position or by name, and a block's own; the graph is
+     * the one written with no default at all. A value written for the
+     * instance stays, and a link to it as well is refused. */
+    static const char *const linked[][2] = {
+        {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
+         " connect lit -> gate.pin[0]; }\n",
+         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         " node gate: L.\"Binary Switch\" { in In; out True; out False; pin Condition: bool; }\n"
+         " connect In -> gate.in[0]; connect lit -> gate.pin[0]; }\n"},
+        {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
+         " connect lit -> gate.pin[\"Condition\"]; }\n",
+         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
+         " connect lit -> gate.pin[0]; }\n"},
+        {"block M { in In; pin P: int = 4; node n: Nop; connect In -> n.in[0]; }\n"
+         "script S on none { in In; local v: int = 1; node m: M; connect In -> m.in[0];\n"
+         " connect v -> m.pin[0]; }\n",
+         "block M { in In; pin P: int; node n: Nop; connect In -> n.in[0]; }\n"
+         "script S on none { in In; local v: int = 1; node m: M; connect In -> m.in[0];\n"
+         " connect v -> m.pin[0]; }\n"},
+    };
+    for (size_t i = 0; i < sizeof(linked) / sizeof(*linked); i++) {
+        const nmf_source_t a_source[] = {{"main.nmf", linked[i][0], strlen(linked[i][0])}};
+        const nmf_source_t b_source[] = {{"main.nmf", linked[i][1], strlen(linked[i][1])}};
+        fake_host_t other = {0};
+        nmf_script_t a, b;
+        CHECK(script(&host, a_source, 1, NULL, NULL, &a, &d) == NMF_OK);
+        CHECK(script(&other, b_source, 1, NULL, NULL, &b, &d) == NMF_OK);
+        CHECK(host.log.data && other.log.data && host.log.size == other.log.size &&
+              !memcmp(host.log.data, other.log.data, host.log.size) && a.objects == b.objects);
+        fake_host_release(&host);
+        fake_host_release(&other);
+    }
+    static const char given[] =
+        "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+        " node gate: L.\"Binary Switch\" { in In; out True; out False;\n"
+        " pin Condition: bool = true; }\n"
+        " connect In -> gate.in[0]; connect lit -> gate.pin[0]; }\n";
+    const nmf_source_t given_source[] = {{"main.nmf", given, sizeof(given) - 1}};
+    CHECK(script(&host, given_source, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "a value plus an explicit source") && !host.log.size);
+    fake_host_release(&host);
+
     /* What a host cannot or will not do. */
     host.fail_at = 3;
     host.fail_with = 77;

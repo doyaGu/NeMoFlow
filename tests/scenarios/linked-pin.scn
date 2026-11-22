@@ -1,0 +1,20 @@
+# Armed is linked to true and Threshold to 3: the second Go matches, where with
+# the defaults (false, 2) no Go would.
+input Armed 1
+input Threshold 3
+visit 1 0 Start
+expect emits 
+expect fault no
+expect waiting 0
+visit 2 0 Go
+expect emits Low
+expect fault no
+expect waiting 0
+visit 3 0 Go
+expect emits High
+expect fault no
+expect waiting 0
+visit 4 0 Go
+expect emits Low
+expect fault no
+expect waiting 0

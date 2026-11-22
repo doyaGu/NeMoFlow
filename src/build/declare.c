@@ -172,6 +172,72 @@ static int selected(const nmf_structure_t *s, int parent, unsigned kinds,
     return found;
 }
 
+/* ---- Pins a graph links to ---------------------------------------------- */
+
+/* A pin of a node or graph that a data link of its owner reaches: the node
+ * by name, the pin by position or name. Such a pin reads the link and not
+ * its declaration's default. */
+typedef struct linked_pin {
+    const char *node;
+    const nmf_ast_expr_t *index;
+} linked_pin_t;
+typedef struct linked_pins {
+    linked_pin_t *items;
+    size_t count;
+} linked_pins_t;
+
+static bool reaches_pin(const nmf_ast_item_t *v, endpoint_ref_t *to)
+{
+    return v->kind == NMF_ITEM_CONNECT && endpoint_ref(v->as.connect.to, to) && eq(to->lane, "pin");
+}
+static int by_node(const void *a, const void *b)
+{
+    return strcmp(((const linked_pin_t *)a)->node, ((const linked_pin_t *)b)->node);
+}
+/* The pins the data links among a graph's declarations reach, by node;
+ * false when memory runs out. */
+static bool linked_pins(nmf_ast_items_t items, linked_pins_t *out)
+{
+    *out = (linked_pins_t){0};
+    endpoint_ref_t to;
+    size_t n = 0;
+    for (size_t i = 0; i < items.count; i++)
+        n += reaches_pin(items.data[i], &to);
+    if (!n)
+        return true;
+    if (!(out->items = malloc(n * sizeof(*out->items))))
+        return false;
+    for (size_t i = 0; i < items.count; i++)
+        if (reaches_pin(items.data[i], &to))
+            out->items[out->count++] = (linked_pin_t){to.name, to.index};
+    qsort(out->items, out->count, sizeof(*out->items), by_node);
+    return true;
+}
+/* Those of one node. */
+static linked_pins_t pins_of(const linked_pins_t *all, const char *node)
+{
+    size_t low = 0, high = all->count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        if (strcmp(all->items[middle].node, node) < 0)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    size_t end = low;
+    while (end < all->count && !strcmp(all->items[end].node, node))
+        end++;
+    return (linked_pins_t){all->items + low, end - low};
+}
+/* Whether one of them is the pin at `ordinal` or the one called `name`. */
+static bool linked(const linked_pins_t *pins, size_t ordinal, const char *name)
+{
+    for (size_t i = 0; pins && i < pins->count; i++)
+        if (selects(pins->items[i].index, ordinal, name))
+            return true;
+    return false;
+}
+
 /* ---- Data --------------------------------------------------------------- */
 
 static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr_t *v)
@@ -269,7 +335,10 @@ static nmf_status_t valued(declaring_t *c, int at, const nmf_ast_expr_t *value)
     return status;
 }
 
-static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v)
+/* A slot of `owner`; `reached` are the pins of it its owner's data links
+ * reach. */
+static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v,
+                              const linked_pins_t *reached)
 {
     nmf_structure_t *s = c->s;
     const nmf_ast_expr_t *value = v->as.port.value;
@@ -292,6 +361,8 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
                                            : kind == NMF_ROLE_POUT  ? "pout"
                                            : kind == NMF_ROLE_LOCAL ? "local"
                                                                     : "setting";
+    /* Its place among the owner's pins, when a link may reach it. */
+    size_t ordinal = kind == NMF_ROLE_PIN && reached && reached->count ? slots(s, owner, kind) : 0;
     nmf_buffer_t key = {0};
     if (native)
         nmf_printf(&key, "%s/%s[%zu]/%08x-%08x", s->roles[owner].key, tag, slots(s, owner, kind),
@@ -319,6 +390,11 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     }
     if (kind != NMF_ROLE_PIN && kind != NMF_ROLE_TARGET)
         return valued(c, at, value);
+    /* A pin a link reaches reads the link: its declaration's default is not
+     * kept. A value written for this instance stays, and the link to it is
+     * refused. */
+    if (value && kind == NMF_ROLE_PIN && !v->as.port.given && linked(reached, ordinal, name))
+        return NMF_OK;
     if (value) {
         /* An input with a value reads it from a local made for it. */
         int holder = native ? s->roles[owner].parent : owner;
@@ -458,7 +534,8 @@ static int add_link(declaring_t *c, int parent, int from, int to)
 
 /* ---- Graphs ------------------------------------------------------------- */
 
-static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth);
+static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth,
+                          const linked_pins_t *reached);
 
 /* A value kept as one word as it is: no members, no class, no manager. */
 static bool plain_word(const nmf_type_info_t *t)
@@ -469,7 +546,8 @@ static bool plain_word(const nmf_type_info_t *t)
 }
 
 /* A behavior becomes the declarations of an ordinary graph. */
-static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth)
+static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth,
+                             const linked_pins_t *reached)
 {
     nmf_structure_t *s = c->s;
     const nmf_catalog_t *catalog = &s->prototypes.catalog;
@@ -491,19 +569,18 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
         if (transition_limit)
             s->roles[owner].transition_limit = transition_limit;
         s->roles[owner].native_rtl = true;
-        status = graph(c, owner, lowered, depth);
+        status = graph(c, owner, lowered, depth, reached);
     }
     nmf_arena_release(&arena);
     return status;
 }
 
-static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth)
+/* The declarations of a graph that holds no behavior; `inner` are the pins
+ * of its nodes and graphs its data links reach. */
+static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth,
+                            const linked_pins_t *reached, const linked_pins_t *inner)
 {
     nmf_structure_t *s = c->s;
-    if (depth > 32)
-        return fail(c->d, "graph nesting limit exceeded");
-    if (nmf_behavior_items(items))
-        return behavior(c, owner, items, depth);
     /* Graphs, nodes and ports first; connections may name what comes later. */
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
@@ -529,7 +606,7 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
                    s->protocol >= NMF_NATIVE_FRAME_LEDGER) {
             at = named_role(c, owner, "clock_wave", name, NMF_ROLE_CLOCK_WAVE);
         } else if (v->kind == NMF_ITEM_PORT) {
-            nmf_status_t status = parameter(c, owner, v);
+            nmf_status_t status = parameter(c, owner, v, reached);
             if (status != NMF_OK)
                 return status;
             if (s->limits.storage && s->storage > s->limits.storage)
@@ -567,8 +644,9 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
                 }
                 if (proto)
                     status = native_contract(c, at, body);
+                linked_pins_t pins = pins_of(inner, name);
                 if (status == NMF_OK)
-                    status = graph(c, at, body, depth + 1);
+                    status = graph(c, at, body, depth + 1, &pins);
                 if (status != NMF_OK)
                     return status;
             }
@@ -594,6 +672,23 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
         }
     }
     return NMF_OK;
+}
+
+/* A graph: its own slots, of which `reached` are the pins its owner's data
+ * links reach, and what it holds. */
+static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsigned depth,
+                          const linked_pins_t *reached)
+{
+    if (depth > 32)
+        return fail(c->d, "graph nesting limit exceeded");
+    if (nmf_behavior_items(items))
+        return behavior(c, owner, items, depth, reached);
+    linked_pins_t inner;
+    if (!linked_pins(items, &inner))
+        return NMF_OUT_OF_MEMORY;
+    nmf_status_t status = members(c, owner, items, depth, reached, &inner);
+    free(inner.items);
+    return status;
 }
 
 /* ---- Entries ------------------------------------------------------------ */
@@ -636,7 +731,7 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
     if (s->root < 0)
         return NMF_OUT_OF_MEMORY;
-    return graph(&c, s->root, root_items(script), 0);
+    return graph(&c, s->root, root_items(script), 0, NULL);
 }
 
 /* Whether one end of a boundary connection is the given port of the graph. */
@@ -669,7 +764,7 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, graph_name, -1, -1, -1);
     if (s->root < 0)
         return NMF_OUT_OF_MEMORY;
-    nmf_status_t status = graph(&c, s->root, body, 0);
+    nmf_status_t status = graph(&c, s->root, body, 0, NULL);
     if (status != NMF_OK)
         return status;
     for (int i = s->roles[s->root].first_child; i >= 0; i = s->roles[i].next_sibling) {

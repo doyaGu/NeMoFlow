@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=23b170ffe1035b93a389a992f6d35ff62ae7c46b97cf1d74b49d2d58a3cfb794 size=811
+[format]
+status=0
+text sha256=1b6bd8988ce6409055a9063d802acb1dcc42767fe559cb846f16d715f447e5e9 size=470
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior LinkedPin inputs=3 outputs=2 registers=1 handlers=1 statements=5
+expanded sha256=1b6bd8988ce6409055a9063d802acb1dcc42767fe559cb846f16d715f447e5e9 size=470
+[run]
+behavior LinkedPin visits=11 faults=0 pulses=4 trace sha256=114e4029df303d737b9c572e5d1235629ce6cc2d737f8ee0e7144db69e6b8236 size=341
+[lower]
+behavior LinkedPin graph sha256=fbcfda345ea3f795577df8d03ac52f55d14eeb698fedc97eef1a1221cf2a081c size=16267
+[build]
+behavior LinkedPin roles=188 wires=43 objects=188 calls sha256=3c49f27df28e6552200568e91d85ca07266bd01783c0fbc9c4546dde07ce2b26 size=9349
+[damage]
+cases=494 diagnostics sha256=6d7a05422e31fd05080615c0ffab394e9e6174cad40a79a2ecb7715de2c3964c size=44539

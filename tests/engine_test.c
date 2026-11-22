@@ -13,7 +13,9 @@
  * The behavior is compiled as a node of a harness script, wherever its
  * source declares it. Each of its inputs is fed by a Sequencer, whose
  * function this test replaces with one that pulses the input when the
- * scenario says so, and each of its outputs leads to a Nop. Every `visit` of
+ * scenario says so, and each of its outputs leads to a Nop. An `input` of a
+ * pin before the first visit is a local of the harness linked to that pin,
+ * which then reads the link and not its default. Every `visit` of
  * the scenario becomes one engine frame with the visit's pulses and
  * duration, and every `send` a message sent to the engine between two
  * frames.
@@ -186,10 +188,64 @@ static void observe(const nmo_engine_event_t *event, void *user)
 
 /* ---- The harness ------------------------------------------------------- */
 
+/* The pin of the behavior a scenario line gives a value, when it is an
+ * `input` of one; NULL otherwise. */
+static const nmf_parameter_t *pin_input(const nmf_behavior_t *b, char **w, size_t n)
+{
+    if (n != 3 || strcmp(w[0], "input"))
+        return NULL;
+    for (size_t i = 0; i < b->parameter_count; i++) {
+        const nmf_parameter_t *p = &b->parameters[i];
+        if (p->lane == NMF_PORT_IN && p->name.size == strlen(w[1]) &&
+            !memcmp(p->name.data, w[1], p->name.size))
+            return p;
+    }
+    return NULL;
+}
+static bool starts_access(char **w, size_t n)
+{
+    return n && (!strcmp(w[0], "visit") || !strcmp(w[0], "send"));
+}
+
+/* A local of the harness for each pin the scenario gives a value before its
+ * first visit, linked to the unit's pin. */
+static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *script_text)
+{
+    char *copy = script_text ? malloc(strlen(script_text) + 1) : NULL, *cursor = copy;
+    if (!copy) {
+        out->failed |= script_text != NULL;
+        return;
+    }
+    strcpy(copy, script_text);
+    size_t given = 0;
+    for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
+        char *w[WORDS] = {0};
+        size_t n = split(line, w);
+        if (starts_access(w, n))
+            break;
+        const nmf_parameter_t *p = pin_input(b, w, n);
+        if (!p)
+            continue;
+        double value = strtod(w[2], NULL);
+        nmf_printf(out, " local given_%zu: %s = ", given,
+                   p->type == NMF_TYPE_BOOL ? "bool" : p->type == NMF_TYPE_TIME ? "time" : "int");
+        if (p->type == NMF_TYPE_BOOL)
+            nmf_printf(out, "%s", value != 0 ? "true" : "false");
+        else if (p->type == NMF_TYPE_TIME)
+            nmf_printf(out, "%gms", value);
+        else
+            nmf_printf(out, "%lld", (long long)value);
+        nmf_printf(out, ";\n connect given_%zu -> unit.pin[\"%s\"];\n", given, w[1]);
+        given++;
+    }
+    free(copy);
+}
+
 /* A source of two parts: the behavior's declarations as a block, printed
  * from the elaborated tree, and a harness script that holds one instance of
- * it. NULL when memory runs out. */
-static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
+ * it, with the pins the scenario gives linked. NULL when memory runs out. */
+static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b,
+                     const char *script_text)
 {
     nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
                                   .name.text = {"FlowUnit", strlen("FlowUnit")},
@@ -219,6 +275,7 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
     }
     nmf_printf(&out, "script Harness on none {\n in Go;\n"
                       " node unit: FlowUnit;\n");
+    given_pins(&out, b, script_text);
     if (inputs)
         nmf_printf(&out, " node drivers: FlowDrivers;\n connect Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < inputs; i++)
@@ -375,9 +432,9 @@ typedef enum outcome {
     FAILED
 } outcome_t;
 
-/* What the scenario needs besides pulses and messages; NULL when it needs
- * nothing else. */
-static const char *surroundings(const char *script_text)
+/* What the scenario needs besides pulses, messages and the pins it gives
+ * before its first visit; NULL when it needs nothing else. */
+static const char *surroundings(const char *script_text, const nmf_behavior_t *b)
 {
     static const char *const needs[] = {"rows", "cell", "array", "entity", "input", "wall"};
     char *copy = malloc(strlen(script_text) + 1), *cursor = copy;
@@ -385,9 +442,13 @@ static const char *surroundings(const char *script_text)
     if (!copy)
         return "memory";
     strcpy(copy, script_text);
+    bool started = false;
     for (char *line = next_line(&cursor); line && !found; line = next_line(&cursor)) {
         char *w[WORDS] = {0};
         size_t n = split(line, w);
+        started |= starts_access(w, n);
+        if (!started && pin_input(b, w, n))
+            continue;
         for (size_t i = 0; n && i < sizeof(needs) / sizeof(*needs); i++)
             if (!strcmp(w[0], needs[i]))
                 found = needs[i];
@@ -454,7 +515,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             declarations = set.items[i].declarations;
         }
     if (!b || b->input_count > 32 || b->output_count > 32 ||
-        !(wrapped = harness(declarations, b)) ||
+        !(wrapped = harness(declarations, b, written ? script : NULL)) ||
         (!written && !(script = invented(b, stem, seed, 96)))) {
         /* Most sources of a corpus hold no behavior. */
         nmf_printf(summary, "%s: no behavior to wrap: %s\n", stem, set.error);
@@ -495,7 +556,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             outcome = NOT_LOWERED;
         goto done;
     }
-    const char *missing = surroundings(script);
+    const char *missing = surroundings(script, b);
     if (missing) {
         nmf_printf(summary, "%s: not driven: needs %s\n", stem, missing);
         outcome = NOT_DRIVEN;
@@ -611,6 +672,15 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
                 agreed = false;
             } else
                 sent[sent_count++] = (sent_t){type, recipient, false};
+            continue;
+        }
+        if (pin_input(b, w, n)) {
+            /* Only one before the first visit gets here (surroundings). */
+            if (nmf_world_parameter(world, w[1], strtod(w[2], NULL)) != NMF_OK) {
+                nmf_printf(summary, "%s:%zu: the interpreter refused the input\n", stem,
+                            line_number);
+                agreed = false;
+            }
             continue;
         }
         if (n < 3 || strcmp(w[0], "visit"))

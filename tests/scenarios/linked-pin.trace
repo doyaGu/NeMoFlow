@@ -1,0 +1,13 @@
+# input Armed 1
+# input Threshold 3
+# visit 1 0 Start
+write level = 0
+# visit 2 0 Go
+write level = 3
+emit Low
+# visit 3 0 Go
+write level = 0
+emit High
+# visit 4 0 Go
+write level = 3
+emit Low

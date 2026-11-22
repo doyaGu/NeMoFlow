@@ -915,6 +915,7 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
             return;
         copy->as.port.value =
             (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, want->as.port.value, 0);
+        copy->as.port.given = true;
         items.data[next] = copy;
     }
 }
@@ -1190,7 +1191,13 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 return;
             if (v->kind == NMF_ITEM_DECLARATION)
                 continue; /* A definition is not part of the graph it is written in. */
-            if (v->kind != NMF_ITEM_NODE || called_node(e, v))
+            if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse) {
+                /* A data slot names its type as any graph's does. */
+                nmf_ast_item_t *slot = clone(e, v);
+                if (slot)
+                    slot->as.port.declared = port_type(e, v);
+                append(e, output, slot);
+            } else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
                 append(e, output, v);
         }
         return;

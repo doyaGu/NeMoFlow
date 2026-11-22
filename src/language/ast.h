@@ -295,6 +295,10 @@ struct nmf_ast_item {
             bool pulse;              /* Otherwise `type` names the data type. */
             nmf_ast_type_ref_t type; /* A synthesized port's has no qualifier. */
             nmf_ast_expr_t *value; /* Optional default or stored value. */
+            /* The value was written for one instance, in a node's body, and
+             * is not its declaration's default: a data link to a pin
+             * replaces a default but not a value written for it. */
+            bool given;
             nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
             /* Elaborated trees: the declared type `type` names; NULL for a
              * pulse, or when it names the host's. */

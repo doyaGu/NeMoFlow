@@ -1,0 +1,22 @@
+// The body of an instance of a block that holds a behavior gives its slots
+// values; the behavior reads them.
+@[guid: guid"4E4D4601-00000002", version: 1]
+block Gate {
+    in Start; in Stop; in Go; out Done; out Skipped;
+    pin Open: bool = true;
+    setting Limit: int = 2;
+    lifecycle(start: Start, stop: Stop);
+    reg mode: int = 0;
+    on go(Go) {
+        if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
+    }
+}
+script Demo on none {
+    in Start; in Stop; in Go; out Finished; out Missed;
+    node g: Gate { in Start; in Stop; in Go; out Done; out Skipped; pin Open: bool = true; setting Limit: int = 0; }
+    connect Start -> g.in[0];
+    connect Stop -> g.in[1];
+    connect Go -> g.in[2];
+    connect g.out[0] -> Finished;
+    connect g.out[1] -> Missed;
+}

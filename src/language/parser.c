@@ -1392,6 +1392,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 item.as.node.exact = true;
                 item.as.node.body = items(p, depth + 1);
                 slots_only(p, item.as.node.body, "A node's body lists");
+                for (size_t i = 0; !p->failed && i < item.as.node.body.count; i++)
+                    item.as.node.body.data[i]->as.port.given = true;
             }
         } else if (slot_kind(p, &lane, &pulse)) {
             const char *word_text = lane == NMF_PORT_IN ? "in" : "out";

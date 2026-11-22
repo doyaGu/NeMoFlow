@@ -1,0 +1,29 @@
+// A link to a pin of a block's instance replaces the pin's declared default,
+// with identity or without; the behavior inside reads the link.
+@[guid: guid"4E4D4601-00000002", version: 1]
+block Gate {
+    in Start; in Stop; in Go; out Done; out Skipped;
+    pin Open: bool = true;
+    setting Limit: int = 2;
+    lifecycle(start: Start, stop: Stop);
+    reg mode: int = 0;
+    on go(Go) {
+        if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
+    }
+}
+block Relay {
+    in In; out Out;
+    pin Enabled: bool = true;
+    node gate: Gate;
+    connect In -> gate.in[2];
+    connect Enabled -> gate.pin[0];
+    connect gate.out[0] -> Out;
+}
+script Demo on none {
+    in Go; out Finished;
+    local closed: bool = false;
+    node relay: Relay;
+    connect Go -> relay.in[0];
+    connect closed -> relay.pin["Enabled"];
+    connect relay.out[0] -> Finished;
+}

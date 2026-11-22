@@ -13,6 +13,7 @@ frame-timer
 leaving-timers
 let-shapes
 lifecycle-update
+linked-pin
 machine-shapes
 message-join
 state-machine

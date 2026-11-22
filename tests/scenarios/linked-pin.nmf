@@ -1,0 +1,13 @@
+// The pins a behavior reads hold their defaults until something links to
+// them; then they read the link. The engine harness links each pin the
+// scenario gives a value to a local holding that value.
+script LinkedPin on none {
+ in Start; in Stop; in Go; out High; out Low;
+ pin Armed: bool = false;
+ pin Threshold: int = 2;
+ lifecycle(start: Start, stop: Stop);
+ reg level: int = 0;
+ on go(Go) {
+   if Armed && level == Threshold { level = 0; emit High; } else { level = 3; emit Low; }
+ }
+}
