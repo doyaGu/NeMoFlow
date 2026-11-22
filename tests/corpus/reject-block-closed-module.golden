@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=7e43c56f130eb6bf191aa3edd6619c509d9902819a7aac9e7129357a333ce653 size=362
+tree sha256=42ef0e4aa31402a63f3e841ca872027687d865535454c709c828f465a053f73f size=358
 [format]
 status=0
-text sha256=83ac987980ab6fa0004d61e175d631329051cbd1f0e9dca5290d1ce5a40db6d0 size=226
+text sha256=c87782124d449511cd76b6944be7eeb2f7f92a72c3809253f1921e984f86b9d7 size=221
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: Block 'A' is not closed: module 'M', which it instantiates, would declare an extern object inside it
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: Block 'A' is not closed: block 'M', which it instantiates, would declare an extern object inside it
 [damage]
-cases=278 diagnostics sha256=239f622fc9f7de299febad083953702f305987b453aa6c43842b9b5c2628a761 size=26463
+cases=268 diagnostics sha256=b7d8c1e97cf8c772af09d598a9f80423b2d00a0819df2092e624441af1ccf9dc size=25463

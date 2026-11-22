@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=c887e0d14ec74b43f2166436e69f4182242860011108391be4460ab384b872f3 size=158
+tree sha256=7564861488cae4fda518304d0935bd806596a65c63559ad0a2d6fc21d2fb2662 size=170
 [format]
 status=0
 text sha256=aeb17e2f9661f71b6da73943fa45863f4d62d0c498f9f9be4c2d03f6529a0e08 size=174
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=63 detail=E_FLOW_STATIC 1:63: The attribute 'variable' takes "in", "out", "pin" and "pout"
 [damage]
-cases=198 diagnostics sha256=765e0d4901a2f88c19affa00ab070b5dd72952264421e635fa3de48c37a865d9 size=18500
+cases=198 diagnostics sha256=b9717c5478b7d146d3b34b0deaf402238a1e0c1fffb9cbcb34cd138cf24e187d size=18500

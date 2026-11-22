@@ -1,2 +1,2 @@
-module Relay() { in Run; out Done; connect Run -> Done; }
-script Standalone on none = Relay();
+block Relay { in Run; out Done; connect Run -> Done; }
+script Standalone on none = Relay;

@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=ffcf96f4f10014bbe0cd185fb3995f000e53ece7dc6494cf4f3c77890eb2441c size=131
+tree sha256=4529fe61c2043a0c9018c912f1a35a2a2241a827690421503a21e83e770e661f size=143
 [format]
 status=0
 text sha256=3270f12f33ee326d3dae7ad146cf854b0df73257c76c1c233efb1883710523c3 size=146
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: A block's guid cannot be zero
 [damage]
-cases=142 diagnostics sha256=315b268d531f0cbf4ad174d1c10d2bb0877a0ff452c5bf9b9560c750858e8b9b size=13529
+cases=142 diagnostics sha256=5491ef8e9cf1123d5f2e239ada5582a22d65ee2254f1aaafdc989e23acf39061 size=13529

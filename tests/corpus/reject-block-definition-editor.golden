@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=7c55b706626e3d109fadb5612ec1257a7f2c46273d03eb5d1a45a4fadd4dd7dd size=146
+tree sha256=4f8181e6a410e783858e7ad57df02cbc09a5bbd3b4d13db039f3a1f965cb313d size=158
 [format]
 status=0
 text sha256=30972a829d31a66f5488628a0fb244b636536cea1eabe89d3f0b2e5454afcdf4 size=161
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: A block definition has no dialog of native code; 'editor' is written only on an extern block
 [damage]
-cases=172 diagnostics sha256=1454808e19e8e3b51085656d546d2d8ffd6ac7029c3eb8f82054259004950a16 size=15935
+cases=172 diagnostics sha256=99179ec351d3ac6b2d6c7eea976c647154e9cfe7f8489aced2117d83c9507041 size=15935

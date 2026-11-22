@@ -1,3 +1,3 @@
-module N() { in I; node c: "Counter" { local v: "2D Curve" = saved_value(5); } }
-module M() { in I; node n: N(); }
-@[guid: guid"4E4D4601-00000001", version: 1] block A { in In; node m: M(); }
+block N { in I; node c: "Counter" { local v: "2D Curve" = saved_value(5); } }
+block M { in I; node n: N; }
+@[guid: guid"4E4D4601-00000001", version: 1] block A { in In; node m: M; }

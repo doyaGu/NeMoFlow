@@ -1,0 +1,5 @@
+@[guid: guid"4e4d4601-00000003", version: 0x00010000]
+block M { in In; }
+@[file_id: 4]
+const X = 1;
+script S on none { in In; node m: M; }

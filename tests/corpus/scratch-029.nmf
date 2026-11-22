@@ -1,5 +1,5 @@
 
-module FrameTimer() {
+block FrameTimer {
     in Start;
     in Stop;
     out Done;
@@ -24,7 +24,7 @@ overlay AddBridge on script("Script") {
     graph peer {
         in Activate;
         out Done;
-        node worker: FrameTimer();
+        node worker: FrameTimer;
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;
     }

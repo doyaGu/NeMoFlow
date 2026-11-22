@@ -1,0 +1,2 @@
+script S on none { in Start;
+  graph g { in X; extern /* the host's */ block Wait { in In; } } }

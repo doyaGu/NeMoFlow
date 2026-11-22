@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=b6d1b09ee9f59f7a07e86b8c56b0927eb4915dc4ec65299ccc28ee5b40eb63f1 size=313
+[format]
+status=0
+text sha256=7ec7ff2868525beb86badcc09c5c32537d8509b841d12de96c55603fbe23857d size=187
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=32 detail=E_FLOW_STATIC 1:32: A block's target has no default; what it targets is set where a node is made
+[damage]
+cases=200 diagnostics sha256=4796d4965a369f7c8d44fb82360394ba55b6a355249e0e4d7839b68026b1a4e0 size=18655

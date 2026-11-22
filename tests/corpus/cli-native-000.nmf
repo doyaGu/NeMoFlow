@@ -1,4 +1,4 @@
-module Data(count: int = 4) {
+block Data(count: int = 4) {
     in Activate; out Done;
     pin limit: int = count;
     pout result: int = 0;

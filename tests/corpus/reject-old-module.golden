@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+[format]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+[analyze]
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+[damage]
+cases=44 diagnostics sha256=37551128b43a645b9c812dbc4ca50b91179773a55fe34bfbfcbea94bf51f80b3 size=5545

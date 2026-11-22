@@ -1,0 +1,3 @@
+extern object o: Entity3D = object("Trap_01");
+@[guid: guid"4E4D4601-00000001", version: 1]
+block A { in In; reg o: int = 0; on a(In) { o += 1; } }

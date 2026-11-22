@@ -1,4 +1,4 @@
-module EventDemo() {
+block EventDemo {
     in Start;
     in Stop;
     in Work;

@@ -1,0 +1,28 @@
+// Blocks declared in place: used before or after their declaration, from
+// nested graphs, inside generators with their variable, and in a block's
+// body with its parameters.
+const Width: int = 2;
+block Row(count: int) {
+ in In; out Out;
+ block Cell { in In; out Out; local index: int = count; }
+ generate cells for i in 0..count { node c: Cell; }
+}
+script Demo on none {
+ in Start; out Done;
+ node first: Pulse;
+ block Pulse { in A; out B; }
+ graph inner {
+  in In; out Out;
+  const Base: int = 7;
+  block Near { in In; local base: int = Base; }
+  node near: Near;
+  node again: Pulse;
+  generate lanes for i in 0..Width {
+   block Lane { in In; local lane: int = i; local base: int = Base; }
+   node l: Lane;
+  }
+ }
+ node row: Row(count: Width);
+ connect Start -> first.in[0];
+ connect first.out[0] -> Done;
+}

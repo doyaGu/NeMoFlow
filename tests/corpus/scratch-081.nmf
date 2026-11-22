@@ -1,4 +1,4 @@
-module Relay() {
+block Relay {
     in Run;
     out Done;
     on pass(Run) { if true { emit Done; } }
@@ -11,7 +11,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: Relay();
+        node worker: Relay;
         connect Activate -> worker.in["Run"];
         connect worker.out["Done"] -> Done;
     }

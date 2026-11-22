@@ -36,6 +36,21 @@ const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
     }
 }
 
+nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *e)
+{
+    return e && e->kind == NMF_EXPR_PATH && e->as.path.count &&
+                   e->as.path.postfix[0].kind == NMF_POSTFIX_CALL
+               ? e->as.path.name.text
+               : (nmf_text_t){0};
+}
+
+bool nmf_ast_names_saved(const nmf_ast_expr_t *e)
+{
+    nmf_text_t name = nmf_ast_callee(e);
+    return nmf_text_is(name, "object") || nmf_text_is(name, "saved_value") ||
+           nmf_text_is(name, "file_id") || nmf_text_is(name, "path");
+}
+
 bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
 {
     switch (item->kind) {
@@ -60,9 +75,6 @@ bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
 bool nmf_ast_root_children(const nmf_ast_root_t *root, nmf_ast_items_t *out)
 {
     switch (root->kind) {
-    case NMF_ROOT_MODULE:
-        *out = root->as.module.items;
-        return true;
     case NMF_ROOT_OVERLAY:
         *out = root->as.overlay.items;
         return true;
@@ -147,7 +159,29 @@ static bool search_range(const nmf_ast_search_t *s, nmf_ast_range_t r)
            nmf_ast_search_expr(s, r.step);
 }
 
+static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body);
+
+/* A block of statements as a scope; `local`, when given, is seen in all of
+ * it. */
+static bool search_scope(const nmf_ast_search_t *s, nmf_ast_block_t body,
+                         const nmf_ast_name_t *local)
+{
+    if (s->scope)
+        s->scope(true, s->user);
+    if (local && s->local)
+        s->local(local, s->user);
+    bool found = search_statements(s, body);
+    if (s->scope)
+        s->scope(false, s->user);
+    return found;
+}
+
 bool nmf_ast_search_block(const nmf_ast_search_t *s, nmf_ast_block_t body)
+{
+    return search_scope(s, body, NULL);
+}
+
+static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
 {
     for (size_t i = 0; i < body.count; i++) {
         const nmf_ast_stmt_t *v = body.items[i];
@@ -157,6 +191,8 @@ bool nmf_ast_search_block(const nmf_ast_search_t *s, nmf_ast_block_t body)
         switch (v->kind) {
         case NMF_STMT_LET:
             found = nmf_ast_search_expr(s, v->as.let.value);
+            if (!found && s->local)
+                s->local(&v->as.let.name, s->user);
             break;
         case NMF_STMT_ASSIGN:
             found = nmf_ast_search_expr(s, v->as.assign.value);
@@ -168,7 +204,7 @@ bool nmf_ast_search_block(const nmf_ast_search_t *s, nmf_ast_block_t body)
             break;
         case NMF_STMT_IF_LET:
             found = nmf_ast_search_expr(s, v->as.if_let.value) ||
-                    nmf_ast_search_block(s, v->as.if_let.then) ||
+                    search_scope(s, v->as.if_let.then, &v->as.if_let.name) ||
                     nmf_ast_search_block(s, v->as.if_let.otherwise);
             break;
         case NMF_STMT_UPDATE:
@@ -185,7 +221,8 @@ bool nmf_ast_search_block(const nmf_ast_search_t *s, nmf_ast_block_t body)
             found = found || nmf_ast_search_block(s, v->as.select.fallback);
             break;
         case NMF_STMT_FOR:
-            found = search_range(s, v->as.loop.range) || nmf_ast_search_block(s, v->as.loop.body);
+            found = search_range(s, v->as.loop.range) ||
+                    search_scope(s, v->as.loop.body, &v->as.loop.name);
             break;
         case NMF_STMT_EMIT:
             found = nmf_ast_search_expr(s, v->as.emit);
@@ -254,7 +291,8 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         default:
             break;
         }
-        if (found || (nmf_ast_item_children(v, &children) && nmf_ast_search_items(s, children)))
+        if (found || (!s->shallow && nmf_ast_item_children(v, &children) &&
+                      nmf_ast_search_items(s, children)))
             return true;
     }
     return false;
@@ -323,6 +361,7 @@ static bool elaborated(const nmf_ast_item_t *v, void *user)
     case NMF_ITEM_CONST:
     case NMF_ITEM_REPLACE:
     case NMF_ITEM_EXTERN_ARRAY:
+    case NMF_ITEM_BLOCK:
         return true;
     case NMF_ITEM_PORT:
         /* Only pulse inputs and outputs are plain. */
@@ -351,7 +390,6 @@ bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
         switch (root->kind) {
         case NMF_ROOT_IMPORT:
         case NMF_ROOT_CONST:
-        case NMF_ROOT_MODULE:
         case NMF_ROOT_BLOCK:
             return true;
         case NMF_ROOT_EXTERN:

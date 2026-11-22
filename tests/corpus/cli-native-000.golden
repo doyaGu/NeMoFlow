@@ -5,4 +5,4 @@ status=3 line=9 column=5 detail=E_FLOW_SYNTAX 9:5: Expected a declaration but fo
 [analyze]
 status=3 line=9 column=5 detail=E_FLOW_SYNTAX 9:5: Expected a declaration but found 'COUNTER'
 [damage]
-cases=362 diagnostics sha256=d013519ab04567f35a9aaee4f169578c6f61d7c4d51cbe21905e6811c7de7568 size=36608
+cases=362 diagnostics sha256=190b98e0139ae93567614099e65237450f13c655b0e2fd2e9dd52a4ba2bd5ef7 size=36461

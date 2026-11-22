@@ -1,4 +1,4 @@
-module MultiPort() {
+block MultiPort {
  in Activate;out Done;
  graph inner {
   in X;in Y;out P;out Q;

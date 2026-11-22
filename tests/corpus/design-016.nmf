@@ -1,4 +1,4 @@
-module Wrapped(count: int = 2) {
+block Wrapped(count: int = 2) {
     in Activate;
     out Done;
     node inner: RelayChain(count: count);

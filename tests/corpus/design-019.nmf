@@ -1,5 +1,5 @@
 const Count: int = 2;
-module Chain(count: int = Count) {
+block Chain(count: int = Count) {
     in Activate;
     out Done;
     generate bank for i in 0..count { node relay: Nop; }

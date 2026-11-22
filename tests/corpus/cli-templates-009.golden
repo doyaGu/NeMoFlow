@@ -1,16 +1,12 @@
 [parse]
 status=0
-tree sha256=0d502bce6eaf157ce40e0085938ca7778b9bc5bfcc215d42cbe3d65827759c56 size=241
+tree sha256=0bc49d003e0cf5f6141c49006fe422bcb646aea805a7d774a43198c3c14b1520 size=209
 [format]
 status=0
-text sha256=72be81f1cbe531557c711532091f0710e8216556ae4bd35f844881254a2b91c0 size=135
+text sha256=8ff5606460cab68293c6288798c50b79217cbca512289b66716da48b612b35d7 size=125
 stable=1
 faithful=1
 [analyze]
-status=0
-expanded sha256=8af506a969b5ce1006884ba9fee90faaf54f006cd40ff8242015d2ede9a2477b size=71
-[run]
-[lower]
-[build]
+status=3 line=1 column=7 detail=E_FLOW_STATIC 1:7: Block 'A' instantiates itself through 'B'
 [damage]
-cases=104 diagnostics sha256=d6b78137bf2f63afb7880993a1baa29f7228de0e68c9e64225061ee73ea71036 size=10117
+cases=84 diagnostics sha256=6dde3ea26ef2ea86af9cc34e172af31fecce2e69352ac88def82de8926b9e2ff size=8111

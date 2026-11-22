@@ -1,4 +1,4 @@
-module MergeDemo() {
+block MergeDemo {
     in Start;
     in Stop;
     in Left;

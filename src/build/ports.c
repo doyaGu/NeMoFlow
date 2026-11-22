@@ -179,12 +179,9 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
 }
 
 /* Anything beyond pulse ports and Nop relays is native parameter structure. */
-typedef struct templates {
-    const nmf_ast_t *tree;
-} templates_t;
 static bool native_item(const nmf_ast_item_t *v, void *user)
 {
-    const templates_t *templates = user;
+    (void)user;
     if (v->kind == NMF_ITEM_PORT)
         return !v->as.port.pulse ||
                (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
@@ -193,20 +190,11 @@ static bool native_item(const nmf_ast_item_t *v, void *user)
     if (!v->as.node.type.count)
         return true;
     nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
-    if (leaf.size == 3 && !memcmp(leaf.data, "Nop", 3))
-        return false;
-    /* An instance of a module of this source is not a native node. */
-    for (size_t i = 0; i < templates->tree->root_count; i++) {
-        const nmf_ast_root_t *root = templates->tree->roots[i];
-        if (root->kind == NMF_ROOT_MODULE && root->name.text.size == leaf.size &&
-            !memcmp(root->name.text.data, leaf.data, leaf.size))
-            return false;
-    }
-    return true;
+    return !(leaf.size == 3 && !memcmp(leaf.data, "Nop", 3));
 }
 bool nmf_source_uses_native(const nmf_ast_t *tree)
 {
-    const nmf_ast_search_t search = {.item = native_item, .user = &(templates_t){tree}};
+    const nmf_ast_search_t search = {.item = native_item};
     nmf_ast_items_t items;
     for (size_t i = 0; i < tree->root_count; i++)
         if (nmf_ast_root_children(tree->roots[i], &items) && nmf_ast_search_items(&search, items))

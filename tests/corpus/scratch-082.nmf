@@ -1,7 +1,7 @@
 
 extern object trap: Entity3D = object("Trap_01");
 
-module TrapPlatform(platform: Entity3D) {
+block TrapPlatform(platform: Entity3D) {
     in Start;
     in Stop;
     out Dropped;

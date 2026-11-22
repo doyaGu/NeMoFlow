@@ -1,0 +1,2 @@
+block P { target t: Entity3D = object("Trap_01"); in A; }
+script S on none { in Start; node p: P; }

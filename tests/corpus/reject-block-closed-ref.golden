@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=e897630adb29b0c668ca7a796598201e5464252a109ccb4390e84d0f3619f0f9 size=333
+tree sha256=15fdba5da05cf8a82b1948e8e09969745c59758992cef2b07773c7cc250ad5d4 size=345
 [format]
 status=0
 text sha256=008ed2499878ba93dc79c2d557fd3ef859ed621a5c9c0b4c5948c3badb953fc3 size=245
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: A block definition is closed: it cannot declare a ref
+status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: A block with identity is closed: it cannot declare a ref
 [damage]
-cases=276 diagnostics sha256=80d51c1f43b8045333c5aeaef56f6e1cf791c017f3aa3b70e6e6f1440f000fc1 size=26340
+cases=276 diagnostics sha256=f18469fb0f3defd2ebca2f78f6c821b333e976c942b0fa52f2eb4ff3ace8a565 size=26340

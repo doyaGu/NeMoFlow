@@ -235,7 +235,7 @@ static void test_prototypes(void)
 
 /* ---- Values --------------------------------------------------------------
  *
- * Each case is a local of a module: its type and the value written for it.
+ * Each case is a local of a block: its type and the value written for it.
  * A name that starts with `d` has no written value where the test gives a
  * catalog default instead. */
 
@@ -251,7 +251,7 @@ static nmf_catalog_t case_catalog;
 static encoded_t encode(const char *name, const char *def)
 {
     encoded_t e = {0};
-    const nmf_ast_items_t *items = &cases->roots[0]->as.module.items;
+    const nmf_ast_items_t *items = &cases->roots[0]->as.block.items;
     for (size_t i = 0; i < items->count; i++) {
         const nmf_ast_item_t *item = items->data[i];
         if (item->kind != NMF_ITEM_PORT || strcmp(item->as.port.name.text.data, name))
@@ -309,7 +309,7 @@ static bool refused(const char *name, const char *def, const char *code, const c
 static void test_values(void)
 {
     static const char source[] =
-        "module Values() {\n"
+        "block Values {\n"
         " local i_negative: int = -1; local i_large: int = 3000000000; local i_text: int = \"1\";\n"
         " local d_int: int; local i_real: int = 1.5;\n"
         " local b_true: bool = true; local b_number: bool = 1; local d_bool: bool;\n"

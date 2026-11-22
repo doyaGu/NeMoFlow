@@ -1,4 +1,4 @@
-module M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
+block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  in Start; in Stop; out "Loop Out"; pin "": int = 3; pin Count: "Behavioral Object";
  local saved: int = -1; setting "One at a time ?": bool = false; target T: "Behavioral Object";
  reg hits: int = 0; reg pos: vec3; const K: int = 2; const U = "x";
@@ -21,7 +21,7 @@ module M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  }
 }
 script Main on none = M(a: 1);
-script Other on object(file_id(12)) = lib."Wrap It"();
+script Other on object(file_id(12)) = lib."Wrap It";
 overlay Edit on script("Gameplay_Energy") {
  ref delay: node<Delayer> = path("Delayer");
  ref wait:node<virtools."Wait Message">=path(["Inner", { name: "Wait", occurrence: 1 }]);

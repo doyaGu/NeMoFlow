@@ -1,0 +1,2 @@
+block P { in A; }
+script S on none { in Start; graph g { in X; block P { in B; } } }

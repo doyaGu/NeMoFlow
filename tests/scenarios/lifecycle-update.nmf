@@ -1,4 +1,4 @@
-module WorkUnit() {
+block WorkUnit {
  in Start; in Stop; in Run; out Done;
  reg a: int = 7; reg b: int = 11; reg ready: bool = true;
  lifecycle(start: Start, stop: Stop);
@@ -8,4 +8,4 @@ module WorkUnit() {
    else { update { a = b; b = 1 / 0; } emit Done; }
  }
 }
-script NativeScript on none = WorkUnit();
+script NativeScript on none = WorkUnit;

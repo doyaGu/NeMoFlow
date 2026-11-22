@@ -1,0 +1,2 @@
+block Relay { in In; out Out; pin Gain: int = 1; }
+script S on none { in Start; node r: Relay { in In; pin Gain: int = 5; out Out; } }

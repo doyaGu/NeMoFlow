@@ -365,6 +365,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 }
 
 static void items(out_t *b, nmf_ast_items_t list, unsigned depth);
+static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth);
 
 static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
 {
@@ -477,6 +478,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         name(b, v->as.graph.name);
         items(b, v->as.graph.items, depth + 1);
         return;
+    case NMF_ITEM_BLOCK:
+        definition(b, v->as.definition, depth);
+        return;
     case NMF_ITEM_NODE:
         text(b, "node ");
         name(b, v->as.node.name);
@@ -571,6 +575,34 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
     text(b, "]\n");
 }
 
+/* A block declaration, at the indentation of `depth`. */
+static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
+{
+    if (r->attribute_count) {
+        attributes(b, r);
+        indent(b, depth);
+    }
+    text(b, r->as.block.external ? "extern block " : "block ");
+    name(b, r->name);
+    if (r->as.block.parameter_count) {
+        text(b, "(");
+        for (size_t i = 0; i < r->as.block.parameter_count; i++) {
+            const nmf_ast_parameter_t *parameter = &r->as.block.parameters[i];
+            if (i)
+                text(b, ", ");
+            raw(b, parameter->name);
+            text(b, ": ");
+            name(b, parameter->type);
+            if (parameter->fallback) {
+                text(b, " = ");
+                expression(b, parameter->fallback);
+            }
+        }
+        text(b, ")");
+    }
+    items(b, r->as.block.items, depth + 1);
+}
+
 static void owner(out_t *b, const nmf_ast_value_t *file_id)
 {
     if (file_id->as.unsigned_integer)
@@ -604,26 +636,6 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         expression(b, r->as.constant.value);
         text(b, ";\n");
         break;
-    case NMF_ROOT_MODULE:
-        attributes(b, r);
-        text(b, "module ");
-        raw(b, r->name);
-        text(b, "(");
-        for (size_t i = 0; i < r->as.module.parameter_count; i++) {
-            const nmf_ast_parameter_t *parameter = &r->as.module.parameters[i];
-            if (i)
-                text(b, ", ");
-            raw(b, parameter->name);
-            text(b, ": ");
-            name(b, parameter->type);
-            if (parameter->fallback) {
-                text(b, " = ");
-                expression(b, parameter->fallback);
-            }
-        }
-        text(b, ")");
-        items(b, r->as.module.items, 1);
-        break;
     case NMF_ROOT_OVERLAY:
         attributes(b, r);
         text(b, "overlay ");
@@ -641,7 +653,8 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         if (r->kind == NMF_ROOT_INSTANCE) {
             text(b, " = ");
             type_name(b, r->as.script.type);
-            arguments(b, r->as.script.arguments);
+            if (r->as.script.arguments.count)
+                arguments(b, r->as.script.arguments);
             text(b, ";\n");
         } else
             items(b, r->as.script.items, 1);
@@ -668,10 +681,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         text(b, "}\n\n");
         break;
     case NMF_ROOT_BLOCK:
-        attributes(b, r);
-        text(b, r->as.block.external ? "extern block " : "block ");
-        name(b, r->name);
-        items(b, r->as.block.items, 1);
+        definition(b, r, 0);
         break;
     }
 }

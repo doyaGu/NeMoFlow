@@ -1,4 +1,4 @@
-module Relay() {
+block Relay {
     in Run;
     out Done;
     on relay(Run) {

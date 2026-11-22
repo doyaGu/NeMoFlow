@@ -40,6 +40,10 @@ typedef struct nmf_static {
 
 /* Record the first error; later ones are ignored. */
 void nmf_static_fail(nmf_static_t *, nmf_span_t, const char *format, ...);
+/* Report that memory ran out, once. */
+void nmf_static_out_of_memory(nmf_static_t *);
+/* From the evaluation's arena; NULL after reporting that memory ran out. */
+void *nmf_static_alloc(nmf_static_t *, size_t size);
 /* Count one unit of work against the budget. */
 bool nmf_static_charge(nmf_static_t *, nmf_span_t);
 

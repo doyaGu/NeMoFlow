@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=be724f35a30bf5146fb3a95c447c3f38f9779278f06adf369b35096ec13d0308 size=590
+[format]
+status=0
+text sha256=91deca5fc17286919aec25f8c9798de7cfe1a392040781f6cf36b159a627dbbc size=346
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: Block 'A' depends on where it is defined: block 'L', which it instantiates, uses 'i', a compile-time value around it
+[damage]
+cases=358 diagnostics sha256=20ce26fdefd849571d6d998528f764b1c9e6a99e202bb86d73d5e3a45bebe3b3 size=34701

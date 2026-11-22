@@ -1,4 +1,4 @@
-module WorkUnit() {
+block WorkUnit {
  in Start; in Stop; in Run; in Abort;
  out Done; out Phase; out Stale;
  reg a: int = 7; reg b: int = 11; reg ready: bool = true;

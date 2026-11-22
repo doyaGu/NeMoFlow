@@ -1,6 +1,6 @@
 const ActorId = 1;
 const CurveValueId = 99;
-module StoredListener(event: str = "Custom Ping") {
+block StoredListener(event: str = "Custom Ping") {
     in Activate;
     out Done;
     local actor: "Behavioral Object" = object(ActorId);
@@ -26,7 +26,7 @@ overlay StoredRoute on script("Script") {
     ref dst: graph = path("Target");
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
-    node bridge: StoredListener();
+    node bridge: StoredListener;
     connect src.out[0] -> bridge.in[0];
     connect bridge.out[0] -> dst.in[0];
 }

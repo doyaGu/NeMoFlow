@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=52552915968689e31c6f34a705f71613e2959a9a4503ef3a99b85f372453812d size=613
+[format]
+status=0
+text sha256=ee5c18ba9b2d4687ef9d4a40b1e689afdba64fccdd028ef5da4cd8dd4f8c629c size=260
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=38 detail=E_FLOW_STATIC 1:38: 'n' hides the compile-time value of that name declared around it
+[damage]
+cases=298 diagnostics sha256=dcd518afd33317fca01d276a8e4aff82e3047163492b7a439501b00bf974b409 size=28620

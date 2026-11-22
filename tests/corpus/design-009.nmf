@@ -1,4 +1,4 @@
-module EdgeDemo() {
+block EdgeDemo {
     in Start;
     in Stop;
     in Work;

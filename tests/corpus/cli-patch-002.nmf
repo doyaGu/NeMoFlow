@@ -3,7 +3,7 @@ overlay AddBridge on script("Script") {
             ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
             graph bridge {
                 in Activate; out Done;
-                node worker: Merge();
+                node worker: Merge;
                 connect Activate -> worker.in["Start"];
                 connect Activate -> worker.in["A"];
                 connect Activate -> worker.in["B"];

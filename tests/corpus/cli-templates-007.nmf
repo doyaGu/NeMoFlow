@@ -1,1 +1,1 @@
-module Bad(x: int, x: int) {}
+block Bad(x: int, x: int) {}

@@ -1,2 +1,2 @@
-module M() { in I; extern object t: Entity3D = object("T"); }
-@[guid: guid"4E4D4601-00000001", version: 1] block A { in In; node m: M(); }
+block M { in I; extern object t: Entity3D = object("T"); }
+@[guid: guid"4E4D4601-00000001", version: 1] block A { in In; node m: M; }

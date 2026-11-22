@@ -36,7 +36,9 @@ add_library(nmf_core_objects OBJECT
     src/language/imports.c
     src/language/static.c
     src/language/elaborate.c
+    src/language/scope.c
     src/language/block.c
+    src/language/block_graph.c
     src/behavior/check.c
     src/behavior/bounds.c
     src/behavior/world.c

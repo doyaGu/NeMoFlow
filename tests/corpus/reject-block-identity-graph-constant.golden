@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=442f17a2eb79d4d38abe4c13e6049a527898ecedec149a73ceaa93b0d9a351d0 size=442
+[format]
+status=0
+text sha256=951ba219028314ae42227c1b9b89ec031031c547c56e1fa6c66ac8f6038c7a0d size=296
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=141 detail=E_FLOW_STATIC 1:141: A block with identity cannot use 'K', a compile-time value of the place it is defined in
+[damage]
+cases=298 diagnostics sha256=4ba632b3bf06c68080a50ea6364a5c1d08737348f9be37ec10b19710e8e46778 size=28980

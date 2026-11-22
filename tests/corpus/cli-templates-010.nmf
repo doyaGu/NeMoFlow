@@ -1,1 +1,1 @@
-module Bad(x: Entity3D) {}
+block Bad(x: Entity3D) {}

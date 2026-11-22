@@ -1,3 +1,3 @@
-module M() { in In; node b: B; }
+block M { in In; node b: B; }
 @[guid: guid"4E4D4601-00000001", version: 1] block A { in In; node m: M; }
 @[guid: guid"4E4D4601-00000002", version: 1] block B { in In; node a: file.A; }

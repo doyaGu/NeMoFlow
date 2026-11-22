@@ -1,6 +1,6 @@
-module Relay() {
+block Relay {
     in Run;
     out Done;
     connect Run -> Done;
 }
-script Demo on none = Relay();
+script Demo on none = Relay;

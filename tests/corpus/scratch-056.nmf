@@ -1,4 +1,4 @@
-module SwapDemo() {
+block SwapDemo {
     in Start; in Stop; in Tick;
     out Done;
     lifecycle(start: Start, stop: Stop);
@@ -13,7 +13,7 @@ overlay AddBridge on script("Script") {
     delete old;
     graph bridge {
 in Activate; out Done;
-node worker: SwapDemo();
+node worker: SwapDemo;
 connect Activate -> worker.in["Start"];
 connect Activate -> worker.in["Tick"];
 connect worker.out["Done"] -> Done;

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=40478297fa6dd936260c0a59c68f61f6f90e0bad513d514e4f8dc048ab8ea52f size=366
+[format]
+status=0
+text sha256=aa4e4b32968ee54d376ddec16ccb880851d70ea3d19b25605ea5342d7193c235 size=208
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: 'P' hides the block of that name declared around it
+[damage]
+cases=170 diagnostics sha256=110b5b25b0a0c7bf792e84aacdb74b718f5b2c58de80b45d189bcc2510191690 size=16348

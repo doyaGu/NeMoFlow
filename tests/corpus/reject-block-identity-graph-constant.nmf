@@ -1,0 +1,1 @@
+script S on none { in Start; graph g { in X; const K: int = 1; @[guid: guid"4E4D4601-00000001", version: 1] block A { in In; local v: int = K; } } }

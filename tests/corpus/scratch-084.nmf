@@ -1,6 +1,6 @@
 // NemoFlow schema 1; base assertions and bounded structural overlays.
 extern object trap: Entity3D = object("Trap_01");
-module TrapPlatform(platform: Entity3D) {
+block TrapPlatform(platform: Entity3D) {
     in Start;
     in Stop;
     pin ShakeTime: time = 1500ms;

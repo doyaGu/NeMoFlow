@@ -322,6 +322,8 @@ static json_t *block(tree_t *t, nmf_ast_block_t body)
 
 static json_t *items(tree_t *t, nmf_ast_items_t list);
 
+static json_t *root(tree_t *t, const nmf_ast_root_t *r);
+
 static json_t *item(tree_t *t, const nmf_ast_item_t *v)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -349,6 +351,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_name(t, o, "type", v->as.extern_object.type);
         put(t, o, "value", expression(t, v->as.extern_object.value));
         put_kind(t, o, "extern_object");
+        break;
+    case NMF_ITEM_BLOCK:
+        put_kind(t, o, "block_in_place");
+        put(t, o, "definition", root(t, v->as.definition));
         break;
     case NMF_ITEM_EXTERN_ARRAY: {
         json_t *columns = array(t);
@@ -486,24 +492,6 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             put_name(t, o, "type", r->as.constant.type);
         put(t, o, "value", expression(t, r->as.constant.value));
         break;
-    case NMF_ROOT_MODULE: {
-        json_t *parameters = array(t);
-        put_kind(t, o, "module");
-        put(t, o, "attrs", attributes(t, r));
-        put_name(t, o, "name", r->name);
-        for (size_t i = 0; i < r->as.module.parameter_count; i++) {
-            const nmf_ast_parameter_t *parameter = &r->as.module.parameters[i];
-            json_t *entry = object(t);
-            put_name(t, entry, "name", parameter->name);
-            put_name(t, entry, "type", parameter->type);
-            if (parameter->fallback)
-                put(t, entry, "default", expression(t, parameter->fallback));
-            append(t, parameters, entry);
-        }
-        put(t, o, "params", parameters);
-        put(t, o, "items", items(t, r->as.module.items));
-        break;
-    }
     case NMF_ROOT_OVERLAY:
         put_kind(t, o, "overlay");
         put(t, o, "attrs", attributes(t, r));
@@ -540,12 +528,24 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "records", records);
         break;
     }
-    case NMF_ROOT_BLOCK:
+    case NMF_ROOT_BLOCK: {
+        json_t *parameters = array(t);
+        for (size_t i = 0; i < r->as.block.parameter_count; i++) {
+            const nmf_ast_parameter_t *parameter = &r->as.block.parameters[i];
+            json_t *entry = object(t);
+            put_name(t, entry, "name", parameter->name);
+            put_name(t, entry, "type", parameter->type);
+            if (parameter->fallback)
+                put(t, entry, "default", expression(t, parameter->fallback));
+            append(t, parameters, entry);
+        }
         put_kind(t, o, r->as.block.external ? "extern_block" : "block");
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
+        put(t, o, "params", parameters);
         put(t, o, "items", items(t, r->as.block.items));
         break;
+    }
     case NMF_ROOT_EXTERN:
         break;
     }

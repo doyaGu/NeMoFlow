@@ -1,0 +1,2 @@
+block Outer(n: int) { in In; block P(n: int = 1) { in In; local v: int = n; } node p: P(n: 4); }
+script S on none { in Start; node o: Outer(n: 2); }

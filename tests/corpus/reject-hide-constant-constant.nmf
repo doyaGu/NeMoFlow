@@ -1,0 +1,2 @@
+script S on none { in Start;
+  graph g { in X; const K: int = 1; block P { in In; const K: int = 2; local v: int = K; } node p: P; } }

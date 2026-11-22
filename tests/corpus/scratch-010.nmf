@@ -1,4 +1,4 @@
-module MergeDemo() {
+block MergeDemo {
     in Start;
     in Stop;
     in Left;
@@ -21,7 +21,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: MergeDemo();
+        node worker: MergeDemo;
         connect Activate -> worker.in["Start"];
         connect Activate -> worker.in["Left"];
         connect Activate -> worker.in["Right"];

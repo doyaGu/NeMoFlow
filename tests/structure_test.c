@@ -4,6 +4,7 @@
  *
  *   structure_test roles|refusals|behaviors|regions|scale|script|catalog [declared] */
 #include "../src/build/structure.h"
+#include "../src/build/ports.h"
 #include "../src/build/values.h"
 #include "nmf/build.h"
 #include "behaviors.h"
@@ -618,8 +619,8 @@ static void test_script(void)
 
     /* Imports are found among the sources. */
     static const char entry[] = "import \"parts/relay.nmf\" as parts;\n"
-                                "script Main on none = parts.Relay();\n";
-    static const char relay[] = "module Relay() {\n"
+                                "script Main on none = parts.Relay;\n";
+    static const char relay[] = "block Relay {\n"
                                 " in In; out Out;\n"
                                 " node relay: Nop;\n"
                                 " connect In -> relay.in[0];\n"
@@ -648,7 +649,7 @@ static void test_script(void)
     /* Only one script on no owner. */
     static const char two[] = "script A on none { }\nscript B on none { }\n";
     static const char owned[] = "script A on object(file_id(5)) { }\n";
-    static const char none[] = "module M() { in In; }\n";
+    static const char none[] = "block M { in In; }\n";
     const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
     const nmf_source_t empty_set[] = {{"main.nmf", none, sizeof(none) - 1}};
@@ -863,6 +864,34 @@ static void test_catalog(void)
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
     fake_host_release(&host);
+
+    /* A block with a body whose name a host prototype also has is ambiguous. */
+    static const char twin_name[] =
+        "block Nop { in In; out Out; }\nscript S on none { in In; node m: Nop; }\n";
+    const nmf_source_t ambiguous = {"main.nmf", twin_name, sizeof(twin_name) - 1};
+    CHECK(script(&host, &ambiguous, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "'Nop' is both a block and a native prototype"));
+    fake_host_release(&host);
+
+    /* What elaboration makes of an instance of a block with a body is a
+     * graph, which is no native structure, and neither is a Nop relay; a
+     * node of an extern block is. */
+    static const char declared_nodes[] = "script S on none { in In; graph m { in In; } }\n"
+                                         "script R on none { in In; node r: Nop; }\n"
+                                         "script T on none { in In; node w: W; }\n";
+    nmf_ast_t *tree = NULL;
+    CHECK(nmf_ast_parse(declared_nodes, sizeof(declared_nodes) - 1, &tree, &d) == NMF_OK);
+    if (tree) {
+        nmf_ast_t one = *tree;
+        one.root_count = 1;
+        bool native[3];
+        for (size_t i = 0; i < 3; i++) {
+            one.roots = &tree->roots[i];
+            native[i] = nmf_source_uses_native(&one);
+        }
+        CHECK(!native[0] && !native[1] && native[2]);
+        nmf_ast_destroy(tree);
+    }
 
     /* What it is made from has to be there. */
     const nmf_catalog_t untyped = {.size = sizeof(untyped)};

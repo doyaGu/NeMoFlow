@@ -1,4 +1,4 @@
-module TimedDemo(Lag: time = 2.5ms) {
+block TimedDemo(Lag: time = 2.5ms) {
     in Start; in Stop; in Work; in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);

@@ -26,18 +26,18 @@ bool nmf_static_charge(nmf_static_t *c, nmf_span_t span)
     return !c->failed;
 }
 
-static void out_of_memory(nmf_static_t *c)
+void nmf_static_out_of_memory(nmf_static_t *c)
 {
     if (!c->failed)
         nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_MEMORY, c->source, (nmf_span_t){0},
                              "Out of memory");
     c->failed = true;
 }
-static void *allocate(nmf_static_t *c, size_t size)
+void *nmf_static_alloc(nmf_static_t *c, size_t size)
 {
     void *memory = nmf_arena_alloc(c->arena, size);
     if (!memory)
-        out_of_memory(c);
+        nmf_static_out_of_memory(c);
     return memory;
 }
 
@@ -54,7 +54,7 @@ static nmf_static_binding_t *add(nmf_static_t *c, nmf_static_scope_t *scope, nmf
         }
     if (scope->count == scope->capacity) {
         size_t capacity = scope->capacity ? scope->capacity * 2 : 8;
-        nmf_static_binding_t *bindings = allocate(c, capacity * sizeof(*bindings));
+        nmf_static_binding_t *bindings = nmf_static_alloc(c, capacity * sizeof(*bindings));
         if (!bindings)
             return NULL;
         if (scope->count)
@@ -138,8 +138,8 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owne
 
 static nmf_ast_expr_t *make(nmf_static_t *c, nmf_value_kind_t kind, nmf_span_t span)
 {
-    nmf_ast_expr_t *e = allocate(c, sizeof(*e));
-    nmf_ast_value_t *v = e ? allocate(c, sizeof(*v)) : NULL;
+    nmf_ast_expr_t *e = nmf_static_alloc(c, sizeof(*e));
+    nmf_ast_value_t *v = e ? nmf_static_alloc(c, sizeof(*v)) : NULL;
     if (!v)
         return NULL;
     v->kind = kind;
@@ -190,7 +190,7 @@ static const nmf_ast_expr_t *make_string(nmf_static_t *c, const char *data, size
         return NULL;
     e->as.value->as.text = nmf_arena_text(c->arena, data, size);
     if (!e->as.value->as.text.data) {
-        out_of_memory(c);
+        nmf_static_out_of_memory(c);
         return NULL;
     }
     return e;
@@ -341,7 +341,7 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
             nmf_static_fail(c, e->span, "The string is longer than %d bytes", NMF_STATIC_STRING);
             return NULL;
         }
-        char *joined = allocate(c, u.size + v.size + 1);
+        char *joined = nmf_static_alloc(c, u.size + v.size + 1);
         if (!joined)
             return NULL;
         memcpy(joined, u.data, u.size);
@@ -466,9 +466,9 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     }
     if (x == argument)
         return e;
-    nmf_ast_expr_t *out = allocate(c, sizeof(*out));
-    nmf_ast_postfix_t *step = out ? allocate(c, sizeof(*step)) : NULL;
-    nmf_ast_argument_t *item = step ? allocate(c, sizeof(*item)) : NULL;
+    nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
+    nmf_ast_postfix_t *step = out ? nmf_static_alloc(c, sizeof(*step)) : NULL;
+    nmf_ast_argument_t *item = step ? nmf_static_alloc(c, sizeof(*item)) : NULL;
     if (!item)
         return NULL;
     item->value = (nmf_ast_expr_t *)x;
@@ -494,8 +494,8 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
     case NMF_EXPR_VALUE:
         return literal(c, e);
     case NMF_EXPR_LIST: {
-        nmf_ast_expr_t *out = allocate(c, sizeof(*out));
-        nmf_ast_expr_t **items = out ? allocate(c, (e->as.list.count + 1) * sizeof(*items)) : NULL;
+        nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
+        nmf_ast_expr_t **items = out ? nmf_static_alloc(c, (e->as.list.count + 1) * sizeof(*items)) : NULL;
         if (!items)
             return NULL;
         for (size_t i = 0; i < e->as.list.count; i++) {
@@ -527,7 +527,7 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
     case NMF_EXPR_PATH:
         break;
     }
-    if (e->as.path.count && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL)
+    if (nmf_ast_callee(e).data)
         return call(c, scope, e, depth);
     nmf_ast_name_t name = e->as.path.name;
     nmf_static_binding_t *binding = nmf_static_find(scope, name.text);

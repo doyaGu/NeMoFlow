@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=d635301732edf6cd42dad6cea7a6236b6f35d5271a226fb06536150d1d8d15ce size=217
+tree sha256=ad6066235bdf877eb851292d6fed269b9760d04c029a13218f6b4e2fd52f629b size=229
 [format]
 status=0
 text sha256=274454afb3ab1903f1af4c7399eb07ddca82708fd1cd4336bbc4b801a774d777 size=184
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block definition is closed: it cannot declare an extern object
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block with identity is closed: it cannot declare an extern object
 [damage]
-cases=210 diagnostics sha256=a8ff047e2798ec595557303013c2bcae4cb0f947d5c00c9f80245a45f3e9866e size=19729
+cases=210 diagnostics sha256=d372d3325813b3875f8e42ed6a1465731963c9b5e1b490d5dbb3884ef32e8783 size=19729

@@ -1,0 +1,2 @@
+@[guid: guid"4E4D4601-00000009", version: 1]
+block B { in In; const K: int = 3; local c: int = K + 1; }

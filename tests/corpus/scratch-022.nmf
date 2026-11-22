@@ -1,4 +1,4 @@
-module FlowSplitWitness() {
+block FlowSplitWitness {
     in Start; in Stop; in Left; in Right; out Done;
     lifecycle(start: Start, stop: Stop);
     on merged(any(Left,Right)) { emit Done; }
@@ -8,7 +8,7 @@ overlay AddBridge on script("Script") {
     ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
     graph bridge {
         in Activate; out Done;
-        node worker: FlowSplitWitness();
+        node worker: FlowSplitWitness;
         connect Activate -> worker.in["Start"];
         connect Activate -> worker.in["Left"];
         connect Activate -> worker.in["Right"];

@@ -1,0 +1,8 @@
+[parse]
+status=3 line=1 column=9 detail=E_FLOW_SYNTAX 1:9: A block without parameters is written 'block Name { ... }'
+[format]
+status=3 line=1 column=9 detail=E_FLOW_SYNTAX 1:9: A block without parameters is written 'block Name { ... }'
+[analyze]
+status=3 line=1 column=9 detail=E_FLOW_SYNTAX 1:9: A block without parameters is written 'block Name { ... }'
+[damage]
+cases=42 diagnostics sha256=9bf195e07f5056e3b8cbaa0907a26a14e7110799704257641630b6e0dc04fad4 size=4465

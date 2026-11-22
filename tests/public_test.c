@@ -351,7 +351,8 @@ static void blocks(void)
     nmf_block_describe(third, &info);
     CHECK(!strcmp(info.name, "Every Third") && !strcmp(info.path, "game/main.nmf") &&
           info.guid.d1 == 0x4e4d4601 && info.guid.d2 == 1 && info.version == 1 &&
-          !info.external && info.flags == 0x00020000 && !info.compatible_class);
+          !info.external && info.identity && info.flags == 0x00020000 &&
+          !info.compatible_class && !info.place && !info.parameters);
     CHECK(info.slots[NMF_SLOT_PULSE_IN] == 3 && info.slots[NMF_SLOT_PULSE_OUT] == 1 &&
           !info.slots[NMF_SLOT_IN] && !info.slots[NMF_SLOT_LOCAL] && !info.target);
     CHECK(slot_is(third, NMF_SLOT_PULSE_IN, 2, "Hit", NULL, NULL, false) &&
@@ -453,7 +454,43 @@ static void blocks(void)
     static const char script[] = "script S on none { in In; }\n";
     const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
     CHECK(nmf_program_analyze(scripted, 2, &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "only imports, constants, modules and blocks"));
+          strstr(d.detail, "only imports, constants and blocks"));
+}
+
+/* Blocks declared in place are listed once each, outer before inner, with
+ * where they are; a block without identity keeps its defaults as written. */
+static void blocks_in_place(void)
+{
+    static const char source[] =
+        "block Row(count: int) {\n"
+        " in In;\n"
+        " block Cell { in In; local index: int = count; }\n"
+        " generate cells for i in 0..count { node c: Cell; }\n"
+        "}\n"
+        "script Demo on none {\n"
+        " in Start;\n"
+        " graph inner { in X; block Lane { in In; } node l: Lane; }\n"
+        " node row: Row(count: 2);\n"
+        "}\n"
+        "@[guid: guid\"4E4D4601-00000005\", version: 1] extern block E { in In; }\n";
+    const nmf_source_t sources[] = {{"game/place.nmf", source, strlen(source)}};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d;
+    CHECK(nmf_program_analyze(sources, 1, &program, &d) == NMF_OK);
+    CHECK(nmf_program_block_count(program) == 4);
+    nmf_block_info_t info;
+    nmf_block_describe(nmf_program_block(program, 0), &info);
+    CHECK(!strcmp(info.name, "Row") && !info.place && info.parameters == 1 && !info.identity &&
+          !info.external && !info.guid.d1 && !info.version);
+    const nmf_block_t *cell = nmf_program_block(program, 1);
+    nmf_block_describe(cell, &info);
+    CHECK(!strcmp(info.name, "Cell") && !strcmp(info.place, "Row") && !info.parameters &&
+          slot_is(cell, NMF_SLOT_LOCAL, 0, "index", "int", "count", false));
+    nmf_block_describe(nmf_program_block(program, 2), &info);
+    CHECK(!strcmp(info.name, "Lane") && !strcmp(info.place, "Demo.inner"));
+    nmf_block_describe(nmf_program_block(program, 3), &info);
+    CHECK(!strcmp(info.name, "E") && !info.place && info.identity && info.external);
+    nmf_program_destroy(program);
 }
 
 static void syntax(void)
@@ -477,6 +514,7 @@ int main(void)
 {
     syntax();
     blocks();
+    blocks_in_place();
     members();
     execution();
     steps();

@@ -1,4 +1,4 @@
-module CheckScore() {
+block CheckScore {
     in Activate;
     out Done;
 

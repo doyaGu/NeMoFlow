@@ -54,11 +54,9 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, size_t root_len,
     for (size_t i = 0; i < unit->tree->root_count; i++) {
         const nmf_ast_root_t *decl = unit->tree->roots[i];
         if (decl->kind != NMF_ROOT_IMPORT) {
-            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_MODULE &&
-                decl->kind != NMF_ROOT_BLOCK)
+            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK)
                 return import_error(r, NMF_INVALID_SOURCE, unit->path,
-                                    "library may contain only imports, constants, modules and "
-                                    "blocks");
+                                    "library may contain only imports, constants and blocks");
             continue;
         }
         const char *alias = decl->name.text.data;

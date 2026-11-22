@@ -37,17 +37,9 @@ static bool same_name(const void *a, const void *b)
 {
     return !strcmp(((const named_t *)a)->name, ((const named_t *)b)->name);
 }
-static uint64_t hash_name(const char *name)
-{
-    return nmf_hash_done(nmf_hash_bytes(NMF_HASH_SEED, name, strlen(name)));
-}
 static bool same_guid(const void *a, const void *b)
 {
     return nmf_guid_equal(((const listed_t *)a)->info.guid, ((const listed_t *)b)->info.guid);
-}
-static uint64_t hash_guid(nmf_guid_t guid)
-{
-    return nmf_hash_done(nmf_hash_bytes(nmf_hash_bytes(NMF_HASH_SEED, &guid.d1, 4), &guid.d2, 4));
 }
 
 /* ---- The catalog's calls ------------------------------------------------ */
@@ -62,7 +54,7 @@ static nmf_entry_t find(void *user, const char *name)
 {
     const nmf_build_catalog_t *c = user;
     const named_t key = {.name = name};
-    const named_t *n = nmf_set_find(&c->by_name, hash_name(name), &key);
+    const named_t *n = nmf_set_find(&c->by_name, nmf_hash_string(name), &key);
     return n && n->count == 1 ? n->entry : 0;
 }
 static int describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
@@ -258,7 +250,7 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
             continue;
         /* Extern blocks of one guid are one prototype; analysis made sure
          * they say the same. */
-        const listed_t *there = nmf_set_add(&guids, hash_guid(e->info.guid), e);
+        const listed_t *there = nmf_set_add(&guids, nmf_hash_guid(e->info.guid), e);
         if (!there) {
             status = NMF_OUT_OF_MEMORY;
             break;
@@ -269,7 +261,7 @@ nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_ca
         /* A name two prototypes have finds neither. */
         named_t *n = &c->names[name_count];
         *n = (named_t){.name = e->info.name, .entry = c->count, .count = 1};
-        named_t *same = (named_t *)nmf_set_add(&c->by_name, hash_name(e->info.name), n);
+        named_t *same = (named_t *)nmf_set_add(&c->by_name, nmf_hash_string(e->info.name), n);
         if (!same)
             status = NMF_OUT_OF_MEMORY;
         else if (same == n)

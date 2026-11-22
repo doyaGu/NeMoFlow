@@ -25,6 +25,12 @@ typedef struct nmf_sources {
     size_t count, import_count, library_bytes;
 } nmf_sources_t;
 
+/* The text of source `unit`: what its diagnostics and origins point into. */
+static inline const nmf_source_t *nmf_sources_text(const nmf_sources_t *s, size_t unit)
+{
+    return &s->units[unit].tree->source;
+}
+
 typedef nmf_status_t (*nmf_read_source_fn)(void *, const char *, size_t, nmf_buffer_t *,
                                                   nmf_diagnostic_t *);
 

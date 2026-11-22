@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=a2a646e68c617f2ed713412686cf08de6312e1e909d68ffbc2f3e4fb2839df56 size=171
+tree sha256=32b58f874a8ddbe3c67b741b34906ef16a5e2a9fbd1f475912f6bb41be8d2c84 size=183
 [format]
 status=0
 text sha256=4c1ef25652d9f7cf67b82114e524f70d0296e9851dcd48781ae71f6bcb771e3e size=158
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=52 detail=E_FLOW_STATIC 1:52: Block 'A' instantiates itself
 [damage]
-cases=158 diagnostics sha256=c2deaea8250b97be1e865495e28ecd9cf0e8d80ae11915e36d4cc04a652016e3 size=14970
+cases=158 diagnostics sha256=d8e4ef780b7bdb9dce86a62559c3ae10fa1c2643d8060179bd5f7931aececb16 size=14970

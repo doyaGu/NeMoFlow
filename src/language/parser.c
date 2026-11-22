@@ -1104,10 +1104,16 @@ static void external(parser_t *p, nmf_ast_item_t *item)
     item->as.extern_array.column_count = columns.count;
 }
 
+/* (name: value, ...) after the block an instance is made of. An instance
+ * without arguments writes no parentheses. */
 static nmf_ast_arguments_t type_arguments(parser_t *p, bool *present)
 {
     if (!need(p, '('))
         return (nmf_ast_arguments_t){0};
+    if (p->lex.kind == ')') {
+        fail(p, "An instance without arguments is written without parentheses");
+        return (nmf_ast_arguments_t){0};
+    }
     nmf_ast_arguments_t list = arguments(p, 0);
     need(p, ')');
     *present = true;
@@ -1164,6 +1170,25 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
     need(p, ';');
 }
 
+static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth);
+
+/* Whether the token after the current one is the word `text`. */
+static bool next_word(const parser_t *p, const char *text)
+{
+    nmf_lexer_t ahead = p->lex;
+    nmf_lexer_next(&ahead);
+    return nmf_lexer_is(&ahead, text);
+}
+
+/* A list that declares only slots, as `what` says. */
+static void slots_only(parser_t *p, nmf_ast_items_t items, const char *what)
+{
+    for (size_t i = 0; !p->failed && i < items.count; i++)
+        if (items.data[i]->kind != NMF_ITEM_PORT)
+            fail_at(p, items.data[i]->span,
+                    "%s only slots: in, out, pin, pout, local, setting and target", what);
+}
+
 static nmf_ast_items_t items(parser_t *p, unsigned depth)
 {
     struct {
@@ -1198,6 +1223,14 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             item.kind = at_word(p, "enter") ? NMF_ITEM_ENTER : NMF_ITEM_EXIT;
             advance(p);
             item.as.body = block(p, 0);
+        } else if (p->lex.kind == '@' || at_word(p, "block") ||
+                   (at_word(p, "extern") && next_word(p, "block"))) {
+            /* A block defined in place. */
+            nmf_ast_root_t *definition = allocate(p, sizeof(*definition));
+            if (!definition || !definition_in_place(p, definition, depth + 1))
+                break;
+            item.kind = NMF_ITEM_BLOCK;
+            item.as.definition = definition;
         } else if (word(p, "extern")) {
             external(p, &item);
         } else if (word(p, "replace")) {
@@ -1314,6 +1347,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 /* A body is the node's exact slots. */
                 item.as.node.exact = true;
                 item.as.node.body = items(p, depth + 1);
+                slots_only(p, item.as.node.body, "A node's body lists");
             }
         } else if (slot_kind(p, &lane, &pulse)) {
             const char *word_text = lane == NMF_PORT_IN ? "in" : "out";
@@ -1445,30 +1479,33 @@ static void constant(parser_t *p, nmf_ast_root_t *root)
     need(p, ';');
 }
 
-static void module(parser_t *p, nmf_ast_root_t *root)
+/* (name: Type = default, ...) after a block's name: its compile-time
+ * parameters. A block without them writes no parentheses. */
+static void parameters(parser_t *p, nmf_ast_root_t *root)
 {
-    root->kind = NMF_ROOT_MODULE;
-    identifier(p, &root->name);
-    need(p, '(');
     struct {
         nmf_ast_parameter_t *items;
         size_t count, capacity;
-    } parameters = {0};
-    while (!p->failed && p->lex.kind != ')') {
+    } list = {0};
+    need(p, '(');
+    if (!p->failed && p->lex.kind == ')') {
+        fail(p, "A block without parameters is written 'block Name { ... }'");
+        return;
+    }
+    while (!p->failed) {
         nmf_ast_parameter_t parameter = {0};
         identifier(p, &parameter.name);
         need(p, ':');
         single_type(p, &parameter.type);
         if (take(p, '='))
             parameter.fallback = selector(p, 0);
-        PUSH(p, parameters, parameter);
+        PUSH(p, list, parameter);
         if (!take(p, ','))
             break;
     }
     need(p, ')');
-    root->as.module.parameters = parameters.items;
-    root->as.module.parameter_count = parameters.count;
-    root->as.module.items = items(p, 0);
+    root->as.block.parameters = list.items;
+    root->as.block.parameter_count = list.count;
 }
 
 /* The raw records of an anchored script: raw kind symbol = { ... }; */
@@ -1583,7 +1620,8 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         bool present = false;
         root->kind = NMF_ROOT_INSTANCE;
         root->as.script.type = type_name(p);
-        root->as.script.arguments = type_arguments(p, &present);
+        if (p->lex.kind == '(')
+            root->as.script.arguments = type_arguments(p, &present);
         need(p, ';');
     } else {
         root->kind = NMF_ROOT_SCRIPT;
@@ -1592,8 +1630,9 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     return true;
 }
 
-/* block Name { slots and implementation }  or  extern block Name { slots } */
-static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external)
+/* block Name { slots and implementation }  or  extern block Name { slots },
+ * nested `depth` graphs deep. */
+static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, unsigned depth)
 {
     const nmf_ast_attribute_t *other = foreign(root, block_attributes);
     if (other) {
@@ -1604,13 +1643,28 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external)
     root->as.block.external = external;
     if (!structural_name(p, &root->name))
         return false;
-    root->as.block.items = items(p, 0);
-    for (size_t i = 0; external && !p->failed && i < root->as.block.items.count; i++)
-        if (root->as.block.items.data[i]->kind != NMF_ITEM_PORT)
-            fail_at(p, root->as.block.items.data[i]->span,
-                    "An extern block declares only slots: in, out, pin, pout, local, setting and "
-                    "target");
+    if (p->lex.kind == '(')
+        parameters(p, root);
+    root->as.block.items = items(p, depth);
+    if (external)
+        slots_only(p, root->as.block.items, "An extern block declares");
     return !p->failed;
+}
+
+/* A block declared inside a graph: attributes, then block or extern block. */
+static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
+{
+    size_t start = p->lex.span.begin;
+    if (take(p, '@') && !attributes(p, out))
+        return false;
+    bool external = word(p, "extern");
+    if (!word(p, "block")) {
+        fail_at(p, span_from(p, start), "Only a block declared inside a graph can have attributes");
+        return false;
+    }
+    bool ok = block_declaration(p, out, external, depth);
+    out->span = span_from(p, start);
+    return ok;
 }
 
 static bool root(parser_t *p, nmf_ast_root_t *out)
@@ -1621,7 +1675,7 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return false;
     if (word(p, "extern")) {
         if (word(p, "block"))
-            return block_declaration(p, out, true);
+            return block_declaration(p, out, true, 0);
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
         out->kind = NMF_ROOT_EXTERN;
@@ -1644,9 +1698,10 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         need(p, ';');
         return true;
     }
-    if (word(p, "module")) {
-        module(p, out);
-        return true;
+    if (at_word(p, "module")) {
+        fail(p, "A block is written 'block Name(parameters) { ... }'; 'module' is no longer "
+                "written");
+        return false;
     }
     if (word(p, "const")) {
         constant(p, out);
@@ -1663,15 +1718,10 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     if (word(p, "script"))
         return script(p, out);
     if (word(p, "block"))
-        return block_declaration(p, out, false);
-    if (at_word(p, "complete")) {
-        size_t q = p->lex.cursor;
-        while (q < p->lex.source.size && isspace((unsigned char)p->lex.source.text[q]))
-            q++;
-        if (p->lex.source.size - q >= 6 && !memcmp(p->lex.source.text + q, "script", 6)) {
-            fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
-            return false;
-        }
+        return block_declaration(p, out, false, 0);
+    if (at_word(p, "complete") && next_word(p, "script")) {
+        fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
+        return false;
     }
     fail(p, "Expected a declaration but found %s", found(p).text);
     return false;

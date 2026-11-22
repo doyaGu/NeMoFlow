@@ -140,7 +140,7 @@ static void finds_features(void)
     /* Top-level declarations other than overlays and scripts. */
     uses(BRIDGE("import \"lib.nmf\" as lib;\n", RELAY, ""), true, false, true);
     uses(BRIDGE("const N = 2;\n", RELAY, ""), false, false, true);
-    uses(BRIDGE("module M() {\n}\n", RELAY, ""), false, false, true);
+    uses(BRIDGE("block M {\n}\n", RELAY, ""), false, false, true);
     /* Parameters, native nodes and nodes without their exact structure. */
     uses(BRIDGE("", RELAY "  local Count: Integer = 1;\n", ""), false, false, true);
     uses(BRIDGE("", RELAY "  pin Amount: Integer;\n", ""), false, false, true);

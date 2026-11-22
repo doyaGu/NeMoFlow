@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=677b358260da4aa50368243ffaad9bf516afff9d453198fabde16ddd9716ed39 size=147
+tree sha256=3c401b9e50b567a0fd293af2b5d4fbe4103164b7670fa9b276e7a3021cdc5472 size=159
 [format]
 status=0
 text sha256=b4c31e8adf37a087c6c39bd65be751fc1f3ec98a799be4f01dba92e48edfbaf9 size=162
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: A block definition sends and receives what its body says; 'messages' is written only on an extern block
 [damage]
-cases=174 diagnostics sha256=f75471a20bfa49a21aef91308cbdd44144b6b670380199f9f67ea96ce0d301ce size=16141
+cases=174 diagnostics sha256=390badeeb8dc28fa4b7ceccdbdf572a061e7faed06b38d293250a65d84bc5a4f size=16141

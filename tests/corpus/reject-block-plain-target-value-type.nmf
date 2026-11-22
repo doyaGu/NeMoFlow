@@ -1,0 +1,2 @@
+block P { target t: int; in A; }
+script S on none { in Start; node p: P; }

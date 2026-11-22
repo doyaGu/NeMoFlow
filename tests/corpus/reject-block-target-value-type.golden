@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=8574c6d0412430480e9950d73f1302851ec1af7653c3b9b43c470426a5356f3a size=173
+tree sha256=da2b371dbac111216f783f101b1b880c6afe51b5ff6c1ca6ab7b9bf3b805afa2 size=185
 [format]
 status=0
 text sha256=e0b3f5e26a2b99a78b8072e6c2ce76f423dc367276b0a858e7d78a2e486a38ed size=165
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=80 detail=E_FLOW_STATIC 1:80: A target refers to an object; 'int' is a value type
 [damage]
-cases=172 diagnostics sha256=46efe0b66f80dd47a059fbee37161a46f84a523ae5b89a709d6418b568df7bd1 size=16426
+cases=172 diagnostics sha256=cce5fdf51f6cb0806d0e6dbbaf1e568517fc4f2583fbff41827587a387c35a2a size=16426

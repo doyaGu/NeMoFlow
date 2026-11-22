@@ -1,0 +1,5 @@
+script S on none { in Start;
+  generate gs for i in 0..2 {
+    @[guid: guid"4E4D4601-00000001", version: 1]
+    block A { in In; graph g { in X; node i: Nop; connect X -> i.in[0]; } }
+  } }

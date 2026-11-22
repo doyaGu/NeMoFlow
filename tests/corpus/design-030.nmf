@@ -1,4 +1,4 @@
-module EdgeDemo() {
+block EdgeDemo {
     in Start; in Stop; in Work;
     out Up; out Down; out Moved;
     lifecycle(start: Start, stop: Stop);
@@ -10,4 +10,4 @@ module EdgeDemo() {
     on lowered(fall(flag)) { emit Down; }
     on changed(change(flag)) { emit Moved; }
 }
-script EdgeScript on none = EdgeDemo();
+script EdgeScript on none = EdgeDemo;

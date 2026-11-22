@@ -1,4 +1,4 @@
-module EventDemo() {
+block EventDemo {
     in Start;
     in Stop;
     in Work;
@@ -14,4 +14,4 @@ module EventDemo() {
     on cleanup(lifecycle.stop) { seenMessage = false; seenJoin = false; }
 }
 
-script EventScript on none = EventDemo();
+script EventScript on none = EventDemo;

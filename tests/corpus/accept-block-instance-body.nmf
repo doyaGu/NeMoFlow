@@ -1,0 +1,3 @@
+block Relay(count: int = 1) { in In; out Out; pin Gain: int = count; local Seen: bool = false; }
+block Plain { in In; out Out; pin Gain: int = 1; }
+script S on none { in Start; node r: Relay(count: 2) { in In; out Out; pin Gain: int = 5; local Seen: bool = true; } node q: Plain { in In; out Out; pin Gain: int; } }

@@ -1,0 +1,376 @@
+/* The lexical scopes of a program's sources and what each declares by name:
+ * blocks, compile-time values, structural declarations, externs and the
+ * aliases of imports. Every lookup goes through a hash table; a name written
+ * alone walks out through the scopes around it, which are as deep as the
+ * source is nested. */
+#include "scope.h"
+
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef enum name_kind {
+    NAME_BLOCK,       /* a block declaration */
+    NAME_VALUE,       /* a constant, a block's parameter, a generator's variable */
+    NAME_DECLARATION, /* any other declaration in a graph: a node, port, register, ... */
+    NAME_EXTERN,      /* an extern object or array of the source */
+    NAME_ALIAS        /* the alias of an imported source */
+} name_kind_t;
+
+typedef struct name {
+    size_t scope;
+    name_kind_t kind;
+    nmf_text_t text;
+    size_t to;                  /* NAME_BLOCK: its number; NAME_ALIAS: the source it imports. */
+    const nmf_ast_item_t *item; /* NAME_EXTERN */
+} name_t;
+
+/* What something is numbered: a list of items by its scope, a block
+ * declaration by its place among the blocks. */
+typedef struct numbered {
+    const void *at;
+    size_t number;
+} numbered_t;
+
+static bool same_name(const void *a, const void *b)
+{
+    const name_t *x = a, *y = b;
+    return x->scope == y->scope && x->kind == y->kind && nmf_text_equal(x->text, y->text);
+}
+static uint64_t hash_name(size_t scope, name_kind_t kind, nmf_text_t text)
+{
+    uint64_t h = nmf_hash_bytes(NMF_HASH_SEED, &scope, sizeof(scope));
+    h = nmf_hash_bytes(h, &kind, sizeof(kind));
+    return nmf_hash_done(nmf_hash_bytes(h, text.data, text.size));
+}
+static bool same_number(const void *a, const void *b)
+{
+    return ((const numbered_t *)a)->at == ((const numbered_t *)b)->at;
+}
+
+static const name_t *find(const nmf_scopes_t *s, size_t scope, name_kind_t kind, nmf_text_t text)
+{
+    const name_t key = {.scope = scope, .kind = kind, .text = text};
+    return scope == NMF_NO_SCOPE ? NULL
+                                 : nmf_set_find(&s->names, hash_name(scope, kind, text), &key);
+}
+/* The nearest scope from `scope` outward that declares the name. */
+static const name_t *nearest(const nmf_scopes_t *s, size_t scope, name_kind_t kind,
+                             nmf_text_t text)
+{
+    for (; scope != NMF_NO_SCOPE; scope = s->items[scope].parent) {
+        const name_t *n = find(s, scope, kind, text);
+        if (n)
+            return n;
+    }
+    return NULL;
+}
+static size_t number_of(const nmf_scopes_t *s, const void *at, size_t none)
+{
+    const numbered_t key = {.at = at};
+    const numbered_t *found = nmf_set_find(&s->numbers, nmf_hash_pointer(at), &key);
+    return found ? found->number : none;
+}
+
+/* ---- Lookups ------------------------------------------------------------- */
+
+bool nmf_scopes_is_top(const nmf_scopes_t *s, size_t scope)
+{
+    return s->items[scope].parent == NMF_NO_SCOPE;
+}
+
+size_t nmf_scopes_locate(const nmf_scopes_t *s, nmf_ast_items_t items)
+{
+    return items.count ? number_of(s, items.data, NMF_NO_SCOPE) : NMF_NO_SCOPE;
+}
+
+size_t nmf_scopes_find_block(const nmf_scopes_t *s, const nmf_ast_root_t *root)
+{
+    return number_of(s, root, NMF_NO_BLOCK);
+}
+
+size_t nmf_scopes_resolve(const nmf_scopes_t *s, size_t scope, nmf_ast_type_name_t type)
+{
+    if (scope == NMF_NO_SCOPE || !type.count || type.count > 2)
+        return NMF_NO_BLOCK;
+    nmf_text_t leaf = type.segments[type.count - 1].text;
+    const name_t *n;
+    if (type.count == 2) {
+        nmf_text_t qualifier = type.segments[0].text;
+        size_t unit = s->items[scope].unit;
+        if (!nmf_text_is(qualifier, "file")) {
+            const name_t *alias = find(s, nmf_scopes_top_of(unit), NAME_ALIAS, qualifier);
+            if (!alias)
+                return NMF_NO_BLOCK;
+            unit = alias->to;
+        }
+        n = find(s, nmf_scopes_top_of(unit), NAME_BLOCK, leaf);
+    } else
+        n = nearest(s, scope, NAME_BLOCK, leaf);
+    return n ? n->to : NMF_NO_BLOCK;
+}
+
+size_t nmf_scopes_find_value(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+{
+    const name_t *n = nearest(s, scope, NAME_VALUE, name);
+    return n ? n->scope : NMF_NO_SCOPE;
+}
+
+const nmf_ast_item_t *nmf_scopes_find_extern(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+{
+    const name_t *n = scope == NMF_NO_SCOPE
+                          ? NULL
+                          : find(s, nmf_scopes_top_of(s->items[scope].unit), NAME_EXTERN, name);
+    return n ? n->item : NULL;
+}
+
+bool nmf_scopes_declares(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+{
+    for (; scope != NMF_NO_SCOPE; scope = s->items[scope].parent) {
+        if (find(s, scope, NAME_DECLARATION, name))
+            return true;
+        if (s->items[scope].graph)
+            break;
+    }
+    return false;
+}
+
+bool nmf_scopes_contains(const nmf_scopes_t *s, size_t outer, size_t scope)
+{
+    for (; scope != NMF_NO_SCOPE; scope = s->items[scope].parent)
+        if (scope == outer)
+            return true;
+    return false;
+}
+
+/* ---- Building ------------------------------------------------------------ */
+
+/* A compile-time name whose scope is nested: it must not hide one of its
+ * kind declared around it. */
+typedef struct nested {
+    size_t scope;
+    name_kind_t kind;
+    nmf_ast_name_t name;
+} nested_t;
+
+typedef struct building {
+    nmf_scopes_t *s;
+    nmf_static_t *st;
+    const nmf_sources_t *sources;
+    nested_t *nested;
+    size_t nested_count, nested_capacity;
+} building_t;
+
+/* Room for `count` items in an array of the evaluation's arena. */
+static bool grow(building_t *b, void **items, size_t count, size_t *capacity, size_t size)
+{
+    if (count <= *capacity)
+        return true;
+    size_t next = *capacity ? *capacity * 2 : 8;
+    void *grown = nmf_static_alloc(b->st, next * size);
+    if (!grown)
+        return false;
+    if (*capacity)
+        memcpy(grown, *items, *capacity * size);
+    *items = grown;
+    *capacity = next;
+    return true;
+}
+
+/* Add a name; the entry already there when the name is taken. */
+static name_t *add(building_t *b, size_t scope, name_kind_t kind, nmf_text_t text)
+{
+    name_t *n = nmf_static_alloc(b->st, sizeof(*n));
+    if (!n)
+        return NULL;
+    *n = (name_t){.scope = scope, .kind = kind, .text = text, .to = NMF_NO_BLOCK};
+    name_t *there = (name_t *)nmf_set_add(&b->s->names, hash_name(scope, kind, text), n);
+    if (!there)
+        nmf_static_out_of_memory(b->st);
+    return there;
+}
+static void number(building_t *b, const void *at, size_t value)
+{
+    numbered_t *n = nmf_static_alloc(b->st, sizeof(*n));
+    if (n) {
+        *n = (numbered_t){.at = at, .number = value};
+        if (!nmf_set_add(&b->s->numbers, nmf_hash_pointer(at), n))
+            nmf_static_out_of_memory(b->st);
+    }
+}
+/* A compile-time name, to be checked once every scope is known. */
+static void compile_time(building_t *b, size_t scope, name_kind_t kind, nmf_ast_name_t name)
+{
+    if (nmf_scopes_is_top(b->s, scope))
+        return;
+    if (b->nested_count == b->nested_capacity) {
+        size_t capacity = b->nested_capacity ? b->nested_capacity * 2 : 16;
+        nested_t *grown = realloc(b->nested, capacity * sizeof(*grown));
+        if (!grown) {
+            nmf_static_out_of_memory(b->st);
+            return;
+        }
+        b->nested = grown;
+        b->nested_capacity = capacity;
+    }
+    b->nested[b->nested_count++] = (nested_t){scope, kind, name};
+}
+static void value(building_t *b, size_t scope, nmf_ast_name_t name)
+{
+    add(b, scope, NAME_VALUE, name.text);
+    compile_time(b, scope, NAME_VALUE, name);
+}
+
+static const char *place(building_t *b, const char *outer, nmf_text_t name)
+{
+    nmf_buffer_t text = {0};
+    if (outer)
+        nmf_printf(&text, "%s.", outer);
+    nmf_append(&text, name.data, name.size);
+    nmf_text_t kept =
+        text.failed ? (nmf_text_t){0} : nmf_arena_text(b->st->arena, text.data, text.size);
+    free(text.data);
+    if (!kept.data)
+        nmf_static_out_of_memory(b->st);
+    return kept.data;
+}
+
+static size_t add_scope(building_t *b, nmf_scope_t scope)
+{
+    nmf_scopes_t *s = b->s;
+    if (!grow(b, (void **)&s->items, s->count + 1, &s->capacity, sizeof(*s->items)))
+        return NMF_NO_SCOPE;
+    scope.depth = scope.parent == NMF_NO_SCOPE ? 0 : s->items[scope.parent].depth + 1;
+    s->items[s->count] = scope;
+    if (scope.items.count)
+        number(b, scope.items.data, s->count);
+    return s->count++;
+}
+/* The scope of a list of items declared in `outer`, at the place `name`. */
+static size_t nested_scope(building_t *b, size_t outer, const nmf_ast_name_t *name,
+                           nmf_ast_items_t items, size_t block, bool graph)
+{
+    const nmf_scope_t *o = &b->s->items[outer];
+    return add_scope(b, (nmf_scope_t){.parent = outer,
+                                      .unit = o->unit,
+                                      .path = name ? place(b, o->path, name->text) : o->path,
+                                      .items = items,
+                                      .block = block,
+                                      .graph = graph});
+}
+
+static void walk(building_t *b, nmf_ast_items_t items, size_t scope);
+
+/* A block declared in `scope`, and the scope of its items. */
+static void declare(building_t *b, const nmf_ast_root_t *root, size_t scope)
+{
+    nmf_scopes_t *s = b->s;
+    size_t block = s->block_count;
+    if (!grow(b, (void **)&s->blocks, block + 1, &s->block_capacity, sizeof(*s->blocks)))
+        return;
+    s->block_count++;
+    size_t unit = s->items[scope].unit;
+    size_t body = nested_scope(b, scope, &root->name, root->as.block.items, block, true);
+    if (body == NMF_NO_SCOPE)
+        return;
+    s->blocks[block] =
+        (nmf_scope_block_t){.root = root, .unit = unit, .scope = scope, .body = body};
+    number(b, root, block);
+    name_t *n = add(b, scope, NAME_BLOCK, root->name.text);
+    if (n && n->to != NMF_NO_BLOCK && !b->st->failed) {
+        b->st->source = nmf_sources_text(b->sources, unit);
+        nmf_static_fail(b->st, root->name.span, "'%s' is declared twice in this %s",
+                        root->name.text.data, nmf_scopes_is_top(s, scope) ? "file" : "graph");
+    } else if (n)
+        n->to = block;
+    compile_time(b, scope, NAME_BLOCK, root->name);
+    for (size_t i = 0; i < root->as.block.parameter_count; i++)
+        value(b, body, root->as.block.parameters[i].name);
+    walk(b, root->as.block.items, body);
+}
+
+static void walk(building_t *b, nmf_ast_items_t items, size_t scope)
+{
+    for (size_t i = 0; i < items.count && !b->st->failed; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_BLOCK) {
+            declare(b, v->as.definition, scope);
+            continue;
+        }
+        const nmf_ast_name_t *name = nmf_ast_item_name(v);
+        if (v->kind == NMF_ITEM_CONST)
+            value(b, scope, *name);
+        else if (name)
+            add(b, scope, NAME_DECLARATION, name->text);
+        nmf_ast_items_t children;
+        if (v->kind == NMF_ITEM_NODE || !nmf_ast_item_children(v, &children))
+            continue; /* A node's body lists its slots, which are not declarations. */
+        size_t inner =
+            nested_scope(b, scope, name, children, NMF_NO_BLOCK, v->kind == NMF_ITEM_GRAPH);
+        if (inner == NMF_NO_SCOPE)
+            return;
+        if (v->kind == NMF_ITEM_GENERATE)
+            value(b, inner, v->as.generate.variable);
+        walk(b, children, inner);
+    }
+}
+
+/* A compile-time name has one meaning wherever it is seen: a block or a
+ * value declared in a nested scope does not hide one declared around it. */
+static void unhidden(building_t *b)
+{
+    const nmf_scopes_t *s = b->s;
+    for (size_t i = 0; i < b->nested_count && !b->st->failed; i++) {
+        const nested_t *n = &b->nested[i];
+        if (!nearest(s, s->items[n->scope].parent, n->kind, n->name.text))
+            continue;
+        b->st->source = nmf_sources_text(b->sources, s->items[n->scope].unit);
+        nmf_static_fail(b->st, n->name.span, "'%s' hides the %s of that name declared around it",
+                        n->name.text.data,
+                        n->kind == NAME_BLOCK ? "block" : "compile-time value");
+    }
+}
+
+bool nmf_scopes_build(nmf_scopes_t *s, nmf_static_t *st, const nmf_sources_t *sources)
+{
+    *s = (nmf_scopes_t){.names = {.arena = st->arena, .same = same_name},
+                        .numbers = {.arena = st->arena, .same = same_number}};
+    building_t b = {.s = s, .st = st, .sources = sources};
+    for (size_t unit = 0; unit < sources->count; unit++)
+        add_scope(&b, (nmf_scope_t){.parent = NMF_NO_SCOPE, .unit = unit, .block = NMF_NO_BLOCK,
+                                    .graph = true});
+    for (size_t i = 0; i < sources->import_count && !st->failed; i++) {
+        const nmf_import_t *import = &sources->imports[i];
+        name_t *n = add(&b, nmf_scopes_top_of(import->from), NAME_ALIAS,
+                        (nmf_text_t){import->alias, strlen(import->alias)});
+        if (n)
+            n->to = import->to;
+    }
+    for (size_t unit = 0; unit < sources->count && !st->failed; unit++) {
+        const nmf_ast_t *tree = sources->units[unit].tree;
+        size_t top = nmf_scopes_top_of(unit);
+        for (size_t i = 0; i < tree->root_count && !st->failed; i++) {
+            const nmf_ast_root_t *root = tree->roots[i];
+            nmf_ast_items_t items;
+            if (root->kind == NMF_ROOT_CONST)
+                value(&b, top, root->name);
+            else if (root->kind == NMF_ROOT_EXTERN) {
+                const nmf_ast_name_t *name = nmf_ast_item_name(root->as.item);
+                name_t *n = name ? add(&b, top, NAME_EXTERN, name->text) : NULL;
+                if (n)
+                    n->item = root->as.item;
+            } else if (root->kind == NMF_ROOT_BLOCK)
+                declare(&b, root, top);
+            else if ((root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_OVERLAY) &&
+                     nmf_ast_root_children(root, &items)) {
+                size_t scope = nested_scope(&b, top, &root->name, items, NMF_NO_BLOCK, true);
+                if (scope != NMF_NO_SCOPE)
+                    walk(&b, items, scope);
+            }
+        }
+    }
+    if (!st->failed)
+        unhidden(&b);
+    free(b.nested);
+    return !st->failed;
+}

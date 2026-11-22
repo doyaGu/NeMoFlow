@@ -1,2 +1,2 @@
-module Nop() {in Activate;out Done;node relay:virtools.Nop;
+block Nop {in Activate;out Done;node relay:virtools.Nop;
  connect Activate -> relay.in[0];connect relay.out[0] -> Done;}

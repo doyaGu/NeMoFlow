@@ -1,4 +1,4 @@
-module SwapDemo() {
+block SwapDemo {
     in Start;
     in Stop;
     in Swap;

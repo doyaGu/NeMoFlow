@@ -1,0 +1,6 @@
+const K: int = 3;
+script S on none { in Start;
+ generate gs for i in 0..2 { @[guid: guid"4E4D4601-00000001", version: 1] extern block A { in In; pin p: int = K; } node a: A; } }
+// A block with identity may use what its own body declares.
+@[guid: guid"4E4D4601-00000002", version: 1]
+block B { in In; generate gs for j in 0..2 { block Inner { in X; local v: int = j; } node n: Inner; } }

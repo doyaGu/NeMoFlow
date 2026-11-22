@@ -1,4 +1,4 @@
-module RelayChain(count: int = 2) {
+block RelayChain(count: int = 2) {
     in Activate;
     out Done;
     generate bank for i in 0..count { node relay: Nop; }

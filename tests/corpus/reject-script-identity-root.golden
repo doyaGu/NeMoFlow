@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=bc7ea77099114b71489c9570ff32353b3fb35c6b7bd90d62f3441ba841a8ed65 size=219
+[format]
+status=0
+text sha256=13df79d5648e2c53d43df041339fbebbd656074d4c08a7d6b629c2df131d5d88 size=161
+stable=1
+faithful=1
+[analyze]
+status=4 line=2 column=20 detail=E_FLOW_CAPABILITY 2:20: 'A' is a block with identity; its instances are not built yet
+[damage]
+cases=172 diagnostics sha256=4f6d9e9a6abd11725356949a195a3433117f3203c6544209a5c6842f5d4350ce size=16265

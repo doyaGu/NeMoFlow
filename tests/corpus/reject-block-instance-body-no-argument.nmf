@@ -1,0 +1,2 @@
+block Relay(count: int) { in In; out Out; }
+script S on none { in Start; node r: Relay { in In; out Out; } }

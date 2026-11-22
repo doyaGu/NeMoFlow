@@ -126,8 +126,7 @@ static bool call_of(const nmf_ast_expr_t *e, const char *name)
 /* A call written with this name, whatever follows it. */
 static bool calls(const nmf_ast_expr_t *e, const char *name)
 {
-    return e && e->kind == NMF_EXPR_PATH && e->as.path.count &&
-           e->as.path.postfix[0].kind == NMF_POSTFIX_CALL && nmf_text_is(e->as.path.name.text, name);
+    return nmf_text_is(nmf_ast_callee(e), name);
 }
 static nmf_ast_arguments_t arguments_of(const nmf_ast_expr_t *e)
 {

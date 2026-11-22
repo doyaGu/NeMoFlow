@@ -7,15 +7,17 @@
 extern "C" {
 #endif
 
-/* The building blocks a program declares: an `extern block`, which a host
- * implements, and a `block`, which NeMoFlow implements. Each is described
- * the way a host's catalog describes a prototype (nmf/host.h): its identity,
- * the behavior flags its declaration determines and its slots in the same
- * kinds. A program can therefore stand in for a catalog
- * (nmf_build_catalog_create in nmf/build.h). */
+/* The blocks a program declares: an `extern block`, which a host implements,
+ * and a `block`, which NeMoFlow implements, with or without an identity and
+ * compile-time parameters, at a file's top level or in place. Each is
+ * described the way a host's catalog describes a prototype (nmf/host.h): its
+ * identity, the behavior flags its declaration determines and its slots in
+ * the same kinds. A program can therefore stand in for a catalog of its
+ * extern blocks (nmf_build_catalog_create in nmf/build.h). */
 typedef struct nmf_block nmf_block_t;
 
-/* The program's blocks: the entry's in source order, then those of the files
+/* The program's blocks, each declaration once however often it is expanded:
+ * the entry's in source order, outer before inner, then those of the files
  * it imports, each file in the order its first import was read. NULL past
  * the last. */
 size_t nmf_program_block_count(const nmf_program_t *program);
@@ -24,7 +26,7 @@ const nmf_block_t *nmf_program_block(const nmf_program_t *program, size_t index)
 typedef struct nmf_block_info {
     const char *name;
     const char *path; /* The source that declares it, by its canonical path. */
-    nmf_guid_t guid;
+    nmf_guid_t guid;  /* Zero, with the version, for a block without identity. */
     uint32_t version;
     /* The behavior flags of the Virtools SDK that the declaration determines:
      * those its attributes write, the target's, and for a definition those
@@ -39,13 +41,19 @@ typedef struct nmf_block_info {
     const char *target;
     bool external; /* An extern block: the host implements it. */
     size_t slots[NMF_SLOT_KINDS];
+    /* Where a block declared in place is, such as "Demo.inner"; NULL at a
+     * file's top level. */
+    const char *place;
+    bool identity;     /* It has a guid and a version: it is a prototype. */
+    size_t parameters; /* Compile-time parameters. */
 } nmf_block_info_t;
 
 typedef struct nmf_block_slot {
     const char *name;
     const char *type; /* As written; NULL for a pulse. */
     /* The default as a NeMoFlow literal ("10", "false", "message(\"Hit\")");
-     * NULL for none. */
+     * for a block without identity, as it is written, before its parameters
+     * are given. NULL for none. */
     const char *value;
     bool setting; /* NMF_SLOT_LOCAL: a setting rather than a local. */
 } nmf_block_slot_t;

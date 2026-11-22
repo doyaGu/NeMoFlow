@@ -1,4 +1,4 @@
-module WallCandidate() {
+block WallCandidate {
             in Start; in Stop; out Done;
             lifecycle(start: Start, stop: Stop);
             on boot(lifecycle.start) { after task(250ms) { emit Done; } }

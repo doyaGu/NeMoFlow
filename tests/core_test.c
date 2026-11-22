@@ -89,7 +89,7 @@ static void parses_and_formats(void)
     rejects_syntax("@[file_id: 1] block X { in A; }", "cannot have the attribute 'file_id'");
     rejects_syntax("@[guid: guid\"00000001-00000002\"] script S on none { }",
                    "cannot have the attribute 'guid'");
-    rejects_syntax("module Trap(self: Entity3D) { }", "'self' is a reserved word");
+    rejects_syntax("block Trap(self: Entity3D) { }", "'self' is a reserved word");
     rejects_syntax("script Plain on none { in self; }", "'self' is a reserved word");
     rejects_syntax("script Plain on none { in Run }", "Expected ';' but found '}'");
     rejects_syntax("script Plain none { }", "Expected 'on' but found 'none'");
@@ -99,15 +99,16 @@ static void expands_imported_templates(void)
 {
     char entry[] =
         "import \"lib/wrapper.nmf\" as modules;\n"
-        "script Example on none = modules.Wrap();\n";
+        "script Example on none = modules.Wrap;\n";
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
-        "module Wrap() {\n"
-        "    generate bank for i in 0..2 { node worker: parts.Worker(); }\n"
+        "const Count: int = 2;\n" /* Seen where Wrap is declared, not where it is used. */
+        "block Wrap {\n"
+        "    generate bank for i in 0..Count { node worker: parts.Worker; }\n"
         "    node external: virtools.\"Wait Message\";\n"
         "}\n";
     char worker[] =
-        "module Worker() {\n"
+        "block Worker {\n"
         "    in Start; in Stop; in Run; out Done;\n"
         "    reg score: int = 0; lifecycle(start: Start, stop: Stop);\n"
         "    on run(Run) { score += 1; emit Done; }\n"
@@ -172,9 +173,9 @@ static void checks_types_and_bounds(void)
     rejects("import \"main.nmf\" as again;\n", NMF_INVALID_SOURCE, "cyclic import");
     rejects("import \"../outside.nmf\" as library;\n", NMF_INVALID_ARGUMENT,
             "inside the entry directory");
-    rejects("module Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
+    rejects("block Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
             "script Invalid on none = Chain(count: true);",
-            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:32: Parameter 'count' of module 'Chain' must be int");
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:32: Parameter 'count' of block 'Chain' must be int");
     /* An overlay may not write a region name like a generated one. */
     rejects("overlay E on script(\"S\") { graph \"routes[0].bridge\" { in A; } }",
             NMF_INVALID_SOURCE, "cannot contain '.', '[' or ']' in an overlay");

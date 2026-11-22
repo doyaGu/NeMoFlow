@@ -1,4 +1,4 @@
-module EdgeDemo() {
+block EdgeDemo {
     in Start;
     in Stop;
     in Work;
@@ -23,7 +23,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: EdgeDemo();
+        node worker: EdgeDemo;
         connect Activate -> worker.in["Start"];
             connect worker.out["Done"] -> Done;
     }

@@ -1,4 +1,4 @@
-module StateDemo() {
+block StateDemo {
     in Start;
     in Stop;
     in Work;

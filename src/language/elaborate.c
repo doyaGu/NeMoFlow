@@ -1,6 +1,6 @@
 /* Elaboration: from the syntax trees of an entry file and its libraries to
  * one tree that holds only scripts and overlays. Constants are evaluated,
- * blocks declared and checked, module templates instantiated, generators
+ * blocks declared and checked, blocks without identity instantiated, generators
  * unrolled and every structural name given its scope. Nothing here reads a
  * file or runs behavior.
  *
@@ -17,7 +17,7 @@
 #include <string.h>
 
 enum {
-    NESTING = 32,            /* Graphs within graphs, and module instantiations. */
+    NESTING = 32,            /* Graphs within graphs, and instances within instances. */
     GENERATE_INSTANCES = 1024
 };
 
@@ -30,22 +30,23 @@ typedef struct symbols {
     size_t count, capacity;
 } symbols_t;
 
-typedef struct module_definition {
-    const nmf_ast_root_t *root;
-    size_t unit;
-    bool behavior; /* Its body declares registers, handlers or state machines. */
-} module_definition_t;
+/* A scope whose items are being expanded (scope.h), with the compile-time
+ * values seen there: a block declared in place sees those of the place it is
+ * declared in. */
+typedef struct activation {
+    size_t scope;
+    nmf_static_scope_t *env;
+    struct activation *outer;
+} activation_t;
 
 typedef struct elaboration {
     nmf_static_t st;
     const nmf_sources_t *sources;
     const nmf_frontend_catalog_t *catalog;
-    module_definition_t *modules;
-    size_t module_count, module_capacity;
     nmf_static_scope_t *globals; /* One scope per source unit. */
     nmf_blocks_t blocks;         /* Of every source unit. */
-    const module_definition_t *stack[NESTING];
-    size_t depth;
+    activation_t *active;        /* Innermost first. */
+    size_t depth;                /* Instances being expanded, one inside another. */
     size_t unit; /* The unit whose text is being elaborated. */
 } elaboration_t;
 
@@ -58,20 +59,6 @@ typedef struct item_list {
 
 #define fail(e, span, ...) nmf_static_fail(&(e)->st, (span), __VA_ARGS__)
 
-static void out_of_memory(elaboration_t *e)
-{
-    if (!e->st.failed)
-        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_MEMORY, e->st.source,
-                             (nmf_span_t){0}, "Out of memory");
-    e->st.failed = true;
-}
-static void *allocate(elaboration_t *e, size_t size)
-{
-    void *memory = nmf_arena_alloc(e->st.arena, size);
-    if (!memory)
-        out_of_memory(e);
-    return memory;
-}
 static nmf_text_t literal(const char *s)
 {
     return (nmf_text_t){s, strlen(s)};
@@ -82,7 +69,7 @@ static void append(elaboration_t *e, item_list_t *list, const nmf_ast_item_t *it
         return;
     if (list->count == list->capacity) {
         size_t capacity = list->capacity ? list->capacity * 2 : 8;
-        nmf_ast_item_t **items = allocate(e, capacity * sizeof(*items));
+        nmf_ast_item_t **items = nmf_static_alloc(&e->st, capacity * sizeof(*items));
         if (!items)
             return;
         if (list->count)
@@ -95,7 +82,7 @@ static void append(elaboration_t *e, item_list_t *list, const nmf_ast_item_t *it
 }
 static nmf_ast_item_t *new_item(elaboration_t *e, nmf_item_kind_t kind, nmf_span_t span)
 {
-    nmf_ast_item_t *item = allocate(e, sizeof(*item));
+    nmf_ast_item_t *item = nmf_static_alloc(&e->st, sizeof(*item));
     if (item) {
         item->kind = kind;
         item->span = span;
@@ -104,7 +91,7 @@ static nmf_ast_item_t *new_item(elaboration_t *e, nmf_item_kind_t kind, nmf_span
 }
 static nmf_ast_item_t *clone(elaboration_t *e, const nmf_ast_item_t *item)
 {
-    nmf_ast_item_t *copy = allocate(e, sizeof(*copy));
+    nmf_ast_item_t *copy = nmf_static_alloc(&e->st, sizeof(*copy));
     if (copy)
         *copy = *item;
     return copy;
@@ -115,7 +102,7 @@ static nmf_text_t formatted(elaboration_t *e, const char *format, ...)
     va_start(args, format);
     int n = vsnprintf(NULL, 0, format, args);
     va_end(args);
-    char *text = n < 0 ? NULL : allocate(e, (size_t)n + 1);
+    char *text = n < 0 ? NULL : nmf_static_alloc(&e->st, (size_t)n + 1);
     if (!text)
         return (nmf_text_t){0};
     va_start(args, format);
@@ -135,7 +122,7 @@ static nmf_ast_name_t scoped(elaboration_t *e, nmf_text_t prefix, nmf_ast_name_t
 }
 static nmf_ast_expr_t *new_path(elaboration_t *e, nmf_ast_name_t name, nmf_span_t span)
 {
-    nmf_ast_expr_t *path = allocate(e, sizeof(*path));
+    nmf_ast_expr_t *path = nmf_static_alloc(&e->st, sizeof(*path));
     if (path) {
         path->kind = NMF_EXPR_PATH;
         path->span = span;
@@ -189,8 +176,7 @@ static bool expr_uses(const nmf_ast_expr_t *e, nmf_text_t name)
         break;
     }
     /* The word before a call is a function or an instance, never a constant. */
-    bool callee = e->as.path.count && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL;
-    if (!callee && nmf_text_equal(e->as.path.name.text, name))
+    if (!nmf_ast_callee(e).data && nmf_text_equal(e->as.path.name.text, name))
         return true;
     for (size_t i = 0; i < e->as.path.count; i++) {
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
@@ -374,7 +360,7 @@ static void declare_symbol(elaboration_t *e, symbols_t *scope, nmf_text_t name)
 {
     if (scope->count == scope->capacity) {
         size_t capacity = scope->capacity ? scope->capacity * 2 : 8;
-        nmf_text_t *names = allocate(e, capacity * sizeof(*names));
+        nmf_text_t *names = nmf_static_alloc(&e->st, capacity * sizeof(*names));
         if (!names)
             return;
         if (scope->count)
@@ -435,7 +421,7 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
                 nmf_printf(&text, "[%lld]", (long long)index);
             break;
         case NMF_POSTFIX_PORT:
-            port = allocate(e, sizeof(*port));
+            port = nmf_static_alloc(&e->st, sizeof(*port));
             if (port) {
                 *port = *step;
                 port->as.port.index =
@@ -458,7 +444,7 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
         }
     }
     if (text.failed || (!out && !e->st.failed))
-        out_of_memory(e);
+        nmf_static_out_of_memory(&e->st);
     free(text.data);
     return out;
 }
@@ -479,8 +465,8 @@ static nmf_ast_expr_t *selector(elaboration_t *e, nmf_static_scope_t *env, symbo
         return NULL;
     }
     nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
-    nmf_ast_argument_t *items = allocate(e, (args.count + 1) * sizeof(*items));
-    nmf_ast_postfix_t *step = items ? allocate(e, sizeof(*step)) : NULL;
+    nmf_ast_argument_t *items = nmf_static_alloc(&e->st, (args.count + 1) * sizeof(*items));
+    nmf_ast_postfix_t *step = items ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
     nmf_ast_expr_t *out = step ? new_path(e, name, v->span) : NULL;
     if (!out)
         return NULL;
@@ -522,15 +508,8 @@ static bool same_endpoint(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
              nmf_text_equal(s, t)));
 }
 
-/* ---- Modules ----------------------------------------------------------- */
+/* ---- Blocks ------------------------------------------------------------ */
 
-static const module_definition_t *find_module(const elaboration_t *e, size_t unit, nmf_text_t name)
-{
-    for (size_t i = 0; i < e->module_count; i++)
-        if (e->modules[i].unit == unit && nmf_text_equal(e->modules[i].root->name.text, name))
-            return &e->modules[i];
-    return NULL;
-}
 static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 {
     if (type.count > 1 && nmf_text_is(type.segments[0].text, "templates")) {
@@ -544,22 +523,29 @@ static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
         nmf_printf(&b, "%s%s", i ? "." : "", type.segments[i].text.data);
     nmf_text_t out = b.size ? nmf_arena_text(e->st.arena, b.data, b.size) : (nmf_text_t){0};
     if (b.failed || (b.size && !out.data))
-        out_of_memory(e);
+        nmf_static_out_of_memory(&e->st);
     free(b.data);
     return out;
 }
-/* A template of this unit, or of the library imported under `scope`. */
-static const module_definition_t *module_named(const elaboration_t *e, nmf_text_t scope,
-                                               nmf_text_t name)
+/* The compile-time values a block's body is expanded in: those of the place
+ * it is declared in. */
+static nmf_static_scope_t *definition_site(const elaboration_t *e, const nmf_block_t *block)
 {
-    if (!scope.size || nmf_text_is(scope, "file"))
-        return find_module(e, e->unit, name);
-    for (size_t i = 0; i < e->sources->import_count; i++) {
-        const nmf_import_t *import = &e->sources->imports[i];
-        if (import->from == e->unit && nmf_text_is(scope, import->alias))
-            return find_module(e, import->to, name);
-    }
+    const nmf_scope_block_t *where = block->declaration;
+    if (nmf_scopes_is_top(&e->blocks.scopes, where->scope))
+        return &e->globals[where->unit];
+    for (const activation_t *a = e->active; a; a = a->outer)
+        if (a->scope == where->scope)
+            return a->env;
     return NULL;
+}
+/* A block with identity is a prototype, whose instances are built later. */
+static void not_built(elaboration_t *e, nmf_ast_name_t leaf)
+{
+    nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, leaf.span,
+                        "'%s' is a block with identity; its instances are not built yet",
+                        leaf.text.data);
+    e->st.failed = true;
 }
 static const void *native_named(const elaboration_t *e, nmf_text_t name)
 {
@@ -569,37 +555,50 @@ static const void *native_named(const elaboration_t *e, nmf_text_t name)
 static void expand(elaboration_t *, nmf_static_scope_t *, symbols_t *, nmf_ast_items_t,
                    item_list_t *, nmf_text_t prefix, unsigned depth, bool overlay);
 
+/* Elaborate what source `unit` says; the unit that was being elaborated. */
+static size_t enter(elaboration_t *e, size_t unit)
+{
+    size_t outer = e->unit;
+    e->unit = unit;
+    e->st.source = nmf_sources_text(e->sources, unit);
+    return outer;
+}
+
 /* The body of one instance. Arguments are evaluated where the instance is
  * written; defaults are evaluated inside the template, where they see the
  * parameters before them. */
 static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_arguments_t args,
-                        nmf_span_t site, const module_definition_t *definition, unsigned depth,
+                        nmf_span_t site, const nmf_block_t *definition, unsigned depth,
                         nmf_ast_items_t *out)
 {
+    /* Recursion is refused where blocks are declared; this only bounds the
+     * work. */
     if (e->depth == NESTING) {
-        fail(e, site, "Modules are instantiated too deeply");
+        fail(e, site, "Blocks are instantiated too deeply");
         return false;
     }
-    for (size_t i = 0; i < e->depth; i++)
-        if (e->stack[i] == definition) {
-            fail(e, site, "Module '%s' instantiates itself", definition->root->name.text.data);
-            return false;
-        }
-    const nmf_ast_parameter_t *parameters = definition->root->as.module.parameters;
-    size_t parameter_count = definition->root->as.module.parameter_count;
-    nmf_static_scope_t actual = {0}, env = {.parent = &e->globals[definition->unit]};
+    nmf_static_scope_t *around = definition_site(e, definition);
+    if (!around) {
+        fail(e, site, "Block '%s' is used outside the place it is declared in",
+             definition->info.name);
+        return false;
+    }
+    const nmf_ast_root_t *root = definition->declaration->root;
+    const nmf_ast_parameter_t *parameters = root->as.block.parameters;
+    size_t parameter_count = root->as.block.parameter_count;
+    nmf_static_scope_t actual = {0}, env = {.parent = around};
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
         if (!key || key->kind != NMF_EXPR_PATH || key->as.path.count) {
-            fail(e, args.items[i].value->span, "Module arguments are written 'name: value'");
+            fail(e, args.items[i].value->span, "Block arguments are written 'name: value'");
             return false;
         }
         bool known = false;
         for (size_t j = 0; j < parameter_count; j++)
             known |= nmf_text_equal(parameters[j].name.text, key->as.path.name.text);
         if (!known) {
-            fail(e, key->span, "Module '%s' has no parameter '%s'",
-                 definition->root->name.text.data, key->as.path.name.text.data);
+            fail(e, key->span, "Block '%s' has no parameter '%s'", definition->info.name,
+                 key->as.path.name.text.data);
             return false;
         }
         if (!nmf_static_bind(&e->st, &actual, key->as.path.name.text, key->span,
@@ -607,38 +606,34 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
             return false;
     }
     /* Missing and mistyped arguments are reported where the instance is. */
-    const nmf_source_t *outer_source = e->st.source;
     size_t outer_unit = e->unit;
     for (size_t i = 0; i < parameter_count && !e->st.failed; i++) {
         const nmf_ast_parameter_t *parameter = &parameters[i];
         nmf_static_binding_t *given = nmf_static_find(&actual, parameter->name.text);
         const nmf_ast_expr_t *value = given ? given->value : NULL;
         if (!value && parameter->fallback) {
-            e->st.source = &e->sources->units[definition->unit].tree->source;
-            e->unit = definition->unit;
+            enter(e, definition->declaration->unit);
             value = nmf_static_eval(&e->st, &env, parameter->fallback, 0);
-            e->st.source = outer_source;
-            e->unit = outer_unit;
+            enter(e, outer_unit);
             if (!value)
                 return false;
         }
         if (!value) {
-            fail(e, site, "Parameter '%s' of module '%s' has no value", parameter->name.text.data,
-                 definition->root->name.text.data);
+            fail(e, site, "Parameter '%s' of block '%s' has no value", parameter->name.text.data,
+                 definition->info.name);
             return false;
         }
         /* Handlers can use a time or an object; other values would have to
          * be folded into them, which is not done. */
         if (definition->behavior && !nmf_text_is(parameter->type.text, "time") &&
             !nmf_text_is(parameter->type.text, "Entity3D")) {
-            fail(e, site, "Module '%s' has registers or handlers and takes only time and Entity3D "
-                          "parameters", definition->root->name.text.data);
+            fail(e, site, "Block '%s' has registers or handlers and takes only time and Entity3D "
+                          "parameters", definition->info.name);
             return false;
         }
         if (!nmf_static_typed(parameter->type, value)) {
-            fail(e, given ? given->span : site, "Parameter '%s' of module '%s' must be %s",
-                 parameter->name.text.data, definition->root->name.text.data,
-                 parameter->type.text.data);
+            fail(e, given ? given->span : site, "Parameter '%s' of block '%s' must be %s",
+                 parameter->name.text.data, definition->info.name, parameter->type.text.data);
             return false;
         }
         nmf_static_bind(&e->st, &env, parameter->name.text, parameter->name.span, value);
@@ -646,14 +641,11 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     if (e->st.failed)
         return false;
     item_list_t body = {0};
-    e->st.source = &e->sources->units[definition->unit].tree->source;
-    e->unit = definition->unit;
-    e->stack[e->depth++] = definition;
-    expand(e, &env, NULL, definition->root->as.module.items, &body, (nmf_text_t){0}, depth + 1,
-           false);
+    enter(e, definition->declaration->unit);
+    e->depth++;
+    expand(e, &env, NULL, root->as.block.items, &body, (nmf_text_t){0}, depth + 1, false);
     e->depth--;
-    e->st.source = outer_source;
-    e->unit = outer_unit;
+    enter(e, outer_unit);
     *out = (nmf_ast_items_t){body.items, body.count};
     return !e->st.failed;
 }
@@ -669,7 +661,7 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
                                           symbols_t *syms, const nmf_ast_stmt_t *s,
                                           const nmf_ast_expr_t *to)
 {
-    nmf_ast_stmt_t *out = allocate(e, sizeof(*out));
+    nmf_ast_stmt_t *out = nmf_static_alloc(&e->st, sizeof(*out));
     if (!out)
         return NULL;
     *out = *s;
@@ -695,7 +687,7 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
         out->as.if_let.otherwise = rewrite(e, env, syms, s->as.if_let.otherwise, to);
         break;
     case NMF_STMT_CASE: {
-        nmf_ast_case_arm_t *arms = allocate(e, (s->as.select.arm_count + 1) * sizeof(*arms));
+        nmf_ast_case_arm_t *arms = nmf_static_alloc(&e->st, (s->as.select.arm_count + 1) * sizeof(*arms));
         if (!arms)
             return NULL;
         for (size_t i = 0; i < s->as.select.arm_count; i++) {
@@ -723,7 +715,7 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
 static nmf_ast_block_t rewrite(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
                                 nmf_ast_block_t block, const nmf_ast_expr_t *to)
 {
-    nmf_ast_stmt_t **items = allocate(e, (block.count + 1) * sizeof(*items));
+    nmf_ast_stmt_t **items = nmf_static_alloc(&e->st, (block.count + 1) * sizeof(*items));
     if (!items)
         return (nmf_ast_block_t){0};
     for (size_t i = 0; i < block.count && !e->st.failed; i++)
@@ -746,7 +738,7 @@ static nmf_ast_item_t *pulse_port(elaboration_t *e, nmf_port_kind_t lane, const 
 static nmf_ast_expr_t *region_port(elaboration_t *e, nmf_ast_name_t region, const char *lane)
 {
     nmf_ast_expr_t *path = new_path(e, region, region.span);
-    nmf_ast_postfix_t *step = path ? allocate(e, sizeof(*step)) : NULL;
+    nmf_ast_postfix_t *step = path ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
     if (!step)
         return NULL;
     step->kind = NMF_POSTFIX_PORT;
@@ -820,6 +812,45 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
 
 /* ---- Graph bodies ------------------------------------------------------ */
 
+/* The body of an instance written with one: the slots of the block it is
+ * made of, in their order, kinds, names and types, with the values the
+ * instance gives them. */
+static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
+                            const nmf_block_t *block, nmf_ast_items_t items)
+{
+    size_t next = 0;
+    for (size_t i = 0; i <= v->as.node.body.count && !e->st.failed; i++, next++) {
+        while (next < items.count && items.data[next]->kind != NMF_ITEM_PORT)
+            next++;
+        if (i == v->as.node.body.count) {
+            if (next < items.count)
+                fail(e, v->span, "The body of '%s' leaves out slot '%s' of block '%s'",
+                     v->as.node.name.text.data, items.data[next]->as.port.name.text.data,
+                     block->info.name);
+            return;
+        }
+        const nmf_ast_item_t *want = v->as.node.body.data[i];
+        const nmf_ast_item_t *have = next < items.count ? items.data[next] : NULL;
+        if (want->kind != NMF_ITEM_PORT || !have || want->as.port.lane != have->as.port.lane ||
+            want->as.port.pulse != have->as.port.pulse ||
+            !nmf_text_equal(want->as.port.name.text, have->as.port.name.text) ||
+            !nmf_text_equal(want->as.port.type.text, have->as.port.type.text)) {
+            fail(e, want->span, "The body of '%s' lists the slots of block '%s' in their order, "
+                                "kinds, names and types",
+                 v->as.node.name.text.data, block->info.name);
+            return;
+        }
+        if (!want->as.port.value)
+            continue;
+        nmf_ast_item_t *copy = clone(e, have);
+        if (!copy)
+            return;
+        copy->as.port.value =
+            (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, want->as.port.value, 0);
+        items.data[next] = copy;
+    }
+}
+
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
                         nmf_text_t prefix, unsigned depth, item_list_t *output)
 {
@@ -828,41 +859,37 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         return;
     nmf_ast_name_t leaf = type.segments[type.count - 1];
     nmf_text_t scope = qualifier(e, type);
-    const module_definition_t *definition = module_named(e, scope, leaf.text);
-    const nmf_block_t *block =
-        nmf_text_is(scope, "virtools") ? NULL
-                                 : nmf_blocks_find(&e->blocks, e->sources, e->unit, scope, leaf.text);
-    const void *native = !scope.size || nmf_text_is(scope, "virtools") || block
-                             ? native_named(e, leaf.text)
-                             : NULL;
-    if (block && !block->info.external) {
-        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, leaf.span,
-                            "'%s' is a block definition; its instances are not built yet",
-                            leaf.text.data);
-        e->st.failed = true;
+    if (e->st.failed)
         return;
-    }
-    if (definition && native && !scope.size) {
-        fail(e, leaf.span, "'%s' is both a module and a native prototype; write file.%s or "
+    bool host = nmf_text_is(scope, "virtools");
+    const nmf_block_t *block = host ? NULL : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
+    bool body = block && !block->info.external;
+    const void *native =
+        !scope.size || host || (block && !body) ? native_named(e, leaf.text) : NULL;
+    if (body && native && !scope.size) {
+        fail(e, leaf.span, "'%s' is both a block and a native prototype; write file.%s or "
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);
         return;
     }
-    if (definition) {
-        if (v->as.node.exact) {
-            fail(e, v->span, "An instance of a module cannot have an exact body");
-            return;
-        }
+    if (body && block->info.identity) {
+        not_built(e, leaf);
+        return;
+    }
+    if (body) {
+        /* A block without identity: its instance is a graph. */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
-        if (graph && instantiate(e, env, v->as.node.arguments, v->span, definition, depth,
+        if (graph && instantiate(e, env, v->as.node.arguments, v->span, block, depth,
                                  &graph->as.graph.items)) {
+            if (v->as.node.exact)
+                instance_values(e, env, v, block, graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
-            graph->origin = &e->sources->units[definition->unit].tree->source;
+            graph->origin = nmf_sources_text(e->sources, block->declaration->unit);
             append(e, output, graph);
         }
         return;
     }
-    if (scope.size && !nmf_text_is(scope, "virtools") && !block) {
-        fail(e, leaf.span, "There is no module or block '%s' in '%s'", leaf.text.data, scope.data);
+    if (scope.size && !host && !block) {
+        fail(e, leaf.span, "There is no block '%s' in '%s'", leaf.text.data, scope.data);
         return;
     }
     if (!native && e->catalog) {
@@ -870,7 +897,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             fail(e, leaf.span, "'%s' is declared as an extern block, but the host has no prototype "
                                "of that name", leaf.text.data);
         else
-            fail(e, leaf.span, "'%s' is neither a module nor a native prototype", leaf.text.data);
+            fail(e, leaf.span, "'%s' is neither a block nor a native prototype", leaf.text.data);
         return;
     }
     if (v->as.node.arguments.count) {
@@ -973,10 +1000,12 @@ static bool region_name(elaboration_t *e, bool overlay, nmf_ast_name_t name)
     return false;
 }
 
-static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *outer,
-                   nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix, unsigned depth,
-                   bool overlay)
+/* `env` is the items' own scope of compile-time values, empty so far. */
+static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
+                         nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
+                         unsigned depth, bool overlay)
 {
+    nmf_static_scope_t *parent = env->parent;
     if (depth > NESTING) {
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
@@ -992,10 +1021,14 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
             const nmf_ast_item_t *v = input.data[i];
             if (!nmf_static_charge(&e->st, v->span))
                 return;
+            if (v->kind == NMF_ITEM_BLOCK)
+                continue; /* A definition is not part of the graph it is written in. */
             if (v->kind == NMF_ITEM_NODE && v->as.node.type.count == 1) {
                 nmf_ast_name_t leaf = v->as.node.type.segments[0];
-                if (module_named(e, (nmf_text_t){0}, leaf.text) && native_named(e, leaf.text)) {
-                    fail(e, leaf.span, "'%s' is both a module and a native prototype; write "
+                const nmf_block_t *block =
+                    nmf_blocks_resolve(&e->blocks, e->active->scope, v->as.node.type);
+                if (block && !block->info.external && native_named(e, leaf.text)) {
+                    fail(e, leaf.span, "'%s' is both a block and a native prototype; write "
                                        "virtools.%s for the native one", leaf.text.data,
                          leaf.text.data);
                     return;
@@ -1005,12 +1038,15 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
         }
         return;
     }
-    nmf_static_scope_t env = {.parent = parent};
     symbols_t syms = {.parent = outer, .prefix = prefix};
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
+        if (v->kind == NMF_ITEM_BLOCK && overlay) {
+            fail(e, v->span, "A block is declared in a graph of the overlay, not at its top level");
+            return;
+        }
         if (v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
-            v->kind == NMF_ITEM_DELETE_REGION)
+            v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_BLOCK)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
         if (!name) {
@@ -1031,7 +1067,7 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
             }
         declare_symbol(e, &syms, name->text);
         if (v->kind == NMF_ITEM_CONST)
-            nmf_static_define(&e->st, &env, *name, v->as.variable.type, v->as.variable.value);
+            nmf_static_define(&e->st, env, *name, v->as.variable.type, v->as.variable.value);
     }
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
@@ -1041,17 +1077,17 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
         switch (v->kind) {
         case NMF_ITEM_CONST:
             /* Evaluated here so that an unused constant is still checked. */
-            nmf_static_value(&e->st, &env, nmf_static_find(&env, v->as.variable.name.text),
+            nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
                               v->as.variable.name.span);
             break;
         case NMF_ITEM_REPLACE:
             if (!overlay)
                 fail(e, v->span, "replace is available at the top level of an overlay");
             else if (region_name(e, overlay, v->as.replace.name))
-                replacement(e, &env, &syms, v, input, output);
+                replacement(e, env, &syms, v, input, output);
             break;
         case NMF_ITEM_GENERATE:
-            generate(e, &env, &syms, v, output, prefix, depth, overlay);
+            generate(e, env, &syms, v, output, prefix, depth, overlay);
             break;
         case NMF_ITEM_DELETE_REGION:
             /* A region path is relative to the enclosing generated scopes. */
@@ -1066,15 +1102,15 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
             break;
         case NMF_ITEM_CONNECT:
             if ((o = clone(e, v))) {
-                o->as.connect.from = endpoint(e, &env, &syms, v->as.connect.from);
-                o->as.connect.to = endpoint(e, &env, &syms, v->as.connect.to);
+                o->as.connect.from = endpoint(e, env, &syms, v->as.connect.from);
+                o->as.connect.to = endpoint(e, env, &syms, v->as.connect.to);
                 append(e, output, o);
             }
             break;
         case NMF_ITEM_REF:
             if (region_name(e, overlay, v->as.ref.name) && (o = clone(e, v))) {
                 o->as.ref.name = scoped(e, prefix, v->as.ref.name);
-                o->as.ref.selector = selector(e, &env, &syms, v->as.ref.selector);
+                o->as.ref.selector = selector(e, env, &syms, v->as.ref.selector);
                 append(e, output, o);
             }
             break;
@@ -1082,21 +1118,23 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
             if (region_name(e, overlay, v->as.graph.name) && (o = clone(e, v))) {
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
-                expand(e, &env, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
+                expand(e, env, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
                 append(e, output, o);
             }
             break;
         case NMF_ITEM_NODE:
-            expand_node(e, &env, v, prefix, depth, output);
+            expand_node(e, env, v, prefix, depth, output);
             break;
+        case NMF_ITEM_BLOCK:
+            break; /* A definition makes nothing; its instances do. */
         case NMF_ITEM_PORT:
             if ((o = clone(e, v))) {
                 o->as.port.name = scoped(e, prefix, v->as.port.name);
                 if (v->as.port.value)
                     o->as.port.value =
-                        (nmf_ast_expr_t *)nmf_static_eval(&e->st, &env, v->as.port.value, 0);
+                        (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v->as.port.value, 0);
                 append(e, output, o);
             }
             break;
@@ -1107,58 +1145,30 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
     }
 }
 
-/* ---- Units and roots --------------------------------------------------- */
-
-static void add_module(elaboration_t *e, const nmf_ast_root_t *root, size_t unit)
+/* Expand items in a scope of their own: the block names and compile-time
+ * values seen there are those of the scope, and of those around it. */
+static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *outer,
+                   nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix, unsigned depth,
+                   bool overlay)
 {
-    if (e->module_count == e->module_capacity) {
-        size_t capacity = e->module_capacity ? e->module_capacity * 2 : 16;
-        module_definition_t *modules = allocate(e, capacity * sizeof(*modules));
-        if (!modules)
-            return;
-        if (e->module_count)
-            memcpy(modules, e->modules, e->module_count * sizeof(*modules));
-        e->modules = modules;
-        e->module_capacity = capacity;
-    }
-    e->modules[e->module_count++] =
-        (module_definition_t){root, unit, nmf_behavior_items(root->as.module.items)};
+    nmf_static_scope_t env = {.parent = parent};
+    activation_t a = {.scope = nmf_scopes_locate(&e->blocks.scopes, input),
+                      .env = &env,
+                      .outer = e->active};
+    e->active = &a;
+    expand_items(e, &env, outer, input, output, prefix, depth, overlay);
+    e->active = a.outer;
 }
 
-/* Register the modules of a unit and evaluate its constants. */
+/* ---- Units and roots --------------------------------------------------- */
+
+/* Bind a unit's extern objects and evaluate its constants. Its blocks are
+ * declared and checked in block.c. */
 static void declare_unit(elaboration_t *e, size_t unit)
 {
     const nmf_ast_t *tree = e->sources->units[unit].tree;
     nmf_static_scope_t *globals = &e->globals[unit];
-    e->st.source = &tree->source;
-    e->unit = unit;
-    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
-        const nmf_ast_root_t *root = tree->roots[i];
-        if (root->kind != NMF_ROOT_MODULE)
-            continue;
-        if (root->attribute_count) {
-            fail(e, root->span, "A module cannot have attributes");
-            return;
-        }
-        if (find_module(e, unit, root->name.text)) {
-            fail(e, root->name.span, "Module '%s' is defined twice", root->name.text.data);
-            return;
-        }
-        add_module(e, root, unit);
-        bool behavior = nmf_behavior_items(root->as.module.items);
-        for (size_t j = 0; j < root->as.module.parameter_count && !e->st.failed; j++) {
-            const nmf_ast_parameter_t *parameter = &root->as.module.parameters[j];
-            nmf_text_t type = parameter->type.text;
-            for (size_t k = 0; k < j; k++)
-                if (nmf_text_equal(root->as.module.parameters[k].name.text, parameter->name.text))
-                    fail(e, parameter->name.span, "Parameter '%s' is declared twice",
-                         parameter->name.text.data);
-            if (!nmf_text_is(type, "int") && !nmf_text_is(type, "bool") && !nmf_text_is(type, "str") &&
-                !nmf_text_is(type, "time") && !(behavior && nmf_text_is(type, "Entity3D")))
-                fail(e, parameter->type.span, "A module parameter is int, bool, str or time, or "
-                                              "Entity3D for a module with registers or handlers");
-        }
-    }
+    enter(e, unit);
     for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
         const nmf_ast_root_t *root = tree->roots[i];
         if (root->kind != NMF_ROOT_EXTERN || root->as.item->kind != NMF_ITEM_EXTERN_OBJECT)
@@ -1193,7 +1203,7 @@ static void declare_unit(elaboration_t *e, size_t unit)
 static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *root)
 {
     nmf_static_scope_t *globals = &e->globals[0];
-    nmf_ast_root_t *out = allocate(e, sizeof(*out));
+    nmf_ast_root_t *out = nmf_static_alloc(&e->st, sizeof(*out));
     if (!out)
         return NULL;
     *out = *root;
@@ -1207,13 +1217,25 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         nmf_ast_type_name_t type = root->as.script.type;
         nmf_ast_name_t leaf = type.segments[type.count - 1];
         nmf_text_t scope = qualifier(e, type);
-        const module_definition_t *definition = module_named(e, scope, leaf.text);
+        /* A script is a graph: an instance of a block with a body. */
+        const nmf_block_t *definition =
+            e->st.failed ? NULL
+                         : nmf_blocks_resolve(&e->blocks, nmf_scopes_top_of(e->unit), type);
+        if (definition && definition->info.external) {
+            fail(e, leaf.span, "A script is a graph; '%s' is an extern block, which cannot be one",
+                 leaf.text.data);
+            return NULL;
+        }
         if (!definition || (!scope.size && native_named(e, leaf.text))) {
-            fail(e, leaf.span, "'%s' is not a module that a script can instantiate", leaf.text.data);
+            fail(e, leaf.span, "'%s' is not a block that a script can instantiate", leaf.text.data);
+            return NULL;
+        }
+        if (definition->info.identity) {
+            not_built(e, leaf);
             return NULL;
         }
         out->kind = NMF_ROOT_SCRIPT;
-        out->origin = &e->sources->units[definition->unit].tree->source;
+        out->origin = nmf_sources_text(e->sources, definition->declaration->unit);
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
         if (!instantiate(e, globals, root->as.script.arguments, root->span, definition, 0,
@@ -1239,7 +1261,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     nmf_ast_root_t **roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
     size_t count = 0;
     if (!ast || !e.globals || !roots)
-        out_of_memory(&e);
+        nmf_static_out_of_memory(&e.st);
     for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
         declare_unit(&e, unit);
     if (!e.st.failed)
@@ -1252,7 +1274,6 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_IMPORT:
         case NMF_ROOT_CONST:
         case NMF_ROOT_EXTERN:
-        case NMF_ROOT_MODULE:
         case NMF_ROOT_BLOCK:
             break;
         case NMF_ROOT_EXACT_SCRIPT:

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=19655f6317c48afe8c4e9681a1f2c5174ba11dc08612a16b707aec216a5e29f7 size=95
+[format]
+status=0
+text sha256=384d5a55c0b17521c18699a5d96f46ac8708d0347f6e9513315ab7ac020de805 size=101
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=14 detail=E_FLOW_STATIC 1:14: Block 'A' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
+[damage]
+cases=52 diagnostics sha256=c3f13a742fa86a140e742cebd3d1d6b148462848d3354ef9d93971567a576972 size=4902

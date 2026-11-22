@@ -1,0 +1,2 @@
+script S on none { in Start;
+  generate gs for i in 0..2 { block P(i: int = 1) { in In; local v: int = i; } node p: P(i: 5); } }

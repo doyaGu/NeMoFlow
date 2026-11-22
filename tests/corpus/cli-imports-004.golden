@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a name but found '{'
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a name but found '{'
 [format]
-status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a name but found '{'
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a name but found '{'
 [analyze]
-status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected a name but found '{'
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a name but found '{'
 [damage]
-cases=28 diagnostics sha256=71d58f8ae9520e01d5ae6263138021539357ea18f4bb390bc296fb6867c62088 size=2674
+cases=26 diagnostics sha256=0978aa967027fe474c8e2fbd83da610604fb7cd79c7822ae801ba1f97fe2be15 size=2497

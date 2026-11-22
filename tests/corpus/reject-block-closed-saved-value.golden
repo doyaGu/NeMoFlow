@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=56fb8205a738eaf8b8bb720c364c449a31c81a5b7183da70f7b70f25d21d985c size=271
+tree sha256=c48d921cdc722a9ea8b4f57b3dc7b1e74442188fc623d9b4777a08caddd16101 size=283
 [format]
 status=0
 text sha256=0782ec9aa2d3f941065fb9dfae1fa6880f1a35e6403c735686c731dad9790f07 size=213
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=60 detail=E_FLOW_STATIC 2:60: A block definition is closed: it cannot name a saved object with saved_value(...)
+status=3 line=2 column=60 detail=E_FLOW_STATIC 2:60: A block with identity is closed: it cannot name a saved object with saved_value(...)
 [damage]
-cases=248 diagnostics sha256=969ce2ccb73f9801c701ba95fa43ec5d65aea44198c7dcd9a9209945c8bb4669 size=23008
+cases=248 diagnostics sha256=9c6224187ff8b680155f000f79649a5d9a873a0d37828157f8f1ca75138e458c size=23008

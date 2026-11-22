@@ -1,4 +1,4 @@
-module StateDemo() {
+block StateDemo {
     in Start; in Stop;
     in Work; in Next; in Mark;
     out Done; out Heard; out Joined;
@@ -24,4 +24,4 @@ module StateDemo() {
         }
     }
 }
-script StateScript on none = StateDemo();
+script StateScript on none = StateDemo;

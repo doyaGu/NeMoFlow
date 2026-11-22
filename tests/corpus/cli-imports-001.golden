@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=c389221291f7da8d48151870a075d9cbe212db38aeb227fedd811996d4167ab9 size=462
+tree sha256=c352bea44e88625d291661c6aa695b8c7924d09752ca646da6c23b1f15105b9f size=446
 [format]
 status=0
-text sha256=6ffa89576bf3680ae27055a700ff6665837995d88ed89c8290e5e61ef6f02604 size=271
+text sha256=5dee88da7a73b5fb5b0b35726fe2d72227ba634e0bc71a394ca535098721e757 size=266
 stable=1
 faithful=1
 [analyze]
 status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: ../shared/chain parts.nmf
 [damage]
-cases=394 diagnostics sha256=bdc46f61bf7d6799751d9d890c712cfb76b10992d47999b3ab4ca57c7a4e4fa5 size=36099
+cases=384 diagnostics sha256=43f650260324c58f1a9777adf3893f7e12f7ca40142e6829bd45c71e0a6d84b0 size=35078

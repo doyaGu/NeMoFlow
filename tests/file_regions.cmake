@@ -277,7 +277,7 @@ ledger(plain-again.nms regions.v4 bridge=active)
 
 # ---- A behavior inside a region --------------------------------------------
 set(HEAD [=[
-module Toggle() {
+block Toggle {
     in Start; in Stop; in Run; out Done;
     reg seen: bool = false;
     lifecycle(start: Start, stop: Stop);
@@ -287,7 +287,7 @@ module Toggle() {
 set(instance [=[
     graph bridge {
         in Activate; out Done;
-        node toggle: Toggle();
+        node toggle: Toggle;
         connect Activate -> toggle.in["Start"]; connect Activate -> toggle.in["Run"];
         connect toggle.out["Done"] -> Done;
     }
@@ -336,7 +336,7 @@ foreach(bound IN ITEMS 0 1 2)
     file(WRITE "${SCRATCH}/routes${bound}.nmf" "
 const Sources = [\"Source\", \"Source2\"];
 const Targets = [\"Target\", \"Target2\"];
-module Relay() {
+block Relay {
     in Activate; out Done;
     node relay: Nop { in In; out Out; }
     connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
@@ -345,7 +345,7 @@ overlay Edit on script(\"Main\") {
     generate routes for i in 0 .. ${bound} {
         ref src: node<Nop> = path(Sources[i]); ref dst: graph = path(Targets[i]);
         ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
-        node bridge: Relay();
+        node bridge: Relay;
         connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];
     }
 }

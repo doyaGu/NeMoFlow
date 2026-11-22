@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=db45657dbfa7da05d3326b262062cb920b497f2c99fe690c8391e40baba1b6e9 size=488
+[format]
+status=0
+text sha256=3e3bd10bae42e09b7811330cbfda660f8a5a47e98bc2c8c4c733a4a9eb479437 size=292
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=60 detail=E_FLOW_STATIC 2:60: 'K' hides the compile-time value of that name declared around it
+[damage]
+cases=270 diagnostics sha256=8d53491ce22dd82f783d3822e4f075d364b4246a26cccc436b01e831e3336ca2 size=26084

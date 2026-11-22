@@ -1,0 +1,2 @@
+block M { in In; }
+script S on none { in Start; node m: M(); }

@@ -6,7 +6,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: SwapDemo();
+        node worker: SwapDemo;
         connect Activate -> worker.in["Start"];
         connect Activate -> worker.in["Swap"];
         connect worker.out["Done"] -> Done;

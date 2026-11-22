@@ -1,4 +1,4 @@
-module Wrapper(count: int = 2) {
+block Wrapper(count: int = 2) {
     in Activate; out Done;
     node inner: Chain(count: count);
     connect Activate -> inner.in[0];

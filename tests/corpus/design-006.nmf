@@ -1,4 +1,4 @@
-module TimeTimer(Lag: time = 1.5ms) {
+block TimeTimer(Lag: time = 1.5ms) {
     in Start;
     in Stop;
     in Abort;

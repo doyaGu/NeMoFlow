@@ -1,1 +1,1 @@
-script NativeScript on none = WorkUnit();
+script NativeScript on none = WorkUnit;

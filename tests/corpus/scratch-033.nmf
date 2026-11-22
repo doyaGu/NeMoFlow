@@ -1,4 +1,4 @@
-module Merge() {
+block Merge {
             in Start; in Stop; in A; in B; in C; out Done;
             lifecycle(start: Start, stop: Stop);
             on merged(any(C,B)) { emit Done; }
@@ -8,7 +8,7 @@ module Merge() {
             ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
             graph bridge {
                 in Activate; out Done;
-                node worker: Merge();
+                node worker: Merge;
                 connect Activate -> worker.in["Start"];
                 connect Activate -> worker.in["A"];
                 connect Activate -> worker.in["B"];

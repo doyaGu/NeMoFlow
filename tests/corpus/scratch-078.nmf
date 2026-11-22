@@ -1,5 +1,5 @@
 
-module TimedDemo() {
+block TimedDemo {
     in Start; in Stop; in Work; in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);
@@ -18,7 +18,7 @@ overlay AddBridge on script("Script") {
     delete old;
     graph bridge {
         in Activate; out Done;
-        node worker: TimedDemo();
+        node worker: TimedDemo;
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;
     }

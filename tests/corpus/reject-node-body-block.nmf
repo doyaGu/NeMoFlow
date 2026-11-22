@@ -1,0 +1,3 @@
+@[guid: guid"4587FFEE-4587FFDD", version: 0x00010000]
+extern block "Wait Message" { in In; out Out; }
+script S on none { in Start; node w: "Wait Message" { block X { in A; } in In; out Out; } }

@@ -1,0 +1,6 @@
+block R(n: int) { in In; local c: int = n; }
+script S on none { in Start;
+  generate gs for i in 0..2 {
+    @[guid: guid"4E4D4601-00000001", version: 1]
+    block A { in In; reg i: int = 0; node r: R(n: i); }
+  } }

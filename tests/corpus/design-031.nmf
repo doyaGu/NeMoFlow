@@ -1,4 +1,4 @@
-module AnyDemo() {
+block AnyDemo {
     in Start; in Stop;
     in Work; in Ack;
     out Done;
@@ -8,4 +8,4 @@ module AnyDemo() {
     on merged(any(Work, Ack)) { handled = true; emit Done; }
     on cleanup(lifecycle.stop) { handled = false; }
 }
-script AnyScript on none = AnyDemo();
+script AnyScript on none = AnyDemo;

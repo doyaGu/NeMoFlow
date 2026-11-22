@@ -264,6 +264,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_EXIT,
     NMF_ITEM_EXTERN_OBJECT,
     NMF_ITEM_EXTERN_ARRAY,
+    NMF_ITEM_BLOCK, /* A block defined in place: `definition`. */
     /* Elaborated trees only: a generator of an overlay was expanded here, so
      * its instances are compared as one set even when the set is empty. */
     NMF_ITEM_GENERATED,
@@ -275,7 +276,7 @@ typedef enum nmf_item_kind {
 struct nmf_ast_item {
     nmf_item_kind_t kind;
     nmf_span_t span;
-    /* Elaborated trees: the source the body of an instantiated module was
+    /* Elaborated trees: the source the body of a block's instance was
      * written in, when that is not the tree's own. */
     const nmf_source_t *origin;
     union {
@@ -353,6 +354,9 @@ struct nmf_ast_item {
             nmf_ast_column_t *columns;
             size_t column_count;
         } extern_array;
+        /* BLOCK: a root of kind NMF_ROOT_BLOCK. A definition is not part of
+         * the graph it is written in; only its instances are. */
+        const struct nmf_ast_root *definition;
     } as;
 };
 
@@ -378,7 +382,6 @@ typedef enum nmf_root_kind {
     NMF_ROOT_IMPORT,
     NMF_ROOT_CONST,
     NMF_ROOT_EXTERN, /* `item` holds the declaration. */
-    NMF_ROOT_MODULE,
     NMF_ROOT_OVERLAY,
     NMF_ROOT_SCRIPT,       /* script with a body */
     NMF_ROOT_INSTANCE,     /* script Name on owner = Template(...); */
@@ -401,11 +404,6 @@ typedef struct nmf_ast_root {
         } constant;
         nmf_ast_item_t *item;
         struct {
-            nmf_ast_parameter_t *parameters;
-            size_t parameter_count;
-            nmf_ast_items_t items;
-        } module;
-        struct {
             nmf_ast_expr_t *selector;
             nmf_ast_items_t items;
         } overlay;
@@ -420,6 +418,8 @@ typedef struct nmf_ast_root {
         struct {
             nmf_ast_items_t items; /* Slots, then for a definition its implementation. */
             bool external;         /* Implemented by the host: slots only. */
+            nmf_ast_parameter_t *parameters; /* Compile-time parameters. */
+            size_t parameter_count;
         } block;
     } as;
 } nmf_ast_root_t;
@@ -453,6 +453,12 @@ const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const
 bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* The name a declaration declares; NULL for one that declares none. */
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
+/* The name a call calls, such as "object" in object(3); empty text for an
+ * expression that is no call. */
+nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *);
+/* A call that names a document's saved data: object(...), saved_value(...),
+ * file_id(...) or path(...). */
+bool nmf_ast_names_saved(const nmf_ast_expr_t *);
 bool nmf_ast_root_children(const nmf_ast_root_t *, nmf_ast_items_t *out);
 
 /* A search through declarations and everything written inside them. Each
@@ -463,7 +469,14 @@ typedef struct nmf_ast_search {
     bool (*statement)(const nmf_ast_stmt_t *, void *user);
     bool (*expression)(const nmf_ast_expr_t *, void *user);
     bool (*value)(const nmf_ast_value_t *, void *user);
+    /* For a search that follows the names statements bring in: every block
+     * of statements opens a scope and closes it after its last statement,
+     * and `local` is told each name where it starts to be seen (after a
+     * let, in the body of a for, in the first branch of an if let). */
+    void (*scope)(bool open, void *user);
+    void (*local)(const nmf_ast_name_t *, void *user);
     void *user;
+    bool shallow; /* Leave out the declarations nested in a declaration. */
 } nmf_ast_search_t;
 bool nmf_ast_search_items(const nmf_ast_search_t *, nmf_ast_items_t);
 bool nmf_ast_search_block(const nmf_ast_search_t *, nmf_ast_block_t);

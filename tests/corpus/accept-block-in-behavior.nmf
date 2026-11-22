@@ -1,0 +1,6 @@
+script S on none {
+ in Start; in Stop; out Done;
+ lifecycle(start: Start, stop: Stop);
+ block P { in A; }
+ on go(lifecycle.start) { emit Done; }
+}

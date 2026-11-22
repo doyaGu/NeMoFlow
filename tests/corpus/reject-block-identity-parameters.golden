@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=3d33db89e3c721f736f89c5e8a9180da3b21eb189719629bbee743ef4e51378d size=165
+[format]
+status=0
+text sha256=70949911fd7eba3177ee433bfa728eb85deb140c7886a7fea8d55d15ccb67691 size=151
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=54 detail=E_FLOW_STATIC 1:54: A block with identity takes no compile-time parameters: its contract cannot depend on them
+[damage]
+cases=152 diagnostics sha256=4ec672177a62769fda84c9ce177dcec0994b9be89c88ac3cbf92d51de9bbc6bc size=14282

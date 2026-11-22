@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=7d48a0713a3059f92eebce8e2d19978586b44a3f61db0e61a8449c0995440456 size=156
+tree sha256=b6c9cd586a41c916aeb7446ef29f926794204803869b3a2328f30cdca7b84922 size=168
 [format]
 status=0
 text sha256=2ee922ee00d206e0fe59eb3b9f049cfd92575ebb347c6a1a5c31a53ab9ce0a08 size=171
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=64 detail=E_FLOW_STATIC 1:64: The attribute 'compatible_class' names a type that refers to objects; 'int' is a value type
 [damage]
-cases=192 diagnostics sha256=b4a757404971a324c8e78cee643d44970f6024633a467ec3ad9422441df4c7a8 size=18113
+cases=192 diagnostics sha256=3327111812aefb6b07c36ad85d0b98b02844c693fe72259c1d63bca4e9c9d83e size=18113

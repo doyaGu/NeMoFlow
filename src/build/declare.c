@@ -45,48 +45,24 @@ static const char *port_type(const nmf_ast_item_t *v)
 {
     return v->kind == NMF_ITEM_PORT && !v->as.port.pulse ? v->as.port.type.text.data : NULL;
 }
-/* The name a declaration introduces, or NULL when it has none. */
+/* The name a declaration introduces, or NULL when it has none. Besides the
+ * names a source declares, a structure keys what elaborated trees add and
+ * what a deletion removes. */
 static const char *declared(const nmf_ast_item_t *v)
 {
     switch (v->kind) {
-    case NMF_ITEM_PORT:
-        return v->as.port.name.text.data;
-    case NMF_ITEM_NODE:
-        return v->as.node.name.text.data;
-    case NMF_ITEM_GRAPH:
-    case NMF_ITEM_STATE:
-        return v->as.graph.name.text.data;
     case NMF_ITEM_CLOCK_WAVE:
         return v->as.resource.text.data;
-    case NMF_ITEM_REG:
-    case NMF_ITEM_CONST:
-        return v->as.variable.name.text.data;
-    case NMF_ITEM_REF:
-        return v->as.ref.name.text.data;
     case NMF_ITEM_DELETE:
     case NMF_ITEM_DELETE_REGION:
         return v->as.remove.text.data;
     case NMF_ITEM_GENERATED:
         return v->as.generated.text.data;
-    case NMF_ITEM_REPLACE:
-        return v->as.replace.name.text.data;
-    case NMF_ITEM_GENERATE:
-        return v->as.generate.name.text.data;
-    case NMF_ITEM_HANDLER:
-        return v->as.handler.name.text.data;
-    case NMF_ITEM_FSM:
-        return v->as.fsm.name.text.data;
-    case NMF_ITEM_EXTERN_OBJECT:
-        return v->as.extern_object.name.text.data;
-    case NMF_ITEM_EXTERN_ARRAY:
-        return v->as.extern_array.name.text.data;
-    case NMF_ITEM_CONNECT:
-    case NMF_ITEM_LIFECYCLE:
-    case NMF_ITEM_ENTER:
-    case NMF_ITEM_EXIT:
-        break;
+    default: {
+        const nmf_ast_name_t *name = nmf_ast_item_name(v);
+        return name ? name->text.data : NULL;
     }
-    return NULL;
+    }
 }
 /* The catalog prototype a node names and what qualifies it. */
 static const char *prototype_name(const nmf_ast_item_t *v, const char **qualifier)
@@ -602,8 +578,8 @@ static nmf_ast_items_t root_items(const nmf_ast_root_t *root)
     switch (root->kind) {
     case NMF_ROOT_OVERLAY:
         return root->as.overlay.items;
-    case NMF_ROOT_MODULE:
-        return root->as.module.items;
+    case NMF_ROOT_BLOCK:
+        return root->as.block.items;
     case NMF_ROOT_SCRIPT:
     case NMF_ROOT_INSTANCE:
     case NMF_ROOT_EXACT_SCRIPT:

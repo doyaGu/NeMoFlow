@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=9ef60b147d1409ae2367ef305d9b1a5618e76f9d28a8d05fb1d4566e5ec2d06b size=112
+[format]
+status=0
+text sha256=d74272c30abc1023947a5a2543380ee1c6be841f1878c501d1de4a98fc0bbb38 size=103
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=20 detail=E_FLOW_STATIC 1:20: 'A' is declared twice in this block
+[damage]
+cases=48 diagnostics sha256=ffe8556598c66fea33f7f64fcf0311533e5bb6817a84593fe4deb8805b1ff96d size=4588

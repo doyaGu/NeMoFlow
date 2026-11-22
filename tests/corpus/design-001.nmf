@@ -1,6 +1,6 @@
 extern object trap: Entity3D = object("Trap_01");
 
-module TrapPlatform(platform: Entity3D) {
+block TrapPlatform(platform: Entity3D) {
     in Start;
     in Stop;
     pin ShakeTime: time = 1.5s;

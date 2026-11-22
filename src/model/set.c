@@ -73,6 +73,16 @@ const void *nmf_set_add(nmf_set_t *s, uint64_t hash, const void *key)
     return s->keys[i];
 }
 
+bool nmf_set_same_text(const void *a, const void *b)
+{
+    return nmf_text_equal(*(const nmf_text_t *)a, *(const nmf_text_t *)b);
+}
+
+bool nmf_set_same_pointer(const void *a, const void *b)
+{
+    return a == b;
+}
+
 void nmf_set_release(nmf_set_t *s)
 {
     if (!s->arena) {

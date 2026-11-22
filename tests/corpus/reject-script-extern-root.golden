@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=d801e7e62a9cd41edeb26410047937626212e82e70d89d54845281e2d67a4139 size=226
+[format]
+status=0
+text sha256=997bb22e35f5c1094567650a8670a86007b96cdb5ba357b32d281c8131197242 size=168
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=20 detail=E_FLOW_STATIC 2:20: A script is a graph; 'A' is an extern block, which cannot be one
+[damage]
+cases=186 diagnostics sha256=91c70ff0e45e7ea7cddbf356d1d43a78d41f9d61dd306241ef77cbf686c8c8f4 size=17693

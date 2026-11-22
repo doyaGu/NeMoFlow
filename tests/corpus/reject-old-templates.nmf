@@ -1,2 +1,2 @@
-module M() { in A; }
-script S on none { node m: templates.M(); }
+block M { in A; }
+script S on none { node m: templates.M; }

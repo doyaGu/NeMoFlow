@@ -1,4 +1,4 @@
-module ConflictingSwap() {
+block ConflictingSwap {
     in Start;
     in Stop;
     in Swap;

@@ -1,1 +1,1 @@
-module Counter() { in Activate; out Done; connect Activate -> Done; }
+block Counter { in Activate; out Done; connect Activate -> Done; }

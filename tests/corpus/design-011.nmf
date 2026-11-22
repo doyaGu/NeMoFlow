@@ -1,4 +1,4 @@
-module WallDemo() {
+block WallDemo {
     in Start;
     in Stop;
     in Abort;

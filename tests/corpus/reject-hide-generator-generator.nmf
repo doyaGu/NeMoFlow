@@ -1,0 +1,2 @@
+script S on none { in Start;
+  generate rows for i in 0..2 { generate cells for i in 0..2 { graph c { in X; } } } }

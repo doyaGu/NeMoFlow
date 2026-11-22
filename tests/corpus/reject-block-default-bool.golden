@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=bce01fbc743cf3772dd6944ec69ee34d332b575d228a966415ac2894a1e3e8b0 size=181
+tree sha256=e913933c580535e8248e9d98f4643b8b1ea2e84bfd77e1a0aa4d08f8b6675c2c size=193
 [format]
 status=0
 text sha256=671cb3ea591a5ee487acae452b8879a0d0aa7646da450a9ff2279789a14596df size=168
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=85 detail=E_FLOW_STATIC 1:85: A default of type bool is true or false
 [damage]
-cases=178 diagnostics sha256=a40d1639de115103102906c2da2513d305db6468814acd8077279ffdd6810f98 size=16945
+cases=178 diagnostics sha256=e1c74ad5de693c8072c1f07f6cfc2c5951080418e67fb5979419ab81981af500 size=16945

@@ -1,4 +1,4 @@
-module Timer() {
+block Timer {
     in Start;
     in Stop;
     in Abort;
@@ -8,4 +8,4 @@ module Timer() {
     on abort(Abort) { cancel report; }
 }
 
-script TimerScript on none = file.Timer();
+script TimerScript on none = file.Timer;

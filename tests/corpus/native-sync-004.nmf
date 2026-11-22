@@ -1,1 +1,1 @@
-module WorkUnit() { in Start; in Stop; out Done; out Extra; lifecycle(start: Start, stop: Stop); on arm(lifecycle.start) {   after task(10ms) { cancel backup; emit Done; }   after backup(12ms) { emit Extra; } }}
+block WorkUnit { in Start; in Stop; out Done; out Extra; lifecycle(start: Start, stop: Stop); on arm(lifecycle.start) {   after task(10ms) { cancel backup; emit Done; }   after backup(12ms) { emit Extra; } }}

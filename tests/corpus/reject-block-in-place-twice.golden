@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=70e187c810aa989176e1a919f858c081202d6f431689355782fb72a09ba6d7db size=342
+[format]
+status=0
+text sha256=6284b616baaa93ada88582c7001766b3d8e4e2ead18f9a7ea002b5235001b8c8 size=174
+stable=1
+faithful=1
+[analyze]
+status=3 line=1 column=54 detail=E_FLOW_STATIC 1:54: 'P' is declared twice in this graph
+[damage]
+cases=134 diagnostics sha256=1905c599089fd53fcc6b6a1b0b73c212569b8eaf6fb180b63950eaf541d43b2f size=12925

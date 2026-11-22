@@ -1,0 +1,7 @@
+script S on none { in Start;
+  generate gs for i in 0..2 {
+    @[guid: guid"4E4D4601-00000001", version: 1]
+    block A { in In; in Go; reg x: int = 0;
+      on t(In) { let i = 1; x += i; }
+      on u(Go) { for i in 0..3 { x += i; } } }
+  } }

@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=5e88bf0a9f06e9620206b2dd1273235250737445252608c42a2fdb576e6853ae size=119
+tree sha256=914064e9d4e6ac6ebbc420682e55babbcaa1b704b1c5f3cee28d79db4dab8b1f size=131
 [format]
 status=0
 text sha256=698eb70abb13722555799da40882b09af780a87772fd442f6486440cef45a985 size=134
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=47 detail=E_FLOW_STATIC 1:47: Block 'A' has no 'version'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
 [damage]
-cases=118 diagnostics sha256=5461e497664ccf9ea12ecd961a57f8b5c282252cfc0ce379ddee125e8ebbee10 size=11338
+cases=118 diagnostics sha256=d521ac84d3dd2021e2a06c360a1a3332f7edc9214c7e6af99a352e5b34d388d2 size=11338

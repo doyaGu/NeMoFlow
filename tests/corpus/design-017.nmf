@@ -1,4 +1,4 @@
-module CountRegion(count: int = 4) {
+block CountRegion(count: int = 4) {
     in Activate;
     out Done;
     pin limit: int = count;

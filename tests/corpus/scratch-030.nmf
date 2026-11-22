@@ -1,4 +1,4 @@
-module StateDemo() {
+block StateDemo {
     in Start;
     in Stop;
     in Work;
@@ -31,7 +31,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: StateDemo();
+        node worker: StateDemo;
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;
     }

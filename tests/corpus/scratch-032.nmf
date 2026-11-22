@@ -1,4 +1,4 @@
-module Compare() {
+block Compare {
     in Start; in Stop; in Run;
     out Equal; out Different;
     reg left: int = 16777216;
@@ -28,7 +28,7 @@ overlay IntegerEquality on script("Gameplay_Energy") {
     graph bridge {
         in Activate;
         out Done;
-        node compare: Compare();
+        node compare: Compare;
         connect Activate -> compare.in["Start"];
         connect Activate -> compare.in["Run"];
         connect compare.out["Different"] -> Done;

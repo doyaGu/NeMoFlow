@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=8ca6b9025283a43cfd5e0fe76a489ffc52cd6c9215e8f22f0fa7c232cacd81a4 size=357
+tree sha256=2e7fb4fd3e893450ede1c3e9171e835c62b2fb76603bdbbf8492984e3042a34a size=381
 [format]
 status=0
 text sha256=234978635efe10421092875062f1fec1ee9f9b7a5b7359341d2b14a108480bdc size=261
@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Blocks 'A' and 'B' have the same guid but differ in their names
 [damage]
-cases=348 diagnostics sha256=1b9735b6a5c3f0eaa8a628122655d7fbf772c7a1b9913988b8984e546d59f7d1 size=33442
+cases=348 diagnostics sha256=8828ba19b464aa56a8f0af4aa7c325e79c593d995d42e85bf8fd9f925caa69c6 size=33460

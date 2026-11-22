@@ -140,15 +140,15 @@ static void observe(const nmo_engine_event_t *event, void *user)
 
 /* ---- The harness ------------------------------------------------------- */
 
-/* A source of two parts: the behavior's declarations as a module, printed
+/* A source of two parts: the behavior's declarations as a block, printed
  * from the elaborated tree, and a harness script that holds one instance of
  * it. NULL when memory runs out. */
 static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
 {
-    nmf_ast_root_t module = {.kind = NMF_ROOT_MODULE,
-                              .name.text = {"FlowUnit", strlen("FlowUnit")},
-                              .as.module.items = declarations};
-    nmf_ast_root_t *roots[] = {&module};
+    nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
+                                  .name.text = {"FlowUnit", strlen("FlowUnit")},
+                                  .as.block.items = declarations};
+    nmf_ast_root_t *roots[] = {&unit_block};
     nmf_ast_t tree = {.roots = roots, .root_count = 1};
     char *unit = NULL;
     size_t unit_size = 0;
@@ -161,7 +161,7 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
      * left it before the unit runs: the pulses of one visit reach the unit in
      * one execution. */
     if (b->input_count) {
-        nmf_printf(&out, "module FlowDrivers() {\n in Go;\n");
+        nmf_printf(&out, "block FlowDrivers {\n in Go;\n");
         for (size_t i = 0; i < b->input_count; i++)
             nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n"
                               " connect Go -> drive_%zu.in[1];\n"
@@ -170,9 +170,9 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b)
         nmf_printf(&out, "}\n");
     }
     nmf_printf(&out, "script Harness on none {\n in Go;\n"
-                      " node unit: FlowUnit();\n");
+                      " node unit: FlowUnit;\n");
     if (b->input_count)
-        nmf_printf(&out, " node drivers: FlowDrivers();\n connect Go -> drivers.in[\"Go\"];\n");
+        nmf_printf(&out, " node drivers: FlowDrivers;\n connect Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < b->input_count; i++)
         nmf_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
                     b->inputs[i].name.data);

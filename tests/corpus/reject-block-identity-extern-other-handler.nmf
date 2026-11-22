@@ -1,0 +1,5 @@
+extern object o: Entity3D = object("Trap_01");
+@[guid: guid"4E4D4601-00000001", version: 1]
+block A { in In; in Go; reg x: int = 0;
+  on a(In) { let o = 1; x += o; }
+  on b(Go) { x += o; } }

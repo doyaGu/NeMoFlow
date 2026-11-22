@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=c99d4ef6b1c556687ce2be87c95a2833cde5e0c30af4ecc2668a1f68e858b5bb size=153
+tree sha256=e3e11b009d562e7112aa4c45b634156308586ea994c32af1511c72acf26f4b38 size=165
 [format]
 status=0
 text sha256=7aac6612de6d80064df4f7ede57ec8062faae5db32ba6a6df526ccdb03049408 size=153
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block definition is closed: it cannot declare a delete
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block with identity is closed: it cannot declare a delete
 [damage]
-cases=148 diagnostics sha256=26c3fa1a1331ce1f566c718ef091c8bf75d767c7ec01ed9845014f22bd1d8348 size=14049
+cases=148 diagnostics sha256=1cba77a19fe2df74dbc0f06feb3da9b437a473c7c4cb6d72a71d2dc81e46add7 size=14049

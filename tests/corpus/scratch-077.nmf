@@ -1,4 +1,4 @@
-module WallDemo() {
+block WallDemo {
     in Start;
     in Stop;
     in Abort;
@@ -19,7 +19,7 @@ overlay AddBridge on script("Script") {
     graph bridge {
         in Activate;
         out Done;
-        node worker: WallDemo();
+        node worker: WallDemo;
         connect Activate -> worker.in["Start"];
         connect worker.out["Done"] -> Done;
     }

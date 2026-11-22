@@ -7,7 +7,7 @@ extern object trap: Entity3D = object("Trap_01");
 extern object count: Entity3D = object("Count_01");
 extern object level: Entity3D = object("Level_01");
 extern object i: Entity3D = object("I_01");
-module Relay(count: int = 1) { in In; out Out; local c: int = count; }
+block Relay(count: int = 1) { in In; out Out; local c: int = count; }
 @[guid: guid"4E4D4601-00000001", version: 1]
 block A {
  in In; in trap; out Out;

@@ -1,9 +1,9 @@
 [parse]
 status=0
-tree sha256=c754840daa291db15785175c8e83a163ab90713b4ec11a73ff554b2b77dfa110 size=1682
+tree sha256=97b14c6a5f1dcb08cff794ebd62e8b25b5a5609ea6ee2ba26096b352b5b4ff60 size=1666
 [format]
 status=0
-text sha256=d3b3571aad2ebda1cd96d6d05b30fc066a7977c17406cc92fd9641618035d032 size=828
+text sha256=cd55a5ad0168072b0150e94ed1c6d9725ac67f17b18e3114b44866ae9d7fffdb size=823
 stable=1
 faithful=1
 [analyze]
@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native monotonic clock that advances during pause and is readable by the graph
 [damage]
-cases=486 diagnostics sha256=1b5f89f195103ee924da38227e1c08bf5c63de9037d1c2e69b4758343ece4dde size=46324
+cases=484 diagnostics sha256=9cf8e0fca0c7e88c48c580369f6270279762772ea377b95af21f7dad6de7b7c6 size=45987
