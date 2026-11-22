@@ -53,6 +53,17 @@ typedef struct nmf_guid {
     uint32_t d1, d2;
 } nmf_guid_t;
 
+/* What a prototype declares, each kind a list in the order declared. A
+ * host's catalog and a program's blocks describe a prototype in these. */
+typedef enum nmf_slot_kind {
+    NMF_SLOT_PULSE_IN,
+    NMF_SLOT_PULSE_OUT,
+    NMF_SLOT_IN,    /* input parameters */
+    NMF_SLOT_OUT,   /* output parameters */
+    NMF_SLOT_LOCAL, /* locals and settings, as one list */
+    NMF_SLOT_KINDS
+} nmf_slot_kind_t;
+
 /* A short English name of a status, such as "invalid source". */
 const char *nmf_status_name(nmf_status_t status);
 

@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=13c23a47dd9f751f0cc2ef93df40d1c2d27af62934a9565c8971bd68b17b8602 size=414
+[format]
+status=0
+text sha256=94d7b48e62d49a747a69826bcb720ff78286d14175770a0e699d40343af12b15 size=272
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=105 detail=E_FLOW_STATIC 2:105: A block definition is closed: it cannot use 'trap', an extern object of its file
+[damage]
+cases=354 diagnostics sha256=4f23f5b65a09c4645a025fecaeb570ef2c1c2339c91922ecdbcbc117cac1e6b6 size=32958

@@ -327,11 +327,11 @@ static const char parts[] =
     " in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
     "}\n";
 
-static bool slot_is(const nmf_block_t *block, nmf_lane_t lane, size_t index, const char *name,
+static bool slot_is(const nmf_block_t *block, nmf_slot_kind_t kind, size_t index, const char *name,
                     const char *type, const char *value, bool setting)
 {
     nmf_block_slot_t s;
-    return nmf_block_slot(block, lane, index, &s) && !strcmp(s.name, name) &&
+    return nmf_block_slot(block, kind, index, &s) && !strcmp(s.name, name) &&
            (type ? s.type && !strcmp(s.type, type) : !s.type) &&
            (value ? s.value && !strcmp(s.value, value) : !s.value) && s.setting == setting;
 }
@@ -352,16 +352,16 @@ static void blocks(void)
     CHECK(!strcmp(info.name, "Every Third") && !strcmp(info.path, "game/main.nmf") &&
           info.guid.d1 == 0x4e4d4601 && info.guid.d2 == 1 && info.version == 1 &&
           !info.external && info.flags == 0x00020000 && !info.compatible_class);
-    CHECK(info.slots[NMF_LANE_IN] == 3 && info.slots[NMF_LANE_OUT] == 1 &&
-          !info.slots[NMF_LANE_PIN] && !info.slots[NMF_LANE_LOCAL] && !info.slots[NMF_LANE_TARGET]);
-    CHECK(slot_is(third, NMF_LANE_IN, 2, "Hit", NULL, NULL, false) &&
-          !nmf_block_slot(third, NMF_LANE_IN, 3, &(nmf_block_slot_t){0}) &&
-          !nmf_block_slot(third, NMF_LANES, 0, &(nmf_block_slot_t){0}));
+    CHECK(info.slots[NMF_SLOT_PULSE_IN] == 3 && info.slots[NMF_SLOT_PULSE_OUT] == 1 &&
+          !info.slots[NMF_SLOT_IN] && !info.slots[NMF_SLOT_LOCAL] && !info.target);
+    CHECK(slot_is(third, NMF_SLOT_PULSE_IN, 2, "Hit", NULL, NULL, false) &&
+          !nmf_block_slot(third, NMF_SLOT_PULSE_IN, 3, &(nmf_block_slot_t){0}) &&
+          !nmf_block_slot(third, NMF_SLOT_KINDS, 0, &(nmf_block_slot_t){0}));
 
     /* A target makes a block targetable, and its type is the class. */
     nmf_block_describe(nmf_program_block(program, 1), &info);
     CHECK(info.external && info.flags == (0x00020000 | 0x00040000) &&
-          !strcmp(info.compatible_class, "Behavioral Object") && info.slots[NMF_LANE_TARGET] == 1);
+          !strcmp(info.compatible_class, "Behavioral Object") && !strcmp(info.target, "Target"));
 
     /* The library's blocks follow the entry's. */
     const nmf_block_t *picker = nmf_program_block(program, 2);
@@ -369,14 +369,14 @@ static void blocks(void)
     CHECK(!strcmp(info.name, "Picker") && !strcmp(info.path, "game/parts.nmf") &&
           info.version == 0x00020000 && !strcmp(info.compatible_class, "3D Entity") &&
           info.flags == (0x00000200 | 0x00000100 | 0x40000000 | 0x00080000));
-    CHECK(info.slots[NMF_LANE_PIN] == 2 && info.slots[NMF_LANE_POUT] == 1 &&
-          info.slots[NMF_LANE_LOCAL] == 3);
-    CHECK(slot_is(picker, NMF_LANE_PIN, 0, "Count", "int", "10", false) &&
-          slot_is(picker, NMF_LANE_PIN, 1, "Rate", "float", "0.5", false) &&
-          slot_is(picker, NMF_LANE_POUT, 0, "Hit", "bool", "false", false) &&
-          slot_is(picker, NMF_LANE_LOCAL, 0, "Mode", "Integer", "2", true) &&
-          slot_is(picker, NMF_LANE_LOCAL, 1, "Tick", "int", NULL, false) &&
-          slot_is(picker, NMF_LANE_LOCAL, 2, "Fallback", "Message", "message(\"Hit\")", true));
+    CHECK(info.slots[NMF_SLOT_IN] == 2 && info.slots[NMF_SLOT_OUT] == 1 &&
+          info.slots[NMF_SLOT_LOCAL] == 3);
+    CHECK(slot_is(picker, NMF_SLOT_IN, 0, "Count", "int", "10", false) &&
+          slot_is(picker, NMF_SLOT_IN, 1, "Rate", "float", "0.5", false) &&
+          slot_is(picker, NMF_SLOT_OUT, 0, "Hit", "bool", "false", false) &&
+          slot_is(picker, NMF_SLOT_LOCAL, 0, "Mode", "Integer", "2", true) &&
+          slot_is(picker, NMF_SLOT_LOCAL, 1, "Tick", "int", NULL, false) &&
+          slot_is(picker, NMF_SLOT_LOCAL, 2, "Fallback", "Message", "message(\"Hit\")", true));
     nmf_block_describe(nmf_program_block(program, 3), &info);
     CHECK(!strcmp(info.name, "Wait Message") && !strcmp(info.path, "game/parts.nmf"));
 
@@ -399,6 +399,55 @@ static void blocks(void)
     const nmf_source_t differing[] = {sources[0], {"game/parts.nmf", other, strlen(other)}};
     CHECK(nmf_program_analyze(differing, 2, &program, &d) == NMF_INVALID_SOURCE && !program &&
           strstr(d.detail, "the same guid but differ in their pin slots"));
+
+    /* Defaults compare as values: 1 and 1.0 are one float, 0x10 and 16 one int. */
+    static const char one[] =
+        "@[guid: guid\"4E4D4601-00000003\", version: 1]\n"
+        "extern block F { pin f: float = 1; pin i: int = 0x10; }\n"
+        "import \"two.nmf\" as two;\n";
+    static const char two[] =
+        "@[guid: guid\"4E4D4601-00000003\", version: 1]\n"
+        "extern block F { pin f: float = 1.0; pin i: int = 16; }\n";
+    const nmf_source_t alike[] = {{"game/one.nmf", one, strlen(one)},
+                                  {"game/two.nmf", two, strlen(two)}};
+    CHECK(nmf_program_analyze(alike, 2, &program, &d) == NMF_OK &&
+          nmf_program_block_count(program) == 2);
+    nmf_program_destroy(program);
+
+    /* Targets of one guid have one name. */
+    static const char aimed_a[] = "@[guid: guid\"4E4D4601-00000004\", version: 1]\n"
+                                  "extern block T { target A: \"Wave Sound\"; }\n"
+                                  "import \"b.nmf\" as b;\n";
+    static const char aimed_b[] = "@[guid: guid\"4E4D4601-00000004\", version: 1]\n"
+                                  "extern block T { target B: \"Wave Sound\"; }\n";
+    const nmf_source_t aimed[] = {{"game/a.nmf", aimed_a, strlen(aimed_a)},
+                                  {"game/b.nmf", aimed_b, strlen(aimed_b)}};
+    CHECK(nmf_program_analyze(aimed, 2, &program, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "differ in their targets"));
+
+    /* Many blocks: every one is found by its name and guid. */
+    enum { MANY = 300 };
+    size_t size = 0, used = 0;
+    char *many = NULL;
+    for (unsigned i = 0; i < MANY; i++) {
+        const char *format = "@[guid: guid\"4E4D4602-%08X\", version: 1] extern block B%u { in In; }\n";
+        int n = snprintf(NULL, 0, format, i + 1, i);
+        if (used + (size_t)n + 1 > size) {
+            size = (used + (size_t)n + 1) * 2;
+            char *grown = realloc(many, size);
+            if (!grown)
+                break;
+            many = grown;
+        }
+        used += (size_t)snprintf(many + used, size - used, format, i + 1, i);
+    }
+    const nmf_source_t crowd = {"game/many.nmf", many, used};
+    CHECK(many && nmf_program_analyze(&crowd, 1, &program, &d) == NMF_OK &&
+          nmf_program_block_count(program) == MANY);
+    nmf_block_describe(nmf_program_block(program, MANY - 1), &info);
+    CHECK(info.name && !strcmp(info.name, "B299") && info.guid.d2 == MANY);
+    nmf_program_destroy(program);
+    free(many);
 
     /* A library holds no scripts. */
     static const char script[] = "script S on none { in In; }\n";

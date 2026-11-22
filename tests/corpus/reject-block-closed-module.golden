@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=7e43c56f130eb6bf191aa3edd6619c509d9902819a7aac9e7129357a333ce653 size=362
+[format]
+status=0
+text sha256=83ac987980ab6fa0004d61e175d631329051cbd1f0e9dca5290d1ce5a40db6d0 size=226
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: Block 'A' is not closed: module 'M', which it instantiates, would declare an extern object inside it
+[damage]
+cases=278 diagnostics sha256=239f622fc9f7de299febad083953702f305987b453aa6c43842b9b5c2628a761 size=26463

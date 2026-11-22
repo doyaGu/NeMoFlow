@@ -760,22 +760,22 @@ static void test_catalog(void)
          "extern block A { pin X: Integer = \"ten\"; }",
          "integer storage requires an int32 value (the default of 'X' in block 'A')"},
         {"@[guid: guid\"4E4D4601-00000001\", version: 1] extern block A { target T: Integer; }",
-         "the target's type refers to objects of no class 'Integer'"},
+         "block 'A': the target's type 'Integer' does not refer to objects of a class"},
         {"@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Mystery\"]\n"
          "extern block A { in In; }",
          "the host has no parameter type 'Mystery'"},
         {"@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Integer\"]\n"
          "extern block A { in In; }",
-         "not a type that refers to objects of a class: 'Integer'"},
+         "block 'A': the compatible class 'Integer' does not refer to objects of a class"},
     };
     const nmf_catalog_t types = table;
     for (size_t i = 0; i < sizeof(unresolved) / sizeof(*unresolved); i++) {
         const nmf_source_t source = {"main.nmf", unresolved[i].source, strlen(unresolved[i].source)};
         nmf_program_t *program = NULL;
-        nmf_program_catalog_t *made = (nmf_program_catalog_t *)&made;
+        nmf_build_catalog_t *made = (nmf_build_catalog_t *)&made;
         nmf_diagnostic_t d = {0};
         CHECK(nmf_program_analyze(&source, 1, &program, &d) == NMF_OK);
-        CHECK(nmf_program_catalog_create(program, &types, &made, &d) == NMF_INVALID_SOURCE &&
+        CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_INVALID_SOURCE &&
               !made && strstr(d.detail, unresolved[i].reason));
         if (!strstr(d.detail, unresolved[i].reason))
             fprintf(stderr, "%s\n", d.detail);
@@ -795,11 +795,11 @@ static void test_catalog(void)
     const nmf_source_t sources[] = {{"game/main.nmf", main_source, sizeof(main_source) - 1},
                                     {"game/other.nmf", other_source, sizeof(other_source) - 1}};
     nmf_program_t *program = NULL;
-    nmf_program_catalog_t *made = NULL;
+    nmf_build_catalog_t *made = NULL;
     nmf_diagnostic_t d = {0};
     CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
-          nmf_program_catalog_create(program, &types, &made, &d) == NMF_OK);
-    const nmf_catalog_t *c = nmf_program_catalog_table(made);
+          nmf_build_catalog_create(program, &types, &made, &d) == NMF_OK);
+    const nmf_catalog_t *c = nmf_build_catalog_table(made);
     nmf_entry_t e = c ? c->find(c->user, "E") : 0;
     nmf_prototype_info_t p = {0};
     nmf_slot_info_t level = {0};
@@ -819,7 +819,7 @@ static void test_catalog(void)
           host.log.data && strstr(host.log.data, " \"Level\"\n") &&
           strstr(host.log.data, " bytes 0000803e\n"));
     fake_host_release(&host);
-    nmf_program_catalog_destroy(made);
+    nmf_build_catalog_destroy(made);
     nmf_program_destroy(program);
 
     /* A target's type is the one its class refers to through the host. */
@@ -829,10 +829,20 @@ static void test_catalog(void)
     nmf_catalog_t skewed = types;
     skewed.class_type = skewed_class_type;
     CHECK(nmf_program_analyze(&aimed, 1, &program, &d) == NMF_OK);
-    CHECK(nmf_program_catalog_create(program, &types, &made, &d) == NMF_OK);
-    nmf_program_catalog_destroy(made);
-    CHECK(nmf_program_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "the target's type is not the one of its class 'Wave Sound'"));
+    CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_OK);
+    nmf_build_catalog_destroy(made);
+    CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "the target's type 'Wave Sound' is not the type of its class, 'Buffer'"));
+    nmf_program_destroy(program);
+    /* So is a class written without a target: one spelling per class. */
+    static const char classed[] =
+        "@[guid: guid\"4E4D4601-00000001\", version: 1, compatible_class: \"Wave Sound\"]\n"
+        "extern block A { in In; }\n";
+    const nmf_source_t owned = {"main.nmf", classed, sizeof(classed) - 1};
+    CHECK(nmf_program_analyze(&owned, 1, &program, &d) == NMF_OK);
+    CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail,
+                 "the compatible class 'Wave Sound' is not the type of its class, 'Buffer'"));
     nmf_program_destroy(program);
 
     /* A node of an extern block is the host's prototype of that name. */
@@ -856,12 +866,12 @@ static void test_catalog(void)
 
     /* What it is made from has to be there. */
     const nmf_catalog_t untyped = {.size = sizeof(untyped)};
-    CHECK(nmf_program_catalog_create(NULL, &types, &made, &d) == NMF_INVALID_ARGUMENT && !made);
+    CHECK(nmf_build_catalog_create(NULL, &types, &made, &d) == NMF_INVALID_ARGUMENT && !made);
     CHECK(nmf_program_analyze(sources, 2, &program, &d) == NMF_OK &&
-          nmf_program_catalog_create(program, &untyped, &made, &d) == NMF_INVALID_ARGUMENT &&
-          !made && !nmf_program_catalog_table(NULL));
+          nmf_build_catalog_create(program, &untyped, &made, &d) == NMF_INVALID_ARGUMENT &&
+          !made && !nmf_build_catalog_table(NULL));
     nmf_program_destroy(program);
-    nmf_program_catalog_destroy(NULL);
+    nmf_build_catalog_destroy(NULL);
     fake_host_release(&host);
 }
 

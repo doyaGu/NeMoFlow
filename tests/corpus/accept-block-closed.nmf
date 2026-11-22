@@ -1,0 +1,19 @@
+// A definition sees its own slots and declarations, constants, and the
+// modules it instantiates when they are closed too. Names it declares, a
+// module's parameters and the keys of named arguments are not the file's
+// externs, even when they are spelled alike.
+const Limit: int = 3;
+extern object trap: Entity3D = object("Trap_01");
+extern object count: Entity3D = object("Count_01");
+extern object level: Entity3D = object("Level_01");
+extern object i: Entity3D = object("I_01");
+module Relay(count: int = 1) { in In; out Out; local c: int = count; }
+@[guid: guid"4E4D4601-00000001", version: 1]
+block A {
+ in In; in trap; out Out;
+ reg n: int = 0;
+ node r: Relay(count: Limit);
+ generate rs for i in 0..2 { node r: Relay(count: i); }
+ on go(In) { let level = n + 1; n = level; if n == Limit { emit Out; } }
+ on hit(trap) { n = 0; }
+}

@@ -48,13 +48,13 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count, const n
  * asking it never fails; a default is given as the literal its declaration
  * writes. The program and `types`, with what its `user` points to, have to
  * outlive it. */
-typedef struct nmf_program_catalog nmf_program_catalog_t;
+typedef struct nmf_build_catalog nmf_build_catalog_t;
 
-nmf_status_t nmf_program_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
-                                        nmf_program_catalog_t **out, nmf_diagnostic_t *diagnostic);
+nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
+                                      nmf_build_catalog_t **out, nmf_diagnostic_t *diagnostic);
 /* The catalog itself, valid until it is destroyed. */
-const nmf_catalog_t *nmf_program_catalog_table(const nmf_program_catalog_t *catalog);
-void nmf_program_catalog_destroy(nmf_program_catalog_t *catalog);
+const nmf_catalog_t *nmf_build_catalog_table(const nmf_build_catalog_t *catalog);
+void nmf_build_catalog_destroy(nmf_build_catalog_t *catalog);
 
 #ifdef __cplusplus
 }

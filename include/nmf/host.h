@@ -62,16 +62,6 @@ typedef struct nmf_store {
 /* A prototype as the host names it. Zero is none. */
 typedef uint64_t nmf_entry_t;
 
-/* What a prototype declares, each kind a list in the order declared. */
-typedef enum nmf_slot_kind {
-    NMF_SLOT_PULSE_IN,
-    NMF_SLOT_PULSE_OUT,
-    NMF_SLOT_IN,    /* input parameters */
-    NMF_SLOT_OUT,   /* output parameters */
-    NMF_SLOT_LOCAL, /* locals and settings, as one list */
-    NMF_SLOT_KINDS
-} nmf_slot_kind_t;
-
 typedef struct nmf_prototype_info {
     nmf_guid_t guid;
     const char *name;
@@ -85,11 +75,12 @@ typedef struct nmf_slot_info {
     const char *name;
     nmf_guid_t type;   /* Of a parameter. */
     const char *value; /* Its default as the catalog writes it; NULL for none. */
+    bool setting;      /* NMF_SLOT_LOCAL: a setting rather than a local. */
     /* `value` is written as a NeMoFlow literal, the way a block declaration
      * writes a default ("10", "false", "message(\"Hit\")"), rather than in
-     * the host's own form. */
+     * the host's own form. Last, so that a host built before it leaves it
+     * false. */
     bool literal;
-    bool setting; /* NMF_SLOT_LOCAL: a setting rather than a local. */
 } nmf_slot_info_t;
 
 /* What a value of a parameter type is. */

@@ -11,6 +11,11 @@ typedef struct nmf_buffer {
     bool failed;
 } nmf_buffer_t;
 
+static inline bool nmf_guid_equal(nmf_guid_t a, nmf_guid_t b)
+{
+    return a.d1 == b.d1 && a.d2 == b.d2;
+}
+
 void nmf_append(nmf_buffer_t *, const void *, size_t);
 void nmf_printf(nmf_buffer_t *, const char *, ...);
 void nmf_sha256(const void *, size_t, char hex[65]);

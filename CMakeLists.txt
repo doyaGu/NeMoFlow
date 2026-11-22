@@ -52,6 +52,7 @@ add_library(nmf_core_objects OBJECT
     src/model/diagnostic.c
     src/model/support.c
     src/model/sha256.c
+    src/model/set.c
     src/synthesis/blocks.c
     src/synthesis/bodies.c
     src/synthesis/timers.c

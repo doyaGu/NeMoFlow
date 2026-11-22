@@ -41,14 +41,6 @@ static void *allocate(nmf_static_t *c, size_t size)
     return memory;
 }
 
-static bool same(nmf_text_t a, nmf_text_t b)
-{
-    return a.size == b.size && !memcmp(a.data, b.data, a.size);
-}
-static bool named(nmf_text_t a, const char *b)
-{
-    return strlen(b) == a.size && !memcmp(a.data, b, a.size);
-}
 
 /* ---- Scopes ------------------------------------------------------------ */
 
@@ -56,7 +48,7 @@ static nmf_static_binding_t *add(nmf_static_t *c, nmf_static_scope_t *scope, nmf
                                   nmf_span_t span)
 {
     for (size_t i = 0; i < scope->count; i++)
-        if (same(scope->bindings[i].name, name)) {
+        if (nmf_text_equal(scope->bindings[i].name, name)) {
             nmf_static_fail(c, span, "'%s' is already defined in this scope", name.data);
             return NULL;
         }
@@ -99,7 +91,7 @@ nmf_static_binding_t *nmf_static_find(nmf_static_scope_t *scope, nmf_text_t name
 {
     for (; scope; scope = scope->parent)
         for (size_t i = 0; i < scope->count; i++)
-            if (same(scope->bindings[i].name, name))
+            if (nmf_text_equal(scope->bindings[i].name, name))
                 return &scope->bindings[i];
     return NULL;
 }
@@ -241,7 +233,7 @@ bool nmf_static_string(const nmf_ast_expr_t *e, nmf_text_t *out)
 bool nmf_static_entity(const nmf_ast_expr_t *e)
 {
     nmf_text_t name;
-    return e && e->kind == NMF_EXPR_PATH && named(e->as.path.name.text, "object") &&
+    return e && e->kind == NMF_EXPR_PATH && nmf_text_is(e->as.path.name.text, "object") &&
            e->as.path.count == 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL &&
            e->as.path.postfix[0].as.call.count == 1 && !e->as.path.postfix[0].as.call.items[0].key &&
            nmf_static_string(e->as.path.postfix[0].as.call.items[0].value, &name) && name.size &&
@@ -255,11 +247,11 @@ bool nmf_static_typed(nmf_ast_name_t type, const nmf_ast_expr_t *value)
     nmf_text_t text;
     if (!type.text.data)
         return true;
-    return (named(type.text, "int") && nmf_static_int(value, &n)) ||
-           (named(type.text, "bool") && nmf_static_bool(value, &truth)) ||
-           (named(type.text, "str") && nmf_static_string(value, &text)) ||
-           (named(type.text, "time") && nmf_static_time(value, &ms)) ||
-           (named(type.text, "Entity3D") && nmf_static_entity(value));
+    return (nmf_text_is(type.text, "int") && nmf_static_int(value, &n)) ||
+           (nmf_text_is(type.text, "bool") && nmf_static_bool(value, &truth)) ||
+           (nmf_text_is(type.text, "str") && nmf_static_string(value, &text)) ||
+           (nmf_text_is(type.text, "time") && nmf_static_time(value, &ms)) ||
+           (nmf_text_is(type.text, "Entity3D") && nmf_static_entity(value));
 }
 
 /* ---- Evaluation -------------------------------------------------------- */
@@ -363,7 +355,7 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
         if (ints)
             equal = x == y;
         else if (strings)
-            equal = same(u, v);
+            equal = nmf_text_equal(u, v);
         else if (nmf_static_bool(a, &p) && nmf_static_bool(b, &q))
             equal = p == q;
         else {
@@ -427,8 +419,8 @@ static const nmf_ast_expr_t *unary(nmf_static_t *c, nmf_static_scope_t *scope,
 
 static bool constructor(nmf_text_t name)
 {
-    return named(name, "object") || named(name, "saved_value") || named(name, "subchunk") ||
-           named(name, "message") || named(name, "attribute");
+    return nmf_text_is(name, "object") || nmf_text_is(name, "saved_value") || nmf_text_is(name, "subchunk") ||
+           nmf_text_is(name, "message") || nmf_text_is(name, "attribute");
 }
 
 /* name(argument): a constructor of stored data, or str(). */
@@ -437,7 +429,7 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
 {
     nmf_ast_name_t name = e->as.path.name;
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
-    bool text = named(name.text, "str");
+    bool text = nmf_text_is(name.text, "str");
     if (!text && !constructor(name.text)) {
         nmf_static_fail(c, name.span, "'%s' is not a static function", name.text.data);
         return NULL;
@@ -449,7 +441,7 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     }
     const nmf_ast_expr_t *argument = args.items[0].value;
     /* A file ID uses the whole unsigned 32-bit range. */
-    bool file_id = (named(name.text, "object") || named(name.text, "saved_value")) &&
+    bool file_id = (nmf_text_is(name.text, "object") || nmf_text_is(name.text, "saved_value")) &&
                    argument->kind == NMF_EXPR_VALUE &&
                    argument->as.value->kind == NMF_VALUE_UNSIGNED;
     const nmf_ast_expr_t *x = file_id ? argument : nmf_static_eval(c, scope, argument, depth + 1);

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 /* Bump allocator that owns one syntax tree or one analysis result. Memory is
  * zero-filled and released together. After a failed allocation every later
@@ -20,6 +21,16 @@ typedef struct nmf_text {
     const char *data;
     size_t size;
 } nmf_text_t;
+
+/* Whether two texts, or a text and a word, are the same bytes. */
+static inline bool nmf_text_equal(nmf_text_t a, nmf_text_t b)
+{
+    return a.size == b.size && (!a.size || !memcmp(a.data, b.data, a.size));
+}
+static inline bool nmf_text_is(nmf_text_t text, const char *word)
+{
+    return text.size == strlen(word) && (!text.size || !memcmp(text.data, word, text.size));
+}
 
 void *nmf_arena_alloc(nmf_arena_t *, size_t size);
 nmf_text_t nmf_arena_text(nmf_arena_t *, const char *data, size_t size);

@@ -7,6 +7,6 @@ text sha256=a72f54d68a3553ca2607cf963f96f3c10c30f8583efe7d7bbe7a03e28b450679 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=14 detail=E_FLOW_STATIC 2:14: Block 'A' has more than one target
+status=3 line=2 column=49 detail=E_FLOW_STATIC 2:49: Block 'A' has more than one target
 [damage]
 cases=238 diagnostics sha256=4c3c66c7fcbcca4ccd65615b89e5325074fa2f652cccece3c2a6f8f7cec4d5cf size=22073

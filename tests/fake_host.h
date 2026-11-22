@@ -241,12 +241,12 @@ static bool fake_declared;
  * whole of a test's run. */
 static struct {
     nmf_program_t *program;
-    nmf_program_catalog_t *catalog;
+    nmf_build_catalog_t *catalog;
 } fake_declared_catalog;
 
 static void fake_declared_release(void)
 {
-    nmf_program_catalog_destroy(fake_declared_catalog.catalog);
+    nmf_build_catalog_destroy(fake_declared_catalog.catalog);
     nmf_program_destroy(fake_declared_catalog.program);
 }
 
@@ -383,14 +383,14 @@ static const nmf_catalog_t *fake_declared_table(void)
                                             .compatible = fake_compatible};
         nmf_diagnostic_t d = {0};
         if (nmf_program_analyze(sources, 3, &fake_declared_catalog.program, &d) != NMF_OK ||
-            nmf_program_catalog_create(fake_declared_catalog.program, &types,
+            nmf_build_catalog_create(fake_declared_catalog.program, &types,
                                        &fake_declared_catalog.catalog, &d) != NMF_OK) {
             fprintf(stderr, "the declared catalog: %s\n", d.detail);
             exit(EXIT_FAILURE);
         }
         atexit(fake_declared_release);
     }
-    return nmf_program_catalog_table(fake_declared_catalog.catalog);
+    return nmf_build_catalog_table(fake_declared_catalog.catalog);
 }
 
 /* The catalog a test builds against: the table, or the declarations that

@@ -15,12 +15,17 @@ struct nmf_block {
     const nmf_ast_root_t *root;
     size_t unit; /* The source that declares it. */
     nmf_block_info_t info;
-    nmf_block_slot_t *slots[NMF_LANES];
+    nmf_block_slot_t *slots[NMF_SLOT_KINDS];
+    /* Each slot's default as a static value, NULL for none: contracts
+     * compare these. */
+    const nmf_ast_expr_t **defaults[NMF_SLOT_KINDS];
 };
 
 typedef struct nmf_blocks {
     nmf_block_t *items; /* In the order nmf_program_block gives them. */
     size_t count;
+    /* What each source declares and imports, by name; NULL without blocks. */
+    struct nmf_block_names *names;
 } nmf_blocks_t;
 
 /* Declare and check the blocks of every source. Constants are already

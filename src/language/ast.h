@@ -451,6 +451,8 @@ const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const
 /* The declarations nested in a declaration or held by a top-level one; false
  * when it holds none. */
 bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
+/* The name a declaration declares; NULL for one that declares none. */
+const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
 bool nmf_ast_root_children(const nmf_ast_root_t *, nmf_ast_items_t *out);
 
 /* A search through declarations and everything written inside them. Each

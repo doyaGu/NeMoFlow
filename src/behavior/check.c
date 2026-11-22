@@ -113,14 +113,6 @@ static void *reserve(checker_t *c, void *items, size_t count, size_t *capacity, 
         }                                                                                          \
     } while (0)
 
-static bool same(nmf_text_t a, nmf_text_t b)
-{
-    return a.size == b.size && !memcmp(a.data, b.data, a.size);
-}
-static bool named(nmf_text_t a, const char *b)
-{
-    return a.data && strlen(b) == a.size && !memcmp(a.data, b, a.size);
-}
 static bool bare(const nmf_ast_expr_t *e)
 {
     return e && e->kind == NMF_EXPR_PATH && !e->as.path.count;
@@ -129,13 +121,13 @@ static bool bare(const nmf_ast_expr_t *e)
 static bool call_of(const nmf_ast_expr_t *e, const char *name)
 {
     return e && e->kind == NMF_EXPR_PATH && e->as.path.count == 1 &&
-           e->as.path.postfix[0].kind == NMF_POSTFIX_CALL && named(e->as.path.name.text, name);
+           e->as.path.postfix[0].kind == NMF_POSTFIX_CALL && nmf_text_is(e->as.path.name.text, name);
 }
 /* A call written with this name, whatever follows it. */
 static bool calls(const nmf_ast_expr_t *e, const char *name)
 {
     return e && e->kind == NMF_EXPR_PATH && e->as.path.count &&
-           e->as.path.postfix[0].kind == NMF_POSTFIX_CALL && named(e->as.path.name.text, name);
+           e->as.path.postfix[0].kind == NMF_POSTFIX_CALL && nmf_text_is(e->as.path.name.text, name);
 }
 static nmf_ast_arguments_t arguments_of(const nmf_ast_expr_t *e)
 {
@@ -156,10 +148,10 @@ static bool array_action(const nmf_ast_expr_t *e)
 
 static nmf_type_t type_named(nmf_text_t name)
 {
-    return named(name, "int")    ? NMF_TYPE_INT
-           : named(name, "bool") ? NMF_TYPE_BOOL
-           : named(name, "time") ? NMF_TYPE_TIME
-           : named(name, "vec3") ? NMF_TYPE_VEC3
+    return nmf_text_is(name, "int")    ? NMF_TYPE_INT
+           : nmf_text_is(name, "bool") ? NMF_TYPE_BOOL
+           : nmf_text_is(name, "time") ? NMF_TYPE_TIME
+           : nmf_text_is(name, "vec3") ? NMF_TYPE_VEC3
                                  : NMF_TYPE_INVALID;
 }
 static const char *type_text(nmf_type_t type)
@@ -233,8 +225,8 @@ static void scan_expr(usage_t *u, const nmf_ast_expr_t *e)
 }
 static void scan_type(usage_t *u, nmf_ast_name_t type)
 {
-    u->time |= named(type.text, "time");
-    u->entity |= named(type.text, "vec3");
+    u->time |= nmf_text_is(type.text, "time");
+    u->entity |= nmf_text_is(type.text, "vec3");
 }
 static void scan_block(usage_t *u, nmf_ast_block_t block)
 {
@@ -242,7 +234,7 @@ static void scan_block(usage_t *u, nmf_ast_block_t block)
         const nmf_ast_stmt_t *s = block.items[i];
         switch (s->kind) {
         case NMF_STMT_LET:
-            u->effects |= array_action(s->as.let.value) || named(s->as.let.name.text, "_");
+            u->effects |= array_action(s->as.let.value) || nmf_text_is(s->as.let.name.text, "_");
             scan_type(u, s->as.let.type);
             scan_expr(u, s->as.let.value);
             break;
@@ -311,8 +303,8 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            u->entity |= v->as.port.lane == NMF_PORT_IN && named(v->as.port.type.text, "time");
-            u->entity |= named(v->as.port.type.text, "vec3");
+            u->entity |= v->as.port.lane == NMF_PORT_IN && nmf_text_is(v->as.port.type.text, "time");
+            u->entity |= nmf_text_is(v->as.port.type.text, "vec3");
             scan_expr(u, v->as.port.value);
             break;
         case NMF_ITEM_REG:
@@ -323,7 +315,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
         case NMF_ITEM_NODE:
             if (v->as.node.type.count) {
                 nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
-                u->entity |= named(leaf, "Translate") || named(leaf, "Set Position");
+                u->entity |= nmf_text_is(leaf, "Translate") || nmf_text_is(leaf, "Set Position");
             }
             break;
         case NMF_ITEM_EXTERN_OBJECT:
@@ -338,7 +330,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             u->subscriptions |= calls(event, "message") || calls(event, "all");
             u->any |= calls(event, "any");
             u->edges |= calls(event, "rise") || calls(event, "fall") || calls(event, "change");
-            u->timed |= bare(event) && named(event->as.path.name.text, "frame");
+            u->timed |= bare(event) && nmf_text_is(event->as.path.name.text, "frame");
             scan_expr(u, event);
             scan_block(u, v->as.handler.body);
             break;
@@ -367,35 +359,35 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
 static int find_named(const nmf_named_t *items, size_t count, nmf_text_t name)
 {
     for (size_t i = 0; i < count; i++)
-        if (same(items[i].name, name))
+        if (nmf_text_equal(items[i].name, name))
             return (int)i;
     return -1;
 }
 static int find_register(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->registers.count; i++)
-        if (same(c->registers.items[i].name, name))
+        if (nmf_text_equal(c->registers.items[i].name, name))
             return (int)i;
     return -1;
 }
 static int find_time_input(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->time_inputs.count; i++)
-        if (same(c->time_inputs.items[i].name, name))
+        if (nmf_text_equal(c->time_inputs.items[i].name, name))
             return (int)i;
     return -1;
 }
 static int find_instance(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->instances.count; i++)
-        if (same(c->instances.items[i].name, name))
+        if (nmf_text_equal(c->instances.items[i].name, name))
             return (int)i;
     return -1;
 }
 static int find_entity(const checker_t *c, const nmf_ast_expr_t *e)
 {
     for (size_t i = 0; bare(e) && i < c->entities.count; i++)
-        if (same(c->entities.items[i].name, e->as.path.name.text))
+        if (nmf_text_equal(c->entities.items[i].name, e->as.path.name.text))
             return (int)i;
     return -1;
 }
@@ -403,7 +395,7 @@ static int find_entity(const checker_t *c, const nmf_ast_expr_t *e)
 static int find_local(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = c->locals.count; i; i--)
-        if (same(c->locals.items[i - 1].name, name))
+        if (nmf_text_equal(c->locals.items[i - 1].name, name))
             return (int)i - 1;
     return -1;
 }
@@ -415,10 +407,10 @@ static bool declared(const checker_t *c, nmf_text_t name)
         find_named(c->outputs.items, c->outputs.count, name) >= 0 || find_instance(c, name) >= 0)
         return true;
     for (size_t i = 0; i < c->entities.count; i++)
-        if (same(c->entities.items[i].name, name))
+        if (nmf_text_equal(c->entities.items[i].name, name))
             return true;
     for (size_t i = 0; i < c->columns.count; i++)
-        if (same(c->columns.items[i].array, name))
+        if (nmf_text_equal(c->columns.items[i].array, name))
             return true;
     return false;
 }
@@ -664,13 +656,13 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
                 return finish(v);
             }
             for (size_t j = 0; j < c->constants.count; j++)
-                if (same(c->constants.items[j].name, name)) {
+                if (nmf_text_equal(c->constants.items[j].name, name)) {
                     v = new_value(c, NMF_FORM_LITERAL, c->constants.items[j].type, e->span);
                     if (v)
                         v->words[0] = c->constants.items[j].value;
                     return finish(v);
                 }
-            if (named(name, "NotFound")) {
+            if (nmf_text_is(name, "NotFound")) {
                 v = new_value(c, NMF_FORM_LITERAL, NMF_TYPE_ARRAY_ERROR, e->span);
                 if (v)
                     v->words[0] = 1;
@@ -870,8 +862,8 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
         address->as.path.count == 2 && address->as.path.postfix[0].kind == NMF_POSTFIX_INDEX &&
         address->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER && !(write && args.items[1].key))
         for (size_t i = 0; i < c->columns.count; i++)
-            if (same(c->columns.items[i].array, address->as.path.name.text) &&
-                same(c->columns.items[i].column, address->as.path.postfix[1].as.member.text))
+            if (nmf_text_equal(c->columns.items[i].array, address->as.path.name.text) &&
+                nmf_text_equal(c->columns.items[i].column, address->as.path.postfix[1].as.member.text))
                 column = (int)i;
     if (column < 0) {
         fail(c, call->span, "%s takes a cell of a declared extern array, written Array[row].Column",
@@ -892,7 +884,7 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
 
 static void bind_result(checker_t *c, nmf_ast_name_t name, nmf_type_t type, unsigned slot)
 {
-    if (named(name.text, "_"))
+    if (nmf_text_is(name.text, "_"))
         return;
     if (declared(c, name.text) || find_local(c, name.text) >= 0) {
         fail(c, name.span, "'%s' is already declared", name.text.data);
@@ -935,7 +927,7 @@ static void match_result(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         bind_result(c, s->as.if_let.name, NMF_TYPE_ARRAY_ERROR, a->as.match.slot);
     else if (result == NMF_TYPE_READ_RESULT)
         bind_result(c, s->as.if_let.name, NMF_TYPE_INT, a->as.match.slot + 1);
-    else if (!named(s->as.if_let.name.text, "_"))
+    else if (!nmf_text_is(s->as.if_let.name.text, "_"))
         fail(c, s->as.if_let.name.span, "A write has no value; match it with Ok(_)");
     a->as.match.then = block(c, s->as.if_let.then, false);
     c->locals.count = outer;
@@ -971,9 +963,9 @@ static void call_statement(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *
             name = key->as.path.name.text;
         else
             exact_string(key, &name);
-        if (named(name, "target") && entity < 0)
+        if (nmf_text_is(name, "target") && entity < 0)
             entity = find_entity(c, args.items[i].value);
-        else if (named(name, parameter) && !vector)
+        else if (nmf_text_is(name, parameter) && !vector)
             vector = expression(c, args.items[i].value, 0);
         else
             fail(c, args.items[i].value->span, "%s takes 'target' and '%s', once each",
@@ -993,7 +985,7 @@ static void call_statement(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *
 static int find_timer(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->timers.count; i++)
-        if (c->timers.items[i].owner == c->owner && same(c->timers.items[i].name, name))
+        if (c->timers.items[i].owner == c->owner && nmf_text_equal(c->timers.items[i].name, name))
             return (int)i;
     return -1;
 }
@@ -1113,7 +1105,7 @@ static bool terminal_action(const nmf_action_t *a)
 static unsigned find_state(const checker_t *c, unsigned machine, nmf_text_t name)
 {
     for (size_t i = 0; i < c->states.count; i++)
-        if (c->states.items[i].machine == machine && same(c->states.items[i].name, name))
+        if (c->states.items[i].machine == machine && nmf_text_equal(c->states.items[i].name, name))
             return (unsigned)i + 1;
     return 0;
 }
@@ -1218,7 +1210,7 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             }
             a->as.let.value = value;
             a->as.let.slot = new_slots(c, value->type == NMF_TYPE_VEC3 ? 3 : 1);
-            if (!named(name.text, "_"))
+            if (!nmf_text_is(name.text, "_"))
                 push_local(c, name.text, value->type, a->as.let.slot, value->bounds);
             break;
         }
@@ -1288,7 +1280,7 @@ static bool composite_event(const nmf_ast_expr_t *event)
 }
 static bool frame_event(const nmf_ast_expr_t *event)
 {
-    return bare(event) && named(event->as.path.name.text, "frame");
+    return bare(event) && nmf_text_is(event->as.path.name.text, "frame");
 }
 
 static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *event)
@@ -1346,12 +1338,12 @@ static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *e
     if (args.count == 1)
         return;
     const nmf_ast_expr_t *key = args.items[1].key, *value = args.items[1].value;
-    if (!bare(key) || !named(key->as.path.name.text, "target")) {
+    if (!bare(key) || !nmf_text_is(key->as.path.name.text, "target")) {
         fail(c, value->span, "The second argument of message is written 'target: ...'");
         return;
     }
     out->entity = find_entity(c, value);
-    if (out->entity >= 0 || (bare(value) && named(value->as.path.name.text, "self")))
+    if (out->entity >= 0 || (bare(value) && nmf_text_is(value->as.path.name.text, "self")))
         return;
     if (!call_of(value, "object") || arguments_of(value).count != 1 ||
         arguments_of(value).items[0].key ||
@@ -1389,10 +1381,10 @@ static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_
     }
     if (c->b->start >= 0 && event && event->kind == NMF_EXPR_PATH && event->as.path.count == 1 &&
         event->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
-        named(event->as.path.name.text, "lifecycle")) {
+        nmf_text_is(event->as.path.name.text, "lifecycle")) {
         nmf_text_t member = event->as.path.postfix[0].as.member.text;
-        if (named(member, "start") || named(member, "stop")) {
-            out->trigger = named(member, "start") ? NMF_TRIGGER_START : NMF_TRIGGER_STOP;
+        if (nmf_text_is(member, "start") || nmf_text_is(member, "stop")) {
+            out->trigger = nmf_text_is(member, "start") ? NMF_TRIGGER_START : NMF_TRIGGER_STOP;
             return true;
         }
     }
@@ -1462,7 +1454,7 @@ static void declare_machine(checker_t *c, const nmf_ast_item_t *v)
         return;
     }
     for (size_t i = 0; i < c->machines.count; i++)
-        if (same(c->machines.items[i].name, name.text)) {
+        if (nmf_text_equal(c->machines.items[i].name, name.text)) {
             fail(c, name.span, "State machine '%s' is declared twice", name.text.data);
             return;
         }
@@ -1524,7 +1516,7 @@ static void check_state(checker_t *c, unsigned owner)
         nmf_ast_name_t name = v->as.handler.name;
         bool duplicate = declared(c, name.text);
         for (size_t j = first; j < c->reactions.count; j++)
-            duplicate |= c->reactions.items[j].name.data && same(c->reactions.items[j].name, name.text);
+            duplicate |= c->reactions.items[j].name.data && nmf_text_equal(c->reactions.items[j].name, name.text);
         if (duplicate) {
             fail(c, name.span, "'%s' is already declared", name.text.data);
             return;
@@ -1561,7 +1553,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
     case NMF_ITEM_EXTERN_OBJECT: {
         nmf_ast_name_t name = v->as.extern_object.name;
         const nmf_ast_expr_t *value = v->as.extern_object.value;
-        if (declared(c, name.text) || !named(v->as.extern_object.type.text, "Entity3D") ||
+        if (declared(c, name.text) || !nmf_text_is(v->as.extern_object.type.text, "Entity3D") ||
             !call_of(value, "object") || arguments_of(value).count != 1 ||
             arguments_of(value).items[0].key ||
             !exact_string(arguments_of(value).items[0].value, &text)) {
@@ -1575,7 +1567,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
     case NMF_ITEM_PORT: {
         nmf_ast_name_t name = v->as.port.name;
         bool input = v->as.port.lane == NMF_PORT_IN;
-        if (input && named(v->as.port.type.text, "time")) {
+        if (input && nmf_text_is(v->as.port.type.text, "time")) {
             if (declared(c, name.text) || literal(v->as.port.value, words) != NMF_TYPE_TIME) {
                 fail(c, v->span, "A time input has a unique name and a time literal as its default");
                 return;
@@ -1640,13 +1632,13 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
         }
         for (size_t i = 0; i < v->as.extern_array.column_count; i++) {
             const nmf_ast_column_t *column = &v->as.extern_array.columns[i];
-            if (column->name.text.size > 255 || !named(column->type.text, "int")) {
+            if (column->name.text.size > 255 || !nmf_text_is(column->type.text, "int")) {
                 fail(c, column->name.span, "A column has a name of at most 255 bytes and type int");
                 return;
             }
             for (size_t k = 0; k < c->columns.count; k++)
-                if (same(c->columns.items[k].array, name.text) &&
-                    same(c->columns.items[k].column, column->name.text)) {
+                if (nmf_text_equal(c->columns.items[k].array, name.text) &&
+                    nmf_text_equal(c->columns.items[k].column, column->name.text)) {
                     fail(c, column->name.span, "Column '%s' is declared twice",
                          column->name.text.data);
                     return;
@@ -1660,15 +1652,15 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const usage_t *uses,
         nmf_ast_type_name_t type = v->as.node.type;
         nmf_text_t leaf = type.count ? type.segments[type.count - 1].text : (nmf_text_t){0};
         bool native = type.count == 1 ||
-                      (type.count == 2 && named(type.segments[0].text, "virtools"));
+                      (type.count == 2 && nmf_text_is(type.segments[0].text, "virtools"));
         nmf_instance_t instance = {v->as.node.name.text,
-                                    named(leaf, "Translate")      ? NMF_INSTANCE_TRANSLATE
-                                    : named(leaf, "Set Position") ? NMF_INSTANCE_SET_POSITION
+                                    nmf_text_is(leaf, "Translate")      ? NMF_INSTANCE_TRANSLATE
+                                    : nmf_text_is(leaf, "Set Position") ? NMF_INSTANCE_SET_POSITION
                                                                   : NMF_INSTANCE_NOP};
         /* An instance exists to be called, and only these prototypes have a
          * verified synchronous protocol. */
         if (!uses->effects || !native ||
-            (instance.kind == NMF_INSTANCE_NOP && !named(leaf, "Nop")) || v->as.node.exact ||
+            (instance.kind == NMF_INSTANCE_NOP && !nmf_text_is(leaf, "Nop")) || v->as.node.exact ||
             v->as.node.has_arguments || declared(c, instance.name)) {
             fail(c, v->span, "A behavior can declare Nop, Translate and \"Set Position\" nodes "
                              "that it calls; wire other nodes in a separate structural graph");
@@ -1708,7 +1700,7 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     bool duplicate = declared(c, name.text), taken = false;
     for (size_t i = 0; i < c->reactions.count; i++) {
         const nmf_reaction_t *other = &c->reactions.items[i];
-        duplicate |= same(other->name, name.text);
+        duplicate |= nmf_text_equal(other->name, name.text);
         /* One handler per input pulse and per lifecycle or frame event. */
         taken |= !composed && other->trigger <= NMF_TRIGGER_FRAME &&
                  other->trigger == reaction.trigger && other->inputs == reaction.inputs;

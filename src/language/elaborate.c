@@ -72,14 +72,6 @@ static void *allocate(elaboration_t *e, size_t size)
         out_of_memory(e);
     return memory;
 }
-static bool same(nmf_text_t a, nmf_text_t b)
-{
-    return a.size == b.size && !memcmp(a.data, b.data, a.size);
-}
-static bool named(nmf_text_t a, const char *b)
-{
-    return a.data && strlen(b) == a.size && !memcmp(a.data, b, a.size);
-}
 static nmf_text_t literal(const char *s)
 {
     return (nmf_text_t){s, strlen(s)};
@@ -152,43 +144,11 @@ static nmf_ast_expr_t *new_path(elaboration_t *e, nmf_ast_name_t name, nmf_span_
     return path;
 }
 
-/* The name an item declares in its scope, or NULL. */
-static const nmf_ast_name_t *declared(const nmf_ast_item_t *item)
-{
-    switch (item->kind) {
-    case NMF_ITEM_PORT:
-        return &item->as.port.name;
-    case NMF_ITEM_REG:
-    case NMF_ITEM_CONST:
-        return &item->as.variable.name;
-    case NMF_ITEM_NODE:
-        return &item->as.node.name;
-    case NMF_ITEM_GRAPH:
-    case NMF_ITEM_STATE:
-        return &item->as.graph.name;
-    case NMF_ITEM_REF:
-        return &item->as.ref.name;
-    case NMF_ITEM_REPLACE:
-        return &item->as.replace.name;
-    case NMF_ITEM_GENERATE:
-        return &item->as.generate.name;
-    case NMF_ITEM_HANDLER:
-        return &item->as.handler.name;
-    case NMF_ITEM_FSM:
-        return &item->as.fsm.name;
-    case NMF_ITEM_EXTERN_OBJECT:
-        return &item->as.extern_object.name;
-    case NMF_ITEM_EXTERN_ARRAY:
-        return &item->as.extern_array.name;
-    default:
-        return NULL;
-    }
-}
 static bool declares(const nmf_ast_item_t *const *items, size_t count, nmf_text_t name)
 {
     for (size_t i = 0; i < count; i++) {
-        const nmf_ast_name_t *n = declared(items[i]);
-        if (n && same(n->text, name))
+        const nmf_ast_name_t *n = nmf_ast_item_name(items[i]);
+        if (n && nmf_text_equal(n->text, name))
             return true;
     }
     return false;
@@ -230,7 +190,7 @@ static bool expr_uses(const nmf_ast_expr_t *e, nmf_text_t name)
     }
     /* The word before a call is a function or an instance, never a constant. */
     bool callee = e->as.path.count && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL;
-    if (!callee && same(e->as.path.name.text, name))
+    if (!callee && nmf_text_equal(e->as.path.name.text, name))
         return true;
     for (size_t i = 0; i < e->as.path.count; i++) {
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
@@ -430,7 +390,7 @@ static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_
 {
     for (; scope; scope = scope->parent)
         for (size_t i = 0; i < scope->count; i++)
-            if (same(scope->names[i], name.text)) {
+            if (nmf_text_equal(scope->names[i], name.text)) {
                 *out = scoped(e, scope->prefix, name);
                 return out->text.data != NULL;
             }
@@ -512,9 +472,9 @@ static nmf_ast_expr_t *selector(elaboration_t *e, nmf_static_scope_t *env, symbo
         v->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
         return endpoint(e, env, syms, v);
     nmf_ast_name_t name = v->as.path.name;
-    bool edge = named(name.text, "edge");
-    if (!edge && !named(name.text, "path") && !named(name.text, "file_id") &&
-        !named(name.text, "script")) {
+    bool edge = nmf_text_is(name.text, "edge");
+    if (!edge && !nmf_text_is(name.text, "path") && !nmf_text_is(name.text, "file_id") &&
+        !nmf_text_is(name.text, "script")) {
         fail(e, name.span, "Expected path, file_id, edge or script but found '%s'", name.text.data);
         return NULL;
     }
@@ -531,7 +491,7 @@ static nmf_ast_expr_t *selector(elaboration_t *e, nmf_static_scope_t *env, symbo
             if (items[i].key)
                 fail(e, items[i].key->span, "The ends of an edge are its first two arguments");
             items[i].value = endpoint(e, env, syms, value);
-        } else if (named(name.text, "file_id") && !items[i].key && value->kind == NMF_EXPR_VALUE &&
+        } else if (nmf_text_is(name.text, "file_id") && !items[i].key && value->kind == NMF_EXPR_VALUE &&
                    value->as.value->kind == NMF_VALUE_UNSIGNED)
             items[i].value = (nmf_ast_expr_t *)value; /* The whole unsigned 32-bit range. */
         else
@@ -548,18 +508,18 @@ static nmf_ast_expr_t *selector(elaboration_t *e, nmf_static_scope_t *env, symbo
 
 static bool same_endpoint(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 {
-    if (!same(a->as.path.name.text, b->as.path.name.text) || a->as.path.count != b->as.path.count)
+    if (!nmf_text_equal(a->as.path.name.text, b->as.path.name.text) || a->as.path.count != b->as.path.count)
         return false;
     if (!a->as.path.count)
         return true;
     const nmf_ast_postfix_t *p = a->as.path.postfix, *q = b->as.path.postfix;
     int64_t m, n;
     nmf_text_t s, t;
-    return same(p->as.port.lane.text, q->as.port.lane.text) &&
+    return nmf_text_equal(p->as.port.lane.text, q->as.port.lane.text) &&
            ((nmf_static_int(p->as.port.index, &m) && nmf_static_int(q->as.port.index, &n) &&
              m == n) ||
             (nmf_static_string(p->as.port.index, &s) && nmf_static_string(q->as.port.index, &t) &&
-             same(s, t)));
+             nmf_text_equal(s, t)));
 }
 
 /* ---- Modules ----------------------------------------------------------- */
@@ -567,13 +527,13 @@ static bool same_endpoint(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 static const module_definition_t *find_module(const elaboration_t *e, size_t unit, nmf_text_t name)
 {
     for (size_t i = 0; i < e->module_count; i++)
-        if (e->modules[i].unit == unit && same(e->modules[i].root->name.text, name))
+        if (e->modules[i].unit == unit && nmf_text_equal(e->modules[i].root->name.text, name))
             return &e->modules[i];
     return NULL;
 }
 static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 {
-    if (type.count > 1 && named(type.segments[0].text, "templates")) {
+    if (type.count > 1 && nmf_text_is(type.segments[0].text, "templates")) {
         fail(e, type.segments[0].span,
              "The declarations of this file are written 'file.%s'; 'templates' is no longer a "
              "namespace", type.segments[type.count - 1].text.data);
@@ -592,11 +552,11 @@ static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 static const module_definition_t *module_named(const elaboration_t *e, nmf_text_t scope,
                                                nmf_text_t name)
 {
-    if (!scope.size || named(scope, "file"))
+    if (!scope.size || nmf_text_is(scope, "file"))
         return find_module(e, e->unit, name);
     for (size_t i = 0; i < e->sources->import_count; i++) {
         const nmf_import_t *import = &e->sources->imports[i];
-        if (import->from == e->unit && named(scope, import->alias))
+        if (import->from == e->unit && nmf_text_is(scope, import->alias))
             return find_module(e, import->to, name);
     }
     return NULL;
@@ -636,7 +596,7 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
         }
         bool known = false;
         for (size_t j = 0; j < parameter_count; j++)
-            known |= same(parameters[j].name.text, key->as.path.name.text);
+            known |= nmf_text_equal(parameters[j].name.text, key->as.path.name.text);
         if (!known) {
             fail(e, key->span, "Module '%s' has no parameter '%s'",
                  definition->root->name.text.data, key->as.path.name.text.data);
@@ -669,8 +629,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
         }
         /* Handlers can use a time or an object; other values would have to
          * be folded into them, which is not done. */
-        if (definition->behavior && !named(parameter->type.text, "time") &&
-            !named(parameter->type.text, "Entity3D")) {
+        if (definition->behavior && !nmf_text_is(parameter->type.text, "time") &&
+            !nmf_text_is(parameter->type.text, "Entity3D")) {
             fail(e, site, "Module '%s' has registers or handlers and takes only time and Entity3D "
                           "parameters", definition->root->name.text.data);
             return false;
@@ -805,9 +765,9 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
     const nmf_ast_expr_t *edge = NULL;
     for (size_t i = 0; i < scope.count; i++)
         if (scope.data[i]->kind == NMF_ITEM_REF &&
-            same(scope.data[i]->as.ref.name.text, item->as.replace.old.text))
+            nmf_text_equal(scope.data[i]->as.ref.name.text, item->as.replace.old.text))
             edge = scope.data[i]->as.ref.selector;
-    if (!edge || edge->kind != NMF_EXPR_PATH || !named(edge->as.path.name.text, "edge")) {
+    if (!edge || edge->kind != NMF_EXPR_PATH || !nmf_text_is(edge->as.path.name.text, "edge")) {
         fail(e, item->as.replace.old.span, "'%s' must be a link reference to an edge in this scope",
              item->as.replace.old.text.data);
         return;
@@ -870,9 +830,9 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     nmf_text_t scope = qualifier(e, type);
     const module_definition_t *definition = module_named(e, scope, leaf.text);
     const nmf_block_t *block =
-        named(scope, "virtools") ? NULL
+        nmf_text_is(scope, "virtools") ? NULL
                                  : nmf_blocks_find(&e->blocks, e->sources, e->unit, scope, leaf.text);
-    const void *native = !scope.size || named(scope, "virtools") || block
+    const void *native = !scope.size || nmf_text_is(scope, "virtools") || block
                              ? native_named(e, leaf.text)
                              : NULL;
     if (block && !block->info.external) {
@@ -901,7 +861,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         }
         return;
     }
-    if (scope.size && !named(scope, "virtools") && !block) {
+    if (scope.size && !nmf_text_is(scope, "virtools") && !block) {
         fail(e, leaf.span, "There is no module or block '%s' in '%s'", leaf.text.data, scope.data);
         return;
     }
@@ -1052,19 +1012,19 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
         if (v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
             v->kind == NMF_ITEM_DELETE_REGION)
             continue;
-        const nmf_ast_name_t *name = declared(v);
+        const nmf_ast_name_t *name = nmf_ast_item_name(v);
         if (!name) {
             fail(e, v->span, "enter and exit belong inside a state");
             return;
         }
         for (size_t j = 0; j < syms.count; j++)
-            if (same(syms.names[j], name->text)) {
+            if (nmf_text_equal(syms.names[j], name->text)) {
                 fail(e, name->span, "'%s' is declared twice in this graph", name->text.data);
                 return;
             }
         /* A declaration may not hide a parameter or loop variable. */
         for (size_t j = 0; j < parent->count; j++)
-            if (same(parent->bindings[j].name, name->text)) {
+            if (nmf_text_equal(parent->bindings[j].name, name->text)) {
                 fail(e, name->span, "'%s' is already a parameter or loop variable here",
                      name->text.data);
                 return;
@@ -1190,11 +1150,11 @@ static void declare_unit(elaboration_t *e, size_t unit)
             const nmf_ast_parameter_t *parameter = &root->as.module.parameters[j];
             nmf_text_t type = parameter->type.text;
             for (size_t k = 0; k < j; k++)
-                if (same(root->as.module.parameters[k].name.text, parameter->name.text))
+                if (nmf_text_equal(root->as.module.parameters[k].name.text, parameter->name.text))
                     fail(e, parameter->name.span, "Parameter '%s' is declared twice",
                          parameter->name.text.data);
-            if (!named(type, "int") && !named(type, "bool") && !named(type, "str") &&
-                !named(type, "time") && !(behavior && named(type, "Entity3D")))
+            if (!nmf_text_is(type, "int") && !nmf_text_is(type, "bool") && !nmf_text_is(type, "str") &&
+                !nmf_text_is(type, "time") && !(behavior && nmf_text_is(type, "Entity3D")))
                 fail(e, parameter->type.span, "A module parameter is int, bool, str or time, or "
                                               "Entity3D for a module with registers or handlers");
         }
@@ -1208,7 +1168,7 @@ static void declare_unit(elaboration_t *e, size_t unit)
             nmf_static_eval(&e->st, globals, object->as.extern_object.value, 0);
         if (e->st.failed)
             return;
-        if (!named(object->as.extern_object.type.text, "Entity3D") || !nmf_static_entity(value)) {
+        if (!nmf_text_is(object->as.extern_object.type.text, "Entity3D") || !nmf_static_entity(value)) {
             fail(e, object->span, "An extern object is written 'name: Entity3D = object(\"exact name\")'");
             return;
         }

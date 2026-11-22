@@ -3,16 +3,12 @@
 
 #include "nmf/host.h"
 #include "../model/behavior_flags.h"
+#include "../model/common.h"
 
 /* What NeMoFlow knows of the Virtools SDK by number: the identifiers and
  * flags it reads from a catalog or writes into a graph. They are the SDK's
  * own values, the same for every host. Classes are in the host interface,
  * behavior flags in the model. */
-
-static inline bool nmf_guid_equal(nmf_guid_t a, nmf_guid_t b)
-{
-    return a.d1 == b.d1 && a.d2 == b.d2;
-}
 
 /* Parameter types. The first four are the ones the language has words for. */
 #define NMF_GUID_INT ((nmf_guid_t){0x5a5716fd, 0x44e276d7})

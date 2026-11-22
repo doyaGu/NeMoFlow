@@ -4,6 +4,38 @@
 
 #include <string.h>
 
+const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
+{
+    switch (item->kind) {
+    case NMF_ITEM_PORT:
+        return &item->as.port.name;
+    case NMF_ITEM_REG:
+    case NMF_ITEM_CONST:
+        return &item->as.variable.name;
+    case NMF_ITEM_NODE:
+        return &item->as.node.name;
+    case NMF_ITEM_GRAPH:
+    case NMF_ITEM_STATE:
+        return &item->as.graph.name;
+    case NMF_ITEM_REF:
+        return &item->as.ref.name;
+    case NMF_ITEM_REPLACE:
+        return &item->as.replace.name;
+    case NMF_ITEM_GENERATE:
+        return &item->as.generate.name;
+    case NMF_ITEM_HANDLER:
+        return &item->as.handler.name;
+    case NMF_ITEM_FSM:
+        return &item->as.fsm.name;
+    case NMF_ITEM_EXTERN_OBJECT:
+        return &item->as.extern_object.name;
+    case NMF_ITEM_EXTERN_ARRAY:
+        return &item->as.extern_array.name;
+    default:
+        return NULL;
+    }
+}
+
 bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
 {
     switch (item->kind) {
