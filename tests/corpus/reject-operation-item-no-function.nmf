@@ -1,0 +1,5 @@
+// The original finds no function of Addition for a string and a number.
+import operations as O;
+script S on none {
+    operation x: O.Addition(str, float) -> float;
+}

@@ -396,6 +396,19 @@ static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
     text(b, "}\n");
 }
 
+/* (Type, Type) -> Type */
+static void function(out_t *b, const nmf_ast_function_t *f)
+{
+    text(b, "(");
+    for (size_t j = 0; j < f->input_count; j++) {
+        if (j)
+            text(b, ", ");
+        type_reference(b, f->inputs[j]);
+    }
+    text(b, ") -> ");
+    type_reference(b, f->result);
+}
+
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
 {
     static const char *const lanes[] = {"in ", "out ", "local ", "setting ", "target "};
@@ -491,6 +504,13 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
             items(b, v->as.node.body, depth + 1);
             return;
         }
+        break;
+    case NMF_ITEM_OPERATION:
+        text(b, "operation ");
+        name(b, v->as.operation.name);
+        text(b, ": ");
+        type_reference(b, v->as.operation.operation);
+        function(b, &v->as.operation.function);
         break;
     case NMF_ITEM_REF:
         text(b, "ref ");
@@ -608,16 +628,8 @@ static void operation_declaration(out_t *b, const nmf_ast_root_t *r, unsigned de
     name(b, r->name);
     text(b, " {\n");
     for (size_t i = 0; i < r->as.operation.function_count; i++) {
-        const nmf_ast_function_t *f = &r->as.operation.functions[i];
         indent(b, depth + 1);
-        text(b, "(");
-        for (size_t j = 0; j < f->input_count; j++) {
-            if (j)
-                text(b, ", ");
-            type_reference(b, f->inputs[j]);
-        }
-        text(b, ") -> ");
-        type_reference(b, f->result);
+        function(b, &r->as.operation.functions[i]);
         text(b, ";\n");
     }
     indent(b, depth);
@@ -727,6 +739,10 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         text(b, " {\n");
         for (size_t i = 0; i < r->as.script.record_count; i++) {
             const nmf_ast_record_t *record = &r->as.script.records[i];
+            if (record->item) {
+                item(b, record->item, 1);
+                continue;
+            }
             if (!record->data) {
                 text(b, "    node ");
                 name(b, record->symbol);

@@ -1,0 +1,4 @@
+import operations as O;
+script S on none {
+    operation x: O.Nothing(float) -> float;
+}

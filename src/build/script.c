@@ -2,6 +2,7 @@
 #include "script.h"
 
 #include "contract.h"
+#include "contract_operation.h"
 #include "contract_type.h"
 #include "lower.h"
 #include "ports.h"
@@ -47,6 +48,25 @@ static bool declared_type(void *user, const nmf_extern_type_t *type, const char 
     return same;
 }
 
+/* An operation a graph uses is the host's of its guid, when the host lists
+ * its operations; each is asked once. */
+static bool declared_operation(void *user, const nmf_extern_operation_t *operation,
+                               const char **why)
+{
+    asking_t *a = user;
+    uint64_t hash = nmf_hash_pointer(operation);
+    if (!nmf_catalog_lists_operations(&a->prototypes.catalog) ||
+        nmf_set_find(&a->agreed, hash, operation))
+        return true;
+    a->why.size = 0;
+    bool same = nmf_contract_operation(&a->prototypes.catalog, operation, &a->why);
+    nmf_append(&a->why, "", 1);
+    *why = a->why.failed ? NULL : a->why.data;
+    if (same)
+        (void)nmf_set_add(&a->agreed, hash, operation);
+    return same;
+}
+
 static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *arena,
                                     nmf_ast_items_t items, nmf_diagnostic_t *d)
 {
@@ -81,7 +101,8 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
     const nmf_frontend_catalog_t catalog = {.user = &asking,
                                             .find = find_native,
                                             .declared = declared_native,
-                                            .declared_type = declared_type};
+                                            .declared_type = declared_type,
+                                            .declared_operation = declared_operation};
     nmf_diagnostics_t diagnostics = {0};
     nmf_status_t status = NMF_OK;
     *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);

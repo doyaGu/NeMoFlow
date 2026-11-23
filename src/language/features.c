@@ -14,6 +14,8 @@ const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
         return &item->as.variable.name;
     case NMF_ITEM_NODE:
         return &item->as.node.name;
+    case NMF_ITEM_OPERATION:
+        return &item->as.operation.name;
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_STATE:
         return &item->as.graph.name;
@@ -390,6 +392,7 @@ static bool elaborated(const nmf_ast_item_t *v, void *user)
     case NMF_ITEM_REPLACE:
     case NMF_ITEM_EXTERN_ARRAY:
     case NMF_ITEM_DECLARATION:
+    case NMF_ITEM_OPERATION: /* It names its declaration. */
         return true;
     case NMF_ITEM_PORT:
         /* Only pulse inputs and outputs are plain. */

@@ -374,7 +374,7 @@ static bool anchored(const nmf_ast_t *ast)
     return i == ast->root_count || ast->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT;
 }
 static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
-                               const nmf_block_instances_t *instances, nmf_plan_t *plan,
+                               const nmf_instances_t *instances, nmf_plan_t *plan,
                                nmf_report_t *r, bool analyze)
 {
     if (anchored(ast)) {
@@ -577,7 +577,7 @@ shape:
 }
 
 nmo_status_t nmf_plan_build(nmo_workspace_t *w, const char *sha, const nmf_ast_t *ast,
-                            const nmf_block_instances_t *instances, nmf_plan_t *p, nmf_report_t *r)
+                            const nmf_instances_t *instances, nmf_plan_t *p, nmf_report_t *r)
 {
     if (nmf_ast_has_behavior(ast))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,

@@ -35,4 +35,13 @@ typedef struct nmf_extern_operations {
 bool nmf_extern_operations_declare(nmf_static_t *, const nmf_sources_t *, const nmf_scopes_t *,
                                    const nmf_extern_types_t *, nmf_extern_operations_t *out);
 
+/* Whether the original finds a function of the operation for parameters of
+ * these types, as CKParameterOperation::Update does: one registered for
+ * them, or for the types they derive from, in the order
+ * CKParameterManager::GetOperationFunction tries them; failing that, the
+ * same with the two inputs swapped. An input the function does not take is
+ * NULL, None's. 1 when it does, 0 when not, -1 when memory runs out. */
+int nmf_extern_operation_finds(const nmf_extern_operation_t *, const nmf_extern_type_t *result,
+                               const nmf_extern_type_t *input1, const nmf_extern_type_t *input2);
+
 #endif

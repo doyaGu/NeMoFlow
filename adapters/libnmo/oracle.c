@@ -222,7 +222,10 @@ static void supplemental(nmf_buffer_t *b, nmo_object_repository_t *repo, const n
     case NMO_CID_PARAMETEROPERATION: {
         const nmo_parameteroperation_state_t *s = o->state;
         guid(b, s->operation_guid);
-        guid(b, s->file_operation_guid);
+        /* Loading keeps the guid read from the file, as for a new input's
+         * type above. */
+        guid(b, native && !o->file_id && !s->has_file_operation_guid ? s->operation_guid
+                                                                      : s->file_operation_guid);
         u32(b, s->has_file_operation_guid);
         nmo_ref_t owner = native && !o->file_id ? (nmo_ref_t){0} : s->owner;
         ref(b, repo, map, &owner);

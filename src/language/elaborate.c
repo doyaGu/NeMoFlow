@@ -9,6 +9,8 @@
 #include "../behavior/model.h"
 #include "block.h"
 #include "frontend.h"
+#include "literal.h"
+#include "../model/parameter_types.h"
 #include "static.h"
 
 #include <stdarg.h>
@@ -897,17 +899,129 @@ static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_
     return type;
 }
 
-/* The same, for a port that is used: the host's type of its guid has to be
- * the one declared. */
-static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
+/* A declared type that is used, written as `name`: the host's type of its
+ * guid has to be the one declared. */
+static const nmf_extern_type_t *host_type(elaboration_t *e, const nmf_extern_type_t *type,
+                                          nmf_ast_name_t name)
 {
-    const nmf_extern_type_t *type = named_type(e, v);
     const char *why = NULL;
     if (type && e->catalog && e->catalog->declared_type &&
         !e->catalog->declared_type(e->catalog->user, type, &why))
-        fail(e, v->as.port.type.name.span, "Type '%s' is not the host's type of its guid: %s",
-             v->as.port.type.name.text.data, why ? why : "it could not be read");
+        fail(e, name.span, "Type '%s' is not the host's type of its guid: %s", name.text.data,
+             why ? why : "it could not be read");
     return type;
+}
+
+/* The same, for a port that is used. */
+static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    return host_type(e, named_type(e, v), v->as.port.type.name);
+}
+
+/* ---- Operations (§3.10.18) --------------------------------------------- */
+
+/* `Type`, or `Qualifier.Type`, as written. */
+static void write_type(nmf_buffer_t *b, nmf_ast_type_ref_t type)
+{
+    if (type.qualifier.text.data) {
+        nmf_literal_write_name(b, type.qualifier.text);
+        nmf_printf(b, ".");
+    }
+    nmf_literal_write_name(b, type.name.text);
+}
+
+/* A type of an operation's function: a declared type, the host's. */
+static const nmf_extern_type_t *function_type(elaboration_t *e,
+                                              const nmf_extern_operation_t *operation,
+                                              nmf_ast_type_ref_t written)
+{
+    const nmf_extern_type_t *type = NULL;
+    if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->active->scope,
+                                  written, &type))
+        return NULL;
+    if (!type) {
+        fail(e, written.name.span,
+             "Operation '%s' names '%s', which is not a declared type; an operation's "
+             "functions name their types by their declarations",
+             operation->name, written.name.text.data);
+        return NULL;
+    }
+    return host_type(e, type, written.name);
+}
+
+/* An operation of the graph: the declaration it names, which has to be the
+ * host's operation of its guid, and the declared types of its function, for
+ * which the original has to find a function of the operation. */
+static void expand_operation(elaboration_t *e, const nmf_ast_item_t *v, nmf_text_t prefix,
+                             item_list_t *output)
+{
+    nmf_ast_type_ref_t named = v->as.operation.operation;
+    size_t number = nmf_scopes_resolve_operation(&e->blocks.scopes, e->active->scope, named);
+    if (number == NMF_NO_OPERATION) {
+        if (named.qualifier.text.data)
+            fail(e, named.name.span, "There is no operation '%s' in '%s'", named.name.text.data,
+                 named.qualifier.text.data);
+        else
+            fail(e, named.name.span, "'%s' is not a declared operation", named.name.text.data);
+        return;
+    }
+    const nmf_extern_operation_t *operation = &e->blocks.operations.items[number];
+    const char *why = NULL;
+    if (e->catalog && e->catalog->declared_operation &&
+        !e->catalog->declared_operation(e->catalog->user, operation, &why)) {
+        fail(e, named.name.span, "Operation '%s' is not the host's operation of its guid: %s",
+             operation->name, why ? why : "it could not be read");
+        return;
+    }
+    /* The result's type, then the inputs'; one not taken is None's. */
+    const nmf_ast_function_t *f = &v->as.operation.function;
+    const nmf_extern_type_t *types[3] = {NULL, NULL, NULL};
+    for (size_t i = 0; i <= f->input_count; i++) {
+        const nmf_ast_type_ref_t *written = i ? &f->inputs[i - 1] : &f->result;
+        if (!(types[i] = function_type(e, operation, *written)))
+            return;
+        if (e->st.failed)
+            return;
+        if (i && nmf_guid_equal(types[i]->guid, NMF_GUID_NONE)) {
+            fail(e, written->name.span,
+                 "An input of type None is the one a function does not take; leave it out");
+            return;
+        }
+    }
+    int finds = nmf_extern_operation_finds(operation, types[0], types[1], types[2]);
+    if (finds <= 0) {
+        if (finds < 0) {
+            nmf_static_out_of_memory(&e->st);
+            return;
+        }
+        nmf_buffer_t text = {0};
+        nmf_printf(&text, "(");
+        for (size_t i = 0; i < f->input_count; i++) {
+            nmf_printf(&text, i ? ", " : "");
+            write_type(&text, f->inputs[i]);
+        }
+        nmf_printf(&text, ") -> ");
+        write_type(&text, f->result);
+        if (text.failed)
+            nmf_static_out_of_memory(&e->st);
+        else
+            fail(e, f->span,
+                 "Operation '%s' has no function for %s: none is registered for these types, "
+                 "for the types they derive from, or for its inputs swapped",
+                 operation->name, text.data);
+        free(text.data);
+        return;
+    }
+    nmf_ast_item_t *o = clone(e, v);
+    if (!o)
+        return;
+    o->as.operation.name = scoped(e, prefix, v->as.operation.name);
+    o->as.operation.declared = operation;
+    nmf_guid_t *guids[] = {&o->as.operation.types.result, &o->as.operation.types.input1,
+                           &o->as.operation.types.input2};
+    for (size_t i = 0; i < 3; i++)
+        *guids[i] = types[i] ? types[i]->guid : NMF_GUID_NONE;
+    append(e, output, o);
 }
 
 /* The body of an instance written with one: the slots of the block it is
@@ -1351,6 +1465,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             break;
         case NMF_ITEM_NODE:
             expand_node(e, env, v, prefix, depth, output);
+            break;
+        case NMF_ITEM_OPERATION:
+            expand_operation(e, v, prefix, output);
             break;
         case NMF_ITEM_DECLARATION:
             break; /* A definition makes nothing; its instances do. */

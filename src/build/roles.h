@@ -20,7 +20,10 @@ typedef enum nmf_role_kind {
     NMF_ROLE_LOCAL,
     NMF_ROLE_SETTING,
     NMF_ROLE_TARGET,
-    NMF_ROLE_CLOCK_WAVE
+    NMF_ROLE_CLOCK_WAVE,
+    /* A parameter operation, whose three parameters are roles under it
+     * that the host makes with it (`owned`). */
+    NMF_ROLE_OPERATION
 } nmf_role_kind_t;
 
 /* How a parameter's value is kept when it is not plain bytes of its type.
@@ -48,6 +51,11 @@ typedef struct nmf_role {
     unsigned transition_limit;
     int priority;
     const nmf_prototype_t *prototype; /* Borrowed from the structure's prototypes. */
+    /* An operation's guid and the types of its function. */
+    nmf_guid_t operation;
+    nmf_operation_function_t function;
+    bool owned;  /* A parameter its owner, an operation, is made with. */
+    bool unused; /* Such an input of None's type, which no link selects. */
     /* A parameter's type and value. */
     nmf_guid_t type;
     uint8_t *bytes;

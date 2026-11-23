@@ -1,0 +1,41 @@
+// A parameter operation is an item of a graph, written with the operation
+// it is of and the types of its function. The original has to find a
+// function of the operation for them: one registered for those types, for
+// the types they derive from, or with the inputs swapped. Its parameters
+// are pin[0], pin[1] and pout[0] ("Pin 0", "Pin 1" and "Pout 0"); an input
+// the function does not take is left out.
+@[guid: guid"4E4D4607-00000001", size: 4, derives: float] extern type Share;
+@[guid: guid"4E4D4607-00000002"]
+extern operation Addition {
+    (float, float) -> float;
+    (int, int) -> int;
+}
+@[guid: guid"4E4D4607-00000003"] extern operation Opposite { (float) -> float; }
+@[guid: guid"4E4D4607-00000004"] extern operation Random { () -> float; }
+@[guid: guid"4E4D4607-00000005"] extern operation Scale { (int, float) -> float; }
+block Twice {
+    pin x: int;
+    pout y: int;
+    operation double: Addition(int, int) -> int;
+    connect x -> double.pin[0];
+    connect x -> double.pin[1];
+    connect double.pout[0] -> y;
+}
+script S on none {
+    local a: float = 1.5;
+    local b: Share = 2.0;
+    local n: int = 3;
+    pout total: float;
+    operation sum: Addition(float, Share) -> Share;
+    operation negative: Opposite(float) -> float;
+    operation pick: Random() -> float;
+    operation scaled: Scale(float, int) -> float;
+    node twice: Twice;
+    connect a -> sum.pin[0];
+    connect b -> sum.pin["Pin 1"];
+    connect a -> negative.pin[0];
+    connect negative.pout[0] -> total;
+    connect a -> scaled.pin[0];
+    connect n -> scaled.pin[1];
+    connect n -> twice.pin[0];
+}

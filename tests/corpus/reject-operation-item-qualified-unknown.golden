@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f70c2c080b8c39166e74a0403188a02838b60fba333b49444c83ac549b21689e size=266
+[format]
+status=0
+text sha256=c05d294cf3031cc46a034b2ab556b6c658d553548312e80dc2a6826129d11208 size=160
+stable=1
+faithful=1
+[analyze]
+status=3 line=3 column=20 detail=E_FLOW_STATIC 3:20: There is no operation 'Nothing' in 'O'
+[damage]
+cases=178 diagnostics sha256=fa3503b44136226a1207dc94ced8ec2c55013e697499fe7037616acdfc879377 size=17748

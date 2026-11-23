@@ -52,7 +52,7 @@ typedef struct compile_state {
     nmf_plan_t plan;
     nmo_save_options_t *save;
     bool require_schedule_preserved;
-    nmf_block_instances_t instances; /* What an anchored source may write as nodes. */
+    nmf_instances_t instances; /* What an anchored source may write as items. */
 } compile_state_t;
 static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data)
 {
@@ -331,11 +331,11 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     status = nmo_document_load_file(ctx, base_path, NULL, &state.base);
     if (status != NMO_OK)
         goto done;
-    /* The nodes an anchored source may write, found in a load of the base of
+    /* The items an anchored source may write, found in a load of the base of
      * their own. A source that does not parse is reported by the action. */
     nmf_ast_t *anchored = nmf_source_parse(source.data, source.size, NULL);
-    status = nmf_block_instances_of_file(ctx, base_path, options ? options->libraries : NULL,
-                                         anchored, &state.instances, report);
+    status = nmf_instances_of_file(ctx, base_path, options ? options->libraries : NULL,
+                                   anchored, &state.instances, report);
     nmf_ast_destroy(anchored);
     if (status != NMO_OK)
         goto done;
@@ -397,7 +397,7 @@ done:
     nmf_libnmo_snapshot_destroy(state.before);
     nmf_file_stage_dispose(&saved);
     nmo_document_destroy(state.base);
-    nmf_block_instances_dispose(&state.instances);
+    nmf_instances_dispose(&state.instances);
     nmf_plan_dispose(&state.plan);
     if (stage)
         (void)nmo_platform_remove(stage);

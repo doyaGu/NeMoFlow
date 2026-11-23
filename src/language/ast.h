@@ -1,6 +1,7 @@
 #ifndef NMF_LANGUAGE_AST_H
 #define NMF_LANGUAGE_AST_H
 
+#include "../../include/nmf/host.h"
 #include "../../include/nmf/syntax.h"
 #include "../model/arena.h"
 #include "../model/diagnostic.h"
@@ -29,6 +30,15 @@ typedef struct nmf_ast_type_ref {
     nmf_ast_name_t qualifier; /* Empty for none. */
     nmf_ast_name_t name;
 } nmf_ast_type_ref_t;
+
+/* A function of an operation (§3.10.18), as the original registers one:
+ * the types of its inputs, none, one or two, and of its result. */
+typedef struct nmf_ast_function {
+    nmf_ast_type_ref_t inputs[2];
+    size_t input_count;
+    nmf_ast_type_ref_t result;
+    nmf_span_t span;
+} nmf_ast_function_t;
 
 /* ---- Literal values ---------------------------------------------------- */
 
@@ -280,6 +290,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_EXTERN_OBJECT,
     NMF_ITEM_EXTERN_ARRAY,
     NMF_ITEM_DECLARATION, /* A block or a type declared in place: `definition`. */
+    NMF_ITEM_OPERATION,   /* operation name: Op(T, T) -> R; */
     /* Elaborated trees only: a generator of an overlay was expanded here, so
      * its instances are compared as one set even when the set is empty. */
     NMF_ITEM_GENERATED,
@@ -388,6 +399,17 @@ struct nmf_ast_item {
          * declaration is not part of the graph it is written in; only the
          * instances of a block are. */
         const struct nmf_ast_root *definition;
+        /* OPERATION: a parameter operation of the graph (§3.10.18), the
+         * operation it is of and the types of its function. */
+        struct {
+            nmf_ast_name_t name;
+            nmf_ast_type_ref_t operation; /* `Name` or `Alias.Name`. */
+            nmf_ast_function_t function;
+            /* Elaborated trees: the declaration, and the types' guids, an
+             * input the function does not take being None's. */
+            const struct nmf_extern_operation *declared;
+            nmf_operation_function_t types;
+        } operation;
     } as;
 };
 
@@ -403,14 +425,22 @@ typedef struct nmf_ast_parameter {
     nmf_ast_expr_t *fallback; /* Optional default. */
 } nmf_ast_parameter_t;
 
-/* An item of an anchored script: a raw record of one object, or a node that
+/* An item of an anchored script: a raw record of one object; a node that
  * stands for every object of an inline instance of a block with identity
- * (§3.10.14 B4), named by its graph's name. */
+ * (§3.10.14 B4), named by its graph's name; an operation that stands for a
+ * parameter operation and its three parameters (§3.10.18), named by the
+ * record its object's file id would have; or a connection that says what an
+ * input of such an operation reads. */
 typedef struct nmf_ast_record {
-    nmf_ast_name_t object; /* self, behavior, io, parameter, operation, link or node */
+    /* raw: self, behavior, io, parameter, operation or link; else node,
+     * operation or connect */
+    nmf_ast_name_t object;
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */
     nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
+    /* An operation's or a connection's, written as in a graph; NULL for
+     * the others. */
+    nmf_ast_item_t *item;
 } nmf_ast_record_t;
 
 /* A member of a type: of an enum or flags, a name and its integer; of a
@@ -420,15 +450,6 @@ typedef struct nmf_ast_member {
     nmf_ast_value_t *value;  /* ENUM, FLAGS */
     nmf_ast_type_ref_t type; /* STRUCT */
 } nmf_ast_member_t;
-
-/* A function of an operation (§3.10.18), as the original registers one:
- * the types of its inputs, none, one or two, and of its result. */
-typedef struct nmf_ast_function {
-    nmf_ast_type_ref_t inputs[2];
-    size_t input_count;
-    nmf_ast_type_ref_t result;
-    nmf_span_t span;
-} nmf_ast_function_t;
 
 /* What the body of an extern type says it is (§3.10.13). */
 typedef enum nmf_type_body {

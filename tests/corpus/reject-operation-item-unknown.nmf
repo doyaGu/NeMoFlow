@@ -1,0 +1,3 @@
+script S on none {
+    operation x: Nothing(float) -> float;
+}

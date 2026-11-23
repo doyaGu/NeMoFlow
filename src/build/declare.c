@@ -161,7 +161,7 @@ static int selected(const nmf_structure_t *s, int parent, unsigned kinds,
     int found = -1;
     size_t ordinal = 0;
     for (int i = s->roles[parent].first_child; i >= 0; i = s->roles[i].next_sibling) {
-        if (!(kinds >> s->roles[i].kind & 1u))
+        if (!(kinds >> s->roles[i].kind & 1u) || s->roles[i].unused)
             continue;
         if (selects(index, ordinal++, s->roles[i].name)) {
             if (found >= 0)
@@ -253,7 +253,7 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
         if (!ref.lane && (p->kind == NMF_ROLE_LOCAL || p->kind == NMF_ROLE_SETTING ||
                           p->kind == NMF_ROLE_PIN || p->kind == NMF_ROLE_POUT))
             at = i;
-        if (ref.lane && behavior_kind(p->kind)) {
+        if (ref.lane && (behavior_kind(p->kind) || p->kind == NMF_ROLE_OPERATION)) {
             int k = eq(ref.lane, "pin")      ? NMF_ROLE_PIN
                     : eq(ref.lane, "pout")   ? NMF_ROLE_POUT
                     : eq(ref.lane, "local")  ? NMF_ROLE_LOCAL
@@ -495,6 +495,46 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                : fail(c->d, "exact native body omits catalog ports or storage");
 }
 
+/* ---- Parameter operations ----------------------------------------------- */
+
+/* An operation of a graph, and the parameters the host makes with it in the
+ * original's order and with its names: two inputs and the output, of the
+ * types of its function. An input the function does not take is of None's
+ * type, and no link selects it. */
+static int operation(declaring_t *c, int owner, const nmf_ast_item_t *v, const char *name)
+{
+    nmf_structure_t *s = c->s;
+    if (!v->as.operation.declared) {
+        fail(c->d, "an operation without its declaration");
+        return -1;
+    }
+    nmf_extern_operation_info_t info;
+    nmf_extern_operation_describe(v->as.operation.declared, &info);
+    nmf_buffer_t b = {0};
+    nmf_printf(&b, "%s/operation:%zu:%s/%08x-%08x", s->roles[owner].key, strlen(name), name,
+               info.guid.d1, info.guid.d2);
+    int at = keyed(c, &b, NMF_ROLE_OPERATION, name, owner, -1, -1);
+    if (at < 0)
+        return -1;
+    const nmf_operation_function_t *f = &v->as.operation.types;
+    s->roles[at].operation = info.guid;
+    s->roles[at].function = *f;
+    const nmf_guid_t types[] = {f->input1, f->input2, f->result};
+    static const char *const names[] = {"Pin 0", "Pin 1", "Pout 0"};
+    for (size_t i = 0; i < 3; i++) {
+        nmf_buffer_t key = {0};
+        nmf_printf(&key, "%s/%s[%zu]/%08x-%08x", s->roles[at].key, i < 2 ? "pin" : "pout",
+                   i < 2 ? i : 0, types[i].d1, types[i].d2);
+        int port = keyed(c, &key, i < 2 ? NMF_ROLE_PIN : NMF_ROLE_POUT, names[i], at, -1, -1);
+        if (port < 0)
+            return -1;
+        s->roles[port].type = types[i];
+        s->roles[port].owned = true;
+        s->roles[port].unused = i < 2 && nmf_guid_equal(types[i], NMF_GUID_NONE);
+    }
+    return at;
+}
+
 /* ---- Pulses ------------------------------------------------------------- */
 
 static int endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr_t *v, bool from)
@@ -605,6 +645,8 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
         } else if (v->kind == NMF_ITEM_CLOCK_WAVE && s->roles[owner].native_rtl &&
                    s->protocol >= NMF_NATIVE_FRAME_LEDGER) {
             at = named_role(c, owner, "clock_wave", name, NMF_ROLE_CLOCK_WAVE);
+        } else if (v->kind == NMF_ITEM_OPERATION && !native_kind(s->roles[owner].kind)) {
+            at = operation(c, owner, v, name);
         } else if (v->kind == NMF_ITEM_PORT) {
             nmf_status_t status = parameter(c, owner, v, reached);
             if (status != NMF_OK)

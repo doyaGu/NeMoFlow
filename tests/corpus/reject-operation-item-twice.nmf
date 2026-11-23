@@ -1,0 +1,5 @@
+import operations as O;
+script S on none {
+    local x: float = 1.0;
+    operation x: O."Square Root"(float) -> float;
+}

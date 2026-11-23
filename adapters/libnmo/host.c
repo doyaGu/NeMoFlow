@@ -10,6 +10,7 @@
 #include "object/nmo_context.h"
 #include "object/nmo_manager_guids.h"
 #include "object/nmo_object_edit.h"
+#include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "runtime/nmo_workspace.h"
 #include "type/nmo_type_query.h"
 #include "type/nmo_type_system.h"
@@ -449,6 +450,33 @@ static int message(void *user, const char *name, uint32_t *index)
     return NMO_OK;
 }
 
+/* An operation the editor makes with its three parameters, of the types
+ * given, as CKBehavior::CreateParameterOperation does. */
+static int make_operation(void *user, nmf_object_t graph, nmf_guid_t operation,
+                          const nmf_operation_function_t *f, nmf_object_t *out,
+                          nmf_object_t parameters[3])
+{
+    nmo_script_edit_tx_t *tx = user;
+    uint32_t id = 0;
+    nmo_status_t status = nmo_script_edit_add_operation_ex(
+        tx, (uint32_t)graph, guid(operation), guid(f->result), guid(f->input1), guid(f->input2), 0,
+        0, 0, &id);
+    *out = id;
+    if (status != NMO_OK)
+        return status;
+    nmo_object_repository_t *repo =
+        nmo_document_get_repository(nmo_workspace_get_document(nmo_script_edit_workspace(tx)));
+    nmo_object_t *o = nmo_object_repository_find_by_id(repo, id);
+    const nmo_parameteroperation_state_t *state =
+        o && o->class_id == NMO_CID_PARAMETEROPERATION ? o->state : NULL;
+    if (!state)
+        return NMO_ERR_INVALID_STATE;
+    parameters[0] = nmo_parameteroperation_in1_id(state);
+    parameters[1] = nmo_parameteroperation_in2_id(state);
+    parameters[2] = nmo_parameteroperation_out_id(state);
+    return NMO_OK;
+}
+
 nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
 {
     return (nmf_builder_t){.size = sizeof(nmf_builder_t),
@@ -462,5 +490,6 @@ nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
                            .unlink = unlink_,
                            .connect = connect,
                            .object = object,
-                           .message = message};
+                           .message = message,
+                           .operation = make_operation};
 }

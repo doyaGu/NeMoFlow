@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=af7c663b6195da979a007010faf50acdc36f495da177d8354904730285c947db size=193
+[format]
+status=0
+text sha256=8830e4427f1dd8b7deaaad91e087951b63ad0be1a14bac7bb5d71ac45465b054 size=134
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: 'Nothing' is not a declared operation
+[damage]
+cases=126 diagnostics sha256=f09ab03d1fd4278823f9de25c438779fda80031842db65e205bdefed5f9164cd size=11823

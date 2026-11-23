@@ -196,6 +196,7 @@ bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_GENERATE:
     case NMF_ITEM_CONNECT:
+    case NMF_ITEM_OPERATION:
         return true;
     default:
         return false;
@@ -1842,6 +1843,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         return;
     }
     case NMF_ITEM_GRAPH:
+    case NMF_ITEM_OPERATION:
         sibling(c, v);
         return;
     case NMF_ITEM_CONNECT:

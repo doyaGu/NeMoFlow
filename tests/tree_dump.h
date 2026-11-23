@@ -338,6 +338,21 @@ static json_t *items(tree_t *t, nmf_ast_items_t list);
 
 static json_t *root(tree_t *t, const nmf_ast_root_t *r);
 
+/* A function of an operation: its inputs' types and its result's. */
+static json_t *function(tree_t *t, const nmf_ast_function_t *f)
+{
+    json_t *entry = object(t), *inputs = array(t), *result = object(t);
+    for (size_t j = 0; j < f->input_count; j++) {
+        json_t *input = object(t);
+        put_type_ref(t, input, f->inputs[j]);
+        append(t, inputs, input);
+    }
+    put_type_ref(t, result, f->result);
+    put(t, entry, "inputs", inputs);
+    put(t, entry, "result", result);
+    return entry;
+}
+
 static json_t *item(tree_t *t, const nmf_ast_item_t *v)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -445,6 +460,15 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             put(t, o, "native_priority", checked(t, yyjson_mut_uint(t->doc, v->as.node.priority)));
         put_kind(t, o, "node");
         break;
+    case NMF_ITEM_OPERATION: {
+        json_t *operation = object(t);
+        put_name(t, o, "name", v->as.operation.name);
+        put_type_ref(t, operation, v->as.operation.operation);
+        put(t, o, "operation", operation);
+        put(t, o, "function", function(t, &v->as.operation.function));
+        put_kind(t, o, "operation");
+        break;
+    }
     case NMF_ITEM_GENERATED:
         put_name(t, o, "name", v->as.generated);
         put_kind(t, o, "generate_scope");
@@ -533,7 +557,9 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             json_t *entry = object(t);
             put_name(t, entry, "kind", record->object);
             put_name(t, entry, "symbol", record->symbol);
-            if (record->data)
+            if (record->item)
+                put(t, entry, "item", item(t, record->item));
+            else if (record->data)
                 put(t, entry, "data", value(t, record->data));
             else
                 put_type(t, entry, record->type);
@@ -585,19 +611,8 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
     }
     case NMF_ROOT_OPERATION: {
         json_t *functions = array(t);
-        for (size_t i = 0; i < r->as.operation.function_count; i++) {
-            const nmf_ast_function_t *f = &r->as.operation.functions[i];
-            json_t *entry = object(t), *inputs = array(t), *result = object(t);
-            for (size_t j = 0; j < f->input_count; j++) {
-                json_t *input = object(t);
-                put_type_ref(t, input, f->inputs[j]);
-                append(t, inputs, input);
-            }
-            put_type_ref(t, result, f->result);
-            put(t, entry, "inputs", inputs);
-            put(t, entry, "result", result);
-            append(t, functions, entry);
-        }
+        for (size_t i = 0; i < r->as.operation.function_count; i++)
+            append(t, functions, function(t, &r->as.operation.functions[i]));
         put_kind(t, o, "extern_operation");
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);

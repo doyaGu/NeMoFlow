@@ -2,7 +2,8 @@
  * roles and roles become calls of the host's builder. With "declared", the
  * host's catalog is the program that declares its blocks.
  *
- *   structure_test roles|refusals|behaviors|regions|scale|script|catalog [declared] */
+ *   structure_test roles|refusals|behaviors|regions|scale|script|catalog|operations
+ *   [declared] */
 #include "../src/build/structure.h"
 #include "../src/build/ports.h"
 #include "../src/build/values.h"
@@ -1412,6 +1413,71 @@ static void test_catalog(void)
     fake_host_release(&host);
 }
 
+/* Parameter operations (§3.10.18): each is made with its three parameters,
+ * an input it does not take being None's, and its inputs and output are
+ * linked like any parameters. */
+static void test_operations(void)
+{
+    static const char source[] =
+        "import operations as O;\n"
+        "script Ops on none {\n"
+        " local a: time = 1.5s; local b: float = 2.0; pout total: float;\n"
+        " operation sum: O.Addition(time, float) -> time;\n"
+        " operation root: O.\"Square Root\"(float) -> float;\n"
+        " operation mouse: O.\"Get Mouse X\"() -> int;\n"
+        " connect a -> sum.pin[0]; connect b -> sum.pin[\"Pin 1\"];\n"
+        " connect b -> root.pin[0]; connect root.pout[0] -> total;\n"
+        "}\n";
+    static const char expected[] =
+        "graph #1 in #0 \"Ops\"\n"
+        "parameter #2 of #1 local 54b4422b-730f0f4f \"a\"\n"
+        "store #2 bytes 0080bb44\n"
+        "parameter #3 of #1 local 47884c3f-432c2c20 \"b\"\n"
+        "store #3 bytes 00000040\n"
+        "parameter #4 of #1 out 47884c3f-432c2c20 \"total\"\n"
+        "store #4 bytes 00000000\n"
+        "operation #5 in #1 33cc6b49-3589282b (#6 54b4422b-730f0f4f, #7 47884c3f-432c2c20) -> "
+        "#8 54b4422b-730f0f4f\n"
+        "operation #9 in #1 5af143aa-24751d48 (#10 47884c3f-432c2c20, #11 1cb10760-419f50c5) -> "
+        "#12 47884c3f-432c2c20\n"
+        "operation #13 in #1 53c51abe-0eba68de (#14 1cb10760-419f50c5, #15 1cb10760-419f50c5) -> "
+        "#16 5a5716fd-44e276d7\n"
+        "connect #2 -> #6\n"
+        "connect #3 -> #7\n"
+        "connect #3 -> #10\n"
+        "connect #12 -> #4\n";
+    fake_host_t host = {0};
+    nmf_script_t out;
+    nmf_diagnostic_t d;
+    const nmf_source_t sources[] = {{"main.nmf", source, sizeof(source) - 1}};
+    CHECK(script(&host, sources, 1, NULL, NULL, &out, &d) == NMF_OK);
+    if (!host.log.data || strcmp(host.log.data, expected))
+        fprintf(stderr, "%s\n%s\n", d.detail, host.log.data ? host.log.data : "");
+    CHECK(host.log.data && !strcmp(host.log.data, expected));
+    /* Four objects for each operation. */
+    CHECK(out.objects == 4 + 3 * 4 && out.graph == 1);
+    fake_host_release(&host);
+
+    /* An input left out cannot be linked to. */
+    static const char unlinked[] = "import operations as O;\n"
+                                   "script Ops on none {\n"
+                                   " local b: float = 2.0;\n"
+                                   " operation root: O.\"Square Root\"(float) -> float;\n"
+                                   " connect b -> root.pin[1];\n"
+                                   "}\n";
+    const nmf_source_t one[] = {{"main.nmf", unlinked, sizeof(unlinked) - 1}};
+    CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(d.detail, "unbound/ambiguous data endpoint"));
+    fake_host_release(&host);
+
+    /* A host built before operations cannot build one. */
+    nmf_builder_t older = fake_builder(&host);
+    older.size = offsetof(nmf_builder_t, operation);
+    CHECK(script(&host, sources, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(d.detail, "cannot build parameter operations") && !host.log.size);
+    fake_host_release(&host);
+}
+
 int main(int argc, char **argv)
 {
     static const struct {
@@ -1420,7 +1486,7 @@ int main(int argc, char **argv)
     } suites[] = {{"roles", test_roles},     {"refusals", test_refusals},
                   {"behaviors", test_behaviors}, {"regions", test_regions},
                   {"scale", test_scale},     {"script", test_script},
-                  {"catalog", test_catalog}};
+                  {"catalog", test_catalog}, {"operations", test_operations}};
     fake_declared = argc == 3 && !strcmp(argv[2], "declared");
     for (size_t i = 0; (argc == 2 || fake_declared) && i < sizeof(suites) / sizeof(*suites); i++)
         if (!strcmp(argv[1], suites[i].name)) {
@@ -1428,7 +1494,7 @@ int main(int argc, char **argv)
             return failures ? EXIT_FAILURE : EXIT_SUCCESS;
         }
     fprintf(stderr,
-            "usage: structure_test roles|refusals|behaviors|regions|scale|script|catalog "
-            "[declared]\n");
+            "usage: structure_test roles|refusals|behaviors|regions|scale|script|catalog|"
+            "operations [declared]\n");
     return EXIT_FAILURE;
 }

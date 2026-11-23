@@ -1186,6 +1186,53 @@ static bool slot_kind(const parser_t *p, nmf_port_kind_t *lane, bool *pulse)
     return false;
 }
 
+/* (Type, Type) -> Type: the types of a function of an operation, its inputs
+ * (at most two) and its result. */
+static nmf_ast_function_t function(parser_t *p)
+{
+    nmf_ast_function_t f = {0};
+    size_t begin = p->lex.span.begin;
+    need(p, '(');
+    while (!p->failed && p->lex.kind != ')') {
+        if (f.input_count == 2) {
+            fail(p, "A function has at most two inputs");
+            break;
+        }
+        if (!qualified_type(p, &f.inputs[f.input_count++]) || !take(p, ','))
+            break;
+    }
+    need(p, ')');
+    need(p, '-');
+    need(p, '>');
+    qualified_type(p, &f.result);
+    f.span = span_from(p, begin);
+    return f;
+}
+
+/* from -> to; after `connect`. */
+static void connection(parser_t *p, nmf_ast_item_t *item)
+{
+    item->kind = NMF_ITEM_CONNECT;
+    item->as.connect.from = selector(p, 0);
+    need(p, '-');
+    need(p, '>');
+    item->as.connect.to = selector(p, 0);
+    need(p, ';');
+}
+
+/* name: Op(Type, Type) -> Type, a parameter operation and the types of its
+ * function; the caller takes what follows. */
+static void operation_item(parser_t *p, nmf_ast_item_t *item)
+{
+    item->kind = NMF_ITEM_OPERATION;
+    structural_name(p, &item->as.operation.name);
+    need(p, ':');
+    if (!p->failed)
+        qualified_type(p, &item->as.operation.operation);
+    if (!p->failed)
+        item->as.operation.function = function(p);
+}
+
 /* The fields of `lifecycle(start: ..., stop: ...)`, each once, in either order. */
 static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
 {
@@ -1362,16 +1409,14 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             }
             need(p, ';');
         } else if (word(p, "connect")) {
-            item.kind = NMF_ITEM_CONNECT;
-            item.as.connect.from = selector(p, 0);
-            need(p, '-');
-            need(p, '>');
-            item.as.connect.to = selector(p, 0);
-            need(p, ';');
+            connection(p, &item);
         } else if (word(p, "graph")) {
             item.kind = NMF_ITEM_GRAPH;
             structural_name(p, &item.as.graph.name);
             item.as.graph.items = items(p, depth + 1);
+        } else if (word(p, "operation")) {
+            operation_item(p, &item);
+            need(p, ';');
         } else if (word(p, "node")) {
             item.kind = NMF_ITEM_NODE;
             structural_name(p, &item.as.node.name);
@@ -1569,8 +1614,10 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
 }
 
 /* The items of an anchored script: raw records, `raw kind symbol = { ... };`,
- * and nodes that stand for instances of blocks with identity,
- * `node name: Alias.Block;`. */
+ * nodes that stand for instances of blocks with identity,
+ * `node name: Alias.Block;`, operations that stand for parameter operations,
+ * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
+ * read, `connect o_5 -> o_7.pin[0];`. */
 static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1581,6 +1628,28 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
+        if (at_word(p, "operation") || at_word(p, "connect")) {
+            bool operation = at_word(p, "operation");
+            record.object = word_name(p);
+            record.item = allocate(p, sizeof(*record.item));
+            if (!record.item)
+                return false;
+            size_t begin = p->lex.span.begin;
+            if (operation) {
+                operation_item(p, record.item);
+                need(p, ';');
+                record.symbol = record.item->as.operation.name;
+            } else
+                connection(p, record.item);
+            record.item->span = span_from(p, begin);
+            if (p->failed)
+                return false;
+            for (size_t i = 0; operation && i < list.count; i++)
+                if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
+                    fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
+            PUSH(p, list, record);
+            continue;
+        }
         if (at_word(p, "node")) {
             record.object = word_name(p);
             if (!structural_name(p, &record.symbol) || !need(p, ':'))
@@ -1796,23 +1865,8 @@ static bool operation_declaration(parser_t *p, nmf_ast_root_t *root)
     } list = {0};
     need(p, '{');
     while (!p->failed && p->lex.kind != '}') {
-        nmf_ast_function_t f = {0};
-        size_t begin = p->lex.span.begin;
-        need(p, '(');
-        while (!p->failed && p->lex.kind != ')') {
-            if (f.input_count == 2) {
-                fail(p, "A function has at most two inputs");
-                break;
-            }
-            if (!qualified_type(p, &f.inputs[f.input_count++]) || !take(p, ','))
-                break;
-        }
-        need(p, ')');
-        need(p, '-');
-        need(p, '>');
-        qualified_type(p, &f.result);
+        nmf_ast_function_t f = function(p);
         need(p, ';');
-        f.span = span_from(p, begin);
         if (p->failed)
             break;
         PUSH(p, list, f);

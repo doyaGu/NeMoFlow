@@ -373,11 +373,10 @@ static int by_file_id(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-/* The blocks with identity the imports declare. */
-static nmo_status_t library_blocks(const nmf_libraries_t *libraries,
-                                   const nmf_library_import_t *imports, size_t import_count,
-                                   nmf_program_t **program, block_entry_t **out, size_t *count,
-                                   nmf_report_t *r)
+/* The program a source that only imports these libraries is. */
+static nmo_status_t imports_program(const nmf_libraries_t *libraries,
+                                    const nmf_library_import_t *imports, size_t import_count,
+                                    nmf_program_t **program, nmf_report_t *r)
 {
     nmf_buffer_t text = {0};
     for (size_t i = 0; i < import_count; i++)
@@ -388,16 +387,22 @@ static nmo_status_t library_blocks(const nmf_libraries_t *libraries,
     nmf_diagnostic_t d = {0};
     nmf_status_t analyzed = nmf_program_analyze(&source, 1, libraries, program, &d);
     free(text.data);
-    if (analyzed != NMF_OK)
-        return nmf_core_status(r, analyzed, &d);
-    size_t n = nmf_program_block_count(*program);
+    return analyzed == NMF_OK ? NMO_OK : nmf_core_status(r, analyzed, &d);
+}
+
+/* The blocks with identity the imports declare. */
+static nmo_status_t library_blocks(const nmf_program_t *program,
+                                   const nmf_library_import_t *imports, size_t import_count,
+                                   block_entry_t **out, size_t *count)
+{
+    size_t n = nmf_program_block_count(program);
     *out = calloc(n + 1, sizeof(**out));
     if (!*out)
         return NMO_ERR_NOMEM;
     *count = 0;
     for (size_t i = 0; i < n; i++) {
         nmf_block_info_t info;
-        nmf_block_describe(nmf_program_block(*program, i), &info);
+        nmf_block_describe(nmf_program_block(program, i), &info);
         for (size_t j = 0; info.identity && !info.external && j < import_count; j++)
             if (info.path && !strcmp(info.path, imports[j].name))
                 (*out)[(*count)++] =
@@ -453,11 +458,11 @@ static size_t owners(nmo_object_repository_t *repo, const nmo_object_id_t *ids,
     return depth;
 }
 
-nmo_status_t nmf_block_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libraries,
-                                      const nmf_library_import_t *imports, size_t import_count,
-                                      nmf_block_instances_t *out, nmf_report_t *r)
+nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+                                const nmf_library_import_t *imports, size_t import_count,
+                                nmf_instances_t *out, nmf_report_t *r)
 {
-    *out = (nmf_block_instances_t){0};
+    *out = (nmf_instances_t){0};
     if (!import_count)
         return NMO_OK;
     nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
@@ -488,12 +493,11 @@ nmo_status_t nmf_block_instances_find(nmo_workspace_t *w, const nmf_libraries_t 
     nmf_program_t *program = NULL;
     block_entry_t *blocks = NULL;
     size_t block_count = 0;
-    nmo_status_t status =
-        candidates ? library_blocks(libraries, imports, import_count, &program, &blocks,
-                                    &block_count, r)
-                   : NMO_OK;
-    out->items = candidates && status == NMO_OK ? calloc(candidates, sizeof(*out->items)) : NULL;
-    if (candidates && status == NMO_OK && !out->items)
+    nmo_status_t status = imports_program(libraries, imports, import_count, &program, r);
+    if (status == NMO_OK && candidates)
+        status = library_blocks(program, imports, import_count, &blocks, &block_count);
+    out->blocks = candidates && status == NMO_OK ? calloc(candidates, sizeof(*out->blocks)) : NULL;
+    if (candidates && status == NMO_OK && !out->blocks)
         status = NMO_ERR_NOMEM;
     for (size_t i = 0; candidates && status == NMO_OK && i < count; i++) {
         nmo_object_t *graph = object(repo, ids[i]);
@@ -522,46 +526,51 @@ nmo_status_t nmf_block_instances_find(nmo_workspace_t *w, const nmf_libraries_t 
         found.library = copy(block->import->name);
         found.alias = copy(block->import->alias);
         found.block = copy(block->name);
-        out->items[out->count++] = found;
+        out->blocks[out->block_count++] = found;
         if (!found.name || !found.library || !found.alias || !found.block)
             status = NMO_ERR_NOMEM;
     }
     free(blocks);
-    nmf_program_destroy(program);
     free(parent);
     free(ids);
     if (status != NMO_OK) {
-        nmf_block_instances_dispose(out);
+        nmf_program_destroy(program);
+        nmf_instances_dispose(out);
         return status;
     }
     /* An instance inside another is written by the outer one's node. */
-    bool *inside = calloc(out->count + 1, sizeof(*inside));
+    bool *inside = calloc(out->block_count + 1, sizeof(*inside));
     if (!inside) {
-        nmf_block_instances_dispose(out);
+        nmf_instances_dispose(out);
         return NMO_ERR_NOMEM;
     }
-    for (size_t i = 0; i < out->count; i++)
-        for (size_t j = 0; !inside[i] && j < out->count; j++)
-            inside[i] = j != i && bsearch(&out->items[i].graph, out->items[j].members,
-                                          out->items[j].member_count, sizeof(uint32_t),
+    for (size_t i = 0; i < out->block_count; i++)
+        for (size_t j = 0; !inside[i] && j < out->block_count; j++)
+            inside[i] = j != i && bsearch(&out->blocks[i].graph, out->blocks[j].members,
+                                          out->blocks[j].member_count, sizeof(uint32_t),
                                           by_file_id);
     size_t kept = 0;
-    for (size_t i = 0; i < out->count; i++) {
+    for (size_t i = 0; i < out->block_count; i++) {
         if (inside[i])
-            instance_dispose(&out->items[i]);
+            instance_dispose(&out->blocks[i]);
         else
-            out->items[kept++] = out->items[i];
+            out->blocks[kept++] = out->blocks[i];
     }
-    out->count = kept;
+    out->block_count = kept;
     free(inside);
-    return NMO_OK;
+    /* The operations, whose inputs may read what the instances hold. */
+    status = nmf_operation_instances_find(w, program, imports, import_count, out);
+    nmf_program_destroy(program);
+    if (status != NMO_OK)
+        nmf_instances_dispose(out);
+    return status;
 }
 
-nmo_status_t nmf_block_instances_of_source(nmo_workspace_t *w, const nmf_libraries_t *libraries,
-                                           const nmf_ast_t *source, nmf_block_instances_t *out,
-                                           nmf_report_t *r)
+nmo_status_t nmf_instances_of_source(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+                                     const nmf_ast_t *source, nmf_instances_t *out,
+                                     nmf_report_t *r)
 {
-    *out = (nmf_block_instances_t){0};
+    *out = (nmf_instances_t){0};
     size_t count = 0;
     for (size_t i = 0; source && i < source->root_count; i++)
         count += source->roots[i]->kind == NMF_ROOT_IMPORT && source->roots[i]->as.import.library;
@@ -577,16 +586,16 @@ nmo_status_t nmf_block_instances_of_source(nmo_workspace_t *w, const nmf_librari
             imports[count++] = (nmf_library_import_t){root->as.import.path.data,
                                                       root->name.text.data};
     }
-    nmo_status_t status = nmf_block_instances_find(w, libraries, imports, count, out, r);
+    nmo_status_t status = nmf_instances_find(w, libraries, imports, count, out, r);
     free(imports);
     return status;
 }
 
-nmo_status_t nmf_block_instances_of_file(nmo_context_t *ctx, const char *path,
-                                         const nmf_libraries_t *libraries, const nmf_ast_t *source,
-                                         nmf_block_instances_t *out, nmf_report_t *r)
+nmo_status_t nmf_instances_of_file(nmo_context_t *ctx, const char *path,
+                                   const nmf_libraries_t *libraries, const nmf_ast_t *source,
+                                   nmf_instances_t *out, nmf_report_t *r)
 {
-    *out = (nmf_block_instances_t){0};
+    *out = (nmf_instances_t){0};
     bool imports = false;
     for (size_t i = 0; source && i < source->root_count; i++)
         imports |= source->roots[i]->kind == NMF_ROOT_IMPORT && source->roots[i]->as.import.library;
@@ -598,27 +607,31 @@ nmo_status_t nmf_block_instances_of_file(nmo_context_t *ctx, const char *path,
     if (status == NMO_OK)
         status = nmo_workspace_create(ctx, doc, &w);
     if (status == NMO_OK)
-        status = nmf_block_instances_of_source(w, libraries, source, out, r);
+        status = nmf_instances_of_source(w, libraries, source, out, r);
     nmo_workspace_destroy(w);
     nmo_document_destroy(doc);
     return status;
 }
 
-const nmf_block_instance_t *nmf_block_instances_owner(const nmf_block_instances_t *instances,
-                                                      uint32_t file_id)
+const nmf_block_instance_t *nmf_instances_owner(const nmf_instances_t *instances,
+                                                uint32_t file_id)
 {
-    for (size_t i = 0; instances && i < instances->count; i++) {
-        const nmf_block_instance_t *it = &instances->items[i];
+    for (size_t i = 0; instances && i < instances->block_count; i++) {
+        const nmf_block_instance_t *it = &instances->blocks[i];
         if (bsearch(&file_id, it->members, it->member_count, sizeof(*it->members), by_file_id))
             return it;
     }
     return NULL;
 }
 
-void nmf_block_instances_dispose(nmf_block_instances_t *instances)
+void nmf_instances_dispose(nmf_instances_t *instances)
 {
-    for (size_t i = 0; i < instances->count; i++)
-        instance_dispose(&instances->items[i]);
-    free(instances->items);
-    *instances = (nmf_block_instances_t){0};
+    for (size_t i = 0; i < instances->block_count; i++)
+        instance_dispose(&instances->blocks[i]);
+    for (size_t i = 0; i < instances->operation_count; i++)
+        nmf_operation_instance_dispose(&instances->operations[i]);
+    free(instances->blocks);
+    free(instances->operations);
+    free(instances->members);
+    *instances = (nmf_instances_t){0};
 }

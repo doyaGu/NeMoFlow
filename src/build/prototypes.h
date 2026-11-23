@@ -62,6 +62,9 @@ bool nmf_type_member(const nmf_catalog_t *, nmf_guid_t type, size_t index, nmf_t
 /* The operation of a guid in a catalog: its name, and in `functions` how
  * many functions it has; NULL for none, or for a host without the calls. */
 const char *nmf_catalog_operation(const nmf_catalog_t *, nmf_guid_t guid, size_t *functions);
+/* Whether a catalog lists its operations: one built against a header that
+ * has the two calls, and gives both. */
+bool nmf_catalog_lists_operations(const nmf_catalog_t *);
 /* A function of an operation, in the host's order; false past the last. */
 bool nmf_catalog_operation_function(const nmf_catalog_t *, nmf_guid_t guid, size_t index,
                                     nmf_operation_function_t *out);

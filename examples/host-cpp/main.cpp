@@ -187,6 +187,16 @@ int message(void *user, const char *name, uint32_t *index)
     return 0;
 }
 
+int operation(void *user, nmf_object_t graph, nmf_guid_t, const nmf_operation_function_t *,
+              nmf_object_t *out, nmf_object_t parameters[3])
+{
+    *out = ++log_of(user).made;
+    for (int i = 0; i < 3; i++)
+        parameters[i] = ++log_of(user).made;
+    log_of(user).text << "operation #" << *out << " in #" << graph << "\n";
+    return 0;
+}
+
 // ---- Using it ------------------------------------------------------------------
 
 bool read(const char *path, std::string &text)
@@ -272,7 +282,7 @@ int main(int argc, char **argv)
                              lookup,         member,     nullptr,    nullptr};
     Log log;
     nmf_builder_t builder = {sizeof builder, &log, graph, node, pulse, parameter, store,
-                             link, unlink, connect, object, message};
+                             link, unlink, connect, object, message, operation};
     const nmf_host_t host = {sizeof host, &catalog, nullptr, &builder};
     nmf_script_t script;
     status = nmf_build_script(&source, 1, libraries, &host, nullptr, &script, &d);

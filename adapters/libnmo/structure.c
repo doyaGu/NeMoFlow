@@ -17,6 +17,7 @@
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"
+#include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_statesave_ids.h"
@@ -567,7 +568,7 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
 }
 static const char *kinds[] = {"graph", "nop",     "input",           "output",
                               "link",  "native",  "parameter_input", "parameter_output",
-                              "local", "setting", "target", "clock_wave"};
+                              "local", "setting", "target", "clock_wave", "operation"};
 yyjson_mut_val *nmf_structure_roles_write(yyjson_mut_doc *doc, const nmf_region_item_t *v)
 {
     yyjson_mut_val *roles = yyjson_mut_arr(doc);
@@ -685,6 +686,7 @@ static bool lane_manifest(const nmo_array_t *a, const nmf_structure_t *s, int pa
         1u << NMF_ROLE_PIN,
         1u << NMF_ROLE_POUT,
         1u << NMF_ROLE_LOCAL | 1u << NMF_ROLE_SETTING,
+        1u << NMF_ROLE_OPERATION,
     };
     role_member_t *list;
     size_t count;
@@ -699,6 +701,30 @@ static bool lane_manifest(const nmo_array_t *a, const nmf_structure_t *s, int pa
     free(list);
     return same;
 }
+/* An operation the host made: of its guid, in its graph, with the
+ * parameters of its roles. The editor names it after its declaration, so
+ * its name is not the role's. */
+static bool operation_valid(const nmf_structure_t *s, int at, const nmo_object_t *o)
+{
+    const nmf_role_t *v = &s->roles[at];
+    const nmo_parameteroperation_state_t *q = o->state;
+    if (o->class_id != NMO_CID_PARAMETEROPERATION || !q || o->file_id || o->flags ||
+        o->save_flags || o->chunk || o->type_guid.d1 || o->type_guid.d2 ||
+        ((nmo_object_state_t *)o->state)->visibility_flags != NMO_CKOBJECT_VISIBLE ||
+        !nmo_guid_equals(q->operation_guid, nmf_libnmo_guid(v->operation)) ||
+        nmo_parameteroperation_owner_id(q) != s->roles[v->parent].id)
+        return false;
+    const nmo_object_id_t ids[3] = {nmo_parameteroperation_in1_id(q),
+                                    nmo_parameteroperation_in2_id(q),
+                                    nmo_parameteroperation_out_id(q)};
+    size_t n = 0;
+    for (int i = v->first_child; i >= 0; i = s->roles[i].next_sibling)
+        if (n == 3 || s->roles[i].id != ids[n++] ||
+            (s->roles[i].kind == NMF_ROLE_POUT) != (n == 3))
+            return false;
+    return n == 3;
+}
+
 bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
 {
     const nmf_structure_t *s = p->structure;
@@ -717,6 +743,11 @@ bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
             continue;
         actual++;
         nmo_object_t *o = object(repo, v->id);
+        if (v->kind == NMF_ROLE_OPERATION) {
+            if (!o || !operation_valid(s, (int)i, o))
+                return false;
+            continue;
+        }
         uint32_t cid = behavior_kind(v->kind)      ? NMO_CID_BEHAVIOR
                        : v->kind <= NMF_ROLE_OUT  ? NMO_CID_BEHAVIORIO
                        : v->kind == NMF_ROLE_LINK ? NMO_CID_BEHAVIORLINK
@@ -741,7 +772,7 @@ bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
                     : ((nmo_behavior_state_t *)object(repo, s->roles[v->parent].id)->state)
                           ->compatible_class_id;
             if (b->runtime_flags || b->priority != v->priority || b->behavior_type || b->use_legacy_identifiers ||
-                b->operations.count || b->has_interface || b->interface_chunk ||
+                !lane_manifest(&b->operations, s, (int)i, 7) || b->has_interface || b->interface_chunk ||
                 b->interface_data || b->has_single_activity || b->single_activity_flags)
                 return false;
             if (b->flags != (nop ? (CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_USEFUNCTION |
@@ -780,6 +811,8 @@ bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
                 flags |= CK_STATESAVE_BEHAVIOROUTPARAMS;
             if (b->local_parameters.count)
                 flags |= CK_STATESAVE_BEHAVIORLOCALPARAMS;
+            if (b->operations.count)
+                flags |= CK_STATESAVE_BEHAVIOROPERATIONS;
             if (!lane_manifest(&b->in_parameters, s, (int)i, 4) ||
                 !lane_manifest(&b->out_parameters, s, (int)i, 5) ||
                 !lane_manifest(&b->local_parameters, s, (int)i, 6))
@@ -841,6 +874,12 @@ bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
                     if (nmo_parameterlocal_owner_id(q) != parent || q->is_myself ||
                         q->is_setting != (v->kind == NMF_ROLE_SETTING))
                         return false;
+                }
+                /* The host gives an operation's output the value it starts with. */
+                if (v->owned) {
+                    if (!nmo_guid_equals(a->type_guid, nmf_libnmo_guid(v->type)))
+                        return false;
+                    continue;
                 }
                 if (v->members) {
                     if (!nmf_storage_members_valid(&s->prototypes.catalog, v, a))

@@ -650,6 +650,26 @@ static int fake_message(void *user, const char *name, uint32_t *index)
                added ? " added" : "");
     return 0;
 }
+/* An operation and its three parameters, numbered after it. */
+static int fake_operation(void *user, nmf_object_t graph, nmf_guid_t operation,
+                          const nmf_operation_function_t *f, nmf_object_t *out,
+                          nmf_object_t parameters[3])
+{
+    fake_host_t *host = user;
+    if (fake_fails(host))
+        return host->fail_with;
+    *out = ++host->made;
+    for (size_t i = 0; i < 3; i++)
+        parameters[i] = ++host->made;
+    nmf_printf(&host->log,
+               "operation #%llu in #%llu %08x-%08x (#%llu %08x-%08x, #%llu %08x-%08x) -> "
+               "#%llu %08x-%08x\n",
+               (unsigned long long)*out, (unsigned long long)graph, operation.d1, operation.d2,
+               (unsigned long long)parameters[0], f->input1.d1, f->input1.d2,
+               (unsigned long long)parameters[1], f->input2.d1, f->input2.d2,
+               (unsigned long long)parameters[2], f->result.d1, f->result.d2);
+    return 0;
+}
 static nmf_builder_t fake_builder(fake_host_t *host)
 {
     return (nmf_builder_t){.size = sizeof(nmf_builder_t),
@@ -663,7 +683,8 @@ static nmf_builder_t fake_builder(fake_host_t *host)
                            .unlink = fake_unlink,
                            .connect = fake_connect,
                            .object = fake_object,
-                           .message = fake_message};
+                           .message = fake_message,
+                           .operation = fake_operation};
 }
 static void fake_host_release(fake_host_t *host)
 {

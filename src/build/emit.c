@@ -52,10 +52,25 @@ static bool valued(const nmf_role_t *v)
            (v->extended || !v->object_value);
 }
 
-static int made(const nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t *objects,
+/* An operation, and the ids of the parameters the host made with it: its
+ * inputs in order, then its output. */
+static int operation(nmf_structure_t *s, const nmf_builder_t *b, nmf_role_t *v,
+                     nmf_object_t parent)
+{
+    nmf_object_t parameters[3] = {0, 0, 0};
+    int status = b->operation(b->user, parent, v->operation, &v->function, &v->id, parameters);
+    size_t input = 0;
+    for (int i = status ? -1 : v->first_child; i >= 0; i = s->roles[i].next_sibling)
+        s->roles[i].id = parameters[s->roles[i].kind == NMF_ROLE_POUT ? 2 : input++];
+    return status;
+}
+
+static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t *objects,
                 nmf_role_t *v, nmf_object_t parent, const nmf_store_member_t *members,
                 size_t member_count)
 {
+    if (v->owned)
+        return 0; /* Its owner made it. */
     static const nmf_parameter_kind_t parameters[] = {
         [NMF_ROLE_PIN] = NMF_PARAMETER_IN,       [NMF_ROLE_POUT] = NMF_PARAMETER_OUT,
         [NMF_ROLE_LOCAL] = NMF_PARAMETER_LOCAL,  [NMF_ROLE_SETTING] = NMF_PARAMETER_SETTING,
@@ -69,6 +84,8 @@ static int made(const nmf_structure_t *s, const nmf_builder_t *b, const nmf_obje
         return b->node(b->user, parent, v->prototype->guid, v->name, v->priority, &v->id);
     case NMF_ROLE_CLOCK_WAVE:
         return b->object(b->user, NMF_CLASS_WAVE_SOUND, v->name, &v->id);
+    case NMF_ROLE_OPERATION:
+        return operation(s, b, v, parent);
     case NMF_ROLE_IN:
     case NMF_ROLE_OUT:
         return b->pulse(b->user, parent, v->kind == NMF_ROLE_OUT, v->name, &v->id);
@@ -100,6 +117,11 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
             ordered[s->roles[i].order] = (int)i;
 
     nmf_status_t result = NMF_OK;
+    for (size_t n = 0; n < present && result == NMF_OK && !b->operation; n++)
+        if (ordered[n] >= 0 && s->roles[ordered[n]].kind == NMF_ROLE_OPERATION)
+            result = nmf_core_error(d, NMF_UNSUPPORTED,
+                                    "E_FLOW_CAPABILITY: the host cannot build parameter "
+                                    "operations");
     for (size_t n = 0; n < present && result == NMF_OK; n++) {
         nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
         if (!v || v->kind == NMF_ROLE_LINK)

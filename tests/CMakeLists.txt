@@ -32,12 +32,12 @@ endforeach()
 add_executable(test_nmf_structure structure_test.c)
 target_link_libraries(test_nmf_structure PRIVATE nmf::build)
 target_compile_features(test_nmf_structure PRIVATE c_std_17)
-foreach(suite IN ITEMS roles refusals behaviors regions scale script catalog)
+foreach(suite IN ITEMS roles refusals behaviors regions scale script catalog operations)
     add_test(NAME nmf_build_structure_${suite} COMMAND test_nmf_structure ${suite})
 endforeach()
 # The same structures when the host's catalog is the program that declares
 # its blocks as extern blocks.
-foreach(suite IN ITEMS roles refusals behaviors regions scale script)
+foreach(suite IN ITEMS roles refusals behaviors regions scale script operations)
     add_test(NAME nmf_build_structure_${suite}_declared
         COMMAND test_nmf_structure ${suite} declared)
 endforeach()

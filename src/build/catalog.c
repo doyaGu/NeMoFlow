@@ -1,5 +1,6 @@
 /* A program as a catalog: the extern blocks it declares are the prototypes,
- * and a host's catalog gives the parameter types they are written with. */
+ * and a host's catalog gives the parameter types they are written with and
+ * the operations registered for them. */
 #include "catalog.h"
 
 #include "contract_type.h"
@@ -124,6 +125,16 @@ static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
 {
     return nmf_type_member(types_of(user), guid, index, out);
+}
+/* Like the types, the operations the host registers. */
+static const char *operation(void *user, nmf_guid_t guid, size_t *functions)
+{
+    return nmf_catalog_operation(types_of(user), guid, functions);
+}
+static bool operation_function(void *user, nmf_guid_t guid, size_t index,
+                               nmf_operation_function_t *out)
+{
+    return nmf_catalog_operation_function(types_of(user), guid, index, out);
 }
 
 /* ---- Resolving a block against the host's types ------------------------- */
@@ -308,7 +319,10 @@ static nmf_status_t create(const void *blocks, size_t total,
                                .type_info = type_info,
                                .compatible = compatible,
                                .lookup = lookup,
-                               .member = member};
+                               .member = member,
+                               .operation = nmf_catalog_lists_operations(types) ? operation : NULL,
+                               .operation_function =
+                                   nmf_catalog_lists_operations(types) ? operation_function : NULL};
     nmf_status_t status = NMF_OK;
     size_t name_count = 0;
     for (size_t i = 0; i < total && status == NMF_OK; i++) {

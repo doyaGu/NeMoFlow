@@ -1,0 +1,18 @@
+// An operation is structure: it may stand beside a behavior, and a register
+// may feed one of its inputs, as it feeds a node's.
+@[guid: guid"6df3b5e2-4ee45a4b"] extern operation Not { (bool) -> bool; }
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    node back: Nop;
+    node gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
+    operation dark: Not(bool) -> bool;
+    connect Go -> relay.in[0];
+    connect back.out[0] -> gate.in[0];
+    connect lit -> dark.pin[0];
+    connect dark.pout[0] -> gate.pin[0];
+    connect gate.out[0] -> Done;
+    on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
+}

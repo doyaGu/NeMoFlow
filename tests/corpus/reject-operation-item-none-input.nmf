@@ -1,0 +1,5 @@
+import types as T;
+import operations as O;
+script S on none {
+    operation x: O."Square Root"(float, T.None) -> float;
+}

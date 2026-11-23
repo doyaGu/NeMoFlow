@@ -4,6 +4,7 @@
 
 #include "../model/parameter_types.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct declaring {
@@ -168,6 +169,100 @@ bool nmf_extern_operations_declare(nmf_static_t *st, const nmf_sources_t *source
         describe(&d, &out->items[i]);
     }
     return !st->failed && one_declaration_per_guid(&d, out);
+}
+
+/* ---- Finding a function ------------------------------------------------- */
+
+/* A type and the ones it derives from, nearest first; NULL stands for None,
+ * which derives from nothing. Declarations do not derive from themselves
+ * (type.c), so a chain ends. */
+typedef struct chain {
+    const nmf_extern_type_t **types;
+    size_t count;
+} chain_t;
+
+static bool chain(const nmf_extern_type_t *t, chain_t *out)
+{
+    size_t n = 1;
+    for (const nmf_extern_type_t *at = t; at && at->base; at = at->base)
+        n++;
+    out->count = n;
+    if (!(out->types = malloc(n * sizeof(*out->types))))
+        return false;
+    for (size_t i = 0; i < n; i++, t = t ? t->base : NULL)
+        out->types[i] = t;
+    return true;
+}
+
+typedef struct search {
+    const nmf_extern_operation_t *operation;
+    chain_t result, first, second;
+    unsigned char *tried; /* Per place on the three chains: found nothing there. */
+} search_t;
+
+static bool registered(const search_t *s, size_t r, size_t a, size_t b)
+{
+    const nmf_extern_type_t *types[] = {s->result.types[r], s->first.types[a],
+                                        s->second.types[b]};
+    nmf_operation_function_t f = {NMF_GUID_NONE, NMF_GUID_NONE, NMF_GUID_NONE};
+    nmf_guid_t *guids[] = {&f.result, &f.input1, &f.input2};
+    for (size_t i = 0; i < 3; i++)
+        if (types[i])
+            *guids[i] = types[i]->guid;
+    for (size_t i = 0; i < s->operation->function_count; i++)
+        if (same_function(&s->operation->functions[i], &f))
+            return true;
+    return false;
+}
+
+/* CKParameterManager::GetOperationFunction: the function registered for the
+ * types at these places on the chains; else, in its order, for the types
+ * they derive from: both inputs' (with the result's, then without), the
+ * first input's, the second's, and last the result's alone. What a place
+ * yields does not depend on how it is reached, so each is searched once. */
+static bool found(search_t *s, size_t r, size_t a, size_t b)
+{
+    size_t at = (r * s->first.count + a) * s->second.count + b;
+    if (s->tried[at])
+        return false;
+    if (registered(s, r, a, b))
+        return true;
+    s->tried[at] = 1;
+    bool rp = r + 1 < s->result.count, ap = a + 1 < s->first.count,
+         bp = b + 1 < s->second.count;
+    if (ap) {
+        if (bp && ((rp && found(s, r + 1, a + 1, b + 1)) || found(s, r, a + 1, b + 1)))
+            return true;
+        if ((rp && found(s, r + 1, a + 1, b)) || found(s, r, a + 1, b))
+            return true;
+    }
+    if (bp && ((rp && found(s, r + 1, a, b + 1)) || found(s, r, a, b + 1)))
+        return true;
+    return rp && found(s, r + 1, a, b);
+}
+
+/* One search, the inputs in the order given. */
+static int search(const nmf_extern_operation_t *o, const nmf_extern_type_t *result,
+                  const nmf_extern_type_t *first, const nmf_extern_type_t *second)
+{
+    search_t s = {.operation = o};
+    int outcome = -1;
+    if (chain(result, &s.result) && chain(first, &s.first) && chain(second, &s.second) &&
+        (s.tried = calloc(s.result.count * s.first.count * s.second.count, 1)))
+        outcome = found(&s, 0, 0, 0);
+    free(s.tried);
+    free(s.result.types);
+    free(s.first.types);
+    free(s.second.types);
+    return outcome;
+}
+
+int nmf_extern_operation_finds(const nmf_extern_operation_t *o, const nmf_extern_type_t *result,
+                               const nmf_extern_type_t *input1, const nmf_extern_type_t *input2)
+{
+    /* CKParameterOperation::Update, which tries the inputs swapped next. */
+    int outcome = search(o, result, input1, input2);
+    return outcome ? outcome : search(o, result, input2, input1);
 }
 
 /* ---- What the public interface gives ----------------------------------- */

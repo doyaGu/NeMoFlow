@@ -220,6 +220,17 @@ typedef struct nmf_builder {
     /* The index of a message type, which the host adds when it has none of
      * that name. */
     int (*message)(void *user, const char *name, uint32_t *index);
+    /* A parameter operation inside a graph, and the three parameters the
+     * original makes with it (CKBehavior::CreateParameterOperation), which
+     * go to `parameters`: its first input, its second input and its output,
+     * of the types of `function`. An input the function does not take is
+     * of the None type, and nothing is linked to it. The original names the
+     * operation after its declaration and the parameters "Pin 0", "Pin 1"
+     * and "Pout 0". Last, so that a host built before it is told apart by
+     * `size`. */
+    int (*operation)(void *user, nmf_object_t graph, nmf_guid_t operation,
+                     const nmf_operation_function_t *function, nmf_object_t *out,
+                     nmf_object_t parameters[3]);
 } nmf_builder_t;
 
 /* ---- A host as a whole --------------------------------------------------- */

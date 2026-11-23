@@ -51,14 +51,18 @@ typedef nmf_status_t (*nmf_read_source_fn)(void *, const char *, size_t, nmf_buf
  * which has to be what the declaration says; NULL otherwise, with the first
  * difference in `why` (borrowed until the next call). `declared_type` says
  * whether the host's type of a declared type's guid is the one declared,
- * the same way. */
+ * the same way, and `declared_operation` whether the host's operation of a
+ * declared operation's guid is; a host that does not list its operations
+ * cannot say otherwise. */
 typedef struct nmf_block nmf_block_t;
 typedef struct nmf_extern_type nmf_extern_type_t;
+struct nmf_extern_operation;
 typedef struct nmf_frontend_catalog {
     void *user;
     const void *(*find)(void *, const char *);
     const void *(*declared)(void *, const nmf_block_t *, const char **why);
     bool (*declared_type)(void *, const nmf_extern_type_t *, const char **why);
+    bool (*declared_operation)(void *, const struct nmf_extern_operation *, const char **why);
 } nmf_frontend_catalog_t;
 
 /* Read the standard declaration from the libraries into its unit, once. */
