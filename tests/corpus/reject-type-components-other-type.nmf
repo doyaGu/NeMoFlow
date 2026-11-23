@@ -1,0 +1,4 @@
+// A value written with a type's name is a value of that type.
+import types as T;
+@[guid: guid"4E4D4601-00000022", version: 1]
+extern block Painter { in In; pin Tint: T.Color = T.Rectangle(0, 0, 1, 1); }

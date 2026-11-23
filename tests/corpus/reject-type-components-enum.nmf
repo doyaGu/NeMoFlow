@@ -1,0 +1,3 @@
+// An enum is kept as every enum is; it writes no components.
+@[guid: guid"4E4D4601-00000029", components: 1]
+extern type Mode = enum { Slow: 1, Fast: 2 };

@@ -83,6 +83,9 @@ typedef struct nmf_extern_type_info {
     const char *place; /* Where a type declared in place is; NULL at a file's top level. */
     nmf_guid_t guid;
     nmf_type_info_t type; /* What the host's type of `guid` has to be. */
+    /* How many binary32 numbers a value is, written `Name(...)`; zero when
+     * values are not written so. Not part of what the host is held to. */
+    size_t components;
 } nmf_extern_type_info_t;
 
 void nmf_extern_type_describe(const nmf_extern_type_t *type, nmf_extern_type_info_t *out);

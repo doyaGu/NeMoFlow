@@ -3,10 +3,6 @@
 // The building blocks of TT_ParticleSystems_RT.dll.
 import types as T;
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"506b40f7-30852e46", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block "Point Particle System" {
     in On;
@@ -17,8 +13,8 @@ extern block "Point Particle System" {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -38,10 +34,10 @@ extern block "Point Particle System" {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -67,10 +63,6 @@ extern block "Point Particle System" {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"1f1e7188-0ec26d1f", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block LinearParticleSystem {
     in On;
@@ -81,8 +73,8 @@ extern block LinearParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -102,10 +94,10 @@ extern block LinearParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -131,10 +123,6 @@ extern block LinearParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"49957bfe-0ff27ffc", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block PlanarParticleSystem {
     in On;
@@ -145,8 +133,8 @@ extern block PlanarParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -166,10 +154,10 @@ extern block PlanarParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -195,10 +183,6 @@ extern block PlanarParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"3d7453f9-1dba691f", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block CubicParticleSystem {
     in On;
@@ -209,8 +193,8 @@ extern block CubicParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -230,10 +214,10 @@ extern block CubicParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -259,10 +243,6 @@ extern block CubicParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"3fb65480-6ca450e2", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block DiscParticleSystem {
     in On;
@@ -273,8 +253,8 @@ extern block DiscParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -294,10 +274,10 @@ extern block DiscParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -323,10 +303,6 @@ extern block DiscParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"13172f30-3a7876ed", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Object"]
 extern block ObjectParticleSystem {
     in On;
@@ -337,8 +313,8 @@ extern block ObjectParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -358,10 +334,10 @@ extern block ObjectParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -387,10 +363,6 @@ extern block ObjectParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"4a6524c4-13b55824", version: 65536, creates: ["in", "out", "pout"], compatible_class: T.Curve]
 extern block CurveParticleSystem {
     in On;
@@ -401,8 +373,8 @@ extern block CurveParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -422,10 +394,10 @@ extern block CurveParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -451,10 +423,6 @@ extern block CurveParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"67c90f47-1480721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block CylindricalParticleSystem {
     in On;
@@ -465,8 +433,8 @@ extern block CylindricalParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -486,10 +454,10 @@ extern block CylindricalParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -515,10 +483,6 @@ extern block CylindricalParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"67c88f47-8880721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block SphericalParticleSystem {
     in On;
@@ -529,8 +493,8 @@ extern block SphericalParticleSystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -550,10 +514,10 @@ extern block SphericalParticleSystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -579,10 +543,6 @@ extern block SphericalParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"569d2cc2-3bcb01b9", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block TT_TimedependentPointParticlesystem {
     in On;
@@ -593,8 +553,8 @@ extern block TT_TimedependentPointParticlesystem {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -614,10 +574,10 @@ extern block TT_TimedependentPointParticlesystem {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;
@@ -643,10 +603,6 @@ extern block TT_TimedependentPointParticlesystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-// The default of 'Initial Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Ending Color and Alpha' is not written: Color has no literal for "0,0,0,0".
-// The default of 'Variance' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"02da5a18-52227285", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
 extern block "TT WaveParticleSystem" {
     in On;
@@ -657,8 +613,8 @@ extern block "TT WaveParticleSystem" {
     out "Exit Freeze";
     pin "Emission Delay": time = 200ms;
     pin "Emission Delay Variance": time = 0ms;
-    pin "Yaw Variance": T.Angle = 0.3490658503988659;
-    pin "Pitch Variance": T.Angle = 0.3490658503988659;
+    pin "Yaw Variance": T.Angle = 0.34906584;
+    pin "Pitch Variance": T.Angle = 0.34906584;
     pin Speed: float = 0.005;
     pin "Speed Variance": float = 0.001;
     pin "Angular Speed/Spreading": float = 0.0;
@@ -678,10 +634,10 @@ extern block "TT WaveParticleSystem" {
     pin "Weight Variance": float = 0.0;
     pin Surface: float = 1.0;
     pin "Surface Variance": float = 0.0;
-    pin "Initial Color and Alpha": T.Color;
-    pin Variance: T.Color;
-    pin "Ending Color and Alpha": T.Color;
-    pin Variance: T.Color;
+    pin "Initial Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
+    pin "Ending Color and Alpha": T.Color = T.Color(0, 0, 0, 0);
+    pin Variance: T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Initial Texture Frame": int = 0;
     pin "Initial Texture Frame Variance": int = 0;

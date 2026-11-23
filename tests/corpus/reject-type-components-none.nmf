@@ -1,0 +1,4 @@
+// Only a type that declares 'components' has values written with its name.
+import types as T;
+@[guid: guid"4E4D4601-00000026", version: 1]
+extern block Holder { in In; pin Handle: T.Pointer = T.Pointer(0); }

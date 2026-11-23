@@ -41,7 +41,7 @@ extern block "Set Clipping Planes" {
 extern block "Set FOV" {
     in In;
     out Out;
-    pin Angle: T.Angle = 0.8726646259971648;
+    pin Angle: T.Angle = 0.8726646;
     target Target: T.Camera;
 }
 
@@ -61,14 +61,13 @@ extern block "Set Zoom" {
     target Target: T.Camera;
 }
 
-// The default of 'Filter Color' is not written: Color has no literal for "255,0,0,0".
 @[guid: guid"00cd010b-00dd010b", version: 65536]
 extern block "Camera Color Filter" {
     in On;
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "Filter Color": T.Color;
+    pin "Filter Color": T.Color = T.Color(1.0000001, 0, 0, 0);
     pin Density: T.Percentage = 0.2;
     pin "Hard Light": bool = false;
     target Target: T.Camera;
@@ -144,12 +143,12 @@ extern block "Keyboard Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453292519943295;
-    pin "Return Speed": T.Angle = 3.490658503988659;
-    pin "Min Horizontal": T.Angle = -3.141592653589793;
-    pin "Max Horizontal": T.Angle = 3.141592653589793;
-    pin "Min Vertical": T.Angle = -3.141592653589793;
-    pin "Max Vertical": T.Angle = 3.141592653589793;
+    pin "Move Speed": T.Angle = 1.7453291;
+    pin "Return Speed": T.Angle = 3.4906583;
+    pin "Min Horizontal": T.Angle = -3.1415925;
+    pin "Max Horizontal": T.Angle = 3.1415925;
+    pin "Min Vertical": T.Angle = -3.1415925;
+    pin "Max Vertical": T.Angle = 3.1415925;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -177,12 +176,12 @@ extern block "Mouse Camera Orbit" {
     out "Exit Resume";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453292519943295;
-    pin "Return Speed": T.Angle = 3.490658503988659;
-    pin "Min Horizontal": T.Angle = -3.141592653589793;
-    pin "Max Horizontal": T.Angle = 3.141592653589793;
-    pin "Min Vertical": T.Angle = -3.141592653589793;
-    pin "Max Vertical": T.Angle = 3.141592653589793;
+    pin "Move Speed": T.Angle = 1.7453291;
+    pin "Return Speed": T.Angle = 3.4906583;
+    pin "Min Horizontal": T.Angle = -3.1415925;
+    pin "Max Horizontal": T.Angle = 3.1415925;
+    pin "Min Vertical": T.Angle = -3.1415925;
+    pin "Max Vertical": T.Angle = 3.1415925;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -202,12 +201,12 @@ extern block "Joystick Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453292519943295;
-    pin "Return Speed": T.Angle = 3.490658503988659;
-    pin "Min Horizontal": T.Angle = -3.141592653589793;
-    pin "Max Horizontal": T.Angle = 3.141592653589793;
-    pin "Min Vertical": T.Angle = -3.141592653589793;
-    pin "Max Vertical": T.Angle = 3.141592653589793;
+    pin "Move Speed": T.Angle = 1.7453291;
+    pin "Return Speed": T.Angle = 3.4906583;
+    pin "Min Horizontal": T.Angle = -3.1415925;
+    pin "Max Horizontal": T.Angle = 3.1415925;
+    pin "Min Vertical": T.Angle = -3.1415925;
+    pin "Max Vertical": T.Angle = 3.1415925;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -238,12 +237,12 @@ extern block "Generic Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453292519943295;
-    pin "Return Speed": T.Angle = 3.490658503988659;
-    pin "Min Horizontal": T.Angle = -3.141592653589793;
-    pin "Max Horizontal": T.Angle = 3.141592653589793;
-    pin "Min Vertical": T.Angle = -3.141592653589793;
-    pin "Max Vertical": T.Angle = 3.141592653589793;
+    pin "Move Speed": T.Angle = 1.7453291;
+    pin "Return Speed": T.Angle = 3.4906583;
+    pin "Min Horizontal": T.Angle = -3.1415925;
+    pin "Max Horizontal": T.Angle = 3.1415925;
+    pin "Min Vertical": T.Angle = -3.1415925;
+    pin "Max Vertical": T.Angle = 3.1415925;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;

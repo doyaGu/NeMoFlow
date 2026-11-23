@@ -140,13 +140,12 @@ extern block "Character Go To" {
     pin "Target Object": T."3D Entity";
     pin Distance: float = 12.0;
     pin "Character Direction": T.Direction = 1;
-    pin "Limit Angle": T.Angle = 1.2217304763960306;
+    pin "Limit Angle": T.Angle = 1.2217305;
     pin Reverse: bool = false;
     local Messages: T.Buffer;
     target Target: T.Character;
 }
 
-// The default of 'Character Direction' is not written: Vector has no literal for "1,0,0".
 @[guid: guid"4212cabd-eafbcda6", version: 65536, messages: ["send"]]
 extern block "Character Curve Follow" {
     in In;
@@ -155,7 +154,7 @@ extern block "Character Curve Follow" {
     out "Loop Out";
     pin "Curve To Follow": T.Curve;
     pin "Start Percentage": T.Percentage;
-    pin "Character Direction": vec3;
+    pin "Character Direction": vec3 = vec3(1, 0, 0);
     pout "Current Percentage": T.Percentage = 0.0;
     local "": T.Buffer;
     local "": vec3;

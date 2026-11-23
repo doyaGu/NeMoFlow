@@ -1,0 +1,3 @@
+// A slot of a type with components holds a value written with its name.
+@[guid: guid"4E4D4601-00000025", version: 1]
+extern block Mover { in In; pin Direction: vec3 = 1; }

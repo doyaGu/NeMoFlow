@@ -61,23 +61,24 @@ typedef struct word {
     uint32_t flag;
 } word_t;
 
-static const word_t variable_words[] = {{"in", NMF_BEHAVIOR_VARIABLE_INPUTS},
-                                        {"out", NMF_BEHAVIOR_VARIABLE_OUTPUTS},
-                                        {"pin", NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS},
-                                        {"pout", NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS},
-                                        {NULL, 0}};
-static const word_t creates_words[] = {{"in", NMF_BEHAVIOR_CREATES_INPUTS},
-                                       {"out", NMF_BEHAVIOR_CREATES_OUTPUTS},
-                                       {"pin", NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS},
-                                       {"pout", NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS},
-                                       {"local", NMF_BEHAVIOR_CREATES_LOCALS},
-                                       {NULL, 0}};
-static const word_t messages_words[] = {{"send", NMF_BEHAVIOR_MESSAGE_SENDER},
-                                        {"receive", NMF_BEHAVIOR_MESSAGE_RECEIVER},
-                                        {NULL, 0}};
-static const word_t editor_words[] = {{"settings", NMF_BEHAVIOR_CUSTOM_SETTINGS_DIALOG},
-                                      {"parameters", NMF_BEHAVIOR_CUSTOM_EDIT_DIALOG},
-                                      {NULL, 0}};
+/* The words of one attribute (nmf_behavior_flag_words); the last has no
+ * text. False when memory runs out. */
+static bool words_of(declaring_t *d, const char *key, word_t **out)
+{
+    size_t n = 0;
+    for (size_t i = 0; nmf_behavior_flag_words[i].key; i++)
+        n += !strcmp(nmf_behavior_flag_words[i].key, key);
+    word_t *words = nmf_static_alloc(d->st, (n + 1) * sizeof(*words));
+    if (!words)
+        return false;
+    n = 0;
+    for (size_t i = 0; nmf_behavior_flag_words[i].key; i++)
+        if (!strcmp(nmf_behavior_flag_words[i].key, key))
+            words[n++] = (word_t){nmf_behavior_flag_words[i].word, nmf_behavior_flag_words[i].flag};
+    words[n] = (word_t){NULL, 0};
+    *out = words;
+    return true;
+}
 
 /* The words an attribute takes, as a diagnostic lists them. */
 static void listing(nmf_buffer_t *b, const word_t *words)
@@ -195,16 +196,11 @@ static bool identity(declaring_t *d, nmf_block_t *block)
                            "The attribute 'compatible_class' names a type that refers to objects"))
             return false;
     }
-    static const struct {
-        const char *key;
-        const word_t *words;
-    } sets[] = {{"variable", variable_words},
-                {"creates", creates_words},
-                {"messages", messages_words},
-                {"editor", editor_words}};
-    for (size_t i = 0; i < sizeof(sets) / sizeof(*sets); i++) {
-        const nmf_ast_attribute_t *a = nmf_ast_attribute(root, sets[i].key);
-        if (a && !flag_set(d, a, sets[i].words, &block->info.flags))
+    static const char *const keys[] = {"variable", "creates", "messages", "editor"};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(*keys); i++) {
+        const nmf_ast_attribute_t *a = nmf_ast_attribute(root, keys[i]);
+        word_t *words;
+        if (a && (!words_of(d, keys[i], &words) || !flag_set(d, a, words, &block->info.flags)))
             return false;
     }
     return true;
@@ -443,6 +439,18 @@ static bool same_default(const char *type, const nmf_ast_expr_t *a, const nmf_as
             return (float)x == (float)y;
         return p && q ? m == n : x == y;
     }
+    const nmf_extern_type_t *u = a->kind == NMF_EXPR_PATH ? a->as.path.constructs : NULL,
+                            *w = b->kind == NMF_EXPR_PATH ? b->as.path.constructs : NULL;
+    if (u && w) {
+        /* Values of one type, number by number as binary32 keeps them. */
+        nmf_ast_arguments_t s = a->as.path.postfix[a->as.path.count - 1].as.call,
+                            t = b->as.path.postfix[b->as.path.count - 1].as.call;
+        bool same = nmf_guid_equal(u->guid, w->guid) && s.count == t.count;
+        for (size_t i = 0; same && i < s.count; i++)
+            same = nmf_static_number(s.items[i].value, &x) &&
+                   nmf_static_number(t.items[i].value, &y) && (float)x == (float)y;
+        return same;
+    }
     return nmf_ast_expr_equal(a, b);
 }
 
@@ -475,11 +483,30 @@ static void body_constants(declaring_t *d, const nmf_block_t *block, nmf_static_
     }
 }
 
-static bool default_value(declaring_t *d, nmf_static_scope_t *body, const nmf_ast_item_t *v,
-                          nmf_block_slot_t *slot, const nmf_ast_expr_t **kept)
+/* The types a default names, from the body of its block. */
+typedef struct body_types {
+    declaring_t *d;
+    size_t scope;
+} body_types_t;
+static const nmf_extern_type_t *body_type(void *user, nmf_ast_type_ref_t type)
 {
+    const body_types_t *b = user;
+    return nmf_extern_types_constructed(b->d->st, &b->d->blocks->types, &b->d->blocks->scopes,
+                                        b->scope, type);
+}
+
+static bool default_value(declaring_t *d, const nmf_block_t *block, nmf_static_scope_t *body,
+                          const nmf_ast_item_t *v, nmf_block_slot_t *slot,
+                          const nmf_ast_expr_t **kept)
+{
+    body_types_t where = {d, block->declaration->body};
+    const nmf_static_types_t types = {body_type, &where}, *outer = d->st->types;
+    d->st->types = &types;
     const nmf_ast_expr_t *value = nmf_static_eval(d->st, body, v->as.port.value, 0);
-    if (d->st->failed)
+    d->st->types = outer;
+    if (d->st->failed ||
+        !nmf_extern_types_hold(d->st, v->as.port.type.name.text.data, slot->declared, value,
+                               v->as.port.value->span))
         return false;
     const nmf_ast_search_t saved = {.expression = found_saved};
     if (nmf_ast_search_expr(&saved, value)) {
@@ -521,7 +548,7 @@ static bool slot_defaults(declaring_t *d, nmf_block_t *block)
         if (!seen)
             body_constants(d, block, &body);
         seen = true;
-        if (!default_value(d, &body, v, slot, &block->defaults[kind][at]))
+        if (!default_value(d, block, &body, v, slot, &block->defaults[kind][at]))
             return false;
     }
     return true;

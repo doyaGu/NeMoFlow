@@ -2,6 +2,7 @@
 #define NMF_BUILD_LITERAL_H
 
 #include "../language/ast.h"
+#include "../language/static.h"
 
 #include <string.h>
 
@@ -33,18 +34,7 @@ static inline bool nmf_literal_integer(const nmf_ast_expr_t *e)
 /* The value of an integer or real literal; time literals are not numbers here. */
 static inline bool nmf_literal_number(const nmf_ast_expr_t *e, double *out)
 {
-    const nmf_ast_value_t *v = nmf_literal(e);
-    if (!v)
-        return false;
-    if (v->kind == NMF_VALUE_UNSIGNED)
-        *out = (double)v->as.unsigned_integer;
-    else if (v->kind == NMF_VALUE_SIGNED)
-        *out = (double)v->as.signed_integer;
-    else if (v->kind == NMF_VALUE_REAL)
-        *out = v->as.real;
-    else
-        return false;
-    return true;
+    return nmf_static_number(e, out);
 }
 /* The text of a string literal, or of a bytes literal's hexadecimal digits. */
 static inline const char *nmf_literal_text(const nmf_ast_expr_t *e, nmf_value_kind_t kind)

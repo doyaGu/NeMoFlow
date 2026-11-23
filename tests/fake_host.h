@@ -7,6 +7,8 @@
 #include "../src/build/sdk.h"
 #include "../src/model/arena.h"
 #include "../src/model/common.h"
+#include "../src/model/original_values.h"
+#include "../src/model/parameter_types.h"
 #include "nmf/build.h"
 #include "libraries.h"
 
@@ -142,10 +144,38 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
         long ms = (long)x;
         nmf_printf(&b, "%ldm %lds %ldms", ms / 60000, ms / 1000 % 60, ms % 1000);
     } else if (nmf_guid_equal(type, NMF_GUID_ANGLE)) {
-        double turns = floor(x / (2 * M_PI));
-        nmf_printf(&b, "%d:%g", (int)turns, (x - turns * 2 * M_PI) * 180 / M_PI);
-    }
-    else if (nmf_guid_equal(type, NMF_GUID_FLOAT))
+        /* As CK2.dll writes one: whole turns, then the degrees left. */
+        double degrees = (float)x * 57.295776;
+        int turns = (int)(0.0027777778 * degrees);
+        nmf_printf(&b, "%d:%g", turns, degrees - turns * 360.0);
+    } else if (nmf_original_components(type)) {
+        /* Its numbers, written Type(n, ...), as CK2.dll writes them. */
+        double v[16] = {0};
+        size_t count = nmf_original_components(type);
+        const char *at = strchr(literal, '(');
+        for (size_t i = 0; at && i < count; i++)
+            v[i] = (float)strtod(at + 1, (char **)&at);
+        if (nmf_guid_equal(type, NMF_GUID_COLOR))
+            nmf_printf(&b, "%d,%d,%d,%d", (int)(v[0] * 255.0), (int)(v[1] * 255.0),
+                       (int)(v[2] * 255.0), (int)(v[3] * 255.0));
+        else if (nmf_guid_equal(type, NMF_GUID_RECTANGLE))
+            nmf_printf(&b, "(%g,%g),(%g,%g)", v[0], v[1], v[2], v[3]);
+        else if (nmf_guid_equal(type, NMF_GUID_BOX))
+            nmf_printf(&b, "(%g,%g,%g),(%g,%g,%g)", v[3], v[4], v[5], v[0], v[1], v[2]);
+        else if (nmf_guid_equal(type, NMF_GUID_EULER_ANGLES))
+            for (size_t i = 0; i < 3; i++) {
+                double degrees = v[i] * 57.295776;
+                int turns = (int)(0.0027777778 * degrees);
+                nmf_printf(&b, "%s%d:%g", i ? "," : "", turns, degrees - turns * 360.0);
+            }
+        else if (nmf_guid_equal(type, NMF_GUID_MATRIX))
+            for (size_t i = 0; i < 4; i++)
+                nmf_printf(&b, "[%g,%g,%g,%g]", v[4 * i], v[4 * i + 1], v[4 * i + 2],
+                           v[4 * i + 3]);
+        else
+            for (size_t i = 0; i < count; i++)
+                nmf_printf(&b, "%s%g", i ? "," : "", v[i]);
+    } else if (nmf_guid_equal(type, NMF_GUID_FLOAT))
         nmf_printf(&b, "%sf", literal);
     else if (literal[0] == '"') /* a string with no escapes */
         nmf_append(&b, literal + 1, strlen(literal) - 2);

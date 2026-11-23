@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=25465a8445faa02b0e4903c467eebf799474e7ff1788bdec82e05144a960e5f4 size=331
+[format]
+status=0
+text sha256=27bbe271387c9e3eb2e9f89d11925a107bd92d31eafc7fd2ad1abbc7b8a58a5c size=219
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=68 detail=E_FLOW_STATIC 4:68: A value of type 'Color' is made of unnamed finite numbers
+[damage]
+cases=394 diagnostics sha256=5ec4dfd51e5fe5025013417c94b76d492d2494851c6e57f4bb7e3c46d4f76c83 size=36745

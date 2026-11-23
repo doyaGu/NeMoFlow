@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "common.h"
+
 /* How the original writes a value of some parameter types as text: the way
  * its export and a host's catalog give a default. Each reads one whole text,
  * and is false for a text that is not of its form. */
@@ -18,17 +20,50 @@ bool nmf_original_read_float(const char *text, double *out);
 bool nmf_original_read_percentage(const char *text, double *fraction);
 /* A time, "0m 3s 0ms", in milliseconds. */
 bool nmf_original_read_time(const char *text, double *milliseconds);
-/* An angle, "0:90": whole turns and degrees, in radians. */
+/* An angle as the original reads one, "0:90", in radians. It reads the two
+ * numbers as sscanf does ("%d:%f": what the text leaves out is zero) and
+ * adds them as degrees: the first is written as whole turns but read back
+ * as degrees. Every text is some angle. */
 bool nmf_original_read_angle(const char *text, double *radians);
-/* A value of an enum or flags type: a member's name or a number, and for a
- * flags type several of them separated by commas, or'd together. The
- * original joins them with ", " and keeps the space in a member's name
- * (" Lines Drawn"), so a part is a member's name as it is, or else without
- * the spaces before it. `member` gives the value of a member of a name,
- * `length` bytes long. */
-typedef bool (*nmf_original_member_fn)(void *user, const char *name, size_t length,
+/* An int as the original reads one (CK2.dll's CKIntStringFunc): what
+ * sscanf "%d" makes of the text, zero when it begins with no number. Every
+ * text is some int. */
+int32_t nmf_original_read_int(const char *text);
+/* A member of an enum or flags type by its position: its name (NULL for
+ * none) and value; false past the last. */
+typedef bool (*nmf_original_member_fn)(void *user, size_t index, const char **name,
                                        int32_t *value);
-bool nmf_original_read_members(const char *text, bool flags, nmf_original_member_fn member,
-                               void *user, int32_t *out);
+/* Whether the original fills the members of an enum type while it runs:
+ * the classes and the parameter types every plug-in registers, the fonts
+ * of the system. What lists them, an export or a catalog, has those of the
+ * moment it was made. */
+bool nmf_original_runtime_members(nmf_guid_t type);
+/* A value of an enum or flags type `type` as the original reads one
+ * (CK2.dll's CKEnumStringFunc and CKFlagsStringFunc). An enum's whole text
+ * is a member's name, exactly, or else is read as an int. A flags type's
+ * text is parts between commas, each a member's name in any case and with
+ * its spaces kept, or'd together; a part that names none is left out, and
+ * an empty part ends the text. False only for an enum whose members the
+ * original fills while it runs, for a text that names none of those listed
+ * and is not a whole number: what it means is not known here. */
+bool nmf_original_read_members(const char *text, nmf_guid_t type, bool flags,
+                               nmf_original_member_fn member, void *user, int32_t *out);
+
+/* The original's types whose values are several binary32 numbers, and how
+ * it reads them (CK2.dll's string functions):
+ *
+ *   Vector "x,y,z", Vector 2D "x,y", Quaternion "x,y,z,w" (w is 1 when the
+ *   text leaves it out), Rectangle "(left,top),(right,bottom)", Box
+ *   "(min),(max)" kept as max then min, Matrix "[..][..][..][..]" by rows,
+ *   Color "r,g,b,a" in whole steps of 1/255, Euler Angles "t:d,t:d,t:d" as
+ *   an angle each.
+ *
+ * The number of them a value of `type` is; zero for another type. */
+size_t nmf_original_components(nmf_guid_t type);
+/* A value of such a type from the original's text, in the order it is kept.
+ * The original reads as sscanf does, so a text that stops early leaves the
+ * rest as they start; false for a Matrix that does not give all sixteen,
+ * since the original leaves those unset. */
+bool nmf_original_read_components(nmf_guid_t type, const char *text, float *out);
 
 #endif

@@ -21,6 +21,9 @@ struct nmf_extern_type {
      * keeps every enum, flags or structure. */
     nmf_type_info_t info;
     size_t derives;             /* The declaration it derives from; NMF_NO_TYPE for none. */
+    /* How many binary32 numbers a value is, written `Type(...)`; zero when
+     * values are not written so. */
+    size_t components;
     nmf_type_member_t *members; /* info.members of them */
     size_t *holds;              /* STRUCT: the declaration of each member's type. */
 };
@@ -41,6 +44,18 @@ bool nmf_extern_types_declare(nmf_static_t *, const nmf_sources_t *, const nmf_s
 bool nmf_extern_types_require(nmf_static_t *, const nmf_extern_types_t *, const nmf_scopes_t *,
                               size_t scope, nmf_ast_type_ref_t type,
                               const nmf_extern_type_t **out);
+/* The declared type a value written `Type(...)` or `Alias.Type(...)` names
+ * from `scope`; NULL when the name names no type, which is then a function
+ * or a constant, or after a diagnostic for an alias without that type. */
+const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *, const nmf_extern_types_t *,
+                                                      const nmf_scopes_t *, size_t scope,
+                                                      nmf_ast_type_ref_t type);
+/* Whether a value can be one of a slot of type `slot` (named `written`; a
+ * declared type, or NULL for the host's): a value written `Type(...)` has
+ * to be of the slot's type, and a slot of a type with components holds
+ * such a value or the exact bytes of one. False after a diagnostic. */
+bool nmf_extern_types_hold(nmf_static_t *, const char *written, const nmf_extern_type_t *slot,
+                           const nmf_ast_expr_t *value, nmf_span_t);
 /* Whether two uses of a type mean one: one declaration's guid, however it
  * is written, or, both naming the host's, one name. */
 bool nmf_extern_types_same(const char *a, const nmf_extern_type_t *x, const char *b,

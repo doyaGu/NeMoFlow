@@ -92,6 +92,9 @@ size_t nmf_scopes_find_block(const nmf_scopes_t *, const nmf_ast_root_t *root);
  * imported under that alias. NMF_NO_TYPE for none: a name alone is then the
  * host's, and a qualified one names nothing. */
 size_t nmf_scopes_resolve_type(const nmf_scopes_t *, size_t scope, nmf_ast_type_ref_t type);
+/* Whether a qualifier names a top level from `scope`: an import's alias, or
+ * `file`. */
+bool nmf_scopes_qualifies(const nmf_scopes_t *, size_t scope, nmf_text_t qualifier);
 /* The same, reporting through `st` a qualified name that names nothing; the
  * caller says which source `st` reports in. */
 size_t nmf_scopes_require_type(nmf_static_t *, const nmf_scopes_t *, size_t scope,

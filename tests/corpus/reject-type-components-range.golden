@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=233516283e8739e8d200f261678c9af757b61b3e87df21f7f48539dac40f03d8 size=140
+[format]
+status=0
+text sha256=ad18fb2144c4992091edf5eac38312f8791195e0a0c2bb2e172c543a252d0bf1 size=149
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=55 detail=E_FLOW_STATIC 2:55: The attribute 'components' is a number from 1 to 16
+[damage]
+cases=246 diagnostics sha256=44131158a70657246f91b3a514d34ba5c161d0ed344b959b977e51f5622db674 size=22083

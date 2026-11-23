@@ -1,0 +1,4 @@
+// The components of a value are unnamed finite numbers.
+import types as T;
+@[guid: guid"4E4D4601-00000024", version: 1]
+extern block Painter { in In; pin Tint: T.Color = T.Color(1, 1, 1, true); }

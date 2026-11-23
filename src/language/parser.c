@@ -1467,7 +1467,7 @@ static const struct {
     {"editor", ON_BLOCK, false},           {"size", ON_TYPE, false},
     {"derives", ON_TYPE, true},            {"class", ON_TYPE, false},
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
-    {"no_endian_conversion", ON_TYPE, false},
+    {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
 };
 
 /* The attribute of a name; -1 for none. */

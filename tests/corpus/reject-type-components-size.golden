@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=3f53e05131e6c8f281707bacc0392edaf2b42164f80d084ad417a92ec8111e91 size=138
+[format]
+status=0
+text sha256=5bb9d4ed977253c3ac669caa1ebdd62542304185e4f88e57349516d30f21b024 size=147
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=56 detail=E_FLOW_STATIC 2:56: Type 'Quad' of 4 components is 16 bytes, four for each, of fixed size and no class
+[damage]
+cases=230 diagnostics sha256=6b2608709bbae2c74a85ad24af9ed4716008fb262c693d122fc00d7f180be825 size=20704

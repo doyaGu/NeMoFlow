@@ -43,12 +43,11 @@ extern block "Edit 2D Entity" {
     target Target: T."2D Entity";
 }
 
-// The default of 'Translucide Color' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"7bda540c-39782384", version: 65536]
 extern block "Set Color Key 2D" {
     in In;
     out Out;
-    pin "Translucide Color": T.Color;
+    pin "Translucide Color": T.Color = T.Color(0, 0, 0, 0);
     pin Transparent: bool = true;
     target Target: T.Sprite;
 }
@@ -141,16 +140,14 @@ extern block "Global Blur" {
     pin Material: T.Material;
 }
 
-// The default of 'Filtering Color' is not written: Color has no literal for "255, 255, 255, 128".
-// The default of 'Additional Color' is not written: Color has no literal for "0, 0, 0, 0".
 @[guid: guid"00cd320b-32ed010b", version: 65536]
 extern block "Planar Filter" {
     in On;
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "Filtering Color": T.Color;
-    pin "Additional Color": T.Color;
+    pin "Filtering Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
+    pin "Additional Color": T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
     pin "Source Blend": T."Blend Factor" = 5;
     pin "Dest Blend": T."Blend Factor" = 6;
@@ -189,7 +186,6 @@ extern block "Simple Shadow" {
     local Data: T.Buffer;
 }
 
-// The default of 'Color' is not written: Color has no literal for "255,0,0,0".
 @[guid: guid"d00d010a-e00d010a", version: 65536, compatible_class: T."3D Object"]
 extern block "Solid Trail" {
     in On;
@@ -198,7 +194,7 @@ extern block "Solid Trail" {
     out ExitOff;
     pin "Width attenuation": T.Percentage = 0.02;
     pin Length: T.Percentage = 0.9;
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 0, 0, 0);
     pin "Frame delay": int = 1;
     pin Texture: T.Texture;
     local "Object id": T."3D Entity";
@@ -208,19 +204,17 @@ extern block "Solid Trail" {
     local Active: bool;
 }
 
-// The default of 'Background Color' is not written: Color has no literal for "128,128,128,255".
-// The default of 'Render Options' is not written: Render Options has no literal for "Use Camera Ratio,Clear ZBuffer,Clear Back Buffer,Clear Stencil,Clear Only Viewport".
 @[guid: guid"67fc7084-141154f7", version: 131072]
 extern block "Texture Render" {
     in In;
     out Out;
     pin Camera: T.Camera;
-    pin "Background Color": T.Color;
+    pin "Background Color": T.Color = T.Color(0.5019608, 0.5019608, 0.5019608, 1.0000001);
     pin "Background Texture": T.Texture;
     local "": T.None;
     setting "": T.None;
     setting "": T.None;
-    setting "Render Options": T."Render Options";
+    setting "Render Options": T."Render Options" = 312;
     setting "(CubeMap) Render Face by Face": bool = false;
     target Target: T.Texture;
 }
@@ -231,7 +225,6 @@ extern block "Use Z information" {
     local Attribute: int;
 }
 
-// The default of 'Plane Normal' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"44fe1b3c-29ba3445", version: 65536]
 extern block "Planar Reflection" {
     in On;
@@ -239,13 +232,11 @@ extern block "Planar Reflection" {
     out "Exit On";
     out "Exit Off";
     pin "Reflection Group(s)": T.Filter = 1;
-    pin "Plane Normal": vec3;
+    pin "Plane Normal": vec3 = vec3(0, 1, 0);
     setting "Discard Off Mirror Reflection": bool = true;
     target Target: T."3D Entity";
 }
 
-// The default of 'Color' is not written: Color has no literal for "0, 0, 0, 255".
-// The default of 'Plane Normal' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"731072fa-56cf087f", version: 65536]
 extern block "Planar Shadow" {
     in On;
@@ -254,8 +245,8 @@ extern block "Planar Shadow" {
     out "Exit Off";
     pin "Shadowing Group(s)": T.Filter = 1;
     pin Light: T.Light;
-    pin Color: T.Color;
-    pin "Plane Normal": vec3;
+    pin Color: T.Color = T.Color(0, 0, 0, 1.0000001);
+    pin "Plane Normal": vec3 = vec3(0, 1, 0);
     setting "Discard Off Plane Shadow": bool = true;
     target Target: T."3D Entity";
 }
@@ -275,9 +266,6 @@ extern block ShadowCaster {
     target Target: T."3D Entity";
 }
 
-// The default of 'Size' is not written: Vector 2D has no literal for "1.0,1.0".
-// The default of 'Texture Scale' is not written: Vector 2D has no literal for "1,1".
-// The default of 'Up' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"215c7794-7ac40f5d", version: 65536]
 extern block "Render Curve" {
     in On;
@@ -285,20 +273,16 @@ extern block "Render Curve" {
     out "Exit On";
     out "Exit Off";
     pin Material: T.Material;
-    pin Size: T."Vector 2D";
-    pin "Texture Scale": T."Vector 2D";
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
+    pin "Texture Scale": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Texture Offset": float = 0.0;
-    pin Up: vec3;
+    pin Up: vec3 = vec3(0, 1, 0);
     pin "Tube Lighting": bool = false;
     pin "Tube Tesselation": int = 3;
     setting "Render Mode": T."Curve Rendering" = 1;
     target Target: T.Curve;
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Normal' is not written: Vector has no literal for "0,1,0".
-// The default of 'Color and Alpha' is not written: Color has no literal for "255,255,255,255".
-// The default of 'UVs' is not written: Rectangle has no literal for "0,0,0,0".
 @[guid: guid"09a06075-760a4720", version: 65536, creates: ["in", "out", "pin"]]
 extern block "Mark System" {
     in On;
@@ -307,15 +291,15 @@ extern block "Mark System" {
     out "Exit On";
     out "Exit Off";
     out "Exit Mark";
-    pin Position: vec3;
-    pin Normal: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
+    pin Normal: vec3 = vec3(0, 1, 0);
     pin Referential: T."3D Entity";
-    pin "Color and Alpha": T.Color;
+    pin "Color and Alpha": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Size: float = 1.0;
     pin Material: T.Material;
     pin Lifespan: time = 5000ms;
     pin "Fading Time": time = 1000ms;
-    pin UVs: T.Rectangle;
+    pin UVs: T.Rectangle = T.Rectangle(0, 0, 0, 0);
     pin "Position Offset": float = 0.0;
     local "": T.Pointer;
     setting "Maximum Marks": int = 200;
@@ -360,26 +344,22 @@ extern block "Show 2D Entity" {
     target Target: T."2D Entity";
 }
 
-// The default of 'Bounding Box color' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Vertex Normals Color' is not written: Color has no literal for "0,0,255,255".
-// The default of 'Face Normals Color' is not written: Color has no literal for "0,255,255,255".
-// The default of 'Bounding Sphere color' is not written: Color has no literal for "255,0,0,255".
 @[guid: guid"17cb4c57-00f525fb", version: 65536]
 extern block "Show Object Information" {
     in In;
     out Out;
     pin "Show Bounding Box": bool = true;
-    pin "Bounding Box color": T.Color;
+    pin "Bounding Box color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Local: bool = false;
     pin "Hierarchical Box": bool = false;
     pin "Show Vertex Normals": bool = false;
-    pin "Vertex Normals Color": T.Color;
+    pin "Vertex Normals Color": T.Color = T.Color(0, 0, 1.0000001, 1.0000001);
     pin "Vertex Normals Size": float = 1.0;
     pin "Show Face Normals": bool = false;
-    pin "Face Normals Color": T.Color;
+    pin "Face Normals Color": T.Color = T.Color(0, 1.0000001, 1.0000001, 1.0000001);
     pin "Face Normals Size": float = 1.0;
     pin "Show Bounding Sphere": bool = false;
-    pin "Bounding Sphere color": T.Color;
+    pin "Bounding Sphere color": T.Color = T.Color(1.0000001, 0, 0, 1.0000001);
     setting "Vertex Normal Material": T.Material;
     setting "Face Normal Material": T.Material;
     target Target: T."3D Entity";
@@ -415,7 +395,6 @@ extern block "Sprite Movie Player" {
     target Target: T.Sprite;
 }
 
-// The default of 'Color Key' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"1ef926bd-01ad167f", version: 65536, variable: ["pin"], compatible_class: T."3D Entity"]
 extern block "Sprite Multi Angle" {
     in In;
@@ -423,7 +402,7 @@ extern block "Sprite Multi Angle" {
     pin "Scale X": float = 1.0;
     pin "Scale Y": float = 1.0;
     pin Transparent: bool = true;
-    pin "Color Key": T.Color;
+    pin "Color Key": T.Color = T.Color(0, 0, 0, 0);
     pin Mirroring: bool = false;
     pin "Sprite Texture": T.Texture;
     local "Sprite Sprite3D": T."3D Sprite";

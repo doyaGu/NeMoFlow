@@ -21,4 +21,12 @@ enum {
     NMF_BEHAVIOR_CREATES_LOCALS = 0x40000000
 };
 
+/* How the language writes them: each flag is a word in the list of one
+ * attribute, `variable: ["pin"]`. The last entry has no key. */
+typedef struct nmf_behavior_flag_word {
+    const char *key, *word;
+    unsigned flag;
+} nmf_behavior_flag_word_t;
+extern const nmf_behavior_flag_word_t nmf_behavior_flag_words[];
+
 #endif

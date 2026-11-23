@@ -54,7 +54,7 @@ extern block "TT FollowCamera" {
     pin "View Attenuation": T.Percentage = 1.0;
     pin "Camera Offset": vec3;
     pin "Camera Attenuation": T.Percentage = 1.0;
-    pin "FOV Angle": T.Angle = 0.8726646259971648;
+    pin "FOV Angle": T.Angle = 0.8726646;
     pin "Back Attenuation": T.Percentage = 0.25;
     setting "Time Based": bool = true;
     setting "Init actPos": bool = false;
@@ -98,9 +98,6 @@ extern block "TT CheckCurveCollision" {
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Position' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Scale' is not written: Vector 2D has no literal for "1,1".
-// The default of 'Color' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"173e60ff-4db14bcc", version: 65536]
 extern block TT_BitmapFont {
     in On;
@@ -108,24 +105,23 @@ extern block TT_BitmapFont {
     out "Exit On";
     out "Exit Off";
     pin Material: T.Material;
-    pin Position: T."Vector 2D";
-    pin Scale: T."Vector 2D";
+    pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin Scale: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin Text: str;
     pin cursiv: bool = false;
     pin "Src Blend": T."Blend Factor";
     pin "Dest Blend": T."Blend Factor";
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     local "": T.Buffer;
 }
 
-// The default of 'Size Multiplier' is not written: Vector 2D has no literal for "1.0,1.0".
 @[guid: guid"241b32a5-71fe3357", version: 65536]
 extern block TT_LensFlare {
     in On;
     in Off;
     pin "Flares Array": T.Array;
     pin "Flares Texture": T.Texture;
-    pin "Size Multiplier": T."Vector 2D";
+    pin "Size Multiplier": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Source Blend": T."Blend Factor" = 2;
     pin "Dest Blend": T."Blend Factor" = 1;
     local "": T.Pointer;
@@ -140,8 +136,6 @@ extern block TT_SetFSAA {
     pin FSAA: bool;
 }
 
-// The default of 'Filtering Color' is not written: Color has no literal for "255, 255, 255, 128".
-// The default of 'Additional Color' is not written: Color has no literal for "0, 0, 0, 0".
 @[guid: guid"2c7d5826-688778f4", version: 65536]
 extern block "TT SkyAround" {
     in On;
@@ -149,8 +143,8 @@ extern block "TT SkyAround" {
     out "Exit On";
     out "Exit Off";
     pin Distortion: T.Percentage = 0.2;
-    pin "Filtering Color": T.Color;
-    pin "Additional Color": T.Color;
+    pin "Filtering Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
+    pin "Additional Color": T.Color = T.Color(0, 0, 0, 0);
     pin "Source Blend": T."Blend Factor" = 2;
     pin "Dest Blend": T."Blend Factor" = 1;
     pin "Orientation Object": T."3D Entity";
@@ -164,7 +158,6 @@ extern block "TT SkyAround" {
     setting "Bottom Material": bool = true;
 }
 
-// The default of 'ShadowColor' is not written: Color has no literal for "0, 0, 0, 128".
 @[guid: guid"4dcf4ca0-474e25ec", version: 65536]
 extern block TT_SceneStencilShadow {
     in On;
@@ -172,7 +165,7 @@ extern block TT_SceneStencilShadow {
     out "Exit On";
     out "Exit Off";
     pin Light: T.Light;
-    pin ShadowColor: T.Color;
+    pin ShadowColor: T.Color = T.Color(0, 0, 0, 0.5019608);
     local "": T.Pointer;
     local "": T."2D Entity";
     local "": T.Material;
@@ -180,7 +173,6 @@ extern block TT_SceneStencilShadow {
     local ObjectCount: int;
 }
 
-// The default of 'Size' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"334c7dfe-47c81a31", version: 65536]
 extern block "TT ShadowMapping" {
     in On;
@@ -189,14 +181,13 @@ extern block "TT ShadowMapping" {
     out "Exit Off";
     pin Light: T."3D Entity";
     pin Texture: T.Texture;
-    pin Size: T."Vector 2D";
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin SourceBlend: T."Blend Factor" = 1;
     pin DestBlend: T."Blend Factor" = 3;
     local Data: T.Buffer;
     target Target: T."3D Object";
 }
 
-// The default of 'Size' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"137c3d66-3ff1752d", version: 65536]
 extern block "TT ShadowPlane" {
     in On;
@@ -205,7 +196,7 @@ extern block "TT ShadowPlane" {
     out "Exit Off";
     pin Light: T.Light;
     pin Texture: T.Texture;
-    pin Size: T."Vector 2D";
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin SourceBlend: T."Blend Factor" = 1;
     pin DestBlend: T."Blend Factor" = 3;
     local ShadowStruct: T.Pointer;
@@ -268,15 +259,13 @@ extern block "TT GetGroupBoundingBox" {
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0.0,0.0,0.0".
-// The default of 'Position' is not written: Vector has no literal for "0.0,0.0,0.0".
 @[guid: guid"04db6e14-2c151f73", version: 65536]
 extern block "TT GetNearestCurvePosition" {
     in In;
     out Out;
     pin Curve: T.Curve;
-    pin Position: vec3;
-    pout Position: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
+    pout Position: vec3 = vec3(0, 0, 0);
     pout Step: float = 0.0;
     setting "Prefered Height Delta": float = 2.5;
     target Target: T."Behavioral Object";
@@ -303,7 +292,7 @@ extern block "TT LookAt" {
     pin "look Z-Axis": bool = false;
     setting "Time Based": bool = true;
     setting Direction: T.Direction = 5;
-    setting Roll: T.Angle = 0.0;
+    setting Roll: T.Angle = 0;
     target Target: T."3D Entity";
 }
 
@@ -359,12 +348,11 @@ extern block "TT ChildrenIterator" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Position' is not written: Vector 2D has no literal for "0,0".
 @[guid: guid"18f96977-18e20f83", version: 65536]
 extern block "TT ConvertPixel-Homogen" {
     in On;
     out "Exit On";
-    pin Position: T."Vector 2D";
+    pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
     pout X: float;
     pout Y: float;
     pout "2D Vector": T."Vector 2D";
@@ -426,18 +414,15 @@ extern block TT_BumpMap {
     target Target: T."3D Object";
 }
 
-// The default of 'Rotate' is not written: Angle has no literal for "0.0".
-// The default of 'Offset UV' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Tile U' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"2e36319f-6ec6031f", version: 65536, creates: ["pin"]]
 extern block TT_SetMapping {
     in In;
     out Out;
     pin MatChannel: int = -1;
     pin "New planar Mapping": bool = false;
-    pin Rotate: T.Angle;
-    pin "Offset UV": T."Vector 2D";
-    pin "Tile U": T."Vector 2D";
+    pin Rotate: T.Angle = 0;
+    pin "Offset UV": T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin "Tile U": T."Vector 2D" = T."Vector 2D"(1, 1);
     target Target: T."3D Object";
 }
 
@@ -473,19 +458,16 @@ extern block "TT_Set Material Values" {
     target Target: T.Material;
 }
 
-// The default of 'Filter Min' is not written: Filter Mode has no literal for "ANISOTROPIC".
-// The default of 'Filter Mag' is not written: Filter Mode has no literal for "ANISOTROPIC".
 @[guid: guid"38c34dab-5dd03bdf", version: 65536, creates: ["pin"]]
 extern block TT_SetMipMapping {
     in In;
     out Out;
-    pin "Filter Min": T."Filter Mode";
-    pin "Filter Mag": T."Filter Mode";
+    pin "Filter Min": T."Filter Mode" = 0;
+    pin "Filter Mag": T."Filter Mode" = 0;
     pin "MipMap Count": int = 1;
     target Target: T.Material;
 }
 
-// The default of 'Color' is not written: Color has no literal for "255,255,255,128".
 @[guid: guid"73b30b5e-4fed4c65", version: 65536, creates: ["pin"]]
 extern block TT_AnisoMapping {
     in On;
@@ -495,7 +477,7 @@ extern block TT_AnisoMapping {
     pin Light: T."3D Entity";
     pin Camera: T."3D Entity";
     pin "Texture Size": int = 128;
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
     pin Metal: bool = false;
     pin Mapping: T.Mapping = 1;
     pin Size: float = 1.0;
@@ -543,7 +525,6 @@ extern block TT_ListAllCurrentUsedTextures {
     setting OnInVideoMemory: bool = true;
 }
 
-// The default of 'Color' is not written: Color has no literal for "255,255,255,128".
 @[guid: guid"2d2d2a64-5a0501c7", version: 65536, creates: ["pin"]]
 extern block TT_CelShading {
     in On;
@@ -551,20 +532,18 @@ extern block TT_CelShading {
     out "Exit On";
     out "Exit Off";
     pin Light: T.Light;
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
     pin Outline: bool = false;
     local "": T.Buffer;
     target Target: T."3D Object";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Scale' is not written: Vector has no literal for "1,1,1".
 @[guid: guid"5ae72f89-57eb5413", version: 65536]
 extern block TT_GeneratePlane {
     in In;
     out Out;
-    pin Position: vec3;
-    pin Scale: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
+    pin Scale: vec3 = vec3(1, 1, 1);
     pin "Size X": int = 1;
     pin "Size Y": int = 1;
 }
@@ -596,7 +575,6 @@ extern block "TT MagnetMeshForm" {
     target Target: T."3D Object";
 }
 
-// The default of '1. Sinpos' is not written: Vector has no literal for "0.0,0.0,0.0".
 @[guid: guid"4f907f12-16af15d6", version: 65536]
 extern block "TT SinusMeshdeform" {
     in On;
@@ -606,21 +584,20 @@ extern block "TT SinusMeshdeform" {
     pin "1. Timefactor": float = 1.0;
     pin "1. Heigth": float = 1.0;
     pin "1. Wavelength": float = 20.0;
-    pin "1. Sinpos": vec3;
+    pin "1. Sinpos": vec3 = vec3(0, 0, 0);
     setting SinusCount: int = 1;
     local "Vertex Array": T.Buffer;
     local "": T.Pointer;
     target Target: T."3D Object";
 }
 
-// The default of 'Winddirection' is not written: Angle has no literal for "0".
 @[guid: guid"38b87d43-149b755b", version: 65536]
 extern block "TT PMS_Meshdeform" {
     in In;
     in Off;
     out Out;
     out "Exit Off";
-    pin Winddirection: T.Angle;
+    pin Winddirection: T.Angle = 0;
     pin "Max. Amplitude": float = 0.6;
     pin WaveScale: float = 1.0;
     pin TimeScale: float = 1.0;
@@ -932,11 +909,6 @@ extern block "TT_Key Waiter" {
     setting "Wait For Any Key": bool = false;
 }
 
-// The default of 'Analog Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Rotation' is not written: Vector has no literal for "0,0,0".
-// The default of 'Sliders' is not written: Vector 2D has no literal for "-1.0,-1.0".
-// The default of 'Axis Sensitivity' is not written: Vector has no literal for "0.5,0.1,0.5".
-// The default of 'Relative Moves' is not written: Joy Axis has no literal for "Slider 1,Slider 2,POV".
 @[guid: guid"594a136e-58135ef9", version: 131072, creates: ["out"]]
 extern block "TT Joystick Waiter" {
     in On;
@@ -945,15 +917,15 @@ extern block "TT Joystick Waiter" {
     out "Axis X Moved";
     out "Axis Y Moved";
     pin "Joystick Number": int = 0;
-    pout "Analog Position": vec3;
-    pout Rotation: vec3;
-    pout Sliders: T."Vector 2D";
+    pout "Analog Position": vec3 = vec3(0, 0, 0);
+    pout Rotation: vec3 = vec3(0, 0, 0);
+    pout Sliders: T."Vector 2D" = T."Vector 2D"(-1, -1);
     pout "Point Of View": T.Angle;
     pout "Sliders Diff": float = 0.0;
-    setting "Axis Sensitivity": vec3;
+    setting "Axis Sensitivity": vec3 = vec3(0.5, 0.1, 0.5);
     setting "Axis Outputs": T."Joy Axis" = 3;
     setting "Button Outputs": T.Filter = 1;
-    setting "Relative Moves": T."Joy Axis";
+    setting "Relative Moves": T."Joy Axis" = 448;
 }
 
 @[guid: guid"6ac67901-7d2a6059", version: 65536]
@@ -1036,50 +1008,38 @@ extern block TT_Debug {
     pin Enable: bool = true;
 }
 
-// The default of 'Position' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Size' is not written: Vector 2D has no literal for "0.1,0.1".
-// The default of 'UV Left,Rigth' is not written: Vector 2D has no literal for "0,1".
-// The default of 'UV Top,Bottom' is not written: Vector 2D has no literal for "0,1".
 @[guid: guid"56680b62-23083054", version: 65536]
 extern block "TT Set_2DSprite_old" {
     in On;
     out "Exit On";
-    pin Position: T."Vector 2D";
-    pin Size: T."Vector 2D";
-    pin "UV Left,Rigth": T."Vector 2D";
-    pin "UV Top,Bottom": T."Vector 2D";
+    pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin Size: T."Vector 2D" = T."Vector 2D"(0.1, 0.1);
+    pin "UV Left,Rigth": T."Vector 2D" = T."Vector 2D"(0, 1);
+    pin "UV Top,Bottom": T."Vector 2D" = T."Vector 2D"(0, 1);
     setting "Add Input:": T."Set 5EA45694-71FA6627" = 7;
     target Target: T."2D Entity";
 }
 
-// The default of 'Position' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Size' is not written: Vector 2D has no literal for "0.1,0.1".
-// The default of 'UV-Rect' is not written: Rectangle has no literal for "0,0,1,1".
 @[guid: guid"3c392558-419d2680", version: 65536]
 extern block "TT Set_2DSprite" {
     in On;
     out "Exit On";
-    pin Position: T."Vector 2D";
-    pin Size: T."Vector 2D";
-    pin "UV-Rect": T.Rectangle;
+    pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin Size: T."Vector 2D" = T."Vector 2D"(0.1, 0.1);
+    pin "UV-Rect": T.Rectangle = T.Rectangle(0, 0, 0, 0);
     setting "Add Input:": T."Set 5EA45694-71FA6627" = 7;
     target Target: T."2D Entity";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Size' is not written: Vector 2D has no literal for "1,1".
-// The default of 'Offset' is not written: Vector 2D has no literal for "0,0".
-// The default of 'UV Left,Top' is not written: Vector 2D has no literal for "0,0".
-// The default of 'UV Right,Bottom' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"408e30b5-22a07ada", version: 65536]
 extern block "TT Set_3DSprite" {
     in On;
     out "Exit On";
-    pin Position: vec3;
-    pin Size: T."Vector 2D";
-    pin Offset: T."Vector 2D";
-    pin "UV Left,Top": T."Vector 2D";
-    pin "UV Right,Bottom": T."Vector 2D";
+    pin Position: vec3 = vec3(0, 0, 0);
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
+    pin Offset: T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin "UV Left,Top": T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin "UV Right,Bottom": T."Vector 2D" = T."Vector 2D"(1, 1);
     setting "Add Input:": T."Set 02CF773D-425A4084";
     target Target: T."3D Sprite";
 }
@@ -1101,17 +1061,15 @@ extern block TT_FontCoordinatesToDataArray {
     pout FontCoordinatesData: T.Array;
 }
 
-// The default of 'Horizontal/Vertical Character Number' is not written: Vector 2D has no literal for "16,8".
-// The default of 'Font Bounds' is not written: Rectangle has no literal for "(0,0),(0,0)".
 @[guid: guid"260e4eb0-0e256b90", version: 65536, creates: ["pin"]]
 extern block TT_CreateFontEx {
     in In;
     out Out;
     pin "Font Name": str = "MyFont";
     pin "Font Texture": T.Texture;
-    pin "Horizontal/Vertical Character Number": T."Vector 2D";
+    pin "Horizontal/Vertical Character Number": T."Vector 2D" = T."Vector 2D"(16, 8);
     pin Proportionnal: bool = true;
-    pin "Font Bounds": T.Rectangle;
+    pin "Font Bounds": T.Rectangle = T.Rectangle(0, 0, 0, 0);
     pin "First Character": int = 0;
     pin FontCoordinatesData: T.Array;
     pout Font: T."Font Type";

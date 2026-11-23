@@ -141,6 +141,10 @@ static const fake_type_t types[] = {
     {"Message", {0x03881e12, 0x5ba34e2b}, {.size = 4, .saved_by = {0x466a0fac, 0}}},
     {"Attribute", {0x3ea34ee9, 0x09fa5366}, {.size = 4, .saved_by = {0x3d242466, 0}}},
     {"Vector", {0x48824eae, 0x2fe47960}, {.size = 12}},
+    {"Color", {0x57d42fee, 0x7cbb3b91}, {.size = 16}},
+    {"Quaternion", {0x06c439ee, 0x45b50fc2}, {.size = 16}},
+    {"Box", {0x668649c8, 0x283e2ee1}, {.size = 24}},
+    {"Matrix", {0x643f046e, 0x65211b71}, {.size = 64}},
     {"Mode", {0x33330002, 0x44440002}, {.size = 4, .flags = NMF_TYPE_ENUM, .members = 2}},
     {"Pairing", {0x33330008, 0x44440008}, {.size = 8, .flags = NMF_TYPE_STRUCT, .members = 2}},
     {"Entity", {0x33330003, 0x44440003}, {.size = 4, .object_class = 33}},
@@ -149,6 +153,9 @@ static const fake_type_t types[] = {
     {"Huge", {0x33330006, 0x44440006}, {.size = 8192}},
     {"Lettering", {0x33330009, 0x44440009}, {.size = 4, .saved_by = {0x64fb5810, 0x73262d3b}}},
     {"Wide", {0x33330007, 0x44440007}, {.size = 8, .flags = NMF_TYPE_FLAGS}},
+    {"Bits", {0x3333000a, 0x4444000a}, {.size = 4, .flags = NMF_TYPE_FLAGS, .members = 3}},
+    {"Registered Class", {0x19644e43, 0x4d6f6123},
+     {.size = 4, .flags = NMF_TYPE_ENUM, .members = 1}},
 };
 enum { TYPES = sizeof(types) / sizeof(*types) };
 
@@ -177,12 +184,25 @@ static bool type_info(void *user, nmf_guid_t guid, nmf_type_info_t *out)
 static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
 {
     static const nmf_type_member_t modes[] = {{.name = "Slow", .value = 1},
-                                              {.name = "Fast", .value = 2}};
+                                              {.name = "Fast", .value = 2}},
+                                   bits[] = {{.name = "Axis X", .value = 1},
+                                             {.name = "Pov", .value = 256},
+                                             {.name = " Lines Drawn", .value = 8}},
+                                   classes[] = {{.name = "Array", .value = 52}};
+    static const struct {
+        nmf_guid_t guid;
+        const nmf_type_member_t *members;
+        size_t count;
+    } named[] = {{{0x33330002, 0x44440002}, modes, 2},
+                 {{0x3333000a, 0x4444000a}, bits, 3},
+                 {{0x19644e43, 0x4d6f6123}, classes, 1}};
     (void)user;
-    if (!nmf_guid_equal(guid, (nmf_guid_t){0x33330002, 0x44440002}) || index >= 2)
-        return false;
-    *out = modes[index];
-    return true;
+    for (size_t i = 0; i < sizeof(named) / sizeof(*named); i++)
+        if (nmf_guid_equal(guid, named[i].guid) && index < named[i].count) {
+            *out = named[i].members[index];
+            return true;
+        }
+    return false;
 }
 
 static nmf_catalog_t catalog(fake_host_t *host)
@@ -348,7 +368,11 @@ static void test_values(void)
         " local s_written: str = \"hi\"; local s_number: str = 4; local d_str: str;\n"
         " local v_bytes: Vector = bytes\"000000000000803f00000040\";\n"
         " local v_short: Vector = bytes\"0000\"; local v_number: Vector = 1; local d_vector: Vector;\n"
+        " local v_made: Vector = Vector(0, 1, 2.5); local v_few: Vector = Vector(1, 2);\n"
+        " local d_turn: Turn; local d_color: Color; local d_quaternion: Quaternion;\n"
+        " local d_box: Box; local d_matrix: Matrix;\n"
         " local m_written: Mode = 2; local w_written: Wide = 1; local d_mode: Mode;\n"
+        " local d_bits: Bits; local d_class: \"Registered Class\";\n"
         " local q_pair: Pairing = bytes\"0000000000000000\";\n"
         " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
         " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
@@ -379,20 +403,34 @@ static void test_values(void)
     /* Integers are 32 bits wide, written or taken from the catalog. */
     CHECK(integer_is("i_negative", NULL, -1));
     CHECK(integer_is("d_int", NULL, 0) && integer_is("d_int", "", 0));
-    CHECK(integer_is("d_int", "12", 12) && integer_is("d_int", "0x10", 16));
+    /* A catalog's text of an int is read as the original reads it, with
+     * sscanf "%d": what follows the number is left, and a text without one
+     * is zero. */
+    CHECK(integer_is("d_int", "12", 12) && integer_is("d_int", "0x10", 0) &&
+          integer_is("d_int", "12abc", 12) && integer_is("d_int", "Stop", 0));
     CHECK(integer_is("i_negative", "12", -1)); /* What is written wins. */
     CHECK(refused("i_large", NULL, "E_FLOW_NATIVE", "int32"));
     CHECK(refused("i_text", NULL, "E_FLOW_NATIVE", "int32"));
     CHECK(refused("i_real", NULL, "E_FLOW_NATIVE", "int32"));
-    CHECK(refused("d_int", "Stop", "E_FLOW_NATIVE", "symbolic catalog default"));
-    CHECK(refused("d_int", "99999999999", "E_FLOW_NATIVE", "width/range"));
+
     /* So are the values of an enumeration; a set of bits of another width is
      * not written as a number. */
     CHECK(integer_is("m_written", NULL, 2));
     CHECK(refused("w_written", NULL, "E_FLOW_NATIVE", "width/range"));
-    /* A catalog may write an enum's default by the name of a member. */
-    CHECK(integer_is("d_mode", "Fast", 2) && integer_is("d_mode", "1", 1));
-    CHECK(refused("d_mode", "Medium", "E_FLOW_NATIVE", "symbolic catalog default"));
+    /* A catalog may write an enum's default by the name of a member; a text
+     * that names none is read as an int, as the original does. */
+    CHECK(integer_is("d_mode", "Fast", 2) && integer_is("d_mode", "1", 1) &&
+          integer_is("d_mode", "Medium", 0));
+    /* The members of some enums are filled while the original runs: a name
+     * the catalog does not list means what is not known here. */
+    CHECK(integer_is("d_class", "Array", 52) && integer_is("d_class", "33", 33));
+    CHECK(refused("d_class", "3D Entity", "E_FLOW_NATIVE", "fills while it runs"));
+    /* Flags: the parts between commas, each a member's name in any case and
+     * with its spaces kept; parts that name none are left out, and an empty
+     * part ends the text. */
+    CHECK(integer_is("d_bits", "axis x,POV", 257) && integer_is("d_bits", "Axis X,Clear,Pov", 257));
+    CHECK(integer_is("d_bits", "Axis X, Pov", 1) && integer_is("d_bits", "Axis X, Lines Drawn", 9));
+    CHECK(integer_is("d_bits", "Axis X,,Pov", 1));
     /* A structure's value is its member parameters, which no literal writes. */
     CHECK(refused("q_pair", NULL, "E_FLOW_NATIVE", "member parameters"));
 
@@ -426,7 +464,27 @@ static void test_values(void)
     CHECK(plain("v_bytes", NULL, vector, sizeof(vector)) && plain("d_vector", NULL, zeros, 12));
     CHECK(refused("v_short", NULL, "E_FLOW_NATIVE", "exact type width"));
     CHECK(refused("v_number", NULL, "E_FLOW_NATIVE", "exact bytes literal"));
-    CHECK(refused("d_vector", "0,0,0", "E_FLOW_NATIVE", "exact bytes literal"));
+    /* A value of several numbers is written with its type's name, or is the
+     * original's text of one, read as the original reads it. */
+    static const float made[3] = {0.0f, 1.0f, 2.5f}, up[3] = {0.0f, 0.0f, 1.0f};
+    CHECK(plain("v_made", NULL, made, sizeof(made)) && plain("d_vector", "0,0,0", zeros, 12));
+    CHECK(plain("d_vector", "0,0,1", up, sizeof(up)) && plain("d_vector", "0", zeros, 12));
+    CHECK(refused("v_few", NULL, "E_FLOW_NATIVE", "four bytes for each"));
+    /* Whole steps of 1/255, multiplied in double; "1.0" reads as 1. */
+    const float color[4] = {(float)(255 * 0.0039215689), 0.0f, 0.0f, (float)(128 * 0.0039215689)},
+                faint[4] = {0.0f, 0.0f, 0.0f, (float)(1 * 0.0039215689)};
+    CHECK(plain("d_color", "255, 0, 0, 128", color, sizeof(color)) &&
+          plain("d_color", "0,0,0,1.0", faint, sizeof(faint)));
+    /* What a text leaves out keeps what the original starts it at. */
+    static const float rest[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    CHECK(plain("d_quaternion", "0:0", rest, sizeof(rest)));
+    /* A box is written min then max and kept max then min. */
+    static const float box[6] = {4.0f, 5.0f, 6.0f, 1.0f, 2.0f, 3.0f};
+    CHECK(plain("d_box", "(1,2,3),(4,5,6)", box, sizeof(box)));
+    CHECK(refused("d_matrix", "[1,0,0,0][0,1,0,0]", "E_FLOW_NATIVE", "several numbers"));
+    /* An angle adds its two numbers as degrees, with the original's factor. */
+    CHECK(real_is("d_turn", "0:90", (float)(90 * 0.017453292)) &&
+          real_is("d_turn", "15.0", (float)(15 * 0.017453292)) && real_is("d_turn", "0", 0.0f));
     CHECK(refused("x_huge", NULL, "E_FLOW_NATIVE", "structural value profile"));
     CHECK(refused("x_absent", NULL, "E_FLOW_NATIVE", "absent from the frozen registry"));
 

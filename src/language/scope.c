@@ -114,6 +114,11 @@ static size_t qualified_top(const nmf_scopes_t *s, size_t scope, nmf_text_t qual
     return nmf_scopes_top_of(s, unit);
 }
 
+bool nmf_scopes_qualifies(const nmf_scopes_t *s, size_t scope, nmf_text_t qualifier)
+{
+    return scope != NMF_NO_SCOPE && qualified_top(s, scope, qualifier) != NMF_NO_SCOPE;
+}
+
 size_t nmf_scopes_resolve_type(const nmf_scopes_t *s, size_t scope, nmf_ast_type_ref_t type)
 {
     nmf_text_t qualifier = type.qualifier.text, name = type.name.text;

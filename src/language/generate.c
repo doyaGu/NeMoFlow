@@ -11,6 +11,7 @@
 #include "../model/common.h"
 #include "../model/json.h"
 #include "../model/original_values.h"
+#include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
 
@@ -23,20 +24,6 @@ enum { VARIABLE_SIZE = 0x01, FLAGS_BODY = 0x08, STRUCT_BODY = 0x10, ENUM_BODY = 
        NO_ENDIAN = 0x80 };
 enum { BEHAVIORAL_OBJECT = 19, TARGETABLE = 0x40000 };
 
-/* Behavior flags the language writes, by the attribute and the word. */
-static const struct {
-    const char *key, *word;
-    uint32_t flag;
-} flag_words[] = {
-    {"variable", "in", 0x80},          {"variable", "out", 0x100},
-    {"variable", "pin", 0x200},        {"variable", "pout", 0x400},
-    {"creates", "in", 0x01000000},     {"creates", "out", 0x02000000},
-    {"creates", "pin", 0x04000000},    {"creates", "pout", 0x08000000},
-    {"creates", "local", 0x10000000},  {"messages", "send", 0x10000},
-    {"messages", "receive", 0x20000},  {"editor", "settings", 0x20},
-    {"editor", "parameters", 0x80000},
-};
-enum { FLAG_WORDS = sizeof(flag_words) / sizeof(*flag_words) };
 
 /* Names the libraries of types have, which no DLL's library may take. */
 static const char *const type_libraries[] = {"standard", "types"};
@@ -374,6 +361,8 @@ static void type_declaration(nmf_buffer_t *b, const generating_t *g, const type_
             nmf_printf(b, ", variable_size: true");
         if (t->flags & NO_ENDIAN)
             nmf_printf(b, ", no_endian_conversion: true");
+        if (nmf_original_components(t->guid))
+            nmf_printf(b, ", components: %zu", nmf_original_components(t->guid));
     }
     nmf_printf(b, "] extern type ");
     name(b, t->name);
@@ -477,22 +466,16 @@ static void write_type_libraries(generating_t *g)
 
 /* ---- Defaults ---------------------------------------------------------- */
 
-/* The value of a member of an enum or flags type, by its name in the export.
- * The bound on the walk is the type's members. */
-static bool exported_member(void *user, const char *name, size_t length, int32_t *value)
+/* A member of an enum or flags type in the export, by its position. */
+static bool exported_member(void *user, size_t index, const char **name, int32_t *value)
 {
     const type_t *t = user;
-    yyjson_val *m;
-    yyjson_arr_iter it;
-    yyjson_arr_iter_init(t->values, &it);
-    while ((m = yyjson_arr_iter_next(&it))) {
-        const char *there = text_of(m, "name");
-        if (there && strlen(there) == length && !memcmp(there, name, length)) {
-            *value = (int32_t)yyjson_get_sint(yyjson_obj_get(m, "value"));
-            return true;
-        }
-    }
-    return false;
+    yyjson_val *m = yyjson_arr_get(t->values, index);
+    if (!m)
+        return false;
+    *name = text_of(m, "name");
+    *value = (int32_t)yyjson_get_sint(yyjson_obj_get(m, "value"));
+    return true;
 }
 
 /* What a type is kept as, at the end of what it derives from. */
@@ -510,30 +493,36 @@ static bool default_literal(nmf_buffer_t *b, const generating_t *g, const type_t
 {
     double x;
     bool yes;
-    int32_t member;
     if (nmf_guid_equal(t->guid, NMF_GUID_BOOL)) {
         if (!nmf_original_read_bool(text, &yes))
             return false;
         nmf_printf(b, "%s", yes ? "true" : "false");
     } else if (t->flags & (ENUM_BODY | FLAGS_BODY)) {
-        if (!nmf_original_read_members(text, t->flags & FLAGS_BODY, exported_member, (void *)t,
-                                       &member))
+        int32_t member;
+        if (!nmf_original_read_members(text, t->guid, t->flags & FLAGS_BODY, exported_member,
+                                       (void *)t, &member))
             return false;
         nmf_printf(b, "%ld", (long)member);
     } else if (nmf_guid_equal(t->guid, NMF_GUID_INT)) {
-        char *end;
-        long n = strtol(text, &end, 10);
-        if (end == text || *end)
-            return false;
-        nmf_printf(b, "%ld", n);
+        nmf_printf(b, "%ld", (long)nmf_original_read_int(text));
     } else if (nmf_guid_equal(t->guid, NMF_GUID_TIME)) {
         if (!nmf_original_read_time(text, &x))
             return false;
         nmf_printf(b, "%ldms", (long)x);
-    } else if (nmf_guid_equal(t->guid, NMF_GUID_ANGLE)) {
-        if (!nmf_original_read_angle(text, &x))
+    } else if (nmf_original_components(t->guid)) {
+        float parts[16];
+        if (!nmf_original_read_components(t->guid, text, parts))
             return false;
-        nmf_literal_write_real(b, x);
+        type_reference(b, t, true);
+        nmf_printf(b, "(");
+        for (size_t i = 0; i < nmf_original_components(t->guid); i++) {
+            nmf_printf(b, i ? ", " : "");
+            nmf_literal_write_float(b, parts[i]);
+        }
+        nmf_printf(b, ")");
+    } else if (nmf_guid_equal(t->guid, NMF_GUID_ANGLE)) {
+        nmf_original_read_angle(text, &x);
+        nmf_literal_write_float(b, (float)x);
     } else if (nmf_guid_equal(t->guid, NMF_GUID_PERCENTAGE)) {
         if (!nmf_original_read_percentage(text, &x))
             return false;
@@ -617,12 +606,12 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
     static const char *const keys[] = {"variable", "creates", "messages", "editor"};
     for (size_t k = 0; k < sizeof(keys) / sizeof(*keys); k++) {
         bool any = false;
-        for (size_t i = 0; i < FLAG_WORDS; i++)
-            if (!strcmp(flag_words[i].key, keys[k]) && (flags & flag_words[i].flag)) {
-                nmf_printf(&b, any ? ", \"%s\"" : ", %s: [\"%s\"", any ? flag_words[i].word : keys[k],
-                           flag_words[i].word);
+        for (const nmf_behavior_flag_word_t *w = nmf_behavior_flag_words; w->key; w++)
+            if (!strcmp(w->key, keys[k]) && (flags & w->flag)) {
+                nmf_printf(&b, any ? ", \"%s\"" : ", %s: [\"%s\"", any ? w->word : keys[k],
+                           w->word);
                 any = true;
-                written |= flag_words[i].flag;
+                written |= w->flag;
             }
         if (any)
             nmf_printf(&b, "]");

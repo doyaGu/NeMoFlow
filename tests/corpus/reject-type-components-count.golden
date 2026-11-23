@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f4290df9de800aee3467b94b02cd8caa49f7d824115d84b1eceda6950e201217 size=326
+[format]
+status=0
+text sha256=594864ab4c3e9ae2a3dda7d35c9938a8abeffe9c85852a911bd624fc8e5ac239 size=213
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=51 detail=E_FLOW_STATIC 4:51: A value of type 'Color' is 4 numbers
+[damage]
+cases=382 diagnostics sha256=5f679396da36e65012830f49bc8452b5f8ec4494dc536a3c79968f9b9c7fa117 size=35608

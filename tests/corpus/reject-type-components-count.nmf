@@ -1,0 +1,4 @@
+// A value of a type with components is as many numbers.
+import types as T;
+@[guid: guid"4E4D4601-00000023", version: 1]
+extern block Painter { in In; pin Tint: T.Color = T.Color(1, 1, 1); }

@@ -3,38 +3,29 @@
 // The building blocks of Controllers.dll.
 import types as T;
 
-// The default of 'Analog Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Axis Sensitivity' is not written: Vector has no literal for "0.5,0.5,0.5".
 @[guid: guid"0085ebc1-21935422", version: 65536, messages: ["send"]]
 extern block "Joystick Controller" {
     in On;
     in Off;
     pin "Joystick Number": int = 0;
-    pout "Analog Position": vec3;
+    pout "Analog Position": vec3 = vec3(0, 0, 0);
     local "": T.Buffer;
-    setting "Axis Sensitivity": vec3;
+    setting "Axis Sensitivity": vec3 = vec3(0.5, 0.5, 0.5);
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Analog Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Axis Sensitivity' is not written: Vector has no literal for "0.5,0.5,0.5".
 @[guid: guid"03ed1bea-25692ecc", version: 65536, messages: ["send"], editor: ["parameters"]]
 extern block "Joystick Mapper" {
     in On;
     in Off;
     pin "Joystick Number": int = 0;
-    pout "Analog Position": vec3;
+    pout "Analog Position": vec3 = vec3(0, 0, 0);
     local "": T.Buffer;
     local "": int = 0;
-    setting "Axis Sensitivity": vec3;
+    setting "Axis Sensitivity": vec3 = vec3(0.5, 0.5, 0.5);
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Analog Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Rotation' is not written: Vector has no literal for "0,0,0".
-// The default of 'Sliders' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Axis Sensitivity' is not written: Vector has no literal for "0.5,0.1,0.5".
-// The default of 'Relative Moves' is not written: Joy Axis has no literal for "Slider 1,Slider 2,POV".
 @[guid: guid"012d010b-013d010b", version: 131072, creates: ["out"]]
 extern block "Joystick Waiter" {
     in On;
@@ -43,14 +34,14 @@ extern block "Joystick Waiter" {
     out "Axis X Moved";
     out "Axis Y Moved";
     pin "Joystick Number": int = 0;
-    pout "Analog Position": vec3;
-    pout Rotation: vec3;
-    pout Sliders: T."Vector 2D";
+    pout "Analog Position": vec3 = vec3(0, 0, 0);
+    pout Rotation: vec3 = vec3(0, 0, 0);
+    pout Sliders: T."Vector 2D" = T."Vector 2D"(0, 0);
     pout "Point Of View": T.Angle;
-    setting "Axis Sensitivity": vec3;
+    setting "Axis Sensitivity": vec3 = vec3(0.5, 0.1, 0.5);
     setting "Axis Outputs": T."Joy Axis" = 3;
     setting "Button Outputs": T.Filter = 1;
-    setting "Relative Moves": T."Joy Axis";
+    setting "Relative Moves": T."Joy Axis" = 448;
 }
 
 @[guid: guid"1af2274b-6b8c1524", version: 65536, variable: ["pin"]]

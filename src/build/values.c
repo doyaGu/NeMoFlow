@@ -75,6 +75,11 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     const char *call = nmf_literal_call(value, &args);
     uint64_t number = 0;
     *handled = true;
+    /* A value of several numbers is written with its type's name. */
+    if (call && nmf_original_components(v->type) && !eq(call, "saved_value") &&
+        !eq(call, "object") && !eq(call, "subchunk") && !eq(call, "message") &&
+        !eq(call, "attribute"))
+        call = NULL;
     if (call && args) {
         if (args->count != 1)
             return STORAGE("storage constructors require one argument");
@@ -157,16 +162,30 @@ typedef struct catalog_type {
     nmf_guid_t type;
 } catalog_type_t;
 
-static bool catalog_member(void *user, const char *name, size_t length, int32_t *out)
+static bool catalog_member(void *user, size_t index, const char **name, int32_t *value)
 {
     const catalog_type_t *t = user;
     nmf_type_member_t m;
-    for (size_t i = 0; nmf_type_member(t->catalog, t->type, i, &m); i++)
-        if (m.name && strlen(m.name) == length && !memcmp(m.name, name, length)) {
-            *out = m.value;
-            return true;
-        }
-    return false;
+    if (!nmf_type_member(t->catalog, t->type, index, &m))
+        return false;
+    *name = m.name;
+    *value = m.value;
+    return true;
+}
+
+/* The numbers of a value written Type(...); NULL for any other value. */
+static const nmf_ast_arguments_t *constructed(const nmf_ast_expr_t *value)
+{
+    if (!value || value->kind != NMF_EXPR_PATH || !value->as.path.count)
+        return NULL;
+    const nmf_ast_postfix_t *last = &value->as.path.postfix[value->as.path.count - 1];
+    if (last->kind != NMF_POSTFIX_CALL)
+        return NULL;
+    double x;
+    for (size_t i = 0; i < last->as.call.count; i++)
+        if (last->as.call.items[i].key || !nmf_literal_number(last->as.call.items[i].value, &x))
+            return NULL;
+    return last->as.call.count ? &last->as.call : NULL;
 }
 
 nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_ast_expr_t *value,
@@ -250,17 +269,14 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             x = nmf_literal_unsigned(value, &written) ? (int64_t)written
                                                       : value->as.value->as.signed_integer;
         } else if (def && def[0]) {
-            char *end;
-            errno = 0;
-            x = strtoll(def, &end, 0);
-            int32_t member;
-            if (errno || *end) {
-                catalog_type_t named_type = {c, v->type};
-                if (!named || !nmf_original_read_members(def, t.flags & NMF_TYPE_FLAGS, catalog_member,
-                                                    &named_type, &member))
-                    return NATIVE("symbolic catalog default requires an explicit exact body");
-                x = member;
-            }
+            /* As the original reads the text of an int, an enum or flags. */
+            catalog_type_t named_type = {c, v->type};
+            int32_t member = nmf_original_read_int(def);
+            if (named && !nmf_original_read_members(def, v->type, t.flags & NMF_TYPE_FLAGS,
+                                                    catalog_member, &named_type, &member))
+                return NATIVE("a default that names no member of a type whose members the "
+                              "original fills while it runs");
+            x = member;
         }
         if (t.size != 4 || x < INT32_MIN || x > INT32_MAX)
             return NATIVE("integer width/range mismatch");
@@ -291,7 +307,7 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
                         : nmf_guid_equal(v->type, NMF_GUID_TIME)
                             ? nmf_original_read_time(def, &x) || nmf_original_read_float(def, &x)
                         : nmf_guid_equal(v->type, NMF_GUID_ANGLE)
-                            ? nmf_original_read_angle(def, &x) || nmf_original_read_float(def, &x)
+                            ? nmf_original_read_angle(def, &x)
                             : nmf_original_read_float(def, &x);
             if (!read)
                 return NATIVE("invalid finite float value");
@@ -300,6 +316,25 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         if (!isfinite(f))
             return NATIVE("float storage must be finite binary32");
         memcpy(v->bytes, &f, 4);
+        return NMF_OK;
+    }
+    /* A value of several numbers: written Type(...), whose type the
+     * language has checked, or the original's text of one. */
+    size_t count = nmf_original_components(v->type);
+    const nmf_ast_arguments_t *numbers = count ? constructed(value) : NULL;
+    if (numbers || (count && !value && def && def[0])) {
+        float parts[16];
+        if (count * 4 != t.size || (numbers && numbers->count != count))
+            return NATIVE("a value of several numbers has four bytes for each of them");
+        if (!numbers && !nmf_original_read_components(v->type, def, parts))
+            return NATIVE("unrecognized catalog default of several numbers");
+        for (size_t i = 0; numbers && i < count; i++) {
+            double x;
+            if (!nmf_literal_number(numbers->items[i].value, &x) || !isfinite((float)x))
+                return NATIVE("a value of several numbers is made of finite binary32 numbers");
+            parts[i] = (float)x;
+        }
+        memcpy(v->bytes, parts, t.size);
         return NMF_OK;
     }
     if (value || (def && def[0]))

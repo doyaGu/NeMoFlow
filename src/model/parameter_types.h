@@ -15,6 +15,18 @@
 #define NMF_GUID_TIME ((nmf_guid_t){0x54b4422b, 0x730f0f4f})
 #define NMF_GUID_VECTOR ((nmf_guid_t){0x48824eae, 0x2fe47960})
 #define NMF_GUID_ANGLE ((nmf_guid_t){0x11262cf5, 0x30b0233a})
+/* Values of several binary32 numbers (nmf_original_components). */
+#define NMF_GUID_EULER_ANGLES ((nmf_guid_t){0x13b01b3c, 0x1942583e})
+#define NMF_GUID_QUATERNION ((nmf_guid_t){0x06c439ee, 0x45b50fc2})
+#define NMF_GUID_RECTANGLE ((nmf_guid_t){0x7ab20d20, 0x693044a9})
+#define NMF_GUID_VECTOR_2D ((nmf_guid_t){0x4efcb34a, 0x6079e42f})
+#define NMF_GUID_MATRIX ((nmf_guid_t){0x643f046e, 0x65211b71})
+#define NMF_GUID_COLOR ((nmf_guid_t){0x57d42fee, 0x7cbb3b91})
+#define NMF_GUID_BOX ((nmf_guid_t){0x668649c8, 0x283e2ee1})
+/* Enums whose members the original fills while it runs. */
+#define NMF_GUID_REGISTERED_CLASS ((nmf_guid_t){0x19644e43, 0x4d6f6123})
+#define NMF_GUID_REGISTERED_PARAMETER ((nmf_guid_t){0x34517df5, 0x045e4965})
+#define NMF_GUID_FONT_NAME ((nmf_guid_t){0x7167091a, 0x7f482632})
 #define NMF_GUID_PERCENTAGE ((nmf_guid_t){0xf3c84b4e, 0x0ffacc34})
 #define NMF_GUID_MESSAGE ((nmf_guid_t){0x03881e12, 0x5ba34e2b})
 #define NMF_GUID_ATTRIBUTE ((nmf_guid_t){0x3ea34ee9, 0x09fa5366})

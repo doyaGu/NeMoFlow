@@ -3,7 +3,6 @@
 // The building blocks of physics_RT.dll.
 import types as T;
 
-// The default of 'Shift Mass Center' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"7522370e-37ec15ec", version: 65536, creates: ["pin"]]
 extern block Physicalize {
     in Physicalize;
@@ -25,19 +24,17 @@ extern block Physicalize {
     setting "Convex Count": int = 1;
     setting "Ball Count": int = 0;
     setting "Concave Count": int = 0;
-    setting "Shift Mass Center": vec3;
+    setting "Shift Mass Center": vec3 = vec3(0, 0, 0);
     target Target: T."3D Entity";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"0c7e39bb-16db20d5", version: 65536, creates: ["pin"]]
 extern block "Physics Impulse" {
     in In;
     out Out;
-    pin Position: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
     pin Referential: T."3D Entity";
-    pin Direction: vec3;
+    pin Direction: vec3 = vec3(0, 0, 1);
     pin "Direction Ref": T."3D Entity";
     pin Impulse: float = 10.0;
     setting "2 pos instead of dir ?": bool = false;
@@ -45,17 +42,15 @@ extern block "Physics Impulse" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"56e20c57-0b926068", version: 65536]
 extern block SetPhysicsForce {
     in Create;
     in Shutdown;
     out Out1;
     out Out2;
-    pin Position: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
     pin "Pos Referential": T."3D Entity";
-    pin Direction: vec3;
+    pin Direction: vec3 = vec3(0, 0, 1);
     pin "Direction Ref": T."3D Entity";
     pin "Force Value": float = 10.0;
     local IVP_Handle: T.Pointer;
@@ -69,13 +64,12 @@ extern block "Physics WakeUp" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Gravity' is not written: Vector has no literal for "0,-9.81,0".
 @[guid: guid"72af347c-03da71e1", version: 65536]
 extern block "Set Physics Globals" {
     in "Set Values";
     in "Clean Physics World";
     out Out;
-    pin Gravity: vec3;
+    pin Gravity: vec3 = vec3(0, -9.81, 0);
     pin "Physic Time Factor": float = 1.0;
     target Target: T."Behavioral Object";
 }
@@ -95,8 +89,6 @@ extern block "Set Physics Hinge" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Position 1' is not written: Vector has no literal for "0,0,0".
-// The default of 'Position 2' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"24a06a3a-07100fce", version: 65537]
 extern block "Set Physics Spring" {
     in Create;
@@ -104,9 +96,9 @@ extern block "Set Physics Spring" {
     out Out1;
     out Out2;
     pin Object2: T."3D Entity";
-    pin "Position 1": vec3;
+    pin "Position 1": vec3 = vec3(0, 0, 0);
     pin "Referential 1": T."3D Entity";
-    pin "Position 2": vec3;
+    pin "Position 2": vec3 = vec3(0, 0, 0);
     pin "Referential 2": T."3D Entity";
     pin Length: float = 1.0;
     pin Constant: float = 1.0;
@@ -132,7 +124,6 @@ extern block "Set Physics Slider" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Position 1' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"5e624f0a-35160450", version: 65537, creates: ["pin"]]
 extern block "Set Physics Ball Joint" {
     in Create;
@@ -140,7 +131,7 @@ extern block "Set Physics Ball Joint" {
     out Out1;
     out Out2;
     pin Object2: T."3D Entity";
-    pin "Position 1": vec3;
+    pin "Position 1": vec3 = vec3(0, 0, 0);
     pin "Referential 1": T."3D Entity";
     local IVP_Handle: T.Pointer;
     setting "Specify 2 Points ?": bool = false;

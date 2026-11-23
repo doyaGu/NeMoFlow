@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=e40e5ae9aa9d4e3e436f2afff97930260169340b2781d41b4a14effcaf7b810c size=178
+[format]
+status=0
+text sha256=b1d9d3c043b2123fc10145f6d9a12fd8084acba106e397afebdc3e65f41d086e size=165
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=34 detail=E_FLOW_STATIC 2:34: Type 'Mode' is an enum, kept as every enum is; 'components' is not written
+[damage]
+cases=312 diagnostics sha256=d4712cad865e8c1f1b1bb68ae9e28869ea0804a8258495f1a724eaa3afa98408 size=28642

@@ -121,13 +121,12 @@ extern block "Test Bounding Box Y Overlapping" {
     pin ObjectB: T."3D Entity";
 }
 
-// The default of 'Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"39460907-30f329af", version: 131072]
 extern block "Avoid Obstacles" {
     in In;
     in "Loop In";
     out "Loop Out";
-    pin Direction: vec3;
+    pin Direction: vec3 = vec3(0, 0, 1);
     pin Referential: T."3D Entity";
     pin Inertia: float = 0.5;
     pin "Influence Factor": float = 2.0;
@@ -209,9 +208,6 @@ extern block "Character Keep On Floor" {
     out Out;
 }
 
-// The default of 'Character Extents' is not written: Vector 2D has no literal for "0.1,0.1".
-// The default of 'Floor Normal' is not written: Vector has no literal for "0,0,0".
-// The default of 'Down Velocity' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"dbde2424-6addef12", version: 65536, compatible_class: T.Character]
 extern block "Enhanced Character Keep On Floor" {
     in On;
@@ -223,15 +219,15 @@ extern block "Enhanced Character Keep On Floor" {
     pin "Replacement Altitude": float = 0.0;
     pin "Keep In Floor Boundary": bool = false;
     pin "Detection Offset": float = 0.0;
-    pin "Character Extents": T."Vector 2D";
+    pin "Character Extents": T."Vector 2D" = T."Vector 2D"(0.1, 0.1);
     pin "Orientation Attenuation": T.Percentage = 0.9;
     pin Weight: float = 1.0;
     pin "Character Direction": T.Direction = 5;
     pout Floor: T."3D Entity";
     pout "Floor Type": int = 0;
-    pout "Floor Normal": vec3;
+    pout "Floor Normal": vec3 = vec3(0, 0, 0);
     pout "Old Floor Distance": float = 0.0;
-    pout "Down Velocity": vec3;
+    pout "Down Velocity": vec3 = vec3(0, 0, 0);
     local "": T."3D Entity";
     setting "Show Extents": bool = false;
     local "": T.Buffer;
@@ -251,7 +247,6 @@ extern block "Object Keep On Floor" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Floor Slope' is not written: Angle has no literal for "0".
 @[guid: guid"3de853bd-133d0d2e", version: 65536]
 extern block "Object Keep On Floor V2" {
     in On;
@@ -267,7 +262,7 @@ extern block "Object Keep On Floor V2" {
     pin "Orientation Attenuation": T.Percentage = 0.9;
     pout Floor: T."3D Entity";
     pout "Floor Type": int = 0;
-    pout "Floor Slope": T.Angle;
+    pout "Floor Slope": T.Angle = 0;
     pout "Old Floor Distance": float = 0.0;
     setting "Object Extents": T."Object Extents" = 1;
     target Target: T."3D Entity";
@@ -286,19 +281,18 @@ extern block "Declare Floors" {
 extern block "Floor Manager Setup" {
     in In;
     out Out;
-    pin "Angle Limit": T.Angle = 1.3962634015954636;
+    pin "Angle Limit": T.Angle = 1.3962634;
     pin "Cache Size": int = 8;
     pin "Cache Threshold": float = 0.1;
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"6dad424e-54b6003d", version: 65536]
 extern block "Get Nearest Floors" {
     in In;
     out None;
     out Lower;
     out Upper;
-    pin Position: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
     pin Referential: T."3D Entity";
     pout "Lower Floor": T."3D Entity";
     pout "Lower Floor Type": int = 0;
@@ -399,7 +393,7 @@ extern block "Character Go To Node" {
     pin "Goal Node": T."3D Entity";
     pin "Guard Distance": float = 1.0;
     pin "Character Direction": T.Direction = 1;
-    pin "Limit Angle": T.Angle = 1.2217304763960306;
+    pin "Limit Angle": T.Angle = 1.2217305;
     pin "Mark Occupation": bool = false;
     local "": T.Buffer;
     local "": T."3D Entity";

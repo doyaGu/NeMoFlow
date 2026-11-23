@@ -88,8 +88,10 @@ static bool part(declaring_t *d, const nmf_extern_type_t *t, nmf_ast_type_ref_t 
  * of them with a class, a manager or flags of their own. */
 static bool stored_as_body(declaring_t *d, nmf_extern_type_t *t)
 {
-    static const char *const kept[] = {"size",     "derives",       "class",
-                                       "saved_by", "variable_size", "no_endian_conversion"};
+    static const char *const kept[] = {"size",          "derives",
+                                       "class",         "saved_by",
+                                       "variable_size", "no_endian_conversion",
+                                       "components"};
     static const unsigned body_flags[] = {0, NMF_TYPE_ENUM, NMF_TYPE_FLAGS, NMF_TYPE_STRUCT};
     const nmf_ast_root_t *root = t->declaration->root;
     for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); i++) {
@@ -144,6 +146,24 @@ static bool stored_plain(declaring_t *d, nmf_extern_type_t *t)
     if ((a = nmf_ast_attribute(root, "no_endian_conversion")) &&
         !flag(d, a, NMF_TYPE_NO_ENDIAN_CONVERSION, &t->info.flags))
         return false;
+    if ((a = nmf_ast_attribute(root, "components"))) {
+        /* A value of several numbers is kept as they are, one after another. */
+        if (a->value->kind != NMF_VALUE_UNSIGNED || !a->value->as.unsigned_integer ||
+            a->value->as.unsigned_integer > 16) {
+            fail(d, a->value->span, "The attribute 'components' is a number from 1 to 16");
+            return false;
+        }
+        n = (uint32_t)a->value->as.unsigned_integer;
+        if ((uint64_t)n * 4 != t->info.size || t->info.object_class ||
+            (t->info.flags & NMF_TYPE_VARIABLE_SIZE)) {
+            fail(d, a->value->span,
+                 "Type '%s' of %u components is %u bytes, four for each, of fixed size and no "
+                 "class",
+                 t->name, n, 4 * n);
+            return false;
+        }
+        t->components = n;
+    }
     return true;
 }
 
@@ -431,6 +451,37 @@ bool nmf_extern_types_require(nmf_static_t *st, const nmf_extern_types_t *types,
     return *out || !type.qualifier.text.data;
 }
 
+const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *st,
+                                                      const nmf_extern_types_t *types,
+                                                      const nmf_scopes_t *scopes, size_t scope,
+                                                      nmf_ast_type_ref_t type)
+{
+    if (type.qualifier.text.data && !nmf_scopes_qualifies(scopes, scope, type.qualifier.text))
+        return NULL;
+    const nmf_extern_type_t *out;
+    (void)nmf_extern_types_require(st, types, scopes, scope, type, &out);
+    return out;
+}
+
+bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_extern_type_t *slot,
+                           const nmf_ast_expr_t *value, nmf_span_t span)
+{
+    const nmf_extern_type_t *made =
+        value && value->kind == NMF_EXPR_PATH ? value->as.path.constructs : NULL;
+    if (made && !(slot && nmf_guid_equal(made->guid, slot->guid))) {
+        nmf_static_fail(st, span, "A value of type '%s' is not one of type '%s'", made->name,
+                        slot ? slot->name : written);
+        return false;
+    }
+    bool exact = value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_BYTES;
+    if (slot && slot->components && value && !made && !exact) {
+        nmf_static_fail(st, span, "A value of type '%s' is written '%s(...)' with its %zu numbers",
+                        slot->name, slot->name, slot->components);
+        return false;
+    }
+    return true;
+}
+
 bool nmf_extern_types_same(const char *a, const nmf_extern_type_t *x, const char *b,
                            const nmf_extern_type_t *y)
 {
@@ -446,7 +497,7 @@ void nmf_extern_type_describe(const nmf_extern_type_t *type, nmf_extern_type_inf
     if (!out)
         return;
     *out = type ? (nmf_extern_type_info_t){type->name, type->path, type->place, type->guid,
-                                           type->info}
+                                           type->info, type->components}
                 : (nmf_extern_type_info_t){0};
 }
 

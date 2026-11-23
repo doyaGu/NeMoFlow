@@ -11,5 +11,5 @@ extern type time;
 extern type bool;
 @[guid: guid"6bd010e2-115617ea", size: 64, variable_size: true, no_endian_conversion: true]
 extern type str;
-@[guid: guid"48824eae-2fe47960", size: 12]
+@[guid: guid"48824eae-2fe47960", size: 12, components: 3]
 extern type vec3;

@@ -1,0 +1,25 @@
+// A value of a type made of several binary32 numbers is written with the
+// type's name and its numbers as they are kept: in a slot's default, a
+// node's body and a constant.
+import types as T;
+const Red = T.Color(1, 0, 0, 1);
+@[guid: guid"4E4D4601-00000021", version: 1]
+block Painter {
+    in In; out Out;
+    pin Tint: T.Color = Red;
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 0.5);
+    pin Area: T.Rectangle = T.Rectangle(0, 0, 64, 64);
+    pin Position: vec3 = vec3(0, 0, -1.5);
+    node relay: Nop;
+    connect In -> relay.in[0];
+    connect relay.out[0] -> Out;
+}
+script S on none {
+    in In; out Out;
+    node a: Painter;
+    node b: Painter { in In; out Out; pin Tint: T.Color = T.Color(0, 0.5019608, 0, 1);
+                      pin Size: T."Vector 2D"; pin Area: T.Rectangle; pin Position: vec3; }
+    connect In -> a.in[0];
+    connect a.out[0] -> b.in[0];
+    connect b.out[0] -> Out;
+}

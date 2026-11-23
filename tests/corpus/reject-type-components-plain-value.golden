@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=cb38dd0690b630fc7ed88db02fa9e89235c788c704f68c5b5af5b6af6b1ec20d size=204
+[format]
+status=0
+text sha256=6bb06f24afdc9fc16ad89f0a8118dea06348621d660d19ec3fab1b8efbdb31ef size=179
+stable=1
+faithful=1
+[analyze]
+status=3 line=3 column=51 detail=E_FLOW_STATIC 3:51: A value of type 'vec3' is written 'vec3(...)' with its 3 numbers
+[damage]
+cases=346 diagnostics sha256=aefb099b4ceed7f22bd23c223a2901680ebc2b556d7044ba8bc5682afd182149 size=31003

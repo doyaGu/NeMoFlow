@@ -17,14 +17,12 @@ extern block "Animation Recorder" {
     setting "Use Grouped Animation": bool = false;
 }
 
-// The default of 'Source' is not written: Rectangle has no literal for "(0,0),(64,64)".
-// The default of 'Destination' is not written: Rectangle has no literal for "(0,0),(64,64)".
 @[guid: guid"0ef6070d-67166889", version: 65536]
 extern block "Copy Buffer to Texture" {
     in In;
     out Out;
-    pin Source: T.Rectangle;
-    pin Destination: T.Rectangle;
+    pin Source: T.Rectangle = T.Rectangle(0, 0, 64, 64);
+    pin Destination: T.Rectangle = T.Rectangle(0, 0, 64, 64);
     target Target: T.Texture;
 }
 
@@ -53,7 +51,6 @@ extern block "Synchro Player" {
     setting "Keep Activated During Delay": bool = false;
 }
 
-// The default of 'Size Scale' is not written: Vector 2D has no literal for "1.0,1.0".
 @[guid: guid"76926718-7ee807d5", version: 131072]
 extern block "Lens Flare" {
     in On;
@@ -62,7 +59,7 @@ extern block "Lens Flare" {
     out "Exit Off";
     pin "Flare Array": T.Array;
     pin "Flare Texture": T.Texture;
-    pin "Size Scale": T."Vector 2D";
+    pin "Size Scale": T."Vector 2D" = T."Vector 2D"(1, 1);
     local "": T.Pointer;
     setting "Read Array Each Frame": bool = false;
     target Target: T.Light;
@@ -80,38 +77,33 @@ extern block "Replace Rendering" {
     target Target: T."3D Object";
 }
 
-// The default of 'Color Filter' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"84be2329-aed66ce1", version: 65536]
 extern block "Combine Texture" {
     in In;
     out Out;
     pin "Color Texture": T.Texture;
-    pin "Color Filter": T.Color;
+    pin "Color Filter": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin "Alpha Texture": T.Texture;
     target Target: T.Texture;
 }
 
-// The default of 'Matrix Row 1' is not written: Vector has no literal for "1,2,1".
-// The default of 'Matrix Row 2' is not written: Vector has no literal for "2,8,2".
-// The default of 'Matrix Row 3' is not written: Vector has no literal for "1,2,1".
 @[guid: guid"52df323c-39dc1211", version: 65536]
 extern block "Filter Texture" {
     in In;
     out Out;
-    pin "Matrix Row 1": vec3;
-    pin "Matrix Row 2": vec3;
-    pin "Matrix Row 3": vec3;
+    pin "Matrix Row 1": vec3 = vec3(1, 2, 1);
+    pin "Matrix Row 2": vec3 = vec3(2, 8, 2);
+    pin "Matrix Row 3": vec3 = vec3(1, 2, 1);
     pin Scale: int = 0;
     target Target: T.Texture;
 }
 
-// The default of 'Border Color' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"3df93ddc-9c89c141", version: 65536, compatible_class: T.Texture]
 extern block "Water Texture" {
     in In;
     out Out;
     pin Damping: int = 8;
-    pin "Border Color": T.Color;
+    pin "Border Color": T.Color = T.Color(0, 0, 0, 0);
 }
 
 @[guid: guid"53ee4292-7d932bb1", version: 65536]
@@ -160,7 +152,6 @@ extern block ShadowStencil {
     target Target: T.Light;
 }
 
-// The default of 'Opacity' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"4a797d21-214d37f9", version: 65536]
 extern block Lightmap {
     in On;
@@ -175,8 +166,8 @@ extern block Lightmap {
     pin "LightMap Resolution": float = 1.0;
     pin Supersampling: int = 1;
     pin "Blur Pass": int = 0;
-    pin Threshold: T.Angle = 0.17453292519943295;
-    pin Opacity: T.Color;
+    pin Threshold: T.Angle = 0.17453292;
+    pin Opacity: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     local "": T.Pointer;
     local "": T."State Chunk";
     setting Save: bool = true;
@@ -194,7 +185,7 @@ extern block "Static Lightmap" {
     pin "LightMap Resolution": float = 1.0;
     pin Supersampling: int = 1;
     pin "Blur Pass": int = 0;
-    pin Threshold: T.Angle = 0.17453292519943295;
+    pin Threshold: T.Angle = 0.17453292;
     local "": T.Pointer;
     setting "Display Computation Time": bool = true;
 }
@@ -246,14 +237,13 @@ extern block "Movie Load" {
     target Target: T.Texture;
 }
 
-// The default of '(U,V)' is not written: Vector 2D has no literal for "0,0".
 @[guid: guid"473167b6-48f75a1d", version: 65536]
 extern block "Pixel Value" {
     in In;
     out "In Range";
     out "Out Range";
     pin Slot: int = 0;
-    pin "(U,V)": T."Vector 2D";
+    pin "(U,V)": T."Vector 2D" = T."Vector 2D"(0, 0);
     pin "Address Mode": T."Address Mode" = 1;
     pout Pixel: T.Color;
     setting "Use 2D Vector": bool = true;

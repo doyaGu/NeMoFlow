@@ -18,12 +18,11 @@ extern block "Movie Player" {
     target Target: T.Texture;
 }
 
-// The default of 'Scroll Vector' is not written: Vector 2D has no literal for "0.1,0.1".
 @[guid: guid"f11d010a-fb1d010a", version: 65536]
 extern block "Texture Scroller" {
     in In;
     out Out;
-    pin "Scroll Vector": T."Vector 2D";
+    pin "Scroll Vector": T."Vector 2D" = T."Vector 2D"(0.1, 0.1);
     pin Channel: int = -1;
     target Target: T.Mesh;
 }
@@ -48,21 +47,19 @@ extern block "Set Current Slot" {
     target Target: T.Texture;
 }
 
-// The default of 'Ambient Color' is not written: Color has no literal for "0,0,0,255".
 @[guid: guid"aaaaaaaa-aeae1287", version: 65536]
 extern block "Set Ambient" {
     in In;
     out Out;
-    pin "Ambient Color": T.Color;
+    pin "Ambient Color": T.Color = T.Color(0, 0, 0, 1.0000001);
     target Target: T.Material;
 }
 
-// The default of 'Translucent Color' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"41bb5af1-01eb26e9", version: 65536]
 extern block "Set Color Key" {
     in In;
     out Out;
-    pin "Translucent Color": T.Color;
+    pin "Translucent Color": T.Color = T.Color(0, 0, 0, 0);
     pin Transparent: bool = true;
     target Target: T.Texture;
 }
@@ -86,22 +83,20 @@ extern block "Set Blend Modes" {
     target Target: T.Material;
 }
 
-// The default of 'Diffuse Color' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"e1e1e1e1-1e1e1e1e", version: 131072]
 extern block "Set Diffuse" {
     in In;
     out Out;
-    pin "Diffuse Color": T.Color;
+    pin "Diffuse Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin "Keep Alpha Component": bool = true;
     target Target: T.Material;
 }
 
-// The default of 'Emissive Color' is not written: Color has no literal for "0,0,0,255".
 @[guid: guid"d1d1d1d1-30303030", version: 65536]
 extern block "Set Emissive" {
     in In;
     out Out;
-    pin "Emissive Color": T.Color;
+    pin "Emissive Color": T.Color = T.Color(0, 0, 0, 1.0000001);
     target Target: T.Material;
 }
 
@@ -146,14 +141,12 @@ extern block "Set Specular Power" {
     target Target: T.Material;
 }
 
-// The default of 'Filtering Color' is not written: Color has no literal for "255, 255, 255, 128".
-// The default of 'Additional Color' is not written: Color has no literal for "0, 0, 0, 0".
 @[guid: guid"60415d44-0d0174ea", version: 65536]
 extern block "Set Prelit Color" {
     in In;
     out Out;
-    pin "Filtering Color": T.Color;
-    pin "Additional Color": T.Color;
+    pin "Filtering Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
+    pin "Additional Color": T.Color = T.Color(0, 0, 0, 0);
     target Target: T."3D Entity";
 }
 
@@ -165,12 +158,11 @@ extern block "Set Shade Mode" {
     target Target: T.Material;
 }
 
-// The default of 'Specular Color' is not written: Color has no literal for "0,0,0,255".
 @[guid: guid"20202020-30303030", version: 65536]
 extern block "Set Specular" {
     in In;
     out Out;
-    pin "Specular Color": T.Color;
+    pin "Specular Color": T.Color = T.Color(0, 0, 0, 1.0000001);
     pin "Specular Power": float = 1.0;
     target Target: T.Material;
 }
@@ -326,12 +318,11 @@ extern block "Set MipMap Level" {
     target Target: T.Texture;
 }
 
-// The default of 'Size' is not written: Vector 2D has no literal for "64,64".
 @[guid: guid"7a7c4d7b-468d0f33", version: 65536]
 extern block "Change Texture Size" {
     in In;
     out Out;
-    pin Size: T."Vector 2D";
+    pin Size: T."Vector 2D" = T."Vector 2D"(64, 64);
     pin Clear: bool = false;
     target Target: T.Texture;
 }
@@ -355,56 +346,51 @@ extern block "Environment Mapping" {
     target Target: T."3D Object";
 }
 
-// The default of 'UV Tile' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"2a6a3fa3-3280407d", version: 65536]
 extern block "Planar Mapping" {
     in In;
     out Out;
     pin Channel: int = -1;
     pin "Mapping Referential": T."3D Entity";
-    pin "UV Tile": T."Vector 2D";
+    pin "UV Tile": T."Vector 2D" = T."Vector 2D"(1, 1);
     setting "Exclude Faces": bool = false;
     target Target: T."3D Object";
 }
 
-// The default of 'UV Tile' is not written: Vector 2D has no literal for "1.0,1.0".
 @[guid: guid"770a5fc9-7bbe2aed", version: 65536]
 extern block "Cylindrical Mapping" {
     in In;
     out Out;
     pin Channel: int = -1;
     pin "Mapping Referential": T."3D Entity";
-    pin "UV Tile": T."Vector 2D";
+    pin "UV Tile": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Wrap Correction": bool = true;
     target Target: T."3D Object";
 }
 
-// The default of 'UV Tile' is not written: Vector 2D has no literal for "1.0,1.0".
 @[guid: guid"5e40778e-44f36cf3", version: 65536]
 extern block "Spherical Mapping" {
     in In;
     out Out;
     pin Channel: int = -1;
     pin "Mapping Referential": T."3D Entity";
-    pin "UV Tile": T."Vector 2D";
+    pin "UV Tile": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Wrap Correction": bool = true;
     target Target: T."3D Object";
 }
 
-// The default of 'Screen UVs' is not written: Rectangle has no literal for "(0.0,0.0),(1.0,1.0)".
 @[guid: guid"58ef12ca-26805940", version: 65536]
 extern block "Screen Mapping" {
     in In;
     out Out;
     pin Channel: int = -1;
-    pin "Screen UVs": T.Rectangle;
+    pin "Screen UVs": T.Rectangle = T.Rectangle(0, 0, 1, 1);
     pin Rotation: T.Angle;
     setting "Disable Perspective Correction": bool = false;
     local "Is forcing": bool = false;
     target Target: T."3D Object";
 }
 
-// The default of 'UV Tile' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"086a487c-3cd44acb", version: 65536]
 extern block "Copy Mapping" {
     in In;
@@ -412,7 +398,7 @@ extern block "Copy Mapping" {
     pin "Dest Channel": int = -1;
     pin "Src Mesh": T.Mesh;
     pin "Src Channel": int = -1;
-    pin "UV Tile": T."Vector 2D";
+    pin "UV Tile": T."Vector 2D" = T."Vector 2D"(1, 1);
     target Target: T.Mesh;
 }
 

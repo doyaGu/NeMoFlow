@@ -80,7 +80,6 @@ extern block "TT Simple Shadow" {
     target Target: T."3D Object";
 }
 
-// The default of 'Size' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"452816af-681a3a81", version: 65536]
 extern block "TT RealShadowMapping" {
     in On;
@@ -89,7 +88,7 @@ extern block "TT RealShadowMapping" {
     out "Exit Off";
     pin "Light-Vector": vec3;
     pin Texture: T.Texture;
-    pin Size: T."Vector 2D";
+    pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin SourceBlend: T."Blend Factor" = 1;
     pin DestBlend: T."Blend Factor" = 3;
     pout Eckpunkt1: vec3;
@@ -102,7 +101,6 @@ extern block "TT RealShadowMapping" {
     target Target: T."3D Object";
 }
 
-// The default of 'Vertex Color' is not written: Color has no literal for "1, 1, 1, 0".
 @[guid: guid"36691920-3b261630", version: 65536]
 extern block "TT Sky" {
     in On;
@@ -110,7 +108,7 @@ extern block "TT Sky" {
     out "Exit On";
     out "Exit Off";
     pin Distortion: T.Percentage = 0.3;
-    pin "Vertex Color": T.Color;
+    pin "Vertex Color": T.Color = T.Color(0.003921569, 0.003921569, 0.003921569, 0);
     pin "Orientation Object": T."3D Entity";
     pin Radius: float = 70.0;
     pin "Quadratic SideFaces?": bool = true;

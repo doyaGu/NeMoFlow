@@ -1,7 +1,9 @@
 #include "static.h"
+#include "type.h"
 
 #include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -119,9 +121,13 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owne
      * by position afterwards. */
     size_t index = (size_t)(b - owner->bindings);
     const nmf_source_t *outer = c->source;
+    const nmf_static_types_t *outer_types = c->types;
     c->source = b->source;
+    if (owner->types)
+        c->types = owner->types;
     b->resolving = true;
     const nmf_ast_expr_t *value = nmf_static_eval(c, owner, b->definition, 1);
+    c->types = outer_types;
     b = &owner->bindings[index];
     b->resolving = false;
     if (value && !nmf_static_typed(b->type, value)) {
@@ -199,6 +205,22 @@ static const nmf_ast_expr_t *make_string(nmf_static_t *c, const char *data, size
 const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *c, nmf_text_t text, nmf_span_t span)
 {
     return make_string(c, text.data, text.size, span);
+}
+
+bool nmf_static_number(const nmf_ast_expr_t *e, double *out)
+{
+    const nmf_ast_value_t *v = e && e->kind == NMF_EXPR_VALUE ? e->as.value : NULL;
+    if (!v)
+        return false;
+    if (v->kind == NMF_VALUE_UNSIGNED)
+        *out = (double)v->as.unsigned_integer;
+    else if (v->kind == NMF_VALUE_SIGNED)
+        *out = (double)v->as.signed_integer;
+    else if (v->kind == NMF_VALUE_REAL)
+        *out = v->as.real;
+    else
+        return false;
+    return true;
 }
 
 bool nmf_static_int(const nmf_ast_expr_t *e, int64_t *out)
@@ -485,6 +507,67 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     return out;
 }
 
+/* The type a path written `Type(...)` or `Alias.Type(...)` names. */
+static bool constructor_reference(const nmf_ast_expr_t *e, nmf_ast_type_ref_t *out)
+{
+    const nmf_ast_postfix_t *p = e->as.path.postfix;
+    if (e->as.path.count == 1 && p[0].kind == NMF_POSTFIX_CALL) {
+        *out = (nmf_ast_type_ref_t){.name = e->as.path.name};
+        return true;
+    }
+    if (e->as.path.count == 2 && p[0].kind == NMF_POSTFIX_MEMBER &&
+        p[1].kind == NMF_POSTFIX_CALL) {
+        *out = (nmf_ast_type_ref_t){.qualifier = e->as.path.name, .name = p[0].as.member};
+        return true;
+    }
+    return false;
+}
+
+/* Type(numbers): a value of a declared type made of that many binary32
+ * numbers (its `components`), each evaluated. */
+static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scope,
+                                        const nmf_ast_expr_t *e, const nmf_extern_type_t *type,
+                                        unsigned depth)
+{
+    nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
+    if (!type->components) {
+        nmf_static_fail(c, e->span,
+                        "A value of type '%s' is not written '%s(...)': the type declares no "
+                        "'components'",
+                        type->name, type->name);
+        return NULL;
+    }
+    if (args.count != type->components) {
+        nmf_static_fail(c, e->span, "A value of type '%s' is %zu numbers", type->name,
+                        type->components);
+        return NULL;
+    }
+    nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
+    nmf_ast_postfix_t *steps =
+        out ? nmf_static_alloc(c, e->as.path.count * sizeof(*steps)) : NULL;
+    nmf_ast_argument_t *items = steps ? nmf_static_alloc(c, args.count * sizeof(*items)) : NULL;
+    if (!items)
+        return NULL;
+    for (size_t i = 0; i < args.count; i++) {
+        const nmf_ast_expr_t *x = nmf_static_eval(c, scope, args.items[i].value, depth + 1);
+        double n;
+        if (!x)
+            return NULL;
+        if (args.items[i].key || !nmf_static_number(x, &n) || !isfinite((float)n)) {
+            nmf_static_fail(c, args.items[i].value->span,
+                            "A value of type '%s' is made of unnamed finite numbers", type->name);
+            return NULL;
+        }
+        items[i] = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)x};
+    }
+    memcpy(steps, e->as.path.postfix, e->as.path.count * sizeof(*steps));
+    steps[e->as.path.count - 1].as.call = (nmf_ast_arguments_t){items, args.count};
+    *out = *e;
+    out->as.path.postfix = steps;
+    out->as.path.constructs = type;
+    return out;
+}
+
 const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope,
                                         const nmf_ast_expr_t *e, unsigned depth)
 {
@@ -533,7 +616,18 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
     case NMF_EXPR_PATH:
         break;
     }
-    if (nmf_ast_callee(e).data)
+    /* A name that names no type is a function or a constant. */
+    nmf_text_t callee = nmf_ast_callee(e);
+    nmf_ast_type_ref_t reference;
+    if (c->types && !(callee.data && (nmf_text_is(callee, "str") || constructor(callee))) &&
+        constructor_reference(e, &reference)) {
+        const nmf_extern_type_t *type = c->types->named(c->types->user, reference);
+        if (c->failed)
+            return NULL;
+        if (type)
+            return construct(c, scope, e, type, depth);
+    }
+    if (callee.data)
         return call(c, scope, e, depth);
     nmf_ast_name_t name = e->as.path.name;
     nmf_static_binding_t *binding = nmf_static_find(scope, name.text);

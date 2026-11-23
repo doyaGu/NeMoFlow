@@ -48,7 +48,16 @@ typedef struct elaboration {
     activation_t *active;        /* Innermost first. */
     size_t depth;                /* Instances being expanded, one inside another. */
     size_t unit; /* The unit whose text is being elaborated. */
+    nmf_static_types_t types; /* What `Type(...)` names, from where elaboration is. */
+    struct unit_types *unit_types; /* The same in each unit's constants, one per unit. */
 } elaboration_t;
+
+/* What `Type(...)` names in the constants of one unit: its top level. */
+typedef struct unit_types {
+    elaboration_t *e;
+    size_t unit;
+    nmf_static_types_t types;
+} unit_types_t;
 
 typedef struct item_list {
     nmf_ast_item_t **items;
@@ -851,6 +860,35 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
 /* The declared type a port's type names from where it is, or at the top
  * level its qualifier names; NULL for the host's of a name written alone.
  * A qualified name that names nothing is reported. */
+static const nmf_extern_type_t *elaborated_type(void *user, nmf_ast_type_ref_t type)
+{
+    elaboration_t *e = user;
+    size_t scope =
+        e->active ? e->active->scope : nmf_scopes_top_of(&e->blocks.scopes, e->unit);
+    return nmf_extern_types_constructed(&e->st, &e->blocks.types, &e->blocks.scopes, scope, type);
+}
+
+static const nmf_extern_type_t *unit_type(void *user, nmf_ast_type_ref_t type)
+{
+    const unit_types_t *u = user;
+    elaboration_t *e = u->e;
+    return nmf_extern_types_constructed(&e->st, &e->blocks.types, &e->blocks.scopes,
+                                        nmf_scopes_top_of(&e->blocks.scopes, u->unit), type);
+}
+
+/* A port's value, evaluated: one written `Type(...)` has to be of the
+ * port's type `declared`. */
+static nmf_ast_expr_t *port_value(elaboration_t *e, nmf_static_scope_t *env,
+                                  const nmf_ast_item_t *port, const nmf_extern_type_t *declared,
+                                  const nmf_ast_expr_t *written)
+{
+    const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, written, 0);
+    if (value && !nmf_extern_types_hold(&e->st, port->as.port.type.name.text.data, declared,
+                                        value, written->span))
+        return NULL;
+    return (nmf_ast_expr_t *)value;
+}
+
 static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_t *v)
 {
     const nmf_extern_type_t *type;
@@ -914,7 +952,7 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
         if (!copy)
             return;
         copy->as.port.value =
-            (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, want->as.port.value, 0);
+            port_value(e, env, have, have->as.port.declared, want->as.port.value);
         copy->as.port.given = true;
         items.data[next] = copy;
     }
@@ -999,9 +1037,9 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                 break;
             if (port->kind == NMF_ITEM_PORT && port->as.port.value) {
                 nmf_ast_item_t *copy = clone(e, port);
-                if (copy)
-                    copy->as.port.value =
-                        (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, port->as.port.value, 0);
+                const nmf_extern_type_t *declared = copy ? named_type(e, port) : NULL;
+                if (copy && !e->st.failed)
+                    copy->as.port.value = port_value(e, env, port, declared, port->as.port.value);
                 port = copy;
             }
             append(e, &body, port);
@@ -1310,9 +1348,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 o->as.port.name = scoped(e, prefix, v->as.port.name);
                 if (!v->as.port.pulse)
                     o->as.port.declared = port_type(e, v);
-                if (v->as.port.value)
-                    o->as.port.value =
-                        (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v->as.port.value, 0);
+                if (v->as.port.value && !e->st.failed)
+                    o->as.port.value = port_value(e, env, v, o->as.port.declared,
+                                                  v->as.port.value);
                 append(e, output, o);
             }
             break;
@@ -1374,6 +1412,16 @@ static void declare_unit(elaboration_t *e, size_t unit)
         nmf_static_define(&e->st, globals, root->name, root->as.constant.type,
                            root->as.constant.value);
     }
+    /* Constants name types from the unit's top level, once there is one. */
+    e->unit_types[unit] = (unit_types_t){e, unit, {unit_type, &e->unit_types[unit]}};
+    globals->types = &e->unit_types[unit].types;
+}
+
+/* Every constant of a unit, once the types its constants name are known. */
+static void evaluate_unit(elaboration_t *e, size_t unit)
+{
+    nmf_static_scope_t *globals = &e->globals[unit];
+    enter(e, unit);
     for (size_t i = 0; i < globals->count && !e->st.failed; i++)
         nmf_static_value(&e->st, globals, &globals->bindings[i], globals->bindings[i].span);
 }
@@ -1434,14 +1482,19 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
     /* One per unit, the standard declaration included, numbered as the units are. */
     e.globals = nmf_arena_alloc(&arena, NMF_SOURCE_UNITS * sizeof(*e.globals));
+    e.unit_types = nmf_arena_alloc(&arena, NMF_SOURCE_UNITS * sizeof(*e.unit_types));
     nmf_ast_root_t **roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
     size_t count = 0;
-    if (!ast || !e.globals || !roots)
+    if (!ast || !e.globals || !e.unit_types || !roots)
         nmf_static_out_of_memory(&e.st);
     for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
         declare_unit(&e, unit);
     if (!e.st.failed)
         nmf_blocks_declare(&e.st, e.globals, sources, &e.blocks);
+    for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
+        evaluate_unit(&e, unit);
+    e.types = (nmf_static_types_t){elaborated_type, &e};
+    e.st.types = &e.types;
     e.st.source = &entry->source;
     e.unit = 0;
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {

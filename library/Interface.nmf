@@ -3,7 +3,6 @@
 // The building blocks of Interface.dll.
 import types as T;
 
-// The default of 'Margins' is not written: Rectangle has no literal for "(0,0),(0,0)".
 @[guid: guid"03385bc3-1034102f", version: 65536]
 extern block "Align 2D" {
     in In;
@@ -11,12 +10,10 @@ extern block "Align 2D" {
     pin Model: T."2D Entity";
     pin Alignment: T.Alignment = 1;
     pin Center: bool = false;
-    pin Margins: T.Rectangle;
+    pin Margins: T.Rectangle = T.Rectangle(0, 0, 0, 0);
     target Target: T."2D Entity";
 }
 
-// The default of 'Margins' is not written: Rectangle has no literal for "(0,0),(0,0)".
-// The default of 'Depth Margins' is not written: Vector 2D has no literal for "0,0".
 @[guid: guid"0f384bc3-1b34102f", version: 65536]
 extern block "Align 3D" {
     in In;
@@ -25,8 +22,8 @@ extern block "Align 3D" {
     pin Alignment: T.Alignment = 5;
     pin Support: T."Flow Support" = 1;
     pin Center: bool = false;
-    pin Margins: T.Rectangle;
-    pin "Depth Margins": T."Vector 2D";
+    pin Margins: T.Rectangle = T.Rectangle(0, 0, 0, 0);
+    pin "Depth Margins": T."Vector 2D" = T."Vector 2D"(0, 0);
     target Target: T."3D Entity";
 }
 
@@ -39,7 +36,6 @@ extern block "2D Curve Layout" {
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Roll' is not written: Angle has no literal for "0".
 @[guid: guid"2557342c-15246746", version: 65536]
 extern block "3D Curve Layout" {
     in In;
@@ -48,7 +44,7 @@ extern block "3D Curve Layout" {
     pin A: T.Percentage = 0.0;
     pin B: T.Percentage = 1.0;
     pin Follow: bool = false;
-    pin Roll: T.Angle;
+    pin Roll: T.Angle = 0;
     pin Direction: T.Direction = 5;
     pin Hierarchy: bool = true;
     target Target: T.Group;
@@ -84,13 +80,12 @@ extern block "3D Flow Layout" {
     target Target: T.Group;
 }
 
-// The default of 'Margins' is not written: Rectangle has no literal for "(10,10),(10,10)".
 @[guid: guid"265f342c-95e466e6", version: 65536]
 extern block "2D Grid Layout" {
     in In;
     out Out;
     pin "Components Array": T.Array;
-    pin Margins: T.Rectangle;
+    pin Margins: T.Rectangle = T.Rectangle(10, 10, 10, 10);
     pin "Horizontal Gap Size": int = 10;
     pin "Vertical Gap Size": int = 10;
     pin Resize: bool = true;
@@ -98,13 +93,12 @@ extern block "2D Grid Layout" {
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Std Margins' is not written: Rectangle has no literal for "(1,1),(1,1)".
 @[guid: guid"665f342c-9e1366e6", version: 65536]
 extern block "3D Grid Layout" {
     in In;
     out Out;
     pin Model: T."3D Entity";
-    pin "Std Margins": T.Rectangle;
+    pin "Std Margins": T.Rectangle = T.Rectangle(1, 1, 1, 1);
     pin "Front Margin": float = 0.5;
     pin "Rear Margin": float = 0.5;
     pin Support: T."Flow Support" = 1;
@@ -114,20 +108,17 @@ extern block "3D Grid Layout" {
     target Target: T.Group;
 }
 
-// The default of 'Limit Rectangle' is not written: Rectangle has no literal for "(0,0),(0,0)".
-// The default of '' is not written: Vector 2D has no literal for "0".
 @[guid: guid"39c45869-3dcf3fc1", version: 65536, compatible_class: T."2D Entity"]
 extern block "Drag and Drop" {
     in On;
     in Off;
     out Dragged;
     out Dropped;
-    pin "Limit Rectangle": T.Rectangle;
+    pin "Limit Rectangle": T.Rectangle = T.Rectangle(0, 0, 0, 0);
     local "": int = 0;
-    local "": T."Vector 2D";
+    local "": T."Vector 2D" = T."Vector 2D"(0, 0);
 }
 
-// The default of 'Pressed Offset' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"761b7e64-2b4c6911", version: 196608, creates: ["out"], compatible_class: T."2D Entity"]
 extern block PushButton {
     in On;
@@ -144,14 +135,13 @@ extern block PushButton {
     pin "RollOver Material": T.Material;
     pin Font: T."Font Type";
     pin Text: str;
-    pin "Pressed Offset": T."Vector 2D";
+    pin "Pressed Offset": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Disabled Material": T.Material;
     pout "Current Material": T.Material;
     local "": int = 0;
     setting Events: T."Button Events" = 63;
 }
 
-// The default of 'Margins' is not written: Rectangle has no literal for "(2,2),(2,2)".
 @[guid: guid"055b29fe-662d5ca0", version: 131072, creates: ["in", "out", "pin", "pout"]]
 extern block "2D Text" {
     in On;
@@ -161,7 +151,7 @@ extern block "2D Text" {
     pin Font: T."Font Type";
     pin Text: str;
     pin Alignment: T.Alignment = 5;
-    pin Margins: T.Rectangle;
+    pin Margins: T.Rectangle = T.Rectangle(2, 2, 2, 2);
     pin Offset: T."Vector 2D";
     pin "Paragraph Indentation": T."Vector 2D";
     pin "Background Material": T.Material;
@@ -173,7 +163,6 @@ extern block "2D Text" {
     target Target: T."2D Entity";
 }
 
-// The default of 'Margins' is not written: Rectangle has no literal for "(2,2),(2,2)".
 @[guid: guid"1f5b2fe7-6d355175", version: 131072, creates: ["in", "out", "pin", "pout"]]
 extern block "3D Text" {
     in On;
@@ -183,7 +172,7 @@ extern block "3D Text" {
     pin Font: T."Font Type";
     pin Text: str;
     pin Alignment: T.Alignment = 5;
-    pin Margins: T.Rectangle;
+    pin Margins: T.Rectangle = T.Rectangle(2, 2, 2, 2);
     pin Offset: T."Vector 2D";
     pin "Paragraph Indentation": T."Vector 2D";
     pin "Background Material": T.Material;
@@ -204,7 +193,6 @@ extern block "Set Caret Position" {
     pout Text: str;
 }
 
-// The default of 'Scale' is not written: Vector 2D has no literal for "1.0,1.0".
 @[guid: guid"049d487b-57565345", version: 65536, variable: ["pin"]]
 extern block "BitmapText Display" {
     in "On/Reset";
@@ -215,7 +203,7 @@ extern block "BitmapText Display" {
     out "Line Added";
     pin Position: T."Vector 2D";
     pin "Character Spacing": int = 1;
-    pin Scale: T."Vector 2D";
+    pin Scale: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin Alignment: T."Text Alignment" = 1;
     pin "Vertical Spacing": int = 20;
     pin Text: str;
@@ -224,8 +212,6 @@ extern block "BitmapText Display" {
     local "": T.Buffer;
 }
 
-// The default of 'Color' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Sprite Size' is not written: Vector 2D has no literal for "320,25".
 @[guid: guid"f22d010a-f2cd010a", version: 131072, variable: ["pin"], editor: ["settings"]]
 extern block "Text Display" {
     in On;
@@ -233,7 +219,7 @@ extern block "Text Display" {
     out "Exit On";
     out "Exit Off";
     pin Offset: T."Vector 2D";
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Alignment: T."Sprite Text Alignment" = 2;
     pin Size: int = 10;
     pin Text: str;
@@ -241,16 +227,15 @@ extern block "Text Display" {
     local "": T.Buffer;
     local "": T.None;
     local "": T.None;
-    setting "Sprite Size": T."Vector 2D";
+    setting "Sprite Size": T."Vector 2D" = T."Vector 2D"(320, 25);
 }
 
-// The default of 'Pos' is not written: Vector 2D has no literal for "0".
 @[guid: guid"1616120f-5b2f48ce", version: 131072, creates: ["pin"]]
 extern block "2D Picking" {
     in In;
     out True;
     out False;
-    pin Pos: T."Vector 2D";
+    pin Pos: T."Vector 2D" = T."Vector 2D"(0, 0);
     pin "Absolute Coordinates": bool = false;
     pout "Object Picked": T."3D Entity";
     pout "Intersection Point": vec3;
@@ -263,42 +248,38 @@ extern block "2D Picking" {
     setting "Use Mouse Coordinates?": bool = true;
 }
 
-// The default of 'View Region' is not written: Rectangle has no literal for "(0,0),(100,60)".
 @[guid: guid"00cd159b-164d010b", version: 65536]
 extern block "Additional View" {
     in On;
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "View Region": T.Rectangle;
+    pin "View Region": T.Rectangle = T.Rectangle(0, 0, 100, 60);
     pin "Render Options": T."Render Options" = 49;
     pin "Overwrite 2D": bool = true;
     target Target: T.Camera;
 }
 
-// The default of 'Cursor Size' is not written: Vector 2D has no literal for "32,32".
-// The default of 'Cursor Color' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"140c3eac-6e502a81", version: 65536]
 extern block "Mouse Cursor" {
     in On;
     in Off;
     pin "Cursor Texture": T.Texture;
-    pin "Cursor Size": T."Vector 2D";
-    pin "Cursor Color": T.Color;
+    pin "Cursor Size": T."Vector 2D" = T."Vector 2D"(32, 32);
+    pin "Cursor Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Shadow: bool;
     pin "Shadow Distance": float = 4.0;
-    pin "Shadow Angle": T.Angle = 2.0943951023931953;
+    pin "Shadow Angle": T.Angle = 2.094395;
     pin "Shadow Intensity": T.Percentage = 0.3;
 }
 
-// The default of 'View Region' is not written: Rectangle has no literal for "(0,0),(100,60)".
 @[guid: guid"040e1fe8-79ed7c9b", version: 65536]
 extern block "Resize View" {
     in On;
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "View Region": T.Rectangle;
+    pin "View Region": T.Rectangle = T.Rectangle(0, 0, 100, 60);
 }
 
 @[guid: guid"f1499052-ebe9bbf1", version: 65536]
@@ -330,17 +311,15 @@ extern block "Get Screen Proportional Pos" {
     setting "Window Relative": bool = true;
 }
 
-// The default of 'Horizontal/Vertical Character Number' is not written: Vector 2D has no literal for "16,8".
-// The default of 'Font Bounds' is not written: Rectangle has no literal for "(0,0),(0,0)".
 @[guid: guid"7d644088-40dd0349", version: 65536, variable: ["pin"], creates: ["pin"]]
 extern block "Create Font" {
     in In;
     out Out;
     pin "Font Name": str = "MyFont";
     pin "Font Texture": T.Texture;
-    pin "Horizontal/Vertical Character Number": T."Vector 2D";
+    pin "Horizontal/Vertical Character Number": T."Vector 2D" = T."Vector 2D"(16, 8);
     pin Proportionnal: bool = true;
-    pin "Font Bounds": T.Rectangle;
+    pin "Font Bounds": T.Rectangle = T.Rectangle(0, 0, 0, 0);
     pin "First Character": int = 0;
     pout Font: T."Font Type";
     setting "Space Size": T.Percentage = 0.3;
@@ -353,26 +332,20 @@ extern block "Delete Font" {
     pin Font: T."Font Type";
 }
 
-// The default of 'Space' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Scale' is not written: Vector 2D has no literal for "1,1".
-// The default of 'Color' is not written: Color has no literal for "255,255,255,255".
-// The default of 'End Color' is not written: Color has no literal for "0,0,0,255".
-// The default of 'Shadow Color' is not written: Color has no literal for "0,0,0,128".
-// The default of 'Shadow Size' is not written: Vector 2D has no literal for "1,1".
 @[guid: guid"dacfbd61-7a6e65e7", version: 65536]
 extern block "Set Font Properties" {
     in In;
     out Out;
     pin Font: T."Font Type";
-    pin Space: T."Vector 2D";
-    pin Scale: T."Vector 2D";
+    pin Space: T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin Scale: T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Italic Offset": float = 0.0;
-    pin Color: T.Color;
-    pin "End Color": T.Color;
-    pin "Shadow Color": T.Color;
-    pin "Shadow Angle": T.Angle = 2.0943951023931953;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
+    pin "End Color": T.Color = T.Color(0, 0, 0, 1.0000001);
+    pin "Shadow Color": T.Color = T.Color(0, 0, 0, 0.5019608);
+    pin "Shadow Angle": T.Angle = 2.094395;
     pin "Shadow Distance": float = 4.0;
-    pin "Shadow Size": T."Vector 2D";
+    pin "Shadow Size": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Lit Material": T.Material;
     setting "Font Properties": T."63223DD5-6B5F68FC";
 }
@@ -405,20 +378,16 @@ extern block "Mouse Cursor System" {
     pin "Mouse Pointer": T."Mouse Pointers" = 1;
 }
 
-// The default of 'Color' is not written: Color has no literal for "255,255,255,255".
-// The default of 'Screen Coordinates' is not written: Rectangle has no literal for "(10,10),(100,100)".
-// The default of 'Texture Coordinates' is not written: Rectangle has no literal for "(0,0),(1,1)".
-// The default of 'Border Color' is not written: Color has no literal for "255,255,255,255".
 @[guid: guid"4095766f-291161c1", version: 65536]
 extern block "Draw Rectangle" {
     in In;
     out Out;
     pin Interior: bool = true;
-    pin Color: T.Color;
+    pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Material: T.Material;
-    pin "Screen Coordinates": T.Rectangle;
-    pin "Texture Coordinates": T.Rectangle;
+    pin "Screen Coordinates": T.Rectangle = T.Rectangle(10, 10, 100, 100);
+    pin "Texture Coordinates": T.Rectangle = T.Rectangle(0, 0, 1, 1);
     pin Border: bool = false;
-    pin "Border Color": T.Color;
+    pin "Border Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin "Border Size": float = 1.0;
 }

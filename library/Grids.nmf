@@ -11,12 +11,11 @@ extern block "Fill Layer" {
     pin Value: int = 255;
 }
 
-// The default of 'Pos3d' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"00a376e0-326609e6", version: 65536]
 extern block "Get Square From 3D Pos" {
     in In;
     out Out;
-    pin Pos3d: vec3;
+    pin Pos3d: vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
     pin Layer: T."Layer Type" = 1;
     pout Value: int = 255;
@@ -59,24 +58,22 @@ extern block "Set Grid Priority" {
     pin Priority: int = 0;
 }
 
-// The default of 'Pos 3D' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"73a67252-1d5b39c1", version: 65536]
 extern block "Set Square From 3D Pos" {
     in In;
     out Out;
-    pin "Pos 3D": vec3;
+    pin "Pos 3D": vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
     pin Layer: T."Layer Type" = 1;
     pin Value: int = 255;
 }
 
-// The default of 'Pos 3D' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"254074c1-22c0397e", version: 65536, variable: ["pin"], creates: ["out", "pin", "pout"]]
 extern block "Switch If Square" {
     in In;
     out None;
     out Layer1;
-    pin "Pos 3D": vec3;
+    pin "Pos 3D": vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
     pin Layer1: T."Layer Type" = 1;
     pout Value1: int;
@@ -138,7 +135,7 @@ extern block "Character Grid Path Follow" {
     pin "Path ID": int;
     pin "Character Direction": T.Direction = 1;
     pin "Change Direction Factor": float = 0.2;
-    pin "Limit Angle": T.Angle = 1.2217304763960306;
+    pin "Limit Angle": T.Angle = 1.2217305;
     pin Fuzzyness: float = 0.0;
     pin "To and Fro": bool = false;
     pin "Max Blocked Time": time = 10000ms;

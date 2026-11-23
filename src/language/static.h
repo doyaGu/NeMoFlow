@@ -4,15 +4,24 @@
 #include "ast.h"
 
 /* Compile-time evaluation. A static value is an expression in normal form:
- * a literal, a list of static values, or one of the constructors that name
- * stored data, such as object("Trap_01"). Values are immutable and may be
- * shared between the trees that mention them. */
+ * a literal, a list of static values, one of the constructors that name
+ * stored data, such as object("Trap_01"), or a value of a declared type
+ * made of numbers, such as T.Color(1, 1, 1, 0.5). Values are immutable and
+ * may be shared between the trees that mention them. */
 
 enum {
     NMF_STATIC_WORK = 8192, /* Evaluation steps and expanded declarations. */
     NMF_STATIC_DEPTH = 64,
     NMF_STATIC_STRING = 65536
 };
+
+/* How a value written `Type(...)` finds its type where the text is: the
+ * declared type a reference means, or NULL, after a diagnostic for a
+ * qualified name that names nothing. */
+typedef struct nmf_static_types {
+    const struct nmf_extern_type *(*named)(void *user, nmf_ast_type_ref_t type);
+    void *user;
+} nmf_static_types_t;
 
 typedef struct nmf_static_binding {
     nmf_text_t name;
@@ -28,10 +37,15 @@ typedef struct nmf_static_scope {
     struct nmf_static_scope *parent;
     nmf_static_binding_t *bindings;
     size_t count, capacity;
+    /* What `Type(...)` names in the definitions of the constants bound
+     * here; NULL for what the evaluation that first uses one says. */
+    const nmf_static_types_t *types;
 } nmf_static_scope_t;
 
 typedef struct nmf_static {
     nmf_arena_t *arena; /* Owns computed values and scope tables. */
+    /* NULL where no value of a declared type is written. */
+    const nmf_static_types_t *types;
     nmf_diagnostics_t *diagnostics;
     const nmf_source_t *source; /* Of the text currently being evaluated. */
     size_t work;
@@ -63,6 +77,8 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *, nmf_static_scope_t *,
 
 /* Views of a static value. */
 bool nmf_static_int(const nmf_ast_expr_t *, int64_t *out);
+/* An integer or a real. */
+bool nmf_static_number(const nmf_ast_expr_t *, double *out);
 bool nmf_static_bool(const nmf_ast_expr_t *, bool *out);
 bool nmf_static_time(const nmf_ast_expr_t *, double *milliseconds);
 bool nmf_static_string(const nmf_ast_expr_t *, nmf_text_t *out);

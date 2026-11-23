@@ -17,16 +17,14 @@ extern block "Wave Player" {
     target Target: T."Wave Sound";
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"00283a35-38ef6b48", version: 65536]
 extern block "Play Sound Instance" {
     in In;
     out Out;
     pin "2D": bool = false;
     pin Object: T."3D Entity";
-    pin Position: vec3;
-    pin Direction: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
+    pin Direction: vec3 = vec3(0, 0, 1);
     pin "Min Delay": float = 0.0;
     pin Volume: float = 1.0;
     target Target: T."Wave Sound";
@@ -43,15 +41,13 @@ extern block "Sound Manager Setup" {
     pin "Doppler Factor": float = 1.0;
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
-// The default of 'Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"4ba42a5b-3ca030dd", version: 65536]
 extern block "Position Sound" {
     in In;
     out Out;
     pin Object: T."3D Entity";
-    pin Position: vec3;
-    pin Direction: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
+    pin Direction: vec3 = vec3(0, 0, 1);
     target Target: T."Wave Sound";
 }
 
@@ -72,14 +68,12 @@ extern block "Set Sound Range" {
     target Target: T."Wave Sound";
 }
 
-// The default of 'Inside Angle' is not written: Angle has no literal for "15.0".
-// The default of 'Outside Angle' is not written: Angle has no literal for "30.0".
 @[guid: guid"abf60a8c-0ff91d0d", version: 65536]
 extern block "Set Sound Cone Values" {
     in In;
     out Out;
-    pin "Inside Angle": T.Angle;
-    pin "Outside Angle": T.Angle;
+    pin "Inside Angle": T.Angle = 0.26179937;
+    pin "Outside Angle": T.Angle = 0.52359873;
     pin "Outside Cone Volume": float = 0.0;
     target Target: T."Wave Sound";
 }

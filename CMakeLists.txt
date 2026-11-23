@@ -66,6 +66,7 @@ add_library(nmf_core_objects OBJECT
     src/model/sha256.c
     src/model/set.c
     src/model/original_values.c
+    src/model/behavior_flags.c
     src/model/parameter_types.c
     src/synthesis/blocks.c
     src/synthesis/bodies.c

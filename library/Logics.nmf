@@ -425,8 +425,7 @@ extern block "Set Attribute Obsolete" {
     pin Attribute: T.Attribute;
 }
 
-// Behavior flags 0x40000000 are not written: the language has no words for them.
-@[guid: guid"4bcd2f9d-382652e2", version: 131072, variable: ["pin"]]
+@[guid: guid"4bcd2f9d-382652e2", version: 131072, variable: ["pin"], creates: ["local"]]
 extern block "Create String" {
     in Create;
     in "Add Line";
@@ -594,14 +593,13 @@ extern block Variation {
     local "": float;
 }
 
-// The default of 'Boundaries' is not written: Rectangle has no literal for "(0,1),(1,0)".
 @[guid: guid"6d433e1b-191954b4", version: 65536, creates: ["pin"]]
 extern block "Bezier Transform" {
     in In;
     out Out;
     pin X: float = 0.0;
     pin "Progression Curve": T."2D Curve";
-    pin Boundaries: T.Rectangle;
+    pin Boundaries: T.Rectangle = T.Rectangle(0, 1, 1, 0);
     pout Y: float;
     setting "Use 4 Floats As Boundaries": bool = false;
 }
@@ -648,13 +646,12 @@ extern block "Group Clear" {
     target Target: T.Group;
 }
 
-// The default of 'Position' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"085207eb-584950d8", version: 65536]
 extern block "Get Nearest In Group" {
     in In;
     out Out;
     pin Group: T.Group;
-    pin Position: vec3;
+    pin Position: vec3 = vec3(0, 0, 0);
     pin Referential: T."3D Entity";
     pout "Nearest Object": T."3D Entity";
     pout Distance: float = 0.0;
@@ -721,17 +718,14 @@ extern block "Interpolator HSV Color" {
     pout "Interpolated Color": T.Color;
 }
 
-// The default of 'A' is not written: Color has no literal for "0,0,0,1.0".
-// The default of 'B' is not written: Color has no literal for "0,0,0,1.0".
-// The default of 'C' is not written: Color has no literal for "0,0,0,1.0".
 @[guid: guid"17171703-17171703", version: 65536]
 extern block "Interpolator Color" {
     in In;
     out Out;
-    pin A: T.Color;
-    pin B: T.Color;
+    pin A: T.Color = T.Color(0, 0, 0, 0.003921569);
+    pin B: T.Color = T.Color(0, 0, 0, 0.003921569);
     pin Value: T.Percentage = 0.5;
-    pout C: T.Color;
+    pout C: T.Color = T.Color(0, 0, 0, 0.003921569);
 }
 
 @[guid: guid"17171700-17171700", version: 65536]
@@ -764,7 +758,6 @@ extern block "Interpolator Matrix" {
     pout C: T.Matrix;
 }
 
-// The default of 'Scale' is not written: Vector has no literal for "1,1,1".
 @[guid: guid"17171704-17171704", version: 65536]
 extern block "Interpolator Object Orientation" {
     in In;
@@ -772,7 +765,7 @@ extern block "Interpolator Object Orientation" {
     pin A: T."3D Entity";
     pin B: T."3D Entity";
     pin Value: T.Percentage;
-    pin Scale: vec3;
+    pin Scale: vec3 = vec3(1, 1, 1);
     pout C: T.Matrix;
     setting "Objects are all 1x1x1 scaled": bool = false;
 }
@@ -1263,15 +1256,13 @@ extern block Proximity {
     setting "Use Ouputs:": T."Proximity 7FFF5699-7571336D" = 15;
 }
 
-// The default of 'Ray Origin' is not written: Vector has no literal for "0,0,0".
-// The default of 'Ray Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"671e4a87-383b2912", version: 65536]
 extern block "Ray Intersection" {
     in In;
     out True;
     out False;
-    pin "Ray Origin": vec3;
-    pin "Ray Direction": vec3;
+    pin "Ray Origin": vec3 = vec3(0, 0, 0);
+    pin "Ray Direction": vec3 = vec3(0, 0, 1);
     pin Referential: T."3D Entity";
     pin Depth: float = 100.0;
     pin Filter: T.Group;
@@ -1288,16 +1279,14 @@ extern block "Ray Intersection" {
     target Target: T."Behavioral Object";
 }
 
-// The default of 'Ray Origin' is not written: Vector has no literal for "0,0,0".
-// The default of 'Ray Direction' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"671e5a87-383b2372", version: 65536]
 extern block "Ray Box Intersection" {
     in In;
     out True;
     out False;
     out "Origin Inside";
-    pin "Ray Origin": vec3;
-    pin "Ray Direction": vec3;
+    pin "Ray Origin": vec3 = vec3(0, 0, 0);
+    pin "Ray Direction": vec3 = vec3(0, 0, 1);
     pin Referential: T."3D Entity";
     pin Depth: float = 100.0;
     pin Group: T.Group;

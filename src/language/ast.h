@@ -127,6 +127,9 @@ struct nmf_ast_expr {
             nmf_ast_name_t name;
             nmf_ast_postfix_t *postfix;
             size_t count;
+            /* Evaluated trees: the declared type a value written
+             * `Type(...)` is of; NULL for any other path. */
+            const struct nmf_extern_type *constructs;
         } path;
         struct {
             char op; /* ! + - */

@@ -1,0 +1,3 @@
+// A type of N components is 4N bytes.
+@[guid: guid"4E4D4601-00000027", size: 12, components: 4]
+extern type Quad;

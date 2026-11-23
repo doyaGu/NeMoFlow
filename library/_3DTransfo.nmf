@@ -11,12 +11,11 @@ extern block "Add Child" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Scaling Vector' is not written: Vector has no literal for "1,1,1".
 @[guid: guid"41236987-a54a87a6", version: 65536]
 extern block Scale {
     in In;
     out Out;
-    pin "Scaling Vector": vec3;
+    pin "Scaling Vector": vec3 = vec3(1, 1, 1);
     pin Hierarchy: bool = true;
     pin Absolute: bool = false;
     target Target: T."3D Entity";
@@ -26,43 +25,40 @@ extern block Scale {
 extern block "Get Euler Orientation" {
     in In;
     out Out;
-    pout X: T.Angle = 0.0;
-    pout Y: T.Angle = 0.0;
-    pout Z: T.Angle = 0.0;
+    pout X: T.Angle = 0;
+    pout Y: T.Angle = 0;
+    pout Z: T.Angle = 0;
     target Target: T."3D Entity";
 }
 
-// The default of 'Axis Of Rotation' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"ffffffee-eeffffff", version: 65536]
 extern block Rotate {
     in In;
     out Out;
-    pin "Axis Of Rotation": vec3;
-    pin "Angle Of Rotation": T.Angle = 0.03490658503988659;
+    pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
+    pin "Angle Of Rotation": T.Angle = 0.034906585;
     pin Referential: T."3D Entity";
     pin Hierarchy: bool = true;
     target Target: T."3D Entity";
 }
 
-// The default of 'Axis Of Rotation' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"fdfd999e-defeded8", version: 65536]
 extern block "Rotate Around" {
     in In;
     out Out;
-    pin "Axis Of Rotation": vec3;
-    pin "Angle Of Rotation": T.Angle = 0.03490658503988659;
+    pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
+    pin "Angle Of Rotation": T.Angle = 0.034906585;
     pin Referential: T."3D Entity";
     pin "Keep Orientation": bool = true;
     pin Hierarchy: bool = true;
     target Target: T."3D Entity";
 }
 
-// The default of 'Scale Vector' is not written: Vector has no literal for "2,2,2".
 @[guid: guid"7a7a7a7a-7a7a7a7a", version: 65537]
 extern block "Set Scale" {
     in In;
     out Out;
-    pin "Scale Vector": vec3;
+    pin "Scale Vector": vec3 = vec3(2, 2, 2);
     pin Hierarchy: bool = true;
     target Target: T."3D Entity";
 }
@@ -87,20 +83,16 @@ extern block "Set Local Matrix" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Dir' is not written: Vector has no literal for "0,0,1".
-// The default of 'Up' is not written: Vector has no literal for "0,1,0".
-// The default of 'Local Dir' is not written: Vector has no literal for "0,0,1".
-// The default of 'Local Up' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"625874aa-aa694132", version: 65536]
 extern block "Set Orientation" {
     in In;
     out Out;
-    pin Dir: vec3;
-    pin Up: vec3;
+    pin Dir: vec3 = vec3(0, 0, 1);
+    pin Up: vec3 = vec3(0, 1, 0);
     pin Hierarchy: bool = true;
     pin Referential: T."3D Entity";
-    pin "Local Dir": vec3;
-    pin "Local Up": vec3;
+    pin "Local Dir": vec3 = vec3(0, 0, 1);
+    pin "Local Up": vec3 = vec3(0, 1, 0);
     target Target: T."3D Entity";
 }
 
@@ -122,12 +114,11 @@ extern block "Set Position" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Orientation' is not written: Quaternion has no literal for "0:0".
 @[guid: guid"5ae25172-5c781faa", version: 65536]
 extern block "Set Quaternion Orientation" {
     in In;
     out Out;
-    pin Orientation: T.Quaternion;
+    pin Orientation: T.Quaternion = T.Quaternion(0, 0, 0, 1);
     pin Hierarchy: bool = true;
     pin Referential: T."3D Entity";
     target Target: T."3D Entity";
@@ -152,15 +143,13 @@ extern block Translate {
     target Target: T."3D Entity";
 }
 
-// The default of 'Local Dir' is not written: Vector has no literal for "0,0,1".
-// The default of 'Local Up' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"641822b0-15aa42d7", version: 65536]
 extern block Billboard {
     in In;
     out Out;
     pin "Face Index": int = -1;
-    pin "Local Dir": vec3;
-    pin "Local Up": vec3;
+    pin "Local Dir": vec3 = vec3(0, 0, 1);
+    pin "Local Up": vec3 = vec3(0, 1, 0);
     pin "Texture Factor": float = 1.0;
     pin "Apply Transformation": bool = true;
     pin "Scale Instead Of Move": bool = true;
@@ -191,7 +180,7 @@ extern block "Look At" {
     pin Hierarchy: bool = true;
     setting "Time Based": bool = true;
     setting Direction: T.Direction = 5;
-    setting Roll: T.Angle = 0.0;
+    setting Roll: T.Angle = 0;
     target Target: T."3D Entity";
 }
 
@@ -326,7 +315,6 @@ extern block "Set Curve Properties" {
     target Target: T.Curve;
 }
 
-// The default of '' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"676776d0-20d457bd", version: 65536]
 extern block "Position On Curve" {
     in In;
@@ -338,8 +326,8 @@ extern block "Position On Curve" {
     pin "Bank Amount": float = 1.0;
     pin Direction: T.Direction = 5;
     pin Hierarchy: bool = true;
-    local "": vec3;
-    setting Roll: T.Angle = 0.0;
+    local "": vec3 = vec3(0, 1, 0);
+    setting Roll: T.Angle = 0;
     target Target: T."3D Entity";
 }
 

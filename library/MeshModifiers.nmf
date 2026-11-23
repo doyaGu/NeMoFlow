@@ -14,12 +14,11 @@ extern block "Select Mesh" {
 
 // Not declared: LOD Manager Options (2B557187-02027BAF): the export has no type 3C5302CC-2A611067, the type of its slot 'Modify Parameters'.
 
-// The default of 'Deform Axis' is not written: Vector has no literal for "1,1,1".
 @[guid: guid"45123704-72f25769", version: 131072]
 extern block "Sine Deform" {
     in In;
     out Out;
-    pin "Deform Axis": vec3;
+    pin "Deform Axis": vec3 = vec3(1, 1, 1);
     pin Magnitude: float = 1.0;
     pin "Wave Length": float = 1.0;
     pin "Reset Mesh": bool = true;
@@ -49,19 +48,16 @@ extern block "Set Face Count" {
     target Target: T.Mesh;
 }
 
-// The default of 'Face Vertex Indices' is not written: Vector has no literal for "0,1,2".
 @[guid: guid"1d8e2716-64f47239", version: 65536]
 extern block "Set Face Properties" {
     in In;
     out Out;
     pin "Face Index": int;
     pin "Face Material": T.Material;
-    pin "Face Vertex Indices": vec3;
+    pin "Face Vertex Indices": vec3 = vec3(0, 1, 2);
     target Target: T.Mesh;
 }
 
-// The default of 'Min Texture Source Rectangle' is not written: Vector 2D has no literal for "0,0".
-// The default of 'Max Texture Source Rectangle' is not written: Vector 2D has no literal for "-1,-1".
 @[guid: guid"32145678-32145678", version: 196608]
 extern block "Texture Displace" {
     in In;
@@ -71,22 +67,21 @@ extern block "Texture Displace" {
     pin "Green Scale": T.Percentage = 0.2;
     pin "Blue Scale": T.Percentage = 0.2;
     pin "Alpha Scale": T.Percentage = 0.2;
-    pin "Min Texture Source Rectangle": T."Vector 2D";
-    pin "Max Texture Source Rectangle": T."Vector 2D";
+    pin "Min Texture Source Rectangle": T."Vector 2D" = T."Vector 2D"(0, 0);
+    pin "Max Texture Source Rectangle": T."Vector 2D" = T."Vector 2D"(-1, -1);
     pin "Reset Mesh": bool = false;
     pin "Normal Recalculation": bool = true;
     setting "3D Displacement": bool = true;
     target Target: T."3D Object";
 }
 
-// The default of 'Axis' is not written: Vector has no literal for "0.1,0,0".
 @[guid: guid"3918083f-77d70f5c", version: 131072]
 extern block Noise {
     in In;
     out Out;
     pin Seed: float = 0.1;
     pin Scale: float = 50.0;
-    pin Axis: vec3;
+    pin Axis: vec3 = vec3(0.1, 0, 0);
     pin "Reset Mesh": bool = true;
     local data: T.Buffer;
     target Target: T."3D Object";
@@ -100,8 +95,6 @@ extern block "Set PatchMesh Steps" {
     pin Steps: int = 1;
 }
 
-// The default of 'Vertex Color' is not written: Color has no literal for "128,128,128,255".
-// The default of 'Vertex Specular Color' is not written: Color has no literal for "0,0,0,0".
 @[guid: guid"696353b2-40667087", version: 65536]
 extern block "Set Vertex Properties" {
     in In;
@@ -109,8 +102,8 @@ extern block "Set Vertex Properties" {
     pin "Vertex Index": int;
     pin "Vertex Position": vec3;
     pin "Vertex Normal": vec3;
-    pin "Vertex Color": T.Color;
-    pin "Vertex Specular Color": T.Color;
+    pin "Vertex Color": T.Color = T.Color(0.5019608, 0.5019608, 0.5019608, 1.0000001);
+    pin "Vertex Specular Color": T.Color = T.Color(0, 0, 0, 0);
     pin "Vertex UV": T."Vector 2D";
     pin "UV Channel": int = -1;
     target Target: T.Mesh;
@@ -153,7 +146,6 @@ extern block "Precompute Lighting" {
     target Target: T."3D Object";
 }
 
-// The default of 'Translation Vector' is not written: Vector has no literal for "0,0,0".
 @[guid: guid"08032ebc-791960c9", version: 131072]
 extern block "Vertex Translate" {
     in In;
@@ -161,7 +153,7 @@ extern block "Vertex Translate" {
     out Out;
     pin "Vertex Start Index": int = 0;
     pin "Vertex Count": int = 1;
-    pin "Translation Vector": vec3;
+    pin "Translation Vector": vec3 = vec3(0, 0, 0);
     pin "Translation Referential": T."3D Entity";
     local "Vertex Array": T.Buffer;
     target Target: T."3D Object";
@@ -169,14 +161,13 @@ extern block "Vertex Translate" {
 
 // Not declared: Set LOD Attribute (0D360136-63D0633B): the export has no type 7E4417E1-5D0D45B3, the type of its slot 'Modify Parameters'.
 
-// The default of 'Axis' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"0e971a6b-210f703a", version: 131072]
 extern block Taper {
     in In;
     out Out;
     pin Amount: float = 0.1;
     pin Curve: float = 0.0;
-    pin Axis: vec3;
+    pin Axis: vec3 = vec3(0, 0, 1);
     pin Symmetry: bool = false;
     pin "Modify First Axis": bool = true;
     pin "Modify Second Axis": bool = true;
@@ -197,14 +188,13 @@ extern block "Set Progressive Mesh Options" {
     target Target: T.Mesh;
 }
 
-// The default of 'Axis' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"22d774f6-4ac542c3", version: 131072]
 extern block Stretch {
     in In;
     out Out;
     pin Stretch: float = 0.1;
     pin Amplify: float = 0.0;
-    pin Axis: vec3;
+    pin Axis: vec3 = vec3(0, 0, 1);
     pin "Reset Mesh": bool = true;
     local data: T.Buffer;
     local initialBox: T.Box;
@@ -279,14 +269,13 @@ extern block "Get LOD Attribute" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Axis' is not written: Vector has no literal for "0,1,0".
 @[guid: guid"75b066af-70371b90", version: 131072]
 extern block Twist {
     in In;
     out Out;
-    pin Angle: T.Angle = 1.5707963267948966;
+    pin Angle: T.Angle = 1.5707963;
     pin Bias: float = 0.0;
-    pin Axis: vec3;
+    pin Axis: vec3 = vec3(0, 1, 0);
     pin "Reset Mesh": bool = true;
     pin "Normal Recalculation": bool = true;
     local data: T.Buffer;
@@ -302,14 +291,13 @@ extern block "Add Mesh" {
     target Target: T."3D Object";
 }
 
-// The default of 'Axis' is not written: Vector has no literal for "0,0,1".
 @[guid: guid"7c9a7008-6b0f1d1f", version: 131072]
 extern block Bend {
     in In;
     out Exit;
-    pin Angle: T.Angle = 1.5707963267948966;
+    pin Angle: T.Angle = 1.5707963;
     pin Direction: float = 0.0;
-    pin Axis: vec3;
+    pin Axis: vec3 = vec3(0, 0, 1);
     pin "Reset Mesh": bool = true;
     pin "Normal Recalculation": bool = true;
     local "": T.Buffer;
