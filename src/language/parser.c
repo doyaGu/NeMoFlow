@@ -37,9 +37,7 @@ static void report(parser_t *p, nmf_diagnostic_code_t code, nmf_span_t span, con
     if (p->failed)
         return;
     p->failed = true;
-    char message[192];
-    vsnprintf(message, sizeof(message), format, args);
-    nmf_diagnostics_add(p->diagnostics, code, NULL, span, "%s", message);
+    nmf_diagnostics_vadd(p->diagnostics, code, NULL, span, format, args);
 }
 static void fail_at(parser_t *p, nmf_span_t span, const char *format, ...)
 {
@@ -105,19 +103,6 @@ static shown_t found(const parser_t *p)
     snprintf(out.text + n, sizeof(out.text) - n, "'");
     return out;
 }
-static const char *spelling(int kind)
-{
-    static char single[2];
-    switch (kind) {
-    case NMF_TOKEN_RANGE:
-        return "..";
-    case NMF_TOKEN_RANGE_INCLUSIVE:
-        return "..=";
-    default:
-        single[0] = (char)kind;
-        return single;
-    }
-}
 static void advance(parser_t *p)
 {
     p->previous_end = p->lex.span.end;
@@ -137,7 +122,10 @@ static bool need(parser_t *p, int kind)
 {
     if (take(p, kind))
         return true;
-    fail(p, "Expected '%s' but found %s", spelling(kind), found(p).text);
+    if (kind == NMF_TOKEN_RANGE || kind == NMF_TOKEN_RANGE_INCLUSIVE)
+        fail(p, "Expected '%s' but found %s", kind == NMF_TOKEN_RANGE ? ".." : "..=", found(p).text);
+    else
+        fail(p, "Expected '%c' but found %s", kind, found(p).text);
     return false;
 }
 static bool at_word(const parser_t *p, const char *word)

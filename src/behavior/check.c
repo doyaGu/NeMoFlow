@@ -7,7 +7,6 @@
 #include <limits.h>
 #include <math.h>
 #include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,12 +76,10 @@ static void fail(checker_t *c, nmf_span_t span, const char *format, ...)
     if (c->failed)
         return;
     c->failed = true;
-    char message[192];
     va_list args;
     va_start(args, format);
-    vsnprintf(message, sizeof(message), format, args);
+    nmf_diagnostics_vadd(c->diagnostics, NMF_DIAGNOSTIC_BEHAVIOR, c->source, span, format, args);
     va_end(args);
-    nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_BEHAVIOR, c->source, span, "%s", message);
 }
 static void out_of_memory(checker_t *c)
 {

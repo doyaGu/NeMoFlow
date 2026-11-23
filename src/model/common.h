@@ -2,6 +2,7 @@
 #define NMF_MODEL_COMMON_H
 
 #include "../../include/nmf/common.h"
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -18,6 +19,9 @@ static inline bool nmf_guid_equal(nmf_guid_t a, nmf_guid_t b)
 
 void nmf_append(nmf_buffer_t *, const void *, size_t);
 void nmf_printf(nmf_buffer_t *, const char *, ...);
+/* Heap-owned formatted text, or NULL on allocation or formatting failure.
+ * Does not consume args. A returned size excludes the terminator. */
+char *nmf_vformat(const char *format, va_list args, size_t *size);
 /* A copy of a string on the heap; NULL when memory runs out. */
 char *nmf_text_copy(const char *);
 /* Append a file's bytes to `out`, up to one byte past `limit`, so that a

@@ -1,7 +1,5 @@
 #include "diagnostic.h"
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <stdlib.h>
 
 void nmf_source_locate(const nmf_source_t *source, size_t offset, size_t *line, size_t *column)
@@ -18,29 +16,47 @@ void nmf_source_locate(const nmf_source_t *source, size_t offset, size_t *line, 
     *column = c;
 }
 
-void nmf_diagnostics_add(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
-                          const nmf_source_t *source, nmf_span_t span, const char *format, ...)
+void nmf_diagnostics_vadd(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
+                           const nmf_source_t *source, nmf_span_t span, const char *format,
+                           va_list args)
 {
+    if (list->failed)
+        return;
     if (list->count == list->capacity) {
+        if (list->capacity > SIZE_MAX / sizeof(*list->items) / 2) {
+            list->failed = true;
+            return;
+        }
         size_t capacity = list->capacity ? list->capacity * 2 : 4;
         nmf_diagnostic_entry_t *items = realloc(list->items, capacity * sizeof(*items));
-        if (!items)
-            return; /* The entries already recorded still describe the failure. */
+        if (!items) {
+            list->failed = true;
+            return;
+        }
         list->items = items;
         list->capacity = capacity;
     }
-    nmf_diagnostic_entry_t *d = &list->items[list->count++];
-    d->code = code;
-    d->source = source;
-    d->span = span;
+    char *message = nmf_vformat(format, args, NULL);
+    if (!message) {
+        list->failed = true;
+        return;
+    }
+    list->items[list->count++] = (nmf_diagnostic_entry_t){code, source, span, message};
+}
+
+void nmf_diagnostics_add(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
+                          const nmf_source_t *source, nmf_span_t span, const char *format, ...)
+{
     va_list args;
     va_start(args, format);
-    vsnprintf(d->message, sizeof(d->message), format, args);
+    nmf_diagnostics_vadd(list, code, source, span, format, args);
     va_end(args);
 }
 
 void nmf_diagnostics_release(nmf_diagnostics_t *list)
 {
+    for (size_t i = 0; i < list->count; i++)
+        free(list->items[i].message);
     free(list->items);
     *list = (nmf_diagnostics_t){0};
 }

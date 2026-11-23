@@ -13,12 +13,10 @@ void nmf_static_fail(nmf_static_t *c, nmf_span_t span, const char *format, ...)
     if (c->failed)
         return;
     c->failed = true;
-    char message[192];
     va_list args;
     va_start(args, format);
-    vsnprintf(message, sizeof(message), format, args);
+    nmf_diagnostics_vadd(c->diagnostics, NMF_DIAGNOSTIC_STATIC, c->source, span, format, args);
     va_end(args);
-    nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_STATIC, c->source, span, "%s", message);
 }
 
 bool nmf_static_charge(nmf_static_t *c, nmf_span_t span)

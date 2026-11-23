@@ -26,15 +26,18 @@ typedef struct nmf_diagnostic_entry {
     nmf_diagnostic_code_t code;
     const nmf_source_t *source; /* Borrowed; outlives the list's use. */
     nmf_span_t span;
-    char message[192];
+    char *message; /* Owned by the list. */
 } nmf_diagnostic_entry_t;
 
 /* Diagnostics of one compilation step, in the order they were found. */
 typedef struct nmf_diagnostics {
     nmf_diagnostic_entry_t *items;
     size_t count, capacity;
+    bool failed; /* Further entries are dropped if recording one fails. */
 } nmf_diagnostics_t;
 
+void nmf_diagnostics_vadd(nmf_diagnostics_t *, nmf_diagnostic_code_t, const nmf_source_t *,
+                           nmf_span_t, const char *format, va_list args);
 void nmf_diagnostics_add(nmf_diagnostics_t *, nmf_diagnostic_code_t, const nmf_source_t *,
                           nmf_span_t, const char *format, ...);
 void nmf_diagnostics_release(nmf_diagnostics_t *);

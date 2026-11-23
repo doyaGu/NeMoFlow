@@ -205,6 +205,38 @@ static void searches(void)
     nmf_ast_destroy(tree);
 }
 
+static void keeps_long_diagnostics(void)
+{
+    char name[1025];
+    memset(name, 'x', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    nmf_buffer_t text = {0};
+    nmf_printf(&text, "@[%s: 1] script s on none {}", name);
+    REQUIRE(!text.failed);
+    nmf_diagnostics_t diagnostics = {0};
+    nmf_source_t source = {.text = text.data, .size = text.size};
+    REQUIRE(!nmf_syntax_parse(source, &diagnostics));
+    free(text.data);
+    REQUIRE(!diagnostics.failed && diagnostics.count == 1);
+    const nmf_diagnostic_entry_t *first = &diagnostics.items[0];
+    REQUIRE(first->code == NMF_DIAGNOSTIC_SYNTAX);
+    REQUIRE(first->span.begin == 2 && first->span.end == 2 + strlen(name));
+    const char *message = first->message;
+    const char prefix[] = "Unknown attribute '";
+    REQUIRE(!strncmp(message, prefix, sizeof(prefix) - 1));
+    REQUIRE(!strncmp(message + sizeof(prefix) - 1, name, strlen(name)));
+    REQUIRE(!strcmp(message + sizeof(prefix) - 1 + strlen(name), "'"));
+    /* Growing the list must preserve each independently owned message. */
+    for (unsigned i = 0; i < 8; i++)
+        nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_STATIC, NULL, (nmf_span_t){0},
+                             "later diagnostic %u", i);
+    REQUIRE(diagnostics.count == 9 && diagnostics.items[0].message == message);
+    REQUIRE(!strcmp(diagnostics.items[8].message, "later diagnostic 7"));
+    nmf_diagnostics_release(&diagnostics);
+    REQUIRE(!diagnostics.items && !diagnostics.count && !diagnostics.capacity && !diagnostics.failed);
+    nmf_diagnostics_release(&diagnostics);
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -216,6 +248,8 @@ int main(int argc, char **argv)
         finds_features();
     else if (!strcmp(argv[1], "search"))
         searches();
+    else if (!strcmp(argv[1], "diagnostics"))
+        keeps_long_diagnostics();
     else
         REQUIRE(0);
     return EXIT_SUCCESS;

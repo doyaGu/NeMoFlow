@@ -53,28 +53,44 @@ nmf_status_t nmf_file_read(const char *path, size_t limit, nmf_buffer_t *out)
     return status;
 }
 
+char *nmf_vformat(const char *format, va_list args, size_t *size)
+{
+    va_list copy;
+    va_copy(copy, args);
+    int n = vsnprintf(NULL, 0, format, copy);
+    va_end(copy);
+    if (n < 0 || (uintmax_t)n >= SIZE_MAX)
+        return NULL;
+    char *text = malloc((size_t)n + 1);
+    if (!text)
+        return NULL;
+    va_copy(copy, args);
+    int written = vsnprintf(text, (size_t)n + 1, format, copy);
+    va_end(copy);
+    if (written != n) {
+        free(text);
+        return NULL;
+    }
+    if (size)
+        *size = (size_t)n;
+    return text;
+}
+
 void nmf_printf(nmf_buffer_t *b, const char *fmt, ...)
 {
-    va_list ap, copy;
-    va_start(ap, fmt);
-    va_copy(copy, ap);
-    int n = vsnprintf(NULL, 0, fmt, copy);
-    va_end(copy);
-    if (n < 0) {
+    if (b->failed)
+        return;
+    size_t size;
+    va_list args;
+    va_start(args, fmt);
+    char *text = nmf_vformat(fmt, args, &size);
+    va_end(args);
+    if (!text) {
         b->failed = true;
-        va_end(ap);
         return;
     }
-    char *s = malloc((size_t)n + 1);
-    if (!s) {
-        b->failed = true;
-        va_end(ap);
-        return;
-    }
-    vsnprintf(s, (size_t)n + 1, fmt, ap);
-    va_end(ap);
-    nmf_append(b, s, (size_t)n);
-    free(s);
+    nmf_append(b, text, size);
+    free(text);
 }
 nmf_status_t nmf_core_error(nmf_diagnostic_t *diagnostic, nmf_status_t code,
                                   const char *fmt, ...)
