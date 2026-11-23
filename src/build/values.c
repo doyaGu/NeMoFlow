@@ -4,6 +4,7 @@
 
 #include "nmf/block.h"
 
+#include "../language/selector.h"
 #include "../model/number.h"
 #include "../model/original_values.h"
 
@@ -108,22 +109,23 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     if (call && args) {
         if (args->count != 1)
             return STORAGE("storage constructors require one argument");
-        /* A named argument is not a value of any kind. */
-        const nmf_ast_expr_t *arg = args->items[0].key ? NULL : args->items[0].value;
         if (eq(call, "saved_value") || eq(call, "object")) {
-            if (!nmf_literal_unsigned(arg, &number) || !number || number >= UINT32_MAX)
-                return STORAGE("storage reference requires a nonzero origin file ID");
+            uint32_t id = nmf_selector_stored_id(nmf_selector_argument(value, call));
+            if (!id)
+                return STORAGE("use object(file_id: N) or saved_value(file_id: N) with an origin "
+                               "file ID between 1 and 4294967294");
             if (eq(call, "object") && !object)
                 return STORAGE("object() requires an object reference type");
             v->extended = true;
             v->object_value = eq(call, "object");
             v->storage_mode = v->object_value ? NMF_STORAGE_OBJECT : NMF_STORAGE_NONE;
             if (v->object_value)
-                v->reference_file_id = (uint32_t)number;
+                v->reference_file_id = id;
             else
-                v->copy_file_id = (uint32_t)number;
+                v->copy_file_id = id;
             return NMF_OK;
         }
+        const nmf_ast_expr_t *arg = args->items[0].key ? NULL : args->items[0].value;
         if (eq(call, "subchunk")) {
             if (object || manager)
                 return STORAGE("subchunk() requires a non-object, non-manager value type");

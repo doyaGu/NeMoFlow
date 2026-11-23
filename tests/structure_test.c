@@ -243,8 +243,8 @@ static void test_roles(void)
                       " local chunk: Vector = subchunk(bytes\"0a0b\");\n"
                       " local go: Message = message(\"Go\");\n"
                       " local slot: Attribute = attribute(4);\n"
-                      " local sound: \"Wave Sound\" = object(3);\n"
-                      " local copied: int = saved_value(7);\n"
+                      " local sound: \"Wave Sound\" = object(file_id: 3);\n"
+                      " local copied: int = saved_value(file_id: 7);\n"
                       " local nothing: \"Wave Sound\" = none;\n"
                       "}\n"));
     CHECK(emit(&m, 0, &out) == NMF_OK && out.created == 8);

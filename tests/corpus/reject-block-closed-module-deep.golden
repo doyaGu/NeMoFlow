@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=fbaf26e9af9544aab1e0353ed3a6b317f20b402c89382be2ac710a134ecbbf4c size=541
+tree sha256=79a7a1884e7b7a074691a3d1dba763e7fcd8d11ccb06aabf70cd23dfa6859ecd size=576
 [format]
 status=0
-text sha256=aaaed618cd19df1aeaa3e2ee5eb8cc430391282e0043c9fa31d513f47cd6b5df size=216
+text sha256=6962b144fb48821106fc44bdd7fed39eb64ce4c80893d290ac2555d66a393d82 size=225
 stable=1
 faithful=1
 [analyze]
 status=3 line=3 column=52 detail=E_FLOW_STATIC 3:52: Block 'A' is not closed: block 'N', which it instantiates, would name a saved object with saved_value(...) inside it
 [damage]
-cases=364 diagnostics sha256=8c37e4d87150629bdd15e885b610d121744edd9ef3cd694d8a712836fae50e05 size=34414
+cases=382 diagnostics sha256=1179762234e0e78326a7412db7d72943f54f9d9fbeca637d010642c7ce25928c size=36088

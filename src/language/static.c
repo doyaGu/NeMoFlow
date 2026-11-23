@@ -1,4 +1,5 @@
 #include "static.h"
+#include "selector.h"
 #include "type.h"
 
 #include <float.h>
@@ -449,7 +450,7 @@ static bool constructor(nmf_text_t name)
            nmf_text_is(name, "message") || nmf_text_is(name, "attribute");
 }
 
-/* name(argument): a constructor of stored data, or str(). */
+/* A constructor of stored data, an object name, or str(). */
 static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
                                    const nmf_ast_expr_t *e, unsigned depth)
 {
@@ -460,19 +461,35 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
         nmf_static_fail(c, name.span, "'%s' is not a static function", name.text.data);
         return NULL;
     }
-    if (args.count != 1 || args.items[0].key || e->as.path.count != 1) {
-        nmf_static_fail(c, e->span, "%s takes one unnamed argument and has no members",
-                         name.text.data);
+    bool object = nmf_text_is(name.text, "object"), saved = nmf_text_is(name.text, "saved_value");
+    bool by_id = (object || saved) && args.count == 1 &&
+                 nmf_selector_file_id_key(args.items[0].key);
+    if (args.count != 1 || e->as.path.count != 1 || (!by_id && (saved || args.items[0].key))) {
+        if (object)
+            nmf_static_fail(c, e->span, "Use object(\"exact name\") or object(file_id: N)");
+        else if (saved)
+            nmf_static_fail(c, e->span, "Use saved_value(file_id: N)");
+        else
+            nmf_static_fail(c, e->span, "%s takes one unnamed argument and has no members",
+                             name.text.data);
         return NULL;
     }
     const nmf_ast_expr_t *argument = args.items[0].value;
-    /* A file ID uses the whole unsigned 32-bit range. */
-    bool file_id = (nmf_text_is(name.text, "object") || nmf_text_is(name.text, "saved_value")) &&
-                   argument->kind == NMF_EXPR_VALUE &&
-                   argument->as.value->kind == NMF_VALUE_UNSIGNED;
-    const nmf_ast_expr_t *x = file_id ? argument : nmf_static_eval(c, scope, argument, depth + 1);
+    /* A literal file ID can exceed the range of a static int. */
+    bool literal_id = by_id && argument->kind == NMF_EXPR_VALUE &&
+                      argument->as.value->kind == NMF_VALUE_UNSIGNED;
+    const nmf_ast_expr_t *x = literal_id ? argument : nmf_static_eval(c, scope, argument, depth + 1);
     if (!x)
         return NULL;
+    nmf_ast_argument_t resolved = {.key = args.items[0].key, .value = (nmf_ast_expr_t *)x};
+    if (by_id && !nmf_selector_stored_id(&resolved)) {
+        nmf_static_fail(c, argument->span, "A stored file ID must be between 1 and 4294967294");
+        return NULL;
+    }
+    if (object && !by_id && !nmf_selector_name(&resolved)) {
+        nmf_static_fail(c, argument->span, "Use object(\"exact name\") or object(file_id: N)");
+        return NULL;
+    }
     if (text) {
         nmf_text_t s;
         int64_t n;
@@ -497,7 +514,7 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     nmf_ast_argument_t *item = step ? nmf_static_alloc(c, sizeof(*item)) : NULL;
     if (!item)
         return NULL;
-    item->value = (nmf_ast_expr_t *)x;
+    *item = resolved;
     step->kind = NMF_POSTFIX_CALL;
     step->as.call = (nmf_ast_arguments_t){item, 1};
     *out = *e;

@@ -9,7 +9,7 @@ script S on none {
  const G: int = 0x1F + 0 + 0x0;
  const H = a.b[1].c[i + 1]."quoted member".d;
  const I = n.in[0] + n.pin["Value"] + n.pout[k] + g.local[2] + g.setting[0] + t.target[0] + o.out[1];
- const J = f(1, a: 2, "key": x, [3]) + object(file_id(3)) + frames(2) + vec3(0.0, -0.1, 1e2);
+ const J = f(1, a: 2, "key": x, [3]) + object(file_id: 3) + frames(2) + vec3(0.0, -0.1, 1e2);
  const K = "plain string";
  const L = "quoted".member;
  const M = bytes"00FFa0" ;

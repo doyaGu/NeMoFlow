@@ -409,16 +409,19 @@ static void test_values(void)
         " local d_key: \"Keyboard Key\";\n"
         " local q_pair: Pairing = bytes\"0000000000000000\"; local q_few: Pairing = Pairing(1);\n"
         " local q_made: Pairing = Pairing(1, true); local d_pair: Pairing;\n"
-        " local q_holder: Holder = Holder(3, none); local q_held: Holder = Holder(3, object(12));\n"
+        " local q_holder: Holder = Holder(3, none); local q_held: Holder = Holder(3, object(file_id: 12));\n"
         " local q_nest: Nest = Nest(Pairing(1, true));\n"
         " local d_kinded: Kinded;\n"
         " local r_exact: \"Registered Parameter\" = bytes\"0200333302004444\";\n"
         " local r_short: \"Registered Parameter\" = bytes\"02003333\";\n"
         " local r_index: \"Registered Parameter\" = 6; local d_parameter: \"Registered Parameter\";\n"
         " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
-        " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
-        " local i_object: int = object(12); local i_saved: int = saved_value(7);\n"
-        " local i_two: int = saved_value(7, 8); local i_named: int = saved_value(id: 7);\n"
+        " local e_object: Entity = object(file_id: 12); local e_zero: Entity = object(file_id: 0);\n"
+        " local i_object: int = object(file_id: 12); local i_saved: int = saved_value(file_id: 7);\n"
+        " local i_two: int = saved_value(file_id: 7, 8); local i_named: int = saved_value(id: 7);\n"
+        " local e_legacy: Entity = object(12); local i_legacy: int = saved_value(7);\n"
+        " local e_name: Entity = object(\"Target\");"
+        " local i_max: int = saved_value(file_id: 4294967295);\n"
         " local i_unknown: int = stored(7);\n"
         " local v_chunk: Vector = subchunk(bytes\"0102\"); local e_chunk: Entity = subchunk(bytes\"01\");\n"
         " local g_name: Message = message(\"Go\"); local g_index: Message = message(3);\n"
@@ -626,14 +629,18 @@ static void test_values(void)
           e.role.storage_mode == NMF_STORAGE_OBJECT && e.role.reference_file_id == 12 &&
           !e.role.copy_file_id);
     drop(&e);
-    CHECK(refused("e_zero", NULL, "E_FLOW_STORAGE", "nonzero origin file ID"));
+    CHECK(refused("e_zero", NULL, "E_FLOW_STORAGE", "file ID between 1 and 4294967294"));
+    CHECK(refused("i_max", NULL, "E_FLOW_STORAGE", "file ID between 1 and 4294967294"));
+    CHECK(refused("e_legacy", NULL, "E_FLOW_STORAGE", "object(file_id: N)"));
+    CHECK(refused("e_name", NULL, "E_FLOW_STORAGE", "object(file_id: N)"));
+    CHECK(refused("i_legacy", NULL, "E_FLOW_STORAGE", "saved_value(file_id: N)"));
     CHECK(refused("i_object", NULL, "E_FLOW_STORAGE", "object reference type"));
     e = encode("i_saved", NULL);
     CHECK(e.status == NMF_OK && e.role.extended && !e.role.object_value &&
           e.role.storage_mode == NMF_STORAGE_NONE && e.role.copy_file_id == 7 && !e.role.bytes);
     drop(&e);
     CHECK(refused("i_two", NULL, "E_FLOW_STORAGE", "one argument"));
-    CHECK(refused("i_named", NULL, "E_FLOW_STORAGE", "nonzero origin file ID"));
+    CHECK(refused("i_named", NULL, "E_FLOW_STORAGE", "saved_value(file_id: N)"));
     CHECK(refused("i_unknown", NULL, "E_FLOW_STORAGE", "unknown storage constructor"));
 
     e = encode("v_chunk", NULL);

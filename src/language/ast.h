@@ -572,7 +572,7 @@ const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const
 bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* The name a declaration declares; NULL for one that declares none. */
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
-/* The name a call calls, such as "object" in object(3); empty text for an
+/* The name a call calls, such as "object" in object(file_id: 3); empty text for an
  * expression that is no call. */
 nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *);
 /* A call that names a document's saved data: object(...), saved_value(...),

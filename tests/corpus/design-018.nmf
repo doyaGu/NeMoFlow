@@ -3,11 +3,11 @@ const CurveValueId = 99;
 block StoredListener(event: str = "Custom Ping") {
     in Activate;
     out Done;
-    local actor: "Behavioral Object" = object(ActorId);
+    local actor: "Behavioral Object" = object(file_id: ActorId);
     local ping: Message = message(event);
     local attribute_id: Attribute = attribute("Energy");
     local scratch: Buffer = bytes"0001020304";
-    local curve: "2D Curve" = saved_value(CurveValueId);
+    local curve: "2D Curve" = saved_value(file_id: CurveValueId);
     node listener: "Wait Message" {
         target Target: "Behavioral Object";
         in In;

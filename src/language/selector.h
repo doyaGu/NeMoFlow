@@ -31,6 +31,13 @@ static inline uint32_t nmf_selector_file_id(const nmf_ast_argument_t *arg)
     return (uint32_t)e->as.value->as.unsigned_integer;
 }
 
+/* The stored-value profile reserves UINT32_MAX as well as zero. */
+static inline uint32_t nmf_selector_stored_id(const nmf_ast_argument_t *arg)
+{
+    uint32_t id = nmf_selector_file_id(arg);
+    return id == UINT32_MAX ? 0 : id;
+}
+
 /* Names are passed to the host as C strings. Never accept a truncated name. */
 static inline const char *nmf_selector_name(const nmf_ast_argument_t *arg)
 {

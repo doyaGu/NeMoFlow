@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* How the value written in a declaration is read: a literal, or a
- * constructor call such as object(12). Anything else matches none of these
+ * constructor call such as object(file_id: 12). Anything else matches none of these
  * and is refused by whoever asked. */
 
 static inline const nmf_ast_value_t *nmf_literal(const nmf_ast_expr_t *e)

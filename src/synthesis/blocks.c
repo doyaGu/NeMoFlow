@@ -100,10 +100,16 @@ nmf_ast_expr_t *nmf_graph_object(nmf_graph_t *g, uint32_t file_id)
     nmf_ast_expr_t *object = make(g, sizeof(*object));
     nmf_ast_postfix_t *call = make(g, sizeof(*call));
     nmf_ast_argument_t *argument = make(g, sizeof(*argument));
-    if (!object || !call || !argument)
+    nmf_ast_expr_t *key = make(g, sizeof(*key));
+    if (!object || !call || !argument || !key)
         return NULL;
+    key->kind = NMF_EXPR_PATH;
+    key->as.path.name = label(g, "file_id");
+    argument->key = key;
     argument->value = nmf_graph_value(
         g, (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id});
+    if (!argument->value)
+        return NULL;
     call->kind = NMF_POSTFIX_CALL;
     call->as.call = (nmf_ast_arguments_t){argument, 1};
     object->kind = NMF_EXPR_PATH;

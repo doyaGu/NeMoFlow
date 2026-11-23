@@ -1,1 +1,1 @@
-@[guid: guid"4E4D4601-00000001", version: 1] extern block A { in In; pin Sound: "Wave Sound" = object(3); }
+@[guid: guid"4E4D4601-00000001", version: 1] extern block A { in In; pin Sound: "Wave Sound" = object(file_id: 3); }
