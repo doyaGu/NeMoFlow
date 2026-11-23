@@ -57,7 +57,7 @@ static bool slots(nmf_prototypes_t *p, nmf_entry_t entry, nmf_slot_kind_t kind, 
             return false;
         nmf_slot_t slot = {keep(p, info.name), info.type, NULL, NULL};
         if (info.value && info.literal) {
-            nmf_diagnostics_t diagnostics = {0};
+            nmf_diagnostics_t diagnostics = {.quiet = true};
             slot.literal = nmf_syntax_parse_expression(&p->arena, info.value, strlen(info.value),
                                                        &diagnostics);
             nmf_diagnostics_release(&diagnostics);

@@ -17,4 +17,4 @@ behavior worker graph sha256=7896b6eef6958130566e86b8aefd8aa70e45f21f35f2847da68
 [build]
 behavior worker roles=1283 wires=354 objects=1283 calls sha256=f94a3cf2289a24e307908e025ddfe18e685f4988f84a1eca9a331da874898762 size=72803
 [damage]
-cases=414 diagnostics sha256=20ecacec7d2ee8a42df63b832fbec2a5d12fd02f641ed4a060d2eef733d39363 size=39449
+cases=414 diagnostics sha256=a8ab26cbc20b22798ec1daa51bba92160c5b6d945577bae7808ac01fd44f73b7 size=39477

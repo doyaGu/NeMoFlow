@@ -460,15 +460,15 @@ nmo_status_t nmf_snapshot_projection(nmo_document_t *document, const nmo_id_rema
 {
     return capture(document, map, order, count, true, true, out);
 }
-nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
-                                       nmf_report_t *r)
+nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
+                                  nmf_report_t *r)
 {
     if (!a || !b)
         return NMO_ERR_INVALID_ARGUMENT;
     if (r) {
         r->differences = 0;
         r->file_id = 0;
-        r->detail[0] = 0;
+        nmf_report_clear_diagnostic(r);
     }
     const nmf_snapshot_t *left = &a->snapshot, *right = &b->snapshot;
     const nmf_snapshot_difference_t diff = nmf_compare_snapshots(left, right);
@@ -491,6 +491,13 @@ nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *a, const n
         diff.offset < x->size ? (unsigned char)x->data[diff.offset] : 0,
         diff.offset < y->size ? (unsigned char)y->data[diff.offset] : 0,
         x->size, y->size);
+}
+
+nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
+                                       nmf_report_t *r)
+{
+    nmf_report_release(r);
+    return nmf_snapshot_compare(a, b, r);
 }
 
 void nmf_libnmo_snapshot_destroy(nmf_libnmo_snapshot_t *s)

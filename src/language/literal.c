@@ -1,9 +1,9 @@
 #include "literal.h"
 #include "ast.h"
 
+#include "../model/ascii.h"
 #include "../model/json.h"
 
-#include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -60,10 +60,10 @@ void nmf_literal_write_float(nmf_buffer_t *b, float value)
 
 bool nmf_literal_word(nmf_text_t text)
 {
-    if (!text.size || !(isalpha((unsigned char)text.data[0]) || text.data[0] == '_'))
+    if (!text.size || !(nmf_ascii_alpha(text.data[0]) || text.data[0] == '_'))
         return false;
     for (size_t i = 0; i < text.size; i++)
-        if (!isalnum((unsigned char)text.data[i]) && text.data[i] != '_')
+        if (!nmf_ascii_alnum(text.data[i]) && text.data[i] != '_')
             return false;
     return true;
 }

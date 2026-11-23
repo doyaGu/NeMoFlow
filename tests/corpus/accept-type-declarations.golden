@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=26 column=17 detail=E_FLOW_STATIC 26:17: Types 'time' and 'Delay' have the same guid but differ in their names
 [damage]
-cases=496 diagnostics sha256=f9aedf93a9566e5914cd8f177fd8512b5ae8df3cfe32e139636120036ac3ec93 size=47686
+cases=496 diagnostics sha256=3158006417365f346ab79ba694849d151720eddde4220f16ff0885b49d30bb55 size=47780

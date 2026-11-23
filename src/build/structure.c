@@ -6,6 +6,54 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct nmf_build_source {
+    const char *identity; /* Compared only during declaration, never read by emission. */
+    char *path;
+    nmf_line_index_t lines;
+} nmf_build_source_t;
+
+static void clear_sources(nmf_structure_t *s)
+{
+    for (size_t i = 0; i < s->source_count; i++) {
+        free(s->sources[i].path);
+        free(s->sources[i].lines.starts);
+    }
+    s->source_count = 0;
+}
+
+nmf_build_site_t nmf_structure_site(nmf_structure_t *s, const nmf_source_t *source,
+                                    nmf_span_t span)
+{
+    if (!source || !source->text)
+        return (nmf_build_site_t){0};
+    for (size_t i = 0; i < s->source_count; i++)
+        if (s->sources[i].identity == source->text)
+            return (nmf_build_site_t){i + 1, span};
+    if (s->source_count == s->source_capacity) {
+        if (s->source_capacity > SIZE_MAX / sizeof(*s->sources) / 2)
+            return (nmf_build_site_t){0};
+        size_t capacity = s->source_capacity ? s->source_capacity * 2 : 4;
+        nmf_build_source_t *sources = realloc(s->sources, capacity * sizeof(*sources));
+        if (!sources)
+            return (nmf_build_site_t){0};
+        s->sources = sources;
+        s->source_capacity = capacity;
+    }
+    nmf_build_source_t *entry = &s->sources[s->source_count++];
+    *entry = (nmf_build_source_t){.identity = source->text};
+    if (nmf_line_index_build(&entry->lines, source) && source->path)
+        entry->path = nmf_text_copy(source->path);
+    return (nmf_build_site_t){s->source_count, span};
+}
+
+void nmf_structure_locate(const nmf_structure_t *s, nmf_diagnostic_t *d, nmf_build_site_t site)
+{
+    if (d && !d->line && site.source && site.source <= s->source_count) {
+        const nmf_build_source_t *source = &s->sources[site.source - 1];
+        nmf_diagnostic_indexed(d, &source->lines, source->path, site.span);
+    }
+}
+
 static uint32_t hashed(const char *text, uint32_t seed)
 {
     uint32_t h = 2166136261u ^ seed;
@@ -35,6 +83,8 @@ void nmf_structure_release(nmf_structure_t *s)
     }
     free(s->roles);
     free(s->wires);
+    clear_sources(s);
+    free(s->sources);
     free(s->keys);
     free(s->names);
     nmf_prototypes_release(&s->prototypes);
@@ -141,11 +191,13 @@ size_t nmf_structure_present(const nmf_structure_t *s)
 
 void nmf_structure_begin(nmf_structure_t *s)
 {
+    clear_sources(s);
     s->wire_count = 0;
     s->storage = 0;
     for (size_t i = 0; i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
         v->present = v->native_rtl = v->synthesized = false;
+        v->site = (nmf_build_site_t){0};
         v->id = 0;
         v->first_child = v->last_child = v->next_sibling = v->name_next = v->source = -1;
     }
@@ -153,30 +205,28 @@ void nmf_structure_begin(nmf_structure_t *s)
         s->names[i] = -1;
 }
 
-int nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_kind_t kind, const char *name,
-                       int parent, int from, int to, size_t *order, nmf_diagnostic_t *d)
+nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_kind_t kind,
+                                const char *name, int parent, int from, int to, size_t *order,
+                                int *out, nmf_diagnostic_t *d)
 {
+    *out = -1;
     uint32_t hash = hashed(key, 0);
     int index = find(s, key, hash);
     if (index < 0) {
-        if (s->limits.roles && s->count >= s->limits.roles) {
-            nmf_core_error(d, NMF_INVALID_SOURCE,
-                           "E_FLOW_STRUCTURE: cumulative region role limit exceeded");
-            return -1;
-        }
+        if (s->limits.roles && s->count >= s->limits.roles)
+            return nmf_core_error(d, NMF_INVALID_SOURCE,
+                                   "E_FLOW_STRUCTURE: cumulative region role limit exceeded");
         index = added(s, key, hash);
         if (index < 0)
-            return -1;
-    } else if (s->roles[index].present || s->roles[index].kind != kind) {
-        nmf_core_error(d, NMF_INVALID_SOURCE,
-                       "E_FLOW_STRUCTURE: duplicate role path or role kind change");
-        return -1;
-    }
+            return NMF_OUT_OF_MEMORY;
+    } else if (s->roles[index].present || s->roles[index].kind != kind)
+        return nmf_core_error(d, NMF_INVALID_SOURCE,
+                               "E_FLOW_STRUCTURE: duplicate role path or role kind change");
     nmf_role_t *v = &s->roles[index];
     free(v->name);
     v->name = name ? strdup(name) : NULL;
     if (name && !v->name)
-        return -1;
+        return NMF_OUT_OF_MEMORY;
     v->kind = kind;
     v->parent = parent;
     v->from = from;
@@ -211,7 +261,8 @@ int nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_kind_t kind
     }
     if (v->name)
         index_name(s, index);
-    return index;
+    *out = index;
+    return NMF_OK;
 }
 
 static int named_from(const nmf_structure_t *s, int at, int parent, const char *name)
@@ -232,7 +283,7 @@ int nmf_structure_named_next(const nmf_structure_t *s, int role)
     return named_from(s, s->roles[role].name_next, s->roles[role].parent, s->roles[role].name);
 }
 
-bool nmf_structure_wire(nmf_structure_t *s, int owner, int from, int to)
+bool nmf_structure_wire(nmf_structure_t *s, int owner, int from, int to, nmf_build_site_t site)
 {
     if (s->wire_count == s->wire_capacity) {
         size_t capacity = s->wire_capacity ? s->wire_capacity * 2 : 32;
@@ -242,7 +293,7 @@ bool nmf_structure_wire(nmf_structure_t *s, int owner, int from, int to)
         s->wires = wires;
         s->wire_capacity = capacity;
     }
-    s->wires[s->wire_count++] = (nmf_wire_t){owner, from, to};
+    s->wires[s->wire_count++] = (nmf_wire_t){owner, from, to, site};
     s->roles[to].source = from;
     return true;
 }

@@ -17,6 +17,7 @@
  * `owner`. */
 typedef struct nmf_wire {
     int owner, from, to;
+    nmf_build_site_t site;
 } nmf_wire_t;
 
 typedef struct nmf_structure {
@@ -26,6 +27,8 @@ typedef struct nmf_structure {
     size_t count;
     nmf_wire_t *wires;
     size_t wire_count;
+    struct nmf_build_source *sources;
+    size_t source_count, source_capacity;
     /* The graph itself and, for a graph added to a script, its one pulse
      * input and output and the links that lead to and from them. */
     int root, in, out, incoming, outgoing;
@@ -57,18 +60,23 @@ int nmf_structure_find(const nmf_structure_t *, const char *key);
 /* The number of roles that are present. */
 size_t nmf_structure_present(const nmf_structure_t *);
 
-/* For what reads declarations: start over with nothing present and no data
- * links, and make the role of a key present. A role is added when its key is
- * new; -1 with the reason reported, or without one when memory ran out. */
+/* Capture provenance for later emission, which can outlive the AST. This
+ * is best effort and only done when declaration diagnostics are requested. */
+nmf_build_site_t nmf_structure_site(nmf_structure_t *, const nmf_source_t *, nmf_span_t);
+void nmf_structure_locate(const nmf_structure_t *, nmf_diagnostic_t *, nmf_build_site_t);
+
+/* Start over with nothing present and no data links. A role is added when
+ * its key is new; `out` is -1 on failure. */
 void nmf_structure_begin(nmf_structure_t *);
-int nmf_structure_role(nmf_structure_t *, const char *key, nmf_role_kind_t, const char *name,
-                       int parent, int from, int to, size_t *order, nmf_diagnostic_t *);
+nmf_status_t nmf_structure_role(nmf_structure_t *, const char *key, nmf_role_kind_t,
+                                const char *name, int parent, int from, int to, size_t *order,
+                                int *out, nmf_diagnostic_t *);
 /* The first present role of this parent and name, and the next one after a
  * role; -1 for none. */
 int nmf_structure_named(const nmf_structure_t *, int parent, const char *name);
 int nmf_structure_named_next(const nmf_structure_t *, int role);
 /* A data link, after those there are; false when memory runs out. */
-bool nmf_structure_wire(nmf_structure_t *, int owner, int from, int to);
+bool nmf_structure_wire(nmf_structure_t *, int owner, int from, int to, nmf_build_site_t);
 
 /* Make the structure from the declarations of a script: the root's own
  * declarations become the graph of the script. */

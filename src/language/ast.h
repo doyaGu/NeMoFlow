@@ -302,8 +302,8 @@ typedef enum nmf_item_kind {
 struct nmf_ast_item {
     nmf_item_kind_t kind;
     nmf_span_t span;
-    /* Elaborated trees: the source the body of a block's instance was
-     * written in, when that is not the tree's own. */
+    /* The source of this span, not of the children. An instantiated graph
+     * names the call site; its items name the definition. NULL if synthetic. */
     const nmf_source_t *origin;
     union {
         struct {
@@ -518,6 +518,14 @@ typedef struct nmf_ast_root {
         } operation;
     } as;
 } nmf_ast_root_t;
+
+/* A behavior's items are written together, even when its enclosing graph
+ * was instantiated in a different source. */
+static inline const nmf_source_t *nmf_ast_items_origin(nmf_ast_items_t items,
+                                                       const nmf_source_t *fallback)
+{
+    return items.count && items.data[0]->origin ? items.data[0]->origin : fallback;
+}
 
 struct nmf_ast {
     nmf_arena_t arena;

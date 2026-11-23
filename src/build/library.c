@@ -74,16 +74,18 @@ static nmf_build_library_t *library(nmf_prototypes_t *p, nmf_buffer_t *why)
         l->agreed = (nmf_set_t){.arena = &l->arena, .same = same_declared};
         static const char text[] = "import Logics as L;\nimport MP3Reader as M;\n";
         const nmf_source_t source = {"synthesis.nmf", text, sizeof(text) - 1};
-        if (nmf_program_analyze(&source, 1, p->libraries, &l->program, &l->read) == NMF_OK &&
-            !index_program(l)) {
+        l->read.status = nmf_program_analyze(&source, 1, p->libraries, &l->program,
+                                            why ? &l->read : NULL);
+        if (l->program && !index_program(l)) {
             nmf_program_destroy(l->program);
             l->program = NULL;
-            nmf_core_error(&l->read, NMF_OUT_OF_MEMORY, "E_FLOW_LIBRARY: allocation failed");
+            l->read.status = NMF_OUT_OF_MEMORY;
         }
     }
     if (why && (!l || !l->program))
         nmf_printf(why, "the synthesis libraries could not be read: %s",
-                   l ? l->read.detail : "allocation failed");
+                   l ? (l->read.detail ? l->read.detail : nmf_status_name(l->read.status))
+                     : "allocation failed");
     return l && l->program ? l : NULL;
 }
 
@@ -163,6 +165,7 @@ void nmf_build_library_release(nmf_build_library_t *l)
     if (!l)
         return;
     nmf_program_destroy(l->program);
+    nmf_diagnostic_release(&l->read);
     nmf_arena_release(&l->arena);
     free(l);
 }

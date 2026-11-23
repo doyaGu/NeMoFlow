@@ -162,14 +162,14 @@ static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *ori
     const nmf_objects_t objects = nmf_libnmo_objects(&saved);
     nmf_diagnostic_t d = {0};
     limit(s);
-    return nmf_core_status(r, nmf_structure_declare_region(s, &objects, ast, &d), &d);
+    nmf_status_t status = nmf_structure_declare_region(s, &objects, ast, r ? &d : NULL);
+    return nmf_core_status(r, status, &d);
 }
 /* Build from the text of a region. */
 static nmo_status_t build_source(nmf_structure_t *s, const char *source, nmf_report_t *r)
 {
-    nmf_ast_t *tree = nmf_region_parse(source, r);
-    if (!tree)
-        return NMO_ERR_INVALID_ARGUMENT;
+    nmf_ast_t *tree = NULL;
+    NMO_RETURN_IF_ERROR(nmf_region_parse(source, &tree, r));
     nmo_status_t status = build(s, NULL, tree, r);
     nmf_ast_destroy(tree);
     return status;
@@ -191,8 +191,8 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
         root->as.overlay.items.data[5]->kind != NMF_ITEM_CONNECT ||
         root->as.overlay.items.data[6]->kind != NMF_ITEM_CONNECT)
         return NULL;
-    nmf_ast_t *d = nmf_source_parse(unit, strlen(unit), r);
-    if (!d)
+    nmf_ast_t *d = NULL;
+    if (nmf_source_parse((nmf_source_t){NULL, unit, sizeof(unit) - 1}, &d, r) != NMO_OK)
         return NULL;
     /* The probe borrows the region's own declarations, which outlive it. */
     nmf_ast_root_t *probe = d->roots[0];
@@ -324,9 +324,8 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t 
                          const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_plan_dispose(&v->plan);
-    nmf_ast_t *ast = nmf_region_parse(v->source, r);
-    if (!ast)
-        return NMO_ERR_INVALID_ARGUMENT;
+    nmf_ast_t *ast = NULL;
+    NMO_RETURN_IF_ERROR(nmf_region_parse(v->source, &ast, r));
     char *canonical = NULL;
     size_t canonical_size = 0;
     nmo_status_t printed = nmf_source_print(ast, &canonical, &canonical_size);
@@ -352,8 +351,9 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t 
     if (status == NMO_OK)
         status =
             probe ? nmf_plan_structure(w, sha, probe, &v->plan, &bound) : NMO_ERR_INVALID_ARGUMENT;
-    if (status != NMO_OK && bound.detail[0])
-        nmf_error(r, status, "%s", bound.detail);
+    if (status != NMO_OK)
+        nmf_report_forward(r, &bound);
+    nmf_report_release(&bound);
     if (status == NMO_OK && v->active)
         status = check_native_array_peers(w, &v->plan, nmf_libnmo_structure(v->structure), r);
     if (status == NMO_OK)
@@ -463,13 +463,12 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
     for (size_t i = 0; i < c->count && status == NMO_OK; ++i) {
         nmf_region_item_t *v = &c->items[i];
         if (c->protocol == 3) {
-            nmf_ast_t *source = nmf_region_parse(v->source, r);
-            bool native = source && nmf_source_uses_native(source);
-            nmf_ast_destroy(source);
-            if (!source) {
-                status = NMO_ERR_INVALID_ARGUMENT;
+            nmf_ast_t *source = NULL;
+            status = nmf_region_parse(v->source, &source, r);
+            if (status != NMO_OK)
                 break;
-            }
+            bool native = nmf_source_uses_native(source);
+            nmf_ast_destroy(source);
             if (native) {
                 status = fail(r, "v3 profile does not authorize native parameter structure");
                 break;
@@ -622,14 +621,27 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
 /* Ask the host for every role of the plan's structure. */
 /* What became of handing roles to the host, as a status of libnmo. */
 static nmo_status_t emitted(nmf_plan_t *p, nmf_status_t status, const nmf_emitted_t *made,
-                            const nmf_diagnostic_t *d, nmf_report_t *r)
+                            nmf_diagnostic_t *d, nmf_report_t *r)
 {
     p->created_count += made->created;
     if (status != NMF_HOST_FAILED)
         return nmf_core_status(r, status, d);
     /* The host's own status goes on unchanged. */
-    return d->detail[0] ? nmf_error(r, (nmo_status_t)made->host_status, "%s", d->detail)
-                        : (nmo_status_t)made->host_status;
+    return nmf_report_core_error(r, (nmo_status_t)made->host_status, d);
+}
+
+static nmo_status_t boundary_link(const nmf_builder_t *b, nmf_structure_t *s, nmf_object_t root,
+                                  nmf_object_t from, nmf_object_t to, int at, nmf_report_t *r)
+{
+    nmf_role_t *link = &s->roles[at];
+    nmo_status_t status = (nmo_status_t)b->link(b->user, root, from, to, &link->id);
+    if (status != NMO_OK && r) {
+        nmf_diagnostic_t d = {0};
+        nmf_core_error(&d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot build pulse link %s", link->key);
+        nmf_structure_locate(s, &d, link->site);
+        return nmf_report_core_error(r, status, &d);
+    }
+    return status;
 }
 
 static nmo_status_t apply_roles(const nmf_builder_t *b, const nmf_objects_t *objects,
@@ -637,7 +649,8 @@ static nmo_status_t apply_roles(const nmf_builder_t *b, const nmf_objects_t *obj
 {
     nmf_diagnostic_t d = {0};
     nmf_emitted_t made;
-    nmf_status_t status = nmf_structure_emit(p->structure, b, objects, root_id, &made, &d);
+    nmf_status_t status = nmf_structure_emit(p->structure, b, objects, root_id, &made,
+                                             r ? &d : NULL);
     return emitted(p, status, &made, &d, r);
 }
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
@@ -659,15 +672,10 @@ nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf
     p->removed = (uint32_t)old;
     NMO_RETURN_IF_ERROR(apply_roles(&b, &objects, root, p, r));
     /* The region takes the place of the link it was anchored to. */
-    int status = b.unlink(b.user, root, old);
-    if (!status)
-        status = b.link(b.user, root, from, s->roles[s->in].id, &s->roles[s->incoming].id);
-    if (!status)
-        p->created_count++;
-    if (!status)
-        status = b.link(b.user, root, s->roles[s->out].id, to, &s->roles[s->outgoing].id);
-    if (status)
-        return (nmo_status_t)status;
+    NMO_RETURN_IF_ERROR((nmo_status_t)b.unlink(b.user, root, old));
+    NMO_RETURN_IF_ERROR(boundary_link(&b, s, root, from, s->roles[s->in].id, s->incoming, r));
+    p->created_count++;
+    NMO_RETURN_IF_ERROR(boundary_link(&b, s, root, s->roles[s->out].id, to, s->outgoing, r));
     p->created_count++;
     p->created[0] = (uint32_t)s->roles[s->root].id;
     p->created[1] = (uint32_t)s->roles[s->in].id;
@@ -1068,7 +1076,7 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     nmf_diagnostic_t declared = {0};
     nmf_emitted_t made;
     nmf_status_t made_status =
-        nmf_structure_make_script(s, decl, &builder, &objects, &made, &declared);
+        nmf_structure_make_script(s, decl, &builder, &objects, &made, r ? &declared : NULL);
     NMO_RETURN_IF_ERROR(emitted(p, made_status, &made, &declared, r));
     if (!nmf_structure_valid(repo, p))
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: new script violates role manifest");

@@ -104,6 +104,7 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
                                 const nmf_objects_t *objects, nmf_object_t parent_id,
                                 nmf_emitted_t *out, nmf_diagnostic_t *d)
 {
+    nmf_diagnostic_release(d);
     *out = (nmf_emitted_t){0};
     /* The present roles by their order. */
     size_t present = nmf_structure_present(s);
@@ -118,10 +119,11 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
 
     nmf_status_t result = NMF_OK;
     for (size_t n = 0; n < present && result == NMF_OK && !b->operation; n++)
-        if (ordered[n] >= 0 && s->roles[ordered[n]].kind == NMF_ROLE_OPERATION)
+        if (ordered[n] >= 0 && s->roles[ordered[n]].kind == NMF_ROLE_OPERATION) {
             result = nmf_core_error(d, NMF_UNSUPPORTED,
-                                    "E_FLOW_CAPABILITY: the host cannot build parameter "
-                                    "operations");
+                                    "E_FLOW_CAPABILITY: the host cannot build parameter operations");
+            nmf_structure_locate(s, d, s->roles[ordered[n]].site);
+        }
     for (size_t n = 0; n < present && result == NMF_OK; n++) {
         nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
         if (!v || v->kind == NMF_ROLE_LINK)
@@ -130,25 +132,29 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
         if (!parent && !(s->standalone && ordered[n] == s->root)) {
             result = nmf_core_error(d, NMF_INVALID_SOURCE,
                                     "E_FLOW_STRUCTURE: role parent was not allocated");
+            nmf_structure_locate(s, d, v->site);
             break;
         }
         nmf_store_member_t *members = NULL;
         size_t member_count = 0;
         if (v->members) {
             result = nmf_value_members(&s->prototypes.catalog, v, &members, &member_count);
-            if (result == NMF_INVALID_ARGUMENT)
+            if (result == NMF_INVALID_ARGUMENT) {
                 result = nmf_core_error(
                     d, result, "E_FLOW_NATIVE: role %s has a structure's value unlike its type",
                     v->key);
+                nmf_structure_locate(s, d, v->site);
+            }
             if (result != NMF_OK)
                 break;
         }
         out->host_status = made(s, b, objects, v, parent, members, member_count);
         free(members);
-        if (out->host_status)
+        if (out->host_status) {
             result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot allocate role %s",
                                     v->key);
-        else
+            nmf_structure_locate(s, d, v->site);
+        } else
             out->created++;
     }
     for (size_t n = 0; n < present && result == NMF_OK; n++) {
@@ -157,17 +163,23 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
             continue;
         out->host_status = b->link(b->user, s->roles[v->parent].id, s->roles[v->from].id,
                                    s->roles[v->to].id, &v->id);
-        if (out->host_status)
-            result = NMF_HOST_FAILED;
-        else
+        if (out->host_status) {
+            result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot build pulse link %s",
+                                    v->key);
+            nmf_structure_locate(s, d, v->site);
+        } else
             out->created++;
     }
     free(ordered);
     for (size_t i = 0; i < s->wire_count && result == NMF_OK; i++) {
-        out->host_status =
-            b->connect(b->user, s->roles[s->wires[i].from].id, s->roles[s->wires[i].to].id);
-        if (out->host_status)
-            result = NMF_HOST_FAILED;
+        const nmf_wire_t *wire = &s->wires[i];
+        const nmf_role_t *from = &s->roles[wire->from], *to = &s->roles[wire->to];
+        out->host_status = b->connect(b->user, from->id, to->id);
+        if (out->host_status) {
+            result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot connect %s -> %s",
+                                    from->key, to->key);
+            nmf_structure_locate(s, d, wire->site);
+        }
     }
     return result;
 }

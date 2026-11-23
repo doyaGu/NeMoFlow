@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A behavior with a state machine needs 'lifecycle(start: ..., stop: ...);'
 [damage]
-cases=446 diagnostics sha256=b05a14ab8f1a63645d94d5fac40e75c7d9bd1693245ba46afc00c01902ffa255 size=42532
+cases=446 diagnostics sha256=bc54d2a4dc8983c01de25cceae7d195fbc7a9739d798b961bf6ee7cfa2c37041 size=42576

@@ -2,6 +2,7 @@
 #define NMF_BUILD_ROLES_H
 
 #include "prototypes.h"
+#include "../model/diagnostic.h"
 
 /* A role is one thing a structure consists of: a graph, a node, a port, a
  * parameter, a link. Roles are what declarations are turned into before
@@ -36,6 +37,12 @@ typedef enum nmf_storage {
     NMF_STORAGE_MANAGER = 4   /* an entry of a manager's table */
 } nmf_storage_t;
 
+/* A one-based source ID in the structure's location table; zero is unknown. */
+typedef struct nmf_build_site {
+    size_t source;
+    nmf_span_t span;
+} nmf_build_site_t;
+
 typedef struct nmf_role {
     char *key, *name;
     nmf_role_kind_t kind;
@@ -43,6 +50,7 @@ typedef struct nmf_role {
     nmf_object_t id;  /* What the host made for it. */
     int parent, from, to;
     size_t order;
+    nmf_build_site_t site;
     bool present;
     bool native_rtl;
     /* A node that lowering made for a behavior, beside which the graph may

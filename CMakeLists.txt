@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15)
 
-project(NeMoFlow VERSION 0.1.0 LANGUAGES C)
+project(NeMoFlow VERSION 0.2.0 LANGUAGES C)
 
 set(NMF_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 # Built on its own, or as part of another project (add_subdirectory or
@@ -63,6 +63,7 @@ add_library(nmf_core_objects OBJECT
     src/behavior/fold.c
     src/model/arena.c
     src/model/diagnostic.c
+    src/model/number.c
     src/model/support.c
     src/model/sha256.c
     src/model/set.c

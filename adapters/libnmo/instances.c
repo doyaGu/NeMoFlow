@@ -283,10 +283,9 @@ static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
     nmf_libnmo_snapshot_t *left = NULL, *right = NULL;
     nmo_arena_t *arena = NULL;
     bool same = false;
-    nmf_report_t built = {0};
     *status = nmo_script_edit_begin(w, "nemoflow-instance", &tx);
     if (*status == NMO_OK && nmf_structure_create_script(tx, root, protocol, libraries, &plan,
-                                                         &built) == NMO_OK) {
+                                                         NULL) == NMO_OK) {
         nmf_structure_t *s = plan.structure;
         /* The fresh graphs on the way down, each standing where the
          * document's does. */

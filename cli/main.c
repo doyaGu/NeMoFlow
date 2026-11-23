@@ -160,8 +160,10 @@ int main(int argc, char **argv)
         directories[directory_count++] = NMF_SOURCE_LIBRARY_DIR;
     nmf_library_path_t *path = NULL;
     nmf_diagnostic_t made = {0};
-    if (nmf_library_path_create(directories, directory_count, &path, &made) != NMF_OK) {
-        fprintf(stderr, "Error: %s\n", made.detail);
+    nmf_status_t status = nmf_library_path_create(directories, directory_count, &path, &made);
+    if (status != NMF_OK) {
+        fprintf(stderr, "Error: %s\n", made.detail ? made.detail : nmf_status_name(status));
+        nmf_diagnostic_release(&made);
         free(directories);
         free(imports);
         return NMF_CLI_INTERNAL;

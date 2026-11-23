@@ -43,8 +43,7 @@ nmo_status_t nmf_require_isolated_context(nmo_context_t *ctx, nmf_report_t *repo
 }
 
 typedef struct compile_state {
-    const char *source;
-    size_t size;
+    nmf_source_t source;
     const char *sha;
     nmf_report_t *report;
     nmf_libnmo_snapshot_t *before;
@@ -57,14 +56,11 @@ typedef struct compile_state {
 static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data)
 {
     compile_state_t *s = data;
-    if (s->report)
-        memset(s->report, 0, sizeof(*s->report));
+    nmf_report_release(s->report);
     nmo_workspace_t *workspace = nmo_behavior_execution_workspace(execution);
     nmf_plan_dispose(&s->plan);
-    nmf_ast_t *ast = nmf_source_parse(s->source, s->size, s->report);
-    if (!ast)
-        return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
-                                                              : NMO_ERR_INVALID_ARGUMENT;
+    nmf_ast_t *ast = NULL;
+    NMO_RETURN_IF_ERROR(nmf_source_parse(s->source, &ast, s->report));
     nmo_status_t status =
         nmf_plan_build(workspace, s->sha, ast, &s->instances, &s->plan, s->report);
     nmf_ast_destroy(ast);
@@ -162,8 +158,10 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
         if (status == NMO_OK) {
             s->save->include_ids = s->order;
             s->save->include_count = graph->count;
-            s->report->roots = 1;
-            s->report->objects = s->report->created_objects = graph->count;
+            if (s->report) {
+                s->report->roots = 1;
+                s->report->objects = s->report->created_objects = graph->count;
+            }
         }
     }
     nmf_structure_destroy(plan.structure);
@@ -174,20 +172,19 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                                   const char *output_path, const nmf_compile_options_t *o,
                                   nmf_report_t *report)
 {
-    nmf_report_t local = {0};
-    nmf_report_t *r = report ? report : &local;
-    memset(r, 0, sizeof(*r));
+    nmf_report_t *r = report;
+    nmf_report_release(r);
     bool dry = o && o->dry_run;
     if (!ctx || !source_path || (!dry && !output_path))
         return NMO_ERR_INVALID_ARGUMENT;
     if (o && (o->managed || o->map_input_path || o->map_output_path || o->emit_patch_path ||
               o->require_schedule_preserved))
-        return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
                           "E_FLOW_NEW: region and base schedule options require a base");
     if (output_path && (nmf_commit_present(output_path) || nmf_sidecar_present(output_path)))
-        return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
                           "E_FLOW_NEW: output belongs to a managed artifact group");
-    NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, r));
+    NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
 
     nmf_buffer_t source = {0}, output = {0};
     nmf_sources_t sources = {0};
@@ -209,22 +206,28 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
         status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group,
                                   libraries, r);
     if (status == NMO_OK)
-        status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, &checked), &checked);
+        status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, r ? &checked : NULL),
+                                 &checked);
     if (status == NMO_OK)
         status = nmf_source_elaborate(ctx, &sources, &elaborated, r);
     if (status != NMO_OK)
         goto done;
-    r->standalone = true;
-    r->synchronous_rtl = nmf_ast_has_behavior(elaborated);
-    if (r->synchronous_rtl) {
+    bool rtl = nmf_ast_has_behavior(elaborated);
+    if (r) {
+        r->standalone = true;
+        r->synchronous_rtl = rtl;
+    }
+    if (rtl) {
         nmf_native_demand_t demand = nmf_native_rtl_demand(elaborated);
-        r->queued_timers = demand.timed;
         script.protocol = demand.protocol;
-        r->activity_time = script.protocol == NMF_NATIVE_TIME_LEDGER;
-        r->native_reception = script.protocol == NMF_NATIVE_RECEPTION_LEDGER;
-        r->native_fsm = script.protocol == NMF_NATIVE_FSM_LEDGER;
-        r->native_edges = script.protocol == NMF_NATIVE_EDGE_LEDGER;
-        r->native_any = script.protocol == NMF_NATIVE_ANY_LEDGER;
+        if (r) {
+            r->queued_timers = demand.timed;
+            r->activity_time = script.protocol == NMF_NATIVE_TIME_LEDGER;
+            r->native_reception = script.protocol == NMF_NATIVE_RECEPTION_LEDGER;
+            r->native_fsm = script.protocol == NMF_NATIVE_FSM_LEDGER;
+            r->native_edges = script.protocol == NMF_NATIVE_EDGE_LEDGER;
+            r->native_any = script.protocol == NMF_NATIVE_ANY_LEDGER;
+        }
     }
     if (!elaborated->root_count) {
         status = NMO_ERR_INVALID_ARGUMENT;
@@ -266,10 +269,10 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
         status = nmf_sources_recheck(&sources, source_path, r);
     if (status == NMO_OK)
         status = nmf_write(output_path, output.data, output.size);
-    if (status == NMO_OK)
+    if (status == NMO_OK && r)
         r->artifact_written = true;
 done:
-    if (status != NMO_OK && !r->detail[0])
+    if (status != NMO_OK && r && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_NEW: %s",
                    nmo_last_error_message() ? nmo_last_error_message() : nmo_error_string(status));
     nmf_libnmo_snapshot_destroy(script.expected);
@@ -293,11 +296,10 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
                                  const nmf_compile_options_t *options,
                                  nmf_report_t *report, nmf_libnmo_snapshot_t **out_expected)
 {
+    nmf_report_release(report);
     bool dry_run = options && options->dry_run;
     if (!ctx || (!source_path && !inline_source) || !base_path || (!dry_run && !output_path))
         return NMO_ERR_INVALID_ARGUMENT;
-    if (report)
-        memset(report, 0, sizeof(*report));
     NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
     if (source_path && output_path &&
         (!strcmp(source_path, output_path) || nmo_platform_same_file(source_path, output_path)))
@@ -321,8 +323,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     status = nmf_file_sha256(base_path, sha);
     if (status != NMO_OK)
         goto done;
-    state.source = source.data;
-    state.size = source.size;
+    state.source = (nmf_source_t){source_path, source.data, source.size};
     state.sha = sha;
     /* No output or temporary directory exists before source/base preflight. */
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
@@ -333,7 +334,8 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
         goto done;
     /* The items an anchored source may write, found in a load of the base of
      * their own. A source that does not parse is reported by the action. */
-    nmf_ast_t *anchored = nmf_source_parse(source.data, source.size, NULL);
+    nmf_ast_t *anchored = NULL;
+    (void)nmf_source_parse(state.source, &anchored, NULL);
     status = nmf_instances_of_file(ctx, base_path, options ? options->libraries : NULL,
                                    anchored, &state.instances, report);
     nmf_ast_destroy(anchored);
@@ -387,7 +389,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     if (status == NMO_OK && report)
         report->artifact_written = true;
 done:
-    if (status != NMO_OK && (!report || !report->detail[0]))
+    if (status != NMO_OK && !nmf_report_has_diagnostic(report))
         nmf_error(report, status, "E_FLOW_COMPILE: %s",
                    nmo_last_error_message() ? nmo_last_error_message() : nmo_error_string(status));
     if (status == NMO_OK && out_expected) {

@@ -97,6 +97,7 @@ static nmf_ast_item_t *new_item(elaboration_t *e, nmf_item_kind_t kind, nmf_span
     if (item) {
         item->kind = kind;
         item->span = span;
+        item->origin = e->st.source;
     }
     return item;
 }
@@ -1068,6 +1069,8 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
         copy->as.port.value =
             port_value(e, env, have, have->as.port.declared, want->as.port.value);
         copy->as.port.given = true;
+        copy->origin = want->origin;
+        copy->span = want->span;
         items.data[next] = copy;
     }
 }
@@ -1112,7 +1115,6 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                 instance_values(e, env, v, block, graph->as.graph.items);
             keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
-            graph->origin = nmf_sources_text(e->sources, block->declaration->unit);
             append(e, output, graph);
         }
         return;
@@ -1585,7 +1587,6 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
             return NULL;
         }
         out->kind = NMF_ROOT_SCRIPT;
-        out->origin = nmf_sources_text(e->sources, definition->declaration->unit);
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
         if (!instantiate(e, globals, root->as.script.arguments, root->span, definition, 0,

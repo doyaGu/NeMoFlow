@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=408 diagnostics sha256=8bf96e7e328bbc3e61d08de2456c1473058df318511f741a419463c97cbc6ef8 size=39105
+cases=408 diagnostics sha256=2cc0c657a48f4529cf373af812a714356ec98b604122c16b9adac366a39e32a7 size=39162

@@ -58,7 +58,7 @@ static void type_words(nmf_buffer_t *why, const nmf_catalog_t *c, nmf_guid_t g)
         nmf_printf(why, "%08X-%08X", g.d1, g.d2);
 }
 
-static void members_differ(const nmf_catalog_t *c, const nmf_extern_type_t *type,
+static bool members_match(const nmf_catalog_t *c, const nmf_extern_type_t *type,
                            nmf_guid_t guid, unsigned flags, size_t count, nmf_buffer_t *why)
 {
     for (size_t i = 0; i < count; i++) {
@@ -66,7 +66,7 @@ static void members_differ(const nmf_catalog_t *c, const nmf_extern_type_t *type
         nmf_extern_type_member(type, i, &a);
         if (!nmf_type_member(c, guid, i, &b)) {
             nmf_printf(why, "the host does not list its members");
-            return;
+            return false;
         }
         if (!b.name || strcmp(a.name, b.name))
             nmf_printf(why, "member %zu: declared '%s', the host's is '%s'", i, a.name,
@@ -81,8 +81,9 @@ static void members_differ(const nmf_catalog_t *c, const nmf_extern_type_t *type
             type_words(why, c, b.type);
         } else
             continue;
-        return;
+        return false;
     }
+    return true;
 }
 
 bool nmf_contract_type(const nmf_catalog_t *host, const nmf_extern_type_t *type,
@@ -121,10 +122,9 @@ bool nmf_contract_type(const nmf_catalog_t *host, const nmf_extern_type_t *type,
         manager_words(why, a->saved_by);
         nmf_printf(why, ", the host's is ");
         manager_words(why, b.saved_by);
-    }
-    else if (a->members != b.members)
+    } else if (a->members != b.members)
         nmf_printf(why, "its members: %zu declared, the host's has %zu", a->members, b.members);
     else
-        members_differ(host, type, mine.guid, a->flags, a->members, why);
-    return !why->size && !why->failed;
+        return members_match(host, type, mine.guid, a->flags, a->members, why);
+    return false;
 }

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=132 detail=E_FLOW_STATIC 2:132: A block with identity cannot use 'i', a compile-time value of the place it is defined in
 [damage]
-cases=342 diagnostics sha256=2391dc9b9b1825927941ae133f19dd3fffce1abfe1398fe035a08e1f20312cad size=33648
+cases=342 diagnostics sha256=a25b080d556c18c10584cbe93a71f17010ebd58dcffda5686f45b95164cdc873 size=33888

@@ -95,6 +95,10 @@ typedef struct nmf_region_report {
     uint32_t created_file_ids[10];
     bool identities_planned;
 } nmf_region_report_t;
+/* Optional output. Zero-initialize before first use. Calls replace the
+ * report, which owns its diagnostic strings: do not shallow-copy it or
+ * free them separately. Allocation failure may omit either string without
+ * changing the return status or the operation's summary. */
 typedef struct nmf_report {
     size_t roots;
     size_t objects;
@@ -129,9 +133,15 @@ typedef struct nmf_report {
     bool native_edges;         /* Native edge-sampling graph ledger. */
     bool native_any;           /* Native any pulse-union graph ledger. */
     uint32_t file_id;
-    size_t line, column;
-    char detail[256];
+    /* Half-open range: one-based line and byte column, all zero if unknown. */
+    size_t line, column, end_line, end_column;
+    char *detail; /* Optional message. */
+    char *path;   /* Optional source path or library name. */
 } nmf_report_t;
+
+/* Free diagnostic strings and clear the entire report; accepts NULL. */
+void nmf_report_release(nmf_report_t *report);
+
 typedef struct nmf_compile_options {
     /** Where the standard declaration and the libraries sources import by
      * name are, and the libraries behaviors are built from (nmf/common.h).

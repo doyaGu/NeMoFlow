@@ -62,7 +62,7 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
         program->behaviors = next;
         program->capacity = capacity;
     }
-    nmf_diagnostics_t diagnostics = {0};
+    nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
     nmf_behavior_t *model = nmf_behavior_check(items, source, &diagnostics);
     if (!model) {
         nmf_status_t status = nmf_diagnostics_report(
@@ -97,7 +97,8 @@ static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
         nmf_ast_items_t body = item->as.graph.items;
         nmf_status_t status =
             nmf_behavior_items(body)
-                ? check_behavior(program, item->as.graph.name.text.data, body, written, diagnostic)
+                ? check_behavior(program, item->as.graph.name.text.data, body,
+                                 nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
         if (status == NMF_OK)
             status = check_items(program, body, written, diagnostic);
@@ -118,7 +119,8 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
                                                                 : root->as.script.items;
         nmf_status_t status =
             nmf_behavior_items(body)
-                ? check_behavior(program, root->name.text.data, body, written, diagnostic)
+                ? check_behavior(program, root->name.text.data, body,
+                                 nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
         if (status == NMF_OK)
             status = check_items(program, body, written, diagnostic);
@@ -132,10 +134,7 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
                                  const nmf_libraries_t *libraries, nmf_program_t **out,
                                  nmf_diagnostic_t *diagnostic)
 {
-    nmf_diagnostic_t local = {0};
-    if (!diagnostic)
-        diagnostic = &local;
-    *diagnostic = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(diagnostic);
     if (out)
         *out = NULL;
     if (!out)
@@ -147,7 +146,7 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
         return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &program->sources, diagnostic);
     if (status == NMF_OK) {
-        nmf_diagnostics_t diagnostics = {0};
+        nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
         program->tree = nmf_elaborate(NULL, &program->sources, &program->blocks, &diagnostics);
         if (!program->tree)
             status = nmf_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
@@ -159,9 +158,11 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
 
     if (status != NMF_OK) {
         nmf_program_destroy(program);
-        if (status == NMF_OUT_OF_MEMORY && !diagnostic->detail[0])
-            nmf_core_error(diagnostic, status, "E_FLOW_SOURCE: allocation failed");
-        diagnostic->status = status;
+        if (diagnostic) {
+            if (status == NMF_OUT_OF_MEMORY && diagnostic->status == NMF_OK)
+                nmf_core_error(diagnostic, status, "E_FLOW_SOURCE: allocation failed");
+            diagnostic->status = status;
+        }
         return status;
     }
     *out = program;

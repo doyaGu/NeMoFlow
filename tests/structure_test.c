@@ -55,15 +55,21 @@ static void made_close(made_t *m)
     nmf_structure_release(&m->s);
     behaviors_close(&m->set);
     fake_host_release(&m->host);
+    nmf_diagnostic_release(&m->d);
+}
+
+static const char *detail(const nmf_diagnostic_t *d)
+{
+    return d->detail ? d->detail : "";
 }
 /* Whether a source is refused with this reason. */
 static bool refused(const char *source, const char *reason)
 {
     made_t m;
     made_open(&m);
-    bool ok = !declare(&m, source) && m.status == NMF_INVALID_SOURCE && strstr(m.d.detail, reason);
+    bool ok = !declare(&m, source) && m.status == NMF_INVALID_SOURCE && strstr(detail(&m.d), reason);
     if (!ok)
-        fprintf(stderr, "  %s\n  status %d, %s\n", source, (int)m.status, m.d.detail);
+        fprintf(stderr, "  %s\n  status %d, %s\n", source, (int)m.status, detail(&m.d));
     made_close(&m);
     return ok;
 }
@@ -77,9 +83,9 @@ static bool refused_unchecked(const char *source, const char *reason)
     nmf_ast_parse(source, strlen(source), &tree, &m.d);
     bool ok = tree &&
               nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_INVALID_SOURCE &&
-              strstr(m.d.detail, reason);
+              strstr(detail(&m.d), reason);
     if (!ok)
-        fprintf(stderr, "  %s\n  %s\n", source, m.d.detail);
+        fprintf(stderr, "  %s\n  %s\n", source, detail(&m.d));
     nmf_ast_destroy(tree);
     made_close(&m);
     return ok;
@@ -190,16 +196,21 @@ static void test_roles(void)
     for (size_t i = 0; i < m.s.count; i++)
         CHECK(m.s.roles[i].id != 0);
 
-    /* The host fails: its status comes back, with the role that was asked
-     * for when there is one. */
+    /* Emission preserves source ranges even after the declarations go away. */
+    behaviors_close(&m.set);
     m.host.fail_at = 1;
     m.host.fail_with = 42;
     CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && !out.created &&
-          !strcmp(m.d.detail, "E_FLOW_NATIVE: cannot allocate role graph"));
-    m.host.fail_at = 28; /* The first link, after 21 objects and 6 values. */
-    m.d = (nmf_diagnostic_t){0};
+          !strcmp(detail(&m.d), "E_FLOW_NATIVE: cannot allocate role graph") &&
+          !m.d.path && m.d.line == 1 && m.d.column == 1 && m.d.end_line == 16 &&
+          m.d.end_column == 2);
+    m.host.fail_at = 28; /* The first pulse link, after 21 objects and 6 values. */
     CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && out.created == 21 &&
-          !m.d.detail[0] && !calls(&m.host, "link"));
+          strstr(detail(&m.d), "cannot build pulse link") && m.d.line == 11 && m.d.column == 2 &&
+          !calls(&m.host, "link"));
+    m.host.fail_at = 34; /* The explicit wire, after three pulse links and three defaults. */
+    CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && out.created == 24 &&
+          strstr(detail(&m.d), "cannot connect") && m.d.line == 14 && m.d.column == 2);
     m.host.fail_at = 0;
 
     /* Declared again without the relay: the roles keep their places, and
@@ -260,7 +271,7 @@ static void test_roles(void)
     made_close(&m);
     made_open(&m);
     CHECK(nmf_structure_record(&m.s, "graph/node:5:relay", NMF_ROLE_GRAPH, 71));
-    CHECK(!declare(&m, counting) && strstr(m.d.detail, "role kind change"));
+    CHECK(!declare(&m, counting) && strstr(detail(&m.d), "role kind change"));
     made_close(&m);
 
     /* A name belongs to the graph it is declared in: the same one may be
@@ -298,7 +309,7 @@ static void test_roles(void)
     /* What a structure may grow to. */
     made_open(&m);
     m.s.limits.roles = 23;
-    CHECK(!declare(&m, counting) && strstr(m.d.detail, "role limit exceeded"));
+    CHECK(!declare(&m, counting) && strstr(detail(&m.d), "role limit exceeded"));
     made_close(&m);
     made_open(&m);
     m.s.limits.roles = 24;
@@ -306,11 +317,11 @@ static void test_roles(void)
     made_close(&m);
     made_open(&m);
     m.s.limits.wires = 4;
-    CHECK(!declare(&m, counting) && strstr(m.d.detail, "data wire limit exceeded"));
+    CHECK(!declare(&m, counting) && strstr(detail(&m.d), "data wire limit exceeded"));
     made_close(&m);
     made_open(&m);
     m.s.limits.storage = 22; /* An int, "hi" and four more ints are 23 bytes. */
-    CHECK(!declare(&m, counting) && strstr(m.d.detail, "storage exceeds"));
+    CHECK(!declare(&m, counting) && strstr(detail(&m.d), "storage exceeds"));
     m.s.limits.storage = 23;
     CHECK(declare(&m, counting) && m.s.storage == 23);
     made_close(&m);
@@ -453,7 +464,7 @@ static void test_behaviors(void)
         CHECK(!m.s.roles[i].present || m.s.roles[i].id);
     m.s.protocol = NMF_NATIVE_RTL_LEDGER;
     CHECK(!declare(&m, clock) && m.status == NMF_UNSUPPORTED &&
-          !strncmp(m.d.detail, "E_FLOW_CAPABILITY:", 18));
+          !strncmp(detail(&m.d), "E_FLOW_CAPABILITY:", 18));
     m.s.protocol = 5;
     CHECK(!declare(&m, clock) && m.status == NMF_INVALID_SOURCE);
     made_close(&m);
@@ -470,14 +481,14 @@ static void test_behaviors(void)
     m.s.protocol = NMF_NATIVE_RTL_LEDGER;
     bool plain = declare(&m, scalar);
     if (!plain)
-        fprintf(stderr, "scalar behavior: %s\n", m.d.detail);
+        fprintf(stderr, "scalar behavior: %s\n", detail(&m.d));
     CHECK(plain);
     made_close(&m);
     made_open(&m);
     m.s.protocol = NMF_NATIVE_RTL_LEDGER;
     m.s.prototypes.catalog.type_info = boolean_enum_info;
     CHECK(!declare(&m, scalar) && m.status == NMF_UNSUPPORTED &&
-          strstr(m.d.detail, "native-sync.scalar.v1 requires fixed int/bool Locals"));
+          strstr(detail(&m.d), "native-sync.scalar.v1 requires fixed int/bool Locals"));
     made_close(&m);
 
     /* A behavior's graph is made of the built-in library's blocks: a host
@@ -486,7 +497,7 @@ static void test_behaviors(void)
     m.s.protocol = NMF_NATIVE_RTL_LEDGER;
     m.s.prototypes.catalog.slot = renamed_nop_slot;
     CHECK(!declare(&m, scalar) && m.status == NMF_UNSUPPORTED &&
-          strstr(m.d.detail, "requires the exact Identity, Binary Switch and Nop catalog "
+          strstr(detail(&m.d), "requires the exact Identity, Binary Switch and Nop catalog "
                              "signatures: 'Nop': input pulse 0: declared 'In 0', the host's is 'In'"));
     made_close(&m);
     /* "" is no default of its own; a host that names no prototype still has
@@ -497,7 +508,7 @@ static void test_behaviors(void)
     m.s.prototypes.catalog.find = found_by_no_name;
     plain = declare(&m, scalar);
     if (!plain)
-        fprintf(stderr, "by guid: %s\n", m.d.detail);
+        fprintf(stderr, "by guid: %s\n", detail(&m.d));
     CHECK(plain);
     made_close(&m);
     /* The types its ports are written with are the library's too. */
@@ -510,13 +521,13 @@ static void test_behaviors(void)
     made_open(&m);
     plain = declare(&m, timed);
     if (!plain)
-        fprintf(stderr, "time register: %s\n", m.d.detail);
+        fprintf(stderr, "time register: %s\n", detail(&m.d));
     CHECK(plain);
     made_close(&m);
     made_open(&m);
     m.s.prototypes.catalog.type_info = underived_time_info;
     CHECK(!declare(&m, timed) && m.status == NMF_UNSUPPORTED &&
-          strstr(m.d.detail, "a behavior's graph needs type 'time' as the synthesis libraries "
+          strstr(detail(&m.d), "a behavior's graph needs type 'time' as the synthesis libraries "
                              "declare it: what it derives from"));
     made_close(&m);
 }
@@ -552,7 +563,7 @@ static void test_regions(void)
         CHECK(!m.s.roles[m.s.incoming].id && !m.s.roles[m.s.outgoing].id);
         /* A graph inside a script needs the script. */
         CHECK(emit(&m, 0, &out) == NMF_INVALID_SOURCE &&
-              strstr(m.d.detail, "role parent was not allocated"));
+              strstr(detail(&m.d), "role parent was not allocated"));
         nmf_ast_destroy(region);
     }
     /* A message is addressed to the one saved object of the name written. */
@@ -569,7 +580,7 @@ static void test_regions(void)
     CHECK(region != NULL);
     if (region) {
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_UNSUPPORTED &&
-              strstr(m.d.detail, "message target must be one saved origin behavioral object"));
+              strstr(detail(&m.d), "message target must be one saved origin behavioral object"));
         m.host.saved[1] = "Door";
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_OK);
         CHECK(emit(&m, 500, &out) == NMF_OK && calls(&m.host, "node ") > 3);
@@ -586,7 +597,7 @@ static void test_regions(void)
     nmf_ast_parse(loose, strlen(loose), &region, &m.d);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
-          strstr(m.d.detail, "anchored graph unit"));
+          strstr(detail(&m.d), "anchored graph unit"));
     nmf_ast_destroy(region);
     made_close(&m);
 }
@@ -682,7 +693,7 @@ static void test_script(void)
 {
     fake_host_t host = {0};
     nmf_script_t out;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     const nmf_source_t plain[] = {{"main.nmf", counting, sizeof(counting) - 1}};
 
     /* Structure alone: the same calls as declaring and emitting it. */
@@ -723,7 +734,7 @@ static void test_script(void)
     nmf_builder_t older = fake_builder(&host);
     older.size = offsetof(nmf_builder_t, message);
     CHECK(script(&host, listen, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "cannot add message types") && !host.log.size);
+          strstr(detail(&d), "cannot add message types") && !host.log.size);
     fake_host_release(&host);
 
     /* Imports are found among the sources. */
@@ -741,6 +752,69 @@ static void test_script(void)
     /* The node written without a body has the ports of its prototype. */
     CHECK(calls(&host, "node #") == 1 && calls(&host, "pulse #") == 4 && out.objects == 8);
     fake_host_release(&host);
+
+    host.fail_with = 77;
+    host.fail_at = 1;
+    CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 77 && d.path && !strcmp(d.path, "main.nmf") &&
+          d.line == 2 && d.column == 1 && d.end_line == 2 && d.end_column == 35);
+    fake_host_release(&host);
+    host.fail_with = 77;
+    host.fail_at = 7;
+    CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 77 && d.path && !strcmp(d.path, "parts/relay.nmf") &&
+          d.line == 4 && d.column == 2 && d.end_line == 4 && d.end_column == 28);
+    fake_host_release(&host);
+
+    static const char generated[] =
+        "script S on none {\n"
+        " generate g for i in 0..1 {\n"
+        "  node n: Nop;\n"
+        " }\n"
+        "}\n";
+    const nmf_source_t generating[] = {{"generate.nmf", generated, sizeof(generated) - 1}};
+    host.fail_with = 42;
+    host.fail_at = 2;
+    CHECK(script(&host, generating, 1, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 42 && d.path && !strcmp(d.path, "generate.nmf") &&
+          d.line == 3 && d.column == 3 && d.end_line == 3 && d.end_column == 15);
+    fake_host_release(&host);
+
+    static const char handled[] =
+        "block Relay {\n"
+        " in Start; in Stop;\n"
+        " lifecycle(start: Start, stop: Stop);\n"
+        " on go(Start) {}\n"
+        "}\n";
+    const nmf_source_t reserved[] = {imported[0], {imported[1].path, handled, sizeof(handled) - 1}};
+    CHECK(script(&host, reserved, 2, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(detail(&d), "'Start' is reserved by lifecycle") &&
+          strstr(detail(&d), "use 'lifecycle.start'") && d.path && !strcmp(d.path, reserved[1].path) &&
+          d.line == 4 && d.column == 8 && d.end_line == 4 && d.end_column == 13);
+    CHECK(script(&host, reserved, 2, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE && !host.log.size);
+
+    /* A synthesized pulse still points at its declaration, not the call site. */
+    static const char triggered[] = "block Relay {\n in Go; out Done;\n"
+                                    " on go(Go) { emit Done; }\n}\n";
+    const nmf_source_t lowered[] = {imported[0], {imported[1].path, triggered, sizeof(triggered) - 1}};
+    host.fail_with = 42;
+    host.fail_at = 2;
+    CHECK(script(&host, lowered, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
+          out.host_status == 42 && d.path && !strcmp(d.path, imported[1].path) &&
+          d.line == 2 && d.column == 5 && d.end_line == 2 && d.end_column == 7);
+    fake_host_release(&host);
+
+    static const char time_pin[] =
+        "script S on none {\n"
+        " in Go;\n"
+        " pin delay: time = 0ms;\n"
+        " on go(Go) { let tick: time = delay; }\n"
+        "}\n";
+    const nmf_source_t timing[] = {{"main.nmf", time_pin, sizeof(time_pin) - 1}};
+    CHECK(script(&host, timing, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(detail(&d), "A 'time' pin needs 'lifecycle(") && d.path && !strcmp(d.path, "main.nmf") &&
+          d.line == 3 && d.column == 13 && d.end_line == 3 && d.end_column == 17);
+    CHECK(script(&host, timing, 1, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE && !host.log.size);
 
     /* An inline instance of a block with identity is built as the graph
      * written out by hand, with the identity in a local; so is a script that
@@ -855,7 +929,10 @@ static void test_script(void)
         " connect In -> gate.in[0]; connect lit -> gate.pin[0]; }\n";
     const nmf_source_t given_source[] = {{"main.nmf", given, sizeof(given) - 1}};
     CHECK(script(&host, given_source, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "a value plus an explicit source") && !host.log.size);
+          strstr(detail(&d), "a value plus an explicit source") && !host.log.size &&
+          d.path && !strcmp(d.path, "main.nmf") && d.line == 5 && d.column == 28);
+    CHECK(script(&host, given_source, 1, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE &&
+          !host.log.size);
     fake_host_release(&host);
 
     /* What a host cannot or will not do. */
@@ -866,10 +943,13 @@ static void test_script(void)
     fake_host_release(&host);
     const nmf_build_limits_t limits = {.roles = 23};
     CHECK(script(&host, plain, 1, NULL, &limits, &out, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "role limit exceeded") && !host.log.size);
+          strstr(detail(&d), "role limit exceeded") && !host.log.size);
+    CHECK(script(&host, plain, 1, NULL, &limits, &out, NULL) == NMF_INVALID_SOURCE &&
+          !host.log.size);
     fake_host_release(&host);
     const nmf_host_t empty = {sizeof(empty), NULL, NULL, NULL};
-    CHECK(nmf_build_script(plain, 1, test_libraries(), &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT);
+    CHECK(nmf_build_script(plain, 1, test_libraries(), &empty, NULL, &out, &d) == NMF_INVALID_ARGUMENT &&
+          !d.path && !d.line && !d.column && !d.end_line && !d.end_column);
 
     /* Only one script on no owner. */
     static const char two[] = "script A on none { }\nscript B on none { }\n";
@@ -879,11 +959,11 @@ static void test_script(void)
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
     const nmf_source_t empty_set[] = {{"main.nmf", none, sizeof(none) - 1}};
     CHECK(script(&host, twice, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "exactly one script"));
+          strstr(detail(&d), "exactly one script"));
     CHECK(script(&host, empty_set, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "exactly one script"));
+          strstr(detail(&d), "exactly one script"));
     CHECK(script(&host, bound, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "on none"));
+          strstr(detail(&d), "on none"));
     /* An anchored script is written with its saved records, a kind of its own. */
     static const char anchored[] =
         "@[file_id: 7, base_sha256: "
@@ -891,7 +971,8 @@ static void test_script(void)
         "script S on none {\n}\n";
     const nmf_source_t exact[] = {{"main.nmf", anchored, sizeof(anchored) - 1}};
     CHECK(script(&host, exact, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "without base bindings"));
+          strstr(detail(&d), "without base bindings"));
+    nmf_diagnostic_release(&d);
     CHECK(!host.log.size);
     fake_host_release(&host);
 }
@@ -914,10 +995,9 @@ static bool same_default(const nmf_catalog_t *a, const nmf_slot_info_t *x, const
                                                            &arena, y->value, strlen(y->value),
                                                            &diagnostics)
                                                      : NULL;
-    nmf_diagnostic_t d = {0};
     bool same = (!x->literal || !x->value || p) && (!y->literal || !y->value || q) &&
-                nmf_value_encode(a, &u, p, x->literal ? NULL : x->value, &d) == NMF_OK &&
-                nmf_value_encode(b, &v, q, y->literal ? NULL : y->value, &d) == NMF_OK &&
+                nmf_value_encode(a, &u, p, x->literal ? NULL : x->value, NULL) == NMF_OK &&
+                nmf_value_encode(b, &v, q, y->literal ? NULL : y->value, NULL) == NMF_OK &&
                 u.byte_count == v.byte_count &&
                 (!u.byte_count || !memcmp(u.bytes, v.bytes, u.byte_count)) &&
                 u.object_value == v.object_value && u.extended == v.extended &&
@@ -1028,9 +1108,10 @@ static void test_catalog(void)
         nmf_diagnostic_t d = {0};
         CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
         CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_INVALID_SOURCE &&
-              !made && strstr(d.detail, unresolved[i].reason));
-        if (!strstr(d.detail, unresolved[i].reason))
-            fprintf(stderr, "%s\n", d.detail);
+              !made && strstr(detail(&d), unresolved[i].reason));
+        if (!strstr(detail(&d), unresolved[i].reason))
+            fprintf(stderr, "%s\n", detail(&d));
+        nmf_diagnostic_release(&d);
         nmf_program_destroy(program);
     }
 
@@ -1044,8 +1125,7 @@ static void test_catalog(void)
             "} }\n";
         const nmf_source_t source = {"game/types.nmf", declaring, sizeof(declaring) - 1};
         nmf_program_t *program = NULL;
-        nmf_diagnostic_t d = {0};
-        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
+        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
         CHECK(nmf_program_type_count(program) == 8 && !nmf_program_type(program, 8));
         nmf_extern_type_info_t info;
         /* The language gives these their meaning by guid; the standard
@@ -1139,7 +1219,7 @@ static void test_catalog(void)
     CHECK(nmf_build_catalog_create(program, &types, &made, &d) == NMF_OK);
     nmf_build_catalog_destroy(made);
     CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "the target's type 'Wave Sound' is not the type of its class, 'Buffer'"));
+          strstr(detail(&d), "the target's type 'Wave Sound' is not the type of its class, 'Buffer'"));
     nmf_program_destroy(program);
     /* So is a class written without a target: one spelling per class. */
     static const char classed[] =
@@ -1148,7 +1228,7 @@ static void test_catalog(void)
     const nmf_source_t owned = {"main.nmf", classed, sizeof(classed) - 1};
     CHECK(nmf_program_analyze(&owned, 1, test_libraries(), &program, &d) == NMF_OK);
     CHECK(nmf_build_catalog_create(program, &skewed, &made, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail,
+          strstr(detail(&d),
                  "the compatible class 'Wave Sound' is not the type of its class, 'Buffer'"));
     nmf_program_destroy(program);
 
@@ -1159,7 +1239,7 @@ static void test_catalog(void)
     const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
     nmf_script_t built;
     CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "Block 'Missing' is not the host's prototype of its guid: the host "
+          strstr(detail(&d), "Block 'Missing' is not the host's prototype of its guid: the host "
                            "has no prototype of guid 4E4D4601-00000009") &&
           !host.log.size);
     /* With the prototype there, the declaration takes nothing away. */
@@ -1223,18 +1303,18 @@ static void test_catalog(void)
     };
     const nmf_source_t exact = {"main.nmf", spectrum, sizeof(spectrum) - 1};
     CHECK(script(&host, &exact, 1, NULL, NULL, &built, &d) != NMF_INVALID_SOURCE ||
-          !strstr(d.detail, "is not the host's prototype"));
+          !strstr(detail(&d), "is not the host's prototype"));
     fake_host_release(&host);
     for (size_t i = 0; i < sizeof(changes) / sizeof(*changes); i++) {
         /* Every place it is written, so that a renamed block is still used. */
         nmf_buffer_t changed = replaced(spectrum, changes[i].from, changes[i].to);
         const nmf_source_t source = {"main.nmf", changed.data, changed.size};
         nmf_status_t status = script(&host, &source, 1, NULL, NULL, &built, &d);
-        if (status != NMF_INVALID_SOURCE || !strstr(d.detail, changes[i].reported))
-            fprintf(stderr, "change %zu: %s\n", i, d.detail);
-        CHECK(status == NMF_INVALID_SOURCE && strstr(d.detail, "Block '") &&
-              strstr(d.detail, "is not the host's prototype of its guid") &&
-              strstr(d.detail, changes[i].reported) && !host.log.size);
+        if (status != NMF_INVALID_SOURCE || !strstr(detail(&d), changes[i].reported))
+            fprintf(stderr, "change %zu: %s\n", i, detail(&d));
+        CHECK(status == NMF_INVALID_SOURCE && strstr(detail(&d), "Block '") &&
+              strstr(detail(&d), "is not the host's prototype of its guid") &&
+              strstr(detail(&d), changes[i].reported) && !host.log.size);
         free(changed.data);
         fake_host_release(&host);
     }
@@ -1293,7 +1373,7 @@ static void test_catalog(void)
     const nmf_source_t as_declared = {"main.nmf", typed, sizeof(typed) - 1};
     nmf_status_t typed_status = script(&host, &as_declared, 1, NULL, NULL, &built, &d);
     if (typed_status != NMF_OK)
-        fprintf(stderr, "declared types: %s\n", d.detail);
+        fprintf(stderr, "declared types: %s\n", detail(&d));
     CHECK(typed_status == NMF_OK && built.graph);
     fake_host_release(&host);
     for (size_t i = 0; i < sizeof(type_changes) / sizeof(*type_changes); i++) {
@@ -1303,9 +1383,9 @@ static void test_catalog(void)
         nmf_buffer_t lead = {0};
         nmf_printf(&lead, "Type '%s' is not the host's type of its guid: %s", type_changes[i].type,
                    type_changes[i].reported);
-        if (status != NMF_INVALID_SOURCE || !lead.data || !strstr(d.detail, lead.data))
-            fprintf(stderr, "type change %zu: %s\n", i, d.detail);
-        CHECK(status == NMF_INVALID_SOURCE && lead.data && strstr(d.detail, lead.data) &&
+        if (status != NMF_INVALID_SOURCE || !lead.data || !strstr(detail(&d), lead.data))
+            fprintf(stderr, "type change %zu: %s\n", i, detail(&d));
+        CHECK(status == NMF_INVALID_SOURCE && lead.data && strstr(detail(&d), lead.data) &&
               !host.log.size);
         free(lead.data);
         free(changed.data);
@@ -1321,7 +1401,7 @@ static void test_catalog(void)
         const nmf_builder_t builder = fake_builder(&host);
         const nmf_host_t whole = {sizeof(whole), &older, &objects, &builder};
         CHECK(nmf_build_script(&as_declared, 1, test_libraries(), &whole, NULL, &built, &d) == NMF_INVALID_SOURCE &&
-              strstr(d.detail, "Type 'Test' is not the host's type of its guid: the host does "
+              strstr(detail(&d), "Type 'Test' is not the host's type of its guid: the host does "
                                "not list its members"));
         fake_host_release(&host);
     }
@@ -1336,13 +1416,13 @@ static void test_catalog(void)
     const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
     nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
     if (calculated != NMF_OK)
-        fprintf(stderr, "declared slot type: %s\n", d.detail);
+        fprintf(stderr, "declared slot type: %s\n", detail(&d));
     CHECK(calculated == NMF_OK && built.graph);
     fake_host_release(&host);
     nmf_buffer_t miscalculating = replaced(calculating, "\"/\": 4", "\"/\": 5");
     const nmf_source_t miscalculator = {"main.nmf", miscalculating.data, miscalculating.size};
     CHECK(script(&host, &miscalculator, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "Block 'Mini Calculator' is not the host's prototype of its guid: "
+          strstr(detail(&d), "Block 'Mini Calculator' is not the host's prototype of its guid: "
                            "the type of pin slot 'Operator', 'Op': the value of member '/': "
                            "declared 5, the host's is 4") &&
           !host.log.size);
@@ -1368,7 +1448,7 @@ static void test_catalog(void)
         fake_declared = declared;
         nmf_status_t status = script(&host, &both, 1, NULL, NULL, &built, &d);
         if (status != NMF_OK)
-            fprintf(stderr, "two prototypes: %s\n", d.detail);
+            fprintf(stderr, "two prototypes: %s\n", detail(&d));
         CHECK(status == NMF_OK && built.graph);
         fake_host_release(&host);
     }
@@ -1379,7 +1459,7 @@ static void test_catalog(void)
         "block Nop { in In; out Out; }\nscript S on none { in In; node m: Nop; }\n";
     const nmf_source_t ambiguous = {"main.nmf", twin_name, sizeof(twin_name) - 1};
     CHECK(script(&host, &ambiguous, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "'Nop' is both a block and a native prototype"));
+          strstr(detail(&d), "'Nop' is both a block and a native prototype"));
     fake_host_release(&host);
 
     /* What elaboration makes of an instance of a block with a body is a
@@ -1411,6 +1491,7 @@ static void test_catalog(void)
     nmf_program_destroy(program);
     nmf_build_catalog_destroy(NULL);
     fake_host_release(&host);
+    nmf_diagnostic_release(&d);
 }
 
 /* Parameter operations (§3.10.18): each is made with its three parameters,
@@ -1448,11 +1529,11 @@ static void test_operations(void)
         "connect #12 -> #4\n";
     fake_host_t host = {0};
     nmf_script_t out;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     const nmf_source_t sources[] = {{"main.nmf", source, sizeof(source) - 1}};
     CHECK(script(&host, sources, 1, NULL, NULL, &out, &d) == NMF_OK);
     if (!host.log.data || strcmp(host.log.data, expected))
-        fprintf(stderr, "%s\n%s\n", d.detail, host.log.data ? host.log.data : "");
+        fprintf(stderr, "%s\n%s\n", detail(&d), host.log.data ? host.log.data : "");
     CHECK(host.log.data && !strcmp(host.log.data, expected));
     /* Four objects for each operation. */
     CHECK(out.objects == 4 + 3 * 4 && out.graph == 1);
@@ -1467,15 +1548,16 @@ static void test_operations(void)
                                    "}\n";
     const nmf_source_t one[] = {{"main.nmf", unlinked, sizeof(unlinked) - 1}};
     CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "unbound/ambiguous data endpoint"));
+          strstr(detail(&d), "unbound/ambiguous data endpoint"));
     fake_host_release(&host);
 
     /* A host built before operations cannot build one. */
     nmf_builder_t older = fake_builder(&host);
     older.size = offsetof(nmf_builder_t, operation);
     CHECK(script(&host, sources, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(d.detail, "cannot build parameter operations") && !host.log.size);
+          strstr(detail(&d), "cannot build parameter operations") && !host.log.size);
     fake_host_release(&host);
+    nmf_diagnostic_release(&d);
 }
 
 int main(int argc, char **argv)

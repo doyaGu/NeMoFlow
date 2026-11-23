@@ -270,7 +270,7 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
     if (status == NMO_OK)
         status = nmf_snapshot_native(edited_doc, NULL, order, count, &b);
     if (status == NMO_OK)
-        status = nmf_libnmo_snapshot_compare(a, b, r);
+        status = nmf_snapshot_compare(a, b, r);
     nmf_libnmo_snapshot_destroy(a);
     nmf_libnmo_snapshot_destroy(b);
 restore:
@@ -291,7 +291,7 @@ restore:
 done:
     nmo_arena_destroy(layout_arena);
     free(order);
-    if (status != NMO_OK && (!r || !r->detail[0]))
+    if (status != NMO_OK && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_DELTA: native state differs outside the allowed fields");
     return status;
 }

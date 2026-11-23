@@ -89,7 +89,8 @@ static bool slots_differ(nmf_buffer_t *why, const nmf_catalog_t *c, const char *
 }
 
 /* The first part in which a declared prototype and the host's differ. */
-static void differ(const nmf_catalog_t *c, const nmf_prototype_t *a, const nmf_prototype_t *b,
+static bool prototypes_match(const nmf_catalog_t *c, const nmf_prototype_t *a,
+                             const nmf_prototype_t *b,
                    nmf_buffer_t *why)
 {
     if (!nmf_guid_equal(a->guid, b->guid))
@@ -120,9 +121,11 @@ static void differ(const nmf_catalog_t *c, const nmf_prototype_t *a, const nmf_p
         for (size_t i = 0; i < a->local_count + a->setting_count; i++)
             if (a->setting_order[i] != b->setting_order[i]) {
                 nmf_printf(why, "the order of its locals and settings at %zu", i);
-                break;
+                return false;
             }
+        return true;
     }
+    return false;
 }
 
 /* The declared types a block's slots and class name are the host's of their
@@ -135,23 +138,25 @@ static bool types_differ(const nmf_catalog_t *c, const nmf_block_t *block,
         for (size_t i = 0; i < info->slots[kind]; i++) {
             nmf_block_slot_t s;
             nmf_block_slot(block, (nmf_slot_kind_t)kind, i, &s);
-            if (!s.declared)
-                continue;
-            nmf_printf(why, "the type of %s slot '%s', '%s': ", s.setting ? "setting" : kinds[kind],
-                       s.name, s.type);
-            size_t at = why->size;
-            if (!nmf_contract_type(c, s.declared, why) && why->size > at)
+            nmf_buffer_t difference = {0};
+            if (s.declared && !nmf_contract_type(c, s.declared, why ? &difference : NULL)) {
+                nmf_printf(why, "the type of %s slot '%s', '%s': %s",
+                           s.setting ? "setting" : kinds[kind], s.name, s.type,
+                           difference.data ? difference.data : "does not match the host's");
+                free(difference.data);
                 return true;
-            why->size = 0;
+            }
         }
     if (info->compatible_declared) {
-        nmf_printf(why, "its compatible class, '%s': ", info->compatible_class);
-        size_t at = why->size;
-        if (!nmf_contract_type(c, info->compatible_declared, why) && why->size > at)
+        nmf_buffer_t difference = {0};
+        if (!nmf_contract_type(c, info->compatible_declared, why ? &difference : NULL)) {
+            nmf_printf(why, "its compatible class, '%s': %s", info->compatible_class,
+                       difference.data ? difference.data : "does not match the host's");
+            free(difference.data);
             return true;
-        why->size = 0;
+        }
     }
-    return why->failed;
+    return false;
 }
 
 const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_block_t *block,
@@ -163,8 +168,11 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
         return NULL;
     nmf_build_catalog_t *own = NULL;
     nmf_diagnostic_t d = {0};
-    if (nmf_build_catalog_blocks(&block, 1, &host->catalog, &own, &d) != NMF_OK) {
-        nmf_printf(why, "%s", d.detail);
+    nmf_status_t status = nmf_build_catalog_blocks(&block, 1, &host->catalog, &own,
+                                                   why ? &d : NULL);
+    if (status != NMF_OK) {
+        nmf_printf(why, "%s", d.detail ? d.detail : nmf_status_name(status));
+        nmf_diagnostic_release(&d);
         return NULL;
     }
     nmf_prototypes_t declared;
@@ -176,13 +184,14 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
                                         : nmf_prototypes_find(host, info.host_name
                                                                          ? info.host_name
                                                                          : info.name);
+    bool same = false;
     if (!mine || declared.failed || host->failed)
         nmf_printf(why, "it could not be read");
     else if (!theirs)
         nmf_printf(why, "the host has no prototype of guid %08X-%08X", info.guid.d1, info.guid.d2);
     else
-        differ(&host->catalog, mine, theirs, why);
+        same = prototypes_match(&host->catalog, mine, theirs, why);
     nmf_prototypes_release(&declared);
     nmf_build_catalog_destroy(own);
-    return why->size || why->failed ? NULL : theirs;
+    return same ? theirs : NULL;
 }

@@ -5,4 +5,4 @@ status=3 line=3 column=18 detail=E_FLOW_SYNTAX 3:18: Expected a literal value bu
 [analyze]
 status=3 line=3 column=18 detail=E_FLOW_SYNTAX 3:18: Expected a literal value but found 'b'
 [damage]
-cases=276 diagnostics sha256=7a040dfc45d06d547126f40df00c3c0fe6f93d10c12ec5122c2414d9fa9a6b28 size=27831
+cases=276 diagnostics sha256=fa55a735d6975c395628c7e4d01a1d76dda973281cc42e9d593ef4dd69193ae8 size=27901

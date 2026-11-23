@@ -11,7 +11,7 @@
  * default and place). The declaration is read the way the host's
  * prototypes are, through a catalog of it (nmf_build_catalog_blocks).
  * NULL when the host has no such prototype or it differs, with the first
- * difference written to `why`. */
+ * difference written to `why` if non-NULL. */
 const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_block_t *block,
                                               nmf_buffer_t *why);
 

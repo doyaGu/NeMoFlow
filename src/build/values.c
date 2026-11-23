@@ -4,6 +4,7 @@
 
 #include "nmf/block.h"
 
+#include "../model/number.h"
 #include "../model/original_values.h"
 
 #include <errno.h>
@@ -23,11 +24,7 @@ static bool eq(const char *a, const char *b)
 /* What went wrong with a plain value, and with one kept in a form of its own. */
 static nmf_status_t fail(nmf_diagnostic_t *d, const char *code, const char *text)
 {
-    if (d) {
-        d->status = NMF_INVALID_SOURCE;
-        snprintf(d->detail, sizeof(d->detail), "%s: %s", code, text);
-    }
-    return NMF_INVALID_SOURCE;
+    return nmf_core_error(d, NMF_INVALID_SOURCE, "%s: %s", code, text);
 }
 #define NATIVE(text) fail(d, "E_FLOW_NATIVE", text)
 #define STORAGE(text) fail(d, "E_FLOW_STORAGE", text)
@@ -433,7 +430,7 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         else if (text) {
             char *end;
             errno = 0;
-            x = strtod(text, &end);
+            x = nmf_strtod_c(text, &end);
             if (errno || end == text || *end)
                 return NATIVE("invalid finite float value");
         } else if (value)
@@ -539,9 +536,8 @@ bool nmf_value_same(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_
                     const char *a_text, const nmf_ast_expr_t *b_literal, const char *b_text)
 {
     nmf_role_t x = {.type = type}, y = {.type = type};
-    nmf_diagnostic_t d;
-    bool same = nmf_value_encode(c, &x, a_literal, a_text, &d) == NMF_OK &&
-                nmf_value_encode(c, &y, b_literal, b_text, &d) == NMF_OK &&
+    bool same = nmf_value_encode(c, &x, a_literal, a_text, NULL) == NMF_OK &&
+                nmf_value_encode(c, &y, b_literal, b_text, NULL) == NMF_OK &&
                 x.byte_count == y.byte_count &&
                 (!x.byte_count || !memcmp(x.bytes, y.bytes, x.byte_count)) &&
                 x.object_value == y.object_value && x.extended == y.extended &&

@@ -17,4 +17,4 @@ behavior deduct_points has no native graph
 [build]
 behavior deduct_points is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=362 diagnostics sha256=4301ba856bc6a65e73d9f44d2118dfc18565195ba20e4a97ce73a739e4f31562 size=33873
+cases=362 diagnostics sha256=92106da366b6c797cb7fb9c6c73ef121ad8a5f1881c52483f49952e52ba75afe size=33976

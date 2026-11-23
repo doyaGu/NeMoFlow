@@ -2,6 +2,7 @@
  * graph does and in what order, and the effects a body can have. How a body
  * runs is left to an engine; see runtime.h. */
 #include "runtime.h"
+#include "../model/number.h"
 
 #include <limits.h>
 #include <math.h>
@@ -38,11 +39,11 @@ static const char *shown(nmf_type_t type, const int32_t *words, char buffer[96])
         snprintf(buffer, 96, "%s", words[0] ? "true" : "false");
         break;
     case NMF_TYPE_TIME:
-        snprintf(buffer, 96, "%.9gms", (double)nmf_word_float(words[0]));
+        nmf_snprintf_c(buffer, 96, "%.9gms", (double)nmf_word_float(words[0]));
         break;
     case NMF_TYPE_VEC3:
-        snprintf(buffer, 96, "vec3(%.9g, %.9g, %.9g)", (double)nmf_word_float(words[0]),
-                 (double)nmf_word_float(words[1]), (double)nmf_word_float(words[2]));
+        nmf_snprintf_c(buffer, 96, "vec3(%.9g, %.9g, %.9g)", (double)nmf_word_float(words[0]),
+                        (double)nmf_word_float(words[1]), (double)nmf_word_float(words[2]));
         break;
     default:
         snprintf(buffer, 96, "%d", words[0]);

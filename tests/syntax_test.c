@@ -2,6 +2,7 @@
  * thing, and what a source uses before it is elaborated. */
 #include "../src/language/frontend.h"
 
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,8 @@ static nmf_ast_t *parsed(const char *text)
     nmf_ast_t *tree = NULL;
     nmf_ast_parse(text, strlen(text), &tree, &d);
     if (!tree)
-        fprintf(stderr, "%s\n%s\n", text, d.detail);
+        fprintf(stderr, "%s\n%s\n", text, d.detail ? d.detail : "diagnostic unavailable");
+    nmf_diagnostic_release(&d);
     REQUIRE(tree);
     return tree;
 }
@@ -216,7 +218,14 @@ static void keeps_long_diagnostics(void)
     nmf_diagnostics_t diagnostics = {0};
     nmf_source_t source = {.text = text.data, .size = text.size};
     REQUIRE(!nmf_syntax_parse(source, &diagnostics));
+    nmf_diagnostic_t public = {0};
+    nmf_ast_t *tree = NULL;
+    REQUIRE(nmf_ast_parse(text.data, text.size, &tree, &public) == NMF_INVALID_SOURCE && !tree);
     free(text.data);
+    REQUIRE(public.detail && strstr(public.detail, name));
+    REQUIRE(public.line == 1 && public.column == 3 && public.end_line == 1 &&
+            public.end_column == 3 + strlen(name));
+    nmf_diagnostic_release(&public);
     REQUIRE(!diagnostics.failed && diagnostics.count == 1);
     const nmf_diagnostic_entry_t *first = &diagnostics.items[0];
     REQUIRE(first->code == NMF_DIAGNOSTIC_SYNTAX);
@@ -235,6 +244,77 @@ static void keeps_long_diagnostics(void)
     nmf_diagnostics_release(&diagnostics);
     REQUIRE(!diagnostics.items && !diagnostics.count && !diagnostics.capacity && !diagnostics.failed);
     nmf_diagnostics_release(&diagnostics);
+
+    /* A token reported as unexpected is not shortened either. */
+    text = (nmf_buffer_t){0};
+    nmf_printf(&text, "script S %s {}", name);
+    REQUIRE(!text.failed);
+    REQUIRE(nmf_ast_parse(text.data, text.size, &tree, &public) == NMF_INVALID_SOURCE && !tree);
+    REQUIRE(nmf_ast_parse(text.data, text.size, &tree, NULL) == NMF_INVALID_SOURCE && !tree);
+    REQUIRE(public.detail && strstr(public.detail, "Expected 'on' but found '") &&
+            strstr(public.detail, name));
+    REQUIRE(public.column == 10 && public.end_column == 10 + strlen(name));
+    nmf_diagnostic_release(&public);
+    free(text.data);
+
+    diagnostics.quiet = true;
+    nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_CAPABILITY, NULL, (nmf_span_t){0}, "disabled");
+    nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0}, "later error");
+    REQUIRE(!diagnostics.items && !diagnostics.count && !diagnostics.capacity);
+    REQUIRE(nmf_diagnostics_report(&diagnostics, NULL, NULL) == NMF_UNSUPPORTED);
+    nmf_diagnostics_release(&diagnostics);
+
+    /* Model a list unable to allocate its first message. */
+    diagnostics.failed = true;
+    nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_CAPABILITY, NULL, (nmf_span_t){0}, "disabled");
+    REQUIRE(nmf_diagnostics_report(&diagnostics, NULL, &public) == NMF_UNSUPPORTED);
+    REQUIRE(public.status == NMF_UNSUPPORTED && !public.detail && !public.path);
+    nmf_diagnostic_release(&public);
+    nmf_diagnostics_release(&diagnostics);
+}
+
+static void item_attributes(void)
+{
+    const char text[] = "script S on none {\n @[priority: 2] node n: Nop;\n}\n";
+    nmf_source_t source = {"attrs.nmf", text, sizeof(text) - 1};
+    nmf_ast_t *tree = NULL;
+    nmf_diagnostic_t d = {0};
+    REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
+    REQUIRE(d.detail && strstr(d.detail, "Attributes on items are not supported"));
+    REQUIRE(d.path && !strcmp(d.path, source.path));
+    REQUIRE(d.line == 2 && d.column == 2 && d.end_line == 2 && d.end_column == 16);
+    nmf_diagnostic_release(&d);
+}
+
+static void locale_independent(void)
+{
+    const char source[] = "const real = 1.25e-1;\nconst duration = 1.25ms;\n"
+                          "script S on none { local \"caf\xc3\xa9\": float = 0.5; }\n";
+    const char non_ascii[] = "const \xe9 = 1;\n";
+    static const char *const locales[] = {"fr_FR.ISO8859-1", "de_DE.UTF-8", "fr_FR.utf8",
+                                          "de_DE", "French_France.1252"};
+    char *expected = NULL, *actual = NULL;
+    size_t expected_size, actual_size;
+    REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &expected, &expected_size, NULL) == NMF_OK);
+    bool tested = false;
+    for (size_t i = 0; i < sizeof(locales) / sizeof(*locales); i++) {
+        if (!setlocale(LC_ALL, locales[i]) || strcmp(localeconv()->decimal_point, ","))
+            continue;
+        tested = true;
+        REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &actual, &actual_size, NULL) == NMF_OK);
+        REQUIRE(actual_size == expected_size && !memcmp(actual, expected, actual_size));
+        REQUIRE(strstr(actual, "1.25ms") && strstr(actual, "\"caf\xc3\xa9\""));
+        REQUIRE(!strcmp(localeconv()->decimal_point, ","));
+        nmf_ast_t *bad = NULL;
+        REQUIRE(nmf_ast_parse(non_ascii, sizeof(non_ascii) - 1, &bad, NULL) == NMF_INVALID_SOURCE &&
+                !bad);
+        nmf_free(actual);
+    }
+    if (!tested) {
+        puts("SKIP: no comma-decimal locale installed");
+    }
+    REQUIRE(setlocale(LC_ALL, "C"));
+    nmf_free(expected);
 }
 
 int main(int argc, char **argv)
@@ -248,8 +328,11 @@ int main(int argc, char **argv)
         finds_features();
     else if (!strcmp(argv[1], "search"))
         searches();
-    else if (!strcmp(argv[1], "diagnostics"))
+    else if (!strcmp(argv[1], "diagnostics")) {
         keeps_long_diagnostics();
+        item_attributes();
+    } else if (!strcmp(argv[1], "locale"))
+        locale_independent();
     else
         REQUIRE(0);
     return EXIT_SUCCESS;

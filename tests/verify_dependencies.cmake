@@ -32,6 +32,10 @@ foreach(source IN LISTS sources)
             if(header MATCHES "yyjson\\.[ch]$" AND NOT source MATCHES "/src/model/json\\.[ch]$")
                 message(FATAL_ERROR "yyjson included other than through src/model/json.h in ${source}")
             endif()
+        # Darwin declares per-thread libc locale functions here, not in <locale.h>.
+        # Keep that platform detail in the numeric conversion implementation.
+        elseif(source MATCHES "/src/model/number\\.c$" AND line MATCHES "<xlocale\\.h>")
+            continue()
         elseif(NOT line MATCHES "<(${c17_headers})\\.h>")
             message(FATAL_ERROR "Non-standard core include in ${source}: ${line}")
         endif()

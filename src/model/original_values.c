@@ -1,8 +1,9 @@
 /* How the original writes values as text (original_values.h). */
 #include "original_values.h"
+#include "ascii.h"
+#include "number.h"
 #include "parameter_types.h"
 
-#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <stdio.h>
@@ -26,7 +27,7 @@ static bool number(const char *text, char suffix, double *out)
 {
     char *end;
     errno = 0;
-    *out = strtod(text, &end);
+    *out = nmf_strtod_c(text, &end);
     if (end == text || errno || !isfinite(*out))
         return false;
     return !*end || (*end == suffix && !end[1]);
@@ -62,15 +63,15 @@ static size_t scan(const char *text, const char *format, double *out)
 {
     size_t n = 0;
     for (const char *f = format; *f; f++) {
-        if (isspace((unsigned char)*f)) {
-            while (isspace((unsigned char)*text))
+        if (nmf_ascii_space(*f)) {
+            while (nmf_ascii_space(*text))
                 text++;
             continue;
         }
         if (*f == '%' && (f[1] == 'f' || f[1] == 'd')) {
             char *end;
             if (f[1] == 'f') {
-                float x = (float)strtod(text, &end);
+                float x = (float)nmf_strtod_c(text, &end);
                 if (end == text || !isfinite(x))
                     return n;
                 out[n++] = x;
@@ -144,7 +145,7 @@ static bool same_any_case(const char *part, size_t length, const char *name)
     if (strlen(name) != length)
         return false;
     for (size_t i = 0; i < length; i++)
-        if (tolower((unsigned char)part[i]) != tolower((unsigned char)name[i]))
+        if (nmf_ascii_lower(part[i]) != nmf_ascii_lower(name[i]))
             return false;
     return true;
 }

@@ -6,7 +6,7 @@
 #include <string.h>
 
 nmo_status_t nmf_core_status(nmf_report_t *report, nmf_status_t status,
-                               const nmf_diagnostic_t *diagnostic)
+                               nmf_diagnostic_t *diagnostic)
 {
     static const nmo_status_t codes[] = {
         [NMF_OK] = NMO_OK,
@@ -17,56 +17,69 @@ nmo_status_t nmf_core_status(nmf_report_t *report, nmf_status_t status,
         [NMF_SOURCE_UNAVAILABLE] = NMO_ERR_CANT_READ_FILE,
         [NMF_HOST_FAILED] = NMO_ERR_INVALID_STATE,
     };
-    nmo_status_t code = codes[status];
-    if (code != NMO_OK && diagnostic->detail[0]) {
+    return nmf_report_core_error(report, codes[status], diagnostic);
+}
+
+nmo_status_t nmf_report_core_error(nmf_report_t *report, nmo_status_t code,
+                                   nmf_diagnostic_t *diagnostic)
+{
+    if (code != NMO_OK && diagnostic) {
+        nmo_last_error_setf((nmo_error_code_t)code, NMO_SEVERITY_ERROR, __FILE__, __LINE__, "%s",
+                            diagnostic->detail ? diagnostic->detail : nmo_error_string(code));
         if (report) {
+            nmf_report_clear_diagnostic(report);
             report->line = diagnostic->line;
             report->column = diagnostic->column;
+            report->end_line = diagnostic->end_line;
+            report->end_column = diagnostic->end_column;
+            report->detail = diagnostic->detail;
+            report->path = diagnostic->path;
+            diagnostic->detail = diagnostic->path = NULL;
         }
-        return nmf_error(report, code, "%s", diagnostic->detail);
     }
+    nmf_diagnostic_release(diagnostic);
     return code;
 }
 
-nmf_ast_t *nmf_source_parse(const char *source, size_t size, nmf_report_t *report)
+nmo_status_t nmf_source_parse(nmf_source_t source, nmf_ast_t **out, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
-    nmf_ast_t *tree = NULL;
-    if (nmf_ast_parse(source, size, &tree, &diagnostic) != NMF_OK)
-        nmf_core_status(report, diagnostic.status, &diagnostic);
-    return tree;
+    nmf_status_t status = nmf_syntax_read(source, out, report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
 }
 
 /* The source text an ownership map keeps was printed by the NeMoFlow that
- * wrote the map; text that no longer parses comes from an older one. */
-nmf_ast_t *nmf_region_parse(const char *text, nmf_report_t *report)
+ * wrote the map; text that no longer parses may come from an older one. */
+nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **out, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
-    nmf_ast_t *tree = NULL;
-    if (nmf_ast_parse(text, strlen(text), &tree, &diagnostic) != NMF_OK) {
-        const nmf_diagnostic_t quiet = {0};
-        nmf_error(report, nmf_core_status(NULL, diagnostic.status, &quiet),
-                  "E_FLOW_MAP: the ownership map was written by an older NeMoFlow and its stored "
-                  "source no longer parses (%s)", diagnostic.detail);
+    nmf_status_t status = nmf_ast_parse(text, strlen(text), out, report ? &diagnostic : NULL);
+    if (report && (status == NMF_INVALID_SOURCE || status == NMF_UNSUPPORTED)) {
+        nmf_buffer_t wrapped = {0};
+        nmf_printf(&wrapped,
+                   "E_FLOW_MAP: the ownership map was written by an older NeMoFlow and its stored "
+                   "source no longer parses (%s)",
+                   diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
+        if (!wrapped.failed) {
+            nmf_free(diagnostic.detail);
+            diagnostic.detail = wrapped.data;
+        } else
+            nmf_free(wrapped.data);
     }
-    return tree;
+    return nmf_core_status(report, status, &diagnostic);
 }
 
 nmo_status_t nmf_source_print(const nmf_ast_t *tree, char **out, size_t *size)
 {
-    const nmf_diagnostic_t diagnostic = {0};
-    return nmf_core_status(NULL, nmf_ast_print(tree, out, size), &diagnostic);
+    return nmf_core_status(NULL, nmf_ast_print(tree, out, size), NULL);
 }
 
 nmo_status_t nmf_libnmo_format(const char *source, size_t size, char **out, size_t *out_size,
                              nmf_report_t *report)
 {
-    if (!out)
-        return NMO_ERR_INVALID_ARGUMENT;
-    if (report)
-        memset(report, 0, sizeof(*report));
+    nmf_report_release(report);
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_ast_format(source, size, out, out_size, &diagnostic);
+    nmf_status_t status = nmf_ast_format(source, size, out, out_size, report ? &diagnostic : NULL);
     return nmf_core_status(report, status, &diagnostic);
 }
 
@@ -75,6 +88,6 @@ nmo_status_t nmf_source_elaborate(nmo_context_t *ctx, const nmf_sources_t *sourc
 {
     const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
     nmf_diagnostic_t diagnostic = {0};
-    return nmf_core_status(report, nmf_build_expand(&catalog, sources, out, &diagnostic),
-                           &diagnostic);
+    nmf_status_t status = nmf_build_expand(&catalog, sources, out, report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
 }

@@ -12,8 +12,7 @@ extern "C" {
 /* What every part of NeMoFlow shares. The conventions of all its headers:
  *
  * - A call that can fail returns nmf_status_t. Where there is more to say,
- *   it writes the detail into a diagnostic the caller may pass; NULL is
- *   allowed for one.
+ *   it writes the detail into an optional diagnostic. Pass NULL to omit it.
  * - A call that makes something takes `out` last before the diagnostic and
  *   sets it to NULL when it fails. What it makes is released with the
  *   matching *_destroy, which accepts NULL.
@@ -33,11 +32,20 @@ typedef enum nmf_status {
     NMF_HOST_FAILED /* A callback of the host failed; its own status is given alongside. */
 } nmf_status_t;
 
+/* Zero-initialize before first use. Each call replaces the previous result;
+ * success leaves an empty diagnostic. The diagnostic owns its strings: do
+ * not shallow-copy it or free its fields separately. Failure to allocate
+ * detail or path leaves that field NULL without changing the error status. */
 typedef struct nmf_diagnostic {
-    nmf_status_t status;
-    size_t line, column; /* One-based, or zero when no token is available. */
-    char detail[256];
+    nmf_status_t status; /* The status returned by the call. */
+    /* Half-open range: one-based line and byte column, or all zero if unknown. */
+    size_t line, column, end_line, end_column;
+    char *detail; /* Optional NUL-terminated message. */
+    char *path;   /* Optional NUL-terminated source path or library name. */
 } nmf_diagnostic_t;
+
+/* Free the strings and clear the diagnostic. Accepts NULL and a zero value. */
+void nmf_diagnostic_release(nmf_diagnostic_t *diagnostic);
 
 /* One source text. A set of them is an entry, sources[0], and the files it
  * imports, found by their canonical path relative to a virtual root. */

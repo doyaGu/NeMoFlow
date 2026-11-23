@@ -5,4 +5,4 @@ status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected a raw record kind bu
 [analyze]
 status=3 line=3 column=6 detail=E_FLOW_SYNTAX 3:6: Expected a raw record kind but found '5'
 [damage]
-cases=270 diagnostics sha256=5325bf2ff5c51dd1ce008cdaf35c0c5edfe810cb24739a10285f264b2cf2037d size=26936
+cases=270 diagnostics sha256=6fb25767985e889f610dbc5243863d96c4fd8b54bf7710c3e6efac7f64a2d2c9 size=27006

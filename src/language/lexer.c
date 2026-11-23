@@ -1,11 +1,12 @@
 #include "lexer.h"
 
-#include <ctype.h>
+#include "../model/ascii.h"
+
 #include <string.h>
 
 static bool word_byte(unsigned char c)
 {
-    return isalnum(c) || c == '_';
+    return nmf_ascii_alnum(c) || c == '_';
 }
 
 static void lexical_error(nmf_lexer_t *l, size_t at, const char *message)
@@ -22,20 +23,20 @@ static size_t number_tail(nmf_lexer_t *l, size_t p)
 {
     const char *s = l->source.text;
     size_t end = l->source.size;
-    if (end - p >= 2 && s[p] == '.' && isdigit((unsigned char)s[p + 1])) {
+    if (end - p >= 2 && s[p] == '.' && nmf_ascii_digit(s[p + 1])) {
         l->kind = NMF_TOKEN_REAL;
         p++;
-        while (p < end && isdigit((unsigned char)s[p]))
+        while (p < end && nmf_ascii_digit(s[p]))
             p++;
     }
     if (p < end && (s[p] == 'e' || s[p] == 'E')) {
         size_t q = p + 1;
         if (q < end && (s[q] == '+' || s[q] == '-'))
             q++;
-        if (q < end && isdigit((unsigned char)s[q])) {
+        if (q < end && nmf_ascii_digit(s[q])) {
             l->kind = NMF_TOKEN_REAL;
             p = q;
-            while (p < end && isdigit((unsigned char)s[p]))
+            while (p < end && nmf_ascii_digit(s[p]))
                 p++;
         }
     }
@@ -58,7 +59,7 @@ void nmf_lexer_next(nmf_lexer_t *l)
     const char *s = l->source.text;
     size_t end = l->source.size, p = l->cursor;
     for (;;) {
-        while (p < end && isspace((unsigned char)s[p]))
+        while (p < end && nmf_ascii_space(s[p]))
             p++;
         if (end - p >= 2 && s[p] == '/' && s[p + 1] == '/') {
             while (p < end && s[p] != '\n')
@@ -85,18 +86,18 @@ void nmf_lexer_next(nmf_lexer_t *l)
         return;
     }
     unsigned char ch = (unsigned char)s[p++];
-    if (isalpha(ch) || ch == '_') {
+    if (nmf_ascii_alpha(ch) || ch == '_') {
         while (p < end && word_byte((unsigned char)s[p]))
             p++;
         l->kind = NMF_TOKEN_IDENTIFIER;
-    } else if (isdigit(ch)) {
+    } else if (nmf_ascii_digit(ch)) {
         l->kind = NMF_TOKEN_INTEGER;
         if (ch == '0' && p < end && s[p] == 'x') {
             p++;
-            while (p < end && isxdigit((unsigned char)s[p]))
+            while (p < end && nmf_ascii_hex(s[p]))
                 p++;
         } else {
-            while (p < end && isdigit((unsigned char)s[p]))
+            while (p < end && nmf_ascii_digit(s[p]))
                 p++;
             p = number_tail(l, p);
         }

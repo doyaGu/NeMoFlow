@@ -231,6 +231,7 @@ typedef struct nmf_state {
 struct nmf_behavior {
     nmf_arena_t arena;
     const char *name; /* Set by whoever knows the graph it was declared as. */
+    const nmf_source_t *source; /* Borrowed along with the declaration names. */
     /* The graph's own pulse ports in source order, then the siblings' ports
      * its handlers wait on or emit to, in the order they are first written. */
     nmf_pulse_t *inputs, *outputs;

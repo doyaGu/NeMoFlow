@@ -488,6 +488,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
     run_t r = {0};
+    nmf_report_t report = {0};
     nmf_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
     nmo_object_id_t *registers = NULL, fault = 0, owner = 0;
     sent_t *sent = NULL;
@@ -540,18 +541,18 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         goto done;
     }
 
-    nmf_report_t report = {0};
     nmo_status_t compiled =
         nmf_libnmo_compile_new(ctx, harness_path.data, graph_path.data,
                                &(nmf_compile_options_t){.libraries = test_libraries()}, &report);
-    if (compiled == NMO_ERR_NOT_SUPPORTED || strstr(report.detail, "E_FLOW_RTL_CONFLICT")) {
-        nmf_printf(summary, "%s: not lowered: %s\n", stem, report.detail);
+    const char *detail = report.detail ? report.detail : nmo_error_string(compiled);
+    if (compiled == NMO_ERR_NOT_SUPPORTED || strstr(detail, "E_FLOW_RTL_CONFLICT")) {
+        nmf_printf(summary, "%s: not lowered: %s\n", stem, detail);
         outcome = NOT_LOWERED;
         goto done;
     }
     if (compiled != NMO_OK) {
         /* A source that was not written to be wrapped may clash with the harness. */
-        nmf_printf(summary, "%s: cannot compile: %s\n", stem, report.detail);
+        nmf_printf(summary, "%s: cannot compile: %s\n", stem, detail);
         if (!written)
             outcome = NOT_LOWERED;
         goto done;
@@ -843,6 +844,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
         nmf_printf(summary, "%s: the scenario has no visits\n", stem);
 
 done:
+    nmf_report_release(&report);
     nmf_interpreter_destroy(in);
     nmf_world_destroy(world);
     if (r.engine)

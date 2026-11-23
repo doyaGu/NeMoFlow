@@ -23,7 +23,7 @@ static bool agree(nmf_prototypes_t *prototypes, nmf_buffer_t *why, const char *n
     bool same = true;
     for (; same && name; name = va_arg(names, const char *)) {
         nmf_buffer_t difference = {0};
-        same = nmf_build_library_agree_block(prototypes, name, &difference) != NULL;
+        same = nmf_build_library_agree_block(prototypes, name, why ? &difference : NULL) != NULL;
         if (!same)
             nmf_printf(why, ": '%s': %s", name, difference.data ? difference.data : "");
         free(difference.data);
@@ -34,7 +34,7 @@ static bool agree(nmf_prototypes_t *prototypes, nmf_buffer_t *why, const char *n
 /* What `why` says, for the end of a message. */
 static const char *said(const nmf_buffer_t *why)
 {
-    return why->data && !why->failed ? why->data : "";
+    return why && why->data && !why->failed ? why->data : "";
 }
 
 static nmf_status_t message_target(const nmf_objects_t *objects, const char *name, uint32_t *out,
@@ -82,7 +82,7 @@ static nmf_status_t message_bindings(nmf_prototypes_t *prototypes, const nmf_obj
         keys[event->owner] = event;
     }
     nmf_buffer_t why = {0};
-    if (status == NMF_OK && domain != -2 && !agree(prototypes, &why, "Wait Message", NULL))
+    if (status == NMF_OK && domain != -2 && !agree(prototypes, r ? &why : NULL, "Wait Message", NULL))
         status = nmf_core_error(r, NMF_UNSUPPORTED,
                             "E_FLOW_CAPABILITY: behavior.native-message.v1 requires exact Wait "
                             "Message v1%s",
@@ -117,9 +117,8 @@ static void demand(nmf_ast_items_t items, nmf_native_demand_t *out)
     if (!behavior)
         return;
     /* A behavior that does not check is reported when its graph is built. */
-    const nmf_source_t unlocated = {0};
-    nmf_diagnostics_t diagnostics = {0};
-    nmf_behavior_t *b = nmf_behavior_check(items, &unlocated, &diagnostics);
+    nmf_diagnostics_t diagnostics = {.quiet = true};
+    nmf_behavior_t *b = nmf_behavior_check(items, NULL, &diagnostics);
     nmf_diagnostics_release(&diagnostics);
     if (!b)
         return;
@@ -151,24 +150,27 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
     for (size_t i = 0; status == NMF_OK && i < items.count; i++) {
         nmf_ast_item_t *v = items.data[i];
         nmf_buffer_t why = {0};
+        nmf_buffer_t *difference = report ? &why : NULL;
         if (v->kind == NMF_ITEM_NODE) {
             nmf_ast_type_name_t type = v->as.node.type;
             const char *name = type.count ? type.segments[type.count - 1].text.data : "";
-            if (!(v->as.node.prototype = nmf_build_library_agree_block(p, name, &why)))
+            if (!(v->as.node.prototype = nmf_build_library_agree_block(p, name, difference)))
                 status = nmf_core_error(report, NMF_UNSUPPORTED,
-                                        "E_FLOW_CAPABILITY: a behavior's graph needs '%.60s' as "
+                                        "E_FLOW_CAPABILITY: a behavior's graph needs '%s' as "
                                         "the synthesis libraries declare it: %s",
                                         name, said(&why));
         } else if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.type.name.text.data) {
             const char *name = v->as.port.type.name.text.data;
-            const nmf_extern_type_t *type = nmf_build_library_find_type(p, name, &why);
-            if (!type || !nmf_build_library_agree_type(p, type, &why))
+            const nmf_extern_type_t *type = nmf_build_library_find_type(p, name, difference);
+            if (!type || !nmf_build_library_agree_type(p, type, difference))
                 status = nmf_core_error(report, NMF_UNSUPPORTED,
-                                        "E_FLOW_CAPABILITY: a behavior's graph needs type '%.60s' "
+                                        "E_FLOW_CAPABILITY: a behavior's graph needs type '%s' "
                                         "as the synthesis libraries declare it: %s",
                                         name, said(&why));
             v->as.port.declared = type;
         }
+        if (status != NMF_OK)
+            nmf_diagnostic_locate(report, v->origin, v->span);
         free(why.data);
         nmf_ast_items_t children;
         if (status == NMF_OK && nmf_ast_item_children(v, &children))
@@ -283,7 +285,7 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
 {
     nmf_buffer_t why = {0};
     nmf_status_t status = lowered(prototypes, objects, protocol, b, targets, arena, out,
-                                  transition_limit, &why, report);
+                                  transition_limit, report ? &why : NULL, report);
     free(why.data);
     return status;
 }
@@ -371,28 +373,25 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                                   unsigned protocol, nmf_ast_items_t items, nmf_arena_t *arena,
+                                   unsigned protocol, nmf_ast_items_t items,
+                                   const nmf_source_t *source, nmf_arena_t *arena,
                                    nmf_ast_items_t *out, unsigned *transition_limit,
                                    nmf_diagnostic_t *report)
 {
-    if (uses_entities(items))
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers");
-
-    /* Declarations reach here without the text they were written in. */
-    const nmf_source_t unlocated = {0};
-    nmf_diagnostics_t diagnostics = {0};
-    nmf_diagnostic_t diagnostic = {0};
-    nmf_behavior_t *b = nmf_behavior_check(items, &unlocated, &diagnostics);
+    nmf_diagnostics_t diagnostics = {.quiet = !report};
+    nmf_behavior_t *b = nmf_behavior_check(items, source, &diagnostics);
     nmf_status_t status = NMF_OK;
-    if (!b || !nmf_behavior_check_conflicts(b, &unlocated, &diagnostics))
-        status = nmf_diagnostics_report(&diagnostics, &unlocated, &diagnostic);
+    if (!b || !nmf_behavior_check_conflicts(b, source, &diagnostics))
+        status = nmf_diagnostics_report(&diagnostics, source, report);
     nmf_diagnostics_release(&diagnostics);
     if (status != NMF_OK) {
         nmf_behavior_destroy(b);
-        if (report)
-            *report = diagnostic;
         return status;
+    }
+    if (uses_entities(items)) {
+        nmf_behavior_destroy(b);
+        return nmf_core_error(report, NMF_UNSUPPORTED,
+                              "E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers");
     }
     /* Per scope, the module first: the saved object a Wait Message targets. */
     uint32_t *targets = calloc(b->state_count + 1, sizeof(*targets));

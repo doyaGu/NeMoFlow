@@ -92,8 +92,7 @@ static nmf_status_t inspect(const nmf_behavior_t *behavior)
     if (status == NMF_OK && needs.supported) {
         char *graph = NULL;
         size_t size = 0;
-        nmf_diagnostic_t diagnostic;
-        status = nmf_native_graph(behavior, NULL, &graph, &size, &diagnostic);
+        status = nmf_native_graph(behavior, NULL, &graph, &size, NULL);
         if (status == NMF_OK)
             printf("  native graph at level %d: %zu bytes of source\n", (int)needs.level, size);
         nmf_free(graph);
@@ -126,14 +125,15 @@ int main(int argc, char **argv)
     /* The core resolves paths relative to a virtual source root. */
     const nmf_source_t source = {.path = "main.nmf", .text = text, .size = size};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(
         &source, 1, nmf_library_path_libraries(libraries), &program, &diagnostic);
     free(text);
     nmf_library_path_destroy(libraries);
     if (status != NMF_OK) {
-        fprintf(stderr, "%s:%zu:%zu: %s\n", argv[1], diagnostic.line, diagnostic.column,
-                diagnostic.detail[0] ? diagnostic.detail : nmf_status_name(status));
+        fprintf(stderr, "%s: %s\n", diagnostic.path ? diagnostic.path : argv[1],
+                diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
+        nmf_diagnostic_release(&diagnostic);
         return EXIT_FAILURE;
     }
 

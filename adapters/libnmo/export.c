@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "instances.h"
 #include "../../src/build/literal.h"
+#include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"
@@ -13,7 +14,6 @@
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "core/nmo_arena.h"
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -493,28 +493,27 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
     }
     return n;
 }
-nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
-                            const nmf_instances_t *instances, nmf_report_t *report)
+/* The complete exact source of the base, with verified instances written
+ * in place of their objects' records. */
+static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
+                                  const nmf_instances_t *instances, nmf_ast_t **out,
+                                  nmf_report_t *report)
 {
-    if (!workspace || !sha || strlen(sha) != 64) {
-        nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
-        return NULL;
-    }
+    *out = NULL;
+    if (!workspace || !sha || strlen(sha) != 64)
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
     for (size_t i = 0; i < 64; i++)
-        if (!isxdigit((unsigned char)sha[i])) {
-            nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
-            return NULL;
-        }
+        if (!nmf_ascii_hex(sha[i]))
+            return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
     nmo_document_t *document = nmo_workspace_get_document(workspace);
     nmo_object_repository_t *repo = nmo_document_get_repository(document);
     /* Match the edit transaction's materialized layout view. Failed layouts
        remain raw and are still represented exactly. */
-    if (nmf_prepare_interfaces(repo) != NMO_OK)
-        return NULL;
+    NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     nmo_script_model_t *model = NULL;
     nmo_status_t status = nmo_script_model_build(workspace, &model);
     if (status != NMO_OK)
-        return NULL;
+        return status;
     size_t root_count = 0;
     const nmo_object_id_t *root_ids = nmo_script_model_roots(model, &root_count);
     nmf_arena_t tree = {0};
@@ -666,7 +665,8 @@ nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
     ast->arena = tree;
-    return ast;
+    *out = ast;
+    return NMO_OK;
 fail:
     if (status == NMO_OK)
         status = NMO_ERR_NOMEM;
@@ -677,20 +677,19 @@ fail:
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
-    return NULL;
+    return status;
 }
 nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, char **out, size_t *size,
                                   nmf_report_t *report)
 {
+    nmf_report_release(report);
     if (!out)
         return NMO_ERR_INVALID_ARGUMENT;
     *out = NULL;
     if (size)
         *size = 0;
-    if (report)
-        memset(report, 0, sizeof(*report));
     /* The libraries named here, each imported under its name. */
     nmf_library_import_t *named = calloc(import_count + 1, sizeof(*named));
     if (!named)
@@ -703,11 +702,11 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
     free(named);
     if (found != NMO_OK)
         return found;
-    nmf_ast_t *tree = nmf_source_build(workspace, sha, &instances, report);
+    nmf_ast_t *tree = NULL;
+    nmo_status_t status = source_build(workspace, sha, &instances, &tree, report);
     nmf_instances_dispose(&instances);
-    if (!tree)
-        return nmo_last_error_code() != NMO_OK ? nmo_last_error_code() : NMO_ERR_NOT_SUPPORTED;
-    nmo_status_t status = nmf_source_print(tree, out, size);
+    if (status == NMO_OK)
+        status = nmf_source_print(tree, out, size);
     nmf_ast_destroy(tree);
     return status;
 }
@@ -996,9 +995,8 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
 {
     NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
     NMO_RETURN_IF_ERROR(missing_operation(input, instances, report));
-    nmf_ast_t *expected = nmf_source_build(workspace, sha, instances, report);
-    if (!expected)
-        return NMO_ERR_NOT_SUPPORTED;
+    nmf_ast_t *expected = NULL;
+    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, &expected, report));
     nmo_object_repository_t *repo =
         nmo_document_get_repository(nmo_workspace_get_document(workspace));
     comparison_t c = {0};
@@ -1063,12 +1061,9 @@ nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *sha, const
                               size_t size, const nmf_libraries_t *libraries,
                               nmf_report_t *report)
 {
-    if (report)
-        memset(report, 0, sizeof(*report));
-    nmf_ast_t *input = nmf_source_parse(source, size, report);
-    if (!input)
-        return nmo_last_error_code() == NMO_ERR_NOT_SUPPORTED ? NMO_ERR_NOT_SUPPORTED
-                                                              : NMO_ERR_INVALID_ARGUMENT;
+    nmf_report_release(report);
+    nmf_ast_t *input = NULL;
+    NMO_RETURN_IF_ERROR(nmf_source_parse(((nmf_source_t){NULL, source, size}), &input, report));
     nmf_plan_t plan = {0};
     nmf_instances_t instances = {0};
     nmo_status_t status =

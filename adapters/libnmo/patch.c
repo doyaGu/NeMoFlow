@@ -203,9 +203,8 @@ nmo_status_t nmf_managed_replay(nmo_context_t *ctx, const char *path, const char
                                  const char *output, const nmf_compile_options_t *options,
                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user)
 {
-    nmf_report_t local = {0};
-    nmf_report_t *r = report ? report : &local;
-    memset(r, 0, sizeof(*r));
+    nmf_report_release(report);
+    nmf_report_t *r = report;
     if (!ctx || !path || !base || (!output && (!options || !options->dry_run)))
         return NMO_ERR_INVALID_ARGUMENT;
     nmf_patch_t patch = {0};

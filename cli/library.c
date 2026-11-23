@@ -44,7 +44,8 @@ int nmf_cli_library(int argc, char **argv)
     nmf_diagnostic_t d = {0};
     nmf_status_t status = nmf_export_generate_directory(from, &libraries, &d);
     if (status != NMF_OK) {
-        fprintf(stderr, "Error: %s\n", d.detail);
+        fprintf(stderr, "Error: %s\n", d.detail ? d.detail : nmf_status_name(status));
+        nmf_diagnostic_release(&d);
         return status == NMF_SOURCE_UNAVAILABLE || status == NMF_INVALID_SOURCE ? NMF_CLI_IO
                                                                                  : NMF_CLI_USAGE;
     }

@@ -108,8 +108,10 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
 {
     nmf_graph_t *g = &n->graph;
     const nmf_behavior_t *b = n->b;
+    g->origin = b->source;
     for (size_t i = 0; i < b->reaction_count && !g->failed; i++) {
         const nmf_reaction_t *r = &b->reactions[i];
+        g->span = r->span;
         nmf_scope_storage_t *scope = &n->scopes[r->owner];
         const char *owner = scope_name(n, r->owner);
         if (r->trigger == NMF_TRIGGER_ALL) {
@@ -140,6 +142,7 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
             declare_wait(n, r, targets[r->owner]);
         }
     }
+    g->origin = NULL;
 }
 
 /* ---- Registrations of a scope ------------------------------------------ */
@@ -205,7 +208,7 @@ static nmf_pin_t close_activation(nmf_native_t *n, nmf_pin_t next)
 /* A handler or callback, then what follows it. An error in it is noted and
  * the batch goes on. A body that can ask for a transition gets a number the
  * shared transition chain returns to. */
-static nmf_pin_t react(nmf_native_t *n, unsigned owner, int entry, nmf_pin_t next)
+static nmf_pin_t run_body(nmf_native_t *n, unsigned owner, int entry, nmf_pin_t next)
 {
     nmf_exits_t exits = {.end = next, .failed = next};
     if (owner && nmf_native_transfers(n, entry)) {
@@ -220,6 +223,16 @@ static nmf_pin_t react(nmf_native_t *n, unsigned owner, int entry, nmf_pin_t nex
                               "previous_state", owner, transfer);
     }
     return nmf_native_routine(n, entry, exits);
+}
+
+static nmf_pin_t react(nmf_native_t *n, size_t index, nmf_pin_t next)
+{
+    const nmf_reaction_t *r = &n->b->reactions[index];
+    n->graph.origin = n->b->source;
+    n->graph.span = r->span;
+    nmf_pin_t first = run_body(n, r->owner, n->steps->reactions[index], next);
+    n->graph.origin = NULL;
+    return first;
 }
 
 /* Only a state that was current when the batch began takes part in it. */
@@ -296,7 +309,7 @@ static nmf_pin_t module_pulses(nmf_native_t *n, const char *const pending[], nmf
             if (r->owner || r->trigger != NMF_TRIGGER_PULSE || !(r->inputs >> input & 1u) ||
                 n->steps->reactions[i] == NMF_STEP_END)
                 continue;
-            next = branch(n, pending[input], "gate", react(n, 0, n->steps->reactions[i], next), next);
+            next = branch(n, pending[input], "gate", react(n, i, next), next);
         }
     return next;
 }
@@ -310,7 +323,7 @@ static nmf_pin_t state_pulses(nmf_native_t *n, const char *const pending[], nmf_
             const nmf_reaction_t *r = &b->reactions[i];
             if (!r->owner || r->trigger != NMF_TRIGGER_PULSE || !(r->inputs >> input & 1u))
                 continue;
-            nmf_pin_t run = react(n, r->owner, n->steps->reactions[i], next);
+            nmf_pin_t run = react(n, i, next);
             run = admitted(n, r->owner, run, next);
             next = branch(n, pending[input], "state_pulse", run, next);
         }
@@ -325,7 +338,7 @@ static nmf_pin_t union_handler(nmf_native_t *n, size_t index, const char *const 
     const nmf_reaction_t *r = &n->b->reactions[index];
     const char *node = nmf_graph_qualified(g, "$flow.any_handler.", scope_name(n, r->owner),
                                             r->name.data);
-    nmf_pin_t body = react(n, r->owner, n->steps->reactions[index], next);
+    nmf_pin_t body = react(n, index, next);
     nmf_pin_t matched = nmf_block_relay(g, node);
     nmf_graph_link(g, nmf_pin(node, "out", 0), body);
     nmf_pin_t test = next;
@@ -343,7 +356,7 @@ static nmf_pin_t join_handler(nmf_native_t *n, size_t index, const char *const p
                                nmf_pin_t next)
 {
     const nmf_reaction_t *r = &n->b->reactions[index];
-    nmf_pin_t complete = react(n, r->owner, n->steps->reactions[index], next);
+    nmf_pin_t complete = react(n, index, next);
     complete = nmf_native_clear_join(n, (unsigned)index, complete);
     for (size_t k = n->b->input_count; k-- > 0;)
         if (join_bit(n, index, k))
@@ -365,7 +378,7 @@ static nmf_pin_t message_handlers(nmf_native_t *n, unsigned owner, nmf_pin_t nex
     nmf_pin_t run = next;
     for (size_t i = b->reaction_count; i-- > 0;)
         if (b->reactions[i].trigger == NMF_TRIGGER_MESSAGE && b->reactions[i].owner == owner)
-            run = admitted(n, owner, react(n, owner, n->steps->reactions[i], run), run);
+            run = admitted(n, owner, react(n, i, run), run);
     run = nmf_native_wait(n, owner, true, run);
     run = admitted(n, owner, run, next);
     return branch(n, n->scopes[owner].message_pending, "message_received", run, next);
@@ -396,7 +409,7 @@ static nmf_pin_t state_frames(nmf_native_t *n, nmf_pin_t next)
         if (r->trigger != NMF_TRIGGER_FRAME || !r->owner)
             continue;
         const nmf_scope_storage_t *scope = &n->scopes[r->owner];
-        nmf_pin_t run = react(n, r->owner, n->steps->reactions[i], next);
+        nmf_pin_t run = react(n, i, next);
         run = set(n, scope->frame_seen, true, "state_frame_seen", r->owner, run);
         run = move(n, NMF_TYPE_INT, frame_tick(n), scope->frame_last, "state_frame_save", r->owner,
                    run);
@@ -447,7 +460,7 @@ static nmf_pin_t edge_handlers(nmf_native_t *n, nmf_pin_t next)
     for (size_t i = b->reaction_count; i-- > 0;)
         if (n->edges[i].ready) {
             unsigned owner = b->reactions[i].owner;
-            nmf_pin_t run = react(n, owner, n->steps->reactions[i], next);
+            nmf_pin_t run = react(n, i, next);
             run = admitted(n, owner, run, next);
             next = branch(n, n->edges[i].ready, "edge_dispatch", run, next);
         }
@@ -684,7 +697,7 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
     }
 
     /* The handlers, last to first. */
-    nmf_pin_t work = b->timer_count ? nmf_native_fire_timers(n, react, done) : done;
+    nmf_pin_t work = b->timer_count ? nmf_native_fire_timers(n, run_body, done) : done;
     const char *fresh = NULL;
     if (clocked) {
         fresh = nmf_graph_local(g, "$flow.clock.fresh", NMF_TYPE_BOOL, 0);
@@ -843,17 +856,27 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
     bool ok = prepare(&n);
     if (ok) {
         /* The graph's own ports; the siblings' are declared beside it. */
+        g->origin = b->source;
         for (size_t i = 0; i < b->input_count; i++)
-            if (!b->inputs[i].node.size)
+            if (!b->inputs[i].node.size) {
+                g->span = b->inputs[i].span;
                 nmf_graph_port(g, NMF_PORT_IN, b->inputs[i].name.data);
+            }
         for (size_t i = 0; i < b->output_count; i++)
-            if (!b->outputs[i].node.size)
+            if (!b->outputs[i].node.size) {
+                g->span = b->outputs[i].span;
                 nmf_graph_port(g, NMF_PORT_OUT, b->outputs[i].name.data);
+            }
+        g->origin = NULL;
         g->no = nmf_graph_local(g, "$flow.false", NMF_TYPE_BOOL, 0);
         g->yes = nmf_graph_local(g, "$flow.true", NMF_TYPE_BOOL, 1);
-        for (size_t i = 0; i < b->register_count; i++)
+        g->origin = b->source;
+        for (size_t i = 0; i < b->register_count; i++) {
+            g->span = b->registers[i].span;
             n.registers[i] = nmf_graph_local(g, b->registers[i].name.data, b->registers[i].type,
                                               b->registers[i].initial[0]);
+        }
+        g->origin = NULL;
         n.fault = nmf_graph_local(g, "$flow.fault", NMF_TYPE_BOOL, 0);
         declare_clock(&n);
         nmf_native_timer_storage(&n);
@@ -872,10 +895,7 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
 nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_targets,
                               char **out, size_t *size, nmf_diagnostic_t *diagnostic)
 {
-    nmf_diagnostic_t local = {0};
-    if (!diagnostic)
-        diagnostic = &local;
-    *diagnostic = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(diagnostic);
     if (size)
         *size = 0;
     if (!out || !b)
@@ -887,7 +907,7 @@ nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_t
         return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_NATIVE: allocation failed");
     if (!needs.supported)
         return nmf_core_error(diagnostic, NMF_UNSUPPORTED,
-                              "E_FLOW_CAPABILITY: behavior %.120s has no native graph",
+                              "E_FLOW_CAPABILITY: behavior %s has no native graph",
                               b->name ? b->name : "");
     uint32_t *owners = message_targets ? NULL : calloc(b->state_count + 1, sizeof(*owners));
     nmf_ast_t tree = {0};

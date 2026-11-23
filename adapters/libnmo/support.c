@@ -156,15 +156,68 @@ const nmf_capability_t *nmf_capability(const char *key)
             return &capabilities[i];
     return NULL;
 }
+static void reset_diagnostic(nmf_report_t *r)
+{
+    r->detail = r->path = NULL;
+    r->line = r->column = r->end_line = r->end_column = 0;
+}
+
+void nmf_report_clear_diagnostic(nmf_report_t *r)
+{
+    if (!r)
+        return;
+    nmf_free(r->detail);
+    nmf_free(r->path);
+    reset_diagnostic(r);
+}
+
+void nmf_report_release(nmf_report_t *r)
+{
+    if (r) {
+        nmf_report_clear_diagnostic(r);
+        *r = (nmf_report_t){0};
+    }
+}
+
+bool nmf_report_has_diagnostic(const nmf_report_t *r)
+{
+    return r && (r->detail || r->path || r->line);
+}
+
+void nmf_report_forward(nmf_report_t *to, nmf_report_t *from)
+{
+    if (!to || !nmf_report_has_diagnostic(from))
+        return;
+    nmf_report_clear_diagnostic(to);
+    to->detail = from->detail;
+    to->path = from->path;
+    to->line = from->line;
+    to->column = from->column;
+    to->end_line = from->end_line;
+    to->end_column = from->end_column;
+    reset_diagnostic(from);
+}
+
+void nmf_report_take(nmf_report_t *to, nmf_report_t *from)
+{
+    nmf_report_release(to);
+    *to = *from;
+    reset_diagnostic(from);
+}
+
 nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...)
 {
-    char message[256];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(message, sizeof(message), fmt, ap);
-    va_end(ap);
-    if (r)
-        snprintf(r->detail, sizeof(r->detail), "%s", message);
+    const char *message = nmo_error_string(code);
+    if (r) {
+        va_list ap;
+        va_start(ap, fmt);
+        char *detail = nmf_vformat(fmt, ap, NULL);
+        va_end(ap);
+        nmf_report_clear_diagnostic(r);
+        r->detail = detail;
+        if (detail)
+            message = detail;
+    }
     nmo_last_error_setf((nmo_error_code_t)code, NMO_SEVERITY_ERROR, __FILE__, __LINE__, "%s",
                         message);
     return code;

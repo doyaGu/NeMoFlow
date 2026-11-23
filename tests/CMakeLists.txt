@@ -18,7 +18,7 @@ endforeach()
 add_executable(test_nmf_syntax syntax_test.c)
 target_link_libraries(test_nmf_syntax PRIVATE nmf::core)
 target_compile_features(test_nmf_syntax PRIVATE c_std_17)
-foreach(suite IN ITEMS expressions values features search diagnostics)
+foreach(suite IN ITEMS expressions values features search diagnostics locale)
     add_test(NAME nmf_core_tree_${suite} COMMAND test_nmf_syntax ${suite})
 endforeach()
 

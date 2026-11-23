@@ -21,7 +21,8 @@ nmf_native_demand_t nmf_native_rtl_demand(const nmf_ast_t *);
  * it. `objects` are the saved objects a message may be addressed to; NULL
  * for none. `transition_limit` is set for a behavior with state machines. */
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *, const nmf_objects_t *objects,
-                                  unsigned protocol, nmf_ast_items_t items, nmf_arena_t *,
+                                  unsigned protocol, nmf_ast_items_t items, const nmf_source_t *,
+                                  nmf_arena_t *,
                                   nmf_ast_items_t *out, unsigned *transition_limit,
                                   nmf_diagnostic_t *);
 

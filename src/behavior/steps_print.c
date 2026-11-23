@@ -1,6 +1,7 @@
 /* The step form as text, for reading. Steps are numbered as they are stored;
  * a step is followed by the one printed below it unless it says otherwise. */
 #include "steps.h"
+#include "../model/number.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -26,11 +27,17 @@ static void operand(const nmf_steps_t *steps, const nmf_operand_t *o, nmf_buffer
         memcpy(f, o->words, sizeof(f));
         if (o->type == NMF_TYPE_BOOL)
             nmf_printf(out, "%s", o->words[0] ? "true" : "false");
-        else if (o->type == NMF_TYPE_TIME)
-            nmf_printf(out, "%.9gms", (double)f[0]);
-        else if (o->type == NMF_TYPE_VEC3)
-            nmf_printf(out, "vec3(%.9g, %.9g, %.9g)", (double)f[0], (double)f[1], (double)f[2]);
-        else
+        else if (o->type == NMF_TYPE_TIME || o->type == NMF_TYPE_VEC3) {
+            char text[96]; /* Room for three binary32 values with exponents. */
+            int n = o->type == NMF_TYPE_TIME
+                        ? nmf_snprintf_c(text, sizeof(text), "%.9gms", (double)f[0])
+                        : nmf_snprintf_c(text, sizeof(text), "vec3(%.9g, %.9g, %.9g)",
+                                          (double)f[0], (double)f[1], (double)f[2]);
+            if (n < 0 || (size_t)n >= sizeof(text))
+                out->failed = true;
+            else
+                nmf_append(out, text, (size_t)n);
+        } else
             nmf_printf(out, "%d", o->words[0]);
         break;
     }

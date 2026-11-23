@@ -13,28 +13,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct written {
+    const nmf_source_t *source;
+    nmf_span_t span;
+} written_t;
+
+static written_t written(const nmf_ast_item_t *v, written_t fallback)
+{
+    return v->origin ? (written_t){v->origin, v->span} : fallback;
+}
+
 /* What is being made, and where its declarations stand. */
 typedef struct declaring {
     nmf_structure_t *s;
     const nmf_objects_t *objects; /* NULL for none. */
     size_t order;                 /* The next role's place among all roles. */
+    nmf_status_t role_status;      /* Status of the last attempted role. */
     nmf_diagnostic_t *d;
+    written_t at;
 } declaring_t;
 
 static bool eq(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
 }
-static nmf_status_t fail(nmf_diagnostic_t *d, const char *text)
+static nmf_status_t located(const declaring_t *c, nmf_status_t status)
 {
-    return nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_STRUCTURE: %s", text);
-}
-/* What a failed role is reported as: its reason, or memory. */
-static nmf_status_t failed(const declaring_t *c)
-{
-    return c->d->detail[0] ? NMF_INVALID_SOURCE : NMF_OUT_OF_MEMORY;
+    if (status != NMF_OK && status != NMF_OUT_OF_MEMORY)
+        nmf_diagnostic_locate(c->d, c->at.source, c->at.span);
+    return status;
 }
 
+static nmf_build_site_t site(const declaring_t *c)
+{
+    return c->d ? nmf_structure_site(c->s, c->at.source, c->at.span) : (nmf_build_site_t){0};
+}
+
+static nmf_status_t fail(declaring_t *c, const char *text)
+{
+    return located(c, nmf_core_error(c->d, NMF_INVALID_SOURCE, "E_FLOW_STRUCTURE: %s", text));
+}
 /* ---- Reading declarations ---------------------------------------------- */
 
 static bool lane(const nmf_ast_item_t *v, nmf_port_kind_t kind)
@@ -120,13 +138,22 @@ static bool native_kind(nmf_role_kind_t k)
 static int role(declaring_t *c, const char *key, nmf_role_kind_t kind, const char *name, int parent,
                 int from, int to)
 {
-    return nmf_structure_role(c->s, key, kind, name, parent, from, to, &c->order, c->d);
+    int at;
+    c->role_status = located(c, nmf_structure_role(c->s, key, kind, name, parent, from, to,
+                                                   &c->order, &at, c->d));
+    if (at >= 0)
+        c->s->roles[at].site = site(c);
+    return at;
 }
 /* A role whose key is printed. */
 static int keyed(declaring_t *c, nmf_buffer_t *key, nmf_role_kind_t kind, const char *name,
                  int parent, int from, int to)
 {
-    int at = key->failed ? -1 : role(c, key->data, kind, name, parent, from, to);
+    int at = -1;
+    if (key->failed)
+        c->role_status = NMF_OUT_OF_MEMORY;
+    else
+        at = role(c, key->data, kind, name, parent, from, to);
     free(key->data);
     return at;
 }
@@ -275,19 +302,19 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
 {
     nmf_structure_t *s = c->s;
     if (from < 0 || to < 0 || from == to)
-        return fail(c->d, "unbound/ambiguous data endpoint");
+        return fail(c, "unbound/ambiguous data endpoint");
     const nmf_role_t *a = &s->roles[from], *b = &s->roles[to];
     if (!nmf_guid_equal(a->type, b->type)) {
         const nmf_catalog_t *catalog = &s->prototypes.catalog;
         if (b->kind != NMF_ROLE_TARGET || !catalog->compatible(catalog->user, a->type, b->type))
-            return fail(c->d, "data connection requires identical type GUIDs or a compatible "
-                              "object source for a target");
+            return fail(c, "data connection requires identical type GUIDs or a compatible "
+                           "object source for a target");
     }
     if (!(((b->kind == NMF_ROLE_PIN || b->kind == NMF_ROLE_TARGET) &&
            (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL ||
             a->kind == NMF_ROLE_SETTING)) ||
           (a->kind == NMF_ROLE_POUT && (b->kind == NMF_ROLE_LOCAL || b->kind == NMF_ROLE_POUT))))
-        return fail(c->d, "unsupported data source/destination direction");
+        return fail(c, "unsupported data source/destination direction");
     /* The locals of a lowered behavior are written from more than one place,
      * all of them made by lowering. */
     bool lowered = (a->kind == NMF_ROLE_LOCAL && a->parent == owner) ||
@@ -295,18 +322,18 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
     bool shared = s->roles[owner].native_rtl && b->parent == owner &&
                   b->kind == NMF_ROLE_LOCAL && lowered;
     if (b->source >= 0 && !shared)
-        return fail(c->d, "parameter has multiple producers or a value plus an explicit source");
+        return fail(c, "parameter has multiple producers or a value plus an explicit source");
     int at = from;
     for (size_t step = 0; step <= s->wire_count; step++) {
         if (at == to)
-            return fail(c->d, "cyclic parameter reference");
+            return fail(c, "cyclic parameter reference");
         at = s->roles[at].source;
         if (at < 0)
             break;
     }
     if (s->limits.wires && s->wire_count >= s->limits.wires)
-        return fail(c->d, "data wire limit exceeded");
-    return nmf_structure_wire(s, owner, from, to) ? NMF_OK : NMF_OUT_OF_MEMORY;
+        return fail(c, "data wire limit exceeded");
+    return nmf_structure_wire(s, owner, from, to, site(c)) ? NMF_OK : NMF_OUT_OF_MEMORY;
 }
 
 /* The type a declaration names: a declared type by its guid, which
@@ -321,8 +348,8 @@ static nmf_status_t typed(const declaring_t *c, const nmf_ast_item_t *v, nmf_gui
     }
     if (nmf_type_named(&c->s->prototypes.catalog, port_type(v), out))
         return NMF_OK;
-    return nmf_core_error(c->d, NMF_INVALID_SOURCE,
-                          "E_FLOW_NATIVE: unknown exact parameter type name");
+    return located(c, nmf_core_error(c->d, NMF_INVALID_SOURCE,
+                                     "E_FLOW_NATIVE: unknown exact parameter type name"));
 }
 /* The value of a parameter role, counted against what the structure may hold. */
 static nmf_status_t valued(declaring_t *c, int at, const nmf_ast_expr_t *value)
@@ -332,7 +359,7 @@ static nmf_status_t valued(declaring_t *c, int at, const nmf_ast_expr_t *value)
         nmf_value_encode(&s->prototypes.catalog, &s->roles[at], value, NULL, c->d);
     if (status == NMF_OK)
         s->storage += s->roles[at].byte_count;
-    return status;
+    return located(c, status);
 }
 
 /* A slot of `owner`; `reached` are the pins of it its owner's data links
@@ -344,7 +371,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     const nmf_ast_expr_t *value = v->as.port.value;
     bool native = native_kind(s->roles[owner].kind);
     if (!native && (!declared(v) || !declared(v)[0]))
-        return fail(c->d, "graph data declarations require a nonempty name");
+        return fail(c, "graph data declarations require a nonempty name");
     nmf_guid_t type;
     nmf_status_t status = typed(c, v, &type);
     if (status != NMF_OK)
@@ -355,7 +382,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
                            : lane(v, NMF_PORT_LOCAL) ? NMF_ROLE_LOCAL
                                                      : NMF_ROLE_SETTING;
     if (kind == NMF_ROLE_TARGET && !native)
-        return fail(c->d, "a graph's target is not built yet");
+        return fail(c, "a graph's target is not built yet");
     const char *name = declared(v), *tag = kind == NMF_ROLE_TARGET  ? "target"
                                            : kind == NMF_ROLE_PIN   ? "pin"
                                            : kind == NMF_ROLE_POUT  ? "pout"
@@ -372,13 +399,13 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
                    type.d1, type.d2);
     int at = keyed(c, &key, kind, name, owner, -1, -1);
     if (at < 0)
-        return NMF_INVALID_SOURCE;
+        return c->role_status;
     s->roles[at].type = type;
     const char *object_role = v->as.port.role.text.data;
     if (object_role) {
         if (!s->roles[owner].native_rtl || kind != NMF_ROLE_LOCAL ||
             s->protocol < NMF_NATIVE_FRAME_LEDGER || !nmf_guid_equal(type, NMF_GUID_WAVE_SOUND))
-            return fail(c->d, "invalid private clock binding");
+            return fail(c, "invalid private clock binding");
         for (int i = nmf_structure_named(s, owner, object_role); i >= 0;
              i = nmf_structure_named_next(s, i))
             if (s->roles[i].kind == NMF_ROLE_CLOCK_WAVE) {
@@ -386,7 +413,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
                 s->roles[at].object_value = true;
                 return NMF_OK;
             }
-        return fail(c->d, "unbound private clock object");
+        return fail(c, "unbound private clock object");
     }
     if (kind != NMF_ROLE_PIN && kind != NMF_ROLE_TARGET)
         return valued(c, at, value);
@@ -400,10 +427,9 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
         int holder = native ? s->roles[owner].parent : owner;
         nmf_buffer_t b = {0};
         nmf_printf(&b, "%s/value", s->roles[at].key);
-        int local = b.failed ? -1 : role(c, b.data, NMF_ROLE_LOCAL, b.data, holder, -1, -1);
-        free(b.data);
+        int local = keyed(c, &b, NMF_ROLE_LOCAL, b.data, holder, -1, -1);
         if (local < 0)
-            return NMF_INVALID_SOURCE;
+            return c->role_status;
         s->roles[local].type = type;
         status = valued(c, local, value);
         return status == NMF_OK ? wire(c, holder, local, at) : status;
@@ -423,8 +449,10 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
      * the catalog writes them with. */
     bool lowered = s->roles[at].synthesized;
     size_t targets = 0, ins = 0, outs = 0, pins = 0, pouts = 0, li = 0, si = 0, total = 0;
+    written_t node = c->at;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
+        c->at = written(v, node);
         bool pulse = port_type(v) == NULL;
         nmf_guid_t type;
         nmf_status_t status;
@@ -433,11 +461,11 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
             int cid = p->compatible_class ? p->compatible_class : NMF_CLASS_BEHAVIORAL_OBJECT;
             if (!(p->flags & NMF_BEHAVIOR_TARGETABLE) || targets++ || s->protocol < 5 ||
                 !catalog->class_type(catalog->user, cid, &expected))
-                return fail(c->d, "target slot requires a v5 targetable catalog signature");
+                return fail(c, "target slot requires a v5 targetable catalog signature");
             if ((status = typed(c, v, &type)) != NMF_OK)
                 return status;
             if (!nmf_guid_equal(type, expected))
-                return fail(c->d, "target parameter type differs from catalog compatible class");
+                return fail(c, "target parameter type differs from catalog compatible class");
             continue;
         }
         if (lane(v, NMF_PORT_IN) && pulse) {
@@ -457,14 +485,14 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                  total < p->local_count + p->setting_count) {
             bool setting = p->setting_order[total++];
             if (setting != lane(v, NMF_PORT_SETTING))
-                return fail(c->d, "native local/setting declaration order differs from catalog");
+                return fail(c, "native local/setting declaration order differs from catalog");
             if (setting && si < p->setting_count)
                 slot = &p->settings[si++];
             else if (!setting && li < p->local_count)
                 slot = &p->locals[li++];
         }
         if (!slot)
-            return fail(c->d, "exact native body differs from catalog parameter signature");
+            return fail(c, "exact native body differs from catalog parameter signature");
         if ((status = typed(c, v, &type)) != NMF_OK)
             return status;
         bool identity = nmf_guid_equal(p->guid, NMF_BLOCK_IDENTITY);
@@ -481,8 +509,9 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                           (identity || nmf_guid_equal(p->guid, NMF_BLOCK_MINI_CALCULATOR) ||
                            nmf_guid_equal(p->guid, NMF_BLOCK_TEST));
         if (!nmf_guid_equal(type, slot->type) && !typed_identity && !typed_switch && !typed_time)
-            return fail(c->d, "exact native parameter type differs from catalog");
+            return fail(c, "exact native parameter type differs from catalog");
     }
+    c->at = node;
     /* A Wait Message of a lowered behavior may leave its target to its owner. */
     bool implicit_wait_owner = s->protocol >= NMF_NATIVE_RECEPTION_LEDGER && lowered &&
                                nmf_guid_equal(p->guid, NMF_BLOCK_WAIT_MESSAGE);
@@ -492,7 +521,7 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                    pins == p->input_parameter_count && pouts == p->output_parameter_count &&
                    li == p->local_count && si == p->setting_count
                ? NMF_OK
-               : fail(c->d, "exact native body omits catalog ports or storage");
+               : fail(c, "exact native body omits catalog ports or storage");
 }
 
 /* ---- Parameter operations ----------------------------------------------- */
@@ -505,7 +534,7 @@ static int operation(declaring_t *c, int owner, const nmf_ast_item_t *v, const c
 {
     nmf_structure_t *s = c->s;
     if (!v->as.operation.declared) {
-        fail(c->d, "an operation without its declaration");
+        c->role_status = fail(c, "an operation without its declaration");
         return -1;
     }
     nmf_extern_operation_info_t info;
@@ -563,7 +592,7 @@ static int add_link(declaring_t *c, int parent, int from, int to)
 {
     const nmf_structure_t *s = c->s;
     if (from < 0 || to < 0) {
-        fail(c->d, "control endpoint is unbound, ambiguous or has the wrong direction");
+        c->role_status = fail(c, "control endpoint is unbound, ambiguous or has the wrong direction");
         return -1;
     }
     nmf_buffer_t b = {0};
@@ -592,7 +621,7 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
     nmf_structure_t *s = c->s;
     const nmf_catalog_t *catalog = &s->prototypes.catalog;
     if (s->protocol < NMF_NATIVE_RTL_LEDGER || s->roles[owner].kind != NMF_ROLE_GRAPH)
-        return fail(c->d, "native scalar RTL requires a native RTL graph ledger");
+        return fail(c, "native scalar RTL requires a native RTL graph ledger");
     nmf_type_info_t integer = {0}, boolean = {0};
     if (!catalog->type_info(catalog->user, NMF_GUID_INT, &integer) ||
         !catalog->type_info(catalog->user, NMF_GUID_BOOL, &boolean) || !plain_word(&integer) ||
@@ -603,8 +632,10 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
     nmf_arena_t arena = {0};
     nmf_ast_items_t lowered;
     unsigned transition_limit = 0;
-    nmf_status_t status = nmf_native_rtl_lower(&s->prototypes, c->objects, s->protocol, items,
-                                               &arena, &lowered, &transition_limit, c->d);
+    const nmf_source_t *source = nmf_ast_items_origin(items, c->at.source);
+    nmf_status_t status = located(c, nmf_native_rtl_lower(&s->prototypes, c->objects, s->protocol,
+                                                         items, source, &arena, &lowered,
+                                                         &transition_limit, c->d));
     if (status == NMF_OK) {
         if (transition_limit)
             s->roles[owner].transition_limit = transition_limit;
@@ -621,16 +652,18 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                             const linked_pins_t *reached, const linked_pins_t *inner)
 {
     nmf_structure_t *s = c->s;
+    written_t enclosing = c->at;
     /* Graphs, nodes and ports first; connections may name what comes later. */
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         if (v->kind == NMF_ITEM_CONNECT)
             continue;
+        c->at = written(v, enclosing);
         const char *name = declared(v);
         if (!name)
-            return fail(c->d, "unnamed structural declaration");
+            return fail(c, "unnamed structural declaration");
         if (!native_kind(s->roles[owner].kind) && nmf_structure_named(s, owner, name) >= 0)
-            return fail(c->d, "duplicate name in instantiated graph");
+            return fail(c, "duplicate name in instantiated graph");
         int at = -1;
         bool in = lane(v, NMF_PORT_IN), out = lane(v, NMF_PORT_OUT);
         if ((in || out) && !port_type(v)) {
@@ -652,7 +685,7 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
             if (status != NMF_OK)
                 return status;
             if (s->limits.storage && s->storage > s->limits.storage)
-                return fail(c->d, "region storage exceeds 16 MiB");
+                return fail(c, "region storage exceeds 16 MiB");
             continue;
         } else if (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_NODE) {
             bool node = v->kind == NMF_ITEM_NODE;
@@ -668,7 +701,7 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                 : by_guid              ? nmf_prototypes_lookup(&s->prototypes, v->as.node.guid)
                                        : nmf_prototypes_find(&s->prototypes, named);
             if (node && (!proto || (qualifier && !eq(qualifier, "virtools"))))
-                return fail(c->d, "unknown or ambiguous native prototype");
+                return fail(c, "unknown or ambiguous native prototype");
             bool nop = proto && nmf_guid_equal(proto->guid, NMF_BLOCK_NOP);
             if (proto && !nop) {
                 nmf_buffer_t b = {0};
@@ -697,19 +730,20 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                     return status;
             }
         } else
-            return fail(c->d, "unsupported graph statement after elaboration");
+            return fail(c, "unsupported graph statement after elaboration");
         if (at < 0)
-            return failed(c);
+            return c->role_status;
     }
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         if (v->kind != NMF_ITEM_CONNECT)
             continue;
+        c->at = written(v, enclosing);
         int a = endpoint(s, owner, v->as.connect.from, true),
             b = endpoint(s, owner, v->as.connect.to, false);
         if (a >= 0 && b >= 0) {
             if (add_link(c, owner, a, b) < 0)
-                return NMF_INVALID_SOURCE;
+                return c->role_status;
         } else {
             nmf_status_t status = wire(c, owner, data_endpoint(s, owner, v->as.connect.from),
                                        data_endpoint(s, owner, v->as.connect.to));
@@ -726,7 +760,7 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
                           const linked_pins_t *reached)
 {
     if (depth > 32)
-        return fail(c->d, "graph nesting limit exceeded");
+        return fail(c, "graph nesting limit exceeded");
     if (nmf_behavior_items(items))
         return behavior(c, owner, items, depth, reached);
     linked_pins_t inner;
@@ -756,27 +790,24 @@ static nmf_ast_items_t root_items(const nmf_ast_root_t *root)
     }
 }
 
-static declaring_t begun(nmf_structure_t *s, const nmf_objects_t *objects, nmf_diagnostic_t *d,
-                         nmf_diagnostic_t *local)
+static declaring_t begun(nmf_structure_t *s, const nmf_objects_t *objects, nmf_diagnostic_t *d)
 {
-    *local = (nmf_diagnostic_t){0};
-    if (d)
-        *d = *local;
+    nmf_diagnostic_release(d);
     nmf_structure_begin(s);
     s->root = s->in = s->out = s->incoming = s->outgoing = -1;
-    return (declaring_t){.s = s, .objects = objects, .d = d ? d : local};
+    return (declaring_t){.s = s, .objects = objects, .d = d};
 }
 
 nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root_t *script,
                                           nmf_diagnostic_t *d)
 {
-    nmf_diagnostic_t local;
     /* A script of its own has no saved objects to address messages to. */
-    declaring_t c = begun(s, NULL, d, &local);
+    declaring_t c = begun(s, NULL, d);
     s->standalone = true;
+    c.at = (written_t){script->origin, script->span};
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
     if (s->root < 0)
-        return NMF_OUT_OF_MEMORY;
+        return c.role_status;
     return graph(&c, s->root, root_items(script), 0, NULL);
 }
 
@@ -792,16 +823,19 @@ static bool boundary(const nmf_ast_expr_t *e, const char *graph_name, const char
 nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_t *objects,
                                           const nmf_ast_t *region, nmf_diagnostic_t *d)
 {
-    nmf_diagnostic_t local;
-    declaring_t c = begun(s, objects, d, &local);
+    declaring_t c = begun(s, objects, d);
     s->standalone = false;
     /* Three references, the removal of the link, the graph and the two
      * connections that take the link's place. */
     nmf_ast_items_t items =
         region->root_count == 1 ? root_items(region->roots[0]) : (nmf_ast_items_t){0};
+    if (region->root_count == 1)
+        c.at = (written_t){region->roots[0]->origin, region->roots[0]->span};
     if (region->root_count != 1 || items.count != 7 || items.data[4]->kind != NMF_ITEM_GRAPH)
-        return fail(c.d, "region must lower to an anchored graph unit");
+        return fail(&c, "region must lower to an anchored graph unit");
     const nmf_ast_item_t *g = items.data[4];
+    written_t enclosing = written(g, c.at);
+    c.at = enclosing;
     nmf_ast_items_t body = g->as.graph.items;
     const nmf_ast_item_t *node = body.count > 2 ? body.data[2] : NULL;
     const char *qualifier = NULL, *graph_name = g->as.graph.name.text.data;
@@ -809,30 +843,47 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
                        eq(prototype_name(node, &qualifier), "Nop");
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, graph_name, -1, -1, -1);
     if (s->root < 0)
-        return NMF_OUT_OF_MEMORY;
+        return c.role_status;
     nmf_status_t status = graph(&c, s->root, body, 0, NULL);
     if (status != NMF_OK)
         return status;
     for (int i = s->roles[s->root].first_child; i >= 0; i = s->roles[i].next_sibling) {
         if (s->roles[i].kind == NMF_ROLE_IN) {
-            if (s->in >= 0)
-                return fail(c.d, "bridge graph requires exactly one pulse input");
+            if (s->in >= 0) {
+                status = nmf_core_error(c.d, NMF_INVALID_SOURCE,
+                                        "E_FLOW_STRUCTURE: bridge graph requires exactly one pulse input");
+                nmf_structure_locate(s, c.d, s->roles[i].site);
+                return status;
+            }
             s->in = i;
         }
         if (s->roles[i].kind == NMF_ROLE_OUT) {
-            if (s->out >= 0)
-                return fail(c.d, "bridge graph requires exactly one pulse output");
+            if (s->out >= 0) {
+                status = nmf_core_error(c.d, NMF_INVALID_SOURCE,
+                                        "E_FLOW_STRUCTURE: bridge graph requires exactly one pulse output");
+                nmf_structure_locate(s, c.d, s->roles[i].site);
+                return status;
+            }
             s->out = i;
         }
     }
+    c.at = enclosing;
     if (s->in < 0 || s->out < 0)
-        return fail(c.d, "bridge graph requires one input and one output");
+        return fail(&c, "bridge graph requires one input and one output");
     const nmf_ast_item_t *entry = items.data[5], *exit = items.data[6];
-    if (entry->kind != NMF_ITEM_CONNECT || exit->kind != NMF_ITEM_CONNECT ||
-        !boundary(entry->as.connect.to, graph_name, "in", s->roles[s->in].name) ||
-        !boundary(exit->as.connect.from, graph_name, "out", s->roles[s->out].name))
-        return fail(c.d, "region boundary must select its unique pulse input/output");
+    c.at = written(entry, enclosing);
+    if (entry->kind != NMF_ITEM_CONNECT ||
+        !boundary(entry->as.connect.to, graph_name, "in", s->roles[s->in].name))
+        return fail(&c, "region boundary must select its unique pulse input/output");
+    if (exit->kind != NMF_ITEM_CONNECT ||
+        !boundary(exit->as.connect.from, graph_name, "out", s->roles[s->out].name)) {
+        c.at = written(exit, enclosing);
+        return fail(&c, "region boundary must select its unique pulse input/output");
+    }
     s->incoming = role(&c, "link.incoming", NMF_ROLE_LINK, NULL, -1, -1, s->in);
+    if (s->incoming < 0)
+        return c.role_status;
+    c.at = written(exit, enclosing);
     s->outgoing = role(&c, "link.outgoing", NMF_ROLE_LINK, NULL, -1, s->out, -1);
-    return s->incoming >= 0 && s->outgoing >= 0 ? NMF_OK : NMF_OUT_OF_MEMORY;
+    return c.role_status;
 }

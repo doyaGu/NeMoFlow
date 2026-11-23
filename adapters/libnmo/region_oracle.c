@@ -145,7 +145,7 @@ nmo_status_t nmf_ledger_outside(nmo_document_t *before, nmo_document_t *after,
     if (status == NMO_OK)
         status = nmf_snapshot_projection(after, map, b.order, b.objects, &y);
     if (status == NMO_OK)
-        status = nmf_libnmo_snapshot_compare(x, y, r);
+        status = nmf_snapshot_compare(x, y, r);
     nmf_libnmo_snapshot_destroy(x);
     nmf_libnmo_snapshot_destroy(y);
     restore(&b);

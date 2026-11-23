@@ -21,6 +21,8 @@ typedef struct nmf_graph {
     nmf_arena_t *arena;    /* Owns the declarations. */
     nmf_ast_items_t items; /* The declarations of the graph, in order. */
     nmf_ast_item_t spare;  /* Written to in place of a declaration that could not be allocated. */
+    const nmf_source_t *origin; /* The source of the current construct, if any. */
+    nmf_span_t span;
     const char *no, *yes;   /* The two bool literals every graph shares. */
     unsigned serial;        /* The last number given to a name or a node. */
     bool failed;            /* Memory ran out; the declarations are incomplete. */

@@ -219,6 +219,7 @@ bool nmf_behavior_items(nmf_ast_items_t items)
 
 typedef struct usage {
     nmf_ast_items_t behavior; /* The graph, for the nodes it calls. */
+    const nmf_ast_item_t *time_pin;
     bool effects, timed, time, subscriptions, edges, any, wall, entity, fsm;
 } usage_t;
 
@@ -343,7 +344,12 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            u->entity |= v->as.port.lane == NMF_PORT_IN && nmf_text_is(v->as.port.type.name.text, "time");
+            if (!v->as.port.pulse && v->as.port.lane == NMF_PORT_IN &&
+                nmf_text_is(v->as.port.type.name.text, "time")) {
+                if (!u->time_pin)
+                    u->time_pin = v;
+                u->entity = true;
+            }
             u->entity |= nmf_text_is(v->as.port.type.name.text, "vec3");
             scan_expr(u, v->as.port.value);
             break;
@@ -1501,8 +1507,15 @@ static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_
             out->trigger = NMF_TRIGGER_FRAME;
             return true;
         }
-        if (input < 0 || input == c->b->start || input == c->b->stop)
+        if (input < 0)
             return false;
+        if (input == c->b->start || input == c->b->stop) {
+            const char *phase = input == c->b->start ? "start" : "stop";
+            fail(c, event->span,
+                 "Input pulse '%s' is reserved by lifecycle; use 'lifecycle.%s' as the event",
+                 event->as.path.name.text.data, phase);
+            return true;
+        }
         out->trigger = NMF_TRIGGER_PULSE;
         out->inputs = UINT32_C(1) << input;
         return true;
@@ -1958,6 +1971,7 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
         return NULL;
     }
     b->start = b->stop = -1;
+    b->source = source;
     checker_t c = {
         .arena = &arena, .diagnostics = diagnostics, .source = source, .b = b, .items = items};
     nmf_span_t whole = items.count ? items.data[0]->span : (nmf_span_t){0};
@@ -1977,6 +1991,12 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
         b->stop = find_pulse(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.stop.text);
         if (b->start < 0 || b->stop < 0 || b->start == b->stop)
             fail(&c, lifecycle->span, "A lifecycle names two different input pulses as start and stop");
+    } else if (!c.failed && uses.time_pin) {
+        const nmf_ast_item_t *pin = uses.time_pin;
+        if (pin->origin)
+            c.source = pin->origin;
+        fail(&c, pin->as.port.type.name.span,
+             "A 'time' pin needs 'lifecycle(start: ..., stop: ...);'");
     } else if (!c.failed && (c.registers.count || uses.timed))
         fail(&c, whole, "A behavior with %s needs 'lifecycle(start: ..., stop: ...);'",
              uses.fsm             ? "a state machine"

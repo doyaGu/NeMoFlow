@@ -38,9 +38,7 @@ static void decl_dispose(declaration_t *d)
 static nmo_status_t decl_open(const char *text, size_t size, declaration_t *d, nmf_report_t *r)
 {
     memset(d, 0, sizeof(*d));
-    d->ast = nmf_source_parse(text, size, r);
-    if (!d->ast)
-        return NMO_ERR_INVALID_ARGUMENT;
+    NMO_RETURN_IF_ERROR(nmf_source_parse(((nmf_source_t){NULL, text, size}), &d->ast, r));
     if (d->ast->root_count == 1) {
         d->root = d->ast->roots[0];
         d->overlay = d->root->kind == NMF_ROOT_OVERLAY;
@@ -170,14 +168,16 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declarati
         }
     }
     nmo_document_t *doc = NULL;
-    if (status == NMO_OK)
+    if (status == NMO_OK) {
         status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
-    if (status == NMO_OK)
-        status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
-    if (status == NMO_OK)
-        status = nmf_libnmo_snapshot_compare(expected, actual, r);
-    if (status != NMO_OK && (!r->detail[0] || strstr(r->detail, "E_FLOW_ORACLE")))
-        map_error(r, "committed topology/native state does not match its original preimage");
+        if (status == NMO_OK)
+            status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
+        if (status == NMO_OK)
+            status = nmf_snapshot_compare(expected, actual, r);
+        if (status != NMO_OK)
+            nmf_error(r, status, "E_FLOW_MAP: committed topology/native state does not match its "
+                                 "original preimage");
+    }
     yyjson_mut_doc_free(canonical);
     nmf_libnmo_snapshot_destroy(expected);
     nmf_libnmo_snapshot_destroy(actual);
@@ -229,15 +229,16 @@ static nmo_status_t validate_stage(nmo_context_t *ctx, nmf_stage_t *s, nmf_repor
     nmf_report_t evidence = {0};
     if (status == NMO_OK)
         status = validate(ctx, &prepared, &d, &evidence);
-    if (status != NMO_OK && evidence.detail[0])
-        nmf_error(r, status, "%s", evidence.detail);
+    if (status != NMO_OK)
+        nmf_report_forward(r, &evidence);
+    nmf_report_release(&evidence);
     decl_dispose(&d);
     yyjson_doc_free(prepared.map);
     return status;
 }
-static void unchanged(nmf_report_t *r, const nmf_report_t *origin)
+static void unchanged(nmf_report_t *r, nmf_report_t *origin)
 {
-    *r = *origin;
+    nmf_report_take(r, origin);
     r->changed_objects = r->created_objects = r->deleted_objects = 0;
     if (!r->multi_region)
         r->objects += 9;
@@ -326,15 +327,15 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
-    memset(r, 0, sizeof(*r));
+    nmf_report_release(report);
     bool dry = options && options->dry_run;
     if (!ctx || !source_path || !base_path || !output_path)
         return nmf_error(
-            r, NMO_ERR_INVALID_ARGUMENT,
+            report, NMO_ERR_INVALID_ARGUMENT,
             "E_FLOW_CAPABILITY: managed compile requires source, base and output paths");
     if (!nmo_platform_durable_groups_supported())
         return nmf_error(
-            r, NMO_ERR_NOT_SUPPORTED,
+            report, NMO_ERR_NOT_SUPPORTED,
             "E_FLOW_CAPABILITY: durable managed groups require the certified POSIX adapter");
     nmf_group_t input = {0}, out = {0};
     nmf_group_locks_t locks = {0};
@@ -395,7 +396,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
     if (input.present) {
         status = validate(ctx, &input, &old, &prior);
         if (status != NMO_OK) {
-            *r = prior;
+            nmf_report_take(r, &prior);
             goto done;
         }
         if (current.omitted) {
@@ -415,7 +416,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
             status = nmf_compile_single(ctx, NULL, current.text, current.size, input.paths[0],
                                          NULL, &check, &candidate, NULL);
             if (status != NMO_OK) {
-                *r = candidate;
+                nmf_report_take(r, &candidate);
                 goto done;
             }
             if (candidate.changed_objects || candidate.created_objects ||
@@ -436,7 +437,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
             status = nmf_compile_single(ctx, NULL, current.text, current.size, input.paths[2],
                                          NULL, &check, &candidate, NULL);
             if (status != NMO_OK) {
-                *r = candidate;
+                nmf_report_take(r, &candidate);
                 goto done;
             }
             char a[65], b[65];
@@ -473,7 +474,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
         status = nmf_compile_single(ctx, NULL, current.text, current.size, input.logical, NULL,
                                      &check, &candidate, NULL);
         if (status != NMO_OK) {
-            *r = candidate;
+            nmf_report_take(r, &candidate);
             goto done;
         }
         if (!current.overlay || candidate.created_objects != 10 || candidate.deleted_objects != 1) {
@@ -482,7 +483,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
                 "E_FLOW_CAPABILITY: first managed generation requires one bridge.v1 overlay");
             goto done;
         }
-        *r = candidate;
+        nmf_report_take(r, &candidate);
     }
     if (input.present && options && options->require_schedule_preserved && !r->schedule_preserved) {
         status = nmf_error(r, NMO_ERR_VALIDATION_FAILED,
@@ -557,13 +558,15 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
                                                 !input.present && options &&
                                                 options->require_schedule_preserved};
         nmf_report_t produced = {0};
-        if (status == NMO_OK)
+        if (status == NMO_OK) {
             status = nmf_compile_single(ctx, NULL, emit->text, emit->size, stage.paths[2],
                                          stage.paths[0], &write, &produced, NULL);
-        if (status == NMO_OK && !same_roles(&candidate.region, &produced.region))
-            status = map_error(r, "save mapping changed after preflight");
-        if (status != NMO_OK && produced.detail[0])
-            *r = produced;
+            if (status != NMO_OK)
+                nmf_report_take(r, &produced);
+            else if (!same_roles(&candidate.region, &produced.region))
+                status = map_error(r, "save mapping changed after preflight");
+        }
+        nmf_report_release(&produced);
     }
     if (status == NMO_OK)
         status = nmf_artifact_point(hook, user, "graph.ready");
@@ -629,8 +632,11 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
     status = nmf_group_publish(&input, &out, &stage, base_sha, source_ir_sha, r);
 done:
     r->managed = true;
-    if (status != NMO_OK && !r->detail[0])
+    if (status != NMO_OK && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_MANAGED: %s", nmo_error_string(status));
+    nmf_report_release(&prior);
+    nmf_report_release(&candidate);
+    nmf_report_release(&local);
     nmf_stage_dispose(&stage);
     nmf_group_unlock(&locks);
     nmf_group_dispose(&input);
@@ -646,13 +652,14 @@ nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
+    nmf_report_release(report);
     if (!ctx || !path)
         return NMO_ERR_INVALID_ARGUMENT;
     if (!nmf_commit_present(path))
-        return nmf_sidecar_present(path) ? map_error(r, "sidecar has no committed manifest")
+        return nmf_sidecar_present(path) ? map_error(report, "sidecar has no committed manifest")
                                           : NMO_OK;
     if (!nmo_platform_durable_groups_supported())
-        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
+        return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: managed reader requires the certified POSIX adapter");
     nmf_group_t g = {0};
     declaration_t d = {0};
@@ -662,6 +669,7 @@ nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
                                : validate(ctx, &g, &d, r);
     decl_dispose(&d);
     nmf_group_dispose(&g);
+    nmf_report_release(&local);
     return status;
 }
 typedef struct recovery {
@@ -692,12 +700,12 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
-    memset(r, 0, sizeof(*r));
+    nmf_report_release(report);
     if (!ctx || !path)
         return NMO_ERR_INVALID_ARGUMENT;
     if (!nmo_platform_durable_groups_supported())
         return nmf_error(
-            r, NMO_ERR_NOT_SUPPORTED,
+            report, NMO_ERR_NOT_SUPPORTED,
             "E_FLOW_CAPABILITY: durable recovery requires the certified POSIX adapter");
     nmf_group_t g = {0};
     nmf_group_locks_t locks = {0};
@@ -713,7 +721,7 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
     status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, &evidence)
                            : validate(ctx, &g, &d, &evidence);
     if (status != NMO_OK) {
-        *r = evidence;
+        nmf_report_take(r, &evidence);
         goto done;
     }
     unchanged(r, &evidence);
@@ -723,12 +731,14 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
     recovery_t recovery = {.group = &g, .locks = &locks, .hook = hook, .user = user, .report = r};
     status = (nmo_status_t)nmf_repair_exports(&recovery, dry, verify_recovery_exports,
                                                repair_recovery_exports);
-    if (status != NMO_OK && r->committed_export_pending && !r->detail[0])
+    if (status != NMO_OK && r->committed_export_pending && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_EXPORT: committed_export_pending generation=%s",
                    g.generation);
 done:
-    if (status != NMO_OK && !r->detail[0])
+    if (status != NMO_OK && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_RECOVER: %s", nmo_error_string(status));
+    nmf_report_release(&evidence);
+    nmf_report_release(&local);
     decl_dispose(&d);
     nmf_group_unlock(&locks);
     nmf_group_dispose(&g);

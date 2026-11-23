@@ -612,7 +612,7 @@ nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_group_t *g,
     if (status == NMO_OK)
         status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
     if (status == NMO_OK)
-        status = nmf_libnmo_snapshot_compare(expected, actual, r);
+        status = nmf_snapshot_compare(expected, actual, r);
     if (status == NMO_OK) {
         r->objects = nmo_object_repository_get_count(nmo_document_get_repository(doc));
         keep_report(&c, r);
@@ -720,17 +720,16 @@ static bool map2(const nmf_group_t *g)
 bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const char *output_path)
 {
     nmf_group_t base = {0}, out = {0};
-    nmf_report_t r = {0};
     bool yes = false;
-    if (nmf_group_open(base_path, false, &base, &r) != NMO_OK ||
-        nmf_group_open(output_path, false, &out, &r) != NMO_OK)
+    if (nmf_group_open(base_path, false, &base, NULL) != NMO_OK ||
+        nmf_group_open(output_path, false, &out, NULL) != NMO_OK)
         yes = true;
     if (map2(&base) || map2(&out))
         yes = true;
     nmf_buffer_t source = {0};
     nmf_ast_t *ast = NULL;
     if (nmf_read(source_path, &source) == NMO_OK)
-        ast = nmf_source_parse(source.data, source.size, &r);
+        (void)nmf_ast_parse(source.data, source.size, &ast, NULL);
     if (ast && nmf_ast_needs_elaboration(ast))
         yes = true;
     if (ast && !yes) {
@@ -748,7 +747,9 @@ bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const c
         else if (base.present) {
             const char *old =
                 yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(base.map), "region_source"));
-            nmf_ast_t *prior = old ? nmf_source_parse(old, strlen(old), &r) : NULL;
+            nmf_ast_t *prior = NULL;
+            if (old)
+                (void)nmf_ast_parse(old, strlen(old), &prior, NULL);
             const nmf_ast_root_t *previous =
                 prior && prior->root_count && prior->roots[0]->kind == NMF_ROOT_OVERLAY
                     ? prior->roots[0]
@@ -790,15 +791,15 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
 {
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
-    memset(r, 0, sizeof(*r));
+    nmf_report_release(report);
     r->managed = r->multi_region = true;
     bool dry = options && options->dry_run;
     if (!ctx || !source_path || !base_path || !output_path)
         return NMO_ERR_INVALID_ARGUMENT;
     if (!nmo_platform_durable_groups_supported())
-        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
+        return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: managed catalog requires POSIX durability");
-    NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, r));
+    NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
     nmf_group_t input = {0}, out = {0};
     nmf_group_locks_t locks = {0};
     nmf_stage_t stage = {0};
@@ -896,10 +897,12 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
                                      input.present ? input.paths[0] : input.logical, NULL, &check,
                                      &raw, NULL);
         if (status != NMO_OK) {
-            *r = raw;
+            nmf_report_take(r, &raw);
             goto done;
         }
-        if (raw.changed_objects || raw.created_objects || raw.deleted_objects) {
+        bool changed = raw.changed_objects || raw.created_objects || raw.deleted_objects;
+        nmf_report_release(&raw);
+        if (changed) {
             status = fail(r, "complete edits outside region ownership are not enabled");
             goto done;
         }
@@ -1110,11 +1113,11 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         status = prepared.map ? nmf_ledger_validate(ctx, &prepared, libraries, &verification)
                               : NMO_ERR_INVALID_STATE;
     yyjson_doc_free(prepared.map);
-    if (status != NMO_OK) {
-        if (verification.detail[0])
-            nmf_error(r, status, "%s", verification.detail);
+    if (status != NMO_OK)
+        nmf_report_forward(r, &verification);
+    nmf_report_release(&verification);
+    if (status != NMO_OK)
         goto done;
-    }
     if (out.patch_requested) {
         yyjson_mut_doc *operations = request_operations(&request);
         status = operations ? nmf_patch_stage(&stage, &input, operations, new_state,
@@ -1130,8 +1133,9 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         status = nmf_group_publish(&input, &out, &stage, base_sha, new_state, r);
 done:
     r->managed = r->multi_region = true;
-    if (status != NMO_OK && !r->detail[0])
+    if (status != NMO_OK && !nmf_report_has_diagnostic(r))
         nmf_error(r, status, "E_FLOW_CATALOG: %s", nmo_error_string(status));
+    nmf_report_release(&local);
     nmo_workspace_destroy(workspace);
     nmo_document_destroy(doc);
     nmf_ledger_dispose(&catalog);

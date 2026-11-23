@@ -44,6 +44,8 @@ static nmf_ast_item_t *add(nmf_graph_t *g, nmf_ast_items_t *list, nmf_item_kind_
     if (!item)
         return &g->spare;
     item->kind = kind;
+    item->origin = g->origin;
+    item->span = g->span;
     list->data[list->count++] = item;
     return item;
 }

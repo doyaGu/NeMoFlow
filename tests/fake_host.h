@@ -102,7 +102,7 @@ static void fake_world_release(void)
 
 static void fake_world_failed(const char *what)
 {
-    fprintf(stderr, "the fake host: %s\n", what);
+    fprintf(stderr, "the fake host: %s\n", what ? what : "diagnostic unavailable");
     exit(EXIT_FAILURE);
 }
 

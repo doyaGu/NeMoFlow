@@ -145,18 +145,20 @@ static nmf_status_t check_default(const nmf_catalog_t *types, const char *block,
                                   const nmf_block_slot_t *s, nmf_guid_t guid, nmf_diagnostic_t *d)
 {
     nmf_arena_t arena = {0};
-    nmf_diagnostics_t diagnostics = {0};
+    nmf_diagnostics_t diagnostics = {.quiet = true};
     const nmf_ast_expr_t *literal =
         nmf_syntax_parse_expression(&arena, s->value, strlen(s->value), &diagnostics);
     nmf_diagnostics_release(&diagnostics);
     nmf_diagnostic_t inner = {0};
-    nmf_status_t status = literal        ? nmf_value_check(types, guid, literal, NULL, &inner)
-                          : arena.failed ? NMF_OUT_OF_MEMORY
-                                         : NMF_INVALID_SOURCE;
+    nmf_status_t status = literal ? nmf_value_check(types, guid, literal, NULL, d ? &inner : NULL)
+                          : arena.failed ? NMF_OUT_OF_MEMORY : NMF_INVALID_SOURCE;
     nmf_arena_release(&arena);
     if (status == NMF_INVALID_SOURCE)
-        nmf_core_error(d, status, "%.150s (the default of '%.40s' in block '%.40s')",
-                       literal ? inner.detail : "E_FLOW_NATIVE: not a literal", s->name, block);
+        nmf_core_error(d, status, "%s (the default of '%s' in block '%s')",
+                       inner.detail ? inner.detail : literal ? "E_FLOW_NATIVE: invalid value"
+                                                              : "E_FLOW_NATIVE: not a literal",
+                       s->name, block);
+    nmf_diagnostic_release(&inner);
     return status;
 }
 
@@ -169,15 +171,14 @@ static nmf_status_t class_of(const nmf_catalog_t *types, const char *block, cons
     nmf_guid_t canonical;
     if (!types->type_info(types->user, guid, &info) || !info.object_class)
         return nmf_core_error(d, NMF_INVALID_SOURCE,
-                              "E_FLOW_NATIVE: block '%.60s': %s '%.60s' does not refer to "
+                              "E_FLOW_NATIVE: block '%s': %s '%s' does not refer to "
                               "objects of a class",
                               block, what, name);
     if (!types->class_type(types->user, info.object_class, &canonical) ||
         !nmf_guid_equal(canonical, guid)) {
         const char *written = types->type_name(types->user, canonical);
         return nmf_core_error(d, NMF_INVALID_SOURCE,
-                              "E_FLOW_NATIVE: block '%.60s': %s '%.60s' is not the type of its "
-                              "class, '%.60s'",
+                              "E_FLOW_NATIVE: block '%s': %s '%s' is not the type of its class, '%s'",
                               block, what, name, written ? written : "(unnamed)");
     }
     *out = info.object_class;
@@ -193,8 +194,7 @@ static nmf_status_t typed(const nmf_catalog_t *types, const char *block, const c
         if (nmf_type_named(types, written, out))
             return NMF_OK;
         return nmf_core_error(d, NMF_INVALID_SOURCE,
-                              "E_FLOW_NATIVE: block '%.60s': the host has no parameter type "
-                              "'%.60s'",
+                              "E_FLOW_NATIVE: block '%s': the host has no parameter type '%s'",
                               block, written);
     }
     nmf_extern_type_info_t info;
@@ -202,12 +202,11 @@ static nmf_status_t typed(const nmf_catalog_t *types, const char *block, const c
     *out = info.guid;
     nmf_buffer_t why = {0};
     nmf_status_t status = NMF_OK;
-    if (!nmf_contract_type(types, declared, &why))
-        status = why.failed ? NMF_OUT_OF_MEMORY
-                            : nmf_core_error(d, NMF_INVALID_SOURCE,
-                                             "E_FLOW_NATIVE: block '%.60s': type '%.60s' is not "
-                                             "the host's type of its guid: %.120s",
-                                             block, info.name, why.data);
+    if (!nmf_contract_type(types, declared, d ? &why : NULL))
+        status = nmf_core_error(d, NMF_INVALID_SOURCE,
+                                "E_FLOW_NATIVE: block '%s': type '%s' is not "
+                                "the host's type of its guid%s%s",
+                                block, info.name, why.data ? ": " : "", why.data ? why.data : "");
     free(why.data);
     return status;
 }
@@ -255,8 +254,8 @@ static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_
                        nmf_guid_equal(expected, guid)
                    ? NMF_OK
                    : nmf_core_error(d, NMF_INVALID_SOURCE,
-                                    "E_FLOW_NATIVE: block '%.60s': the target's type is not the "
-                                    "one the host gives class '%.60s'",
+                                    "E_FLOW_NATIVE: block '%s': the target's type is not the "
+                                    "one the host gives class '%s'",
                                     name, cls);
     }
     nmf_status_t status = typed(types, name, cls, e->info.compatible_declared, &guid, d);
@@ -283,10 +282,7 @@ static nmf_status_t create(const void *blocks, size_t total,
                            const nmf_catalog_t *types, nmf_build_catalog_t **out,
                            nmf_diagnostic_t *d)
 {
-    nmf_diagnostic_t local = {0};
-    if (!d)
-        d = &local;
-    *d = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(d);
     if (out)
         *out = NULL;
     /* The types are asked for by every call before `lookup`. */
@@ -357,9 +353,11 @@ static nmf_status_t create(const void *blocks, size_t total,
     }
     if (status != NMF_OK) {
         nmf_build_catalog_destroy(c);
-        if (status == NMF_OUT_OF_MEMORY && !d->detail[0])
-            nmf_core_error(d, status, "E_FLOW_NATIVE: allocation failed");
-        d->status = status;
+        if (d) {
+            if (status == NMF_OUT_OF_MEMORY && d->status == NMF_OK)
+                nmf_core_error(d, status, "E_FLOW_NATIVE: allocation failed");
+            d->status = status;
+        }
         return status;
     }
     *out = c;

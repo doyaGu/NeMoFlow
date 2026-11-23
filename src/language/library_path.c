@@ -47,10 +47,7 @@ static nmf_status_t read_library(void *user, const char *name, const char **text
 nmf_status_t nmf_library_path_create(const char *const *directories, size_t count,
                                      nmf_library_path_t **out, nmf_diagnostic_t *diagnostic)
 {
-    nmf_diagnostic_t local = {0};
-    if (!diagnostic)
-        diagnostic = &local;
-    *diagnostic = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(diagnostic);
     if (out)
         *out = NULL;
     if (!out || (count && !directories))

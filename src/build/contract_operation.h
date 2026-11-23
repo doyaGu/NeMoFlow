@@ -8,7 +8,8 @@
  * the one it declares (§3.10.18): its name and the functions registered for
  * it, the same sets of types in any order (the original finds a function by
  * its types, not by when it was registered). False when the host has no
- * such operation or it differs, with the first difference written to `why`. */
+ * such operation or it differs, with the first difference written to `why`
+ * if non-NULL. */
 bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operation_t *operation,
                             nmf_buffer_t *why);
 

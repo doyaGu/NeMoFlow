@@ -53,7 +53,7 @@ static bool behaviors_collect(behavior_set_t *set, nmf_ast_items_t items, const 
         set->items = grown;
         set->capacity = capacity;
     }
-    nmf_behavior_t *model = nmf_behavior_check(items, source, diagnostics);
+    nmf_behavior_t *model = nmf_behavior_check(items, nmf_ast_items_origin(items, source), diagnostics);
     if (!model)
         return false;
     set->items[set->count].name = name;
@@ -69,7 +69,8 @@ static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
     nmf_diagnostic_t diagnostic = {0};
     nmf_diagnostics_t diagnostics = {0};
     memset(set, 0, sizeof(*set));
-    bool ok = nmf_core_parse_entry(&set->sources, text, size, test_libraries(), &diagnostic) == NMF_OK;
+    nmf_source_t source = {NULL, text, size};
+    bool ok = nmf_core_parse_entry(&set->sources, source, test_libraries(), &diagnostic) == NMF_OK;
     const nmf_source_t *entry = ok ? &set->sources.units[0].tree->source : NULL;
     if (ok)
         ok = (set->tree = nmf_elaborate(NULL, &set->sources, NULL, &diagnostics)) != NULL;
@@ -86,11 +87,11 @@ static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
     if (!ok) {
         if (diagnostics.count)
             nmf_diagnostics_report(&diagnostics, entry, &diagnostic);
-        char detail[sizeof(diagnostic.detail)];
-        memcpy(detail, diagnostic.detail, sizeof(detail));
         behaviors_close(set);
-        snprintf(set->error, sizeof(set->error), "%s", detail[0] ? detail : "out of memory");
+        snprintf(set->error, sizeof(set->error), "%s",
+                 diagnostic.detail ? diagnostic.detail : "diagnostic unavailable");
     }
+    nmf_diagnostic_release(&diagnostic);
     nmf_diagnostics_release(&diagnostics);
     return ok;
 }

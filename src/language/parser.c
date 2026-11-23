@@ -5,7 +5,8 @@
 #include "lexer.h"
 #include "literal.h"
 
-#include <ctype.h>
+#include "../model/ascii.h"
+#include "../model/number.h"
 #include <errno.h>
 #include <float.h>
 #include <math.h>
@@ -21,6 +22,7 @@ enum {
 };
 
 typedef struct parser {
+    const nmf_source_t *source; /* Stable source identity for AST spans. */
     nmf_lexer_t lex;
     nmf_arena_t *arena;
     nmf_diagnostics_t *diagnostics;
@@ -74,34 +76,57 @@ static void *allocate(parser_t *p, size_t size)
     return memory;
 }
 
-typedef struct shown {
-    char text[40];
-} shown_t;
-/* The current token as it appears in a message. */
-static shown_t found(const parser_t *p)
+/* The whole token as it appears in a message. Escape non-printable bytes
+ * without assuming the source uses the host locale's encoding. */
+static const char *describe_token(const parser_t *p, nmf_buffer_t *out)
 {
-    shown_t out;
-    if (p->lex.kind == NMF_TOKEN_END) {
-        snprintf(out.text, sizeof(out.text), "the end of the source");
-        return out;
-    }
+    if (p->lex.kind == NMF_TOKEN_END)
+        return "the end of the source";
     const char *s = p->lex.source.text + p->lex.span.begin;
-    size_t size = p->lex.span.end - p->lex.span.begin, n = 0;
-    out.text[n++] = '\'';
-    for (size_t i = 0; i < size && n < 28; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 32 || c > 126)
-            break;
-        out.text[n++] = (char)c;
+    size_t size = p->lex.span.end - p->lex.span.begin;
+    if (size == 1 && ((unsigned char)*s < 32 || (unsigned char)*s > 126))
+        nmf_printf(out, "byte 0x%02X", (unsigned char)*s);
+    else {
+        static const char hex[] = "0123456789ABCDEF";
+        nmf_append(out, "'", 1);
+        for (size_t i = 0; i < size && !out->failed; i++) {
+            unsigned char c = (unsigned char)s[i];
+            if (c >= 32 && c <= 126)
+                nmf_append(out, s + i, 1);
+            else {
+                const char escaped[] = {'\\', 'x', hex[c >> 4], hex[c & 15]};
+                nmf_append(out, escaped, sizeof(escaped));
+            }
+        }
+        nmf_append(out, "'", 1);
     }
-    if (n == 1 && size) {
-        snprintf(out.text, sizeof(out.text), "byte 0x%02X", (unsigned char)s[0]);
-        return out;
-    }
-    if (n - 1 < size)
-        n += (size_t)snprintf(out.text + n, sizeof(out.text) - n, "...");
-    snprintf(out.text + n, sizeof(out.text) - n, "'");
-    return out;
+    return out->failed ? "the current token" : out->data;
+}
+
+/* Format the found token last, optionally after the expected word. */
+static void token_error(parser_t *p, nmf_diagnostic_code_t code, const char *format,
+                        const char *expected)
+{
+    if (p->failed)
+        return;
+    p->failed = true;
+    nmf_buffer_t token = {0};
+    const char *found = p->diagnostics->quiet ? "" : describe_token(p, &token);
+    if (expected)
+        nmf_diagnostics_add(p->diagnostics, code, NULL, p->lex.span, format, expected, found);
+    else
+        nmf_diagnostics_add(p->diagnostics, code, NULL, p->lex.span, format, found);
+    nmf_free(token.data);
+}
+
+static void fail_found(parser_t *p, const char *format)
+{
+    token_error(p, NMF_DIAGNOSTIC_SYNTAX, format, NULL);
+}
+
+static void expected_word(parser_t *p, const char *word)
+{
+    token_error(p, NMF_DIAGNOSTIC_SYNTAX, "Expected '%s' but found %s", word);
 }
 static void advance(parser_t *p)
 {
@@ -123,9 +148,11 @@ static bool need(parser_t *p, int kind)
     if (take(p, kind))
         return true;
     if (kind == NMF_TOKEN_RANGE || kind == NMF_TOKEN_RANGE_INCLUSIVE)
-        fail(p, "Expected '%s' but found %s", kind == NMF_TOKEN_RANGE ? ".." : "..=", found(p).text);
-    else
-        fail(p, "Expected '%c' but found %s", kind, found(p).text);
+        expected_word(p, kind == NMF_TOKEN_RANGE ? ".." : "..=");
+    else {
+        const char punctuation[] = {(char)kind, 0};
+        expected_word(p, punctuation);
+    }
     return false;
 }
 static bool at_word(const parser_t *p, const char *word)
@@ -143,7 +170,7 @@ static bool need_word(parser_t *p, const char *text)
 {
     if (word(p, text))
         return true;
-    fail(p, "Expected '%s' but found %s", text, found(p).text);
+    expected_word(p, text);
     return false;
 }
 static const char *token_text(const parser_t *p)
@@ -220,11 +247,11 @@ static bool identifier(parser_t *p, nmf_ast_name_t *out)
     if (p->failed)
         return false;
     if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-        fail(p, "Expected a name but found %s", found(p).text);
+        fail_found(p, "Expected a name but found %s");
         return false;
     }
     if (nmf_reserved_word(token_text(p), token_size(p))) {
-        fail(p, "%s is a reserved word and cannot name a declaration", found(p).text);
+        fail_found(p, "%s is a reserved word and cannot name a declaration");
         return false;
     }
     *out = word_name(p);
@@ -235,7 +262,7 @@ static bool string(parser_t *p, nmf_ast_name_t *out)
     if (p->failed)
         return false;
     if (p->lex.kind != NMF_TOKEN_STRING) {
-        fail(p, "Expected a quoted string but found %s", found(p).text);
+        fail_found(p, "Expected a quoted string but found %s");
         return false;
     }
     nmf_ast_name_t name = {.quoted = true, .span = p->lex.span};
@@ -290,7 +317,7 @@ static bool binding_name(parser_t *p, nmf_ast_name_t *out)
 static bool integer(parser_t *p, uint64_t *out)
 {
     if (p->lex.kind != NMF_TOKEN_INTEGER) {
-        fail(p, "Expected an integer but found %s", found(p).text);
+        fail_found(p, "Expected an integer but found %s");
         return false;
     }
     const char *s = token_text(p);
@@ -306,8 +333,8 @@ static bool integer(parser_t *p, uint64_t *out)
     }
     uint64_t n = 0;
     for (; i < size && n <= UINT32_MAX; i++)
-        n = n * base + (isdigit((unsigned char)s[i]) ? (unsigned)(s[i] - '0')
-                                                     : (unsigned)(tolower((unsigned char)s[i]) - 'a') + 10);
+        n = n * base + (nmf_ascii_digit(s[i]) ? (unsigned)(s[i] - '0')
+                                              : (unsigned)(nmf_ascii_lower(s[i]) - 'a') + 10);
     if (n > UINT32_MAX) {
         fail(p, "Integer does not fit a 32-bit field");
         return false;
@@ -367,7 +394,7 @@ static nmf_ast_value_t *signed_number(parser_t *p)
             return NULL;
         char *end = NULL;
         errno = 0;
-        double amount = strtod(text, &end);
+        double amount = nmf_strtod_c(text, &end);
         bool valid = !errno && end != text && (!strcmp(end, "ms") || !strcmp(end, "s"));
         double ms = valid && *end == 's' ? amount * 1000.0 : amount;
         if (!valid || !isfinite(ms) || ms > FLT_MAX || (ms != 0.0 && (float)ms == 0.0f)) {
@@ -387,7 +414,7 @@ static nmf_ast_value_t *signed_number(parser_t *p)
         return NULL;
     char *end = NULL;
     errno = 0;
-    double x = strtod(text, &end);
+    double x = nmf_strtod_c(text, &end);
     if (errno || !end || *end || !isfinite(x)) {
         fail(p, "Invalid finite real literal");
         return NULL;
@@ -417,7 +444,7 @@ static nmf_ast_value_t *tagged_literal(parser_t *p, bool guid, size_t begin, siz
     const char *text = digits.text.data;
     bool valid = guid ? n == 17 && text[8] == '-' : n % 2 == 0;
     for (size_t i = 0; valid && i < n; i++)
-        valid = (guid && i == 8) || isxdigit((unsigned char)text[i]);
+        valid = (guid && i == 8) || nmf_ascii_hex(text[i]);
     if (!valid) {
         fail_at(p, digits.span, guid ? "A GUID literal is two groups of eight hexadecimal digits"
                                      : "A bytes literal is pairs of hexadecimal digits");
@@ -428,7 +455,7 @@ static nmf_ast_value_t *tagged_literal(parser_t *p, bool guid, size_t begin, siz
     if (!v)
         return NULL;
     for (size_t i = 0; i < n; i++)
-        lower[i] = (char)tolower((unsigned char)text[i]);
+        lower[i] = (char)nmf_ascii_lower(text[i]);
     v->as.text = (nmf_text_t){lower, n};
     return v;
 }
@@ -472,7 +499,7 @@ static nmf_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
         } else if (p->lex.kind == NMF_TOKEN_STRING)
             have = string(p, &key);
         else {
-            fail(p, "Expected a record key but found %s", found(p).text);
+            fail_found(p, "Expected a record key but found %s");
             break;
         }
         bool duplicate = false;
@@ -552,7 +579,7 @@ static nmf_ast_value_t *value(parser_t *p, unsigned depth)
         return array_value(p, depth, begin);
     if (take(p, '{'))
         return record_value(p, depth, begin);
-    fail(p, "Expected a literal value but found %s", found(p).text);
+    fail_found(p, "Expected a literal value but found %s");
     return NULL;
 }
 
@@ -641,7 +668,7 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name)
             need(p, ']');
         } else if (take(p, '.')) {
             if (p->lex.kind != NMF_TOKEN_IDENTIFIER && p->lex.kind != NMF_TOKEN_STRING) {
-                fail(p, "Expected a member name but found %s", found(p).text);
+                fail_found(p, "Expected a member name but found %s");
                 break;
             }
             nmf_ast_name_t member = {0};
@@ -693,9 +720,9 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         if (kind == '-') {
             /* A minus sign directly before a number belongs to the literal. */
             size_t q = p->lex.cursor;
-            while (q < p->lex.source.size && isspace((unsigned char)p->lex.source.text[q]))
+            while (q < p->lex.source.size && nmf_ascii_space(p->lex.source.text[q]))
                 q++;
-            if (q < p->lex.source.size && isdigit((unsigned char)p->lex.source.text[q]))
+            if (q < p->lex.source.size && nmf_ascii_digit(p->lex.source.text[q]))
                 return value_expr(p, value(p, 0));
         }
         advance(p);
@@ -737,7 +764,7 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         at_word(p, "bytes") || at_word(p, "guid"))
         return value_expr(p, value(p, 0));
     if (kind != NMF_TOKEN_IDENTIFIER && kind != NMF_TOKEN_STRING) {
-        fail(p, "Expected an expression but found %s", found(p).text);
+        fail_found(p, "Expected an expression but found %s");
         return NULL;
     }
     nmf_ast_name_t name = {0};
@@ -827,7 +854,7 @@ static bool type_segment(parser_t *p, nmf_ast_name_t *out)
         return true;
     }
     if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-        fail(p, "Expected a type name but found %s", found(p).text);
+        fail_found(p, "Expected a type name but found %s");
         return false;
     }
     *out = word_name(p);
@@ -926,7 +953,7 @@ static nmf_ast_range_t range(parser_t *p)
     nmf_ast_range_t r = {.start = selector(p, 0)};
     r.inclusive = p->lex.kind == NMF_TOKEN_RANGE_INCLUSIVE;
     if (!take(p, NMF_TOKEN_RANGE) && !take(p, NMF_TOKEN_RANGE_INCLUSIVE))
-        fail(p, "Expected '..' or '..=' but found %s", found(p).text);
+        fail_found(p, "Expected '..' or '..=' but found %s");
     r.end = selector(p, 0);
     if (word(p, "step"))
         r.step = selector(p, 0);
@@ -949,7 +976,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             if (word(p, "Err"))
                 s.as.if_let.err = true;
             else if (!word(p, "Ok"))
-                fail(p, "Expected Ok or Err but found %s", found(p).text);
+                fail_found(p, "Expected Ok or Err but found %s");
             need(p, '(');
             binding_name(p, &s.as.if_let.name);
             need(p, ')');
@@ -1229,11 +1256,11 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
     while (!p->failed && p->lex.kind != ')') {
         bool is_start = at_word(p, "start");
         if (!is_start && !at_word(p, "stop")) {
-            fail(p, "A lifecycle has the fields start and stop, not %s", found(p).text);
+            fail_found(p, "A lifecycle has the fields start and stop, not %s");
             return;
         }
         if (is_start ? start : stop) {
-            fail(p, "Duplicate lifecycle field %s", found(p).text);
+            fail_found(p, "Duplicate lifecycle field %s");
             return;
         }
         advance(p);
@@ -1257,6 +1284,35 @@ static bool next_word(const parser_t *p, const char *text)
     nmf_lexer_t ahead = p->lex;
     nmf_lexer_next(&ahead);
     return nmf_lexer_is(&ahead, text);
+}
+
+/* Find the declaration before validating its attributes. Malformed lists
+ * are left to the attribute parser. */
+static bool attributes_on_item(const parser_t *p, nmf_span_t *span)
+{
+    nmf_lexer_t ahead = p->lex;
+    span->begin = ahead.span.begin;
+    nmf_lexer_next(&ahead);
+    if (ahead.kind != '[')
+        return false;
+    size_t depth = 1;
+    do {
+        nmf_lexer_next(&ahead);
+        if (ahead.error || ahead.kind == NMF_TOKEN_END)
+            return false;
+        if (ahead.kind == '[')
+            depth++;
+        else if (ahead.kind == ']')
+            depth--;
+    } while (depth);
+    span->end = ahead.span.end;
+    nmf_lexer_next(&ahead);
+    if (nmf_lexer_is(&ahead, "extern")) {
+        nmf_lexer_next(&ahead);
+        if (nmf_lexer_is(&ahead, "type") || nmf_lexer_is(&ahead, "operation"))
+            return false;
+    }
+    return !nmf_lexer_is(&ahead, "block");
 }
 
 /* A list that declares only slots, as `what` says. */
@@ -1306,6 +1362,12 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                    (at_word(p, "extern") && (next_word(p, "block") || next_word(p, "type") ||
                                               next_word(p, "operation")))) {
             /* A block, a type or an operation declared in place. */
+            nmf_span_t annotation;
+            if (p->lex.kind == '@' && attributes_on_item(p, &annotation)) {
+                fail_at(p, annotation, "Attributes on items are not supported; only block, "
+                                       "type or operation declarations can have them here");
+                break;
+            }
             nmf_ast_root_t *definition = allocate(p, sizeof(*definition));
             if (!definition || !definition_in_place(p, definition, depth + 1))
                 break;
@@ -1368,8 +1430,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             if (p->failed)
                 break;
             if (!ref_object(p)) {
-                fail(p, "Expected node, graph, link, parameter or object but found %s",
-                     found(p).text);
+                fail_found(p, "Expected node, graph, link, parameter or object but found %s");
                 break;
             }
             item.as.ref.object = word_name(p);
@@ -1419,7 +1480,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                     break;
                 }
                 if (p->lex.kind != '{') {
-                    fail(p, "Expected ';' or a body but found %s", found(p).text);
+                    fail_found(p, "Expected ';' or a body but found %s");
                     break;
                 }
                 /* A body is the node's exact slots. */
@@ -1461,15 +1522,17 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             /* Words the language reserves for declarations it does not have yet. */
             if (p->lex.kind == NMF_TOKEN_IDENTIFIER &&
                 nmf_reserved_word(token_text(p), token_size(p)))
-                unsupported(p, "%s declarations are not enabled here", found(p).text);
+                token_error(p, NMF_DIAGNOSTIC_CAPABILITY, "%s declarations are not enabled here",
+                            NULL);
             else
-                fail(p, "Expected a declaration but found %s", found(p).text);
+                fail_found(p, "Expected a declaration but found %s");
             break;
         }
         nmf_ast_item_t *out = allocate(p, sizeof(*out));
         if (out) {
             *out = item;
             out->span = span_from(p, begin);
+            out->origin = p->source;
             PUSH(p, list, out);
         }
     }
@@ -1528,7 +1591,7 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root)
         root->attributes = list.items;
         root->attribute_count = list.count;
         if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-            fail(p, "Expected an attribute name but found %s", found(p).text);
+            fail_found(p, "Expected an attribute name but found %s");
             break;
         }
         a.name = word_name(p);
@@ -1630,6 +1693,7 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
             } else
                 connection(p, record.item);
             record.item->span = span_from(p, begin);
+            record.item->origin = p->source;
             if (p->failed)
                 return false;
             for (size_t i = 0; operation && i < list.count; i++)
@@ -1655,15 +1719,14 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
             continue;
         }
         if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-            fail(p, "Expected a raw record kind but found %s", found(p).text);
+            fail_found(p, "Expected a raw record kind but found %s");
             return false;
         }
         bool self = at_word(p, "self");
         bool known = self || at_word(p, "behavior") || at_word(p, "io") ||
                      at_word(p, "parameter") || at_word(p, "operation") || at_word(p, "link");
         if (!known) {
-            fail(p, "Expected self, behavior, io, parameter, operation or link but found %s",
-                 found(p).text);
+            fail_found(p, "Expected self, behavior, io, parameter, operation or link but found %s");
             return false;
         }
         record.object = word_name(p);
@@ -1679,7 +1742,7 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
                         record.symbol.text.size))
                 fail_at(p, record.symbol.span, "Duplicate raw record '%s'", record.symbol.text.data);
         if (p->lex.kind != '{') {
-            fail(p, "Expected a record but found %s", found(p).text);
+            fail_found(p, "Expected a record but found %s");
             return false;
         }
         record.data = value(p, 0);
@@ -1720,7 +1783,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
             return false;
         }
         for (size_t i = 0; i < 64; i++)
-            if (!isxdigit((unsigned char)hash->as.text.data[i]))
+            if (!nmf_ascii_hex(hash->as.text.data[i]))
                 fail_at(p, hash->span, "base_sha256 must be hexadecimal");
     }
     if (p->failed)
@@ -1886,6 +1949,7 @@ static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth
         return false;
     }
     out->span = span_from(p, start);
+    out->origin = p->source;
     return ok;
 }
 
@@ -1959,7 +2023,7 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
         return false;
     }
-    fail(p, "Expected a declaration but found %s", found(p).text);
+    fail_found(p, "Expected a declaration but found %s");
     return false;
 }
 
@@ -1968,14 +2032,16 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
     nmf_arena_t arena = {0};
     nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
     nmf_text_t text = nmf_arena_text(&arena, source.text, source.size);
-    if (!ast || !text.data) {
+    const char *path = source.path ? nmf_arena_text(&arena, source.path, strlen(source.path)).data
+                                   : NULL;
+    if (!ast || !text.data || (source.path && !path)) {
         nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0}, "Out of memory");
         nmf_arena_release(&arena);
         return NULL;
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
-    ast->source = (nmf_source_t){source.path, text.data, text.size};
-    parser_t p = {.arena = &arena, .diagnostics = diagnostics};
+    ast->source = (nmf_source_t){path, text.data, text.size};
+    parser_t p = {.source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
     nmf_lexer_start(&p.lex, ast->source);
     if (p.lex.error)
         fail(&p, p.lex.error);
@@ -1989,6 +2055,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         if (!declaration || !root(&p, declaration))
             break;
         declaration->span = span_from(&p, begin);
+        declaration->origin = p.source;
         PUSH(&p, roots, declaration);
     }
     if (!p.failed && !roots.count)
@@ -2016,7 +2083,7 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
         fail(&p, p.lex.error);
     const nmf_ast_expr_t *e = p.failed ? NULL : selector(&p, 0);
     if (!p.failed && p.lex.kind != NMF_TOKEN_END)
-        fail(&p, "Expected the end of the expression but found %s", found(&p).text);
+        fail_found(&p, "Expected the end of the expression but found %s");
     if (!p.failed && arena->failed)
         nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
                             "Out of memory");

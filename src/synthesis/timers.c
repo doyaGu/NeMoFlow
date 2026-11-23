@@ -190,10 +190,12 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
                                    nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
+    n->graph.origin = b->source;
     for (size_t i = b->timer_count; i-- > 0;) {
         const nmf_timer_slot_t *timer = &b->timers[i];
         const nmf_timer_storage_t *storage = &n->timers[i];
         unsigned slot = (unsigned)i;
+        n->graph.span = timer->span;
         nmf_pin_t fire = run(n, timer->owner, n->steps->timers[i], next);
         for (size_t k = timer->capture_count; k-- > 0;) {
             unsigned cell = timer->captures[k];
@@ -209,9 +211,11 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
      * a callback registers waits for a later access. */
     for (size_t i = b->timer_count; i-- > 0;) {
         const nmf_timer_storage_t *storage = &n->timers[i];
+        n->graph.span = b->timers[i].span;
         next = move(n, NMF_TYPE_BOOL, storage->ready ? storage->ready : storage->pending,
                     storage->eligible, "timer_freeze", (unsigned)i, next);
     }
+    n->graph.origin = NULL;
     return next;
 }
 

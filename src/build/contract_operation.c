@@ -55,43 +55,53 @@ bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operatio
     nmf_extern_operation_describe(operation, &mine);
     size_t count = 0;
     const char *name = nmf_catalog_operation(host, mine.guid, &count);
-    if (!name)
+    if (!name) {
         nmf_printf(why, "the host has no operation of guid %08X-%08X", mine.guid.d1, mine.guid.d2);
-    else if (strcmp(name, mine.name))
-        nmf_printf(why, "its name: declared '%s', the host's is '%s'", mine.name, name);
-    if (why->size || why->failed)
         return false;
+    }
+    if (strcmp(name, mine.name)) {
+        nmf_printf(why, "its name: declared '%s', the host's is '%s'", mine.name, name);
+        return false;
+    }
     /* The host's functions by their types, then each declared one among them. */
     nmf_operation_function_t *theirs = calloc(count ? count : 1, sizeof(*theirs));
     nmf_set_t listed = {.same = same_function};
     if (!theirs) {
-        why->failed = true;
+        nmf_printf(why, "allocation failed while checking functions");
         return false;
     }
     size_t kept = 0;
-    for (size_t i = 0; i < count && !why->size; i++) {
+    bool same = true;
+    for (size_t i = 0; i < count; i++) {
         if (!nmf_catalog_operation_function(host, mine.guid, i, &theirs[kept])) {
             nmf_printf(why, "the host does not list its function %zu", i);
+            same = false;
             break;
         }
         const void *there = nmf_set_add(&listed, hash_function(&theirs[kept]), &theirs[kept]);
-        if (!there)
-            why->failed = true;
-        else if (there == &theirs[kept])
+        if (!there) {
+            nmf_printf(why, "allocation failed while checking functions");
+            same = false;
+            break;
+        }
+        if (there == &theirs[kept])
             kept++;
     }
-    if (!why->size && !why->failed && kept != mine.functions)
+    if (same && kept != mine.functions) {
         nmf_printf(why, "its functions: %zu declared, the host's has %zu", mine.functions, kept);
-    for (size_t i = 0; i < mine.functions && !why->size && !why->failed; i++) {
+        same = false;
+    }
+    for (size_t i = 0; same && i < mine.functions; i++) {
         nmf_operation_function_t f;
         nmf_extern_operation_function(operation, i, &f);
         if (!nmf_set_find(&listed, hash_function(&f), &f)) {
             nmf_printf(why, "the function ");
             function_words(why, host, &f, none);
             nmf_printf(why, ": the host has none of those types");
+            same = false;
         }
     }
     nmf_set_release(&listed);
     free(theirs);
-    return !why->size && !why->failed;
+    return same;
 }

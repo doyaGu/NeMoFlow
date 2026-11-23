@@ -19,12 +19,13 @@ static void rejects_syntax(const char *text, const char *message)
 {
     char *out = NULL;
     size_t size = 0;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_ast_format(text, strlen(text), &out, &size, &diagnostic);
-    if (status != NMF_INVALID_SOURCE || !strstr(diagnostic.detail, message))
-        fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
     REQUIRE(status == NMF_INVALID_SOURCE && !out && size == 0);
-    REQUIRE(strstr(diagnostic.detail, message));
+    REQUIRE(diagnostic.detail && strstr(diagnostic.detail, message));
+    nmf_diagnostic_release(&diagnostic);
+    REQUIRE(nmf_ast_format(text, strlen(text), &out, &size, NULL) == status);
+    REQUIRE(!out && size == 0);
 }
 
 static void parses_and_formats(void)
@@ -32,7 +33,7 @@ static void parses_and_formats(void)
     const char source[] = "script Plain on none { in Run; out Done; }";
     char *first = NULL, *second = NULL;
     size_t first_size = 0, second_size = 0;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &first, &first_size, &diagnostic)
             == NMF_OK);
     REQUIRE(nmf_ast_format(first, first_size, &second, &second_size, NULL) == NMF_OK);
@@ -44,7 +45,8 @@ static void parses_and_formats(void)
     REQUIRE(nmf_ast_format(broken, sizeof(broken) - 1, &first, &first_size, &diagnostic)
             == NMF_INVALID_SOURCE);
     REQUIRE(!first && first_size == 0 && diagnostic.line == 2 && diagnostic.column == 1);
-    REQUIRE(strstr(diagnostic.detail, "E_FLOW_SYNTAX 2:1: Unterminated comment"));
+    REQUIRE(diagnostic.detail && strstr(diagnostic.detail, "E_FLOW_SYNTAX 2:1: Unterminated comment"));
+    REQUIRE(diagnostic.end_line == 2 && diagnostic.end_column == 1 && !diagnostic.path);
 
     const char overlay[] =
         "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
@@ -52,6 +54,8 @@ static void parses_and_formats(void)
         " graph bridge { node relay: Nop { in Activate; } } }";
     REQUIRE(nmf_ast_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
             == NMF_OK);
+    REQUIRE(!diagnostic.detail && !diagnostic.path && diagnostic.status == NMF_OK &&
+            !diagnostic.line && !diagnostic.column && !diagnostic.end_line && !diagnostic.end_column);
     REQUIRE(strstr(first, "ref src: node<Nop> = path(\"Source\");"));
     REQUIRE(strstr(first, "ref dst: graph = path(\"Target\");"));
     REQUIRE(strstr(first, "node relay: Nop {"));
@@ -94,6 +98,16 @@ static void parses_and_formats(void)
     rejects_syntax("script Plain on none { in self; }", "'self' is a reserved word");
     rejects_syntax("script Plain on none { in Run }", "Expected ';' but found '}'");
     rejects_syntax("script Plain none { }", "Expected 'on' but found 'none'");
+
+    const char disabled[] = "script Plain on none { wire w; }";
+    nmf_ast_t *tree = NULL;
+    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, &diagnostic) == NMF_UNSUPPORTED);
+    REQUIRE(!tree && diagnostic.status == NMF_UNSUPPORTED);
+    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, NULL) == NMF_UNSUPPORTED);
+    REQUIRE(!tree);
+    nmf_diagnostic_release(&diagnostic);
+    nmf_diagnostic_release(&diagnostic);
+    nmf_diagnostic_release(NULL);
 }
 
 static void expands_imported_templates(void)
@@ -120,10 +134,10 @@ static void expands_imported_templates(void)
         SOURCE("example/worker parts.nmf", worker),
     };
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(sources, 3, test_libraries(), &program, &diagnostic);
     if (status != NMF_OK)
-        fprintf(stderr, "%s\n", diagnostic.detail);
+        fprintf(stderr, "%s\n", diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
     REQUIRE(status == NMF_OK && program);
     /* The owned IR and syntax must outlive the input buffers. */
     memset(entry, 0, sizeof(entry));
@@ -161,10 +175,9 @@ static char *trace_of(const char *text, size_t behavior, const char *output, con
 {
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
-    REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic) == NMF_OK);
+    REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, NULL) == NMF_OK);
     const nmf_behavior_t *b = nmf_program_behavior(program, behavior);
     REQUIRE(b && nmf_world_create(b, &world) == NMF_OK &&
             nmf_interpreter_create(b, world, &in) == NMF_OK);
@@ -239,12 +252,16 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
 {
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
-    if (status != expected || !strstr(diagnostic.detail, message))
-        fprintf(stderr, "status %d, diagnostic %s\n", (int)status, diagnostic.detail);
+    if (status != expected || !diagnostic.detail || !strstr(diagnostic.detail, message))
+        fprintf(stderr, "status %d, diagnostic %s\n", (int)status,
+                diagnostic.detail ? diagnostic.detail : "unavailable");
     REQUIRE(status == expected && diagnostic.status == status && !program);
-    REQUIRE(strstr(diagnostic.detail, message));
+    REQUIRE(diagnostic.detail && strstr(diagnostic.detail, message));
+    nmf_diagnostic_release(&diagnostic);
+    REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, NULL) == status);
+    REQUIRE(!program);
 }
 
 static void checks_types_and_bounds(void)
@@ -280,10 +297,10 @@ static void accepts(const char *text)
 {
     const nmf_source_t sources[] = {{"main.nmf", text, strlen(text)}};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
+    nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
     if (status != NMF_OK)
-        fprintf(stderr, "%s\n", diagnostic.detail);
+        fprintf(stderr, "%s\n", diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
     REQUIRE(status == NMF_OK && program);
     nmf_program_destroy(program);
 }
@@ -419,11 +436,8 @@ static void checks_effects(void)
         "}";
     const nmf_source_t sources[] = {SOURCE("main.nmf", valid)};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t diagnostic;
-    nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
-    if (status != NMF_OK)
-        fprintf(stderr, "%s\n", diagnostic.detail);
-    REQUIRE(status == NMF_OK && nmf_program_behavior_count(program) == 1);
+    REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, NULL) == NMF_OK &&
+            nmf_program_behavior_count(program) == 1);
     nmf_program_destroy(program);
 }
 

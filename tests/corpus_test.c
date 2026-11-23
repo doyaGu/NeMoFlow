@@ -58,7 +58,7 @@ static void outcome(nmf_buffer_t *out, nmf_status_t status, const nmf_diagnostic
         nmf_printf(out, "status=0\n");
     else
         nmf_printf(out, "status=%d line=%zu column=%zu detail=%s\n", (int)status, d->line,
-                    d->column, d->detail);
+                    d->column, d->detail ? d->detail : "");
 }
 
 /* Run a behavior through the same accesses every time: start, each input
@@ -167,6 +167,7 @@ static void damaged(nmf_buffer_t *log, const char *source, size_t size, size_t a
         yyjson_mut_doc_free(doc);
     } else
         outcome(log, d.status, &d);
+    nmf_diagnostic_release(&d);
 }
 
 /* The nodes of a source with the ports of their prototypes, as a build from
@@ -190,8 +191,7 @@ static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalo
                     !(behavior && nmf_behavior_calls(items, v->as.node.name.text))
                 ? nmf_prototypes_find(prototypes, type.segments[type.count - 1].text.data)
                 : NULL;
-        nmf_diagnostic_t d;
-        if (found && nmf_native_ports(catalog, found, arena, &item->as.node.body, &d) == NMF_OK)
+        if (found && nmf_native_ports(catalog, found, arena, &item->as.node.body, NULL) == NMF_OK)
             item->as.node.exact = true;
         else if (v->kind == NMF_ITEM_GRAPH)
             item->as.graph.items = with_ports(prototypes, catalog, arena, v->as.graph.items,
@@ -230,7 +230,8 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
         if (full && host.log.data)
             nmf_append(out, host.log.data, host.log.size);
     } else
-        nmf_printf(out, "is not built: status=%d detail=%s\n", (int)status, d.detail);
+        nmf_printf(out, "is not built: status=%d detail=%s\n", (int)status, d.detail ? d.detail : "");
+    nmf_diagnostic_release(&d);
     if (host.log.failed || status == NMF_OUT_OF_MEMORY || arena.failed)
         out->failed = true;
     nmf_structure_release(&s);
@@ -267,7 +268,6 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     nmf_printf(out, "[format]\n");
     char *text = NULL;
     size_t text_size = 0;
-    memset(&d, 0, sizeof(d));
     nmf_status_t status = nmf_ast_format(source, size, &text, &text_size, &d);
     outcome(out, status, &d);
     if (status == NMF_OK) {
@@ -297,7 +297,6 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     nmf_printf(out, "[analyze]\n");
     const nmf_source_t sources[] = {{"main.nmf", source, size}};
     nmf_program_t *program = NULL;
-    memset(&d, 0, sizeof(d));
     status = nmf_program_analyze(sources, 1, test_libraries(), &program, &d);
     outcome(out, status, &d);
     if (status == NMF_OK) {
@@ -422,6 +421,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     bool ok = scratch && !log.failed && !out->failed;
     free(log.data);
     free(source);
+    nmf_diagnostic_release(&d);
     return ok;
 }
 

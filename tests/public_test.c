@@ -80,9 +80,11 @@ static nmf_program_t *analyze(const char *text)
 {
     const nmf_source_t source = {"main.nmf", text, strlen(text)};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t d;
-    if (nmf_program_analyze(&source, 1, test_libraries(), &program, &d) != NMF_OK)
-        fprintf(stderr, "%s\n", d.detail);
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status = nmf_program_analyze(&source, 1, test_libraries(), &program, &d);
+    if (status != NMF_OK)
+        fprintf(stderr, "%s\n", d.detail ? d.detail : nmf_status_name(status));
+    nmf_diagnostic_release(&d);
     if (!program || nmf_program_behavior_count(program) != 1) {
         fprintf(stderr, "%s", text);
         exit(EXIT_FAILURE);
@@ -169,10 +171,11 @@ static void members(void)
     /* Sources are told apart by their paths. */
     const nmf_source_t twice[] = {{"main.nmf", clock, strlen(clock)},
                                   {"main.nmf", clock, strlen(clock)}};
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     program = NULL;
     CHECK(nmf_program_analyze(twice, 2, test_libraries(), &program, &d) == NMF_INVALID_ARGUMENT && !program &&
-          strstr(d.detail, "duplicate path"));
+          d.detail && strstr(d.detail, "duplicate path"));
+    nmf_diagnostic_release(&d);
 }
 
 static void execution(void)
@@ -294,7 +297,7 @@ static void synthesis(void)
           needs.level == NMF_NATIVE_FRAME_LEDGER && needs.frame);
     char *text = NULL, *again = NULL;
     size_t size = 0, again_size = 0;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_OK && size == strlen(text));
     CHECK(text && strstr(text, "script Clock on none {\n") &&
           strstr(text, "\"$flow.fault\": bool = false;"));
@@ -316,7 +319,8 @@ static void synthesis(void)
     CHECK(nmf_native_assess(b, &needs) == NMF_OK && !needs.supported);
     text = NULL;
     CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_UNSUPPORTED && !text &&
-          strstr(d.detail, "Shaker"));
+          d.detail && strstr(d.detail, "Shaker"));
+    nmf_diagnostic_release(&d);
     nmf_program_destroy(program);
 }
 
@@ -372,7 +376,7 @@ static void blocks(void)
     const nmf_source_t sources[] = {{"game/main.nmf", game, strlen(game)},
                                     {"game/parts.nmf", parts, strlen(parts)}};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     CHECK(nmf_program_analyze(sources, 2, test_libraries(), &program, &d) == NMF_OK);
     CHECK(nmf_program_block_count(program) == 4 && !nmf_program_block(program, 4));
 
@@ -430,7 +434,7 @@ static void blocks(void)
         "}\n";
     const nmf_source_t differing[] = {sources[0], {"game/parts.nmf", other, strlen(other)}};
     CHECK(nmf_program_analyze(differing, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE && !program &&
-          strstr(d.detail, "the same guid but differ in their pin slots"));
+          d.detail && strstr(d.detail, "the same guid but differ in their pin slots"));
 
     /* Defaults compare as values: 1 and 1.0 are one float, 0x10 and 16 one int. */
     static const char one[] =
@@ -455,7 +459,7 @@ static void blocks(void)
     const nmf_source_t aimed[] = {{"game/a.nmf", aimed_a, strlen(aimed_a)},
                                   {"game/b.nmf", aimed_b, strlen(aimed_b)}};
     CHECK(nmf_program_analyze(aimed, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "differ in their targets"));
+          d.detail && strstr(d.detail, "differ in their targets"));
 
     /* Many blocks: every one is found by its name and guid. */
     enum { MANY = 300 };
@@ -485,7 +489,7 @@ static void blocks(void)
     static const char script[] = "script S on none { in In; }\n";
     const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
     CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "only imports, constants, blocks, types and operations"));
+          d.detail && strstr(d.detail, "only imports, constants, blocks, types and operations"));
 
     /* A library found by its name is reached through the alias of the file
      * that imports it: a file may import it, and a file that imports that
@@ -508,7 +512,7 @@ static void blocks(void)
     const nmf_source_t borrowed[] = {{"game/main.nmf", borrows, strlen(borrows)},
                                      {"game/parts.nmf", relay, strlen(relay)}};
     CHECK(nmf_program_analyze(borrowed, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "'L'"));
+          d.detail && strstr(d.detail, "'L'"));
 
     /* A library declares types, which a file that imports it names through
      * its alias. */
@@ -540,8 +544,7 @@ static void blocks_in_place(void)
         "@[guid: guid\"4E4D4601-00000005\", version: 1] extern block E { in In; }\n";
     const nmf_source_t sources[] = {{"game/place.nmf", source, strlen(source)}};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t d;
-    CHECK(nmf_program_analyze(sources, 1, test_libraries(), &program, &d) == NMF_OK);
+    CHECK(nmf_program_analyze(sources, 1, test_libraries(), &program, NULL) == NMF_OK);
     CHECK(nmf_program_block_count(program) == 4);
     nmf_block_info_t info;
     nmf_block_describe(nmf_program_block(program, 0), &info);
@@ -561,16 +564,34 @@ static void blocks_in_place(void)
 static void syntax(void)
 {
     nmf_ast_t *tree = NULL;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     char *text = NULL;
     size_t size = 0;
     CHECK(nmf_ast_parse(clock, strlen(clock), &tree, &d) == NMF_OK && tree);
     CHECK(nmf_ast_print(tree, &text, &size) == NMF_OK && size == strlen(text));
     nmf_free(text);
     nmf_ast_destroy(tree);
-    CHECK(nmf_ast_parse("script", 15, &tree, &d) == NMF_INVALID_SOURCE && !tree &&
-          d.status == NMF_INVALID_SOURCE && d.line == 1);
+    CHECK(nmf_ast_parse("script", sizeof("script") - 1, &tree, &d) == NMF_INVALID_SOURCE &&
+          !tree && d.status == NMF_INVALID_SOURCE && d.line == 1);
     CHECK(nmf_ast_parse(clock, strlen(clock), NULL, &d) == NMF_INVALID_ARGUMENT);
+    CHECK(!d.path && !d.line && !d.column && !d.end_line && !d.end_column);
+
+    char path[] = "game/parts.nmf";
+    char text_in[] = "// first line\nconst name = ;\n";
+    const char entry[] = "import \"parts.nmf\" as P;\n";
+    const nmf_source_t sources[] = {{"game/main.nmf", entry, sizeof(entry) - 1},
+                                    {path, text_in, sizeof(text_in) - 1}};
+    nmf_program_t *program = NULL;
+    CHECK(nmf_program_analyze(sources, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
+          !program);
+    memset(path, 0, sizeof(path));
+    memset(text_in, 0, sizeof(text_in));
+    CHECK(d.path && !strcmp(d.path, "game/parts.nmf") && d.detail &&
+          d.line == 2 && d.column == 14 && d.end_line == 2 && d.end_column == 15);
+    CHECK(nmf_ast_parse(clock, strlen(clock), &tree, &d) == NMF_OK && tree);
+    CHECK(d.status == NMF_OK && !d.detail && !d.path && !d.line && !d.end_line);
+    nmf_ast_destroy(tree);
+    nmf_diagnostic_release(&d);
     CHECK(!strcmp(nmf_status_name(NMF_HOST_FAILED), "host failed") &&
           !strcmp(nmf_status_name((nmf_status_t)99), "unknown status"));
 }
@@ -613,12 +634,12 @@ static nmf_status_t analyze_with(const char *const (*named)[2], size_t count, co
 static void libraries(void)
 {
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     const nmf_source_t plain = {"game/main.nmf", "const x = 1;\n", 13};
 
     /* Without libraries there is no standard declaration. */
     CHECK(nmf_program_analyze(&plain, 1, NULL, &program, &d) == NMF_SOURCE_UNAVAILABLE &&
-          !program && strstr(d.detail, "no library has this name: standard"));
+          !program && d.detail && strstr(d.detail, "no library has this name: standard"));
 
     /* A library is read once for a program, however often it is imported. */
     static const char *const shared[][2] = {
@@ -636,21 +657,21 @@ static void libraries(void)
     static const char *const unreadable[][2] = {{"broken", NULL}};
     CHECK(analyze_with(unreadable, 1, "import missing as M;\n", &program, &d) ==
               NMF_SOURCE_UNAVAILABLE &&
-          strstr(d.detail, "no library has this name: missing"));
+          d.detail && strstr(d.detail, "no library has this name: missing"));
     CHECK(analyze_with(unreadable, 1, "import broken as B;\n", &program, &d) == NMF_HOST_FAILED &&
-          strstr(d.detail, "the library could not be read: broken"));
+          d.detail && strstr(d.detail, "the library could not be read: broken"));
     CHECK(analyze_with(unreadable, 1, "import standard as S;\n", &program, &d) ==
               NMF_INVALID_SOURCE &&
-          strstr(d.detail, "is not imported"));
+          d.detail && strstr(d.detail, "is not imported"));
 
     /* A library imports other libraries only, and not in a circle. */
     static const char *const wrong[][2] = {{"pathed", "import \"x.nmf\" as X;\n"},
                                            {"one", "import two as T;\n"},
                                            {"two", "import one as O;\n"}};
     CHECK(analyze_with(wrong, 3, "import pathed as P;\n", &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "a library imports only other libraries"));
+          d.detail && strstr(d.detail, "a library imports only other libraries"));
     CHECK(analyze_with(wrong, 3, "import one as O;\n", &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "cyclic import"));
+          d.detail && strstr(d.detail, "cyclic import"));
 
     /* The standard declaration declares the language's words, each of its
      * guid, and nothing else. */
@@ -680,7 +701,7 @@ static void libraries(void)
                                        "declares types only"};
     for (size_t i = 0; i < sizeof(said) / sizeof(*said); i++) {
         nmf_status_t status = analyze_with(standards[i], 1, "const x = 1;\n", &program, &d);
-        CHECK(said[i] ? status != NMF_OK && strstr(d.detail, said[i]) : status == NMF_OK);
+        CHECK(said[i] ? status != NMF_OK && d.detail && strstr(d.detail, said[i]) : status == NMF_OK);
         nmf_program_destroy(program);
     }
 
@@ -699,6 +720,7 @@ static void libraries(void)
     CHECK(found->read(found->user, "Missing", &text, &size) == NMF_SOURCE_UNAVAILABLE);
     nmf_library_path_destroy(path);
     CHECK(nmf_library_path_create(directories, 2, NULL, &d) == NMF_INVALID_ARGUMENT);
+    nmf_diagnostic_release(&d);
 }
 
 /* Libraries generated from an export: the names, the defaults and what is
@@ -732,7 +754,7 @@ static void generated(void)
                                    {0},
                                    {0}};
     nmf_library_set_t *set = (nmf_library_set_t *)&original; /* cleared on failure too */
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d = {0};
     CHECK(nmf_export_generate(&original, &set, &d) == NMF_OK && nmf_library_set_count(set) == 3 &&
           !nmf_library_set_item(set, 3));
     const nmf_library_text_t *standard = nmf_library_set_item(set, 0),
@@ -769,10 +791,11 @@ static void generated(void)
                                 {0}, {0}, {0}, {0}};
     set = (nmf_library_set_t *)&original;
     CHECK(nmf_export_generate(&twice, &set, &d) == NMF_INVALID_ARGUMENT && !set &&
-          strstr(d.detail, "two DLLs make a library of one name: Same"));
+          d.detail && strstr(d.detail, "two DLLs make a library of one name: Same"));
     CHECK(nmf_export_generate(&typed, &set, &d) == NMF_INVALID_ARGUMENT && !set &&
-          strstr(d.detail, "two DLLs make a library of one name: types"));
+          d.detail && strstr(d.detail, "two DLLs make a library of one name: types"));
     CHECK(nmf_export_generate(&original, NULL, &d) == NMF_INVALID_ARGUMENT);
+    nmf_diagnostic_release(&d);
 }
 
 /* An inline instance of a block with identity, a script that is one and the

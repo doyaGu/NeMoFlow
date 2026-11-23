@@ -85,9 +85,8 @@ nmo_status_t nmf_ledger_prepare(nmo_workspace_t *w, const char *sha, nmf_ledger_
     for (size_t i = 0; i < c->count; ++i) {
         nmf_region_item_t *item = &c->items[i];
         nmf_plan_dispose(&item->plan);
-        nmf_ast_t *ast = nmf_region_parse(item->source, r);
-        if (!ast)
-            return NMO_ERR_INVALID_ARGUMENT;
+        nmf_ast_t *ast = NULL;
+        NMO_RETURN_IF_ERROR(nmf_region_parse(item->source, &ast, r));
         char *canonical = NULL;
         size_t canonical_size = 0;
         nmo_status_t status = nmf_source_print(ast, &canonical, &canonical_size);
@@ -109,11 +108,11 @@ nmo_status_t nmf_ledger_prepare(nmo_workspace_t *w, const char *sha, nmf_ledger_
         } else if (status == NMO_OK)
             status = fail(r, "catalog declarations must be bridge units");
         nmf_ast_destroy(ast);
-        if (status != NMO_OK) {
-            if (one.detail[0])
-                nmf_error(r, status, "%s", one.detail);
+        if (status != NMO_OK)
+            nmf_report_forward(r, &one);
+        nmf_report_release(&one);
+        if (status != NMO_OK)
             return status;
-        }
         uint32_t allocated[10] = {0};
         if (item->legacy) {
             if (i)
@@ -287,7 +286,7 @@ static nmo_status_t audit_origin(nmo_document_t *origin, nmo_document_t *edited,
     if (status == NMO_OK)
         status = nmf_snapshot_projection(edited, NULL, order, n, &after);
     if (status == NMO_OK)
-        status = nmf_libnmo_snapshot_compare(before, after, r);
+        status = nmf_snapshot_compare(before, after, r);
     for (size_t i = 0; i < parent_count; ++i)
         *parents[i] = saved[i];
     nmf_libnmo_snapshot_destroy(before);
@@ -416,12 +415,11 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
     bool identical = false;
     if (status == NMO_OK && s->compare_exterior) {
         nmf_libnmo_snapshot_t *left = NULL, *right = NULL;
-        nmf_report_t comparison = {0};
         status = nmf_snapshot_native(s->before, NULL, NULL, 0, &left);
         if (status == NMO_OK)
             status = nmf_snapshot_native(doc, table, s->order, s->order_count, &right);
         if (status == NMO_OK)
-            identical = nmf_libnmo_snapshot_compare(left, right, &comparison) == NMO_OK;
+            identical = nmf_snapshot_compare(left, right, NULL) == NMO_OK;
         if (status == NMO_OK && s->catalog->protocol >= 3)
             status = nmf_snapshot_delta(left, right, s->report);
         nmf_libnmo_snapshot_destroy(left);

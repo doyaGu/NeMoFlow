@@ -8,6 +8,7 @@
 
 #include "ast.h"
 #include "literal.h"
+#include "../model/ascii.h"
 #include "../model/common.h"
 #include "../model/json.h"
 #include "../model/original_values.h"
@@ -15,7 +16,6 @@
 #include "../model/parameter_types.h"
 #include "../model/set.h"
 
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -80,16 +80,15 @@ typedef struct generating {
     nmf_set_t type_guids, type_names, classes, layout_guids, block_names, dll_names, library_names;
     yyjson_doc *docs[6];
     nmf_library_set_t *set;
-    bool failed;
+    nmf_status_t failed; /* The first error, or NMF_OK. */
     nmf_diagnostic_t *d;
 } generating_t;
 
 static void fail(generating_t *g, nmf_status_t status, const char *what, const char *about)
 {
     if (!g->failed)
-        nmf_core_error(g->d, status, "E_FLOW_LIBRARY: %s%s%.150s", what, about ? ": " : "",
-                       about ? about : "");
-    g->failed = true;
+        g->failed = nmf_core_error(g->d, status, "E_FLOW_LIBRARY: %s%s%s", what,
+                                   about ? ": " : "", about ? about : "");
 }
 static void out_of_memory(generating_t *g)
 {
@@ -290,9 +289,11 @@ static void canonical(generating_t *g, nmf_buffer_t *out, nmf_buffer_t *text)
     nmf_diagnostic_t syntax = {0};
     if (text->failed)
         out_of_memory(g);
-    else if (nmf_ast_parse(text->data ? text->data : "", text->size, &tree, &syntax) != NMF_OK)
+    else if (nmf_ast_parse(text->data ? text->data : "", text->size, &tree, g->d ? &syntax : NULL)
+             != NMF_OK)
         fail(g, NMF_INVALID_ARGUMENT, "a generated declaration does not read back",
              syntax.detail);
+    nmf_diagnostic_release(&syntax);
     for (size_t i = 0; tree && i < tree->root_count; i++)
         nmf_ast_write_root(out, tree->roots[i]);
     nmf_ast_destroy(tree);
@@ -783,10 +784,10 @@ static char *library_name(const char *dll)
     char *out = malloc(n + 2), *at = out;
     if (!out)
         return NULL;
-    if (!n || isdigit((unsigned char)dll[0]))
+    if (!n || nmf_ascii_digit(dll[0]))
         *at++ = '_';
     for (size_t i = 0; i < n; i++)
-        *at++ = isalnum((unsigned char)dll[i]) ? dll[i] : '_';
+        *at++ = nmf_ascii_alnum(dll[i]) ? dll[i] : '_';
     *at = '\0';
     return out;
 }
@@ -1088,8 +1089,7 @@ static void release(generating_t *g)
 nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t **out,
                                  nmf_diagnostic_t *diagnostic)
 {
-    nmf_diagnostic_t local = {0};
-    generating_t g = {.d = diagnostic ? diagnostic : &local,
+    generating_t g = {.d = diagnostic,
                       .type_guids = {.same = same_type_guid},
                       .type_names = {.same = same_type_name},
                       .classes = {.same = same_type_class},
@@ -1097,7 +1097,7 @@ nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t
                       .block_names = {.same = same_block_name},
                       .dll_names = {.same = same_dll},
                       .library_names = {.same = same_library}};
-    *g.d = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(diagnostic);
     if (out)
         *out = NULL;
     if (!original || !out)
@@ -1132,18 +1132,16 @@ nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t
     release(&g);
     if (g.failed) {
         nmf_library_set_destroy(g.set);
-        return g.d->status;
+        return g.failed;
     }
     *out = g.set;
     return NMF_OK;
 }
 
 nmf_status_t nmf_export_generate_directory(const char *directory, nmf_library_set_t **out,
-                                           nmf_diagnostic_t *diagnostic)
+                                           nmf_diagnostic_t *d)
 {
-    nmf_diagnostic_t local = {0};
-    nmf_diagnostic_t *d = diagnostic ? diagnostic : &local;
-    *d = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(d);
     if (out)
         *out = NULL;
     if (!directory || !out)
@@ -1167,7 +1165,7 @@ nmf_status_t nmf_export_generate_directory(const char *directory, nmf_library_se
         if (status == NMF_SOURCE_UNAVAILABLE && !tables[i].needed)
             status = NMF_OK;
         if (status != NMF_OK)
-            nmf_core_error(d, status, "E_FLOW_LIBRARY: cannot read %.200s", path.data ? path.data : tables[i].file);
+            nmf_core_error(d, status, "E_FLOW_LIBRARY: cannot read %s", path.data ? path.data : tables[i].file);
         free(path.data);
     }
     if (status == NMF_OK) {

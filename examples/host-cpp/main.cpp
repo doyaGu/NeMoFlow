@@ -208,9 +208,15 @@ bool read(const char *path, std::string &text)
     return bool(in);
 }
 
-int fail(const char *what, nmf_status_t status, const nmf_diagnostic_t &d)
+int fail(const char *what, nmf_status_t status, nmf_diagnostic_t &d)
 {
-    std::cerr << what << ": " << nmf_status_name(status) << ": " << d.detail << "\n";
+    std::cerr << what << ": " << nmf_status_name(status);
+    if (d.path)
+        std::cerr << ": " << d.path;
+    if (d.detail)
+        std::cerr << ": " << d.detail;
+    std::cerr << "\n";
+    nmf_diagnostic_release(&d);
     return 1;
 }
 
@@ -264,7 +270,7 @@ int main(int argc, char **argv)
         return 1;
     }
     const nmf_source_t source = {"main.nmf", text.data(), text.size()};
-    nmf_diagnostic_t d;
+    nmf_diagnostic_t d{};
 
     // The libraries, the standard declaration among them, from a directory.
     const char *directory = argv[1];

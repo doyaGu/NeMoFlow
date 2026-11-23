@@ -15,6 +15,7 @@
 typedef struct asking {
     nmf_prototypes_t prototypes;
     nmf_buffer_t why; /* The last difference found. */
+    bool quiet;
     nmf_set_t agreed; /* Declared types found to be the host's, each asked once. */
 } asking_t;
 
@@ -26,9 +27,9 @@ static const void *declared_native(void *user, const nmf_block_t *block, const c
 {
     asking_t *a = user;
     a->why.size = 0;
-    const nmf_prototype_t *found = nmf_contract_prototype(&a->prototypes, block, &a->why);
-    nmf_append(&a->why, "", 1);
-    *why = a->why.failed ? NULL : a->why.data;
+    const nmf_prototype_t *found = nmf_contract_prototype(&a->prototypes, block,
+                                                        a->quiet ? NULL : &a->why);
+    *why = a->why.size && !a->why.failed ? a->why.data : NULL;
     return found;
 }
 
@@ -39,9 +40,8 @@ static bool declared_type(void *user, const nmf_extern_type_t *type, const char 
     if (nmf_set_find(&a->agreed, hash, type))
         return true;
     a->why.size = 0;
-    bool same = nmf_contract_type(&a->prototypes.catalog, type, &a->why);
-    nmf_append(&a->why, "", 1);
-    *why = a->why.failed ? NULL : a->why.data;
+    bool same = nmf_contract_type(&a->prototypes.catalog, type, a->quiet ? NULL : &a->why);
+    *why = a->why.size && !a->why.failed ? a->why.data : NULL;
     /* Not remembering one only means asking again. */
     if (same)
         (void)nmf_set_add(&a->agreed, hash, type);
@@ -59,9 +59,9 @@ static bool declared_operation(void *user, const nmf_extern_operation_t *operati
         nmf_set_find(&a->agreed, hash, operation))
         return true;
     a->why.size = 0;
-    bool same = nmf_contract_operation(&a->prototypes.catalog, operation, &a->why);
-    nmf_append(&a->why, "", 1);
-    *why = a->why.failed ? NULL : a->why.data;
+    bool same = nmf_contract_operation(&a->prototypes.catalog, operation,
+                                       a->quiet ? NULL : &a->why);
+    *why = a->why.size && !a->why.failed ? a->why.data : NULL;
     if (same)
         (void)nmf_set_add(&a->agreed, hash, operation);
     return same;
@@ -76,8 +76,11 @@ static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *a
         if (v->kind == NMF_ITEM_NODE && !v->as.node.exact && v->as.node.prototype) {
             nmf_status_t status =
                 nmf_native_ports(catalog, v->as.node.prototype, arena, &v->as.node.body, d);
-            if (status != NMF_OK)
+            if (status != NMF_OK) {
+                if (status != NMF_OUT_OF_MEMORY)
+                    nmf_diagnostic_locate(d, v->origin, v->span);
                 return status;
+            }
             v->as.node.exact = true;
         }
         /* The prototype belongs to the cache of this expansion, which goes. */
@@ -96,14 +99,14 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
                               nmf_ast_t **out, nmf_diagnostic_t *d)
 {
     /* A node keeps the prototype it names until its ports are written out below. */
-    asking_t asking = {.agreed = {.same = nmf_set_same_pointer}};
+    asking_t asking = {.quiet = !d, .agreed = {.same = nmf_set_same_pointer}};
     nmf_prototypes_init(&asking.prototypes, host, NULL);
     const nmf_frontend_catalog_t catalog = {.user = &asking,
                                             .find = find_native,
                                             .declared = declared_native,
                                             .declared_type = declared_type,
                                             .declared_operation = declared_operation};
-    nmf_diagnostics_t diagnostics = {0};
+    nmf_diagnostics_t diagnostics = {.quiet = !d};
     nmf_status_t status = NMF_OK;
     *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);
     if (!*out)
@@ -133,13 +136,16 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
             root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE ||
             root->kind == NMF_ROOT_OPERATION)
             continue;
+        const char *reason = NULL;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
-            return nmf_core_error(
-                d, NMF_UNSUPPORTED,
-                "E_FLOW_NEW: --new requires a script without base bindings");
-        if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
-            return nmf_core_error(d, NMF_UNSUPPORTED,
-                                  "E_FLOW_NEW: use an unannotated script on none");
+            reason = "--new requires a script without base bindings";
+        else if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
+            reason = "use an unannotated script on none";
+        if (reason) {
+            nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: %s", reason);
+            nmf_diagnostic_locate(d, root->origin, root->span);
+            return NMF_UNSUPPORTED;
+        }
         ++scripts;
     }
     if (scripts != 1)
@@ -155,12 +161,16 @@ nmf_status_t nmf_structure_seed_messages(nmf_structure_t *s, const nmf_builder_t
         if (role->kind != NMF_ROLE_LOCAL || role->parent < 0 || !role->symbol ||
             !s->roles[role->parent].native_rtl || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
             continue;
-        if (!b->message)
-            return nmf_core_error(d, NMF_UNSUPPORTED,
-                                  "E_FLOW_CAPABILITY: the host cannot add message types");
+        if (!b->message) {
+            nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot add message types");
+            nmf_structure_locate(s, d, role->site);
+            return NMF_UNSUPPORTED;
+        }
         int status = b->message(b->user, role->symbol, &role->manager_index);
         if (status) {
             made->host_status = status;
+            nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot add message type '%s'", role->symbol);
+            nmf_structure_locate(s, d, role->site);
             return NMF_HOST_FAILED;
         }
     }
@@ -193,11 +203,9 @@ static void adopt(void *table, size_t full, const void *given, size_t size)
 nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
                               const nmf_libraries_t *libraries, const nmf_host_t *host,
                               const nmf_build_limits_t *limits, nmf_script_t *out,
-                              nmf_diagnostic_t *diagnostic)
+                              nmf_diagnostic_t *d)
 {
-    nmf_diagnostic_t local = {0};
-    nmf_diagnostic_t *d = diagnostic ? diagnostic : &local;
-    *d = (nmf_diagnostic_t){0};
+    nmf_diagnostic_release(d);
     if (out)
         *out = (nmf_script_t){.level = NMF_NATIVE_RTL_LEDGER};
     if (!out || !host || host->size < offsetof(nmf_host_t, builder) + sizeof(host->builder) ||
@@ -250,8 +258,10 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
     nmf_structure_release(&s);
     nmf_ast_destroy(elaborated);
     nmf_sources_dispose(&loaded);
-    if (status == NMF_OUT_OF_MEMORY && !d->detail[0])
-        nmf_core_error(d, status, "E_FLOW_NEW: allocation failed");
-    d->status = status;
+    if (d) {
+        if (status == NMF_OUT_OF_MEMORY && d->status == NMF_OK)
+            nmf_core_error(d, status, "E_FLOW_NEW: allocation failed");
+        d->status = status;
+    }
     return status;
 }

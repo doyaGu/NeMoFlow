@@ -51,7 +51,7 @@ static int compare_document(void *user, const nmf_snapshot_t *expected,
     nmf_file_stage_t *stage = user;
     (void)expected;
     (void)observed;
-    return nmf_libnmo_snapshot_compare(*stage->expected, stage->observed, stage->report);
+    return nmf_snapshot_compare(*stage->expected, stage->observed, stage->report);
 }
 
 nmo_status_t nmf_file_stage_verify(nmf_file_stage_t *stage)

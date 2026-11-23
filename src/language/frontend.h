@@ -67,8 +67,10 @@ typedef struct nmf_frontend_catalog {
 
 /* Read the standard declaration from the libraries into its unit, once. */
 nmf_status_t nmf_sources_standard(nmf_sources_t *, const nmf_libraries_t *, nmf_diagnostic_t *);
+/* Parse source text with its optional path, without elaborating the tree. */
+nmf_status_t nmf_syntax_read(nmf_source_t, nmf_ast_t **, nmf_diagnostic_t *);
 /* Parse the entry file into unit 0, and the standard declaration. */
-nmf_status_t nmf_core_parse_entry(nmf_sources_t *, const char *, size_t, const nmf_libraries_t *,
+nmf_status_t nmf_core_parse_entry(nmf_sources_t *, nmf_source_t, const nmf_libraries_t *,
                                   nmf_diagnostic_t *);
 /* Elaborate the entry of a loaded source set; see elaborate.c. The result
  * borrows from the units' trees. The blocks every unit declares go to

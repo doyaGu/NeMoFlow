@@ -8,7 +8,7 @@
 static nmo_status_t import_error(nmf_report_t *r, nmo_status_t code, const char *path,
                                  const char *reason)
 {
-    return nmf_error(r, code, "E_FLOW_IMPORT: %s: %.125s", reason, path ? path : "");
+    return nmf_error(r, code, "E_FLOW_IMPORT: %s: %s", reason, path ? path : "");
 }
 static bool regular_library(const char *path)
 {
@@ -73,11 +73,11 @@ nmo_status_t nmf_sources_open(nmf_sources_t *s, const char *path, const nmf_buff
 {
     nmf_source_unit_t *entry = &s->units[0];
     nmf_diagnostic_t syntax = {0};
-    nmf_status_t parsed = nmf_core_parse_entry(s, bytes->data, bytes->size, libraries, &syntax);
-    if (parsed != NMF_OK) {
-        nmf_core_status(r, parsed, &syntax);
-        return NMO_ERR_INVALID_ARGUMENT;
-    }
+    nmf_source_t source = {path, bytes->data, bytes->size};
+    nmf_status_t parsed = nmf_core_parse_entry(s, source, libraries, r ? &syntax : NULL);
+    nmo_status_t status = nmf_core_status(r, parsed, &syntax);
+    if (status != NMO_OK)
+        return status;
     nmf_sha256(bytes->data, bytes->size, entry->sha);
     if (!nmf_ast_has_imports(entry->tree))
         return NMO_OK;
@@ -86,8 +86,13 @@ nmo_status_t nmf_sources_open(nmf_sources_t *s, const char *path, const nmf_buff
         return import_error(r, NMO_ERR_INVALID_ARGUMENT, path, "cannot resolve entry file");
     file_imports_t imports = {.input = input, .output = output, .report = r};
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_core_load_imports(s, read_import, &imports, libraries, &diagnostic);
-    return imports.failure != NMO_OK ? imports.failure : nmf_core_status(r, status, &diagnostic);
+    nmf_status_t loaded = nmf_core_load_imports(s, read_import, &imports, libraries,
+                                                r ? &diagnostic : NULL);
+    if (imports.failure != NMO_OK) {
+        nmf_diagnostic_release(&diagnostic);
+        return imports.failure;
+    }
+    return nmf_core_status(r, loaded, &diagnostic);
 }
 nmo_status_t nmf_sources_recheck(const nmf_sources_t *s, const char *entry, nmf_report_t *r)
 {

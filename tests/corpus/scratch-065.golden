@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
 [damage]
-cases=500 diagnostics sha256=66ad2f7c8d003abd4af9323240bb8e8365837004fd5f007a5864bf54acbeee59 size=47376
+cases=500 diagnostics sha256=9609c8e5c618600756228005b43210e192c90410f9a0af3c2be69cc6c26d4bce size=47408

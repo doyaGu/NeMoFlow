@@ -8,10 +8,16 @@ typedef struct nmf_span {
     size_t begin, end;
 } nmf_span_t;
 
-/* One-based line and byte column of an offset in a source (nmf_source_t of
- * the public header: an optional path, and text that is borrowed for the
- * lifetime of the tree parsed from it). */
-void nmf_source_locate(const nmf_source_t *, size_t offset, size_t *line, size_t *column);
+/* An index can outlive the source text. Build it only for diagnostics. */
+typedef struct nmf_line_index {
+    size_t *starts;
+    size_t count, size;
+} nmf_line_index_t;
+
+bool nmf_line_index_build(nmf_line_index_t *, const nmf_source_t *);
+void nmf_diagnostic_indexed(nmf_diagnostic_t *, const nmf_line_index_t *, const char *path,
+                            nmf_span_t);
+void nmf_diagnostic_locate(nmf_diagnostic_t *, const nmf_source_t *, nmf_span_t);
 
 typedef enum nmf_diagnostic_code {
     NMF_DIAGNOSTIC_SYNTAX,     /* The text is not in the language. */
@@ -33,6 +39,8 @@ typedef struct nmf_diagnostic_entry {
 typedef struct nmf_diagnostics {
     nmf_diagnostic_entry_t *items;
     size_t count, capacity;
+    nmf_diagnostic_code_t first;
+    bool seen, quiet; /* A quiet list retains the first code but builds no messages. */
     bool failed; /* Further entries are dropped if recording one fails. */
 } nmf_diagnostics_t;
 
@@ -43,8 +51,8 @@ void nmf_diagnostics_add(nmf_diagnostics_t *, nmf_diagnostic_code_t, const nmf_s
 void nmf_diagnostics_release(nmf_diagnostics_t *);
 
 /* Fill the public single-diagnostic structure from the first entry and return
- * its status. The text reads "CODE line:column: message", followed by the
- * source path when the entry is in a source other than `entry`. */
+ * its status. The text reads "CODE line:column: message" if located; the
+ * path and source range are also available as structured fields. */
 nmf_status_t nmf_diagnostics_report(const nmf_diagnostics_t *, const nmf_source_t *entry,
                                           nmf_diagnostic_t *out);
 

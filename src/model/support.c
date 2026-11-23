@@ -78,7 +78,7 @@ char *nmf_vformat(const char *format, va_list args, size_t *size)
 
 void nmf_printf(nmf_buffer_t *b, const char *fmt, ...)
 {
-    if (b->failed)
+    if (!b || b->failed)
         return;
     size_t size;
     va_list args;
@@ -92,15 +92,26 @@ void nmf_printf(nmf_buffer_t *b, const char *fmt, ...)
     nmf_append(b, text, size);
     free(text);
 }
+void nmf_diagnostic_release(nmf_diagnostic_t *diagnostic)
+{
+    if (diagnostic) {
+        nmf_free(diagnostic->detail);
+        nmf_free(diagnostic->path);
+        *diagnostic = (nmf_diagnostic_t){0};
+    }
+}
+
 nmf_status_t nmf_core_error(nmf_diagnostic_t *diagnostic, nmf_status_t code,
-                                  const char *fmt, ...)
+                             const char *fmt, ...)
 {
     if (diagnostic) {
         va_list args;
         va_start(args, fmt);
-        vsnprintf(diagnostic->detail, sizeof(diagnostic->detail), fmt, args);
+        char *detail = nmf_vformat(fmt, args, NULL);
         va_end(args);
+        nmf_diagnostic_release(diagnostic);
         diagnostic->status = code;
+        diagnostic->detail = detail;
     }
     return code;
 }

@@ -18,6 +18,7 @@ static inline bool nmf_guid_equal(nmf_guid_t a, nmf_guid_t b)
 }
 
 void nmf_append(nmf_buffer_t *, const void *, size_t);
+/* A NULL buffer discards the message without formatting it. */
 void nmf_printf(nmf_buffer_t *, const char *, ...);
 /* Heap-owned formatted text, or NULL on allocation or formatting failure.
  * Does not consume args. A returned size excludes the terminator. */

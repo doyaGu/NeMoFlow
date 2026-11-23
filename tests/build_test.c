@@ -337,6 +337,7 @@ static void drop(encoded_t *e)
 {
     free(e->role.bytes);
     free(e->role.symbol);
+    nmf_diagnostic_release(&e->diagnostic);
 }
 /* A plain value of exactly these bytes. */
 static bool plain(const char *name, const char *def, const void *bytes, size_t size)
@@ -346,7 +347,7 @@ static bool plain(const char *name, const char *def, const void *bytes, size_t s
               e.role.byte_count == size && !memcmp(e.role.bytes, bytes, size);
     if (!ok)
         fprintf(stderr, "  %s: status %d, %zu bytes, %s\n", name, (int)e.status, e.role.byte_count,
-                e.diagnostic.detail);
+                e.diagnostic.detail ? e.diagnostic.detail : "");
     drop(&e);
     return ok;
 }
@@ -358,7 +359,7 @@ static bool structured(const char *name, const char *def, const void *bytes, siz
               e.role.byte_count == size && !memcmp(e.role.bytes, bytes, size);
     if (!ok)
         fprintf(stderr, "  %s: status %d, %zu bytes, %s\n", name, (int)e.status, e.role.byte_count,
-                e.diagnostic.detail);
+                e.diagnostic.detail ? e.diagnostic.detail : "");
     drop(&e);
     return ok;
 }
@@ -375,11 +376,12 @@ static bool real_is(const char *name, const char *def, float value)
 static bool refused(const char *name, const char *def, const char *code, const char *text)
 {
     encoded_t e = encode(name, def);
+    const char *detail = e.diagnostic.detail ? e.diagnostic.detail : "";
     bool ok = e.status == NMF_INVALID_SOURCE && e.diagnostic.status == NMF_INVALID_SOURCE &&
-              !strncmp(e.diagnostic.detail, code, strlen(code)) &&
-              e.diagnostic.detail[strlen(code)] == ':' && strstr(e.diagnostic.detail, text);
+              !strncmp(detail, code, strlen(code)) &&
+              detail[strlen(code)] == ':' && strstr(detail, text);
     if (!ok)
-        fprintf(stderr, "  %s: status %d, %s\n", name, (int)e.status, e.diagnostic.detail);
+        fprintf(stderr, "  %s: status %d, %s\n", name, (int)e.status, detail);
     drop(&e);
     return ok;
 }
@@ -432,7 +434,8 @@ static void test_values(void)
     nmf_ast_t *tree = NULL;
     nmf_ast_parse(source, strlen(source), &tree, &d);
     if (!tree) {
-        fprintf(stderr, "%s\n", d.detail);
+        fprintf(stderr, "%s\n", d.detail ? d.detail : nmf_status_name(d.status));
+        nmf_diagnostic_release(&d);
         failures++;
         return;
     }
@@ -549,7 +552,8 @@ static void test_values(void)
         CHECK(nmf_value_same(&case_catalog, pairing, NULL, ";FALSE", NULL, NULL));
         CHECK(nmf_value_check(&case_catalog, pairing, made, NULL, &why) == NMF_OK);
         CHECK(nmf_value_check(&case_catalog, pairing, wrong, NULL, &why) == NMF_INVALID_SOURCE &&
-              strstr(why.detail, "int32"));
+              why.detail && strstr(why.detail, "int32"));
+        nmf_diagnostic_release(&why);
         nmf_diagnostics_release(&diagnostics);
         nmf_arena_release(&arena);
     }
@@ -716,8 +720,7 @@ static void test_block_guids(void)
     static const char text[] = "import Logics as L;\n";
     const nmf_source_t source = {"guids.nmf", text, sizeof(text) - 1};
     nmf_program_t *program = NULL;
-    nmf_diagnostic_t d = {0};
-    CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK);
+    CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
     for (size_t k = 0; k < sizeof(known) / sizeof(*known); k++) {
         bool found = false;
         for (size_t i = 0; i < nmf_program_block_count(program); i++) {
@@ -783,12 +786,17 @@ static void test_operation_contract(void)
     for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); i++) {
         const nmf_source_t source = {sources[i][0], sources[i][1], strlen(sources[i][1])};
         nmf_program_t *program = NULL;
-        nmf_diagnostic_t d = {0};
-        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK &&
+        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK &&
               nmf_program_operation_count(program) == 1);
         nmf_buffer_t why = {0};
-        bool same = program && nmf_contract_operation(&c, nmf_program_operation(program, 0), &why);
+        const nmf_extern_operation_t *declared = nmf_program_operation(program, 0);
+        bool same = declared && nmf_contract_operation(&c, declared, &why);
         bool ok = expected[i] ? !same && why.data && strstr(why.data, expected[i]) : same;
+        if (declared) {
+            nmf_buffer_t unavailable = {.failed = true};
+            CHECK(nmf_contract_operation(&c, declared, NULL) == same);
+            CHECK(nmf_contract_operation(&c, declared, &unavailable) == same);
+        }
         if (!ok)
             fprintf(stderr, "  %s: %s\n", sources[i][0], why.data ? why.data : "(same)");
         CHECK(ok);

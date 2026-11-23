@@ -7,14 +7,24 @@
 #include <stdio.h>
 #include <string.h>
 
-static int nmf_result(nmo_status_t status, const nmf_report_t *r, bool json, bool dry_run,
+/* Print and consume the report, including on error. */
+static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_run,
                        nmf_cli_action_t mode)
 {
     if (status != NMO_OK) {
-        fprintf(stderr, "Error: %s\n", r->detail[0] ? r->detail : nmo_last_error_message());
+        const char *detail = r->detail ? r->detail : nmo_last_error_message();
+        fprintf(stderr, "Error: %s", detail && *detail ? detail : nmo_error_string(status));
+        if (r->path && r->line)
+            fprintf(stderr, " (in %s:%zu:%zu)", r->path, r->line, r->column);
+        else if (r->path)
+            fprintf(stderr, " (in %s)", r->path);
+        else if (r->line)
+            fprintf(stderr, " (at %zu:%zu)", r->line, r->column);
+        fputc('\n', stderr);
         if (r->committed_export_pending)
             fprintf(stderr, "Commit state: committed_export_pending generation=%s\n",
                     r->generation);
+        nmf_report_release(r);
         return NMF_CLI_IO;
     }
     bool edit = r->changed_objects || r->created_objects || r->deleted_objects;
@@ -186,6 +196,7 @@ static int nmf_result(nmo_status_t status, const nmf_report_t *r, bool json, boo
                    "supported effect-free blocks and zero-delay DAGs; no runtime budget override.\n");
         }
     }
+    nmf_report_release(r);
     return NMF_CLI_OK;
 }
 static nmo_status_t write_source(const char *path, const char *source, size_t size)
@@ -241,7 +252,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     size_t source_size = 0;
     status = nmf_libnmo_verify_artifacts(ctx, input, options.libraries, &report);
     if (status == NMO_OK) {
-        memset(&report, 0, sizeof(report));
+        nmf_report_release(&report);
         status = nmo_document_load_file(ctx, input, NULL, &document);
     }
     if (status == NMO_OK && action == NMF_CLI_COMPARE) {
@@ -249,7 +260,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
         if (status == NMO_OK)
             status = nmf_libnmo_verify_artifacts(ctx, base, options.libraries, &report);
         if (status == NMO_OK) {
-            memset(&report, 0, sizeof(report));
+            nmf_report_release(&report);
             status = nmo_document_load_file(ctx, base, NULL, &other);
         }
         if (status == NMO_OK)
@@ -278,7 +289,9 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     nmo_workspace_destroy(workspace);
     nmo_document_destroy(other);
     nmo_document_destroy(document);
-    if (status == NMO_OK && action == NMF_CLI_DECOMPILE && !output)
+    if (status == NMO_OK && action == NMF_CLI_DECOMPILE && !output) {
+        nmf_report_release(&report);
         return NMF_CLI_OK;
+    }
     return nmf_result(status, &report, request->json, options.dry_run, action);
 }

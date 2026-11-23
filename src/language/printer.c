@@ -2,6 +2,7 @@
  * result gives back an equal tree. */
 #include "ast.h"
 #include "literal.h"
+#include "../model/number.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -54,9 +55,15 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
     case NMF_VALUE_REAL:
         nmf_literal_write_real(b, v->as.real);
         break;
-    case NMF_VALUE_TIME:
-        nmf_printf(b, "%.17gms", v->as.real);
+    case NMF_VALUE_TIME: {
+        char number[32]; /* sign, 17 digits, decimal point, exponent, unit and NUL */
+        int n = nmf_snprintf_c(number, sizeof(number), "%.17gms", v->as.real);
+        if (n < 0 || (size_t)n >= sizeof(number))
+            b->failed = true;
+        else
+            nmf_append(b, number, (size_t)n);
         break;
+    }
     case NMF_VALUE_STRING:
         nmf_literal_write_string(b, v->as.text);
         break;

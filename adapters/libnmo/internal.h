@@ -14,8 +14,20 @@
 #include <stdint.h>
 #include "../../src/language/frontend.h"
 #include "nmf/workflow.h"
-nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, const nmf_diagnostic_t *);
+/* Translate the return status and consume the optional diagnostic. */
+nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
+nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...);
+void nmf_report_clear_diagnostic(nmf_report_t *);
+bool nmf_report_has_diagnostic(const nmf_report_t *);
+/* Transfer a nested diagnostic if it has anything to say. Keep other fields. */
+void nmf_report_forward(nmf_report_t *to, nmf_report_t *from);
+/* Replace the report, taking its diagnostic strings but leaving its summary
+ * available to the caller. */
+void nmf_report_take(nmf_report_t *to, nmf_report_t *from);
+/* Internal comparison fills difference fields without resetting the summary. */
+nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *, const nmf_libnmo_snapshot_t *,
+                                  nmf_report_t *);
 nmo_status_t nmf_read(const char *path, nmf_buffer_t *b);
 nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit);
 nmo_status_t nmf_write(const char *path, const void *data, size_t size);
@@ -26,19 +38,13 @@ nmo_status_t nmf_file_remap(nmo_document_t *document, nmo_arena_t *arena,
                              nmo_id_remap_t **out_remap);
 nmo_status_t nmf_prepare_interfaces(nmo_object_repository_t *repo);
 /* The syntax tree of a source text; NULL with the reason reported. */
-nmf_ast_t *nmf_source_parse(const char *source, size_t size, nmf_report_t *report);
+nmo_status_t nmf_source_parse(nmf_source_t, nmf_ast_t **, nmf_report_t *);
 /* The syntax tree of a region's text as a ledger records it: the canonical
  * text of an elaborated overlay, whose names may be scoped. */
-nmf_ast_t *nmf_region_parse(const char *text, nmf_report_t *report);
+nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **, nmf_report_t *);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
-/* The complete source a document decompiles to: one exact script per root,
- * and each of `instances` (instances.h; NULL for none) written as its item,
- * a node of a block or an operation with its connections, the libraries it
- * names imported, in place of its objects' records. */
 struct nmf_instances;
-nmf_ast_t *nmf_source_build(nmo_workspace_t *workspace, const char *sha,
-                            const struct nmf_instances *instances, nmf_report_t *report);
 typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE } nmf_edit_kind_t;
 struct nmf_structure;
 typedef struct nmf_plan {
