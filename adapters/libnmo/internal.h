@@ -68,6 +68,11 @@ nmo_status_t nmf_plan_build(nmo_workspace_t *workspace, const char *sha, const n
                             nmf_report_t *report);
 nmo_status_t nmf_plan_structure(nmo_workspace_t *, const char *, const nmf_ast_t *, nmf_plan_t *,
                                  nmf_report_t *);
+/* Bind selectors against the unedited origin, never against the result of a region. */
+nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *, const char *origin_sha,
+                                        nmf_report_t *);
+nmo_status_t nmf_bind_script_root(nmo_workspace_t *, const nmf_ast_root_t *, const char *origin_sha,
+                                  nmo_object_t **, nmf_report_t *);
 nmo_status_t nmf_region_fingerprint(nmo_workspace_t *, nmf_plan_t *);
 bool nmf_new_bridge_valid(nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_require_isolated_context(nmo_context_t *, nmf_report_t *);

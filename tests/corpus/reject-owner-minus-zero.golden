@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: Expected an integer but found '-'
+status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: Expected an integer but found '-'
 [format]
-status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: Expected an integer but found '-'
+status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: Expected an integer but found '-'
 [analyze]
-status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: Expected an integer but found '-'
+status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: Expected an integer but found '-'
 [damage]
-cases=70 diagnostics sha256=ea603cceb83d9cf63b9ff4dcb0e32d866d22ccb5591c276947bd14f0ba004216 size=6710
+cases=70 diagnostics sha256=189c2e6f0952eda889bdc8ad7aae021efc985bbeedd776baa6a15d8d49a59d7f size=6728

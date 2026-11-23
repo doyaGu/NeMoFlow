@@ -10,6 +10,7 @@
 #include "block.h"
 #include "frontend.h"
 #include "literal.h"
+#include "selector.h"
 #include "../model/parameter_types.h"
 #include "static.h"
 
@@ -461,38 +462,69 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
     return out;
 }
 
-/* path(...), file_id(...), script(...) and edge(from, to, ...) select what
- * already exists in the file; anything else is an endpoint. */
-static nmf_ast_expr_t *selector(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
-                                 const nmf_ast_expr_t *v)
+/* The selector's constructor is determined by the position, not by the
+ * value's spelling. Static operands are resolved here; host lookup is later. */
+static nmf_ast_expr_t *identity_selector(elaboration_t *e, nmf_static_scope_t *env,
+                                         const nmf_ast_expr_t *v, bool script)
 {
-    if (!v || v->kind != NMF_EXPR_PATH || !v->as.path.count ||
-        v->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
-        return endpoint(e, env, syms, v);
-    nmf_ast_name_t name = v->as.path.name;
-    bool edge = nmf_text_is(name.text, "edge");
-    if (!edge && !nmf_text_is(name.text, "path") && !nmf_text_is(name.text, "file_id") &&
-        !nmf_text_is(name.text, "script")) {
-        fail(e, name.span, "Expected path, file_id, edge or script but found '%s'", name.text.data);
+    const char *kind = script ? "script" : "path";
+    const nmf_ast_argument_t *arg = nmf_selector_argument(v, kind);
+    if (!arg || (arg->key && !nmf_selector_file_id_key(arg->key))) {
+        fail(e, v->span, "Expected %s(\"name\") or %s(file_id: N)", kind, kind);
+        return NULL;
+    }
+    const nmf_ast_expr_t *value = arg->value;
+    /* File IDs can be unsigned literals outside the range of an int value. */
+    if (!(arg->key && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_UNSIGNED))
+        value = nmf_static_eval(&e->st, env, value, 0);
+    if (!value)
+        return NULL;
+    nmf_ast_argument_t resolved = {.key = arg->key, .value = (nmf_ast_expr_t *)value};
+    bool compound = !script && (value->kind == NMF_EXPR_LIST ||
+                               (value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_RECORD));
+    if (arg->key ? !nmf_selector_file_id(&resolved) : !nmf_selector_name(&resolved) && !compound) {
+        fail(e, arg->value->span, arg->key ? "A file ID must be a nonzero unsigned 32-bit integer"
+                                          : "Expected a nonempty exact name or path");
+        return NULL;
+    }
+    if (value == arg->value)
+        return (nmf_ast_expr_t *)v;
+    nmf_ast_argument_t *item = nmf_static_alloc(&e->st, sizeof(*item));
+    nmf_ast_postfix_t *step = item ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
+    nmf_ast_expr_t *out = step ? new_path(e, v->as.path.name, v->span) : NULL;
+    if (!out)
+        return NULL;
+    *item = resolved;
+    *step = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {item, 1}};
+    out->as.path.postfix = step;
+    out->as.path.count = 1;
+    return out;
+}
+
+static nmf_ast_expr_t *edge_selector(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
+                                     const nmf_ast_expr_t *v)
+{
+    if (v->kind != NMF_EXPR_PATH || v->as.path.count != 1 ||
+        !nmf_text_is(v->as.path.name.text, "edge") || v->as.path.postfix[0].kind != NMF_POSTFIX_CALL) {
+        fail(e, v->span, "A link reference must select an edge");
         return NULL;
     }
     nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
     nmf_ast_argument_t *items = nmf_static_alloc(&e->st, (args.count + 1) * sizeof(*items));
     nmf_ast_postfix_t *step = items ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
-    nmf_ast_expr_t *out = step ? new_path(e, name, v->span) : NULL;
+    nmf_ast_expr_t *out = step ? new_path(e, v->as.path.name, v->span) : NULL;
     if (!out)
         return NULL;
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *value = args.items[i].value;
         items[i].key = args.items[i].key;
-        if (edge && i < 2) {
-            if (items[i].key)
+        if (i < 2) {
+            if (items[i].key) {
                 fail(e, items[i].key->span, "The ends of an edge are its first two arguments");
+                return NULL;
+            }
             items[i].value = endpoint(e, env, syms, value);
-        } else if (nmf_text_is(name.text, "file_id") && !items[i].key && value->kind == NMF_EXPR_VALUE &&
-                   value->as.value->kind == NMF_VALUE_UNSIGNED)
-            items[i].value = (nmf_ast_expr_t *)value; /* The whole unsigned 32-bit range. */
-        else
+        } else
             items[i].value = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, value, 0);
         if (!items[i].value)
             return NULL;
@@ -812,7 +844,7 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
              item->as.replace.old.text.data);
         return;
     }
-    const nmf_ast_expr_t *selected = selector(e, env, syms, edge);
+    const nmf_ast_expr_t *selected = edge_selector(e, env, syms, edge);
     if (!selected)
         return;
     nmf_ast_arguments_t ends = selected->as.path.postfix[0].as.call;
@@ -1451,8 +1483,15 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         case NMF_ITEM_REF:
             if (region_name(e, overlay, v->as.ref.name) && (o = clone(e, v))) {
                 o->as.ref.name = scoped(e, prefix, v->as.ref.name);
-                o->as.ref.selector = selector(e, env, &syms, v->as.ref.selector);
-                append(e, output, o);
+                nmf_text_t kind = v->as.ref.object.text;
+                if (nmf_text_is(kind, "link"))
+                    o->as.ref.selector = edge_selector(e, env, &syms, v->as.ref.selector);
+                else if (nmf_text_is(kind, "node") || nmf_text_is(kind, "graph"))
+                    o->as.ref.selector = identity_selector(e, env, v->as.ref.selector, false);
+                else
+                    fail(e, v->as.ref.object.span, "References to %s are not supported", kind.data);
+                if (!e->st.failed)
+                    append(e, output, o);
             }
             break;
         case NMF_ITEM_GRAPH:
@@ -1568,7 +1607,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         expand(e, globals, NULL, root->as.overlay.items, &body, (nmf_text_t){0}, 0, true);
         out->as.overlay.items = (nmf_ast_items_t){body.items, body.count};
         if (!e->st.failed)
-            out->as.overlay.selector = selector(e, globals, NULL, root->as.overlay.selector);
+            out->as.overlay.selector = identity_selector(e, globals, root->as.overlay.selector, true);
     } else if (root->kind == NMF_ROOT_INSTANCE) {
         nmf_ast_type_name_t type = root->as.script.type;
         nmf_ast_name_t leaf = type.segments[type.count - 1];

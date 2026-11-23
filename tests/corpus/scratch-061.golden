@@ -5,4 +5,4 @@ status=3 line=4 column=5 detail=E_FLOW_SYNTAX 4:5: Expected 'raw' but found 'seq
 [analyze]
 status=3 line=4 column=5 detail=E_FLOW_SYNTAX 4:5: Expected 'raw' but found 'sequence'
 [damage]
-cases=470 diagnostics sha256=393e1633731de591ebec5c4893ae638e2139a8550dce038b443425cc47748335 size=44492
+cases=470 diagnostics sha256=7a321a64b0de3fe356f19716e262bb0b4ffd14f641d193884d7697604042afcf size=44486

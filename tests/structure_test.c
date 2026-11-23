@@ -963,7 +963,7 @@ static void test_script(void)
 
     /* Only one script on no owner. */
     static const char two[] = "script A on none { }\nscript B on none { }\n";
-    static const char owned[] = "script A on object(file_id(5)) { }\n";
+    static const char owned[] = "script A on object(file_id: 5) { }\n";
     static const char none[] = "block M { in In; }\n";
     const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};

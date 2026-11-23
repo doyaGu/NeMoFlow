@@ -441,6 +441,35 @@ static void checks_effects(void)
     nmf_program_destroy(program);
 }
 
+static void checks_overlay_selectors(void)
+{
+    static const char valid[] =
+        "const Id = 2; overlay Edit on script(file_id: Id) {"
+        " ref a: node<Nop> = path(file_id: 4294967295); ref b: graph = path(\"Outer\"); }";
+    const nmf_source_t source[] = {SOURCE("overlay.nmf", valid)};
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *text = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "script(file_id: 2)") && strstr(text, "path(file_id: 4294967295)"));
+    nmf_free(text);
+    nmf_program_destroy(program);
+
+    rejects("overlay Edit on path(\"Main\") {}", NMF_INVALID_SOURCE, "Expected script(");
+    rejects("overlay Edit on script(\"Main\") { ref a: graph = file_id(2); }",
+            NMF_INVALID_SOURCE, "Expected path(");
+    rejects("overlay Edit on script(\"Main\") { ref a: graph = script(file_id: 2); }",
+            NMF_INVALID_SOURCE, "Expected path(");
+    rejects("overlay Edit on script(file_id: 4294967296) {}", NMF_INVALID_SOURCE,
+            "Integer does not fit a 32-bit field");
+    rejects("overlay Edit on script(\"Main\") { ref a: graph = path(file_id: 0); }",
+            NMF_INVALID_SOURCE, "nonzero unsigned 32-bit");
+    rejects("overlay Edit on script(\"Main\\u0000Other\") {}", NMF_INVALID_SOURCE,
+            "A static string cannot contain NUL");
+    rejects("overlay Edit on script(\"Main\") { ref a: parameter<int> = path(file_id: 4); }",
+            NMF_INVALID_SOURCE, "References to parameter are not supported");
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -449,6 +478,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "expansion")) {
         expands_imported_templates();
         behaves_beside_structure();
+        checks_overlay_selectors();
     }
     else if (!strcmp(argv[1], "types"))
         checks_types_and_bounds();

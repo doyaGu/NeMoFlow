@@ -6,6 +6,7 @@
 #include "region_ledger.h"
 #include "patch.h"
 #include "../../src/build/literal.h"
+#include "../../src/language/selector.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
 #include <stdio.h>
@@ -184,6 +185,40 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declarati
     nmo_document_destroy(doc);
     return status;
 }
+/* An empty overlay retains the old region only if it still names that root.
+ * The validated report already tells us the old root's origin identity. */
+static nmo_status_t omitted_owner(nmo_context_t *ctx, const nmf_group_t *g, const char *base_sha,
+                                  const declaration_t *current, const declaration_t *old,
+                                  uint32_t owner, nmf_report_t *r)
+{
+    const char *sha = nmf_root_attribute_text(current->root, "base_sha256");
+    if (!old->overlay || !equal(current->root->name.text.data, old->root->name.text.data) ||
+        nmf_root_attribute(current->root, "file_id") ||
+        (sha && !equal(sha, base_sha) && !equal(sha, g->hashes[2])))
+        return map_error(r, "omitted region selector/precondition does not match its owner");
+    const nmf_ast_expr_t *selector = current->root->as.overlay.selector;
+    uint32_t id = nmf_selector_file_id(nmf_selector_argument(selector, "script"));
+    if (id) {
+        NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(current->root, g->hashes[2], r));
+        return id == owner ? NMO_OK : map_error(r, "omitted region selector does not match its owner");
+    }
+    if (nmf_ast_expr_equal(selector, old->root->as.overlay.selector))
+        return NMO_OK; /* Validation already proved the same selector unique. */
+    nmo_document_t *doc = NULL;
+    nmo_workspace_t *w = NULL;
+    nmo_object_t *root = NULL;
+    nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, &doc);
+    if (status == NMO_OK)
+        status = nmo_workspace_create(ctx, doc, &w);
+    if (status == NMO_OK)
+        status = nmf_bind_script_root(w, current->root, g->hashes[2], &root, r);
+    if (status == NMO_OK && root->file_id != owner)
+        status = map_error(r, "omitted region selector does not match its owner");
+    nmo_workspace_destroy(w);
+    nmo_document_destroy(doc);
+    return status;
+}
+
 static bool map_is_v2(const nmf_group_t *g)
 {
     const char *kind = yyjson_get_str(yyjson_obj_get(yyjson_doc_get_root(g->map), "kind"));
@@ -400,17 +435,10 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
             goto done;
         }
         if (current.omitted) {
-            const char *sha = nmf_root_attribute_text(current.root, "base_sha256");
-            if (!old.overlay ||
-                !equal(current.root->name.text.data, old.root->name.text.data) ||
-                !nmf_ast_expr_equal(current.root->as.overlay.selector,
-                                     old.root->as.overlay.selector) ||
-                nmf_root_attribute(current.root, "file_id") ||
-                (sha && !equal(sha, base_sha) && !equal(sha, input.hashes[2]))) {
-                status =
-                    map_error(r, "omitted region selector/precondition does not match its owner");
+            status = omitted_owner(ctx, &input, base_sha, &current, &old,
+                                   prior.region.owner_file_id, r);
+            if (status != NMO_OK)
                 goto done;
-            }
             retain = true;
         } else if (!current.overlay) {
             status = nmf_compile_single(ctx, NULL, current.text, current.size, input.paths[0],

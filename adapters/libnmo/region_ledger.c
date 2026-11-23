@@ -11,7 +11,7 @@
 #include "structure.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
-#include "behavior/nmo_script_model.h"
+#include "../../src/language/selector.h"
 #include "object/nmo_class_ids.h"
 #include <stdlib.h>
 #include <string.h>
@@ -136,34 +136,6 @@ static char *unit_source(const nmf_ast_root_t *root, nmf_ast_item_t **items, siz
     free(attributes);
     return out;
 }
-/* The script an overlay selects: script("name"), which one root must match. */
-static nmo_status_t root_identity(nmo_workspace_t *w, const nmf_ast_root_t *root, uint32_t *out,
-                                  nmf_report_t *r)
-{
-    const nmf_ast_arguments_t *selector =
-        root->kind == NMF_ROOT_OVERLAY
-            ? nmf_literal_called(root->as.overlay.selector, "script", 1)
-            : NULL;
-    const char *name = selector && !selector->items[0].key
-                           ? nmf_literal_text(selector->items[0].value, NMF_VALUE_STRING)
-                           : NULL;
-    if (!name)
-        return fail(r, "unique script selector required");
-    nmo_script_model_t *model = NULL;
-    NMO_RETURN_IF_ERROR(nmo_script_model_build(w, &model));
-    size_t count = 0, matches = 0;
-    const uint32_t *roots = nmo_script_model_roots(model, &count);
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
-    for (size_t i = 0; i < count; ++i) {
-        nmo_object_t *o = nmo_object_repository_find_by_id(repo, roots[i]);
-        if (o && eq(o->name, name)) {
-            *out = o->file_id;
-            matches++;
-        }
-    }
-    nmo_script_model_destroy(model);
-    return matches == 1 ? NMO_OK : fail(r, "script selector is missing or ambiguous");
-}
 /* The name a declaration introduces into its overlay, or NULL. */
 static const char *declared(const nmf_ast_item_t *v)
 {
@@ -215,10 +187,6 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
             continue;
         }
         overlay = true;
-        uint32_t owner = 0;
-        status = root_identity(w, root, &owner, r);
-        if (status != NMO_OK)
-            break;
         const char *module = root->name.text.data;
         const char *asserted = nmf_root_attribute_text(root, "base_sha256");
         if (nmf_root_attribute(root, "file_id") ||
@@ -226,8 +194,21 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
             status = fail(r, "overlay base assertion mismatch");
             break;
         }
+        nmo_object_t *owned = NULL;
+        status = nmf_bind_script_root(w, root, origin_sha, &owned, r);
+        if (status != NMO_OK)
+            break;
+        uint32_t owner = owned->file_id;
         nmf_ast_item_t **items = root->as.overlay.items.data;
         size_t count = root->as.overlay.items.count;
+        /* Unit serialization normalizes the digest to the origin. Prove ID
+         * references were anchored there before doing that normalization. */
+        for (size_t i = 0; i < count && status == NMO_OK; ++i)
+            if ((ref_of(items[i], "node") || ref_of(items[i], "graph")) &&
+                nmf_selector_file_id(nmf_selector_argument(items[i]->as.ref.selector, "path")))
+                status = nmf_overlay_check_file_id(root, origin_sha, r);
+        if (status != NMO_OK)
+            break;
         bool *used = calloc(count ? count : 1, sizeof(bool));
         if (!used) {
             status = NMO_ERR_NOMEM;

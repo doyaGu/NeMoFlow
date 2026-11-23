@@ -1780,12 +1780,12 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     size_t begin = p->lex.span.begin;
     uint64_t owner = 0;
     if (!word(p, "none")) {
-        if (!need_word(p, "object") || !need(p, '(') || !need_word(p, "file_id") || !need(p, '('))
+        if (!need_word(p, "object") || !need(p, '(') || !need_word(p, "file_id") || !need(p, ':'))
             return false;
         nmf_span_t digits = p->lex.span;
-        if (!integer(p, &owner) || !need(p, ')') || !need(p, ')'))
+        if (!integer(p, &owner) || !need(p, ')'))
             return false;
-        if (!anchored && !owner) {
+        if (!owner) {
             fail_at(p, digits, "The owner's file ID must be positive; write 'none' for no owner");
             return false;
         }

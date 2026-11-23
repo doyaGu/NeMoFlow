@@ -1,6 +1,6 @@
 // NeMoFlow schema 1; base assertions and bounded structural overlays.
 @[file_id: 157, base_sha256: "ad35a176880e43a7505fd967a4e6ef1d613ea9b057e7211daf5b9abf17f50886"]
-script "Delete_All_Loaded_NMO" on object(file_id(77)) {
+script "Delete_All_Loaded_NMO" on object(file_id: 77) {
     sequence "Start" {
         for "Iterator" at 110 (start = 0, end = -1, backward = true) {
             run "Deactivate Object" at 139;

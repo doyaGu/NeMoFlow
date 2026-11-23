@@ -2,6 +2,7 @@
 #include "import.h"
 #include "../../src/build/literal.h"
 #include "../../src/build/lower.h"
+#include "../../src/language/selector.h"
 #include "instances.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
@@ -54,32 +55,79 @@ static bool connection(const nmf_ast_item_t *v, const char *from, const char *fp
     return v->kind == NMF_ITEM_CONNECT && endpoint(v->as.connect.from, from, fp, fl) &&
            endpoint(v->as.connect.to, to, tp, tl);
 }
-/* The direct child a selector names: path("name"), or file_id(n) when the
- * declaration asserts the base it was read from. */
-static nmo_object_t *bind_path(nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
-                               const nmf_ast_expr_t *v, const char *sha,
-                               const nmf_ast_root_t *declaration)
+nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *overlay, const char *sha,
+                                        nmf_report_t *r)
 {
-    const nmf_ast_arguments_t *a = nmf_literal_called(v, "path", 1),
-                               *f = nmf_literal_called(v, "file_id", 1);
-    const char *name =
-        a && !a->items[0].key ? nmf_literal_text(a->items[0].value, NMF_VALUE_STRING) : NULL;
-    uint64_t id = 0;
-    /* A file identity is meaningful only with a matching base digest. */
-    if (f && (f->items[0].key || !nmf_literal_unsigned(f->items[0].value, &id) ||
-              !eq(nmf_root_attribute_text(declaration, "base_sha256"), sha)))
-        return NULL;
+    const nmf_ast_value_t *hash = nmf_root_attribute(overlay, "base_sha256");
+    return sha && hash && hash->kind == NMF_VALUE_STRING && nmf_text_is(hash->as.text, sha)
+               ? NMO_OK
+               : nmf_error(r, NMO_ERR_INVALID_STATE,
+                           "E_FLOW_PRECONDITION: a file ID selector requires the origin base_sha256");
+}
+
+nmo_status_t nmf_bind_script_root(nmo_workspace_t *w, const nmf_ast_root_t *overlay,
+                                  const char *sha, nmo_object_t **out, nmf_report_t *r)
+{
+    *out = NULL;
+    const nmf_ast_argument_t *arg = nmf_selector_argument(overlay->as.overlay.selector, "script");
+    const char *name = nmf_selector_name(arg);
+    uint32_t id = nmf_selector_file_id(arg);
+    if (!name && !id)
+        return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: expected a script selector");
+    if (id)
+        NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(overlay, sha, r));
+    nmo_script_model_t *model = NULL;
+    NMO_RETURN_IF_ERROR(nmo_script_model_build(w, &model));
+    size_t count = 0, matches = 0;
+    const nmo_object_id_t *roots = nmo_script_model_roots(model, &count);
+    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
     nmo_object_t *found = NULL;
-    for (size_t i = 0; i < root->sub_behaviors.count; ++i) {
-        nmo_object_t *o = nmo_object_repository_find_by_id(
-            repo, nmo_behavior_ref_array_get_id(&root->sub_behaviors, i));
-        if (o && ((name && eq(o->name, name)) || (f && (uint32_t)id && o->file_id == (uint32_t)id))) {
-            if (found)
-                return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        nmo_object_t *o = nmo_object_repository_find_by_id(repo, roots[i]);
+        if (o && (id ? o->file_id == id : eq(o->name, name))) {
+            matches++;
             found = o;
         }
     }
-    return found;
+    nmo_script_model_destroy(model);
+    if (matches != 1 || !found || !found->state || !found->file_id)
+        return nmf_error(r, NMO_ERR_INVALID_STATE,
+                         "E_FLOW_BINDING: script selector must match exactly one root");
+    *out = found;
+    return NMO_OK;
+}
+
+/* Both name and ID lookup are restricted to this parent's direct children. */
+static nmo_status_t bind_path(nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
+                               const nmf_ast_expr_t *v, const char *sha,
+                               const nmf_ast_root_t *overlay, nmo_object_t **out, nmf_report_t *r)
+{
+    *out = NULL;
+    const nmf_ast_argument_t *arg = nmf_selector_argument(v, "path");
+    const char *name = nmf_selector_name(arg);
+    uint32_t id = nmf_selector_file_id(arg);
+    if (!name && !id)
+        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
+                         "E_FLOW_CAPABILITY: direct-child refs require path(\"name\") or path(file_id: N);"
+                         " path segments and occurrence are not supported");
+    if (id)
+        NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(overlay, sha, r));
+    nmo_object_t *found = NULL;
+    for (size_t i = 0; root && i < root->sub_behaviors.count; ++i) {
+        nmo_object_t *o = nmo_object_repository_find_by_id(
+            repo, nmo_behavior_ref_array_get_id(&root->sub_behaviors, i));
+        if (o && (id ? o->file_id == id : eq(o->name, name))) {
+            if (found) {
+                found = NULL;
+                break;
+            }
+            found = o;
+        }
+    }
+    if (!found || found->class_id != NMO_CID_BEHAVIOR || !found->state)
+        return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: unique direct-child ref required");
+    *out = found;
+    return NMO_OK;
 }
 /* Only the virtools namespace qualifies a catalog name in this profile. */
 static nmo_status_t check_namespace(nmf_ast_type_name_t type, nmf_report_t *r)
@@ -106,12 +154,9 @@ nmo_status_t nmf_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const cha
     nmo_document_t *doc = nmo_workspace_get_document(w);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = by_file(repo, owner);
-    nmo_object_t *o = root && root->state
-                          ? bind_path(repo, root->state, v->as.ref.selector, sha, declaration)
-                          : NULL;
-    if (!o || o->class_id != NMO_CID_BEHAVIOR || !o->state)
-        return nmf_error(r, NMO_ERR_INVALID_STATE,
-                          "E_FLOW_BINDING: unique direct-child ref required");
+    nmo_object_t *o = NULL;
+    NMO_RETURN_IF_ERROR(bind_path(repo, root ? root->state : NULL, v->as.ref.selector, sha,
+                                  declaration, &o, r));
     nmo_behavior_state_t *state = o->state;
     if (nmf_name_is(v->as.ref.object, "graph") && !(state->flags & CKBEHAVIOR_BUILDINGBLOCK))
         return NMO_OK;
@@ -386,43 +431,18 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
     nmf_ast_items_t items = {0};
     if (nmf_ast_root_children(overlay, &items))
         NMO_RETURN_IF_ERROR(check_type_names(items, r));
-    if (ast->root_count != 1)
+    if (ast->root_count != 1 || overlay->kind != NMF_ROOT_OVERLAY)
         goto shape;
     const nmf_ast_value_t *hash = nmf_root_attribute(overlay, "base_sha256");
     if ((hash && !eq(nmf_root_attribute_text(overlay, "base_sha256"), sha)) ||
         nmf_root_attribute(overlay, "file_id"))
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_PRECONDITION: overlay base digest/root attributes mismatch");
-    const nmf_ast_arguments_t *sel =
-        overlay->kind == NMF_ROOT_OVERLAY
-            ? nmf_literal_called(overlay->as.overlay.selector, "script", 1)
-            : NULL;
-    const char *script =
-        sel && !sel->items[0].key ? nmf_literal_text(sel->items[0].value, NMF_VALUE_STRING) : NULL;
-    if (!script)
-        goto shape;
-    nmo_script_model_t *model = NULL;
-    NMO_RETURN_IF_ERROR(nmo_script_model_build(workspace, &model));
-    size_t count = 0;
-    const nmo_object_id_t *root_ids = nmo_script_model_roots(model, &count);
+    nmo_object_t *root = NULL;
+    NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &root, r));
     nmo_document_t *doc = nmo_workspace_get_document(workspace);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
-    nmo_object_t *root = NULL;
-    for (size_t i = 0; i < count; ++i) {
-        nmo_object_t *o = nmo_object_repository_find_by_id(repo, root_ids[i]);
-        if (eq(o->name, script)) {
-            if (root) {
-                root = NULL;
-                break;
-            }
-            root = o;
-        }
-    }
-    nmo_script_model_destroy(model);
-    if (!root || !root->state)
-        return nmf_error(r, NMO_ERR_INVALID_STATE,
-                          "E_FLOW_BINDING: script selector must match exactly one root");
     nmo_behavior_state_t *rs = root->state;
     /* Two bound endpoints, the edge between them, its removal, the graph that
      * takes its place and the two connections through that graph. */
@@ -467,12 +487,11 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
         !endpoint(leave->as.connect.from, gn, "out", NULL) ||
         !nmf_ast_expr_equal(leave->as.connect.to, te))
         goto shape;
-    nmo_object_t *source = bind_path(repo, rs, sr->as.ref.selector, sha, overlay),
-                 *target = bind_path(repo, rs, tr->as.ref.selector, sha, overlay);
-    if (!source || !target || source == target || !source->state || !target->state ||
-        source->class_id != NMO_CID_BEHAVIOR || target->class_id != NMO_CID_BEHAVIOR)
-        return nmf_error(r, NMO_ERR_INVALID_STATE,
-                          "E_FLOW_BINDING: unique direct-child ref required");
+    nmo_object_t *source = NULL, *target = NULL;
+    NMO_RETURN_IF_ERROR(bind_path(repo, rs, sr->as.ref.selector, sha, overlay, &source, r));
+    NMO_RETURN_IF_ERROR(bind_path(repo, rs, tr->as.ref.selector, sha, overlay, &target, r));
+    if (source == target)
+        return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: distinct direct-child refs required");
     nmo_behavior_state_t *ss = source->state, *ts = target->state;
     const nmo_behavior_registry_t *registry =
         nmo_context_get_bb_registry(nmo_document_get_context(doc));

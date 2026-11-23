@@ -444,6 +444,40 @@ static void comments_on_rewritten_syntax(void)
     nmf_free(twice);
 }
 
+static void script_owners(void)
+{
+#define ANCHOR "@[file_id: 9, base_sha256: \"" \
+               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
+    const char canonical[] = ANCHOR "script S on object(/* owner */ file_id: 0xffffffff) {}";
+    nmf_ast_t *tree = parsed(canonical);
+    REQUIRE(tree->roots[0]->kind == NMF_ROOT_EXACT_SCRIPT);
+    REQUIRE(tree->roots[0]->as.script.owner->as.unsigned_integer == UINT32_MAX);
+    char *text = NULL;
+    REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "object( /* owner */ file_id: 4294967295)"));
+    nmf_ast_destroy(tree);
+    tree = parsed(text);
+    REQUIRE(tree->roots[0]->as.script.owner->as.unsigned_integer == UINT32_MAX);
+    nmf_free(text);
+    nmf_ast_destroy(tree);
+
+    const char *const rejected[] = {
+        "script S on object(file_id(9)) {}",
+        "script S on file_id(9) {}",
+        "script S on object(9) {}",
+        "script S on object(\"name\") {}",
+        "script S on script(file_id: 9) {}",
+        "script S on object(file_id: 9 + 1) {}",
+        ANCHOR "script S on object(file_id: 0) {}",
+    };
+#undef ANCHOR
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
+        const char *source = rejected[i];
+        tree = NULL;
+        REQUIRE(nmf_ast_parse(source, strlen(source), &tree, NULL) == NMF_INVALID_SOURCE && !tree);
+    }
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -464,7 +498,9 @@ int main(int argc, char **argv)
         formats_expressions();
         formats_comments();
         comments_on_rewritten_syntax();
-    } else
+    } else if (!strcmp(argv[1], "owners"))
+        script_owners();
+    else
         REQUIRE(0);
     return EXIT_SUCCESS;
 }

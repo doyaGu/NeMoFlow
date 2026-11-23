@@ -737,12 +737,8 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 
 static void owner(out_t *b, const nmf_ast_value_t *file_id)
 {
-    /* An anchored script can spell the null owner in full. Keep these
-     * tokens when they can carry trivia of their own. */
-    bool object = b->source && file_id->span.end - file_id->span.begin >= sizeof("object") - 1 &&
-                  !memcmp(b->source->text + file_id->span.begin, "object", sizeof("object") - 1);
-    if (file_id->as.unsigned_integer || object)
-        nmf_printf(b->text, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
+    if (file_id->as.unsigned_integer)
+        nmf_printf(b->text, "object(file_id: %llu)", (unsigned long long)file_id->as.unsigned_integer);
     else
         text(b, "none");
 }

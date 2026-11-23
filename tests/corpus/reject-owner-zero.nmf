@@ -1,1 +1,1 @@
-script S on object(file_id(0)) { }
+script S on object(file_id: 0) { }
