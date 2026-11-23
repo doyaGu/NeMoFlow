@@ -124,9 +124,16 @@ typedef enum nmf_expr_kind {
     NMF_EXPR_CONDITIONAL
 } nmf_expr_kind_t;
 
+/* Source parentheses, outermost first. Not part of expression equality. */
+typedef struct nmf_grouping {
+    nmf_span_t span;
+    struct nmf_grouping *inner;
+} nmf_grouping_t;
+
 struct nmf_ast_expr {
     nmf_expr_kind_t kind;
     nmf_span_t span;
+    nmf_grouping_t *grouping;
     union {
         nmf_ast_value_t *value;
         struct {
@@ -174,6 +181,7 @@ typedef struct nmf_ast_range {
 typedef struct nmf_ast_block {
     nmf_ast_stmt_t **items;
     size_t count;
+    bool unbraced; /* A parsed `else if`; its outer braces are synthesized by printing. */
 } nmf_ast_block_t;
 
 typedef struct nmf_ast_case_arm {
@@ -530,6 +538,8 @@ static inline const nmf_source_t *nmf_ast_items_origin(nmf_ast_items_t items,
 struct nmf_ast {
     nmf_arena_t arena;
     nmf_source_t source;
+    /* Only an original parse carries comment trivia. Its spans name source. */
+    struct nmf_trivia *trivia;
     nmf_ast_root_t **roots;
     size_t root_count;
 };
@@ -542,9 +552,12 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
  * literal. Its nodes go into `arena`; NULL when the text is anything else. */
 const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char *text, size_t size,
                                                   nmf_diagnostics_t *diagnostics);
+/* Structural serialization for generated output and artifact identities:
+ * author comments do not participate. */
+nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size);
 /* An expression's canonical text, appended to `out`. */
 void nmf_ast_write_expr(nmf_buffer_t *out, const nmf_ast_expr_t *expression);
-/* A declaration as the canonical text writes it, without the file's header. */
+/* A declaration's canonical text, appended to `out`. */
 void nmf_ast_write_root(nmf_buffer_t *out, const nmf_ast_root_t *root);
 
 /* Whether two values or expressions say the same thing; see compare.c. */

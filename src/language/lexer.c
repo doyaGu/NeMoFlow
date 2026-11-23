@@ -54,6 +54,12 @@ void nmf_lexer_start(nmf_lexer_t *l, nmf_source_t source)
     nmf_lexer_next(l);
 }
 
+void nmf_lexer_start_trivia(nmf_lexer_t *l, nmf_source_t source)
+{
+    *l = (nmf_lexer_t){.source = source, .keep_comments = true};
+    nmf_lexer_next(l);
+}
+
 void nmf_lexer_next(nmf_lexer_t *l)
 {
     const char *s = l->source.text;
@@ -61,12 +67,15 @@ void nmf_lexer_next(nmf_lexer_t *l)
     for (;;) {
         while (p < end && nmf_ascii_space(s[p]))
             p++;
-        if (end - p >= 2 && s[p] == '/' && s[p + 1] == '/') {
+        if (end - p < 2 || s[p] != '/' || (s[p + 1] != '/' && s[p + 1] != '*'))
+            break;
+        size_t open = p;
+        bool line = s[p + 1] == '/';
+        p += 2;
+        if (line) {
             while (p < end && s[p] != '\n')
                 p++;
-        } else if (end - p >= 2 && s[p] == '/' && s[p + 1] == '*') {
-            size_t open = p;
-            p += 2;
+        } else {
             while (end - p >= 2 && !(s[p] == '*' && s[p + 1] == '/'))
                 p++;
             if (end - p < 2) {
@@ -75,8 +84,14 @@ void nmf_lexer_next(nmf_lexer_t *l)
                 return;
             }
             p += 2;
-        } else
-            break;
+        }
+        l->saw_comments = true;
+        if (l->keep_comments) {
+            l->kind = line ? NMF_TOKEN_LINE_COMMENT : NMF_TOKEN_BLOCK_COMMENT;
+            l->span = (nmf_span_t){open, p};
+            l->cursor = p;
+            return;
+        }
     }
     size_t begin = p;
     if (p == end) {
@@ -151,4 +166,35 @@ bool nmf_lexer_is(const nmf_lexer_t *l, const char *word)
     size_t n = l->span.end - l->span.begin;
     return l->kind == NMF_TOKEN_IDENTIFIER && strlen(word) == n &&
            !memcmp(l->source.text + l->span.begin, word, n);
+}
+
+static const struct {
+    int kind, level;
+    const char *op;
+} binary[] = {
+    {NMF_TOKEN_OR, 1, "||"},         {NMF_TOKEN_AND, 2, "&&"},
+    {NMF_TOKEN_EQUAL, 3, "=="},      {NMF_TOKEN_NOT_EQUAL, 3, "!="},
+    {'<', 4, "<"},                  {'>', 4, ">"},
+    {NMF_TOKEN_LESS_EQUAL, 4, "<="}, {NMF_TOKEN_GREATER_EQUAL, 4, ">="},
+    {'+', 5, "+"},                  {'-', 5, "-"},
+    {'*', 6, "*"},                  {'/', 6, "/"},
+    {'%', 6, "%"},
+};
+
+int nmf_binary_token(int token, const char **spelling)
+{
+    for (size_t i = 0; i < sizeof(binary) / sizeof(*binary); i++)
+        if (binary[i].kind == token) {
+            *spelling = binary[i].op;
+            return binary[i].level;
+        }
+    return -1;
+}
+
+int nmf_binary_precedence(const char *spelling)
+{
+    for (size_t i = 0; i < sizeof(binary) / sizeof(*binary); i++)
+        if (!strcmp(binary[i].op, spelling))
+            return binary[i].level;
+    return -1;
 }

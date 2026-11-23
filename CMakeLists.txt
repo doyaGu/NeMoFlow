@@ -37,6 +37,7 @@ add_library(nmf_core_objects OBJECT
     src/language/literal.c
     src/language/parser.c
     src/language/printer.c
+    src/language/trivia.c
     src/language/compare.c
     src/language/features.c
     src/language/source.c

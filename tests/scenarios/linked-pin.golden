@@ -3,13 +3,13 @@ status=0
 tree sha256=23b170ffe1035b93a389a992f6d35ff62ae7c46b97cf1d74b49d2d58a3cfb794 size=811
 [format]
 status=0
-text sha256=1b6bd8988ce6409055a9063d802acb1dcc42767fe559cb846f16d715f447e5e9 size=470
+text sha256=fe5ffc9fec8f23bb3a81da588985c57be91e5760b4793c8a910940e4f8840eaa size=600
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior LinkedPin inputs=3 outputs=2 registers=1 handlers=1 statements=5
-expanded sha256=1b6bd8988ce6409055a9063d802acb1dcc42767fe559cb846f16d715f447e5e9 size=470
+expanded sha256=eb46792f1f09828ea79b86a22523093e9fbbaaccbc4f1bf94b114c3da1251a4f size=397
 [run]
 behavior LinkedPin visits=11 faults=0 pulses=4 trace sha256=114e4029df303d737b9c572e5d1235629ce6cc2d737f8ee0e7144db69e6b8236 size=341
 [lower]

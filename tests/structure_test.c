@@ -824,7 +824,7 @@ static void test_script(void)
     " pin Open: bool = true; setting Limit: int = 2;\n"                                          \
     " lifecycle(start: Start, stop: Stop);\n"                                                    \
     " reg mode: int = 0;\n"                                                                      \
-    " on go(Go) { if Open && mode == Limit { mode = 0; emit Done; }\n"                           \
+    " on go(Go) { if (Open && (mode == Limit)) /* then */ { mode = 0; emit Done; }\n"             \
     "             else { mode = 2; emit Skipped; } }\n"
 #define GATE_WIRING                                                                              \
     " connect Start -> g.in[0]; connect Stop -> g.in[1]; connect Go -> g.in[2];\n"               \
@@ -859,6 +859,16 @@ static void test_script(void)
               !memcmp(host.log.data, other.log.data, host.log.size));
         CHECK(a.objects == b.objects && a.level == b.level && a.objects > 100);
         CHECK(strstr(host.log.data, "$flow.block"));
+        char *formatted = NULL;
+        size_t size = 0;
+        CHECK(nmf_ast_format(made.data, made.size, &formatted, &size, &d) == NMF_OK &&
+              formatted && strstr(formatted, "if Open && mode == Limit /* then */"));
+        const nmf_source_t canonical[] = {{"main.nmf", formatted, size}};
+        fake_host_release(&other);
+        CHECK(formatted && script(&other, canonical, 1, NULL, NULL, &b, &d) == NMF_OK &&
+              a.objects == b.objects && a.level == b.level && host.log.size == other.log.size &&
+              !memcmp(host.log.data, other.log.data, host.log.size));
+        nmf_free(formatted);
         free(made.data);
         fake_host_release(&host);
         fake_host_release(&other);

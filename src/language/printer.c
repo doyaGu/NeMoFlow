@@ -1,30 +1,37 @@
 /* Canonical source text of a syntax tree. Formatting a source and parsing the
  * result gives back an equal tree. */
 #include "ast.h"
+#include "lexer.h"
 #include "literal.h"
+#include "trivia.h"
 #include "../model/number.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
-typedef nmf_buffer_t out_t;
+typedef struct out {
+    nmf_buffer_t *text;
+    nmf_trivia_layout_t *layout;
+    const nmf_source_t *source; /* Set only when keeping original token anchors. */
+} out_t;
 
 static void text(out_t *b, const char *s)
 {
-    nmf_append(b, s, strlen(s));
+    nmf_append(b->text, s, strlen(s));
 }
 static void raw(out_t *b, nmf_ast_name_t name)
 {
-    nmf_append(b, name.text.data, name.text.size);
+    nmf_append(b->text, name.text.data, name.text.size);
 }
 static void indent(out_t *b, unsigned depth)
 {
-    nmf_printf(b, "%*s", (int)(depth * 4), "");
+    nmf_printf(b->text, "%*s", (int)(depth * 4), "");
 }
 
 static void name(out_t *b, nmf_ast_name_t n)
 {
-    nmf_literal_write_name(b, n.text);
+    nmf_literal_write_name(b->text, n.text);
 }
 
 /* A type in a place a declared type may be named: `Name` or `Qualifier.Name`. */
@@ -47,29 +54,32 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         text(b, v->as.boolean ? "true" : "false");
         break;
     case NMF_VALUE_UNSIGNED:
-        nmf_printf(b, "%llu", (unsigned long long)v->as.unsigned_integer);
+        if (!v->as.unsigned_integer && b->source && b->source->text[v->span.begin] == '-')
+            nmf_trivia_omit(b->layout, v->span.begin); /* Signed integer zero prints as 0. */
+        nmf_printf(b->text, "%llu", (unsigned long long)v->as.unsigned_integer);
         break;
     case NMF_VALUE_SIGNED:
-        nmf_printf(b, "%lld", (long long)v->as.signed_integer);
+        nmf_printf(b->text, "%lld", (long long)v->as.signed_integer);
         break;
     case NMF_VALUE_REAL:
-        nmf_literal_write_real(b, v->as.real);
+        nmf_literal_write_real(b->text, v->as.real);
         break;
     case NMF_VALUE_TIME: {
         char number[32]; /* sign, 17 digits, decimal point, exponent, unit and NUL */
         int n = nmf_snprintf_c(number, sizeof(number), "%.17gms", v->as.real);
         if (n < 0 || (size_t)n >= sizeof(number))
-            b->failed = true;
+            b->text->failed = true;
         else
-            nmf_append(b, number, (size_t)n);
+            nmf_append(b->text, number, (size_t)n);
         break;
     }
     case NMF_VALUE_STRING:
-        nmf_literal_write_string(b, v->as.text);
+        nmf_literal_write_string(b->text, v->as.text);
         break;
     case NMF_VALUE_BYTES:
     case NMF_VALUE_GUID:
-        nmf_printf(b, "%s\"%s\"", v->kind == NMF_VALUE_BYTES ? "bytes" : "guid", v->as.text.data);
+        nmf_printf(b->text, "%s\"%s\"", v->kind == NMF_VALUE_BYTES ? "bytes" : "guid",
+                   v->as.text.data);
         break;
     case NMF_VALUE_ARRAY:
         text(b, "[");
@@ -85,7 +95,7 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         for (size_t i = 0; i < v->as.record.count; i++) {
             text(b, "\n");
             indent(b, depth);
-            nmf_literal_write_string(b, v->as.record.fields[i].key);
+            nmf_literal_write_string(b->text, v->as.record.fields[i].key);
             text(b, ": ");
             value(b, v->as.record.fields[i].value, depth + 1);
             text(b, ",");
@@ -117,10 +127,47 @@ static void arguments(out_t *b, nmf_ast_arguments_t list)
     text(b, ")");
 }
 
-/* Compound expressions are always parenthesised, so precedence never has to
- * be reconstructed by the reader. */
-static void expression(out_t *b, const nmf_ast_expr_t *e)
+static bool unsigned_literal(const nmf_ast_expr_t *e)
 {
+    if (e->kind != NMF_EXPR_VALUE)
+        return false;
+    const nmf_ast_value_t *v = e->as.value;
+    return v->kind == NMF_VALUE_UNSIGNED ||
+           ((v->kind == NMF_VALUE_REAL || v->kind == NMF_VALUE_TIME) && !signbit(v->as.real));
+}
+
+static int precedence(const nmf_ast_expr_t *e)
+{
+    switch (e->kind) {
+    case NMF_EXPR_CONDITIONAL: return NMF_PREC_CONDITIONAL;
+    case NMF_EXPR_BINARY: return nmf_binary_precedence(e->as.binary.op);
+    case NMF_EXPR_UNARY: return NMF_PREC_UNARY;
+    default: return NMF_PREC_PRIMARY;
+    }
+}
+
+static bool path_has_call(const nmf_ast_expr_t *e)
+{
+    for (size_t i = 0; i < e->as.path.count; i++)
+        if (e->as.path.postfix[i].kind == NMF_POSTFIX_CALL)
+            return true;
+    return false;
+}
+
+static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
+{
+    int level = precedence(e);
+    bool group = level < minimum;
+    if (b->layout)
+        for (const nmf_grouping_t *p = e->grouping; p && (!group || p->inner); p = p->inner) {
+            nmf_trivia_omit(b->layout, p->span.begin);
+            nmf_trivia_omit(b->layout, p->span.end - 1);
+        }
+    if (group) {
+        if (!e->grouping)
+            nmf_trivia_add(b->layout, b->text->size);
+        text(b, "(");
+    }
     switch (e->kind) {
     case NMF_EXPR_VALUE:
         value(b, e->as.value, 1);
@@ -134,35 +181,40 @@ static void expression(out_t *b, const nmf_ast_expr_t *e)
         }
         text(b, "]");
         break;
-    case NMF_EXPR_UNARY:
-        nmf_printf(b, "(%c", e->as.unary.op);
-        expression(b, e->as.unary.operand);
-        text(b, ")");
+    case NMF_EXPR_UNARY: {
+        const nmf_ast_expr_t *operand = e->as.unary.operand;
+        nmf_printf(b->text, "%c", e->as.unary.op);
+        /* Without the parentheses, -(1) would become a signed literal. */
+        expression_at(b, operand, e->as.unary.op == '-' && unsigned_literal(operand)
+                                      ? NMF_PREC_PRIMARY + 1 : NMF_PREC_UNARY);
         break;
+    }
     case NMF_EXPR_BINARY:
-        text(b, "(");
-        expression(b, e->as.binary.left);
-        nmf_printf(b, " %s ", e->as.binary.op);
-        expression(b, e->as.binary.right);
-        text(b, ")");
+        expression_at(b, e->as.binary.left, level);
+        nmf_printf(b->text, " %s ", e->as.binary.op);
+        /* Binary operators associate to the left, even when both are '+'. */
+        expression_at(b, e->as.binary.right, level + 1);
         break;
     case NMF_EXPR_CONDITIONAL:
-        text(b, "(");
-        expression(b, e->as.conditional.condition);
+        expression_at(b, e->as.conditional.condition, NMF_PREC_CONDITIONAL + 1);
         text(b, " ? ");
         expression(b, e->as.conditional.then);
         text(b, " : ");
         expression(b, e->as.conditional.otherwise);
-        text(b, ")");
         break;
     case NMF_EXPR_PATH: {
-        bool called = false;
-        for (size_t i = 0; i < e->as.path.count; i++)
-            called |= e->as.path.postfix[i].kind == NMF_POSTFIX_CALL;
-        /* The callee of a call is a built-in word and is never quoted. Neither
-         * is a word that stands alone, such as `self`: in quotes it would
-         * read back as a string. */
-        if (called || (!e->as.path.count && nmf_literal_word(e->as.path.name.text)))
+        /* A bare callee or a word standing alone (such as `self`) must
+         * remain bare. A path head cannot print as a literal or punctuation. */
+        nmf_text_t head = e->as.path.name.text;
+        bool word = nmf_literal_word(head);
+        bool literal = nmf_text_is(head, "true") || nmf_text_is(head, "false") ||
+                       nmf_text_is(head, "none") || nmf_text_is(head, "bytes") ||
+                       nmf_text_is(head, "guid");
+        bool lifecycle = e->as.path.count == 1 && nmf_text_is(head, "lifecycle") &&
+                         e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
+                         (nmf_text_is(e->as.path.postfix[0].as.member.text, "start") ||
+                          nmf_text_is(e->as.path.postfix[0].as.member.text, "stop"));
+        if (lifecycle || (word && !literal && (!e->as.path.count || path_has_call(e))))
             raw(b, e->as.path.name);
         else
             name(b, e->as.path.name);
@@ -193,33 +245,16 @@ static void expression(out_t *b, const nmf_ast_expr_t *e)
         break;
     }
     }
+    if (group) {
+        if (!e->grouping)
+            nmf_trivia_add(b->layout, b->text->size);
+        text(b, ")");
+    }
 }
 
-/* The head of an if or a case: the expression without its outer parentheses,
- * since the block that follows already ends it. */
-static void head(out_t *b, const nmf_ast_expr_t *e)
+static void expression(out_t *b, const nmf_ast_expr_t *e)
 {
-    switch (e->kind) {
-    case NMF_EXPR_BINARY:
-        expression(b, e->as.binary.left);
-        nmf_printf(b, " %s ", e->as.binary.op);
-        expression(b, e->as.binary.right);
-        return;
-    case NMF_EXPR_UNARY:
-        nmf_printf(b, "%c", e->as.unary.op);
-        expression(b, e->as.unary.operand);
-        return;
-    case NMF_EXPR_CONDITIONAL:
-        expression(b, e->as.conditional.condition);
-        text(b, " ? ");
-        expression(b, e->as.conditional.then);
-        text(b, " : ");
-        expression(b, e->as.conditional.otherwise);
-        return;
-    default:
-        expression(b, e);
-        return;
-    }
+    expression_at(b, e, NMF_PREC_CONDITIONAL);
 }
 
 static void type_name(out_t *b, nmf_ast_type_name_t type)
@@ -233,7 +268,7 @@ static void type_name(out_t *b, nmf_ast_type_name_t type)
         if (i + 1 < type.count || nmf_literal_word(segment.text))
             raw(b, segment);
         else
-            nmf_literal_write_string(b, segment.text);
+            nmf_literal_write_string(b->text, segment.text);
     }
 }
 
@@ -248,9 +283,26 @@ static void range(out_t *b, nmf_ast_range_t r)
     }
 }
 
+/* A bare `let` at the start of a condition would be parsed as `if let`. */
+static bool starts_with_let(const nmf_ast_expr_t *e)
+{
+    while (e->kind == NMF_EXPR_BINARY || e->kind == NMF_EXPR_CONDITIONAL) {
+        const nmf_ast_expr_t *left = e->kind == NMF_EXPR_BINARY ? e->as.binary.left
+                                                              : e->as.conditional.condition;
+        int minimum = precedence(e) + (e->kind == NMF_EXPR_CONDITIONAL);
+        if (precedence(left) < minimum)
+            return false; /* Canonical output already starts with a group. */
+        e = left;
+    }
+    return e->kind == NMF_EXPR_PATH && nmf_text_is(e->as.path.name.text, "let") &&
+           (!e->as.path.count || path_has_call(e));
+}
+
 /* " {" through the closing brace, without a final newline. */
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 {
+    if (body.unbraced)
+        nmf_trivia_add(b->layout, b->text->size + 1);
     text(b, " {\n");
     for (size_t i = 0; i < body.count; i++) {
         const nmf_ast_stmt_t *s = body.items[i];
@@ -275,7 +327,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             continue;
         case NMF_STMT_CASE:
             text(b, "case ");
-            head(b, s->as.select.value);
+            expression(b, s->as.select.value);
             text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
@@ -300,7 +352,9 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             continue;
         case NMF_STMT_IF:
             text(b, "if ");
-            head(b, s->as.branch.condition);
+            expression_at(b, s->as.branch.condition, starts_with_let(s->as.branch.condition)
+                                                        ? NMF_PREC_PRIMARY + 1
+                                                        : NMF_PREC_CONDITIONAL);
             block(b, s->as.branch.then, depth + 1);
             if (s->as.branch.has_else) {
                 text(b, " else");
@@ -335,11 +389,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             break;
         case NMF_STMT_EMIT:
             text(b, "emit ");
-            /* A bare port name may be a word such as `out`. */
-            if (s->as.emit->kind == NMF_EXPR_PATH && !s->as.emit->as.path.count)
-                raw(b, s->as.emit->as.path.name);
-            else
-                expression(b, s->as.emit);
+            expression(b, s->as.emit);
             break;
         case NMF_STMT_CALL:
             text(b, "call ");
@@ -358,7 +408,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         case NMF_STMT_ASSIGN:
             raw(b, s->as.assign.name);
             if (s->as.assign.compound)
-                nmf_printf(b, " %c= ", s->as.assign.compound);
+                nmf_printf(b->text, " %c= ", s->as.assign.compound);
             else
                 text(b, " = ");
             expression(b, s->as.assign.value);
@@ -367,6 +417,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         text(b, ";\n");
     }
     indent(b, depth ? depth - 1 : 0);
+    if (body.unbraced)
+        nmf_trivia_add(b->layout, b->text->size);
     text(b, "}");
 }
 
@@ -462,13 +514,18 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         block(b, v->as.handler.body, depth + 1);
         text(b, "\n");
         return;
-    case NMF_ITEM_LIFECYCLE:
-        text(b, "lifecycle(start: ");
-        raw(b, v->as.lifecycle.start);
-        text(b, ", stop: ");
-        raw(b, v->as.lifecycle.stop);
+    case NMF_ITEM_LIFECYCLE: {
+        nmf_ast_name_t start = v->as.lifecycle.start, stop = v->as.lifecycle.stop;
+        /* Keep field order when writing source trivia, so that a comment on
+         * one field cannot move to the other. Structural output is sorted. */
+        bool reversed = b->layout && stop.span.begin < start.span.begin;
+        text(b, reversed ? "lifecycle(stop: " : "lifecycle(start: ");
+        raw(b, reversed ? stop : start);
+        text(b, reversed ? ", start: " : ", stop: ");
+        raw(b, reversed ? start : stop);
         text(b, ");\n");
         return;
+    }
     case NMF_ITEM_CONST:
     case NMF_ITEM_REG:
         text(b, v->kind == NMF_ITEM_CONST ? "const " : "reg ");
@@ -538,7 +595,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         break;
     case NMF_ITEM_DELETE_REGION:
         text(b, "delete region ");
-        nmf_literal_write_string(b, v->as.remove.text);
+        nmf_literal_write_string(b->text, v->as.remove.text);
         break;
     case NMF_ITEM_CONNECT:
         text(b, "connect ");
@@ -610,7 +667,7 @@ static void type_declaration(out_t *b, const nmf_ast_root_t *r)
     text(b, "extern type ");
     name(b, r->name);
     if (r->as.type.body != NMF_TYPE_BODY_PLAIN) {
-        nmf_printf(b, " = %s { ", bodies[r->as.type.body]);
+        nmf_printf(b->text, " = %s { ", bodies[r->as.type.body]);
         for (size_t i = 0; i < r->as.type.member_count; i++) {
             const nmf_ast_member_t *m = &r->as.type.members[i];
             if (i)
@@ -680,8 +737,12 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 
 static void owner(out_t *b, const nmf_ast_value_t *file_id)
 {
-    if (file_id->as.unsigned_integer)
-        nmf_printf(b, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
+    /* An anchored script can spell the null owner in full. Keep these
+     * tokens when they can carry trivia of their own. */
+    bool object = b->source && file_id->span.end - file_id->span.begin >= sizeof("object") - 1 &&
+                  !memcmp(b->source->text + file_id->span.begin, "object", sizeof("object") - 1);
+    if (file_id->as.unsigned_integer || object)
+        nmf_printf(b->text, "object(file_id(%llu))", (unsigned long long)file_id->as.unsigned_integer);
     else
         text(b, "none");
 }
@@ -692,9 +753,9 @@ static void root(out_t *b, const nmf_ast_root_t *r)
     case NMF_ROOT_IMPORT:
         text(b, "import ");
         if (r->as.import.library)
-            nmf_append(b, r->as.import.path.data, r->as.import.path.size);
+            nmf_append(b->text, r->as.import.path.data, r->as.import.path.size);
         else
-            nmf_literal_write_string(b, r->as.import.path);
+            nmf_literal_write_string(b->text, r->as.import.path);
         text(b, " as ");
         raw(b, r->name);
         text(b, ";\n");
@@ -780,20 +841,30 @@ static void root(out_t *b, const nmf_ast_root_t *r)
 
 void nmf_ast_write_expr(nmf_buffer_t *b, const nmf_ast_expr_t *e)
 {
-    expression(b, e);
+    out_t out = {.text = b};
+    expression(&out, e);
 }
 
 void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
 {
-    root(b, r);
+    out_t out = {.text = b};
+    root(&out, r);
 }
 
-nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
+static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia)
 {
     nmf_buffer_t b = {0};
-    text(&b, "// NeMoFlow schema 1; base assertions and bounded structural overlays.\n");
+    nmf_trivia_layout_t layout = {0};
+    bool keep = trivia && ast->trivia;
+    out_t printer = {.text = &b, .layout = keep ? &layout : NULL,
+                     .source = keep ? &ast->source : NULL};
+    text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)
-        root(&b, ast->roots[i]);
+        root(&printer, ast->roots[i]);
+    if (printer.layout)
+        nmf_trivia_write(ast, &layout, &b);
+    free(layout.omitted.data);
+    free(layout.added.data);
     if (b.failed) {
         free(b.data);
         return NMF_OUT_OF_MEMORY;
@@ -802,4 +873,14 @@ nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
     if (size)
         *size = b.size;
     return NMF_OK;
+}
+
+nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
+{
+    return print(ast, out, size, true);
+}
+
+nmf_status_t nmf_ast_print_structure(const nmf_ast_t *ast, char **out, size_t *size)
+{
+    return print(ast, out, size, false);
 }

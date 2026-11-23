@@ -1,6 +1,7 @@
 /* Questions asked of a syntax tree: whether two pieces of it say the same
  * thing, and what a source uses before it is elaborated. */
 #include "../src/language/frontend.h"
+#include "../src/language/trivia.h"
 
 #include <locale.h>
 #include <stdio.h>
@@ -317,6 +318,132 @@ static void locale_independent(void)
     nmf_free(expected);
 }
 
+static void formats_expressions(void)
+{
+    static const struct { const char *input, *expected; } cases[] = {
+        {"((a + (b * c)))", "a + b * c"},
+        {"(a + b) * c", "(a + b) * c"},
+        {"((a - b) - c)", "a - b - c"},
+        {"a - (b - c)", "a - (b - c)"},
+        {"a + (b + c)", "a + (b + c)"},
+        {"(a ? b : c) ? d : e", "(a ? b : c) ? d : e"},
+        {"a ? (b ? c : d) : (e ? f : g)", "a ? b ? c : d : e ? f : g"},
+        {"a || (b && (c == (d < (e + f * g))))", "a || b && c == d < e + f * g"},
+        {"!((a || b))", "!(a || b)"},
+        {"-((1))", "-(1)"},
+        {"- /* sign */ 1", "-1"},
+        {"-(x + 1)", "-(x + 1)"},
+        {"(f(a - (b - c)))", "f(a - (b - c))"},
+        {"\"a-b\".f()", "\"a-b\".f()"},
+        {"\"lifecycle\".stop", "lifecycle.stop"},
+        {"lifecycle.start", "lifecycle.start"},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        nmf_diagnostics_t d = {0};
+        nmf_arena_t arena = {0};
+        const char *input = cases[i].input;
+        const nmf_ast_expr_t *e = nmf_syntax_parse_expression(&arena, input, strlen(input), &d);
+        REQUIRE(e);
+        nmf_buffer_t out = {0};
+        nmf_ast_write_expr(&out, e);
+        REQUIRE(out.data && !strcmp(out.data, cases[i].expected));
+        const nmf_ast_expr_t *back = nmf_syntax_parse_expression(&arena, out.data, out.size, &d);
+        REQUIRE(back && nmf_ast_expr_equal(e, back));
+        nmf_diagnostics_release(&d);
+        nmf_arena_release(&arena);
+        free(out.data);
+    }
+}
+
+static void formats_comments(void)
+{
+    const char original[] =
+        "// author heading\r\n"
+        "block Rule(n /* argument */ : int = 0x01, /* parameter */ flag: bool = true) {\n"
+        " graph child {\n // inside empty body\n }\n"
+        " const x = call_name((n) /* inside call */);\n"
+        " const y = (call_name(n) /* outside call */);\n"
+        " const z = - /* sign */ 1 + n * (/* group */ n - 2); // trailing\n"
+        " const s = \"// text, not a comment /* string */\";\n"
+        "}\n"
+        "script S on none {\n in Go; in Stop;\n"
+        " lifecycle(/* stop first */ stop: Stop, /* start second */ start: Go);\n"
+        " on finish(\"lifecycle\". /* event */ stop) { /* empty handler */ }\n"
+        "}\n"
+        "/* EOF block */\n// EOF line";
+    char input[sizeof(original)];
+    memcpy(input, original, sizeof(input));
+    nmf_ast_t *ast = parsed(input);
+    /* The original buffer need not stay alive. */
+    memset(input, 0, sizeof(input));
+    char *once = NULL, *twice = NULL, *structure = NULL, *back_structure = NULL;
+    size_t size = 0, repeated = 0;
+    REQUIRE(nmf_ast_print(ast, &once, &size) == NMF_OK);
+    REQUIRE(!strncmp(once, "// author heading\r\n", sizeof("// author heading\r\n") - 1));
+    REQUIRE(strstr(once, "n /* argument */ : int = 1, /* parameter */ flag"));
+    REQUIRE(strstr(once, "graph child {\n        // inside empty body\n    }"));
+    REQUIRE(strstr(once, "call_name(n /* inside call */ );"));
+    REQUIRE(strstr(once, "call_name(n) /* outside call */ ;"));
+    REQUIRE(strstr(once, "- /* sign */ 1 + n * ( /* group */ n - 2); // trailing"));
+    REQUIRE(strstr(once, "/* stop first */ stop: Stop, /* start second */ start: Go"));
+    REQUIRE(strstr(once, "lifecycle. /* event */ stop"));
+    REQUIRE(strstr(once, "/* empty handler */"));
+    REQUIRE(strstr(once, "/* EOF block */\n// EOF line\n"));
+    REQUIRE(nmf_ast_format(once, size, &twice, &repeated, NULL) == NMF_OK);
+    REQUIRE(size == repeated && !memcmp(once, twice, size));
+
+    nmf_ast_t *back = parsed(once);
+    const nmf_trivia_t *a = ast->trivia, *b = back->trivia;
+    size_t count = 0;
+    for (; a && b; a = a->next, b = b->next, count++) {
+        size_t length = a->span.end - a->span.begin;
+        REQUIRE(length == b->span.end - b->span.begin);
+        REQUIRE(!memcmp(ast->source.text + a->span.begin, back->source.text + b->span.begin,
+                        length));
+    }
+    REQUIRE(!a && !b && count == 15);
+    REQUIRE(nmf_ast_print_structure(ast, &structure, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_print_structure(back, &back_structure, NULL) == NMF_OK);
+    REQUIRE(!strcmp(structure, back_structure));
+    REQUIRE(!strstr(structure, "author heading") && !strstr(structure, "inside empty body"));
+    nmf_ast_destroy(back);
+    nmf_ast_destroy(ast);
+    nmf_free(once);
+    nmf_free(twice);
+    nmf_free(structure);
+    nmf_free(back_structure);
+}
+
+static void comments_on_rewritten_syntax(void)
+{
+    static const char source[] =
+        "const empty = f(/* empty arguments */);\n"
+        "overlay A on script(\"S\") { ref n:node<Nop /* fused type end */ >=path(\"n\",); }\n"
+        "script S on none {\n"
+        " in Go; on go(Go) { if true { return; } else /* nested */ if (let) { return; }\n"
+        " if (let()) { return; }\n"
+        " let n = - /* zero */ 0;\n"
+        " let a = { name: 2 /* new trailing comma */ };\n"
+        " emit (Go /* removed group */);\n"
+        " }\n}\n";
+    char *once = NULL, *twice = NULL;
+    size_t size = 0, second = 0;
+    nmf_ast_t *tree = parsed(source);
+    REQUIRE(nmf_ast_print(tree, &once, &size) == NMF_OK);
+    nmf_ast_destroy(tree);
+    REQUIRE(strstr(once, "= f( /* empty arguments */ );"));
+    REQUIRE(strstr(once, "node<Nop /* fused type end */ > = path(\"n\");"));
+    REQUIRE(strstr(once, "else { /* nested */\n            if (let)"));
+    REQUIRE(strstr(once, "if (let()) {"));
+    REQUIRE(strstr(once, "let n = /* zero */ 0;"));
+    REQUIRE(strstr(once, "\"name\": 2, /* new trailing comma */\n"));
+    REQUIRE(strstr(once, "emit Go /* removed group */ ;"));
+    REQUIRE(nmf_ast_format(once, size, &twice, &second, NULL) == NMF_OK);
+    REQUIRE(size == second && !memcmp(once, twice, size));
+    nmf_free(once);
+    nmf_free(twice);
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -333,7 +460,11 @@ int main(int argc, char **argv)
         item_attributes();
     } else if (!strcmp(argv[1], "locale"))
         locale_independent();
-    else
+    else if (!strcmp(argv[1], "format")) {
+        formats_expressions();
+        formats_comments();
+        comments_on_rewritten_syntax();
+    } else
         REQUIRE(0);
     return EXIT_SUCCESS;
 }

@@ -3,13 +3,13 @@ status=0
 tree sha256=6a2839b5cb44dfe89eefb7f3718307f43f9efb9488098c3b167a88f96425c19e size=1178
 [format]
 status=0
-text sha256=0443db0060c0d846ca814e4043058b066171991830df888ee7604a43aba3316a size=601
+text sha256=06f52c1e16c1fc41c32b0799024b053442f70086d16d46da6f849b2cd548ab3f size=526
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior EdgeScript inputs=3 outputs=3 registers=1 handlers=5 statements=6
-expanded sha256=ac6c7341e7651b901b877a0052f4292bd5dc6fda8f78671fd76cdf24b574743f size=574
+expanded sha256=b37c4dc86b926ac6c9ec6f9c0afb86118abe910f758f08b3e67c3c15ca7ab8ab size=499
 [run]
 behavior EdgeScript visits=11 faults=0 pulses=6 trace sha256=9fdb47826104eda033245adf5dc6fd39a632cfeea285cc57127a4c1a3683ee3c size=444
 [lower]

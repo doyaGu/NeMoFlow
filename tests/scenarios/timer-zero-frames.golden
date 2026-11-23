@@ -3,13 +3,13 @@ status=0
 tree sha256=3a47c492a13dc9ad643ee42bbc8f14be5b572346fbeb79202741ec7559d889b1 size=1281
 [format]
 status=0
-text sha256=4ca2010e26de11ac9cee99967b0a58f3e646d9790a649e294e0c2b58fb244519 size=747
+text sha256=9e2e647fa34cfdfdc4ec0d7f5f8fccc5520b9be2b22ea367dda9e049cf865db6 size=676
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior NativeScript inputs=4 outputs=3 registers=3 handlers=2 statements=12
-expanded sha256=502dba5db769ce9392c765ad187347c10b5a79b219ee06e00be186e2f821569f size=720
+expanded sha256=8bb587bc62070f9eb2583f4dd5718ca16ff06c853d40904da54319e3541966e5 size=649
 [run]
 behavior NativeScript visits=12 faults=0 pulses=10 trace sha256=0cc5dc3789adc5809a9b53ead5f7097b2cbb25e6570cb15c9932e938b310f815 size=770
 [lower]

@@ -3,6 +3,7 @@
  * source is accepted. */
 #include "ast.h"
 #include "lexer.h"
+#include "trivia.h"
 #include "literal.h"
 
 #include "../model/ascii.h"
@@ -718,15 +719,16 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     int kind = p->lex.kind;
     if (kind == '!' || kind == '+' || kind == '-') {
         if (kind == '-') {
-            /* A minus sign directly before a number belongs to the literal. */
-            size_t q = p->lex.cursor;
-            while (q < p->lex.source.size && nmf_ascii_space(p->lex.source.text[q]))
-                q++;
-            if (q < p->lex.source.size && nmf_ascii_digit(p->lex.source.text[q]))
+            /* A minus sign before a number belongs to the literal. Trivia
+             * is not significant; parentheses distinguish unary minus. */
+            nmf_lexer_t ahead = p->lex;
+            nmf_lexer_next(&ahead);
+            if (ahead.kind == NMF_TOKEN_INTEGER || ahead.kind == NMF_TOKEN_REAL ||
+                ahead.kind == NMF_TOKEN_TIME)
                 return value_expr(p, value(p, 0));
         }
         advance(p);
-        nmf_ast_expr_t *operand = expression(p, depth + 1, 7);
+        nmf_ast_expr_t *operand = expression(p, depth + 1, NMF_PREC_UNARY);
         nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_UNARY, begin);
         if (e) {
             e->as.unary.op = (char)kind;
@@ -736,7 +738,14 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     }
     if (take(p, '(')) {
         nmf_ast_expr_t *inner = selector(p, depth + 1);
-        need(p, ')');
+        if (need(p, ')') && inner && p->source) {
+            nmf_grouping_t *grouping = allocate(p, sizeof(*grouping));
+            if (grouping) {
+                grouping->span = span_from(p, begin);
+                grouping->inner = inner->grouping;
+                inner->grouping = grouping;
+            }
+        }
         return inner;
     }
     if (take(p, '[')) {
@@ -782,35 +791,13 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     return path(p, depth, name);
 }
 
-static int precedence(int kind, const char **op)
-{
-    static const struct {
-        int kind, level;
-        const char *op;
-    } table[] = {
-        {NMF_TOKEN_OR, 1, "||"},         {NMF_TOKEN_AND, 2, "&&"},
-        {NMF_TOKEN_EQUAL, 3, "=="},      {NMF_TOKEN_NOT_EQUAL, 3, "!="},
-        {'<', 4, "<"},                    {'>', 4, ">"},
-        {NMF_TOKEN_LESS_EQUAL, 4, "<="}, {NMF_TOKEN_GREATER_EQUAL, 4, ">="},
-        {'+', 5, "+"},                    {'-', 5, "-"},
-        {'*', 6, "*"},                    {'/', 6, "/"},
-        {'%', 6, "%"},
-    };
-    for (size_t i = 0; i < sizeof(table) / sizeof(*table); i++)
-        if (table[i].kind == kind) {
-            *op = table[i].op;
-            return table[i].level;
-        }
-    return -1;
-}
-
 static nmf_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
 {
     size_t begin = p->lex.span.begin;
     nmf_ast_expr_t *left = primary(p, depth + 1);
     while (!p->failed) {
         const char *op = NULL;
-        int level = precedence(p->lex.kind, &op);
+        int level = nmf_binary_token(p->lex.kind, &op);
         /* A connection arrow belongs to the declaration, not to subtraction. */
         if (p->lex.kind == '-' && p->lex.cursor < p->lex.source.size &&
             p->lex.source.text[p->lex.cursor] == '>')
@@ -1002,7 +989,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
                 nmf_ast_stmt_t **items = nested ? allocate(p, sizeof(*items)) : NULL;
                 if (items) {
                     items[0] = nested;
-                    *otherwise = (nmf_ast_block_t){items, 1};
+                    *otherwise = (nmf_ast_block_t){.items = items, .count = 1, .unbraced = true};
                 }
             } else
                 *otherwise = block(p, depth + 1);
@@ -1111,7 +1098,7 @@ static nmf_ast_block_t block(parser_t *p, unsigned depth)
             PUSH(p, body, s);
     }
     need(p, '}');
-    return (nmf_ast_block_t){body.items, body.count};
+    return (nmf_ast_block_t){.items = body.items, .count = body.count};
 }
 
 /* ---- Declarations inside a graph --------------------------------------- */
@@ -2060,6 +2047,8 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
     }
     if (!p.failed && !roots.count)
         fail(&p, "The source has no declarations");
+    if (!p.failed && p.lex.saw_comments)
+        nmf_trivia_collect(ast, &arena);
     if (p.failed || arena.failed) {
         if (!p.failed)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},

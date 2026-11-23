@@ -71,7 +71,7 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **out, nmf_report_t *r
 
 nmo_status_t nmf_source_print(const nmf_ast_t *tree, char **out, size_t *size)
 {
-    return nmf_core_status(NULL, nmf_ast_print(tree, out, size), NULL);
+    return nmf_core_status(NULL, nmf_ast_print_structure(tree, out, size), NULL);
 }
 
 nmo_status_t nmf_libnmo_format(const char *source, size_t size, char **out, size_t *out_size,

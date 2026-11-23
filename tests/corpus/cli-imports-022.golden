@@ -3,7 +3,7 @@ status=0
 tree sha256=0e728ba4f3d30b722fabb28823ddf60975371d8d4f13a06d83e89b8f9fad3a12 size=50
 [format]
 status=0
-text sha256=afe09e2a21f6e1b95eb74811d428f20f12dcc79f6085119d7e2fc429e99ba6d8 size=97
+text sha256=6901e35557c93b3a6c3f91d791fbf60839d5179ed643afd8ca0f4bb04b363d4d size=26
 stable=1
 faithful=1
 [analyze]

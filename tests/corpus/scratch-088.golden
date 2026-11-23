@@ -3,13 +3,13 @@ status=0
 tree sha256=fb1268a8b925403a0fde549cf2433a8f62d1c00069aedfc521279bb55be7f578 size=619
 [format]
 status=0
-text sha256=941282c62f123edc888c4d5f426c7f22cbfd3edb2c36e7ff7e89d70a682fd703 size=375
+text sha256=a6d7b08ee5c53d34ff800cc35020477566f454baf0b63e7cb8210f24ee0707b0 size=302
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior TimerScript inputs=3 outputs=1 registers=0 handlers=2 statements=3
-expanded sha256=0f9f5269b450271b7d583fcf0dde04b0be39d88303fb761852ba5229c2e14cdb size=354
+expanded sha256=5ef5120977193b020ce582c1ed092fa8ecb5170fcf24bbc45f746ab236970c41 size=281
 [run]
 behavior TimerScript visits=11 faults=0 pulses=1 trace sha256=07748d82a0ff186e3dc9400dfcc2421416380d79b73eca54726929be96d30866 size=267
 [lower]

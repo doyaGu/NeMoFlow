@@ -768,7 +768,7 @@ static nmf_ast_block_t rewrite(elaboration_t *e, nmf_static_scope_t *env, symbol
         return (nmf_ast_block_t){0};
     for (size_t i = 0; i < block.count && !e->st.failed; i++)
         items[i] = rewrite_statement(e, env, syms, block.items[i], to);
-    return (nmf_ast_block_t){items, block.count};
+    return (nmf_ast_block_t){.items = items, .count = block.count};
 }
 
 static nmf_ast_item_t *pulse_port(elaboration_t *e, nmf_port_kind_t lane, const char *name,

@@ -16,8 +16,9 @@ typedef struct nmf_ast nmf_ast_t;
 nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
                            nmf_diagnostic_t *diagnostic);
 
-/* The tree as canonical source text, with a terminator that `size` does not
- * count. Release it with nmf_free. */
+/* The tree as canonical source text. Original trees retain author comments;
+ * expanded trees describe the generated program, without source trivia.
+ * The terminator is not counted in `size`. Release with nmf_free. */
 nmf_status_t nmf_ast_print(const nmf_ast_t *tree, char **out, size_t *size);
 
 void nmf_ast_destroy(nmf_ast_t *tree);

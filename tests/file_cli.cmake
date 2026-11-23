@@ -18,7 +18,7 @@ if(NOT cli_output MATCHES "native-sync\\.any\\.v1")
 endif()
 run_cli(decompile "${graph}" -o "${exported}")
 file(READ "${exported}" raw)
-if(NOT raw MATCHES "^// NeMoFlow schema 1" OR
+if(raw MATCHES "^// NeMoFlow schema 1" OR
    NOT raw MATCHES "script script_1" OR NOT raw MATCHES "base_sha256")
     message(FATAL_ERROR "Expected a Level 0 export of the merge example")
 endif()

@@ -3,13 +3,13 @@ status=0
 tree sha256=56fc3615bd141cd2d35e191af8ad07684cf137d0a2eb33d7380261fefd8ce594 size=1785
 [format]
 status=0
-text sha256=179ecc701775ddb5cb710cb0baf5f4ed7e7d7a6aafa197701178849f35315f9a size=907
+text sha256=2aac7fa720fa1613f7ac30da126bdf1c8d6c3004b023908d1aed149fb64651d2 size=836
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior worker inputs=4 outputs=2 registers=0 handlers=3 statements=4
-expanded sha256=a580c6c1a7be1afba6d40441093e83a87ebb41873c8f7ad3e76ca9cd20017fb4 size=1034
+expanded sha256=a297c5fa896797d985ab72f107a61a7bc5acb7eec675519b665666c4834819dd size=963
 [run]
 behavior worker visits=12 faults=0 pulses=11 trace sha256=030826702b553a927272d05794259bbc64ec26492002dad13379b6fda0d831b8 size=421
 [lower]
