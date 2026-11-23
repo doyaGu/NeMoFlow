@@ -87,12 +87,12 @@ extern block Noise {
     target Target: T."3D Object";
 }
 
-// Its target is not written: no declared type refers to class 53.
 @[guid: guid"50c12830-18033a52", version: 65536]
 extern block "Set PatchMesh Steps" {
     in In;
     out Out;
     pin Steps: int = 1;
+    target Target: T."Patch Mesh";
 }
 
 @[guid: guid"696353b2-40667087", version: 65536]

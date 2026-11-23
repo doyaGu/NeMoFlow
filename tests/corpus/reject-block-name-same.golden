@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=db0c342d67ae3cfe5ac5e02f9e6c1fe53008d53907e3e647873bbb876adc56fd size=166
+[format]
+status=0
+text sha256=8863e7e1ea4dac1ea0cec62726856df872ea5e0a718d7ba963ad41f194ad7af8 size=169
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: The attribute 'name' is written only when the host's name is not 'Renamer'
+[damage]
+cases=326 diagnostics sha256=4f0bba12eac373b3bf6025f20c063334a9a37daf339f9b017a1883f74cc48342 size=28951

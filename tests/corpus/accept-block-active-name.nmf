@@ -1,0 +1,6 @@
+// An extern block whose instances start active, and one the host knows by a
+// name another prototype has too.
+@[guid: guid"4E4D4601-00000031", version: 1, active: true]
+extern block Watcher { in In; out Out; }
+@[guid: guid"4E4D4601-00000032", version: 1, name: "Renamer"]
+extern block "Renamer B" { in In; out Out; }

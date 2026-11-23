@@ -89,18 +89,16 @@ extern block "Deactivate Global State" {
     pin State: T.State;
 }
 
-// The default of 'Class' is not written: Registered Class has no literal for "3D Entity".
 @[guid: guid"271538e6-2fae49ac", version: 65536]
 extern block "Object Create" {
     in In;
     out Out;
-    pin Class: T."Registered Class";
+    pin Class: T."Registered Class" = 33;
     pin Name: str = "New Object";
     pout Object: T."Basic Object";
     setting Dynamic: bool = true;
 }
 
-// The default of 'Filter Class' is not written: Registered Class has no literal for "3D Object".
 @[guid: guid"7bd977d7-26396c0c", version: 65536]
 extern block "Object Load" {
     in Load;
@@ -110,7 +108,7 @@ extern block "Object Load" {
     out Failed;
     pin File: str;
     pin "Master Object Name": str;
-    pin "Filter Class": T."Registered Class";
+    pin "Filter Class": T."Registered Class" = 41;
     pin "Add To Current Scene": bool = true;
     pin "Reuse Meshes": bool = true;
     pin "Reuse Materials/Textures": bool = true;
@@ -138,7 +136,7 @@ extern block "Object Delete" {
     pin "Dependency Options": T."Delete Dependencies";
 }
 
-@[guid: guid"4ca718cc-03520c5a", version: 65536]
+@[guid: guid"4ca718cc-03520c5a", version: 65536, name: "Object Rename"]
 extern block "Object Rename 4CA718CC-03520C5A" {
     in In;
     out Out;
@@ -259,7 +257,7 @@ extern block "Attach Script" {
 extern block Dummy0 {
 }
 
-@[guid: guid"4cae18cc-03520c5a", version: 65536]
+@[guid: guid"4cae18cc-03520c5a", version: 65536, name: "Object Rename"]
 extern block "Object Rename 4CAE18CC-03520C5A" {
     in In;
     out Out;

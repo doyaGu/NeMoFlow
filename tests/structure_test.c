@@ -825,6 +825,28 @@ static void test_script(void)
         fake_host_release(&host);
         fake_host_release(&other);
     }
+    /* An extern block declared under a name of its own says the host's; its
+     * instance is the host's prototype of its guid. */
+    static const char renamed[] =
+        "@[guid: guid\"302561c4-0d282980\", version: 65536, variable: [\"in\", \"out\"],\n"
+        "  name: \"Nop\"] extern block Relay { in \"In 0\"; out \"Out 0\"; }\n"
+        "script S on none { in In; out Out; node r: Relay;\n"
+        " connect In -> r.in[0]; connect r.out[0] -> Out; }\n";
+    static const char direct[] =
+        "import Logics as L;\nscript S on none { in In; out Out; node r: L.Nop;\n"
+        " connect In -> r.in[0]; connect r.out[0] -> Out; }\n";
+    {
+        const nmf_source_t a_source[] = {{"main.nmf", renamed, sizeof(renamed) - 1}};
+        const nmf_source_t b_source[] = {{"main.nmf", direct, sizeof(direct) - 1}};
+        fake_host_t other = {0};
+        nmf_script_t a, b;
+        CHECK(script(&host, a_source, 1, NULL, NULL, &a, &d) == NMF_OK);
+        CHECK(script(&other, b_source, 1, NULL, NULL, &b, &d) == NMF_OK);
+        CHECK(host.log.data && other.log.data && host.log.size == other.log.size &&
+              !memcmp(host.log.data, other.log.data, host.log.size));
+        fake_host_release(&host);
+        fake_host_release(&other);
+    }
     static const char given[] =
         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
         " node gate: L.\"Binary Switch\" { in In; out True; out False;\n"

@@ -324,6 +324,10 @@ struct nmf_ast_item {
              * catalog then supplies; lowering, for a node of a behavior's
              * graph. */
             const void *prototype;
+            /* Elaborated trees: the guid of the extern block it is an
+             * instance of, by which a host finds its prototype; zero for
+             * a prototype named by the host's name alone. */
+            nmf_guid_t guid;
             /* Synthesized graphs only: the node's execution priority. */
             bool prioritized;
             unsigned priority;

@@ -106,13 +106,13 @@ extern block "Set As Active Camera" {
     target Target: T.Camera;
 }
 
-// The default of 'Key Zoom In' is not written: Keyboard Key has no literal for "Numpad -".
-// The default of 'Key Zoom Out' is not written: Keyboard Key has no literal for "Numpad +".
-// The default of 'Key Rotate Up' is not written: Keyboard Key has no literal for "Up Arrow".
-// The default of 'Key Rotate Down' is not written: Keyboard Key has no literal for "Down Arrow".
-// The default of 'Key Rotate Left' is not written: Keyboard Key has no literal for "Left Arrow".
-// The default of 'Key Rotate Right' is not written: Keyboard Key has no literal for "Right Arrow".
-// The default of 'Key Speed x2' is not written: Keyboard Key has no literal for "Right Shift".
+// The default of 'Key Zoom In' is not written: "Numpad -" is what one system calls a Keyboard Key.
+// The default of 'Key Zoom Out' is not written: "Numpad +" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Up' is not written: "Up Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Down' is not written: "Down Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Left' is not written: "Left Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Right' is not written: "Right Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Speed x2' is not written: "Right Shift" is what one system calls a Keyboard Key.
 @[guid: guid"777d999e-def777d8", version: 65536]
 extern block "Camera Orbit" {
     in In;
@@ -129,12 +129,12 @@ extern block "Camera Orbit" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Key Rotate Left' is not written: Keyboard Key has no literal for "Left Arrow".
-// The default of 'Key Rotate Right' is not written: Keyboard Key has no literal for "Right Arrow".
-// The default of 'Key Rotate Up' is not written: Keyboard Key has no literal for "Up Arrow".
-// The default of 'Key Rotate Down' is not written: Keyboard Key has no literal for "Down Arrow".
-// The default of 'Key Zoom In' is not written: Keyboard Key has no literal for "PREVIOUS".
-// The default of 'Key Zoom Out' is not written: Keyboard Key has no literal for "NEXT".
+// The default of 'Key Rotate Left' is not written: "Left Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Right' is not written: "Right Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Up' is not written: "Up Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Rotate Down' is not written: "Down Arrow" is what one system calls a Keyboard Key.
+// The default of 'Key Zoom In' is not written: "PREVIOUS" is what one system calls a Keyboard Key.
+// The default of 'Key Zoom Out' is not written: "NEXT" is what one system calls a Keyboard Key.
 @[guid: guid"07610f4d-69747b9d", version: 65536]
 extern block "Keyboard Camera Orbit" {
     in On;

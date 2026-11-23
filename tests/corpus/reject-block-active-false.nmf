@@ -1,0 +1,3 @@
+// 'active' is written true; leaving it out is false.
+@[guid: guid"4E4D4601-00000033", version: 1, active: false]
+extern block Watcher { in In; }

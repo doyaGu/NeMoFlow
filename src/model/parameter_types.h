@@ -23,6 +23,10 @@
 #define NMF_GUID_MATRIX ((nmf_guid_t){0x643f046e, 0x65211b71})
 #define NMF_GUID_COLOR ((nmf_guid_t){0x57d42fee, 0x7cbb3b91})
 #define NMF_GUID_BOX ((nmf_guid_t){0x668649c8, 0x283e2ee1})
+/* A type whose text names something by what the system calls it. */
+#define NMF_GUID_KEYBOARD_KEY ((nmf_guid_t){0xfa6e1bdd, 0x62d2abd7})
+/* A type whose text the original does not read. */
+#define NMF_GUID_POINTER ((nmf_guid_t){0x50766059, 0x159d4bde})
 /* Enums whose members the original fills while it runs. */
 #define NMF_GUID_REGISTERED_CLASS ((nmf_guid_t){0x19644e43, 0x4d6f6123})
 #define NMF_GUID_REGISTERED_PARAMETER ((nmf_guid_t){0x34517df5, 0x045e4965})

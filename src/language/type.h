@@ -26,7 +26,26 @@ struct nmf_extern_type {
     size_t components;
     nmf_type_member_t *members; /* info.members of them */
     size_t *holds;              /* STRUCT: the declaration of each member's type. */
+    /* The same as declarations, once every declaration is checked: what it
+     * derives from (NULL for none) and, for a structure, each member's. */
+    const struct nmf_extern_type *base;
+    const struct nmf_extern_type **parts;
 };
+
+/* How a value of a declared type is written: with the type's name and its
+ * components or members, `Type(...)`; as an int (an enum or flags too), a
+ * bool, a number, a string; `none`, for a reference to an object; or not at
+ * all in a declaration. */
+typedef enum nmf_written {
+    NMF_WRITTEN_CONSTRUCTED,
+    NMF_WRITTEN_INT,
+    NMF_WRITTEN_BOOL,
+    NMF_WRITTEN_NUMBER,
+    NMF_WRITTEN_STRING,
+    NMF_WRITTEN_NONE,
+    NMF_WRITTEN_NOT
+} nmf_written_t;
+nmf_written_t nmf_extern_type_form(const struct nmf_extern_type *);
 
 typedef struct nmf_extern_types {
     nmf_extern_type_t *items; /* Numbered like the declarations of the scopes. */
@@ -44,6 +63,9 @@ bool nmf_extern_types_declare(nmf_static_t *, const nmf_sources_t *, const nmf_s
 bool nmf_extern_types_require(nmf_static_t *, const nmf_extern_types_t *, const nmf_scopes_t *,
                               size_t scope, nmf_ast_type_ref_t type,
                               const nmf_extern_type_t **out);
+/* Whether a value of a type is written `Type(...)`: one with components, or
+ * a structure. */
+bool nmf_extern_type_constructed(const struct nmf_extern_type *);
 /* The declared type a value written `Type(...)` or `Alias.Type(...)` names
  * from `scope`; NULL when the name names no type, which is then a function
  * or a constant, or after a diagnostic for an alias without that type. */

@@ -202,7 +202,11 @@ static bool members(declaring_t *d, nmf_extern_type_t *t)
     for (size_t i = 0; ok && i < count; i++) {
         const nmf_ast_member_t *m = &root->as.type.members[i];
         t->members[i] = (nmf_type_member_t){.name = m->name.text.data};
-        const void *there = nmf_set_add(&names, nmf_hash_text(m->name.text), &m->name.text);
+        /* An enum or flags may give one name to several members, as the
+         * original's do; a structure's members are its fields. */
+        const void *there =
+            structure ? nmf_set_add(&names, nmf_hash_text(m->name.text), &m->name.text)
+                      : &m->name.text;
         if (!there) {
             nmf_static_out_of_memory(d->st);
             ok = false;
@@ -245,13 +249,20 @@ static void describe(declaring_t *d, nmf_extern_type_t *t)
         members(d, t);
 }
 
-/* What a declaration is made of, by the guids of those declarations. */
+/* What a declaration is made of, by the guids of those declarations and as
+ * the declarations. */
 static void name_parts(declaring_t *d, nmf_extern_type_t *t)
 {
-    if (t->derives != NMF_NO_TYPE)
+    if (t->derives != NMF_NO_TYPE) {
         t->info.derived_from = d->types->items[t->derives].guid;
-    for (size_t i = 0; t->holds && i < t->info.members; i++)
+        t->base = &d->types->items[t->derives];
+    }
+    if (t->holds && !(t->parts = nmf_static_alloc(d->st, t->info.members * sizeof(*t->parts))))
+        return;
+    for (size_t i = 0; t->holds && i < t->info.members; i++) {
         t->members[i].type = d->types->items[t->holds[i]].guid;
+        t->parts[i] = &d->types->items[t->holds[i]];
+    }
 }
 
 /* ---- Between declarations ---------------------------------------------- */
@@ -451,6 +462,32 @@ bool nmf_extern_types_require(nmf_static_t *st, const nmf_extern_types_t *types,
     return *out || !type.qualifier.text.data;
 }
 
+bool nmf_extern_type_constructed(const nmf_extern_type_t *t)
+{
+    return t && (t->components || t->body == NMF_TYPE_BODY_STRUCT);
+}
+
+nmf_written_t nmf_extern_type_form(const nmf_extern_type_t *t)
+{
+    if (nmf_extern_type_constructed(t))
+        return NMF_WRITTEN_CONSTRUCTED;
+    if (t->body == NMF_TYPE_BODY_ENUM || t->body == NMF_TYPE_BODY_FLAGS)
+        return NMF_WRITTEN_INT;
+    if (t->info.object_class)
+        return NMF_WRITTEN_NONE;
+    /* Otherwise as the word it derives from. */
+    for (size_t step = 0; t && step < 64; step++, t = t->base) {
+        const nmf_word_t *w = nmf_word_of_guid(t->guid);
+        if (w)
+            return !strcmp(w->word, "int")    ? NMF_WRITTEN_INT
+                   : !strcmp(w->word, "bool") ? NMF_WRITTEN_BOOL
+                   : !strcmp(w->word, "str")  ? NMF_WRITTEN_STRING
+                   : !strcmp(w->word, "vec3") ? NMF_WRITTEN_CONSTRUCTED
+                                              : NMF_WRITTEN_NUMBER;
+    }
+    return NMF_WRITTEN_NOT;
+}
+
 const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *st,
                                                       const nmf_extern_types_t *types,
                                                       const nmf_scopes_t *scopes, size_t scope,
@@ -477,6 +514,11 @@ bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_exte
     if (slot && slot->components && value && !made && !exact) {
         nmf_static_fail(st, span, "A value of type '%s' is written '%s(...)' with its %zu numbers",
                         slot->name, slot->name, slot->components);
+        return false;
+    }
+    if (slot && slot->body == NMF_TYPE_BODY_STRUCT && value && !made) {
+        nmf_static_fail(st, span, "A value of type '%s' is written '%s(...)' with its %zu members",
+                        slot->name, slot->name, slot->info.members);
         return false;
     }
     return true;

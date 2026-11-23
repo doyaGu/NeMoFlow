@@ -1,0 +1,4 @@
+// A slot of a structure's type holds a value written with the type's name.
+import types as T;
+@[guid: guid"4E4D4601-00000044", version: 1]
+extern block Floors { in In; pin Attributes: T.Floor = 1; }

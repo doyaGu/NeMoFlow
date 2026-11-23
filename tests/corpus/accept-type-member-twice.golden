@@ -7,6 +7,10 @@ text sha256=ea3c10353932f23c98b296a1b0c9f9e4dbdde86abf41414f4cdf508607dcf730 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=63 detail=E_FLOW_STATIC 1:63: Member 'A' is declared twice
+status=0
+expanded sha256=4fa992fe3754c6c400cd8c9b6006cb7390bc5bb11a00f602bc1ffb64911d0aa9 size=92
+[run]
+[lower]
+[build]
 [damage]
-cases=182 diagnostics sha256=667543590413d3380102b247577dd4a32baa23e9ce82a906ef3466b36ad49b03 size=18046
+cases=260 diagnostics sha256=afd371ed33296bc7383e1a6c7c5e83a03f6d9ecea3b8af01c50c866edce08478 size=23059

@@ -523,23 +523,53 @@ static bool constructor_reference(const nmf_ast_expr_t *e, nmf_ast_type_ref_t *o
     return false;
 }
 
-/* Type(numbers): a value of a declared type made of that many binary32
- * numbers (its `components`), each evaluated. */
+/* Whether an evaluated value is written as values of `type` are. */
+static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
+{
+    double n;
+    int64_t i;
+    bool b;
+    nmf_text_t s;
+    switch (nmf_extern_type_form(type)) {
+    case NMF_WRITTEN_CONSTRUCTED:
+        return x->kind == NMF_EXPR_PATH && x->as.path.constructs &&
+               nmf_guid_equal(x->as.path.constructs->guid, type->guid);
+    case NMF_WRITTEN_INT:
+        return nmf_static_int(x, &i);
+    case NMF_WRITTEN_BOOL:
+        return nmf_static_bool(x, &b);
+    case NMF_WRITTEN_NUMBER:
+        return nmf_static_number(x, &n) && isfinite((float)n);
+    case NMF_WRITTEN_STRING:
+        return nmf_static_string(x, &s);
+    case NMF_WRITTEN_NONE:
+        return x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_NONE;
+    case NMF_WRITTEN_NOT:
+        break;
+    }
+    return false;
+}
+
+/* Type(values): a value of a declared type made of that many binary32
+ * numbers (its `components`), or of its members, each a value of the
+ * member's type, each evaluated. */
 static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scope,
                                         const nmf_ast_expr_t *e, const nmf_extern_type_t *type,
                                         unsigned depth)
 {
     nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
-    if (!type->components) {
+    bool structure = type->body == NMF_TYPE_BODY_STRUCT;
+    if (!nmf_extern_type_constructed(type)) {
         nmf_static_fail(c, e->span,
                         "A value of type '%s' is not written '%s(...)': the type declares no "
-                        "'components'",
+                        "'components' and is no structure",
                         type->name, type->name);
         return NULL;
     }
-    if (args.count != type->components) {
-        nmf_static_fail(c, e->span, "A value of type '%s' is %zu numbers", type->name,
-                        type->components);
+    if (args.count != (structure ? type->info.members : type->components)) {
+        nmf_static_fail(c, e->span, structure ? "A value of type '%s' is its %zu members"
+                                              : "A value of type '%s' is %zu numbers",
+                        type->name, structure ? type->info.members : type->components);
         return NULL;
     }
     nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
@@ -553,7 +583,14 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
         double n;
         if (!x)
             return NULL;
-        if (args.items[i].key || !nmf_static_number(x, &n) || !isfinite((float)n)) {
+        if (structure && (args.items[i].key || !written_as(type->parts[i], x))) {
+            nmf_static_fail(c, args.items[i].value->span,
+                            "Member '%s' of '%s' is an unnamed value of type '%s'",
+                            type->members[i].name, type->name, type->parts[i]->name);
+            return NULL;
+        }
+        if (!structure &&
+            (args.items[i].key || !nmf_static_number(x, &n) || !isfinite((float)n))) {
             nmf_static_fail(c, args.items[i].value->span,
                             "A value of type '%s' is made of unnamed finite numbers", type->name);
             return NULL;

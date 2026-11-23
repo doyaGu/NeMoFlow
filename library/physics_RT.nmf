@@ -156,7 +156,6 @@ extern block PhysicsCollDetection {
     target Target: T."3D Entity";
 }
 
-// The default of 'IVP_Handle' is not written: Pointer has no literal for "NULL".
 @[guid: guid"199e4cf1-545a78fe", version: 65537, creates: ["pin"]]
 extern block PhysicsContinuousContact {
     in Create;
@@ -174,7 +173,7 @@ extern block PhysicsContinuousContact {
     pin "Time Delay Start": float = 0.1;
     pin "Time Delay End": float = 0.1;
     setting "Number Group Output": int = 5;
-    local IVP_Handle: T.Pointer;
+    local IVP_Handle: T.Pointer = bytes"00000000";
     target Target: T."3D Entity";
 }
 

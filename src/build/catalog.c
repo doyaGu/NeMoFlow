@@ -73,7 +73,7 @@ static int describe(void *user, nmf_entry_t entry, nmf_prototype_info_t *out)
     if (!e)
         return 1;
     *out = (nmf_prototype_info_t){.guid = e->info.guid,
-                                  .name = e->info.name,
+                                  .name = e->info.host_name ? e->info.host_name : e->info.name,
                                   .version = e->info.version,
                                   .flags = e->info.flags,
                                   .compatible_class = e->class_id};
@@ -138,13 +138,10 @@ static nmf_status_t check_default(const nmf_catalog_t *types, const char *block,
     const nmf_ast_expr_t *literal =
         nmf_syntax_parse_expression(&arena, s->value, strlen(s->value), &diagnostics);
     nmf_diagnostics_release(&diagnostics);
-    nmf_role_t role = {.type = guid};
     nmf_diagnostic_t inner = {0};
-    nmf_status_t status = literal ? nmf_value_encode(types, &role, literal, NULL, &inner)
+    nmf_status_t status = literal        ? nmf_value_check(types, guid, literal, NULL, &inner)
                           : arena.failed ? NMF_OUT_OF_MEMORY
                                          : NMF_INVALID_SOURCE;
-    free(role.bytes);
-    free(role.symbol);
     nmf_arena_release(&arena);
     if (status == NMF_INVALID_SOURCE)
         nmf_core_error(d, status, "%.150s (the default of '%.40s' in block '%.40s')",
@@ -313,8 +310,9 @@ static nmf_status_t create(const void *blocks, size_t total,
         c->count++;
         /* A name two prototypes have finds neither. */
         named_t *n = &c->names[name_count];
-        *n = (named_t){.name = e->info.name, .entry = c->count, .count = 1};
-        named_t *same = (named_t *)nmf_set_add(&c->by_name, nmf_hash_string(e->info.name), n);
+        const char *known = e->info.host_name ? e->info.host_name : e->info.name;
+        *n = (named_t){.name = known, .entry = c->count, .count = 1};
+        named_t *same = (named_t *)nmf_set_add(&c->by_name, nmf_hash_string(known), n);
         if (!same)
             status = NMF_OUT_OF_MEMORY;
         else if (same == n)

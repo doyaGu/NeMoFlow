@@ -1023,9 +1023,20 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     if (!node)
         return;
     node->as.node.name = scoped(e, prefix, v->as.node.name);
-    /* An extern block is the host's prototype of its name. */
-    if (block)
-        node->as.node.type = (nmf_ast_type_name_t){&type.segments[type.count - 1], 1};
+    /* An extern block is the host's prototype of its guid, found by its name
+     * where a host cannot look a guid up. */
+    if (block) {
+        nmf_ast_name_t *host = &type.segments[type.count - 1];
+        if (block->info.host_name) {
+            host = nmf_static_alloc(&e->st, sizeof(*host));
+            if (!host)
+                return;
+            *host = (nmf_ast_name_t){.text = literal(block->info.host_name), .quoted = true,
+                                     .span = type.segments[type.count - 1].span};
+        }
+        node->as.node.type = (nmf_ast_type_name_t){host, 1};
+        node->as.node.guid = block->info.guid;
+    }
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.has_arguments = false;
     if (v->as.node.exact) {

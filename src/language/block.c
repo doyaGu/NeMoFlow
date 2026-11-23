@@ -130,6 +130,8 @@ static const struct {
     {"creates", "does not change its slots while it runs"},
     {"messages", "sends and receives what its body says"},
     {"editor", "has no dialog of native code"},
+    {"active", "starts when its body is started"},
+    {"name", "is known by the name it is declared with"},
 };
 
 static bool identity(declaring_t *d, nmf_block_t *block)
@@ -202,6 +204,29 @@ static bool identity(declaring_t *d, nmf_block_t *block)
         word_t *words;
         if (a && (!words_of(d, keys[i], &words) || !flag_set(d, a, words, &block->info.flags)))
             return false;
+    }
+    const nmf_ast_attribute_t *active = nmf_ast_attribute(root, "active");
+    if (active) {
+        if (active->value->kind != NMF_VALUE_BOOL || !active->value->as.boolean) {
+            fail(d, active->value->span,
+                 "The attribute 'active' is written 'active: true'; leaving it out is false");
+            return false;
+        }
+        block->info.flags |= NMF_BEHAVIOR_ACTIVE;
+    }
+    const nmf_ast_attribute_t *host = nmf_ast_attribute(root, "name");
+    if (host) {
+        if (host->value->kind != NMF_VALUE_STRING) {
+            fail(d, host->value->span,
+                 "The attribute 'name' is the host's name for the block, a string");
+            return false;
+        }
+        if (nmf_text_is(host->value->as.text, name)) {
+            fail(d, host->value->span,
+                 "The attribute 'name' is written only when the host's name is not '%s'", name);
+            return false;
+        }
+        block->info.host_name = host->value->as.text.data;
     }
     return true;
 }

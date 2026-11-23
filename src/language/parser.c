@@ -1468,6 +1468,7 @@ static const struct {
     {"derives", ON_TYPE, true},            {"class", ON_TYPE, false},
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
+    {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
 };
 
 /* The attribute of a name; -1 for none. */

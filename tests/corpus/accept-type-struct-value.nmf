@@ -1,0 +1,5 @@
+// A structure's value is written with its type's name and its members, each
+// a value of the member's type, in their order.
+import types as T;
+@[guid: guid"4E4D4601-00000041", version: 1]
+extern block Floors { in In; pin Attributes: T.Floor = T.Floor(0, true, 0, false, true); }

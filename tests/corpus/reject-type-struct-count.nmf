@@ -1,0 +1,4 @@
+// A structure's value is all its members.
+import types as T;
+@[guid: guid"4E4D4601-00000042", version: 1]
+extern block Floors { in In; pin Attributes: T.Floor = T.Floor(0, true); }

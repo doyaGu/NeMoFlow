@@ -1,0 +1,3 @@
+// A block definition starts when its body is started.
+@[guid: guid"4E4D4601-00000034", version: 1, active: true]
+block Watcher { in In; out Out; node n: Nop; connect In -> n.in[0]; connect n.out[0] -> Out; }

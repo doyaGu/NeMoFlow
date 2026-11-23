@@ -5,6 +5,7 @@
  * prototype declares, by the SDK's own values. The others are the state of
  * a behavior while it runs and are set by the engine. */
 enum {
+    NMF_BEHAVIOR_ACTIVE = 0x00000001, /* A behavior made from it starts active. */
     NMF_BEHAVIOR_CUSTOM_SETTINGS_DIALOG = 0x00000020,
     NMF_BEHAVIOR_VARIABLE_INPUTS = 0x00000080,
     NMF_BEHAVIOR_VARIABLE_OUTPUTS = 0x00000100,

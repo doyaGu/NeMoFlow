@@ -41,23 +41,8 @@ static bool same_value(const nmf_catalog_t *c, nmf_guid_t type, const nmf_slot_t
     bool has_a = has_default(a), has_b = has_default(b);
     if (!has_a || !has_b)
         return has_a == has_b;
-    nmf_role_t x = {.type = type}, y = {.type = type};
-    nmf_diagnostic_t d;
-    bool same = nmf_value_encode(c, &x, a->literal, a->value, &d) == NMF_OK &&
-                nmf_value_encode(c, &y, b->literal, b->value, &d) == NMF_OK &&
-                x.byte_count == y.byte_count &&
-                (!x.byte_count || !memcmp(x.bytes, y.bytes, x.byte_count)) &&
-                x.object_value == y.object_value && x.extended == y.extended &&
-                x.storage_mode == y.storage_mode &&
-                x.reference_file_id == y.reference_file_id && x.copy_file_id == y.copy_file_id &&
-                x.manager_index == y.manager_index &&
-                nmf_guid_equal(x.manager_guid, y.manager_guid) &&
-                (x.symbol == y.symbol || (x.symbol && y.symbol && !strcmp(x.symbol, y.symbol)));
-    free(x.bytes);
-    free(x.symbol);
-    free(y.bytes);
-    free(y.symbol);
-    return same;
+    return nmf_value_same(c, type, a->literal, a->literal ? NULL : a->value, b->literal,
+                          b->literal ? NULL : b->value);
 }
 
 /* The pulse ports of one kind. */
@@ -188,7 +173,9 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
     /* A host that cannot name a prototype by its guid is asked by name. */
     const nmf_prototype_t *theirs = nmf_prototypes_can_lookup(host)
                                         ? nmf_prototypes_lookup(host, info.guid)
-                                        : nmf_prototypes_find(host, info.name);
+                                        : nmf_prototypes_find(host, info.host_name
+                                                                         ? info.host_name
+                                                                         : info.name);
     if (!mine || declared.failed || host->failed)
         nmf_printf(why, "it could not be read");
     else if (!theirs)

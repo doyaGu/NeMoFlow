@@ -10,14 +10,13 @@ extern block "Add Obstacle" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Geometry' is not written: Obstacle has no literal for "BoundingBox;FALSE".
 @[guid: guid"21dc34e8-d512cd89", version: 65536]
 extern block "Declare Obstacles" {
     in In;
     out In;
     pin "Key Substring": str = "Obstacle";
     pin Moving: bool = false;
-    pin Geometry: T.Obstacle;
+    pin Geometry: T.Obstacle = T.Obstacle(1, false);
 }
 
 @[guid: guid"319971f0-7919193f", version: 65536]
@@ -268,13 +267,12 @@ extern block "Object Keep On Floor V2" {
     target Target: T."3D Entity";
 }
 
-// The default of 'Attributes' is not written: Floor has no literal for "0;TRUE;0;FALSE;TRUE".
 @[guid: guid"8e43cd12-98dc215d", version: 131072]
 extern block "Declare Floors" {
     in In;
     out Out;
     pin "Key Substring": str = "Floor";
-    pin Attributes: T.Floor;
+    pin Attributes: T.Floor = T.Floor(0, true, 0, false, true);
 }
 
 @[guid: guid"3a271561-1d8c4b45", version: 65536]

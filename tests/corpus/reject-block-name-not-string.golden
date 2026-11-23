@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=bbcd88ee8b8775959129a82eebe645be69a10eff2b566d7cc7c7f39c002030f6 size=158
+[format]
+status=0
+text sha256=1ae83cc217950847ee89330a5c750d68416120a63ba70e8e2643f4b02beada32 size=161
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: The attribute 'name' is the host's name for the block, a string
+[damage]
+cases=236 diagnostics sha256=c4f30a8625d1a4fd670c5bb6dc8b36b8e6d55bcddc2a1ad4e4a834822d1d13f5 size=21513

@@ -7,6 +7,6 @@ text sha256=1b909b7c177fb7141b8bc588cafc7013ba910406a3b551d70603b1367ec2e70f siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: A value of type 'Pointer' is not written 'Pointer(...)': the type declares no 'components'
+status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: A value of type 'Pointer' is not written 'Pointer(...)': the type declares no 'components' and is no structure
 [damage]
 cases=418 diagnostics sha256=32c7e6ad4bad0f7531a1e4aa6fafbe06cef86a9443151ec0a13df619a800624b size=38476

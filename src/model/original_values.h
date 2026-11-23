@@ -25,6 +25,15 @@ bool nmf_original_read_time(const char *text, double *milliseconds);
  * adds them as degrees: the first is written as whole turns but read back
  * as degrees. Every text is some angle. */
 bool nmf_original_read_angle(const char *text, double *radians);
+/* Whether the original reads a text of a type by what the system it runs
+ * on calls things, so that what a text means is not known here: a key's
+ * name is what Windows gives it (InputManager matches GetKeyNameText's
+ * names, "Up" on one system, "Up Arrow" on another, and takes 0 for
+ * none). */
+bool nmf_original_system_names(nmf_guid_t type);
+/* Whether the original registers a type without a string function, so that
+ * a default's text does not change what a new value is: zero. Pointer. */
+bool nmf_original_reads_no_text(nmf_guid_t type);
 /* An int as the original reads one (CK2.dll's CKIntStringFunc): what
  * sscanf "%d" makes of the text, zero when it begins with no number. Every
  * text is some int. */

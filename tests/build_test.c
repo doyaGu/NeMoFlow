@@ -154,6 +154,9 @@ static const fake_type_t types[] = {
     {"Lettering", {0x33330009, 0x44440009}, {.size = 4, .saved_by = {0x64fb5810, 0x73262d3b}}},
     {"Wide", {0x33330007, 0x44440007}, {.size = 8, .flags = NMF_TYPE_FLAGS}},
     {"Bits", {0x3333000a, 0x4444000a}, {.size = 4, .flags = NMF_TYPE_FLAGS, .members = 3}},
+    {"Pointer", {0x50766059, 0x159d4bde}, {.size = 4}},
+    {"Keyboard Key", {0xfa6e1bdd, 0x62d2abd7},
+     {.size = 4, .derived_from = {0x5a5716fd, 0x44e276d7}}},
     {"Registered Class", {0x19644e43, 0x4d6f6123},
      {.size = 4, .flags = NMF_TYPE_ENUM, .members = 1}},
 };
@@ -188,14 +191,17 @@ static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t 
                                    bits[] = {{.name = "Axis X", .value = 1},
                                              {.name = "Pov", .value = 256},
                                              {.name = " Lines Drawn", .value = 8}},
-                                   classes[] = {{.name = "Array", .value = 52}};
+                                   classes[] = {{.name = "Array", .value = 52}},
+                                   pairing[] = {{.name = "Count", .type = {0x5a5716fd, 0x44e276d7}},
+                                                {.name = "On", .type = {0x1ad52a8e, 0x5e741920}}};
     static const struct {
         nmf_guid_t guid;
         const nmf_type_member_t *members;
         size_t count;
     } named[] = {{{0x33330002, 0x44440002}, modes, 2},
                  {{0x3333000a, 0x4444000a}, bits, 3},
-                 {{0x19644e43, 0x4d6f6123}, classes, 1}};
+                 {{0x19644e43, 0x4d6f6123}, classes, 1},
+                 {{0x33330008, 0x44440008}, pairing, 2}};
     (void)user;
     for (size_t i = 0; i < sizeof(named) / sizeof(*named); i++)
         if (nmf_guid_equal(guid, named[i].guid) && index < named[i].count) {
@@ -372,7 +378,8 @@ static void test_values(void)
         " local d_turn: Turn; local d_color: Color; local d_quaternion: Quaternion;\n"
         " local d_box: Box; local d_matrix: Matrix;\n"
         " local m_written: Mode = 2; local w_written: Wide = 1; local d_mode: Mode;\n"
-        " local d_bits: Bits; local d_class: \"Registered Class\";\n"
+        " local d_bits: Bits; local d_class: \"Registered Class\"; local d_pointer: Pointer;\n"
+        " local d_key: \"Keyboard Key\";\n"
         " local q_pair: Pairing = bytes\"0000000000000000\";\n"
         " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
         " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
@@ -431,8 +438,37 @@ static void test_values(void)
     CHECK(integer_is("d_bits", "axis x,POV", 257) && integer_is("d_bits", "Axis X,Clear,Pov", 257));
     CHECK(integer_is("d_bits", "Axis X, Pov", 1) && integer_is("d_bits", "Axis X, Lines Drawn", 9));
     CHECK(integer_is("d_bits", "Axis X,,Pov", 1));
-    /* A structure's value is its member parameters, which no literal writes. */
+    /* The original reads no text of a pointer: it is the zero it starts as. */
+    static const uint8_t null_pointer[4];
+    CHECK(plain("d_pointer", "NULL", null_pointer, 4) && plain("d_pointer", "7", null_pointer, 4));
+    /* A key is named by what the system calls it, which is not known here. */
+    CHECK(refused("d_key", "Up Arrow", "E_FLOW_NATIVE", "depends on the system"));
+    /* A structure's value is its member parameters, which are not built. */
     CHECK(refused("q_pair", NULL, "E_FLOW_NATIVE", "member parameters"));
+    /* Its defaults are compared and checked member by member: the text's
+     * parts between semicolons, an empty one leaving a member as it starts. */
+    {
+        nmf_arena_t arena = {0};
+        nmf_diagnostics_t diagnostics = {0};
+        const nmf_ast_expr_t *made =
+            nmf_syntax_parse_expression(&arena, "Pairing(1, true)", 16, &diagnostics);
+        const nmf_ast_expr_t *off =
+            nmf_syntax_parse_expression(&arena, "Pairing(1, false)", 17, &diagnostics);
+        const nmf_ast_expr_t *wrong =
+            nmf_syntax_parse_expression(&arena, "Pairing(true, true)", 19, &diagnostics);
+        const nmf_guid_t pairing = {0x33330008, 0x44440008};
+        nmf_diagnostic_t why = {0};
+        CHECK(made && off && wrong);
+        CHECK(nmf_value_same(&case_catalog, pairing, made, NULL, NULL, "1;TRUE"));
+        CHECK(!nmf_value_same(&case_catalog, pairing, made, NULL, NULL, "1;FALSE"));
+        CHECK(nmf_value_same(&case_catalog, pairing, off, NULL, NULL, "1;"));
+        CHECK(nmf_value_same(&case_catalog, pairing, NULL, ";FALSE", NULL, NULL));
+        CHECK(nmf_value_check(&case_catalog, pairing, made, NULL, &why) == NMF_OK);
+        CHECK(nmf_value_check(&case_catalog, pairing, wrong, NULL, &why) == NMF_INVALID_SOURCE &&
+              strstr(why.detail, "int32"));
+        nmf_diagnostics_release(&diagnostics);
+        nmf_arena_release(&arena);
+    }
 
     CHECK(integer_is("b_true", NULL, 1) && integer_is("d_bool", NULL, 0));
     CHECK(integer_is("d_bool", "TRUE", 1) && integer_is("d_bool", "FALSE", 0) &&

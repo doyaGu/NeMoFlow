@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=2c12e3560affae6d89cf97c86e8156adbfe461be5adcd9a7980f5db1bab1e221 size=164
+[format]
+status=0
+text sha256=9b56efeb574e74ada40e31663aef7761f65596b418d44ae5ee983e3c23c6b906 size=167
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=54 detail=E_FLOW_STATIC 2:54: The attribute 'active' is written 'active: true'; leaving it out is false
+[damage]
+cases=292 diagnostics sha256=2d3a6bc3751296a14e182ac71f4bbaaa6e99a088ff7092606a3b83bcd6b61cbb size=26335

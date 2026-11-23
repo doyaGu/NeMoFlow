@@ -75,8 +75,10 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     const char *call = nmf_literal_call(value, &args);
     uint64_t number = 0;
     *handled = true;
-    /* A value of several numbers is written with its type's name. */
-    if (call && nmf_original_components(v->type) && !eq(call, "saved_value") &&
+    /* A value of several numbers, or a structure's, is written with its
+     * type's name. */
+    if (call && (nmf_original_components(v->type) || (t->flags & NMF_TYPE_STRUCT)) &&
+        !eq(call, "saved_value") &&
         !eq(call, "object") && !eq(call, "subchunk") && !eq(call, "message") &&
         !eq(call, "attribute"))
         call = NULL;
@@ -337,7 +339,102 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         memcpy(v->bytes, parts, t.size);
         return NMF_OK;
     }
+    if (!value && def && def[0] && nmf_original_system_names(v->type))
+        return NATIVE("what this default names depends on the system the original runs on");
+    /* A text the original does not read leaves the value as it starts. */
+    if (!value && nmf_original_reads_no_text(v->type))
+        return NMF_OK;
     if (value || (def && def[0]))
         return NATIVE("this buffer type requires an exact bytes literal");
     return NMF_OK;
 }
+
+/* The member at `index` of a structure's value: an argument of the value
+ * written Type(...), or a part of the original's text. */
+static void member_of(const nmf_ast_expr_t *literal, const char *text, size_t index,
+                      const nmf_ast_expr_t **member, char **part)
+{
+    *member = NULL;
+    *part = NULL;
+    if (literal) {
+        const nmf_ast_postfix_t *last =
+            literal->kind == NMF_EXPR_PATH && literal->as.path.count
+                ? &literal->as.path.postfix[literal->as.path.count - 1]
+                : NULL;
+        if (last && last->kind == NMF_POSTFIX_CALL && index < last->as.call.count)
+            *member = last->as.call.items[index].value;
+        return;
+    }
+    for (size_t i = 0; text && *text; i++) {
+        size_t length = strcspn(text, ";");
+        if (i == index) {
+            if (length && (*part = malloc(length + 1))) {
+                memcpy(*part, text, length);
+                (*part)[length] = '\0';
+            }
+            return;
+        }
+        text += length + (text[length] != '\0');
+    }
+}
+
+nmf_status_t nmf_value_check(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_t *literal,
+                             const char *text, nmf_diagnostic_t *d)
+{
+    nmf_type_info_t t = {0};
+    if (c->type_info(c->user, type, &t) && (t.flags & NMF_TYPE_STRUCT)) {
+        nmf_status_t status = NMF_OK;
+        nmf_type_member_t m;
+        for (size_t i = 0; status == NMF_OK && nmf_type_member(c, type, i, &m); i++) {
+            const nmf_ast_expr_t *x;
+            char *p;
+            member_of(literal, literal ? NULL : text, i, &x, &p);
+            status = nmf_value_check(c, m.type, x, p, d);
+            free(p);
+        }
+        return status;
+    }
+    nmf_role_t role = {.type = type};
+    nmf_status_t status = nmf_value_encode(c, &role, literal, text, d);
+    free(role.bytes);
+    free(role.symbol);
+    return status;
+}
+
+bool nmf_value_same(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_t *a_literal,
+                    const char *a_text, const nmf_ast_expr_t *b_literal, const char *b_text)
+{
+    nmf_type_info_t t = {0};
+    if (c->type_info(c->user, type, &t) && (t.flags & NMF_TYPE_STRUCT)) {
+        bool same = true;
+        nmf_type_member_t m;
+        for (size_t i = 0; same && nmf_type_member(c, type, i, &m); i++) {
+            const nmf_ast_expr_t *x, *y;
+            char *p, *q;
+            member_of(a_literal, a_literal ? NULL : a_text, i, &x, &p);
+            member_of(b_literal, b_literal ? NULL : b_text, i, &y, &q);
+            same = nmf_value_same(c, m.type, x, p, y, q);
+            free(p);
+            free(q);
+        }
+        return same;
+    }
+    nmf_role_t x = {.type = type}, y = {.type = type};
+    nmf_diagnostic_t d;
+    bool same = nmf_value_encode(c, &x, a_literal, a_text, &d) == NMF_OK &&
+                nmf_value_encode(c, &y, b_literal, b_text, &d) == NMF_OK &&
+                x.byte_count == y.byte_count &&
+                (!x.byte_count || !memcmp(x.bytes, y.bytes, x.byte_count)) &&
+                x.object_value == y.object_value && x.extended == y.extended &&
+                x.storage_mode == y.storage_mode &&
+                x.reference_file_id == y.reference_file_id && x.copy_file_id == y.copy_file_id &&
+                x.manager_index == y.manager_index &&
+                nmf_guid_equal(x.manager_guid, y.manager_guid) &&
+                (x.symbol == y.symbol || (x.symbol && y.symbol && !strcmp(x.symbol, y.symbol)));
+    free(x.bytes);
+    free(x.symbol);
+    free(y.bytes);
+    free(y.symbol);
+    return same;
+}
+

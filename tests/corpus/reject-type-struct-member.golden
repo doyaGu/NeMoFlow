@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=3027ccb7f5946fcae5fb6ecaa73cc8a3f7497df148ea3402bf47842914d792b9 size=348
+[format]
+status=0
+text sha256=de7a9517aa79d9d3268024fe25271763798bd8130840f9355781fceae1831de6 size=237
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=64 detail=E_FLOW_STATIC 4:64: Member 'Floor Geometry' of 'Floor' is an unnamed value of type 'Geometry'
+[damage]
+cases=412 diagnostics sha256=d9ed36478f63d200adbd88ba0652f0b7a22d71fe48c3f0cb7514729436e508e0 size=38492

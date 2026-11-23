@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f29d5d742e77d9bcc806c31d96bbbcd1b3b7580a46ba70492a48003d2f5e1987 size=332
+[format]
+status=0
+text sha256=e7c27d7d8bce1b5c73006de547abdbd2d8b0a5552364df8e488c84492c888e18 size=218
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=56 detail=E_FLOW_STATIC 4:56: A value of type 'Floor' is its 5 members
+[damage]
+cases=364 diagnostics sha256=1aad8e64220f973b8b9d16f7a99633ab4ef8499bfc7ed082cd424008926686d9 size=34139

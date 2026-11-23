@@ -102,6 +102,16 @@ bool nmf_original_read_angle(const char *text, double *radians)
     return true;
 }
 
+bool nmf_original_system_names(nmf_guid_t type)
+{
+    return nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY);
+}
+
+bool nmf_original_reads_no_text(nmf_guid_t type)
+{
+    return nmf_guid_equal(type, NMF_GUID_POINTER);
+}
+
 int32_t nmf_original_read_int(const char *text)
 {
     double v[1] = {0};

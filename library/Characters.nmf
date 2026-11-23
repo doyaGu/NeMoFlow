@@ -116,10 +116,18 @@ extern block "Set Floor Reference Object" {
     target Target: T.Character;
 }
 
-// Not declared: IK Position (BEFC4A32-893ECAD4): the export has no type 305B4E1C-3DA07AE6, the type of its slot ''.
+@[guid: guid"befc4a32-893ecad4", version: 65536, compatible_class: T.Character]
+extern block "IK Position" {
+    in In;
+    out Out;
+    pin "Starting Body Part": T."Body Part";
+    pin "Ending Body Part": T."Body Part";
+    pin "Entity To Follow": T."3D Entity";
+    pin Latency: int = 5;
+    local "": T."Kinematic Chain";
+}
 
-// Behavior flags 0x00000001 are not written: the language has no words for them.
-@[guid: guid"12874356-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character]
+@[guid: guid"12874356-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character, active: true]
 extern block "Character Controller" {
     in On;
     in Off;
@@ -183,8 +191,7 @@ extern block "Enhanced Character Curve Follow" {
     target Target: T.Character;
 }
 
-// Behavior flags 0x00000001 are not written: the language has no words for them.
-@[guid: guid"44433224-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character]
+@[guid: guid"44433224-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character, active: true]
 extern block "Enhanced Character Controller" {
     in On;
     in Off;

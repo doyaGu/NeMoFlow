@@ -55,6 +55,9 @@ typedef struct nmf_block_info {
     /* The declared type compatible_class names; NULL when it names the
      * host's. */
     const nmf_extern_type_t *compatible_declared;
+    /* The host's name for an extern block when it is not `name` (the
+     * attribute `name`, for prototypes of one name); NULL otherwise. */
+    const char *host_name;
 } nmf_block_info_t;
 
 typedef struct nmf_block_slot {

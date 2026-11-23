@@ -1,0 +1,4 @@
+// Each member is a value of the member's type.
+import types as T;
+@[guid: guid"4E4D4601-00000043", version: 1]
+extern block Floors { in In; pin Attributes: T.Floor = T.Floor(true, true, 0, false, true); }

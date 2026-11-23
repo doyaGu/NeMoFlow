@@ -558,7 +558,6 @@ extern block TT_HighMapMeshform {
     target Target: T."3D Object";
 }
 
-// The default of 'VArray' is not written: Pointer has no literal for "NULL".
 @[guid: guid"08e53929-4c9c5205", version: 65536]
 extern block "TT MagnetMeshForm" {
     in On;
@@ -570,7 +569,7 @@ extern block "TT MagnetMeshForm" {
     pin "Min Distance": float = 0.5;
     pin Strength: float = 1.0;
     setting "Sinus-Deform?": bool = false;
-    local VArray: T.Pointer;
+    local VArray: T.Pointer = bytes"00000000";
     local Time: float;
     target Target: T."3D Object";
 }

@@ -116,8 +116,7 @@ extern block "Blend Textures" {
     target Target: T.Texture;
 }
 
-// Behavior flags 0x00000001 are not written: the language has no words for them.
-@[guid: guid"1b241485-1f572aac", version: 65536]
+@[guid: guid"1b241485-1f572aac", version: 65536, active: true]
 extern block "Hardware Level" {
     in In;
     out TL;

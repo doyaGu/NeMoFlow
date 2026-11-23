@@ -616,11 +616,15 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
             bool node = v->kind == NMF_ITEM_NODE;
             const char *qualifier = NULL;
             /* A node of a behavior's graph is bound to its prototype already. */
+            /* By its guid where the host can look one up, else by name. */
+            const char *named = node ? prototype_name(v, &qualifier) : NULL;
+            bool by_guid = node && (v->as.node.guid.d1 || v->as.node.guid.d2) &&
+                           nmf_prototypes_can_lookup(&s->prototypes);
             const nmf_prototype_t *proto =
                 !node                  ? NULL
                 : v->as.node.prototype ? v->as.node.prototype
-                                       : nmf_prototypes_find(&s->prototypes,
-                                                             prototype_name(v, &qualifier));
+                : by_guid              ? nmf_prototypes_lookup(&s->prototypes, v->as.node.guid)
+                                       : nmf_prototypes_find(&s->prototypes, named);
             if (node && (!proto || (qualifier && !eq(qualifier, "virtools"))))
                 return fail(c->d, "unknown or ambiguous native prototype");
             bool nop = proto && nmf_guid_equal(proto->guid, NMF_BLOCK_NOP);
