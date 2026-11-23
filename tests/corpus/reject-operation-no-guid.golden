@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=8ce965883059a9097d694ecce3a1f490768da90500c150ddddbd08233eaeff9f size=139
+[format]
+status=0
+text sha256=0f1b56ab113a8300f02407a36824d00179dd3e72e0c1b901ac9fdf61d3da2039 size=124
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: Operation 'Addition' has no 'guid'; an operation's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
+[damage]
+cases=178 diagnostics sha256=d9200df5411d70a3664308eaea3bf6ab94d080640808b8ad0fd0cf63f1cf464a size=15585

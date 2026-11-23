@@ -185,6 +185,32 @@ static bool member(void *user, nmf_guid_t type, size_t index, nmf_type_member_t 
     return true;
 }
 
+/* A parameter operation: libnmo registers one as a descriptor of its own
+ * category, whose engine record lists the functions its plug-ins register. */
+static const nmo_type_descriptor_t *operation_of(void *user, nmf_guid_t guid)
+{
+    const nmo_type_descriptor_t *t = descriptor(user, guid);
+    return t && (t->category & NMO_TYPE_CATEGORY_OPERATION) ? t : NULL;
+}
+static const char *operation(void *user, nmf_guid_t guid, size_t *functions)
+{
+    const nmo_type_descriptor_t *t = operation_of(user, guid);
+    *functions = t ? t->engine.function_count : 0;
+    return t ? (t->name ? t->name : "") : NULL;
+}
+static bool operation_function(void *user, nmf_guid_t guid, size_t index,
+                               nmf_operation_function_t *out)
+{
+    const nmo_type_descriptor_t *t = operation_of(user, guid);
+    if (!t || index >= t->engine.function_count)
+        return false;
+    const nmo_type_engine_function_t *f = &t->engine.functions[index];
+    *out = (nmf_operation_function_t){{f->result.d1, f->result.d2},
+                                      {f->input1.d1, f->input1.d2},
+                                      {f->input2.d1, f->input2.d2}};
+    return true;
+}
+
 static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 {
     return nmo_type_guids_compatible(nmo_context_get_type_registry(user), NMO_GUID(a.d1, a.d2),
@@ -204,7 +230,9 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .type_info = type_info,
                            .compatible = compatible,
                            .lookup = lookup,
-                           .member = member};
+                           .member = member,
+                           .operation = operation,
+                           .operation_function = operation_function};
 }
 
 /* ---- Objects ----------------------------------------------------------- */

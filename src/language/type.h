@@ -54,6 +54,9 @@ typedef struct nmf_extern_types {
     size_t count;
 } nmf_extern_types_t;
 
+/* A guid attribute's value, written and not zero; false after a diagnostic. */
+bool nmf_attribute_guid(nmf_static_t *, const nmf_ast_attribute_t *, nmf_guid_t *out);
+
 /* Check the type declarations the scopes list. What is allocated goes into
  * the evaluation's arena. False after a diagnostic. */
 bool nmf_extern_types_declare(nmf_static_t *, const nmf_sources_t *, const nmf_scopes_t *,

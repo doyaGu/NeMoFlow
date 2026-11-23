@@ -1,0 +1,2 @@
+// The original keeps one function for one set of types.
+@[guid: guid"4E4D4604-00000013"] extern operation Addition { (int, int) -> int; (int, int) -> int; }

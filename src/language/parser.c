@@ -1268,8 +1268,9 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             advance(p);
             item.as.body = block(p, 0);
         } else if (p->lex.kind == '@' || at_word(p, "block") ||
-                   (at_word(p, "extern") && (next_word(p, "block") || next_word(p, "type")))) {
-            /* A block or a type declared in place. */
+                   (at_word(p, "extern") && (next_word(p, "block") || next_word(p, "type") ||
+                                              next_word(p, "operation")))) {
+            /* A block, a type or an operation declared in place. */
             nmf_ast_root_t *definition = allocate(p, sizeof(*definition));
             if (!definition || !definition_in_place(p, definition, depth + 1))
                 break;
@@ -1454,14 +1455,14 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
 /* The attributes declarations may carry: the kinds of declaration that take
  * each, and whether its value is a type, named as in a type's place. A
  * type's declaration writes what the host's type is (§3.10.13). */
-enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4 };
+enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8 };
 static const struct {
     const char *name;
     unsigned on;
     bool type;
 } known_attributes[] = {
     {"file_id", ON_SCRIPT, false},         {"base_sha256", ON_SCRIPT, false},
-    {"guid", ON_BLOCK | ON_TYPE, false},   {"version", ON_BLOCK, false},
+    {"guid", ON_BLOCK | ON_TYPE | ON_OPERATION, false}, {"version", ON_BLOCK, false},
     {"compatible_class", ON_BLOCK, true},  {"variable", ON_BLOCK, false},
     {"creates", ON_BLOCK, false},          {"messages", ON_BLOCK, false},
     {"editor", ON_BLOCK, false},           {"size", ON_TYPE, false},
@@ -1776,8 +1777,54 @@ static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
     return !p->failed;
 }
 
-/* A declaration inside a graph: attributes, then block, extern block or
- * extern type. */
+/* extern operation Name { (Type, Type) -> Type; (Type) -> Type; () -> Type; },
+ * the functions the original registers for it. */
+static bool operation_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, ON_OPERATION);
+    if (other) {
+        fail_at(p, other->name.span, "An operation cannot have the attribute '%s'",
+                other->name.text.data);
+        return false;
+    }
+    root->kind = NMF_ROOT_OPERATION;
+    if (!structural_name(p, &root->name))
+        return false;
+    struct {
+        nmf_ast_function_t *items;
+        size_t count, capacity;
+    } list = {0};
+    need(p, '{');
+    while (!p->failed && p->lex.kind != '}') {
+        nmf_ast_function_t f = {0};
+        size_t begin = p->lex.span.begin;
+        need(p, '(');
+        while (!p->failed && p->lex.kind != ')') {
+            if (f.input_count == 2) {
+                fail(p, "A function has at most two inputs");
+                break;
+            }
+            if (!qualified_type(p, &f.inputs[f.input_count++]) || !take(p, ','))
+                break;
+        }
+        need(p, ')');
+        need(p, '-');
+        need(p, '>');
+        qualified_type(p, &f.result);
+        need(p, ';');
+        f.span = span_from(p, begin);
+        if (p->failed)
+            break;
+        PUSH(p, list, f);
+    }
+    need(p, '}');
+    root->as.operation.functions = list.items;
+    root->as.operation.function_count = list.count;
+    return !p->failed;
+}
+
+/* A declaration inside a graph: attributes, then block, extern block,
+ * extern type or extern operation. */
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
 {
     size_t start = p->lex.span.begin;
@@ -1786,11 +1833,14 @@ static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth
     bool external = word(p, "extern"), ok;
     if (external && word(p, "type"))
         ok = type_declaration(p, out);
+    else if (external && word(p, "operation"))
+        ok = operation_declaration(p, out);
     else if (word(p, "block"))
         ok = block_declaration(p, out, external, depth);
     else {
         fail_at(p, span_from(p, start),
-                "Only a block or a type declared inside a graph can have attributes");
+                "Only a block, a type or an operation declared inside a graph can have "
+                "attributes");
         return false;
     }
     out->span = span_from(p, start);
@@ -1808,6 +1858,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             return block_declaration(p, out, true, 0);
         if (word(p, "type"))
             return type_declaration(p, out);
+        if (word(p, "operation"))
+            return operation_declaration(p, out);
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
         out->kind = NMF_ROOT_EXTERN;

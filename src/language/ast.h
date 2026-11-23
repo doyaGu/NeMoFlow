@@ -383,7 +383,8 @@ struct nmf_ast_item {
             nmf_ast_column_t *columns;
             size_t column_count;
         } extern_array;
-        /* DECLARATION: a root of kind NMF_ROOT_BLOCK or NMF_ROOT_TYPE. A
+        /* DECLARATION: a root of kind NMF_ROOT_BLOCK, NMF_ROOT_TYPE or
+         * NMF_ROOT_OPERATION. A
          * declaration is not part of the graph it is written in; only the
          * instances of a block are. */
         const struct nmf_ast_root *definition;
@@ -420,6 +421,15 @@ typedef struct nmf_ast_member {
     nmf_ast_type_ref_t type; /* STRUCT */
 } nmf_ast_member_t;
 
+/* A function of an operation (§3.10.18), as the original registers one:
+ * the types of its inputs, none, one or two, and of its result. */
+typedef struct nmf_ast_function {
+    nmf_ast_type_ref_t inputs[2];
+    size_t input_count;
+    nmf_ast_type_ref_t result;
+    nmf_span_t span;
+} nmf_ast_function_t;
+
 /* What the body of an extern type says it is (§3.10.13). */
 typedef enum nmf_type_body {
     NMF_TYPE_BODY_PLAIN, /* no body: a value kept as `size` bytes */
@@ -437,7 +447,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_INSTANCE,     /* script Name on owner = Template(...); */
     NMF_ROOT_EXACT_SCRIPT, /* anchored script of raw records */
     NMF_ROOT_BLOCK,        /* block or extern block */
-    NMF_ROOT_TYPE          /* extern type */
+    NMF_ROOT_TYPE,         /* extern type */
+    NMF_ROOT_OPERATION     /* extern operation */
 } nmf_root_kind_t;
 
 typedef struct nmf_ast_root {
@@ -480,6 +491,10 @@ typedef struct nmf_ast_root {
             nmf_ast_member_t *members;
             size_t member_count;
         } type;
+        struct {
+            nmf_ast_function_t *functions;
+            size_t function_count;
+        } operation;
     } as;
 } nmf_ast_root_t;
 

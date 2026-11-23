@@ -1,0 +1,2 @@
+// A function names declared types.
+@[guid: guid"4E4D4604-00000011"] extern operation Addition { (int, Widget) -> int; }

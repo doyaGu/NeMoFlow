@@ -12,6 +12,7 @@
 typedef enum name_kind {
     NAME_BLOCK,       /* a block declaration */
     NAME_TYPE,        /* a type declaration */
+    NAME_OPERATION,   /* an operation declaration */
     NAME_VALUE,       /* a constant, a block's parameter, a generator's variable */
     NAME_DECLARATION, /* any other declaration in a graph: a node, port, register, ... */
     NAME_EXTERN,      /* an extern object or array of the source */
@@ -22,7 +23,7 @@ typedef struct name {
     size_t scope;
     name_kind_t kind;
     nmf_text_t text;
-    size_t to; /* NAME_BLOCK, NAME_TYPE: its number; NAME_ALIAS: the source it imports. */
+    size_t to; /* A declaration's number; NAME_ALIAS: the source it imports. */
     const nmf_ast_item_t *item; /* NAME_EXTERN */
 } name_t;
 
@@ -100,6 +101,11 @@ size_t nmf_scopes_find_type(const nmf_scopes_t *s, const nmf_ast_root_t *root)
     return number_of(s, root, NMF_NO_TYPE);
 }
 
+size_t nmf_scopes_find_operation(const nmf_scopes_t *s, const nmf_ast_root_t *root)
+{
+    return number_of(s, root, NMF_NO_OPERATION);
+}
+
 /* The top level a qualifier names from `scope`: `file`, its own source's;
  * an import's alias, the imported unit's. NMF_NO_SCOPE for none. */
 static size_t qualified_top(const nmf_scopes_t *s, size_t scope, nmf_text_t qualifier)
@@ -119,14 +125,27 @@ bool nmf_scopes_qualifies(const nmf_scopes_t *s, size_t scope, nmf_text_t qualif
     return scope != NMF_NO_SCOPE && qualified_top(s, scope, qualifier) != NMF_NO_SCOPE;
 }
 
-size_t nmf_scopes_resolve_type(const nmf_scopes_t *s, size_t scope, nmf_ast_type_ref_t type)
+/* A declaration of a kind a name means from `scope`: written alone, the
+ * nearest; qualified, one at the top level the qualifier names. */
+static size_t resolved(const nmf_scopes_t *s, size_t scope, name_kind_t kind,
+                       nmf_ast_type_ref_t type, size_t none)
 {
     nmf_text_t qualifier = type.qualifier.text, name = type.name.text;
     if (scope == NMF_NO_SCOPE || !name.data)
-        return NMF_NO_TYPE;
-    const name_t *n = !qualifier.data ? nearest(s, scope, NAME_TYPE, name)
-                                      : find(s, qualified_top(s, scope, qualifier), NAME_TYPE, name);
-    return n ? n->to : NMF_NO_TYPE;
+        return none;
+    const name_t *n = !qualifier.data ? nearest(s, scope, kind, name)
+                                      : find(s, qualified_top(s, scope, qualifier), kind, name);
+    return n ? n->to : none;
+}
+
+size_t nmf_scopes_resolve_type(const nmf_scopes_t *s, size_t scope, nmf_ast_type_ref_t type)
+{
+    return resolved(s, scope, NAME_TYPE, type, NMF_NO_TYPE);
+}
+
+size_t nmf_scopes_resolve_operation(const nmf_scopes_t *s, size_t scope, nmf_ast_type_ref_t name)
+{
+    return resolved(s, scope, NAME_OPERATION, name, NMF_NO_OPERATION);
 }
 
 size_t nmf_scopes_require_type(nmf_static_t *st, const nmf_scopes_t *s, size_t scope,
@@ -325,7 +344,8 @@ static void declare(building_t *b, const nmf_ast_root_t *root, size_t scope)
     walk(b, root->as.block.items, body);
 }
 
-/* A name of a block or a type, reported when the scope declares it twice. */
+/* A name of a block, a type or an operation, reported when the scope
+ * declares it twice. */
 static void named(building_t *b, size_t scope, name_kind_t kind, const nmf_ast_root_t *root,
                   size_t number)
 {
@@ -352,6 +372,20 @@ static void declare_type(building_t *b, const nmf_ast_root_t *root, size_t scope
     named(b, scope, NAME_TYPE, root, type);
 }
 
+/* An operation declared in `scope`. */
+static void declare_operation(building_t *b, const nmf_ast_root_t *root, size_t scope)
+{
+    nmf_scopes_t *s = b->s;
+    size_t operation = s->operation_count;
+    if (!grow(b, (void **)&s->operations, operation + 1, &s->operation_capacity,
+              sizeof(*s->operations)))
+        return;
+    s->operation_count++;
+    s->operations[operation] = (nmf_scope_operation_t){root, s->items[scope].unit, scope};
+    number(b, root, operation);
+    named(b, scope, NAME_OPERATION, root, operation);
+}
+
 static void walk(building_t *b, nmf_ast_items_t items, size_t scope)
 {
     for (size_t i = 0; i < items.count && !b->st->failed; i++) {
@@ -359,6 +393,8 @@ static void walk(building_t *b, nmf_ast_items_t items, size_t scope)
         if (v->kind == NMF_ITEM_DECLARATION) {
             if (v->as.definition->kind == NMF_ROOT_TYPE)
                 declare_type(b, v->as.definition, scope);
+            else if (v->as.definition->kind == NMF_ROOT_OPERATION)
+                declare_operation(b, v->as.definition, scope);
             else
                 declare(b, v->as.definition, scope);
             continue;
@@ -392,9 +428,10 @@ static void unhidden(building_t *b)
         const name_t *hidden = nearest(s, s->items[n->scope].parent, n->kind, n->name.text);
         if (!hidden)
             continue;
-        const char *kind = n->kind == NAME_BLOCK  ? "block"
-                           : n->kind == NAME_TYPE ? "type"
-                                                  : "compile-time value";
+        const char *kind = n->kind == NAME_BLOCK       ? "block"
+                           : n->kind == NAME_TYPE      ? "type"
+                           : n->kind == NAME_OPERATION ? "operation"
+                                                       : "compile-time value";
         b->st->source = nmf_sources_text(b->sources, s->items[n->scope].unit);
         if (hidden->scope == s->standard)
             nmf_static_fail(b->st, n->name.span,
@@ -425,6 +462,8 @@ static void top_level(building_t *b, const nmf_ast_t *tree, size_t top)
             declare(b, root, top);
         else if (root->kind == NMF_ROOT_TYPE)
             declare_type(b, root, top);
+        else if (root->kind == NMF_ROOT_OPERATION)
+            declare_operation(b, root, top);
         else if ((root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_OVERLAY) &&
                  nmf_ast_root_children(root, &items)) {
             size_t scope = nested_scope(b, top, &root->name, items, NMF_NO_BLOCK, true);

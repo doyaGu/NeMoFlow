@@ -128,6 +128,14 @@ typedef struct nmf_type_member {
     nmf_guid_t type; /* NMF_TYPE_STRUCT */
 } nmf_type_member_t;
 
+/* A function of a parameter operation, as the original registers one
+ * (CKParameterManager::RegisterOperationFunction): the types of its result
+ * and of its two inputs, an input it does not take being the None type's
+ * guid, 1CB10760-419F50C5. */
+typedef struct nmf_operation_function {
+    nmf_guid_t result, input1, input2;
+} nmf_operation_function_t;
+
 typedef struct nmf_catalog {
     size_t size;
     void *user;
@@ -157,6 +165,14 @@ typedef struct nmf_catalog {
      * write an enum's default by name. Last, so that a host built before it
      * is told apart by `size`. */
     bool (*member)(void *user, nmf_guid_t type, size_t index, nmf_type_member_t *out);
+    /* The parameter operation of a guid: its name, and in `functions` how
+     * many functions are registered for it; NULL for none. An `extern
+     * operation` names the operation it declares by its guid. A host built
+     * before these two is told apart by `size`. */
+    const char *(*operation)(void *user, nmf_guid_t guid, size_t *functions);
+    /* A function of an operation, in the host's order; false past the last. */
+    bool (*operation_function)(void *user, nmf_guid_t guid, size_t index,
+                               nmf_operation_function_t *out);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

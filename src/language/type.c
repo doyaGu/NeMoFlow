@@ -27,20 +27,24 @@ static const char *const body_words[] = {"", "an enum", "a flags type", "a struc
 
 /* ---- Identity and storage ---------------------------------------------- */
 
-/* A guid that is written and is not zero. */
-static bool nonzero_guid(declaring_t *d, const nmf_ast_attribute_t *a, nmf_guid_t *out)
+bool nmf_attribute_guid(nmf_static_t *st, const nmf_ast_attribute_t *a, nmf_guid_t *out)
 {
     const char *key = a->name.text.data;
     if (!nmf_ast_guid(a->value, out)) {
-        fail(d, a->value->span, "The attribute '%s' is written guid\"XXXXXXXX-XXXXXXXX\"", key);
+        nmf_static_fail(st, a->value->span, "The attribute '%s' is written guid\"XXXXXXXX-XXXXXXXX\"",
+                        key);
         return false;
     }
     if (!out->d1 && !out->d2) {
-        fail(d, a->value->span, "The attribute '%s' cannot be zero%s", key,
-             strcmp(key, "guid") ? "; leave it out for none" : "");
+        nmf_static_fail(st, a->value->span, "The attribute '%s' cannot be zero%s", key,
+                        strcmp(key, "guid") ? "; leave it out for none" : "");
         return false;
     }
     return true;
+}
+static bool nonzero_guid(declaring_t *d, const nmf_ast_attribute_t *a, nmf_guid_t *out)
+{
+    return nmf_attribute_guid(d->st, a, out);
 }
 
 static bool unsigned_32(declaring_t *d, const nmf_ast_attribute_t *a, uint64_t max, uint32_t *out)

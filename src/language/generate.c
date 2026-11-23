@@ -16,6 +16,7 @@
 #include "../model/set.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,7 +78,7 @@ typedef struct generating {
     /* Indexes: types by guid and by the class they refer to, layouts by
      * block, blocks and DLLs by name. */
     nmf_set_t type_guids, type_names, classes, layout_guids, block_names, dll_names, library_names;
-    yyjson_doc *docs[4];
+    yyjson_doc *docs[6];
     nmf_library_set_t *set;
     bool failed;
     nmf_diagnostic_t *d;
@@ -148,6 +149,16 @@ static yyjson_val *array_of(generating_t *g, size_t at, const nmf_source_t *sour
         return NULL;
     }
     return root;
+}
+
+/* A guid the operation export writes as "0xD1-0xD2"; zero for none. */
+static nmf_guid_t text_guid(yyjson_val *v)
+{
+    unsigned d1 = 0, d2 = 0;
+    const char *text = yyjson_get_str(v);
+    if (!text || sscanf(text, "0x%x-0x%x", &d1, &d2) != 2)
+        return (nmf_guid_t){0, 0};
+    return (nmf_guid_t){d1, d2};
 }
 
 static bool same_type_guid(const void *a, const void *b)
@@ -892,6 +903,145 @@ static void write_block_libraries(generating_t *g)
     free(order);
 }
 
+/* ---- Operations -------------------------------------------------------- */
+
+/* A function the export lists: the operation it is registered for, its
+ * types, and its place in the list. */
+typedef struct function {
+    nmf_guid_t operation, result, input1, input2;
+    size_t at;
+} function_t;
+
+static int guid_order(nmf_guid_t a, nmf_guid_t b)
+{
+    return a.d1 != b.d1 ? (a.d1 < b.d1 ? -1 : 1) : a.d2 != b.d2 ? (a.d2 < b.d2 ? -1 : 1) : 0;
+}
+static int function_order(const void *a, const void *b)
+{
+    const function_t *x = a, *y = b;
+    int by = guid_order(x->operation, y->operation);
+    return by ? by : (x->at > y->at) - (x->at < y->at);
+}
+
+/* A function's type, written as a library names it; false for a type no
+ * library declares. An input of type None is one the function does not
+ * take. */
+static bool function_type(nmf_buffer_t *b, const generating_t *g, nmf_guid_t guid)
+{
+    const type_t *t = type_of_guid(g, guid);
+    if (!t || !t->written)
+        return false;
+    type_reference(b, t, true);
+    return true;
+}
+static bool taken(nmf_guid_t input)
+{
+    return (input.d1 || input.d2) && !nmf_guid_equal(input, NMF_GUID_NONE);
+}
+
+/* One operation: its functions as the export lists them, each set of types
+ * once (a second registration replaces the first); a function whose types
+ * are not all declared is noted instead. */
+static void operation_declaration(nmf_buffer_t *b, nmf_buffer_t *notes, const generating_t *g,
+                                  yyjson_val *x, const function_t *functions, size_t count)
+{
+    const char *called = name_of(x);
+    nmf_guid_t id = guid_of(yyjson_obj_get(x, "guid"));
+    nmf_printf(b, "@[guid: ");
+    guid(b, id);
+    nmf_printf(b, "] extern operation ");
+    name(b, called);
+    nmf_printf(b, " {\n");
+    for (size_t i = 0; i < count; i++) {
+        const function_t *f = &functions[i];
+        bool again = false;
+        for (size_t j = 0; j < i && !again; j++)
+            again = nmf_guid_equal(functions[j].result, f->result) &&
+                    nmf_guid_equal(functions[j].input1, f->input1) &&
+                    nmf_guid_equal(functions[j].input2, f->input2);
+        if (again)
+            continue;
+        size_t start = b->size;
+        nmf_printf(b, "(");
+        bool typed = !taken(f->input1) || function_type(b, g, f->input1);
+        if (typed && taken(f->input2)) {
+            nmf_printf(b, ", ");
+            typed = function_type(b, g, f->input2);
+        }
+        nmf_printf(b, ") -> ");
+        typed = typed && function_type(b, g, f->result);
+        nmf_printf(b, ";\n");
+        if (!typed) {
+            b->size = start;
+            nmf_printf(notes, "// Not declared: a function of '%s' (%08X-%08X -> %08X-%08X, "
+                              "%08X-%08X): a type of it is not declared.\n",
+                       called, f->input1.d1, f->input1.d2, f->result.d1, f->result.d2, f->input2.d1,
+                       f->input2.d2);
+        }
+    }
+    nmf_printf(b, "}\n");
+}
+
+/* The operations, each with the functions the plug-ins register for it,
+ * in one library. */
+static void write_operation_library(generating_t *g, yyjson_val *operations, yyjson_val *listed)
+{
+    size_t n = yyjson_arr_size(listed);
+    function_t *functions = calloc(n ? n : 1, sizeof(*functions));
+    if (!functions) {
+        out_of_memory(g);
+        return;
+    }
+    yyjson_val *f;
+    yyjson_arr_iter it;
+    yyjson_arr_iter_init(listed, &it);
+    for (size_t i = 0; (f = yyjson_arr_iter_next(&it)); i++)
+        functions[i] = (function_t){text_guid(yyjson_obj_get(f, "operation_guid")),
+                                    text_guid(yyjson_obj_get(f, "result_guid")),
+                                    text_guid(yyjson_obj_get(f, "input1_guid")),
+                                    text_guid(yyjson_obj_get(f, "input2_guid")), i};
+    qsort(functions, n, sizeof(*functions), function_order);
+    nmf_buffer_t b = {0}, text = {0}, notes = {0};
+    nmf_printf(&b, "%s// The original's parameter operations, each with the functions its "
+                   "plug-ins register.\n",
+               header);
+    nmf_printf(&text, "import types as T;\n");
+    canonical(g, &b, &text);
+    yyjson_val *x;
+    yyjson_arr_iter_init(operations, &it);
+    while (!g->failed && (x = yyjson_arr_iter_next(&it))) {
+        /* Its functions: a range of the sorted list, found by halving. */
+        function_t key = {.operation = guid_of(yyjson_obj_get(x, "guid"))};
+        size_t low = 0, high = n;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2;
+            if (guid_order(functions[middle].operation, key.operation) < 0)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        size_t end = low;
+        while (end < n && nmf_guid_equal(functions[end].operation, key.operation))
+            functions[end++].at = SIZE_MAX; /* Declared with its operation. */
+        notes.size = 0;
+        operation_declaration(&text, &notes, g, x, functions + low, end - low);
+        nmf_append(&b, notes.data, notes.size);
+        canonical(g, &b, &text);
+    }
+    for (size_t i = 0; i < n; i++)
+        if (functions[i].at != SIZE_MAX)
+            nmf_printf(&b, "// Not declared: a function of the operation %08X-%08X, which the "
+                           "export does not list.\n",
+                       functions[i].operation.d1, functions[i].operation.d2);
+    if (b.failed || notes.failed)
+        out_of_memory(g);
+    add_library(g, "operations", &b);
+    free(b.data);
+    free(text.data);
+    free(notes.data);
+    free(functions);
+}
+
 /* ---- The set and the entry points -------------------------------------- */
 
 size_t nmf_library_set_count(const nmf_library_set_t *set)
@@ -919,7 +1069,7 @@ void nmf_library_set_destroy(nmf_library_set_t *set)
 
 static void release(generating_t *g)
 {
-    for (size_t i = 0; i < 4; i++)
+    for (size_t i = 0; i < sizeof(g->docs) / sizeof(*g->docs); i++)
         yyjson_doc_free(g->docs[i]);
     for (size_t i = 0; i < g->type_count; i++)
         free(g->types[i].name);
@@ -959,6 +1109,14 @@ nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t
     yyjson_val *tables[2] = {array_of(&g, 1, &original->blocks, true),
                              array_of(&g, 2, &original->extra_blocks, false)};
     yyjson_val *layouts = array_of(&g, 3, &original->layouts, false);
+    yyjson_val *operations = array_of(&g, 4, &original->operations, false);
+    yyjson_val *functions = NULL;
+    if (original->functions.text && original->functions.size) {
+        g.docs[5] = yyjson_read(original->functions.text, original->functions.size, 0);
+        functions = yyjson_obj_get(yyjson_doc_get_root(g.docs[5]), "functions");
+        if (!yyjson_is_arr(functions))
+            fail(&g, NMF_INVALID_ARGUMENT, "the export's operation functions are no list", NULL);
+    }
     if (!g.failed)
         read_types(&g, types);
     if (!g.failed)
@@ -969,6 +1127,8 @@ nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t
         read_blocks(&g, tables, layouts);
     if (!g.failed)
         write_block_libraries(&g);
+    if (!g.failed && operations)
+        write_operation_library(&g, operations, functions);
     release(&g);
     if (g.failed) {
         nmf_library_set_destroy(g.set);
@@ -992,13 +1152,15 @@ nmf_status_t nmf_export_generate_directory(const char *directory, nmf_library_se
     static const struct {
         const char *file;
         bool needed;
-    } tables[4] = {{"virtools_parameter_types.json", true},
+    } tables[6] = {{"virtools_parameter_types.json", true},
                    {"virtools_building_blocks.json", true},
                    {"virtools_building_blocks_ext.json", false},
-                   {"virtools_building_block_layouts.json", false}};
-    nmf_buffer_t texts[4] = {{0}};
+                   {"virtools_building_block_layouts.json", false},
+                   {"virtools_operation_types.json", false},
+                   {"virtools_operation_functions.json", false}};
+    nmf_buffer_t texts[6] = {{0}};
     nmf_status_t status = NMF_OK;
-    for (size_t i = 0; i < 4 && status == NMF_OK; i++) {
+    for (size_t i = 0; i < 6 && status == NMF_OK; i++) {
         nmf_buffer_t path = {0};
         nmf_printf(&path, "%s/%s", directory, tables[i].file);
         status = path.failed ? NMF_OUT_OF_MEMORY : nmf_file_read(path.data, SIZE_MAX - 1, &texts[i]);
@@ -1012,10 +1174,12 @@ nmf_status_t nmf_export_generate_directory(const char *directory, nmf_library_se
         const nmf_export_t original = {{tables[0].file, texts[0].data, texts[0].size},
                                        {tables[1].file, texts[1].data, texts[1].size},
                                        {tables[2].file, texts[2].data, texts[2].size},
-                                       {tables[3].file, texts[3].data, texts[3].size}};
+                                       {tables[3].file, texts[3].data, texts[3].size},
+                                       {tables[4].file, texts[4].data, texts[4].size},
+                                       {tables[5].file, texts[5].data, texts[5].size}};
         status = nmf_export_generate(&original, out, d);
     }
-    for (size_t i = 0; i < 4; i++)
+    for (size_t i = 0; i < 6; i++)
         free(texts[i].data);
     return status;
 }

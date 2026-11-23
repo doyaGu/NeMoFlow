@@ -2,6 +2,7 @@
  *
  *   build_test prototypes|values */
 #include "../src/build/sdk.h"
+#include "../src/build/contract_operation.h"
 #include "../src/build/values.h"
 #include "../src/language/frontend.h"
 #include "nmf/core.h"
@@ -735,11 +736,78 @@ static void test_block_guids(void)
     nmf_program_destroy(program);
 }
 
+/* A host with one operation, Addition, of three functions. */
+static const nmf_guid_t addition = {0x4e4d4605, 0x00000001};
+static const nmf_operation_function_t added[] = {
+    {{0x47884c3f, 0x432c2c20}, {0x47884c3f, 0x432c2c20}, {0x47884c3f, 0x432c2c20}},
+    {{0x5a5716fd, 0x44e276d7}, {0x5a5716fd, 0x44e276d7}, {0x5a5716fd, 0x44e276d7}},
+    {{0x47884c3f, 0x432c2c20}, {0x47884c3f, 0x432c2c20}, {0x1cb10760, 0x419f50c5}}};
+static const char *operation(void *user, nmf_guid_t guid, size_t *functions)
+{
+    (void)user;
+    *functions = nmf_guid_equal(guid, addition) ? 3 : 0;
+    return nmf_guid_equal(guid, addition) ? "Addition" : NULL;
+}
+static bool operation_function(void *user, nmf_guid_t guid, size_t index,
+                               nmf_operation_function_t *out)
+{
+    (void)user;
+    if (!nmf_guid_equal(guid, addition) || index >= 3)
+        return false;
+    *out = added[index];
+    return true;
+}
+
+/* An extern operation is the host's operation of its guid: its name and its
+ * functions, in any order; the first difference is reported. */
+static void test_operation_contract(void)
+{
+    static const char *const sources[][2] = {
+        {"same.nmf", "@[guid: guid\"4E4D4605-00000001\"] extern operation Addition {\n"
+                     "    (int, int) -> int; (float) -> float; (float, float) -> float; }\n"},
+        {"named.nmf", "@[guid: guid\"4E4D4605-00000001\"] extern operation Sum {\n"
+                      "    (int, int) -> int; (float) -> float; (float, float) -> float; }\n"},
+        {"fewer.nmf", "@[guid: guid\"4E4D4605-00000001\"] extern operation Addition {\n"
+                      "    (int, int) -> int; (float) -> float; }\n"},
+        {"other.nmf", "@[guid: guid\"4E4D4605-00000001\"] extern operation Addition {\n"
+                      "    (int, int) -> int; (float) -> float; (int) -> int; }\n"},
+        {"absent.nmf", "@[guid: guid\"4E4D4605-00000002\"] extern operation Addition { }\n"}};
+    static const char *const expected[] = {NULL, "its name: declared 'Sum'",
+                                           "its functions: 2 declared, the host's has 3",
+                                           "the function (int) -> int: the host has none",
+                                           "the host has no operation of guid 4E4D4605-00000002"};
+    fake_host_t host = {0};
+    nmf_catalog_t c = catalog(&host);
+    c.operation = operation;
+    c.operation_function = operation_function;
+    for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); i++) {
+        const nmf_source_t source = {sources[i][0], sources[i][1], strlen(sources[i][1])};
+        nmf_program_t *program = NULL;
+        nmf_diagnostic_t d = {0};
+        CHECK(nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == NMF_OK &&
+              nmf_program_operation_count(program) == 1);
+        nmf_buffer_t why = {0};
+        bool same = program && nmf_contract_operation(&c, nmf_program_operation(program, 0), &why);
+        bool ok = expected[i] ? !same && why.data && strstr(why.data, expected[i]) : same;
+        if (!ok)
+            fprintf(stderr, "  %s: %s\n", sources[i][0], why.data ? why.data : "(same)");
+        CHECK(ok);
+        free(why.data);
+        nmf_program_destroy(program);
+    }
+    /* A host built without the calls has no operations. */
+    nmf_catalog_t older = c;
+    older.size = offsetof(nmf_catalog_t, operation);
+    size_t functions = 7;
+    CHECK(!nmf_catalog_operation(&older, addition, &functions) && functions == 0);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "prototypes")) {
         test_prototypes();
         test_block_guids();
+        test_operation_contract();
     }
     else if (argc == 2 && !strcmp(argv[1], "values"))
         test_values();

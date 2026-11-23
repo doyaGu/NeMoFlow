@@ -23,6 +23,7 @@
 #define NMF_NO_SCOPE ((size_t)-1)
 #define NMF_NO_BLOCK ((size_t)-1)
 #define NMF_NO_TYPE ((size_t)-1)
+#define NMF_NO_OPERATION ((size_t)-1)
 
 typedef struct nmf_scope {
     size_t parent;         /* NMF_NO_SCOPE for the standard declaration's. */
@@ -51,6 +52,14 @@ typedef struct nmf_scope_type {
     size_t scope; /* The scope it is declared in. */
 } nmf_scope_type_t;
 
+/* An operation declaration (extern operation, §3.10.18). Declarations are
+ * numbered by their place in nmf_scopes_t.operations. */
+typedef struct nmf_scope_operation {
+    const nmf_ast_root_t *root;
+    size_t unit;  /* The source that declares it. */
+    size_t scope; /* The scope it is declared in. */
+} nmf_scope_operation_t;
+
 typedef struct nmf_scopes {
     nmf_scope_t *items;
     size_t count, capacity;
@@ -61,12 +70,15 @@ typedef struct nmf_scopes {
     /* Every type declaration, in the same order as the blocks. */
     nmf_scope_type_t *types;
     size_t type_count, type_capacity;
+    /* Every operation declaration, in the same order. */
+    nmf_scope_operation_t *operations;
+    size_t operation_count, operation_capacity;
     nmf_set_t names, numbers; /* The indexes behind the calls below. */
     size_t standard; /* The scope of the standard declaration, around every top level. */
 } nmf_scopes_t;
 
-/* Find the scopes of the sources and what each declares. A block or a type
- * declared twice in one scope, and a compile-time name that hides one of its
+/* Find the scopes of the sources and what each declares. A block, a type
+ * or an operation declared twice in one scope, and a compile-time name that hides one of its
  * kind declared around it, are reported. What is allocated goes into the
  * evaluation's arena. False after a diagnostic. */
 bool nmf_scopes_build(nmf_scopes_t *, nmf_static_t *, const nmf_sources_t *);
@@ -101,6 +113,11 @@ size_t nmf_scopes_require_type(nmf_static_t *, const nmf_scopes_t *, size_t scop
                                nmf_ast_type_ref_t type);
 /* The number of a type declaration. */
 size_t nmf_scopes_find_type(const nmf_scopes_t *, const nmf_ast_root_t *root);
+/* The operation a name means from `scope`, as for a type; NMF_NO_OPERATION
+ * for none. */
+size_t nmf_scopes_resolve_operation(const nmf_scopes_t *, size_t scope, nmf_ast_type_ref_t name);
+/* The number of an operation declaration. */
+size_t nmf_scopes_find_operation(const nmf_scopes_t *, const nmf_ast_root_t *root);
 /* The scope that binds the compile-time value a name means from `scope`;
  * NMF_NO_SCOPE for none. */
 size_t nmf_scopes_find_value(const nmf_scopes_t *, size_t scope, nmf_text_t name);

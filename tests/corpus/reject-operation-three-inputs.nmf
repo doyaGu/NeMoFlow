@@ -1,0 +1,2 @@
+// A function takes at most two inputs.
+@[guid: guid"4E4D4604-00000015"] extern operation Mix { (int, int, int) -> int; }

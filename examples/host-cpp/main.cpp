@@ -269,7 +269,7 @@ int main(int argc, char **argv)
     // Build the script in the host.
     nmf_catalog_t catalog = {sizeof catalog, nullptr,    find,      describe,   slot,
                              type,           type_name,  class_type, type_info, compatible,
-                             lookup,         member};
+                             lookup,         member,     nullptr,    nullptr};
     Log log;
     nmf_builder_t builder = {sizeof builder, &log, graph, node, pulse, parameter, store,
                              link, unlink, connect, object, message};

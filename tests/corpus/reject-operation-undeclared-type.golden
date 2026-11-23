@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=c73a25ec716087b602b01f724a76b5c92ad0ac958b9f08386779affbb720b873 size=178
+[format]
+status=0
+text sha256=e21852f36fab319c082ca5ef8c02aa6fc26dc20665e4b20bc23aedbdea02df79 size=160
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=68 detail=E_FLOW_STATIC 2:68: Operation 'Addition' names 'Widget', which is not a declared type; an operation's functions name their types by their declarations
+[damage]
+cases=242 diagnostics sha256=eef81babf0afe21fcff150ed3646326de4e5e46fb10bc63c7070c80d05f5d111 size=21998

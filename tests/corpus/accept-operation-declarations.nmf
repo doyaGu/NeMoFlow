@@ -1,0 +1,18 @@
+// An operation is declared with the functions the original registers for
+// it: a function's inputs, none, one or two, and its result, each a
+// declared type. One may be declared in place, like a type.
+@[guid: guid"4E4D4604-00000001", size: 4, derives: float] extern type Share;
+@[guid: guid"4E4D4604-00000002"]
+extern operation Addition {
+    (float, float) -> float;
+    (int, int) -> int;
+    (vec3, vec3) -> vec3;
+    (float, Share) -> Share;
+}
+@[guid: guid"4E4D4604-00000003"] extern operation Opposite { (float) -> float; }
+@[guid: guid"4E4D4604-00000004"] extern operation Random { () -> float; }
+@[guid: guid"4E4D4604-00000005"] extern operation Unused { }
+script S on none {
+    in Start;
+    @[guid: guid"4E4D4604-00000006"] extern operation Twice { (int) -> int; }
+}

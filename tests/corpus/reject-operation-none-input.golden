@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=6a379123d623a28c80d4ba54404cb09f1e909fea97a5112ed6bff2ce7b81b114 size=297
+[format]
+status=0
+text sha256=bd05b6763b5e30cca6341cfd018e210eb8d175dc205b130dcd81c5165618f2c0 size=218
+stable=1
+faithful=1
+[analyze]
+status=3 line=3 column=68 detail=E_FLOW_STATIC 3:68: An input of type None is the one a function does not take; leave it out
+[damage]
+cases=422 diagnostics sha256=e3cb58652df99daad9ac13f407547d44bd30c257847599a728b961abdb3b3551 size=38529

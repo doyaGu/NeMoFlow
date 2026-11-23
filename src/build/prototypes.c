@@ -169,6 +169,25 @@ bool nmf_type_member(const nmf_catalog_t *c, nmf_guid_t type, size_t index, nmf_
            c->member(c->user, type, index, out);
 }
 
+/* Whether a catalog has both operation calls. */
+static bool lists_operations(const nmf_catalog_t *c)
+{
+    return c->size >= offsetof(nmf_catalog_t, operation_function) + sizeof(c->operation_function) &&
+           c->operation && c->operation_function;
+}
+
+const char *nmf_catalog_operation(const nmf_catalog_t *c, nmf_guid_t guid, size_t *functions)
+{
+    *functions = 0;
+    return lists_operations(c) ? c->operation(c->user, guid, functions) : NULL;
+}
+
+bool nmf_catalog_operation_function(const nmf_catalog_t *c, nmf_guid_t guid, size_t index,
+                                    nmf_operation_function_t *out)
+{
+    return lists_operations(c) && c->operation_function(c->user, guid, index, out);
+}
+
 bool nmf_type_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)
 {
     const nmf_word_t *word = nmf_word_of_name(name);

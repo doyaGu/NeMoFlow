@@ -1,0 +1,6 @@
+// One guid is one operation.
+@[guid: guid"4E4D4604-00000014"] extern operation Addition { (int, int) -> int; }
+script S on none {
+    in Start;
+    @[guid: guid"4E4D4604-00000014"] extern operation Sum { (int, int) -> int; }
+}

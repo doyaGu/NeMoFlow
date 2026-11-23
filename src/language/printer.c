@@ -600,6 +600,30 @@ static void type_declaration(out_t *b, const nmf_ast_root_t *r)
     text(b, ";\n");
 }
 
+/* An operation's declaration, its functions one to a line, at the
+ * indentation of `depth`. */
+static void operation_declaration(out_t *b, const nmf_ast_root_t *r, unsigned depth)
+{
+    text(b, "extern operation ");
+    name(b, r->name);
+    text(b, " {\n");
+    for (size_t i = 0; i < r->as.operation.function_count; i++) {
+        const nmf_ast_function_t *f = &r->as.operation.functions[i];
+        indent(b, depth + 1);
+        text(b, "(");
+        for (size_t j = 0; j < f->input_count; j++) {
+            if (j)
+                text(b, ", ");
+            type_reference(b, f->inputs[j]);
+        }
+        text(b, ") -> ");
+        type_reference(b, f->result);
+        text(b, ";\n");
+    }
+    indent(b, depth);
+    text(b, "}\n");
+}
+
 static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 {
     if (r->attribute_count) {
@@ -608,6 +632,10 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
     }
     if (r->kind == NMF_ROOT_TYPE) {
         type_declaration(b, r);
+        return;
+    }
+    if (r->kind == NMF_ROOT_OPERATION) {
+        operation_declaration(b, r, depth);
         return;
     }
     text(b, r->as.block.external ? "extern block " : "block ");
@@ -721,6 +749,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_BLOCK:
     case NMF_ROOT_TYPE:
+    case NMF_ROOT_OPERATION:
         definition(b, r, 0);
         break;
     }

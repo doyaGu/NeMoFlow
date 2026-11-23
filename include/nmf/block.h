@@ -21,6 +21,10 @@ typedef struct nmf_block nmf_block_t;
  * describes a type (nmf/host.h). Where a declared type is used, the host's
  * type of its guid has to be the one declared. */
 typedef struct nmf_extern_type nmf_extern_type_t;
+/* The parameter operations a program declares with `extern operation`: the
+ * functions the original registers for the operation of each guid, as a
+ * host's catalog lists them (nmf/host.h). */
+typedef struct nmf_extern_operation nmf_extern_operation_t;
 
 /* The program's blocks, each declaration once however often it is expanded:
  * the entry's in source order, outer before inner, then those of the files
@@ -100,6 +104,26 @@ typedef struct nmf_extern_type_info {
 void nmf_extern_type_describe(const nmf_extern_type_t *type, nmf_extern_type_info_t *out);
 /* A member of an enum, flags or structure; false past the last. */
 bool nmf_extern_type_member(const nmf_extern_type_t *type, size_t index, nmf_type_member_t *out);
+
+/* The program's operation declarations, ordered as its types are; NULL past
+ * the last. */
+size_t nmf_program_operation_count(const nmf_program_t *program);
+const nmf_extern_operation_t *nmf_program_operation(const nmf_program_t *program, size_t index);
+
+typedef struct nmf_extern_operation_info {
+    const char *name;
+    const char *path;  /* The source that declares it, by its canonical path. */
+    const char *place; /* Where one declared in place is; NULL at a file's top level. */
+    nmf_guid_t guid;
+    size_t functions;
+} nmf_extern_operation_info_t;
+
+void nmf_extern_operation_describe(const nmf_extern_operation_t *operation,
+                                   nmf_extern_operation_info_t *out);
+/* A function of the operation, in the order it is declared; false past the
+ * last. */
+bool nmf_extern_operation_function(const nmf_extern_operation_t *operation, size_t index,
+                                   nmf_operation_function_t *out);
 /* False past the last slot of that kind. */
 bool nmf_block_slot(const nmf_block_t *block, nmf_slot_kind_t kind, size_t index,
                     nmf_block_slot_t *out);

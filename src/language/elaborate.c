@@ -1516,6 +1516,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_EXTERN:
         case NMF_ROOT_BLOCK:
         case NMF_ROOT_TYPE:
+        case NMF_ROOT_OPERATION:
             break;
         case NMF_ROOT_EXACT_SCRIPT:
             roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */

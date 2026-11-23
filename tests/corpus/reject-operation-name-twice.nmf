@@ -1,0 +1,3 @@
+// Two operations of one name in one file.
+@[guid: guid"4E4D4604-00000017"] extern operation Addition { (int, int) -> int; }
+@[guid: guid"4E4D4604-00000018"] extern operation Addition { (float, float) -> float; }

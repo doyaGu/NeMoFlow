@@ -485,7 +485,7 @@ static void blocks(void)
     static const char script[] = "script S on none { in In; }\n";
     const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
     CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          strstr(d.detail, "only imports, constants, blocks and types"));
+          strstr(d.detail, "only imports, constants, blocks, types and operations"));
 
     /* A library found by its name is reached through the alias of the file
      * that imports it: a file may import it, and a file that imports that
@@ -728,6 +728,8 @@ static void generated(void)
     const nmf_export_t original = {{"types.json", types, strlen(types)},
                                    {"blocks.json", blocks, strlen(blocks)},
                                    {0},
+                                   {0},
+                                   {0},
                                    {0}};
     nmf_library_set_t *set = (nmf_library_set_t *)&original; /* cleared on failure too */
     nmf_diagnostic_t d;
@@ -761,9 +763,10 @@ static void generated(void)
         "[{\"name\": \"A\", \"dll\": \"Same.dll\", \"guid\": [2, 1], \"inputs\": []},"
         " {\"name\": \"B\", \"dll\": \"Same.DLL\", \"guid\": [2, 2], \"inputs\": []}]";
     static const char named_types[] = "[{\"name\": \"A\", \"dll\": \"types.dll\", \"guid\": [2, 3]}]";
-    const nmf_export_t twice = {original.types, {"blocks.json", clash, strlen(clash)}, {0}, {0}};
+    const nmf_export_t twice = {original.types, {"blocks.json", clash, strlen(clash)},
+                                {0}, {0}, {0}, {0}};
     const nmf_export_t typed = {original.types, {"blocks.json", named_types, strlen(named_types)},
-                                {0}, {0}};
+                                {0}, {0}, {0}, {0}};
     set = (nmf_library_set_t *)&original;
     CHECK(nmf_export_generate(&twice, &set, &d) == NMF_INVALID_ARGUMENT && !set &&
           strstr(d.detail, "two DLLs make a library of one name: Same"));

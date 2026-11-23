@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=e2a34ffa17c2c68040e0ff90f4238d3e994f12d07c1e603d8117ba39f06fa98f size=242
+[format]
+status=0
+text sha256=52fa8465309a96c7f77e848af93b82065d463a1102dda4f13c7aa8a5df50dde6 size=180
+stable=1
+faithful=1
+[analyze]
+status=3 line=2 column=81 detail=E_FLOW_STATIC 2:81: Operation 'Addition' lists this function twice
+[damage]
+cases=316 diagnostics sha256=c553fdc200db2cfe7e8df17fb70351cf50b1cf68234a9c0832c75361d3aedcb4 size=28481

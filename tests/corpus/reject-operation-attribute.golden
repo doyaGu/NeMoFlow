@@ -1,0 +1,8 @@
+[parse]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: An operation cannot have the attribute 'version'
+[format]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: An operation cannot have the attribute 'version'
+[analyze]
+status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: An operation cannot have the attribute 'version'
+[damage]
+cases=278 diagnostics sha256=101109aa7679085cbc35920d38fd85402d8ea830ce5fdc2471045140dbac2640 size=27826

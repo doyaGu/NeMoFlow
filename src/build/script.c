@@ -109,7 +109,8 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
         const nmf_ast_root_t *root = ast->roots[i];
         /* Declarations bind nothing of a document. */
         if (root->kind == NMF_ROOT_CONST || root->kind == NMF_ROOT_IMPORT ||
-            root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE)
+            root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE ||
+            root->kind == NMF_ROOT_OPERATION)
             continue;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             return nmf_core_error(

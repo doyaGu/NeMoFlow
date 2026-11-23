@@ -1,0 +1,2 @@
+// An operation's identity is its guid.
+extern operation Addition { (int, int) -> int; }

@@ -1,0 +1,3 @@
+// An input a function does not take is left out, not written None.
+@[guid: guid"1CB10760-419F50C5", size: 0] extern type None;
+@[guid: guid"4E4D4604-00000012"] extern operation Opposite { (int, None) -> int; }

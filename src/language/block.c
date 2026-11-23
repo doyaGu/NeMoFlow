@@ -787,7 +787,8 @@ bool nmf_blocks_declare(nmf_static_t *st, nmf_static_scope_t *globals,
     declaring_t d = {.st = st, .globals = globals, .sources = sources, .blocks = out};
     *out = (nmf_blocks_t){0};
     if (!nmf_scopes_build(&out->scopes, st, sources) ||
-        !nmf_extern_types_declare(st, sources, &out->scopes, &out->types))
+        !nmf_extern_types_declare(st, sources, &out->scopes, &out->types) ||
+        !nmf_extern_operations_declare(st, sources, &out->scopes, &out->types, &out->operations))
         return false;
     out->count = out->scopes.block_count;
     out->items = out->count ? nmf_static_alloc(st, out->count * sizeof(*out->items)) : NULL;

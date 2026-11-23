@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=a265514610bbed5393cf7f0e81f95c1c5dcb9aa7272eda1ad154937e929eecba size=355
+[format]
+status=0
+text sha256=2e65d4519092cd56553fefcf27d36dd2bab8b537116ce2e49629022bca99886e size=249
+stable=1
+faithful=1
+[analyze]
+status=3 line=3 column=51 detail=E_FLOW_STATIC 3:51: 'Addition' is declared twice in this file
+[damage]
+cases=426 diagnostics sha256=abc37db70f885dce6a34c794af0eb99ffd85549aa595b2424d5f11472ea26ef8 size=39436

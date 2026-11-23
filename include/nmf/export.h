@@ -22,12 +22,14 @@ typedef struct nmf_export {
     nmf_source_t blocks;       /* virtools_building_blocks.json */
     nmf_source_t extra_blocks; /* virtools_building_blocks_ext.json */
     nmf_source_t layouts;      /* virtools_building_block_layouts.json */
+    nmf_source_t operations;   /* virtools_operation_types.json */
+    nmf_source_t functions;    /* virtools_operation_functions.json */
 } nmf_export_t;
 
 nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t **out,
                                  nmf_diagnostic_t *diagnostic);
 /* The same, with the tables read from the files of a directory, named as
- * above; the extra blocks and the layouts may be missing. */
+ * above; the extra blocks, the layouts and the operations may be missing. */
 nmf_status_t nmf_export_generate_directory(const char *directory, nmf_library_set_t **out,
                                            nmf_diagnostic_t *diagnostic);
 

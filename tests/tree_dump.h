@@ -583,6 +583,27 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "members", members);
         break;
     }
+    case NMF_ROOT_OPERATION: {
+        json_t *functions = array(t);
+        for (size_t i = 0; i < r->as.operation.function_count; i++) {
+            const nmf_ast_function_t *f = &r->as.operation.functions[i];
+            json_t *entry = object(t), *inputs = array(t), *result = object(t);
+            for (size_t j = 0; j < f->input_count; j++) {
+                json_t *input = object(t);
+                put_type_ref(t, input, f->inputs[j]);
+                append(t, inputs, input);
+            }
+            put_type_ref(t, result, f->result);
+            put(t, entry, "inputs", inputs);
+            put(t, entry, "result", result);
+            append(t, functions, entry);
+        }
+        put_kind(t, o, "extern_operation");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "functions", functions);
+        break;
+    }
     case NMF_ROOT_EXTERN:
         break;
     }

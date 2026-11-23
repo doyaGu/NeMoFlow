@@ -1,0 +1,2 @@
+// An operation has a guid and nothing else.
+@[guid: guid"4E4D4604-00000016", version: 1] extern operation Addition { (int, int) -> int; }
