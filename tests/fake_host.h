@@ -109,6 +109,8 @@ static void fake_world_failed(const char *what)
 /* The declaration of a type the world has. */
 static const nmf_extern_type_t *fake_declaration(nmf_guid_t guid);
 
+static const char *fake_type_name(void *user, nmf_guid_t guid);
+
 /* A default written as a NeMoFlow literal, in a catalog's own form. */
 static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
 {
@@ -120,9 +122,18 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
     char *end;
     double x = strtod(literal, &end);
     nmf_type_member_t m;
+    unsigned octet[8];
     if (nmf_guid_equal(type, NMF_GUID_BOOL))
         nmf_printf(&b, "%s", !strcmp(literal, "true") ? "TRUE" : "FALSE");
-    else if (info.type.flags & NMF_TYPE_ENUM) {
+    else if (nmf_original_names_types(type) &&
+             sscanf(literal, "bytes\"%2x%2x%2x%2x%2x%2x%2x%2x\"", &octet[0], &octet[1],
+                    &octet[2], &octet[3], &octet[4], &octet[5], &octet[6], &octet[7]) == 8) {
+        /* A parameter type, by the host's name of it. */
+        nmf_guid_t named = {octet[0] | octet[1] << 8 | octet[2] << 16 | (uint32_t)octet[3] << 24,
+                            octet[4] | octet[5] << 8 | octet[6] << 16 | (uint32_t)octet[7] << 24};
+        const char *name = fake_type_name(NULL, named);
+        nmf_printf(&b, "%s", name ? name : literal);
+    } else if (info.type.flags & NMF_TYPE_ENUM) {
         for (size_t i = 0; nmf_extern_type_member(fake_declaration(type), i, &m); i++)
             if (m.value == (int32_t)x)
                 nmf_printf(&b, "%s", m.name);
@@ -537,14 +548,13 @@ static int fake_parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t k
                name);
     return 0;
 }
-static int fake_store(void *user, nmf_object_t parameter, const nmf_store_t *value)
+/* A value as the log writes it: its form and what it holds; a structure's
+ * members in braces, each with its type. */
+static void fake_value(fake_host_t *host, const nmf_store_t *value)
 {
-    static const char *const forms[] = {"bytes", "sized", "text", "chunk",
-                                        "object", "copy",  "manager"};
-    fake_host_t *host = user;
-    if (fake_fails(host))
-        return host->fail_with;
-    nmf_printf(&host->log, "store #%llu %s", (unsigned long long)parameter, forms[value->form]);
+    static const char *const forms[] = {"bytes", "sized",   "text",    "chunk", "object",
+                                        "copy",  "manager", "members", "type"};
+    nmf_printf(&host->log, "%s", forms[value->form]);
     switch (value->form) {
     case NMF_STORE_OBJECT:
     case NMF_STORE_COPY:
@@ -554,11 +564,31 @@ static int fake_store(void *user, nmf_object_t parameter, const nmf_store_t *val
         nmf_printf(&host->log, " %08x-%08x %u", value->manager.d1, value->manager.d2,
                    value->index);
         break;
+    case NMF_STORE_TYPE:
+        nmf_printf(&host->log, " %08x-%08x", value->type.d1, value->type.d2);
+        break;
+    case NMF_STORE_MEMBERS:
+        nmf_printf(&host->log, " {");
+        for (size_t i = 0; i < value->member_count; i++) {
+            const nmf_store_member_t *m = &value->members[i];
+            nmf_printf(&host->log, "%s%08x-%08x ", i ? ", " : "", m->type.d1, m->type.d2);
+            fake_value(host, &m->value);
+        }
+        nmf_printf(&host->log, "}");
+        break;
     default:
         nmf_printf(&host->log, " ");
         for (size_t i = 0; i < value->size; i++)
             nmf_printf(&host->log, "%02x", ((const unsigned char *)value->bytes)[i]);
     }
+}
+static int fake_store(void *user, nmf_object_t parameter, const nmf_store_t *value)
+{
+    fake_host_t *host = user;
+    if (fake_fails(host))
+        return host->fail_with;
+    nmf_printf(&host->log, "store #%llu ", (unsigned long long)parameter);
+    fake_value(host, value);
     nmf_printf(&host->log, "\n");
     return 0;
 }

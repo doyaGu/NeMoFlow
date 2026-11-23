@@ -9,6 +9,7 @@
 #include "block_graph.h"
 #include "../behavior/model.h"
 #include "../model/behavior_flags.h"
+#include "../model/parameter_types.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -52,6 +53,31 @@ static bool names_a_class(declaring_t *d, const nmf_extern_type_t *type, nmf_tex
         return true;
     fail(d, span, "%s; '%s' is a value type", what, name.data);
     return false;
+}
+
+/* The class the original registers under a name: a member of Registered
+ * Class, which lists every class an engine registers; 0 for none. */
+static int registered_class(const declaring_t *d, nmf_text_t name)
+{
+    const nmf_extern_types_t *types = &d->blocks->types;
+    for (size_t i = 0; i < types->count; i++) {
+        const nmf_extern_type_t *t = &types->items[i];
+        if (!nmf_guid_equal(t->guid, NMF_GUID_REGISTERED_CLASS))
+            continue;
+        for (size_t k = 0; t->members && k < t->info.members; k++)
+            if (t->members[k].name && nmf_text_is(name, t->members[k].name))
+                return t->members[k].value;
+    }
+    return 0;
+}
+/* A declared type that refers to objects of a class; NULL for none. */
+static const nmf_extern_type_t *type_of_class(const declaring_t *d, int class_id)
+{
+    const nmf_extern_types_t *types = &d->blocks->types;
+    for (size_t i = 0; i < types->count; i++)
+        if (types->items[i].info.object_class == class_id)
+            return &types->items[i];
+    return NULL;
 }
 
 /* ---- Identity and flags ------------------------------------------------ */
@@ -182,7 +208,26 @@ static bool identity(declaring_t *d, nmf_block_t *block)
     block->info.identity = true;
 
     const nmf_ast_attribute_t *cls = nmf_ast_attribute(root, "compatible_class");
-    if (cls) {
+    const nmf_extern_type_t *named = NULL;
+    if (cls && !declared(d, block->declaration->scope, cls->value->as.type, &named))
+        return false;
+    nmf_ast_type_ref_t written = cls ? cls->value->as.type : (nmf_ast_type_ref_t){0};
+    int registered =
+        cls && !named && !written.qualifier.text.data ? registered_class(d, written.name.text) : 0;
+    if (registered) {
+        /* A class by the name the original registers it under, which no
+         * type refers to: Grid, whose behaviors' targets are 3D Entities. */
+        const nmf_extern_type_t *other = type_of_class(d, registered);
+        if (other) {
+            fail(d, cls->value->span,
+                 "Type '%s' refers to objects of class '%s'; 'compatible_class' names it",
+                 other->name, written.name.text.data);
+            return false;
+        }
+        block->info.compatible_class = written.name.text.data;
+        block->info.compatible_declared = NULL;
+        block->info.compatible_class_id = registered;
+    } else if (cls) {
         if (block->info.target) {
             fail(d, cls->name.span,
                  "Block '%s' has a target, whose type is its compatible class; "
@@ -353,6 +398,8 @@ static bool slot_shape(declaring_t *d, nmf_block_t *block)
         if (!declared(d, block->declaration->body, target->as.port.type,
                       &block->info.compatible_declared))
             return false;
+        block->info.target_type = block->info.compatible_class;
+        block->info.target_declared = block->info.compatible_declared;
     }
     return true;
 }
@@ -464,6 +511,10 @@ static bool same_default(const char *type, const nmf_ast_expr_t *a, const nmf_as
             return (float)x == (float)y;
         return p && q ? m == n : x == y;
     }
+    const nmf_extern_type_t *named = a->kind == NMF_EXPR_PATH ? a->as.path.names : NULL,
+                            *other = b->kind == NMF_EXPR_PATH ? b->as.path.names : NULL;
+    if (named || other) /* Parameter types, by their guids. */
+        return named && other && nmf_guid_equal(named->guid, other->guid);
     const nmf_extern_type_t *u = a->kind == NMF_EXPR_PATH ? a->as.path.constructs : NULL,
                             *w = b->kind == NMF_EXPR_PATH ? b->as.path.constructs : NULL;
     if (u && w) {
@@ -479,10 +530,41 @@ static bool same_default(const char *type, const nmf_ast_expr_t *a, const nmf_as
     return nmf_ast_expr_equal(a, b);
 }
 
+/* A default as a catalog gives it, a literal that needs no scope to be
+ * read: a parameter type as the exact bytes of its guid, which a file
+ * saves, also as a member of a structure. */
+static void write_literal(nmf_buffer_t *b, const nmf_ast_expr_t *e)
+{
+    const nmf_extern_type_t *named = e->kind == NMF_EXPR_PATH ? e->as.path.names : NULL;
+    if (named) {
+        nmf_printf(b, "bytes\"");
+        for (unsigned i = 0; i < 8; i++)
+            nmf_printf(b, "%02x", (unsigned)((i < 4 ? named->guid.d1 : named->guid.d2) >>
+                                             (8 * (i % 4))) &
+                                      0xffu);
+        nmf_printf(b, "\"");
+        return;
+    }
+    if (e->kind != NMF_EXPR_PATH || !e->as.path.constructs) {
+        nmf_ast_write_expr(b, e);
+        return;
+    }
+    nmf_ast_expr_t head = *e;
+    head.as.path.count--;
+    nmf_ast_write_expr(b, &head);
+    nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
+    nmf_printf(b, "(");
+    for (size_t i = 0; i < args.count; i++) {
+        nmf_printf(b, i ? ", " : "");
+        write_literal(b, args.items[i].value);
+    }
+    nmf_printf(b, ")");
+}
+
 static const char *expression_text(declaring_t *d, const nmf_ast_expr_t *e)
 {
     nmf_buffer_t b = {0};
-    nmf_ast_write_expr(&b, e);
+    write_literal(&b, e);
     nmf_text_t text = b.failed ? (nmf_text_t){0} : nmf_arena_text(d->st->arena, b.data, b.size);
     free(b.data);
     if (!text.data)
@@ -628,7 +710,8 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
         return "their names";
     if (a->info.version != b->info.version)
         return "their versions";
-    if (!nmf_extern_types_same(a->info.compatible_class, a->info.compatible_declared,
+    if (a->info.compatible_class_id != b->info.compatible_class_id ||
+        !nmf_extern_types_same(a->info.compatible_class, a->info.compatible_declared,
                    b->info.compatible_class, b->info.compatible_declared))
         return "their compatible classes";
     if (!same_words(a->info.target, b->info.target))

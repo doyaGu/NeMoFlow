@@ -1,0 +1,5 @@
+// A class some type refers to is named by that type.
+@[guid: guid"19644e43-4d6f6123"] extern type "Registered Class" = enum { Widget: 60 };
+@[guid: guid"4E4D4602-00000061", size: 4, class: 60] extern type Gadget;
+@[guid: guid"4E4D4601-00000052", version: 1, compatible_class: "Widget"]
+extern block Watcher { in In; }

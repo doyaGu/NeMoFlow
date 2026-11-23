@@ -229,6 +229,25 @@ static nmf_status_t resolve(nmf_build_catalog_t *c, listed_t *e, nmf_diagnostic_
     nmf_guid_t guid;
     if (!cls)
         return NMF_OK;
+    if (e->info.compatible_class_id) {
+        /* A class by its registered name: a target is of the type the host
+         * gives the class, which may be another class's. */
+        e->class_id = e->info.compatible_class_id;
+        nmf_guid_t expected;
+        if (!e->info.target)
+            return NMF_OK;
+        nmf_status_t status =
+            typed(types, name, e->info.target_type, e->info.target_declared, &guid, d);
+        if (status != NMF_OK)
+            return status;
+        return types->class_type(types->user, e->class_id, &expected) &&
+                       nmf_guid_equal(expected, guid)
+                   ? NMF_OK
+                   : nmf_core_error(d, NMF_INVALID_SOURCE,
+                                    "E_FLOW_NATIVE: block '%.60s': the target's type is not the "
+                                    "one the host gives class '%.60s'",
+                                    name, cls);
+    }
     nmf_status_t status = typed(types, name, cls, e->info.compatible_declared, &guid, d);
     if (status != NMF_OK)
         return status;

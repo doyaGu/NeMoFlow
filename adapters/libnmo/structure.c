@@ -842,6 +842,11 @@ bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
                         q->is_setting != (v->kind == NMF_ROLE_SETTING))
                         return false;
                 }
+                if (v->members) {
+                    if (!nmf_storage_members_valid(&s->prototypes.catalog, v, a))
+                        return false;
+                    continue;
+                }
                 if (v->extended) {
                     if (!nmf_storage_valid(repo, v, a))
                         return false;

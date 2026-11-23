@@ -130,6 +130,9 @@ struct nmf_ast_expr {
             /* Evaluated trees: the declared type a value written
              * `Type(...)` is of; NULL for any other path. */
             const struct nmf_extern_type *constructs;
+            /* Evaluated trees: the declared type a value written `Type` or
+             * `Alias.Type` is, a parameter type; NULL for any other path. */
+            const struct nmf_extern_type *names;
         } path;
         struct {
             char op; /* ! + - */

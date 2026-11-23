@@ -7,6 +7,7 @@
  * where the type is used. */
 #include "type.h"
 
+#include "../model/original_values.h"
 #include "../model/parameter_types.h"
 
 #include <stdint.h>
@@ -469,6 +470,8 @@ bool nmf_extern_type_constructed(const nmf_extern_type_t *t)
 
 nmf_written_t nmf_extern_type_form(const nmf_extern_type_t *t)
 {
+    if (nmf_original_names_types(t->guid))
+        return NMF_WRITTEN_TYPE;
     if (nmf_extern_type_constructed(t))
         return NMF_WRITTEN_CONSTRUCTED;
     if (t->body == NMF_TYPE_BODY_ENUM || t->body == NMF_TYPE_BODY_FLAGS)
@@ -511,6 +514,20 @@ bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_exte
         return false;
     }
     bool exact = value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_BYTES;
+    const nmf_extern_type_t *named =
+        value && value->kind == NMF_EXPR_PATH ? value->as.path.names : NULL;
+    bool types = slot && nmf_extern_type_form(slot) == NMF_WRITTEN_TYPE;
+    if (named && !types) {
+        nmf_static_fail(st, span, "Type '%s' is a value only of a type whose values are "
+                                  "parameter types, not of '%s'",
+                        named->name, slot ? slot->name : written);
+        return false;
+    }
+    if (types && value && !named && !exact) {
+        nmf_static_fail(st, span, "A value of type '%s' is a parameter type, written by its name",
+                        slot->name);
+        return false;
+    }
     if (slot && slot->components && value && !made && !exact) {
         nmf_static_fail(st, span, "A value of type '%s' is written '%s(...)' with its %zu numbers",
                         slot->name, slot->name, slot->components);

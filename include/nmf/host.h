@@ -40,8 +40,12 @@ typedef enum nmf_store_form {
     NMF_STORE_CHUNK,   /* `bytes`: a state chunk the parameter keeps as its value */
     NMF_STORE_OBJECT,  /* `object`: a reference to that object */
     NMF_STORE_COPY,    /* `object`: a parameter whose value is copied */
-    NMF_STORE_MANAGER  /* `manager` and `index`: an entry of a manager's table */
+    NMF_STORE_MANAGER, /* `manager` and `index`: an entry of a manager's table */
+    NMF_STORE_MEMBERS, /* `members`: a structure's value, a parameter for each member */
+    NMF_STORE_TYPE     /* `type`: a parameter type, which the original saves by its guid */
 } nmf_store_form_t;
+
+typedef struct nmf_store_member nmf_store_member_t;
 
 typedef struct nmf_store {
     nmf_store_form_t form;
@@ -50,7 +54,18 @@ typedef struct nmf_store {
     nmf_object_t object;
     nmf_guid_t manager;
     uint32_t index;
+    const nmf_store_member_t *members;
+    size_t member_count;
+    nmf_guid_t type;
 } nmf_store_t;
+
+/* A member of a structure, in the order of its type's members: the member's
+ * type and its value, NMF_STORE_BYTES, NMF_STORE_TYPE or NMF_STORE_OBJECT,
+ * whose object is zero for none. */
+struct nmf_store_member {
+    nmf_guid_t type;
+    nmf_store_t value;
+};
 
 /* ---- The catalog ---------------------------------------------------------
  *

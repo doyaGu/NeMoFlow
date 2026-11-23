@@ -1,0 +1,3 @@
+// A type is a value only where values are parameter types.
+import types as T;
+script S on none { in Start; local count: int = T.Floor; }

@@ -42,9 +42,12 @@ typedef struct nmf_block_info {
      * refers to objects of that class: the target's type when it has one.
      * NULL for behavioral objects, the default. */
     const char *compatible_class;
-    /* The target's name; NULL for a block without one. Its type is the
-     * compatible class. */
+    /* The target's name; NULL for a block without one. Its type, as written
+     * and as declared, is the compatible class unless that is given by a
+     * class's registered name (compatible_class_id). */
     const char *target;
+    const char *target_type;
+    const nmf_extern_type_t *target_declared;
     bool external; /* An extern block: the host implements it. */
     size_t slots[NMF_SLOT_KINDS];
     /* Where a block declared in place is, such as "Demo.inner"; NULL at a
@@ -58,6 +61,9 @@ typedef struct nmf_block_info {
     /* The host's name for an extern block when it is not `name` (the
      * attribute `name`, for prototypes of one name); NULL otherwise. */
     const char *host_name;
+    /* When compatible_class is the name a class is registered under, which
+     * no type refers to: the class; zero otherwise. */
+    int compatible_class_id;
 } nmf_block_info_t;
 
 typedef struct nmf_block_slot {

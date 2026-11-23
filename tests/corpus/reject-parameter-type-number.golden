@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=f3641b48ce71671629e65a32133ccd77a55904e3a274b249206e384f07b22d04 size=231
+[format]
+status=0
+text sha256=316c8df4f60a4e9cb469491e454ea0ca906c3453ed3c1ae930ed20c9ce1ed5b7 size=171
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=69 detail=E_FLOW_STATIC 4:69: A value of type 'Registered Parameter' is a parameter type, written by its name
+[damage]
+cases=372 diagnostics sha256=8e85d3c16c6522368c479f16fabd4bc68ca9668b38dc3031cbc6fc911171628c size=33069

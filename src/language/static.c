@@ -523,6 +523,21 @@ static bool constructor_reference(const nmf_ast_expr_t *e, nmf_ast_type_ref_t *o
     return false;
 }
 
+/* The type a path written `Type` or `Alias.Type` names. */
+static bool type_reference(const nmf_ast_expr_t *e, nmf_ast_type_ref_t *out)
+{
+    const nmf_ast_postfix_t *p = e->as.path.postfix;
+    if (e->as.path.count == 0) {
+        *out = (nmf_ast_type_ref_t){.name = e->as.path.name};
+        return true;
+    }
+    if (e->as.path.count == 1 && p[0].kind == NMF_POSTFIX_MEMBER) {
+        *out = (nmf_ast_type_ref_t){.qualifier = e->as.path.name, .name = p[0].as.member};
+        return true;
+    }
+    return false;
+}
+
 /* Whether an evaluated value is written as values of `type` are. */
 static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
 {
@@ -531,6 +546,8 @@ static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
     bool b;
     nmf_text_t s;
     switch (nmf_extern_type_form(type)) {
+    case NMF_WRITTEN_TYPE:
+        return x->kind == NMF_EXPR_PATH && x->as.path.names;
     case NMF_WRITTEN_CONSTRUCTED:
         return x->kind == NMF_EXPR_PATH && x->as.path.constructs &&
                nmf_guid_equal(x->as.path.constructs->guid, type->guid);
@@ -668,6 +685,21 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         return call(c, scope, e, depth);
     nmf_ast_name_t name = e->as.path.name;
     nmf_static_binding_t *binding = nmf_static_find(scope, name.text);
+    /* A name that names no constant may name a type: a parameter type as a
+     * value. */
+    if (!binding && c->types && type_reference(e, &reference)) {
+        const nmf_extern_type_t *type = c->types->named(c->types->user, reference);
+        if (c->failed)
+            return NULL;
+        nmf_ast_expr_t *out = type ? nmf_static_alloc(c, sizeof(*out)) : NULL;
+        if (out) {
+            *out = *e;
+            out->as.path.names = type;
+            return out;
+        }
+        if (type)
+            return NULL;
+    }
     if (!binding) {
         nmf_static_fail(c, name.span, "'%s' is not a constant", name.text.data);
         return NULL;

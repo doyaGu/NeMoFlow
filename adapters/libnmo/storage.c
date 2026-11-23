@@ -1,6 +1,7 @@
 /* Saved parameter storage: parse pure constructors, bind immutable origin,
  * then use Tier 1 writes. Manager tables are read-only dependencies. */
 #include "storage.h"
+#include "../../src/build/values.h"
 #include "object/nmo_context.h"
 #include "runtime/nmo_workspace.h"
 #include "document/nmo_document_load.h"
@@ -259,6 +260,78 @@ bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
     return p->mode == CKPARAM_MODE_SUBCHUNK && nmo_guid_is_null(p->manager_guid) &&
            !p->manager_value && !nmo_parameter_object_id(p) &&
            nmf_chunks_equal(p->subchunk, v->host_value, 0);
+}
+/* CKStructSaver saves a structure's value with no file: an identifier and
+ * the number of members, then each member parameter (a CKParameterOut that
+ * CKStructCreator made) as CKParameter::Save saves it, its type's guid and
+ * its value, kept as a buffer (a parameter type's guid in its place) or as
+ * an object, which is none. */
+nmo_status_t nmf_storage_members(nmo_arena_t *arena, const nmf_store_member_t *members,
+                                 size_t count, nmo_chunk_t **out)
+{
+    enum { STRUCTURE = 0x12348765u, PARAMETER = 0x40u, AS_BUFFER = 1, AS_OBJECT = 2 };
+    *out = NULL;
+    nmo_chunk_t *chunk = nmo_chunk_create(arena);
+    if (!chunk || count > INT32_MAX)
+        return chunk ? NMO_ERR_INVALID_ARGUMENT : NMO_ERR_NOMEM;
+    chunk->chunk_version = NMO_CHUNK_VERSION4;
+    NMO_RETURN_IF_ERROR(nmo_chunk_start_write(chunk));
+    NMO_RETURN_IF_ERROR(nmo_chunk_write_identifier(chunk, STRUCTURE));
+    NMO_RETURN_IF_ERROR(nmo_chunk_write_int(chunk, (int32_t)count));
+    for (size_t i = 0; i < count; i++) {
+        const nmf_store_t *value = &members[i].value;
+        nmo_chunk_t *member = nmo_chunk_create(arena);
+        if (!member)
+            return NMO_ERR_NOMEM;
+        member->class_id = NMO_CID_PARAMETEROUT;
+        member->chunk_version = NMO_CHUNK_VERSION4;
+        member->data_version = NMO_CHUNK_DATA_VERSION_CURRENT;
+        NMO_RETURN_IF_ERROR(nmo_chunk_start_write(member));
+        NMO_RETURN_IF_ERROR(nmo_chunk_write_identifier(member, PARAMETER));
+        NMO_RETURN_IF_ERROR(nmo_chunk_write_guid(member, nmf_libnmo_guid(members[i].type)));
+        if (value->form == NMF_STORE_OBJECT && !value->object) {
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_dword(member, AS_OBJECT));
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_object_id(member, NMO_OBJECT_ID_NONE));
+        } else if (value->form == NMF_STORE_BYTES) {
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_dword(member, AS_BUFFER));
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_buffer(member, value->bytes, value->size));
+        } else if (value->form == NMF_STORE_TYPE) {
+            /* A parameter type is saved as its guid. */
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_dword(member, AS_BUFFER));
+            NMO_RETURN_IF_ERROR(nmo_chunk_write_guid(member, nmf_libnmo_guid(value->type)));
+        } else
+            return NMO_ERR_INVALID_ARGUMENT;
+        nmo_chunk_close(member);
+        NMO_RETURN_IF_ERROR(nmo_chunk_write_sub_chunk(chunk, member));
+    }
+    nmo_chunk_close(chunk);
+    *out = chunk;
+    return NMO_OK;
+}
+bool nmf_storage_members_valid(const nmf_catalog_t *catalog, const nmf_role_t *v,
+                               const nmo_parameter_state_t *p)
+{
+    if (!nmo_guid_equals(p->type_guid, nmf_libnmo_guid(v->type)) || !p->has_state ||
+        p->mode != CKPARAM_MODE_SUBCHUNK || !p->subchunk || nmo_parameter_object_id(p) ||
+        !nmo_guid_is_null(p->manager_guid) || p->manager_value)
+        return false;
+    nmf_store_member_t *members = NULL;
+    size_t count = 0;
+    if (nmf_value_members(catalog, v, &members, &count) != NMF_OK)
+        return false;
+    nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
+    nmo_chunk_t *chunk = NULL;
+    void *kept = NULL, *built = NULL;
+    size_t kept_size = 0, built_size = 0;
+    /* What the parameter keeps, written as the members would be. */
+    bool same = arena && nmf_storage_members(arena, members, count, &chunk) == NMO_OK &&
+                nmo_chunk_serialize_version1(chunk, &built, &built_size, arena) == NMO_OK &&
+                nmo_chunk_serialize_version1(p->subchunk, &kept, &kept_size, arena) == NMO_OK &&
+                kept_size == built_size && !memcmp(kept, built, kept_size);
+    free(members);
+    if (arena)
+        nmo_arena_destroy(arena);
+    return same;
 }
 /* Values and types that are stored as more than a fixed buffer. */
 static bool stored_port(nmo_context_t *ctx, const nmf_ast_item_t *v)

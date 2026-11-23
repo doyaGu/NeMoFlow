@@ -2,6 +2,8 @@
  * gives as a default, to the bytes or the reference a host stores. */
 #include "values.h"
 
+#include "nmf/block.h"
+
 #include "../model/original_values.h"
 
 #include <errno.h>
@@ -47,6 +49,30 @@ static bool decode(const char *hex, uint8_t *out, size_t count)
         out[i] = (uint8_t)(high << 4 | low);
     }
     return true;
+}
+
+/* A guid as eight bytes: its two words, low byte first. */
+static void guid_bytes(nmf_guid_t g, uint8_t *out)
+{
+    for (int i = 0; i < 4; i++) {
+        out[i] = (uint8_t)(g.d1 >> (8 * i));
+        out[4 + i] = (uint8_t)(g.d2 >> (8 * i));
+    }
+}
+nmf_guid_t nmf_value_guid(const uint8_t *bytes)
+{
+    nmf_guid_t g = {0, 0};
+    for (int i = 0; i < 4; i++) {
+        g.d1 |= (uint32_t)bytes[i] << (8 * i);
+        g.d2 |= (uint32_t)bytes[4 + i] << (8 * i);
+    }
+    return g;
+}
+/* How many bytes a role keeps for a plain value of a type: a parameter
+ * type's guid, or the type's own size. */
+static size_t kept_size(nmf_guid_t type, const nmf_type_info_t *t)
+{
+    return nmf_original_names_types(type) ? 8 : t->size;
 }
 
 /* A bytes literal of any length up to the limit. */
@@ -175,19 +201,128 @@ static bool catalog_member(void *user, size_t index, const char **name, int32_t 
     return true;
 }
 
-/* The numbers of a value written Type(...); NULL for any other value. */
-static const nmf_ast_arguments_t *constructed(const nmf_ast_expr_t *value)
+/* The arguments of a value written Type(...); NULL for any other value. */
+static const nmf_ast_arguments_t *called(const nmf_ast_expr_t *value)
 {
     if (!value || value->kind != NMF_EXPR_PATH || !value->as.path.count)
         return NULL;
     const nmf_ast_postfix_t *last = &value->as.path.postfix[value->as.path.count - 1];
-    if (last->kind != NMF_POSTFIX_CALL)
-        return NULL;
+    return last->kind == NMF_POSTFIX_CALL ? &last->as.call : NULL;
+}
+/* The numbers of a value written Type(...); NULL for any other value. */
+static const nmf_ast_arguments_t *constructed(const nmf_ast_expr_t *value)
+{
+    const nmf_ast_arguments_t *written = called(value);
     double x;
-    for (size_t i = 0; i < last->as.call.count; i++)
-        if (last->as.call.items[i].key || !nmf_literal_number(last->as.call.items[i].value, &x))
+    for (size_t i = 0; written && i < written->count; i++)
+        if (written->items[i].key || !nmf_literal_number(written->items[i].value, &x))
             return NULL;
-    return last->as.call.count ? &last->as.call : NULL;
+    return written && written->count ? written : NULL;
+}
+
+/* The member at `index` of a structure's value: an argument of the value
+ * written Type(...), or a part of the original's text. */
+static void member_of(const nmf_ast_arguments_t *written, const char *text, size_t index,
+                      const nmf_ast_expr_t **member, char **part)
+{
+    *member = NULL;
+    *part = NULL;
+    if (written) {
+        if (index < written->count)
+            *member = written->items[index].value;
+        return;
+    }
+    for (size_t i = 0; text && *text; i++) {
+        size_t length = strcspn(text, ";");
+        if (i == index) {
+            if (length && (*part = malloc(length + 1))) {
+                memcpy(*part, text, length);
+                (*part)[length] = '\0';
+            }
+            return;
+        }
+        text += length + (text[length] != '\0');
+    }
+}
+
+/* A parameter type, kept as its guid, which the original saves: written by
+ * the type's name, or the exact bytes of a guid; a catalog's text names the
+ * type as the host names it (an index is what the running original gives a
+ * type, not known here); a new value is index 0, None. */
+static nmf_status_t parameter_type(const nmf_catalog_t *c, nmf_role_t *v,
+                                   const nmf_ast_expr_t *value, const char *def,
+                                   nmf_diagnostic_t *d)
+{
+    nmf_guid_t type = NMF_GUID_NONE;
+    const char *hex = nmf_literal_text(value, NMF_VALUE_BYTES);
+    uint8_t written[8];
+    if (value && value->kind == NMF_EXPR_PATH && value->as.path.names) {
+        nmf_extern_type_info_t info;
+        nmf_extern_type_describe(value->as.path.names, &info);
+        type = info.guid;
+    } else if (hex) {
+        if (strlen(hex) != 16 || !decode(hex, written, 8))
+            return NATIVE("a parameter type's exact bytes are the eight of its guid");
+        type = nmf_value_guid(written);
+    } else if (value)
+        return NATIVE("a value of a parameter type is the type it names, written by its name");
+    else if (def && def[0] && !c->type(c->user, def, &type))
+        return NATIVE("a default that names no parameter type of the host (an index is what "
+                      "the running original gives a type)");
+    v->bytes = malloc(8);
+    if (!v->bytes)
+        return NMF_OUT_OF_MEMORY;
+    guid_bytes(type, v->bytes);
+    v->byte_count = 8;
+    return NMF_OK;
+}
+
+/* A structure's value, of which the host makes a parameter for each member
+ * (CK2.dll's CKStructCreator): written with its type's name and a value for
+ * each member, or the original's text of one, read as CKStructStringFunc
+ * reads it, parts between semicolons, an empty part leaving a member as it
+ * starts. A member is a plain value of its type, or an object, which is
+ * none. */
+static nmf_status_t structure(const nmf_catalog_t *c, const nmf_type_info_t *t, nmf_role_t *v,
+                              const nmf_ast_expr_t *value, const char *def, nmf_diagnostic_t *d)
+{
+    const nmf_ast_arguments_t *written = called(value);
+    if (value && (!written || written->count != t->members))
+        return NATIVE("a structure's value is its type's name and a value for each member");
+    nmf_status_t status = NMF_OK;
+    for (size_t i = 0; status == NMF_OK && i < t->members; i++) {
+        nmf_type_member_t m;
+        nmf_type_info_t member_type = {0};
+        if (!nmf_type_member(c, v->type, i, &m) ||
+            !c->type_info(c->user, m.type, &member_type))
+            return NATIVE("a structure's member type is absent from the frozen registry");
+        if (member_type.flags & NMF_TYPE_STRUCT)
+            return NATIVE("a structure's member is not itself a structure");
+        const nmf_ast_expr_t *x;
+        char *part;
+        member_of(written, value ? NULL : def, i, &x, &part);
+        nmf_role_t member = {.type = m.type};
+        status = nmf_value_encode(c, &member, x, part, d);
+        free(part);
+        if (status == NMF_OK &&
+            (member.extended ||
+             (!member.object_value && member.byte_count != kept_size(m.type, &member_type))))
+            status = NATIVE("a structure's member is a plain value of its type or an object, "
+                            "which is none");
+        if (status == NMF_OK && member.byte_count) {
+            uint8_t *grown = realloc(v->bytes, v->byte_count + member.byte_count);
+            if (grown) {
+                memcpy(grown + v->byte_count, member.bytes, member.byte_count);
+                v->bytes = grown;
+                v->byte_count += member.byte_count;
+            } else
+                status = NMF_OUT_OF_MEMORY;
+        }
+        free(member.bytes);
+        free(member.symbol);
+    }
+    v->members = status == NMF_OK;
+    return status;
 }
 
 nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_ast_expr_t *value,
@@ -200,6 +335,7 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     v->bytes = NULL;
     v->byte_count = 0;
     v->object_value = false;
+    v->members = false;
     bool handled = false;
     nmf_status_t status = stored(&t, v, value, def, &handled, d);
     if (status != NMF_OK || handled)
@@ -214,8 +350,9 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         return NMF_OK;
     }
     if (t.flags & NMF_TYPE_STRUCT)
-        return NATIVE("a structure's value is its member parameters, outside the structural "
-                      "value profile");
+        return structure(c, &t, v, value, def, d);
+    if (nmf_original_names_types(v->type))
+        return parameter_type(c, v, value, def, d);
     if (t.size > PLAIN_LIMIT)
         return NATIVE("a value larger than 4 KiB is outside the structural value profile");
     const char *text = nmf_literal_text(value, NMF_VALUE_STRING);
@@ -349,51 +486,48 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     return NMF_OK;
 }
 
-/* The member at `index` of a structure's value: an argument of the value
- * written Type(...), or a part of the original's text. */
-static void member_of(const nmf_ast_expr_t *literal, const char *text, size_t index,
-                      const nmf_ast_expr_t **member, char **part)
+nmf_status_t nmf_value_members(const nmf_catalog_t *c, const nmf_role_t *v,
+                               nmf_store_member_t **out, size_t *count)
 {
-    *member = NULL;
-    *part = NULL;
-    if (literal) {
-        const nmf_ast_postfix_t *last =
-            literal->kind == NMF_EXPR_PATH && literal->as.path.count
-                ? &literal->as.path.postfix[literal->as.path.count - 1]
-                : NULL;
-        if (last && last->kind == NMF_POSTFIX_CALL && index < last->as.call.count)
-            *member = last->as.call.items[index].value;
-        return;
-    }
-    for (size_t i = 0; text && *text; i++) {
-        size_t length = strcspn(text, ";");
-        if (i == index) {
-            if (length && (*part = malloc(length + 1))) {
-                memcpy(*part, text, length);
-                (*part)[length] = '\0';
-            }
-            return;
+    *out = NULL;
+    *count = 0;
+    nmf_type_info_t t = {0};
+    if (!v->members || !c->type_info(c->user, v->type, &t))
+        return NMF_INVALID_ARGUMENT;
+    nmf_store_member_t *members = calloc(t.members ? t.members : 1, sizeof(*members));
+    if (!members)
+        return NMF_OUT_OF_MEMORY;
+    size_t at = 0;
+    for (size_t i = 0; i < t.members; i++) {
+        nmf_type_member_t m;
+        nmf_type_info_t member_type = {0};
+        size_t size = 0;
+        if (!nmf_type_member(c, v->type, i, &m) ||
+            !c->type_info(c->user, m.type, &member_type) ||
+            (!member_type.object_class &&
+             (size = kept_size(m.type, &member_type)) > v->byte_count - at)) {
+            free(members);
+            return NMF_INVALID_ARGUMENT;
         }
-        text += length + (text[length] != '\0');
+        members[i].type = m.type;
+        if (member_type.object_class)
+            members[i].value = (nmf_store_t){.form = NMF_STORE_OBJECT};
+        else if (nmf_original_names_types(m.type))
+            members[i].value =
+                (nmf_store_t){.form = NMF_STORE_TYPE, .type = nmf_value_guid(v->bytes + at)};
+        else
+            members[i].value =
+                (nmf_store_t){.form = NMF_STORE_BYTES, .bytes = v->bytes + at, .size = size};
+        at += size;
     }
+    *out = members;
+    *count = t.members;
+    return NMF_OK;
 }
 
 nmf_status_t nmf_value_check(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_t *literal,
                              const char *text, nmf_diagnostic_t *d)
 {
-    nmf_type_info_t t = {0};
-    if (c->type_info(c->user, type, &t) && (t.flags & NMF_TYPE_STRUCT)) {
-        nmf_status_t status = NMF_OK;
-        nmf_type_member_t m;
-        for (size_t i = 0; status == NMF_OK && nmf_type_member(c, type, i, &m); i++) {
-            const nmf_ast_expr_t *x;
-            char *p;
-            member_of(literal, literal ? NULL : text, i, &x, &p);
-            status = nmf_value_check(c, m.type, x, p, d);
-            free(p);
-        }
-        return status;
-    }
     nmf_role_t role = {.type = type};
     nmf_status_t status = nmf_value_encode(c, &role, literal, text, d);
     free(role.bytes);
@@ -404,21 +538,6 @@ nmf_status_t nmf_value_check(const nmf_catalog_t *c, nmf_guid_t type, const nmf_
 bool nmf_value_same(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_t *a_literal,
                     const char *a_text, const nmf_ast_expr_t *b_literal, const char *b_text)
 {
-    nmf_type_info_t t = {0};
-    if (c->type_info(c->user, type, &t) && (t.flags & NMF_TYPE_STRUCT)) {
-        bool same = true;
-        nmf_type_member_t m;
-        for (size_t i = 0; same && nmf_type_member(c, type, i, &m); i++) {
-            const nmf_ast_expr_t *x, *y;
-            char *p, *q;
-            member_of(a_literal, a_literal ? NULL : a_text, i, &x, &p);
-            member_of(b_literal, b_literal ? NULL : b_text, i, &y, &q);
-            same = nmf_value_same(c, m.type, x, p, y, q);
-            free(p);
-            free(q);
-        }
-        return same;
-    }
     nmf_role_t x = {.type = type}, y = {.type = type};
     nmf_diagnostic_t d;
     bool same = nmf_value_encode(c, &x, a_literal, a_text, &d) == NMF_OK &&
@@ -426,7 +545,7 @@ bool nmf_value_same(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_
                 x.byte_count == y.byte_count &&
                 (!x.byte_count || !memcmp(x.bytes, y.bytes, x.byte_count)) &&
                 x.object_value == y.object_value && x.extended == y.extended &&
-                x.storage_mode == y.storage_mode &&
+                x.members == y.members && x.storage_mode == y.storage_mode &&
                 x.reference_file_id == y.reference_file_id && x.copy_file_id == y.copy_file_id &&
                 x.manager_index == y.manager_index &&
                 nmf_guid_equal(x.manager_guid, y.manager_guid) &&

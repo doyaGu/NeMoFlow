@@ -34,9 +34,11 @@ struct nmf_extern_type {
 
 /* How a value of a declared type is written: with the type's name and its
  * components or members, `Type(...)`; as an int (an enum or flags too), a
- * bool, a number, a string; `none`, for a reference to an object; or not at
+ * bool, a number, a string; `none`, for a reference to an object; by a
+ * type's name, for a parameter type (nmf_original_names_types); or not at
  * all in a declaration. */
 typedef enum nmf_written {
+    NMF_WRITTEN_TYPE,
     NMF_WRITTEN_CONSTRUCTED,
     NMF_WRITTEN_INT,
     NMF_WRITTEN_BOOL,

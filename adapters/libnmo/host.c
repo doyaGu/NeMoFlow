@@ -1,7 +1,8 @@
 /* The host interface on libnmo. The catalog reads the context's behavior and
  * type registries, objects are those of a document's repository, and every
  * callback of the builder is one step of a script edit transaction. */
-#include "structure.h"
+#include "storage.h"
+#include "../../src/model/original_values.h"
 #include "document/nmo_document_file_state.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_data.h"
@@ -134,8 +135,13 @@ static const char *type_name(void *user, nmf_guid_t t)
 {
     return nmo_type_registry_guid_to_name(nmo_context_get_type_registry(user), NMO_GUID(t.d1, t.d2));
 }
+/* The type of a class as the original gives it: one that has none of its
+ * own takes another class's (Grid 3D Entity's), where libnmo keeps a type
+ * of its own making for the class's objects. */
 static bool class_type(void *user, int class_id, nmf_guid_t *out)
 {
+    if (nmf_original_class_parameter(class_id, out))
+        return true;
     nmo_guid_t g;
     if (nmo_type_registry_class_id_to_guid(nmo_context_get_type_registry(user),
                                            (uint32_t)class_id, &g) != NMO_OK)
@@ -291,6 +297,17 @@ static int parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t kind, 
     return status;
 }
 
+/* Bytes whose size the parameter takes on. */
+static nmo_status_t sized(nmo_script_edit_tx_t *tx, uint32_t id, const void *bytes, size_t size)
+{
+    nmo_parameter_write_options_t options = {.resize = true,
+                                             .manager_entry = nmo_manager_entry_options_default()};
+    NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(nmo_script_edit_workspace_edit(tx),
+                                                               id, bytes, size, &options));
+    nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+    return NMO_OK;
+}
+
 static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
 {
     nmo_script_edit_tx_t *tx = user;
@@ -315,12 +332,40 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
                  value->index);
         return nmo_script_edit_set_parameter_value(tx, id, text);
     }
-    case NMF_STORE_SIZED: {
-        nmo_parameter_write_options_t options = {
-            .resize = true, .manager_entry = nmo_manager_entry_options_default()};
-        NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(
-            nmo_script_edit_workspace_edit(tx), id, value->bytes, value->size, &options));
-        nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+    case NMF_STORE_SIZED:
+        return sized(tx, id, value->bytes, value->size);
+    case NMF_STORE_TYPE: {
+        /* libnmo keeps a parameter type as the guid a file saves. */
+        nmo_guid_t type = guid(value->type);
+        return sized(tx, id, &type, sizeof(type));
+    }
+    case NMF_STORE_MEMBERS: {
+        /* The parameter keeps the chunk of its members as its value. */
+        nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
+        if (!arena)
+            return NMO_ERR_NOMEM;
+        nmo_chunk_t *chunk = NULL;
+        void *bytes = NULL;
+        size_t size = 0;
+        nmo_status_t status =
+            nmf_storage_members(arena, value->members, value->member_count, &chunk);
+        if (status == NMO_OK)
+            status = nmo_chunk_serialize_version1(chunk, &bytes, &size, arena);
+        if (status == NMO_OK)
+            status = nmo_script_edit_set_parameter_subchunk(tx, id, bytes, size);
+        nmo_arena_destroy(arena);
+        if (status != NMO_OK)
+            return status;
+        /* CKStructSaver makes the chunk with no file, and it is saved so;
+         * the bytes above cannot say that. */
+        nmo_object_t *o = nmo_object_repository_find_by_id(
+            nmo_document_get_repository(nmo_workspace_get_document(nmo_script_edit_workspace(tx))),
+            id);
+        nmo_parameter_state_t *p = o ? nmo_parameter_get_mutable_state(o) : NULL;
+        if (!p || !p->subchunk)
+            return NMO_ERR_INVALID_STATE;
+        p->subchunk->chunk_options =
+            (p->subchunk->chunk_options & ~NMO_CHUNK_OPTION_FILE) | NMO_CHUNK_OPTION_FILE_KEPT;
         return NMO_OK;
     }
     }

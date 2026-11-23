@@ -57,23 +57,48 @@ static nmf_ast_expr_t *bytes_literal(ports_t *p, const uint8_t *data, size_t siz
     return literal(p, value);
 }
 /* name(argument) */
-static nmf_ast_expr_t *constructor(ports_t *p, const char *name, nmf_ast_expr_t *argument)
+static nmf_ast_expr_t *constructor(ports_t *p, const char *name, nmf_ast_expr_t *const *arguments,
+                                   size_t count)
 {
     nmf_ast_expr_t *e = nmf_arena_alloc(p->arena, sizeof(*e));
     nmf_ast_postfix_t *call = nmf_arena_alloc(p->arena, sizeof(*call));
-    nmf_ast_argument_t *item = nmf_arena_alloc(p->arena, sizeof(*item));
-    if (!e || !call || !item) {
+    nmf_ast_argument_t *items = nmf_arena_alloc(p->arena, (count ? count : 1) * sizeof(*items));
+    if (!e || !call || !items) {
         p->failed = true;
         return NULL;
     }
-    item->value = argument;
+    for (size_t i = 0; i < count; i++)
+        items[i] = (nmf_ast_argument_t){.value = arguments[i]};
     call->kind = NMF_POSTFIX_CALL;
-    call->as.call = (nmf_ast_arguments_t){item, 1};
+    call->as.call = (nmf_ast_arguments_t){items, count};
     e->kind = NMF_EXPR_PATH;
     e->as.path.name = label(p, name);
     e->as.path.postfix = call;
     e->as.path.count = 1;
     return e;
+}
+/* A structure's value: its type's name and its members, each frozen as
+ * exact bytes, or none for an object. */
+static nmf_ast_expr_t *structure(ports_t *p, const nmf_catalog_t *catalog, const nmf_role_t *v,
+                                 const char *type)
+{
+    nmf_store_member_t *members;
+    size_t count;
+    if (nmf_value_members(catalog, v, &members, &count) != NMF_OK) {
+        p->failed = true;
+        return NULL;
+    }
+    nmf_ast_expr_t **arguments = nmf_arena_alloc(p->arena, (count ? count : 1) * sizeof(*arguments));
+    for (size_t i = 0; arguments && i < count; i++)
+        arguments[i] = members[i].value.form == NMF_STORE_OBJECT
+                           ? literal(p, (nmf_ast_value_t){.kind = NMF_VALUE_NONE})
+                           : bytes_literal(p, members[i].value.bytes, members[i].value.size);
+    free(members);
+    if (!arguments) {
+        p->failed = true;
+        return NULL;
+    }
+    return constructor(p, type, arguments, count);
 }
 static nmf_ast_item_t *port(ports_t *p, nmf_port_kind_t lane, const char *name, const char *type)
 {
@@ -150,6 +175,7 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
                 }
                 nmf_ast_expr_t *value =
                     v.object_value ? literal(&body, (nmf_ast_value_t){.kind = NMF_VALUE_NONE})
+                    : v.members    ? structure(&body, catalog, &v, type)
                                    : bytes_literal(&body, v.bytes, v.byte_count);
                 if (v.extended && v.storage_mode == NMF_STORAGE_MANAGER) {
                     nmf_ast_value_t slot = {.kind = NMF_VALUE_UNSIGNED,
@@ -157,12 +183,14 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
                     if (v.symbol)
                         slot = (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
                                                   .as.text = label(&body, v.symbol).text};
+                    nmf_ast_expr_t *index = literal(&body, slot);
                     value = constructor(&body,
                                         nmf_guid_equal(v.type, NMF_GUID_MESSAGE) ? "message"
                                                                                  : "attribute",
-                                        literal(&body, slot));
+                                        &index, 1);
                 }
-                /* Strings have text syntax; all fixed-width defaults freeze exact bytes. */
+                /* Strings have text syntax; all fixed-width defaults freeze exact bytes,
+                   a structure's member by member. */
                 if (nmf_guid_equal(v.type, NMF_GUID_STRING))
                     value = literal(&body,
                                     (nmf_ast_value_t){.kind = NMF_VALUE_STRING,

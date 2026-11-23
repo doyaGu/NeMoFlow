@@ -147,6 +147,9 @@ static const fake_type_t types[] = {
     {"Matrix", {0x643f046e, 0x65211b71}, {.size = 64}},
     {"Mode", {0x33330002, 0x44440002}, {.size = 4, .flags = NMF_TYPE_ENUM, .members = 2}},
     {"Pairing", {0x33330008, 0x44440008}, {.size = 8, .flags = NMF_TYPE_STRUCT, .members = 2}},
+    {"Holder", {0x3333000b, 0x4444000b}, {.size = 8, .flags = NMF_TYPE_STRUCT, .members = 2}},
+    {"Nest", {0x3333000c, 0x4444000c}, {.size = 4, .flags = NMF_TYPE_STRUCT, .members = 1}},
+    {"Kinded", {0x3333000d, 0x4444000d}, {.size = 8, .flags = NMF_TYPE_STRUCT, .members = 2}},
     {"Entity", {0x33330003, 0x44440003}, {.size = 4, .object_class = 33}},
     {"Buffer", {0x33330004, 0x44440004}, {.size = 0}},
     {"Handle", {0x33330005, 0x44440005}, {.size = 4, .flags = NMF_TYPE_VARIABLE_SIZE}},
@@ -159,6 +162,7 @@ static const fake_type_t types[] = {
      {.size = 4, .derived_from = {0x5a5716fd, 0x44e276d7}}},
     {"Registered Class", {0x19644e43, 0x4d6f6123},
      {.size = 4, .flags = NMF_TYPE_ENUM, .members = 1}},
+    {"Registered Parameter", {0x34517df5, 0x045e4965}, {.size = 4, .flags = NMF_TYPE_ENUM}},
 };
 enum { TYPES = sizeof(types) / sizeof(*types) };
 
@@ -193,7 +197,12 @@ static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t 
                                              {.name = " Lines Drawn", .value = 8}},
                                    classes[] = {{.name = "Array", .value = 52}},
                                    pairing[] = {{.name = "Count", .type = {0x5a5716fd, 0x44e276d7}},
-                                                {.name = "On", .type = {0x1ad52a8e, 0x5e741920}}};
+                                                {.name = "On", .type = {0x1ad52a8e, 0x5e741920}}},
+                                   holder[] = {{.name = "Count", .type = {0x5a5716fd, 0x44e276d7}},
+                                               {.name = "Thing", .type = {0x33330003, 0x44440003}}},
+                                   nest[] = {{.name = "Inner", .type = {0x33330008, 0x44440008}}},
+                                   kinded[] = {{.name = "Kind", .type = {0x34517df5, 0x045e4965}},
+                                               {.name = "Count", .type = {0x5a5716fd, 0x44e276d7}}};
     static const struct {
         nmf_guid_t guid;
         const nmf_type_member_t *members;
@@ -201,7 +210,10 @@ static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t 
     } named[] = {{{0x33330002, 0x44440002}, modes, 2},
                  {{0x3333000a, 0x4444000a}, bits, 3},
                  {{0x19644e43, 0x4d6f6123}, classes, 1},
-                 {{0x33330008, 0x44440008}, pairing, 2}};
+                 {{0x33330008, 0x44440008}, pairing, 2},
+                 {{0x3333000b, 0x4444000b}, holder, 2},
+                 {{0x3333000c, 0x4444000c}, nest, 1},
+                 {{0x3333000d, 0x4444000d}, kinded, 2}};
     (void)user;
     for (size_t i = 0; i < sizeof(named) / sizeof(*named); i++)
         if (nmf_guid_equal(guid, named[i].guid) && index < named[i].count) {
@@ -337,6 +349,18 @@ static bool plain(const char *name, const char *def, const void *bytes, size_t s
     drop(&e);
     return ok;
 }
+/* A structure's value of exactly these bytes. */
+static bool structured(const char *name, const char *def, const void *bytes, size_t size)
+{
+    encoded_t e = encode(name, def);
+    bool ok = e.status == NMF_OK && e.role.members && !e.role.extended && !e.role.object_value &&
+              e.role.byte_count == size && !memcmp(e.role.bytes, bytes, size);
+    if (!ok)
+        fprintf(stderr, "  %s: status %d, %zu bytes, %s\n", name, (int)e.status, e.role.byte_count,
+                e.diagnostic.detail);
+    drop(&e);
+    return ok;
+}
 static bool integer_is(const char *name, const char *def, int32_t value)
 {
     return plain(name, def, &value, 4);
@@ -380,7 +404,14 @@ static void test_values(void)
         " local m_written: Mode = 2; local w_written: Wide = 1; local d_mode: Mode;\n"
         " local d_bits: Bits; local d_class: \"Registered Class\"; local d_pointer: Pointer;\n"
         " local d_key: \"Keyboard Key\";\n"
-        " local q_pair: Pairing = bytes\"0000000000000000\";\n"
+        " local q_pair: Pairing = bytes\"0000000000000000\"; local q_few: Pairing = Pairing(1);\n"
+        " local q_made: Pairing = Pairing(1, true); local d_pair: Pairing;\n"
+        " local q_holder: Holder = Holder(3, none); local q_held: Holder = Holder(3, object(12));\n"
+        " local q_nest: Nest = Nest(Pairing(1, true));\n"
+        " local d_kinded: Kinded;\n"
+        " local r_exact: \"Registered Parameter\" = bytes\"0200333302004444\";\n"
+        " local r_short: \"Registered Parameter\" = bytes\"02003333\";\n"
+        " local r_index: \"Registered Parameter\" = 6; local d_parameter: \"Registered Parameter\";\n"
         " local e_none: Entity = none; local e_number: Entity = 5; local d_entity: Entity;\n"
         " local e_object: Entity = object(12); local e_zero: Entity = object(0);\n"
         " local i_object: int = object(12); local i_saved: int = saved_value(7);\n"
@@ -443,10 +474,62 @@ static void test_values(void)
     CHECK(plain("d_pointer", "NULL", null_pointer, 4) && plain("d_pointer", "7", null_pointer, 4));
     /* A key is named by what the system calls it, which is not known here. */
     CHECK(refused("d_key", "Up Arrow", "E_FLOW_NATIVE", "depends on the system"));
-    /* A structure's value is its member parameters, which are not built. */
-    CHECK(refused("q_pair", NULL, "E_FLOW_NATIVE", "member parameters"));
-    /* Its defaults are compared and checked member by member: the text's
-     * parts between semicolons, an empty one leaving a member as it starts. */
+    /* A structure's value is the values of its members one after another,
+     * written with its type's name, or the original's text of one: the parts
+     * between semicolons, an empty one leaving a member as it starts. */
+    static const uint8_t pair_on[] = {1, 0, 0, 0, 1, 0, 0, 0}, pair_zero[8] = {0},
+                         pair_late[] = {0, 0, 0, 0, 1, 0, 0, 0}, three[] = {3, 0, 0, 0};
+    CHECK(structured("q_made", NULL, pair_on, 8) && structured("d_pair", "1;TRUE", pair_on, 8));
+    CHECK(structured("d_pair", NULL, pair_zero, 8) && structured("d_pair", ";TRUE", pair_late, 8));
+    CHECK(refused("q_pair", NULL, "E_FLOW_NATIVE", "a value for each member"));
+    CHECK(refused("q_few", NULL, "E_FLOW_NATIVE", "a value for each member"));
+    CHECK(refused("d_pair", "1;maybe", "E_FLOW_NATIVE", "bool default"));
+    /* An object member is none and has no bytes; the host is given it as an
+     * object, each member with its type. */
+    CHECK(structured("q_holder", NULL, three, 4));
+    {
+        encoded_t e = encode("q_holder", NULL);
+        nmf_store_member_t *members = NULL;
+        size_t count = 0;
+        CHECK(nmf_value_members(&case_catalog, &e.role, &members, &count) == NMF_OK &&
+              count == 2 && nmf_guid_equal(members[0].type, NMF_GUID_INT) &&
+              members[0].value.form == NMF_STORE_BYTES && members[0].value.size == 4 &&
+              !memcmp(members[0].value.bytes, three, 4) &&
+              members[1].value.form == NMF_STORE_OBJECT && !members[1].value.object &&
+              nmf_guid_equal(members[1].type, (nmf_guid_t){0x33330003, 0x44440003}));
+        free(members);
+        drop(&e);
+    }
+    CHECK(refused("q_held", NULL, "E_FLOW_NATIVE", "which is none"));
+    CHECK(refused("q_nest", NULL, "E_FLOW_NATIVE", "not itself a structure"));
+    /* A parameter type is kept as its guid, which the original saves: the
+     * exact bytes of one, or a catalog's text naming the type as the host
+     * names it; with no value it is None, the type of index 0. An index is
+     * what the running original gives a type. */
+    static const uint8_t mode_guid[] = {2, 0, 0x33, 0x33, 2, 0, 0x44, 0x44},
+                         none_guid[] = {0x60, 0x07, 0xb1, 0x1c, 0xc5, 0x50, 0x9f, 0x41};
+    CHECK(plain("r_exact", NULL, mode_guid, 8) && plain("d_parameter", "Mode", mode_guid, 8));
+    CHECK(plain("d_parameter", NULL, none_guid, 8));
+    CHECK(nmf_guid_equal(nmf_value_guid(mode_guid), (nmf_guid_t){0x33330002, 0x44440002}));
+    CHECK(refused("r_short", NULL, "E_FLOW_NATIVE", "eight of its guid"));
+    CHECK(refused("r_index", NULL, "E_FLOW_NATIVE", "the type it names"));
+    CHECK(refused("d_parameter", "12", "E_FLOW_NATIVE", "names no parameter type"));
+    CHECK(refused("d_parameter", "Absent", "E_FLOW_NATIVE", "names no parameter type"));
+    /* So is a structure's member of that type, given to the host as a type. */
+    {
+        static const uint8_t kinded[] = {2, 0, 0x33, 0x33, 2, 0, 0x44, 0x44, 7, 0, 0, 0};
+        CHECK(structured("d_kinded", "Mode;7", kinded, 12));
+        encoded_t e = encode("d_kinded", "Mode;7");
+        nmf_store_member_t *members = NULL;
+        size_t count = 0;
+        CHECK(nmf_value_members(&case_catalog, &e.role, &members, &count) == NMF_OK &&
+              count == 2 && members[0].value.form == NMF_STORE_TYPE &&
+              nmf_guid_equal(members[0].value.type, (nmf_guid_t){0x33330002, 0x44440002}) &&
+              members[1].value.form == NMF_STORE_BYTES && members[1].value.size == 4);
+        free(members);
+        drop(&e);
+    }
+    /* Its defaults are compared and checked as the values of its members. */
     {
         nmf_arena_t arena = {0};
         nmf_diagnostics_t diagnostics = {0};

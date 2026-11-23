@@ -50,12 +50,12 @@ extern block "Layer Slider" {
     target Target: T."3D Entity";
 }
 
-// Its target is not written: no declared type refers to class 50.
-@[guid: guid"74412551-6146504c", version: 65536]
+@[guid: guid"74412551-6146504c", version: 65536, compatible_class: Grid]
 extern block "Set Grid Priority" {
     in In;
     out Out;
     pin Priority: int = 0;
+    target Target: T."3D Entity";
 }
 
 @[guid: guid"73a67252-1d5b39c1", version: 65536]

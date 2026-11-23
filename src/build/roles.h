@@ -54,6 +54,9 @@ typedef struct nmf_role {
     size_t byte_count;
     bool object_value; /* It holds a reference to an object. */
     bool extended;     /* It is kept as `storage_mode` says, not as plain bytes. */
+    /* A structure's value: the bytes are the values of its plain members one
+     * after another; an object member is none and has none. */
+    bool members;
     int storage_mode;  /* nmf_storage_t */
     char *symbol;      /* The name of a manager entry. */
     uint32_t reference_file_id, copy_file_id, manager_index;

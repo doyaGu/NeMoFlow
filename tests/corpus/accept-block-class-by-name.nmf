@@ -1,0 +1,5 @@
+// A class no type refers to is named as the original registers it: a Grid's
+// behaviors target 3D Entities, the type CK2_3D gives the Grid class.
+import types as T;
+@[guid: guid"4E4D4601-00000051", version: 1, compatible_class: "Grid"]
+extern block "Grid Watcher" { in In; out Out; target Target: T."3D Entity"; }

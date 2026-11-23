@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=e2f0e9b066c66cf8123b6a480446365a05c95093c56d004a6aa391e98a2a9bea size=472
+[format]
+status=0
+text sha256=be85e7a6df82da10e60f5597386a3a152d2b1cab7549ef634b63c6c9d2b35ee3 size=338
+stable=1
+faithful=1
+[analyze]
+status=3 line=4 column=64 detail=E_FLOW_STATIC 4:64: Type 'Gadget' refers to objects of class 'Widget'; 'compatible_class' names it
+[damage]
+cases=320 diagnostics sha256=43547d3eea6995d8e05287c291cd717d8d8eda543e5d702ea58c50e2502a069e size=29713

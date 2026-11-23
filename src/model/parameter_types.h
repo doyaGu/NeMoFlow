@@ -29,8 +29,12 @@
 #define NMF_GUID_POINTER ((nmf_guid_t){0x50766059, 0x159d4bde})
 /* Enums whose members the original fills while it runs. */
 #define NMF_GUID_REGISTERED_CLASS ((nmf_guid_t){0x19644e43, 0x4d6f6123})
-#define NMF_GUID_REGISTERED_PARAMETER ((nmf_guid_t){0x34517df5, 0x045e4965})
 #define NMF_GUID_FONT_NAME ((nmf_guid_t){0x7167091a, 0x7f482632})
+/* A type whose values are parameter types (nmf_original_names_types). */
+#define NMF_GUID_REGISTERED_PARAMETER ((nmf_guid_t){0x34517df5, 0x045e4965})
+/* The type the first registered parameter type is: what a value of
+ * Registered Parameter starts as (index 0). */
+#define NMF_GUID_NONE ((nmf_guid_t){0x1cb10760, 0x419f50c5})
 #define NMF_GUID_PERCENTAGE ((nmf_guid_t){0xf3c84b4e, 0x0ffacc34})
 #define NMF_GUID_MESSAGE ((nmf_guid_t){0x03881e12, 0x5ba34e2b})
 #define NMF_GUID_ATTRIBUTE ((nmf_guid_t){0x3ea34ee9, 0x09fa5366})

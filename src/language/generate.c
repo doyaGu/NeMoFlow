@@ -76,7 +76,7 @@ typedef struct generating {
     size_t layout_count;
     /* Indexes: types by guid and by the class they refer to, layouts by
      * block, blocks and DLLs by name. */
-    nmf_set_t type_guids, classes, layout_guids, block_names, dll_names, library_names;
+    nmf_set_t type_guids, type_names, classes, layout_guids, block_names, dll_names, library_names;
     yyjson_doc *docs[4];
     nmf_library_set_t *set;
     bool failed;
@@ -191,6 +191,12 @@ static const type_t *type_of_guid(const generating_t *g, nmf_guid_t guid)
     const type_t key = {.guid = guid};
     return nmf_set_find(&g->type_guids, nmf_hash_guid(guid), &key);
 }
+/* The first type the export lists under a name. */
+static const type_t *type_of_name(const generating_t *g, const char *original)
+{
+    const type_t key = {.original = original};
+    return nmf_set_find(&g->type_names, nmf_hash_string(original), &key);
+}
 
 /* The types and the names they are written with: the language's word, the
  * original's name, or for a name more than one type has, or none, the name
@@ -223,6 +229,7 @@ static void read_types(generating_t *g, yyjson_val *table)
         x->undeclarable = undeclarable(x);
         const void *there;
         (void)indexed(g, &g->type_guids, nmf_hash_guid(x->guid), x, &there);
+        (void)indexed(g, &g->type_names, nmf_hash_string(x->original), x, &there);
         if (!x->word && indexed(g, &names, nmf_hash_string(x->original), x, &there) &&
             there != x)
             x->shared = ((type_t *)there)->shared = true;
@@ -326,9 +333,13 @@ static const char *undeclarable(const type_t *t)
 
 static void type_declaration(nmf_buffer_t *b, const generating_t *g, const type_t *t)
 {
-    const char *body = t->flags & ENUM_BODY ? "enum" : t->flags & FLAGS_BODY ? "flags"
-                       : t->flags & STRUCT_BODY                            ? "struct"
-                                                                           : NULL;
+    /* The enum of parameter types lists the indices the original gave them
+     * while it ran; a value is written as the type it names. */
+    const char *body = nmf_original_names_types(t->guid) ? NULL
+                       : t->flags & ENUM_BODY            ? "enum"
+                       : t->flags & FLAGS_BODY           ? "flags"
+                       : t->flags & STRUCT_BODY          ? "struct"
+                                                         : NULL;
     nmf_printf(b, "@[guid: ");
     guid(b, t->guid);
     if (!body) {
@@ -412,6 +423,24 @@ static const type_t *class_type(const generating_t *g, int class_id)
     return nmf_set_find(&g->classes, hash_class(class_id), &key);
 }
 
+/* The name the original registers a class under, as Registered Class lists
+ * it; NULL for none. */
+static const char *class_name(const generating_t *g, int class_id)
+{
+    for (size_t i = 0; i < g->type_count; i++) {
+        if (!nmf_guid_equal(g->types[i].guid, NMF_GUID_REGISTERED_CLASS))
+            continue;
+        yyjson_val *m;
+        yyjson_arr_iter it;
+        yyjson_arr_iter_init(g->types[i].values, &it);
+        while ((m = yyjson_arr_iter_next(&it)))
+            if (yyjson_get_sint(yyjson_obj_get(m, "value")) == class_id && text_of(m, "name") &&
+                *text_of(m, "name"))
+                return text_of(m, "name");
+    }
+    return NULL;
+}
+
 static void write_type_libraries(generating_t *g)
 {
     nmf_buffer_t standard = {0}, types = {0}, text = {0};
@@ -483,6 +512,12 @@ static bool default_literal(nmf_buffer_t *b, const generating_t *g, const type_t
         if (!nmf_original_read_bool(text, &yes))
             return false;
         nmf_printf(b, "%s", yes ? "true" : "false");
+    } else if (nmf_original_names_types(t->guid)) {
+        /* A parameter type, by the name the original's text gives it. */
+        const type_t *named = type_of_name(g, text);
+        if (!named || !named->written)
+            return false;
+        type_reference(b, named, true);
     } else if (t->flags & (ENUM_BODY | FLAGS_BODY)) {
         int32_t member;
         if (!nmf_original_read_members(text, t->guid, t->flags & FLAGS_BODY, exported_member,
@@ -646,6 +681,17 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
         nmf_printf(&b, ", compatible_class: ");
         type_reference(&b, cls, true);
     }
+    /* A class no type refers to is named as the original registers it; a
+     * target is then of the type the original gives that class. */
+    const char *registered = classed && !cls ? class_name(g, class_id) : NULL;
+    nmf_guid_t borrowed;
+    const type_t *target = cls;
+    if (registered && (!targetable || (nmf_original_class_parameter(class_id, &borrowed) &&
+                                       (target = type_of_guid(g, borrowed))))) {
+        nmf_printf(&b, ", compatible_class: ");
+        nmf_literal_write_string(&b, (nmf_text_t){registered, strlen(registered)});
+    } else
+        registered = NULL;
     if (flags & NMF_BEHAVIOR_ACTIVE) {
         nmf_printf(&b, ", active: true");
         written |= NMF_BEHAVIOR_ACTIVE;
@@ -694,9 +740,9 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
             while ((v = yyjson_arr_iter_next(&it)))
                 slot(&b, &notes, g, kinds[k], v);
         }
-    if (targetable && cls) {
+    if (targetable && target) {
         nmf_printf(&b, "target Target: ");
-        type_reference(&b, cls, true);
+        type_reference(&b, target, true);
         nmf_printf(&b, "; ");
     }
     nmf_printf(&b, "}\n");
@@ -705,7 +751,7 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
         nmf_printf(&notes, "// Behavior flags 0x%08X are not written: the language has no words "
                            "for them.\n",
                    rest);
-    if (classed && !cls)
+    if (classed && !cls && !registered)
         nmf_printf(&notes, "// Its %s is not written: no declared type refers to class %d.\n",
                    targetable ? "target" : "compatible class", class_id);
     nmf_printf(out, "\n");
@@ -879,8 +925,8 @@ static void release(generating_t *g)
         free(g->types[i].name);
     for (size_t i = 0; i < g->dll_count; i++)
         free(g->dlls[i].library);
-    nmf_set_t *sets[] = {&g->type_guids,  &g->classes,   &g->layout_guids,
-                         &g->block_names, &g->dll_names, &g->library_names};
+    nmf_set_t *sets[] = {&g->type_guids,  &g->type_names, &g->classes,      &g->layout_guids,
+                         &g->block_names, &g->dll_names,  &g->library_names};
     for (size_t i = 0; i < sizeof(sets) / sizeof(*sets); i++)
         nmf_set_release(sets[i]);
     free(g->types);
@@ -895,6 +941,7 @@ nmf_status_t nmf_export_generate(const nmf_export_t *original, nmf_library_set_t
     nmf_diagnostic_t local = {0};
     generating_t g = {.d = diagnostic ? diagnostic : &local,
                       .type_guids = {.same = same_type_guid},
+                      .type_names = {.same = same_type_name},
                       .classes = {.same = same_type_class},
                       .layout_guids = {.same = same_layout},
                       .block_names = {.same = same_block_name},

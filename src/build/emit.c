@@ -1,14 +1,21 @@
 /* From roles to the objects of a host. */
 #include "structure.h"
+#include "values.h"
 
 #include "../model/common.h"
+#include "../model/original_values.h"
 
 #include <stdlib.h>
 
-/* How a parameter's value is handed to the host. */
+/* How a parameter's value is handed to the host; a structure's with its
+ * `members`. */
 static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects,
-                          const nmf_role_t *v)
+                          const nmf_role_t *v, const nmf_store_member_t *members,
+                          size_t member_count)
 {
+    if (v->members)
+        return (nmf_store_t){
+            .form = NMF_STORE_MEMBERS, .members = members, .member_count = member_count};
     if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
         return (nmf_store_t){.form = NMF_STORE_OBJECT, .object = s->roles[v->from].id};
     if (v->extended) {
@@ -27,6 +34,8 @@ static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects
                              .bytes = v->bytes,
                              .size = v->byte_count};
     }
+    if (nmf_original_names_types(v->type) && v->byte_count == 8)
+        return (nmf_store_t){.form = NMF_STORE_TYPE, .type = nmf_value_guid(v->bytes)};
     return (nmf_store_t){.form = nmf_guid_equal(v->type, NMF_GUID_STRING) ? NMF_STORE_TEXT
                                                                          : NMF_STORE_BYTES,
                          .bytes = v->bytes,
@@ -44,7 +53,8 @@ static bool valued(const nmf_role_t *v)
 }
 
 static int made(const nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t *objects,
-                nmf_role_t *v, nmf_object_t parent)
+                nmf_role_t *v, nmf_object_t parent, const nmf_store_member_t *members,
+                size_t member_count)
 {
     static const nmf_parameter_kind_t parameters[] = {
         [NMF_ROLE_PIN] = NMF_PARAMETER_IN,       [NMF_ROLE_POUT] = NMF_PARAMETER_OUT,
@@ -65,7 +75,7 @@ static int made(const nmf_structure_t *s, const nmf_builder_t *b, const nmf_obje
     default: {
         int status = b->parameter(b->user, parent, parameters[v->kind], v->type, v->name, &v->id);
         if (!status && valued(v)) {
-            nmf_store_t value = stored(s, objects, v);
+            nmf_store_t value = stored(s, objects, v, members, member_count);
             status = b->store(b->user, v->id, &value);
         }
         return status;
@@ -100,7 +110,19 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
                                     "E_FLOW_STRUCTURE: role parent was not allocated");
             break;
         }
-        out->host_status = made(s, b, objects, v, parent);
+        nmf_store_member_t *members = NULL;
+        size_t member_count = 0;
+        if (v->members) {
+            result = nmf_value_members(&s->prototypes.catalog, v, &members, &member_count);
+            if (result == NMF_INVALID_ARGUMENT)
+                result = nmf_core_error(
+                    d, result, "E_FLOW_NATIVE: role %s has a structure's value unlike its type",
+                    v->key);
+            if (result != NMF_OK)
+                break;
+        }
+        out->host_status = made(s, b, objects, v, parent, members, member_count);
+        free(members);
         if (out->host_status)
             result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot allocate role %s",
                                     v->key);

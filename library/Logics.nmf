@@ -338,7 +338,7 @@ extern block "Insert Column" {
     pin Index: int = -1;
     pin "Column Name": str = "New Column";
     pin "Column Type": T."Array Column Type" = 1;
-    pin "Parameter Type": T."Registered Parameter" = 12;
+    pin "Parameter Type": T."Registered Parameter" = vec3;
     target Target: T.Array;
 }
 

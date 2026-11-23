@@ -25,6 +25,10 @@ bool nmf_original_read_time(const char *text, double *milliseconds);
  * adds them as degrees: the first is written as whole turns but read back
  * as degrees. Every text is some angle. */
 bool nmf_original_read_angle(const char *text, double *radians);
+/* The parameter type the original gives a class that has none of its own,
+ * another class's (CK2_3D.dll's Register: Grid takes 3D Entity's, Keyed
+ * Animation Animation's); false for any other class. */
+bool nmf_original_class_parameter(int class_id, nmf_guid_t *out);
 /* Whether the original reads a text of a type by what the system it runs
  * on calls things, so that what a text means is not known here: a key's
  * name is what Windows gives it (InputManager matches GetKeyNameText's
@@ -34,6 +38,12 @@ bool nmf_original_system_names(nmf_guid_t type);
 /* Whether the original registers a type without a string function, so that
  * a default's text does not change what a new value is: zero. Pointer. */
 bool nmf_original_reads_no_text(nmf_guid_t type);
+/* Whether a value of a type is a parameter type: Registered Parameter.
+ * The original keeps the type's index, which depends on what the running
+ * engine has registered (CKParameterManager::RegisterParameterType takes
+ * the first free place), and saves the type's guid (CKParameter::Save,
+ * ParameterTypeToGuid); a new value is index 0, the type None. */
+bool nmf_original_names_types(nmf_guid_t type);
 /* An int as the original reads one (CK2.dll's CKIntStringFunc): what
  * sscanf "%d" makes of the text, zero when it begins with no number. Every
  * text is some int. */
@@ -43,9 +53,10 @@ int32_t nmf_original_read_int(const char *text);
 typedef bool (*nmf_original_member_fn)(void *user, size_t index, const char **name,
                                        int32_t *value);
 /* Whether the original fills the members of an enum type while it runs:
- * the classes and the parameter types every plug-in registers, the fonts
- * of the system. What lists them, an export or a catalog, has those of the
- * moment it was made. */
+ * the classes every plug-in registers, the fonts of the system. What lists
+ * them, an export or a catalog, has those of the moment it was made. (The
+ * parameter types are such an enum too, but a value of one is the type
+ * itself: nmf_original_names_types.) */
 bool nmf_original_runtime_members(nmf_guid_t type);
 /* A value of an enum or flags type `type` as the original reads one
  * (CK2.dll's CKEnumStringFunc and CKFlagsStringFunc). An enum's whole text

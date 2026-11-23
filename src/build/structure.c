@@ -195,6 +195,7 @@ int nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_kind_t kind
     free(v->symbol);
     v->symbol = NULL;
     v->extended = false;
+    v->members = false;
     v->storage_mode = 0;
     v->reference_file_id = v->copy_file_id = v->manager_index = 0;
     v->manager_guid = (nmf_guid_t){0, 0};

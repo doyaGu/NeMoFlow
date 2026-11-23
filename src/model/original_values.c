@@ -102,6 +102,20 @@ bool nmf_original_read_angle(const char *text, double *radians)
     return true;
 }
 
+bool nmf_original_class_parameter(int class_id, nmf_guid_t *out)
+{
+    static const struct {
+        int class_id;
+        nmf_guid_t type;
+    } borrowed[] = {{50, {0x5b8a05d5, 0x31ea28d4}}, {18, {0x5bfa474d, 0x19e60236}}};
+    for (size_t i = 0; i < sizeof(borrowed) / sizeof(*borrowed); i++)
+        if (borrowed[i].class_id == class_id) {
+            *out = borrowed[i].type;
+            return true;
+        }
+    return false;
+}
+
 bool nmf_original_system_names(nmf_guid_t type)
 {
     return nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY);
@@ -110,6 +124,11 @@ bool nmf_original_system_names(nmf_guid_t type)
 bool nmf_original_reads_no_text(nmf_guid_t type)
 {
     return nmf_guid_equal(type, NMF_GUID_POINTER);
+}
+
+bool nmf_original_names_types(nmf_guid_t type)
+{
+    return nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER);
 }
 
 int32_t nmf_original_read_int(const char *text)
@@ -133,7 +152,6 @@ static bool same_any_case(const char *part, size_t length, const char *name)
 bool nmf_original_runtime_members(nmf_guid_t type)
 {
     return nmf_guid_equal(type, NMF_GUID_REGISTERED_CLASS) ||
-           nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER) ||
            nmf_guid_equal(type, NMF_GUID_FONT_NAME);
 }
 

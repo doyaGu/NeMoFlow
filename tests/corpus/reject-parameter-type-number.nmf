@@ -1,0 +1,4 @@
+// A parameter type's index is what the running original gives it: a value
+// names the type.
+import types as T;
+script S on none { in Start; local kind: T."Registered Parameter" = 6; }

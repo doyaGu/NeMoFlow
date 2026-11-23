@@ -3,6 +3,8 @@
 
 #include "prototypes.h"
 
+#include "../model/original_values.h"
+
 #include <string.h>
 
 /* What the flags of a type say about how its values are kept, which a
@@ -90,7 +92,14 @@ bool nmf_contract_type(const nmf_catalog_t *host, const nmf_extern_type_t *type,
     nmf_extern_type_describe(type, &mine);
     const nmf_type_info_t *a = &mine.type;
     nmf_type_info_t b = {0};
-    if (!host->type_info(host->user, mine.guid, &b))
+    bool found = host->type_info(host->user, mine.guid, &b);
+    /* The host may list a parameter type's values as an enum of the indices
+     * the original gave the types while it ran; they are not declared. */
+    if (found && nmf_original_names_types(mine.guid)) {
+        b.flags &= ~(unsigned)NMF_TYPE_ENUM;
+        b.members = 0;
+    }
+    if (!found)
         nmf_printf(why, "the host has no type of guid %08X-%08X", mine.guid.d1, mine.guid.d2);
     else if (a->size != b.size)
         nmf_printf(why, "its size: declared %zu, the host's is %zu", a->size, b.size);
