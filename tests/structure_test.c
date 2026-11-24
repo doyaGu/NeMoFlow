@@ -6,6 +6,7 @@
  *   [declared] */
 #include "../src/build/structure.h"
 #include "../src/build/ports.h"
+#include "../src/build/script.h"
 #include "../src/build/values.h"
 #include "nmf/build.h"
 #include "behaviors.h"
@@ -689,8 +690,108 @@ static nmf_status_t script(fake_host_t *host, const nmf_source_t *sources, size_
     return nmf_build_script(sources, count, test_libraries(), &whole, limits, out, d);
 }
 
+static int override_test_slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind,
+                               size_t index, nmf_slot_info_t *out)
+{
+    int status = fake_slot(user, entry, kind, index, out);
+    nmf_prototype_info_t prototype;
+    if (!status && kind == NMF_SLOT_IN && !fake_describe(user, entry, &prototype)) {
+        if (index == 0 && !strcmp(prototype.name, "Bool Event"))
+            out->value = "not a boolean";
+        if (index == 2 && !strcmp(prototype.name, "Counter"))
+            out->name = "Count";
+    }
+    return status;
+}
+
+static void test_native_overrides(void)
+{
+    fake_host_t host = {0};
+    nmf_catalog_t catalog = fake_catalog(&host);
+    catalog.slot = override_test_slot;
+    const nmf_builder_t builder = fake_builder(&host);
+    const nmf_objects_t objects = fake_objects(&host);
+    const nmf_host_t whole = {sizeof(whole), &catalog, &objects, &builder};
+    const char *const good[] = {
+        "script S on none { node e: \"Bool Event\" { in In; in Reset; out \"Change Detected\"; "
+        "out \"No Change\"; pin Value: bool = true; local \"\": bool = false; } }",
+        "script S on none { node e: \"Bool Event\" with { pin Value: Boolean = true; } }",
+        "import Logics as L; script S on none { node e: L.\"Bool Event\" with { pin[0] = true; } }",
+    };
+    char *log = NULL;
+    nmf_script_t out;
+    nmf_diagnostic_t d = {0};
+    for (size_t i = 0; i < sizeof(good) / sizeof(*good); i++) {
+        const nmf_source_t input = {"native-values.nmf", good[i], strlen(good[i])};
+        CHECK(nmf_build_script(&input, 1, test_libraries(), &whole, NULL, &out, &d) == NMF_OK);
+        CHECK(host.log.data);
+        if (!log) {
+            log = strdup(host.log.data);
+            CHECK(log);
+        } else
+            CHECK(!strcmp(log, host.log.data));
+        fake_host_release(&host);
+    }
+    free(log);
+    const char indexed[] = "script S on none { node e: Counter with { pin[2] = 42; } }";
+    const nmf_source_t ordinal = {"native-values.nmf", indexed, sizeof(indexed) - 1};
+    CHECK(nmf_build_script(&ordinal, 1, test_libraries(), &whole, NULL, &out, &d) == NMF_OK);
+    fake_host_release(&host);
+
+    const char with_target[] =
+        "import types as T;\n"
+        "@[guid: guid\"4587ffee-4587ffdd\", version: 65536, messages: [\"receive\"]]\n"
+        "extern block \"Wait Message\" { in In; in Stop; out Out; pin Message: T.Message = \"OnClick\"; "
+        "target Receiver: T.\"Behavioral Object\"; }\n"
+        "script S on none { node n: \"Wait Message\" with { pin Message = message(0); "
+        "target Receiver: T.\"Behavioral Object\" = none; } }";
+    const nmf_source_t target = {"native-values.nmf", with_target, sizeof(with_target) - 1};
+    /* Targets require the target-capable structure profile, not the default
+     * protocol of a plain --new script. */
+    made_t targeted;
+    made_open(&targeted);
+    nmf_sources_t sources = {0};
+    nmf_ast_t *expanded = NULL;
+    CHECK(nmf_sources_load(&target, 1, test_libraries(), &sources, &d) == NMF_OK);
+    if (sources.units[0].tree)
+        CHECK(nmf_build_expand(&catalog, &sources, &expanded, &d) == NMF_OK);
+    if (expanded) {
+        CHECK(nmf_structure_declare_script(&targeted.s, expanded->roots[0], &d) == NMF_OK);
+        nmf_emitted_t emitted = {0};
+        CHECK(emit(&targeted, 0, &emitted) == NMF_OK);
+        CHECK(calls(&targeted.host, "connect") == 2);
+    }
+    made_close(&targeted);
+    nmf_ast_destroy(expanded);
+    nmf_sources_dispose(&sources);
+
+    static const struct { const char *text, *error; } rejected[] = {
+        {"script S on none { node e: Counter with { pin Count = 42; } }",
+         "Slot name 'Count' is ambiguous in this lane"},
+        {"script S on none { node e: \"Bool Event\" with { local[0] = true; } }",
+         "unrecognized catalog bool default"},
+        {"import Logics as L; script S on none { node e: L.\"Bool Event\" with { local[0] = true; } }",
+         "the default of pin slot 'Value'"},
+        {"script S on none { node e: \"Bool Event\" with { pin Value = true; pin[0] = false; } }",
+         "Slot 'Value' is overridden twice"},
+        {"script S on none { node e: \"Bool Event\" with { pin[0]: Integer = 1; } }",
+         "The override type differs from slot 'Value'"},
+        {"script S on none { local Feed: bool = false; node e: \"Bool Event\" with { pin[0] = true; }"
+         " connect Feed -> e.pin[0]; }", "cannot have an explicit data source"},
+    };
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
+        const nmf_source_t input = {"bad-native-values.nmf", rejected[i].text, strlen(rejected[i].text)};
+        nmf_status_t status = nmf_build_script(&input, 1, test_libraries(), &whole, NULL, &out, &d);
+        CHECK(status == NMF_INVALID_SOURCE && strstr(detail(&d), rejected[i].error) && !host.log.size);
+        CHECK(nmf_build_script(&input, 1, test_libraries(), &whole, NULL, &out, NULL) == status);
+        fake_host_release(&host);
+    }
+    nmf_diagnostic_release(&d);
+}
+
 static void test_script(void)
 {
+    test_native_overrides();
     fake_host_t host = {0};
     nmf_script_t out;
     nmf_diagnostic_t d = {0};

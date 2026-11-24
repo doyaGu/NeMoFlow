@@ -92,6 +92,25 @@ string(REPLACE "pin[0]: int = 8; " "" linked_default "${conflict}")
 file(WRITE "${SCRATCH}/linked-default.nmf" "${linked_default}")
 run_cli(compile --new "${SCRATCH}/linked-default.nmf" -o "${SCRATCH}/linked-default.nms")
 
+set(header "script S on none { node c: ")
+set(host_body "with { pin Step = 3; pout[0]: Integer = 16; } }")
+set(host_exact [=[
+Counter {
+    in In; in "Loop In"; out Out; out "Loop Out";
+    pin Count: int = 10; pin "Start Index": int = 1; pin Step: int = 3; pout Value: int = 16;
+} }
+]=])
+file(WRITE "${SCRATCH}/host-with.nmf" "${header}Counter ${host_body}")
+file(WRITE "${SCRATCH}/extern-with.nmf" "import Logics as L;\n${header}L.Counter ${host_body}")
+file(WRITE "${SCRATCH}/host-exact.nmf" "${header}${host_exact}")
+foreach(mode host-with extern-with host-exact)
+    run_cli(compile --new "${SCRATCH}/${mode}.nmf" -o "${SCRATCH}/${mode}.nms")
+    file(SHA256 "${SCRATCH}/${mode}.nms" ${mode}_sha)
+endforeach()
+if(NOT host-with_sha STREQUAL host-exact_sha OR NOT extern-with_sha STREQUAL host-exact_sha)
+    message(FATAL_ERROR "Catalog and extern overrides must match the exact native body")
+endif()
+
 set(unsupported "${SCRATCH}/unsupported.nmf")
 file(WRITE "${unsupported}" [=[
 script WallWitness on none {

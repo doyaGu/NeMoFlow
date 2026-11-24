@@ -23,14 +23,31 @@ static const void *find_native(void *user, const char *name)
 {
     return nmf_prototypes_find(&((asking_t *)user)->prototypes, name);
 }
-static const void *declared_native(void *user, const nmf_block_t *block, const char **why)
+static const void *find_declared(void *user, nmf_guid_t guid, const char *name)
+{
+    return nmf_contract_find(&((asking_t *)user)->prototypes, guid, name);
+}
+
+static const void *declared_native(void *user, const nmf_block_t *block, nmf_ast_items_t bound,
+                                   const char **why)
 {
     asking_t *a = user;
     a->why.size = 0;
-    const nmf_prototype_t *found = nmf_contract_prototype(&a->prototypes, block,
+    const nmf_prototype_t *found = nmf_contract_prototype(&a->prototypes, block, bound,
                                                         a->quiet ? NULL : &a->why);
     *why = a->why.size && !a->why.failed ? a->why.data : NULL;
     return found;
+}
+
+static nmf_status_t native_slots(void *user, const void *prototype, nmf_arena_t *arena,
+                                 nmf_ast_items_t *out, nmf_diagnostic_t *d)
+{
+    return nmf_native_slots(&((asking_t *)user)->prototypes.catalog, prototype, arena, out, d);
+}
+
+static bool native_type_guid(void *user, const char *name, nmf_guid_t *guid)
+{
+    return nmf_type_named(&((asking_t *)user)->prototypes.catalog, name, guid);
 }
 
 static bool declared_type(void *user, const nmf_extern_type_t *type, const char **why)
@@ -74,14 +91,19 @@ static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *a
         nmf_ast_item_t *v = items.data[i];
         nmf_ast_items_t children;
         if (v->kind == NMF_ITEM_NODE && !v->as.node.exact && v->as.node.prototype) {
-            nmf_status_t status =
-                nmf_native_ports(catalog, v->as.node.prototype, arena, &v->as.node.body, d);
+            nmf_status_t status = v->as.node.with_values
+                                      ? NMF_OK
+                                      : nmf_native_slots(catalog, v->as.node.prototype, arena,
+                                                         &v->as.node.body, d);
+            if (status == NMF_OK)
+                status = nmf_native_defaults(catalog, v->as.node.prototype, arena, v->as.node.body, d);
             if (status != NMF_OK) {
                 if (status != NMF_OUT_OF_MEMORY)
                     nmf_diagnostic_locate(d, v->origin, v->span);
                 return status;
             }
             v->as.node.exact = true;
+            v->as.node.with_values = false;
         }
         /* The prototype belongs to the cache of this expansion, which goes. */
         if (v->kind == NMF_ITEM_NODE)
@@ -103,7 +125,10 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
     nmf_prototypes_init(&asking.prototypes, host, NULL);
     const nmf_frontend_catalog_t catalog = {.user = &asking,
                                             .find = find_native,
+                                            .find_declared = find_declared,
                                             .declared = declared_native,
+                                            .slots = native_slots,
+                                            .type_guid = native_type_guid,
                                             .declared_type = declared_type,
                                             .declared_operation = declared_operation};
     nmf_diagnostics_t diagnostics = {.quiet = !d};

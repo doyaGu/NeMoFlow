@@ -1111,7 +1111,7 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
 /* Find the actual slot once; the item index then identifies it regardless
  * of whether the caller wrote a name or an ordinal within the lane. */
 static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t items,
-                            const nmf_ast_item_t *want)
+                            const nmf_ast_item_t *want, const char *target_name)
 {
     const nmf_ast_expr_t *index = want->as.port.override_index;
     int64_t ordinal = -1;
@@ -1125,8 +1125,9 @@ static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         if (have->kind != NMF_ITEM_PORT || have->as.port.pulse ||
             have->as.port.lane != want->as.port.lane)
             continue;
-        if (index ? k == (size_t)ordinal
-                  : nmf_text_equal(have->as.port.name.text, want->as.port.name.text)) {
+        nmf_text_t name = have->as.port.lane == NMF_PORT_TARGET && target_name
+                              ? literal(target_name) : have->as.port.name.text;
+        if (index ? k == (size_t)ordinal : nmf_text_equal(name, want->as.port.name.text)) {
             if (found != items.count) {
                 fail(e, want->span, "Slot name '%s' is ambiguous in this lane; use an index",
                      want->as.port.name.text.data);
@@ -1142,7 +1143,7 @@ static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
 }
 
 static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t overrides,
-                            nmf_ast_items_t items)
+                            nmf_ast_items_t items, const char *target_name)
 {
     if (!overrides.count)
         return;
@@ -1151,7 +1152,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         return;
     for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
         const nmf_ast_item_t *want = overrides.data[i];
-        size_t at = override_slot(e, env, items, want);
+        size_t at = override_slot(e, env, items, want, target_name);
         if (at == items.count)
             return;
         const nmf_ast_item_t *have = items.data[at];
@@ -1160,27 +1161,104 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             return;
         }
         seen[at] = true;
+        nmf_guid_t host = have->as.port.host_type;
+        bool native = host.d1 || host.d2;
+        const nmf_extern_type_t *type = have->as.port.declared;
         if (want->as.port.type.name.text.data) {
-            const nmf_extern_type_t *type = named_type(e, want);
+            const nmf_extern_type_t *written = named_type(e, want);
             if (e->st.failed)
                 return;
-            if (!nmf_extern_types_same(want->as.port.type.name.text.data, type,
-                                       have->as.port.type.name.text.data, have->as.port.declared)) {
+            const char *name = want->as.port.type.name.text.data;
+            nmf_guid_t guid = written ? written->guid : (nmf_guid_t){0};
+            bool same;
+            if (native) {
+                bool known = written || e->catalog->type_guid(e->catalog->user, name, &guid);
+                same = known && nmf_guid_equal(guid, host);
+            } else {
+                same = nmf_extern_types_same(name, written, have->as.port.type.name.text.data, type);
+            }
+            if (!same) {
                 fail(e, want->as.port.type.name.span, "The override type differs from slot '%s'",
                      have->as.port.name.text.data);
                 return;
             }
+            if (native)
+                type = host_type(e, written, want->as.port.type.name);
         }
+        if (e->st.failed)
+            return;
         nmf_ast_item_t *copy = clone(e, have);
         if (!copy)
             return;
-        copy->as.port.value = port_value(e, env, have, have->as.port.declared, want->as.port.value);
+        const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, want->as.port.value, 0);
+        const nmf_extern_type_t *made = value && value->kind == NMF_EXPR_PATH
+                                              ? value->as.path.constructs : NULL;
+        if (native && made && !type && nmf_guid_equal(made->guid, host))
+            type = host_type(e, made, (nmf_ast_name_t){.text = literal(made->name),
+                                                      .span = want->as.port.value->span});
+        bool type_name = native && nmf_guid_equal(host, NMF_GUID_REGISTERED_PARAMETER) && value &&
+                         value->kind == NMF_EXPR_PATH && value->as.path.names;
+        if (!value || e->st.failed)
+            return;
+        if (!type_name && !nmf_extern_types_hold(&e->st, have->as.port.type.name.text.data, type,
+                                                value, want->as.port.value->span))
+            return;
+        copy->as.port.value = (nmf_ast_expr_t *)value;
         copy->as.port.given = true;
         copy->as.port.overridden = true;
         copy->origin = want->origin;
         copy->span = want->span;
         items.data[at] = copy;
     }
+}
+
+/* In hostless analysis, an extern declaration supplies this node's ports
+ * and static defaults, in the order they were declared. */
+static nmf_ast_items_t extern_slots(elaboration_t *e, const nmf_block_t *block)
+{
+    nmf_ast_items_t slots = block->declaration->root->as.block.items;
+    if (!slots.count)
+        return slots;
+    nmf_ast_item_t **items = nmf_static_alloc(&e->st, slots.count * sizeof(*items));
+    if (!items)
+        return (nmf_ast_items_t){0};
+    size_t next[NMF_SLOT_KINDS] = {0};
+    for (size_t i = 0; i < slots.count; i++) {
+        nmf_ast_item_t *slot = clone(e, slots.data[i]);
+        if (!slot)
+            return (nmf_ast_items_t){0};
+        items[i] = slot;
+        if (slot->as.port.lane == NMF_PORT_TARGET) {
+            slot->as.port.declared = block->info.target_declared;
+            continue;
+        }
+        nmf_slot_kind_t kind = slot->as.port.lane == NMF_PORT_IN
+                                  ? (slot->as.port.pulse ? NMF_SLOT_PULSE_IN : NMF_SLOT_IN)
+                              : slot->as.port.lane == NMF_PORT_OUT
+                                  ? (slot->as.port.pulse ? NMF_SLOT_PULSE_OUT : NMF_SLOT_OUT)
+                                  : NMF_SLOT_LOCAL;
+        size_t at = next[kind]++;
+        slot->as.port.declared = block->slots[kind][at].declared;
+        slot->as.port.value = (nmf_ast_expr_t *)block->defaults[kind][at];
+    }
+    return (nmf_ast_items_t){items, slots.count};
+}
+
+static bool native_schema(elaboration_t *e, const nmf_ast_item_t *node, const void *native,
+                          nmf_ast_items_t *out)
+{
+    nmf_diagnostic_t d = {0};
+    nmf_status_t rc = e->catalog->slots(e->catalog->user, native, e->st.arena, out,
+                                       e->st.diagnostics->quiet ? NULL : &d);
+    if (rc != NMF_OK) {
+        e->st.failed = true;
+        nmf_diagnostics_add(e->st.diagnostics,
+                            rc == NMF_OUT_OF_MEMORY ? NMF_DIAGNOSTIC_MEMORY : NMF_DIAGNOSTIC_STATIC,
+                            e->st.source, node->span, "%s",
+                            d.detail ? d.detail : nmf_status_name(rc));
+    }
+    nmf_diagnostic_release(&d);
+    return rc == NMF_OK;
 }
 
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
@@ -1197,11 +1275,15 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     const nmf_block_t *block = host ? NULL : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
     bool body = block && !block->info.external;
     const void *native = NULL;
-    if (block && !body && e->catalog && e->catalog->declared) {
+    if (block && !body && e->catalog && v->as.node.with_values) {
+        /* Inspect the instance's real slot list before comparing defaults. */
+        native = e->catalog->find_declared(e->catalog->user, block->info.guid,
+                                          block->info.host_name ? block->info.host_name : block->info.name);
+    } else if (block && !body && e->catalog && e->catalog->declared) {
         /* An extern block is the host's prototype of its guid, which has to
          * be what it declares. */
         const char *why = NULL;
-        if (!(native = e->catalog->declared(e->catalog->user, block, &why))) {
+        if (!(native = e->catalog->declared(e->catalog->user, block, (nmf_ast_items_t){0}, &why))) {
             fail(e, leaf.span, "Block '%s' is not the host's prototype of its guid: %s",
                  block->info.name, why ? why : "it could not be read");
             return;
@@ -1222,7 +1304,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
             else if (v->as.node.with_values)
-                override_values(e, env, v->as.node.body, graph->as.graph.items);
+                override_values(e, env, v->as.node.body, graph->as.graph.items, NULL);
             keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
             append(e, output, graph);
@@ -1241,10 +1323,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             fail(e, leaf.span, "'%s' is neither a block nor a native prototype", leaf.text.data);
         return;
     }
-    if (v->as.node.with_values) {
+    if (v->as.node.with_values && !e->catalog && !block) {
         e->st.failed = true;
         nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, v->span,
-                            "with overrides on native nodes are not enabled yet");
+                            "with on a native node requires a host catalog or an extern block declaration");
         return;
     }
     if (v->as.node.arguments.count) {
@@ -1273,7 +1355,31 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     }
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.has_arguments = false;
-    if (v->as.node.exact) {
+    if (v->as.node.with_values) {
+        if (native) {
+            if (!native_schema(e, v, native, &node->as.node.body))
+                return;
+        } else {
+            node->as.node.body = extern_slots(e, block);
+            node->as.node.exact = true;
+            node->as.node.with_values = false;
+        }
+        if (e->st.failed)
+            return;
+        override_values(e, env, v->as.node.body, node->as.node.body,
+                        block ? block->info.target : NULL);
+        if (e->st.failed)
+            return;
+        if (native && block) {
+            const char *why = NULL;
+            if (!e->catalog->declared(e->catalog->user, block, node->as.node.body, &why)) {
+                fail(e, leaf.span, "Block '%s' is not the host's prototype of its guid: %s",
+                     block->info.name, why ? why : "it could not be read");
+                return;
+            }
+        }
+        node->as.node.prototype = native;
+    } else if (v->as.node.exact) {
         /* Port names of an exact body are the prototype's own. */
         item_list_t body = {0};
         for (size_t i = 0; i < v->as.node.body.count && !e->st.failed; i++) {

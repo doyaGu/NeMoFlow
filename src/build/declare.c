@@ -346,6 +346,10 @@ static nmf_status_t typed(const declaring_t *c, const nmf_ast_item_t *v, nmf_gui
         *out = info.guid;
         return NMF_OK;
     }
+    if (v->as.port.host_type.d1 || v->as.port.host_type.d2) {
+        *out = v->as.port.host_type;
+        return NMF_OK;
+    }
     if (nmf_type_named(&c->s->prototypes.catalog, port_type(v), out))
         return NMF_OK;
     return located(c, nmf_core_error(c->d, NMF_INVALID_SOURCE,

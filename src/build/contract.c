@@ -63,20 +63,29 @@ static bool pulses_differ(nmf_buffer_t *why, const char *kind, const char *const
 
 /* The parameters, locals or settings of a prototype. */
 static bool slots_differ(nmf_buffer_t *why, const nmf_catalog_t *c, const char *kind,
-                         const nmf_slot_t *a, size_t na, const nmf_slot_t *b, size_t nb)
+                         const nmf_slot_t *a, size_t na, const nmf_slot_t *b, size_t nb,
+                         nmf_port_kind_t lane, nmf_ast_items_t bound)
 {
     if (na != nb) {
         nmf_printf(why, "its %s slots: %zu declared, the host's has %zu", kind, na, nb);
         return true;
     }
-    for (size_t i = 0; i < na; i++) {
+    for (size_t i = 0, next = 0; i < na; i++) {
+        bool overridden = false;
+        while (next < bound.count) {
+            const nmf_ast_item_t *slot = bound.data[next++];
+            if (slot->as.port.pulse || slot->as.port.lane != lane)
+                continue;
+            overridden = slot->as.port.overridden;
+            break;
+        }
         if (strcmp(a[i].name, b[i].name))
             nmf_printf(why, "%s slot %zu: declared '%s', the host's is '%s'", kind, i, a[i].name,
                        b[i].name);
         else if (!nmf_guid_equal(a[i].type, b[i].type))
             nmf_printf(why, "the type of %s slot '%s': declared %s, the host's is %s", kind,
                        a[i].name, type_name(c, a[i].type), type_name(c, b[i].type));
-        else if (!same_value(c, a[i].type, &a[i], &b[i]))
+        else if (!overridden && !same_value(c, a[i].type, &a[i], &b[i]))
             nmf_printf(why, "the default of %s slot '%s'%s", kind, a[i].name,
                        !has_default(&a[i])   ? ": declared none, the host's has one"
                        : !has_default(&b[i]) ? ": declared one, the host's has none"
@@ -90,8 +99,8 @@ static bool slots_differ(nmf_buffer_t *why, const nmf_catalog_t *c, const char *
 
 /* The first part in which a declared prototype and the host's differ. */
 static bool prototypes_match(const nmf_catalog_t *c, const nmf_prototype_t *a,
-                             const nmf_prototype_t *b,
-                   nmf_buffer_t *why)
+                             const nmf_prototype_t *b, nmf_ast_items_t bound,
+                             nmf_buffer_t *why)
 {
     if (!nmf_guid_equal(a->guid, b->guid))
         nmf_printf(why, "the host's prototype of this name has guid %08X-%08X", b->guid.d1,
@@ -111,12 +120,13 @@ static bool prototypes_match(const nmf_catalog_t *c, const nmf_prototype_t *a,
              !pulses_differ(why, "output", a->outputs, a->output_count, b->outputs,
                             b->output_count) &&
              !slots_differ(why, c, "pin", a->input_parameters, a->input_parameter_count,
-                           b->input_parameters, b->input_parameter_count) &&
+                           b->input_parameters, b->input_parameter_count, NMF_PORT_IN, bound) &&
              !slots_differ(why, c, "pout", a->output_parameters, a->output_parameter_count,
-                           b->output_parameters, b->output_parameter_count) &&
-             !slots_differ(why, c, "local", a->locals, a->local_count, b->locals, b->local_count) &&
+                           b->output_parameters, b->output_parameter_count, NMF_PORT_OUT, bound) &&
+             !slots_differ(why, c, "local", a->locals, a->local_count, b->locals, b->local_count,
+                           NMF_PORT_LOCAL, bound) &&
              !slots_differ(why, c, "setting", a->settings, a->setting_count, b->settings,
-                           b->setting_count)) {
+                           b->setting_count, NMF_PORT_SETTING, bound)) {
         /* Locals and settings are one list on the host: their order is part of it. */
         for (size_t i = 0; i < a->local_count + a->setting_count; i++)
             if (a->setting_order[i] != b->setting_order[i]) {
@@ -159,8 +169,14 @@ static bool types_differ(const nmf_catalog_t *c, const nmf_block_t *block,
     return false;
 }
 
+const nmf_prototype_t *nmf_contract_find(nmf_prototypes_t *host, nmf_guid_t guid, const char *name)
+{
+    return nmf_prototypes_can_lookup(host) ? nmf_prototypes_lookup(host, guid)
+                                           : nmf_prototypes_find(host, name);
+}
+
 const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_block_t *block,
-                                              nmf_buffer_t *why)
+                                              nmf_ast_items_t bound, nmf_buffer_t *why)
 {
     nmf_block_info_t info;
     nmf_block_describe(block, &info);
@@ -179,18 +195,15 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
     nmf_prototypes_init(&declared, nmf_build_catalog_table(own), NULL);
     const nmf_prototype_t *mine = nmf_prototypes_lookup(&declared, info.guid);
     /* A host that cannot name a prototype by its guid is asked by name. */
-    const nmf_prototype_t *theirs = nmf_prototypes_can_lookup(host)
-                                        ? nmf_prototypes_lookup(host, info.guid)
-                                        : nmf_prototypes_find(host, info.host_name
-                                                                         ? info.host_name
-                                                                         : info.name);
+    const nmf_prototype_t *theirs = nmf_contract_find(host, info.guid,
+                                                     info.host_name ? info.host_name : info.name);
     bool same = false;
     if (!mine || declared.failed || host->failed)
         nmf_printf(why, "it could not be read");
     else if (!theirs)
         nmf_printf(why, "the host has no prototype of guid %08X-%08X", info.guid.d1, info.guid.d2);
     else
-        same = prototypes_match(&host->catalog, mine, theirs, why);
+        same = prototypes_match(&host->catalog, mine, theirs, bound, why);
     nmf_prototypes_release(&declared);
     nmf_build_catalog_destroy(own);
     return same ? theirs : NULL;

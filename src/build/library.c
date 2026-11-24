@@ -140,7 +140,7 @@ const nmf_prototype_t *nmf_build_library_agree_block(nmf_prototypes_t *p, const 
     const agreed_t *known = remembered(p->library, declared);
     if (known)
         return known->prototype;
-    const nmf_prototype_t *found = nmf_contract_prototype(p, declared, why);
+    const nmf_prototype_t *found = nmf_contract_prototype(p, declared, (nmf_ast_items_t){0}, why);
     if (found)
         remember(p->library, declared, found);
     return found;

@@ -128,7 +128,7 @@ static nmf_ast_item_t *port(ports_t *p, nmf_port_kind_t lane, const char *name, 
     return item;
 }
 
-nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_t *p,
+nmf_status_t nmf_native_slots(const nmf_catalog_t *catalog, const nmf_prototype_t *p,
                               nmf_arena_t *arena, nmf_ast_items_t *out, nmf_diagnostic_t *r)
 {
     ports_t body = {.arena = arena};
@@ -136,9 +136,13 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
     if (p->flags & NMF_BEHAVIOR_TARGETABLE) {
         nmf_guid_t type;
         int cid = p->compatible_class ? p->compatible_class : NMF_CLASS_BEHAVIORAL_OBJECT;
-        if (!catalog->class_type(catalog->user, cid, &type))
+        const char *name = catalog->class_type(catalog->user, cid, &type)
+                               ? catalog->type_name(catalog->user, type) : NULL;
+        if (!name)
             return fail(r, "native target class has no registered parameter type");
-        port(&body, NMF_PORT_TARGET, "Target", catalog->type_name(catalog->user, type));
+        nmf_ast_item_t *target = port(&body, NMF_PORT_TARGET, "Target", name);
+        if (target)
+            target->as.port.host_type = type;
     }
 
     for (size_t i = 0; i < p->input_count; i++)
@@ -165,44 +169,65 @@ nmf_status_t nmf_native_ports(const nmf_catalog_t *catalog, const nmf_prototype_
                                       : setting   ? NMF_PORT_SETTING
                                                   : NMF_PORT_LOCAL,
                                       desc->name, type);
-            if (q && (lane != 0 || desc->value || desc->literal)) {
-                nmf_role_t v = {.type = desc->type};
-                nmf_status_t rc = nmf_value_encode(catalog, &v, desc->literal, desc->value, r);
-                if (rc != NMF_OK) {
-                    free(v.bytes);
-                    free(v.symbol);
-                    return rc;
-                }
-                nmf_ast_expr_t *value =
-                    v.object_value ? literal(&body, (nmf_ast_value_t){.kind = NMF_VALUE_NONE})
-                    : v.members    ? structure(&body, catalog, &v, type)
-                                   : bytes_literal(&body, v.bytes, v.byte_count);
-                if (v.extended && v.storage_mode == NMF_STORAGE_MANAGER) {
-                    nmf_ast_value_t slot = {.kind = NMF_VALUE_UNSIGNED,
-                                             .as.unsigned_integer = v.manager_index};
-                    if (v.symbol)
-                        slot = (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
-                                                  .as.text = label(&body, v.symbol).text};
-                    nmf_ast_expr_t *index = literal(&body, slot);
-                    value = constructor(&body,
-                                        nmf_guid_equal(v.type, NMF_GUID_MESSAGE) ? "message"
-                                                                                 : "attribute",
-                                        &index, 1);
-                }
-                /* Strings have text syntax; all fixed-width defaults freeze exact bytes,
-                   a structure's member by member. */
-                if (nmf_guid_equal(v.type, NMF_GUID_STRING))
-                    value = literal(&body,
-                                    (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
-                                                       .as.text = label(&body, (char *)v.bytes).text});
-                q->as.port.value = value;
-                free(v.bytes);
-                free(v.symbol);
-            }
+            if (q)
+                q->as.port.host_type = desc->type;
         }
     if (body.failed)
         return NMF_OUT_OF_MEMORY;
     *out = body.items;
+    return NMF_OK;
+}
+
+/* Freeze one unoverridden catalog default in the syntax for its storage. */
+static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
+                                  const nmf_slot_t *desc, nmf_ast_item_t *q, nmf_diagnostic_t *r)
+{
+    nmf_role_t v = {.type = desc->type};
+    nmf_status_t rc = nmf_value_encode(catalog, &v, desc->literal, desc->value, r);
+    if (rc == NMF_OK) {
+        const char *type = q->as.port.type.name.text.data;
+        nmf_ast_expr_t *value;
+        if (v.extended && v.storage_mode == NMF_STORAGE_MANAGER) {
+            nmf_ast_value_t slot = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = v.manager_index};
+            if (v.symbol)
+                slot = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = label(body, v.symbol).text};
+            nmf_ast_expr_t *index = literal(body, slot);
+            value = constructor(body, nmf_guid_equal(v.type, NMF_GUID_MESSAGE) ? "message" : "attribute",
+                                &index, 1);
+        } else if (nmf_guid_equal(v.type, NMF_GUID_STRING)) {
+            value = literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
+                                                    .as.text = label(body, (char *)v.bytes).text});
+        } else {
+            value = v.object_value ? literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_NONE})
+                    : v.members    ? structure(body, catalog, &v, type)
+                                   : bytes_literal(body, v.bytes, v.byte_count);
+        }
+        q->as.port.value = value;
+    }
+    free(v.bytes);
+    free(v.symbol);
+    return body->failed ? NMF_OUT_OF_MEMORY : rc;
+}
+
+nmf_status_t nmf_native_defaults(const nmf_catalog_t *catalog, const nmf_prototype_t *p,
+                                 nmf_arena_t *arena, nmf_ast_items_t slots, nmf_diagnostic_t *r)
+{
+    ports_t body = {.arena = arena};
+    const nmf_slot_t *next[] = {[NMF_PORT_IN] = p->input_parameters,
+                                [NMF_PORT_OUT] = p->output_parameters,
+                                [NMF_PORT_LOCAL] = p->locals, [NMF_PORT_SETTING] = p->settings};
+    for (size_t i = 0; i < slots.count; i++) {
+        nmf_ast_item_t *q = slots.data[i];
+        nmf_port_kind_t lane = q->as.port.lane;
+        if (q->as.port.pulse || lane == NMF_PORT_TARGET)
+            continue;
+        const nmf_slot_t *desc = next[lane]++;
+        if (q->as.port.overridden || (lane == NMF_PORT_IN && !desc->value && !desc->literal))
+            continue;
+        nmf_status_t rc = default_value(&body, catalog, desc, q, r);
+        if (rc != NMF_OK)
+            return rc;
+    }
     return NMF_OK;
 }
 

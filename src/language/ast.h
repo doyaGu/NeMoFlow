@@ -330,6 +330,7 @@ struct nmf_ast_item {
             /* Elaborated trees: the declared type `type` names; NULL for a
              * pulse, or when it names the host's. */
             const struct nmf_extern_type *declared;
+            nmf_guid_t host_type; /* Stable type identity of a catalog slot, if known. */
         } port;
         struct {
             nmf_ast_name_t name, type; /* A const's type is optional. */

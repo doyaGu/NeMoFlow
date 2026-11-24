@@ -542,7 +542,20 @@ static void checks_slot_overrides(void)
     rejects(TEMPLATE "local Last: float = 9; } }", NMF_INVALID_SOURCE,
             "override type differs from slot 'Last'");
     rejects("script S on none { node n: Nop with { pin[0] = 2; } }", NMF_UNSUPPORTED,
-            "with overrides on native nodes are not enabled yet");
+            "requires a host catalog or an extern block declaration");
+    rejects("import Logics as Logic; script S on none { node n: Logic.Counter with { "
+            "pin Count = 3; pin[0] = 4; } }", NMF_INVALID_SOURCE, "Slot 'Count' is overridden twice");
+    const char declared[] = "import Logics as Logic; script S on none { "
+                            "node n: Logic.Counter with { pin Count: int = 3; } }";
+    const nmf_source_t declared_input = SOURCE("declared-with.nmf", declared);
+    nmf_program_t *seen = NULL;
+    REQUIRE(nmf_program_analyze(&declared_input, 1, test_libraries(), &seen, NULL) == NMF_OK);
+    char *declared_text = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(seen), &declared_text, NULL) == NMF_OK);
+    REQUIRE(strstr(declared_text, "pin Count: int = 3;") &&
+            strstr(declared_text, "pin \"Start Index\": int = 1;"));
+    nmf_free(declared_text);
+    nmf_program_destroy(seen);
     rejects("block P { local Count: int = 1; }\n"
             "@[guid: guid\"4E4D4601-00000042\", version: 1] block Closed { "
             "node part: P with { local Count = saved_value(file_id: 2); } }",
