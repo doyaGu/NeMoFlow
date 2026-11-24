@@ -464,30 +464,28 @@ nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libn
 {
     if (!a || !b)
         return NMO_ERR_INVALID_ARGUMENT;
+    const nmf_snapshot_difference_t diff = nmf_compare_snapshots(a->snapshot, b->snapshot);
+    return nmf_report_snapshot_difference(&diff, r);
+}
+
+nmo_status_t nmf_report_snapshot_difference(const nmf_snapshot_difference_t *diff, nmf_report_t *r)
+{
     if (r) {
-        r->differences = 0;
-        r->file_id = 0;
         nmf_report_clear_diagnostic(r);
+        r->differences = diff->count;
+        r->file_id = diff->file_id;
     }
-    const nmf_snapshot_t *left = a->snapshot, *right = b->snapshot;
-    const nmf_snapshot_difference_t diff = nmf_compare_snapshots(left, right);
-    if (r) {
-        r->differences = diff.count;
-        r->file_id = diff.file_id;
-    }
-    const size_t left_count = nmf_snapshot_record_count(left);
-    const size_t right_count = nmf_snapshot_record_count(right);
-    if (left_count != right_count)
+    if (diff->expected_records != diff->observed_records)
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: object count %zu != %zu",
-                          left_count - 1, right_count - 1);
-    if (!diff.count)
+                          diff->expected_records - 1, diff->observed_records - 1);
+    if (!diff->count)
         return NMO_OK;
     return nmf_error(
         r, NMO_ERR_INVALID_STATE,
         "E_FLOW_ORACLE: %zu differing records; file_id=%u, ordinal=%zu, byte=%zu (%u/%u, size "
         "%zu/%zu)",
-        diff.count, diff.file_id, diff.ordinal, diff.offset, diff.expected_byte, diff.observed_byte,
-        diff.expected_size, diff.observed_size);
+        diff->count, diff->file_id, diff->ordinal, diff->offset, diff->expected_byte,
+        diff->observed_byte, diff->expected_size, diff->observed_size);
 }
 
 nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,

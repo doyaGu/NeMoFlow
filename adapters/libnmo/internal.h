@@ -28,6 +28,8 @@ void nmf_report_take(nmf_report_t *to, nmf_report_t *from);
 /* Internal comparison fills difference fields without resetting the summary. */
 nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *, const nmf_libnmo_snapshot_t *,
                                   nmf_report_t *);
+struct nmf_snapshot_difference;
+nmo_status_t nmf_report_snapshot_difference(const struct nmf_snapshot_difference *, nmf_report_t *);
 nmo_status_t nmf_read(const char *path, nmf_buffer_t *b);
 nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit);
 nmo_status_t nmf_write(const char *path, const void *data, size_t size);

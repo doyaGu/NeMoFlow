@@ -1,5 +1,7 @@
 #include "nmf/workflow.h"
 #include "../src/regions/exterior.h"
+#include "../src/regions/origin.h"
+#include "../src/verification/snapshot.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +48,7 @@ static int mismatch(void *user, const nmf_snapshot_t *expected,
     return 73;
 }
 
-static int read_exterior(void *user, bool observed, const nmf_snapshot_t **out)
+static int read_snapshot(void *user, bool observed, const nmf_snapshot_t **out)
 {
     nmf_snapshot_t *const *snapshots = user;
     *out = snapshots[observed];
@@ -72,19 +74,75 @@ static int verify_exterior(void)
     nmf_snapshot_record_t records[] = {{0, "file", 4}, {10, "root", 4}, {13, "link", 4}};
     CHECK(nmf_snapshot_create(records, 3, &snapshots[0]) == NMF_OK);
     nmf_snapshot_difference_t difference;
-    CHECK(nmf_region_exterior_verify(read_exterior, snapshots, &difference) == 73);
+    CHECK(nmf_compare_snapshot_pair(read_snapshot, snapshots, &difference) == 73);
     records[2].data = "Link";
     CHECK(nmf_snapshot_create(records, 3, &snapshots[1]) == NMF_OK);
-    CHECK(nmf_region_exterior_verify(read_exterior, snapshots, &difference) == 0);
+    CHECK(nmf_compare_snapshot_pair(read_snapshot, snapshots, &difference) == 0);
     CHECK(difference.count == 1 && difference.file_id == 13 && difference.ordinal == 2);
     nmf_snapshot_destroy(snapshots[0]);
     nmf_snapshot_destroy(snapshots[1]);
     return EXIT_SUCCESS;
 }
 
+static nmf_origin_ref_t read_origin_ref(void *user, const void *lane, size_t index, bool observed)
+{
+    (void)user;
+    (void)observed;
+    return ((const nmf_origin_ref_t *)lane)[index];
+}
+
+static int verify_origin(void)
+{
+    const nmf_origin_edit_t edits[] = {
+        {1, 101, 201, 211, 212, 3},
+        {2, 105, 401, 411, 412, 5},
+        {1, 103, 301, 311, 312, 4},
+    };
+    nmf_region_origin_t *origin = nmf_region_origin_create(edits, 3);
+    CHECK(origin);
+    CHECK(nmf_region_origin_members(origin, 20, 32));
+    CHECK(!nmf_region_origin_members(origin, 20, 31));
+    CHECK(nmf_region_origin_has_root(origin, 1) && nmf_region_origin_has_root(origin, 2));
+    CHECK(!nmf_region_origin_has_root(origin, 3));
+
+    const nmf_origin_ref_t children[] = {{.id = 7}, {.id = 8}};
+    const nmf_origin_ref_t links[] = {{41, 101, true}, {42, 102, true},
+                                      {43, 103, true}, {44, 104, true}};
+    nmf_origin_ref_t edited_children[] = {{.id = 7, .direct = true}, {.id = 8, .direct = true},
+                                           {.id = 201, .direct = true}, {.id = 301, .direct = true}};
+    nmf_origin_ref_t edited_links[] = {{.id = 42, .direct = true}, {.id = 44, .direct = true},
+                                        {.id = 211, .direct = true}, {.id = 212, .direct = true},
+                                        {.id = 311, .direct = true}, {.id = 312, .direct = true}};
+    const nmf_origin_parent_t before = {.children = {children, 2}, .links = {links, 4},
+                                        .save_flags = 1};
+    nmf_origin_parent_t after = {.children = {edited_children, 4}, .links = {edited_links, 6},
+                                  .save_flags = 7, .has_save_flags = true};
+    const uint32_t lane_flags = 6;
+    CHECK(nmf_region_origin_check_root(origin, 1, &before, &after, lane_flags,
+                                        read_origin_ref, NULL) == NMF_ORIGIN_MATCH);
+    after.save_flags = 15;
+    CHECK(nmf_region_origin_check_root(origin, 1, &before, &after, lane_flags,
+                                        read_origin_ref, NULL) == NMF_ORIGIN_PARENT_SHAPE);
+    after.save_flags = 7;
+    edited_children[0].direct = false;
+    CHECK(nmf_region_origin_check_root(origin, 1, &before, &after, lane_flags,
+                                        read_origin_ref, NULL) == NMF_ORIGIN_CHILD_ORDER);
+    edited_children[0].direct = true;
+    edited_links[1].id = 42;
+    CHECK(nmf_region_origin_check_root(origin, 1, &before, &after, lane_flags,
+                                        read_origin_ref, NULL) == NMF_ORIGIN_LINK_ORDER);
+    edited_links[1].id = 44;
+    edited_links[2].id = 311;
+    CHECK(nmf_region_origin_check_root(origin, 1, &before, &after, lane_flags,
+                                        read_origin_ref, NULL) == NMF_ORIGIN_ROLE_ORDER);
+    nmf_region_origin_destroy(origin);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     CHECK(verify_exterior() == EXIT_SUCCESS);
+    CHECK(verify_origin() == EXIT_SUCCESS);
     char route[] = "route:320,480";
     nmf_snapshot_record_t records[] = {{0, "script", 6}, {14, route, sizeof(route)},
                                        {15, route, sizeof(route)}};

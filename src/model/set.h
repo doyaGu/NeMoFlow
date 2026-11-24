@@ -50,6 +50,10 @@ static inline uint64_t nmf_hash_pointer(const void *pointer)
     uintptr_t value = (uintptr_t)pointer;
     return nmf_hash_done(nmf_hash_bytes(NMF_HASH_SEED, &value, sizeof(value)));
 }
+static inline uint64_t nmf_hash_u32(uint32_t value)
+{
+    return nmf_hash_done(nmf_hash_bytes(NMF_HASH_SEED, &value, sizeof(value)));
+}
 static inline uint64_t nmf_hash_guid(nmf_guid_t guid)
 {
     return nmf_hash_done(

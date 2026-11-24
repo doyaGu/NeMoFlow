@@ -7,7 +7,6 @@
 #include "runtime/nmo_workspace.h"
 #include "session/nmo_serializer.h"
 #include "object/nmo_class_ids.h"
-#include "object/nmo_statesave_ids.h"
 #include "core/nmo_arena.h"
 #include <stdlib.h>
 #include <string.h>
@@ -163,138 +162,6 @@ static bool root_changed(const nmf_ledger_t *c, uint32_t id)
             return true;
     return false;
 }
-static bool exact(const nmo_array_t *a, size_t i, uint32_t id)
-{
-    if (i >= a->count)
-        return false;
-    const nmo_behavior_ref_t *v = (const nmo_behavior_ref_t *)a->data + i;
-    return v->ref.state == NMO_REF_RESOLVED && v->ref.id == id && !v->chunk;
-}
-static nmo_status_t map_lane(nmo_object_repository_t *base, nmo_object_repository_t *edited,
-                             const nmo_array_t *a, nmo_arena_t *arena, nmo_array_t *out)
-{
-    *out = *a;
-    out->data = nmo_arena_alloc(arena, (a->count ? a->count : 1) * sizeof(nmo_behavior_ref_t),
-                                _Alignof(nmo_behavior_ref_t));
-    if (!out->data)
-        return NMO_ERR_NOMEM;
-    for (size_t i = 0; i < a->count; ++i) {
-        nmo_behavior_ref_t *v = (nmo_behavior_ref_t *)out->data + i;
-        *v = ((nmo_behavior_ref_t *)a->data)[i];
-        if (v->ref.state == NMO_REF_RESOLVED) {
-            nmo_object_t *o = file(edited, nmf_file_id(base, v->ref.id));
-            if (!o)
-                return NMO_ERR_INVALID_STATE;
-            v->ref = nmo_ref_from_id(o->id);
-        }
-    }
-    return NMO_OK;
-}
-static nmo_status_t audit_origin(nmo_document_t *origin, nmo_document_t *edited,
-                                 const nmf_ledger_t *c, nmf_report_t *r)
-{
-    nmo_object_repository_t *br = nmo_document_get_repository(origin),
-                            *er = nmo_document_get_repository(edited);
-    size_t n = nmo_object_repository_get_count(br), active = 0, added = 0;
-    const nmf_plan_t *plans[NMF_REGION_LIMIT];
-    for (size_t i = 0; i < c->count; ++i)
-        if (c->items[i].active) {
-            plans[active++] = &c->items[i].plan;
-            added += nmf_structure_count(&c->items[i]);
-            if (!(c->items[i].structure ? nmf_structure_valid(er, &c->items[i].plan)
-                                        : nmf_new_bridge_valid(er, &c->items[i].plan)))
-                return fail(r, "new bridge differs from its role manifest");
-        }
-    if (nmo_object_repository_get_count(er) != n + added)
-        return fail(r, "unexpected batch object membership");
-    nmf_plan_t raw = {0};
-    NMO_RETURN_IF_ERROR(nmf_plan_preserved_chunks(origin, edited, &raw, r));
-    nmo_arena_t *arena = nmo_arena_create(NULL, 32768);
-    if (!arena)
-        return NMO_ERR_NOMEM;
-    nmo_object_id_t *order = calloc(n, sizeof(*order));
-    nmo_behavior_state_t *parents[NMF_REGION_LIMIT] = {0}, saved[NMF_REGION_LIMIT];
-    size_t parent_count = 0;
-    nmo_status_t status = order ? NMO_OK : NMO_ERR_NOMEM;
-    for (size_t i = 0; i < n && status == NMO_OK; ++i) {
-        nmo_object_t *old = nmo_object_repository_get_by_index(br, i), *o = file(er, old->file_id);
-        if (!o) {
-            status = fail(r, "missing original object");
-            break;
-        }
-        order[i] = o->id;
-        if (!root_changed(c, old->file_id))
-            continue;
-        nmo_behavior_state_t *a = old->state, *b = o->state;
-        nmo_array_t children = {0}, links = {0};
-        status = map_lane(br, er, &a->sub_behaviors, arena, &children);
-        if (status == NMO_OK)
-            status = map_lane(br, er, &a->sub_behavior_links, arena, &links);
-        if (status != NMO_OK)
-            break;
-        size_t owned = 0;
-        for (size_t j = 0; j < active; ++j)
-            if (plans[j]->root_file_id == old->file_id)
-                owned++;
-        if (b->sub_behaviors.count != children.count + owned ||
-            b->sub_behavior_links.count != links.count + owned || !b->has_save_flags ||
-            b->save_flags !=
-                (a->save_flags | CK_STATESAVE_BEHAVIORSUBBEHAV | CK_STATESAVE_BEHAVIORSUBLINKS)) {
-            status = fail(r, "unexpected parent array/save flags");
-            break;
-        }
-        for (size_t j = 0; j < children.count; ++j)
-            if (!exact(&b->sub_behaviors, j, nmo_behavior_ref_array_get_id(&children, j)))
-                status = fail(r, "outside child order changed");
-        size_t child = children.count, link = 0;
-        for (size_t j = 0; j < links.count; ++j) {
-            uint32_t id = nmo_behavior_ref_array_get_id(&links, j);
-            if (active_consumes(c, nmf_file_id(er, id), NULL))
-                continue;
-            if (!exact(&b->sub_behavior_links, link++, id))
-                status = fail(r, "outside link order changed");
-        }
-        for (size_t j = 0; j < active; ++j)
-            if (plans[j]->root_file_id == old->file_id) {
-                if (!exact(&b->sub_behaviors, child++, plans[j]->created[0]) ||
-                    !exact(&b->sub_behavior_links, link++, plans[j]->created[8]) ||
-                    !exact(&b->sub_behavior_links, link++, plans[j]->created[9]))
-                    status = fail(r, "new parent roles out of order");
-            }
-        if (status != NMO_OK)
-            break;
-        nmo_interface_data_t *layout = NULL;
-        status =
-            nmf_layout_audit_many(origin, edited, plans, active, old->file_id, arena, &layout, r);
-        if (status != NMO_OK)
-            break;
-        parents[parent_count] = b;
-        saved[parent_count++] = *b;
-        b->sub_behaviors = children;
-        b->sub_behavior_links = links;
-        b->save_flags = a->save_flags;
-        b->has_save_flags = a->has_save_flags;
-        if (layout) {
-            b->interface_data = layout;
-            b->interface_chunk = NULL;
-            b->interface_ids_are_runtime = true;
-        }
-    }
-    nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
-    if (status == NMO_OK)
-        status = nmf_snapshot_projection(origin, NULL, NULL, 0, &before);
-    if (status == NMO_OK)
-        status = nmf_snapshot_projection(edited, NULL, order, n, &after);
-    if (status == NMO_OK)
-        status = nmf_snapshot_compare(before, after, r);
-    for (size_t i = 0; i < parent_count; ++i)
-        *parents[i] = saved[i];
-    nmf_libnmo_snapshot_destroy(before);
-    nmf_libnmo_snapshot_destroy(after);
-    nmo_arena_destroy(arena);
-    free(order);
-    return status;
-}
 typedef struct batch_state {
     nmf_ledger_t *catalog;
     nmo_document_t *origin, *before;
@@ -340,7 +207,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
                                     : nmf_plan_apply(e, &s->catalog->items[i].plan, NULL));
             active++;
         }
-    NMO_RETURN_IF_ERROR(audit_origin(s->origin, doc, s->catalog, s->report));
+    NMO_RETURN_IF_ERROR(nmf_ledger_audit_origin(s->origin, doc, s->catalog, s->report));
     s->arena = nmo_arena_create(NULL, 32768);
     if (!s->arena)
         return NMO_ERR_NOMEM;

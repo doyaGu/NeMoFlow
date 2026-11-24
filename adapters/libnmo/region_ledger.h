@@ -49,6 +49,8 @@ nmo_status_t nmf_layout_audit_many(nmo_document_t *, nmo_document_t *, const nmf
 nmo_status_t nmf_ledger_outside(nmo_document_t *, nmo_document_t *, const nmo_id_remap_t *,
                                   const nmo_object_id_t *, size_t, const nmf_ledger_t *,
                                   nmf_report_t *);
+nmo_status_t nmf_ledger_audit_origin(nmo_document_t *, nmo_document_t *, const nmf_ledger_t *,
+                                      nmf_report_t *);
 nmo_status_t nmf_schedule_documents(nmo_workspace_t *, nmo_workspace_t *, const nmo_id_remap_t *,
                                      const nmf_ledger_t *, nmf_report_t *);
 void nmf_rules_hash_v2(char[65]);

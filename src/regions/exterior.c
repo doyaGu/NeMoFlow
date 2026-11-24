@@ -18,11 +18,6 @@ static bool same_id(const void *a, const void *b)
     return ((const selection_t *)a)->file_id == ((const selection_t *)b)->file_id;
 }
 
-static uint64_t hash_id(uint32_t id)
-{
-    return nmf_hash_done(nmf_hash_bytes(NMF_HASH_SEED, &id, sizeof(id)));
-}
-
 nmf_region_exterior_t *nmf_region_exterior_create(void)
 {
     nmf_region_exterior_t *exterior = calloc(1, sizeof(*exterior));
@@ -35,7 +30,7 @@ bool nmf_region_exterior_mark(nmf_region_exterior_t *exterior, uint32_t file_id,
                               nmf_exterior_record_t record)
 {
     const selection_t key = {file_id, record};
-    uint64_t hash = hash_id(file_id);
+    uint64_t hash = nmf_hash_u32(file_id);
     selection_t *item = (selection_t *)nmf_set_find(&exterior->selected, hash, &key);
     if (item) {
         if (record == NMF_EXTERIOR_EXCLUDE)
@@ -53,7 +48,7 @@ nmf_exterior_record_t nmf_region_exterior_record(const nmf_region_exterior_t *ex
                                                 uint32_t file_id)
 {
     const selection_t key = {.file_id = file_id};
-    const selection_t *item = nmf_set_find(&exterior->selected, hash_id(file_id), &key);
+    const selection_t *item = nmf_set_find(&exterior->selected, nmf_hash_u32(file_id), &key);
     return item ? item->record : NMF_EXTERIOR_KEEP;
 }
 
@@ -63,16 +58,4 @@ void nmf_region_exterior_destroy(nmf_region_exterior_t *exterior)
         nmf_arena_release(&exterior->arena);
         free(exterior);
     }
-}
-
-int nmf_region_exterior_verify(nmf_exterior_read_t read, void *user,
-                               nmf_snapshot_difference_t *difference)
-{
-    const nmf_snapshot_t *before = NULL, *after = NULL;
-    int status = read(user, false, &before);
-    if (!status)
-        status = read(user, true, &after);
-    if (!status)
-        *difference = nmf_compare_snapshots(before, after);
-    return status;
 }

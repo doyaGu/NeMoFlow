@@ -114,6 +114,7 @@ add_library(nmf_workflow STATIC
     src/artifacts/manifest.c
     src/regions/exterior.c
     src/regions/ledger.c
+    src/regions/origin.c
     src/verification/snapshot.c
 )
 add_library(nmf::workflow ALIAS nmf_workflow)

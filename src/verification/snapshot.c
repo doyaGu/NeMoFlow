@@ -68,7 +68,13 @@ nmf_snapshot_difference_t nmf_compare_snapshots(const nmf_snapshot_t *a,
                                                     const nmf_snapshot_t *b)
 {
     nmf_snapshot_difference_t result = {0};
-    if (!a || !b || a->count != b->count) {
+    if (!a || !b) {
+        result.count = 1;
+        return result;
+    }
+    result.expected_records = a->count;
+    result.observed_records = b->count;
+    if (a->count != b->count) {
         result.count = 1;
         return result;
     }
@@ -91,6 +97,18 @@ nmf_snapshot_difference_t nmf_compare_snapshots(const nmf_snapshot_t *a,
         }
     }
     return result;
+}
+
+int nmf_compare_snapshot_pair(nmf_snapshot_read_t read, void *user,
+                              nmf_snapshot_difference_t *difference)
+{
+    const nmf_snapshot_t *before = NULL, *after = NULL;
+    int status = read(user, false, &before);
+    if (!status)
+        status = read(user, true, &after);
+    if (!status)
+        *difference = nmf_compare_snapshots(before, after);
+    return status;
 }
 
 static int entry_identity(const void *left, const void *right)
