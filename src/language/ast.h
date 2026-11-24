@@ -340,6 +340,9 @@ struct nmf_ast_item {
             bool has_arguments;
             nmf_ast_items_t body; /* The exact structure, when given. */
             bool exact;
+            /* Interface of an extern block for host-independent pulse lookup.
+             * Not the node's body and not printed. */
+            const nmf_ast_items_t *declared_ports;
             /* The catalog's prototype of the node, set by whoever found it
              * in a cache of prototypes and good while that cache lives:
              * elaboration, for a native node, whose ports the owner of the

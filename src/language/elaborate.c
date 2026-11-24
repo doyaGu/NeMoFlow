@@ -1184,6 +1184,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         }
         node->as.node.type = (nmf_ast_type_name_t){host, 1};
         node->as.node.guid = block->info.guid;
+        if (!e->catalog && !v->as.node.exact)
+            node->as.node.declared_ports = &block->declaration->root->as.block.items;
     }
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.has_arguments = false;

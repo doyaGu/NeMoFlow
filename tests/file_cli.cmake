@@ -25,6 +25,39 @@ endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")
 
+# The checker and native lowering must assign the same boundary slots to a
+# host prototype's named ports and numeric indices, even when both are used.
+set(sibling_source [=[
+script S on none {
+    in Start; in Stop; in Go; in Extra; out Done;
+    lifecycle(start: Start, stop: Stop);
+    node relay: Nop;
+    graph back { in Take; out Then; connect Take -> Then; }
+    connect Go -> relay.in[0]; connect back.out[0] -> Done;
+    on ready(EVENT) { emit back.in[0]; emit back.in[SINK]; }
+}
+]=])
+foreach(form single any all)
+    if(form STREQUAL single)
+        set(event "relay.out[PORT]")
+    else()
+        set(event "${form}(relay.out[PORT], Extra)")
+    endif()
+    string(REPLACE "EVENT" "${event}" template "${sibling_source}")
+    string(REPLACE "PORT" "0" indexed "${template}")
+    string(REPLACE "SINK" "0" indexed "${indexed}")
+    string(REPLACE "PORT" "\"Out 0\"" named "${template}")
+    string(REPLACE "SINK" "\"Take\"" named "${named}")
+    foreach(style indexed named)
+        file(WRITE "${SCRATCH}/${style}.nmf" "${${style}}")
+        run_cli(compile --new "${SCRATCH}/${style}.nmf" -o "${SCRATCH}/${style}.nms")
+        file(SHA256 "${SCRATCH}/${style}.nms" ${style}_sha)
+    endforeach()
+    if(NOT indexed_sha STREQUAL named_sha)
+        message(FATAL_ERROR "Named and indexed ${form} events produced different graphs")
+    endif()
+endforeach()
+
 set(unsupported "${SCRATCH}/unsupported.nmf")
 file(WRITE "${unsupported}" [=[
 script WallWitness on none {

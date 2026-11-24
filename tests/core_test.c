@@ -244,6 +244,19 @@ static void behaves_beside_structure(void)
                                 "}\n";
     char *one = trace_of(beside, 0, "back.in[0]", "Back");
     char *two = trace_of(apart, 0, "Back", "Back");
+    const char named[] =
+        "import Logics as Logic;\n"
+        "script S on none {\n"
+        " in Start; in Stop; in Go; out Done; lifecycle(start: Start, stop: Stop);\n"
+        " reg lit: bool = false;\n"
+        " node relay: Logic.Nop; node back: Nop { in \"In 0\"; out \"Out 0\"; }\n"
+        " connect Go -> relay.in[0]; connect back.out[0] -> Done;\n"
+        " on toggled(relay.out[\"Out 0\"]) { lit = !lit; emit back.in[\"In 0\"]; }\n"
+        " on stopped(lifecycle.stop) { emit Done; }\n"
+        "}\n";
+    char *three = trace_of(named, 0, "back.in[0]", "Back");
+    REQUIRE(!strcmp(one, three));
+    free(three);
     if (strcmp(one, two))
         fprintf(stderr, "beside:\n%s\napart:\n%s\n", one, two);
     REQUIRE(!strcmp(one, two) && strstr(one, "emit Back") && strstr(one, "write lit = true"));
@@ -473,6 +486,42 @@ static void checks_overlay_selectors(void)
             NMF_INVALID_SOURCE, "References to parameter are not supported");
 }
 
+static void checks_event_pulses(void)
+{
+#define HEAD "script S on none { in Start; in Stop; in A; out Done; " \
+             "lifecycle(start: Start, stop: Stop); " \
+             "graph peer { in In; out Other; pout Data: int; out Ready; } "
+    rejects(HEAD "on left(peer.out[\"Ready\"]) {} on right(peer.out[1]) {} }",
+            NMF_INVALID_SOURCE, "Another handler already takes the event");
+    rejects(HEAD "fsm F(initial: Active) { state Active { on left(peer.out[\"Ready\"]) {} "
+                 "on right(peer.out[1]) {} } } }",
+            NMF_INVALID_SOURCE, "not handled by another handler");
+    rejects(HEAD "on both(any(peer.out[1], peer.out[\"Ready\"])) {} }",
+            NMF_INVALID_SOURCE, "any takes distinct input pulses");
+    rejects(HEAD "on both(all(peer.out[\"Ready\"], peer.out[1])) {} }",
+            NMF_INVALID_SOURCE, "all takes distinct input pulses");
+    rejects(HEAD "on bad(peer.out[\"Data\"]) {} }",
+            NMF_INVALID_SOURCE, "no output pulse named 'Data'");
+    rejects(HEAD "on bad(A) { emit peer.in[\"Missing\"]; } }",
+            NMF_INVALID_SOURCE, "no input pulse named 'Missing'");
+    rejects(HEAD "node duplicate: Nop { in Take; out Ready; out Ready; } "
+                 "on bad(duplicate.out[\"Ready\"]) {} }",
+            NMF_INVALID_SOURCE, "Pulse name 'Ready' is ambiguous");
+    rejects(HEAD "in message; on bad(message) {} }",
+            NMF_INVALID_SOURCE, "'message' is an event keyword here; rename");
+    rejects(HEAD "in fall; fsm F(initial: Active) { state Active { on bad(fall) {} } } }",
+            NMF_INVALID_SOURCE, "'fall' is an event keyword here; rename");
+    rejects(HEAD "in rise; on bad(any(A, rise)) {} }",
+            NMF_INVALID_SOURCE, "'rise' is an event keyword here; rename");
+    const char good[] = HEAD "in message; graph sibling { out frame; } "
+                              "on heard(message(\"Ping\")) {} on arrival(sibling.out[\"frame\"]) {} }";
+#undef HEAD
+    const nmf_source_t source = SOURCE("event-names.nmf", good);
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    nmf_program_destroy(program);
+}
+
 static void expands_contextual_names(void)
 {
     const char text[] =
@@ -501,6 +550,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "expansion")) {
         expands_imported_templates();
         behaves_beside_structure();
+        checks_event_pulses();
         checks_overlay_selectors();
         expands_contextual_names();
     }

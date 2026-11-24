@@ -50,7 +50,7 @@ typedef struct checker {
     nmf_behavior_t *b;
     nmf_ast_items_t items; /* The behavior's graph. */
     VECTOR(nmf_pulse_t) inputs, outputs;
-    VECTOR(nmf_text_t) siblings; /* The structure beside the behavior: nodes and graphs. */
+    VECTOR(const nmf_ast_item_t *) siblings; /* The structure beside the behavior. */
     VECTOR(nmf_parameter_t) parameters;
     VECTOR(nmf_register_t) registers;
     VECTOR(nmf_text_t) slots; /* The graph's data slots the behavior does not read. */
@@ -411,12 +411,14 @@ static int find_pulse(const nmf_pulse_t *items, size_t count, nmf_text_t name)
             return (int)i;
     return -1;
 }
-static bool is_sibling(const checker_t *c, nmf_text_t name)
+static const nmf_ast_item_t *sibling_named(const checker_t *c, nmf_text_t name)
 {
-    for (size_t i = 0; i < c->siblings.count; i++)
-        if (nmf_text_equal(c->siblings.items[i], name))
-            return true;
-    return false;
+    for (size_t i = 0; i < c->siblings.count; i++) {
+        const nmf_ast_item_t *item = c->siblings.items[i];
+        if (nmf_text_equal(nmf_ast_item_name(item)->text, name))
+            return item;
+    }
+    return NULL;
 }
 /* n.out[k] or n.in[k] as elaboration leaves it: a name and one port. */
 static const nmf_ast_postfix_t *port_of(const nmf_ast_expr_t *e)
@@ -473,7 +475,7 @@ static bool declared(const checker_t *c, nmf_text_t name)
         find_pulse(c->inputs.items, c->inputs.count, name) >= 0 ||
         find_pulse(c->outputs.items, c->outputs.count, name) >= 0 || find_instance(c, name) >= 0)
         return true;
-    if (is_sibling(c, name))
+    if (sibling_named(c, name))
         return true;
     for (size_t i = 0; i < c->entities.count; i++)
         if (nmf_text_equal(c->entities.items[i].name, name))
@@ -1349,21 +1351,63 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
 
 /* ---- Events ------------------------------------------------------------ */
 
-/* A pulse port of a node beside the behavior, written n.out[k] for an event
- * and n.in[k] for an emit: its place among the inputs or the outputs, added
- * where it is first written; -1 after a diagnostic. */
+/* Named pulse slots are numbered within their direction, excluding data slots. */
+static int named_sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port_kind_t lane,
+                              nmf_text_t name, nmf_span_t span)
+{
+    const nmf_ast_items_t *ports = NULL;
+    if (item->kind == NMF_ITEM_GRAPH)
+        ports = &item->as.graph.items;
+    else if (item->kind == NMF_ITEM_NODE)
+        ports = item->as.node.exact ? &item->as.node.body : item->as.node.declared_ports;
+    if (!ports) {
+        fail(c, span, "Cannot resolve a named pulse of '%s' without a port declaration",
+             nmf_ast_item_name(item)->text.data);
+        return -1;
+    }
+    int slot = -1, ordinal = 0;
+    for (size_t i = 0; i < ports->count; i++) {
+        const nmf_ast_item_t *p = ports->data[i];
+        if (p->kind != NMF_ITEM_PORT || !p->as.port.pulse || p->as.port.lane != lane)
+            continue;
+        if (nmf_text_equal(p->as.port.name.text, name)) {
+            if (slot >= 0) {
+                fail(c, span, "Pulse name '%s' is ambiguous on '%s'; use a numeric index",
+                     name.data, nmf_ast_item_name(item)->text.data);
+                return -1;
+            }
+            slot = ordinal;
+        }
+        ordinal++;
+    }
+    if (slot < 0)
+        fail(c, span, "'%s' has no %s pulse named '%s'", nmf_ast_item_name(item)->text.data,
+             lane == NMF_PORT_OUT ? "output" : "input", name.data);
+    return slot;
+}
+
+/* Normalize a sibling pulse to (node, direction, slot) before adding it
+ * to the behavior boundary, in order of first use. */
 static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
 {
     const nmf_ast_postfix_t *port = port_of(e);
+    const nmf_ast_item_t *item = sibling_named(c, e->as.path.name.text);
     const char *lane = input ? "out" : "in";
     int32_t slot = -1;
-    if (!port || !is_sibling(c, e->as.path.name.text) ||
-        !nmf_text_is(port->as.port.lane.text, lane) ||
-        literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0) {
+    nmf_text_t selected;
+    if (!port || !item || !nmf_text_is(port->as.port.lane.text, lane) ||
+        (!exact_string(port->as.port.index, &selected) &&
+         (literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0))) {
         fail(c, e->span,
              input ? "A handler waits on an output pulse of a node beside it, written n.out[k]"
                    : "emit sends to an input pulse of a node beside it, written n.in[k]");
         return -1;
+    }
+    if (slot < 0) {
+        slot = named_sibling_slot(c, item, input ? NMF_PORT_OUT : NMF_PORT_IN, selected,
+                                  port->as.port.index->span);
+        if (slot < 0)
+            return -1;
     }
     nmf_text_t node = e->as.path.name.text;
     const nmf_pulse_t *pulses = input ? c->inputs.items : c->outputs.items;
@@ -1391,11 +1435,29 @@ static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
         PUSH(c, c->outputs, pulse);
     return c->failed ? -1 : (int)count;
 }
+/* A bare event word never falls back to an input of the same name. A
+ * qualified sibling selector has no such ambiguity. */
+static int event_input(checker_t *c, const nmf_ast_expr_t *e)
+{
+    nmf_text_t name = e->as.path.name.text;
+    int input = find_pulse(c->inputs.items, c->inputs.count, name);
+    if (input < 0)
+        return -1;
+    if (nmf_text_is(name, "frame"))
+        fail(c, e->span, "frame is the per-frame event here; rename the input pulse");
+    else if (nmf_text_is(name, "any") || nmf_text_is(name, "all") ||
+             nmf_text_is(name, "message") || nmf_text_is(name, "rise") ||
+             nmf_text_is(name, "fall") || nmf_text_is(name, "change") ||
+             nmf_text_is(name, "lifecycle"))
+        fail(c, e->span, "'%s' is an event keyword here; rename the input pulse", name.data);
+    return c->failed ? -1 : input;
+}
+
 /* An input pulse: a port of the graph by name, or a sibling's output. */
 static int input_pulse(checker_t *c, const nmf_ast_expr_t *e)
 {
     if (bare(e))
-        return find_pulse(c->inputs.items, c->inputs.count, e->as.path.name.text);
+        return event_input(c, e);
     return port_of(e) ? sibling_pulse(c, e, true) : -1;
 }
 
@@ -1497,13 +1559,10 @@ static bool object_selector(const nmf_ast_expr_t *e)
 static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_t *out)
 {
     if (bare(event)) {
-        int input = find_pulse(c->inputs.items, c->inputs.count, event->as.path.name.text);
-        /* In an event, frame is always the per-frame event. */
+        int input = event_input(c, event);
+        if (c->failed)
+            return true;
         if (frame_event(event)) {
-            if (input >= 0) {
-                fail(c, event->span, "frame is the per-frame event here; rename the input pulse");
-                return true;
-            }
             out->trigger = NMF_TRIGGER_FRAME;
             return true;
         }
@@ -1673,8 +1732,7 @@ static void check_state(checker_t *c, unsigned owner)
         if (composite_event(event))
             composite(c, &reaction, event);
         else if (frame_event(event)) {
-            if (find_pulse(c->inputs.items, c->inputs.count, event->as.path.name.text) >= 0)
-                fail(c, event->span, "frame is the per-frame event here; rename the input pulse");
+            (void)event_input(c, event);
             if (has_frame)
                 fail(c, event->span, "A state has at most one frame handler");
             has_frame = true;
@@ -1700,7 +1758,7 @@ static void sibling(checker_t *c, const nmf_ast_item_t *v)
         fail(c, name->span, "'%s' is already declared", name->text.data);
         return;
     }
-    PUSH(c, c->siblings, name->text);
+    PUSH(c, c->siblings, v);
 }
 
 
@@ -1919,7 +1977,7 @@ static void connection(checker_t *c, const nmf_ast_item_t *v)
     const nmf_ast_postfix_t *port = port_of(to);
     if (bare(from) && find_register(c, from->as.path.name.text) >= 0 &&
         !(port && nmf_text_is(port->as.port.lane.text, "pin") &&
-          is_sibling(c, to->as.path.name.text)))
+          sibling_named(c, to->as.path.name.text)))
         fail(c, to ? to->span : v->span,
              "Register '%s' feeds a parameter of a node beside the behavior, written n.pin[k]",
              from->as.path.name.text.data);
