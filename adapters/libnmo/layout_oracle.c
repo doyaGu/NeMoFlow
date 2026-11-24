@@ -3,6 +3,7 @@
  * compares that projection with base, including all unrelated layout bodies,
  * comments, graph IOs, parameter mappings, snapshots and extra data. */
 #include "structure.h"
+#include "../../src/regions/layout.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_interface_edit.h"
 #include "core/nmo_arena.h"
@@ -165,9 +166,50 @@ mismatch:
         "E_FLOW_LAYOUT_ORACLE: route split or new bridge layout differs from the allowed delta");
 }
 
-/* Verify every authorized insertion against the original root, without using
- * the mutator. Route list order is original order; subtrees append in birth
- * order even when the source declarations were reordered. */
+static nmf_layout_route_t read_route(const void *data, size_t index)
+{
+    const nmo_interface_data_t *layout = data;
+    const nmo_interface_link_t *link = &layout->script.body.links[index];
+    return (nmf_layout_route_t){
+        .id = link->link_id,
+        .type = link->type,
+        .highlight = link->highlight,
+        .start = {link->start.id, link->start.index, link->start.type},
+        .end = {link->end.id, link->end.index, link->end.type},
+        .points = link->points,
+        .point_count = link->point_count,
+    };
+}
+
+static bool read_position(const void *data, nmf_object_t object, nmf_layout_position_t *position)
+{
+    const nmo_interface_behavior_t *sub =
+        nmo_interface_find_sub((nmo_interface_data_t *)data, (nmo_object_id_t)object);
+    if (!sub)
+        return false;
+    *position = (nmf_layout_position_t){sub->h_pos, sub->v_pos};
+    return true;
+}
+
+typedef struct subtree_audit {
+    nmo_arena_t *arena;
+    const nmo_interface_data_t *base, *edited;
+    const nmf_plan_t *const *plans;
+} subtree_audit_t;
+
+static bool subtree_matches(void *user, size_t insertion, size_t first, size_t count,
+                            nmf_layout_position_t position)
+{
+    const subtree_audit_t *audit = user;
+    const nmf_plan_t *plan = audit->plans[insertion];
+    const nmo_interface_behavior_t *actual = audit->edited->subs + first;
+    nmo_status_t status = plan->structure
+        ? nmf_structure_layout_audit(audit->arena, audit->base, actual, count, plan,
+                                     position.x, position.y)
+        : new_subs(audit->arena, audit->base, actual, plan, position.x, position.y);
+    return status == NMO_OK;
+}
+
 nmo_status_t nmf_layout_audit_many(nmo_document_t *base, nmo_document_t *edited,
                                     const nmf_plan_t *const *plans, size_t count, uint32_t root_id,
                                     nmo_arena_t *arena, nmo_interface_data_t **restored,
@@ -181,90 +223,61 @@ nmo_status_t nmf_layout_audit_many(nmo_document_t *base, nmo_document_t *edited,
     if (!bo || !eo)
         return NMO_ERR_INVALID_STATE;
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(br));
-    const nmo_behavior_state_t *bs = bo->state, *es = eo->state;
-    size_t routed = 0, added_subs = 0;
-    for (size_t i = 0; i < count; ++i)
-        if (plans[i]->root_file_id == root_id && plans[i]->routed_layout) {
-            routed++;
-            added_subs += nmf_structure_layout_count(plans[i]);
-        }
-    if (!routed)
-        return NMO_OK;
-    nmo_interface_data_t *b = NULL, *a = NULL;
-    NMO_RETURN_IF_ERROR(nmf_layout_copy_runtime(base, bs, arena, &b));
-    oracle_ids_t ids = {br, er, false};
-    nmo_interface_data_map_ids(b, paired_id, &ids);
-    NMO_RETURN_IF_ERROR(nmf_layout_copy_runtime(edited, es, arena, &a));
-    if (ids.failed || !a || !b || a->sub_count != b->sub_count + added_subs ||
-        a->script.body.link_count != b->script.body.link_count + routed)
-        goto mismatch_many;
-    size_t ordinal = 0;
-    for (size_t p = 0; p < count; ++p) {
-        const nmf_plan_t *plan = plans[p];
+
+    const nmf_plan_t *routed_plans[NMF_REGION_LIMIT];
+    nmf_layout_insertion_t insertions[NMF_REGION_LIMIT];
+    size_t routed = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_plan_t *plan = plans[i];
         if (plan->root_file_id != root_id || !plan->routed_layout)
             continue;
-        const nmo_interface_link_t *old = NULL;
-        for (size_t i = 0; i < b->script.body.link_count; ++i)
-            if (b->script.body.links[i].link_id == plan->removed) {
-                if (old)
-                    goto mismatch_many;
-                old = &b->script.body.links[i];
-            }
-        if (!old)
-            goto mismatch_many;
-        nmo_interface_behavior_t *source = nmo_interface_find_sub(b, old->start.id),
-                                 *target = nmo_interface_find_sub(b, old->end.id);
-        if (!source || !target)
-            goto mismatch_many;
-        size_t mid = old->point_count / 2;
-        float x = old->point_count ? old->points[mid * 2] : source->h_pos / 2 + target->h_pos / 2;
-        float y =
-            old->point_count ? old->points[mid * 2 + 1] : source->v_pos / 2 + target->v_pos / 2;
-        size_t span = nmf_structure_layout_count(plan);
-        nmo_status_t shape = plan->structure
-                                 ? nmf_structure_layout_audit(
-                                       arena, b, a->subs + b->sub_count + ordinal, span, plan, x, y)
-                                 : new_subs(arena, b, a->subs + b->sub_count + ordinal, plan, x, y);
-        ordinal += span;
-        if (shape != NMO_OK)
-            goto mismatch_many;
+        if (routed == NMF_REGION_LIMIT)
+            goto mismatch;
+        routed_plans[routed] = plan;
+        insertions[routed++] = (nmf_layout_insertion_t){
+            .removed = plan->removed,
+            .incoming = plan->created[8],
+            .outgoing = plan->created[9],
+            .input = {plan->created[0], 0, NMO_INTERFACE_ENDPOINT_BIN},
+            .output = {plan->created[0], 0, NMO_INTERFACE_ENDPOINT_BOUT},
+            .subtrees = nmf_structure_layout_count(plan),
+        };
     }
-    size_t j = 0;
-    for (size_t i = 0; i < b->script.body.link_count; ++i) {
-        const nmo_interface_link_t *old = &b->script.body.links[i];
-        const nmf_plan_t *p = NULL;
-        for (size_t k = 0; k < count; ++k)
-            if (plans[k]->root_file_id == root_id && plans[k]->routed_layout &&
-                plans[k]->removed == old->link_id)
-                p = plans[k];
-        if (!p) {
-            a->script.body.links[i] = a->script.body.links[j++];
-            continue;
-        }
-        const nmo_interface_link_t *in = &a->script.body.links[j], *out = in + 1;
-        nmo_interface_endpoint_t bin = {p->created[0], 0, NMO_INTERFACE_ENDPOINT_BIN},
-                                 bout = {p->created[0], 0, NMO_INTERFACE_ENDPOINT_BOUT};
-        size_t mid = old->point_count / 2, left = old->point_count ? mid + 1 : 0,
-               right = old->point_count ? old->point_count - mid : 0;
-        if (in->link_id != p->created[8] || out->link_id != p->created[9] ||
-            in->type != old->type || out->type != old->type || in->highlight != old->highlight ||
-            out->highlight != old->highlight || !ep(&in->start, &old->start) ||
-            !ep(&in->end, &bin) || !ep(&out->start, &bout) || !ep(&out->end, &old->end) ||
-            in->point_count != left || out->point_count != right ||
-            (left && (!in->points || memcmp(in->points, old->points, left * 2 * sizeof(float)))) ||
-            (right && (!out->points ||
-                       memcmp(out->points, old->points + mid * 2, right * 2 * sizeof(float)))))
-            goto mismatch_many;
-        a->script.body.links[i] = *old;
-        j += 2;
-    }
-    if (j != a->script.body.link_count)
-        goto mismatch_many;
-    a->script.body.link_count = b->script.body.link_count;
-    a->sub_count = b->sub_count;
+    if (!routed)
+        return NMO_OK;
+
+    nmo_interface_data_t *b = NULL, *a = NULL;
+    NMO_RETURN_IF_ERROR(nmf_layout_copy_runtime(base, bo->state, arena, &b));
+    oracle_ids_t ids = {br, er, false};
+    nmo_interface_data_map_ids(b, paired_id, &ids);
+    NMO_RETURN_IF_ERROR(nmf_layout_copy_runtime(edited, eo->state, arena, &a));
+    if (ids.failed || !a || !b)
+        goto mismatch;
+
+    const nmf_layout_view_t before = {b, b->script.body.link_count, b->sub_count};
+    const nmf_layout_view_t after = {a, a->script.body.link_count, a->sub_count};
+    if (before.routes > SIZE_MAX / sizeof(size_t))
+        return NMO_ERR_NOMEM;
+    size_t *projection = before.routes
+        ? nmo_arena_alloc(arena, before.routes * sizeof(*projection), _Alignof(size_t)) : NULL;
+    if (before.routes && !projection)
+        return NMO_ERR_NOMEM;
+    subtree_audit_t audit = {arena, b, a, routed_plans};
+    const nmf_layout_reader_t reader = {read_route, read_position, subtree_matches, &audit};
+    nmf_status_t status = nmf_region_layout_audit(before, after, insertions, routed, &reader, projection);
+    if (status == NMF_OUT_OF_MEMORY)
+        return NMO_ERR_NOMEM;
+    if (status != NMF_OK)
+        goto mismatch;
+
+    for (size_t i = 0; i < before.routes; ++i)
+        a->script.body.links[i] = projection[i] == SIZE_MAX ? b->script.body.links[i]
+                                                            : a->script.body.links[projection[i]];
+    a->script.body.link_count = before.routes;
+    a->sub_count = before.subtrees;
     *restored = a;
     return NMO_OK;
-mismatch_many:
+mismatch:
     return nmf_error(r, NMO_ERR_INVALID_STATE,
                       "E_FLOW_LAYOUT_ORACLE: multi-region route/subtree differs from its manifest");
 }

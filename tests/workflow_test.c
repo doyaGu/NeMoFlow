@@ -1,5 +1,6 @@
 #include "nmf/workflow.h"
 #include "../src/regions/exterior.h"
+#include "../src/regions/layout.h"
 #include "../src/regions/origin.h"
 #include "../src/verification/snapshot.h"
 
@@ -139,10 +140,81 @@ static int verify_origin(void)
     return EXIT_SUCCESS;
 }
 
+static nmf_layout_route_t layout_route_at(const void *routes, size_t index)
+{
+    return ((const nmf_layout_route_t *)routes)[index];
+}
+
+static bool layout_position(const void *routes, nmf_object_t id, nmf_layout_position_t *position)
+{
+    (void)routes;
+    if (id < 1 || id > 4)
+        return false;
+    *position = (nmf_layout_position_t){2.f * (float)id, 4.f * (float)id};
+    return true;
+}
+
+static bool layout_subtree(void *user, size_t insertion, size_t first, size_t count,
+                           nmf_layout_position_t position)
+{
+    bool *accept = user;
+    if (!*accept)
+        return false;
+    /* The second route is inserted first in ledger order. */
+    if (insertion == 0)
+        return first == 4 && count == 1 && position.x == 7.f && position.y == 14.f;
+    return insertion == 1 && first == 5 && count == 2 && position.x == 0.f && position.y == 4.f;
+}
+
+static int verify_layout(void)
+{
+    const float bends[] = {1.f, 2.f, -0.f, 4.f, 5.f, 6.f};
+    nmf_layout_route_t original[] = {
+        {.id = 10, .type = 1, .highlight = true, .start = {1, 7, 12}, .end = {2, 8, 13},
+         .points = bends, .point_count = 3},
+        {.id = 11},
+        {.id = 12, .type = 1, .start = {3, 1, 12}, .end = {4, 2, 13}},
+    };
+    const nmf_layout_insertion_t edits[] = {
+        {12, 121, 122, {32, 0, 12}, {32, 0, 13}, 1},
+        {10, 101, 102, {30, 0, 12}, {30, 0, 13}, 2},
+    };
+    nmf_layout_route_t edited[] = {
+        {.id = 101, .type = 1, .highlight = true, .start = original[0].start,
+         .end = edits[1].input, .points = bends, .point_count = 2},
+        {.id = 102, .type = 1, .highlight = true, .start = edits[1].output,
+         .end = original[0].end, .points = bends + 2, .point_count = 2},
+        {.id = 19},
+        {.id = 121, .type = 1, .start = original[2].start, .end = edits[0].input},
+        {.id = 122, .type = 1, .start = edits[0].output, .end = original[2].end},
+    };
+    const nmf_layout_view_t before = {original, 3, 4}, after = {edited, 5, 7};
+    bool accept = true;
+    const nmf_layout_reader_t reader = {layout_route_at, layout_position, layout_subtree, &accept};
+    size_t projection[3];
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_OK);
+    CHECK(projection[0] == SIZE_MAX && projection[1] == 2 && projection[2] == SIZE_MAX);
+
+    const float changed_bends[] = {0.f, 4.f, 5.f, 6.f};
+    edited[1].points = changed_bends;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    edited[1].points = bends + 2;
+    edited[1].start.index++;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    edited[1].start.index--;
+    original[1].id = 10;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    original[1].id = 11;
+    accept = false;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     CHECK(verify_exterior() == EXIT_SUCCESS);
     CHECK(verify_origin() == EXIT_SUCCESS);
+    CHECK(verify_layout() == EXIT_SUCCESS);
     char route[] = "route:320,480";
     nmf_snapshot_record_t records[] = {{0, "script", 6}, {14, route, sizeof(route)},
                                        {15, route, sizeof(route)}};
