@@ -1,8 +1,0 @@
-[parse]
-status=3 line=1 column=15 detail=E_FLOW_SYNTAX 1:15: Expected an attribute name but found ']'
-[format]
-status=3 line=1 column=15 detail=E_FLOW_SYNTAX 1:15: Expected an attribute name but found ']'
-[analyze]
-status=3 line=1 column=15 detail=E_FLOW_SYNTAX 1:15: Expected an attribute name but found ']'
-[damage]
-cases=72 diagnostics sha256=4111de3d2e14453763b74bfb235add94fa4a751da8cfb21ad48982ad2db44caa size=6978

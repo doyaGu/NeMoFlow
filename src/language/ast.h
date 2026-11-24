@@ -483,12 +483,22 @@ typedef enum nmf_root_kind {
     NMF_ROOT_OPERATION     /* extern operation */
 } nmf_root_kind_t;
 
+/* The punctuation between two attribute groups, for comment projection
+ * when the canonical printer joins them. */
+typedef struct nmf_ast_attribute_join {
+    size_t index; /* First attribute in the next group. */
+    size_t close, at, open; /* Source offsets of ], @ and [. */
+    bool comma; /* The preceding group already had a trailing comma. */
+    struct nmf_ast_attribute_join *next;
+} nmf_ast_attribute_join_t;
+
 typedef struct nmf_ast_root {
     nmf_root_kind_t kind;
     nmf_span_t span;
     const nmf_source_t *origin; /* As for an item. */
     nmf_ast_attribute_t *attributes;
     size_t attribute_count;
+    nmf_ast_attribute_join_t *attribute_joins;
     nmf_ast_name_t name;
     union {
         struct {

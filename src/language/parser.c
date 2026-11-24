@@ -1279,21 +1279,23 @@ static bool attributes_on_item(const parser_t *p, nmf_span_t *span)
 {
     nmf_lexer_t ahead = p->lex;
     span->begin = ahead.span.begin;
-    nmf_lexer_next(&ahead);
-    if (ahead.kind != '[')
-        return false;
-    size_t depth = 1;
     do {
         nmf_lexer_next(&ahead);
-        if (ahead.error || ahead.kind == NMF_TOKEN_END)
+        if (ahead.kind != '[')
             return false;
-        if (ahead.kind == '[')
-            depth++;
-        else if (ahead.kind == ']')
-            depth--;
-    } while (depth);
-    span->end = ahead.span.end;
-    nmf_lexer_next(&ahead);
+        size_t depth = 1;
+        do {
+            nmf_lexer_next(&ahead);
+            if (ahead.error || ahead.kind == NMF_TOKEN_END)
+                return false;
+            if (ahead.kind == '[')
+                depth++;
+            else if (ahead.kind == ']')
+                depth--;
+        } while (depth);
+        span->end = ahead.span.end;
+        nmf_lexer_next(&ahead);
+    } while (ahead.kind == '@');
     if (nmf_lexer_is(&ahead, "extern")) {
         nmf_lexer_next(&ahead);
         if (nmf_lexer_is(&ahead, "type") || nmf_lexer_is(&ahead, "operation"))
@@ -1564,51 +1566,70 @@ static int known_attribute(nmf_text_t name)
     return -1;
 }
 
-/* @[file_id: 7, base_sha256: "..."] before a declaration. */
+/* Attribute groups before a declaration are one ordered set of keys. */
 static bool attributes(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
         nmf_ast_attribute_t *items;
         size_t count, capacity;
     } list = {0};
-    if (!need(p, '['))
-        return false;
-    while (!p->failed) {
-        nmf_ast_attribute_t a = {0};
-        root->attributes = list.items;
-        root->attribute_count = list.count;
-        if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-            fail_found(p, "Expected an attribute name but found %s");
-            break;
+    bool seen[sizeof(known_attributes) / sizeof(*known_attributes)] = {0};
+    nmf_ast_attribute_join_t **next = &root->attribute_joins;
+    bool comma = false;
+    size_t close = 0;
+    while (!p->failed && p->lex.kind == '@') {
+        size_t at = p->lex.span.begin;
+        advance(p);
+        size_t open = p->lex.span.begin;
+        if (!need(p, '['))
+            return false;
+        if (list.count) {
+            nmf_ast_attribute_join_t *join = allocate(p, sizeof(*join));
+            if (!join)
+                return false;
+            *join = (nmf_ast_attribute_join_t){.index = list.count, .close = close, .at = at,
+                                               .open = open, .comma = comma};
+            *next = join;
+            next = &join->next;
         }
-        a.name = word_name(p);
-        if (!a.name.text.data)
-            break;
-        int known = known_attribute(a.name.text);
-        if (known < 0) {
-            fail_at(p, a.name.span, "Unknown attribute '%s'", a.name.text.data);
-            break;
-        }
-        if (attribute(root, a.name.text.data)) {
-            fail_at(p, a.name.span, "Duplicate attribute '%s'", a.name.text.data);
-            break;
-        }
-        if (!p->failed && p->lex.kind == '=') {
-            fail(p, "Attributes are written '@[key: value]'");
-            break;
-        }
-        if (!need(p, ':'))
-            break;
-        a.value = known_attributes[known].type ? type_value(p) : value(p, 0);
-        if (!a.value)
-            break;
-        PUSH(p, list, a);
-        if (!take(p, ','))
-            break;
+        do {
+            nmf_ast_attribute_t a = {0};
+            if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
+                fail_found(p, "Expected an attribute name but found %s");
+                return false;
+            }
+            a.name = word_name(p);
+            if (!a.name.text.data)
+                return false;
+            int known = known_attribute(a.name.text);
+            if (known < 0) {
+                fail_at(p, a.name.span, "Unknown attribute '%s'", a.name.text.data);
+                return false;
+            }
+            if (seen[known]) {
+                fail_at(p, a.name.span, "Duplicate attribute '%s'", a.name.text.data);
+                return false;
+            }
+            seen[known] = true;
+            if (!p->failed && p->lex.kind == '=') {
+                fail(p, "Attributes are written '@[key: value]'");
+                return false;
+            }
+            if (!need(p, ':'))
+                return false;
+            a.value = known_attributes[known].type ? type_value(p) : value(p, 0);
+            if (!a.value)
+                return false;
+            PUSH(p, list, a);
+            comma = take(p, ',');
+        } while (comma && p->lex.kind != ']');
+        close = p->lex.span.begin;
+        if (!need(p, ']'))
+            return false;
     }
     root->attributes = list.items;
     root->attribute_count = list.count;
-    return need(p, ']');
+    return !p->failed;
 }
 
 static void constant(parser_t *p, nmf_ast_root_t *root)
@@ -1920,7 +1941,7 @@ static bool operation_declaration(parser_t *p, nmf_ast_root_t *root)
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
 {
     size_t start = p->lex.span.begin;
-    if (take(p, '@') && !attributes(p, out))
+    if (!attributes(p, out))
         return false;
     bool external = word(p, "extern"), ok;
     if (external && word(p, "type"))
@@ -1943,7 +1964,7 @@ static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth
 static bool root(parser_t *p, nmf_ast_root_t *out)
 {
     size_t start = p->lex.span.begin;
-    bool annotated = take(p, '@');
+    bool annotated = p->lex.kind == '@';
     if (annotated && !attributes(p, out))
         return false;
     if (word(p, "extern")) {

@@ -285,6 +285,31 @@ static void item_attributes(void)
     REQUIRE(d.path && !strcmp(d.path, source.path));
     REQUIRE(d.line == 2 && d.column == 2 && d.end_line == 2 && d.end_column == 16);
     nmf_diagnostic_release(&d);
+
+    const char *bad[] = {
+        "@[guid: guid\"4E4D4601-00000001\", version: 1, version: 2] extern block X {}",
+        "@[guid: guid\"4E4D4601-00000001\"] @[version: 1] @[version: 2] extern block X {}",
+        "script S on none { @[guid: guid\"4E4D4601-00000001\"] @[size: 4]\n"
+        " @[size: 8] extern type X; }",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        const char *key = i == 2 ? "size" : "version";
+        source.text = bad[i];
+        source.size = strlen(bad[i]);
+        REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
+        REQUIRE(d.detail && strstr(d.detail, "Duplicate attribute") && strstr(d.detail, key));
+        if (i == 2)
+            REQUIRE(d.line == 2 && d.column == 4 && d.end_line == 2 && d.end_column == 8);
+        nmf_diagnostic_release(&d);
+    }
+    const char *unsupported = "script S on none { @[guid: guid\"4E4D4601-00000001\"]\n"
+                              " @[priority: 2] node n: Nop; }";
+    source.text = unsupported;
+    source.size = strlen(unsupported);
+    REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
+    REQUIRE(d.detail && strstr(d.detail, "Attributes on items are not supported"));
+    REQUIRE(d.end_line == 2 && d.end_column == 16);
+    nmf_diagnostic_release(&d);
 }
 
 static void locale_independent(void)
@@ -444,6 +469,52 @@ static void comments_on_rewritten_syntax(void)
     nmf_free(twice);
 }
 
+static void formats_attribute_groups(void)
+{
+    const char source[] =
+        "@[guid: guid\"4E4D4601-00000001\" /* before close */ ]\n"
+        "// between groups\r\n"
+        "@ /* before open */ [/* before key */ version: 3 /* before comma */,\n"
+        " /* after comma */] @[editor: [\"A\", \"B\"],] extern block X {}\n"
+        "script S on none {\n"
+        "    @[guid: guid\"4E4D4601-00000002\"] /* nested */ @[size: 4] extern type T;\n"
+        "    @[guid: guid\"4E4D4601-00000003\",] extern operation Op { (int) -> int; }\n"
+        "}\n";
+    const char merged[] =
+        "@[guid: guid\"4E4D4601-00000001\", version: 3, editor: [\"A\", \"B\"]] extern block X {}\n"
+        "script S on none {\n"
+        "    @[guid: guid\"4E4D4601-00000002\", size: 4] extern type T;\n"
+        "    @[guid: guid\"4E4D4601-00000003\"] extern operation Op { (int) -> int; }\n"
+        "}\n";
+    nmf_ast_t *tree = parsed(source), *canonical = parsed(merged);
+    char *out = NULL, *again = NULL, *structure = NULL, *expected = NULL;
+    size_t size = 0, second = 0;
+    REQUIRE(nmf_ast_print_structure(tree, &structure, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_print_structure(canonical, &expected, NULL) == NMF_OK);
+    REQUIRE(!strcmp(structure, expected));
+    REQUIRE(nmf_ast_print(tree, &out, &size) == NMF_OK);
+    REQUIRE(!strstr(out, "@[version") && !strstr(out, "@[editor") && !strstr(out, "@[size"));
+    REQUIRE(strstr(out, "version: 3 /* before comma */ ,\n/* after comma */"));
+    REQUIRE(strstr(out, "// between groups\r\n"));
+    REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);
+    REQUIRE(size == second && !memcmp(out, again, size));
+    nmf_ast_t *back = parsed(out);
+    const nmf_trivia_t *a = tree->trivia, *b = back->trivia;
+    for (; a && b; a = a->next, b = b->next) {
+        size_t length = a->span.end - a->span.begin;
+        REQUIRE(length == b->span.end - b->span.begin);
+        REQUIRE(!memcmp(source + a->span.begin, out + b->span.begin, length));
+    }
+    REQUIRE(!a && !b);
+    nmf_ast_destroy(tree);
+    nmf_ast_destroy(canonical);
+    nmf_ast_destroy(back);
+    nmf_free(out);
+    nmf_free(again);
+    nmf_free(expected);
+    nmf_free(structure);
+}
+
 static void contextual_names(void)
 {
     const char source[] =
@@ -529,6 +600,7 @@ int main(int argc, char **argv)
         formats_expressions();
         formats_comments();
         comments_on_rewritten_syntax();
+        formats_attribute_groups();
         contextual_names();
     } else if (!strcmp(argv[1], "owners"))
         script_owners();

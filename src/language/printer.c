@@ -648,8 +648,17 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
 {
     if (!root->attribute_count)
         return;
+    const nmf_ast_attribute_join_t *join = b->layout ? root->attribute_joins : NULL;
     text(b, "@[");
     for (size_t i = 0; i < root->attribute_count; i++) {
+        if (join && i == join->index) {
+            nmf_trivia_omit(b->layout, join->close);
+            nmf_trivia_omit(b->layout, join->at);
+            nmf_trivia_omit(b->layout, join->open);
+            if (!join->comma)
+                nmf_trivia_add(b->layout, b->text->size);
+            join = join->next;
+        }
         if (i)
             text(b, ", ");
         raw(b, root->attributes[i].name);
