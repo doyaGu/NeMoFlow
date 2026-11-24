@@ -377,21 +377,24 @@ static bool eligible(const nmf_interpreter_t *in, size_t index)
  * inboxes but cannot replace their frozen events. */
 static void messages(nmf_interpreter_t *in)
 {
-    size_t count = in->b->reaction_count;
+    const nmf_dispatch_plan_t *plan = &in->b->dispatch;
+    size_t first = plan->message_first, end = first + plan->message_count;
     for (;;) {
-        size_t next = count;
-        for (size_t i = 0; i < count; i++)
-            if (in->b->reactions[i].trigger == NMF_TRIGGER_MESSAGE && eligible(in, i) &&
-                (next == count || in->reactions[i].batch_delivery < in->reactions[next].batch_delivery))
-                next = i;
-        if (next == count)
+        size_t next = SIZE_MAX;
+        for (size_t i = first; i < end; i++) {
+            size_t reaction = plan->events[i].reaction;
+            if (eligible(in, reaction) && (next == SIZE_MAX ||
+                in->reactions[reaction].batch_delivery < in->reactions[next].batch_delivery))
+                next = reaction;
+        }
+        if (next == SIZE_MAX)
             return;
         const nmf_reaction_t *r = &in->b->reactions[next];
-        for (size_t i = 0; i < count; i++) {
-            const nmf_reaction_t *peer = &in->b->reactions[i];
-            nmf_reaction_state_t *state = &in->reactions[i];
-            if (peer->trigger == NMF_TRIGGER_MESSAGE && peer->owner == r->owner &&
-                state->eligible && !state->ready &&
+        for (size_t i = first; i < end; i++) {
+            size_t reaction = plan->events[i].reaction;
+            const nmf_reaction_t *peer = &in->b->reactions[reaction];
+            nmf_reaction_state_t *state = &in->reactions[reaction];
+            if (peer->owner == r->owner && state->eligible && !state->ready &&
                 state->batch_delivery == in->reactions[next].batch_delivery)
                 state->waiting = true;
         }
@@ -404,27 +407,17 @@ static void messages(nmf_interpreter_t *in)
 static void dispatch_events(nmf_interpreter_t *in)
 {
     const nmf_behavior_t *b = in->b;
-    /* Module pulses, then state pulses, each in input order. */
-    for (unsigned lane = 0; lane < 2; lane++)
-        for (size_t input = 0; input < b->input_count; input++)
-            for (size_t i = 0; i < b->reaction_count; i++) {
-                const nmf_reaction_t *r = &b->reactions[i];
-                if ((r->owner != 0) == (lane != 0) && r->trigger == NMF_TRIGGER_PULSE &&
-                    (r->inputs & (UINT32_C(1) << input)) && eligible(in, i))
-                    react(in, r->owner, false, i);
-            }
-    for (size_t i = 0; i < b->reaction_count; i++) {
-        const nmf_reaction_t *r = &b->reactions[i];
-        if ((r->trigger == NMF_TRIGGER_ANY || r->trigger == NMF_TRIGGER_ALL) && eligible(in, i))
-            react(in, r->owner, false, i);
+    const nmf_dispatch_plan_t *plan = &b->dispatch;
+    for (size_t i = 0; i < plan->event_count;) {
+        if (i == plan->message_first && plan->message_count) {
+            messages(in);
+            i += plan->message_count;
+        } else {
+            size_t reaction = plan->events[i++].reaction;
+            if (eligible(in, reaction))
+                react(in, b->reactions[reaction].owner, false, reaction);
+        }
     }
-    messages(in);
-    for (size_t i = 0; i < b->reaction_count; i++)
-        if (b->reactions[i].trigger == NMF_TRIGGER_FRAME && eligible(in, i))
-            react(in, b->reactions[i].owner, false, i);
-    for (size_t i = 0; i < b->reaction_count; i++)
-        if (edge(b->reactions[i].trigger) && eligible(in, i))
-            react(in, b->reactions[i].owner, false, i);
 }
 
 /* The registrations that are due are fixed first. Each still has to be the
@@ -457,7 +450,8 @@ static void callbacks(nmf_interpreter_t *in)
         if (due)
             selected[i] = t->generation;
     }
-    for (size_t i = 0; in->active && i < count; i++) {
+    for (size_t order = 0; in->active && order < count; order++) {
+        size_t i = in->b->dispatch.timers[order];
         const nmf_timer_slot_t *timer = &in->b->timers[i];
         if (!selected[i] || selected[i] != in->timers[i].generation)
             continue;

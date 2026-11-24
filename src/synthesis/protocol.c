@@ -304,35 +304,14 @@ static void connect_transitions(nmf_native_t *n, nmf_pin_t done)
 
 /* ---- Handlers of what arrived ------------------------------------------ */
 
-/* The module's handler of each input pulse, in input order. */
-static nmf_pin_t module_pulses(nmf_native_t *n, const char *const pending[], nmf_pin_t next)
+static nmf_pin_t pulse_handler(nmf_native_t *n, size_t index, const char *pending, nmf_pin_t next)
 {
-    const nmf_behavior_t *b = n->b;
-    for (size_t input = b->input_count; input-- > 0;)
-        for (size_t i = b->reaction_count; i-- > 0;) {
-            const nmf_reaction_t *r = &b->reactions[i];
-            if (r->owner || r->trigger != NMF_TRIGGER_PULSE || !(r->inputs >> input & 1u) ||
-                n->steps->reactions[i] == NMF_STEP_END)
-                continue;
-            next = branch(n, pending[input], "gate", react(n, i, next), next);
-        }
-    return next;
-}
-
-/* The states' handlers of each input pulse, in input order. */
-static nmf_pin_t state_pulses(nmf_native_t *n, const char *const pending[], nmf_pin_t next)
-{
-    const nmf_behavior_t *b = n->b;
-    for (size_t input = b->input_count; input-- > 0;)
-        for (size_t i = b->reaction_count; i-- > 0;) {
-            const nmf_reaction_t *r = &b->reactions[i];
-            if (!r->owner || r->trigger != NMF_TRIGGER_PULSE || !(r->inputs >> input & 1u))
-                continue;
-            nmf_pin_t run = react(n, i, next);
-            run = admitted(n, r->owner, run, next);
-            next = branch(n, pending[input], "state_pulse", run, next);
-        }
-    return next;
+    unsigned owner = n->b->reactions[index].owner;
+    if (!owner && n->steps->reactions[index] == NMF_STEP_END)
+        return next;
+    nmf_pin_t run = react(n, index, next);
+    run = admitted(n, owner, run, next);
+    return branch(n, pending, owner ? "state_pulse" : "gate", run, next);
 }
 
 /* any(...): the first listed input that arrived runs the body, once. */
@@ -385,32 +364,20 @@ static nmf_pin_t join_handler(nmf_native_t *n, size_t index, nmf_pin_t next)
 
 /* The message a scope's wait latched: the wait begins again, then the
  * scope's message handlers run in the order written. */
-static nmf_pin_t message_handlers(nmf_native_t *n, unsigned owner, nmf_pin_t next)
+static nmf_pin_t message_handlers(nmf_native_t *n, size_t *end, nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
+    const nmf_dispatch_plan_t *plan = &b->dispatch;
+    size_t i = *end;
+    unsigned owner = b->reactions[plan->events[i - 1].reaction].owner;
     nmf_pin_t run = next;
-    for (size_t i = b->reaction_count; i-- > 0;)
-        if (b->reactions[i].trigger == NMF_TRIGGER_MESSAGE && b->reactions[i].owner == owner)
-            run = admitted(n, owner, react(n, i, run), run);
+    do {
+        run = admitted(n, owner, react(n, plan->events[--i].reaction, run), run);
+    } while (i > plan->message_first && b->reactions[plan->events[i - 1].reaction].owner == owner);
+    *end = i;
     run = nmf_native_wait(n, owner, true, run);
     run = admitted(n, owner, run, next);
     return branch(n, n->scopes[owner].message_ready, "message_received", run, next);
-}
-
-/* Joins and unions in the order written, then messages scope by scope. */
-static nmf_pin_t receptions(nmf_native_t *n, const char *const pending[], nmf_pin_t next)
-{
-    const nmf_behavior_t *b = n->b;
-    for (size_t owner = b->state_count + 1; owner-- > 0;)
-        if (n->scopes[owner].wait)
-            next = message_handlers(n, (unsigned)owner, next);
-    for (size_t i = b->reaction_count; i-- > 0;) {
-        if (b->reactions[i].trigger == NMF_TRIGGER_ANY)
-            next = union_handler(n, i, pending, next);
-        else if (b->reactions[i].trigger == NMF_TRIGGER_ALL)
-            next = join_handler(n, i, next);
-    }
-    return next;
 }
 
 /* Freeze each admitted state's first visit in the frame. */
@@ -434,18 +401,18 @@ static nmf_pin_t freeze_state_frames(nmf_native_t *n, nmf_pin_t next)
     return next;
 }
 
-static nmf_pin_t state_frames(nmf_native_t *n, nmf_pin_t next)
+static nmf_pin_t frame_handler(nmf_native_t *n, size_t index, const char *fresh, nmf_pin_t next)
 {
-    const nmf_behavior_t *b = n->b;
-    for (size_t i = b->reaction_count; i-- > 0;) {
-        const nmf_reaction_t *r = &b->reactions[i];
-        if (r->trigger == NMF_TRIGGER_FRAME && r->owner) {
-            nmf_pin_t run = react(n, i, next);
-            run = admitted(n, r->owner, run, next);
-            next = branch(n, n->scopes[r->owner].frame_ready, "state_frame_dispatch", run, next);
-        }
+    unsigned owner = n->b->reactions[index].owner;
+    if (!owner) {
+        /* The first batch in the frame runs the module's frame handler. */
+        nmf_pin_t handler = nmf_native_routine(
+            n, n->steps->reactions[index], (nmf_exits_t){.end = next, .failed = next});
+        return branch(n, fresh, "frame_handler", handler, next);
     }
-    return next;
+    nmf_pin_t run = react(n, index, next);
+    run = admitted(n, owner, run, next);
+    return branch(n, n->scopes[owner].frame_ready, "state_frame_dispatch", run, next);
 }
 
 /* Take an edge's sample, note whether its handler is due, and keep the
@@ -480,17 +447,49 @@ static nmf_pin_t sample_edge(nmf_native_t *n, size_t index, nmf_pin_t next)
     return nmf_native_routine(n, sample->entry, (nmf_exits_t){.end = detect, .failed = next});
 }
 
-/* Dispatch only the edges frozen for a scope still admitted to this batch. */
-static nmf_pin_t edge_handlers(nmf_native_t *n, nmf_pin_t next)
+/* Build the ordinary dispatch chain backwards from its continuation.
+ * Native message bindings guarantee at most one waiting scope at a time;
+ * a scope's handlers for that delivery share one wait and re-arm. */
+static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], const char *fresh,
+                                 nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
-    for (size_t i = b->reaction_count; i-- > 0;)
-        if (n->edges[i].ready) {
-            unsigned owner = b->reactions[i].owner;
-            nmf_pin_t run = react(n, i, next);
-            run = admitted(n, owner, run, next);
-            next = branch(n, n->edges[i].ready, "edge_dispatch", run, next);
+    const nmf_dispatch_plan_t *plan = &b->dispatch;
+    for (size_t end = plan->event_count; end > 0;) {
+        nmf_event_dispatch_t event = plan->events[end - 1];
+        size_t i = event.reaction;
+        const nmf_reaction_t *r = &b->reactions[i];
+        if (r->trigger == NMF_TRIGGER_MESSAGE) {
+            next = message_handlers(n, &end, next);
+            continue;
         }
+        end--;
+        switch (r->trigger) {
+        case NMF_TRIGGER_PULSE:
+            next = pulse_handler(n, i, pending[event.input], next);
+            break;
+        case NMF_TRIGGER_ANY:
+            next = union_handler(n, i, pending, next);
+            break;
+        case NMF_TRIGGER_ALL:
+            next = join_handler(n, i, next);
+            break;
+        case NMF_TRIGGER_FRAME:
+            next = frame_handler(n, i, fresh, next);
+            break;
+        case NMF_TRIGGER_RISE:
+        case NMF_TRIGGER_FALL:
+        case NMF_TRIGGER_CHANGE: {
+            nmf_pin_t run = react(n, i, next);
+            run = admitted(n, r->owner, run, next);
+            next = branch(n, n->edges[i].ready, "edge_dispatch", run, next);
+            break;
+        }
+        default:
+            n->failed = true;
+            return next;
+        }
+    }
     return next;
 }
 
@@ -755,22 +754,8 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
 
     /* The handlers, last to first. */
     nmf_pin_t work = b->timer_count ? nmf_native_fire_timers(n, run_body, done) : done;
-    const char *fresh = NULL;
-    if (clocked) {
-        fresh = nmf_graph_local(g, "$flow.clock.fresh", NMF_TYPE_BOOL, 0);
-        work = edge_handlers(n, work);
-        work = state_frames(n, work);
-        /* The module's frame handler runs in the first batch of a frame. */
-        for (size_t i = b->reaction_count; i-- > 0;)
-            if (!b->reactions[i].owner && b->reactions[i].trigger == NMF_TRIGGER_FRAME) {
-                nmf_pin_t handler = nmf_native_routine(
-                    n, n->steps->reactions[i], (nmf_exits_t){.end = work, .failed = work});
-                work = branch(n, fresh, "frame_handler", handler, work);
-            }
-    }
-    work = receptions(n, pending, work);
-    work = state_pulses(n, pending, work);
-    work = module_pulses(n, pending, work);
+    const char *fresh = clocked ? nmf_graph_local(g, "$flow.clock.fresh", NMF_TYPE_BOOL, 0) : NULL;
+    work = dispatch_events(n, pending, fresh, work);
     work = freeze_events(n, pending, clocked, work);
     /* A transition takes its old state out of the batch; the state it enters
      * joins the next one. */

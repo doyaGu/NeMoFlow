@@ -1,0 +1,14 @@
+visit 1 0 Start
+expect emits Tick
+send "Ping"
+# The plan keeps input order inside pulse lanes and source order for joins.
+# Both timers are due, but 'second' was armed before 'first'.
+visit 2 0 B A
+expect emits ModuleA ModuleB StateA StateB Both Either Heard Tick First Second
+expect fault no
+# The pulse write was after this batch's edge sample.
+visit 2 0
+expect emits
+visit 3 0
+expect emits Tick Edge
+expect fault no

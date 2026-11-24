@@ -57,6 +57,7 @@ add_library(nmf_core_objects OBJECT
     src/behavior/interpret.c
     src/behavior/evaluate.c
     src/behavior/conflicts.c
+    src/behavior/schedule.c
     src/behavior/desugar.c
     src/behavior/steps_print.c
     src/behavior/execute.c

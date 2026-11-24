@@ -228,6 +228,20 @@ typedef struct nmf_state {
     int enter, exit; /* Indices into reactions, or -1. */
 } nmf_state_t;
 
+typedef struct nmf_event_dispatch {
+    size_t reaction;
+    unsigned input; /* The latched input for a single-pulse reaction. */
+} nmf_event_dispatch_t;
+
+/* Lifecycle and state hooks never appear in the plan. Message handlers are
+ * contiguous, grouped by owner in the default plan. When more than one
+ * delivery is frozen, order by arrival first and use the plan for ties. */
+typedef struct nmf_dispatch_plan {
+    const nmf_event_dispatch_t *events; /* In dispatch order, not sampling order. */
+    size_t event_count, message_first, message_count;
+    const size_t *timers; /* Timer slot indices in callback order. */
+} nmf_dispatch_plan_t;
+
 struct nmf_behavior {
     nmf_arena_t arena;
     const char *name; /* Set by whoever knows the graph it was declared as. */
@@ -255,6 +269,7 @@ struct nmf_behavior {
     /* In source order: the module's handlers, then each state's blocks. */
     nmf_reaction_t *reactions;
     size_t reaction_count;
+    nmf_dispatch_plan_t dispatch;
     size_t local_slots;
     /* Constructs the behavior uses, which decide what the lowering needs. */
     struct {
@@ -288,6 +303,9 @@ void nmf_behavior_destroy(nmf_behavior_t *);
 bool nmf_behavior_check_conflicts(const nmf_behavior_t *, const nmf_source_t *source,
                                    nmf_diagnostics_t *diagnostics);
 
+/* Compile the dispatch plan after all reactions and timers are checked. */
+bool nmf_dispatch_plan_build(nmf_behavior_t *, nmf_arena_t *);
+
 /* Interval analysis; see bounds.c. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *);
 /* Prove a loop's trip count and the range of its index. NULL on success,
@@ -296,6 +314,6 @@ const char *nmf_loop_bounds(const nmf_value_t *start, const nmf_value_t *end,
                              const nmf_value_t *step, bool inclusive, unsigned *iterations,
                              nmf_interval_t *index);
 
-enum { NMF_LOOP_ITERATIONS = 64 };
+enum { NMF_LOOP_ITERATIONS = 64, NMF_BEHAVIOR_INPUT_LIMIT = 32 };
 
 #endif

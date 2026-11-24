@@ -1,0 +1,26 @@
+# visit 1 0 Start
+write changed = false
+enter Mode.Running
+emit Tick
+# send "Ping"
+# visit 2 0 B A
+emit ModuleA
+arm second
+write changed = true
+emit ModuleB
+arm first
+emit StateA
+emit StateB
+emit Both
+emit Either
+message Ping
+emit Heard
+emit Tick
+fire first
+emit First
+fire second
+emit Second
+# visit 2 0
+# visit 3 0
+emit Tick
+emit Edge

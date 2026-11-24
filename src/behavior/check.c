@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { EXPRESSION_DEPTH = 32, INPUT_PORTS = 32 };
+enum { EXPRESSION_DEPTH = 32 };
 
 typedef struct local {
     nmf_text_t name;
@@ -1416,8 +1416,8 @@ static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
         if (pulses[i].node.size && nmf_text_equal(pulses[i].node, node) &&
             pulses[i].slot == (unsigned)slot)
             return (int)i;
-    if (input && count == INPUT_PORTS) {
-        fail(c, e->span, "A behavior has at most %d input pulses", INPUT_PORTS);
+    if (input && count == NMF_BEHAVIOR_INPUT_LIMIT) {
+        fail(c, e->span, "A behavior has at most %d input pulses", NMF_BEHAVIOR_INPUT_LIMIT);
         return -1;
     }
     nmf_buffer_t text = {0};
@@ -1844,8 +1844,8 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
             fail(c, v->span, "A behavior's pulse ports have unique names and no values");
             return;
         }
-        if (input && c->inputs.count == INPUT_PORTS) {
-            fail(c, v->span, "A behavior has at most %d input pulses", INPUT_PORTS);
+        if (input && c->inputs.count == NMF_BEHAVIOR_INPUT_LIMIT) {
+            fail(c, v->span, "A behavior has at most %d input pulses", NMF_BEHAVIOR_INPUT_LIMIT);
             return;
         }
         nmf_pulse_t port = {.name = name.text, .span = name.span};
@@ -2105,6 +2105,12 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     b->uses.any = uses.any;
     b->uses.wall = uses.wall;
     b->uses.entities = uses.entity;
+    if (!nmf_dispatch_plan_build(b, &arena)) {
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
+                            "Out of memory");
+        nmf_arena_release(&arena);
+        return NULL;
+    }
     b->arena = arena;
     return b;
 }

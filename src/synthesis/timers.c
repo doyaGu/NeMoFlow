@@ -191,7 +191,8 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
 {
     const nmf_behavior_t *b = n->b;
     n->graph.origin = b->source;
-    for (size_t i = b->timer_count; i-- > 0;) {
+    for (size_t order = b->timer_count; order-- > 0;) {
+        size_t i = b->dispatch.timers[order];
         const nmf_timer_slot_t *timer = &b->timers[i];
         const nmf_timer_storage_t *storage = &n->timers[i];
         unsigned slot = (unsigned)i;
