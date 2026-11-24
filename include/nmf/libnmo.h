@@ -3,6 +3,7 @@
 #ifndef NMF_LIBNMO_H
 #define NMF_LIBNMO_H
 #include "common.h"
+#include "region.h"
 #include "schedule.h"
 #include "nmo_types.h"
 #include "core/nmo_error.h"
@@ -29,16 +30,6 @@ typedef struct nmf_capability {
 /** Built-in offline capability records; NULL for an unknown capability.
  * Verified applies only to the stated domain and entry assumptions. */
 const nmf_capability_t *nmf_capability(const char *key);
-typedef struct nmf_region_report {
-    uint32_t owner_file_id, consumed_link_file_id, source_io_file_id, target_io_file_id;
-    uint32_t parameter_file_id;
-    /* Planned role/boundary digests, not saved-file hashes. */
-    char before_sha256[65], after_sha256[65];
-    /* Stable bridge role IDs, also populated on verified region reuse.
-     * Order: graph, in, out, relay, in, out, inner links, outer links. */
-    uint32_t created_file_ids[10];
-    bool identities_planned;
-} nmf_region_report_t;
 /* Optional output. Zero-initialize before first use. Calls replace the
  * report, which owns its diagnostic strings: do not shallow-copy it or
  * free them separately. Allocation failure may omit either string without

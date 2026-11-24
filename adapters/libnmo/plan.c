@@ -58,9 +58,9 @@ nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *overlay, const char
 }
 
 nmo_status_t nmf_bind_script_root(nmo_workspace_t *w, const nmf_ast_root_t *overlay,
-                                  const char *sha, nmo_object_t **out, nmf_report_t *r)
+                                  const char *sha, nmf_bound_anchor_t *out, nmf_report_t *r)
 {
-    *out = NULL;
+    *out = (nmf_bound_anchor_t){0};
     const nmf_ast_argument_t *arg = nmf_selector_argument(overlay->as.overlay.selector, "script");
     const char *name = nmf_selector_name(arg);
     uint32_t id = nmf_selector_file_id(arg);
@@ -71,14 +71,13 @@ nmo_status_t nmf_bind_script_root(nmo_workspace_t *w, const nmf_ast_root_t *over
     nmf_arena_t arena = {0};
     nmf_anchor_objects_t roots;
     nmo_status_t status = nmf_snapshot_anchor_roots(w, &arena, &roots);
-    uint32_t identity = status == NMO_OK ? nmf_anchor_find_object(roots, name, id) : 0;
+    if (status == NMO_OK)
+        *out = nmf_anchor_find_object(roots, name, id);
     nmf_arena_release(&arena);
     NMO_RETURN_IF_ERROR(status);
-    if (!identity)
+    if (!out->identity)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                          "E_FLOW_BINDING: script selector must match exactly one root");
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
-    *out = nmo_object_repository_find_by_id(repo, identity);
     return NMO_OK;
 }
 
@@ -97,10 +96,10 @@ static nmo_status_t bind_path(nmo_object_repository_t *repo, nmf_anchor_objects_
                          " path segments and occurrence are not supported");
     if (id)
         NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(overlay, sha, r));
-    uint32_t identity = nmf_anchor_find_object(children, name, id);
-    if (!identity)
+    const nmf_bound_anchor_t anchor = nmf_anchor_find_object(children, name, id);
+    if (!anchor.identity)
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: unique direct-child ref required");
-    *out = nmo_object_repository_find_by_id(repo, identity);
+    *out = nmo_object_repository_find_by_id(repo, anchor.identity);
     return NMO_OK;
 }
 /* Only the virtools namespace qualifies a catalog name in this profile. */
@@ -149,9 +148,9 @@ nmo_status_t nmf_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const cha
 }
 /* The control port an endpoint such as node.out[0] names on a bound node. */
 static nmo_status_t bind_port(nmo_object_repository_t *repo, const nmo_object_t *node, bool output,
-                               const nmf_ast_expr_t *ep, nmo_object_t **out)
+                               const nmf_ast_expr_t *ep, nmf_bound_anchor_t *out)
 {
-    *out = NULL;
+    *out = (nmf_bound_anchor_t){0};
     const nmf_ast_postfix_t *step =
         ep->kind == NMF_EXPR_PATH && ep->as.path.count
             ? &ep->as.path.postfix[ep->as.path.count - 1]
@@ -167,25 +166,21 @@ static nmo_status_t bind_port(nmo_object_repository_t *repo, const nmo_object_t 
     nmo_status_t status = nmf_snapshot_anchor_lane(repo, node->state,
                                                    output ? NMF_ANCHOR_OUTPUTS : NMF_ANCHOR_INPUTS,
                                                    &arena, &ports);
-    if (status == NMO_OK) {
-        uint32_t identity = nmf_anchor_find_port(ports, label, numbered, index);
-        if (identity)
-            *out = nmo_object_repository_find_by_id(repo, identity);
-    }
+    if (status == NMO_OK)
+        *out = nmf_anchor_find_port(ports, label, numbered, index);
     nmf_arena_release(&arena);
     return status;
 }
 
 static nmo_status_t bind_edge(nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
-                               uint32_t source, uint32_t target, nmo_object_t **out, nmf_report_t *r)
+                               uint32_t source, uint32_t target, nmf_bound_anchor_t *out, nmf_report_t *r)
 {
-    *out = NULL;
+    *out = (nmf_bound_anchor_t){0};
     nmf_arena_t arena = {0};
     nmf_anchor_edges_t edges;
     nmo_status_t status = nmf_snapshot_anchor_edges(repo, root, &arena, &edges);
-    uint32_t identity = 0;
     nmf_anchor_match_t match = status == NMO_OK
-        ? nmf_anchor_find_edge(edges, source, target, 0, 0, &identity) : NMF_ANCHOR_MISSING;
+        ? nmf_anchor_find_edge(edges, source, target, 0, 0, out) : NMF_ANCHOR_MISSING;
     nmf_arena_release(&arena);
     NMO_RETURN_IF_ERROR(status);
     if (match == NMF_ANCHOR_AMBIGUOUS)
@@ -193,7 +188,6 @@ static nmo_status_t bind_edge(nmo_object_repository_t *repo, const nmo_behavior_
     if (match == NMF_ANCHOR_MISSING)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_PRECONDITION: exact zero-delay edge is missing");
-    *out = nmo_object_repository_find_by_id(repo, identity);
     return NMO_OK;
 }
 static nmo_status_t check_type_names(nmf_ast_items_t items, nmf_report_t *r)
@@ -256,10 +250,11 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
         nmf_root_attribute(overlay, "file_id"))
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_PRECONDITION: overlay base digest/root attributes mismatch");
-    nmo_object_t *root = NULL;
-    NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &root, r));
+    nmf_bridge_anchors_t anchors = {0};
+    NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &anchors.root, r));
     nmo_document_t *doc = nmo_workspace_get_document(workspace);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_t *root = nmo_object_repository_find_by_id(repo, anchors.root.identity);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     nmo_behavior_state_t *rs = root->state;
     /* Two bound endpoints, the edge between them, its removal, the graph that
@@ -331,16 +326,16 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
         np->output_param_count || np->local_param_count || np->setting_count)
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: prototype/version/port catalog mismatch");
-    nmo_object_t *from = NULL, *to = NULL, *old = NULL;
-    NMO_RETURN_IF_ERROR(bind_port(repo, source, true, se, &from));
-    NMO_RETURN_IF_ERROR(bind_port(repo, target, false, te, &to));
-    if (!from || !to)
+    NMO_RETURN_IF_ERROR(bind_port(repo, source, true, se, &anchors.source));
+    NMO_RETURN_IF_ERROR(bind_port(repo, target, false, te, &anchors.target));
+    if (!anchors.source.identity || !anchors.target.identity)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_BINDING: control port selector must be unique");
     if (graph_exists)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: graph name already exists; Phase 1C replay is unavailable");
-    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, from->id, to->id, &old, r));
+    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, anchors.source.identity, anchors.target.identity,
+                                  &anchors.consumed, r));
     if (root->fidelity_canonical || root->fidelity_unserializable || rs->use_legacy_identifiers ||
         (rs->interface_chunk && !rs->interface_data))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
@@ -349,22 +344,15 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
                           root->fidelity_canonical != NULL, root->fidelity_unserializable,
                           rs->use_legacy_identifiers, rs->has_interface,
                           rs->interface_data != NULL);
-    NMO_RETURN_IF_ERROR(nmf_layout_preflight(doc, root, old, from, to, &plan->routed_layout, r));
-    NMO_RETURN_IF_ERROR(nmf_check_external_link_refs(doc, root, old, plan->routed_layout, r));
-    plan->kind = NMF_BRIDGE;
-    plan->root_file_id = root->file_id;
-    plan->link_file_id = old->file_id;
-    plan->source_file_id = from->file_id;
-    plan->target_file_id = to->file_id;
-    plan->graph_name = strdup(gn);
-    plan->node_name = strdup(nn);
-    plan->graph_in = strdup(gin);
-    plan->graph_out = strdup(gout);
-    plan->node_in = strdup(nin);
-    plan->node_out = strdup(nout);
-    if (!plan->graph_name || !plan->node_name || !plan->graph_in || !plan->graph_out ||
-        !plan->node_in || !plan->node_out)
-        return NMO_ERR_NOMEM;
+    nmo_object_t *old = nmo_object_repository_find_by_id(repo, anchors.consumed.identity);
+    nmo_object_t *from = nmo_object_repository_find_by_id(repo, anchors.source.identity);
+    nmo_object_t *to = nmo_object_repository_find_by_id(repo, anchors.target.identity);
+    bool routed = false;
+    NMO_RETURN_IF_ERROR(nmf_layout_preflight(doc, root, old, from, to, &routed, r));
+    NMO_RETURN_IF_ERROR(nmf_check_external_link_refs(doc, root, old, routed, r));
+    const nmf_bridge_labels_t labels = {.graph_name = gn, .node_name = nn, .graph_in = gin,
+                                        .graph_out = gout, .node_in = nin, .node_out = nout};
+    NMO_RETURN_IF_ERROR(nmf_core_status(NULL, nmf_region_plan_bridge(&anchors, &labels, routed, plan), NULL));
     if (r) {
         r->roots = 1;
         r->objects = nmo_object_repository_get_count(repo);
@@ -487,15 +475,4 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
         if (p->created[i] != link)
             p->order[k++] = p->created[i];
     return nmf_layout_apply(e, p, r);
-}
-void nmf_plan_dispose(nmf_plan_t *p)
-{
-    free(p->graph_name);
-    free(p->node_name);
-    free(p->graph_in);
-    free(p->graph_out);
-    free(p->node_in);
-    free(p->node_out);
-    free(p->order);
-    memset(p, 0, sizeof(*p));
 }

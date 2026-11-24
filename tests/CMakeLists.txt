@@ -106,7 +106,7 @@ add_test(NAME nmf_core_public COMMAND test_nmf_public)
 # Each public header compiles by itself, as C and, given a compiler for it,
 # as C++, with every warning an error.
 set(nmf_public_headers common syntax behavior block steps interpreter native core host build workflow
-    library export schedule)
+    library export region schedule)
 include(CheckLanguage)
 check_language(CXX)
 if(CMAKE_CXX_COMPILER)
@@ -181,6 +181,9 @@ add_test(NAME nmf_regions_link_references COMMAND test_nmf_region_link_reference
 add_executable(test_nmf_region_layout_preflight region_layout_preflight_test.c)
 target_link_libraries(test_nmf_region_layout_preflight PRIVATE nmf::workflow)
 add_test(NAME nmf_regions_layout_preflight COMMAND test_nmf_region_layout_preflight)
+add_executable(test_nmf_region_plan region_plan_test.c)
+target_link_libraries(test_nmf_region_plan PRIVATE nmf::workflow)
+add_test(NAME nmf_regions_bridge_plan COMMAND test_nmf_region_plan)
 
 if(TARGET nmf_libnmo)
     add_executable(test_nmf_save_layout save_layout_test.c)

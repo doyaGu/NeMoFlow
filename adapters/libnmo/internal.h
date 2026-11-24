@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "../../src/language/frontend.h"
 #include "nmf/workflow.h"
+#include "../../src/regions/plan.h"
 #include "../../src/regions/schedule.h"
 /* Translate the return status and consume the optional diagnostic. */
 nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
@@ -48,24 +49,6 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **, nmf_report_t *);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
 struct nmf_instances;
-typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE } nmf_edit_kind_t;
-struct nmf_structure;
-typedef struct nmf_plan {
-    struct nmf_structure *structure; /* Borrowed dynamic role manifest. */
-    nmf_edit_kind_t kind;
-    uint32_t root_file_id, value_file_id, link_file_id, source_file_id, target_file_id;
-    uint8_t value[4];
-    char *graph_name, *node_name, *graph_in, *graph_out, *node_in, *node_out;
-    nmo_object_id_t created[10];
-    size_t created_count;
-    nmo_object_id_t removed, changed[12];
-    size_t changed_count;
-    nmo_object_id_t *order;
-    size_t order_count;
-    bool routed_layout;
-    nmf_schedule_report_t schedule;
-    nmf_region_report_t region;
-} nmf_plan_t;
 nmo_status_t nmf_plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
                             const struct nmf_instances *instances, nmf_plan_t *plan,
                             nmf_report_t *report);
@@ -75,7 +58,7 @@ nmo_status_t nmf_plan_structure(nmo_workspace_t *, const char *, const nmf_ast_t
 nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *, const char *origin_sha,
                                         nmf_report_t *);
 nmo_status_t nmf_bind_script_root(nmo_workspace_t *, const nmf_ast_root_t *, const char *origin_sha,
-                                  nmo_object_t **, nmf_report_t *);
+                                  nmf_bound_anchor_t *, nmf_report_t *);
 nmo_status_t nmf_region_fingerprint(nmo_workspace_t *, nmf_plan_t *);
 bool nmf_new_bridge_valid(nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_require_isolated_context(nmo_context_t *, nmf_report_t *);
@@ -84,7 +67,6 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha, cons
                                nmf_report_t *report);
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *execution, nmf_plan_t *plan,
                              nmf_report_t *report);
-void nmf_plan_dispose(nmf_plan_t *plan);
 const nmf_snapshot_t *nmf_snapshot_view(const nmf_libnmo_snapshot_t *);
 nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *,
                                               const nmo_save_object_layout_t *, size_t,

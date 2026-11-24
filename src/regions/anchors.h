@@ -21,6 +21,7 @@ typedef struct nmf_anchor_objects {
 typedef struct nmf_anchor_edge {
     uint32_t identity, source, target;
     int16_t initial_delay, current_delay;
+    uint32_t file_id;
 } nmf_anchor_edge_t;
 
 typedef struct nmf_anchor_edges {
@@ -34,11 +35,17 @@ typedef enum nmf_anchor_match {
     NMF_ANCHOR_AMBIGUOUS,
 } nmf_anchor_match_t;
 
+/* A successful binding keeps both identities after the snapshot is released. */
+typedef struct nmf_bound_anchor {
+    uint32_t identity, file_id;
+} nmf_bound_anchor_t;
+
 /* The snapshot preserves raw lane order, holes and duplicate references. */
-uint32_t nmf_anchor_find_object(nmf_anchor_objects_t, const char *name, uint32_t file_id);
+nmf_bound_anchor_t nmf_anchor_find_object(nmf_anchor_objects_t, const char *name, uint32_t file_id);
 bool nmf_anchor_has_name(nmf_anchor_objects_t, const char *name);
-uint32_t nmf_anchor_find_port(nmf_anchor_objects_t, const char *label, bool numbered, uint64_t index);
+nmf_bound_anchor_t nmf_anchor_find_port(nmf_anchor_objects_t, const char *label, bool numbered,
+                                       uint64_t index);
 nmf_anchor_match_t nmf_anchor_find_edge(nmf_anchor_edges_t, uint32_t source, uint32_t target,
-                                       int16_t initial_delay, int16_t current_delay, uint32_t *identity);
+                                       int16_t initial_delay, int16_t current_delay, nmf_bound_anchor_t *);
 
 #endif

@@ -83,6 +83,7 @@ nmo_status_t nmf_snapshot_anchor_edges(const nmo_object_repository_t *repo,
             continue;
         const nmo_behaviorlink_state_t *link = object->state;
         records[i] = (nmf_anchor_edge_t){.identity = object->id,
+                                        .file_id = object->file_id,
                                         .source = nmo_behaviorlink_in_io_id(link),
                                         .target = nmo_behaviorlink_out_io_id(link),
                                         .initial_delay = link->initial_activation_delay,

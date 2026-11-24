@@ -206,13 +206,13 @@ static nmo_status_t omitted_owner(nmo_context_t *ctx, const nmf_group_t *g, cons
         return NMO_OK; /* Validation already proved the same selector unique. */
     nmo_document_t *doc = NULL;
     nmo_workspace_t *w = NULL;
-    nmo_object_t *root = NULL;
+    nmf_bound_anchor_t root;
     nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, &doc);
     if (status == NMO_OK)
         status = nmo_workspace_create(ctx, doc, &w);
     if (status == NMO_OK)
         status = nmf_bind_script_root(w, current->root, g->hashes[2], &root, r);
-    if (status == NMO_OK && root->file_id != owner)
+    if (status == NMO_OK && root.file_id != owner)
         status = map_error(r, "omitted region selector does not match its owner");
     nmo_workspace_destroy(w);
     nmo_document_destroy(doc);

@@ -189,11 +189,11 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
             status = fail(r, "overlay base assertion mismatch");
             break;
         }
-        nmo_object_t *owned = NULL;
+        nmf_bound_anchor_t owned;
         status = nmf_bind_script_root(w, root, origin_sha, &owned, r);
         if (status != NMO_OK)
             break;
-        uint32_t owner = owned->file_id;
+        uint32_t owner = owned.file_id;
         nmf_ast_item_t **items = root->as.overlay.items.data;
         size_t count = root->as.overlay.items.count;
         /* Unit serialization normalizes the digest to the origin. Prove ID
