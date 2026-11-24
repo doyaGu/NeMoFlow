@@ -48,9 +48,10 @@ static int mismatch(void *user, const nmf_snapshot_t *expected,
 int main(void)
 {
     char route[] = "route:320,480";
-    nmf_snapshot_record_t records[] = {{0, "script", 6}, {14, route, sizeof(route)}};
+    nmf_snapshot_record_t records[] = {{0, "script", 6}, {14, route, sizeof(route)},
+                                       {15, route, sizeof(route)}};
     fixture_t f = {0};
-    CHECK(nmf_snapshot_create(records, 2, &f.expected) == NMF_OK);
+    CHECK(nmf_snapshot_create(records, 3, &f.expected) == NMF_OK);
     const nmf_document_port_t port = {
         .user = &f, .stage = stage, .observe = observe, .mismatch = mismatch,
     };
@@ -67,14 +68,22 @@ int main(void)
 
     /* Mutation of the source buffer must be visible only in the new snapshot. */
     route[6] = '1';
-    CHECK(nmf_snapshot_create(records, 2, &f.observed) == NMF_OK);
+    CHECK(nmf_snapshot_create(records, 3, &f.observed) == NMF_OK);
     CHECK(nmf_workflow_verify_document(&port, false) == 73);
     CHECK(f.mismatches == 1);
     nmf_snapshot_destroy(f.observed);
     route[6] = '3';
-    CHECK(nmf_snapshot_create(records, 2, &f.observed) == NMF_OK);
+    CHECK(nmf_snapshot_create(records, 3, &f.observed) == NMF_OK);
     CHECK(nmf_workflow_verify_document(&port, false) == 0);
     CHECK(f.mismatches == 1);
+    nmf_snapshot_destroy(f.observed);
+
+    /* The same records in another file order still describe a different snapshot. */
+    records[1].file_id = 15;
+    records[2].file_id = 14;
+    CHECK(nmf_snapshot_create(records, 3, &f.observed) == NMF_OK);
+    CHECK(nmf_workflow_verify_document(&port, false) == 73);
+    CHECK(f.mismatches == 2);
     nmf_snapshot_destroy(f.expected);
     nmf_snapshot_destroy(f.observed);
     return EXIT_SUCCESS;

@@ -21,13 +21,13 @@
 #include "../../src/verification/snapshot.h"
 
 struct nmf_libnmo_snapshot {
-    nmf_snapshot_t snapshot;
+    nmf_snapshot_t *snapshot;
     nmo_object_id_t *runtime_ids;
 };
 
 const nmf_snapshot_t *nmf_snapshot_view(const nmf_libnmo_snapshot_t *snapshot)
 {
-    return snapshot ? &snapshot->snapshot : NULL;
+    return snapshot ? snapshot->snapshot : NULL;
 }
 
 nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *expected,
@@ -37,7 +37,7 @@ nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *expect
     if (!expected)
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                           "E_FLOW_SAVE_LAYOUT: missing expected snapshot");
-    size_t expected_count = expected->snapshot.count - 1;
+    size_t expected_count = nmf_snapshot_record_count(expected->snapshot) - 1;
     if (object_count != expected_count)
         return nmf_error(report, NMO_ERR_VALIDATION_FAILED,
                           "E_FLOW_SAVE_LAYOUT: expected %zu objects, prepared %zu",
@@ -45,7 +45,7 @@ nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *expect
     for (size_t i = 0; i < object_count; ++i) {
         const nmo_save_object_layout_t *object = &objects[i];
         nmo_object_id_t runtime_id = expected->runtime_ids[i];
-        nmo_object_id_t file_id = expected->snapshot.entries[i + 1].file_id;
+        nmo_object_id_t file_id = nmf_snapshot_file_id_at(expected->snapshot, i + 1);
         if (object->file_object_index != i || object->runtime_id != runtime_id ||
             object->file_id != file_id) {
             if (report)
@@ -360,14 +360,14 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
     nmo_arena_t *arena = nmo_arena_create(NULL, 65536), *map_arena = nmo_arena_create(NULL, 65536);
     nmo_status_t status = NMO_ERR_NOMEM;
     nmo_id_remap_t *remap = NULL;
+    nmf_buffer_t record = {0};
     if (!s || !arena || !map_arena)
         goto done;
     size_t object_count = order ? count : nmo_object_repository_get_count(repo);
-    s->snapshot.count = object_count + 1;
-    s->snapshot.entries = calloc(s->snapshot.count, sizeof(*s->snapshot.entries));
+    s->snapshot = nmf_snapshot_reserve(object_count + 1);
     if (object_count)
         s->runtime_ids = calloc(object_count, sizeof(*s->runtime_ids));
-    if (!s->snapshot.entries || (object_count && !s->runtime_ids))
+    if (!s->snapshot || (object_count && !s->runtime_ids))
         goto done;
     if (!map && native && order) {
         remap = nmo_id_remap_create(map_arena);
@@ -385,33 +385,31 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
     }
     if (status != NMO_OK)
         goto done;
-    file_state(&s->snapshot.entries[0].bytes, document, native && map && order, projection, order, count);
-    if (s->snapshot.entries[0].bytes.failed) {
+    file_state(&record, document, native && map && order, projection, order, count);
+    if (!nmf_snapshot_take_record(s->snapshot, 0, &record)) {
         status = NMO_ERR_INVALID_STATE;
         goto done;
     }
-    for (size_t i = 1; i < s->snapshot.count; i++) {
-        nmo_object_t *o = order ? nmo_object_repository_find_by_id(repo, order[i - 1])
-                                : nmo_object_repository_get_by_index(repo, i - 1);
+    for (size_t i = 0; i < object_count; i++) {
+        nmo_object_t *o = order ? nmo_object_repository_find_by_id(repo, order[i])
+                                : nmo_object_repository_get_by_index(repo, i);
         if (!o) {
             status = NMO_ERR_INVALID_STATE;
             goto done;
         }
-        nmf_snapshot_entry_t *entry = &s->snapshot.entries[i];
-        nmf_buffer_t *b = &entry->bytes;
-        s->runtime_ids[i - 1] = o->id;
-        entry->file_id = mapped_id(repo, remap, o->id);
-        u32(b, entry->file_id);
-        u32(b, o->class_id);
-        u32(b, o->flags);
-        u32(b, o->save_flags);
-        guid(b, o->type_guid);
+        s->runtime_ids[i] = o->id;
+        const uint32_t file_id = mapped_id(repo, remap, o->id);
+        u32(&record, file_id);
+        u32(&record, o->class_id);
+        u32(&record, o->flags);
+        u32(&record, o->save_flags);
+        guid(&record, o->type_guid);
         const char *name = native && !o->file_id && o->name && !o->name[0] ? NULL : o->name;
-        u32(b, name != NULL);
-        blob(b, name, name ? strlen(name) : 0);
+        u32(&record, name != NULL);
+        blob(&record, name, name ? strlen(name) : 0);
         if (!native)
-            chunk(b, o->chunk, 0);
-        u32(b, o->state != NULL);
+            chunk(&record, o->chunk, 0);
+        u32(&record, o->state != NULL);
         nmo_chunk_t *current = NULL;
         status = nmf_state_chunk(document, o, arena, remap, &current);
         if (status != NMO_OK) {
@@ -427,9 +425,9 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
             current->data_version = 0;
         }
 
-        chunk(b, current, 0);
-        supplemental(b, repo, remap, o, native);
-        if (b->failed) {
+        chunk(&record, current, 0);
+        supplemental(&record, repo, remap, o, native);
+        if (!nmf_snapshot_take_record(s->snapshot, file_id, &record)) {
             status = NMO_ERR_INVALID_STATE;
             goto done;
         }
@@ -439,6 +437,7 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
     s = NULL;
     status = NMO_OK;
 done:
+    free(record.data);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmf_libnmo_snapshot_destroy(s);
@@ -470,27 +469,25 @@ nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libn
         r->file_id = 0;
         nmf_report_clear_diagnostic(r);
     }
-    const nmf_snapshot_t *left = &a->snapshot, *right = &b->snapshot;
+    const nmf_snapshot_t *left = a->snapshot, *right = b->snapshot;
     const nmf_snapshot_difference_t diff = nmf_compare_snapshots(left, right);
     if (r) {
         r->differences = diff.count;
         r->file_id = diff.file_id;
     }
-    if (left->count != right->count)
+    const size_t left_count = nmf_snapshot_record_count(left);
+    const size_t right_count = nmf_snapshot_record_count(right);
+    if (left_count != right_count)
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: object count %zu != %zu",
-                          left->count - 1, right->count - 1);
+                          left_count - 1, right_count - 1);
     if (!diff.count)
         return NMO_OK;
-    const nmf_buffer_t *x = &left->entries[diff.ordinal].bytes;
-    const nmf_buffer_t *y = &right->entries[diff.ordinal].bytes;
     return nmf_error(
         r, NMO_ERR_INVALID_STATE,
         "E_FLOW_ORACLE: %zu differing records; file_id=%u, ordinal=%zu, byte=%zu (%u/%u, size "
         "%zu/%zu)",
-        diff.count, diff.file_id, diff.ordinal, diff.offset,
-        diff.offset < x->size ? (unsigned char)x->data[diff.offset] : 0,
-        diff.offset < y->size ? (unsigned char)y->data[diff.offset] : 0,
-        x->size, y->size);
+        diff.count, diff.file_id, diff.ordinal, diff.offset, diff.expected_byte, diff.observed_byte,
+        diff.expected_size, diff.observed_size);
 }
 
 nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
@@ -504,7 +501,7 @@ void nmf_libnmo_snapshot_destroy(nmf_libnmo_snapshot_t *s)
 {
     if (!s)
         return;
-    nmf_snapshot_clear(&s->snapshot);
+    nmf_snapshot_destroy(s->snapshot);
     free(s->runtime_ids);
     free(s);
 }
@@ -513,8 +510,7 @@ nmo_status_t nmf_snapshot_delta(const nmf_libnmo_snapshot_t *before,
                                  const nmf_libnmo_snapshot_t *after, nmf_report_t *r)
 {
     nmf_snapshot_delta_result_t delta;
-    const nmf_status_t status = nmf_count_snapshot_delta(&before->snapshot, &after->snapshot,
-                                                                &delta);
+    const nmf_status_t status = nmf_count_snapshot_delta(before->snapshot, after->snapshot, &delta);
     if (status != NMF_OK)
         return NMO_ERR_NOMEM;
     r->changed_objects = delta.changed;

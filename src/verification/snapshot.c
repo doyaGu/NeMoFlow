@@ -3,9 +3,65 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool same_bytes(const nmf_buffer_t *a, const nmf_buffer_t *b)
+typedef struct nmf_snapshot_entry {
+    uint32_t file_id;
+    size_t size;
+    char *data;
+} nmf_snapshot_entry_t;
+
+struct nmf_snapshot {
+    size_t count, capacity;
+    nmf_snapshot_entry_t entries[];
+};
+
+nmf_snapshot_t *nmf_snapshot_reserve(size_t capacity)
+{
+    if (!capacity || capacity > (SIZE_MAX - sizeof(nmf_snapshot_t)) / sizeof(nmf_snapshot_entry_t))
+        return NULL;
+    nmf_snapshot_t *snapshot = calloc(1, sizeof(*snapshot) + capacity * sizeof(*snapshot->entries));
+    if (snapshot)
+        snapshot->capacity = capacity;
+    return snapshot;
+}
+
+bool nmf_snapshot_take_record(nmf_snapshot_t *snapshot, uint32_t file_id, nmf_buffer_t *bytes)
+{
+    if (snapshot->count == snapshot->capacity || bytes->failed || (bytes->size && !bytes->data))
+        return false;
+    snapshot->entries[snapshot->count++] = (nmf_snapshot_entry_t){file_id, bytes->size, bytes->data};
+    *bytes = (nmf_buffer_t){0};
+    return true;
+}
+
+size_t nmf_snapshot_record_count(const nmf_snapshot_t *snapshot)
+{
+    return snapshot->count;
+}
+
+uint32_t nmf_snapshot_file_id_at(const nmf_snapshot_t *snapshot, size_t ordinal)
+{
+    return snapshot->entries[ordinal].file_id;
+}
+
+static bool same_bytes(const nmf_snapshot_entry_t *a, const nmf_snapshot_entry_t *b)
 {
     return a->size == b->size && (!a->size || !memcmp(a->data, b->data, a->size));
+}
+
+static bool same_entry(const nmf_snapshot_entry_t *a, const nmf_snapshot_entry_t *b)
+{
+    return a->file_id == b->file_id && same_bytes(a, b);
+}
+
+bool nmf_snapshot_records_equal(const nmf_snapshot_t *a, const nmf_snapshot_t *b,
+                                size_t first, size_t count)
+{
+    if (first > a->count || first > b->count || count > a->count - first || count > b->count - first)
+        return false;
+    for (size_t i = first; i < first + count; ++i)
+        if (!same_entry(&a->entries[i], &b->entries[i]))
+            return false;
+    return true;
 }
 
 nmf_snapshot_difference_t nmf_compare_snapshots(const nmf_snapshot_t *a,
@@ -17,15 +73,21 @@ nmf_snapshot_difference_t nmf_compare_snapshots(const nmf_snapshot_t *a,
         return result;
     }
     for (size_t i = 0; i < a->count; ++i) {
-        const nmf_buffer_t *x = &a->entries[i].bytes, *y = &b->entries[i].bytes;
-        if (a->entries[i].file_id == b->entries[i].file_id && same_bytes(x, y))
+        const nmf_snapshot_entry_t *x = &a->entries[i], *y = &b->entries[i];
+        if (same_entry(x, y))
             continue;
         if (result.count++ == 0) {
             result.ordinal = i;
-            result.file_id = a->entries[i].file_id;
+            result.file_id = x->file_id;
+            result.expected_size = x->size;
+            result.observed_size = y->size;
             size_t common = x->size < y->size ? x->size : y->size;
             while (result.offset < common && x->data[result.offset] == y->data[result.offset])
                 result.offset++;
+            if (result.offset < x->size)
+                result.expected_byte = (unsigned char)x->data[result.offset];
+            if (result.offset < y->size)
+                result.observed_byte = (unsigned char)y->data[result.offset];
         }
     }
     return result;
@@ -66,7 +128,7 @@ nmf_status_t nmf_count_snapshot_delta(const nmf_snapshot_t *before,
             out->deleted++;
             i++;
         } else {
-            out->changed += !same_bytes(&a[i]->bytes, &b[j]->bytes);
+            out->changed += !same_bytes(a[i], b[j]);
             i++;
             j++;
         }
@@ -74,15 +136,6 @@ nmf_status_t nmf_count_snapshot_delta(const nmf_snapshot_t *before,
     free(a);
     free(b);
     return NMF_OK;
-}
-
-void nmf_snapshot_clear(nmf_snapshot_t *snapshot)
-{
-    if (snapshot->entries)
-        for (size_t i = 0; i < snapshot->count; ++i)
-            free(snapshot->entries[i].bytes.data);
-    free(snapshot->entries);
-    *snapshot = (nmf_snapshot_t){0};
 }
 
 nmf_status_t nmf_snapshot_create(const nmf_snapshot_record_t *records, size_t count,
@@ -93,32 +146,26 @@ nmf_status_t nmf_snapshot_create(const nmf_snapshot_record_t *records, size_t co
     *out = NULL;
     if (!records || !count || records[0].file_id)
         return NMF_INVALID_ARGUMENT;
-    nmf_snapshot_t *snapshot = calloc(1, sizeof(*snapshot));
+    nmf_snapshot_t *snapshot = nmf_snapshot_reserve(count);
     if (!snapshot)
         return NMF_OUT_OF_MEMORY;
-    snapshot->entries = calloc(count, sizeof(*snapshot->entries));
-    if (!snapshot->entries) {
-        free(snapshot);
-        return NMF_OUT_OF_MEMORY;
-    }
-    snapshot->count = count;
     for (size_t i = 0; i < count; ++i) {
         const nmf_snapshot_record_t *record = &records[i];
-        nmf_snapshot_entry_t *entry = &snapshot->entries[i];
         if ((i && !record->file_id) || (record->size && !record->data)) {
             nmf_snapshot_destroy(snapshot);
             return NMF_INVALID_ARGUMENT;
         }
-        entry->file_id = record->file_id;
-        if (!record->size)
-            continue;
-        entry->bytes.data = malloc(record->size);
-        if (!entry->bytes.data) {
+        nmf_buffer_t bytes = {.size = record->size};
+        if (bytes.size) {
+            bytes.data = malloc(bytes.size);
+            if (bytes.data)
+                memcpy(bytes.data, record->data, bytes.size);
+        }
+        if (!nmf_snapshot_take_record(snapshot, record->file_id, &bytes)) {
+            free(bytes.data);
             nmf_snapshot_destroy(snapshot);
             return NMF_OUT_OF_MEMORY;
         }
-        entry->bytes.size = record->size;
-        memcpy(entry->bytes.data, record->data, record->size);
     }
     *out = snapshot;
     return NMF_OK;
@@ -127,7 +174,8 @@ nmf_status_t nmf_snapshot_create(const nmf_snapshot_record_t *records, size_t co
 void nmf_snapshot_destroy(nmf_snapshot_t *snapshot)
 {
     if (snapshot) {
-        nmf_snapshot_clear(snapshot);
+        for (size_t i = 0; i < snapshot->count; ++i)
+            free(snapshot->entries[i].data);
         free(snapshot);
     }
 }

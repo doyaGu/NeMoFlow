@@ -315,11 +315,7 @@ static nmo_status_t compare(nmo_document_t *doc, candidate_t *candidates, size_t
         const nmf_snapshot_t *x = nmf_snapshot_view(left), *y = nmf_snapshot_view(right);
         for (size_t j = 0; j < n; j++) {
             candidate_t *c = &candidates[which[j]];
-            for (size_t m = 1 + 4 * j; c->same && m < 1 + 4 * (j + 1); m++)
-                c->same = x->entries[m].file_id == y->entries[m].file_id &&
-                          x->entries[m].bytes.size == y->entries[m].bytes.size &&
-                          !memcmp(x->entries[m].bytes.data, y->entries[m].bytes.data,
-                                  x->entries[m].bytes.size);
+            c->same = nmf_snapshot_records_equal(x, y, 1 + 4 * j, 4);
         }
     } else if (status == NMO_ERR_NOT_FOUND) {
         /* Something refers to an object outside those named: none is
