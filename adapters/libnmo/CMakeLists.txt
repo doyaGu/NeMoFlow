@@ -18,6 +18,7 @@ add_library(nmf_libnmo STATIC
     region_ledger.c
     batch.c
     region_oracle.c
+    anchor_snapshot.c
     plan.c
     delta.c
     layout.c
