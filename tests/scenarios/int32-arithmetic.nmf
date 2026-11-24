@@ -1,0 +1,63 @@
+script Checked on none {
+    in Start; in Stop;
+    in Sum; in Difference; in Product; in Quotient; in Remainder; in Opposite;
+    in Atomic; in Partial; in Skip;
+    in NegLeft; in NegRight; in BothNegative; in MinusOne; in SignedOverflow; in ZeroDivisor;
+    in Minimum; in Maximum; in MaxMinusOne; in ZeroFactor;
+    in SquareFits; in SquareOverflows; in BothMin;
+    out Done; out Skipped;
+    reg left: int = 7;
+    reg right: int = 3;
+    reg result: int = 17;
+    reg stamp: int = 0;
+    lifecycle(start: Start, stop: Stop);
+
+    order neg_left < neg_right;
+    order neg_right < both_negative;
+    order both_negative < minus_one;
+    order minus_one < signed_overflow;
+    order signed_overflow < zero_divisor;
+    order zero_divisor < minimum;
+    order minimum < maximum;
+    order maximum < max_minus_one;
+    order max_minus_one < zero_factor;
+    order zero_factor < square_fits;
+    order square_fits < square_overflows;
+    order square_overflows < both_min;
+    order both_min < sum;
+    order sum < difference;
+    order difference < product;
+    order product < quotient;
+    order quotient < remainder;
+    order remainder < opposite;
+    order opposite < atomic;
+    order atomic < partial;
+    order partial < skip;
+
+    on neg_left(NegLeft) { left = -7; right = 3; }
+    on neg_right(NegRight) { left = 7; right = -3; }
+    on both_negative(BothNegative) { left = -7; right = -3; }
+    on minus_one(MinusOne) { left = -1; right = 3; }
+    on signed_overflow(SignedOverflow) { left = -2147483648; right = -1; }
+    on zero_divisor(ZeroDivisor) { right = 0; }
+    on minimum(Minimum) { left = -2147483648; right = 1; }
+    on maximum(Maximum) { left = 2147483647; right = 1; }
+    on max_minus_one(MaxMinusOne) { left = 2147483647; right = -1; }
+    on zero_factor(ZeroFactor) { left = 0; right = -2147483648; }
+    on square_fits(SquareFits) { left = 46340; right = 46340; }
+    on square_overflows(SquareOverflows) { left = 46341; right = 46341; }
+    on both_min(BothMin) { left = -2147483648; right = -2147483648; }
+
+    on sum(Sum) { result = left + right; emit Done; }
+    on difference(Difference) { result = left - right; emit Done; }
+    on product(Product) { result = left * right; emit Done; }
+    on quotient(Quotient) { result = left / right; emit Done; }
+    on remainder(Remainder) { result = left % right; emit Done; }
+    on opposite(Opposite) { result = -left; emit Done; }
+    on atomic(Atomic) { update { stamp = 99; result = left / right; } emit Done; }
+    on partial(Partial) { stamp = 7; result = left / right; emit Done; }
+    on skip(Skip) {
+        if right != 0 && left / right == 0 { emit Done; }
+        else { emit Skipped; }
+    }
+}

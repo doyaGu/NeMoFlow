@@ -91,7 +91,8 @@ typedef enum nmf_capture_pattern {
     NMF_CAPTURE_UNSUPPORTED,
     NMF_CAPTURE_COPY,         /* Identity */
     NMF_CAPTURE_NOT,          /* Binary Switch */
-    NMF_CAPTURE_INT_COMPARE,    /* Switch On Parameter */
+    NMF_CAPTURE_INT_COMPARE,    /* Exact parameter operation with a bool result */
+    NMF_CAPTURE_INT_MATH,       /* Guarded int32 parameter operations */
     NMF_CAPTURE_BOOL_EQUAL,   /* Binary Switch, twice */
     NMF_CAPTURE_TIME_COMPARE, /* Test */
     NMF_CAPTURE_TIME_MATH,    /* Mini Calculator, then a check that the result is finite */
@@ -99,6 +100,12 @@ typedef enum nmf_capture_pattern {
     NMF_CAPTURE_FAILS         /* A computation on literals that folding found to fail. */
 } nmf_capture_pattern_t;
 nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *);
+
+/* Integer operations on snapshots or literals. For arithmetic, the returned
+ * entry checks the domain before it lets the result get pulled into dst. */
+nmf_pin_t nmf_native_int_compare(nmf_graph_t *, nmf_compute_t, nmf_pin_t a, nmf_pin_t b);
+nmf_pin_t nmf_native_int_math(nmf_graph_t *, nmf_compute_t, nmf_pin_t a, nmf_pin_t b,
+                              nmf_pin_t dst, nmf_pin_t next, nmf_pin_t fail);
 /* Whether a step has a block pattern. */
 bool nmf_native_step(const nmf_behavior_t *, const nmf_step_t *);
 /* Mark the steps some routine runs. False when one of them has no block

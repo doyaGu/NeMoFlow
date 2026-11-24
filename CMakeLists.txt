@@ -74,6 +74,7 @@ add_library(nmf_core_objects OBJECT
     src/model/parameter_types.c
     src/synthesis/blocks.c
     src/synthesis/bodies.c
+    src/synthesis/integer.c
     src/synthesis/timers.c
     src/synthesis/protocol.c
     src/synthesis/needs.c

@@ -42,6 +42,7 @@ typedef struct nmf_native_needs {
     bool frame_counter;    /* A timer of one or more frames. */
     /* A literal duration of an activity timer that the lattice cannot hold. */
     bool duration_off_lattice;
+    bool integer_arithmetic; /* A checked int32 calculation decided at runtime. */
 } nmf_native_needs_t;
 
 nmf_status_t nmf_native_assess(const nmf_behavior_t *behavior, nmf_native_needs_t *out);

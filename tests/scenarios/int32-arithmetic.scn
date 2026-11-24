@@ -1,0 +1,280 @@
+visit 1 0 Start
+expect emits
+expect fault no
+visit 2 0 Sum
+expect emits Done
+expect fault no
+expect reg result 10
+visit 3 0 Difference
+expect emits Done
+expect fault no
+expect reg result 4
+visit 4 0 Product
+expect emits Done
+expect fault no
+expect reg result 21
+visit 5 0 Quotient
+expect emits Done
+expect fault no
+expect reg result 2
+visit 6 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 1
+visit 7 0 Opposite
+expect emits Done
+expect fault no
+expect reg result -7
+
+# Negative dividend: keep a negative remainder.
+visit 8 0 NegLeft
+expect emits
+visit 9 0 Sum
+expect emits Done
+expect fault no
+expect reg result -4
+visit 10 0 Difference
+expect emits Done
+expect fault no
+expect reg result -10
+visit 11 0 Product
+expect emits Done
+expect fault no
+expect reg result -21
+visit 12 0 Quotient
+expect emits Done
+expect fault no
+expect reg result -2
+visit 13 0 Remainder
+expect emits Done
+expect fault no
+expect reg result -1
+
+# Negative divisor, positive dividend.
+visit 14 0 NegRight
+expect emits
+visit 15 0 Sum
+expect emits Done
+expect fault no
+expect reg result 4
+visit 16 0 Difference
+expect emits Done
+expect fault no
+expect reg result 10
+visit 17 0 Product
+expect emits Done
+expect fault no
+expect reg result -21
+visit 18 0 Quotient
+expect emits Done
+expect fault no
+expect reg result -2
+visit 19 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 1
+
+# Both negative.
+visit 20 0 BothNegative
+expect emits
+visit 21 0 Product
+expect emits Done
+expect fault no
+expect reg result 21
+visit 22 0 Quotient
+expect emits Done
+expect fault no
+expect reg result 2
+visit 23 0 Remainder
+expect emits Done
+expect fault no
+expect reg result -1
+
+# Stock CK Modulo returns 2 here; the language returns -1.
+visit 24 0 MinusOne
+expect emits
+visit 25 0 Remainder
+expect emits Done
+expect fault no
+expect reg result -1
+
+# Signed overflow, including both division and remainder.
+visit 26 0 SignedOverflow
+expect emits
+visit 27 0 Sum
+expect emits
+expect fault yes
+expect reg result -1
+visit 28 0 Difference
+expect emits Done
+expect fault no
+expect reg result -2147483647
+visit 29 0 Product
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 30 0 Quotient
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 31 0 Remainder
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 32 0 Opposite
+expect emits
+expect fault yes
+expect reg result -2147483647
+
+# An update publishes nothing on failure. An earlier ordinary store survives.
+visit 33 0 ZeroDivisor
+expect emits
+visit 34 0 Quotient
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 35 0 Remainder
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 36 0 Atomic
+expect emits
+expect fault yes
+expect reg result -2147483647
+expect reg stamp 0
+visit 37 0 Partial
+expect emits
+expect fault yes
+expect reg result -2147483647
+expect reg stamp 7
+visit 38 0 Skip
+expect emits Skipped
+expect fault no
+visit 39 0 Product
+expect emits Done
+expect fault no
+expect reg result 0
+
+# The exact lower bound is valid; one lower is not.
+visit 40 0 Minimum
+expect emits
+visit 41 0 Difference
+expect emits
+expect fault yes
+expect reg result 0
+visit 42 0 Product
+expect emits Done
+expect fault no
+expect reg result -2147483648
+visit 43 0 Quotient
+expect emits Done
+expect fault no
+expect reg result -2147483648
+visit 44 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 0
+
+# The exact upper bound is valid; one higher is not.
+visit 45 0 Maximum
+expect emits
+visit 46 0 Sum
+expect emits
+expect fault yes
+expect reg result 0
+visit 47 0 Product
+expect emits Done
+expect fault no
+expect reg result 2147483647
+visit 48 0 Opposite
+expect emits Done
+expect fault no
+expect reg result -2147483647
+
+# Subtracting a negative number can overflow at the upper bound.
+visit 49 0 MaxMinusOne
+expect emits
+visit 50 0 Difference
+expect emits
+expect fault yes
+expect reg result -2147483647
+visit 51 0 Quotient
+expect emits Done
+expect fault no
+expect reg result -2147483647
+visit 52 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 0
+
+# Zero times MIN is valid. MIN as a right operand exercises the safe threshold.
+visit 53 0 ZeroFactor
+expect emits
+visit 54 0 Sum
+expect emits Done
+expect fault no
+expect reg result -2147483648
+visit 55 0 Difference
+expect emits
+expect fault yes
+expect reg result -2147483648
+visit 56 0 Product
+expect emits Done
+expect fault no
+expect reg result 0
+visit 57 0 Quotient
+expect emits Done
+expect fault no
+expect reg result 0
+visit 58 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 0
+visit 59 0 Atomic
+expect emits Done
+expect fault no
+expect reg result 0
+expect reg stamp 99
+
+# Boundary between an in-range square and an overflowing one.
+visit 60 0 SquareFits
+expect emits
+visit 61 0 Product
+expect emits Done
+expect fault no
+expect reg result 2147395600
+
+# The previous valid product must survive the overflow.
+visit 62 0 SquareOverflows
+expect emits
+visit 63 0 Product
+expect emits
+expect fault yes
+expect reg result 2147395600
+
+# Both operands at MIN. Check thresholds without negating either operand.
+visit 64 0 BothMin
+expect emits
+visit 65 0 Sum
+expect emits
+expect fault yes
+expect reg result 2147395600
+visit 66 0 Difference
+expect emits Done
+expect fault no
+expect reg result 0
+visit 67 0 Product
+expect emits
+expect fault yes
+expect reg result 0
+visit 68 0 Quotient
+expect emits Done
+expect fault no
+expect reg result 1
+visit 69 0 Remainder
+expect emits Done
+expect fault no
+expect reg result 0
+visit 70 0 Stop
+expect emits
+expect fault no

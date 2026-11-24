@@ -1,0 +1,194 @@
+# visit 1 0 Start
+write left = 7
+write right = 3
+write result = 17
+write stamp = 0
+# visit 2 0 Sum
+write result = 10
+emit Done
+# visit 3 0 Difference
+write result = 4
+emit Done
+# visit 4 0 Product
+write result = 21
+emit Done
+# visit 5 0 Quotient
+write result = 2
+emit Done
+# visit 6 0 Remainder
+write result = 1
+emit Done
+# visit 7 0 Opposite
+write result = -7
+emit Done
+# visit 8 0 NegLeft
+write left = -7
+write right = 3
+# visit 9 0 Sum
+write result = -4
+emit Done
+# visit 10 0 Difference
+write result = -10
+emit Done
+# visit 11 0 Product
+write result = -21
+emit Done
+# visit 12 0 Quotient
+write result = -2
+emit Done
+# visit 13 0 Remainder
+write result = -1
+emit Done
+# visit 14 0 NegRight
+write left = 7
+write right = -3
+# visit 15 0 Sum
+write result = 4
+emit Done
+# visit 16 0 Difference
+write result = 10
+emit Done
+# visit 17 0 Product
+write result = -21
+emit Done
+# visit 18 0 Quotient
+write result = -2
+emit Done
+# visit 19 0 Remainder
+write result = 1
+emit Done
+# visit 20 0 BothNegative
+write left = -7
+write right = -3
+# visit 21 0 Product
+write result = 21
+emit Done
+# visit 22 0 Quotient
+write result = 2
+emit Done
+# visit 23 0 Remainder
+write result = -1
+emit Done
+# visit 24 0 MinusOne
+write left = -1
+write right = 3
+# visit 25 0 Remainder
+write result = -1
+emit Done
+# visit 26 0 SignedOverflow
+write left = -2147483648
+write right = -1
+# visit 27 0 Sum
+fault
+# visit 28 0 Difference
+write result = -2147483647
+emit Done
+# visit 29 0 Product
+fault
+# visit 30 0 Quotient
+fault
+# visit 31 0 Remainder
+fault
+# visit 32 0 Opposite
+fault
+# visit 33 0 ZeroDivisor
+write right = 0
+# visit 34 0 Quotient
+fault
+# visit 35 0 Remainder
+fault
+# visit 36 0 Atomic
+fault
+# visit 37 0 Partial
+write stamp = 7
+fault
+# visit 38 0 Skip
+emit Skipped
+# visit 39 0 Product
+write result = 0
+emit Done
+# visit 40 0 Minimum
+write left = -2147483648
+write right = 1
+# visit 41 0 Difference
+fault
+# visit 42 0 Product
+write result = -2147483648
+emit Done
+# visit 43 0 Quotient
+write result = -2147483648
+emit Done
+# visit 44 0 Remainder
+write result = 0
+emit Done
+# visit 45 0 Maximum
+write left = 2147483647
+write right = 1
+# visit 46 0 Sum
+fault
+# visit 47 0 Product
+write result = 2147483647
+emit Done
+# visit 48 0 Opposite
+write result = -2147483647
+emit Done
+# visit 49 0 MaxMinusOne
+write left = 2147483647
+write right = -1
+# visit 50 0 Difference
+fault
+# visit 51 0 Quotient
+write result = -2147483647
+emit Done
+# visit 52 0 Remainder
+write result = 0
+emit Done
+# visit 53 0 ZeroFactor
+write left = 0
+write right = -2147483648
+# visit 54 0 Sum
+write result = -2147483648
+emit Done
+# visit 55 0 Difference
+fault
+# visit 56 0 Product
+write result = 0
+emit Done
+# visit 57 0 Quotient
+write result = 0
+emit Done
+# visit 58 0 Remainder
+write result = 0
+emit Done
+# visit 59 0 Atomic
+write stamp = 99
+write result = 0
+emit Done
+# visit 60 0 SquareFits
+write left = 46340
+write right = 46340
+# visit 61 0 Product
+write result = 2147395600
+emit Done
+# visit 62 0 SquareOverflows
+write left = 46341
+write right = 46341
+# visit 63 0 Product
+fault
+# visit 64 0 BothMin
+write left = -2147483648
+write right = -2147483648
+# visit 65 0 Sum
+fault
+# visit 66 0 Difference
+write result = 0
+emit Done
+# visit 67 0 Product
+fault
+# visit 68 0 Quotient
+write result = 1
+emit Done
+# visit 69 0 Remainder
+write result = 0
+emit Done
+# visit 70 0 Stop

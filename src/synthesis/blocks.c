@@ -264,16 +264,20 @@ nmf_pin_t nmf_graph_operation(nmf_graph_t *g, const char *operation, nmf_guid_t 
     item->as.operation.types = types;
     const nmf_word_t *a = nmf_word_of_guid(types.input1), *b = nmf_word_of_guid(types.input2),
                      *result = nmf_word_of_guid(types.result);
-    if (!a || !b || !result) {
+    bool unary = nmf_guid_equal(types.input2, NMF_GUID_NONE);
+    if (!a || (!unary && !b) || !result) {
         g->failed = true;
         return (nmf_pin_t){0};
     }
     item->as.operation.function = (nmf_ast_function_t){
-        .input_count = 2, .inputs = {{.name = label(g, a->word)}, {.name = label(g, b->word)}},
+        .input_count = unary ? 1 : 2, .inputs = {{.name = label(g, a->word)}},
         .result.name = label(g, result->word),
     };
     nmf_graph_link(g, left, nmf_pin(node, "pin", 0));
-    nmf_graph_link(g, right, nmf_pin(node, "pin", 1));
+    if (!unary) {
+        item->as.operation.function.inputs[1].name = label(g, b->word);
+        nmf_graph_link(g, right, nmf_pin(node, "pin", 1));
+    }
     return nmf_pin(node, "pout", 0);
 }
 

@@ -13,8 +13,8 @@ expanded sha256=d6584e23831e4cc7fbbdfd2fe1e493389696f727caba6ce7c036d65c1bc4b28c
 [run]
 behavior Pick visits=11 faults=0 pulses=5 trace sha256=98616cf55ad551f97fddcd73b641b84880fc61a1789c8de6b4c5006045cc159c size=342
 [lower]
-behavior Pick has no native graph
+behavior Pick graph sha256=67bbbafda786fdab471b29558f683aea1fdba4fc97d0d743a6a3e69b388a5264 size=26569
 [build]
-behavior Pick is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer comparisons and synchronous scalar actions
+behavior Pick roles=297 wires=70 objects=297 calls sha256=b049b8e09c411f7a74e1a7a68c83310458ed45d16a04aad892e1fb5584518a9c size=14068
 [damage]
 cases=298 diagnostics sha256=5fd94417269941b51e6e052334cef7a7ddf58dfdf2973dad3ff5a9c3fed8c77f size=28373

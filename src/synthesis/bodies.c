@@ -5,7 +5,6 @@
  * so a routine is built in ascending order and every pattern finds what it
  * leads to already there. */
 #include "graph.h"
-#include "../model/parameter_types.h"
 
 #include <float.h>
 #include <string.h>
@@ -43,8 +42,13 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
         return NMF_CAPTURE_FAILS;
     if (compute == NMF_COMPUTE_NOT)
         return NMF_CAPTURE_NOT;
-    if (a->type == NMF_TYPE_INT && comparison(compute))
-        return NMF_CAPTURE_INT_COMPARE;
+    if (a->type == NMF_TYPE_INT) {
+        if (comparison(compute))
+            return NMF_CAPTURE_INT_COMPARE;
+        if ((compute >= NMF_COMPUTE_ADD && compute <= NMF_COMPUTE_MOD) ||
+            compute == NMF_COMPUTE_NEGATE)
+            return NMF_CAPTURE_INT_MATH;
+    }
     if (a->type == NMF_TYPE_BOOL && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
         return NMF_CAPTURE_BOOL_EQUAL;
     if (a->type != NMF_TYPE_TIME)
@@ -270,27 +274,6 @@ static const char *time_bound(nmf_native_t *n, const char **slot, const char *ki
     return *slot;
 }
 
-/* The stock CKParameterOperation overloads, not the float comparisons
- * in Test. Both inputs have already been evaluated by the step plan. */
-static nmf_pin_t int_compare(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b)
-{
-    static const struct {
-        const char *name;
-        nmf_guid_t guid;
-    } ops[] = {
-        [NMF_COMPUTE_EQ - NMF_COMPUTE_EQ] = {"Equal", {0x6c62476b, 0x7a922973}},
-        [NMF_COMPUTE_NE - NMF_COMPUTE_EQ] = {"Not Equal", {0xcf50abbb, 0x0b50a0c8}},
-        [NMF_COMPUTE_LT - NMF_COMPUTE_EQ] = {"Inferior", {0x74a36ef4, 0x61262b24}},
-        [NMF_COMPUTE_LE - NMF_COMPUTE_EQ] = {"Inferior or Equal", {0x287f6201, 0x7fc624ca}},
-        [NMF_COMPUTE_GT - NMF_COMPUTE_EQ] = {"Superior", {0x05b92e50, 0x5fc91d82}},
-        [NMF_COMPUTE_GE - NMF_COMPUTE_EQ] = {"Superior or Equal", {0x16581103, 0x0a1977bb}},
-    };
-    size_t i = (size_t)(compute - NMF_COMPUTE_EQ);
-    nmf_operation_function_t types = {.input1 = NMF_GUID_INT, .input2 = NMF_GUID_INT,
-                                      .result = NMF_GUID_BOOL};
-    return nmf_graph_operation(g, ops[i].name, ops[i].guid, types, a, b);
-}
-
 static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
 {
     nmf_native_t *n = r->n;
@@ -305,7 +288,7 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
     if (pattern == NMF_CAPTURE_INT_COMPARE) {
         const char *a = nmf_native_operand(n, &s->as.capture.a);
         const char *b = nmf_native_operand(n, &s->as.capture.b);
-        nmf_pin_t value = int_compare(g, compute, nmf_named(a), nmf_named(b));
+        nmf_pin_t value = nmf_native_int_compare(g, compute, nmf_named(a), nmf_named(b));
         if (decided) {
             const nmf_step_t *test = &n->steps->items[s->next];
             nmf_pin_t yes = at(r, test->next), no = at(r, test->otherwise);
@@ -314,6 +297,14 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         nmf_pin_t next = at(r, s->next);
         return nmf_block_copy(g, NMF_TYPE_BOOL, value, nmf_named(nmf_native_cell(n, dst)),
                                "value", dst, next, false);
+    }
+    if (pattern == NMF_CAPTURE_INT_MATH) {
+        nmf_pin_t a = nmf_named(nmf_native_operand(n, &s->as.capture.a)), b = {0};
+        if (compute != NMF_COMPUTE_NEGATE)
+            b = nmf_named(nmf_native_operand(n, &s->as.capture.b));
+        nmf_pin_t result = nmf_named(nmf_native_cell(n, dst));
+        nmf_pin_t next = at(r, s->next), failed = fault(r);
+        return nmf_native_int_math(g, compute, a, b, result, next, failed);
     }
 
     /* Where a bool goes: to the two sides of the test it decides, or into its

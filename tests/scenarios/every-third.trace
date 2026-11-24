@@ -1,0 +1,29 @@
+# visit 1 0 Start
+write hits = 0
+# visit 2 0 Hit
+write hits = 1
+# visit 3 0 Hit
+write hits = 2
+# visit 4 0 Hit
+write hits = 3
+emit Third
+write hits = 0
+# visit 5 0 Hit
+write hits = 1
+# visit 6 0 Hit
+write hits = 2
+# visit 7 0 Hit
+write hits = 3
+emit Third
+write hits = 0
+# visit 8 0 Stop
+# visit 9 0 Hit
+# visit 10 0 Start Hit
+write hits = 0
+write hits = 1
+# visit 11 0 Hit
+write hits = 2
+# visit 12 0 Hit
+write hits = 3
+emit Third
+write hits = 0

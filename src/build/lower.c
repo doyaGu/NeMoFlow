@@ -7,6 +7,7 @@
 #include "library.h"
 #include "literal.h"
 #include "../model/common.h"
+#include "../model/parameter_types.h"
 #include "../../include/nmf/native.h"
 #include "../synthesis/native.h"
 
@@ -161,10 +162,13 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
                                         "the synthesis libraries declare it: %s",
                                         name, said(&why));
         } else if (v->kind == NMF_ITEM_OPERATION) {
-            if (!nmf_contract_operation_function(&p->catalog, v->as.operation.guid,
-                                                 &v->as.operation.types, difference))
+            const nmf_operation_function_t *signature = &v->as.operation.types;
+            if (!nmf_contract_operation_function(&p->catalog, v->as.operation.guid, signature,
+                                                 difference))
                 status = nmf_core_error(report, NMF_UNSUPPORTED,
-                                        "E_FLOW_CAPABILITY: behavior.native-int-comparison.v1: '%s' %s",
+                                        "E_FLOW_CAPABILITY: behavior.native-int-%s.v1: '%s' %s",
+                                        nmf_guid_equal(signature->result, NMF_GUID_BOOL)
+                                            ? "comparison" : "arithmetic",
                                         v->as.operation.operation.name.text.data, said(&why));
         } else if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.type.name.text.data) {
             const char *name = v->as.port.type.name.text.data;
@@ -203,7 +207,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
     if (!needs.supported)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
-                          "closed integer arithmetic, exact integer comparisons and synchronous scalar actions");
+                          "checked integer arithmetic, exact integer comparisons and synchronous scalar actions");
     if (!agree(prototypes, why, "Identity", "Binary Switch", "Nop", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "

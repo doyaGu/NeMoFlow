@@ -422,6 +422,14 @@ ledger(compare.nms regions.v28 bridge=active)
 run(0 apply-patch compare.patch.json base.nms -o compare-replayed.nms MATCHES "patch replay matched")
 same_file(compare.nms compare-replayed.nms)
 
+string(REPLACE "BODY" "n += 1; if (n % 3 == 0) { emit Done; }" HEAD "${compare}")
+overlay(arithmetic.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 arithmetic.nmf base.nms arithmetic.nms --emit-patch arithmetic.patch.json)
+ledger(arithmetic.nms regions.v28 bridge=active)
+run(0 apply-patch arithmetic.patch.json base.nms -o arithmetic-replayed.nms MATCHES "patch replay matched")
+same_file(arithmetic.nms arithmetic-replayed.nms)
+
 # The lowered graph orders its nodes by priority, and the export says so.
 run(0 decompile toggle.nms -o toggle-back.nmf)
 file(READ "${SCRATCH}/toggle-back.nmf" lowered)

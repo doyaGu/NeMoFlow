@@ -46,7 +46,7 @@ static nmo_status_t conflict(nmf_report_t *r, const char *detail)
  * part of the replay rules even when the saved graph is unchanged. */
 #define SOURCE_RULES ";anonymous-link-v1"
 /* A mixed ledger may retain a native graph without rebuilding it. */
-#define NATIVE_SCALAR_RULES SOURCE_RULES ";int32-comparison-v1"
+#define NATIVE_SCALAR_RULES SOURCE_RULES ";int32-comparison-v1;checked-int32-v1"
 #define TIMER_RULES NATIVE_SCALAR_RULES ";timer-phase-frame-gate-v1;declared-timer-v1"
 
 void nmf_rules_hash_v5(char out[65])

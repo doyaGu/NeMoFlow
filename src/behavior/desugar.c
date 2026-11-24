@@ -142,6 +142,23 @@ static nmf_compute_t computation(nmf_operator_t op)
     }
 }
 
+/* Exact integer operations may read their inputs more than once (guards,
+ * then the result). Snapshot them before the host's lazy pulls, including
+ * a left parameter read before any computation in the right operand. */
+static int integer_into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
+{
+    bool take_a = v->a->form != NMF_FORM_LITERAL;
+    bool take_b = v->b && v->b->form != NMF_FORM_LITERAL;
+    nmf_operand_t a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->a);
+    nmf_operand_t b = {0};
+    if (v->b)
+        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->b);
+    int step = capture(d, v->span, computation(v->op), dst, a, b, next);
+    if (take_b)
+        step = into(d, v->b, b.index, step);
+    return take_a ? into(d, v->a, a.index, step) : step;
+}
+
 /* Evaluate a value into the cells at `dst`. Operands are evaluated left to
  * right; a side that is not chosen is not evaluated at all. */
 static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
@@ -164,6 +181,8 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_UNARY:
         if (v->op == NMF_OP_POSITIVE)
             return into(d, v->a, dst, next);
+        if (v->op == NMF_OP_NEGATE && v->type == NMF_TYPE_INT)
+            return integer_into(d, v, dst, next);
         a = place(d, v->a);
         return evaluate(d, v->a, a, capture(d, v->span, computation(v->op), dst, a, none, next));
     case NMF_FORM_SELECT: {
@@ -180,22 +199,11 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
         return into(d, v->a, dst, v->op == NMF_OP_AND ? test(d, v->span, result, right, next)
                                                        : test(d, v->span, result, next, right));
     }
-    nmf_compute_t compute = computation(v->op);
-    if (v->a->type == NMF_TYPE_INT && compute >= NMF_COMPUTE_EQ && compute <= NMF_COMPUTE_GE) {
-        /* Snapshot nonliteral operands before the host's lazy operation can
-         * pull them. This also reads a left parameter before computing a
-         * nontrivial right operand. */
-        bool take_a = v->a->form != NMF_FORM_LITERAL, take_b = v->b->form != NMF_FORM_LITERAL;
-        a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->a);
-        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->b);
-        int step = capture(d, v->span, compute, dst, a, b, next);
-        if (take_b)
-            step = into(d, v->b, b.index, step);
-        return take_a ? into(d, v->a, a.index, step) : step;
-    }
+    if (v->a->type == NMF_TYPE_INT)
+        return integer_into(d, v, dst, next);
     a = place(d, v->a);
     b = place(d, v->b);
-    int step = capture(d, v->span, compute, dst, a, b, next);
+    int step = capture(d, v->span, computation(v->op), dst, a, b, next);
     return evaluate(d, v->a, a, evaluate(d, v->b, b, step));
 }
 
