@@ -424,6 +424,32 @@ static void accepts(const char *text)
     nmf_program_destroy(program);
 }
 
+static void checks_edit_placement(void)
+{
+    rejects("script S on none { graph A {}\n    delete A;\n}\n", NMF_INVALID_SOURCE,
+            "E_FLOW_STATIC 2:5: 'delete' is not allowed in a script body");
+    rejects("script S on none {\n    ref x: node<Nop> = path(\"X\");\n}\n", NMF_INVALID_SOURCE,
+            "E_FLOW_STATIC 2:5: 'ref' is not allowed in a script body");
+    rejects("overlay Edit on script(\"Main\") { graph New {\n    delete region \"old\";\n} }",
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:5: 'delete region' is not allowed in a graph body");
+    rejects("script S on none { generate empty for i in 0..0 {\n    replace old with r {}\n} }",
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:5: 'replace' is not allowed in a script body");
+    accepts("overlay Edit on script(\"Main\") { generate bank for i in 0..1 {"
+            " ref x: graph = path(\"X\"); delete x; delete region \"old\"; } }");
+
+    const nmf_source_t sources[] = {
+        SOURCE("main.nmf", "import \"defs.nmf\" as D; script S on none {}"),
+        SOURCE("defs.nmf", "block Unused { block Nested {\n    ref x: graph = path(\"X\");\n} }")};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic = {0};
+    REQUIRE(nmf_program_analyze(sources, 2, test_libraries(), &program, &diagnostic)
+            == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.path && strstr(diagnostic.path, "defs.nmf") &&
+            diagnostic.line == 2 && diagnostic.column == 5 && diagnostic.detail &&
+            strstr(diagnostic.detail, "'ref' is not allowed in a block body"));
+    nmf_diagnostic_release(&diagnostic);
+}
+
 static void checks_operation_bodies(void)
 {
     accepts("operation Measure { (x: int) -> int = x; (x: int) -> bool = x != 0; }\n"
@@ -947,7 +973,8 @@ int main(int argc, char **argv)
         checks_slot_overrides();
         checks_overlay_selectors();
         expands_contextual_names();
-    }
+    } else if (!strcmp(argv[1], "placement"))
+        checks_edit_placement();
     else if (!strcmp(argv[1], "types"))
         checks_types_and_bounds();
     else if (!strcmp(argv[1], "operations")) {

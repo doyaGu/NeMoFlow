@@ -24,12 +24,8 @@ static const struct {
     nmf_item_kind_t kind;
     const char *word;
 } foreign_items[] = {
-    {NMF_ITEM_REF, "a ref"},
     {NMF_ITEM_EXTERN_OBJECT, "an extern object"},
     {NMF_ITEM_EXTERN_ARRAY, "an extern array"},
-    {NMF_ITEM_DELETE, "a delete"},
-    {NMF_ITEM_DELETE_REGION, "a delete"},
-    {NMF_ITEM_REPLACE, "a replace"},
     {NMF_ITEM_GENERATED, "a generated region"},
     {NMF_ITEM_CLOCK_WAVE, "a clock wave"},
 };
@@ -201,7 +197,7 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
         note(g, (offence_t){.what = DECLARES, .word = word, .span = v->span});
     g->runtime = v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER ||
                  v->kind == NMF_ITEM_EXIT || v->kind == NMF_ITEM_REG ||
-                 v->kind == NMF_ITEM_REPLACE || v->kind == NMF_ITEM_TIMER;
+                 v->kind == NMF_ITEM_TIMER;
     if (v->kind == NMF_ITEM_CONNECT) {
         /* The ends of a connection are structural names of the graph. */
         skip(g, v->as.connect.from);

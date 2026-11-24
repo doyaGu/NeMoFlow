@@ -67,7 +67,7 @@ static nmf_status_t parse_unit(nmf_sources_t *s, nmf_source_unit_t *unit, nmf_so
 {
     s->library_bytes += source.size;
     nmf_sha256(source.text, source.size, unit->sha);
-    return nmf_syntax_read(source, &unit->tree, r);
+    return nmf_source_read(source, &unit->tree, r);
 }
 static nmf_status_t read_file(nmf_sources_t *s, const loader_t *l, nmf_source_unit_t *unit,
                               nmf_diagnostic_t *r)

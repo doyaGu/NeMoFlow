@@ -10,7 +10,7 @@ add_compile_definitions(NMF_TEST_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
 add_executable(test_nmf_core core_test.c)
 target_link_libraries(test_nmf_core PRIVATE nmf::core)
 target_compile_features(test_nmf_core PRIVATE c_std_17)
-foreach(suite IN ITEMS syntax expansion types effects conflicts order timers batch operations)
+foreach(suite IN ITEMS syntax expansion placement types effects conflicts order timers batch operations)
     add_test(NAME nmf_core_${suite} COMMAND test_nmf_core ${suite})
 endforeach()
 
@@ -221,9 +221,14 @@ if(TARGET nmf_cli)
             "-DSOURCE=${NMF_SOURCE_ROOT}/examples/merge.nmf"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-cli"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_cli.cmake")
+    add_executable(make_nmf_legacy_operation legacy_operation_fixture.c)
+    target_link_libraries(make_nmf_legacy_operation PRIVATE nmo::edit)
+    target_compile_features(make_nmf_legacy_operation PRIVATE c_std_17)
     add_test(NAME nmf_file_instances
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DLEGACY_OPERATION=$<TARGET_FILE:make_nmf_legacy_operation>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-instances"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_instances.cmake")

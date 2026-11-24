@@ -7,6 +7,6 @@ text sha256=68b2208c20a41b3e0358c87882106a940ff7c6a07eb62781360905b5a3b745cd siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block with identity is closed: it cannot declare a delete
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: 'delete' is not allowed in a block body; edit the base in an overlay
 [damage]
 cases=148 diagnostics sha256=1cba77a19fe2df74dbc0f06feb3da9b437a473c7c4cb6d72a71d2dc81e46add7 size=14049

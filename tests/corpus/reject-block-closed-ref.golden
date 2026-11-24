@@ -7,6 +7,6 @@ text sha256=3551c8341726446ab415c89e450d9fdbc66a23d4caaad2b976425c979bed9770 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: A block with identity is closed: it cannot declare a ref
+status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: 'ref' is not allowed in a block body; edit the base in an overlay
 [damage]
 cases=276 diagnostics sha256=f18469fb0f3defd2ebca2f78f6c821b333e976c942b0fa52f2eb4ff3ace8a565 size=26340

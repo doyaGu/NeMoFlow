@@ -44,7 +44,7 @@ nmo_status_t nmf_report_core_error(nmf_report_t *report, nmo_status_t code,
 nmo_status_t nmf_source_parse(nmf_source_t source, nmf_ast_t **out, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_syntax_read(source, out, report ? &diagnostic : NULL);
+    nmf_status_t status = nmf_source_read(source, out, report ? &diagnostic : NULL);
     return nmf_core_status(report, status, &diagnostic);
 }
 

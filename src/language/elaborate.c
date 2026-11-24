@@ -1669,9 +1669,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                               v->as.variable.name.span);
             break;
         case NMF_ITEM_REPLACE:
-            if (!overlay)
-                fail(e, v->span, "replace is available at the top level of an overlay");
-            else if (region_name(e, overlay, v->as.replace.name))
+            if (region_name(e, overlay, v->as.replace.name))
                 replacement(e, env, &syms, v, input, output);
             break;
         case NMF_ITEM_GENERATE:

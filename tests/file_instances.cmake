@@ -158,7 +158,24 @@ exported("${SCRATCH}/wired.back.nmf" "${node_lines}" found)
 if(NOT found STREQUAL "import lamps as lamps;\n    node loose: lamps.Lamp;")
     message(FATAL_ERROR "Expected only the unwired instance:\n${found}")
 endif()
-run_cli(0 "${lib}" check "${SCRATCH}/wired.back.nmf" "${SCRATCH}/wired.nms")
+run_cli(0 "${lib}" compile "${SCRATCH}/wired.back.nmf" "${SCRATCH}/wired.nms"
+    -o "${SCRATCH}/wired.again.nms")
+run_cli(0 "${lib}" compare "${SCRATCH}/wired.nms" "${SCRATCH}/wired.again.nms")
+file(READ "${SCRATCH}/wired.back.nmf" back)
+# The raw input named On must retain its direct data source, not just its name.
+string(REGEX MATCH "\"raw_name\": bytes\"4f6e\",(\n        [^\n]*)*" pin "${back}")
+set(source "\"source\": [{]\n            \"state\": 1,\n            \"id\": [1-9][0-9]*,")
+if(NOT pin MATCHES "${source}")
+    message(FATAL_ERROR "Missing the wired Lamp input's saved source")
+endif()
+string(REGEX REPLACE "${source}" "\"source\": {\n            \"state\": 0,\n            \"id\": 0,"
+    detached "${pin}")
+string(REPLACE "${pin}" "${detached}" wrong "${back}")
+file(WRITE "${SCRATCH}/wired.detached.nmf" "${wrong}")
+run_cli(2 "${lib}" check "${SCRATCH}/wired.detached.nmf" "${SCRATCH}/wired.nms")
+if(NOT cli_error MATCHES "data\\.source\\.state")
+    message(FATAL_ERROR "Expected a detached raw input to be refused: ${cli_error}")
+endif()
 
 # A block that no longer builds what the file has: the export stays raw and
 # a node written for it is refused by name.
@@ -251,4 +268,48 @@ file(WRITE "${SCRATCH}/ops.absent.nmf" "${absent}")
 run_cli(2 "${lib}" check "${SCRATCH}/ops.absent.nmf" "${SCRATCH}/ops.nms")
 if(NOT cli_error MATCHES "operation o_19 at source\\[2\\]\\.records\\[[0-9]+\\] is not one the base has")
     message(FATAL_ERROR "Expected the unknown operation to be named: ${cli_error}")
+endif()
+
+# The same imported signature is shorthand only for the operation whose
+# parameter names the catalog would reconstruct. The other has saved names
+# from the older convention, even though its types and links are expressible.
+file(WRITE "${SCRATCH}/operation-pair.nmf" [=[
+import operations as O;
+script OperationPair on none {
+    local a: int = 17; local b: int = 23;
+    pout modern_value: int; pout legacy_value: int;
+    operation modern: O.Addition(int, int) -> int;
+    operation legacy: O.Addition(int, int) -> int;
+    link a -> modern.pin[0]; link b -> modern.pin[1];
+    link a -> legacy.pin[0]; link b -> legacy.pin[1];
+    link modern.pout[0] -> modern_value;
+    link legacy.pout[0] -> legacy_value;
+}
+]=])
+run_cli(0 "${lib}" compile --new "${SCRATCH}/operation-pair.nmf" -o "${SCRATCH}/modern.nms")
+execute_process(COMMAND "${LEGACY_OPERATION}" "${DATA_DIR}"
+    "${SCRATCH}/modern.nms" "${SCRATCH}/legacy.nms" RESULT_VARIABLE made)
+if(NOT made STREQUAL "0")
+    message(FATAL_ERROR "Could not write the legacy operation fixture: ${made}")
+endif()
+run_cli(0 "${lib}" decompile "${SCRATCH}/legacy.nms" --import operations
+    -o "${SCRATCH}/legacy.back.nmf")
+exported("${SCRATCH}/legacy.back.nmf" "^(import |    operation |    raw operation )" found)
+if(NOT found MATCHES "^import operations as operations;\n    operation o_[0-9]+: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
+    message(FATAL_ERROR "Expected only the operation with modern slot names as shorthand:\n${found}")
+endif()
+file(READ "${SCRATCH}/legacy.back.nmf" back)
+foreach(name IN ITEMS 496e31 496e32 4f7574) # In1, In2, Out
+    if(NOT back MATCHES "\"raw_name\": bytes\"${name}\"")
+        message(FATAL_ERROR "Missing legacy slot name bytes ${name}")
+    endif()
+endforeach()
+run_cli(0 "${lib}" compile "${SCRATCH}/legacy.back.nmf" "${SCRATCH}/legacy.nms"
+    -o "${SCRATCH}/legacy.again.nms")
+run_cli(0 "${lib}" compare "${SCRATCH}/legacy.nms" "${SCRATCH}/legacy.again.nms")
+string(REPLACE "\"raw_name\": bytes\"496e31\"" "\"raw_name\": bytes\"50696e2031\"" wrong "${back}")
+file(WRITE "${SCRATCH}/legacy.renamed.nmf" "${wrong}")
+run_cli(2 "${lib}" check "${SCRATCH}/legacy.renamed.nmf" "${SCRATCH}/legacy.nms")
+if(NOT cli_error MATCHES "data\\.raw_name")
+    message(FATAL_ERROR "Expected a renamed legacy slot to be refused: ${cli_error}")
 endif()
