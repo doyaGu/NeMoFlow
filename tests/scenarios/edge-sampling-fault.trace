@@ -2,8 +2,14 @@
 write flag = true
 # visit 2 0 Work
 write flag = false
-fault
 # visit 2 0 
-# visit 2 0 Work
+# visit 3 0 Work
+fault
 write flag = true
+# visit 3 0 Work
+write flag = false
 # visit 3 0 
+# visit 4 0 Work
+fault
+write flag = true
+# visit 5 0

@@ -38,7 +38,9 @@ visit 12 0
 expect emits
 send "Knock"
 visit 13 0 Flip
-expect emitted Heard Rose
-visit 14 0 Stop
+expect emits Heard
+visit 14 0
+expect emits Rose
+visit 15 0 Stop
 expect emits
 expect reg exits 3

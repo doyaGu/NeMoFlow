@@ -452,8 +452,7 @@ static nmf_pin_t sample_edge(nmf_native_t *n, size_t index, nmf_pin_t next)
     return nmf_native_routine(n, sample->entry, (nmf_exits_t){.end = detect, .failed = next});
 }
 
-/* Each scope samples its edges once per frame. Every sample of the batch is
- * taken before any of the handlers they are due for runs. */
+/* Dispatch only the edges frozen for a scope still admitted to this batch. */
 static nmf_pin_t edge_handlers(nmf_native_t *n, nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
@@ -464,6 +463,14 @@ static nmf_pin_t edge_handlers(nmf_native_t *n, nmf_pin_t next)
             run = admitted(n, owner, run, next);
             next = branch(n, n->edges[i].ready, "edge_dispatch", run, next);
         }
+    return next;
+}
+
+/* Freeze edge eligibility before ordinary dispatch can write any of its
+ * inputs. A scope samples once per frame, including its entry baseline. */
+static nmf_pin_t edge_samples(nmf_native_t *n, nmf_pin_t next)
+{
+    const nmf_behavior_t *b = n->b;
     for (size_t owner = b->state_count + 1; owner-- > 0;) {
         const nmf_scope_storage_t *scope = &n->scopes[owner];
         if (!scope->edge_tick)
@@ -714,6 +721,8 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
     work = receptions(n, pending, work);
     work = state_pulses(n, pending, work);
     work = module_pulses(n, pending, work);
+    if (b->uses.edges)
+        work = edge_samples(n, work);
     /* A transition takes its old state out of the batch; the state it enters
      * joins the next one. */
     for (size_t i = b->state_count; i > 0; i--)

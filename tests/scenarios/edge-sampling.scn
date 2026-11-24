@@ -1,36 +1,43 @@
-# Edges are sampled once per frame after the handlers of the access; every sample is taken before any edge handler runs.
+# All edges sample before any ordinary handler, at most once per scope per frame.
 visit 1 0 Start
-expect emits 
+expect emits
 expect fault no
 visit 2 0 Work
-expect emits Down BoolChanged IntChanged TimeChanged
+expect emits
 expect fault no
 visit 2 0 Work
-expect emits 
+expect emits
 expect fault no
-# the engine is paused
-visit 3 0 
-expect emits Up BoolChanged IntChanged TimeChanged
+# The two writes in frame 2 cancel out before the next sample.
+visit 3 0
+expect emits
 expect fault no
-visit 3 0 
-expect emits 
-expect fault no
-visit 4 0 
-expect emits TimeChanged
+visit 3 0
+expect emits
 expect fault no
 visit 4 0 Work
-expect emits 
+expect emits
 expect fault no
-# frame 5 passes while the script is inactive
-visit 6 0 
-expect emits Down BoolChanged IntChanged
+# Frame 5 passes without a visit; the write becomes visible at the next sample.
+visit 6 0
+expect emits Down BoolChanged IntChanged TimeChanged
 expect fault no
-visit 6 0 Stop Work
-expect emits 
+visit 6 0 Work
+expect emits
 expect fault no
-visit 6 0 Start Work
-expect emits 
+visit 7 0
+expect emits Up BoolChanged IntChanged TimeChanged
 expect fault no
-visit 7 0 
+# Even a write by another edge handler is visible only at the next sample.
+visit 8 0
+expect emits TimeChanged
+expect fault no
+visit 8 0 Stop Work
+expect emits
+expect fault no
+visit 8 0 Start Work
+expect emits
+expect fault no
+visit 9 0
 expect emits Down BoolChanged IntChanged TimeChanged
 expect fault no

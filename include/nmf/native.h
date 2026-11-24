@@ -21,8 +21,8 @@ typedef enum nmf_native_level {
     NMF_NATIVE_TIME_LEDGER = 31,      /* engine time */
     NMF_NATIVE_RECEPTION_LEDGER = 32, /* messages */
     NMF_NATIVE_FSM_LEDGER = 33,       /* state machines */
-    NMF_NATIVE_EDGE_LEDGER = 34,      /* edges of signals */
-    NMF_NATIVE_ANY_LEDGER = 35        /* unions of pulses */
+    NMF_NATIVE_EDGE_LEDGER = 36,      /* edges sampled before dispatch */
+    NMF_NATIVE_ANY_LEDGER = 37        /* unions of pulses, with the same edge semantics */
 } nmf_native_level_t;
 
 /* Which blocks and protocols the graph of a behavior needs. */

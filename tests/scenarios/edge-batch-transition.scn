@@ -1,0 +1,14 @@
+# The any handler cannot change the current sample. Skip invalidates the
+# old state's frozen edge; the new state sees Skip only on a later visit.
+visit 1 0 Start
+expect emits
+expect fault no
+visit 2 0 Work Other
+expect emits
+expect fault no
+visit 3 0 Skip
+expect emits HotIn
+expect fault no
+visit 3 0 Skip
+expect emits NewPulse
+expect fault no

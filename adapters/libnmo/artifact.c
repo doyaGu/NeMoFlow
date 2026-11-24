@@ -115,15 +115,15 @@ void nmf_profile_hash(char out[65])
 void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
     if (protocol == NMF_NATIVE_ANY_LEDGER) {
-        static const char any_rules[] = "regions.v35/native-sync.any.v1";
+        static const char any_rules[] = "regions.v37/native-sync.any.v2";
         static const char any_contract[] =
-            "regions.v35/posix-durable+native-exterior+visit-pulse-union-v1";
+            "regions.v37/posix-durable+native-exterior+visit-pulse-union-v1+pre-dispatch-edges-v1";
         nmf_sha256(any_rules, sizeof(any_rules) - 1, rules);
         nmf_sha256(any_contract, sizeof(any_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_EDGE_LEDGER) {
-        static const char edge_rules[] = "regions.v34/native-sync.edges.v1";
+        static const char edge_rules[] = "regions.v36/native-sync.edges.v2";
         static const char edge_contract[] =
-            "regions.v34/posix-durable+native-exterior+frame-stamped-edge-snapshot-v1";
+            "regions.v36/posix-durable+native-exterior+pre-dispatch-edges-v1";
         nmf_sha256(edge_rules, sizeof(edge_rules) - 1, rules);
         nmf_sha256(edge_contract, sizeof(edge_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_FSM_LEDGER) {

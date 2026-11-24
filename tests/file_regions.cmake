@@ -438,6 +438,22 @@ unset(HEAD)
 managed(0 machine.nmf base.nms machine.nms)
 ledger(machine.nms regions.v33 bridge=active)
 
+# The pre-dispatch edge snapshot has its own artifact contract, including
+# when a pulse union selects the higher protocol for the same graph.
+string(REPLACE "BODY }" "}\n    on changed(rise(seen)) { emit Done; }" edges "${module}")
+set(HEAD "${edges}")
+overlay(edges.nmf "${first}${instance}${first_wires}")
+managed(0 edges.nmf base.nms edges.nms)
+ledger(edges.nms regions.v36 bridge=active)
+string(REPLACE "in Run;" "in Run; in Extra;" unions "${edges}")
+string(REPLACE "on run(Run)" "on run(any(Run, Extra))" HEAD "${unions}")
+overlay(unions.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 unions.nmf base.nms unions.nms --emit-patch unions.patch.json)
+ledger(unions.nms regions.v37 bridge=active)
+run(0 apply-patch unions.patch.json base.nms -o unions-replayed.nms MATCHES "patch replay matched")
+same_file(unions.nms unions-replayed.nms)
+
 # ---- Generated regions ------------------------------------------------------
 # Their declarations carry scoped names, which only the ledger may hold.
 foreach(bound IN ITEMS 0 1 2)

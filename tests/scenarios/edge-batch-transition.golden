@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=0aee7403e6e5feeda8d967dc1b1e8609bc0e4d1e24543638b30206a37289a8c1 size=1123
+[format]
+status=0
+text sha256=b521b7dcbca579a0b51693d7d97ecaf8f0ebf7fddcf94857bff89f838fdaf743 size=694
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior EdgeBatchTransition inputs=5 outputs=3 registers=1 handlers=4 statements=5
+expanded sha256=b521b7dcbca579a0b51693d7d97ecaf8f0ebf7fddcf94857bff89f838fdaf743 size=694
+[run]
+behavior EdgeBatchTransition visits=13 faults=0 pulses=5 trace sha256=6973f373c6ba9c12aad79967ad8c1ee1d0081844684a662269af765d029a9250 size=496
+[lower]
+behavior EdgeBatchTransition graph sha256=ca3c1efdee6f7207ad453c3b3ba9fa10112507417c7560311907463c648c1c05 size=71011
+[build]
+behavior EdgeBatchTransition roles=729 wires=167 objects=729 calls sha256=e6531b126034c90bab1eb8ea66bd8bfadac38964855fa1a851a0020ff7162cd0 size=37938
+[damage]
+cases=354 diagnostics sha256=53d129d8851f32b5c979bd3a6f01cc353bb7ccbf7345c9baad7462aae6eaf61c size=33700

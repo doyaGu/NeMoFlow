@@ -5,6 +5,7 @@ any-pulses
 any-pulses-state
 beside-structure
 edge-baseline-fault
+edge-batch-transition
 edge-sampling
 edge-sampling-fault
 edge-sampling-state

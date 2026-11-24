@@ -1,0 +1,11 @@
+# visit 1 0 Start
+write flag = true
+enter Mode.Cold
+# visit 2 0 Work Other
+write flag = false
+# visit 3 0 Skip
+exit Mode.Cold
+enter Mode.Hot
+emit HotIn
+# visit 3 0 Skip
+emit NewPulse

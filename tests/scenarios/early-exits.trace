@@ -60,7 +60,8 @@ fire soon
 write level = true
 message Knock
 emit Heard
+# visit 14 0
 emit Rose
-# visit 14 0 Stop
+# visit 15 0 Stop
 exit Gate.Shut
 write exits = 3

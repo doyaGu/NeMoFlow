@@ -1,0 +1,17 @@
+script EdgeBatchTransition on none {
+    in Start; in Stop; in Work; in Other; in Skip;
+    out OldEdge; out HotIn; out NewPulse;
+    lifecycle(start: Start, stop: Stop);
+    reg flag: bool = true;
+    fsm Mode(initial: Cold) {
+        state Cold {
+            on toggle(any(Work, Other)) { flag = !flag; }
+            on skip(Skip) { goto Hot; }
+            on falling(fall(flag)) { emit OldEdge; }
+        }
+        state Hot {
+            enter { emit HotIn; }
+            on skipped(Skip) { emit NewPulse; }
+        }
+    }
+}

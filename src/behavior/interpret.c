@@ -344,15 +344,17 @@ static void frames(nmf_interpreter_t *in, bool fresh, uint64_t frame)
     }
 }
 
-/* Each scope samples its edges once per frame; all samples of an access are
- * taken before any of the handlers they trigger runs. */
-static void edges(nmf_interpreter_t *in)
+/* Take the batch's samples before any ordinary handler can write. A scope
+ * entered by the lifecycle or a transition already has its frame baseline. */
+static bool *sample_edges(nmf_interpreter_t *in)
 {
+    if (!in->b->uses.edges)
+        return NULL;
     size_t count = in->b->reaction_count;
     bool *due = calloc(count + in->b->state_count + 1, sizeof(*due));
     if (!due) {
         in->memory_failed = true;
-        return;
+        return NULL;
     }
     bool *fresh = due + count;
     for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
@@ -380,10 +382,14 @@ static void edges(nmf_interpreter_t *in)
             due[i] = before != sample;
         in->reactions[i].previous = sample;
     }
-    for (size_t i = 0; i < count; i++)
+    return due;
+}
+
+static void dispatch_edges(nmf_interpreter_t *in, const bool *due)
+{
+    for (size_t i = 0; due && i < in->b->reaction_count; i++)
         if (due[i] && admitted(in, in->b->reactions[i].owner))
             react(in, in->b->reactions[i].owner, false, i);
-    free(due);
 }
 
 /* The registrations that are due are fixed first. Each still has to be the
@@ -476,6 +482,7 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
         }
         for (unsigned owner = 0; owner <= b->state_count; owner++)
             in->scopes[owner].visit_epoch = in->scopes[owner].epoch;
+        bool *due_edges = sample_edges(in);
         /* Module handlers in input order, then state handlers in input order. */
         for (size_t input = 0; input < b->input_count; input++)
             for (size_t i = 0; i < b->reaction_count; i++)
@@ -491,7 +498,8 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
         joins(in, pulses);
         messages(in);
         frames(in, fresh, frame);
-        edges(in);
+        dispatch_edges(in, due_edges);
+        free(due_edges);
         callbacks(in);
     }
     if (result)

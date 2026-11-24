@@ -3,26 +3,32 @@ visit 1 0 Start
 expect emits ColdIn
 expect fault no
 visit 2 0 Work
-expect emits Moved HotIn
+expect emits
 expect fault no
-visit 2 0 
-expect emits 
+visit 2 0
+expect emits
 expect fault no
 visit 2 0 Work
-expect emits 
+expect emits
 expect fault no
-visit 3 0 
+visit 3 0 Work
+expect emits
+expect fault no
+visit 4 0
 expect emits Moved HotIn
 expect fault no
-visit 3 0 
-expect emits 
+visit 4 0 Work
+expect emits
 expect fault no
-visit 4 0 
-expect emits 
+visit 5 0
+expect emits Moved HotIn
 expect fault no
-visit 4 0 Stop
-expect emits 
+visit 5 0
+expect emits
 expect fault no
-visit 4 0 Start
+visit 5 0 Stop
+expect emits
+expect fault no
+visit 5 0 Start
 expect emits ColdIn
 expect fault no

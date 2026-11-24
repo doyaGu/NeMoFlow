@@ -12,8 +12,8 @@
  * resource and at least one may write it, except that handlers of different
  * states of one machine never meet: getting from one state to the other
  * takes a transition. The lifecycle's handlers are barriers and are not
- * compared at all. An edge's sample observes registers in order and is not a
- * use of them.
+ * compared at all. An edge's batch sample observes registers before ordinary
+ * dispatch and is not a use of them.
  *
  * Constant conditions, constant selectors and loops proven empty rule out
  * the actions they skip; anything else that may run counts. */
