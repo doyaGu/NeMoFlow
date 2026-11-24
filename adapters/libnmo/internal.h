@@ -104,6 +104,8 @@ bool nmf_chunks_equal(const nmo_chunk_t *a, const nmo_chunk_t *b, unsigned depth
 nmo_status_t nmf_layout_copy_runtime(nmo_document_t *doc, const nmo_behavior_state_t *state,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);
 bool nmf_layout_names_id(nmo_interface_data_t *data, uint32_t id);
+nmo_status_t nmf_check_external_link_refs(nmo_document_t *, const nmo_object_t *parent,
+                                          const nmo_object_t *consumed, bool routed, nmf_report_t *);
 nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_object_t *old,
                                    nmo_object_t *from, nmo_object_t *to, bool *routed,
                                    nmf_report_t *report);

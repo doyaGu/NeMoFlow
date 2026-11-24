@@ -8,18 +8,10 @@
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_context.h"
 #include "object/nmo_class_ids.h"
-#include "object/nmo_manager_guids.h"
-#include "object/nmo_deserialize_context.h"
 #include "object/nmo_object_enum_defs.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
-#include "object/builtin/nmo_messagemanager_schemas.h"
 #include "extension/nmo_behavior_registry.h"
-#include "format/nmo_chunk_api.h"
-#include "format/nmo_data.h"
-#include "format/nmo_interface_edit.h"
-#include "document/nmo_document_file_state.h"
-#include "core/nmo_arena.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -204,189 +196,6 @@ static nmo_status_t bind_edge(nmo_object_repository_t *repo, const nmo_behavior_
     *out = nmo_object_repository_find_by_id(repo, identity);
     return NMO_OK;
 }
-static bool opaque_may_reference(const nmo_chunk_t *c, uint32_t id, uint32_t index, unsigned depth)
-{
-    if (!c)
-        return false;
-    if (depth > 64 || (c->data.count && !c->data.data) || (c->chunks.count && !c->chunks.data))
-        return true;
-    const uint32_t *words = c->data.data;
-    for (size_t i = 0; i < c->data.count; ++i)
-        if (words[i] == id || words[i] == index)
-            return true;
-    for (size_t i = 0; i < c->chunks.count; ++i)
-        if (opaque_may_reference(((nmo_chunk_t **)c->chunks.data)[i], id, index, depth + 1))
-            return true;
-    return false;
-}
-static bool complete_message_table(const nmo_manager_data_t *manager, nmo_arena_t *arena)
-{
-    const nmo_chunk_t *source = manager->chunk;
-    if (!nmo_guid_equals(manager->guid, NMO_MANAGER_GUID_MESSAGE) || !source ||
-        !source->data.data || source->data.count < 3 || source->ids.count ||
-        source->managers.count || source->chunks.count || source->chunk_refs.count)
-        return false;
-
-    /* The sole CKMessageManager section contains a count and strings only. */
-    const uint32_t message_section = 0x53;
-    size_t words;
-    nmo_chunk_t *chunk = nmo_chunk_clone(source, arena);
-    if (!chunk || nmo_chunk_start_read(chunk) != NMO_OK ||
-        nmo_chunk_seek_identifier_with_size(chunk, message_section, &words) != NMO_OK ||
-        nmo_chunk_get_position(chunk) != 2 || words != source->data.count - 2 ||
-        nmo_chunk_start_read(chunk) != NMO_OK)
-        return false;
-    nmo_messagemanager_state_t state = {0};
-    nmo_deserialize_context_t input =
-        nmo_deserialize_context_create(arena, NULL, NULL, NMO_DESER_FLAG_FILE_MODE);
-    return nmo_messagemanager_deserialize(&state, chunk, NULL, &input) == NMO_OK;
-}
-static nmo_status_t no_external_link_refs(nmo_document_t *doc, nmo_object_t *root,
-                                          nmo_object_t *old, bool routed, nmf_report_t *r)
-{
-    /* Probe every tracked native reference, including nested chunks. Raw
-       residue cannot silently supply a reference to the consumed object. */
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_behavior_state_t *parent = root->state;
-    const nmo_array_t *lanes[] = {&parent->sub_behaviors,  &parent->sub_behavior_links,
-                                  &parent->operations,     &parent->inputs,
-                                  &parent->outputs,        &parent->in_parameters,
-                                  &parent->out_parameters, &parent->local_parameters};
-    for (size_t i = 0; i < sizeof(lanes) / sizeof(*lanes); ++i)
-        for (size_t j = 0; j < lanes[i]->count; ++j) {
-            const nmo_behavior_ref_t *ref = (const nmo_behavior_ref_t *)lanes[i]->data + j;
-            if (ref->ref.state != NMO_REF_RESOLVED || ref->chunk ||
-                !nmo_object_repository_find_by_id(repo, ref->ref.id))
-                return nmf_error(
-                    r, NMO_ERR_NOT_SUPPORTED,
-                    "E_FLOW_REFERENCE: edited parent requires fully resolved file references");
-        }
-    if ((parent->owner.state != NMO_REF_NONE && parent->owner.state != NMO_REF_RESOLVED) ||
-        (parent->target_parameter.state != NMO_REF_NONE &&
-         parent->target_parameter.state != NMO_REF_RESOLVED))
-        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_REFERENCE: edited parent has an unresolved owner/target");
-    nmo_arena_t *arena = nmo_arena_create(NULL, 65536);
-    nmo_arena_t *scratch = nmo_arena_create(NULL, 65536);
-    if (!arena || !scratch) {
-        nmo_arena_destroy(arena);
-        nmo_arena_destroy(scratch);
-        return NMO_ERR_NOMEM;
-    }
-    nmo_id_remap_t *file = NULL;
-    nmo_status_t status = nmf_file_remap(doc, arena, &file);
-    nmo_id_remap_t *probe = nmo_id_remap_create(arena);
-    if (status == NMO_OK)
-        status = probe ? nmo_id_remap_add(probe, old->file_id, UINT32_MAX - 1) : NMO_ERR_NOMEM;
-    for (size_t i = 0; status == NMO_OK && i < nmo_object_repository_get_count(repo); ++i) {
-        nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
-        if (o == old)
-            continue;
-        if (o != root && o->class_id == NMO_CID_BEHAVIOR && o->state &&
-            ((nmo_behavior_state_t *)o->state)->interface_data) {
-            nmo_interface_data_t *layout = NULL;
-            status = nmf_layout_copy_runtime(doc, o->state, scratch, &layout);
-            if (status != NMO_OK || nmf_layout_names_id(layout, old->id)) {
-                status = nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                                    "E_FLOW_REFERENCE: another object's layout may reference the "
-                                    "consumed link (file_id=%u)",
-                                    o->file_id);
-                break;
-            }
-        }
-        /* Original file chunks use loaded file indices. A conservative raw
-           word check also catches unresolved/class-mismatched and untracked
-           references, which a native resolved-reference walk cannot prove.
-           Ambiguous scalar coincidences are refused, never guessed away. */
-        if (o != root &&
-            opaque_may_reference(o->chunk, old->fidelity_load_index, old->fidelity_load_index, 0)) {
-            status = nmf_error(
-                r, NMO_ERR_NOT_SUPPORTED,
-                "E_FLOW_REFERENCE: original data may reference the consumed file slot (file_id=%u)",
-                o->file_id);
-            break;
-        }
-        nmo_object_t root_copy;
-        nmo_behavior_state_t root_state;
-        nmo_object_t *capture = o;
-        if (o == root) {
-            /* Remove exactly the authorized owning-lane reference from a
-               shallow copy. Any other parent/layout reference must still
-               be detected by the probe. Never mutate the loaded preimage. */
-            root_copy = *root;
-            root_state = *(nmo_behavior_state_t *)root->state;
-            nmo_behavior_ref_t *kept =
-                nmo_arena_alloc(scratch, root_state.sub_behavior_links.count * sizeof(*kept),
-                                _Alignof(nmo_behavior_ref_t));
-            if (!kept) {
-                status = NMO_ERR_NOMEM;
-                break;
-            }
-            size_t n = 0;
-            for (size_t j = 0; j < root_state.sub_behavior_links.count; ++j) {
-                nmo_behavior_ref_t entry =
-                    ((nmo_behavior_ref_t *)root_state.sub_behavior_links.data)[j];
-                if (nmo_behavior_ref_runtime_id(&entry) != old->id)
-                    kept[n++] = entry;
-            }
-            root_state.sub_behavior_links.data = kept;
-            root_state.sub_behavior_links.count = n;
-            if (routed) {
-                status = nmf_layout_without_link(
-                    &root_state, root_state.interface_ids_are_runtime ? old->id : old->file_id,
-                    scratch, &root_state.interface_data);
-                if (status != NMO_OK)
-                    break;
-            }
-            root_copy.state = &root_state;
-            capture = &root_copy;
-        }
-        nmo_chunk_t *c = NULL;
-        status = nmf_state_chunk(doc, capture, scratch, file, &c);
-        nmo_chunk_t *copy = c ? nmo_chunk_clone(c, scratch) : NULL;
-        if (status == NMO_OK && c)
-            status = copy ? nmo_chunk_remap_object_ids(copy, probe) : NMO_ERR_NOMEM;
-        bool changed = !nmf_chunks_equal(c, copy, 0);
-        if (status != NMO_OK || changed) {
-            status = nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                                "E_FLOW_REFERENCE: cannot prove consumed link has no external "
-                                "reference (file_id=%u)",
-                                o->file_id);
-            break;
-        }
-        bool opaque_layout = o->class_id == NMO_CID_BEHAVIOR && o->state &&
-                             ((nmo_behavior_state_t *)o->state)->interface_chunk &&
-                             !((nmo_behavior_state_t *)o->state)->interface_data;
-        if ((!o->state || o->fidelity_canonical || opaque_layout ||
-             o->class_id == NMO_CID_PARAMETERLOCAL || o->class_id == NMO_CID_PARAMETEROUT) &&
-            opaque_may_reference(o->chunk, old->file_id, old->fidelity_load_index, 0))
-            status =
-                nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                           "E_FLOW_REFERENCE: opaque data may refer to consumed link (file_id=%u)",
-                           o->file_id);
-        nmo_arena_reset(scratch);
-    }
-    const nmo_file_state_t *f = nmo_document_get_file_state(doc);
-    for (uint32_t i = 0; status == NMO_OK && f && i < f->manager_data_count; ++i) {
-        const nmo_manager_data_t *manager = &f->manager_data[i];
-        if (opaque_may_reference(manager->chunk, old->file_id, old->fidelity_load_index, 0) &&
-            !complete_message_table(manager, scratch))
-            status = nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                                "E_FLOW_REFERENCE: manager data may reference the consumed link");
-        nmo_arena_reset(scratch);
-    }
-    uint32_t included_count = 0;
-    nmo_included_file_t *included = nmo_document_get_included_files(doc, &included_count);
-    for (uint32_t i = 0; status == NMO_OK && i < included_count; ++i)
-        for (size_t j = 0; j < included[i].owner_ids.count; ++j)
-            if (((nmo_object_id_t *)included[i].owner_ids.data)[j] == old->id)
-                status =
-                    nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                               "E_FLOW_REFERENCE: included payload is owned by the consumed link");
-    nmo_arena_destroy(arena);
-    nmo_arena_destroy(scratch);
-    return status;
-}
 static nmo_status_t check_type_names(nmf_ast_items_t items, nmf_report_t *r)
 {
     for (size_t i = 0; i < items.count; i++) {
@@ -541,7 +350,7 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
                           rs->use_legacy_identifiers, rs->has_interface,
                           rs->interface_data != NULL);
     NMO_RETURN_IF_ERROR(nmf_layout_preflight(doc, root, old, from, to, &plan->routed_layout, r));
-    NMO_RETURN_IF_ERROR(no_external_link_refs(doc, root, old, plan->routed_layout, r));
+    NMO_RETURN_IF_ERROR(nmf_check_external_link_refs(doc, root, old, plan->routed_layout, r));
     plan->kind = NMF_BRIDGE;
     plan->root_file_id = root->file_id;
     plan->link_file_id = old->file_id;

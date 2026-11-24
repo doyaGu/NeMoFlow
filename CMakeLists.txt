@@ -116,6 +116,7 @@ add_library(nmf_workflow STATIC
     src/regions/exterior.c
     src/regions/layout.c
     src/regions/ledger.c
+    src/regions/link_references.c
     src/regions/origin.c
     src/regions/schedule.c
     src/verification/managed.c
