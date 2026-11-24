@@ -1,0 +1,69 @@
+# visit 1 0 Start
+write left = 16777216
+write right = 16777217
+write equal = false
+# visit 2 0 Run
+write equal = false
+emit Ne
+emit Lt
+emit Le
+# visit 3 0 Swap
+write left = 16777217
+write right = 16777216
+# visit 4 0 Run
+write equal = false
+emit Ne
+emit Gt
+emit Ge
+# visit 5 0 AdjacentHigh
+write left = 2147483646
+write right = 2147483647
+# visit 6 0 Run
+write equal = false
+emit Ne
+emit Lt
+emit Le
+# visit 7 0 AdjacentLow
+write left = -2147483648
+write right = -2147483647
+# visit 8 0 Run
+write equal = false
+emit Ne
+emit Lt
+emit Le
+# visit 9 0 Extremes
+write left = -2147483648
+write right = 2147483647
+# visit 10 0 Run
+write equal = false
+emit Ne
+emit Lt
+emit Le
+# visit 11 0 MakeEqual
+write right = -2147483648
+# visit 12 0 Run
+write equal = true
+emit Eq
+emit Le
+emit Ge
+# visit 13 0 Fail
+fault
+# visit 14 0 Extremes
+write left = -2147483648
+write right = 2147483647
+# visit 15 0 Swap
+write left = 2147483647
+write right = -2147483648
+# visit 16 0 Run
+write equal = false
+emit Ne
+emit Gt
+emit Ge
+# visit 17 0 MakeEqual
+write right = 2147483647
+# visit 18 0 Run
+write equal = true
+emit Eq
+emit Le
+emit Ge
+# visit 19 0 Stop

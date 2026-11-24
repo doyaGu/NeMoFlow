@@ -32,7 +32,7 @@ typedef struct nmf_native_needs {
     bool supported;        /* Every step has a block pattern. */
     nmf_native_level_t level;
     bool timed;            /* It registers timers or handles frames. */
-    bool integer_equality; /* An int == or != decided while the graph runs. */
+    bool integer_comparison; /* A signed int32 comparison decided at runtime. */
     bool frame;            /* A sample of the frame counter in every visit. */
     bool transitions;      /* Some handler asks for a state transition. */
     bool reception;        /* Handlers other than the module's own pulse,

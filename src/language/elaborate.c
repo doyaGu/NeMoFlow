@@ -1051,7 +1051,7 @@ static void expand_operation(elaboration_t *e, const nmf_ast_item_t *v, nmf_text
     if (!o)
         return;
     o->as.operation.name = scoped(e, prefix, v->as.operation.name);
-    o->as.operation.declared = operation;
+    o->as.operation.guid = operation->guid;
     nmf_guid_t *guids[] = {&o->as.operation.types.result, &o->as.operation.types.input1,
                            &o->as.operation.types.input2};
     for (size_t i = 0; i < 3; i++)

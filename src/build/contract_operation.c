@@ -47,6 +47,24 @@ static void function_words(nmf_buffer_t *why, const nmf_catalog_t *c,
     type_words(why, c, f->result);
 }
 
+bool nmf_contract_operation_function(const nmf_catalog_t *host, nmf_guid_t guid,
+                                     const nmf_operation_function_t *wanted, nmf_buffer_t *why)
+{
+    size_t count = 0;
+    if (nmf_catalog_operation(host, guid, &count)) {
+        for (size_t i = 0; i < count; i++) {
+            nmf_operation_function_t f;
+            if (nmf_catalog_operation_function(host, guid, i, &f) && same_function(&f, wanted))
+                return true;
+        }
+    }
+    if (why) {
+        nmf_printf(why, "requires the exact host signature %08X-%08X ", guid.d1, guid.d2);
+        function_words(why, host, wanted, NMF_GUID_NONE);
+    }
+    return false;
+}
+
 bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operation_t *operation,
                             nmf_buffer_t *why)
 {

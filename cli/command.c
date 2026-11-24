@@ -41,7 +41,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
             "\"structure.raw.v1\":\"verified\",\"structure.oracle.v1\":\"verified\","
             "\"structure.complete.new.v1\":\"verified\","
             "\"behavior.native-sync.v1\":\"verified\","
-            "\"behavior.native-int-equality.v1\":\"verified\","
+            "\"behavior.native-int-comparison.v1\":\"verified\","
             "\"behavior.native-zero-frame.v1\":\"verified\","
             "\"behavior.native-frame.v1\":\"verified\","
             "\"behavior.native-activity-time.v1\":\"verified\","

@@ -1,0 +1,48 @@
+visit 1 0 Start
+expect emits
+# Adjacent across binary32's exact integer range, in both orders.
+visit 2 0 Run
+expect emits Ne Lt Le
+expect fault no
+visit 3 0 Swap
+expect emits
+visit 4 0 Run
+expect emits Ne Gt Ge
+expect fault no
+# Adjacent pairs at both ends of the signed range.
+visit 5 0 AdjacentHigh
+expect emits
+visit 6 0 Run
+expect emits Ne Lt Le
+visit 7 0 AdjacentLow
+expect emits
+visit 8 0 Run
+expect emits Ne Lt Le
+# Opposite signs and equal at each extreme.
+visit 9 0 Extremes
+expect emits
+visit 10 0 Run
+expect emits Ne Lt Le
+visit 11 0 MakeEqual
+expect emits
+visit 12 0 Run
+expect emits Eq Le Ge
+expect reg equal 1
+visit 13 0 Fail
+expect emits
+expect reg equal 1
+expect fault yes
+visit 14 0 Extremes
+expect emits
+visit 15 0 Swap
+expect emits
+visit 16 0 Run
+expect emits Ne Gt Ge
+expect fault no
+visit 17 0 MakeEqual
+expect emits
+visit 18 0 Run
+expect emits Eq Le Ge
+expect reg equal 1
+visit 19 0 Stop
+expect emits

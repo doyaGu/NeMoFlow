@@ -27,8 +27,8 @@ static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_
     switch (s->op) {
     case NMF_STEP_CAPTURE:
         switch (nmf_native_capture(s)) {
-        case NMF_CAPTURE_INT_EQUAL:
-            out->integer_equality = true;
+        case NMF_CAPTURE_INT_COMPARE:
+            out->integer_comparison = true;
             break;
         case NMF_CAPTURE_TIME_COMPARE:
             out->time_comparison = true;

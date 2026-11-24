@@ -789,8 +789,9 @@ done:
     return NMO_OK;
 }
 
-/* The batch visits each ordinary node at most once. A pump can fire and then
- * receive Reset. A message wait can receive Stop followed by In on restart. */
+/* The batch visits each ordinary node at most once. Parameter operations
+ * are pulled by their consumers and never dequeued. A pump can fire and
+ * then receive Reset. A message wait can receive Stop followed by In on restart. */
 nmo_status_t nmf_native_budget(const nmf_structure_t *s, nmf_schedule_report_t *budget,
                                 nmf_report_t *r)
 {

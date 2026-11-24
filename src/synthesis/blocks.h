@@ -55,6 +55,9 @@ const char *nmf_graph_literal(nmf_graph_t *, nmf_type_t, int32_t value);
 /* A wave sound of the graph's own and a local that holds it; returns `name`. */
 const char *nmf_graph_wave(nmf_graph_t *, const char *resource, const char *name);
 void nmf_graph_link(nmf_graph_t *, nmf_pin_t from, nmf_pin_t to);
+/* A lazy binary operation. Its result is pulled through the returned pin. */
+nmf_pin_t nmf_graph_operation(nmf_graph_t *, const char *operation, nmf_guid_t,
+                               nmf_operation_function_t, nmf_pin_t left, nmf_pin_t right);
 
 /* ---- Nodes ------------------------------------------------------------- */
 
@@ -82,6 +85,8 @@ nmf_pin_t nmf_block_copy(nmf_graph_t *, nmf_type_t, nmf_pin_t from, nmf_pin_t to
 /* Binary Switch on a bool local. */
 nmf_pin_t nmf_block_branch(nmf_graph_t *, const char *node, const char *condition,
                              nmf_pin_t yes, nmf_pin_t no, bool first);
+nmf_pin_t nmf_block_branch_pin(nmf_graph_t *, const char *node, nmf_pin_t condition,
+                                nmf_pin_t yes, nmf_pin_t no, bool first);
 /* Nop: go on to `next` and, at the same time, to `also`. */
 nmf_pin_t nmf_block_fork(nmf_graph_t *, const char *kind, unsigned slot, nmf_pin_t next,
                            nmf_pin_t also);

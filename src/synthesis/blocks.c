@@ -1,5 +1,6 @@
 /* The declarations of a native graph and the blocks it is made of. */
 #include "blocks.h"
+#include "../model/parameter_types.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -252,6 +253,30 @@ void nmf_node_integer(nmf_graph_t *g, nmf_ast_items_t *ports, nmf_port_kind_t la
     nmf_node_field(g, ports, lane, name, type)->as.port.value = integer(g, value);
 }
 
+nmf_pin_t nmf_graph_operation(nmf_graph_t *g, const char *operation, nmf_guid_t guid,
+                               nmf_operation_function_t types, nmf_pin_t left, nmf_pin_t right)
+{
+    const char *node = nmf_graph_name(g, "operation", 0);
+    nmf_ast_item_t *item = add(g, &g->items, NMF_ITEM_OPERATION);
+    item->as.operation.name = label(g, node);
+    item->as.operation.operation.name = label(g, operation);
+    item->as.operation.guid = guid;
+    item->as.operation.types = types;
+    const nmf_word_t *a = nmf_word_of_guid(types.input1), *b = nmf_word_of_guid(types.input2),
+                     *result = nmf_word_of_guid(types.result);
+    if (!a || !b || !result) {
+        g->failed = true;
+        return (nmf_pin_t){0};
+    }
+    item->as.operation.function = (nmf_ast_function_t){
+        .input_count = 2, .inputs = {{.name = label(g, a->word)}, {.name = label(g, b->word)}},
+        .result.name = label(g, result->word),
+    };
+    nmf_graph_link(g, left, nmf_pin(node, "pin", 0));
+    nmf_graph_link(g, right, nmf_pin(node, "pin", 1));
+    return nmf_pin(node, "pout", 0);
+}
+
 /* ---- Blocks ------------------------------------------------------------ */
 
 nmf_pin_t nmf_block_copy(nmf_graph_t *g, nmf_type_t t, nmf_pin_t from, nmf_pin_t to,
@@ -273,13 +298,19 @@ nmf_pin_t nmf_block_copy(nmf_graph_t *g, nmf_type_t t, nmf_pin_t from, nmf_pin_t
 nmf_pin_t nmf_block_branch(nmf_graph_t *g, const char *node, const char *condition,
                              nmf_pin_t yes, nmf_pin_t no, bool first)
 {
+    return nmf_block_branch_pin(g, node, nmf_named(condition), yes, no, first);
+}
+
+nmf_pin_t nmf_block_branch_pin(nmf_graph_t *g, const char *node, nmf_pin_t condition,
+                                nmf_pin_t yes, nmf_pin_t no, bool first)
+{
     if (g->failed)
         return (nmf_pin_t){0};
     nmf_ast_items_t *ports = nmf_graph_node(g, node, "Binary Switch", "In", first);
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
     nmf_node_field(g, ports, NMF_PORT_IN, "Condition", "bool");
-    nmf_graph_link(g, nmf_named(condition), nmf_pin(node, "pin", 0));
+    nmf_graph_link(g, condition, nmf_pin(node, "pin", 0));
     nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
     nmf_graph_link(g, nmf_pin(node, "out", 1), no);
     return nmf_pin(node, "in", 0);

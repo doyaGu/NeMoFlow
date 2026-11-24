@@ -15,6 +15,6 @@ behavior Penalty visits=12 faults=0 pulses=10 trace sha256=b3ad9a82fdd4061a9a94b
 [lower]
 behavior Penalty has no native graph
 [build]
-behavior Penalty is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
+behavior Penalty is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer comparisons and synchronous scalar actions
 [damage]
 cases=452 diagnostics sha256=e5ed5bb69ecb514003b91b3dad80c772fb41f1ada65571e4e73ac593b1db6bc2 size=41807

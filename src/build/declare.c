@@ -538,20 +538,15 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
 static int operation(declaring_t *c, int owner, const nmf_ast_item_t *v, const char *name)
 {
     nmf_structure_t *s = c->s;
-    if (!v->as.operation.declared) {
-        c->role_status = fail(c, "an operation without its declaration");
-        return -1;
-    }
-    nmf_extern_operation_info_t info;
-    nmf_extern_operation_describe(v->as.operation.declared, &info);
+    nmf_guid_t guid = v->as.operation.guid;
     nmf_buffer_t b = {0};
     nmf_printf(&b, "%s/operation:%zu:%s/%08x-%08x", s->roles[owner].key, strlen(name), name,
-               info.guid.d1, info.guid.d2);
+               guid.d1, guid.d2);
     int at = keyed(c, &b, NMF_ROLE_OPERATION, name, owner, -1, -1);
     if (at < 0)
         return -1;
     const nmf_operation_function_t *f = &v->as.operation.types;
-    s->roles[at].operation = info.guid;
+    s->roles[at].operation = guid;
     s->roles[at].function = *f;
     const nmf_guid_t types[] = {f->input1, f->input2, f->result};
     static const char *const names[] = {"Pin 0", "Pin 1", "Pout 0"};

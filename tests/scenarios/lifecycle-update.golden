@@ -13,8 +13,8 @@ expanded sha256=4c6a3861814a867e922ed32888d2ac9d5a6b9f8d98f78a9899fd5ba5d0d80ba1
 [run]
 behavior NativeScript visits=11 faults=2 pulses=2 trace sha256=4f9c83f0841f5c23a78d4638825861a54252f3b5f9c0f3d5952f9f539833c089 size=419
 [lower]
-behavior NativeScript graph sha256=edc94dd7b5db50e72a06038a9257601c191eece62b8b32485f91671a07aeeaab size=27263
+behavior NativeScript graph sha256=ebdbbd00b2bf58bed05dfdd2de6a857436639018621d8667903466be7faa780c size=26070
 [build]
-behavior NativeScript roles=301 wires=73 objects=301 calls sha256=ede0e4efd619f1a73906e3f03660d9a421fb3ed08f829077a8984f996325a48a size=15805
+behavior NativeScript roles=289 wires=72 objects=289 calls sha256=c57303b5da8036c10fa3755024fb335d01529b2410105929eb297aa2ed1ff253 size=14868
 [damage]
 cases=370 diagnostics sha256=0f85e355f2cbec732936fd4b6381bc9532dc728a000df7ec4b86136058bd53a4 size=35195

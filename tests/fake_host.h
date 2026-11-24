@@ -44,6 +44,7 @@ enum { FAKE_SAVED_BASE = 1000000 };
 static const char fake_world[] =
     "import Logics as L;\n"
     "import MP3Reader as M;\n"
+    "import operations as Ops;\n"
     "import \"twin-a.nmf\" as A;\n"
     "import \"twin-b.nmf\" as B;\n";
 static const char fake_twin_a[] =
@@ -431,7 +432,36 @@ static bool fake_compatible(void *user, nmf_guid_t a, nmf_guid_t b)
     }
 }
 
-/* The parameter types alone, for the catalog the declarations make. */
+static const nmf_extern_operation_t *fake_operation_declaration(nmf_guid_t guid,
+                                                                nmf_extern_operation_info_t *info)
+{
+    fake_world_make();
+    for (size_t i = 0; i < nmf_program_operation_count(fake_world_state.program); i++) {
+        const nmf_extern_operation_t *o = nmf_program_operation(fake_world_state.program, i);
+        nmf_extern_operation_describe(o, info);
+        if (nmf_guid_equal(info->guid, guid))
+            return o;
+    }
+    return NULL;
+}
+static const char *fake_catalog_operation(void *user, nmf_guid_t guid, size_t *count)
+{
+    (void)user;
+    nmf_extern_operation_info_t info;
+    if (!fake_operation_declaration(guid, &info))
+        return NULL;
+    *count = info.functions;
+    return info.name;
+}
+static bool fake_catalog_function(void *user, nmf_guid_t guid, size_t i, nmf_operation_function_t *out)
+{
+    (void)user;
+    nmf_extern_operation_info_t info;
+    const nmf_extern_operation_t *o = fake_operation_declaration(guid, &info);
+    return o && nmf_extern_operation_function(o, i, out);
+}
+
+/* Parameter types and operations, for the catalog the declarations make. */
 static const nmf_catalog_t *fake_types_table(void)
 {
     static const nmf_catalog_t types = {.size = sizeof(nmf_catalog_t),
@@ -440,7 +470,9 @@ static const nmf_catalog_t *fake_types_table(void)
                                         .class_type = fake_class_type,
                                         .type_info = fake_type_info,
                                         .compatible = fake_compatible,
-                                        .member = fake_member};
+                                        .member = fake_member,
+                                        .operation = fake_catalog_operation,
+                                        .operation_function = fake_catalog_function};
     return &types;
 }
 
@@ -457,7 +489,9 @@ static nmf_catalog_t fake_table(fake_host_t *host)
                            .type_info = fake_type_info,
                            .compatible = fake_compatible,
                            .lookup = fake_lookup,
-                           .member = fake_member};
+                           .member = fake_member,
+                           .operation = fake_catalog_operation,
+                           .operation_function = fake_catalog_function};
 }
 
 /* The declared blocks as a catalog; the parameter types are the table's. */

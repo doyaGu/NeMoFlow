@@ -227,13 +227,14 @@ if(TARGET nmf_cli)
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-instances"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_instances.cmake")
-    add_test(NAME nmf_file_integer_equality
+    add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DDATA_DIR=${libnmo_DATA_DIR}"
-            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/integer-equality"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/integer_equality_cli.cmake")
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/integer-comparison"
+            "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/scenarios/int32-comparison.nmf"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/integer_comparison_cli.cmake")
     add_test(NAME nmf_library_generated
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

@@ -1,0 +1,32 @@
+script Compare on none {
+    in Start; in Stop; in Run;
+    in Swap; in AdjacentHigh; in AdjacentLow; in Extremes; in MakeEqual;
+    in Fail;
+    out Eq; out Ne; out Lt; out Le; out Gt; out Ge;
+    reg left: int = 16777216;
+    reg right: int = 16777217;
+    reg equal: bool = false;
+    lifecycle(start: Start, stop: Stop);
+    order swap < high;
+    order high < low;
+    order low < extremes;
+    order extremes < same;
+    order same < fail;
+    order fail < run;
+    on swap(Swap) { update { left = right; right = left; } }
+    on high(AdjacentHigh) { left = 2147483646; right = 2147483647; }
+    on low(AdjacentLow) { left = -2147483648; right = -2147483647; }
+    on extremes(Extremes) { left = -2147483648; right = 2147483647; }
+    on same(MakeEqual) { right = left; }
+    on fail(Fail) { equal = left == 1 / 0; emit Eq; }
+    on run(Run) {
+        update { equal = left == right; }
+        if equal { emit Eq; }
+        else { if equal && left == 1 / 0 { emit Eq; } }
+        if left != right { emit Ne; }
+        if left < right { emit Lt; }
+        if left <= right { emit Le; }
+        if left > right { emit Gt; }
+        if left >= right { emit Ge; }
+    }
+}

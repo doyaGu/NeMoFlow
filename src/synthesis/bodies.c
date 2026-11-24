@@ -5,6 +5,7 @@
  * so a routine is built in ascending order and every pattern finds what it
  * leads to already there. */
 #include "graph.h"
+#include "../model/parameter_types.h"
 
 #include <float.h>
 #include <string.h>
@@ -42,8 +43,8 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
         return NMF_CAPTURE_FAILS;
     if (compute == NMF_COMPUTE_NOT)
         return NMF_CAPTURE_NOT;
-    if (a->type == NMF_TYPE_INT && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
-        return NMF_CAPTURE_INT_EQUAL;
+    if (a->type == NMF_TYPE_INT && comparison(compute))
+        return NMF_CAPTURE_INT_COMPARE;
     if (a->type == NMF_TYPE_BOOL && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
         return NMF_CAPTURE_BOOL_EQUAL;
     if (a->type != NMF_TYPE_TIME)
@@ -105,6 +106,12 @@ static size_t operands(const nmf_step_t *s, const nmf_operand_t *out[3])
     }
 }
 
+/* A folded calculation that faults never reaches its normal successor. */
+static bool always_faults(const nmf_step_t *s)
+{
+    return s->op == NMF_STEP_CAPTURE && nmf_native_capture(s) == NMF_CAPTURE_FAILS;
+}
+
 bool nmf_native_reach(const nmf_steps_t *steps, bool *reachable, int *stack)
 {
     const nmf_behavior_t *b = steps->model;
@@ -134,6 +141,8 @@ bool nmf_native_reach(const nmf_steps_t *steps, bool *reachable, int *stack)
     while (depth) {
         int index = stack[--depth];
         const nmf_step_t *s = &steps->items[index];
+        if (always_faults(s))
+            continue;
         supported = supported && nmf_native_step(b, s);
         /* A step that leads back to an earlier one is part of a loop. */
         supported = supported && s->next < index && (s->op != NMF_STEP_TEST || s->otherwise < index);
@@ -249,7 +258,7 @@ static bool decides(const nmf_native_t *n, const nmf_step_t *s)
     nmf_capture_pattern_t pattern = nmf_native_capture(s);
     return after->op == NMF_STEP_TEST && after->as.test.kind == NMF_OPERAND_CELL &&
            after->as.test.index == s->as.capture.dst && n->cell_readers[s->as.capture.dst] == 1 &&
-           (pattern == NMF_CAPTURE_NOT || pattern == NMF_CAPTURE_INT_EQUAL ||
+           (pattern == NMF_CAPTURE_NOT || pattern == NMF_CAPTURE_INT_COMPARE ||
             pattern == NMF_CAPTURE_BOOL_EQUAL || pattern == NMF_CAPTURE_TIME_COMPARE ||
             (pattern == NMF_CAPTURE_COPY && s->as.capture.a.kind != NMF_OPERAND_LITERAL));
 }
@@ -259,6 +268,27 @@ static const char *time_bound(nmf_native_t *n, const char **slot, const char *ki
     if (!*slot)
         *slot = nmf_graph_time(&n->graph, nmf_graph_name(&n->graph, kind, 0), value);
     return *slot;
+}
+
+/* The stock CKParameterOperation overloads, not the float comparisons
+ * in Test. Both inputs have already been evaluated by the step plan. */
+static nmf_pin_t int_compare(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b)
+{
+    static const struct {
+        const char *name;
+        nmf_guid_t guid;
+    } ops[] = {
+        [NMF_COMPUTE_EQ - NMF_COMPUTE_EQ] = {"Equal", {0x6c62476b, 0x7a922973}},
+        [NMF_COMPUTE_NE - NMF_COMPUTE_EQ] = {"Not Equal", {0xcf50abbb, 0x0b50a0c8}},
+        [NMF_COMPUTE_LT - NMF_COMPUTE_EQ] = {"Inferior", {0x74a36ef4, 0x61262b24}},
+        [NMF_COMPUTE_LE - NMF_COMPUTE_EQ] = {"Inferior or Equal", {0x287f6201, 0x7fc624ca}},
+        [NMF_COMPUTE_GT - NMF_COMPUTE_EQ] = {"Superior", {0x05b92e50, 0x5fc91d82}},
+        [NMF_COMPUTE_GE - NMF_COMPUTE_EQ] = {"Superior or Equal", {0x16581103, 0x0a1977bb}},
+    };
+    size_t i = (size_t)(compute - NMF_COMPUTE_EQ);
+    nmf_operation_function_t types = {.input1 = NMF_GUID_INT, .input2 = NMF_GUID_INT,
+                                      .result = NMF_GUID_BOOL};
+    return nmf_graph_operation(g, ops[i].name, ops[i].guid, types, a, b);
 }
 
 static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
@@ -271,10 +301,24 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
     if (pattern == NMF_CAPTURE_FAILS)
         return fault(r);
 
+    bool decided = decides(n, s);
+    if (pattern == NMF_CAPTURE_INT_COMPARE) {
+        const char *a = nmf_native_operand(n, &s->as.capture.a);
+        const char *b = nmf_native_operand(n, &s->as.capture.b);
+        nmf_pin_t value = int_compare(g, compute, nmf_named(a), nmf_named(b));
+        if (decided) {
+            const nmf_step_t *test = &n->steps->items[s->next];
+            nmf_pin_t yes = at(r, test->next), no = at(r, test->otherwise);
+            return nmf_block_branch_pin(g, nmf_graph_name(g, "test", 0), value, yes, no, false);
+        }
+        nmf_pin_t next = at(r, s->next);
+        return nmf_block_copy(g, NMF_TYPE_BOOL, value, nmf_named(nmf_native_cell(n, dst)),
+                               "value", dst, next, false);
+    }
+
     /* Where a bool goes: to the two sides of the test it decides, or into its
      * cell as one of the two literals. */
     nmf_pin_t yes = {0}, no = {0}, next = {0};
-    bool decided = decides(n, s);
     if (decided) {
         const nmf_step_t *test = &n->steps->items[s->next];
         yes = at(r, test->next);
@@ -299,11 +343,6 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
                                nmf_named(nmf_native_cell(n, dst)), "capture", dst, next, false);
     case NMF_CAPTURE_NOT:
         return nmf_block_branch(g, nmf_graph_name(g, "not", 0), a, no, yes, false);
-    case NMF_CAPTURE_INT_EQUAL: {
-        const char *b = nmf_native_operand(n, &s->as.capture.b);
-        bool equal = compute == NMF_COMPUTE_EQ;
-        return nmf_block_match(g, nmf_named(a), b, equal ? yes : no, equal ? no : yes);
-    }
     case NMF_CAPTURE_BOOL_EQUAL: {
         /* One switch on a, then one on b for either answer. */
         const char *b = nmf_native_operand(n, &s->as.capture.b);
@@ -434,6 +473,8 @@ static size_t members(nmf_native_t *n, int entry)
     ENTER(entry);
     while (depth) {
         const nmf_step_t *s = &steps->items[n->stack[--depth]];
+        if (always_faults(s))
+            continue;
         if (decides(n, s))
             s = &steps->items[s->next];
         ENTER(s->next);

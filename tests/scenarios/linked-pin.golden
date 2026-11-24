@@ -13,8 +13,8 @@ expanded sha256=eb46792f1f09828ea79b86a22523093e9fbbaaccbc4f1bf94b114c3da1251a4f
 [run]
 behavior LinkedPin visits=11 faults=0 pulses=4 trace sha256=114e4029df303d737b9c572e5d1235629ce6cc2d737f8ee0e7144db69e6b8236 size=341
 [lower]
-behavior LinkedPin graph sha256=fbcfda345ea3f795577df8d03ac52f55d14eeb698fedc97eef1a1221cf2a081c size=16267
+behavior LinkedPin graph sha256=4d46a9b32b2e98b4ef039ad8ef15b3b42408dbc188f97f13bb79b7d3f9e58050 size=16554
 [build]
-behavior LinkedPin roles=188 wires=43 objects=188 calls sha256=3c49f27df28e6552200568e91d85ca07266bd01783c0fbc9c4546dde07ce2b26 size=9349
+behavior LinkedPin roles=191 wires=45 objects=191 calls sha256=6115d5efd7427c63d7e4c9dba96f24ac21498473e2dd676d0752cb1f992f9961 size=9564
 [damage]
 cases=494 diagnostics sha256=6d7a05422e31fd05080615c0ffab394e9e6174cad40a79a2ecb7715de2c3964c size=44539

@@ -45,8 +45,9 @@ static nmo_status_t conflict(nmf_report_t *r, const char *detail)
 /* Managed ledgers store canonical source, so the connection spelling is
  * part of the replay rules even when the saved graph is unchanged. */
 #define SOURCE_RULES ";anonymous-link-v1"
-/* A mixed ledger may retain a timer graph without rebuilding it. */
-#define TIMER_RULES SOURCE_RULES ";timer-phase-frame-gate-v1;declared-timer-v1"
+/* A mixed ledger may retain a native graph without rebuilding it. */
+#define NATIVE_SCALAR_RULES SOURCE_RULES ";int32-comparison-v1"
+#define TIMER_RULES NATIVE_SCALAR_RULES ";timer-phase-frame-gate-v1;declared-timer-v1"
 
 void nmf_rules_hash_v5(char out[65])
 {
@@ -171,7 +172,7 @@ void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
         nmf_sha256(queued_rules, sizeof(queued_rules) - 1, rules);
         nmf_sha256(queued_contract, sizeof(queued_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_RTL_LEDGER) {
-        static const char native_rules[] = "regions.v28/native-sync.scalar.v1" SOURCE_RULES;
+        static const char native_rules[] = "regions.v28/native-sync.scalar.v1" NATIVE_SCALAR_RULES;
         static const char native_contract[] = "regions.v28/posix-durable+native-exterior+scalar-bb-v1";
         nmf_sha256(native_rules, sizeof(native_rules) - 1, rules);
         nmf_sha256(native_contract, sizeof(native_contract) - 1, profile);

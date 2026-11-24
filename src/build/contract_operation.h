@@ -13,4 +13,8 @@
 bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operation_t *operation,
                             nmf_buffer_t *why);
 
+/* An exact registered tuple, without inheritance, conversion or swapping. */
+bool nmf_contract_operation_function(const nmf_catalog_t *, nmf_guid_t,
+                                     const nmf_operation_function_t *, nmf_buffer_t *why);
+
 #endif

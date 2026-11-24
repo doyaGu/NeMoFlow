@@ -431,9 +431,9 @@ struct nmf_ast_item {
             nmf_ast_name_t name;
             nmf_ast_type_ref_t operation; /* `Name` or `Alias.Name`. */
             nmf_ast_function_t function;
-            /* Elaborated trees: the declaration, and the types' guids, an
-             * input the function does not take being None's. */
-            const struct nmf_extern_operation *declared;
+            /* Elaborated trees: the operation and type GUIDs, with None
+             * for an input the function does not take. */
+            nmf_guid_t guid;
             nmf_operation_function_t types;
         } operation;
     } as;

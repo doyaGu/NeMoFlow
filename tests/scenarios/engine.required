@@ -13,6 +13,7 @@ edge-sampling-state
 event-batch-self
 frame-once
 frame-timer
+int32-comparison
 leaving-timers
 let-shapes
 lifecycle-update

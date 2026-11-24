@@ -3,6 +3,7 @@
  * declarations of the graph. */
 #include "lower.h"
 
+#include "contract_operation.h"
 #include "library.h"
 #include "literal.h"
 #include "../model/common.h"
@@ -159,6 +160,12 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
                                         "E_FLOW_CAPABILITY: a behavior's graph needs '%s' as "
                                         "the synthesis libraries declare it: %s",
                                         name, said(&why));
+        } else if (v->kind == NMF_ITEM_OPERATION) {
+            if (!nmf_contract_operation_function(&p->catalog, v->as.operation.guid,
+                                                 &v->as.operation.types, difference))
+                status = nmf_core_error(report, NMF_UNSUPPORTED,
+                                        "E_FLOW_CAPABILITY: behavior.native-int-comparison.v1: '%s' %s",
+                                        v->as.operation.operation.name.text.data, said(&why));
         } else if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.type.name.text.data) {
             const char *name = v->as.port.type.name.text.data;
             const nmf_extern_type_t *type = nmf_build_library_find_type(p, name, difference);
@@ -196,7 +203,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
     if (!needs.supported)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
-                          "closed integer arithmetic, exact integer equality and synchronous scalar actions");
+                          "closed integer arithmetic, exact integer comparisons and synchronous scalar actions");
     if (!agree(prototypes, why, "Identity", "Binary Switch", "Nop", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the exact Identity, Binary Switch and "
@@ -218,11 +225,6 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
     if (b->timer_count && protocol < NMF_NATIVE_TIMER_SLOTS_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: timer declarations require the native timer slot ledger");
-    if (needs.integer_equality && !agree(prototypes, why, "Switch On Parameter", NULL))
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
-                          "integer Switch On Parameter%s",
-                          said(why));
     if (needs.transitions) {
         if (!agree(prototypes, why, "Switch On Parameter", NULL))
             return nmf_core_error(report, NMF_UNSUPPORTED,

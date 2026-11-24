@@ -410,6 +410,18 @@ managed(0 toggle.nmf base.nms toggle.nms MATCHES "Phase 2A")
 ledger(toggle.nms regions.v28 bridge=active)
 managed(0 toggle.nmf toggle.nms toggle-again.nms MATCHES "region reused")
 same_file(toggle.nms toggle-again.nms)
+
+# The same scalar ledger can contain a lazy parameter operation. Its inputs,
+# result and operation object must all survive the region's role replay.
+string(REPLACE "reg seen: bool = false;" "reg seen: bool = false; reg n: int = 16777217;" compare "${module}")
+string(REPLACE "BODY" "if (n > 16777216) { emit Done; }" HEAD "${compare}")
+overlay(compare.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 compare.nmf base.nms compare.nms --emit-patch compare.patch.json)
+ledger(compare.nms regions.v28 bridge=active)
+run(0 apply-patch compare.patch.json base.nms -o compare-replayed.nms MATCHES "patch replay matched")
+same_file(compare.nms compare-replayed.nms)
+
 # The lowered graph orders its nodes by priority, and the export says so.
 run(0 decompile toggle.nms -o toggle-back.nmf)
 file(READ "${SCRATCH}/toggle-back.nmf" lowered)

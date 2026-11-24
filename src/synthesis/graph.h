@@ -91,7 +91,7 @@ typedef enum nmf_capture_pattern {
     NMF_CAPTURE_UNSUPPORTED,
     NMF_CAPTURE_COPY,         /* Identity */
     NMF_CAPTURE_NOT,          /* Binary Switch */
-    NMF_CAPTURE_INT_EQUAL,    /* Switch On Parameter */
+    NMF_CAPTURE_INT_COMPARE,    /* Switch On Parameter */
     NMF_CAPTURE_BOOL_EQUAL,   /* Binary Switch, twice */
     NMF_CAPTURE_TIME_COMPARE, /* Test */
     NMF_CAPTURE_TIME_MATH,    /* Mini Calculator, then a check that the result is finite */

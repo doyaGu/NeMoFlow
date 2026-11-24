@@ -15,6 +15,6 @@ behavior Calc visits=11 faults=2 pulses=2 trace sha256=caa64e4553356d7a0a94a632d
 [lower]
 behavior Calc has no native graph
 [build]
-behavior Calc is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
+behavior Calc is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer comparisons and synchronous scalar actions
 [damage]
 cases=296 diagnostics sha256=2f587c08c3c3382800d26fc7f12490ebda695ae07b4a500cce0a4aeadcc8f9d6 size=28035
