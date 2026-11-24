@@ -121,27 +121,24 @@ void nmf_profile_hash(char out[65])
 void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
     if (protocol == NMF_NATIVE_ANY_LEDGER) {
-        static const char any_rules[] = "regions.v37/native-sync.any.v2" SOURCE_RULES;
+        static const char any_rules[] = "regions.v41/native-sync.any.v3" SOURCE_RULES;
         static const char any_contract[] =
-            "regions.v37/posix-durable+native-exterior+visit-pulse-union-v1+pre-dispatch-edges-v1";
+            "regions.v41/posix-durable+native-exterior+visit-pulse-union-v1+frozen-events-v1";
         nmf_sha256(any_rules, sizeof(any_rules) - 1, rules);
         nmf_sha256(any_contract, sizeof(any_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_EDGE_LEDGER) {
-        static const char edge_rules[] = "regions.v36/native-sync.edges.v2" SOURCE_RULES;
-        static const char edge_contract[] =
-            "regions.v36/posix-durable+native-exterior+pre-dispatch-edges-v1";
+        static const char edge_rules[] = "regions.v40/native-sync.edges.v3" SOURCE_RULES;
+        static const char edge_contract[] = "regions.v40/posix-durable+native-exterior+frozen-events-v1";
         nmf_sha256(edge_rules, sizeof(edge_rules) - 1, rules);
         nmf_sha256(edge_contract, sizeof(edge_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_FSM_LEDGER) {
-        static const char fsm_rules[] = "regions.v33/native-sync.fsm.v1" SOURCE_RULES;
-        static const char fsm_contract[] =
-            "regions.v33/posix-durable+native-exterior+state-batch-admission-v1";
+        static const char fsm_rules[] = "regions.v39/native-sync.fsm.v2" SOURCE_RULES;
+        static const char fsm_contract[] = "regions.v39/posix-durable+native-exterior+frozen-events-v1";
         nmf_sha256(fsm_rules, sizeof(fsm_rules) - 1, rules);
         nmf_sha256(fsm_contract, sizeof(fsm_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_RECEPTION_LEDGER) {
-        static const char event_rules[] = "regions.v32/native-sync.reception.v1" SOURCE_RULES;
-        static const char event_contract[] =
-            "regions.v32/posix-durable+native-exterior+one-shot-wait+all-latches-v1";
+        static const char event_rules[] = "regions.v38/native-sync.reception.v2" SOURCE_RULES;
+        static const char event_contract[] = "regions.v38/posix-durable+native-exterior+frozen-events-v1";
         nmf_sha256(event_rules, sizeof(event_rules) - 1, rules);
         nmf_sha256(event_contract, sizeof(event_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_TIME_LEDGER) {

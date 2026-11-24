@@ -1,5 +1,6 @@
 #include "nmf/core.h"
 #include "libraries.h"
+#include "../src/behavior/runtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -594,6 +595,52 @@ static void expands_contextual_names(void)
     nmf_program_destroy(program);
 }
 
+/* Inject a delivery during dispatch. Ordinary scenario input only delivers
+ * between accesses, and the libnmo engine delivers at its frame boundary. */
+static bool deliver_during_body(nmf_interpreter_t *in, unsigned reaction)
+{
+    nmf_text_t name = in->b->reactions[reaction].name;
+    if (nmf_text_is(name, "first"))
+        in->engine = &nmf_model_engine; /* Deliver again only on the first message dispatch. */
+    if (nmf_text_is(name, "inject") || nmf_text_is(name, "first"))
+        nmf_interpreter_deliver(in, "Ping", NULL);
+    return nmf_model_engine.reaction(in, reaction);
+}
+
+static void freezes_message_deliveries(void)
+{
+    const char text[] =
+        "script S on none { in Start; in Stop; in Go; out A; out B;"
+        "lifecycle(start: Start, stop: Stop); on inject(Go) {}"
+        "on first(message(\"Ping\")) { emit A; } on second(message(\"Ping\")) { emit B; } }";
+    const nmf_source_t source = SOURCE("batch.nmf", text);
+    nmf_program_t *program = NULL;
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    const nmf_behavior_t *b = nmf_program_behavior(program, 0);
+    REQUIRE(b && nmf_world_create(b, &world) == NMF_OK &&
+            nmf_interpreter_create(b, world, &in) == NMF_OK);
+    nmf_engine_t inject = nmf_model_engine;
+    inject.reaction = deliver_during_body;
+    in->engine = &inject;
+
+    nmf_visit_result_t result;
+    REQUIRE(nmf_interpreter_visit(in, 1 | 4, 1, 0, &result) == NMF_OK && !result.pulses);
+    REQUIRE(!nmf_interpreter_waiting(in));
+    const char expected[] = "message Ping\nemit A\nmessage Ping\nemit B\n";
+    for (size_t i = 0; i < 2; i++) {
+        nmf_interpreter_clear_trace(in);
+        REQUIRE(nmf_interpreter_visit(in, 0, 1, 0, &result) == NMF_OK && result.pulses == 2);
+        REQUIRE(!strcmp(nmf_interpreter_trace(in, NULL), expected));
+        REQUIRE(nmf_interpreter_waiting(in) == i);
+    }
+    REQUIRE(nmf_interpreter_visit(in, 0, 1, 0, &result) == NMF_OK && !result.pulses);
+    nmf_interpreter_destroy(in);
+    nmf_world_destroy(world);
+    nmf_program_destroy(program);
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -613,6 +660,8 @@ int main(int argc, char **argv)
         checks_effects();
     else if (!strcmp(argv[1], "conflicts"))
         checks_conflicts();
+    else if (!strcmp(argv[1], "batch"))
+        freezes_message_deliveries();
     else
         REQUIRE(0);
     return EXIT_SUCCESS;

@@ -9,6 +9,7 @@ edge-batch-transition
 edge-sampling
 edge-sampling-fault
 edge-sampling-state
+event-batch-self
 frame-once
 frame-timer
 leaving-timers

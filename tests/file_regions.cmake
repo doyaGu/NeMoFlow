@@ -424,6 +424,17 @@ managed(0 timed.nmf base.nms timed-fresh.nms --emit-patch timed.patch.json)
 run(0 apply-patch timed.patch.json base.nms -o timed-replayed.nms MATCHES "patch replay matched")
 same_file(timed-fresh.nms timed-replayed.nms)
 
+# The reception ledger freezes completed joins before dispatch.
+string(REPLACE "in Run;" "in Run; in Extra;" join "${module}")
+string(REPLACE "on run(Run)" "on run(all(Run, Extra))" join "${join}")
+string(REPLACE "BODY" "emit Done;" HEAD "${join}")
+overlay(join.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 join.nmf base.nms join.nms --emit-patch join.patch.json)
+ledger(join.nms regions.v38 bridge=active)
+run(0 apply-patch join.patch.json base.nms -o join-replayed.nms MATCHES "patch replay matched")
+same_file(join.nms join-replayed.nms)
+
 # A state machine needs a later one still.
 string(REPLACE "reg seen: bool = false;" "" machine "${module}")
 string(REPLACE "on run(Run) { seen = !seen; BODY }" [=[fsm phase(initial: Off) {
@@ -436,7 +447,7 @@ set(HEAD "${machine}")
 overlay(machine.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 machine.nmf base.nms machine.nms)
-ledger(machine.nms regions.v33 bridge=active)
+ledger(machine.nms regions.v39 bridge=active)
 
 # The pre-dispatch edge snapshot has its own artifact contract, including
 # when a pulse union selects the higher protocol for the same graph.
@@ -444,13 +455,13 @@ string(REPLACE "BODY }" "}\n    on changed(rise(seen)) { emit Done; }" edges "${
 set(HEAD "${edges}")
 overlay(edges.nmf "${first}${instance}${first_wires}")
 managed(0 edges.nmf base.nms edges.nms)
-ledger(edges.nms regions.v36 bridge=active)
+ledger(edges.nms regions.v40 bridge=active)
 string(REPLACE "in Run;" "in Run; in Extra;" unions "${edges}")
 string(REPLACE "on run(Run)" "on run(any(Run, Extra))" HEAD "${unions}")
 overlay(unions.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 unions.nmf base.nms unions.nms --emit-patch unions.patch.json)
-ledger(unions.nms regions.v37 bridge=active)
+ledger(unions.nms regions.v41 bridge=active)
 run(0 apply-patch unions.patch.json base.nms -o unions-replayed.nms MATCHES "patch replay matched")
 same_file(unions.nms unions-replayed.nms)
 

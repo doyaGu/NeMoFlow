@@ -19,10 +19,10 @@ typedef enum nmf_native_level {
     NMF_NATIVE_QUEUED_LEDGER = 29,    /* timers of no frames */
     NMF_NATIVE_FRAME_LEDGER = 30,     /* frame handlers and frame timers */
     NMF_NATIVE_TIME_LEDGER = 31,      /* engine time */
-    NMF_NATIVE_RECEPTION_LEDGER = 32, /* messages */
-    NMF_NATIVE_FSM_LEDGER = 33,       /* state machines */
-    NMF_NATIVE_EDGE_LEDGER = 36,      /* edges sampled before dispatch */
-    NMF_NATIVE_ANY_LEDGER = 37        /* unions of pulses, with the same edge semantics */
+    NMF_NATIVE_RECEPTION_LEDGER = 38, /* messages and joins frozen before dispatch */
+    NMF_NATIVE_FSM_LEDGER = 39,       /* state machines with frozen events */
+    NMF_NATIVE_EDGE_LEDGER = 40,      /* edges sampled with the rest of the batch */
+    NMF_NATIVE_ANY_LEDGER = 41        /* unions of pulses, with the same event semantics */
 } nmf_native_level_t;
 
 /* Which blocks and protocols the graph of a behavior needs. */

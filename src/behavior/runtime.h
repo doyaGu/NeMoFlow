@@ -28,13 +28,15 @@ typedef struct nmf_reaction_state {
     bool waiting, ready; /* MESSAGE: subscribed; holding one delivery. */
     uint64_t delivery;   /* Order of the delivery it holds. */
     int32_t previous;    /* RISE, FALL, CHANGE: the last sample. */
+    bool eligible;       /* Frozen before ordinary dispatch. */
+    uint64_t batch_delivery; /* The frozen message's order, independent of the next one. */
 } nmf_reaction_state_t;
 
 /* A scope is the module (0) or a state (its index plus one). */
 typedef struct nmf_scope_state {
     uint64_t epoch, visit_epoch; /* The entry it belongs to; 0 when not current. */
     uint64_t frame_seen, edge_frame;
-    bool frame_sampled;
+    bool frame_sampled, sample_edges;
 } nmf_scope_state_t;
 
 /* How bodies run. Each function returns false when the body stopped with an

@@ -8,10 +8,10 @@ static const char *const region_kinds[] = {
     [NMF_NATIVE_QUEUED_LEDGER] = "regions.v29",
     [NMF_NATIVE_FRAME_LEDGER] = "regions.v30",
     [NMF_NATIVE_TIME_LEDGER] = "regions.v31",
-    [NMF_NATIVE_RECEPTION_LEDGER] = "regions.v32",
-    [NMF_NATIVE_FSM_LEDGER] = "regions.v33",
-    [NMF_NATIVE_EDGE_LEDGER] = "regions.v36",
-    [NMF_NATIVE_ANY_LEDGER] = "regions.v37",
+    [NMF_NATIVE_RECEPTION_LEDGER] = "regions.v38",
+    [NMF_NATIVE_FSM_LEDGER] = "regions.v39",
+    [NMF_NATIVE_EDGE_LEDGER] = "regions.v40",
+    [NMF_NATIVE_ANY_LEDGER] = "regions.v41",
 };
 
 const char *nmf_region_kind(unsigned protocol)

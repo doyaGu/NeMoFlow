@@ -229,7 +229,7 @@ static bool enter(nmf_interpreter_t *in, unsigned state)
     state_event(in, "enter", state);
     return arrive(in, state);
 }
-/* A reaction is admitted when its scope was current as the access began. */
+/* Only the scope activation admitted after the lifecycle may dispatch. */
 static bool admitted(const nmf_interpreter_t *in, unsigned owner)
 {
     return in->active && (!owner || (in->scopes[owner].visit_epoch &&
@@ -285,111 +285,146 @@ static void lifecycle(nmf_interpreter_t *in, bool stop)
     }
 }
 
-static void joins(nmf_interpreter_t *in, uint32_t pulses)
+static bool sample_edge(nmf_interpreter_t *in, size_t i)
 {
+    const nmf_reaction_t *r = &in->b->reactions[i];
+    int32_t sample;
+    if (!in->engine->sample(in, (unsigned)i, &sample)) {
+        fault(in); /* The earlier sample is kept; this frame's chance is spent. */
+        return false;
+    }
+    int32_t before = in->reactions[i].previous;
+    in->reactions[i].previous = sample;
+    if (r->trigger == NMF_TRIGGER_RISE)
+        return !before && sample;
+    if (r->trigger == NMF_TRIGGER_FALL)
+        return before && !sample;
+    if (r->sample->type == NMF_TYPE_TIME)
+        return nmf_word_float(before) != nmf_word_float(sample);
+    return before != sample;
+}
+
+static void freeze_edges(nmf_interpreter_t *in)
+{
+    uint64_t frame = in->visit_frame;
+    for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
+        nmf_scope_state_t *scope = &in->scopes[owner];
+        scope->sample_edges = admitted(in, owner) && frame != scope->edge_frame;
+        if (scope->sample_edges)
+            scope->edge_frame = frame;
+    }
     for (size_t i = 0; i < in->b->reaction_count; i++) {
         const nmf_reaction_t *r = &in->b->reactions[i];
-        if (!admitted(in, r->owner))
-            continue;
-        if (r->trigger == NMF_TRIGGER_ANY) {
-            if (pulses & r->inputs)
-                react(in, r->owner, false, i);
-        } else if (r->trigger == NMF_TRIGGER_ALL) {
-            in->reactions[i].joined |= pulses & r->inputs;
-            if (in->reactions[i].joined == r->inputs) {
-                in->reactions[i].joined = 0;
-                react(in, r->owner, false, i);
-            }
-        }
+        if (edge(r->trigger) && in->scopes[r->owner].sample_edges)
+            in->reactions[i].eligible = sample_edge(in, i);
     }
 }
 
-/* Deliveries are handled in the order they arrived; one delivery wakes its
- * subscriptions in declaration order. Each waits again before it runs. */
+/* The lifecycle has run. Latch participation, consume the incoming signals
+ * and take samples without running any of the ordinary handlers. */
+static void freeze_events(nmf_interpreter_t *in, uint32_t pulses, bool fresh)
+{
+    uint64_t frame = in->visit_frame;
+    for (unsigned owner = 0; owner <= in->b->state_count; owner++)
+        in->scopes[owner].visit_epoch = in->scopes[owner].epoch;
+    for (size_t i = 0; i < in->b->reaction_count; i++) {
+        const nmf_reaction_t *r = &in->b->reactions[i];
+        nmf_reaction_state_t *state = &in->reactions[i];
+        nmf_scope_state_t *scope = &in->scopes[r->owner];
+        state->eligible = false;
+        if (!admitted(in, r->owner))
+            continue;
+        switch (r->trigger) {
+        case NMF_TRIGGER_PULSE:
+        case NMF_TRIGGER_ANY:
+            state->eligible = (pulses & r->inputs) != 0;
+            break;
+        case NMF_TRIGGER_ALL:
+            state->joined |= pulses & r->inputs;
+            state->eligible = state->joined == r->inputs;
+            if (state->eligible)
+                state->joined = 0;
+            break;
+        case NMF_TRIGGER_MESSAGE:
+            state->eligible = state->ready;
+            state->batch_delivery = state->delivery;
+            state->ready = false;
+            break;
+        case NMF_TRIGGER_FRAME:
+            if (!r->owner)
+                state->eligible = fresh;
+            else if (!scope->frame_sampled || scope->frame_seen != frame) {
+                scope->frame_sampled = true;
+                scope->frame_seen = frame;
+                state->eligible = true;
+            }
+            break;
+        default:
+            break; /* Edges are sampled below; lifecycle and state hooks do not queue. */
+        }
+    }
+    if (in->b->uses.edges)
+        freeze_edges(in);
+}
+
+static bool eligible(const nmf_interpreter_t *in, size_t index)
+{
+    return in->reactions[index].eligible && admitted(in, in->b->reactions[index].owner);
+}
+
+/* Deliveries keep their arrival order. Re-register the matching handlers of
+ * the scope together before the first runs. A new delivery can fill their
+ * inboxes but cannot replace their frozen events. */
 static void messages(nmf_interpreter_t *in)
 {
+    size_t count = in->b->reaction_count;
     for (;;) {
-        size_t next = in->b->reaction_count;
-        for (size_t i = 0; i < in->b->reaction_count; i++)
-            if (in->reactions[i].ready && admitted(in, in->b->reactions[i].owner) &&
-                (next == in->b->reaction_count ||
-                 in->reactions[i].delivery < in->reactions[next].delivery))
+        size_t next = count;
+        for (size_t i = 0; i < count; i++)
+            if (in->b->reactions[i].trigger == NMF_TRIGGER_MESSAGE && eligible(in, i) &&
+                (next == count || in->reactions[i].batch_delivery < in->reactions[next].batch_delivery))
                 next = i;
-        if (next == in->b->reaction_count)
+        if (next == count)
             return;
         const nmf_reaction_t *r = &in->b->reactions[next];
-        in->reactions[next].ready = false;
-        in->reactions[next].waiting = true;
+        for (size_t i = 0; i < count; i++) {
+            const nmf_reaction_t *peer = &in->b->reactions[i];
+            nmf_reaction_state_t *state = &in->reactions[i];
+            if (peer->trigger == NMF_TRIGGER_MESSAGE && peer->owner == r->owner &&
+                state->eligible && !state->ready &&
+                state->batch_delivery == in->reactions[next].batch_delivery)
+                state->waiting = true;
+        }
+        in->reactions[next].eligible = false;
         note(in, "message %s", r->message.data);
         react(in, r->owner, false, next);
     }
 }
 
-static void frames(nmf_interpreter_t *in, bool fresh, uint64_t frame)
+static void dispatch_events(nmf_interpreter_t *in)
 {
-    for (size_t i = 0; i < in->b->reaction_count; i++) {
-        const nmf_reaction_t *r = &in->b->reactions[i];
-        if (r->trigger != NMF_TRIGGER_FRAME)
-            continue;
-        if (!r->owner) {
-            /* The module's frame handler runs once per frame of the engine. */
-            if (in->active && fresh)
-                react(in, 0, false, i);
-        } else if (admitted(in, r->owner) && (!in->scopes[r->owner].frame_sampled ||
-                                              in->scopes[r->owner].frame_seen != frame)) {
-            in->scopes[r->owner].frame_sampled = true;
-            in->scopes[r->owner].frame_seen = frame;
+    const nmf_behavior_t *b = in->b;
+    /* Module pulses, then state pulses, each in input order. */
+    for (unsigned lane = 0; lane < 2; lane++)
+        for (size_t input = 0; input < b->input_count; input++)
+            for (size_t i = 0; i < b->reaction_count; i++) {
+                const nmf_reaction_t *r = &b->reactions[i];
+                if ((r->owner != 0) == (lane != 0) && r->trigger == NMF_TRIGGER_PULSE &&
+                    (r->inputs & (UINT32_C(1) << input)) && eligible(in, i))
+                    react(in, r->owner, false, i);
+            }
+    for (size_t i = 0; i < b->reaction_count; i++) {
+        const nmf_reaction_t *r = &b->reactions[i];
+        if ((r->trigger == NMF_TRIGGER_ANY || r->trigger == NMF_TRIGGER_ALL) && eligible(in, i))
             react(in, r->owner, false, i);
-        }
     }
-}
-
-/* Take the batch's samples before any ordinary handler can write. A scope
- * entered by the lifecycle or a transition already has its frame baseline. */
-static bool *sample_edges(nmf_interpreter_t *in)
-{
-    if (!in->b->uses.edges)
-        return NULL;
-    size_t count = in->b->reaction_count;
-    bool *due = calloc(count + in->b->state_count + 1, sizeof(*due));
-    if (!due) {
-        in->memory_failed = true;
-        return NULL;
-    }
-    bool *fresh = due + count;
-    for (unsigned owner = 0; owner <= in->b->state_count; owner++) {
-        fresh[owner] = admitted(in, owner) && in->visit_frame != in->scopes[owner].edge_frame;
-        if (fresh[owner])
-            in->scopes[owner].edge_frame = in->visit_frame;
-    }
-    for (size_t i = 0; i < count; i++) {
-        const nmf_reaction_t *r = &in->b->reactions[i];
-        int32_t sample;
-        if (!edge(r->trigger) || !fresh[r->owner])
-            continue;
-        if (!in->engine->sample(in, (unsigned)i, &sample)) {
-            fault(in); /* The earlier sample is kept; this frame's chance is spent. */
-            continue;
-        }
-        int32_t before = in->reactions[i].previous;
-        if (r->trigger == NMF_TRIGGER_RISE)
-            due[i] = !before && sample;
-        else if (r->trigger == NMF_TRIGGER_FALL)
-            due[i] = before && !sample;
-        else if (r->sample->type == NMF_TYPE_TIME)
-            due[i] = nmf_word_float(before) != nmf_word_float(sample);
-        else
-            due[i] = before != sample;
-        in->reactions[i].previous = sample;
-    }
-    return due;
-}
-
-static void dispatch_edges(nmf_interpreter_t *in, const bool *due)
-{
-    for (size_t i = 0; due && i < in->b->reaction_count; i++)
-        if (due[i] && admitted(in, in->b->reactions[i].owner))
-            react(in, in->b->reactions[i].owner, false, i);
+    messages(in);
+    for (size_t i = 0; i < b->reaction_count; i++)
+        if (b->reactions[i].trigger == NMF_TRIGGER_FRAME && eligible(in, i))
+            react(in, b->reactions[i].owner, false, i);
+    for (size_t i = 0; i < b->reaction_count; i++)
+        if (edge(b->reactions[i].trigger) && eligible(in, i))
+            react(in, b->reactions[i].owner, false, i);
 }
 
 /* The registrations that are due are fixed first. Each still has to be the
@@ -480,26 +515,8 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
                             in->timers[i].remaining--;
                     }
         }
-        for (unsigned owner = 0; owner <= b->state_count; owner++)
-            in->scopes[owner].visit_epoch = in->scopes[owner].epoch;
-        bool *due_edges = sample_edges(in);
-        /* Module handlers in input order, then state handlers in input order. */
-        for (size_t input = 0; input < b->input_count; input++)
-            for (size_t i = 0; i < b->reaction_count; i++)
-                if (!b->reactions[i].owner && b->reactions[i].trigger == NMF_TRIGGER_PULSE &&
-                    (pulses & b->reactions[i].inputs & (UINT32_C(1) << input)))
-                    react(in, 0, false, i);
-        for (size_t input = 0; input < b->input_count; input++)
-            for (size_t i = 0; i < b->reaction_count; i++)
-                if (b->reactions[i].owner && b->reactions[i].trigger == NMF_TRIGGER_PULSE &&
-                    (pulses & b->reactions[i].inputs & (UINT32_C(1) << input)) &&
-                    admitted(in, b->reactions[i].owner))
-                    react(in, b->reactions[i].owner, false, i);
-        joins(in, pulses);
-        messages(in);
-        frames(in, fresh, frame);
-        dispatch_edges(in, due_edges);
-        free(due_edges);
+        freeze_events(in, pulses, fresh);
+        dispatch_events(in);
         callbacks(in);
     }
     if (result)

@@ -5,11 +5,10 @@
  *
  * One execution is one batch. Every input pulse, message and visit of the
  * pump is latched by a node that runs before the dispatcher, so a batch sees
- * everything that arrived together. The dispatcher then runs, in this order:
- * the lifecycle, the frame clock, the module's pulse handlers, the states'
- * pulse handlers, joins and unions, messages, frame handlers, edges and
- * timers. At its end it clears what it latched and asks the pump for another
- * visit while anything is still pending. */
+ * everything that arrived together. After the lifecycle and frame clock,
+ * freeze ordinary events. Dispatch module pulses, state pulses, joins and
+ * unions, messages, frames and edges, then run the timer phase. At its end
+ * the batch releases the input latches and keeps the pump as needed. */
 #include "graph.h"
 
 #include <stdlib.h>
@@ -87,6 +86,8 @@ static void declare_wait(nmf_native_t *n, const nmf_reaction_t *r, uint32_t targ
     scope->subscription = r;
     scope->message_pending = nmf_graph_local(
         g, nmf_graph_qualified(g, "$flow.message.", owner, "pending"), NMF_TYPE_BOOL, 0);
+    scope->message_ready = nmf_graph_local(
+        g, nmf_graph_qualified(g, "$flow.message.", owner, "ready"), NMF_TYPE_BOOL, 0);
     scope->wait = nmf_graph_qualified(g, "$flow.message.", owner, "wait");
     nmf_ast_items_t *ports = nmf_graph_node(g, scope->wait, "Wait Message", "In", true);
     if (target) {
@@ -116,6 +117,8 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
         const char *owner = scope_name(n, r->owner);
         if (r->trigger == NMF_TRIGGER_ALL) {
             const char *group = nmf_graph_qualified(g, "$flow.join.", owner, r->name.data);
+            n->join_ready[i] = nmf_graph_local(
+                g, nmf_graph_qualified(g, "$flow.join_ready.", owner, r->name.data), NMF_TYPE_BOOL, 0);
             for (size_t k = 0; k < b->input_count; k++)
                 if (r->inputs >> k & 1u)
                     n->join_bits[i * b->input_count + k] = nmf_graph_local(
@@ -138,6 +141,8 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
                 g, nmf_graph_qualified(g, "$flow.frame.", owner, "seen"), NMF_TYPE_BOOL, 0);
             scope->frame_last = nmf_graph_local(
                 g, nmf_graph_qualified(g, "$flow.frame.", owner, "last"), NMF_TYPE_INT, 0);
+            scope->frame_ready = nmf_graph_local(
+                g, nmf_graph_qualified(g, "$flow.frame.", owner, "ready"), NMF_TYPE_BOOL, 0);
         } else if (r->trigger == NMF_TRIGGER_MESSAGE && !scope->wait) {
             declare_wait(n, r, targets[r->owner]);
         }
@@ -350,13 +355,13 @@ static nmf_pin_t union_handler(nmf_native_t *n, size_t index, const char *const 
     return admitted(n, r->owner, test, next);
 }
 
-/* all(...): note the listed inputs that arrived; once every one has, forget
- * them and run the body. */
-static nmf_pin_t join_handler(nmf_native_t *n, size_t index, const char *const pending[],
-                               nmf_pin_t next)
+/* Consume the inputs of a completed join at the freeze, not at dispatch. */
+static nmf_pin_t freeze_join(nmf_native_t *n, size_t index, const char *const pending[],
+                              nmf_pin_t next)
 {
     const nmf_reaction_t *r = &n->b->reactions[index];
-    nmf_pin_t complete = react(n, index, next);
+    const char *ready = n->join_ready[index];
+    nmf_pin_t complete = set(n, ready, true, "join_hit", (unsigned)index, next);
     complete = nmf_native_clear_join(n, (unsigned)index, complete);
     for (size_t k = n->b->input_count; k-- > 0;)
         if (join_bit(n, index, k))
@@ -367,7 +372,15 @@ static nmf_pin_t join_handler(nmf_native_t *n, size_t index, const char *const p
                                      complete);
             complete = branch(n, pending[k], "join_input", arrived, complete);
         }
-    return admitted(n, r->owner, complete, next);
+    return set(n, ready, false, "join_clear_ready", (unsigned)index,
+               admitted(n, r->owner, complete, next));
+}
+
+static nmf_pin_t join_handler(nmf_native_t *n, size_t index, nmf_pin_t next)
+{
+    nmf_pin_t run = react(n, index, next);
+    run = admitted(n, n->b->reactions[index].owner, run, next);
+    return branch(n, n->join_ready[index], "join_dispatch", run, next);
 }
 
 /* The message a scope's wait latched: the wait begins again, then the
@@ -381,7 +394,7 @@ static nmf_pin_t message_handlers(nmf_native_t *n, unsigned owner, nmf_pin_t nex
             run = admitted(n, owner, react(n, i, run), run);
     run = nmf_native_wait(n, owner, true, run);
     run = admitted(n, owner, run, next);
-    return branch(n, n->scopes[owner].message_pending, "message_received", run, next);
+    return branch(n, n->scopes[owner].message_ready, "message_received", run, next);
 }
 
 /* Joins and unions in the order written, then messages scope by scope. */
@@ -395,13 +408,13 @@ static nmf_pin_t receptions(nmf_native_t *n, const char *const pending[], nmf_pi
         if (b->reactions[i].trigger == NMF_TRIGGER_ANY)
             next = union_handler(n, i, pending, next);
         else if (b->reactions[i].trigger == NMF_TRIGGER_ALL)
-            next = join_handler(n, i, pending, next);
+            next = join_handler(n, i, next);
     }
     return next;
 }
 
-/* A state's frame handler runs once in every frame the state is admitted in. */
-static nmf_pin_t state_frames(nmf_native_t *n, nmf_pin_t next)
+/* Freeze each admitted state's first visit in the frame. */
+static nmf_pin_t freeze_state_frames(nmf_native_t *n, nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
     for (size_t i = b->reaction_count; i-- > 0;) {
@@ -409,13 +422,28 @@ static nmf_pin_t state_frames(nmf_native_t *n, nmf_pin_t next)
         if (r->trigger != NMF_TRIGGER_FRAME || !r->owner)
             continue;
         const nmf_scope_storage_t *scope = &n->scopes[r->owner];
-        nmf_pin_t run = react(n, i, next);
+        nmf_pin_t run = set(n, scope->frame_ready, true, "state_frame_hit", r->owner, next);
         run = set(n, scope->frame_seen, true, "state_frame_seen", r->owner, run);
         run = move(n, NMF_TYPE_INT, frame_tick(n), scope->frame_last, "state_frame_save", r->owner,
                    run);
         nmf_pin_t same = nmf_block_match(&n->graph, frame_tick(n), scope->frame_last, next, run);
         run = branch(n, scope->frame_seen, "state_frame_known", same, run);
-        next = admitted(n, r->owner, run, next);
+        next = set(n, scope->frame_ready, false, "state_frame_clear_ready", r->owner,
+                   admitted(n, r->owner, run, next));
+    }
+    return next;
+}
+
+static nmf_pin_t state_frames(nmf_native_t *n, nmf_pin_t next)
+{
+    const nmf_behavior_t *b = n->b;
+    for (size_t i = b->reaction_count; i-- > 0;) {
+        const nmf_reaction_t *r = &b->reactions[i];
+        if (r->trigger == NMF_TRIGGER_FRAME && r->owner) {
+            nmf_pin_t run = react(n, i, next);
+            run = admitted(n, r->owner, run, next);
+            next = branch(n, n->scopes[r->owner].frame_ready, "state_frame_dispatch", run, next);
+        }
     }
     return next;
 }
@@ -483,6 +511,31 @@ static nmf_pin_t edge_samples(nmf_native_t *n, nmf_pin_t next)
                       (unsigned)owner, sample);
         sample = nmf_block_match(&n->graph, frame_tick(n), scope->edge_tick, next, sample);
         next = admitted(n, (unsigned)owner, sample, next);
+    }
+    return next;
+}
+
+/* Pulse and any eligibility are pure tests of the immutable batch inputs.
+ * The frame clock has already latched the module's frame eligibility. All
+ * other event sources need a snapshot before any ordinary body can run. */
+static nmf_pin_t freeze_events(nmf_native_t *n, const char *const pending[], bool clocked,
+                                nmf_pin_t next)
+{
+    const nmf_behavior_t *b = n->b;
+    if (b->uses.edges)
+        next = edge_samples(n, next);
+    if (clocked)
+        next = freeze_state_frames(n, next);
+    for (size_t i = b->reaction_count; i-- > 0;)
+        if (n->join_ready[i])
+            next = freeze_join(n, i, pending, next);
+    for (size_t i = b->state_count + 1; i-- > 0;) {
+        const nmf_scope_storage_t *scope = &n->scopes[i];
+        if (!scope->wait)
+            continue;
+        next = set(n, scope->message_pending, false, "message_consume", (unsigned)i, next);
+        next = move(n, NMF_TYPE_BOOL, nmf_named(scope->message_pending), scope->message_ready,
+                    "message_freeze", (unsigned)i, next);
     }
     return next;
 }
@@ -691,9 +744,6 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
         pump = declare_pump(n);
         done = finish_batch(n, pump);
     }
-    for (size_t i = b->state_count + 1; i-- > 0;)
-        if (n->scopes[i].wait)
-            done = set(n, n->scopes[i].message_pending, false, "message_clear", 0, done);
     for (size_t i = b->reaction_count; i-- > 0;)
         if (n->edges[i].ready)
             done = set(n, n->edges[i].ready, false, "edge_clear", 0, done);
@@ -721,8 +771,7 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
     work = receptions(n, pending, work);
     work = state_pulses(n, pending, work);
     work = module_pulses(n, pending, work);
-    if (b->uses.edges)
-        work = edge_samples(n, work);
+    work = freeze_events(n, pending, clocked, work);
     /* A transition takes its old state out of the batch; the state it enters
      * joins the next one. */
     for (size_t i = b->state_count; i > 0; i--)
@@ -812,6 +861,7 @@ static bool prepare(nmf_native_t *n)
     TABLE(scopes, b->state_count + 1);
     TABLE(edges, b->reaction_count);
     TABLE(join_bits, b->reaction_count * b->input_count);
+    TABLE(join_ready, b->reaction_count);
     n->fsm.capacity = b->reaction_count + b->timer_count;
     TABLE(fsm.continuations, n->fsm.capacity);
     for (size_t i = 0; !arena->failed && i < b->timer_count; i++)

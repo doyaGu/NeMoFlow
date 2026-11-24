@@ -27,10 +27,10 @@ typedef struct nmf_timer_storage {
 typedef struct nmf_scope_storage {
     const char *name;     /* NULL for the module. */
     const char *active;   /* The state is current. */
-    const char *admitted; /* It was current when the access began. */
-    const char *wait, *message_pending; /* The scope's Wait Message and its latch. */
+    const char *admitted; /* Its current activation was admitted after lifecycle. */
+    const char *wait, *message_pending, *message_ready; /* Incoming and frozen message bits. */
     const nmf_reaction_t *subscription; /* The first of the scope's message handlers. */
-    const char *frame_seen, *frame_last;
+    const char *frame_seen, *frame_last, *frame_ready;
     const char *edge_tick; /* The frame the scope's edges were last sampled in. */
 } nmf_scope_storage_t;
 
@@ -59,6 +59,7 @@ typedef struct nmf_native {
     nmf_scope_storage_t *scopes;   /* Per scope. */
     nmf_edge_storage_t *edges;     /* Per reaction; set for rise, fall and change. */
     const char **join_bits;         /* Per reaction and input: reaction * inputs + input. */
+    const char **join_ready;        /* Per reaction: whether its join completed this batch. */
     const char *fault;              /* Some body of the access stopped with an error. */
 
     /* Moving between states. Every transition runs one shared chain and

@@ -1,0 +1,44 @@
+# visit 1 0 Start Pulse A
+enter Mode.Running
+emit Entered
+emit Pulsed
+emit Union
+emit Tick
+# visit 1 0
+# send "Ping"
+# visit 2 0 Reset Pulse B
+exit Mode.Running
+enter Mode.Running
+emit Entered
+# visit 2 0
+emit Tick
+# visit 2 0 B
+emit Union
+# send "Ping"
+# send "Ping"
+# visit 3 0 Pulse A
+emit Pulsed
+emit Union
+emit Joined
+message Ping
+emit Heard
+message Ping
+emit Echoed
+emit Tick
+# send "Ping"
+# visit 3 0
+message Ping
+emit Heard
+message Ping
+emit Echoed
+# send "Ping"
+# visit 4 0 Start Stop Reset Pulse A B
+exit Mode.Running
+# visit 4 0 Start B
+enter Mode.Running
+emit Entered
+emit Union
+emit Tick
+# visit 4 0 A
+emit Union
+emit Joined

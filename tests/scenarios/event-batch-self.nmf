@@ -1,0 +1,17 @@
+script EventBatch on none {
+    in Start; in Stop; in Reset; in Pulse; in A; in B;
+    out Entered; out Pulsed; out Union; out Joined; out Heard; out Echoed; out Tick;
+    lifecycle(start: Start, stop: Stop);
+    fsm Mode(initial: Running) {
+        state Running {
+            enter { emit Entered; }
+            on reset(Reset) { goto Running; }
+            on work(Pulse) { emit Pulsed; }
+            on either(any(A, B)) { emit Union; }
+            on both(all(A, B)) { emit Joined; }
+            on heard(message("Ping")) { emit Heard; }
+            on echoed(message("Ping")) { emit Echoed; }
+            on tick(frame) { emit Tick; }
+        }
+    }
+}

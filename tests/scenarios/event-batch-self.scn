@@ -1,0 +1,40 @@
+# Start admits the new scope; a same-frame revisit cannot spend its frame again.
+visit 1 0 Start Pulse A
+expect emits Entered Pulsed Union Tick
+expect waiting 1
+visit 1 0
+expect emits
+send "Ping"
+expect waiting 0
+# Reset invalidates the old activation's pulse, any, completed join, message and frame.
+visit 2 0 Reset Pulse B
+expect emits Entered
+expect waiting 1
+# The new activation gets its first frame in a later batch, not on entry.
+visit 2 0
+expect emits Tick
+visit 2 0 B
+expect emits Union
+send "Ping"
+send "Ping"
+expect waiting 0
+visit 3 0 Pulse A
+expect emits Pulsed Union Joined Heard Echoed Tick
+expect waiting 1
+# The re-armed wait can deliver again without another frame event.
+send "Ping"
+expect waiting 0
+visit 3 0
+expect emits Heard Echoed
+expect waiting 1
+send "Ping"
+expect waiting 0
+visit 4 0 Start Stop Reset Pulse A B
+expect emits
+expect waiting 0
+visit 4 0 Start B
+expect emits Entered Union Tick
+expect waiting 1
+visit 4 0 A
+expect emits Union Joined
+expect waiting 1
