@@ -3,6 +3,7 @@
 #include "structure.h"
 #include "../../src/regions/ledger.h"
 #include "../../src/build/ports.h"
+#include "../../src/build/region_source.h"
 #include "../../src/build/script.h"
 #include "storage.h"
 #include "../../src/artifacts/manifest.h"
@@ -162,7 +163,7 @@ static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *ori
     const nmf_objects_t objects = nmf_libnmo_objects(&saved);
     nmf_diagnostic_t d = {0};
     limit(s);
-    nmf_status_t status = nmf_structure_declare_region(s, &objects, ast, r ? &d : NULL);
+    nmf_status_t status = nmf_region_source_declare(s, &objects, ast, r ? &d : NULL);
     return nmf_core_status(r, status, &d);
 }
 /* Build from the text of a region. */

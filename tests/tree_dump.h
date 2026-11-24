@@ -644,6 +644,29 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "functions", functions);
         break;
     }
+    case NMF_ROOT_OPERATION_DEFINITION: {
+        json_t *overloads = array(t);
+        for (size_t i = 0; i < r->as.operation_definition.count; i++) {
+            const nmf_ast_overload_t *overload = &r->as.operation_definition.overloads[i];
+            json_t *f = object(t), *parameters = array(t), *result = object(t);
+            for (size_t j = 0; j < overload->parameter_count; j++) {
+                const nmf_ast_formal_t *parameter = &overload->parameters[j];
+                json_t *p = object(t);
+                put_name(t, p, "name", parameter->name);
+                put_type_ref(t, p, parameter->type);
+                append(t, parameters, p);
+            }
+            put(t, f, "params", parameters);
+            put_type_ref(t, result, overload->result);
+            put(t, f, "result", result);
+            put(t, f, "body", expression(t, overload->body));
+            append(t, overloads, f);
+        }
+        put_kind(t, o, "operation_definition");
+        put_name(t, o, "name", r->name);
+        put(t, o, "overloads", overloads);
+        break;
+    }
     case NMF_ROOT_EXTERN:
         break;
     }

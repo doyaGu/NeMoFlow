@@ -1,12 +1,12 @@
 /* From the items of one behavior graph to its checked model: declarations
  * are collected, names resolved, expressions typed and the rules of
  * handlers, timers and state machines enforced. */
-#include "model.h"
+#include "expression.h"
+#include "../language/operation.h"
+#include "../model/parameter_types.h"
 #include "../model/set.h"
 
-#include <float.h>
 #include <limits.h>
-#include <math.h>
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +55,13 @@ typedef struct checker {
     VECTOR(nmf_reaction_t) reactions;
     VECTOR(constant_t) constants;
     VECTOR(local_t) locals;
+    const nmf_operation_context_t *operations;
+    const nmf_behavior_bindings_t *bindings;
+    size_t operation_scope, operation_work;
+    const nmf_source_overload_t *definition; /* When expanding a checked operation body. */
+    size_t first_formal;
+    nmf_span_t inline_at;
+    bool operation_time;
     bool in_callback;
     unsigned owner; /* 0 in the module, otherwise the state's index plus one. */
     bool stopping, entering, exiting, sampling;
@@ -213,7 +220,7 @@ bool nmf_behavior_items(nmf_ast_items_t items)
 
 typedef struct usage {
     nmf_ast_items_t behavior; /* The graph, for the nodes it calls. */
-    const nmf_ast_item_t *time_pin;
+    const nmf_ast_item_t *item, *time_pin;
     bool effects, timed, time, subscriptions, edges, any, wall, entity, fsm;
 } usage_t;
 
@@ -242,7 +249,8 @@ static void scan_expr(usage_t *u, const nmf_ast_expr_t *e)
         scan_expr(u, e->as.conditional.otherwise);
         break;
     case NMF_EXPR_PATH:
-        u->entity |= calls(e, "vec3") || calls(e, "position");
+        u->entity |= (calls(e, "vec3") || calls(e, "position")) &&
+                     !nmf_operation_callee(u->item, e);
         for (size_t i = 0; i < e->as.path.count; i++) {
             const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if (step->kind == NMF_POSTFIX_CALL)
@@ -269,7 +277,9 @@ static void scan_block(usage_t *u, nmf_ast_block_t block)
         const nmf_ast_stmt_t *s = block.items[i];
         switch (s->kind) {
         case NMF_STMT_LET:
-            u->effects |= array_action(s->as.let.value) || nmf_text_is(s->as.let.name.text, "_");
+            u->effects |= (array_action(s->as.let.value) &&
+                           !nmf_operation_callee(u->item, s->as.let.value)) ||
+                          nmf_text_is(s->as.let.name.text, "_");
             scan_type(u, s->as.let.type);
             scan_expr(u, s->as.let.value);
             break;
@@ -333,6 +343,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
     (void)module;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
+        u->item = v;
         switch (v->kind) {
         case NMF_ITEM_PORT:
             if (!v->as.port.pulse && v->as.port.lane == NMF_PORT_IN &&
@@ -484,84 +495,29 @@ static bool declared(const checker_t *c, nmf_text_t name)
             return true;
     return false;
 }
+static void operation_site(checker_t *c, const nmf_ast_item_t *item)
+{
+    c->operations = item->operations;
+    c->operation_scope = item->operation_scope;
+}
+
+static nmf_guid_t annotation_type(const checker_t *c, nmf_ast_name_t type)
+{
+    const nmf_operation_context_t *ops = c->operations;
+    if (ops && type.text.data) {
+        size_t index = nmf_scopes_resolve_type(&ops->scopes, c->operation_scope,
+                                               (nmf_ast_type_ref_t){.name = type});
+        if (index != NMF_NO_TYPE)
+            return ops->types.items[index].guid;
+    }
+    return nmf_expression_type_guid(type_named(type.text));
+}
+
 static unsigned new_slots(checker_t *c, unsigned count)
 {
     unsigned slot = (unsigned)c->b->local_slots;
     c->b->local_slots += count;
     return slot;
-}
-
-/* ---- Literals ---------------------------------------------------------- */
-
-static int32_t float_bits(float value)
-{
-    int32_t bits;
-    memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-/* An int, bool or time literal. Time is rounded once to binary32. */
-static nmf_type_t literal(const nmf_ast_expr_t *e, int32_t *out)
-{
-    if (!e || e->kind != NMF_EXPR_VALUE)
-        return NMF_TYPE_INVALID;
-    const nmf_ast_value_t *v = e->as.value;
-    switch (v->kind) {
-    case NMF_VALUE_BOOL:
-        *out = v->as.boolean;
-        return NMF_TYPE_BOOL;
-    case NMF_VALUE_UNSIGNED:
-        if (v->as.unsigned_integer > INT32_MAX)
-            break;
-        *out = (int32_t)v->as.unsigned_integer;
-        return NMF_TYPE_INT;
-    case NMF_VALUE_SIGNED:
-        if (v->as.signed_integer < INT32_MIN)
-            break;
-        *out = (int32_t)v->as.signed_integer;
-        return NMF_TYPE_INT;
-    case NMF_VALUE_TIME: {
-        double ms = v->as.real;
-        float rounded = (float)ms;
-        if (!isfinite(ms) || fabs(ms) > FLT_MAX || (ms != 0.0 && rounded == 0.0f))
-            break;
-        *out = float_bits(rounded);
-        return NMF_TYPE_TIME;
-    }
-    default:
-        break;
-    }
-    return NMF_TYPE_INVALID;
-}
-/* vec3(x, y, z) of numeric literals, each rounded once to binary32. */
-static bool vector_literal(const nmf_ast_expr_t *e, int32_t out[3])
-{
-    if (!call_of(e, "vec3") || arguments_of(e).count != 3)
-        return false;
-    for (unsigned i = 0; i < 3; i++) {
-        const nmf_ast_argument_t *argument = &arguments_of(e).items[i];
-        const nmf_ast_expr_t *component = argument->value;
-        double sign = 1;
-        if (argument->key)
-            return false;
-        if (component->kind == NMF_EXPR_UNARY) {
-            if (component->as.unary.op == '!')
-                return false;
-            sign = component->as.unary.op == '-' ? -1 : 1;
-            component = component->as.unary.operand;
-        }
-        if (component->kind != NMF_EXPR_VALUE)
-            return false;
-        const nmf_ast_value_t *v = component->as.value;
-        double number = v->kind == NMF_VALUE_UNSIGNED ? (double)v->as.unsigned_integer
-                        : v->kind == NMF_VALUE_SIGNED ? (double)v->as.signed_integer
-                        : v->kind == NMF_VALUE_REAL   ? v->as.real
-                                                       : NAN;
-        number *= sign;
-        if (!isfinite(number) || fabs(number) > FLT_MAX)
-            return false;
-        out[i] = float_bits((float)number);
-    }
-    return true;
 }
 
 /* ---- Expressions ------------------------------------------------------- */
@@ -573,7 +529,8 @@ static nmf_value_t *new_value(checker_t *c, nmf_value_form_t form, nmf_type_t ty
     if (v) {
         v->form = form;
         v->type = type;
-        v->span = span;
+        v->span = c->definition ? c->inline_at : span;
+        c->operation_time |= c->definition && type == NMF_TYPE_TIME;
     }
     return v;
 }
@@ -584,7 +541,168 @@ static nmf_value_t *finish(nmf_value_t *v)
     return v;
 }
 
+#define ANY_VALUE_TYPE ((nmf_guid_t){0})
+
+static nmf_value_t *expression_expected(checker_t *, const nmf_ast_expr_t *, unsigned depth,
+                                         nmf_guid_t expected);
+static void push_local(checker_t *, nmf_text_t, nmf_type_t, unsigned slot, nmf_interval_t);
+
 static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned depth)
+{
+    return expression_expected(c, e, depth, ANY_VALUE_TYPE);
+}
+
+static void unsupported_operation(checker_t *c, nmf_span_t span, const char *type)
+{
+    if (!c->failed)
+        nmf_diagnostics_add(c->diagnostics, NMF_DIAGNOSTIC_CAPABILITY, c->source, span,
+                            "A source operation uses '%s', which the behavior model cannot represent",
+                            type);
+    c->failed = true;
+}
+
+static bool operation_work(checker_t *c, size_t count, nmf_span_t at)
+{
+    if (count > NMF_STATIC_WORK - c->operation_work) {
+        fail(c, at, "Source operation calls expand into too many evaluation steps");
+        return false;
+    }
+    c->operation_work += count;
+    return true;
+}
+
+/* Keep resolution and implementation capability separate. In particular a
+ * float or string literal may select a signature, but cannot become a value
+ * in the current behavior model. */
+static nmf_guid_t argument_type(checker_t *c, const nmf_ast_expr_t *e, unsigned depth,
+                                 nmf_guid_t expected, nmf_value_t **value)
+{
+    if (e->kind == NMF_EXPR_VALUE && e->as.value->kind == NMF_VALUE_REAL)
+        return NMF_GUID_FLOAT;
+    if (e->kind == NMF_EXPR_VALUE && e->as.value->kind == NMF_VALUE_STRING)
+        return NMF_GUID_STRING;
+    *value = expression_expected(c, e, depth, expected);
+    return *value ? nmf_expression_type_guid((*value)->type) : ANY_VALUE_TYPE;
+}
+
+static const nmf_source_overload_t *resolve_call(checker_t *c, const nmf_source_operation_t *op,
+                                                 nmf_ast_arguments_t args, nmf_ast_name_t name,
+                                                 unsigned depth, nmf_guid_t expected,
+                                                 nmf_inline_argument_t *actual)
+{
+    if (!operation_work(c, op->count, name.span))
+        return NULL;
+    const nmf_source_overload_t **set = malloc(op->count * sizeof(*set));
+    if (!set) {
+        out_of_memory(c);
+        return NULL;
+    }
+    size_t count = 0;
+    for (size_t i = 0; i < op->count; i++)
+        if (nmf_operation_candidate(&op->overloads[i], args.count, expected))
+            set[count++] = &op->overloads[i];
+    for (size_t i = 0; count && i < args.count && !c->failed; i++) {
+        if (!operation_work(c, count, name.span))
+            break;
+        const nmf_extern_type_t *input = nmf_operation_common_input(set, count, i);
+        nmf_guid_t type = argument_type(c, args.items[i].value, depth + 1,
+                                       input ? input->guid : ANY_VALUE_TYPE, &actual[i].value);
+        count = nmf_operation_narrow(set, count, i, type);
+    }
+    const nmf_source_overload_t *selected = NULL;
+    if (!c->failed) {
+        if (!count)
+            fail(c, name.span, "No overload of '%s' matches the argument types and expected result",
+                 name.text.data);
+        else if (count > 1)
+            fail(c, name.span, "Call to '%s' is ambiguous", name.text.data);
+        else
+            selected = set[0];
+    }
+    free(set);
+    return selected;
+}
+
+static nmf_value_t *inline_call(checker_t *c, const nmf_ast_expr_t *e, nmf_ast_name_t name,
+                                nmf_ast_arguments_t args, const nmf_scope_operation_t *decl,
+                                const nmf_source_overload_t *selected, unsigned depth,
+                                nmf_guid_t expected)
+{
+    if (!operation_work(c, args.count + 1, e->span))
+        return NULL;
+    nmf_inline_argument_t *actual = args.count ? allocate(c, args.count * sizeof(*actual)) : NULL;
+    if (args.count && !actual)
+        return NULL;
+    for (size_t i = 0; i < args.count; i++)
+        if (args.items[i].key) {
+            fail(c, args.items[i].key->span, "Source operation arguments are positional");
+            return NULL;
+        }
+    if (!selected) {
+        selected = resolve_call(c, &c->operations->definitions.items[decl->index], args,
+                                name, depth, expected, actual);
+        if (!selected)
+            return NULL;
+    } else {
+        /* A body call was already bound in its own file; never reselect it. */
+        for (size_t i = 0; i < args.count && !c->failed; i++)
+            (void)argument_type(c, args.items[i].value, depth + 1,
+                                selected->inputs[i]->guid, &actual[i].value);
+    }
+    if (c->failed)
+        return NULL;
+    nmf_type_t result = nmf_expression_type(selected->result->guid);
+    if (result == NMF_TYPE_INVALID) {
+        unsupported_operation(c, e->span, selected->result->name);
+        return NULL;
+    }
+    c->operation_time |= result == NMF_TYPE_TIME;
+    for (size_t i = 0; i < args.count; i++) {
+        if (!actual[i].value) {
+            unsupported_operation(c, args.items[i].value->span, selected->inputs[i]->name);
+            return NULL;
+        }
+        nmf_type_t type = actual[i].value->type;
+        c->operation_time |= type == NMF_TYPE_TIME;
+        actual[i].slot = new_slots(c, type == NMF_TYPE_VEC3 ? 3 : 1);
+    }
+    size_t mark = c->locals.count, old_first = c->first_formal;
+    const nmf_source_overload_t *old_definition = c->definition;
+    const nmf_source_t *old_source = c->source;
+    nmf_span_t old_at = c->inline_at;
+    c->first_formal = mark;
+    c->definition = selected;
+    if (!old_definition)
+        c->inline_at = e->span;
+    c->source = nmf_sources_text(c->operations->sources, selected->declaration->unit);
+    for (size_t i = 0; i < args.count && !c->failed; i++)
+        push_local(c, selected->syntax->parameters[i].name.text, actual[i].value->type,
+                   actual[i].slot, actual[i].value->bounds);
+    nmf_value_t *body = expression_expected(c, selected->syntax->body, depth + 1,
+                                             selected->result->guid);
+    c->source = old_source;
+    c->definition = old_definition;
+    c->first_formal = old_first;
+    c->inline_at = old_at;
+    c->locals.count = mark;
+    if (!body)
+        return NULL;
+    if (!old_definition && c->bindings &&
+        !c->bindings->call(c->bindings->user, e, c->operations, selected)) {
+        out_of_memory(c);
+        return NULL;
+    }
+    nmf_inline_t *inlined = allocate(c, sizeof(*inlined));
+    nmf_value_t *v = inlined ? new_value(c, NMF_FORM_INLINE, result, e->span) : NULL;
+    if (v) {
+        *inlined = (nmf_inline_t){actual, args.count, body};
+        v->inlined = inlined;
+    }
+    return finish(v);
+}
+
+static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, unsigned depth,
+                                         nmf_guid_t expected)
 {
     if (c->failed || !e)
         return NULL;
@@ -592,31 +710,27 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
         fail(c, e->span, "The expression is nested too deeply");
         return NULL;
     }
+    if (c->definition && !operation_work(c, 1, e->span))
+        return NULL;
     nmf_value_t *v;
     int32_t words[3] = {0};
     switch (e->kind) {
     case NMF_EXPR_BINARY: {
-        static const char *const spellings[] = {"+",  "-", "*",  "/", "%",  "==", "!=",
-                                                "<",  "<=", ">", ">=", "&&", "||"};
-        nmf_operator_t op = NMF_OP_ADD;
-        while (strcmp(spellings[op], e->as.binary.op))
-            op++;
-        nmf_value_t *a = expression(c, e->as.binary.left, depth + 1);
-        nmf_value_t *b = expression(c, e->as.binary.right, depth + 1);
+        nmf_operator_t op = nmf_binary_operator(e->as.binary.op);
+        nmf_guid_t context = op >= NMF_OP_AND ? NMF_GUID_BOOL
+                             : op <= NMF_OP_MOD ? expected : ANY_VALUE_TYPE;
+        nmf_value_t *a = expression_expected(c, e->as.binary.left, depth + 1, context);
+        nmf_value_t *b = a ? expression_expected(c, e->as.binary.right, depth + 1,
+                                                 nmf_expression_type_guid(a->type)) : NULL;
         if (!a || !b)
             return NULL;
-        bool ordered = op >= NMF_OP_LT && op <= NMF_OP_GE;
-        bool valid = op >= NMF_OP_AND
-                         ? a->type == NMF_TYPE_BOOL
-                         : op == NMF_OP_EQ || op == NMF_OP_NE || a->type == NMF_TYPE_INT ||
-                               (a->type == NMF_TYPE_TIME &&
-                                (ordered || op == NMF_OP_ADD || op == NMF_OP_SUB));
-        if (a->type != b->type || a->type == NMF_TYPE_VEC3 || !valid) {
+        nmf_type_t result = nmf_binary_result(op, a->type, b->type);
+        if (result == NMF_TYPE_INVALID) {
             fail(c, e->span, "'%s' cannot combine %s and %s", e->as.binary.op, type_text(a->type),
                  type_text(b->type));
             return NULL;
         }
-        v = new_value(c, NMF_FORM_BINARY, op >= NMF_OP_EQ ? NMF_TYPE_BOOL : a->type, e->span);
+        v = new_value(c, NMF_FORM_BINARY, result, e->span);
         if (v) {
             v->op = op;
             v->a = a;
@@ -625,14 +739,12 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
         return finish(v);
     }
     case NMF_EXPR_UNARY: {
-        nmf_value_t *a = expression(c, e->as.unary.operand, depth + 1);
+        nmf_operator_t op = nmf_unary_operator(e->as.unary.op);
+        nmf_value_t *a = expression_expected(c, e->as.unary.operand, depth + 1,
+                                              op == NMF_OP_NOT ? NMF_GUID_BOOL : expected);
         if (!a)
             return NULL;
-        nmf_operator_t op = e->as.unary.op == '!'   ? NMF_OP_NOT
-                             : e->as.unary.op == '-' ? NMF_OP_NEGATE
-                                                     : NMF_OP_POSITIVE;
-        if (op == NMF_OP_NOT ? a->type != NMF_TYPE_BOOL
-                              : a->type != NMF_TYPE_INT && a->type != NMF_TYPE_TIME) {
+        if (nmf_unary_result(op, a->type) == NMF_TYPE_INVALID) {
             fail(c, e->span, "'%c' cannot be applied to %s", e->as.unary.op, type_text(a->type));
             return NULL;
         }
@@ -644,9 +756,10 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
         return finish(v);
     }
     case NMF_EXPR_CONDITIONAL: {
-        nmf_value_t *a = expression(c, e->as.conditional.condition, depth + 1);
-        nmf_value_t *b = expression(c, e->as.conditional.then, depth + 1);
-        nmf_value_t *d = expression(c, e->as.conditional.otherwise, depth + 1);
+        nmf_value_t *a = expression_expected(c, e->as.conditional.condition, depth + 1, NMF_GUID_BOOL);
+        nmf_value_t *b = expression_expected(c, e->as.conditional.then, depth + 1, expected);
+        nmf_guid_t arms = b && !expected.d1 && !expected.d2 ? nmf_expression_type_guid(b->type) : expected;
+        nmf_value_t *d = expression_expected(c, e->as.conditional.otherwise, depth + 1, arms);
         if (!a || !b || !d)
             return NULL;
         if (a->type != NMF_TYPE_BOOL || b->type != d->type) {
@@ -661,9 +774,29 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
         }
         return finish(v);
     }
-    case NMF_EXPR_PATH:
+    case NMF_EXPR_PATH: {
+        nmf_ast_type_ref_t callee;
+        nmf_ast_arguments_t arguments;
+        if (c->operations && nmf_operation_call_name(e, &callee, &arguments)) {
+            if (c->definition) {
+                const nmf_source_overload_t *bound =
+                    nmf_operation_bound_call(&c->operations->definitions, e);
+                if (bound)
+                    return inline_call(c, e, callee.name, arguments, NULL, bound, depth, expected);
+            } else {
+                const nmf_scope_operation_t *decl =
+                    nmf_operation_named(c->operations, c->operation_scope, callee);
+                if (decl && decl->root->kind == NMF_ROOT_OPERATION_DEFINITION)
+                    return inline_call(c, e, callee.name, arguments, decl, NULL, depth, expected);
+                if (decl) {
+                    fail(c, callee.name.span, "'%s' has no pure computation contract",
+                         callee.name.text.data);
+                    return NULL;
+                }
+            }
+        }
         if (calls(e, "vec3")) {
-            if (!vector_literal(e, words)) {
+            if (!nmf_vector_literal(e, words)) {
                 fail(c, e->span, "vec3 takes three finite numeric literals");
                 return NULL;
             }
@@ -675,7 +808,7 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
         if (bare(e)) {
             nmf_text_t name = e->as.path.name.text;
             int i = find_local(c, name);
-            if (i >= 0) {
+            if (i >= 0 && (!c->definition || (size_t)i >= c->first_formal)) {
                 const local_t *local = &c->locals.items[i];
                 if (local->type == NMF_TYPE_READ_RESULT || local->type == NMF_TYPE_WRITE_RESULT) {
                     fail(c, e->span, "A Result can only be matched with if let");
@@ -688,6 +821,14 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
                     v->bounds.constant = false; /* A local is captured when the handler runs. */
                 }
                 return v;
+            }
+            if (c->definition) {
+                size_t unit = c->definition->declaration->unit;
+                nmf_static_binding_t *constant = nmf_static_find(&c->operations->globals[unit], name);
+                if (constant)
+                    return expression_expected(c, constant->value, depth + 1, expected);
+                fail(c, e->span, "'%s' is not a parameter or definition-site constant", name.data);
+                return NULL;
             }
             if ((i = find_register(c, name)) >= 0) {
                 v = new_value(c, NMF_FORM_REGISTER, c->registers.items[i].type, e->span);
@@ -731,8 +872,9 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
             return NULL;
         }
         break;
+    }
     case NMF_EXPR_VALUE: {
-        nmf_type_t type = literal(e, words);
+        nmf_type_t type = nmf_scalar_literal(e, words);
         if (type == NMF_TYPE_INVALID)
             break;
         v = new_value(c, NMF_FORM_LITERAL, type, e->span);
@@ -784,10 +926,10 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
         fail(c, s->span, "An update block takes plain assignments");
         return;
     }
-    nmf_value_t *value = expression(c, s->as.assign.value, 0);
+    nmf_type_t type = c->registers.items[reg].type;
+    nmf_value_t *value = expression_expected(c, s->as.assign.value, 0, nmf_expression_type_guid(type));
     if (!value)
         return;
-    nmf_type_t type = c->registers.items[reg].type;
     if (update && type == NMF_TYPE_VEC3) {
         fail(c, s->span, "A vec3 register is assigned outside update blocks");
         return;
@@ -846,7 +988,8 @@ static void selection(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         if (!arms[i].labels)
             return;
         for (size_t j = 0; j < arm->label_count; j++) {
-            nmf_value_t *label = expression(c, arm->labels[j], 0);
+            nmf_value_t *label = expression_expected(c, arm->labels[j], 0,
+                                                       nmf_expression_type_guid(selector->type));
             if (!label)
                 return;
             if (!label->bounds.constant || label->type != selector->type) {
@@ -879,11 +1022,11 @@ static void iteration(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         fail(c, name.span, "'%s' is already declared", name.text.data);
         return;
     }
-    nmf_value_t *start = expression(c, s->as.loop.range.start, 0);
-    nmf_value_t *end = expression(c, s->as.loop.range.end, 0);
+    nmf_value_t *start = expression_expected(c, s->as.loop.range.start, 0, NMF_GUID_INT);
+    nmf_value_t *end = expression_expected(c, s->as.loop.range.end, 0, NMF_GUID_INT);
     nmf_value_t *step;
     if (s->as.loop.range.step)
-        step = expression(c, s->as.loop.range.step, 0);
+        step = expression_expected(c, s->as.loop.range.step, 0, NMF_GUID_INT);
     else {
         step = new_value(c, NMF_FORM_LITERAL, NMF_TYPE_INT, s->span);
         if (step)
@@ -935,9 +1078,9 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
     }
     a->kind = NMF_ACTION_ARRAY;
     a->as.array.column = (unsigned)column;
-    a->as.array.row = expression(c, address->as.path.postfix[0].as.index, 0);
+    a->as.array.row = expression_expected(c, address->as.path.postfix[0].as.index, 0, NMF_GUID_INT);
     a->as.array.slot = new_slots(c, 2);
-    a->as.array.value = write ? expression(c, args.items[1].value, 0) : NULL;
+    a->as.array.value = write ? expression_expected(c, args.items[1].value, 0, NMF_GUID_INT) : NULL;
     if (a->as.array.row && a->as.array.row->type != NMF_TYPE_INT)
         fail(c, a->as.array.row->span, "An array row is an int");
     if (a->as.array.value && a->as.array.value->type != NMF_TYPE_INT)
@@ -1028,7 +1171,7 @@ static void call_statement(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *
         if (nmf_text_is(name, "target") && entity < 0)
             entity = find_entity(c, args.items[i].value);
         else if (nmf_text_is(name, parameter) && !vector)
-            vector = expression(c, args.items[i].value, 0);
+            vector = expression_expected(c, args.items[i].value, 0, NMF_GUID_VECTOR);
         else
             fail(c, args.items[i].value->span, "%s takes 'target' and '%s', once each",
                  c->instances.items[instance].name.data, parameter);
@@ -1086,7 +1229,8 @@ static void timer_action(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         fail(c, length->span, "A duration needs a unit, such as 250ms or 1.5s");
         return;
     }
-    nmf_value_t *duration = expression(c, length, 0);
+    nmf_value_t *duration = expression_expected(c, length, 0,
+        timer->clock == NMF_CLOCK_FRAMES ? NMF_GUID_INT : NMF_GUID_TIME);
     if (!duration)
         return;
     if (timer->clock == NMF_CLOCK_FRAMES) {
@@ -1130,7 +1274,8 @@ static void timer_action(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
             return;
         }
         const nmf_timer_parameter_t *parameter = &timer->parameters[k];
-        nmf_value_t *value = expression(c, arg->value, 0);
+        nmf_value_t *value = expression_expected(c, arg->value, 0,
+                                                  nmf_expression_type_guid(parameter->type));
         if (!value)
             return;
         if (value->type != parameter->type) {
@@ -1200,7 +1345,7 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
         switch (s->kind) {
         case NMF_STMT_IF:
             a->kind = NMF_ACTION_IF;
-            a->as.branch.condition = expression(c, s->as.branch.condition, 0);
+            a->as.branch.condition = expression_expected(c, s->as.branch.condition, 0, NMF_GUID_BOOL);
             if (a->as.branch.condition && a->as.branch.condition->type != NMF_TYPE_BOOL)
                 fail(c, s->as.branch.condition->span, "The condition of an if is a bool");
             a->as.branch.then = block(c, s->as.branch.then, update);
@@ -1237,7 +1382,11 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             break;
         case NMF_STMT_LET: {
             nmf_ast_name_t name = s->as.let.name;
-            if (array_action(s->as.let.value)) {
+            nmf_ast_type_ref_t callee;
+            nmf_ast_arguments_t args;
+            bool source_call = c->operations && nmf_operation_call_name(s->as.let.value, &callee, &args) &&
+                               nmf_operation_named(c->operations, c->operation_scope, callee);
+            if (!source_call && array_action(s->as.let.value)) {
                 nmf_type_t result = array_operation(c, a, s->as.let.value);
                 if (!c->failed && s->as.let.type.text.data)
                     fail(c, s->as.let.type.span, "A Result takes its type from read or write");
@@ -1247,11 +1396,11 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             }
             a->kind = NMF_ACTION_LET;
             nmf_value_t *value;
-            if (calls(s->as.let.value, "GetPosition")) {
+            if (!source_call && calls(s->as.let.value, "GetPosition")) {
                 fail(c, s->as.let.value->span, "An entity's position is read with 'position(entity)'");
                 break;
             }
-            if (calls(s->as.let.value, "position")) {
+            if (!source_call && calls(s->as.let.value, "position")) {
                 const nmf_ast_expr_t *call = s->as.let.value;
                 int entity = call_of(call, "position") && arguments_of(call).count == 1 &&
                                      !arguments_of(call).items[0].key
@@ -1266,14 +1415,15 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
                     value->index = (unsigned)entity;
                 finish(value);
             } else
-                value = expression(c, s->as.let.value, 0);
+                value = expression_expected(c, s->as.let.value, 0, annotation_type(c, s->as.let.type));
             if (c->failed || !value)
                 break;
             if (declared(c, name.text) || find_local(c, name.text) >= 0) {
                 fail(c, name.span, "'%s' is already declared", name.text.data);
                 break;
             }
-            if (s->as.let.type.text.data && type_named(s->as.let.type.text) != value->type) {
+            if (s->as.let.type.text.data &&
+                !nmf_guid_equal(annotation_type(c, s->as.let.type), nmf_expression_type_guid(value->type))) {
                 fail(c, s->as.let.type.span, "The value is %s, not %s", type_text(value->type),
                      s->as.let.type.text.data);
                 break;
@@ -1385,7 +1535,7 @@ static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
     nmf_text_t selected;
     if (!port || !item || !nmf_text_is(port->as.port.lane.text, lane) ||
         (!exact_string(port->as.port.index, &selected) &&
-         (literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0))) {
+         (nmf_scalar_literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0))) {
         fail(c, e->span,
              input ? "A handler waits on an output pulse of a node beside it, written n.out[k]"
                    : "emit sends to an input pulse of a node beside it, written n.in[k]");
@@ -1644,6 +1794,7 @@ static void check_timers(checker_t *c, nmf_ast_items_t items)
         const nmf_ast_item_t *v = items.data[i];
         if (v->kind != NMF_ITEM_TIMER)
             continue;
+        operation_site(c, v);
         nmf_timer_slot_t *t = &c->timers.items[find_timer(c, v->as.timer.name.text)];
         size_t mark = c->locals.count;
         for (size_t k = 0; k < t->parameter_count; k++) {
@@ -1701,6 +1852,7 @@ static void check_state(checker_t *c, unsigned owner)
     size_t first = c->reactions.count;
     for (size_t i = 0; i < items.count && !c->failed; i++) {
         const nmf_ast_item_t *v = items.data[i];
+        operation_site(c, v);
         nmf_reaction_t reaction = {.span = v->span, .owner = owner, .entity = -1};
         if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT) {
             bool enter = v->kind == NMF_ITEM_ENTER;
@@ -1797,7 +1949,7 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
     }
     int32_t initial = 0;
     if ((v->as.port.value || read == NMF_TYPE_TIME) &&
-        literal(v->as.port.value, &initial) != read) {
+        nmf_scalar_literal(v->as.port.value, &initial) != read) {
         fail(c, v->span, read == NMF_TYPE_TIME
                              ? "A time parameter has a time literal as its default"
                              : "The default of '%s' is a literal of its type",
@@ -1865,8 +2017,8 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         nmf_ast_name_t name = v->as.variable.name;
         nmf_type_t type = type_named(v->as.variable.type.text);
         const nmf_ast_expr_t *value = v->as.variable.value;
-        bool valid = type == NMF_TYPE_VEC3 ? !value || vector_literal(value, words)
-                                            : literal(value, words) == type;
+        bool valid = type == NMF_TYPE_VEC3 ? !value || nmf_vector_literal(value, words)
+                                           : nmf_scalar_literal(value, words) == type;
         if (declared(c, name.text) || type == NMF_TYPE_INVALID || !valid) {
             fail(c, v->span, "A register has a unique name, a type of int, bool, time or vec3 and "
                              "a literal of that type as its initial value");
@@ -1877,7 +2029,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         return;
     }
     case NMF_ITEM_CONST: {
-        nmf_type_t type = literal(v->as.variable.value, words);
+        nmf_type_t type = nmf_scalar_literal(v->as.variable.value, words);
         if (type == NMF_TYPE_INVALID ||
             (v->as.variable.type.text.data && type_named(v->as.variable.type.text) != type)) {
             fail(c, v->span, "A constant used by handlers is an int, bool or time literal");
@@ -1993,6 +2145,7 @@ static void connection(checker_t *c, const nmf_ast_item_t *v)
 
 static void module_handler(checker_t *c, const nmf_ast_item_t *v)
 {
+    operation_site(c, v);
     nmf_ast_name_t name = v->as.handler.name;
     const nmf_ast_expr_t *event = v->as.handler.event;
     nmf_reaction_t reaction = {.name = name.text, .span = v->span, .entity = -1};
@@ -2066,8 +2219,9 @@ static bool index_resources(nmf_behavior_t *b)
     return ok;
 }
 
-nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *source,
-                                     nmf_diagnostics_t *diagnostics)
+nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_source_t *source,
+                                            const nmf_behavior_bindings_t *bindings,
+                                            nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     nmf_behavior_t *b = nmf_arena_alloc(&arena, sizeof(*b));
@@ -2079,7 +2233,8 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     b->start = b->stop = -1;
     b->source = source;
     checker_t c = {
-        .arena = &arena, .diagnostics = diagnostics, .source = source, .b = b, .items = items};
+        .arena = &arena, .diagnostics = diagnostics, .source = source, .b = b, .items = items,
+        .bindings = bindings};
     nmf_span_t whole = items.count ? items.data[0]->span : (nmf_span_t){0};
     usage_t uses = {.behavior = items};
     scan_items(&uses, items, true);
@@ -2131,6 +2286,8 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
         c.owner = owner;
         check_timers(&c, c.state_items.items[owner - 1]);
     }
+    if (!c.failed && c.operation_time && !lifecycle)
+        fail(&c, whole, "A behavior using time in a source operation needs a lifecycle");
     if (!c.failed && !c.inputs.count)
         fail(&c, whole, "A behavior needs at least one input pulse");
     if (c.failed || arena.failed) {
@@ -2152,8 +2309,8 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     b->timers = c.timers.items, b->timer_count = c.timers.count;
     b->reactions = c.reactions.items, b->reaction_count = c.reactions.count;
     b->uses.effects = uses.effects;
-    b->uses.timers = uses.timed;
-    b->uses.time = uses.time;
+    b->uses.timers = uses.timed || c.operation_time;
+    b->uses.time = uses.time || c.operation_time;
     b->uses.subscriptions = uses.subscriptions;
     b->uses.edges = uses.edges;
     b->uses.any = uses.any;
@@ -2169,6 +2326,12 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     }
     b->arena = arena;
     return b;
+}
+
+nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *source,
+                                    nmf_diagnostics_t *diagnostics)
+{
+    return nmf_behavior_check_bindings(items, source, NULL, diagnostics);
 }
 
 void nmf_behavior_destroy(nmf_behavior_t *b)

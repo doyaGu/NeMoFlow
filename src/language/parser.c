@@ -1233,7 +1233,12 @@ static void connection(parser_t *p, nmf_ast_item_t *item)
 static void operation_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_OPERATION;
-    structural_name(p, &item->as.operation.name);
+    if (!structural_name(p, &item->as.operation.name))
+        return;
+    if (p->lex.kind == '{') {
+        fail(p, "A source operation can only be declared at file top level");
+        return;
+    }
     need(p, ':');
     if (!p->failed)
         qualified_type(p, &item->as.operation.operation);
@@ -2036,6 +2041,60 @@ static bool operation_declaration(parser_t *p, nmf_ast_root_t *root)
     return !p->failed;
 }
 
+/* operation Name { (p: Type, ...) -> Type = expression; ... } */
+static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
+{
+    if (root->attribute_count) {
+        const nmf_ast_attribute_t *a = &root->attributes[0];
+        fail_at(p, a->name.span, "A source operation cannot have the attribute '%s'",
+                a->name.text.data);
+        return false;
+    }
+    root->kind = NMF_ROOT_OPERATION_DEFINITION;
+    if (!structural_name(p, &root->name) || !need(p, '{'))
+        return false;
+    if (p->lex.kind == '}') {
+        fail(p, "A source operation needs at least one overload");
+        return false;
+    }
+    struct {
+        nmf_ast_overload_t *items;
+        size_t count, capacity;
+    } overloads = {0};
+    while (!p->failed && p->lex.kind != '}') {
+        size_t begin = p->lex.span.begin;
+        struct {
+            nmf_ast_formal_t *items;
+            size_t count, capacity;
+        } parameters = {0};
+        if (!need(p, '('))
+            break;
+        while (!p->failed && p->lex.kind != ')') {
+            nmf_ast_formal_t parameter = {0};
+            if (!identifier(p, &parameter.name) || !need(p, ':') ||
+                !qualified_type(p, &parameter.type))
+                break;
+            PUSH(p, parameters, parameter);
+            if (!take(p, ','))
+                break;
+        }
+        nmf_ast_overload_t overload = {.parameters = parameters.items,
+                                       .parameter_count = parameters.count};
+        if (!need(p, ')') || !need(p, '-') || !need(p, '>') ||
+            !qualified_type(p, &overload.result) || !need(p, '='))
+            break;
+        overload.body = selector(p, 0);
+        if (!need(p, ';'))
+            break;
+        overload.span = span_from(p, begin);
+        PUSH(p, overloads, overload);
+    }
+    need(p, '}');
+    root->as.operation_definition.overloads = overloads.items;
+    root->as.operation_definition.count = overloads.count;
+    return !p->failed;
+}
+
 /* A declaration inside a graph: attributes, then block, extern block,
  * extern type or extern operation. */
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
@@ -2122,6 +2181,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return script(p, out);
     if (word(p, "block"))
         return block_declaration(p, out, false, 0);
+    if (word(p, "operation"))
+        return operation_definition(p, out);
     if (at_word(p, "complete") && next_word(p, "script")) {
         fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
         return false;

@@ -26,6 +26,14 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
         return v->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     case NMF_FORM_POSITION:
         return nmf_runtime_position(in, v->index, out);
+    case NMF_FORM_INLINE:
+        for (size_t i = 0; i < v->inlined->count; i++) {
+            const nmf_inline_argument_t *arg = &v->inlined->arguments[i];
+            if (!evaluate(in, arg->value, a))
+                return false;
+            memcpy(in->cells + arg->slot, a, nmf_type_width(arg->value->type) * sizeof(*a));
+        }
+        return evaluate(in, v->inlined->body, out);
     case NMF_FORM_SELECT:
         /* Only the chosen side is evaluated. */
         return evaluate(in, v->a, a) && evaluate(in, a[0] ? v->b : v->c, out);

@@ -25,6 +25,110 @@ endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")
 
+# Source operation declarations are checked but are not graph objects.
+set(native_operation [=[
+import operations as ops;
+script Sample on none {
+    local Left: int = 2; local Right: int = 3;
+    operation sum: ops.Addition(int, int) -> int;
+    link Left -> sum.pin[0]; link Right -> sum.pin[1];
+}
+]=])
+file(WRITE "${SCRATCH}/native-operation.nmf" "${native_operation}")
+file(WRITE "${SCRATCH}/source-ops.nmf" "operation Square { (x: int) -> int = x * x; }\n")
+file(WRITE "${SCRATCH}/source-operation.nmf"
+    "import \"source-ops.nmf\" as lib;\noperation Answer { () -> int = 42; }\n${native_operation}")
+foreach(mode native-operation source-operation)
+    run_cli(compile --new "${SCRATCH}/${mode}.nmf" -o "${SCRATCH}/${mode}.nms")
+    file(SHA256 "${SCRATCH}/${mode}.nms" ${mode}_sha)
+endforeach()
+if(NOT native-operation_sha STREQUAL source-operation_sha)
+    message(FATAL_ERROR "Unused source operation declarations changed the graph")
+endif()
+file(WRITE "${SCRATCH}/invalid-operation.nmf" [=[
+import "source-ops.nmf" as lib;
+script Sample on none { operation made: lib.Square(int) -> int; }
+]=])
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
+    "${SCRATCH}/invalid-operation.nmf" -o "${SCRATCH}/source-operation.nms"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+file(SHA256 "${SCRATCH}/source-operation.nms" refused_sha)
+if(NOT result EQUAL 2 OR NOT error MATCHES "Source operation 'Square' cannot be instantiated"
+   OR NOT refused_sha STREQUAL source-operation_sha)
+    message(FATAL_ERROR "Expected source operation instantiation to fail before writing: ${result} ${error}")
+endif()
+
+# Body checking also applies to imported overloads that no script calls.
+file(WRITE "${SCRATCH}/bad-body.nmf" "operation Bad { () -> bool = 42; }\n")
+file(WRITE "${SCRATCH}/unused-bad-body.nmf" "import \"bad-body.nmf\" as lib;\n${native_operation}")
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
+    "${SCRATCH}/unused-bad-body.nmf" -o "${SCRATCH}/source-operation.nms"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+file(SHA256 "${SCRATCH}/source-operation.nms" refused_sha)
+if(NOT result EQUAL 2 OR NOT error MATCHES "Operation result is declared bool but the body is int"
+   OR NOT error MATCHES "bad-body\\.nmf:1:"
+   OR NOT refused_sha STREQUAL source-operation_sha)
+    message(FATAL_ERROR "Expected a definition-site error before writing: ${result} ${error}")
+endif()
+
+# Bind the caller's arguments and the callee's constants/calls in different files.
+file(WRITE "${SCRATCH}/ops-lib.nmf" [=[
+const Bias = 8;
+operation Offset { (x: int) -> int = x + Bias; }
+operation Mix { (x: int) -> int = Offset(x); }
+]=])
+set(caller [=[
+const Bias = 2;
+operation Offset { (x: int) -> int = x - Bias; }
+script Sample on none {
+    in Start; in Stop; in Go; out Done;
+    reg result: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on run(Go) {
+        let Bias = 3;
+        result = CALLEE(Offset(Bias));
+        emit Done;
+    }
+}
+]=])
+string(REPLACE "CALLEE" "lib.Mix" imported "${caller}")
+file(WRITE "${SCRATCH}/call-import.nmf" "import \"ops-lib.nmf\" as lib;\n${imported}")
+string(REPLACE "CALLEE" "Mix" local "${caller}")
+file(WRITE "${SCRATCH}/call-local.nmf"
+    "operation PlusEight { (x: int) -> int = x + 8; }\noperation Mix { (x: int) -> int = PlusEight(x); }\n${local}")
+foreach(mode call-import call-local)
+    run_cli(compile --new "${SCRATCH}/${mode}.nmf" -o "${SCRATCH}/${mode}.nms")
+    file(SHA256 "${SCRATCH}/${mode}.nms" ${mode}_sha)
+endforeach()
+if(NOT call-import_sha STREQUAL call-local_sha)
+    message(FATAL_ERROR "Imported body bound an argument, constant or nested call in the wrong scope")
+endif()
+set(inlined "${SCRATCH}/call-expanded.nmf")
+run_cli(decompile "${SCRATCH}/call-import.nms" --import operations -o "${inlined}")
+file(READ "${inlined}" expanded)
+if(expanded MATCHES "ops-lib|lib\\.Mix|operation Mix|operation Offset")
+    message(FATAL_ERROR "Level 0 should describe the expanded graph, not source operations")
+endif()
+run_cli(check "${inlined}" "${SCRATCH}/call-import.nms")
+run_cli(compile "${inlined}" "${SCRATCH}/call-import.nms" -o "${SCRATCH}/call-roundtrip.nms")
+file(SHA256 "${SCRATCH}/call-roundtrip.nms" roundtrip_sha)
+if(NOT call-import_sha STREQUAL roundtrip_sha)
+    message(FATAL_ERROR "Expanded graph did not round trip")
+endif()
+
+file(WRITE "${SCRATCH}/ambiguous-call.nmf" [=[
+operation Pick { (x: int) -> int = x; (x: int) -> bool = x != 0; }
+script Sample on none { in Go; on run(Go) { let value = Pick(1); } }
+]=])
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
+    "${SCRATCH}/ambiguous-call.nmf" -o "${SCRATCH}/call-import.nms"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+file(SHA256 "${SCRATCH}/call-import.nms" refused_sha)
+if(NOT result EQUAL 2 OR NOT error MATCHES "Call to 'Pick' is ambiguous"
+   OR NOT refused_sha STREQUAL call-import_sha)
+    message(FATAL_ERROR "Expected ambiguity before writing: ${result} ${error}")
+endif()
+
 # The checker and native lowering must assign the same boundary slots to a
 # host prototype's named ports and numeric indices, even when both are used.
 set(sibling_source [=[

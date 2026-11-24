@@ -1,0 +1,57 @@
+const Bias = 1;
+
+operation Measure {
+    (x: int) -> int = x;
+    (x: int) -> bool = x != 0;
+}
+operation Square {
+    (x: int) -> int = x * x;
+}
+operation Mix {
+    (x: int, scale: int, offset: int) -> int = x * scale + offset + Bias;
+}
+operation Keep {
+    (x: int, unused: int) -> int = x;
+}
+operation Guarded {
+    (x: int, divisor: int) -> int = divisor != 0 ? x / divisor : x;
+}
+
+script OperationDemo on none {
+    in Start; in Stop;
+    in Calculate; in Zero; in Overflow; in Unused; in Skip; in Guard; in Atomic; in BodyFault;
+    out Done; out Skipped;
+    reg left: int = 3;
+    reg right: int = 2;
+    reg result: int = 0;
+    reg stamp: int = 5;
+    lifecycle(start: Start, stop: Stop);
+
+    order zero < overflow;
+    order overflow < calculate;
+    order calculate < unused;
+    order unused < skip;
+    order skip < guard;
+    order guard < atomic;
+    order atomic < body_fault;
+
+    on calculate(Calculate) {
+        let left_value: int = Measure(left);
+        let Bias: int = 100;
+        result = Mix(Square(left_value), right, 5);
+        if Measure(left) { emit Done; }
+    }
+    on zero(Zero) { right = 0; }
+    on overflow(Overflow) { left = 46341; right = 2; }
+    on unused(Unused) { result = Keep(99, 1 / right); emit Done; }
+    on skip(Skip) {
+        if right != 0 && Measure(1 / right) { emit Done; }
+        else { emit Skipped; }
+    }
+    on guard(Guard) { result = Guarded(left, right); emit Done; }
+    on atomic(Atomic) {
+        update { stamp = 42; result = Keep(99, 1 / right); }
+        emit Done;
+    }
+    on body_fault(BodyFault) { result = Square(left); emit Done; }
+}

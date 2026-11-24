@@ -11,6 +11,7 @@
 #include "structure.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
+#include "../../src/build/region_source.h"
 #include "../../src/language/selector.h"
 #include "object/nmo_class_ids.h"
 #include <stdlib.h>
@@ -108,8 +109,8 @@ static yyjson_mut_doc *request_operations(const requests_t *q)
 }
 /* The text of one region: the overlay holding only that region's
  * declarations, asserting the original base. */
-static char *unit_source(const nmf_ast_root_t *root, nmf_ast_item_t **items, size_t count,
-                         const char *origin_sha)
+static nmo_status_t unit_source(const nmf_ast_root_t *root, nmf_ast_item_t **items, size_t count,
+                                 const char *origin_sha, char **out, nmf_report_t *r)
 {
     nmf_ast_root_t unit = *root;
     nmf_ast_value_t digest = {.kind = NMF_VALUE_STRING,
@@ -117,7 +118,7 @@ static char *unit_source(const nmf_ast_root_t *root, nmf_ast_item_t **items, siz
     nmf_ast_attribute_t *attributes =
         calloc(root->attribute_count ? root->attribute_count : 1, sizeof(*attributes));
     if (!attributes)
-        return NULL;
+        return NMO_ERR_NOMEM;
     for (size_t i = 0; i < root->attribute_count; i++) {
         attributes[i] = root->attributes[i];
         if (nmf_name_is(attributes[i].name, "base_sha256"))
@@ -125,16 +126,10 @@ static char *unit_source(const nmf_ast_root_t *root, nmf_ast_item_t **items, siz
     }
     unit.attributes = attributes;
     unit.as.overlay.items = (nmf_ast_items_t){items, count};
-    nmf_ast_root_t *roots[] = {&unit};
-    const nmf_ast_t tree = {.roots = roots, .root_count = 1};
-    char *out = NULL;
-    size_t n = 0;
-    if (nmf_source_print(&tree, &out, &n) != NMO_OK) {
-        free(out);
-        out = NULL;
-    }
+    nmf_diagnostic_t diagnostic = {0};
+    nmf_status_t status = nmf_region_source_write(&unit, out, r ? &diagnostic : NULL);
     free(attributes);
-    return out;
+    return nmf_core_status(r, status, &diagnostic);
 }
 /* The name a declaration introduces into its overlay, or NULL. */
 static const char *declared(const nmf_ast_item_t *v)
@@ -329,11 +324,10 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
                 break;
             nmf_ast_item_t *unit[] = {items[src], items[dst], items[anchor], items[del], v,
                                        items[incoming], items[outgoing]};
-            char *source = unit_source(root, unit, 7, origin_sha);
-            if (!source) {
-                status = NMO_ERR_NOMEM;
+            char *source = NULL;
+            status = unit_source(root, unit, 7, origin_sha, &source, r);
+            if (status != NMO_OK)
                 break;
-            }
             char key[65];
             nmf_region_key(owner, module, name, key);
             status = add_request(q, key, source, false, r);

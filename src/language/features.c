@@ -434,6 +434,7 @@ bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
         case NMF_ROOT_BLOCK:
         case NMF_ROOT_TYPE:
         case NMF_ROOT_OPERATION:
+        case NMF_ROOT_OPERATION_DEFINITION:
             return true;
         case NMF_ROOT_EXTERN:
             if (root->as.item->kind == NMF_ITEM_EXTERN_ARRAY ||

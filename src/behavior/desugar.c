@@ -12,6 +12,7 @@ typedef struct builder {
     const nmf_behavior_t *b;
     nmf_step_t *steps;
     size_t count, capacity, cells;
+    unsigned required_cell; /* An argument's destination plus one, or zero. */
     /* Where `return` goes: the end of the routine, or what follows an enter
      * block. */
     int exit;
@@ -93,6 +94,7 @@ static int capture(builder_t *d, nmf_span_t span, nmf_compute_t compute, unsigne
     nmf_step_t s = {.op = NMF_STEP_CAPTURE, .span = span, .next = next};
     s.as.capture.compute = compute;
     s.as.capture.dst = dst;
+    s.as.capture.required = d->required_cell == dst + 1;
     s.as.capture.a = a;
     s.as.capture.b = b;
     return add(d, s);
@@ -171,6 +173,18 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_LOCAL:
     case NMF_FORM_PARAMETER:
         return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(v), none, next);
+    case NMF_FORM_INLINE: {
+        const nmf_inline_t *call = v->inlined;
+        int entry = into(d, call->body, dst, next);
+        unsigned saved = d->required_cell;
+        for (size_t i = call->count; i-- > 0;) {
+            const nmf_inline_argument_t *arg = &call->arguments[i];
+            d->required_cell = arg->slot + 1;
+            entry = into(d, arg->value, arg->slot, entry);
+        }
+        d->required_cell = saved;
+        return entry;
+    }
     case NMF_FORM_POSITION: {
         nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = v->span, .next = next};
         s.as.invoke.kind = NMF_INVOKE_POSITION;

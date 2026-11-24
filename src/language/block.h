@@ -25,7 +25,8 @@ typedef struct nmf_blocks {
     size_t count;
     nmf_scopes_t scopes;
     nmf_extern_types_t types; /* The types the scopes declare, which slots may name. */
-    nmf_extern_operations_t operations; /* The operations the scopes declare. */
+    nmf_extern_operations_t operations;
+    nmf_source_operations_t source_operations;
 } nmf_blocks_t;
 
 /* Find the scopes of every source, check the types and operations they

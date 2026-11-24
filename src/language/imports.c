@@ -110,7 +110,8 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *
         const nmf_ast_root_t *decl = unit->tree->roots[i];
         if (decl->kind != NMF_ROOT_IMPORT) {
             if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK &&
-                decl->kind != NMF_ROOT_TYPE && decl->kind != NMF_ROOT_OPERATION)
+                decl->kind != NMF_ROOT_TYPE && decl->kind != NMF_ROOT_OPERATION &&
+                decl->kind != NMF_ROOT_OPERATION_DEFINITION)
                 return import_error(r, NMF_INVALID_SOURCE, unit->path,
                                     "library may contain only imports, constants, blocks, "
                                     "types and operations");

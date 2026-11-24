@@ -52,12 +52,13 @@ typedef struct nmf_scope_type {
     size_t scope; /* The scope it is declared in. */
 } nmf_scope_type_t;
 
-/* An operation declaration (extern operation, §3.10.18). Declarations are
- * numbered by their place in nmf_scopes_t.operations. */
+/* An extern or source operation declaration (§3.10.18). Both forms share
+ * the same namespace but have separate signature tables. */
 typedef struct nmf_scope_operation {
     const nmf_ast_root_t *root;
     size_t unit;  /* The source that declares it. */
     size_t scope; /* The scope it is declared in. */
+    size_t index; /* In the signature table for the declaration's kind. */
 } nmf_scope_operation_t;
 
 typedef struct nmf_scopes {
@@ -73,6 +74,7 @@ typedef struct nmf_scopes {
     /* Every operation declaration, in the same order. */
     nmf_scope_operation_t *operations;
     size_t operation_count, operation_capacity;
+    size_t extern_operation_count, source_operation_count;
     nmf_set_t names, numbers; /* The indexes behind the calls below. */
     size_t standard; /* The scope of the standard declaration, around every top level. */
 } nmf_scopes_t;

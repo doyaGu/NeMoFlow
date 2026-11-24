@@ -34,6 +34,16 @@ function(same_file a b)
         message(SEND_ERROR "${a} and ${b} differ")
     endif()
 endfunction()
+# Export paths get their own generation IDs even for identical ledger state.
+function(same_region_state a b)
+    file(READ "${SCRATCH}/${a}.flow-map.json" left)
+    file(READ "${SCRATCH}/${b}.flow-map.json" right)
+    string(JSON left REMOVE "${left}" generation)
+    string(JSON right REMOVE "${right}" generation)
+    if(NOT left STREQUAL right)
+        message(SEND_ERROR "${a} and ${b} have different region ledgers")
+    endif()
+endfunction()
 # The ledger of a managed graph: its kind and, per region, its name and state.
 # The text of each region is left in region_<its name as an identifier>.
 function(ledger graph kind)
@@ -429,6 +439,68 @@ managed(0 arithmetic.nmf base.nms arithmetic.nms --emit-patch arithmetic.patch.j
 ledger(arithmetic.nms regions.v28 bridge=active)
 run(0 apply-patch arithmetic.patch.json base.nms -o arithmetic-replayed.nms MATCHES "patch replay matched")
 same_file(arithmetic.nms arithmetic-replayed.nms)
+
+# Save only the selected overloads and their definition-site constants.
+file(WRITE "${SCRATCH}/region-ops.nmf" [=[
+const Limit = 16777216;
+operation Above { (n: int) -> bool = n > Limit; }
+operation Gate { (n: int) -> bool = Above(n); (n: int) -> int = 77; }
+operation Unused { () -> int = 42; }
+]=])
+string(REPLACE "BODY" "let permit: bool = lib.Gate(n); if permit { emit Done; }" body "${compare}")
+set(HEAD "import \"region-ops.nmf\" as lib;\nconst Limit = 42;\noperation Above { (n: int) -> bool = n < Limit; }\n${body}")
+overlay(operation-bridge.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 operation-bridge.nmf base.nms operation-managed.nms --emit-patch operation.patch.json)
+ledger(operation-managed.nms regions.v28 bridge=active)
+if(NOT region_bridge MATCHES "operation NmfRegionOp1" OR
+   NOT region_bridge MATCHES "n > 16777216" OR
+   NOT region_bridge MATCHES "= NmfRegionOp2\\(n\\)" OR
+   region_bridge MATCHES "region-ops|lib\\.Gate|Above|Limit|Unused|-> int = 77")
+    message(FATAL_ERROR "Not a closed operation region: ${region_bridge}")
+endif()
+set(original_closure "${region_bridge}")
+# Unused declarations and overloads do not change a region's reuse identity.
+file(READ "${SCRATCH}/region-ops.nmf" ops)
+string(REPLACE "-> int = 77" "-> int = 400" unused_changed "${ops}")
+file(WRITE "${SCRATCH}/region-ops.nmf" "${unused_changed}")
+managed(0 operation-bridge.nmf operation-managed.nms operation-again.nms MATCHES "region reused")
+same_file(operation-managed.nms operation-again.nms)
+same_region_state(operation-managed.nms operation-again.nms)
+
+# A second region can use the very same private names with different
+# definitions. Adding it must not re-resolve the first region's calls.
+string(REPLACE "16777216" "16777218" next_ops "${unused_changed}")
+file(WRITE "${SCRATCH}/region-ops.nmf" "${next_ops}")
+set(second_refs [=[
+    ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
+    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
+]=])
+string(REPLACE "graph bridge" "graph bridge2" next_graph "${instance}")
+string(REPLACE "toggle" "otherToggle" next_graph "${next_graph}")
+set(HEAD "import \"region-ops.nmf\" as lib;\n${body}")
+overlay(operation-second.nmf "${second_refs}${next_graph}    link src2.out[0] -> bridge2.in[0]; link bridge2.out[0] -> dst2.in[0];\n")
+unset(HEAD)
+managed(0 operation-second.nmf operation-managed.nms operation-pair.nms --emit-patch pair.patch.json)
+ledger(operation-pair.nms regions.v28 bridge=active bridge2=active)
+if(NOT region_bridge STREQUAL original_closure OR
+   NOT region_bridge2 MATCHES "operation NmfRegionOp1" OR NOT region_bridge2 MATCHES "n > 16777218")
+    message(FATAL_ERROR "Region operation scopes were merged or rebound")
+endif()
+
+# Rebuild without even the entry or imported file in the original directory.
+file(REMOVE "${SCRATCH}/region-ops.nmf" "${SCRATCH}/operation-bridge.nmf" "${SCRATCH}/operation-second.nmf")
+run(0 recover operation-managed.nms --dry-run)
+run(0 apply-patch operation.patch.json base.nms -o operation-replayed.nms MATCHES "patch replay matched")
+same_file(operation-managed.nms operation-replayed.nms)
+same_region_state(operation-managed.nms operation-replayed.nms)
+run(0 apply-patch pair.patch.json operation-managed.nms -o pair-replayed.nms MATCHES "patch replay matched")
+same_file(operation-pair.nms pair-replayed.nms)
+same_region_state(operation-pair.nms pair-replayed.nms)
+overlay(operation-drop.nmf "    delete region \"bridge\";\n")
+managed(0 operation-drop.nmf operation-pair.nms operation-dropped.nms)
+ledger(operation-dropped.nms regions.v28 bridge=deleted bridge2=active)
+run(0 recover operation-dropped.nms --dry-run)
 
 # The lowered graph orders its nodes by priority, and the export says so.
 run(0 decompile toggle.nms -o toggle-back.nmf)

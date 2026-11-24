@@ -48,6 +48,7 @@ typedef struct elaboration {
     const nmf_frontend_catalog_t *catalog;
     nmf_static_scope_t *globals; /* One scope per source unit. */
     nmf_blocks_t blocks;         /* Of every source unit. */
+    const nmf_operation_context_t *operations;
     activation_t *active;        /* Innermost first. */
     size_t depth;                /* Instances being expanded, one inside another. */
     size_t unit; /* The unit whose text is being elaborated. */
@@ -870,6 +871,8 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
         handler->as.handler.event =
             new_path(e, (nmf_ast_name_t){.text = literal("Activate"), .span = item->span}, item->span);
         handler->as.handler.body = statements;
+        handler->operations = e->operations;
+        handler->operation_scope = e->active->scope;
     }
     append(e, &body, handler);
 
@@ -1000,7 +1003,13 @@ static void expand_operation(elaboration_t *e, const nmf_ast_item_t *v, nmf_text
             fail(e, named.name.span, "'%s' is not a declared operation", named.name.text.data);
         return;
     }
-    const nmf_extern_operation_t *operation = &e->blocks.operations.items[number];
+    const nmf_scope_operation_t *decl = &e->blocks.scopes.operations[number];
+    if (decl->root->kind == NMF_ROOT_OPERATION_DEFINITION) {
+        fail(e, named.name.span, "Source operation '%s' cannot be instantiated in a graph",
+             named.name.text.data);
+        return;
+    }
+    const nmf_extern_operation_t *operation = &e->blocks.operations.items[decl->index];
     const char *why = NULL;
     if (e->catalog && e->catalog->declared_operation &&
         !e->catalog->declared_operation(e->catalog->user, operation, &why)) {
@@ -1527,24 +1536,31 @@ static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbo
 /* A handler, a state machine, or what a state holds, with the ports of the
  * nodes beside the behavior that it waits on or emits to resolved. */
 static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
-                                     const nmf_ast_item_t *v)
+                                     const nmf_ast_item_t *v, size_t scope, bool ports)
 {
     nmf_ast_item_t *o = clone(e, v);
     nmf_ast_items_t children;
     if (!o)
         return NULL;
-    if (v->kind == NMF_ITEM_HANDLER) {
-        o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
-        o->as.handler.body = rewrite(e, env, syms, v->as.handler.body, NULL);
-    } else if (v->kind == NMF_ITEM_TIMER)
-        o->as.timer.body = rewrite(e, env, syms, v->as.timer.body, NULL);
-    else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
-        o->as.body = rewrite(e, env, syms, v->as.body, NULL);
-    else if ((v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) &&
-             nmf_ast_item_children(v, &children)) {
+    if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_TIMER ||
+        v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT) {
+        o->operations = e->operations;
+        o->operation_scope = scope;
+        if (ports) {
+            if (v->kind == NMF_ITEM_HANDLER) {
+                o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
+                o->as.handler.body = rewrite(e, env, syms, v->as.handler.body, NULL);
+            } else if (v->kind == NMF_ITEM_TIMER)
+                o->as.timer.body = rewrite(e, env, syms, v->as.timer.body, NULL);
+            else
+                o->as.body = rewrite(e, env, syms, v->as.body, NULL);
+        }
+    } else if ((v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) &&
+               nmf_ast_item_children(v, &children)) {
+        size_t inner = nmf_scopes_locate(&e->blocks.scopes, children);
         nmf_ast_item_t **items = nmf_static_alloc(&e->st, (children.count + 1) * sizeof(*items));
         for (size_t i = 0; items && i < children.count && !e->st.failed; i++)
-            items[i] = behavior_item(e, env, syms, children.data[i]);
+            items[i] = behavior_item(e, env, syms, children.data[i], inner, ports);
         nmf_ast_items_t mapped = {items, children.count};
         if (v->kind == NMF_ITEM_FSM)
             o->as.fsm.items = mapped;
@@ -1589,7 +1605,10 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 if (slot)
                     slot->as.port.declared = port_type(e, v);
                 append(e, output, slot);
-            } else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
+            } else if (e->operations && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM ||
+                                        v->kind == NMF_ITEM_TIMER))
+                append(e, output, behavior_item(e, env, NULL, v, e->active->scope, false));
+            else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
                 append(e, output, v);
         }
         return;
@@ -1638,7 +1657,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
                                  v->as.variable.name.span);
             if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_TIMER)
-                append(e, output, behavior_item(e, env, &syms, v));
+                append(e, output, behavior_item(e, env, &syms, v, e->active->scope, true));
             else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
                 append(e, output, v);
             continue;
@@ -1857,6 +1876,19 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         nmf_blocks_declare(&e.st, e.globals, sources, &e.blocks);
     for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
         evaluate_unit(&e, unit);
+    if (!e.st.failed)
+        nmf_operation_bodies_check(&e.st, sources, &e.blocks.scopes, &e.blocks.types,
+                                   &e.blocks.source_operations, e.globals);
+    if (!e.st.failed && e.blocks.scopes.operation_count) {
+        nmf_operation_context_t *operations = nmf_static_alloc(&e.st, sizeof(*operations));
+        if (operations) {
+            *operations = (nmf_operation_context_t){.scopes = e.blocks.scopes,
+                                                    .types = e.blocks.types,
+                                                    .definitions = e.blocks.source_operations,
+                                                    .sources = sources, .globals = e.globals};
+            e.operations = operations;
+        }
+    }
     e.types = (nmf_static_types_t){elaborated_type, &e};
     e.st.types = &e.types;
     e.st.source = &entry->source;
@@ -1870,6 +1902,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_BLOCK:
         case NMF_ROOT_TYPE:
         case NMF_ROOT_OPERATION:
+        case NMF_ROOT_OPERATION_DEFINITION:
             break;
         case NMF_ROOT_EXACT_SCRIPT:
             roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */

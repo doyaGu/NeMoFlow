@@ -40,6 +40,20 @@ typedef struct nmf_ast_function {
     nmf_span_t span;
 } nmf_ast_function_t;
 
+typedef struct nmf_ast_formal {
+    nmf_ast_name_t name;
+    nmf_ast_type_ref_t type;
+} nmf_ast_formal_t;
+
+/* A source overload, with no relationship to the host's two input slots. */
+typedef struct nmf_ast_overload {
+    nmf_ast_formal_t *parameters;
+    size_t parameter_count;
+    nmf_ast_type_ref_t result;
+    nmf_ast_expr_t *body;
+    nmf_span_t span;
+} nmf_ast_overload_t;
+
 /* ---- Literal values ---------------------------------------------------- */
 
 typedef enum nmf_value_kind {
@@ -316,6 +330,9 @@ struct nmf_ast_item {
     /* The source of this span, not of the children. An instantiated graph
      * names the call site; its items name the definition. NULL if synthetic. */
     const nmf_source_t *origin;
+    /* Elaborated handlers/timers/hooks: the lookup environment for calls. */
+    const struct nmf_operation_context *operations;
+    size_t operation_scope;
     union {
         struct {
             nmf_port_kind_t lane;
@@ -495,7 +512,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXACT_SCRIPT, /* anchored script of raw records */
     NMF_ROOT_BLOCK,        /* block or extern block */
     NMF_ROOT_TYPE,         /* extern type */
-    NMF_ROOT_OPERATION     /* extern operation */
+    NMF_ROOT_OPERATION,   /* extern operation */
+    NMF_ROOT_OPERATION_DEFINITION /* operation with expression bodies */
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection
@@ -552,6 +570,10 @@ typedef struct nmf_ast_root {
             nmf_ast_function_t *functions;
             size_t function_count;
         } operation;
+        struct {
+            nmf_ast_overload_t *overloads;
+            size_t count;
+        } operation_definition;
     } as;
 } nmf_ast_root_t;
 
@@ -583,6 +605,11 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
 /* Structural serialization for generated output and artifact identities:
  * author comments do not participate. */
 nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size);
+/* Print a closed copy: for a path naming a bound call, `call_name` may
+ * return its replacement identifier. Arguments print as expressions in
+ * the same environment. A NULL result leaves the path unchanged. */
+typedef const char *(*nmf_ast_call_name_fn)(void *, const nmf_ast_expr_t *);
+nmf_status_t nmf_ast_print_bound_calls(const nmf_ast_t *, nmf_ast_call_name_fn, void *, char **out);
 /* An expression's canonical text, appended to `out`. */
 void nmf_ast_write_expr(nmf_buffer_t *out, const nmf_ast_expr_t *expression);
 /* A declaration's canonical text, appended to `out`. */

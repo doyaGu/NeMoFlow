@@ -49,9 +49,11 @@ add_library(nmf_core_objects OBJECT
     src/language/scope.c
     src/language/type.c
     src/language/operation.c
+    src/language/operation_body.c
     src/language/block.c
     src/language/block_graph.c
     src/behavior/check.c
+    src/behavior/expression.c
     src/behavior/bounds.c
     src/behavior/world.c
     src/behavior/interpret.c
@@ -125,6 +127,7 @@ add_library(nmf_build STATIC
     src/build/values.c
     src/build/structure.c
     src/build/declare.c
+    src/build/region_source.c
     src/build/lower.c
     src/build/ports.c
     src/build/emit.c

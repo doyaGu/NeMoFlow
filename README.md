@@ -1,9 +1,11 @@
 # NeMoFlow
 
-NeMoFlow is a language and compiler for Virtools behavior graphs. Write a graph
-in a `.nmf` file using native building blocks, pulse handlers, and reusable
-modules. The file adapter can compile a standalone `.nms` script or edit a
-managed region in an existing `.cmo` or `.nmo` file.
+NeMoFlow is a statically typed language and toolchain for programming and editing
+Virtools behavior graphs. A `.nmf` file can combine native connections, reusable
+blocks, pure source operations, pulse handlers, and timed state machines. The
+file adapter can build a standalone `.nms` script, export an existing graph for
+exact structural checking, or edit a managed region in an existing `.cmo` or
+`.nmo` file.
 
 ## Try NeMoFlow
 
@@ -39,7 +41,7 @@ and links `nmf::core`.
 
 | Component | Provides |
 | --- | --- |
-| `nmf::core` | Source formatting, parsing, local imports, static `module` and `generate` expansion, and checks for types, effects, and bounds; the step form of behaviors, their reference interpreter, and native synthesis; libraries of declarations found by name (`nmf/library.h`) and generated from the original's export (`nmf/export.h`). |
+| `nmf::core` | Source formatting, parsing, local imports, static `block` and `generate` expansion, and checks for types, effects, and bounds; the step form of behaviors, their reference interpreter, and native synthesis; libraries of declarations found by name (`nmf/library.h`) and generated from the original's export (`nmf/export.h`). |
 | `nmf::build` | The host interface (`nmf/host.h`) and `nmf_build_script` (`nmf/build.h`), which makes a script in a host through it. |
 | `nmf::workflow` | Document staging and structural comparison through an adapter interface. |
 | `nmf::libnmo` and `nemoflow` | Optional Virtools file adapter and command-line tool for export, compilation, managed edits, patch replay, and recovery. |
@@ -118,8 +120,9 @@ The exported `merge.level0.nmf` describes the saved graph structure and is bound
 to the base file for structural round-trip checking. Runtime compatibility depends
 on the building blocks and the host. The compiler checks required catalog
 signatures and rejects unsupported features, including wall-clock timers.
-Dynamic `int` equality and inequality use the native `Switch On Parameter`
-block with two integer inputs.
+The six `int` comparisons use exact native parameter-operation signatures.
+Checked `int` arithmetic guards overflow and division by zero before pulling an
+unsafe native operation.
 
 ### Edit an existing graph
 
@@ -133,10 +136,11 @@ check the edit, save it to a separate file, and verify patch replay.
 "$cli" compare edited.nmo replay.nmo
 ```
 
-Managed edits track region identities and generate artifact sidecars. Keep those
-sidecars with the output for subsequent edits and recovery. Use
-`--require-schedule-preserved` on compilation or replay to require a successful
-proof for the supported scheduling model.
+Managed edits track region identities. Keep the output, its commit manifest and
+region map, and the `.flow-artifacts` directory together for subsequent edits and
+recovery. If the compiler rejects an older artifact's rule or profile, rebuild
+from the original base and updated source. Use `--require-schedule-preserved` on
+compilation or replay to require a proof under the supported scheduling model.
 
 ## License
 

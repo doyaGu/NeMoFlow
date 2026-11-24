@@ -23,6 +23,7 @@ linked-pin
 machine-shapes
 message-join
 ordered-dispatch
+source-operations
 state-machine
 state-machine-self
 step-patterns

@@ -381,7 +381,9 @@ static void declare_operation(building_t *b, const nmf_ast_root_t *root, size_t 
               sizeof(*s->operations)))
         return;
     s->operation_count++;
-    s->operations[operation] = (nmf_scope_operation_t){root, s->items[scope].unit, scope};
+    size_t index = root->kind == NMF_ROOT_OPERATION ? s->extern_operation_count++
+                                                   : s->source_operation_count++;
+    s->operations[operation] = (nmf_scope_operation_t){root, s->items[scope].unit, scope, index};
     number(b, root, operation);
     named(b, scope, NAME_OPERATION, root, operation);
 }
@@ -462,7 +464,7 @@ static void top_level(building_t *b, const nmf_ast_t *tree, size_t top)
             declare(b, root, top);
         else if (root->kind == NMF_ROOT_TYPE)
             declare_type(b, root, top);
-        else if (root->kind == NMF_ROOT_OPERATION)
+        else if (root->kind == NMF_ROOT_OPERATION || root->kind == NMF_ROOT_OPERATION_DEFINITION)
             declare_operation(b, root, top);
         else if ((root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_OVERLAY) &&
                  nmf_ast_root_children(root, &items)) {

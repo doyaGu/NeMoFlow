@@ -14,6 +14,8 @@ typedef struct out {
     nmf_buffer_t *text;
     nmf_trivia_layout_t *layout;
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
+    nmf_ast_call_name_fn call_name;
+    void *user;
 } out_t;
 
 static void text(out_t *b, const char *s)
@@ -203,6 +205,12 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
         expression(b, e->as.conditional.otherwise);
         break;
     case NMF_EXPR_PATH: {
+        const char *bound = b->call_name ? b->call_name(b->user, e) : NULL;
+        if (bound) {
+            text(b, bound);
+            arguments(b, e->as.path.postfix[e->as.path.count - 1].as.call);
+            break;
+        }
         /* A bare callee or a word standing alone (such as `self`) must
          * remain bare. A path head cannot print as a literal or punctuation. */
         nmf_text_t head = e->as.path.name.text;
@@ -285,7 +293,7 @@ static void range(out_t *b, nmf_ast_range_t r)
 }
 
 /* A bare `let` at the start of a condition would be parsed as `if let`. */
-static bool starts_with_let(const nmf_ast_expr_t *e)
+static bool starts_with_let(out_t *b, const nmf_ast_expr_t *e)
 {
     while (e->kind == NMF_EXPR_BINARY || e->kind == NMF_EXPR_CONDITIONAL) {
         const nmf_ast_expr_t *left = e->kind == NMF_EXPR_BINARY ? e->as.binary.left
@@ -296,6 +304,7 @@ static bool starts_with_let(const nmf_ast_expr_t *e)
         e = left;
     }
     return e->kind == NMF_EXPR_PATH && nmf_text_is(e->as.path.name.text, "let") &&
+           (!b->call_name || !b->call_name(b->user, e)) &&
            (!e->as.path.count || path_has_call(e));
 }
 
@@ -349,7 +358,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             continue;
         case NMF_STMT_IF:
             text(b, "if ");
-            expression_at(b, s->as.branch.condition, starts_with_let(s->as.branch.condition)
+            expression_at(b, s->as.branch.condition, starts_with_let(b, s->as.branch.condition)
                                                         ? NMF_PREC_PRIMARY + 1
                                                         : NMF_PREC_CONDITIONAL);
             block(b, s->as.branch.then, depth + 1);
@@ -740,6 +749,32 @@ static void operation_declaration(out_t *b, const nmf_ast_root_t *r, unsigned de
     text(b, "}\n");
 }
 
+static void operation_definition(out_t *b, const nmf_ast_root_t *r)
+{
+    text(b, "operation ");
+    name(b, r->name);
+    text(b, " {\n");
+    for (size_t i = 0; i < r->as.operation_definition.count; i++) {
+        const nmf_ast_overload_t *overload = &r->as.operation_definition.overloads[i];
+        indent(b, 1);
+        text(b, "(");
+        for (size_t j = 0; j < overload->parameter_count; j++) {
+            const nmf_ast_formal_t *p = &overload->parameters[j];
+            if (j)
+                text(b, ", ");
+            raw(b, p->name);
+            text(b, ": ");
+            type_reference(b, p->type);
+        }
+        text(b, ") -> ");
+        type_reference(b, overload->result);
+        text(b, " = ");
+        expression(b, overload->body);
+        text(b, ";\n");
+    }
+    text(b, "}\n");
+}
+
 static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 {
     if (r->attribute_count) {
@@ -872,6 +907,9 @@ static void root(out_t *b, const nmf_ast_root_t *r)
     case NMF_ROOT_OPERATION:
         definition(b, r, 0);
         break;
+    case NMF_ROOT_OPERATION_DEFINITION:
+        operation_definition(b, r);
+        break;
     }
 }
 
@@ -887,13 +925,14 @@ void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
     root(&out, r);
 }
 
-static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia)
+static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia,
+                          nmf_ast_call_name_fn call_name, void *user)
 {
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;
     out_t printer = {.text = &b, .layout = keep ? &layout : NULL,
-                     .source = keep ? &ast->source : NULL};
+                     .source = keep ? &ast->source : NULL, .call_name = call_name, .user = user};
     text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)
         root(&printer, ast->roots[i]);
@@ -913,10 +952,16 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
 
 nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
 {
-    return print(ast, out, size, true);
+    return print(ast, out, size, true, NULL, NULL);
 }
 
 nmf_status_t nmf_ast_print_structure(const nmf_ast_t *ast, char **out, size_t *size)
 {
-    return print(ast, out, size, false);
+    return print(ast, out, size, false, NULL, NULL);
+}
+
+nmf_status_t nmf_ast_print_bound_calls(const nmf_ast_t *ast, nmf_ast_call_name_fn call_name,
+                                       void *user, char **out)
+{
+    return print(ast, out, NULL, false, call_name, user);
 }

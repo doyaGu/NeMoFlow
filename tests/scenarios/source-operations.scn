@@ -1,0 +1,38 @@
+visit 1 0 Start
+expect emits
+expect fault no
+visit 2 0 Calculate
+expect emits Done
+expect fault no
+expect reg result 24
+visit 3 0 Zero
+expect emits
+expect fault no
+visit 4 0 Unused
+expect emits
+expect fault yes
+expect reg result 24
+visit 5 0 Skip
+expect emits Skipped
+expect fault no
+expect reg result 24
+visit 6 0 Guard
+expect emits Done
+expect fault no
+expect reg result 3
+visit 7 0 Atomic
+expect emits
+expect fault yes
+expect reg result 3
+expect reg stamp 5
+visit 8 0 Overflow
+expect emits
+expect fault no
+visit 9 0 BodyFault
+expect emits
+expect fault yes
+expect reg result 3
+visit 10 0 Guard
+expect emits Done
+expect fault no
+expect reg result 23170

@@ -1,0 +1,27 @@
+# visit 1 0 Start
+write left = 3
+write right = 2
+write result = 0
+write stamp = 5
+# visit 2 0 Calculate
+write result = 24
+emit Done
+# visit 3 0 Zero
+write right = 0
+# visit 4 0 Unused
+fault
+# visit 5 0 Skip
+emit Skipped
+# visit 6 0 Guard
+write result = 3
+emit Done
+# visit 7 0 Atomic
+fault
+# visit 8 0 Overflow
+write left = 46341
+write right = 2
+# visit 9 0 BodyFault
+fault
+# visit 10 0 Guard
+write result = 23170
+emit Done

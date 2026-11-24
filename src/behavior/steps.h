@@ -83,6 +83,7 @@ typedef struct nmf_step {
             nmf_compute_t compute;
             unsigned dst;
             nmf_operand_t a, b, c;
+            bool required;  /* A source operation argument must be evaluated. */
             bool inclusive; /* TRIPS */
             unsigned limit; /* TRIPS */
         } capture;

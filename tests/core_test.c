@@ -287,6 +287,102 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
     REQUIRE(!program);
 }
 
+static void checks_operation_declarations(void)
+{
+    const char input[] = "operation \"Choose Value\"{\n"
+                         "() -> int=1;\n"
+                         "(x:int,take:bool, fallback:int /* before comma */,)->int=take?(x):fallback;\n"
+                         "(x:int,take:bool,fallback:int)->bool=x!=fallback;\n"
+                         "}\n";
+    const char canonical[] = "operation \"Choose Value\" {\n"
+                             "    () -> int = 1;\n"
+                             "    (x: int, take: bool, fallback: int /* before comma */ ) -> int = "
+                             "take ? x : fallback;\n"
+                             "    (x: int, take: bool, fallback: int) -> bool = x != fallback;\n"
+                             "}\n";
+    char *first = NULL, *second = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_format(input, sizeof(input) - 1, &first, &size, NULL) == NMF_OK);
+    if (strcmp(first, canonical))
+        fprintf(stderr, "Expected:\n%sActual:\n%s", canonical, first);
+    REQUIRE(!strcmp(first, canonical));
+    REQUIRE(nmf_ast_format(first, size, &second, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(first, second));
+    nmf_free(second);
+    nmf_free(first);
+
+    rejects_syntax("operation Empty {}", "at least one overload");
+    rejects_syntax("operation Defaulted { (x: int = 0) -> int = x; }", "Expected ')'");
+    rejects_syntax("operation Unfinished { () -> int; }", "Expected '='");
+    rejects_syntax("@[guid: guid\"00000001-00000002\"] operation Plain { () -> bool = true; }",
+                   "A source operation cannot have the attribute 'guid'");
+    rejects_syntax("block B { operation Hidden { () -> int = 1; } }", "file top level");
+    rejects_syntax("@[guid: guid\"00000001-00000002\"] extern operation Native {"
+                   " (int, int, int) -> int; }", "at most two inputs");
+
+    rejects("operation F { (x: int, x: bool) -> int = x; }", NMF_INVALID_SOURCE,
+            "Duplicate operation parameter 'x'");
+    rejects("operation F { (x: int) -> bool = true; (y: int) -> bool = false; }",
+            NMF_INVALID_SOURCE, "Operation 'F' declares this overload twice");
+    rejects("operation F { () -> Unknown = 1; }", NMF_INVALID_SOURCE,
+            "'Unknown', which is not a declared type");
+    rejects("operation F { (x: Missing.Type) -> int = 0; }", NMF_INVALID_SOURCE,
+            "There is no type 'Type' in 'Missing'");
+    rejects("operation F { () -> int = 1; } @[guid: guid\"00000001-00000002\"] "
+            "extern operation F { () -> int; }", NMF_INVALID_SOURCE, "'F' is declared twice");
+
+    const char entry[] = "import \"defs.nmf\" as lib;\n"
+                         "operation Local { (a: int, b: bool) -> int = a;"
+                         " (a: bool, b: int) -> int = b; }\n"
+                         "@[guid: guid\"00000001-00000002\"] extern operation Native { (int) -> int; }\n"
+                         "script Sample on none { operation n: file.Native(int) -> int; }\n";
+    const char definitions[] = "@[guid: guid\"00000003-00000004\", size: 4] extern type Code;\n"
+                               "operation Pick { (a: file.Code) -> file.Code = a;"
+                               " (a: Code) -> bool = true; }\n";
+    const nmf_source_t sources[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", definitions)};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t diagnostic = {0};
+    REQUIRE(nmf_program_analyze(sources, 2, test_libraries(), &program, &diagnostic) == NMF_OK);
+    REQUIRE(nmf_program_operation_count(program) == 1);
+    nmf_extern_operation_info_t info;
+    nmf_extern_operation_describe(nmf_program_operation(program, 0), &info);
+    REQUIRE(info.name && !strcmp(info.name, "Native"));
+    char *expanded = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
+    REQUIRE(strstr(expanded, "operation n: file.Native(int) -> int;"));
+    REQUIRE(!strstr(expanded, "operation Local") && !strstr(expanded, "operation Pick"));
+    nmf_free(expanded);
+    nmf_program_destroy(program);
+
+    const char exact[] = "import \"defs.nmf\" as lib;\n"
+                         "script Sample on none { operation n: lib.Pick(int) -> int; }\n";
+    const nmf_source_t instance[] = {SOURCE("main.nmf", exact), SOURCE("defs.nmf", definitions)};
+    REQUIRE(nmf_program_analyze(instance, 2, test_libraries(), &program, &diagnostic)
+            == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.detail &&
+            strstr(diagnostic.detail, "Source operation 'Pick' cannot be instantiated"));
+
+    const char duplicate[] = "import \"defs.nmf\" as left;\nimport \"defs.nmf\" as right;\n"
+                             "operation Duplicate {\n"
+                             "    (x: left.Code) -> left.Code = x;\n"
+                             "    (other: right.Code) -> right.Code = other;\n"
+                             "}\n";
+    const nmf_source_t aliases[] = {SOURCE("main.nmf", duplicate), SOURCE("defs.nmf", definitions)};
+    REQUIRE(nmf_program_analyze(aliases, 2, test_libraries(), &program, &diagnostic)
+            == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.line == 5 && diagnostic.column == 5 && diagnostic.detail &&
+            strstr(diagnostic.detail, "Operation 'Duplicate' declares this overload twice"));
+
+    const char bad_library[] = "operation Bad {\n () -> int = 1;\n () -> int = 2;\n}\n";
+    const nmf_source_t imported[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", bad_library)};
+    REQUIRE(nmf_program_analyze(imported, 2, test_libraries(), &program, &diagnostic)
+            == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.path && strstr(diagnostic.path, "defs.nmf") &&
+            diagnostic.line == 3 && diagnostic.column == 2 && diagnostic.detail &&
+            strstr(diagnostic.detail, "Operation 'Bad' declares this overload twice"));
+    nmf_diagnostic_release(&diagnostic);
+}
+
 static void checks_types_and_bounds(void)
 {
     rejects("import \"missing.nmf\" as library;\n", NMF_SOURCE_UNAVAILABLE,
@@ -326,6 +422,66 @@ static void accepts(const char *text)
         fprintf(stderr, "%s\n", diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
     REQUIRE(status == NMF_OK && program);
     nmf_program_destroy(program);
+}
+
+static void checks_operation_bodies(void)
+{
+    accepts("operation Measure { (x: int) -> int = x; (x: int) -> bool = x != 0; }\n"
+            "operation Keep { (b: bool, x: int) -> int = b ? x : 0; }\n"
+            "operation Both { (x: int) -> int = Keep(Measure(x), Measure(x)); }\n"
+            "operation Forward { () -> int = Later(); }\n"
+            "operation Later { () -> int = 1 / 0; }\n"
+            "operation Reuse { (x: int) -> int = Reuse(x != 0); (x: bool) -> int = x ? 1 : 0; }\n"
+            "operation Pass { (x: float) -> float = x; }\n"
+            "operation Axis { () -> vec3 = vec3(1, -2, 0.5); }\n");
+    rejects("operation Wrong { (x: int) -> bool = x; }", NMF_INVALID_SOURCE,
+            "Operation result is declared bool but the body is int");
+    rejects("operation Wrong { (x: float) -> float = x + x; }", NMF_INVALID_SOURCE,
+            "'+' cannot combine float and float");
+    rejects("operation Wrong { (v: vec3) -> vec3 = v + v; }", NMF_INVALID_SOURCE,
+            "'+' cannot combine vec3 and vec3");
+    rejects("operation Choose { () -> int = 0 ? 1 : 2; }", NMF_INVALID_SOURCE,
+            "needs a bool condition");
+    rejects("operation Choose { () -> int = true ? 1 : false; }", NMF_INVALID_SOURCE,
+            "needs two values of one type");
+    rejects("operation F { () -> int = r; } script S on none { reg r: int = 0; }",
+            NMF_INVALID_SOURCE, "'r' is not a parameter or definition-site constant");
+    rejects("operation F { () -> int = read(0); }", NMF_INVALID_SOURCE,
+            "'read' has no pure computation contract");
+    rejects("@[guid: guid\"00000001-00000002\"] extern operation Native { () -> int; }\n"
+            "operation F { () -> int = Native(); }", NMF_INVALID_SOURCE,
+            "'Native' has no pure computation contract");
+    rejects("operation F { (x: int) -> int = x; } operation G { () -> int = F(x: 1); }",
+            NMF_INVALID_SOURCE, "arguments are positional");
+    rejects("operation F { (x: int) -> int = x; } operation G { () -> int = F(true); }",
+            NMF_INVALID_SOURCE, "No overload of 'F' matches");
+    rejects("operation F { () -> int = 1; () -> bool = true; }\n"
+            "operation Pick { (x: int) -> bool = x != 0; (x: bool) -> bool = x; }\n"
+            "operation G { () -> bool = Pick(F()); }", NMF_INVALID_SOURCE,
+            "Call to 'F' is ambiguous");
+    rejects("operation F { () -> int = true ? 0 : F(); }", NMF_INVALID_SOURCE,
+            "Recursive source operation call to 'F'");
+    rejects("operation F { () -> int = G(); } operation G { () -> int = F(); }",
+            NMF_INVALID_SOURCE, "Recursive source operation call");
+
+    const char entry[] = "import \"defs.nmf\" as lib;\n"
+                         "const Bias = false; const CallerOnly = 2;\n"
+                         "operation Top { () -> int = lib.Apply(1); }\n";
+    const char good[] = "const Bias = 4;\n"
+                        "operation Apply { (x: int) -> int = x + Bias; }\n";
+    const nmf_source_t sources[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", good)};
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(sources, 2, test_libraries(), &program, NULL) == NMF_OK);
+    nmf_program_destroy(program);
+    const char bad[] = "operation Apply {\n    (x: int) -> int = x + CallerOnly;\n}\n";
+    const nmf_source_t unbound[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", bad)};
+    nmf_diagnostic_t diagnostic = {0};
+    REQUIRE(nmf_program_analyze(unbound, 2, test_libraries(), &program, &diagnostic)
+            == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.path && strstr(diagnostic.path, "defs.nmf") &&
+            diagnostic.line == 2 && diagnostic.column == 27 && diagnostic.detail &&
+            strstr(diagnostic.detail, "'CallerOnly' is not a parameter or definition-site constant"));
+    nmf_diagnostic_release(&diagnostic);
 }
 
 #define LIFECYCLE " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
@@ -794,7 +950,10 @@ int main(int argc, char **argv)
     }
     else if (!strcmp(argv[1], "types"))
         checks_types_and_bounds();
-    else if (!strcmp(argv[1], "effects"))
+    else if (!strcmp(argv[1], "operations")) {
+        checks_operation_declarations();
+        checks_operation_bodies();
+    } else if (!strcmp(argv[1], "effects"))
         checks_effects();
     else if (!strcmp(argv[1], "conflicts")) {
         checks_conflicts();

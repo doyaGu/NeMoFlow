@@ -166,6 +166,8 @@ static bool literal_or_none(const nmf_operand_t *o)
 /* A capture that cannot fail and has no effect but its cell. */
 static bool pure(const nmf_step_t *s)
 {
+    if (s->as.capture.required)
+        return false;
     switch (s->as.capture.compute) {
     case NMF_COMPUTE_COPY:
         return s->as.capture.a.kind != NMF_OPERAND_PARAMETER ||

@@ -66,6 +66,11 @@ static void value(analysis_t *a, const nmf_value_t *v)
     case NMF_FORM_POSITION:
         touch(a, a->entities + a->b->entities[v->index].storage, false, v->span);
         break;
+    case NMF_FORM_INLINE:
+        /* Only the arguments may read effects or storage outside the call. */
+        for (size_t i = 0; i < v->inlined->count; i++)
+            value(a, v->inlined->arguments[i].value);
+        break;
     case NMF_FORM_UNARY:
         value(a, v->a);
         break;

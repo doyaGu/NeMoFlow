@@ -6,6 +6,7 @@
 #include "contract_operation.h"
 #include "library.h"
 #include "literal.h"
+#include "../language/operation.h"
 #include "../model/common.h"
 #include "../model/parameter_types.h"
 #include "../../include/nmf/native.h"
@@ -303,7 +304,7 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
  * cannot hold. */
 static bool entity_item(const nmf_ast_item_t *v, void *user)
 {
-    (void)user;
+    *(const nmf_ast_item_t **)user = v;
     switch (v->kind) {
     case NMF_ITEM_EXTERN_OBJECT:
         return true;
@@ -336,16 +337,19 @@ static bool entity_statement(const nmf_ast_stmt_t *v, void *user)
 static bool entity_expression(const nmf_ast_expr_t *e, void *user)
 {
     const nmf_ast_arguments_t *arguments;
-    (void)user;
+    const nmf_ast_item_t *item = *(const nmf_ast_item_t **)user;
     return nmf_literal_call(e, &arguments) && arguments &&
-           (named(e->as.path.name, "vec3") || named(e->as.path.name, "position"));
+           (named(e->as.path.name, "vec3") || named(e->as.path.name, "position")) &&
+           !nmf_operation_callee(item, e);
 }
 /* What the behavior itself holds; the structure beside it is built as
  * structure. */
 static bool uses_entities(nmf_ast_items_t items)
 {
-    static const nmf_ast_search_t search = {
+    const nmf_ast_item_t *item = NULL;
+    const nmf_ast_search_t search = {
         .item = entity_item, .statement = entity_statement, .expression = entity_expression,
+        .user = &item,
     };
     for (size_t i = 0; i < items.count; i++)
         if (!nmf_behavior_beside(items, items.data[i]) &&

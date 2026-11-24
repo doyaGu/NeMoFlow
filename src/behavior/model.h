@@ -30,10 +30,22 @@ typedef enum nmf_value_form {
     NMF_FORM_POSITION,   /* world position of entity `index` */
     NMF_FORM_UNARY,
     NMF_FORM_BINARY,
-    NMF_FORM_SELECT      /* a ? b : c; only the chosen side is read */
+    NMF_FORM_SELECT,     /* a ? b : c; only the chosen side is read */
+    NMF_FORM_INLINE      /* Capture the arguments, then evaluate a pure body. */
 } nmf_value_form_t;
 
 typedef struct nmf_value nmf_value_t;
+typedef struct nmf_inline_argument {
+    nmf_value_t *value;
+    unsigned slot;
+} nmf_inline_argument_t;
+
+typedef struct nmf_inline {
+    nmf_inline_argument_t *arguments;
+    size_t count;
+    nmf_value_t *body;
+} nmf_inline_t;
+
 struct nmf_value {
     nmf_value_form_t form;
     nmf_type_t type;
@@ -43,7 +55,10 @@ struct nmf_value {
     int32_t words[3];
     unsigned index;
     nmf_operator_t op;
-    nmf_value_t *a, *b, *c; /* Operands; SELECT has its condition in a. */
+    union {
+        struct { nmf_value_t *a, *b, *c; }; /* Operands; SELECT has its condition in a. */
+        nmf_inline_t *inlined;
+    };
 };
 
 typedef struct nmf_action nmf_action_t;
@@ -317,6 +332,16 @@ bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *);
  * `diagnostics` holds the reason, located in `source`. */
 nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *source,
                                      nmf_diagnostics_t *diagnostics);
+/* Optional call bindings for serialization. Observations are tentative
+ * until checking succeeds. Returning false reports allocation failure. */
+struct nmf_source_overload;
+typedef struct nmf_behavior_bindings {
+    void *user;
+    bool (*call)(void *, const nmf_ast_expr_t *, const struct nmf_operation_context *,
+                 const struct nmf_source_overload *);
+} nmf_behavior_bindings_t;
+nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t, const nmf_source_t *,
+                                            const nmf_behavior_bindings_t *, nmf_diagnostics_t *);
 void nmf_behavior_destroy(nmf_behavior_t *);
 
 /* Handlers that can meet in one frame must not use the same register, array

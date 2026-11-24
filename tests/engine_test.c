@@ -245,16 +245,31 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
  * from the elaborated tree, and a harness script that holds one instance of
  * it, with the pins the scenario gives linked. NULL when memory runs out. */
 static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b,
-                     const char *script_text)
+                     const char *script_text, const nmf_ast_t *written)
 {
     nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
                                   .name.text = {"FlowUnit", strlen("FlowUnit")},
                                   .as.block.items = declarations};
-    nmf_ast_root_t *roots[] = {&unit_block};
-    nmf_ast_t tree = {.roots = roots, .root_count = 1};
+    nmf_ast_root_t **roots = calloc(written->root_count + 1, sizeof(*roots));
+    if (!roots)
+        return NULL;
+    bool operations = false;
+    for (size_t i = 0; i < written->root_count; i++)
+        operations |= written->roots[i]->kind == NMF_ROOT_OPERATION_DEFINITION;
+    size_t count = 0;
+    for (size_t i = 0; operations && i < written->root_count; i++) {
+        nmf_ast_root_t *v = written->roots[i];
+        if (v->kind == NMF_ROOT_OPERATION_DEFINITION || v->kind == NMF_ROOT_CONST ||
+            v->kind == NMF_ROOT_TYPE)
+            roots[count++] = v;
+    }
+    roots[count++] = &unit_block;
+    nmf_ast_t tree = {.roots = roots, .root_count = count};
     char *unit = NULL;
     size_t unit_size = 0;
-    if (nmf_ast_print(&tree, &unit, &unit_size) != NMF_OK)
+    nmf_status_t printed = nmf_ast_print(&tree, &unit, &unit_size);
+    free(roots);
+    if (printed != NMF_OK)
         return NULL;
     nmf_buffer_t out = {0};
     nmf_append(&out, unit, unit_size);
@@ -516,7 +531,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             declarations = set.items[i].declarations;
         }
     if (!b || b->input_count > 32 || b->output_count > 32 ||
-        !(wrapped = harness(declarations, b, written ? script : NULL)) ||
+        !(wrapped = harness(declarations, b, written ? script : NULL, set.sources.units[0].tree)) ||
         (!written && !(script = invented(b, stem, seed, 96)))) {
         /* Most sources of a corpus hold no behavior. */
         nmf_printf(summary, "%s: no behavior to wrap: %s\n", stem, set.error);

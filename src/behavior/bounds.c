@@ -80,6 +80,12 @@ nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
         return x->type == NMF_TYPE_BOOL ? any_bool : any_int;
     case NMF_FORM_POSITION:
         return any_int;
+    case NMF_FORM_INLINE: {
+        /* The result interval cannot stand in for evaluating the arguments. */
+        nmf_interval_t result = x->inlined->body->bounds;
+        result.constant = false;
+        return result;
+    }
     case NMF_FORM_UNARY: {
         nmf_interval_t a = x->a->bounds;
         if (x->op == NMF_OP_POSITIVE)
