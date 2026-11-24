@@ -446,11 +446,6 @@ static nmo_status_t run(control_model_t *m, const uint8_t *pending, size_t count
 {
     return run_state(m, pending, count, allowance, out, true);
 }
-void nmf_schedule_trace_dispose(nmf_schedule_trace_t *t)
-{
-    free(t->events);
-    memset(t, 0, sizeof(*t));
-}
 static void read_budget(nmo_document_t *doc, nmf_schedule_report_t *s)
 {
     s->budget_known = true;
@@ -495,36 +490,11 @@ nmo_status_t nmf_schedule_case(nmo_workspace_t *w, const nmf_plan_t *p, bool aft
     model_destroy(&m);
     return status;
 }
-const char *nmf_schedule_status_name(nmf_schedule_status_t s)
-{
-    static const char *names[] = {"unknown", "proven_preserved", "changed"};
-    return (unsigned)s < 3 ? names[s] : "unknown";
-}
-const char *nmf_schedule_reason_name(nmf_schedule_reason_t s)
-{
-    static const char *names[] = {"no_edit",          "finite_nop_entry_v1",  "parameter_effect",
-                                  "unknown_block",    "state_or_data_effect", "delay",
-                                  "zero_delay_cycle", "analysis_limit",       "invalid_budget",
-                                  "invalid_structure"};
-    return (unsigned)s < sizeof(names) / sizeof(*names) ? names[s] : "invalid_structure";
-}
 static void word(nmf_buffer_t *b, uint32_t x)
 {
     unsigned char v[4] = {(unsigned char)x, (unsigned char)(x >> 8), (unsigned char)(x >> 16),
                           (unsigned char)(x >> 24)};
     nmf_append(b, v, 4);
-}
-static nmo_status_t trace_hash(const nmf_schedule_trace_t *t, char hash[65])
-{
-    nmf_buffer_t bytes = {0};
-    for (size_t i = 0; i < t->count; ++i) {
-        word(&bytes, (uint32_t)(t->events[i] >> 32));
-        word(&bytes, (uint32_t)t->events[i]);
-    }
-    if (!bytes.failed)
-        nmf_sha256(bytes.data, bytes.size, hash);
-    free(bytes.data);
-    return bytes.failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 static void text_field(nmf_buffer_t *b, const char *s)
 {
@@ -718,9 +688,9 @@ nmo_status_t nmf_schedule_analyze(nmo_workspace_t *w, nmf_plan_t *p, nmf_report_
         bool difference = a.count != b.count ||
                           (a.count && memcmp(a.events, b.events, a.count * sizeof(uint64_t)));
         if (c == 0 || (difference && !s->witness_valid)) {
-            status = trace_hash(&a, s->old_trace_sha256);
+            status = nmf_core_status(NULL, nmf_schedule_trace_hash(&a, s->old_trace_sha256), NULL);
             if (status == NMO_OK)
-                status = trace_hash(&b, s->new_trace_sha256);
+                status = nmf_core_status(NULL, nmf_schedule_trace_hash(&b, s->new_trace_sha256), NULL);
             if (status != NMO_OK) {
                 nmf_schedule_trace_dispose(&a);
                 nmf_schedule_trace_dispose(&b);
@@ -825,221 +795,122 @@ nmo_status_t nmf_native_budget(const nmf_structure_t *s, nmf_schedule_report_t *
     }
     return NMO_OK;
 }
-/* The same scheduler-rule model over two ACTUAL merged documents. New private
- * children start idle; common direct children enumerate pending states. */
+typedef struct document_schedule {
+    nmo_workspace_t *before, *after;
+    const nmo_id_remap_t *file_ids, *hidden;
+    const nmf_plan_t *plans[NMF_REGION_LIMIT];
+    control_model_t models[2];
+    nmo_status_t failure;
+} document_schedule_t;
+
+static nmf_status_t schedule_status(document_schedule_t *documents, nmo_status_t status)
+{
+    if (status == NMO_OK)
+        return NMF_OK;
+    if (status == NMO_ERR_NOT_SUPPORTED)
+        return NMF_UNSUPPORTED;
+    documents->failure = status;
+    return NMF_HOST_FAILED;
+}
+
+static const nmf_schedule_child_t *schedule_children(control_model_t *model)
+{
+    nmf_schedule_child_t *children = nmo_arena_alloc(
+        model->arena, model->root_children * sizeof(*children), _Alignof(nmf_schedule_child_t));
+    if (!children)
+        return NULL;
+    for (size_t i = 0; i < model->root_children; ++i) {
+        const control_node_t *child = &model->node[model->node[0].children[i]];
+        children[i] = (nmf_schedule_child_t){child->file_id, child->out_file_id};
+    }
+    return children;
+}
+
+static nmf_status_t read_schedule(void *user, size_t entry, nmf_schedule_root_pair_t *pair)
+{
+    document_schedule_t *documents = user;
+    control_model_t *before = &documents->models[0], *after = &documents->models[1];
+    before->hidden = after->hidden = documents->hidden;
+    after->file_ids = documents->file_ids;
+    const nmf_plan_t *plan = documents->plans[entry];
+    nmo_status_t status = model_build(documents->before, plan, false, before);
+    if (status == NMO_OK)
+        status = model_build(documents->after, plan, false, after);
+    if (status != NMO_OK) {
+        pair->reason = after->reason ? after->reason : before->reason;
+        pair->unknown_file_id = after->unknown ? after->unknown : before->unknown;
+        return schedule_status(documents, status);
+    }
+    pair->before = schedule_children(before);
+    pair->after = schedule_children(after);
+    if (!pair->before || !pair->after)
+        return NMF_OUT_OF_MEMORY;
+    pair->before_count = before->root_children;
+    pair->after_count = after->root_children;
+    return NMF_OK;
+}
+
+static nmf_status_t visit_schedule(void *user, bool observed, const uint8_t *pending, size_t count,
+                                   uint64_t allowance, nmf_schedule_trace_t *trace)
+{
+    document_schedule_t *documents = user;
+    nmo_status_t status = run_state(&documents->models[observed], pending, count, allowance,
+                                   trace, false);
+    return schedule_status(documents, status);
+}
+
+static void release_schedule(void *user)
+{
+    document_schedule_t *documents = user;
+    model_destroy(&documents->models[0]);
+    model_destroy(&documents->models[1]);
+}
+
+/* Supply the two actual merged control graphs and the saved budget. */
 nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *after,
                                      const nmo_id_remap_t *map, const nmf_ledger_t *catalog,
                                      nmf_report_t *r)
 {
-    nmf_schedule_report_t result = {.status = NMF_SCHEDULE_UNKNOWN,
-                                         .reason = NMF_SCHEDULE_FINITE_NOP,
-                                         .exhaustive = true};
+    nmf_schedule_report_t result = {0};
     read_budget(nmo_workspace_get_document(after), &result);
-    bool any = false, unknown_model = false, changed = false;
     nmo_arena_t *arena = nmo_arena_create(NULL, 8192);
     if (!arena)
         return NMO_ERR_NOMEM;
     nmo_id_remap_t *hidden = nmo_id_remap_create(arena);
     nmo_status_t status = hidden ? NMO_OK : NMO_ERR_NOMEM;
-    for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
-        if (catalog->items[i].action) {
-            if (catalog->items[i].structure) {
-                for (size_t j = 0; j < catalog->items[i].structure->count && status == NMO_OK; ++j)
-                    status =
-                        nmo_id_remap_add(hidden, catalog->items[i].structure->roles[j].file_id, 1);
-            } else
-                for (size_t j = 0; j < 10; ++j)
-                    status = nmo_id_remap_add(hidden, catalog->items[i].ids[j], 1);
+    document_schedule_t documents = {.before = before, .after = after, .file_ids = map, .hidden = hidden};
+    nmf_schedule_entry_t entries[NMF_REGION_LIMIT];
+    size_t count = 0;
+    for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i) {
+        const nmf_region_item_t *item = &catalog->items[i];
+        if (!item->action)
+            continue;
+        documents.plans[count] = &item->plan;
+        entries[count++] = (nmf_schedule_entry_t){item->plan.root_file_id, item->plan.source_file_id};
+        if (item->structure) {
+            for (size_t j = 0; j < item->structure->count && status == NMO_OK; ++j)
+                status = nmo_id_remap_add(hidden, item->structure->roles[j].file_id, 1);
+        } else {
+            for (size_t j = 0; j < 10; ++j)
+                status = nmo_id_remap_add(hidden, item->ids[j], 1);
         }
+    }
     if (catalog->protocol >= NMF_NATIVE_RTL_LEDGER)
         for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
             if (catalog->items[i].action && catalog->items[i].active && catalog->items[i].structure)
                 status = nmf_native_budget(catalog->items[i].structure, &result, r);
-    for (size_t region = 0; region < catalog->count && status == NMO_OK; ++region) {
-        const nmf_region_item_t *item = &catalog->items[region];
-        if (!item->action)
-            continue;
-        bool seen = false;
-        for (size_t j = 0; j < region; ++j)
-            if (catalog->items[j].action &&
-                catalog->items[j].plan.root_file_id == item->plan.root_file_id)
-                seen = true;
-        if (seen)
-            continue;
-        any = true;
-        control_model_t old = {.hidden = hidden};
-        control_model_t edited = {.file_ids = map, .hidden = hidden};
-        status = model_build(before, &item->plan, false, &old);
-        if (status == NMO_OK)
-            status = model_build(after, &item->plan, false, &edited);
-        if (status == NMO_ERR_NOT_SUPPORTED) {
-            unknown_model = true;
-            result.reason = edited.reason ? edited.reason : old.reason;
-            result.unknown_file_id = edited.unknown ? edited.unknown : old.unknown;
-            result.exhaustive = false;
-            status = NMO_OK;
-            model_destroy(&old);
-            model_destroy(&edited);
-            continue;
-        }
-        if (status != NMO_OK) {
-            model_destroy(&old);
-            model_destroy(&edited);
-            break;
-        }
-        if (!result.budget_known) {
-            unknown_model = true;
-            result.reason = NMF_SCHEDULE_INVALID_BUDGET;
-            result.exhaustive = false;
-            model_destroy(&old);
-            model_destroy(&edited);
-            continue;
-        }
-        size_t *left = calloc(old.root_children, sizeof(*left)),
-               *right = calloc(old.root_children, sizeof(*right));
-        bool *sources = calloc(old.root_children, sizeof(bool));
-        uint8_t *a_pending = calloc(old.root_children, sizeof(uint8_t)),
-                *b_pending = calloc(edited.root_children, sizeof(uint8_t));
-        if (!left || !right || !sources || !a_pending || !b_pending)
-            status = NMO_ERR_NOMEM;
-        size_t common = 0;
-        for (size_t i = 0; status == NMO_OK && i < old.root_children; ++i) {
-            uint32_t id = old.node[old.node[0].children[i]].file_id;
-            for (size_t j = 0; j < edited.root_children; ++j)
-                if (edited.node[edited.node[0].children[j]].file_id == id) {
-                    left[common] = i;
-                    right[common] = j;
-                    for (size_t k = 0; k < catalog->count; ++k)
-                        if (catalog->items[k].action &&
-                            catalog->items[k].plan.root_file_id == item->plan.root_file_id &&
-                            old.node[old.node[0].children[i]].out_file_id ==
-                                catalog->items[k].plan.source_file_id)
-                            sources[common] = true;
-                    common++;
-                    break;
-                }
-        }
-        bool exhaustive = common <= 6;
-        if (!exhaustive) {
-            result.exhaustive = false;
-            result.reason = NMF_SCHEDULE_LIMIT;
-        }
-        size_t cases = 1;
-        if (exhaustive)
-            for (size_t i = 0; i < common; ++i)
-                cases *= 3;
-        for (size_t c = 0; c < cases && status == NMO_OK; ++c) {
-            memset(a_pending, 0, old.root_children);
-            memset(b_pending, 0, edited.root_children);
-            size_t digits = c;
-            bool entry = false;
-            for (size_t i = 0; i < common; ++i) {
-                uint8_t state = exhaustive ? (uint8_t)(digits % 3) : (sources[i] ? 2 : 0);
-                digits /= 3;
-                a_pending[left[i]] = b_pending[right[i]] = state;
-                if (sources[i] && state == 2)
-                    entry = true;
-            }
-            if (!entry)
-                continue;
-            nmf_schedule_trace_t a = {0}, b = {0};
-            status =
-                run_state(&old, a_pending, old.root_children, result.allowed_dequeues, &a, false);
-            if (status == NMO_OK)
-                status = run_state(&edited, b_pending, edited.root_children,
-                                   result.allowed_dequeues, &b, false);
-            if (status == NMO_ERR_NOT_SUPPORTED) {
-                unknown_model = true;
-                result.reason = NMF_SCHEDULE_LIMIT;
-                result.exhaustive = false;
-                status = NMO_OK;
-                nmf_schedule_trace_dispose(&a);
-                nmf_schedule_trace_dispose(&b);
-                break;
-            }
-            if (status != NMO_OK) {
-                nmf_schedule_trace_dispose(&a);
-                nmf_schedule_trace_dispose(&b);
-                break;
-            }
-            result.scenarios++;
-#define MAXIMUM(field, value)                                                                      \
-    do {                                                                                           \
-        if ((value) > result.field)                                                                \
-            result.field = (value);                                                                \
-    } while (0)
-            MAXIMUM(old_root_dequeues, a.root_dequeues);
-            MAXIMUM(new_root_dequeues, b.root_dequeues);
-            MAXIMUM(old_nested_dequeues, a.nested_dequeues);
-            MAXIMUM(new_nested_dequeues, b.nested_dequeues);
-            MAXIMUM(old_pending_merges, a.pending_merges);
-            MAXIMUM(new_pending_merges, b.pending_merges);
-            MAXIMUM(old_coalesced_inputs, a.coalesced_inputs);
-            MAXIMUM(new_coalesced_inputs, b.coalesced_inputs);
-#undef MAXIMUM
-            bool different = a.count != b.count ||
-                             (a.count && memcmp(a.events, b.events, a.count * sizeof(uint64_t)));
-            if (result.scenarios == 1 || (different && !result.witness_valid)) {
-                status = trace_hash(&a, result.old_trace_sha256);
-                if (status == NMO_OK)
-                    status = trace_hash(&b, result.new_trace_sha256);
-            }
-            if (different) {
-                changed = true;
-                result.changed_scenarios++;
-                if (!result.witness_valid) {
-                    result.witness_valid = true;
-                    result.first_changed_scenario = c;
-                    size_t j = 0;
-                    while (j < a.count && j < b.count && a.events[j] == b.events[j])
-                        j++;
-                    if (j < a.count) {
-                        result.old_witness_kind = (uint32_t)(a.events[j] >> 32);
-                        result.old_witness_file_id = (uint32_t)a.events[j];
-                    }
-                    if (j < b.count) {
-                        result.new_witness_kind = (uint32_t)(b.events[j] >> 32);
-                        result.new_witness_file_id = (uint32_t)b.events[j];
-                    }
-                }
-            }
-            result.coalescence_changed |=
-                a.pending_merges != b.pending_merges || a.coalesced_inputs != b.coalesced_inputs;
-            result.baseline_budget_fault |= a.budget_fault;
-            if (!a.budget_fault && b.budget_fault) {
-                result.new_budget_fault = true;
-                result.budget_graph_file_id = b.budget_graph_file_id;
-            }
-            nmf_schedule_trace_dispose(&a);
-            nmf_schedule_trace_dispose(&b);
-            if (result.new_budget_fault) {
-                result.exhaustive = false;
-                break;
-            }
-        }
-        free(left);
-        free(right);
-        free(sources);
-        free(a_pending);
-        free(b_pending);
-        model_destroy(&old);
-        model_destroy(&edited);
-        if (result.new_budget_fault)
-            break;
-    }
+
+    const nmf_schedule_reader_t reader = {&documents, read_schedule, visit_schedule, release_schedule};
+    const nmf_status_t compared =
+        nmf_region_schedule_compare(entries, status == NMO_OK ? count : 0, &reader, &result);
+    if (status == NMO_OK)
+        status = compared == NMF_HOST_FAILED ? documents.failure : nmf_core_status(NULL, compared, NULL);
     nmo_arena_destroy(arena);
-    result.model_supported = !unknown_model;
-    if (!any) {
-        result.status = NMF_SCHEDULE_PRESERVED;
-        result.reason = NMF_SCHEDULE_NO_EDIT;
-    } else if (!unknown_model && result.exhaustive && result.budget_known &&
-               !result.baseline_budget_fault && !result.new_budget_fault) {
-        result.status = changed ? NMF_SCHEDULE_CHANGED : NMF_SCHEDULE_PRESERVED;
-    }
+
     r->schedule = result;
     r->schedule_preserved = result.status == NMF_SCHEDULE_PRESERVED;
     r->schedule_budget_unknown =
-        any && !result.root_budget_proven &&
+        result.reason != NMF_SCHEDULE_NO_EDIT && !result.root_budget_proven &&
         (!result.model_supported || !result.exhaustive || !result.budget_known);
     r->schedule_warnings = r->schedule_preserved ? 0 : 1;
     if (status != NMO_OK)

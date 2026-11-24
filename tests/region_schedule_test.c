@@ -1,0 +1,125 @@
+#include "../src/regions/schedule.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) do {                                                                        \
+    if (!(condition)) {                                                                              \
+        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition);                               \
+        return EXIT_FAILURE;                                                                         \
+    }                                                                                                \
+} while (0)
+
+typedef struct fixture {
+    size_t reads, releases, visits;
+    uint8_t before_pending[4];
+    bool fault, unsupported, wide;
+} fixture_t;
+
+static nmf_status_t read(void *user, size_t entry, nmf_schedule_root_pair_t *pair)
+{
+    fixture_t *fixture = user;
+    fixture->reads++;
+    if (entry != 0)
+        return NMF_HOST_FAILED;
+    if (fixture->unsupported) {
+        pair->reason = NMF_SCHEDULE_DELAY;
+        pair->unknown_file_id = 91;
+        return NMF_UNSUPPORTED;
+    }
+    static const nmf_schedule_child_t before[] = {{2, 20}, {3, 31}, {77, 770}, {4, 40}};
+    static const nmf_schedule_child_t after[] = {{4, 40}, {3, 31}, {8, 80}, {2, 20}};
+    static const nmf_schedule_child_t wide[] = {{2, 20}, {3, 31}, {4, 41}, {5, 51},
+                                                {6, 61}, {7, 71}, {8, 81}};
+    *pair = fixture->wide
+        ? (nmf_schedule_root_pair_t){.before = wide, .after = wide, .before_count = 7, .after_count = 7}
+        : (nmf_schedule_root_pair_t){.before = before, .after = after, .before_count = 4, .after_count = 4};
+    return NMF_OK;
+}
+
+static nmf_status_t visit(void *user, bool observed, const uint8_t *pending, size_t count,
+                           uint64_t allowance, nmf_schedule_trace_t *trace)
+{
+    fixture_t *fixture = user;
+    fixture->visits++;
+    if (allowance != 10)
+        return NMF_HOST_FAILED;
+    bool changed = false;
+    if (fixture->wide) {
+        static const uint8_t expected[] = {2, 0, 0, 0, 0, 0, 0};
+        if (count != sizeof(expected) || memcmp(pending, expected, sizeof(expected)))
+            return NMF_HOST_FAILED;
+    } else if (!observed) {
+        if (count != 4 || pending[2] || (pending[0] != 2 && pending[3] != 2))
+            return NMF_HOST_FAILED;
+        memcpy(fixture->before_pending, pending, sizeof(fixture->before_pending));
+    } else {
+        const uint8_t *before = fixture->before_pending;
+        if (count != 4 || pending[0] != before[3] || pending[1] != before[1] || pending[2] ||
+            pending[3] != before[0])
+            return NMF_HOST_FAILED;
+        changed = pending[0] == 2;
+    }
+
+    trace->events = malloc(sizeof(*trace->events));
+    if (!trace->events)
+        return NMF_OUT_OF_MEMORY;
+    trace->count = 1;
+    trace->events[0] = changed ? ((uint64_t)NMF_SCHEDULE_ARRIVE << 32) | 10
+                               : ((uint64_t)NMF_SCHEDULE_EXECUTE << 32) | 9;
+    trace->root_dequeues = observed ? 7 : 5;
+    trace->pending_merges = changed ? 3 : 2;
+    trace->budget_fault = observed && fixture->fault;
+    trace->budget_graph_file_id = trace->budget_fault ? 55 : 0;
+    return NMF_OK;
+}
+
+static void release(void *user)
+{
+    fixture_t *fixture = user;
+    fixture->releases++;
+}
+
+int main(void)
+{
+    const nmf_schedule_entry_t entries[] = {{1, 20}, {1, 40}};
+    fixture_t fixture = {0};
+    const nmf_schedule_reader_t reader = {&fixture, read, visit, release};
+    const nmf_schedule_report_t budget = {.budget_known = true, .allowed_dequeues = 10,
+                                           .private_budget_proven = true, .private_max_dequeues = 6};
+    nmf_schedule_report_t report = budget;
+    CHECK(nmf_region_schedule_compare(entries, 2, &reader, &report) == NMF_OK);
+    CHECK(fixture.reads == 1 && fixture.releases == 1 && fixture.visits == 30);
+    CHECK(report.status == NMF_SCHEDULE_CHANGED && report.exhaustive && report.model_supported);
+    CHECK(report.scenarios == 15 && report.changed_scenarios == 9);
+    CHECK(report.old_root_dequeues == 5 && report.new_root_dequeues == 7);
+    CHECK(report.coalescence_changed && report.old_pending_merges == 2 && report.new_pending_merges == 3);
+    CHECK(report.witness_valid && report.first_changed_scenario == 18);
+    CHECK(report.old_witness_kind == NMF_SCHEDULE_EXECUTE && report.old_witness_file_id == 9);
+    CHECK(report.new_witness_kind == NMF_SCHEDULE_ARRIVE && report.new_witness_file_id == 10);
+    CHECK(!strcmp(report.old_trace_sha256, "849fe3a3ba24eefa45046ed6472b16b12ef1d707703c63c0d68e13b79dcc578a"));
+    CHECK(!strcmp(report.new_trace_sha256, "09f6f412bf565aa36974a2f7383bff57cd6a9826bad56c37c37302d94f4fc241"));
+    CHECK(report.private_budget_proven && report.private_max_dequeues == 6);
+
+    fixture = (fixture_t){.fault = true};
+    report = budget;
+    CHECK(nmf_region_schedule_compare(entries, 2, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 2 && fixture.releases == 1 && report.scenarios == 1);
+    CHECK(report.new_budget_fault && report.budget_graph_file_id == 55 && !report.baseline_budget_fault);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && !report.exhaustive);
+
+    fixture = (fixture_t){.wide = true};
+    report = budget;
+    CHECK(nmf_region_schedule_compare(entries, 1, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 2 && report.scenarios == 1 && report.model_supported);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_LIMIT && !report.exhaustive);
+
+    fixture = (fixture_t){.unsupported = true};
+    report = budget;
+    CHECK(nmf_region_schedule_compare(entries, 2, &reader, &report) == NMF_OK);
+    CHECK(fixture.reads == 1 && fixture.releases == 1 && fixture.visits == 0);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_DELAY);
+    CHECK(!report.model_supported && !report.exhaustive && report.unknown_file_id == 91);
+    return EXIT_SUCCESS;
+}

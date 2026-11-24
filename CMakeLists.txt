@@ -116,6 +116,7 @@ add_library(nmf_workflow STATIC
     src/regions/layout.c
     src/regions/ledger.c
     src/regions/origin.c
+    src/regions/schedule.c
     src/verification/snapshot.c
 )
 add_library(nmf::workflow ALIAS nmf_workflow)
@@ -170,7 +171,7 @@ install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
 install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/workflow.h
-              include/nmf/library.h include/nmf/export.h
+              include/nmf/library.h include/nmf/export.h include/nmf/schedule.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(DIRECTORY library/ DESTINATION "${NMF_LIBRARY_INSTALL_DIR}" FILES_MATCHING PATTERN "*.nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")

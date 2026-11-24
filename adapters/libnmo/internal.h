@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "../../src/language/frontend.h"
 #include "nmf/workflow.h"
+#include "../../src/regions/schedule.h"
 /* Translate the return status and consume the optional diagnostic. */
 nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);
@@ -108,18 +109,10 @@ bool nmf_layout_names_id(nmo_interface_data_t *data, uint32_t id);
 nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_object_t *old,
                                    nmo_object_t *from, nmo_object_t *to, bool *routed,
                                    nmf_report_t *report);
-enum { NMF_SCHEDULE_EXECUTE = 1, NMF_SCHEDULE_ARRIVE = 2, NMF_SCHEDULE_RETURN = 3 };
-typedef struct nmf_schedule_trace {
-    uint64_t *events;
-    size_t count, root_dequeues, nested_dequeues, pending_merges, coalesced_inputs;
-    bool budget_fault;
-    uint32_t budget_graph_file_id;
-} nmf_schedule_trace_t;
 nmo_status_t nmf_schedule_analyze(nmo_workspace_t *workspace, nmf_plan_t *plan,
                                    nmf_report_t *report);
 nmo_status_t nmf_schedule_case(nmo_workspace_t *workspace, const nmf_plan_t *plan, bool after,
                                 const uint8_t *pending, size_t count, nmf_schedule_trace_t *out);
-void nmf_schedule_trace_dispose(nmf_schedule_trace_t *trace);
 nmo_status_t nmf_layout_without_link(const nmo_behavior_state_t *state, uint32_t id,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);
 nmo_status_t nmf_layout_apply(nmo_behavior_execution_t *execution, const nmf_plan_t *plan,
