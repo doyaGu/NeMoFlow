@@ -58,6 +58,40 @@ foreach(form single any all)
     endif()
 endforeach()
 
+# A with body changes values, not the declaration order or kind of slots.
+set(slot_source [=[
+block Template(n: int) {
+    pin Count: int = n; local First: int = 2; setting Mask: int = 3; local Last: int = 4;
+}
+script S on none {
+    local Feed: int = 12;
+    node x: Template(n: 1) BODY
+    LINKS
+}
+]=])
+string(REPLACE "BODY" "with { pin[0]: int = 8; local[1] = 9; setting Mask = 7; }" with_slots "${slot_source}")
+string(REPLACE "BODY" "{ pin Count: int = 8; local First: int = 2; setting Mask: int = 7; local Last: int = 9; }" exact_slots "${slot_source}")
+foreach(mode with_slots exact_slots)
+    string(REPLACE "LINKS" "" input "${${mode}}")
+    file(WRITE "${SCRATCH}/${mode}.nmf" "${input}")
+    run_cli(compile --new "${SCRATCH}/${mode}.nmf" -o "${SCRATCH}/${mode}.nms")
+    file(SHA256 "${SCRATCH}/${mode}.nms" ${mode}_sha)
+endforeach()
+if(NOT with_slots_sha STREQUAL exact_slots_sha)
+    message(FATAL_ERROR "Slot overrides and the equivalent exact body produced different graphs")
+endif()
+string(REPLACE "LINKS" "connect Feed -> x.pin[\"Count\"];" conflict "${with_slots}")
+file(WRITE "${SCRATCH}/with-conflict.nmf" "${conflict}")
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
+    "${SCRATCH}/with-conflict.nmf" -o "${SCRATCH}/conflict.nms"
+    RESULT_VARIABLE result ERROR_VARIABLE error)
+if(NOT result EQUAL 2 OR NOT error MATCHES "cannot have an explicit data source")
+    message(FATAL_ERROR "Expected override/connection conflict: ${result} ${error}")
+endif()
+string(REPLACE "pin[0]: int = 8; " "" linked_default "${conflict}")
+file(WRITE "${SCRATCH}/linked-default.nmf" "${linked_default}")
+run_cli(compile --new "${SCRATCH}/linked-default.nmf" -o "${SCRATCH}/linked-default.nms")
+
 set(unsupported "${SCRATCH}/unsupported.nmf")
 file(WRITE "${unsupported}" [=[
 script WallWitness on none {

@@ -1313,6 +1313,69 @@ static void slots_only(parser_t *p, nmf_ast_items_t items, const char *what)
                     "%s only slots: in, out, pin, pout, local, setting and target", what);
 }
 
+/* A slot declaration, or just the value of a data slot in a with body. */
+static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool pulse, bool with_values)
+{
+    const char *word_text = lane == NMF_PORT_IN ? "in" : "out";
+    advance(p);
+    item->kind = NMF_ITEM_PORT;
+    item->as.port.lane = lane;
+    item->as.port.pulse = pulse;
+    if (with_values && take(p, '[')) {
+        item->as.port.override_index = selector(p, 0);
+        need(p, ']');
+    } else {
+        /* A quoted label may be empty; an identifier may not. */
+        bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item->as.port.name)
+                                                     : structural_name(p, &item->as.port.name);
+        if (have && has_nul(item->as.port.name.text))
+            fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
+    }
+    if (pulse) {
+        if (take(p, ':')) {
+            if (at_word(p, "pulse"))
+                fail(p, "A pulse port is written '%s NAME;' without a type", word_text);
+            else
+                fail(p, "A parameter is written 'p%s NAME: Type'; '%s' declares a pulse",
+                     word_text, word_text);
+            return false;
+        }
+    } else {
+        if (with_values ? take(p, ':') : need(p, ':'))
+            qualified_type(p, &item->as.port.type);
+        if (with_values ? need(p, '=') : take(p, '='))
+            item->as.port.value = selector(p, 0);
+    }
+    return need(p, ';');
+}
+
+static nmf_ast_items_t node_overrides(parser_t *p)
+{
+    struct {
+        nmf_ast_item_t **items;
+        size_t count, capacity;
+    } list = {0};
+    if (!need(p, '{'))
+        return (nmf_ast_items_t){0};
+    while (!p->failed && p->lex.kind != '}') {
+        nmf_port_kind_t lane;
+        bool pulse;
+        if (!slot_kind(p, &lane, &pulse) || pulse) {
+            fail(p, "with overrides only data slots: pin, pout, local, setting and target");
+            break;
+        }
+        size_t begin = p->lex.span.begin;
+        nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
+        if (!entry || !slot(p, entry, lane, false, true))
+            break;
+        entry->span = span_from(p, begin);
+        entry->origin = p->source;
+        PUSH(p, list, entry);
+    }
+    need(p, '}');
+    return (nmf_ast_items_t){list.items, list.count};
+}
+
 static nmf_ast_items_t items(parser_t *p, unsigned depth)
 {
     struct {
@@ -1462,7 +1525,10 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
             item.as.node.type = type_name(p);
             if (p->lex.kind == '(')
                 item.as.node.arguments = type_arguments(p, &item.as.node.has_arguments);
-            if (!take(p, ';')) {
+            if (word(p, "with")) {
+                item.as.node.with_values = true;
+                item.as.node.body = node_overrides(p);
+            } else if (!take(p, ';')) {
                 if (at_word(p, "exact")) {
                     fail(p, "A node body is written 'node name: Prototype { ... }'; 'exact' is "
                             "no longer written");
@@ -1480,33 +1546,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                     item.as.node.body.data[i]->as.port.given = true;
             }
         } else if (slot_kind(p, &lane, &pulse)) {
-            const char *word_text = lane == NMF_PORT_IN ? "in" : "out";
-            advance(p);
-            item.kind = NMF_ITEM_PORT;
-            item.as.port.lane = lane;
-            item.as.port.pulse = pulse;
-            /* A quoted port label may be empty; an identifier label may not. */
-            bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item.as.port.name)
-                                                         : structural_name(p, &item.as.port.name);
-            if (have && has_nul(item.as.port.name.text))
-                fail_at(p, item.as.port.name.span, "A port name cannot contain NUL");
-            if (pulse) {
-                if (!p->failed && p->lex.kind == ':') {
-                    advance(p);
-                    if (at_word(p, "pulse"))
-                        fail(p, "A pulse port is written '%s NAME;' without a type", word_text);
-                    else
-                        fail(p, "A parameter is written 'p%s NAME: Type'; '%s' declares a pulse",
-                             word_text, word_text);
-                    break;
-                }
-            } else {
-                need(p, ':');
-                qualified_type(p, &item.as.port.type);
-                if (take(p, '='))
-                    item.as.port.value = selector(p, 0);
-            }
-            need(p, ';');
+            if (!slot(p, &item, lane, pulse, false))
+                break;
         } else {
             /* Words the language reserves for declarations it does not have yet. */
             if (p->lex.kind == NMF_TOKEN_IDENTIFIER &&

@@ -401,6 +401,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     if (at < 0)
         return c->role_status;
     s->roles[at].type = type;
+    s->roles[at].overridden = v->as.port.overridden;
     const char *object_role = v->as.port.role.text.data;
     if (object_role) {
         if (!s->roles[owner].native_rtl || kind != NMF_ROLE_LOCAL ||
@@ -745,8 +746,10 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
             if (add_link(c, owner, a, b) < 0)
                 return c->role_status;
         } else {
-            nmf_status_t status = wire(c, owner, data_endpoint(s, owner, v->as.connect.from),
-                                       data_endpoint(s, owner, v->as.connect.to));
+            int to = data_endpoint(s, owner, v->as.connect.to);
+            if (to >= 0 && s->roles[to].overridden)
+                return fail(c, "a slot overridden by 'with' cannot have an explicit data source");
+            nmf_status_t status = wire(c, owner, data_endpoint(s, owner, v->as.connect.from), to);
             if (status != NMF_OK)
                 return status;
         }

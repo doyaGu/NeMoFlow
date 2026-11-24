@@ -272,7 +272,7 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            if (expr_uses(v->as.port.value, name))
+            if (expr_uses(v->as.port.override_index, name) || expr_uses(v->as.port.value, name))
                 return true;
             break;
         case NMF_ITEM_REG:
@@ -281,7 +281,8 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
                 return true;
             break;
         case NMF_ITEM_NODE:
-            if (arguments_use(v->as.node.arguments, name))
+            if (arguments_use(v->as.node.arguments, name) ||
+                (v->as.node.with_values && items_use(v->as.node.body, name)))
                 return true;
             break;
         case NMF_ITEM_HANDLER:
@@ -1107,6 +1108,81 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
     }
 }
 
+/* Find the actual slot once; the item index then identifies it regardless
+ * of whether the caller wrote a name or an ordinal within the lane. */
+static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t items,
+                            const nmf_ast_item_t *want)
+{
+    const nmf_ast_expr_t *index = want->as.port.override_index;
+    int64_t ordinal = -1;
+    if (index && (!nmf_static_int(nmf_static_eval(&e->st, env, index, 0), &ordinal) || ordinal < 0)) {
+        fail(e, index->span, "A slot override index must be a nonnegative static integer");
+        return items.count;
+    }
+    size_t found = items.count;
+    for (size_t i = 0, k = 0; i < items.count; i++) {
+        const nmf_ast_item_t *have = items.data[i];
+        if (have->kind != NMF_ITEM_PORT || have->as.port.pulse ||
+            have->as.port.lane != want->as.port.lane)
+            continue;
+        if (index ? k == (size_t)ordinal
+                  : nmf_text_equal(have->as.port.name.text, want->as.port.name.text)) {
+            if (found != items.count) {
+                fail(e, want->span, "Slot name '%s' is ambiguous in this lane; use an index",
+                     want->as.port.name.text.data);
+                return items.count;
+            }
+            found = i;
+        }
+        k++;
+    }
+    if (found == items.count)
+        fail(e, want->span, "No data slot in this lane matches the override");
+    return found;
+}
+
+static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t overrides,
+                            nmf_ast_items_t items)
+{
+    if (!overrides.count)
+        return;
+    bool *seen = nmf_static_alloc(&e->st, (items.count ? items.count : 1) * sizeof(*seen));
+    if (!seen)
+        return;
+    for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *want = overrides.data[i];
+        size_t at = override_slot(e, env, items, want);
+        if (at == items.count)
+            return;
+        const nmf_ast_item_t *have = items.data[at];
+        if (seen[at]) {
+            fail(e, want->span, "Slot '%s' is overridden twice", have->as.port.name.text.data);
+            return;
+        }
+        seen[at] = true;
+        if (want->as.port.type.name.text.data) {
+            const nmf_extern_type_t *type = named_type(e, want);
+            if (e->st.failed)
+                return;
+            if (!nmf_extern_types_same(want->as.port.type.name.text.data, type,
+                                       have->as.port.type.name.text.data, have->as.port.declared)) {
+                fail(e, want->as.port.type.name.span, "The override type differs from slot '%s'",
+                     have->as.port.name.text.data);
+                return;
+            }
+        }
+        nmf_ast_item_t *copy = clone(e, have);
+        if (!copy)
+            return;
+        copy->as.port.value = port_value(e, env, have, have->as.port.declared, want->as.port.value);
+        copy->as.port.given = true;
+        copy->as.port.overridden = true;
+        copy->origin = want->origin;
+        copy->span = want->span;
+        items.data[at] = copy;
+    }
+}
+
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
                         nmf_text_t prefix, unsigned depth, item_list_t *output)
 {
@@ -1145,6 +1221,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                                  &graph->as.graph.items)) {
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
+            else if (v->as.node.with_values)
+                override_values(e, env, v->as.node.body, graph->as.graph.items);
             keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
             append(e, output, graph);
@@ -1161,6 +1239,12 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                                "of that name", leaf.text.data);
         else
             fail(e, leaf.span, "'%s' is neither a block nor a native prototype", leaf.text.data);
+        return;
+    }
+    if (v->as.node.with_values) {
+        e->st.failed = true;
+        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, v->span,
+                            "with overrides on native nodes are not enabled yet");
         return;
     }
     if (v->as.node.arguments.count) {

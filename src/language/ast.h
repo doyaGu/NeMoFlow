@@ -320,10 +320,12 @@ struct nmf_ast_item {
             bool pulse;              /* Otherwise `type` names the data type. */
             nmf_ast_type_ref_t type; /* A synthesized port's has no qualifier. */
             nmf_ast_expr_t *value; /* Optional default or stored value. */
+            nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
              * replaces a default but not a value written for it. */
             bool given;
+            bool overridden; /* A with value excludes an explicit incoming data link. */
             nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
             /* Elaborated trees: the declared type `type` names; NULL for a
              * pulse, or when it names the host's. */
@@ -338,8 +340,8 @@ struct nmf_ast_item {
             nmf_ast_type_name_t type;
             nmf_ast_arguments_t arguments;
             bool has_arguments;
-            nmf_ast_items_t body; /* The exact structure, when given. */
-            bool exact;
+            nmf_ast_items_t body; /* The exact structure or the with overrides. */
+            bool exact, with_values;
             /* Interface of an extern block for host-independent pulse lookup.
              * Not the node's body and not printed. */
             const nmf_ast_items_t *declared_ports;

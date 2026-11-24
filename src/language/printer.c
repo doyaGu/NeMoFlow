@@ -471,8 +471,8 @@ static void function(out_t *b, const nmf_ast_function_t *f)
 
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
 {
-    static const char *const lanes[] = {"in ", "out ", "local ", "setting ", "target "};
-    static const char *const parameters[] = {"pin ", "pout "};
+    static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
+    static const char *const parameters[] = {"pin", "pout"};
     if (v->kind == NMF_ITEM_EXTERN_OBJECT || v->kind == NMF_ITEM_EXTERN_ARRAY) {
         external(b, v, depth);
         return;
@@ -565,7 +565,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         type_name(b, v->as.node.type);
         if (v->as.node.has_arguments)
             arguments(b, v->as.node.arguments);
-        if (v->as.node.exact) {
+        if (v->as.node.exact || v->as.node.with_values) {
+            if (v->as.node.with_values)
+                text(b, " with");
             items(b, v->as.node.body, depth + 1);
             return;
         }
@@ -607,8 +609,15 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
     case NMF_ITEM_PORT:
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
                                                                       : lanes[v->as.port.lane]);
-        name(b, v->as.port.name);
-        if (!v->as.port.pulse) {
+        if (v->as.port.override_index) {
+            text(b, "[");
+            expression(b, v->as.port.override_index);
+            text(b, "]");
+        } else {
+            text(b, " ");
+            name(b, v->as.port.name);
+        }
+        if (!v->as.port.pulse && v->as.port.type.name.text.data) {
             text(b, ": ");
             type_reference(b, v->as.port.type);
         }

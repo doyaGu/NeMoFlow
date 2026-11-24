@@ -96,7 +96,7 @@ bool nmf_ast_item_children(const nmf_ast_item_t *item, nmf_ast_items_t *out)
         return true;
     case NMF_ITEM_NODE:
         *out = item->as.node.body;
-        return item->as.node.exact;
+        return item->as.node.exact || item->as.node.with_values;
     default:
         return false;
     }
@@ -285,7 +285,8 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         nmf_ast_items_t children;
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            found = nmf_ast_search_expr(s, v->as.port.value);
+            found = nmf_ast_search_expr(s, v->as.port.override_index) ||
+                    nmf_ast_search_expr(s, v->as.port.value);
             break;
         case NMF_ITEM_REG:
         case NMF_ITEM_CONST:

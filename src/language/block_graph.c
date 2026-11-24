@@ -211,7 +211,7 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
         if (target != NMF_NO_BLOCK && !block_at(g, target)->info.external)
             add_edge(g, scope_at(g, body_around(g, g->scope))->block, target);
         skip_keys(g, v->as.node.arguments);
-        if (v->as.node.exact)
+        if (v->as.node.exact || v->as.node.with_values)
             nmf_ast_search_items(g->search, v->as.node.body); /* Its slots' values. */
     }
     return false;

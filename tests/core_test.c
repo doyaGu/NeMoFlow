@@ -87,6 +87,12 @@ static void parses_and_formats(void)
     rejects_syntax("script Plain on none { pin P: pulse; }", "declared with 'in' or 'out'");
     rejects_syntax("script Plain on none { node n: Nop(a.b: 1); }", "a name or a quoted name");
     rejects_syntax("extern block X { in A; reg r: int = 0; }", "declares only slots");
+    rejects_syntax("script S on none { node n: P with { in Start; } }",
+                   "with overrides only data slots");
+    rejects_syntax("script S on none { node n: P with { pin Count: int; } }",
+                   "Expected '='");
+    rejects_syntax("script S on none { node n: P with { pin Count = 2; } { pin Count: int; } }",
+                   "Expected a declaration");
     rejects_syntax("script S on none { in A; lifecycle(start: A); }", "names both start and stop");
     rejects_syntax("script S on none { in A; lifecycle(start: A, start: A, stop: A); }",
                    "Duplicate lifecycle field");
@@ -522,6 +528,39 @@ static void checks_event_pulses(void)
     nmf_program_destroy(program);
 }
 
+static void checks_slot_overrides(void)
+{
+#define TEMPLATE "block P(n: int) { pin Count: int = n; local First: int = 2; " \
+                 "setting Mask: int = 3; local Last: int = 4; } " \
+                 "script S on none { node p: P(n: 1) with { "
+    rejects(TEMPLATE "pin Count = 8; pin[0] = 9; } }", NMF_INVALID_SOURCE,
+            "Slot 'Count' is overridden twice");
+    rejects(TEMPLATE "setting[1] = 9; } }", NMF_INVALID_SOURCE,
+            "No data slot in this lane matches the override");
+    rejects(TEMPLATE "pin[-1] = 9; } }", NMF_INVALID_SOURCE,
+            "override index must be a nonnegative static integer");
+    rejects(TEMPLATE "local Last: float = 9; } }", NMF_INVALID_SOURCE,
+            "override type differs from slot 'Last'");
+    rejects("script S on none { node n: Nop with { pin[0] = 2; } }", NMF_UNSUPPORTED,
+            "with overrides on native nodes are not enabled yet");
+    rejects("block P { local Count: int = 1; }\n"
+            "@[guid: guid\"4E4D4601-00000042\", version: 1] block Closed { "
+            "node part: P with { local Count = saved_value(file_id: 2); } }",
+            NMF_INVALID_SOURCE, "it cannot name a saved object with saved_value(...)");
+    const char source[] = TEMPLATE "pin[0]: int = 8; local[1] = 9; setting Mask = 7; } }";
+#undef TEMPLATE
+    const nmf_source_t input = SOURCE("with.nmf", source);
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&input, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *expanded = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
+    REQUIRE(strstr(expanded, "pin Count: int = 8;"));
+    REQUIRE(strstr(expanded, "local First: int = 2;\n        setting Mask: int = 7;\n"
+                             "        local Last: int = 9;"));
+    nmf_free(expanded);
+    nmf_program_destroy(program);
+}
+
 static void expands_contextual_names(void)
 {
     const char text[] =
@@ -551,6 +590,7 @@ int main(int argc, char **argv)
         expands_imported_templates();
         behaves_beside_structure();
         checks_event_pulses();
+        checks_slot_overrides();
         checks_overlay_selectors();
         expands_contextual_names();
     }

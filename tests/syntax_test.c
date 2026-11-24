@@ -469,6 +469,24 @@ static void comments_on_rewritten_syntax(void)
     nmf_free(twice);
 }
 
+static void formats_slot_overrides(void)
+{
+    const char source[] = "script S on none { node x: Rule(count: 3) /* mode */ with {\n"
+                          "    pin[/* ordinal */(1 + 1)]: int = 7;\n"
+                          "    local \"Saved Value\" /* label */ = 8;\n"
+                          "} }";
+    char *out = NULL, *again = NULL;
+    size_t size = 0, second = 0;
+    REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &out, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "Rule(count: 3) /* mode */ with {"));
+    REQUIRE(strstr(out, "pin[ /* ordinal */ 1 + 1]: int = 7;"));
+    REQUIRE(strstr(out, "local \"Saved Value\" /* label */ = 8;"));
+    REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);
+    REQUIRE(size == second && !memcmp(out, again, size));
+    nmf_free(out);
+    nmf_free(again);
+}
+
 static void formats_attribute_groups(void)
 {
     const char source[] =
@@ -601,6 +619,7 @@ int main(int argc, char **argv)
         formats_comments();
         comments_on_rewritten_syntax();
         formats_attribute_groups();
+        formats_slot_overrides();
         contextual_names();
     } else if (!strcmp(argv[1], "owners"))
         script_owners();
