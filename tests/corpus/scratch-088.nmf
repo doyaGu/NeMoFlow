@@ -4,8 +4,9 @@ block Timer {
     in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);
-    on startup(lifecycle.start) { after report(2.5ms) { emit Done; } }
+    on startup(lifecycle.start) { after report(2.5ms); }
     on abort(Abort) { cancel report; }
+    timer report: time { emit Done; }
 }
 
 script TimerScript on none = Timer;

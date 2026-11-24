@@ -312,12 +312,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         case NMF_STMT_AFTER:
             text(b, "after ");
             raw(b, s->as.after.name);
-            text(b, "(");
-            expression(b, s->as.after.duration);
-            text(b, ")");
-            block(b, s->as.after.body, depth + 1);
-            text(b, "\n");
-            continue;
+            arguments(b, s->as.after.arguments);
+            break;
         case NMF_STMT_FOR:
             text(b, "for ");
             raw(b, s->as.loop.name);
@@ -513,6 +509,25 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         expression(b, v->as.handler.event);
         text(b, ")");
         block(b, v->as.handler.body, depth + 1);
+        text(b, "\n");
+        return;
+    case NMF_ITEM_TIMER:
+        text(b, "timer ");
+        raw(b, v->as.timer.name);
+        if (v->as.timer.parameter_count) {
+            text(b, "(");
+            for (size_t i = 0; i < v->as.timer.parameter_count; i++) {
+                if (i)
+                    text(b, ", ");
+                raw(b, v->as.timer.parameters[i].name);
+                text(b, ": ");
+                name(b, v->as.timer.parameters[i].type);
+            }
+            text(b, ")");
+        }
+        text(b, ": ");
+        raw(b, v->as.timer.clock);
+        block(b, v->as.timer.body, depth + 1);
         text(b, "\n");
         return;
     case NMF_ITEM_ORDER:

@@ -1,0 +1,37 @@
+# visit 1 0 Start
+# visit 2 0 Go
+arm beat
+arm first
+arm second
+fire beat
+emit Beat
+arm beat
+fire first
+emit First
+emit relay.in[0]
+arm second
+# visit 2 0 relay.out[0]
+emit Returned
+# visit 2 0
+# visit 3 0
+fire beat
+emit Beat
+arm beat
+fire second
+emit Second
+emit relay.in[0]
+arm first
+# visit 3 0 relay.out[0]
+emit Returned
+# visit 4 0
+fire beat
+emit Beat
+arm beat
+fire first
+emit First
+emit relay.in[0]
+arm second
+# visit 4 0 relay.out[0]
+emit Returned
+# visit 5 0 Stop
+# visit 6 0

@@ -4,6 +4,7 @@ script Clock on none {
  reg duration: time = 10ms;
  lifecycle(start: Start, stop: Stop);
  on observed(frame) { emit Tick; }
- on arm(Run) { after task(duration) { emit Done; } }
+ on arm(Run) { after task(duration); }
  on cancelled(Abort) { cancel task; }
+ timer task: time { emit Done; }
 }

@@ -10,7 +10,7 @@ add_compile_definitions(NMF_TEST_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
 add_executable(test_nmf_core core_test.c)
 target_link_libraries(test_nmf_core PRIVATE nmf::core)
 target_compile_features(test_nmf_core PRIVATE c_std_17)
-foreach(suite IN ITEMS syntax expansion types effects conflicts order batch)
+foreach(suite IN ITEMS syntax expansion types effects conflicts order timers batch)
     add_test(NAME nmf_core_${suite} COMMAND test_nmf_core ${suite})
 endforeach()
 

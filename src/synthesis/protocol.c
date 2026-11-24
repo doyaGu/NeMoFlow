@@ -862,7 +862,7 @@ static bool prepare(nmf_native_t *n)
     n->fsm.capacity = b->reaction_count + b->timer_count;
     TABLE(fsm.continuations, n->fsm.capacity);
     for (size_t i = 0; !arena->failed && i < b->timer_count; i++)
-        TABLE(timers[i].captures, b->timers[i].capture_count);
+        TABLE(timers[i].captures, b->timers[i].parameter_count);
 #undef TABLE
     if (arena->failed)
         return false;

@@ -45,8 +45,8 @@ static nmo_status_t conflict(nmf_report_t *r, const char *detail)
 /* Managed ledgers store canonical source, so the connection spelling is
  * part of the replay rules even when the saved graph is unchanged. */
 #define SOURCE_RULES ";anonymous-link-v1"
-/* An old mixed ledger may retain a guarded graph without rebuilding it. */
-#define TIMER_RULES SOURCE_RULES ";timer-phase-frame-gate-v1"
+/* A mixed ledger may retain a timer graph without rebuilding it. */
+#define TIMER_RULES SOURCE_RULES ";timer-phase-frame-gate-v1;declared-timer-v1"
 
 void nmf_rules_hash_v5(char out[65])
 {
@@ -122,12 +122,12 @@ void nmf_profile_hash(char out[65])
 }
 void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
-    if (protocol == NMF_NATIVE_TIMER_GATE_LEDGER) {
-        static const char timer_rules[] = "regions.v43/native-sync.timer-phase.v1" TIMER_RULES;
-        static const char timer_contract[] =
-            "regions.v43/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1+timer-gate-v1";
-        nmf_sha256(timer_rules, sizeof(timer_rules) - 1, rules);
-        nmf_sha256(timer_contract, sizeof(timer_contract) - 1, profile);
+    if (protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER) {
+        static const char rules_text[] = "regions.v44/native-sync.timer-slots.v1" TIMER_RULES;
+        static const char contract[] =
+            "regions.v44/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1+timer-slots-v1";
+        nmf_sha256(rules_text, sizeof(rules_text) - 1, rules);
+        nmf_sha256(contract, sizeof(contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_ORDER_LEDGER) {
         static const char order_rules[] = "regions.v42/native-sync.order.v1" TIMER_RULES;
         static const char order_contract[] =
@@ -420,7 +420,7 @@ nmo_status_t nmf_group_open(const char *path, bool check_exports, nmf_group_t *g
     const char *generation = str(m, "generation");
     char rules[65], profile[65];
     unsigned protocol = 0;
-    for (unsigned i = 1; i <= NMF_NATIVE_TIMER_GATE_LEDGER; ++i) {
+    for (unsigned i = 1; i <= NMF_NATIVE_TIMER_SLOTS_LEDGER; ++i) {
         if (!nmf_region_kind(i))
             continue;
         nmf_protocol_hashes(i, rules, profile);

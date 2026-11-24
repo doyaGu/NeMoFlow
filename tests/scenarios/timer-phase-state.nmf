@@ -8,14 +8,16 @@ script TimerPhase on none {
         state First {
             enter {
                 emit Entered;
-                after hop(frames(0)) { emit Stepped; emit relay.in[0]; goto Cycling; }
+                after hop(0);
             }
+            timer hop: frames { emit Stepped; emit relay.in[0]; goto Cycling; }
         }
         state Cycling {
             enter {
-                after again(frames(0)) { emit Fired; emit relay.in[0]; goto Cycling; }
+                after again(0);
             }
             on visit_again(relay.out[0]) { emit Revisited; }
+            timer again: frames { emit Fired; emit relay.in[0]; goto Cycling; }
         }
     }
 }

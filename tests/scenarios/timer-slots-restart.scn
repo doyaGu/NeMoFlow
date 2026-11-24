@@ -1,0 +1,34 @@
+visit 1 0 Start Slow
+expect emits
+# A shorter restart supersedes the old deadline and both arguments.
+visit 2 0 Fast
+expect emits
+visit 2 0
+expect emits
+visit 3 0
+expect emits Done
+expect reg saved 10
+visit 4 0 Slow
+expect emits
+# Failing the second argument must not overwrite the first saved argument,
+# the old registration's frame count or its eligibility.
+visit 5 0 Bad
+expect fault yes
+expect emits
+visit 6 0
+expect fault no
+expect emits
+visit 7 0
+expect emits Done
+expect reg saved 30
+visit 8 0 Slow
+expect emits
+visit 8 0 Now
+expect emits Done
+expect reg saved 0
+visit 9 0
+expect emits
+visit 10 0
+expect emits
+visit 11 0
+expect emits

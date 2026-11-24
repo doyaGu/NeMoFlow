@@ -253,8 +253,7 @@ struct nmf_ast_stmt {
         nmf_ast_expr_t *call;
         struct {
             nmf_ast_name_t name;
-            nmf_ast_expr_t *duration;
-            nmf_ast_block_t body;
+            nmf_ast_arguments_t arguments; /* Duration, then named parameters. */
         } after;
         nmf_ast_name_t target; /* CANCEL and GOTO. */
     } as;
@@ -307,7 +306,8 @@ typedef enum nmf_item_kind {
     /* Synthesized graphs only: the wave sound whose spectrum block counts
      * frames. A local names it with `role` to be bound to it. */
     NMF_ITEM_CLOCK_WAVE,
-    NMF_ITEM_ORDER         /* order a < b; */
+    NMF_ITEM_ORDER,        /* order a < b; */
+    NMF_ITEM_TIMER         /* timer name(params): clock { ... } */
 } nmf_item_kind_t;
 
 struct nmf_ast_item {
@@ -394,6 +394,12 @@ struct nmf_ast_item {
         struct {
             nmf_ast_qualified_name_t before, after;
         } order;
+        struct {
+            nmf_ast_name_t name, clock;
+            nmf_ast_column_t *parameters;
+            size_t parameter_count;
+            nmf_ast_block_t body;
+        } timer;
         struct {
             nmf_ast_name_t name;
             nmf_ast_expr_t *event;

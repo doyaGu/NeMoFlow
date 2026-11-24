@@ -403,7 +403,7 @@ set(instance [=[
 set(module "${HEAD}")
 string(REPLACE "BODY" "if (seen) { emit Done; }" HEAD "${module}")
 overlay(toggle.nmf "${first}${instance}${first_wires}")
-string(REPLACE "BODY" "after wait(frames(2)) { emit Done; }" HEAD "${module}")
+string(REPLACE "BODY }" "after wait(2); }\n    timer wait: frames { emit Done; }" HEAD "${module}")
 overlay(timed.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 toggle.nmf base.nms toggle.nms MATCHES "Phase 2A")
@@ -419,7 +419,7 @@ endif()
 run(0 check toggle-back.nmf toggle.nms)
 # A timer needs a later ledger, which the same region moves to.
 managed(0 timed.nmf toggle.nms timed.nms)
-ledger(timed.nms regions.v30 bridge=active)
+ledger(timed.nms regions.v44 bridge=active)
 managed(0 timed.nmf base.nms timed-fresh.nms --emit-patch timed.patch.json)
 run(0 apply-patch timed.patch.json base.nms -o timed-replayed.nms MATCHES "patch replay matched")
 same_file(timed-fresh.nms timed-replayed.nms)
@@ -473,13 +473,13 @@ ledger(ordered.nms regions.v42 bridge=active)
 run(0 apply-patch ordered.patch.json base.nms -o ordered-replayed.nms MATCHES "patch replay matched")
 same_file(ordered.nms ordered-replayed.nms)
 
-string(REPLACE "BODY" [=[after first(frames(0)) {
-        after second(frames(0)) { emit Done; }
-    }]=] HEAD "${module}")
+string(REPLACE "BODY }" [=[after first(0); }
+    timer first: frames { after second(0); }
+    timer second: frames { emit Done; }]=] HEAD "${module}")
 overlay(timer-gate.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 timer-gate.nmf base.nms timer-gate.nms --emit-patch timer-gate.patch.json)
-ledger(timer-gate.nms regions.v43 bridge=active)
+ledger(timer-gate.nms regions.v44 bridge=active)
 run(0 apply-patch timer-gate.patch.json base.nms -o timer-gate-replayed.nms MATCHES "patch replay matched")
 same_file(timer-gate.nms timer-gate-replayed.nms)
 

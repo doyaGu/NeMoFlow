@@ -424,14 +424,27 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
         s.op = NMF_STEP_EMIT;
         s.as.output = a->as.output;
         return add(d, s);
-    case NMF_ACTION_ARM:
+    case NMF_ACTION_ARM: {
+        const nmf_timer_slot_t *timer = &d->b->timers[a->as.arm.timer];
+        const nmf_value_t *duration = a->as.arm.duration;
         s.op = NMF_STEP_SCHEDULE;
         s.as.schedule.timer = a->as.arm.timer;
-        if (!a->as.arm.duration)
-            return add(d, s);
-        value = place(d, a->as.arm.duration);
-        s.as.schedule.duration = value;
-        return evaluate(d, a->as.arm.duration, value, add(d, s));
+        s.as.schedule.frames = a->as.arm.frames;
+        if (duration)
+            s.as.schedule.duration = timer->parameter_count
+                                         ? cell(new_cells(d, duration->type), duration->type)
+                                         : place(d, duration);
+        int arm = add(d, s);
+        for (size_t i = timer->parameter_count; i-- > 0;) {
+            const nmf_timer_argument_t *arg = &a->as.arm.arguments[i];
+            arm = into(d, arg->value, timer->staging + arg->offset, arm);
+        }
+        if (!duration)
+            return arm;
+        return timer->parameter_count
+                   ? into(d, duration, s.as.schedule.duration.index, arm)
+                   : evaluate(d, duration, s.as.schedule.duration, arm);
+    }
     case NMF_ACTION_CANCEL:
         s.op = NMF_STEP_CANCEL;
         s.as.cancel.timer = true;

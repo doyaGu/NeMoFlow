@@ -1,20 +1,20 @@
 [parse]
 status=0
-tree sha256=233df009ab1c6101d6f3ec5774c781d9ae7d7d9e47c809c0b827983e25da8df0 size=1324
+tree sha256=d3f420f33d88e6ea6bbb795b41efbc97d1aa2fb30dc06b38dc931176b583c9d4 size=1682
 [format]
 status=0
-text sha256=37ae7e7f775f5a73afa2c0d77274c8f559c151630372048eeaba3dcc02feaf48 size=753
+text sha256=9f88c7842b1541e072b43bd8a95ebc93ca751fa5e38723b7a8348df3d2938b22 size=798
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior LetShapes inputs=3 outputs=2 registers=3 handlers=1 statements=15
-expanded sha256=37ae7e7f775f5a73afa2c0d77274c8f559c151630372048eeaba3dcc02feaf48 size=753
+expanded sha256=9f88c7842b1541e072b43bd8a95ebc93ca751fa5e38723b7a8348df3d2938b22 size=798
 [run]
 behavior LetShapes visits=11 faults=0 pulses=4 trace sha256=b8be4b7b8ae080eb55ab665cbab324f61af209e2da94f8df8dde11310fd8308b size=528
 [lower]
-behavior LetShapes graph sha256=944b4dd3b22972e87565f941cda14bfb252805791016cab75fd811012498797a size=110070
+behavior LetShapes graph sha256=ac6a2006564e67610a89b512bb174347ee303cc31bb8e7784c39e553761fa51b size=113903
 [build]
-behavior LetShapes roles=1158 wires=334 objects=1158 calls sha256=2ab7203db26a870f0707997cc73be9b800a0fba2eaf2665559695216574dfd33 size=66399
+behavior LetShapes roles=1196 wires=344 objects=1196 calls sha256=48ac00d4ff9e81af764f132dc60fe5b34f6921c7da137a740fd96226a979616c size=68746
 [damage]
-cases=428 diagnostics sha256=2601ea8887175e54b9dc0dca7585cfb05a7d421773c5e9bc2421907de1df124a size=40134
+cases=474 diagnostics sha256=3f63dbfe91641e9c60f465d784a322110c1f1bde60bee2aabc1fe41c5327e78c size=44584

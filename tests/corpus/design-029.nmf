@@ -10,13 +10,15 @@ block StateDemo {
         state Listening {
             enter { stage = 1; }
             on arm(Work) {
-                after timed(3ms) { stage = 9; emit Done; }
-                after ticked(frames(1)) { stage = 8; emit Done; }
+                after timed(3ms);
+                after ticked(1);
             }
             on advance(Next) { goto Away; }
             on pair(all(Work, Mark)) { stage = 2; emit Joined; }
             on heard(message("Custom Ping")) { stage = 3; emit Heard; }
             exit { cancel timed; cancel ticked; stage = 4; }
+            timer timed: time { stage = 9; emit Done; }
+            timer ticked: frames { stage = 8; emit Done; }
         }
         state Away {
             enter { stage = 5; }

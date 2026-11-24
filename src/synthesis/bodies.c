@@ -173,10 +173,15 @@ void nmf_native_cells(nmf_native_t *n)
     }
     for (size_t i = 0; i < b->reaction_count; i++)
         use(n, &steps->samples[i].value);
-    /* A timer reads the locals of its callback when it is registered. */
-    for (size_t i = 0; i < b->timer_count; i++)
-        for (size_t k = 0; k < b->timers[i].capture_count; k++)
-            n->cell_readers[b->timers[i].captures[k]]++;
+    for (size_t i = 0; i < b->timer_count; i++) {
+        const nmf_timer_slot_t *timer = &b->timers[i];
+        for (size_t k = 0; k < timer->parameter_count; k++) {
+            const nmf_timer_parameter_t *p = &timer->parameters[k];
+            use(n, &(nmf_operand_t){.kind = NMF_OPERAND_CELL, .type = p->type,
+                                    .index = timer->staging + p->offset});
+            n->cell_types[timer->bindings + p->offset] = p->type;
+        }
+    }
 }
 
 const char *nmf_native_cell(nmf_native_t *n, unsigned index)
@@ -375,7 +380,7 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
     case NMF_STEP_SCHEDULE: {
         unsigned timer = s->as.schedule.timer;
         bool timed = s->as.schedule.duration.kind != NMF_OPERAND_NONE;
-        return nmf_native_arm(n, timer,
+        return nmf_native_arm(n, timer, s->as.schedule.frames,
                                timed ? nmf_native_operand(n, &s->as.schedule.duration) : NULL,
                                at(r, s->next), timed ? fault(r) : (nmf_pin_t){0});
     }

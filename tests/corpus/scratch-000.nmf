@@ -3,11 +3,12 @@ block TimedDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
     reg score: int = 1;
-    
+
     on tick(frame) { score = 2; }
-    on arm(Work) { after due(frames(2)) { score = 9; emit Done; } }
+    on arm(Work) { after due(2); }
     on cancel_it(Abort) { cancel due; }
-    
+
+    timer due: frames { score = 9; emit Done; }
 }
 overlay AddBridge on script("Script") {
     ref delay: node<Nop> = path("Source");

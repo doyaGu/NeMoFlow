@@ -13,12 +13,13 @@ block StateDemo {
         }
         state Busy {
             enter {
-                after cooldown(2ms) {
-                    emit Done;
-                    goto Idle;
-                }
+                after cooldown(2ms);
             }
             exit { cancel cooldown; }
+            timer cooldown: time {
+                emit Done;
+                goto Idle;
+            }
         }
     }
 }

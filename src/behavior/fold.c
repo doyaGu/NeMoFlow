@@ -239,8 +239,7 @@ static void round(fold_t *f)
         }
     }
 
-    /* What is read now, after the substitutions. A timer keeps the locals its
-     * callback uses from the moment it is registered. */
+    /* Schedule reads the staged arguments once all evaluations succeed. */
     memset(f->read, 0, (steps->cell_count + 3) * sizeof(*f->read));
     for (size_t i = 0; i < steps->count; i++)
         if (f->reachable[i])
@@ -249,8 +248,8 @@ static void round(fold_t *f)
     for (size_t i = 0; i < b->reaction_count; i++)
         note_read(f, &steps->samples[i].value);
     for (size_t i = 0; i < b->timer_count; i++)
-        for (size_t k = 0; k < b->timers[i].capture_count; k++)
-            f->read[b->timers[i].captures[k]] = true;
+        for (unsigned k = 0; k < b->timers[i].parameter_words; k++)
+            f->read[b->timers[i].staging + k] = true;
     for (size_t i = 0; i < steps->count; i++) {
         const nmf_step_t *s = &steps->items[i];
         unsigned first, count;

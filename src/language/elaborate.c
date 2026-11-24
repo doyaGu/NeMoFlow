@@ -255,7 +255,7 @@ static bool block_uses(nmf_ast_block_t block, nmf_text_t name)
                 return true;
             break;
         case NMF_STMT_AFTER:
-            if (expr_uses(s->as.after.duration, name) || block_uses(s->as.after.body, name))
+            if (arguments_use(s->as.after.arguments, name))
                 return true;
             break;
         case NMF_STMT_CANCEL:
@@ -287,6 +287,10 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
             break;
         case NMF_ITEM_HANDLER:
             if (expr_uses(v->as.handler.event, name) || block_uses(v->as.handler.body, name))
+                return true;
+            break;
+        case NMF_ITEM_TIMER:
+            if (block_uses(v->as.timer.body, name))
                 return true;
             break;
         case NMF_ITEM_FSM:
@@ -781,9 +785,6 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
     }
     case NMF_STMT_FOR:
         out->as.loop.body = rewrite(e, env, syms, s->as.loop.body, to);
-        break;
-    case NMF_STMT_AFTER:
-        out->as.after.body = rewrite(e, env, syms, s->as.after.body, to);
         break;
     case NMF_STMT_UPDATE:
         out->as.update = rewrite(e, env, syms, s->as.update, to);
@@ -1535,7 +1536,9 @@ static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, 
     if (v->kind == NMF_ITEM_HANDLER) {
         o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
         o->as.handler.body = rewrite(e, env, syms, v->as.handler.body, NULL);
-    } else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
+    } else if (v->kind == NMF_ITEM_TIMER)
+        o->as.timer.body = rewrite(e, env, syms, v->as.timer.body, NULL);
+    else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
         o->as.body = rewrite(e, env, syms, v->as.body, NULL);
     else if ((v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) &&
              nmf_ast_item_children(v, &children)) {
@@ -1602,7 +1605,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
-        if (!name && behavior && (v->kind == NMF_ITEM_LIFECYCLE || v->kind == NMF_ITEM_ORDER))
+        if (!name && behavior && (v->kind == NMF_ITEM_LIFECYCLE || v->kind == NMF_ITEM_ORDER ||
+                                  v->kind == NMF_ITEM_TIMER))
             continue;
         if (!name) {
             fail(e, v->span, "enter and exit belong inside a state");
@@ -1633,7 +1637,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if (v->kind == NMF_ITEM_CONST)
                 nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
                                  v->as.variable.name.span);
-            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM)
+            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_TIMER)
                 append(e, output, behavior_item(e, env, &syms, v));
             else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
                 append(e, output, v);

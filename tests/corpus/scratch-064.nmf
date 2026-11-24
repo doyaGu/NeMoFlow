@@ -6,9 +6,10 @@ block TimeTimer(Lag: time = 1.5ms) {
     lifecycle(start: Start, stop: Stop);
 
     on startup(lifecycle.start) {
-        after report(Lag) { emit Done; }
+        after report(Lag);
     }
     on abort(Abort) { cancel report; }
+    timer report: time { emit Done; }
 }
 
 overlay AddBridge on script("Script") {

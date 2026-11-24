@@ -5,25 +5,27 @@ script MachineShapes on none {
     fsm Mode(initial: One) {
         state One {
             enter {
-                after hop(frames(1)) {
-                    if armed {
-                        if limit > 10ms { goto Two; }
-                    } else {
-                        armed = true;
-                        goto One;
-                    }
-                    emit B;
-                }
+                after hop(1);
             }
             exit { let last = n; if last == 0 { n = 2; } }
             on go(Go) { emit A; }
+            timer hop: frames {
+                if armed {
+                    if limit > 10ms { goto Two; }
+                } else {
+                    armed = true;
+                    goto One;
+                }
+                emit B;
+            }
         }
         state Two {
             enter {
                 n = 1;
-                after back(limit - 5ms) { goto One; }
+                after back(limit - 5ms);
             }
             on tick(frame) { emit B; }
+            timer back: time { goto One; }
         }
     }
 }

@@ -117,10 +117,19 @@ static bool array_access(nmf_interpreter_t *in, const nmf_action_t *a)
 static bool arm(nmf_interpreter_t *in, const nmf_action_t *a)
 {
     int32_t duration[3] = {0};
-    if (in->b->timers[a->as.arm.timer].clock != NMF_CLOCK_FRAMES &&
-        !evaluate(in, a->as.arm.duration, duration))
+    const nmf_timer_slot_t *timer = &in->b->timers[a->as.arm.timer];
+    if (a->as.arm.duration && !evaluate(in, a->as.arm.duration, duration))
         return false;
-    return nmf_runtime_schedule(in, a->as.arm.timer, duration[0]);
+    for (size_t i = 0; i < timer->parameter_count; i++) {
+        const nmf_timer_argument_t *arg = &a->as.arm.arguments[i];
+        int32_t words[3];
+        if (!evaluate(in, arg->value, words))
+            return false;
+        memcpy(in->cells + timer->staging + arg->offset, words,
+               nmf_type_width(arg->value->type) * sizeof(*words));
+    }
+    return nmf_runtime_schedule(in, a->as.arm.timer,
+                                a->as.arm.duration ? duration[0] : a->as.arm.frames);
 }
 
 static bool call(nmf_interpreter_t *in, const nmf_action_t *a)

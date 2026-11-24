@@ -215,9 +215,9 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
     if (b->dispatch.explicit_order && protocol < NMF_NATIVE_ORDER_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: order requires the native dispatch order ledger");
-    if (b->uses.timer_rearm && protocol < NMF_NATIVE_TIMER_GATE_LEDGER)
+    if (b->timer_count && protocol < NMF_NATIVE_TIMER_SLOTS_LEDGER)
         return nmf_core_error(report, NMF_UNSUPPORTED,
-                              "E_FLOW_CAPABILITY: timer-phase registrations require the native frame gate ledger");
+                              "E_FLOW_CAPABILITY: timer declarations require the native timer slot ledger");
     if (needs.integer_equality && !agree(prototypes, why, "Switch On Parameter", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: behavior.native-int-equality.v1 requires exact "
@@ -241,9 +241,6 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         if (bound != NMF_OK)
             return bound;
     }
-    if (b->timer_count && protocol < NMF_NATIVE_QUEUED_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: zero-frame timers require the queued timer ledger");
     if (needs.frame && (protocol < NMF_NATIVE_FRAME_LEDGER ||
                         !agree(prototypes, why, "Get Sound Spectrum", "Switch On Parameter", NULL)))
         return nmf_core_error(report, NMF_UNSUPPORTED,

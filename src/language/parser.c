@@ -1046,9 +1046,11 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.kind = NMF_STMT_AFTER;
         identifier(p, &s.as.after.name);
         need(p, '(');
-        s.as.after.duration = selector(p, 0);
+        s.as.after.arguments = arguments(p, 0);
         need(p, ')');
-        s.as.after.body = block(p, depth + 1);
+        if (p->lex.kind == '{')
+            fail(p, "Declare the callback with 'timer'; an 'after' registration ends with ';'");
+        need(p, ';');
     } else if (at_word(p, "goto") || at_word(p, "cancel")) {
         s.kind = at_word(p, "goto") ? NMF_STMT_GOTO : NMF_STMT_CANCEL;
         advance(p);
@@ -1475,6 +1477,30 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 break;
             }
             lifecycle_fields(p, &item);
+        } else if (word(p, "timer")) {
+            item.kind = NMF_ITEM_TIMER;
+            identifier(p, &item.as.timer.name);
+            if (take(p, '(')) {
+                struct {
+                    nmf_ast_column_t *items;
+                    size_t count, capacity;
+                } list = {0};
+                while (!p->failed && p->lex.kind != ')') {
+                    nmf_ast_column_t parameter = {0};
+                    identifier(p, &parameter.name);
+                    need(p, ':');
+                    single_type(p, &parameter.type);
+                    PUSH(p, list, parameter);
+                    if (!take(p, ','))
+                        break;
+                }
+                need(p, ')');
+                item.as.timer.parameters = list.items;
+                item.as.timer.parameter_count = list.count;
+            }
+            need(p, ':');
+            identifier(p, &item.as.timer.clock);
+            item.as.timer.body = block(p, 0);
         } else if (word(p, "order")) {
             item.kind = NMF_ITEM_ORDER;
             item.as.order.before = dispatch_name(p);

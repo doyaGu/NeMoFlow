@@ -18,7 +18,9 @@ script S on none {
   emit "quoted";
   emit out;
   call shake(target: self, "Translate Vector": vec3(0.0, -0.1, 0.0));
-  after t(frames(2)) { emit B; }
-  after u(wall(1.5s)) { }
+  after t(2);
+  after u(1.5s);
  }
+ timer t: frames { emit B; }
+ timer u: wall { }
 }

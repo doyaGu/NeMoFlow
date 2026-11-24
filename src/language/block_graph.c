@@ -201,7 +201,7 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
         note(g, (offence_t){.what = DECLARES, .word = word, .span = v->span});
     g->runtime = v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER ||
                  v->kind == NMF_ITEM_EXIT || v->kind == NMF_ITEM_REG ||
-                 v->kind == NMF_ITEM_REPLACE;
+                 v->kind == NMF_ITEM_REPLACE || v->kind == NMF_ITEM_TIMER;
     if (v->kind == NMF_ITEM_CONNECT) {
         /* The ends of a connection are structural names of the graph. */
         skip(g, v->as.connect.from);
@@ -214,6 +214,13 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
         if (v->as.node.exact || v->as.node.with_values)
             nmf_ast_search_items(g->search, v->as.node.body); /* Its slots' values. */
     }
+    return false;
+}
+
+static bool scan_statement(const nmf_ast_stmt_t *s, void *user)
+{
+    if (s->kind == NMF_STMT_AFTER)
+        skip_keys(user, s->as.after.arguments);
     return false;
 }
 
@@ -404,6 +411,7 @@ bool nmf_block_graph_check(nmf_static_t *st, const nmf_sources_t *sources,
     if (!blocks->count)
         return true;
     nmf_ast_search_t search = {.item = scan_item,
+                               .statement = scan_statement,
                                .expression = scan_expression,
                                .scope = open_statements,
                                .local = bring_in,

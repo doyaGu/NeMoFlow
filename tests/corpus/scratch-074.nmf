@@ -20,7 +20,7 @@ block TrapPlatform(platform: Entity3D) {
     }
 
     on cleanup(lifecycle.stop) {
-        
+
     }
 
     fsm Trap(initial: Idle) {
@@ -39,20 +39,21 @@ block TrapPlatform(platform: Entity3D) {
             enter {
                 call shake(target: platform, "Translate Vector": vec3(0.0, -0.1, 0.0));
                 let saved_position = origin_pos;
-                after restore(frames(1)) {
-                    
-                    goto Idle;
-                }
+                after restore(1);
+            }
+            timer restore: frames {
+                goto Idle;
             }
         }
 
         state Falling {
             enter {
-                after finish(ShakeTime) {
-                    hits = 0;
-                    emit Dropped;
-                    goto Idle;
-                }
+                after finish(ShakeTime);
+            }
+            timer finish: time {
+                hits = 0;
+                emit Dropped;
+                goto Idle;
             }
         }
     }

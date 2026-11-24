@@ -2,6 +2,8 @@ script Carry on none {
     in Start; in Stop; in Above; in Below;
     out Over; out Under;
     lifecycle(start: Start, stop: Stop);
-    on above(Above) { after over(0.25000005960464478ms) { emit Over; } }
-    on below(Below) { after under(0.24999982118606567ms) { emit Under; } }
+    on above(Above) { after over(0.25000005960464478ms); }
+    on below(Below) { after under(0.24999982118606567ms); }
+    timer over: time { emit Over; }
+    timer under: time { emit Under; }
 }

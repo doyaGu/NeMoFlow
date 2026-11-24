@@ -2,9 +2,11 @@ script Clock on none {
  in Start; in Stop; in Run; in Abort;
  out Tick; out Done;
  lifecycle(start: Start, stop: Stop);
- on arm(Run) { 
-   after first(2ms) { emit Tick; cancel second; }
-   after second(2ms) { emit Done; }
+ on arm(Run) {
+   after first(2ms);
+   after second(2ms);
  }
  on abort(Abort) { cancel first; cancel second; }
+ timer first: time { emit Tick; cancel second; }
+ timer second: time { emit Done; }
 }

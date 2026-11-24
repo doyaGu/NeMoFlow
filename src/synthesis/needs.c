@@ -66,15 +66,15 @@ nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
         pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
     if (timed)
         *timed = pumped;
-    return b->uses.timer_rearm        ? NMF_NATIVE_TIMER_GATE_LEDGER
+    return b->timer_count             ? NMF_NATIVE_TIMER_SLOTS_LEDGER
            : b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
-           : b->uses.any             ? NMF_NATIVE_ANY_LEDGER
-           : b->uses.edges         ? NMF_NATIVE_EDGE_LEDGER
-           : b->machine_count      ? NMF_NATIVE_FSM_LEDGER
-           : b->uses.subscriptions ? NMF_NATIVE_RECEPTION_LEDGER
-           : b->uses.time          ? NMF_NATIVE_TIME_LEDGER
-           : pumped                ? NMF_NATIVE_FRAME_LEDGER
-                                   : NMF_NATIVE_RTL_LEDGER;
+           : b->uses.any              ? NMF_NATIVE_ANY_LEDGER
+           : b->uses.edges            ? NMF_NATIVE_EDGE_LEDGER
+           : b->machine_count         ? NMF_NATIVE_FSM_LEDGER
+           : b->uses.subscriptions    ? NMF_NATIVE_RECEPTION_LEDGER
+           : b->uses.time             ? NMF_NATIVE_TIME_LEDGER
+           : pumped                   ? NMF_NATIVE_FRAME_LEDGER
+                                      : NMF_NATIVE_RTL_LEDGER;
 }
 
 nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
@@ -121,9 +121,10 @@ nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
         const nmf_timer_slot_t *timer = &b->timers[i];
         out->supported = out->supported && timer->clock != NMF_CLOCK_WALL;
         out->activity_time |= timer->clock == NMF_CLOCK_ACTIVITY;
-        out->frame_counter |= timer->frames > 0;
-        out->frame |= timer->clock == NMF_CLOCK_ACTIVITY ||
-                      (timer->clock == NMF_CLOCK_FRAMES && timer->frames > 0);
+        for (size_t k = 0; k < timer->parameter_count; k++)
+            out->supported = out->supported && timer->parameters[k].type != NMF_TYPE_VEC3;
+        out->frame_counter |= timer->counts_frames;
+        out->frame |= timer->clock == NMF_CLOCK_ACTIVITY || timer->counts_frames;
     }
     return ok ? NMF_OK : NMF_OUT_OF_MEMORY;
 }

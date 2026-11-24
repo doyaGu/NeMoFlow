@@ -5,6 +5,7 @@ script ActiveDelay on none {
     in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);
-    on arm(Run) { after task(10ms) { emit Done; } }
+    on arm(Run) { after task(10ms); }
     on abort(Abort) { cancel task; }
+    timer task: time { emit Done; }
 }

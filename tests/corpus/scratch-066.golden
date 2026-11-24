@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=27d0c6cac8e4a302970de1e87b6b0f143b3cd24143232f181f1ad742c9f05234 size=3691
+tree sha256=301221733a914428c9850cb7de7fa442686f61ed7300458613cf7a07b3f55966 size=3807
 [format]
 status=0
-text sha256=e3d4d230040ab8d3e39327263eb8b608d9fe350b4679d911da5055038a7829bd size=1974
+text sha256=45dcba80c17a67f61fccaf8750b2fb9c2b2b5303ca06c755151fad7e8bea2eb8 size=2005
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior worker inputs=2 outputs=1 registers=2 handlers=3 statements=16
-expanded sha256=cb3d6d2f5499c9c8a366ac9608d64a295ea22ac1c90cb9df5c3f61a327c599e8 size=2305
+expanded sha256=ba15b45c42d7870e50aca44ff762552276671aa6b6119b178144bb155cefd00d size=2352
 [run]
 behavior worker visits=10 faults=0 pulses=0 trace sha256=e92d8a4624d892974e7eb77285ef70059ef69ce063d678f7648617786e7c58b3 size=949
 [lower]
@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
 [damage]
-cases=496 diagnostics sha256=9b8d91dab843ae35417cddbba2affb7b6d284ae1781029950570aaeb9df7f433 size=47016
+cases=504 diagnostics sha256=fb7b25a7c124420c40bf48be9950bac82353e6a9917ecd917c9de734798150a4 size=47887

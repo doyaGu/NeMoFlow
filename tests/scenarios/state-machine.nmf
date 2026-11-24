@@ -6,16 +6,18 @@ script StateWitness on none {
  on stopped(lifecycle.stop) { if left { emit Stopped; } }
  fsm Mode(initial: Idle) {
    state Idle {
-     enter { emit EnterIdle; after timeout(frames(1)) { emit Due; } }
+     enter { emit EnterIdle; after timeout(1); }
      exit { left = true; }
      on moved(Move) { goto Busy; }
      on heard(message(" FSM Ping ")) { emit Heard; }
      on joined(all(One,Two)) { emit Joined; }
+     timer timeout: frames { emit Due; }
    }
    state Busy {
      enter { if left { emit EnterBusy; }
-             after finish(frames(0)) { emit ReturnIdle; goto Idle; } }
+             after finish(0); }
      on busy(Two) { emit BusyInput; }
+     timer finish: frames { emit ReturnIdle; goto Idle; }
    }
  }
 }

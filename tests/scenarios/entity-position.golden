@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=9f815f5b5ac61dc7ea42a301e7dd77bd599ad880fc670ffe8cc690284860ff6e size=1359
+tree sha256=d641b94db48bdbd0fff77a1faa5c35164d3a8eedd9438147924a93c179827dd4 size=1507
 [format]
 status=0
-text sha256=65837af28c5c041cc9cc09168c27f329ac264b0b6649a6b780f551454f969bd2 size=647
+text sha256=8ce563747245b92ba83f5541cfe0019750d8f0523e289816545e259e19caa9c4 size=684
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior Shaker inputs=3 outputs=1 registers=1 handlers=2 statements=7
-expanded sha256=305bf24579ca1f5391ae3049568e08e1067e68c9ad52253fb4f09b5e371eb372 size=651
+expanded sha256=e10e47dea22246fb1fa95d611a5845eb400da26b9111e1bfad8549e35055c5bf size=688
 [run]
 behavior Shaker visits=11 faults=0 pulses=0 trace sha256=81edf4d82776bbf9caf667c35145b845d315da421d4ce4afd5abd6fb4283f1c7 size=587
 [lower]
@@ -17,4 +17,4 @@ behavior Shaker has no native graph
 [build]
 behavior Shaker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
 [damage]
-cases=358 diagnostics sha256=f01dc38fc24f3a4cb0bbfdb96d3e262c2ae662cfe97e4bbc0270e2ebb801e551 size=33336
+cases=390 diagnostics sha256=015dc2f12daa99b908e13c91af8f6b3150fd2ba15afe7f4fbe5269ed31eb3e1d size=36315

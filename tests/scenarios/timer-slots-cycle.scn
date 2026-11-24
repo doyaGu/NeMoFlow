@@ -1,0 +1,21 @@
+visit 1 0 Start
+expect emits
+# first replaces second even though second was already selected for this batch.
+visit 2 0 Go
+expect emits Beat First relay.in[0]
+visit 2 0 relay.out[0]
+expect emits Returned
+visit 2 0
+expect emits
+visit 3 0
+expect emits Beat Second relay.in[0]
+visit 3 0 relay.out[0]
+expect emits Returned
+visit 4 0
+expect emits Beat First relay.in[0]
+visit 4 0 relay.out[0]
+expect emits Returned
+visit 5 0 Stop
+expect emits
+visit 6 0
+expect emits

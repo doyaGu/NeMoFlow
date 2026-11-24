@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=c39a04e21b6bce8347af4d4b6726950c99c04824e31ce2dbb8679d825920d336 size=2496
+tree sha256=3b6f13a9b7174d109b02aaaab13d30ba64a8f3b9781e7464146d5a2463c48d6d size=2576
 [format]
 status=0
-text sha256=0fc5a5f4cdfc481fa12e7f7c22fdac8e05cf001b38c5a6865207d2b3a9f74b83 size=1183
+text sha256=71b2e5e1c7beb53cac783604e94328e1cdf4937d8cf49f849981a7eb9603a8c1 size=1197
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A behavior with a state machine needs 'lifecycle(start: ..., stop: ...);'
 [damage]
-cases=446 diagnostics sha256=bc54d2a4dc8983c01de25cceae7d195fbc7a9739d798b961bf6ee7cfa2c37041 size=42576
+cases=460 diagnostics sha256=b78b70daef9c9a846428db547b79c4b548a8b5d19764839598a94363ec252c77 size=43869

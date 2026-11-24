@@ -163,9 +163,10 @@ bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
     }
     if (in->generation == UINT64_MAX)
         return false;
-    for (size_t i = 0; i < timer->capture_count; i++)
-        next.captures[i] = in->cells[timer->captures[i]];
-    next.remaining = timer->frames;
+    if (timer->parameter_words)
+        memcpy(next.captures, in->cells + timer->staging,
+               timer->parameter_words * sizeof(*next.captures));
+    next.remaining = timer->clock == NMF_CLOCK_FRAMES ? word : 0;
     next.deferred = in->dispatching_timers;
     next.generation = ++in->generation;
     in->timers[index] = next;
@@ -470,8 +471,9 @@ static void callbacks(nmf_interpreter_t *in)
         if (!selected[i] || selected[i] != in->timers[i].generation)
             continue;
         in->timers[i].generation = 0;
-        for (size_t j = 0; j < timer->capture_count; j++)
-            in->cells[timer->captures[j]] = in->timers[i].captures[j];
+        if (timer->parameter_words)
+            memcpy(in->cells + timer->bindings, in->timers[i].captures,
+                   timer->parameter_words * sizeof(*in->cells));
         note(in, "fire %s", timer->name.data);
         react(in, timer->owner, true, i);
     }
@@ -671,7 +673,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     bool ok = in->registers && in->cells && in->timers && in->reactions && in->scopes &&
               in->current && in->update && b->machine_count <= 64;
     for (size_t i = 0; ok && i < b->timer_count; i++)
-        ok = (in->timers[i].captures = zeroed(b->timers[i].capture_count, sizeof(int32_t))) != NULL;
+        ok = (in->timers[i].captures = zeroed(b->timers[i].parameter_words, sizeof(int32_t))) != NULL;
     if (!ok) {
         nmf_interpreter_destroy(in);
         return b->machine_count > 64 ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;

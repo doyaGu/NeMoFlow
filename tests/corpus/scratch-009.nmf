@@ -1,1 +1,3 @@
-script Clock on none { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  reg duration:time = 10ms;  on observed(frame) { emit Tick; }  on arm(Run) { let deadline = duration; duration = duration - 11ms;    after task(deadline) { emit Done; } }  on cancelled(Abort) { cancel task; } }
+script Clock on none { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  reg duration:time = 10ms;  on observed(frame) { emit Tick; }  on arm(Run) { let deadline = duration; duration = duration - 11ms;    after task(deadline); }  on cancelled(Abort) { cancel task; }
+    timer task: time { emit Done; }
+}

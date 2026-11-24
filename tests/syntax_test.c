@@ -183,9 +183,10 @@ static void searches(void)
         " graph inner {\n"
         "  in Go;\n  out Done;\n  reg m: int = 0;\n"
         "  on go(Go) {\n"
-        "   case (m) {\n    1: { if (m == 2) { after late(250ms) { emit Done; } } }\n"
+        "   case (m) {\n    1: { if (m == 2) { after late(250ms); } }\n"
         "    default: { m = 3; }\n   }\n"
         "  }\n"
+        "  timer late: time { emit Done; }\n"
         " }\n"
         " on go(Go) { n = n + 1; }\n"
         "}\n");
@@ -203,7 +204,7 @@ static void searches(void)
     REQUIRE(!nmf_ast_search_items(&literal, outer) && seen == 1);
     REQUIRE(!nmf_ast_search_items(&emit, outer));
     nmf_ast_items_t children;
-    REQUIRE(nmf_ast_item_children(items.data[3], &children) && children.count == 4);
+    REQUIRE(nmf_ast_item_children(items.data[3], &children) && children.count == 5);
     REQUIRE(!nmf_ast_item_children(items.data[4], &children));
     nmf_ast_destroy(tree);
 }

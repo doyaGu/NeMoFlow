@@ -20,8 +20,9 @@ typedef struct nmf_timer_storage {
     const char *deferred; /* Registered in the timer phase of the current frame. */
     const char *ready;    /* Counted down or run out; unused for a timer of zero frames. */
     const char *first;    /* A frame timer has not counted a frame yet. */
+    const char *count;    /* Counter input: the requested positive frame count minus one. */
     const char *deadline_high, *deadline_low, *elapsed_high, *elapsed_low;
-    const char **captures; /* Beside the model's list: what the callback's locals held. */
+    const char **captures; /* One saved value per callback parameter. */
 } nmf_timer_storage_t;
 
 /* A scope is the module (0) or a state (its index plus one). */
@@ -144,7 +145,8 @@ nmf_pin_t nmf_native_clear_join(nmf_native_t *, unsigned reaction, nmf_pin_t nex
 void nmf_native_timer_storage(nmf_native_t *);
 /* Register a timer; `duration` is the local holding it, or NULL for a frame
  * count. A duration the graph cannot keep goes to `fail`. */
-nmf_pin_t nmf_native_arm(nmf_native_t *, unsigned timer, const char *duration, nmf_pin_t next,
+nmf_pin_t nmf_native_arm(nmf_native_t *, unsigned timer, int32_t frames, const char *duration,
+                         nmf_pin_t next,
                            nmf_pin_t fail);
 /* Drop a timer's registration. */
 nmf_pin_t nmf_native_disarm(nmf_native_t *, unsigned timer, nmf_pin_t next);

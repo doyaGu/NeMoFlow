@@ -4,8 +4,8 @@ script DispatchPlan on none {
     out Both; out Either; out Heard; out Tick; out Edge; out First; out Second;
     lifecycle(start: Start, stop: Stop);
     reg changed: bool = false;
-    on handle_b(B) { emit ModuleB; after first(frames(0)) { emit First; } }
-    on handle_a(A) { emit ModuleA; after second(frames(0)) { emit Second; } changed = true; }
+    on handle_b(B) { emit ModuleB; after first(0); }
+    on handle_a(A) { emit ModuleA; after second(0); changed = true; }
     on all_inputs(all(A, B)) { emit Both; }
     on either_input(any(A, B)) { emit Either; }
     on heard(message("Ping")) { emit Heard; }
@@ -17,4 +17,6 @@ script DispatchPlan on none {
             on state_a(A) { emit StateA; }
         }
     }
+    timer first: frames { emit First; }
+    timer second: frames { emit Second; }
 }

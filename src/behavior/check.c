@@ -21,16 +21,6 @@ typedef struct local {
     bool used; /* A Result was matched. */
 } local_t;
 
-/* A timer callback being checked, with the locals that exist outside it. */
-typedef struct closure {
-    struct closure *outer;
-    size_t locals;
-    struct {
-        unsigned *items;
-        size_t count, capacity;
-    } captures;
-} closure_t;
-
 typedef struct constant {
     nmf_text_t name;
     nmf_type_t type;
@@ -65,7 +55,7 @@ typedef struct checker {
     VECTOR(nmf_reaction_t) reactions;
     VECTOR(constant_t) constants;
     VECTOR(local_t) locals;
-    closure_t *closure;
+    bool in_callback;
     unsigned owner; /* 0 in the module, otherwise the state's index plus one. */
     bool stopping, entering, exiting, sampling;
     bool callback_arm, callback_goto, enter_arm;
@@ -210,6 +200,7 @@ bool nmf_behavior_items(nmf_ast_items_t items)
         case NMF_ITEM_HANDLER:
         case NMF_ITEM_LIFECYCLE:
         case NMF_ITEM_ORDER:
+        case NMF_ITEM_TIMER:
         case NMF_ITEM_FSM:
             return true;
         default:
@@ -323,11 +314,8 @@ static void scan_block(usage_t *u, nmf_ast_block_t block)
             break;
         case NMF_STMT_AFTER:
             u->timed = true;
-            u->wall |= calls(s->as.after.duration, "wall");
-            /* Anything but a frame count is measured in time. */
-            u->time |= !calls(s->as.after.duration, "frames");
-            scan_expr(u, s->as.after.duration);
-            scan_block(u, s->as.after.body);
+            for (size_t j = 0; j < s->as.after.arguments.count; j++)
+                scan_expr(u, s->as.after.arguments.items[j].value);
             break;
         case NMF_STMT_CANCEL:
             u->timed = true;
@@ -384,6 +372,14 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             scan_block(u, v->as.handler.body);
             break;
         }
+        case NMF_ITEM_TIMER:
+            u->timed = true;
+            u->wall |= nmf_text_is(v->as.timer.clock.text, "wall");
+            u->time |= !nmf_text_is(v->as.timer.clock.text, "frames");
+            for (size_t k = 0; k < v->as.timer.parameter_count; k++)
+                scan_type(u, v->as.timer.parameters[k].type);
+            scan_block(u, v->as.timer.body);
+            break;
         case NMF_ITEM_FSM:
             u->fsm = true;
             scan_items(u, v->as.fsm.items, false);
@@ -588,25 +584,6 @@ static nmf_value_t *finish(nmf_value_t *v)
     return v;
 }
 
-/* A timer callback runs later, so the locals it reads are saved when the
- * timer is started. */
-static void capture(checker_t *c, size_t index, nmf_span_t span)
-{
-    const local_t *local = &c->locals.items[index];
-    for (closure_t *scope = c->closure; scope && index < scope->locals; scope = scope->outer) {
-        if (local->type == NMF_TYPE_READ_RESULT || local->type == NMF_TYPE_WRITE_RESULT) {
-            fail(c, span, "A timer callback captures values; match the Result before the timer");
-            return;
-        }
-        unsigned width = local->type == NMF_TYPE_VEC3 ? 3 : 1;
-        bool already = false;
-        for (size_t i = 0; i < scope->captures.count; i++)
-            already |= scope->captures.items[i] == local->slot;
-        for (unsigned i = 0; !already && i < width; i++)
-            PUSH(c, scope->captures, local->slot + i);
-    }
-}
-
 static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned depth)
 {
     if (c->failed || !e)
@@ -700,7 +677,6 @@ static nmf_value_t *expression(checker_t *c, const nmf_ast_expr_t *e, unsigned d
             int i = find_local(c, name);
             if (i >= 0) {
                 const local_t *local = &c->locals.items[i];
-                capture(c, (size_t)i, e->span);
                 if (local->type == NMF_TYPE_READ_RESULT || local->type == NMF_TYPE_WRITE_RESULT) {
                     fail(c, e->span, "A Result can only be matched with if let");
                     return NULL;
@@ -1002,7 +978,6 @@ static void match_result(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
             fail(c, value->span, "if let matches read(...), write(...) or a local holding a Result");
             return;
         }
-        capture(c, (size_t)i, value->span);
         c->locals.items[i].used = true;
         result = c->locals.items[i].type;
         a->as.match.slot = c->locals.items[i].slot;
@@ -1096,70 +1071,76 @@ static void timer_action(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
                                      : "An exit block cannot start a timer");
         return;
     }
-    c->callback_arm |= c->closure != NULL;
+    c->callback_arm |= c->in_callback;
     c->enter_arm |= c->entering;
     a->as.arm.timer = (unsigned)index;
     nmf_timer_slot_t *timer = &c->timers.items[index];
-    const nmf_ast_expr_t *length = s->as.after.duration;
-    bool wall = calls(length, "wall");
-    if (wall) {
-        if (!call_of(length, "wall") || arguments_of(length).count != 1 ||
-            arguments_of(length).items[0].key) {
-            fail(c, length->span, "wall takes one time duration");
-            return;
-        }
-        length = arguments_of(length).items[0].value;
+    nmf_ast_arguments_t args = s->as.after.arguments;
+    if (!args.count || args.items[0].key) {
+        fail(c, s->span, "'after' takes the duration first, without a name");
+        return;
     }
-    if (!wall && calls(length, "frames")) {
-        nmf_value_t *count = call_of(length, "frames") && arguments_of(length).count == 1 &&
-                                      !arguments_of(length).items[0].key
-                                  ? expression(c, arguments_of(length).items[0].value, 0)
-                                  : NULL;
-        if (c->failed)
-            return;
-        if (!count || count->type != NMF_TYPE_INT || !count->bounds.constant ||
-            count->bounds.low < 0) {
-            fail(c, length->span, "frames takes a constant int that is not negative");
+    const nmf_ast_expr_t *length = args.items[0].value;
+    if (timer->clock != NMF_CLOCK_FRAMES && length->kind == NMF_EXPR_VALUE &&
+        length->as.value->kind == NMF_VALUE_REAL) {
+        fail(c, length->span, "A duration needs a unit, such as 250ms or 1.5s");
+        return;
+    }
+    nmf_value_t *duration = expression(c, length, 0);
+    if (!duration)
+        return;
+    if (timer->clock == NMF_CLOCK_FRAMES) {
+        if (duration->type != NMF_TYPE_INT || !duration->bounds.constant || duration->bounds.low < 0) {
+            fail(c, length->span, "A frame count must be a nonnegative constant int");
             return;
         }
-        a->as.arm.frames = count;
-        timer->frames = count->bounds.low;
+        a->as.arm.frames = duration->bounds.low;
+        timer->counts_frames |= a->as.arm.frames > 0;
     } else {
-        if (length->kind == NMF_EXPR_VALUE && length->as.value->kind == NMF_VALUE_REAL) {
-            fail(c, length->span, "A duration needs a unit, such as 250ms or 1.5s");
-            return;
-        }
-        nmf_value_t *duration = expression(c, length, 0);
-        if (c->failed)
-            return;
-        if (!duration || duration->type != NMF_TYPE_TIME) {
-            fail(c, length->span, wall ? "wall takes one time duration"
-                                       : "A timer takes frames(N) or a time duration");
+        if (duration->type != NMF_TYPE_TIME) {
+            fail(c, length->span, "A time or wall timer takes a time duration");
             return;
         }
         a->as.arm.duration = duration;
-        timer->clock = wall ? NMF_CLOCK_WALL : NMF_CLOCK_ACTIVITY;
     }
-    timer->armed = true;
-    closure_t scope = {.outer = c->closure, .locals = c->locals.count};
-    bool entering = c->entering;
-    c->closure = &scope;
-    c->entering = false;
-    nmf_actions_t body = block(c, s->as.after.body, false);
-    c->entering = entering;
-    c->closure = scope.outer;
-    /* Captures are kept in slot order, whatever order the callback reads them in. */
-    for (size_t k = 1; k < scope.captures.count; k++) {
-        unsigned slot = scope.captures.items[k];
-        size_t j = k;
-        for (; j && scope.captures.items[j - 1] > slot; j--)
-            scope.captures.items[j] = scope.captures.items[j - 1];
-        scope.captures.items[j] = slot;
+    if (args.count - 1 != timer->parameter_count) {
+        fail(c, s->span, "Timer '%s' takes %zu named argument(s) after the duration",
+             name.text.data, timer->parameter_count);
+        return;
     }
-    timer = &c->timers.items[index];
-    timer->body = body;
-    timer->captures = scope.captures.items;
-    timer->capture_count = scope.captures.count;
+    if (!timer->parameter_count)
+        return;
+    a->as.arm.arguments = allocate(c, timer->parameter_count * sizeof(*a->as.arm.arguments));
+    bool *bound = allocate(c, timer->parameter_count * sizeof(*bound));
+    if (!a->as.arm.arguments || !bound)
+        return;
+    for (size_t i = 0; i < timer->parameter_count && !c->failed; i++) {
+        const nmf_ast_argument_t *arg = &args.items[i + 1];
+        if (!bare(arg->key)) {
+            fail(c, arg->key ? arg->key->span : arg->value->span, "A timer argument needs a parameter name");
+            return;
+        }
+        nmf_ast_name_t key = arg->key->as.path.name;
+        size_t k = 0;
+        while (k < timer->parameter_count && !nmf_text_equal(timer->parameters[k].name, key.text))
+            k++;
+        if (k == timer->parameter_count || bound[k]) {
+            fail(c, key.span, k == timer->parameter_count ? "Unknown timer parameter '%s'"
+                                                        : "Timer parameter '%s' supplied twice", key.text.data);
+            return;
+        }
+        const nmf_timer_parameter_t *parameter = &timer->parameters[k];
+        nmf_value_t *value = expression(c, arg->value, 0);
+        if (!value)
+            return;
+        if (value->type != parameter->type) {
+            fail(c, arg->value->span, "Timer parameter '%s' takes %s, not %s", key.text.data,
+                 type_text(parameter->type), type_text(value->type));
+            return;
+        }
+        bound[k] = true;
+        a->as.arm.arguments[i] = (nmf_timer_argument_t){parameter->offset, value};
+    }
 }
 
 static bool terminal_block(nmf_actions_t actions)
@@ -1319,7 +1300,7 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
                          s->as.target.text.data);
                 else {
                     a->as.state = state - 1;
-                    c->callback_goto |= c->closure != NULL;
+                    c->callback_goto |= c->in_callback;
                 }
             }
             break;
@@ -1605,57 +1586,74 @@ static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_
 
 /* ---- Declarations ------------------------------------------------------ */
 
-static void declare_timers_in(checker_t *c, nmf_ast_block_t body)
-{
-    for (size_t i = 0; i < body.count && !c->failed; i++) {
-        const nmf_ast_stmt_t *s = body.items[i];
-        switch (s->kind) {
-        case NMF_STMT_AFTER: {
-            nmf_ast_name_t name = s->as.after.name;
-            if (find_timer(c, name.text) >= 0) {
-                fail(c, name.span, "Timer '%s' is declared twice in this %s", name.text.data,
-                     c->owner ? "state" : "module");
-                return;
-            }
-            nmf_timer_slot_t timer = {.name = name.text, .span = name.span, .owner = c->owner};
-            PUSH(c, c->timers, timer);
-            declare_timers_in(c, s->as.after.body);
-            break;
-        }
-        case NMF_STMT_IF:
-            declare_timers_in(c, s->as.branch.then);
-            declare_timers_in(c, s->as.branch.otherwise);
-            break;
-        case NMF_STMT_IF_LET:
-            declare_timers_in(c, s->as.if_let.then);
-            declare_timers_in(c, s->as.if_let.otherwise);
-            break;
-        case NMF_STMT_UPDATE:
-            declare_timers_in(c, s->as.update);
-            break;
-        case NMF_STMT_CASE:
-            for (size_t j = 0; j < s->as.select.arm_count; j++)
-                declare_timers_in(c, s->as.select.arms[j].body);
-            declare_timers_in(c, s->as.select.fallback);
-            break;
-        case NMF_STMT_FOR:
-            declare_timers_in(c, s->as.loop.body);
-            break;
-        default:
-            break;
-        }
-    }
-}
-/* Every `after` names a timer slot of the module or of its state. */
 static void declare_timers(checker_t *c, nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count && !c->failed; i++) {
         const nmf_ast_item_t *v = items.data[i];
-        if (v->kind == NMF_ITEM_HANDLER)
-            declare_timers_in(c, v->as.handler.body);
-        else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
-            declare_timers_in(c, v->as.body);
+        if (v->kind != NMF_ITEM_TIMER)
+            continue;
+        nmf_ast_name_t name = v->as.timer.name, clock = v->as.timer.clock;
+        nmf_timer_slot_t t = {.name = name.text, .span = name.span, .owner = c->owner};
+        if (find_timer(c, name.text) >= 0) {
+            fail(c, name.span, "Timer '%s' is declared twice in this %s", name.text.data,
+                 c->owner ? "state" : "module");
+            return;
+        }
+        if (nmf_text_is(clock.text, "frames"))
+            t.clock = NMF_CLOCK_FRAMES;
+        else if (nmf_text_is(clock.text, "time"))
+            t.clock = NMF_CLOCK_ACTIVITY;
+        else if (nmf_text_is(clock.text, "wall"))
+            t.clock = NMF_CLOCK_WALL;
+        else {
+            fail(c, clock.span, "A timer clock is 'frames', 'time' or 'wall'");
+            return;
+        }
+        t.parameter_count = v->as.timer.parameter_count;
+        if (t.parameter_count) {
+            t.parameters = allocate(c, t.parameter_count * sizeof(*t.parameters));
+            if (!t.parameters)
+                return;
+        }
+        for (size_t k = 0; k < t.parameter_count; k++) {
+            nmf_ast_column_t p = v->as.timer.parameters[k];
+            nmf_type_t type = type_named(p.type.text);
+            if (type == NMF_TYPE_INVALID) {
+                fail(c, p.type.span, "A timer parameter must be int, bool, time or vec3");
+                return;
+            }
+            for (size_t j = 0; j < k; j++)
+                if (nmf_text_equal(t.parameters[j].name, p.name.text)) {
+                    fail(c, p.name.span, "Timer parameter '%s' is declared twice", p.name.text.data);
+                    return;
+                }
+            t.parameters[k] = (nmf_timer_parameter_t){p.name.text, type, t.parameter_words};
+            t.parameter_words += type == NMF_TYPE_VEC3 ? 3 : 1;
+        }
+        t.staging = new_slots(c, t.parameter_words);
+        t.bindings = new_slots(c, t.parameter_words);
+        PUSH(c, c->timers, t);
     }
+}
+
+static void check_timers(checker_t *c, nmf_ast_items_t items)
+{
+    c->in_callback = true;
+    c->stopping = false;
+    for (size_t i = 0; i < items.count && !c->failed; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind != NMF_ITEM_TIMER)
+            continue;
+        nmf_timer_slot_t *t = &c->timers.items[find_timer(c, v->as.timer.name.text)];
+        size_t mark = c->locals.count;
+        for (size_t k = 0; k < t->parameter_count; k++) {
+            const nmf_timer_parameter_t *p = &t->parameters[k];
+            push_local(c, p->name, p->type, t->bindings + p->offset, (nmf_interval_t){0});
+        }
+        t->body = block(c, v->as.timer.body, false);
+        c->locals.count = mark;
+    }
+    c->in_callback = false;
 }
 
 static void declare_machine(checker_t *c, const nmf_ast_item_t *v)
@@ -1720,10 +1718,10 @@ static void check_state(checker_t *c, unsigned owner)
             PUSH(c, c->reactions, reaction);
             continue;
         }
-        if (v->kind == NMF_ITEM_ORDER)
+        if (v->kind == NMF_ITEM_ORDER || v->kind == NMF_ITEM_TIMER)
             continue;
         if (v->kind != NMF_ITEM_HANDLER) {
-            fail(c, v->span, "A state holds enter, exit and handlers; declare everything else "
+            fail(c, v->span, "A state holds enter, exit, timers and handlers; declare everything else "
                              "in the module");
             return;
         }
@@ -1956,6 +1954,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         return;
     case NMF_ITEM_HANDLER:
     case NMF_ITEM_ORDER:
+    case NMF_ITEM_TIMER:
     case NMF_ITEM_FSM:
         return;
     default:
@@ -2126,6 +2125,12 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
             module_handler(&c, items.data[i]);
     for (unsigned owner = 1; owner <= c.states.count && !c.failed; owner++)
         check_state(&c, owner);
+    c.owner = 0;
+    check_timers(&c, items);
+    for (unsigned owner = 1; owner <= c.states.count && !c.failed; owner++) {
+        c.owner = owner;
+        check_timers(&c, c.state_items.items[owner - 1]);
+    }
     if (!c.failed && !c.inputs.count)
         fail(&c, whole, "A behavior needs at least one input pulse");
     if (c.failed || arena.failed) {

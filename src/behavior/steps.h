@@ -106,6 +106,7 @@ typedef struct nmf_step {
         struct {
             unsigned timer;
             nmf_operand_t duration; /* NONE for a frame count. */
+            int32_t frames;         /* Constant count at this registration site. */
         } schedule;
         struct {
             bool timer; /* Otherwise `index` is a reaction. */

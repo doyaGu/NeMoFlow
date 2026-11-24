@@ -261,8 +261,7 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
             found = nmf_ast_search_expr(s, v->as.call);
             break;
         case NMF_STMT_AFTER:
-            found = nmf_ast_search_expr(s, v->as.after.duration) ||
-                    nmf_ast_search_block(s, v->as.after.body);
+            found = search_arguments(s, v->as.after.arguments);
             break;
         case NMF_STMT_CANCEL:
         case NMF_STMT_GOTO:
@@ -311,6 +310,16 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         case NMF_ITEM_HANDLER:
             found = nmf_ast_search_expr(s, v->as.handler.event) ||
                     nmf_ast_search_block(s, v->as.handler.body);
+            break;
+        case NMF_ITEM_TIMER:
+            if (s->scope)
+                s->scope(true, s->user);
+            if (s->local)
+                for (size_t k = 0; k < v->as.timer.parameter_count; k++)
+                    s->local(&v->as.timer.parameters[k].name, s->user);
+            found = search_statements(s, v->as.timer.body);
+            if (s->scope)
+                s->scope(false, s->user);
             break;
         case NMF_ITEM_ENTER:
         case NMF_ITEM_EXIT:

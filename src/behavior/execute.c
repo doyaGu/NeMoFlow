@@ -91,7 +91,9 @@ static bool run(nmf_interpreter_t *in, int step)
             break;
         }
         case NMF_STEP_SCHEDULE:
-            ok = read(in, &s->as.schedule.duration, words) &&
+            words[0] = s->as.schedule.frames;
+            ok = (s->as.schedule.duration.kind == NMF_OPERAND_NONE ||
+                  read(in, &s->as.schedule.duration, words)) &&
                  nmf_runtime_schedule(in, s->as.schedule.timer, words[0]);
             break;
         case NMF_STEP_CANCEL:

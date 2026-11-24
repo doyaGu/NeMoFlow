@@ -116,7 +116,8 @@ file(WRITE "${unsupported}" [=[
 script WallWitness on none {
     in Start; in Stop; out Done;
     lifecycle(start: Start, stop: Stop);
-    on boot(lifecycle.start) { after timer(wall(250ms)) { emit Done; } }
+    on boot(lifecycle.start) { after timer(250ms); }
+    timer timer: wall { emit Done; }
 }
 ]=])
 file(SHA256 "${graph}" before)

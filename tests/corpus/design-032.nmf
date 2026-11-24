@@ -4,10 +4,11 @@ block TimedDemo {
     lifecycle(start: Start, stop: Stop);
     reg stage: int = 0;
     on startup(lifecycle.start) {
-        after alert(wall(2.5ms)) { stage = 1; emit Done; }
+        after alert(2.5ms);
     }
     on abort(Abort) { cancel alert; }
     on cleanup(lifecycle.stop) { stage = -1; }
+    timer alert: wall { stage = 1; emit Done; }
 }
 
 overlay AddBridge on script("Script") {

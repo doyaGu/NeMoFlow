@@ -1,0 +1,17 @@
+script Restart on none {
+    in Start; in Stop; in Slow; in Fast; in Now; in Bad;
+    out Done; out Wrong;
+    reg saved: int = 0;
+    lifecycle(start: Start, stop: Stop);
+
+    on slow(Slow) { after job(3, ticket: 30, accepted: true); }
+    on fast(Fast) { after job(1, accepted: true, ticket: 10); }
+    on now(Now) { after job(0, ticket: 0, accepted: true); }
+    on bad(Bad) { after job(0, ticket: 99, accepted: (1 / 0 == 0)); }
+    timer job(accepted: bool, ticket: int): frames {
+        saved = ticket;
+        if accepted && (ticket == 30 || ticket == 10 || ticket == 0) {
+            emit Done;
+        } else { emit Wrong; }
+    }
+}

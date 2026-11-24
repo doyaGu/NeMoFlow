@@ -39,20 +39,22 @@ block TrapPlatform(platform: Entity3D) {
             enter {
                 call shake(target: platform, "Translate Vector": vec3(0.0, -0.1, 0.0));
                 let saved_position = origin_pos;
-                after restore(frames(1)) {
-                    call restore_position(target: platform, Position: vec3(0,0,0));
-                    goto Idle;
-                }
+                after restore(1);
+            }
+            timer restore: frames {
+                call restore_position(target: platform, Position: vec3(0,0,0));
+                goto Idle;
             }
         }
 
         state Falling {
             enter {
-                after finish(ShakeTime) {
-                    hits = 0;
-                    emit Dropped;
-                    goto Idle;
-                }
+                after finish(ShakeTime);
+            }
+            timer finish: time {
+                hits = 0;
+                emit Dropped;
+                goto Idle;
             }
         }
     }

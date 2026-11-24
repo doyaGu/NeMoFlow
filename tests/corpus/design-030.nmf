@@ -6,8 +6,9 @@ block EdgeDemo {
 
     on boot(lifecycle.start) { flag = true; }
     on toggle(Work) { flag = !flag; }
-    on raised(rise(flag)) { after confirm(frames(0)) { emit Up; } }
+    on raised(rise(flag)) { after confirm(0); }
     on lowered(fall(flag)) { emit Down; }
     on changed(change(flag)) { emit Moved; }
+    timer confirm: frames { emit Up; }
 }
 script EdgeScript on none = EdgeDemo;

@@ -131,7 +131,8 @@ struct nmf_action {
         struct {
             unsigned timer;
             nmf_value_t *duration; /* NULL for a frame count. */
-            nmf_value_t *frames;   /* The constant count, for a frame timer. */
+            int32_t frames;
+            struct nmf_timer_argument *arguments; /* In source order. */
         } arm;
         unsigned timer; /* CANCEL */
         unsigned state; /* GOTO: index into states */
@@ -193,16 +194,27 @@ typedef enum nmf_timer_clock {
     NMF_CLOCK_WALL      /* monotonic time, also while paused */
 } nmf_timer_clock_t;
 
+typedef struct nmf_timer_argument {
+    unsigned offset; /* Word offset in the slot's staging area. */
+    nmf_value_t *value;
+} nmf_timer_argument_t;
+
+typedef struct nmf_timer_parameter {
+    nmf_text_t name;
+    nmf_type_t type;
+    unsigned offset;
+} nmf_timer_parameter_t;
+
 typedef struct nmf_timer_slot {
     nmf_text_t name;
     nmf_span_t span;
     unsigned owner; /* 0 for the module, otherwise a state's index plus one. */
     nmf_timer_clock_t clock;
-    int32_t frames;
+    bool counts_frames; /* At least one registration counts a positive number of frames. */
     nmf_actions_t body;
-    unsigned *captures; /* Local slots the callback reads, ascending. */
-    size_t capture_count;
-    bool armed; /* Some action starts it. */
+    nmf_timer_parameter_t *parameters;
+    size_t parameter_count;
+    unsigned staging, bindings, parameter_words; /* Contiguous ranges of cells. */
 } nmf_timer_slot_t;
 
 /* A handler, or the enter or exit block of a state. */

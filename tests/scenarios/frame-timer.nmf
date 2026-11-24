@@ -2,6 +2,7 @@ script Clock on none {
  in Start; in Stop; in Run; in Abort;
  out Tick; out Done; lifecycle(start: Start, stop: Stop);
  on observed(frame) { emit Tick; }
- on arm(Run) { after task(frames(2)) { emit Done; } }
+ on arm(Run) { after task(2); }
  on cancelled(Abort) { cancel task; }
+ timer task: frames { emit Done; }
 }

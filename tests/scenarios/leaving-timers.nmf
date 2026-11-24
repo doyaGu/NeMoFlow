@@ -6,8 +6,9 @@ script LeavingTimers on none {
     on halt(lifecycle.stop) { emit Stopped; }
     fsm Mode(initial: Slow) {
         state Slow {
-            enter { after slow(frames(3)) { fired = true; emit Late; } }
+            enter { after slow(3); }
             on go(Go) { goto Fast; }
+            timer slow: frames { fired = true; emit Late; }
         }
         state Fast {
             enter { emit Arrived; }

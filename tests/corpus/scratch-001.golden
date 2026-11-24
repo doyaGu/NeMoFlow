@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=cd7cb0ffc4a0c6865e09b0b263a5a49ab743993aaf1f88173fa395462c0de217 size=2052
+tree sha256=c3951bb87f7d9e36ab3e9fa2a24295bec3064f2ae2f70d6d553cc501aa0af391 size=2179
 [format]
 status=0
-text sha256=79024e04dc4cdf64895aabbeaf0b841f36517c2a9c7fc9035bc533bae80ee40d size=897
+text sha256=d6f921e57e07513268723e6ec06e50be78aeda875e782f44f59a28d5861c4fdc size=928
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior worker inputs=2 outputs=1 registers=1 handlers=3 statements=6
-expanded sha256=f0d2eddc868f1878b63d2df803c2e2505e36b8530057ddedf469b006514e1626 size=1028
+expanded sha256=6a1a41f3ffbab26984bccfa6e3dac771cc88e7ff77e7af9ef1c8cb0e0e9dc6c4 size=1067
 [run]
 behavior worker visits=10 faults=0 pulses=2 trace sha256=b14111b97d51692a8a1cb0268e0b7ff764e04f8657adcedc3c6a52fa350fb999 size=416
 [lower]
@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, closed integer arithmetic, exact integer equality and synchronous scalar actions
 [damage]
-cases=424 diagnostics sha256=92a3e2d52551a220225f6a5d1423e1f940c959e57a11f05972605f8709859b2d size=40276
+cases=444 diagnostics sha256=7ccf81b9f7f422a5757fa06156354e411621bbcbdf774f015650d4dbd8800805 size=42398

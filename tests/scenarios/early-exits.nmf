@@ -17,7 +17,7 @@ script Exits on none {
    case n % 7 { 3: { if let Ok(points) = read(Energy[0].Points) { n = points; return; } emit Late; }
               default: { return; } }
    emit Seen;
-   after soon(frames(1)) { if quiet { return; } emit Due; }
+   after soon(1);
  }
  fsm Gate(initial: Shut) {
    state Shut {
@@ -32,4 +32,5 @@ script Exits on none {
      }
    }
  }
+ timer soon: frames { if quiet { return; } emit Due; }
 }

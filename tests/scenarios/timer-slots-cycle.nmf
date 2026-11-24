@@ -1,0 +1,13 @@
+script Cycles on none {
+    in Start; in Stop; in Go;
+    out Beat; out First; out Second; out Returned;
+    lifecycle(start: Start, stop: Stop);
+    node relay: Nop;
+
+    on go(Go) { after beat(0); after first(0); after second(0); }
+    on returned(relay.out[0]) { emit Returned; }
+    order first < second;
+    timer beat: frames { emit Beat; after beat(0); }
+    timer first: frames { emit First; emit relay.in[0]; after second(0); }
+    timer second: frames { emit Second; emit relay.in[0]; after first(0); }
+}

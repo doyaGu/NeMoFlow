@@ -1,0 +1,29 @@
+# visit 1 0 Start Slow
+write saved = 0
+arm job
+# visit 2 0 Fast
+arm job
+# visit 2 0
+# visit 3 0
+fire job
+write saved = 10
+emit Done
+# visit 4 0 Slow
+arm job
+# visit 5 0 Bad
+fault
+# visit 6 0
+# visit 7 0
+fire job
+write saved = 30
+emit Done
+# visit 8 0 Slow
+arm job
+# visit 8 0 Now
+arm job
+fire job
+write saved = 0
+emit Done
+# visit 9 0
+# visit 10 0
+# visit 11 0

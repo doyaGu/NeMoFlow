@@ -5,13 +5,16 @@ block WorkUnit {
  lifecycle(start: Start, stop: Stop);
  on work(Run) {
    let seed = a;
-   after first(frames(0)) {
-     cancel stale;
-     after deferred(frames(0)) { b = seed; emit Done; }
-     emit Phase;
-   }
-   after stale(frames(0)) { emit Stale; }
+   after first(0, seed: seed);
+   after stale(0);
    a = 95; emit Done;
  }
  on cancelPending(Abort) { cancel deferred; }
+ timer first(seed: int): frames {
+     cancel stale;
+     after deferred(0, seed: seed);
+     emit Phase;
+ }
+ timer deferred(seed: int): frames { b = seed; emit Done; }
+ timer stale: frames { emit Stale; }
 }

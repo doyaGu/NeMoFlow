@@ -1,4 +1,6 @@
-block WorkUnit { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  on observed(frame) { emit Tick; }  on arm(Run) { after task(10ms) { emit Done; } }  on cancelled(Abort) { cancel task; } }
+block WorkUnit { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  on observed(frame) { emit Tick; }  on arm(Run) { after task(10ms); }  on cancelled(Abort) { cancel task; }
+    timer task: time { emit Done; }
+}
 overlay NativeEdit on script("Script") {
  ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
  ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);

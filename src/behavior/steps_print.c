@@ -135,7 +135,12 @@ static void step(const nmf_steps_t *steps, int index, nmf_buffer_t *out)
         if (s->as.schedule.duration.kind != NMF_OPERAND_NONE) {
             nmf_printf(out, " in ");
             operand(steps, &s->as.schedule.duration, out);
-        }
+        } else
+            nmf_printf(out, " in %d frame(s)", s->as.schedule.frames);
+        const nmf_timer_slot_t *slot = &b->timers[s->as.schedule.timer];
+        for (size_t i = 0; i < slot->parameter_count; i++)
+            nmf_printf(out, "%s%s: cell%u", i ? ", " : " with ", slot->parameters[i].name.data,
+                       slot->staging + slot->parameters[i].offset);
         break;
     case NMF_STEP_CANCEL:
         nmf_printf(out, "%s %s", s->as.cancel.scope_exit ? "drop" : "cancel",

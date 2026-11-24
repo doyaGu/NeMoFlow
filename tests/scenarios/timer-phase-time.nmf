@@ -3,13 +3,17 @@ script TimerClock on none {
     out Phase; out Immediate; out Counted; out Began;
     lifecycle(start: Start, stop: Stop);
     on start(lifecycle.start) {
-        after boot(frames(0)) { emit Began; }
+        after boot(0);
     }
     on go(Go) {
-        after parent(frames(0)) {
-            emit Phase;
-            after zero(0ms) { emit Immediate; }
-            after elapsed(12ms) { emit Counted; }
-        }
+        after parent(0);
     }
+    timer boot: frames { emit Began; }
+    timer parent: frames {
+        emit Phase;
+        after zero(0ms);
+        after elapsed(12ms);
+    }
+    timer zero: time { emit Immediate; }
+    timer elapsed: time { emit Counted; }
 }

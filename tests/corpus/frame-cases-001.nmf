@@ -1,1 +1,4 @@
-script Clock on none { in Start; in Stop; in Run; in Abort; out Tick; out Done; lifecycle(start: Start, stop: Stop); reg suppress:bool = true; on arm(Run) {   let prevent = suppress; suppress = false;   after first(2ms) { emit Tick; if prevent { cancel second; } }   after second(2ms) { emit Done; } } on abort(Abort) { cancel first; cancel second; }}
+script Clock on none { in Start; in Stop; in Run; in Abort; out Tick; out Done; lifecycle(start: Start, stop: Stop); reg suppress:bool = true; on arm(Run) {   let prevent = suppress; suppress = false;   after first(2ms, prevent: prevent);   after second(2ms); } on abort(Abort) { cancel first; cancel second; }
+    timer first(prevent: bool): time { emit Tick; if prevent { cancel second; } }
+    timer second: time { emit Done; }
+}

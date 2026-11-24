@@ -7,6 +7,7 @@ script Clock on none {
     out Due;
     lifecycle(start: Start, stop: Stop);
     on scan(frame) { emit Tick; }
-    on arm(Run) { after task(frames(2)) { emit Due; } }
+    on arm(Run) { after task(2); }
     on halt(Abort) { cancel task; }
+    timer task: frames { emit Due; }
 }

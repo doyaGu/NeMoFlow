@@ -45,10 +45,12 @@ void nmf_native_timer_storage(nmf_native_t *n)
         storage->eligible = FLAG("timer_eligible");
         if (n->timer_phase)
             storage->deferred = FLAG("timer_deferred");
-        if (timer->clock == NMF_CLOCK_ACTIVITY || timer->frames > 0)
+        if (timer->clock == NMF_CLOCK_ACTIVITY || timer->counts_frames)
             storage->ready = FLAG("timer_ready");
-        if (timer->clock == NMF_CLOCK_FRAMES && timer->frames > 0)
+        if (timer->counts_frames) {
             storage->first = FLAG("timer_first");
+            storage->count = nmf_graph_local(g, nmf_graph_name(g, "timer_limit", slot), NMF_TYPE_INT, 0);
+        }
         if (timer->clock == NMF_CLOCK_ACTIVITY) {
             storage->deadline_high = TIME("timer_deadline_high");
             storage->deadline_low = TIME("timer_deadline_low");
@@ -57,9 +59,9 @@ void nmf_native_timer_storage(nmf_native_t *n)
         }
 #undef FLAG
 #undef TIME
-        for (size_t k = 0; k < timer->capture_count; k++)
+        for (size_t k = 0; k < timer->parameter_count; k++)
             storage->captures[k] = nmf_graph_local(g, nmf_graph_name(g, "timer_capture", slot),
-                                                    n->cell_types[timer->captures[k]], 0);
+                                                    timer->parameters[k].type, 0);
     }
 }
 
@@ -133,8 +135,8 @@ nmf_pin_t nmf_native_sample_delta(nmf_native_t *n, nmf_pin_t next)
 
 /* ---- Registering and dropping ------------------------------------------ */
 
-nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, const char *duration, nmf_pin_t next,
-                           nmf_pin_t fail)
+nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, int32_t frames, const char *duration,
+                         nmf_pin_t next, nmf_pin_t fail)
 {
     nmf_graph_t *g = &n->graph;
     const nmf_timer_slot_t *timer = &n->b->timers[slot];
@@ -145,12 +147,15 @@ nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, const char *duration, n
         next = time_due(n, slot, next);
     next = set(n, storage->pending, true, "timer_pending", slot, next);
     if (storage->ready)
-        next = set(n, storage->ready, false, "timer_due_clear", slot, next);
-    if (storage->first)
+        next = set(n, storage->ready, !timed && frames == 0, "timer_due_init", slot, next);
+    if (frames > 0) {
         next = set(n, storage->first, true, "timer_first", slot, next);
-    for (size_t i = timer->capture_count; i-- > 0;) {
-        unsigned cell = timer->captures[i];
-        next = move(n, n->cell_types[cell], nmf_native_cell(n, cell), storage->captures[i],
+        next = move(n, NMF_TYPE_INT, nmf_graph_literal(g, NMF_TYPE_INT, frames - 1), storage->count,
+                    "timer_limit", slot, next);
+    }
+    for (size_t i = timer->parameter_count; i-- > 0;) {
+        const nmf_timer_parameter_t *p = &timer->parameters[i];
+        next = move(n, p->type, nmf_native_cell(n, timer->staging + p->offset), storage->captures[i],
                     "timer_capture", slot, next);
     }
     /* Replace the frozen generation and its gate together. A successful
@@ -205,9 +210,9 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
         unsigned slot = (unsigned)i;
         n->graph.span = timer->span;
         nmf_pin_t fire = run(n, timer->owner, n->steps->timers[i], next);
-        for (size_t k = timer->capture_count; k-- > 0;) {
-            unsigned cell = timer->captures[k];
-            fire = move(n, n->cell_types[cell], storage->captures[k], nmf_native_cell(n, cell),
+        for (size_t k = timer->parameter_count; k-- > 0;) {
+            const nmf_timer_parameter_t *p = &timer->parameters[k];
+            fire = move(n, p->type, storage->captures[k], nmf_native_cell(n, timer->bindings + p->offset),
                         "timer_restore", slot, fire);
         }
         fire = set(n, storage->pending, false, "timer_consume", slot, fire);
@@ -266,7 +271,8 @@ static nmf_pin_t advance_frames(nmf_native_t *n, unsigned slot, nmf_pin_t next)
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
     /* Resetting the counter counts the first frame after the registration.
      * From 1 to the count less one, it never passes INT32_MAX. */
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Count", "int", n->b->timers[slot].frames - 1);
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Count", "int", 0);
+    nmf_graph_link(g, nmf_named(timer->count), nmf_pin(counter, "pin", 0));
     nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
     nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
     nmf_node_integer(g, ports, NMF_PORT_OUT, "Value", "int", 0);

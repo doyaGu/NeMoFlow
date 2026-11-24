@@ -16,32 +16,29 @@ struct nmf_program {
 /* The statements of a block as a caller is told: the callback of a timer
  * counts where the timer is armed, and a read or write written inside an
  * `if let` counts as a statement of its own. */
-static size_t statements(const nmf_behavior_t *b, nmf_actions_t actions)
+static size_t statements(nmf_actions_t actions)
 {
     size_t count = actions.count;
     for (size_t i = 0; i < actions.count; i++) {
         const nmf_action_t *a = actions.items[i];
         switch (a->kind) {
         case NMF_ACTION_IF:
-            count += statements(b, a->as.branch.then) + statements(b, a->as.branch.otherwise);
+            count += statements(a->as.branch.then) + statements(a->as.branch.otherwise);
             break;
         case NMF_ACTION_UPDATE:
-            count += statements(b, a->as.update);
+            count += statements(a->as.update);
             break;
         case NMF_ACTION_CASE:
             for (size_t j = 0; j < a->as.select.arm_count; j++)
-                count += statements(b, a->as.select.arms[j].body);
-            count += statements(b, a->as.select.fallback);
+                count += statements(a->as.select.arms[j].body);
+            count += statements(a->as.select.fallback);
             break;
         case NMF_ACTION_FOR:
-            count += statements(b, a->as.loop.body);
+            count += statements(a->as.loop.body);
             break;
         case NMF_ACTION_MATCH:
-            count += (a->as.match.action != NULL) + statements(b, a->as.match.then) +
-                     statements(b, a->as.match.otherwise);
-            break;
-        case NMF_ACTION_ARM:
-            count += statements(b, b->timers[a->as.arm.timer].body);
+            count += (a->as.match.action != NULL) + statements(a->as.match.then) +
+                     statements(a->as.match.otherwise);
             break;
         default:
             break;
@@ -255,8 +252,10 @@ void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
         out->slots[NMF_SLOT_PULSE_OUT] += !b->outputs[i].node.size;
     for (size_t i = 0; i < b->parameter_count; i++)
         out->slots[b->parameters[i].lane == NMF_PORT_IN ? NMF_SLOT_IN : NMF_SLOT_LOCAL]++;
+    for (size_t i = 0; i < b->timer_count; i++)
+        out->statements += statements(b->timers[i].body);
     for (size_t i = 0; i < b->reaction_count; i++) {
-        out->statements += statements(b, b->reactions[i].body);
+        out->statements += statements(b->reactions[i].body);
         out->handlers += b->reactions[i].trigger != NMF_TRIGGER_ENTER &&
                          b->reactions[i].trigger != NMF_TRIGGER_EXIT;
     }

@@ -294,8 +294,7 @@ static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
         break;
     case NMF_STMT_AFTER:
         put_name(t, o, "name", s->as.after.name);
-        put(t, o, "value", expression(t, s->as.after.duration));
-        put(t, o, "body", block(t, s->as.after.body));
+        put(t, o, "arguments", arguments(t, s->as.after.arguments));
         put_kind(t, o, "after");
         break;
     case NMF_STMT_GOTO:
@@ -419,6 +418,21 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_name(t, o, "stop", v->as.lifecycle.stop);
         put_kind(t, o, "lifecycle");
         break;
+    case NMF_ITEM_TIMER: {
+        put_kind(t, o, "timer");
+        put_name(t, o, "name", v->as.timer.name);
+        put_name(t, o, "clock", v->as.timer.clock);
+        json_t *parameters = array(t);
+        for (size_t i = 0; i < v->as.timer.parameter_count; i++) {
+            json_t *parameter = object(t);
+            put_name(t, parameter, "name", v->as.timer.parameters[i].name);
+            put_name(t, parameter, "type", v->as.timer.parameters[i].type);
+            append(t, parameters, parameter);
+        }
+        put(t, o, "parameters", parameters);
+        put(t, o, "body", block(t, v->as.timer.body));
+        break;
+    }
     case NMF_ITEM_ORDER: {
         nmf_ast_qualified_name_t paths[] = {v->as.order.before, v->as.order.after};
         for (size_t i = 0; i < 2; i++) {

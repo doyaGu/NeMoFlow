@@ -4,7 +4,7 @@
  * A dispatch is one handler or one timer callback together with everything
  * it runs synchronously: the exit and enter blocks of a transition it asks
  * for and the first samples of the state it arrives in. A callback is its
- * own dispatch; arming a timer only reads its duration, and a local the
+ * own dispatch; arming a timer reads its duration and arguments, and a local the
  * callback captured was read where the local was bound.
  *
  * A resource is a register, a column of an array, or the position of a saved
@@ -189,6 +189,8 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
             break;
         case NMF_ACTION_ARM:
             value(a, action->as.arm.duration);
+            for (size_t j = 0; j < a->b->timers[action->as.arm.timer].parameter_count; j++)
+                value(a, action->as.arm.arguments[j].value);
             break;
         case NMF_ACTION_GOTO: {
             /* The transition runs inside this dispatch: the exit block, the

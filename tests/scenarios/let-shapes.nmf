@@ -11,13 +11,15 @@ script LetShapes on none {
         } else {
             let z = wait;
             flag = true;
-            after first(z) {
-                let inner = before;
-                after second(frames(2)) {
-                    if inner == before { emit Late; }
-                }
-                emit Done;
-            }
+            after first(z, before: before);
         }
+    }
+    timer first(before: int): time {
+        let inner = before;
+        after second(2, before: before, inner: inner);
+        emit Done;
+    }
+    timer second(before: int, inner: int): frames {
+        if inner == before { emit Late; }
     }
 }

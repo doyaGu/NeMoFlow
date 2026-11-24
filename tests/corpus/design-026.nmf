@@ -3,6 +3,7 @@ block TimedDemo(Lag: time = 2.5ms) {
     out Done;
     lifecycle(start: Start, stop: Stop);
     reg score: int = 1;
-    on startup(lifecycle.start) { after report(Lag) { emit Done; } }
+    on startup(lifecycle.start) { after report(Lag); }
     on abort(Abort) { cancel report; }
+    timer report: time { emit Done; }
 }

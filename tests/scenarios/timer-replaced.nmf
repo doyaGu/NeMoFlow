@@ -2,9 +2,11 @@ script TimerReplaced on none {
     in Start; in Stop; in Go; out Outer; out Inner;
     lifecycle(start: Start, stop: Stop);
     on go(Go) {
-        after outer(frames(2)) {
-            emit Outer;
-            after inner(frames(3)) { emit Inner; }
-        }
+        after outer(2);
     }
+    timer outer: frames {
+        emit Outer;
+        after inner(3);
+    }
+    timer inner: frames { emit Inner; }
 }

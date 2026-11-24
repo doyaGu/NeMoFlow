@@ -5,11 +5,12 @@ script TimerCaptures on none {
     on tick(Tick) {
         let v = flag;
         if armed {
-            after later(frames(2)) {
-                if v { emit Seen; } else { emit Missed; }
-                kept = v;
-            }
+            after later(2, v: v);
         }
         update { flag = !flag; armed = !armed; }
+    }
+    timer later(v: bool): frames {
+        if v { emit Seen; } else { emit Missed; }
+        kept = v;
     }
 }

@@ -7,10 +7,11 @@ block FrameTimer {
 
     on startup(lifecycle.start) {
         let before = ticks;
-        after report(frames(2)) {
-            if ticks == before + 3 { emit Done; }
-        }
+        after report(2, before: before);
     }
     on tick(frame) { ticks += 1; }
     on shutdown(lifecycle.stop) { cancel report; }
+    timer report(before: int): frames {
+        if ticks == before + 3 { emit Done; }
+    }
 }

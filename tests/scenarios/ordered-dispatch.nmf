@@ -17,16 +17,8 @@ script OrderedDispatch on none {
         flag = !flag;
         if (score == 24) { score = 244; } else if (score == 14) { score = 144; }
         emit Worked;
-        after last(frames(0)) {
-            if (score == 24456) { result = 244567; } else if (score == 1446) { result = 14467; }
-            else { result = -1; }
-            score = 0;
-            emit Last;
-        }
-        after first(frames(0)) {
-            if (score == 2445) { score = 24456; } else if (score == 144) { score = 1446; }
-            emit First;
-        }
+        after last(0);
+        after first(0);
     }
     on either(any(Go, Alternate)) {
         if (score == 2) { score = 23; } else if (score == 1) { score = 13; }
@@ -39,5 +31,15 @@ script OrderedDispatch on none {
         state Running {
             on bump(Go) { if (score == 23) { score = 24; } else if (score == 13) { score = 14; } }
         }
+    }
+    timer last: frames {
+        if (score == 24456) { result = 244567; } else if (score == 1446) { result = 14467; }
+        else { result = -1; }
+        score = 0;
+        emit Last;
+    }
+    timer first: frames {
+        if (score == 2445) { score = 24456; } else if (score == 144) { score = 1446; }
+        emit First;
     }
 }

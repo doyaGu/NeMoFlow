@@ -52,7 +52,8 @@ static const char witness[] =
     " lifecycle(start: Start, stop: Stop);\n"
     " fsm Mode(initial: Idle) {\n"
     "   state Idle {\n"
-    "     enter { after timeout(frames(1)) { emit Due; } }\n"
+    "     enter { after timeout(1); }\n"
+    "     timer timeout: frames { emit Due; }\n"
     "     on moved(Move) { goto Busy; }\n"
     "     on heard(message(\"Ping\", target: object(\"Bell\"))) { emit Heard; }\n"
     "   }\n"
@@ -73,7 +74,8 @@ static const char clock[] =
     " in Start; in Stop; in Run; out Tick; out Done;\n"
     " lifecycle(start: Start, stop: Stop);\n"
     " on observed(frame) { emit Tick; }\n"
-    " on arm(Run) { after task(frames(2)) { emit Done; } }\n"
+    " on arm(Run) { after task(2); }\n"
+    " timer task: frames { emit Done; }\n"
     "}\n";
 
 static nmf_program_t *analyze(const char *text)
@@ -294,7 +296,7 @@ static void synthesis(void)
     const nmf_behavior_t *b = nmf_program_behavior(program, 0);
     nmf_native_needs_t needs;
     CHECK(nmf_native_assess(b, &needs) == NMF_OK && needs.supported && needs.timed &&
-          needs.level == NMF_NATIVE_FRAME_LEDGER && needs.frame);
+          needs.level == NMF_NATIVE_TIMER_SLOTS_LEDGER && needs.frame);
     char *text = NULL, *again = NULL;
     size_t size = 0, again_size = 0;
     nmf_diagnostic_t d = {0};
@@ -310,7 +312,7 @@ static void synthesis(void)
 
     program = analyze(witness);
     CHECK(nmf_native_assess(nmf_program_behavior(program, 0), &needs) == NMF_OK &&
-          needs.level == NMF_NATIVE_FSM_LEDGER && needs.transitions && needs.reception);
+          needs.level == NMF_NATIVE_TIMER_SLOTS_LEDGER && needs.transitions && needs.reception);
     nmf_program_destroy(program);
 
     /* Entities have no place in a graph. */

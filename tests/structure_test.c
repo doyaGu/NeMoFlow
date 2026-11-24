@@ -35,7 +35,7 @@ static void made_open(made_t *m)
     memset(m, 0, sizeof(*m));
     const nmf_catalog_t catalog = fake_catalog(&m->host);
     nmf_structure_init(&m->s, &catalog, test_libraries());
-    m->s.protocol = NMF_NATIVE_ANY_LEDGER;
+    m->s.protocol = NMF_NATIVE_TIMER_SLOTS_LEDGER;
 }
 /* Declare the script a source consists of; the structure keeps its roles
  * from one source to the next. */
@@ -444,9 +444,10 @@ static void test_behaviors(void)
         " reg suppress:bool = true;\n"
         " on arm(Run) {\n"
         "   let prevent = suppress; suppress = false;\n"
-        "   after first(2ms) { emit Tick; if (prevent) { cancel second; } }\n"
-        "   after second(2ms) { emit Done; }\n"
+        "   after first(2ms, prevent: prevent); after second(2ms);\n"
         " }\n"
+        " timer first(prevent: bool): time { emit Tick; if (prevent) { cancel second; } }\n"
+        " timer second: time { emit Done; }\n"
         " on abort(Abort) { cancel first; cancel second; }\n"
         "}\n";
     made_t m;
@@ -824,11 +825,12 @@ static void test_script(void)
         "script Clock on none {\n"
         " in Start; in Stop; in Run; out Done;\n"
         " lifecycle(start: Start, stop: Stop);\n"
-        " on arm(Run) { after task(frames(2)) { emit Done; } }\n"
+        " on arm(Run) { after task(2); }\n"
+        " timer task: frames { emit Done; }\n"
         "}\n";
     const nmf_source_t timed[] = {{"main.nmf", clock, sizeof(clock) - 1}};
     CHECK(script(&host, timed, 1, NULL, NULL, &out, &d) == NMF_OK);
-    CHECK(out.level == NMF_NATIVE_FRAME_LEDGER && out.timed && !calls(&host, "message"));
+    CHECK(out.level == NMF_NATIVE_TIMER_SLOTS_LEDGER && out.timed && !calls(&host, "message"));
     fake_host_release(&host);
 
     /* A host built before message types were asked for cannot build it. */
