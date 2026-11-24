@@ -11,15 +11,15 @@ block Painter {
     pin Area: T.Rectangle = T.Rectangle(0, 0, 64, 64);
     pin Position: vec3 = vec3(0, 0, -1.5);
     node relay: Nop;
-    connect In -> relay.in[0];
-    connect relay.out[0] -> Out;
+    link In -> relay.in[0];
+    link relay.out[0] -> Out;
 }
 script S on none {
     in In; out Out;
     node a: Painter;
     node b: Painter { in In; out Out; pin Tint: T.Color = T.Color(0, 0.5019608, 0, 1);
                       pin Size: T."Vector 2D"; pin Area: T.Rectangle; pin Position: vec3; }
-    connect In -> a.in[0];
-    connect a.out[0] -> b.in[0];
-    connect b.out[0] -> Out;
+    link In -> a.in[0];
+    link a.out[0] -> b.in[0];
+    link b.out[0] -> Out;
 }

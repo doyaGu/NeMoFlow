@@ -7,7 +7,7 @@ import types as T;
 @[guid: guid"4E4D4603-00000002"] extern type Pair = struct { Level: T.Percentage, Count: int };
 @[guid: guid"4E4D4603-00000003", version: 1, compatible_class: T."Wave Sound"]
 extern block Play { in In; out Out; pin Volume: T.Percentage = 0.5; }
-block Nop { in In; out Out; connect In -> Out; }
+block Nop { in In; out Out; link In -> Out; }
 script Demo on none {
     in Start; out Done;
     local level: T.Percentage = 0.25;
@@ -17,8 +17,8 @@ script Demo on none {
         in In; out Out; pin Operator: T."Binary Operator" = 3; pin a: float; pin b: float;
         pout x: float;
     }
-    connect Start -> relay.in[0];
-    connect relay.out[0] -> own.in[0];
-    connect own.out[0] -> add.in[0];
-    connect add.out[0] -> Done;
+    link Start -> relay.in[0];
+    link relay.out[0] -> own.in[0];
+    link own.out[0] -> add.in[0];
+    link add.out[0] -> Done;
 }

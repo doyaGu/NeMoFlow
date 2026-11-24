@@ -25,9 +25,9 @@ overlay AddBridge on script("Script") {
         in Activate;
         out Done;
         node worker: FrameTimer;
-        connect Activate -> worker.in["Start"];
-        connect worker.out["Done"] -> Done;
+        link Activate -> worker.in["Start"];
+        link worker.out["Done"] -> Done;
     }
-    connect src.out[0] -> peer.in[0];
-    connect peer.out[0] -> dst.in[0];
+    link src.out[0] -> peer.in[0];
+    link peer.out[0] -> dst.in[0];
 }

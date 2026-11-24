@@ -1,4 +1,4 @@
 @[guid: guid"2CE46C85-4B791332"] extern type Op = enum { "+": 1, "-": 2, "*": 3, "/": 5 };
 @[guid: guid"55BC3115-1DFE1E40", version: 0x00010000]
 extern block "Mini Calculator" { in In; out Out; pin Operator: Op = 0; pin a: float = 0; pin b: float = 0; pout x: float; }
-script S on none { in Start; node add: "Mini Calculator"; connect Start -> add.in[0]; }
+script S on none { in Start; node add: "Mini Calculator"; link Start -> add.in[0]; }

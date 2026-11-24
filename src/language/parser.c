@@ -220,7 +220,7 @@ bool nmf_reserved_word(const char *text, size_t size)
         "script",    "overlay",  "on",       "extern",  "object", "parameter", "column",
         "in",        "out",      "pin",      "pout",    "const",  "reg",       "local",
         "setting",   "target",   "pulse",    "wire",    "graph",  "node",      "operation",
-        "raw",       "io",       "behavior", "connect", "link",   "expose",    "as",
+        "raw",       "io",       "behavior", "link",    "expose", "as",
         "ref",       "delete",   "region",   "replace", "with",   "lifecycle", "generate",
         "for",       "let",      "update",   "if",      "else",   "case",
         "default",   "call",     "emit",     "after",   "cancel", "goto",      "return",
@@ -1211,11 +1211,15 @@ static nmf_ast_function_t function(parser_t *p)
     return f;
 }
 
-/* from -> to; after `connect`. */
+/* from -> to; after `link`. */
 static void connection(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_CONNECT;
     item->as.connect.from = selector(p, 0);
+    if (p->lex.kind == '=') {
+        fail(p, "Named pulse links are not enabled; use 'link source -> target;'");
+        return;
+    }
     need(p, '-');
     need(p, '>');
     item->as.connect.to = selector(p, 0);
@@ -1509,7 +1513,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 structural_name(p, &item.as.remove);
             }
             need(p, ';');
-        } else if (word(p, "connect")) {
+        } else if (word(p, "link")) {
             connection(p, &item);
         } else if (word(p, "graph")) {
             item.kind = NMF_ITEM_GRAPH;
@@ -1717,7 +1721,7 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
  * nodes that stand for instances of blocks with identity,
  * `node name: Alias.Block;`, operations that stand for parameter operations,
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
- * read, `connect o_5 -> o_7.pin[0];`. */
+ * read, `link o_5 -> o_7.pin[0];`. */
 static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1728,7 +1732,7 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
-        if (at_word(p, "operation") || at_word(p, "connect")) {
+        if (at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.object = word_name(p);
             record.item = allocate(p, sizeof(*record.item));

@@ -229,7 +229,7 @@ static void behaves_beside_structure(void)
                                  " lifecycle(start: Start, stop: Stop);\n"
                                  " reg lit: bool = false;\n"
                                  " node relay: Nop; node back: Nop;\n"
-                                 " connect Go -> relay.in[0]; connect back.out[0] -> Done;\n"
+                                 " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
                                  " on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }\n"
                                  " on stopped(lifecycle.stop) { emit Done; }\n"
                                  "}\n";
@@ -243,10 +243,10 @@ static void behaves_beside_structure(void)
                                 "  on toggled(Relayed) { lit = !lit; emit Back; }\n"
                                 "  on stopped(lifecycle.stop) { emit Done; }\n"
                                 " }\n"
-                                " connect Start -> b.in[0]; connect Stop -> b.in[1];\n"
-                                " connect Go -> relay.in[0]; connect relay.out[0] -> b.in[3];\n"
-                                " connect b.out[1] -> back.in[0]; connect back.out[0] -> Done;\n"
-                                " connect b.out[0] -> Done;\n"
+                                " link Start -> b.in[0]; link Stop -> b.in[1];\n"
+                                " link Go -> relay.in[0]; link relay.out[0] -> b.in[3];\n"
+                                " link b.out[1] -> back.in[0]; link back.out[0] -> Done;\n"
+                                " link b.out[0] -> Done;\n"
                                 "}\n";
     char *one = trace_of(beside, 0, "back.in[0]", "Back");
     char *two = trace_of(apart, 0, "Back", "Back");
@@ -256,7 +256,7 @@ static void behaves_beside_structure(void)
         " in Start; in Stop; in Go; out Done; lifecycle(start: Start, stop: Stop);\n"
         " reg lit: bool = false;\n"
         " node relay: Logic.Nop; node back: Nop { in \"In 0\"; out \"Out 0\"; }\n"
-        " connect Go -> relay.in[0]; connect back.out[0] -> Done;\n"
+        " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
         " on toggled(relay.out[\"Out 0\"]) { lit = !lit; emit back.in[\"In 0\"]; }\n"
         " on stopped(lifecycle.stop) { emit Done; }\n"
         "}\n";

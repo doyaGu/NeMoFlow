@@ -3,6 +3,6 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node copy: Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int; }
-    connect Go -> copy.in[0];
+    link Go -> copy.in[0];
     on toggled(copy.out[0]) { lit = !lit; }
 }

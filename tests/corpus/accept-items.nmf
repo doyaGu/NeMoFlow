@@ -7,7 +7,7 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  node "my node": "Stop & Go" { in In; out "Out 1"; }
  node empty: Nop { }
  graph "my graph" { in A; graph inner { } }
- connect Start -> plain.in[0]; connect plain.out["Out"] -> "my graph".in[0];
+ link Start -> plain.in[0]; link plain.out["Out"] -> "my graph".in[0];
  generate bank for i in 0..N step 2 { node b: Nop; }
  generate more for k in -1..=1 { }
  extern object trap: Entity3D = object("Trap_01");

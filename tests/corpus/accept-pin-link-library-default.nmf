@@ -7,10 +7,10 @@ script S on none {
     local lit: bool = false;
     node first: L."Binary Switch";
     node second: L."Binary Switch";
-    connect In -> first.in[0];
-    connect lit -> first.pin[0];
-    connect first.out[0] -> second.in[0];
-    connect lit -> second.pin["Condition"];
-    connect second.out[0] -> Yes;
-    connect second.out[1] -> No;
+    link In -> first.in[0];
+    link lit -> first.pin[0];
+    link first.out[0] -> second.in[0];
+    link lit -> second.pin["Condition"];
+    link second.out[0] -> Yes;
+    link second.out[1] -> No;
 }

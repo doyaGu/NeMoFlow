@@ -9,10 +9,10 @@ script S on none {
     node back: Nop;
     node gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
     operation dark: Not(bool) -> bool;
-    connect Go -> relay.in[0];
-    connect back.out[0] -> gate.in[0];
-    connect lit -> dark.pin[0];
-    connect dark.pout[0] -> gate.pin[0];
-    connect gate.out[0] -> Done;
+    link Go -> relay.in[0];
+    link back.out[0] -> gate.in[0];
+    link lit -> dark.pin[0];
+    link dark.pout[0] -> gate.pin[0];
+    link gate.out[0] -> Done;
     on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
 }

@@ -14,10 +14,10 @@ overlay AddBridge on script("Script") {
     graph bridge {
 in Activate; out Done;
 node worker: SwapDemo;
-connect Activate -> worker.in["Start"];
-connect Activate -> worker.in["Tick"];
-connect worker.out["Done"] -> Done;
+link Activate -> worker.in["Start"];
+link Activate -> worker.in["Tick"];
+link worker.out["Done"] -> Done;
     }
-    connect delay.out[0] -> bridge.in[0];
-    connect bridge.out[0] -> life.in[0];
+    link delay.out[0] -> bridge.in[0];
+    link bridge.out[0] -> life.in[0];
 }

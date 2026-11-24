@@ -32,8 +32,8 @@ script S on none {
     in Start; in Stop; in Go; in Extra; out Done;
     lifecycle(start: Start, stop: Stop);
     node relay: Nop;
-    graph back { in Take; out Then; connect Take -> Then; }
-    connect Go -> relay.in[0]; connect back.out[0] -> Done;
+    graph back { in Take; out Then; link Take -> Then; }
+    link Go -> relay.in[0]; link back.out[0] -> Done;
     on ready(EVENT) { emit back.in[0]; emit back.in[SINK]; }
 }
 ]=])
@@ -80,7 +80,7 @@ endforeach()
 if(NOT with_slots_sha STREQUAL exact_slots_sha)
     message(FATAL_ERROR "Slot overrides and the equivalent exact body produced different graphs")
 endif()
-string(REPLACE "LINKS" "connect Feed -> x.pin[\"Count\"];" conflict "${with_slots}")
+string(REPLACE "LINKS" "link Feed -> x.pin[\"Count\"];" conflict "${with_slots}")
 file(WRITE "${SCRATCH}/with-conflict.nmf" "${conflict}")
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
     "${SCRATCH}/with-conflict.nmf" -o "${SCRATCH}/conflict.nms"

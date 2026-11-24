@@ -482,14 +482,14 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
         link->kind = NMF_ITEM_CONNECT;
         link->as.connect.from = endpoint_of(b, instances, it->sources[k], -1);
         link->as.connect.to = endpoint_of(b, instances, it->members[0], (int)k);
-        out[n++] = (nmf_ast_record_t){.object = word(b, "connect"), .item = link};
+        out[n++] = (nmf_ast_record_t){.object = word(b, "link"), .item = link};
     }
     for (size_t k = 0; k < it->destination_count; k++) {
         nmf_ast_item_t *link = &items[n];
         link->kind = NMF_ITEM_CONNECT;
         link->as.connect.from = endpoint_of(b, instances, it->members[0], 2);
         link->as.connect.to = endpoint_of(b, instances, it->destinations[k], -1);
-        out[n++] = (nmf_ast_record_t){.object = word(b, "connect"), .item = link};
+        out[n++] = (nmf_ast_record_t){.object = word(b, "link"), .item = link};
     }
     return n;
 }

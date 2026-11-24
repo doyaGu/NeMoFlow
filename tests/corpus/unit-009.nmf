@@ -1,2 +1,2 @@
-block Relay { in Run; out Done; connect Run -> Done; }
+block Relay { in Run; out Done; link Run -> Done; }
 script Standalone on none = Relay;

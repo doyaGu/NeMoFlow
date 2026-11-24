@@ -15,10 +15,10 @@ block StoredListener(event: str = "Custom Ping") {
         out Out;
         pin Message: Message;
     }
-    connect actor -> listener.target[0];
-    connect ping -> listener.pin["Message"];
-    connect Activate -> listener.in[0];
-    connect listener.out[0] -> Done;
+    link actor -> listener.target[0];
+    link ping -> listener.pin["Message"];
+    link Activate -> listener.in[0];
+    link listener.out[0] -> Done;
 }
 
 overlay StoredRoute on script("Script") {
@@ -27,6 +27,6 @@ overlay StoredRoute on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     node bridge: StoredListener;
-    connect src.out[0] -> bridge.in[0];
-    connect bridge.out[0] -> dst.in[0];
+    link src.out[0] -> bridge.in[0];
+    link bridge.out[0] -> dst.in[0];
 }

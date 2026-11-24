@@ -8,6 +8,6 @@ block Listener {
         in In; in Stop; out Out;
         pin Message: Message = message(Event);
     }
-    connect Activate -> listener.in[0];
-    connect listener.out[0] -> Done;
+    link Activate -> listener.in[0];
+    link listener.out[0] -> Done;
 }

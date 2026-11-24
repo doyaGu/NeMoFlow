@@ -5,7 +5,7 @@ overlay NativeEdit on script("Gameplay_Energy") {
  graph nativeRegion {
    in Activate; out Done;
    node worker: WorkUnit;
-   connect Activate -> worker.in["Start"]; connect worker.out["Done"] -> Done;
+   link Activate -> worker.in["Start"]; link worker.out["Done"] -> Done;
  }
- connect delay.out["Out"] -> nativeRegion.in[0]; connect nativeRegion.out[0] -> life.in[0];
+ link delay.out["Out"] -> nativeRegion.in[0]; link nativeRegion.out[0] -> life.in[0];
 }

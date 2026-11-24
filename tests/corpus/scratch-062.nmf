@@ -3,8 +3,8 @@ script SequenceWitness on none {
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;
     node done: virtools.Nop;
-    connect Start -> groups.in[0];
-    connect groups.out[1] -> work.in[0];
-    connect work.out[0] -> groups.in[1];
-    connect groups.out[0] -> done.in[0];
+    link Start -> groups.in[0];
+    link groups.out[1] -> work.in[0];
+    link work.out[0] -> groups.in[1];
+    link groups.out[0] -> done.in[0];
 }

@@ -1,6 +1,6 @@
 block Wrapper(count: int = 2) {
     in Activate; out Done;
     node inner: Chain(count: count);
-    connect Activate -> inner.in[0];
-    connect inner.out[0] -> Done;
+    link Activate -> inner.in[0];
+    link inner.out[0] -> Done;
 }

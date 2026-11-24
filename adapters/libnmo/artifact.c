@@ -42,13 +42,17 @@ static nmo_status_t conflict(nmf_report_t *r, const char *detail)
 {
     return nmf_error(r, NMO_ERR_INVALID_STATE, "E_ARTIFACT_CONFLICT: %s", detail);
 }
+/* Managed ledgers store canonical source, so the connection spelling is
+ * part of the replay rules even when the saved graph is unchanged. */
+#define SOURCE_RULES ";anonymous-link-v1"
+
 void nmf_rules_hash_v5(char out[65])
 {
     static const char text[] =
         "NeMoFlow/"
         "saved-storage-v5;target-slot;origin-object-class;existing-manager-only;dynamic-buffer-"
         "1MiB;ref-free-subchunk-literal;canonical-file-subchunk;origin-value-copy;region-16MiB;"
-        "catalog-64MiB;expand-64MiB;role-birth-slots";
+        "catalog-64MiB;expand-64MiB;role-birth-slots" SOURCE_RULES;
     nmf_sha256(text, sizeof(text) - 1, out);
 }
 void nmf_profile_hash_v5(char out[65])
@@ -62,7 +66,7 @@ void nmf_rules_hash_v4(char out[65])
 {
     static const char text[] = "NeMoFlow/"
                                "native-structure-v4;catalog-exact-shell;typed-value-buffers;direct-"
-                               "shared-destinations;slot-contract-ids;native-layout-v2";
+                               "shared-destinations;slot-contract-ids;native-layout-v2" SOURCE_RULES;
     nmf_sha256(text, sizeof(text) - 1, out);
 }
 void nmf_profile_hash_v4(char out[65])
@@ -77,7 +81,7 @@ void nmf_rules_hash_v3(char out[65])
     static const char text[] =
         "NeMoFlow/"
         "structural-templates-v3;lexical-static-elaboration;module-graph-instance;generate-index-"
-        "paths;role-birth-slots;inverse-delete;structure-layout-v1";
+        "paths;role-birth-slots;inverse-delete;structure-layout-v1" SOURCE_RULES;
     nmf_sha256(text, sizeof(text) - 1, out);
 }
 void nmf_profile_hash_v3(char out[65])
@@ -91,7 +95,8 @@ void nmf_rules_hash_v2(char out[65])
 {
     static const char text[] =
         "NeMoFlow/"
-        "managed-regions-v2;inverse-delete;birth-ledger-v2;median-bend-v1;merged-schedule-v1";
+        "managed-regions-v2;inverse-delete;birth-ledger-v2;median-bend-v1;merged-schedule-v1"
+        SOURCE_RULES;
     nmf_sha256(text, sizeof(text) - 1, out);
 }
 void nmf_profile_hash_v2(char out[65])
@@ -104,7 +109,8 @@ void nmf_rules_hash(char out[65])
 {
     static const char rules[] =
         "NeMoFlow/managed-bridge-v1;raw-schema-1;median-bend-v1;"
-        "finite-nop-entry-v1;role-order-10-v1;manifest-origin-v1;type-names-v2-no-legacy-namespace";
+        "finite-nop-entry-v1;role-order-10-v1;manifest-origin-v1;type-names-v2-no-legacy-namespace"
+        SOURCE_RULES;
     nmf_sha256(rules, sizeof(rules) - 1, out);
 }
 void nmf_profile_hash(char out[65])
@@ -115,46 +121,46 @@ void nmf_profile_hash(char out[65])
 void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
     if (protocol == NMF_NATIVE_ANY_LEDGER) {
-        static const char any_rules[] = "regions.v37/native-sync.any.v2";
+        static const char any_rules[] = "regions.v37/native-sync.any.v2" SOURCE_RULES;
         static const char any_contract[] =
             "regions.v37/posix-durable+native-exterior+visit-pulse-union-v1+pre-dispatch-edges-v1";
         nmf_sha256(any_rules, sizeof(any_rules) - 1, rules);
         nmf_sha256(any_contract, sizeof(any_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_EDGE_LEDGER) {
-        static const char edge_rules[] = "regions.v36/native-sync.edges.v2";
+        static const char edge_rules[] = "regions.v36/native-sync.edges.v2" SOURCE_RULES;
         static const char edge_contract[] =
             "regions.v36/posix-durable+native-exterior+pre-dispatch-edges-v1";
         nmf_sha256(edge_rules, sizeof(edge_rules) - 1, rules);
         nmf_sha256(edge_contract, sizeof(edge_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_FSM_LEDGER) {
-        static const char fsm_rules[] = "regions.v33/native-sync.fsm.v1";
+        static const char fsm_rules[] = "regions.v33/native-sync.fsm.v1" SOURCE_RULES;
         static const char fsm_contract[] =
             "regions.v33/posix-durable+native-exterior+state-batch-admission-v1";
         nmf_sha256(fsm_rules, sizeof(fsm_rules) - 1, rules);
         nmf_sha256(fsm_contract, sizeof(fsm_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_RECEPTION_LEDGER) {
-        static const char event_rules[] = "regions.v32/native-sync.reception.v1";
+        static const char event_rules[] = "regions.v32/native-sync.reception.v1" SOURCE_RULES;
         static const char event_contract[] =
             "regions.v32/posix-durable+native-exterior+one-shot-wait+all-latches-v1";
         nmf_sha256(event_rules, sizeof(event_rules) - 1, rules);
         nmf_sha256(event_contract, sizeof(event_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_TIME_LEDGER) {
-        static const char time_rules[] = "regions.v31/native-sync.activity-time.v1";
+        static const char time_rules[] = "regions.v31/native-sync.activity-time.v1" SOURCE_RULES;
         static const char time_contract[] = "regions.v31/posix-durable+native-exterior+time-lattice-v1";
         nmf_sha256(time_rules, sizeof(time_rules) - 1, rules);
         nmf_sha256(time_contract, sizeof(time_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_FRAME_LEDGER) {
-        static const char frame_rules[] = "regions.v30/native-sync.frames.v1";
+        static const char frame_rules[] = "regions.v30/native-sync.frames.v1" SOURCE_RULES;
         static const char frame_contract[] = "regions.v30/posix-durable+native-exterior+wave-tick-v1";
         nmf_sha256(frame_rules, sizeof(frame_rules) - 1, rules);
         nmf_sha256(frame_contract, sizeof(frame_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_QUEUED_LEDGER) {
-        static const char queued_rules[] = "regions.v29/native-sync.queued-zero.v1";
+        static const char queued_rules[] = "regions.v29/native-sync.queued-zero.v1" SOURCE_RULES;
         static const char queued_contract[] = "regions.v29/posix-durable+native-exterior+keep-active-v1";
         nmf_sha256(queued_rules, sizeof(queued_rules) - 1, rules);
         nmf_sha256(queued_contract, sizeof(queued_contract) - 1, profile);
     } else if (protocol == NMF_NATIVE_RTL_LEDGER) {
-        static const char native_rules[] = "regions.v28/native-sync.scalar.v1";
+        static const char native_rules[] = "regions.v28/native-sync.scalar.v1" SOURCE_RULES;
         static const char native_contract[] = "regions.v28/posix-durable+native-exterior+scalar-bb-v1";
         nmf_sha256(native_rules, sizeof(native_rules) - 1, rules);
         nmf_sha256(native_contract, sizeof(native_contract) - 1, profile);

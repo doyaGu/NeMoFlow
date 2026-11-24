@@ -3,11 +3,11 @@ block Chain(count: int = 2) {
     out Done;
     generate bank for i in 0..count { node relay: Nop; }
     generate entry for i in 0..(count > 0 ? 1 : 0) {
-        connect Activate -> bank[0].relay.in[0];
-        connect bank[count - 1].relay.out[0] -> Done;
+        link Activate -> bank[0].relay.in[0];
+        link bank[count - 1].relay.out[0] -> Done;
     }
     generate wires for i in 0..(count - 1) {
-        connect bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
+        link bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
     }
-    generate empty for i in 0..(count == 0 ? 1 : 0) { connect Activate -> Done; }
+    generate empty for i in 0..(count == 0 ? 1 : 0) { link Activate -> Done; }
 }

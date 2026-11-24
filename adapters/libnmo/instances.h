@@ -15,8 +15,8 @@
  * A parameter operation (§3.10.18)
  * is written `operation o_7: Alias.Op(Type, Type) -> Type;`, named by the
  * record its object's file id would have, with a connection for each input
- * that reads something, `connect o_5 -> o_7.pin[0];`, and for each
- * parameter its output writes, `connect o_7.pout[0] -> o_9;`. */
+ * that reads something, `link o_5 -> o_7.pin[0];`, and for each
+ * parameter its output writes, `link o_7.pout[0] -> o_9;`. */
 
 /* A library a source imports by name. */
 typedef struct nmf_library_import {

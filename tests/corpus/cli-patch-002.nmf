@@ -4,11 +4,11 @@ overlay AddBridge on script("Script") {
             graph bridge {
                 in Activate; out Done;
                 node worker: Merge;
-                connect Activate -> worker.in["Start"];
-                connect Activate -> worker.in["A"];
-                connect Activate -> worker.in["B"];
-                connect worker.out["Done"] -> Done;
+                link Activate -> worker.in["Start"];
+                link Activate -> worker.in["A"];
+                link Activate -> worker.in["B"];
+                link worker.out["Done"] -> Done;
             }
-            connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];
+            link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
         }
         

@@ -126,11 +126,11 @@ static const char counting[] =
     "  pin Count: int; pin \"Start Index\": int = 1; pin Step: int = 1; pout Value: int = 0;\n"
     " }\n"
     " node relay: Nop { in In; out Out; }\n"
-    " connect Start -> counter.in[0];\n"
-    " connect counter.out[0] -> relay.in[\"In\"];\n"
-    " connect relay.out[0] -> Done;\n"
-    " connect limit -> counter.pin[\"Count\"];\n"
-    " connect counter.pout[0] -> latest;\n"
+    " link Start -> counter.in[0];\n"
+    " link counter.out[0] -> relay.in[\"In\"];\n"
+    " link relay.out[0] -> Done;\n"
+    " link limit -> counter.pin[\"Count\"];\n"
+    " link counter.pout[0] -> latest;\n"
     "}\n";
 /* What the builder is asked for it: objects in the order declared, an input
  * with a value reading a local made for it, then pulse links, then data. */
@@ -225,8 +225,8 @@ static void test_roles(void)
                       "  out \"Loop Out\";\n"
                       "  pin Count: int; pin \"Start Index\": int; pin Step: int; pout Value: int;\n"
                       " }\n"
-                      " connect Start -> counter.in[0];\n"
-                      " connect counter.out[1] -> Done;\n"
+                      " link Start -> counter.in[0];\n"
+                      " link counter.out[1] -> Done;\n"
                       "}\n"));
     CHECK(nmf_structure_find(&m.s, "graph/node:7:counter/998f000f-f000f899") == counter_at &&
           m.s.roles[counter_at].present && m.s.roles[counter_at].file_id == 77);
@@ -283,9 +283,9 @@ static void test_roles(void)
                       " graph inner {\n"
                       "  in Go; out Done;\n"
                       "  node relay: Nop { in In; out Out; }\n"
-                      "  connect Go -> relay.in[0]; connect relay.out[0] -> Done;\n"
+                      "  link Go -> relay.in[0]; link relay.out[0] -> Done;\n"
                       " }\n"
-                      " connect Go -> inner.in[0]; connect inner.out[\"Done\"] -> Done;\n"
+                      " link Go -> inner.in[0]; link inner.out[\"Done\"] -> Done;\n"
                       "}\n"));
     CHECK(role_of(&m.s, "graph/graph:5:inner/input:2:Go") && role_of(&m.s, "graph/input:2:Go"));
     CHECK(emit(&m, 0, &out) == NMF_OK && out.created == 13 && calls(&m.host, "link") == 4 &&
@@ -362,28 +362,28 @@ static void test_refusals(void)
     CHECK(refused("script S on none { local a: int = true; }", "int32"));
     CHECK(refused("script S on none { target t: \"Behavioral Object\"; }",
                   "a graph's target is not built yet"));
-    CHECK(refused("script S on none { in a; out b; connect b -> a; }",
+    CHECK(refused("script S on none { in a; out b; link b -> a; }",
                   "unbound/ambiguous data endpoint"));
-    CHECK(refused("script S on none { local a: int = 0; pin c: bool; connect a -> c; }",
+    CHECK(refused("script S on none { local a: int = 0; pin c: bool; link a -> c; }",
                   "identical type GUIDs"));
     CHECK(refused("script S on none { local a: int = 0; pin b: int = 1;"
-                  " connect a -> b; }",
+                  " link a -> b; }",
                   "multiple producers"));
     CHECK(refused("script S on none { pin a: int; pin b: int;"
-                  " connect a -> b; connect b -> a; }",
+                  " link a -> b; link b -> a; }",
                   "cyclic parameter reference"));
     CHECK(refused("script S on none { local a: int = 0; local b: int = 0;"
-                  " connect a -> b; }",
+                  " link a -> b; }",
                   "unsupported data source/destination direction"));
     CHECK(refused("script S on none {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
-                  " connect a.out[0] -> b.in[0]; connect a.out[0] -> b.in[0]; }",
+                  " link a.out[0] -> b.in[0]; link a.out[0] -> b.in[0]; }",
                   "duplicate role path"));
     CHECK(refused("script S on none {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
-                  " connect a.out[1] -> b.in[0]; }",
+                  " link a.out[1] -> b.in[0]; }",
                   "unbound/ambiguous data endpoint"));
 }
 
@@ -541,8 +541,8 @@ static void test_regions(void)
         "dst:graph=path(\"Target\");ref old:link="
         "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;node relay:Nop {in Activate;out "
-        "Done;}connect Activate -> relay.in[0];connect relay.out[0] -> Done;}connect "
-        "src.out[0] -> bridge.in[0];connect bridge.out[0] -> dst.in[0];}";
+        "Done;}link Activate -> relay.in[0];link relay.out[0] -> Done;}link "
+        "src.out[0] -> bridge.in[0];link bridge.out[0] -> dst.in[0];}";
     made_t m;
     nmf_emitted_t out;
     made_open(&m);
@@ -574,8 +574,8 @@ static void test_regions(void)
         "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;graph listener {in Start;in Stop;out "
         "Done;lifecycle(start: Start, stop: Stop);on heard(message(\"Custom Ping\", target: "
-        "object(\"Door\"))) {emit Done;}}connect Activate -> listener.in[\"Start\"];connect "
-        "listener.out[\"Done\"] -> Done;}connect src.out[0] -> bridge.in[0];connect "
+        "object(\"Door\"))) {emit Done;}}link Activate -> listener.in[\"Start\"];link "
+        "listener.out[\"Done\"] -> Done;}link src.out[0] -> bridge.in[0];link "
         "bridge.out[0] -> dst.in[0];}";
     nmf_ast_parse(listening, strlen(listening), &region, &m.d);
     CHECK(region != NULL);
@@ -611,10 +611,10 @@ static void test_scale(void)
     nmf_printf(&source, "script Chain on none {\n in Start; out Done;\n");
     for (int i = 0; i < CHAIN; i++)
         nmf_printf(&source, " node n%d: Nop { in In; out Out; }\n", i);
-    nmf_printf(&source, " connect Start -> n0.in[0];\n");
+    nmf_printf(&source, " link Start -> n0.in[0];\n");
     for (int i = 1; i < CHAIN; i++)
-        nmf_printf(&source, " connect n%d.out[0] -> n%d.in[0];\n", i - 1, i);
-    nmf_printf(&source, " connect n%d.out[0] -> Done;\n}\n", CHAIN - 1);
+        nmf_printf(&source, " link n%d.out[0] -> n%d.in[0];\n", i - 1, i);
+    nmf_printf(&source, " link n%d.out[0] -> Done;\n}\n", CHAIN - 1);
     made_t m;
     nmf_emitted_t out;
     made_open(&m);
@@ -647,12 +647,12 @@ static void test_scale(void)
         nmf_printf(&source,
                    " graph g%d { in Go; out Done;"
                    " node relay: Nop { in In; out Out; }"
-                   " connect Go -> relay.in[0]; connect relay.out[0] -> Done; }\n",
+                   " link Go -> relay.in[0]; link relay.out[0] -> Done; }\n",
                    i);
-    nmf_printf(&source, " connect Go -> g0.in[0];\n");
+    nmf_printf(&source, " link Go -> g0.in[0];\n");
     for (int i = 1; i < GRAPHS; i++)
-        nmf_printf(&source, " connect g%d.out[0] -> g%d.in[0];\n", i - 1, i);
-    nmf_printf(&source, " connect g%d.out[0] -> Done;\n}\n", GRAPHS - 1);
+        nmf_printf(&source, " link g%d.out[0] -> g%d.in[0];\n", i - 1, i);
+    nmf_printf(&source, " link g%d.out[0] -> Done;\n}\n", GRAPHS - 1);
     made_open(&m);
     tree = NULL;
     if (!source.failed)
@@ -777,7 +777,7 @@ static void test_native_overrides(void)
         {"script S on none { node e: \"Bool Event\" with { pin[0]: Integer = 1; } }",
          "The override type differs from slot 'Value'"},
         {"script S on none { local Feed: bool = false; node e: \"Bool Event\" with { pin[0] = true; }"
-         " connect Feed -> e.pin[0]; }", "cannot have an explicit data source"},
+         " link Feed -> e.pin[0]; }", "cannot have an explicit data source"},
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
         const nmf_source_t input = {"bad-native-values.nmf", rejected[i].text, strlen(rejected[i].text)};
@@ -844,8 +844,8 @@ static void test_script(void)
     static const char relay[] = "block Relay {\n"
                                 " in In; out Out;\n"
                                 " node relay: Nop;\n"
-                                " connect In -> relay.in[0];\n"
-                                " connect relay.out[0] -> Out;\n"
+                                " link In -> relay.in[0];\n"
+                                " link relay.out[0] -> Out;\n"
                                 "}\n";
     const nmf_source_t imported[] = {{"main.nmf", entry, sizeof(entry) - 1},
                                      {"parts/relay.nmf", relay, sizeof(relay) - 1}};
@@ -864,7 +864,7 @@ static void test_script(void)
     host.fail_at = 7;
     CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
           out.host_status == 77 && d.path && !strcmp(d.path, "parts/relay.nmf") &&
-          d.line == 4 && d.column == 2 && d.end_line == 4 && d.end_column == 28);
+          d.line == 4 && d.column == 2 && d.end_line == 4 && d.end_column == 25);
     fake_host_release(&host);
 
     static const char generated[] =
@@ -928,8 +928,8 @@ static void test_script(void)
     " on go(Go) { if (Open && (mode == Limit)) /* then */ { mode = 0; emit Done; }\n"             \
     "             else { mode = 2; emit Skipped; } }\n"
 #define GATE_WIRING                                                                              \
-    " connect Start -> g.in[0]; connect Stop -> g.in[1]; connect Go -> g.in[2];\n"               \
-    " connect g.out[0] -> Finished; connect g.out[1] -> Missed;\n"
+    " link Start -> g.in[0]; link Stop -> g.in[1]; link Go -> g.in[2];\n"               \
+    " link g.out[0] -> Finished; link g.out[1] -> Missed;\n"
 #define GATE_IDENTITY " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n"
     static const char gate[] = "@[guid: guid\"4E4D4601-00000002\", version: 1]\n"
                                "block Gate {\n" GATE_BODY "}\n";
@@ -981,23 +981,23 @@ static void test_script(void)
      * instance stays, and a link to it as well is refused. */
     static const char *const linked[][2] = {
         {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
-         " connect lit -> gate.pin[0]; }\n",
+         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
+         " link lit -> gate.pin[0]; }\n",
          "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
          " node gate: L.\"Binary Switch\" { in In; out True; out False; pin Condition: bool; }\n"
-         " connect In -> gate.in[0]; connect lit -> gate.pin[0]; }\n"},
+         " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n"},
         {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
-         " connect lit -> gate.pin[\"Condition\"]; }\n",
+         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
+         " link lit -> gate.pin[\"Condition\"]; }\n",
          "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; connect In -> gate.in[0];\n"
-         " connect lit -> gate.pin[0]; }\n"},
-        {"block M { in In; pin P: int = 4; node n: Nop; connect In -> n.in[0]; }\n"
-         "script S on none { in In; local v: int = 1; node m: M; connect In -> m.in[0];\n"
-         " connect v -> m.pin[0]; }\n",
-         "block M { in In; pin P: int; node n: Nop; connect In -> n.in[0]; }\n"
-         "script S on none { in In; local v: int = 1; node m: M; connect In -> m.in[0];\n"
-         " connect v -> m.pin[0]; }\n"},
+         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
+         " link lit -> gate.pin[0]; }\n"},
+        {"block M { in In; pin P: int = 4; node n: Nop; link In -> n.in[0]; }\n"
+         "script S on none { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
+         " link v -> m.pin[0]; }\n",
+         "block M { in In; pin P: int; node n: Nop; link In -> n.in[0]; }\n"
+         "script S on none { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
+         " link v -> m.pin[0]; }\n"},
     };
     for (size_t i = 0; i < sizeof(linked) / sizeof(*linked); i++) {
         const nmf_source_t a_source[] = {{"main.nmf", linked[i][0], strlen(linked[i][0])}};
@@ -1017,10 +1017,10 @@ static void test_script(void)
         "@[guid: guid\"302561c4-0d282980\", version: 65536, variable: [\"in\", \"out\"],\n"
         "  name: \"Nop\"] extern block Relay { in \"In 0\"; out \"Out 0\"; }\n"
         "script S on none { in In; out Out; node r: Relay;\n"
-        " connect In -> r.in[0]; connect r.out[0] -> Out; }\n";
+        " link In -> r.in[0]; link r.out[0] -> Out; }\n";
     static const char direct[] =
         "import Logics as L;\nscript S on none { in In; out Out; node r: L.Nop;\n"
-        " connect In -> r.in[0]; connect r.out[0] -> Out; }\n";
+        " link In -> r.in[0]; link r.out[0] -> Out; }\n";
     {
         const nmf_source_t a_source[] = {{"main.nmf", renamed, sizeof(renamed) - 1}};
         const nmf_source_t b_source[] = {{"main.nmf", direct, sizeof(direct) - 1}};
@@ -1037,11 +1037,11 @@ static void test_script(void)
         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
         " node gate: L.\"Binary Switch\" { in In; out True; out False;\n"
         " pin Condition: bool = true; }\n"
-        " connect In -> gate.in[0]; connect lit -> gate.pin[0]; }\n";
+        " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n";
     const nmf_source_t given_source[] = {{"main.nmf", given, sizeof(given) - 1}};
     CHECK(script(&host, given_source, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
           strstr(detail(&d), "a value plus an explicit source") && !host.log.size &&
-          d.path && !strcmp(d.path, "main.nmf") && d.line == 5 && d.column == 28);
+          d.path && !strcmp(d.path, "main.nmf") && d.line == 5 && d.column == 25);
     CHECK(script(&host, given_source, 1, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE &&
           !host.log.size);
     fake_host_release(&host);
@@ -1307,7 +1307,7 @@ static void test_catalog(void)
           !strcmp(level.value, "0.25") && nmf_guid_equal(level.type, NMF_GUID_PERCENTAGE));
     /* A node made from it stores the default the literal writes: a quarter,
      * where a host's own text "0.25" would be a quarter of a percent. */
-    static const char user_source[] = "script S on none { in In; node e: E; connect In -> e.in[0]; }\n";
+    static const char user_source[] = "script S on none { in In; node e: E; link In -> e.in[0]; }\n";
     const nmf_source_t using = {"main.nmf", user_source, sizeof(user_source) - 1};
     const nmf_objects_t objects = fake_objects(&host);
     const nmf_builder_t builder = fake_builder(&host);
@@ -1346,7 +1346,7 @@ static void test_catalog(void)
     /* A node of an extern block is the host's prototype of its guid. */
     static const char missing[] =
         "@[guid: guid\"4E4D4601-00000009\", version: 1] extern block Missing { in In; }\n"
-        "script S on none { in In; node m: Missing; connect In -> m.in[0]; }\n";
+        "script S on none { in In; node m: Missing; link In -> m.in[0]; }\n";
     const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
     nmf_script_t built;
     CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
@@ -1357,7 +1357,7 @@ static void test_catalog(void)
     static const char present[] =
         "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
         "extern block Nop { in \"In 0\"; out \"Out 0\"; }\n"
-        "script S on none { in In; node m: Nop; connect In -> m.in[0]; }\n";
+        "script S on none { in In; node m: Nop; link In -> m.in[0]; }\n";
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
     fake_host_release(&host);
@@ -1375,7 +1375,7 @@ static void test_catalog(void)
         "    local Band: Buffer;\n"
         "    target Target: \"Wave Sound\";\n"
         "}\n"
-        "script S on none { in In; node s: \"Get Sound Spectrum\"; connect In -> s.in[0]; }\n";
+        "script S on none { in In; node s: \"Get Sound Spectrum\"; link In -> s.in[0]; }\n";
     static const struct {
         const char *from, *to, *reported;
     } changes[] = {
@@ -1523,7 +1523,7 @@ static void test_catalog(void)
         "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
         "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 1;\n"
         "    pin a: float; pin b: float; pout x: float; }\n"
-        "script S on none { in In; node c: \"Mini Calculator\"; connect In -> c.in[0]; }\n";
+        "script S on none { in In; node c: \"Mini Calculator\"; link In -> c.in[0]; }\n";
     const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
     nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
     if (calculated != NMF_OK)
@@ -1552,7 +1552,7 @@ static void test_catalog(void)
         "    pout Value: Integer = 0;\n"
         "}\n"
         "script S on none { in In; node n: Nop; node c: Counter;\n"
-        "  connect In -> n.in[0]; connect n.out[0] -> c.in[0]; }\n";
+        "  link In -> n.in[0]; link n.out[0] -> c.in[0]; }\n";
     const nmf_source_t both = {"main.nmf", counted, sizeof(counted) - 1};
     const bool asked = fake_declared;
     for (int declared = 0; declared < 2; declared++) {
@@ -1617,8 +1617,8 @@ static void test_operations(void)
         " operation sum: O.Addition(time, float) -> time;\n"
         " operation root: O.\"Square Root\"(float) -> float;\n"
         " operation mouse: O.\"Get Mouse X\"() -> int;\n"
-        " connect a -> sum.pin[0]; connect b -> sum.pin[\"Pin 1\"];\n"
-        " connect b -> root.pin[0]; connect root.pout[0] -> total;\n"
+        " link a -> sum.pin[0]; link b -> sum.pin[\"Pin 1\"];\n"
+        " link b -> root.pin[0]; link root.pout[0] -> total;\n"
         "}\n";
     static const char expected[] =
         "graph #1 in #0 \"Ops\"\n"
@@ -1655,7 +1655,7 @@ static void test_operations(void)
                                    "script Ops on none {\n"
                                    " local b: float = 2.0;\n"
                                    " operation root: O.\"Square Root\"(float) -> float;\n"
-                                   " connect b -> root.pin[1];\n"
+                                   " link b -> root.pin[1];\n"
                                    "}\n";
     const nmf_source_t one[] = {{"main.nmf", unlinked, sizeof(unlinked) - 1}};
     CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&

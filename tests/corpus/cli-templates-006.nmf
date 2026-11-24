@@ -4,5 +4,5 @@ const Enabled: bool = true || (1 / 0 == 0);
 block Config(count: int = Size, label: str = "x", flag: bool = Enabled) {
  in Activate;out Done;
  node inner: Chain(count: flag ? count : 1);
- connect Activate -> inner.in[0];connect inner.out[0] -> Done;
+ link Activate -> inner.in[0];link inner.out[0] -> Done;
 }

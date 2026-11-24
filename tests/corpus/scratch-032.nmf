@@ -29,11 +29,11 @@ overlay IntegerEquality on script("Gameplay_Energy") {
         in Activate;
         out Done;
         node compare: Compare;
-        connect Activate -> compare.in["Start"];
-        connect Activate -> compare.in["Run"];
-        connect compare.out["Different"] -> Done;
-        connect compare.out["Equal"] -> Done;
+        link Activate -> compare.in["Start"];
+        link Activate -> compare.in["Run"];
+        link compare.out["Different"] -> Done;
+        link compare.out["Equal"] -> Done;
     }
-    connect delay.out["Out"] -> bridge.in[0];
-    connect bridge.out[0] -> life.in[0];
+    link delay.out["Out"] -> bridge.in[0];
+    link bridge.out[0] -> life.in[0];
 }

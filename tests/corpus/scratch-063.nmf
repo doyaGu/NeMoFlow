@@ -7,13 +7,13 @@ script SequenceWitness on none {
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;
     node done: virtools.Nop;
-    connect Start -> rows.in[0];
-    connect rows.out[1] -> groups.in[0];
-    connect groups.out[1] -> work.in[0];
-    connect work.out[0] -> groups.in[1];
-    connect groups.out[0] -> rows.in[1];
-    connect rows.out[0] -> done.in[0];
-    connect First -> rows.pin[0];
-    connect Last -> rows.pin[1];
-    connect Reverse -> rows.pin[2];
+    link Start -> rows.in[0];
+    link rows.out[1] -> groups.in[0];
+    link groups.out[1] -> work.in[0];
+    link work.out[0] -> groups.in[1];
+    link groups.out[0] -> rows.in[1];
+    link rows.out[0] -> done.in[0];
+    link First -> rows.pin[0];
+    link Last -> rows.pin[1];
+    link Reverse -> rows.pin[2];
 }

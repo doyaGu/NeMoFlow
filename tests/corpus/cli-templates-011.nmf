@@ -7,7 +7,7 @@ overlay AddBridge on script("Script") {
         ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
         delete old;
         node bridge: Relay;
-        connect src.out[0] -> bridge.in[0];
-        connect bridge.out[0] -> dst.in[0];
+        link src.out[0] -> bridge.in[0];
+        link bridge.out[0] -> dst.in[0];
     }
 }

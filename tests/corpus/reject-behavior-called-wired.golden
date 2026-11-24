@@ -3,10 +3,10 @@ status=0
 tree sha256=595c9315598eaec21aeceb8f971c9fc2752c5a92506f2650b6fadc0b1eb9693d size=743
 [format]
 status=0
-text sha256=c6f0560d10313743c487fcc7d461163b7fa91db317f287bf75c27175c6027475 size=352
+text sha256=5cfc713344747bae7c477fa0065208655866d26a1192acc059721a4350c723a2 size=349
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=19 detail=E_FLOW_RTL 6:19: Node 'relay' is called by the behavior and is not wired
+status=3 line=6 column=16 detail=E_FLOW_RTL 6:16: Node 'relay' is called by the behavior and is not wired
 [damage]
-cases=300 diagnostics sha256=6ac07bea000e7c2cf2a33abb9993864d0dfc5e1c3d1c581072140d4948dfb726 size=28453
+cases=298 diagnostics sha256=618ce4cad648a5c9de9eb77911c5af00806a9161235ef2f9a2d642b586cbfe52 size=28126

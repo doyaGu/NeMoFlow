@@ -24,11 +24,11 @@ block CountRegion(count: int = 4) {
         setting "One at a time ?": bool = false;
         local "": int = 0;
     }
-    connect Activate -> counter.in[0];
-    connect counter.out[0] -> Done;
-    connect limit -> counter.pin["Count"];
-    connect counter.pout[0] -> latest;
-    connect counter.pout["Value"] -> result;
+    link Activate -> counter.in[0];
+    link counter.out[0] -> Done;
+    link limit -> counter.pin["Count"];
+    link counter.pout[0] -> latest;
+    link counter.pout["Value"] -> result;
 }
 
 overlay CountRoute on script("Script") {
@@ -37,6 +37,6 @@ overlay CountRoute on script("Script") {
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
     delete old;
     node bridge: CountRegion(count: 4);
-    connect src.out[0] -> bridge.in[0];
-    connect bridge.out[0] -> dst.in[0];
+    link src.out[0] -> bridge.in[0];
+    link bridge.out[0] -> dst.in[0];
 }

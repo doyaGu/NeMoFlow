@@ -73,16 +73,16 @@ script Main on none {
     graph Target {
         in In; out Out;
         node inner: Nop { in In; out Out; }
-        connect In -> inner.in[0]; connect inner.out[0] -> Out;
+        link In -> inner.in[0]; link inner.out[0] -> Out;
     }
     node Source2: Nop { in In; out Out; }
     graph Target2 {
         in In; out Out;
         node inner: Nop { in In; out Out; }
-        connect In -> inner.in[0]; connect inner.out[0] -> Out;
+        link In -> inner.in[0]; link inner.out[0] -> Out;
     }
-    connect Start -> Source.in[0]; connect Source.out[0] -> Target.in[0];
-    connect Start -> Source2.in[0]; connect Source2.out[0] -> Target2.in[0];
+    link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];
+    link Start -> Source2.in[0]; link Source2.out[0] -> Target2.in[0];
 }
 ]=])
 run(0 compile --new base.nmf -o base.nms)
@@ -91,12 +91,12 @@ set(first [=[
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
     ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
 ]=])
-set(first_wires "    connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];\n")
+set(first_wires "    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];\n")
 set(relay [=[
     graph bridge {
         in Activate; out Done;
         node relay: Nop { in In; out Out; }
-        connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+        link Activate -> relay.in[0]; link relay.out[0] -> Done;
     }
 ]=])
 # The second region names its boundary ports by label.
@@ -107,9 +107,9 @@ set(second [=[
         in Activate; out Done;
         node a: Nop { in In; out Out; }
         node b: Nop { in In; out Out; }
-        connect Activate -> a.in[0]; connect a.out[0] -> b.in[0]; connect b.out[0] -> Done;
+        link Activate -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;
     }
-    connect src2.out[0] -> bridge2.in["Activate"]; connect bridge2.out["Done"] -> dst2.in[0];
+    link src2.out[0] -> bridge2.in["Activate"]; link bridge2.out["Done"] -> dst2.in[0];
 ]=])
 set(SCRIPT Main)
 function(overlay file body)
@@ -229,7 +229,7 @@ malformed(lingering.nmf "delay: 0, current_delay: 0" "delay: 0, current_delay: 1
 run(2 compile lingering.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(second-input.nmf "bridge.in[0]" "bridge.in[1]")
 run(2 compile second-input.nmf base.nms -o no.nms MATCHES "${shape}")
-malformed(other-source.nmf "connect src.out[0] -> bridge" "connect src.in[0] -> bridge")
+malformed(other-source.nmf "link src.out[0] -> bridge" "link src.in[0] -> bridge")
 run(2 compile other-source.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(other-removed.nmf "delete old;" "delete src;")
 run(2 compile other-removed.nmf base.nms -o no.nms MATCHES "${shape}")
@@ -320,7 +320,7 @@ set(identity [=[
     graph bridge {
         in Activate; out Done;
         node id: Identity;
-        connect Activate -> id.in[0]; connect id.out[0] -> Done;
+        link Activate -> id.in[0]; link id.out[0] -> Done;
     }
 ]=])
 overlay(native.nmf "${first}${identity}${first_wires}")
@@ -337,7 +337,7 @@ set(locals [=[
         in Activate; out Done;
         local Note: String = "hi"; local Count: Integer = 3;
         node relay: Nop { in In; out Out; }
-        connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+        link Activate -> relay.in[0]; link relay.out[0] -> Done;
     }
 ]=])
 overlay(stored.nmf "${first}${locals}${first_wires}")
@@ -396,8 +396,8 @@ set(instance [=[
     graph bridge {
         in Activate; out Done;
         node toggle: Toggle;
-        connect Activate -> toggle.in["Start"]; connect Activate -> toggle.in["Run"];
-        connect toggle.out["Done"] -> Done;
+        link Activate -> toggle.in["Start"]; link Activate -> toggle.in["Run"];
+        link toggle.out["Done"] -> Done;
     }
 ]=])
 set(module "${HEAD}")
@@ -463,14 +463,14 @@ const Targets = [\"Target\", \"Target2\"];
 block Relay {
     in Activate; out Done;
     node relay: Nop { in In; out Out; }
-    connect Activate -> relay.in[0]; connect relay.out[0] -> Done;
+    link Activate -> relay.in[0]; link relay.out[0] -> Done;
 }
 overlay Edit on script(\"Main\") {
     generate routes for i in 0 .. ${bound} {
         ref src: node<Nop> = path(Sources[i]); ref dst: graph = path(Targets[i]);
         ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
         node bridge: Relay;
-        connect src.out[0] -> bridge.in[0]; connect bridge.out[0] -> dst.in[0];
+        link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
     }
 }
 ")
@@ -505,7 +505,7 @@ script Valued on none {
     in Go; out Done;
     local Count: Integer = 1; local On: Boolean = true;
     node relay: Nop { in In; out Out; }
-    connect Go -> relay.in[0]; connect relay.out[0] -> Done;
+    link Go -> relay.in[0]; link relay.out[0] -> Done;
 }
 ]=])
 run(0 compile --new valued.nmf -o valued.nms)

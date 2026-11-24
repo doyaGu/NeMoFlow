@@ -1,6 +1,6 @@
 block Relay {
     in Run;
     out Done;
-    connect Run -> Done;
+    link Run -> Done;
 }
 script Demo on none = Relay;

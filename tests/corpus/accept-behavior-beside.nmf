@@ -5,9 +5,9 @@ script S on none {
     node relay: Nop;
     node back: Nop;
     node gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
-    connect Go -> relay.in[0];
-    connect back.out[0] -> gate.in[0];
-    connect lit -> gate.pin[0];
-    connect gate.out[0] -> Done;
+    link Go -> relay.in[0];
+    link back.out[0] -> gate.in[0];
+    link lit -> gate.pin[0];
+    link gate.out[0] -> Done;
     on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
 }

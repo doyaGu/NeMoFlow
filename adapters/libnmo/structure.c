@@ -182,9 +182,9 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
         "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
         "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
-        "Activate;out Done;node relay:Nop {in Activate;out Done;}connect "
-        "Activate -> relay.in[0];connect relay.out[0] -> Done;}connect src.out[0] -> "
-        "bridge.in[0];connect bridge.out[0] -> dst.in[0];}";
+        "Activate;out Done;node relay:Nop {in Activate;out Done;}link "
+        "Activate -> relay.in[0];link relay.out[0] -> Done;}link src.out[0] -> "
+        "bridge.in[0];link bridge.out[0] -> dst.in[0];}";
     const nmf_ast_root_t *root = ast->root_count ? ast->roots[0] : NULL;
     if (!root || root->kind != NMF_ROOT_OVERLAY || root->as.overlay.items.count < 7 ||
         root->as.overlay.items.data[4]->kind != NMF_ITEM_GRAPH ||

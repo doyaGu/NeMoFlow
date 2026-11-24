@@ -3,6 +3,6 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node relay: Nop;
-    connect lit -> relay.in[0];
+    link lit -> relay.in[0];
     on toggled(Go) { lit = !lit; }
 }

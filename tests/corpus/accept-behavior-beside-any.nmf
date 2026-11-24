@@ -3,6 +3,6 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node relay: Nop;
-    connect Go -> relay.in[0];
+    link Go -> relay.in[0];
     on either(any(Go, relay.out[0])) { lit = !lit; emit Done; }
 }

@@ -118,12 +118,12 @@ static void compares_values(void)
            " ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);\n"          \
            " delete old;\n"                                                                       \
            " graph bridge {\n" graph " }\n"                                                       \
-           " connect src.out[0] -> bridge.in[0];\n"                                               \
-           " connect bridge.out[0] -> dst.in[0];\n" after "}\n"
+           " link src.out[0] -> bridge.in[0];\n"                                               \
+           " link bridge.out[0] -> dst.in[0];\n" after "}\n"
 #define RELAY                                                                                     \
     "  in Activate;\n  out Done;\n"                                                 \
     "  node relay: Nop { in Activate; out Done; }\n"                          \
-    "  connect Activate -> relay.in[0];\n  connect relay.out[0] -> Done;\n"
+    "  link Activate -> relay.in[0];\n  link relay.out[0] -> Done;\n"
 
 static void uses(const char *text, bool imports, bool behavior, bool elaboration)
 {
@@ -151,7 +151,7 @@ static void finds_features(void)
     uses(BRIDGE("", RELAY "  node other: Nop;\n", ""), false, false, true);
     uses(BRIDGE("", RELAY "  node test: Test { in In; }\n", ""), false, false, true);
     /* Anything that has to be computed or expanded. */
-    uses(BRIDGE("", RELAY, " connect src.out[1 + 0] -> bridge.in[0];\n"), false, false, true);
+    uses(BRIDGE("", RELAY, " link src.out[1 + 0] -> bridge.in[0];\n"), false, false, true);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(str(\"S\", 1));\n"), false, false, true);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(names[0]);\n"), false, false, true);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(lib.name);\n"), false, false, true);
@@ -564,6 +564,33 @@ static void contextual_names(void)
     nmf_free(twice);
 }
 
+static void link_spelling(void)
+{
+    const char ordinary[] = "script S on none { in connect; out Done; link /* pulse */ connect -> Done; }";
+#define ANCHORED "@[file_id: 1, base_sha256: " \
+                 "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
+    const char exact[] = ANCHORED "script S on none { link o_5 -> o_7.pin[0]; }";
+    char *out = NULL;
+    REQUIRE(nmf_ast_format(ordinary, sizeof(ordinary) - 1, &out, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "in connect;") && strstr(out, "link /* pulse */ connect -> Done;"));
+    nmf_free(out);
+    REQUIRE(nmf_ast_format(exact, sizeof(exact) - 1, &out, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "link o_5 -> o_7.pin[0];"));
+    nmf_free(out);
+
+    const char *const rejected[] = {
+        "script S on none { in Go; out Done; connect Go -> Done; }",
+        ANCHORED "script S on none { connect o_5 -> o_7.pin[0]; }",
+        "script S on none { link retry = a.out[0] -> b.in[0] { initial_delay: 1 }; }",
+    };
+#undef ANCHORED
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
+        nmf_ast_t *tree = NULL;
+        REQUIRE(nmf_ast_parse(rejected[i], strlen(rejected[i]), &tree, NULL) == NMF_INVALID_SOURCE &&
+                !tree);
+    }
+}
+
 static void script_owners(void)
 {
 #define ANCHOR "@[file_id: 9, base_sha256: \"" \
@@ -621,6 +648,7 @@ int main(int argc, char **argv)
         formats_attribute_groups();
         formats_slot_overrides();
         contextual_names();
+        link_spelling();
     } else if (!strcmp(argv[1], "owners"))
         script_owners();
     else

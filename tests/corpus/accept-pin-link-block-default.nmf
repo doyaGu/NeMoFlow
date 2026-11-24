@@ -15,15 +15,15 @@ block Relay {
     in In; out Out;
     pin Enabled: bool = true;
     node gate: Gate;
-    connect In -> gate.in[2];
-    connect Enabled -> gate.pin[0];
-    connect gate.out[0] -> Out;
+    link In -> gate.in[2];
+    link Enabled -> gate.pin[0];
+    link gate.out[0] -> Out;
 }
 script Demo on none {
     in Go; out Finished;
     local closed: bool = false;
     node relay: Relay;
-    connect Go -> relay.in[0];
-    connect closed -> relay.pin["Enabled"];
-    connect relay.out[0] -> Finished;
+    link Go -> relay.in[0];
+    link closed -> relay.pin["Enabled"];
+    link relay.out[0] -> Finished;
 }

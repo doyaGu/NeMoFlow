@@ -3,7 +3,7 @@ script Beside on none {
  lifecycle(start: Start, stop: Stop);
  reg lit: bool = false;
  node relay: Nop; node back: Nop;
- connect Go -> relay.in[0]; connect back.out[0] -> Done;
+ link Go -> relay.in[0]; link back.out[0] -> Done;
  on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
  on stopped(lifecycle.stop) { emit Done; }
 }

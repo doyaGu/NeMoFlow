@@ -1,2 +1,2 @@
 block Captures { in Activate;out Done;node relay:Nop;
- connect delay.out[0] -> relay.in[0];connect relay.out[0] -> Done; }
+ link delay.out[0] -> relay.in[0];link relay.out[0] -> Done; }

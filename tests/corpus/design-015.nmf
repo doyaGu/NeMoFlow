@@ -2,11 +2,11 @@ block RelayChain(count: int = 2) {
     in Activate;
     out Done;
     generate bank for i in 0..count { node relay: Nop; }
-    connect Activate -> bank[0].relay.in[0];
+    link Activate -> bank[0].relay.in[0];
     generate wires for i in 0..(count - 1) {
-        connect bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
+        link bank[i].relay.out[0] -> bank[i + 1].relay.in[0];
     }
-    connect bank[count - 1].relay.out[0] -> Done;
+    link bank[count - 1].relay.out[0] -> Done;
 }
 
 const Sources = ["Source", "Source2"];
@@ -18,7 +18,7 @@ overlay EditRoutes on script("Script") {
         ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
         delete old;
         node bridge: RelayChain(count: 2);
-        connect src.out[0] -> bridge.in[0];
-        connect bridge.out[0] -> dst.in[0];
+        link src.out[0] -> bridge.in[0];
+        link bridge.out[0] -> dst.in[0];
     }
 }

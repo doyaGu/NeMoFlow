@@ -14,9 +14,9 @@ overlay EnergyPenalty on script("Gameplay_Energy") {
     graph deduct_points {
       in Activate; out Done;
       node worker: Worker;
-      connect Activate -> worker.in[0];
-      connect worker.out[0] -> Done;
+      link Activate -> worker.in[0];
+      link worker.out[0] -> Done;
     }
-    connect delay.out["Out"] -> deduct_points.in[0];
-    connect deduct_points.out[0] -> life.in[0];
+    link delay.out["Out"] -> deduct_points.in[0];
+    link deduct_points.out[0] -> life.in[0];
 }

@@ -12,9 +12,9 @@ overlay AddBridge on script("Script") {
         in Activate;
         out Done;
         node worker: Relay;
-        connect Activate -> worker.in["Run"];
-        connect worker.out["Done"] -> Done;
+        link Activate -> worker.in["Run"];
+        link worker.out["Done"] -> Done;
     }
-    connect src.out[0] -> bridge.in[0];
-    connect bridge.out[0] -> dst.in[0];
+    link src.out[0] -> bridge.in[0];
+    link bridge.out[0] -> dst.in[0];
 }

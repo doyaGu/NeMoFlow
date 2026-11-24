@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A member name cannot be empty or contain NUL
+status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: A member name cannot be empty or contain NUL
 [format]
-status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A member name cannot be empty or contain NUL
+status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: A member name cannot be empty or contain NUL
 [analyze]
-status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A member name cannot be empty or contain NUL
+status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: A member name cannot be empty or contain NUL
 [damage]
-cases=82 diagnostics sha256=dd3ed91968b1ad556cc1c4895e236d25769f0d54a3ca6f6ca4c5d7a1cfdb15cb size=8081
+cases=76 diagnostics sha256=b11f50f89629d452551a016902d423684269e5ffc322cf89b731d8a0495cbe28 size=7419

@@ -64,9 +64,9 @@ overlay InstallTrap on script("Script") {
         in Activate;
         out Done;
         node worker: TrapPlatform(platform: trap);
-        connect Activate -> worker.in["Start"];
-        connect worker.out["Dropped"] -> Done;
+        link Activate -> worker.in["Start"];
+        link worker.out["Dropped"] -> Done;
     }
-    connect src.out[0] -> bridge.in[0];
-    connect bridge.out[0] -> dst.in[0];
+    link src.out[0] -> bridge.in[0];
+    link bridge.out[0] -> dst.in[0];
 }

@@ -7,9 +7,9 @@ overlay AddBridge on script("Gameplay_Energy") {
         in Activate;
         out Done;
         node relay: Nop { in Activate; out Done; }
-        connect Activate -> relay.in[0];
-        connect relay.out[0] -> Done;
+        link Activate -> relay.in[0];
+        link relay.out[0] -> Done;
     }
-    connect delay.out["Out"] -> bridge.in[0];
-    connect bridge.out[0] -> life.in[0];
+    link delay.out["Out"] -> bridge.in[0];
+    link bridge.out[0] -> life.in[0];
 }

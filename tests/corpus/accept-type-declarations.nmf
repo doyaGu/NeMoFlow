@@ -21,7 +21,7 @@ script Demo on none {
     local heard: Message = "Hit";
     local data: Buffer = bytes"0102";
     node add: "Mini Calculator";
-    connect Start -> add.in[0];
+    link Start -> add.in[0];
     graph inner {
         @[guid: guid"54B4422B-730F0F4F", size: 4, derives: "float"] extern type Delay;
         local wait: Delay = 250;

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=15 detail=E_FLOW_SYNTAX 2:15: A path can contain only one call
+status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A path can contain only one call
 [format]
-status=3 line=2 column=15 detail=E_FLOW_SYNTAX 2:15: A path can contain only one call
+status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A path can contain only one call
 [analyze]
-status=3 line=2 column=15 detail=E_FLOW_SYNTAX 2:15: A path can contain only one call
+status=3 line=2 column=12 detail=E_FLOW_SYNTAX 2:12: A path can contain only one call
 [damage]
-cases=88 diagnostics sha256=6798a3e33f6af2e1c119daf29ce205bec906a89eee27c2733bf652aa2b9de82a size=8418
+cases=82 diagnostics sha256=a3087dc041b9388fa39a585a8430260c137790372b232e7464e6b67ac8aeb1ef size=7804

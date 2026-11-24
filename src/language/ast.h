@@ -447,7 +447,7 @@ typedef struct nmf_ast_parameter {
  * input of such an operation reads. */
 typedef struct nmf_ast_record {
     /* raw: self, behavior, io, parameter, operation or link; else node,
-     * operation or connect */
+     * operation or anonymous link */
     nmf_ast_name_t object;
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */

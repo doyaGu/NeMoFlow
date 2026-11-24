@@ -235,7 +235,7 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
             nmf_printf(out, "%gms", value);
         else
             nmf_printf(out, "%lld", (long long)value);
-        nmf_printf(out, ";\n connect given_%zu -> unit.pin[\"%s\"];\n", given, w[1]);
+        nmf_printf(out, ";\n link given_%zu -> unit.pin[\"%s\"];\n", given, w[1]);
         given++;
     }
     free(copy);
@@ -268,8 +268,8 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b,
         nmf_printf(&out, "block FlowDrivers {\n in Go;\n");
         for (size_t i = 0; i < inputs; i++)
             nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n"
-                              " connect Go -> drive_%zu.in[1];\n"
-                              " connect drive_%zu.out[1] -> Pulse%zu;\n",
+                              " link Go -> drive_%zu.in[1];\n"
+                              " link drive_%zu.out[1] -> Pulse%zu;\n",
                         i, i, i, i, i);
         nmf_printf(&out, "}\n");
     }
@@ -277,12 +277,12 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b,
                       " node unit: FlowUnit;\n");
     given_pins(&out, b, script_text);
     if (inputs)
-        nmf_printf(&out, " node drivers: FlowDrivers;\n connect Go -> drivers.in[\"Go\"];\n");
+        nmf_printf(&out, " node drivers: FlowDrivers;\n link Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < inputs; i++)
-        nmf_printf(&out, " connect drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
+        nmf_printf(&out, " link drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
                     b->inputs[i].name.data);
     for (size_t i = 0; i < outputs; i++)
-        nmf_printf(&out, " node sink_%zu: Nop;\n connect unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
+        nmf_printf(&out, " node sink_%zu: Nop;\n link unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                     b->outputs[i].name.data, i);
     nmf_printf(&out, "}\n");
     nmf_append(&out, "", 1);

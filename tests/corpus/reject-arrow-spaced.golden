@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected an expression but found '>'
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected an expression but found '>'
 [format]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected an expression but found '>'
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected an expression but found '>'
 [analyze]
-status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected an expression but found '>'
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected an expression but found '>'
 [damage]
-cases=78 diagnostics sha256=6b63f5f10df06249049d4b02aedbb4dba35d738f2320ece92e08cd53c42491d4 size=7575
+cases=72 diagnostics sha256=0dcf4888c8cba6a5bf984397c66ac1af04f2010eab70776bc0deb35be1489dad size=6963

@@ -17,9 +17,9 @@ block Twice {
     pin x: int;
     pout y: int;
     operation double: Addition(int, int) -> int;
-    connect x -> double.pin[0];
-    connect x -> double.pin[1];
-    connect double.pout[0] -> y;
+    link x -> double.pin[0];
+    link x -> double.pin[1];
+    link double.pout[0] -> y;
 }
 script S on none {
     local a: float = 1.5;
@@ -31,11 +31,11 @@ script S on none {
     operation pick: Random() -> float;
     operation scaled: Scale(float, int) -> float;
     node twice: Twice;
-    connect a -> sum.pin[0];
-    connect b -> sum.pin["Pin 1"];
-    connect a -> negative.pin[0];
-    connect negative.pout[0] -> total;
-    connect a -> scaled.pin[0];
-    connect n -> scaled.pin[1];
-    connect n -> twice.pin[0];
+    link a -> sum.pin[0];
+    link b -> sum.pin["Pin 1"];
+    link a -> negative.pin[0];
+    link negative.pout[0] -> total;
+    link a -> scaled.pin[0];
+    link n -> scaled.pin[1];
+    link n -> twice.pin[0];
 }

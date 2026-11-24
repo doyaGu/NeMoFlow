@@ -7,11 +7,11 @@ overlay EditRoutes on script("Script") {
         in Activate;
         out Done;
         node relay: Nop { in Activate; out Done; }
-        connect Activate -> relay.in[0];
-        connect relay.out[0] -> Done;
+        link Activate -> relay.in[0];
+        link relay.out[0] -> Done;
     }
-    connect src.out[0] -> first.in[0];
-    connect first.out[0] -> dst.in[0];
+    link src.out[0] -> first.in[0];
+    link first.out[0] -> dst.in[0];
 
     ref src2: node<Nop> = path("Source2");
     ref dst2: graph = path("Target2");
@@ -21,9 +21,9 @@ overlay EditRoutes on script("Script") {
         in Activate;
         out Done;
         node relay: Nop { in Activate; out Done; }
-        connect Activate -> relay.in[0];
-        connect relay.out[0] -> Done;
+        link Activate -> relay.in[0];
+        link relay.out[0] -> Done;
     }
-    connect src2.out[0] -> second.in[0];
-    connect second.out[0] -> dst2.in[0];
+    link src2.out[0] -> second.in[0];
+    link second.out[0] -> dst2.in[0];
 }

@@ -3,10 +3,10 @@ status=0
 tree sha256=b25395706bb85e279e9f608308f276b303ac4e528f0811f229124ed5f0ef83ac size=391
 [format]
 status=0
-text sha256=05d64d87c5aa0724248ee0f51a8b882affa685212fc06e72a964b7491f97ddb7 size=229
+text sha256=b38e3417320b6e42687b55ed176af081b8ac97494da4864da937d192b7fa7164 size=223
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=46 detail=E_FLOW_STATIC 2:46: A block definition starts when its body is started; 'active' is written only on an extern block
 [damage]
-cases=418 diagnostics sha256=03ea3af179cca0f7713af991c6c09d18be7d44d02d8af1f8e87395648324e3b8 size=38564
+cases=406 diagnostics sha256=9142759914a491de29b2323330c55d1ed76590d5dcd18855a2f93cedd8ea0f34 size=37310

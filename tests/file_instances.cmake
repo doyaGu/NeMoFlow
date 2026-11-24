@@ -30,10 +30,10 @@ import gates as G;
 block Pair {
     in Start; in Stop; in Go; out Done;
     node x: G.Gate;
-    connect Start -> x.in[0];
-    connect Stop -> x.in[1];
-    connect Go -> x.in[2];
-    connect x.out[0] -> Done;
+    link Start -> x.in[0];
+    link Stop -> x.in[1];
+    link Go -> x.in[2];
+    link x.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/lib/lamps.nmf" [=[
@@ -52,12 +52,12 @@ script Wired on none {
     local lit: bool = true;
     node wired: L.Lamp;
     node loose: L.Lamp;
-    connect lit -> wired.pin[0];
-    connect Start -> wired.in[0];
-    connect Stop -> wired.in[1];
-    connect Go -> wired.in[2];
-    connect wired.out[0] -> loose.in[2];
-    connect loose.out[0] -> Shown;
+    link lit -> wired.pin[0];
+    link Start -> wired.in[0];
+    link Stop -> wired.in[1];
+    link Go -> wired.in[2];
+    link wired.out[0] -> loose.in[2];
+    link loose.out[0] -> Shown;
 }
 ]=])
 file(WRITE "${SCRATCH}/demo.nmf" [=[
@@ -66,14 +66,14 @@ script Demo on none {
     in Start; in Stop; in Go; out Finished; out Missed;
     node a: G.Gate;
     node b: G.Gate;
-    connect Start -> a.in[0];
-    connect Stop -> a.in[1];
-    connect Go -> a.in[2];
-    connect a.out[0] -> b.in[2];
-    connect Start -> b.in[0];
-    connect Stop -> b.in[1];
-    connect b.out[0] -> Finished;
-    connect a.out[1] -> Missed;
+    link Start -> a.in[0];
+    link Stop -> a.in[1];
+    link Go -> a.in[2];
+    link a.out[0] -> b.in[2];
+    link Start -> b.in[0];
+    link Stop -> b.in[1];
+    link b.out[0] -> Finished;
+    link a.out[1] -> Missed;
 }
 ]=])
 file(WRITE "${SCRATCH}/nest.nmf" [=[
@@ -81,10 +81,10 @@ import pairs as P;
 script Nest on none {
     in Start; in Stop; in Go; out Finished;
     node p: P.Pair;
-    connect Start -> p.in[0];
-    connect Stop -> p.in[1];
-    connect Go -> p.in[2];
-    connect p.out[0] -> Finished;
+    link Start -> p.in[0];
+    link Stop -> p.in[1];
+    link Go -> p.in[2];
+    link p.out[0] -> Finished;
 }
 ]=])
 
@@ -101,7 +101,7 @@ endfunction()
 # The lines of a Level 0 export that match `pattern`: its import roots and
 # the records written as items.
 set(node_lines "^(import |    node )")
-set(operation_lines "^(import |    operation |    connect |    raw operation )")
+set(operation_lines "^(import |    operation |    link |    raw operation )")
 function(exported path pattern out)
     file(STRINGS "${path}" lines REGEX "${pattern}")
     # A line's own semicolons are escaped in the list; the others part lines.
@@ -198,25 +198,25 @@ script Ops on none {
     operation twice: O.Addition(float, float) -> float;
     operation mouse: O."Get Mouse X"() -> int;
     operation named: O."Get Name"(T."3D Entity") -> str;
-    connect a -> sum.pin[0];
-    connect b -> sum.pin[1];
-    connect b -> root.pin[0];
-    connect root.pout[0] -> twice.pin[0];
-    connect root.pout[0] -> twice.pin[1];
-    connect twice.pout[0] -> total;
-    connect e -> named.pin[0];
+    link a -> sum.pin[0];
+    link b -> sum.pin[1];
+    link b -> root.pin[0];
+    link root.pout[0] -> twice.pin[0];
+    link root.pout[0] -> twice.pin[1];
+    link twice.pout[0] -> total;
+    link e -> named.pin[0];
 }
 ]=])
 set(operated "\
     operation o_6: operations.Addition(time, float) -> time;
-    connect o_2 -> o_6.pin[0];
-    connect o_3 -> o_6.pin[1];
+    link o_2 -> o_6.pin[0];
+    link o_3 -> o_6.pin[1];
     operation o_10: operations.\"Square Root\"(float) -> float;
-    connect o_3 -> o_10.pin[0];
+    link o_3 -> o_10.pin[0];
     operation o_14: operations.Addition(float, float) -> float;
-    connect o_10.pout[0] -> o_14.pin[0];
-    connect o_10.pout[0] -> o_14.pin[1];
-    connect o_14.pout[0] -> o_5;
+    link o_10.pout[0] -> o_14.pin[0];
+    link o_10.pout[0] -> o_14.pin[1];
+    link o_14.pout[0] -> o_5;
     operation o_18: operations.\"Get Mouse X\"() -> int;")
 run_cli(0 "${lib}" compile --new "${SCRATCH}/ops.nmf" -o "${SCRATCH}/ops.nms")
 run_cli(0 "${lib}" decompile "${SCRATCH}/ops.nms" --import operations --import types
@@ -224,7 +224,7 @@ run_cli(0 "${lib}" decompile "${SCRATCH}/ops.nms" --import operations --import t
 exported("${SCRATCH}/ops.back.nmf" "${operation_lines}" found)
 set(want "import operations as operations;\nimport types as types;\n${operated}
     operation o_22: operations.\"Get Name\"(types.\"3D Entity\") -> str;
-    connect o_4 -> o_22.pin[0];")
+    link o_4 -> o_22.pin[0];")
 if(NOT found STREQUAL want)
     message(FATAL_ERROR "Expected\n${want}\nbut the export has\n${found}")
 endif()

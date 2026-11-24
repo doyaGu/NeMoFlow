@@ -9,9 +9,9 @@ block Data(count: int = 4) {
     COUNTER
     node guard: "Binary Switch";
     node keeper: "Keep Active";
-    connect Activate -> counter.in[0];
-    connect counter.out[0] -> Done;
-    connect limit -> counter.pin["Count"];
-    connect counter.pout[0] -> latest;
-    connect counter.pout["Value"] -> result;
+    link Activate -> counter.in[0];
+    link counter.out[0] -> Done;
+    link limit -> counter.pin["Count"];
+    link counter.pout[0] -> latest;
+    link counter.pout["Value"] -> result;
 }

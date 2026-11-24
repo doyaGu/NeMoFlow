@@ -5,7 +5,7 @@ script S on none {
     in In; out Yes;
     local lit: bool = true;
     node gate: L."Binary Switch" { in In; out True; out False; pin Condition: bool = false; }
-    connect In -> gate.in[0];
-    connect lit -> gate.pin[0];
-    connect gate.out[0] -> Yes;
+    link In -> gate.in[0];
+    link lit -> gate.pin[0];
+    link gate.out[0] -> Yes;
 }

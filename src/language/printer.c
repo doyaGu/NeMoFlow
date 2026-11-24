@@ -601,7 +601,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         nmf_literal_write_string(b->text, v->as.remove.text);
         break;
     case NMF_ITEM_CONNECT:
-        text(b, "connect ");
+        text(b, "link ");
         expression(b, v->as.connect.from);
         text(b, " -> ");
         expression(b, v->as.connect.to);
