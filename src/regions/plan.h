@@ -2,6 +2,7 @@
 #define NMF_REGIONS_PLAN_H
 
 #include "anchors.h"
+#include "nmf/host.h"
 #include "nmf/region.h"
 #include "nmf/schedule.h"
 
@@ -38,6 +39,26 @@ typedef struct nmf_bridge_labels {
  * copies of the labels. On success out replaces a zero or existing plan. */
 nmf_status_t nmf_region_plan_bridge(const nmf_bridge_anchors_t *, const nmf_bridge_labels_t *,
                                     bool routed_layout, nmf_plan_t *out);
+
+typedef struct nmf_bridge_runtime {
+    uint32_t root, consumed, source, target;
+} nmf_bridge_runtime_t;
+
+typedef struct nmf_bridge_edit_port {
+    const nmf_builder_t *builder;
+    void *user;
+    /* The legacy relay is a Nop with its prototype's ports already present. */
+    int (*relay)(void *, nmf_object_t graph, const char *name, nmf_object_t *input, nmf_object_t *output);
+    int (*rename_pulse)(void *, nmf_object_t port, const char *name);
+    size_t (*object_count)(void *);
+    uint32_t (*object_at)(void *, size_t);
+} nmf_bridge_edit_port_t;
+
+/* Run in the caller's transaction. The object list retains the consumed
+ * edge until commit and appends new roles in creation order. On failure the
+ * caller rolls back. Only success replaces the plan's runtime/save records. */
+nmf_status_t nmf_region_apply_bridge(const nmf_bridge_edit_port_t *, nmf_bridge_runtime_t,
+                                     nmf_plan_t *, int *host_status);
 void nmf_plan_dispose(nmf_plan_t *);
 
 #endif

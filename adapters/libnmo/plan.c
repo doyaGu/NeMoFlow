@@ -5,6 +5,7 @@
 #include "../../src/build/lower.h"
 #include "../../src/language/selector.h"
 #include "instances.h"
+#include "structure.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_context.h"
 #include "object/nmo_class_ids.h"
@@ -409,11 +410,44 @@ nmo_status_t nmf_plan_structure(nmo_workspace_t *w, const char *sha, const nmf_a
     return plan_build(w, sha, ast, NULL, p, r, false);
 }
 
-static int id_compare(const void *a, const void *b)
+typedef struct bridge_transaction {
+    nmo_script_edit_tx_t *tx;
+    const nmo_object_repository_t *repo;
+} bridge_transaction_t;
+
+static int add_bridge_relay(void *user, nmf_object_t graph, const char *name,
+                             nmf_object_t *input, nmf_object_t *output)
 {
-    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
-    return (x > y) - (x < y);
+    const bridge_transaction_t *bridge = user;
+    nmo_object_id_t node = 0;
+    NMO_RETURN_IF_ERROR(nmo_script_edit_add_node(bridge->tx, (uint32_t)graph, nop, name, &node));
+    const nmo_object_t *relay = nmo_object_repository_find_by_id(bridge->repo, node);
+    const nmo_behavior_state_t *state = relay ? relay->state : NULL;
+    if (!state)
+        return NMO_ERR_INVALID_STATE;
+    *input = nmo_behavior_ref_array_get_id(&state->inputs, 0);
+    *output = nmo_behavior_ref_array_get_id(&state->outputs, 0);
+    return NMO_OK;
 }
+
+static int rename_bridge_pulse(void *user, nmf_object_t port, const char *name)
+{
+    const bridge_transaction_t *bridge = user;
+    return nmo_script_edit_rename_io(bridge->tx, (uint32_t)port, name);
+}
+
+static size_t bridge_object_count(void *user)
+{
+    const bridge_transaction_t *bridge = user;
+    return nmo_object_repository_get_count(bridge->repo);
+}
+
+static uint32_t bridge_object_at(void *user, size_t index)
+{
+    const bridge_transaction_t *bridge = user;
+    return nmo_object_repository_get_by_index(bridge->repo, index)->id;
+}
+
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
@@ -433,46 +467,21 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
     nmo_object_t *from = by_file(repo, p->source_file_id), *to = by_file(repo, p->target_file_id);
     if (!root || !old || !from || !to)
         return NMO_ERR_NOT_FOUND;
-    size_t before = nmo_object_repository_get_count(repo);
-    nmo_object_id_t graph = 0, node = 0, gin = 0, gout = 0, link = 0;
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_graph(tx, root->id, p->graph_name, &graph));
-    NMO_RETURN_IF_ERROR(
-        nmo_script_edit_add_io(tx, graph, NMO_SCRIPT_EDIT_IO_INPUT, p->graph_in, &gin));
-    NMO_RETURN_IF_ERROR(
-        nmo_script_edit_add_io(tx, graph, NMO_SCRIPT_EDIT_IO_OUTPUT, p->graph_out, &gout));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_node(tx, graph, nop, p->node_name, &node));
-    nmo_behavior_state_t *ns = nmo_object_repository_find_by_id(repo, node)->state;
-    nmo_object_id_t nin = nmo_behavior_ref_array_get_id(&ns->inputs, 0),
-                    nout = nmo_behavior_ref_array_get_id(&ns->outputs, 0);
-    NMO_RETURN_IF_ERROR(nmo_script_edit_rename_io(tx, nin, p->node_in));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_rename_io(tx, nout, p->node_out));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(tx, graph, gin, nin, 0, NULL));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(tx, graph, nout, gout, 0, NULL));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_remove_behavior_link(tx, root->id, old->id));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(tx, root->id, from->id, gin, 0, &link));
-    NMO_RETURN_IF_ERROR(nmo_script_edit_add_behavior_link(tx, root->id, gout, to->id, 0, NULL));
-    size_t after = nmo_object_repository_get_count(repo);
-    if (after != before + 10)
+    const nmf_bridge_runtime_t ids = {.root = root->id, .consumed = old->id,
+                                      .source = from->id, .target = to->id};
+    const nmf_builder_t builder = nmf_libnmo_builder(tx);
+    bridge_transaction_t bridge = {tx, repo};
+    const nmf_bridge_edit_port_t port = {
+        .builder = &builder, .user = &bridge, .relay = add_bridge_relay,
+        .rename_pulse = rename_bridge_pulse, .object_count = bridge_object_count, .object_at = bridge_object_at,
+    };
+    int host_status = 0;
+    nmf_status_t status = nmf_region_apply_bridge(&port, ids, p, &host_status);
+    if (status == NMF_HOST_FAILED)
+        return (nmo_status_t)host_status;
+    if (status == NMF_INVALID_SOURCE)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_DELTA: bridge must create exactly ten objects");
-    for (size_t i = before; i < after; ++i)
-        p->created[p->created_count++] = nmo_object_repository_get_by_index(repo, i)->id;
-    p->removed = old->id;
-    p->changed[p->changed_count++] = root->id;
-    for (size_t i = 0; i < p->created_count; ++i)
-        p->changed[p->changed_count++] = p->created[i];
-    qsort(p->changed, p->changed_count, sizeof(*p->changed), id_compare);
-    p->order_count = after - 1;
-    p->order = calloc(p->order_count, sizeof(*p->order));
-    if (!p->order)
-        return NMO_ERR_NOMEM;
-    size_t k = 0;
-    for (size_t i = 0; i < before; ++i) {
-        nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
-        p->order[k++] = o == old ? link : o->id;
-    }
-    for (size_t i = 0; i < p->created_count; ++i)
-        if (p->created[i] != link)
-            p->order[k++] = p->created[i];
+    NMO_RETURN_IF_ERROR(nmf_core_status(NULL, status, NULL));
     return nmf_layout_apply(e, p, r);
 }

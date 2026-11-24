@@ -184,6 +184,9 @@ add_test(NAME nmf_regions_layout_preflight COMMAND test_nmf_region_layout_prefli
 add_executable(test_nmf_region_plan region_plan_test.c)
 target_link_libraries(test_nmf_region_plan PRIVATE nmf::workflow)
 add_test(NAME nmf_regions_bridge_plan COMMAND test_nmf_region_plan)
+add_executable(test_nmf_region_bridge_apply region_bridge_apply_test.c)
+target_link_libraries(test_nmf_region_bridge_apply PRIVATE nmf::workflow)
+add_test(NAME nmf_regions_bridge_apply COMMAND test_nmf_region_bridge_apply)
 
 if(TARGET nmf_libnmo)
     add_executable(test_nmf_save_layout save_layout_test.c)
