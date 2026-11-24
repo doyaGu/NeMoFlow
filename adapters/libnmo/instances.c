@@ -5,10 +5,12 @@
 #include "../../src/build/script.h"
 #include "../../src/language/block.h"
 #include "../../src/language/literal.h"
-#include "../../src/verification/snapshot.h"
 #include "edit/nmo_script_edit.h"
+#include "format/nmo_chunk_context.h"
 #include "format/nmo_id_remap.h"
 #include "object/nmo_class_ids.h"
+#include "object/nmo_context.h"
+#include "object/nmo_object_system.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
@@ -173,7 +175,8 @@ static void probe_dispose(probe_t *p)
 
 static const nmf_ast_root_t *probe(nmo_context_t *ctx, const nmf_libraries_t *libraries,
                                    const block_entry_t *block, nmo_object_t *const *path,
-                                   size_t depth, probe_t *p, nmf_report_t *r)
+                                   size_t depth, probe_t *p, nmo_status_t *result,
+                                   nmf_report_t *r)
 {
     nmf_printf(&p->text, "import %s as %s;\nscript probe on none {", block->import->name,
                block->import->alias);
@@ -190,68 +193,128 @@ static const nmf_ast_root_t *probe(nmo_context_t *ctx, const nmf_libraries_t *li
     for (size_t i = 0; i < depth; i++)
         nmf_printf(&p->text, " }");
     nmf_printf(&p->text, "\n");
-    if (p->text.failed)
+    if (p->text.failed) {
+        *result = NMO_ERR_NOMEM;
         return NULL;
+    }
     const nmf_source_t source = {"probe.nmf", p->text.data, p->text.size};
     nmf_diagnostic_t d = {0};
     nmf_status_t status = nmf_sources_load(&source, 1, libraries, &p->loaded, &d);
     const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
     if (status == NMF_OK)
         status = nmf_build_expand(&catalog, &p->loaded, &p->elaborated, &d);
-    if (status != NMF_OK) {
-        nmf_core_status(r, status, &d);
+    *result = nmf_core_status(r, status, &d);
+    if (*result != NMO_OK)
         return NULL;
-    }
     for (size_t i = 0; i < p->elaborated->root_count; i++)
         if (p->elaborated->roots[i]->kind == NMF_ROOT_SCRIPT)
             return p->elaborated->roots[i];
+    *result = NMO_ERR_INVALID_STATE;
     return NULL;
 }
 
-/* Whether the snapshots of two lists of objects say the same, object by
- * object. */
-static bool same_objects(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b)
+/* The native oracle normalizes some save/load fields and omits the original
+ * chunks. Check that the replacement chunks also match in file form, with
+ * references written as original object-table indices (not file IDs). */
+static nmo_status_t compare_chunks(nmo_document_t *doc, const pairs_t *pairs,
+                                   const nmo_id_remap_t *indices)
 {
-    const nmf_snapshot_t *x = nmf_snapshot_view(a), *y = nmf_snapshot_view(b);
-    if (x->count != y->count)
-        return false;
-    for (size_t i = 1; i < x->count; i++)
-        if (x->entries[i].file_id != y->entries[i].file_id ||
-            x->entries[i].bytes.size != y->entries[i].bytes.size ||
-            memcmp(x->entries[i].bytes.data, y->entries[i].bytes.data, x->entries[i].bytes.size))
-            return false;
-    return true;
+    nmo_context_t *ctx = nmo_document_get_context(doc);
+    nmo_arena_t *arena = nmo_arena_create(NULL, 4096), *scratch = nmo_arena_create(NULL, 4096);
+    const nmo_chunk_file_context_t file = {
+        .runtime_to_file = indices, .ref_tokens = nmo_object_repository_ref_tokens(pairs->repo)};
+    nmo_status_t status = arena && scratch ? NMO_OK : NMO_ERR_NOMEM;
+    for (size_t i = 0; status == NMO_OK && i < pairs->count; i++) {
+        nmo_object_t *base = object(pairs->repo, pairs->base[i]);
+        nmo_object_t *fresh = object(pairs->repo, pairs->fresh[i]);
+        nmo_chunk_t *chunk = nmo_object_system_serialize_object_chunk(
+            fresh, nmo_context_get_type_runtime(ctx), arena, scratch, pairs->repo,
+            nmo_context_get_logger(ctx), NULL, &file, &status);
+        if (status != NMO_OK)
+            break;
+        if (!chunk || !base->chunk) {
+            status = NMO_ERR_INVALID_STATE;
+            break;
+        }
+        void *left = NULL, *right = NULL;
+        size_t left_size = 0, right_size = 0;
+        status = nmo_chunk_serialize(base->chunk, &left, &left_size, arena);
+        if (status == NMO_OK)
+            status = nmo_chunk_serialize(chunk, &right, &right_size, arena);
+        if (status == NMO_OK && (left_size != right_size ||
+                                 (left_size && memcmp(left, right, left_size))))
+            status = NMO_ERR_INVALID_STATE;
+        nmo_arena_reset(arena);
+        nmo_arena_reset(scratch);
+    }
+    nmo_arena_destroy(arena);
+    nmo_arena_destroy(scratch);
+    return status;
 }
 
-static size_t repository_index(nmo_object_repository_t *repo, nmo_object_id_t id)
+/* Substitute the fresh subtree at the original indices. Retained objects
+ * still refer to the same file IDs, including references into the subtree.
+ * The wrapper graphs are only there to compile the candidate in context. */
+static nmo_status_t compare_instance(nmo_document_t *doc, const nmf_libnmo_snapshot_t *before,
+                                     const nmo_object_id_t *ids, size_t count,
+                                     const pairs_t *pairs, const nmf_structure_t *s,
+                                     const int *fresh_path, nmo_object_t *const *path,
+                                     size_t depth)
 {
-    size_t count = nmo_object_repository_get_count(repo);
-    for (size_t i = 0; i < count; i++)
-        if (nmo_object_repository_get_by_index(repo, i)->id == id)
-            return i;
-    return count;
+    nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
+    nmo_id_remap_t *fixed = arena ? nmo_id_remap_create(arena) : NULL;
+    nmo_id_remap_t *indices = arena ? nmo_id_remap_create(arena) : NULL;
+    nmo_object_id_t *order = calloc(count, sizeof(*order));
+    nmf_libnmo_snapshot_t *after = NULL;
+    nmo_status_t status = fixed && indices && order ? NMO_OK : NMO_ERR_NOMEM;
+    for (size_t i = 0; status == NMO_OK && i < count; i++) {
+        nmo_object_t *base = object(pairs->repo, ids[i]);
+        if (!base || !base->file_id || base->fidelity_load_count != count ||
+            base->fidelity_load_index != i) {
+            status = NMO_ERR_INVALID_STATE;
+            break;
+        }
+        order[i] = base->id;
+        status = nmo_id_remap_add(fixed, base->id, base->file_id);
+        if (status == NMO_OK)
+            status = nmo_id_remap_add(indices, base->id, (uint32_t)i);
+    }
+    for (size_t i = 0; status == NMO_OK && i < pairs->count + depth; i++) {
+        bool member = i < pairs->count;
+        size_t owner = member ? 0 : i - pairs->count;
+        nmo_object_id_t base_id = member ? pairs->base[i] : path[owner]->id;
+        nmo_object_id_t fresh_id = member ? pairs->fresh[i] : s->roles[fresh_path[owner]].id;
+        nmo_object_t *base = object(pairs->repo, base_id);
+        nmo_object_t *fresh = object(pairs->repo, fresh_id);
+        uint32_t index = base ? base->fidelity_load_index : UINT32_MAX;
+        uint32_t unused;
+        if (!fresh || fresh->file_id || index >= count || order[index] != base_id ||
+            nmo_id_remap_lookup_id(fixed, fresh_id, &unused) == NMO_OK) {
+            status = NMO_ERR_INVALID_STATE;
+            break;
+        }
+        if (member)
+            order[index] = fresh_id;
+        status = nmo_id_remap_add(fixed, fresh_id, base->file_id);
+        if (status == NMO_OK)
+            status = nmo_id_remap_add(indices, fresh_id, index);
+    }
+    if (status == NMO_OK)
+        status = nmf_snapshot_native(doc, fixed, order, count, &after);
+    if (status == NMO_OK)
+        status = nmf_snapshot_compare(before, after, NULL);
+    if (status == NMO_OK)
+        status = compare_chunks(doc, pairs, indices);
+    nmf_libnmo_snapshot_destroy(after);
+    nmo_arena_destroy(arena);
+    free(order);
+    return status;
 }
 
-typedef struct ordered {
-    size_t index;
-    nmo_object_id_t fresh, base;
-} ordered_t;
-static int by_index(const void *a, const void *b)
+/* Unsupported probes and unequal snapshots are not export errors. */
+static nmo_status_t probe_status(nmo_status_t status)
 {
-    const ordered_t *x = a, *y = b;
-    return (x->index > y->index) - (x->index < y->index);
-}
-
-/* Name a fresh object and the document's one it stands for alike, by the
- * latter's file id. */
-static bool stand_for(nmo_id_remap_t *fixed, nmo_id_remap_t *own, nmo_object_id_t fresh,
-                      const nmo_object_t *base, nmo_status_t *status)
-{
-    if (nmo_id_remap_add(fixed, fresh, base->file_id) == NMO_OK &&
-        nmo_id_remap_add(own, base->id, base->file_id) == NMO_OK)
-        return true;
-    *status = NMO_ERR_NOMEM;
-    return false;
+    return status == NMO_ERR_NOMEM || status == NMO_ERR_INTERNAL ? status : NMO_OK;
 }
 
 /* Build the block afresh beside the document's graph and compare. `path`
@@ -260,32 +323,39 @@ static bool stand_for(nmo_id_remap_t *fixed, nmo_id_remap_t *own, nmo_object_id_
  * are not, or on an error, which goes to `status`. */
 static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
                    const block_entry_t *block, nmo_object_t *const *path, size_t depth,
+                   const nmf_libnmo_snapshot_t *before, const nmo_object_id_t *ids, size_t count,
                    nmf_block_instance_t *found, nmo_status_t *status, nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_workspace_get_document(w);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_context_t *ctx = nmo_document_get_context(doc);
     probe_t made = {0};
-    const nmf_ast_root_t *root = probe(ctx, libraries, block, path, depth, &made, r);
+    nmf_report_t trial = {0};
+    const nmf_ast_root_t *root = probe(ctx, libraries, block, path, depth, &made, status, &trial);
     if (!root) {
-        *status = made.text.failed ? NMO_ERR_NOMEM : NMO_ERR_INVALID_STATE;
+        *status = probe_status(*status);
+        if (*status != NMO_OK)
+            nmf_report_forward(r, &trial);
+        nmf_report_release(&trial);
         probe_dispose(&made);
         return false;
     }
+    nmf_report_release(&trial);
     unsigned protocol = NMF_NATIVE_RTL_LEDGER;
     if (nmf_ast_has_behavior(made.elaborated))
         protocol = nmf_native_rtl_demand(made.elaborated).protocol;
     nmo_script_edit_tx_t *tx = NULL;
     nmf_plan_t plan = {0};
     pairs_t pairs = {.repo = repo};
-    ordered_t *order = NULL;
-    nmo_object_id_t *fresh_order = NULL, *base_order = NULL;
-    nmf_libnmo_snapshot_t *left = NULL, *right = NULL;
-    nmo_arena_t *arena = NULL;
     bool same = false;
     *status = nmo_script_edit_begin(w, "nemoflow-instance", &tx);
-    if (*status == NMO_OK && nmf_structure_create_script(tx, root, protocol, libraries, &plan,
-                                                         NULL) == NMO_OK) {
+    nmo_status_t built = *status == NMO_OK
+                             ? nmf_structure_create_script(tx, root, protocol, libraries, &plan,
+                                                           NULL)
+                             : *status;
+    if (*status == NMO_OK)
+        *status = probe_status(built);
+    if (built == NMO_OK) {
         nmf_structure_t *s = plan.structure;
         /* The fresh graphs on the way down, each standing where the
          * document's does. */
@@ -297,47 +367,13 @@ static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
             same = (fresh_path[i] = nmf_structure_named(s, fresh_path[i - 1], path[i]->name)) >= 0;
         same = same && pair_behavior(&pairs, s->roles[fresh_path[depth]].id, path[depth]->id, 0);
         *status = pairs.failed || !fresh_path ? NMO_ERR_NOMEM : NMO_OK;
-        /* In the order of the document's objects, each with its fresh one. */
-        order = same ? calloc(pairs.count, sizeof(*order)) : NULL;
-        fresh_order = same ? calloc(pairs.count, sizeof(*fresh_order)) : NULL;
-        base_order = same ? calloc(pairs.count, sizeof(*base_order)) : NULL;
-        /* Both sides name objects by the document's file ids: the instance's
-         * own and its owners'. */
-        arena = same ? nmo_arena_create(NULL, 4096) : NULL;
-        nmo_id_remap_t *fixed = arena ? nmo_id_remap_create(arena) : NULL;
-        nmo_id_remap_t *own = arena ? nmo_id_remap_create(arena) : NULL;
-        if (same && (!order || !fresh_order || !base_order || !fixed || !own)) {
-            *status = NMO_ERR_NOMEM;
-            same = false;
-        }
-        for (size_t i = 0; same && i < pairs.count; i++) {
-            nmo_object_t *b = object(repo, pairs.base[i]);
-            same = b && b->file_id && stand_for(fixed, own, pairs.fresh[i], b, status);
-            if (same)
-                order[i] = (ordered_t){repository_index(repo, b->id), pairs.fresh[i], b->id};
-        }
-        for (size_t i = 0; same && i < depth; i++)
-            same = path[i]->file_id &&
-                   stand_for(fixed, own, s->roles[fresh_path[i]].id, path[i], status);
-        free(fresh_path);
         if (same) {
-            qsort(order, pairs.count, sizeof(*order), by_index);
-            for (size_t i = 0; i < pairs.count; i++) {
-                fresh_order[i] = order[i].fresh;
-                base_order[i] = order[i].base;
-            }
-            *status = nmf_snapshot_native(doc, own, base_order, pairs.count, &left);
-            if (*status == NMO_OK)
-                *status = nmf_snapshot_native(doc, fixed, fresh_order, pairs.count, &right);
-            /* An object that refers to one outside the instance and its
-             * owners, such as a pin wired from beside it, is more than a
-             * node says. */
-            if (*status == NMO_ERR_NOT_FOUND)
-                *status = NMO_OK;
-            else
-                same = *status == NMO_OK && same_objects(left, right);
-            same = same && left && right;
+            nmo_status_t compared = compare_instance(doc, before, ids, count, &pairs, s,
+                                                      fresh_path, path, depth);
+            same = compared == NMO_OK;
+            *status = probe_status(compared);
         }
+        free(fresh_path);
     }
     if (tx)
         nmo_script_edit_rollback(tx);
@@ -350,12 +386,6 @@ static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
             found->members[i] = object(repo, pairs.base[i])->file_id;
         found->member_count = pairs.count;
     }
-    nmf_libnmo_snapshot_destroy(left);
-    nmf_libnmo_snapshot_destroy(right);
-    nmo_arena_destroy(arena);
-    free(order);
-    free(fresh_order);
-    free(base_order);
     free(pairs.fresh);
     free(pairs.base);
     nmf_structure_destroy(plan.structure);
@@ -403,9 +433,11 @@ static nmo_status_t library_blocks(const nmf_program_t *program,
         nmf_block_info_t info;
         nmf_block_describe(nmf_program_block(program, i), &info);
         for (size_t j = 0; info.identity && !info.external && j < import_count; j++)
-            if (info.path && !strcmp(info.path, imports[j].name))
+            if (info.path && !strcmp(info.path, imports[j].name)) {
                 (*out)[(*count)++] =
                     (block_entry_t){info.guid, info.version, info.name, &imports[j]};
+                break;
+            }
     }
     return NMO_OK;
 }
@@ -457,9 +489,9 @@ static size_t owners(nmo_object_repository_t *repo, const nmo_object_id_t *ids,
     return depth;
 }
 
-nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libraries,
-                                const nmf_library_import_t *imports, size_t import_count,
-                                nmf_instances_t *out, nmf_report_t *r)
+static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+                                    const nmf_library_import_t *imports, size_t import_count,
+                                    nmf_instances_t *out, nmf_report_t *r)
 {
     *out = (nmf_instances_t){0};
     if (!import_count)
@@ -498,7 +530,11 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
     out->blocks = candidates && status == NMO_OK ? calloc(candidates, sizeof(*out->blocks)) : NULL;
     if (candidates && status == NMO_OK && !out->blocks)
         status = NMO_ERR_NOMEM;
-    for (size_t i = 0; candidates && status == NMO_OK && i < count; i++) {
+    nmf_libnmo_snapshot_t *before = NULL;
+    if (status == NMO_OK && block_count)
+        status = probe_status(nmf_snapshot_native(nmo_workspace_get_document(w), NULL, NULL, 0,
+                                                  &before));
+    for (size_t i = 0; before && status == NMO_OK && i < count; i++) {
         nmo_object_t *graph = object(repo, ids[i]);
         const nmo_behavior_state_t *b = behavior(repo, ids[i]);
         nmf_guid_t guid;
@@ -515,7 +551,8 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
         for (size_t j = 1; names && j < depth; j++)
             names = path[j]->name != NULL;
         nmf_block_instance_t found = {0};
-        bool same = names && verify(w, libraries, block, path, depth, &found, &status, r);
+        bool same = names && verify(w, libraries, block, path, depth, before, ids, count,
+                                    &found, &status, r);
         free(path);
         if (!same)
             continue;
@@ -529,6 +566,7 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
         if (!found.name || !found.library || !found.alias || !found.block)
             status = NMO_ERR_NOMEM;
     }
+    nmf_libnmo_snapshot_destroy(before);
     free(blocks);
     free(parent);
     free(ids);
@@ -540,6 +578,7 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
     /* An instance inside another is written by the outer one's node. */
     bool *inside = calloc(out->block_count + 1, sizeof(*inside));
     if (!inside) {
+        nmf_program_destroy(program);
         nmf_instances_dispose(out);
         return NMO_ERR_NOMEM;
     }
@@ -562,6 +601,60 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
     nmf_program_destroy(program);
     if (status != NMO_OK)
         nmf_instances_dispose(out);
+    return status;
+}
+
+/* Discovery and all rebuilds must use the same library text. A resolver
+ * may reuse its buffer on each call, or files may change during export. */
+typedef struct library_baseline {
+    const nmf_libraries_t *source;
+    nmf_arena_t arena;
+    struct {
+        const char *name;
+        nmf_text_t text;
+        nmf_status_t status;
+    } entries[NMF_SOURCE_LIMIT + 1]; /* Also the implicit standard library. */
+    size_t count;
+} library_baseline_t;
+
+static nmf_status_t baseline_read(void *user, const char *name, const char **text, size_t *size)
+{
+    library_baseline_t *base = user;
+    size_t i = 0;
+    while (i < base->count && strcmp(base->entries[i].name, name))
+        i++;
+    if (i == base->count) {
+        if (i >= sizeof(base->entries) / sizeof(*base->entries))
+            return NMF_INVALID_SOURCE;
+        const char *data = NULL;
+        size_t length = 0;
+        const nmf_libraries_t *source = base->source;
+        nmf_status_t status = source && source->read
+                                  ? source->read(source->user, name, &data, &length)
+                                  : NMF_SOURCE_UNAVAILABLE;
+        if (length > NMF_LIBRARY_SIZE || (length && !data))
+            return status == NMF_OK ? NMF_INVALID_SOURCE : status;
+        base->entries[i].name = nmf_arena_text(&base->arena, name, strlen(name)).data;
+        base->entries[i].status = status;
+        if (status == NMF_OK)
+            base->entries[i].text = nmf_arena_text(&base->arena, data ? data : "", length);
+        if (!base->entries[i].name || (status == NMF_OK && !base->entries[i].text.data))
+            return NMF_OUT_OF_MEMORY;
+        base->count++;
+    }
+    *text = base->entries[i].text.data;
+    *size = base->entries[i].text.size;
+    return base->entries[i].status;
+}
+
+nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+                                const nmf_library_import_t *imports, size_t import_count,
+                                nmf_instances_t *out, nmf_report_t *r)
+{
+    library_baseline_t base = {.source = libraries};
+    const nmf_libraries_t fixed = {&base, baseline_read};
+    nmo_status_t status = find_instances(w, &fixed, imports, import_count, out, r);
+    nmf_arena_release(&base.arena);
     return status;
 }
 

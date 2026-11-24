@@ -174,6 +174,15 @@ if(TARGET nmf_libnmo)
     target_compile_features(test_nmf_save_layout PRIVATE c_std_17)
     add_test(NAME nmf_file_save_layout
         COMMAND test_nmf_save_layout "${CMAKE_CURRENT_BINARY_DIR}/save-layout.nms")
+
+    add_executable(test_nmf_instance_oracle instance_oracle_test.c)
+    target_link_libraries(test_nmf_instance_oracle PRIVATE nmf::libnmo)
+    target_include_directories(test_nmf_instance_oracle PRIVATE "${NMF_YYJSON_DIR}/src")
+    target_compile_features(test_nmf_instance_oracle PRIVATE c_std_17)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/instance-oracle")
+    add_test(NAME nmf_file_instance_oracle
+        COMMAND test_nmf_instance_oracle "${libnmo_DATA_DIR}" "${NMF_LIBRARY_DIR}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/instance-oracle")
 endif()
 
 # Scenarios that native graphs can express are compiled, run in the libnmo

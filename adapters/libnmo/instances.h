@@ -9,7 +9,10 @@
  *
  * An inline instance of a block with identity (§3.10.14 B4) is a graph that
  * keeps its block's identity in a local (NMF_BLOCK_IDENTITY_LOCAL), written
- * as one node, `node name: Alias.Block;`. A parameter operation (§3.10.18)
+ * as one node, `node name: Alias.Block;`, only if rebuilding from the
+ * imported definition reproduces the document snapshot and its original
+ * chunks at their file positions. Values alone do not imply `with`.
+ * A parameter operation (§3.10.18)
  * is written `operation o_7: Alias.Op(Type, Type) -> Type;`, named by the
  * record its object's file id would have, with a connection for each input
  * that reads something, `connect o_5 -> o_7.pin[0];`, and for each
@@ -63,8 +66,9 @@ typedef struct nmf_instances {
 /* What a source that imports these libraries, read through `libraries`,
  * writes as items in a workspace: the instances of the blocks they declare,
  * each graph below another whose identity local names a block with identity
- * of one of them, when building that block afresh beside it makes the same
- * objects; and the parameter operations nmf_operation_instances_find finds.
+ * of one of them, when substituting that block's fresh objects at the
+ * original indices leaves the complete snapshot equal; and the parameter
+ * operations nmf_operation_instances_find finds.
  * The workspace is left as it was and must not be in an edit. */
 nmo_status_t nmf_instances_find(nmo_workspace_t *, const nmf_libraries_t *,
                                 const nmf_library_import_t *imports, size_t import_count,
