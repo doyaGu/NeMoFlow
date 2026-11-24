@@ -3,7 +3,7 @@
  * compares that projection with base, including all unrelated layout bodies,
  * comments, graph IOs, parameter mappings, snapshots and extra data. */
 #include "structure.h"
-#include "../../src/regions/layout.h"
+#include "layout_view.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_interface_edit.h"
 #include "core/nmo_arena.h"
@@ -169,16 +169,7 @@ mismatch:
 static nmf_layout_route_t read_route(const void *data, size_t index)
 {
     const nmo_interface_data_t *layout = data;
-    const nmo_interface_link_t *link = &layout->script.body.links[index];
-    return (nmf_layout_route_t){
-        .id = link->link_id,
-        .type = link->type,
-        .highlight = link->highlight,
-        .start = {link->start.id, link->start.index, link->start.type},
-        .end = {link->end.id, link->end.index, link->end.type},
-        .points = link->points,
-        .point_count = link->point_count,
-    };
+    return nmf_layout_route_at(layout->script.body.links, index);
 }
 
 static bool read_position(const void *data, nmf_object_t object, nmf_layout_position_t *position)

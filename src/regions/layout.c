@@ -1,6 +1,8 @@
 #include "layout.h"
 #include "../model/set.h"
 
+#include <math.h>
+
 typedef struct route_edit {
     nmf_object_t removed;
     size_t insertion, route;
@@ -25,6 +27,84 @@ static route_edit_t *find_edit(const nmf_set_t *edits, nmf_object_t id)
 static bool same_endpoint(nmf_layout_endpoint_t a, nmf_layout_endpoint_t b)
 {
     return a.id == b.id && a.index == b.index && a.type == b.type;
+}
+
+static bool owner_port(const nmf_layout_preflight_snapshot_t *s, nmf_object_t port, bool output,
+                       nmf_layout_endpoint_t *endpoint)
+{
+    size_t matches = 0;
+    for (size_t i = 0; i < s->child_count; ++i) {
+        nmf_layout_port_lane_t lane = s->child_ports(s->data, i, output);
+        if (!lane.owner)
+            return false;
+        for (size_t j = 0; j < lane.count; ++j)
+            if (s->port_at(lane.ports, j) == port) {
+                if (j > INT32_MAX)
+                    return false;
+                endpoint->id = lane.owner;
+                endpoint->index = (int32_t)j;
+                matches++;
+            }
+    }
+    return matches == 1;
+}
+
+static bool unique_direct_position(const nmf_layout_preflight_snapshot_t *s, nmf_object_t id)
+{
+    bool found = false;
+    for (size_t i = 0; i < s->subtree_count; ++i) {
+        nmf_layout_node_view_t sub = s->subtree_at(s->data, i);
+        if (sub.id != id)
+            continue;
+        if (found || sub.depth != 1 || !isfinite(sub.position.x) || !isfinite(sub.position.y))
+            return false;
+        found = true;
+    }
+    return found;
+}
+
+nmf_layout_preflight_issue_t nmf_region_layout_preflight(const nmf_layout_preflight_snapshot_t *s,
+                                                         nmf_layout_preflight_edge_t edge,
+                                                         bool *routed)
+{
+    *routed = false;
+    size_t matches = 0;
+    nmf_layout_route_t candidate = {0};
+    for (size_t b = 0; b <= s->subtree_count; ++b) {
+        nmf_layout_node_view_t body = b ? s->subtree_at(s->data, b - 1) : s->script;
+        if (body.link_count && !body.links)
+            return NMF_LAYOUT_PREFLIGHT_MALFORMED;
+        for (size_t i = 0; i < body.link_count; ++i) {
+            nmf_layout_route_t route = s->route_at(body.links, i);
+            if (route.id != edge.consumed)
+                continue;
+            if (b || !body.has_body)
+                return NMF_LAYOUT_PREFLIGHT_UNSUPPORTED;
+            matches++;
+            candidate = route;
+        }
+    }
+    if (!matches)
+        return s->consumed_references ? NMF_LAYOUT_PREFLIGHT_FOREIGN_REFERENCE : NMF_LAYOUT_PREFLIGHT_CLEAR;
+    if (matches != 1 || s->script.id != edge.root || !s->script.has_body || s->header_only ||
+        !s->supported_version || (s->explicit_sections && !s->script.has_links_section))
+        return NMF_LAYOUT_PREFLIGHT_UNSUPPORTED;
+
+    nmf_layout_endpoint_t from = {.type = edge.output_type}, to = {.type = edge.input_type};
+    if (!owner_port(s, edge.source, true, &from) || !owner_port(s, edge.target, false, &to) ||
+        candidate.type != edge.route_type || !same_endpoint(candidate.start, from) ||
+        !same_endpoint(candidate.end, to) || candidate.point_count > INT32_MAX ||
+        (candidate.point_count && !candidate.points) ||
+        !unique_direct_position(s, from.id) || !unique_direct_position(s, to.id))
+        return NMF_LAYOUT_PREFLIGHT_UNSUPPORTED;
+    for (size_t i = 0; i < candidate.point_count * 2; ++i)
+        if (!isfinite(candidate.points[i]))
+            return NMF_LAYOUT_PREFLIGHT_UNSUPPORTED;
+
+    /* The selected link record contributes its own ID and both endpoint IDs. */
+    const size_t allowed = 1u + (candidate.start.id == edge.consumed) + (candidate.end.id == edge.consumed);
+    *routed = true;
+    return s->consumed_references > allowed ? NMF_LAYOUT_PREFLIGHT_FOREIGN_REFERENCE : NMF_LAYOUT_PREFLIGHT_CLEAR;
 }
 
 static bool split_matches(const nmf_layout_insertion_t *edit, nmf_layout_route_t old,

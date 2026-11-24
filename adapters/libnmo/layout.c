@@ -2,12 +2,11 @@
  * the two node origins for a straight route). All old bends keep their bits
  * and order. This never routes or moves any other node/edge. */
 #include "internal.h"
+#include "layout_view.h"
 #include "format/nmo_interface_edit.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"
 #include "core/nmo_arena.h"
-#include <limits.h>
-#include <math.h>
 #include <string.h>
 
 typedef struct layout_ids {
@@ -16,20 +15,19 @@ typedef struct layout_ids {
 } layout_ids_t;
 typedef struct layout_reference {
     uint32_t id;
-    bool found;
+    size_t count;
 } layout_reference_t;
-static uint32_t find_reference(uint32_t id, void *user)
+static uint32_t count_reference(uint32_t id, void *user)
 {
     layout_reference_t *r = user;
-    if (id == r->id)
-        r->found = true;
+    r->count += id == r->id;
     return id;
 }
-bool nmf_layout_names_id(nmo_interface_data_t *d, uint32_t id)
+static size_t count_layout_references(nmo_interface_data_t *d, uint32_t id)
 {
-    layout_reference_t r = {id, false};
-    nmo_interface_data_map_ids(d, find_reference, &r);
-    return r.found;
+    layout_reference_t r = {.id = id};
+    nmo_interface_data_map_ids(d, count_reference, &r);
+    return r.count;
 }
 static uint32_t runtime_id(uint32_t id, void *user)
 {
@@ -65,34 +63,46 @@ static nmo_interface_behavior_t *unique_sub(nmo_interface_data_t *d, uint32_t id
         }
     return found;
 }
-static bool owner_port(nmo_object_repository_t *repo, const nmo_behavior_state_t *root, uint32_t io,
-                       bool output, uint32_t *owner, int32_t *index)
+typedef struct layout_preflight_view {
+    const nmo_interface_data_t *layout;
+    const nmo_behavior_state_t *parent;
+    const nmo_object_repository_t *repo;
+} layout_preflight_view_t;
+
+static nmf_layout_node_view_t read_subtree(const void *data, size_t index)
 {
-    size_t matches = 0;
-    for (size_t i = 0; i < root->sub_behaviors.count; ++i) {
-        nmo_object_t *o = nmo_object_repository_find_by_id(
-            repo, nmo_behavior_ref_array_get_id(&root->sub_behaviors, i));
-        if (!o || o->class_id != NMO_CID_BEHAVIOR || !o->state)
-            return false;
-        nmo_behavior_state_t *s = o->state;
-        const nmo_array_t *a = output ? &s->outputs : &s->inputs;
-        for (size_t j = 0; j < a->count; ++j)
-            if (nmo_behavior_ref_array_get_id(a, j) == io) {
-                if (j > INT32_MAX)
-                    return false;
-                *owner = o->id;
-                *index = (int32_t)j;
-                matches++;
-            }
-    }
-    return matches == 1;
+    const layout_preflight_view_t *view = data;
+    const nmo_interface_behavior_t *node = &view->layout->subs[index];
+    return (nmf_layout_node_view_t){
+        .id = node->behavior_id, .depth = node->depth, .position = {node->h_pos, node->v_pos},
+        .links = node->body.links, .link_count = node->body.link_count, .has_body = node->body.has_body,
+        .has_links_section = node->body.has_links_section,
+    };
 }
+
+static nmf_layout_port_lane_t read_child_ports(const void *data, size_t index, bool output)
+{
+    const layout_preflight_view_t *view = data;
+    const nmo_object_t *child = nmo_object_repository_find_by_id(
+        view->repo, nmo_behavior_ref_array_get_id(&view->parent->sub_behaviors, index));
+    if (!child || child->class_id != NMO_CID_BEHAVIOR || !child->state)
+        return (nmf_layout_port_lane_t){0};
+    const nmo_behavior_state_t *state = child->state;
+    const nmo_array_t *ports = output ? &state->outputs : &state->inputs;
+    return (nmf_layout_port_lane_t){child->id, ports, ports->count};
+}
+
+static nmf_object_t read_port(const void *ports, size_t index)
+{
+    return nmo_behavior_ref_array_get_id(ports, index);
+}
+
 nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_object_t *old,
                                    nmo_object_t *from, nmo_object_t *to, bool *routed,
                                    nmf_report_t *r)
 {
     *routed = false;
-    nmo_behavior_state_t *s = root->state;
+    const nmo_behavior_state_t *s = root->state;
     if (!s->interface_data)
         return NMO_OK;
     nmo_arena_t *arena = nmo_arena_create(NULL, 16384);
@@ -100,72 +110,38 @@ nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_o
         return NMO_ERR_NOMEM;
     nmo_interface_data_t *d = NULL;
     nmo_status_t status = nmf_layout_copy_runtime(doc, s, arena, &d);
-    size_t matches = 0, index = 0;
-    bool foreign = false;
-    if (status != NMO_OK)
-        goto done;
-    for (size_t b = 0; b <= d->sub_count; ++b) {
-        const nmo_interface_body_t *body = b ? &d->subs[b - 1].body : &d->script.body;
-        if (body->link_count && !body->links) {
-            status = NMO_ERR_INVALID_STATE;
-            goto done;
-        }
-        for (size_t i = 0; i < body->link_count; ++i)
-            if (body->links[i].link_id == old->id) {
-                if (b || !body->has_body) {
-                    status = NMO_ERR_NOT_SUPPORTED;
-                    goto done;
-                }
-                matches++;
-                index = i;
-            }
+    nmf_layout_preflight_issue_t issue = NMF_LAYOUT_PREFLIGHT_CLEAR;
+    if (status == NMO_OK) {
+        const layout_preflight_view_t view = {d, s, nmo_document_get_repository(doc)};
+        const nmf_layout_preflight_snapshot_t snapshot = {
+            .data = &view,
+            .script = {.id = d->script.behavior_id, .links = d->script.body.links,
+                       .link_count = d->script.body.link_count, .has_body = d->script.body.has_body,
+                       .has_links_section = d->script.body.has_links_section},
+            .subtree_count = d->sub_count, .child_count = s->sub_behaviors.count,
+            .consumed_references = count_layout_references(d, old->id),
+            .supported_version = d->version >= NMO_INTERFACE_VERSION_MIN &&
+                                 d->version <= NMO_INTERFACE_VERSION_MAX,
+            .header_only = (d->script.flags & NMO_INTERFACE_FLAG_HEADER_ONLY) != 0,
+            .explicit_sections = (d->format_flags & NMO_INTERFACE_FORMAT_SECTION_PRESENCE) != 0,
+            .subtree_at = read_subtree, .route_at = nmf_layout_route_at,
+            .child_ports = read_child_ports, .port_at = read_port,
+        };
+        const nmf_layout_preflight_edge_t edge = {
+            .root = root->id, .consumed = old->id, .source = from->id, .target = to->id,
+            .route_type = NMO_INTERFACE_LINK_BEHAVIOR,
+            .output_type = NMO_INTERFACE_ENDPOINT_BOUT, .input_type = NMO_INTERFACE_ENDPOINT_BIN,
+        };
+        issue = nmf_region_layout_preflight(&snapshot, edge, routed);
     }
-    if (!matches) {
-        foreign = nmf_layout_names_id(d, old->id);
-        goto done;
-    }
-    if (matches != 1 || d->script.behavior_id != root->id || !d->script.body.has_body ||
-        (d->script.flags & NMO_INTERFACE_FLAG_HEADER_ONLY) ||
-        d->version < NMO_INTERFACE_VERSION_MIN || d->version > NMO_INTERFACE_VERSION_MAX ||
-        (d->format_flags & NMO_INTERFACE_FORMAT_SECTION_PRESENCE &&
-         !d->script.body.has_links_section)) {
-        status = NMO_ERR_NOT_SUPPORTED;
-        goto done;
-    }
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    uint32_t src = 0, dst = 0;
-    int32_t si = 0, ti = 0;
-    if (!owner_port(repo, s, from->id, true, &src, &si) ||
-        !owner_port(repo, s, to->id, false, &dst, &ti)) {
-        status = NMO_ERR_NOT_SUPPORTED;
-        goto done;
-    }
-    const nmo_interface_link_t *l = &d->script.body.links[index];
-    nmo_interface_behavior_t *a = unique_sub(d, src), *b = unique_sub(d, dst);
-    if (l->type != NMO_INTERFACE_LINK_BEHAVIOR || l->start.id != src || l->start.index != si ||
-        l->start.type != NMO_INTERFACE_ENDPOINT_BOUT || l->end.id != dst || l->end.index != ti ||
-        l->end.type != NMO_INTERFACE_ENDPOINT_BIN || l->point_count > INT32_MAX ||
-        (l->point_count && !l->points) || !a || !b || a->depth != 1 || b->depth != 1 ||
-        !isfinite(a->h_pos) || !isfinite(a->v_pos) || !isfinite(b->h_pos) || !isfinite(b->v_pos)) {
-        status = NMO_ERR_NOT_SUPPORTED;
-        goto done;
-    }
-    for (size_t i = 0; i < l->point_count * 2; ++i)
-        if (!isfinite(l->points[i])) {
-            status = NMO_ERR_NOT_SUPPORTED;
-            goto done;
-        }
-    /* Permit this one route record, not other metadata referring to it. */
-    memmove(d->script.body.links + index, d->script.body.links + index + 1,
-            (d->script.body.link_count - index - 1) * sizeof(nmo_interface_link_t));
-    d->script.body.link_count--;
-    foreign = nmf_layout_names_id(d, old->id);
-    *routed = true;
-done:
     nmo_arena_destroy(arena);
-    if (foreign)
+    if (issue == NMF_LAYOUT_PREFLIGHT_FOREIGN_REFERENCE)
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_REFERENCE: another layout field refers to the consumed link");
+    if (issue == NMF_LAYOUT_PREFLIGHT_MALFORMED)
+        status = NMO_ERR_INVALID_STATE;
+    else if (issue == NMF_LAYOUT_PREFLIGHT_UNSUPPORTED)
+        status = NMO_ERR_NOT_SUPPORTED;
     if (status != NMO_OK)
         return nmf_error(
             r, status,
