@@ -444,6 +444,37 @@ static void comments_on_rewritten_syntax(void)
     nmf_free(twice);
 }
 
+static void contextual_names(void)
+{
+    const char source[] =
+        "const step: int = 2;\n"
+        "block module { in \"this\"; out \"step\"; }\n"
+        "script this on none {\n"
+        "    generate bank for i in step - 2..=step /* stride */ step step { node n: module; }\n"
+        "    in Run; out Done;\n"
+        "    on run(Run) { for this in step..step { emit Done; } }\n"
+        "}\n";
+    char *once = NULL, *twice = NULL;
+    size_t size = 0, second = 0;
+    REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &once, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(once, "block module {\n    in this;\n    out step;"));
+    REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
+    REQUIRE(strstr(once, "for this in step .. step {"));
+    nmf_ast_t *a = parsed(source), *b = parsed(once);
+    const nmf_ast_range_t original = a->roots[2]->as.script.items.data[0]->as.generate.range;
+    const nmf_ast_range_t round_trip = b->roots[2]->as.script.items.data[0]->as.generate.range;
+    REQUIRE(original.inclusive && round_trip.inclusive && original.step && round_trip.step);
+    REQUIRE(nmf_ast_expr_equal(original.start, round_trip.start));
+    REQUIRE(nmf_ast_expr_equal(original.end, round_trip.end));
+    REQUIRE(nmf_ast_expr_equal(original.step, round_trip.step));
+    nmf_ast_destroy(a);
+    nmf_ast_destroy(b);
+    REQUIRE(nmf_ast_format(once, size, &twice, &second, NULL) == NMF_OK);
+    REQUIRE(size == second && !memcmp(once, twice, size));
+    nmf_free(once);
+    nmf_free(twice);
+}
+
 static void script_owners(void)
 {
 #define ANCHOR "@[file_id: 9, base_sha256: \"" \
@@ -498,6 +529,7 @@ int main(int argc, char **argv)
         formats_expressions();
         formats_comments();
         comments_on_rewritten_syntax();
+        contextual_names();
     } else if (!strcmp(argv[1], "owners"))
         script_owners();
     else

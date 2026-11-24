@@ -278,6 +278,7 @@ static void range(out_t *b, nmf_ast_range_t r)
     text(b, r.inclusive ? " ..= " : " .. ");
     expression(b, r.end);
     if (r.step) {
+        /* The delimiter is contextual; the expressions may also name step. */
         text(b, " step ");
         expression(b, r.step);
     }

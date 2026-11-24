@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'module'
 [format]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'module'
 [analyze]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A block is written 'block Name(parameters) { ... }'; 'module' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'module'
 [damage]
-cases=44 diagnostics sha256=37551128b43a645b9c812dbc4ca50b91179773a55fe34bfbfcbea94bf51f80b3 size=5545
+cases=44 diagnostics sha256=4335cfd980b40113ca5ff20a427343380840374b42714e0731ec0384d7bab7e7 size=4274

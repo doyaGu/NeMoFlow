@@ -217,13 +217,12 @@ static void *reserve(parser_t *p, void *items, size_t count, size_t *capacity, s
 bool nmf_reserved_word(const char *text, size_t size)
 {
     static const char *const reserved[] = {
-        "module",    "script",   "overlay",  "on",      "extern", "object",    "parameter",
-        "column",    "in",       "out",      "pin",     "pout",   "const",     "reg",
-        "local",     "setting",  "target",   "this",    "pulse",  "wire",      "graph",
-        "node",      "operation",
+        "script",    "overlay",  "on",       "extern",  "object", "parameter", "column",
+        "in",        "out",      "pin",      "pout",    "const",  "reg",       "local",
+        "setting",   "target",   "pulse",    "wire",    "graph",  "node",      "operation",
         "raw",       "io",       "behavior", "connect", "link",   "expose",    "as",
         "ref",       "delete",   "region",   "replace", "with",   "lifecycle", "generate",
-        "for",       "step",     "let",      "update",  "if",     "else",      "case",
+        "for",       "let",      "update",   "if",      "else",   "case",
         "default",   "call",     "emit",     "after",   "cancel", "goto",      "return",
         "fsm",       "state",    "enter",    "exit",    "true",   "false",     "none",
         "self",      "_"};
@@ -942,6 +941,7 @@ static nmf_ast_range_t range(parser_t *p)
     if (!take(p, NMF_TOKEN_RANGE) && !take(p, NMF_TOKEN_RANGE_INCLUSIVE))
         fail_found(p, "Expected '..' or '..=' but found %s");
     r.end = selector(p, 0);
+    /* Only a word after a complete end expression introduces the stride. */
     if (word(p, "step"))
         r.step = selector(p, 0);
     return r;
@@ -1984,11 +1984,6 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         identifier(p, &out->name);
         need(p, ';');
         return true;
-    }
-    if (at_word(p, "module")) {
-        fail(p, "A block is written 'block Name(parameters) { ... }'; 'module' is no longer "
-                "written");
-        return false;
     }
     if (word(p, "const")) {
         constant(p, out);

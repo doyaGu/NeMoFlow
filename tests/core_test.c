@@ -73,6 +73,9 @@ static void parses_and_formats(void)
                    " graph bridge { node relay: Nop exact { in Activate; } } }",
                    "'exact' is no longer written");
     rejects_syntax("complete script Plain on none { }", "'complete' is no longer written");
+    rejects_syntax("module M() { in In; }", "Expected a declaration but found 'module'");
+    rejects_syntax("script S on none { generate bank for i in 0..3 step }",
+                   "Expected an expression");
     rejects_syntax("script Plain on none { in Run: pulse; }", "written 'in NAME;' without a type");
     rejects_syntax("script Plain on none { in Count: int = 3; }", "written 'pin NAME: Type'");
     rejects_syntax("script Plain on none { out Value: int; }", "written 'pout NAME: Type'");
@@ -470,6 +473,26 @@ static void checks_overlay_selectors(void)
             NMF_INVALID_SOURCE, "References to parameter are not supported");
 }
 
+static void expands_contextual_names(void)
+{
+    const char text[] =
+        "const step: int = 2;\n"
+        "block module { in this; out step; }\n"
+        "script this on none {\n"
+        "    generate bank for i in step - 2..=step step step { node n: module; }\n"
+        "}\n";
+    const nmf_source_t source = SOURCE("names.nmf", text);
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *expanded = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
+    REQUIRE(strstr(expanded, "script this on none"));
+    REQUIRE(strstr(expanded, "bank[0].n") && strstr(expanded, "bank[2].n"));
+    REQUIRE(!strstr(expanded, "bank[1].n"));
+    nmf_free(expanded);
+    nmf_program_destroy(program);
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -479,6 +502,7 @@ int main(int argc, char **argv)
         expands_imported_templates();
         behaves_beside_structure();
         checks_overlay_selectors();
+        expands_contextual_names();
     }
     else if (!strcmp(argv[1], "types"))
         checks_types_and_bounds();
