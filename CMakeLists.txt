@@ -117,6 +117,7 @@ add_library(nmf_workflow STATIC
     src/regions/ledger.c
     src/regions/origin.c
     src/regions/schedule.c
+    src/verification/managed.c
     src/verification/snapshot.c
 )
 add_library(nmf::workflow ALIAS nmf_workflow)

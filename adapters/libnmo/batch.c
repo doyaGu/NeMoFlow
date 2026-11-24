@@ -3,6 +3,7 @@
 #include "structure.h"
 #include "file_stage.h"
 #include "../../src/regions/ledger.h"
+#include "../../src/verification/managed.h"
 #include "document/nmo_document_load.h"
 #include "runtime/nmo_workspace.h"
 #include "session/nmo_serializer.h"
@@ -191,43 +192,48 @@ static void batch_clear(batch_state_t *s)
     nmf_libnmo_snapshot_destroy(s->expected);
     s->expected = NULL;
 }
-static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
+typedef struct batch_candidate {
+    batch_state_t *batch;
+    nmo_workspace_t *workspace;
+    nmo_document_t *document;
+    size_t original, active;
+    nmo_save_id_remap_plan_t *remap;
+    nmo_id_remap_t *fixed;
+    nmf_libnmo_snapshot_t *snapshots[2];
+} batch_candidate_t;
+
+static int audit_origin(void *user)
 {
-    batch_state_t *s = data;
-    batch_clear(s);
-    nmo_workspace_t *w = nmo_behavior_execution_workspace(e);
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(w, s->sha, s->catalog, s->report));
-    size_t original = nmo_object_repository_get_count(repo), active = 0;
-    for (size_t i = 0; i < s->catalog->count; ++i)
-        if (s->catalog->items[i].active) {
-            NMO_RETURN_IF_ERROR(s->catalog->items[i].structure
-                                    ? nmf_structure_apply(e, &s->catalog->items[i].plan, s->report)
-                                    : nmf_plan_apply(e, &s->catalog->items[i].plan, NULL));
-            active++;
-        }
-    NMO_RETURN_IF_ERROR(nmf_ledger_audit_origin(s->origin, doc, s->catalog, s->report));
+    const batch_candidate_t *candidate = user;
+    const batch_state_t *s = candidate->batch;
+    return nmf_ledger_audit_origin(s->origin, candidate->document, s->catalog, s->report);
+}
+
+static int plan_save(void *user)
+{
+    batch_candidate_t *candidate = user;
+    batch_state_t *s = candidate->batch;
+    nmo_object_repository_t *repo = nmo_document_get_repository(candidate->document);
     s->arena = nmo_arena_create(NULL, 32768);
     if (!s->arena)
         return NMO_ERR_NOMEM;
-    nmo_id_remap_t *fixed = nmo_id_remap_create(s->arena);
+    nmo_id_remap_t *fixed = candidate->fixed = nmo_id_remap_create(s->arena);
     if (!fixed)
         return NMO_ERR_NOMEM;
     size_t total = 0;
     for (size_t i = 0; i < s->catalog->count; ++i)
         if (s->catalog->items[i].active)
             total += nmf_structure_count(&s->catalog->items[i]);
-    s->order_count = original + total - active;
+    s->order_count = candidate->original + total - candidate->active;
     s->order = calloc(s->order_count, sizeof(*s->order));
-    s->changed = calloc(total + active + 1, sizeof(*s->changed));
+    s->changed = calloc(total + candidate->active + 1, sizeof(*s->changed));
     nmo_object_t **objects = calloc(s->order_count, sizeof(*objects));
     if (!s->order || !s->changed || !objects) {
         free(objects);
         return NMO_ERR_NOMEM;
     }
     size_t k = 0;
-    for (size_t i = 0; i < original; ++i) {
+    for (size_t i = 0; i < candidate->original; ++i) {
         nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
         size_t region = 0;
         s->order[k++] = active_consumes(s->catalog, o->file_id, &region)
@@ -263,58 +269,120 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
         }
     for (size_t i = 0; i < s->order_count; ++i)
         objects[i] = nmo_object_repository_find_by_id(repo, s->order[i]);
-    nmo_save_id_remap_plan_t *map =
-        status == NMO_OK ? nmo_save_id_remap_plan_create_fixed(repo, objects, s->order_count, fixed)
-                         : NULL;
+    if (status == NMO_OK)
+        candidate->remap = nmo_save_id_remap_plan_create_fixed(repo, objects, s->order_count, fixed);
     free(objects);
-    if (!map)
-        return status == NMO_OK ? NMO_ERR_INVALID_STATE : status;
-    nmo_id_remap_t *table = nmo_save_id_remap_plan_get_table(map);
-    if (s->compare_exterior)
-        status = nmf_ledger_outside(s->before, doc, table, s->order, s->order_count, s->catalog,
-                                      s->report);
-    unsigned actions[NMF_REGION_LIMIT];
-    if (!s->compare_exterior)
-        for (size_t i = 0; i < s->catalog->count; ++i) {
-            actions[i] = s->catalog->items[i].action;
-            s->catalog->items[i].action = s->catalog->items[i].active ? 1 : 0;
-        }
-    bool identical = false;
-    if (status == NMO_OK && s->compare_exterior) {
-        nmf_libnmo_snapshot_t *left = NULL, *right = NULL;
-        status = nmf_snapshot_native(s->before, NULL, NULL, 0, &left);
-        if (status == NMO_OK)
-            status = nmf_snapshot_native(doc, table, s->order, s->order_count, &right);
-        if (status == NMO_OK)
-            identical = nmf_snapshot_compare(left, right, NULL) == NMO_OK;
-        if (status == NMO_OK && s->catalog->protocol >= 3)
-            status = nmf_snapshot_delta(left, right, s->report);
-        nmf_libnmo_snapshot_destroy(left);
-        nmf_libnmo_snapshot_destroy(right);
+    if (status == NMO_OK && !candidate->remap)
+        return NMO_ERR_INVALID_STATE;
+    return status;
+}
+
+static int audit_exterior(void *user)
+{
+    const batch_candidate_t *candidate = user;
+    const batch_state_t *s = candidate->batch;
+    return nmf_ledger_outside(s->before, candidate->document,
+                             nmo_save_id_remap_plan_get_table(candidate->remap),
+                             s->order, s->order_count, s->catalog, s->report);
+}
+
+static int read_candidate(void *user, bool observed, const nmf_snapshot_t **out)
+{
+    batch_candidate_t *candidate = user;
+    const batch_state_t *s = candidate->batch;
+    nmf_libnmo_snapshot_t **snapshot = &candidate->snapshots[observed];
+    nmo_status_t status = observed
+        ? nmf_snapshot_native(candidate->document, nmo_save_id_remap_plan_get_table(candidate->remap),
+                              s->order, s->order_count, snapshot)
+        : nmf_snapshot_native(s->before, NULL, NULL, 0, snapshot);
+    if (status == NMO_OK)
+        *out = nmf_snapshot_view(*snapshot);
+    return status;
+}
+
+static void release_candidates(void *user)
+{
+    batch_candidate_t *candidate = user;
+    nmf_libnmo_snapshot_destroy(candidate->snapshots[0]);
+    nmf_libnmo_snapshot_destroy(candidate->snapshots[1]);
+}
+
+static int audit_schedule(void *user, bool replay_origin, nmf_schedule_report_t *schedule,
+                          bool *available)
+{
+    const batch_candidate_t *candidate = user;
+    const batch_state_t *s = candidate->batch;
+    return nmf_schedule_documents(s->before_workspace, candidate->workspace,
+                                  nmo_save_id_remap_plan_get_table(candidate->remap),
+                                  s->catalog, replay_origin, schedule, available, s->report);
+}
+
+static nmo_status_t report_verification(nmf_report_t *report, nmf_status_t status,
+                                        const nmf_managed_verification_t *result)
+{
+    if (result->has_delta) {
+        report->changed_objects = result->delta.changed;
+        report->created_objects = result->delta.created;
+        report->deleted_objects = result->delta.deleted;
     }
-    if (status == NMO_OK && identical) {
-        s->report->schedule = (nmf_schedule_report_t){.status = NMF_SCHEDULE_PRESERVED,
-                                                           .reason = NMF_SCHEDULE_NO_EDIT,
-                                                           .exhaustive = true};
-        s->report->schedule_preserved = true;
-        s->report->schedule_warnings = 0;
-        s->report->schedule_budget_unknown = false;
-    } else if (status == NMO_OK)
-        status = nmf_schedule_documents(s->before_workspace, w, table, s->catalog, s->report);
-    if (!s->compare_exterior)
-        for (size_t i = 0; i < s->catalog->count; ++i)
-            s->catalog->items[i].action = actions[i];
-    if (status == NMO_OK && s->strict && !s->report->schedule_preserved)
-        status = nmf_error(s->report, NMO_ERR_VALIDATION_FAILED,
-                            "E_SCHEDULE_INTERFERENCE: merged region schedule is %s (%s)",
-                            nmf_schedule_status_name(s->report->schedule.status),
-                            nmf_schedule_reason_name(s->report->schedule.reason));
+    const nmf_schedule_report_t *schedule = &result->schedule;
+    if (result->has_schedule) {
+        report->schedule = *schedule;
+        report->schedule_preserved = result->schedule_preserved;
+        report->schedule_warnings = result->schedule_warnings;
+        report->schedule_budget_unknown = result->budget_unknown;
+    }
+    if (status == NMF_HOST_FAILED)
+        return (nmo_status_t)result->host_status;
+    if (result->rejection == NMF_MANAGED_BUDGET_EXCEEDED)
+        return nmf_error(report, NMO_ERR_VALIDATION_FAILED,
+                         "E_FLOW_BUDGET: merged region graph exceeds budget %d (allows %llu); graph file_id=%u",
+                         schedule->budget, (unsigned long long)schedule->allowed_dequeues,
+                         schedule->budget_graph_file_id);
+    if (result->rejection == NMF_MANAGED_SCHEDULE_INTERFERENCE)
+        return nmf_error(report, NMO_ERR_VALIDATION_FAILED,
+                         "E_SCHEDULE_INTERFERENCE: merged region schedule is %s (%s)",
+                         nmf_schedule_status_name(schedule->status),
+                         nmf_schedule_reason_name(schedule->reason));
+    return nmf_core_status(NULL, status, NULL);
+}
+
+static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
+{
+    batch_state_t *s = data;
+    batch_clear(s);
+    nmo_workspace_t *w = nmo_behavior_execution_workspace(e);
+    nmo_document_t *doc = nmo_workspace_get_document(w);
+    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(w, s->sha, s->catalog, s->report));
+    batch_candidate_t candidate = {.batch = s, .workspace = w, .document = doc,
+                                   .original = nmo_object_repository_get_count(repo)};
+    for (size_t i = 0; i < s->catalog->count; ++i)
+        if (s->catalog->items[i].active) {
+            NMO_RETURN_IF_ERROR(s->catalog->items[i].structure
+                                    ? nmf_structure_apply(e, &s->catalog->items[i].plan, s->report)
+                                    : nmf_plan_apply(e, &s->catalog->items[i].plan, NULL));
+            candidate.active++;
+        }
+    const nmf_managed_verify_port_t port = {
+        .user = &candidate, .audit_origin = audit_origin, .plan_save = plan_save,
+        .audit_exterior = audit_exterior, .read_snapshot = read_candidate,
+        .release_snapshots = release_candidates, .schedule = audit_schedule,
+    };
+    const nmf_managed_verify_options_t options = {
+        .compare_exterior = s->compare_exterior, .count_delta = s->catalog->protocol >= 3,
+        .strict = s->strict,
+    };
+    nmf_managed_verification_t result;
+    const nmf_status_t verified = nmf_verify_managed(&port, options, &result);
+    nmo_status_t status = report_verification(s->report, verified, &result);
     if (status == NMO_OK) {
-        status = nmf_snapshot_native(doc, table, s->order, s->order_count, &s->expected);
+        status = nmf_snapshot_native(doc, nmo_save_id_remap_plan_get_table(candidate.remap),
+                                     s->order, s->order_count, &s->expected);
         if (status != NMO_OK)
             nmf_error(s->report, status, "E_FLOW_NATIVE: cannot capture afterimage");
     }
-    nmo_save_id_remap_plan_destroy(map);
+    nmo_save_id_remap_plan_destroy(candidate.remap);
     if (status != NMO_OK)
         return status;
     qsort(s->changed, s->changed_count, sizeof(*s->changed), id_order);
@@ -323,7 +391,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
         if (!unique || s->changed[i] != s->changed[unique - 1])
             s->changed[unique++] = s->changed[i];
     s->changed_count = unique;
-    if (!active) {
+    if (!candidate.active) {
         s->save.flags = NMO_SAVE_CHANGED_OBJECTS_ONLY;
         s->save.include_ids = NULL;
         s->save.include_count = 0;
@@ -332,7 +400,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
         s->save.flags = NMO_SAVE_EDIT_DELTA;
         s->save.include_ids = s->order;
         s->save.include_count = s->order_count;
-        s->save.new_object_file_ids = fixed;
+        s->save.new_object_file_ids = candidate.fixed;
     }
     s->save.changed_object_ids = s->changed;
     s->save.changed_object_count = s->changed_count;

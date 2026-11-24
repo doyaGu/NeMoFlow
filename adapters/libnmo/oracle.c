@@ -503,16 +503,3 @@ void nmf_libnmo_snapshot_destroy(nmf_libnmo_snapshot_t *s)
     free(s->runtime_ids);
     free(s);
 }
-
-nmo_status_t nmf_snapshot_delta(const nmf_libnmo_snapshot_t *before,
-                                 const nmf_libnmo_snapshot_t *after, nmf_report_t *r)
-{
-    nmf_snapshot_delta_result_t delta;
-    const nmf_status_t status = nmf_count_snapshot_delta(before->snapshot, after->snapshot, &delta);
-    if (status != NMF_OK)
-        return NMO_ERR_NOMEM;
-    r->changed_objects = delta.changed;
-    r->created_objects = delta.created;
-    r->deleted_objects = delta.deleted;
-    return NMO_OK;
-}

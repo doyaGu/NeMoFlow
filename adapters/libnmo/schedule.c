@@ -869,8 +869,10 @@ static void release_schedule(void *user)
 /* Supply the two actual merged control graphs and the saved budget. */
 nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *after,
                                      const nmo_id_remap_t *map, const nmf_ledger_t *catalog,
-                                     nmf_report_t *r)
+                                     bool replay_origin, nmf_schedule_report_t *out,
+                                     bool *available, nmf_report_t *r)
 {
+    *available = false;
     nmf_schedule_report_t result = {0};
     read_budget(nmo_workspace_get_document(after), &result);
     nmo_arena_t *arena = nmo_arena_create(NULL, 8192);
@@ -883,7 +885,7 @@ nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *af
     size_t count = 0;
     for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i) {
         const nmf_region_item_t *item = &catalog->items[i];
-        if (!item->action)
+        if (!(replay_origin ? item->active : item->action != 0))
             continue;
         documents.plans[count] = &item->plan;
         entries[count++] = (nmf_schedule_entry_t){item->plan.root_file_id, item->plan.source_file_id};
@@ -897,7 +899,8 @@ nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *af
     }
     if (catalog->protocol >= NMF_NATIVE_RTL_LEDGER)
         for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
-            if (catalog->items[i].action && catalog->items[i].active && catalog->items[i].structure)
+            if ((replay_origin || catalog->items[i].action) && catalog->items[i].active &&
+                catalog->items[i].structure)
                 status = nmf_native_budget(catalog->items[i].structure, &result, r);
 
     const nmf_schedule_reader_t reader = {&documents, read_schedule, visit_schedule, release_schedule};
@@ -907,19 +910,7 @@ nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *af
         status = compared == NMF_HOST_FAILED ? documents.failure : nmf_core_status(NULL, compared, NULL);
     nmo_arena_destroy(arena);
 
-    r->schedule = result;
-    r->schedule_preserved = result.status == NMF_SCHEDULE_PRESERVED;
-    r->schedule_budget_unknown =
-        result.reason != NMF_SCHEDULE_NO_EDIT && !result.root_budget_proven &&
-        (!result.model_supported || !result.exhaustive || !result.budget_known);
-    r->schedule_warnings = r->schedule_preserved ? 0 : 1;
-    if (status != NMO_OK)
-        return status;
-    if (result.new_budget_fault)
-        return nmf_error(
-            r, NMO_ERR_VALIDATION_FAILED,
-            "E_FLOW_BUDGET: merged region graph exceeds budget %d (allows %llu); graph file_id=%u",
-            result.budget, (unsigned long long)result.allowed_dequeues,
-            result.budget_graph_file_id);
-    return NMO_OK;
+    *out = result;
+    *available = true;
+    return status;
 }

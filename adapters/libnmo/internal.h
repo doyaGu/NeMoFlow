@@ -94,8 +94,6 @@ nmo_status_t nmf_snapshot_projection(nmo_document_t *, const nmo_id_remap_t *,
 nmo_status_t nmf_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,
                                   const nmo_object_id_t *order, size_t count,
                                   nmf_libnmo_snapshot_t **out);
-nmo_status_t nmf_snapshot_delta(const nmf_libnmo_snapshot_t *, const nmf_libnmo_snapshot_t *,
-                                 nmf_report_t *);
 nmo_status_t nmf_plan_audit(nmo_document_t *base, nmo_document_t *edited, const nmf_plan_t *plan,
                              nmf_report_t *report);
 nmo_status_t nmf_plan_expected(nmo_document_t *edited, nmf_plan_t *plan,

@@ -52,7 +52,8 @@ nmo_status_t nmf_ledger_outside(nmo_document_t *, nmo_document_t *, const nmo_id
 nmo_status_t nmf_ledger_audit_origin(nmo_document_t *, nmo_document_t *, const nmf_ledger_t *,
                                       nmf_report_t *);
 nmo_status_t nmf_schedule_documents(nmo_workspace_t *, nmo_workspace_t *, const nmo_id_remap_t *,
-                                     const nmf_ledger_t *, nmf_report_t *);
+                                    const nmf_ledger_t *, bool replay_origin,
+                                    nmf_schedule_report_t *, bool *available, nmf_report_t *);
 void nmf_rules_hash_v2(char[65]);
 void nmf_profile_hash_v2(char[65]);
 #endif
