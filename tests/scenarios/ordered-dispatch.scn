@@ -1,0 +1,15 @@
+visit 1 0 Start
+expect emits
+send "Ping"
+# The event chain includes two handlers of the same delivery, interleaved with pulses.
+# Work raises flag, but the edge sample is already frozen. The timers fire in plan order.
+visit 2 0 Go
+expect emits Heard Either Worked Echoed First Last
+expect reg result 244567
+expect waiting 1
+expect fault no
+# The rising edge from frame 2 precedes the ordinary events of frame 3.
+visit 3 0 Go
+expect emits Rising Either Worked First Last
+expect reg result 14467
+expect fault no

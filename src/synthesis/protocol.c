@@ -459,7 +459,7 @@ static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], c
         nmf_event_dispatch_t event = plan->events[end - 1];
         size_t i = event.reaction;
         const nmf_reaction_t *r = &b->reactions[i];
-        if (r->trigger == NMF_TRIGGER_MESSAGE) {
+        if (r->trigger == NMF_TRIGGER_MESSAGE && !plan->ordered_events) {
             next = message_handlers(n, &end, next);
             continue;
         }
@@ -474,6 +474,14 @@ static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], c
         case NMF_TRIGGER_ALL:
             next = join_handler(n, i, next);
             break;
+        case NMF_TRIGGER_MESSAGE: {
+            nmf_pin_t run = react(n, i, next);
+            if (event.rearm)
+                run = nmf_native_wait(n, r->owner, true, run);
+            run = admitted(n, r->owner, run, next);
+            next = branch(n, n->scopes[r->owner].message_ready, "message_received", run, next);
+            break;
+        }
         case NMF_TRIGGER_FRAME:
             next = frame_handler(n, i, fresh, next);
             break;

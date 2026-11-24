@@ -165,11 +165,13 @@ struct nmf_ast_expr {
     } as;
 };
 
-/* A dotted catalog or template name. Only the last segment may be quoted. */
-typedef struct nmf_ast_type_name {
+typedef struct nmf_ast_qualified_name {
     nmf_ast_name_t *segments;
-    size_t count; /* Zero when the declaration names no type. */
-} nmf_ast_type_name_t;
+    size_t count;
+} nmf_ast_qualified_name_t;
+
+/* A dotted catalog or template name. Only the last segment may be quoted. */
+typedef nmf_ast_qualified_name_t nmf_ast_type_name_t;
 
 typedef struct nmf_ast_range {
     nmf_ast_expr_t *start, *end, *step; /* step is optional */
@@ -304,7 +306,8 @@ typedef enum nmf_item_kind {
     NMF_ITEM_GENERATED,
     /* Synthesized graphs only: the wave sound whose spectrum block counts
      * frames. A local names it with `role` to be bound to it. */
-    NMF_ITEM_CLOCK_WAVE
+    NMF_ITEM_CLOCK_WAVE,
+    NMF_ITEM_ORDER         /* order a < b; */
 } nmf_item_kind_t;
 
 struct nmf_ast_item {
@@ -388,6 +391,9 @@ struct nmf_ast_item {
         struct {
             nmf_ast_name_t start, stop;
         } lifecycle;
+        struct {
+            nmf_ast_qualified_name_t before, after;
+        } order;
         struct {
             nmf_ast_name_t name;
             nmf_ast_expr_t *event;

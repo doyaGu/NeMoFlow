@@ -120,7 +120,13 @@ void nmf_profile_hash(char out[65])
 }
 void nmf_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
-    if (protocol == NMF_NATIVE_ANY_LEDGER) {
+    if (protocol == NMF_NATIVE_ORDER_LEDGER) {
+        static const char order_rules[] = "regions.v42/native-sync.order.v1" SOURCE_RULES;
+        static const char order_contract[] =
+            "regions.v42/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1";
+        nmf_sha256(order_rules, sizeof(order_rules) - 1, rules);
+        nmf_sha256(order_contract, sizeof(order_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_ANY_LEDGER) {
         static const char any_rules[] = "regions.v41/native-sync.any.v3" SOURCE_RULES;
         static const char any_contract[] =
             "regions.v41/posix-durable+native-exterior+visit-pulse-union-v1+frozen-events-v1";
@@ -406,7 +412,7 @@ nmo_status_t nmf_group_open(const char *path, bool check_exports, nmf_group_t *g
     const char *generation = str(m, "generation");
     char rules[65], profile[65];
     unsigned protocol = 0;
-    for (unsigned i = 1; i <= NMF_NATIVE_ANY_LEDGER; ++i) {
+    for (unsigned i = 1; i <= NMF_NATIVE_ORDER_LEDGER; ++i) {
         if (!nmf_region_kind(i))
             continue;
         nmf_protocol_hashes(i, rules, profile);

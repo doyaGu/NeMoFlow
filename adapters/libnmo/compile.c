@@ -227,6 +227,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
             r->native_fsm = script.protocol == NMF_NATIVE_FSM_LEDGER;
             r->native_edges = script.protocol == NMF_NATIVE_EDGE_LEDGER;
             r->native_any = script.protocol == NMF_NATIVE_ANY_LEDGER;
+            r->native_order = script.protocol == NMF_NATIVE_ORDER_LEDGER;
         }
     }
     if (!elaborated->root_count) {

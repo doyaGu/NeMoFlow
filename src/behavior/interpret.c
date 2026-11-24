@@ -372,9 +372,27 @@ static bool eligible(const nmf_interpreter_t *in, size_t index)
     return in->reactions[index].eligible && admitted(in, in->b->reactions[index].owner);
 }
 
-/* Deliveries keep their arrival order. Re-register the matching handlers of
- * the scope together before the first runs. A new delivery can fill their
- * inboxes but cannot replace their frozen events. */
+/* Re-arm the scope's handlers woken by this same delivery together. A new
+ * delivery can fill the inboxes but cannot replace their frozen events. */
+static void message(nmf_interpreter_t *in, size_t next, size_t first, size_t end)
+{
+    const nmf_dispatch_plan_t *plan = &in->b->dispatch;
+    const nmf_reaction_t *r = &in->b->reactions[next];
+    for (size_t i = first; i < end; i++) {
+        size_t reaction = plan->events[i].reaction;
+        const nmf_reaction_t *peer = &in->b->reactions[reaction];
+        nmf_reaction_state_t *state = &in->reactions[reaction];
+        if (peer->trigger == NMF_TRIGGER_MESSAGE && peer->owner == r->owner &&
+            state->eligible && !state->ready &&
+            state->batch_delivery == in->reactions[next].batch_delivery)
+            state->waiting = true;
+    }
+    in->reactions[next].eligible = false;
+    note(in, "message %s", r->message.data);
+    react(in, r->owner, false, next);
+}
+
+/* Without an explicit event order, deliveries keep their arrival order. */
 static void messages(nmf_interpreter_t *in)
 {
     const nmf_dispatch_plan_t *plan = &in->b->dispatch;
@@ -389,18 +407,7 @@ static void messages(nmf_interpreter_t *in)
         }
         if (next == SIZE_MAX)
             return;
-        const nmf_reaction_t *r = &in->b->reactions[next];
-        for (size_t i = first; i < end; i++) {
-            size_t reaction = plan->events[i].reaction;
-            const nmf_reaction_t *peer = &in->b->reactions[reaction];
-            nmf_reaction_state_t *state = &in->reactions[reaction];
-            if (peer->owner == r->owner && state->eligible && !state->ready &&
-                state->batch_delivery == in->reactions[next].batch_delivery)
-                state->waiting = true;
-        }
-        in->reactions[next].eligible = false;
-        note(in, "message %s", r->message.data);
-        react(in, r->owner, false, next);
+        message(in, next, first, end);
     }
 }
 
@@ -409,14 +416,19 @@ static void dispatch_events(nmf_interpreter_t *in)
     const nmf_behavior_t *b = in->b;
     const nmf_dispatch_plan_t *plan = &b->dispatch;
     for (size_t i = 0; i < plan->event_count;) {
-        if (i == plan->message_first && plan->message_count) {
+        if (!plan->ordered_events && i == plan->message_first && plan->message_count) {
             messages(in);
             i += plan->message_count;
-        } else {
-            size_t reaction = plan->events[i++].reaction;
-            if (eligible(in, reaction))
-                react(in, b->reactions[reaction].owner, false, reaction);
+            continue;
         }
+        size_t reaction = plan->events[i++].reaction;
+        const nmf_reaction_t *r = &b->reactions[reaction];
+        if (!eligible(in, reaction))
+            continue;
+        if (r->trigger == NMF_TRIGGER_MESSAGE)
+            message(in, reaction, 0, plan->event_count);
+        else
+            react(in, r->owner, false, reaction);
     }
 }
 

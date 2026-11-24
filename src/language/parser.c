@@ -1380,6 +1380,29 @@ static nmf_ast_items_t node_overrides(parser_t *p)
     return (nmf_ast_items_t){list.items, list.count};
 }
 
+/* An order names either a local dispatch or Machine.State.dispatch. */
+static nmf_ast_qualified_name_t dispatch_name(parser_t *p)
+{
+    nmf_ast_name_t parts[3];
+    size_t count = 0;
+    do {
+        if (count == 3) {
+            fail(p, "An order names a handler or timer, optionally as Machine.State.name");
+            return (nmf_ast_qualified_name_t){0};
+        }
+        if (!identifier(p, &parts[count++]))
+            return (nmf_ast_qualified_name_t){0};
+    } while (take(p, '.'));
+    if (count == 2) {
+        fail_at(p, parts[1].span, "An order names a handler or timer as name or Machine.State.name");
+        return (nmf_ast_qualified_name_t){0};
+    }
+    nmf_ast_name_t *segments = allocate(p, count * sizeof(*segments));
+    if (segments)
+        memcpy(segments, parts, count * sizeof(*segments));
+    return (nmf_ast_qualified_name_t){segments, count};
+}
+
 static nmf_ast_items_t items(parser_t *p, unsigned depth)
 {
     struct {
@@ -1452,6 +1475,12 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth)
                 break;
             }
             lifecycle_fields(p, &item);
+        } else if (word(p, "order")) {
+            item.kind = NMF_ITEM_ORDER;
+            item.as.order.before = dispatch_name(p);
+            need(p, '<');
+            item.as.order.after = dispatch_name(p);
+            need(p, ';');
         } else if (word(p, "on")) {
             item.kind = NMF_ITEM_HANDLER;
             identifier(p, &item.as.handler.name);

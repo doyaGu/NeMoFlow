@@ -66,7 +66,8 @@ nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
         pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
     if (timed)
         *timed = pumped;
-    return b->uses.any             ? NMF_NATIVE_ANY_LEDGER
+    return b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
+           : b->uses.any             ? NMF_NATIVE_ANY_LEDGER
            : b->uses.edges         ? NMF_NATIVE_EDGE_LEDGER
            : b->machine_count      ? NMF_NATIVE_FSM_LEDGER
            : b->uses.subscriptions ? NMF_NATIVE_RECEPTION_LEDGER

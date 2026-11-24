@@ -465,6 +465,14 @@ ledger(unions.nms regions.v41 bridge=active)
 run(0 apply-patch unions.patch.json base.nms -o unions-replayed.nms MATCHES "patch replay matched")
 same_file(unions.nms unions-replayed.nms)
 
+string(REPLACE "on run(Run)" "order changed < run;\n    on run(any(Run, Extra))" HEAD "${unions}")
+overlay(ordered.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 ordered.nmf base.nms ordered.nms --emit-patch ordered.patch.json)
+ledger(ordered.nms regions.v42 bridge=active)
+run(0 apply-patch ordered.patch.json base.nms -o ordered-replayed.nms MATCHES "patch replay matched")
+same_file(ordered.nms ordered-replayed.nms)
+
 # ---- Generated regions ------------------------------------------------------
 # Their declarations carry scoped names, which only the ledger may hold.
 foreach(bound IN ITEMS 0 1 2)

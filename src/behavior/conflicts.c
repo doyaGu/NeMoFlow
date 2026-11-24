@@ -11,16 +11,15 @@
  * object. Reading is shared. Two dispatches conflict when both may use a
  * resource and at least one may write it, except that handlers of different
  * states of one machine never meet: getting from one state to the other
- * takes a transition. The lifecycle's handlers are barriers and are not
- * compared at all. An edge's batch sample observes registers before ordinary
- * dispatch and is not a use of them.
+ * takes a transition. Each phase is indexed separately: lifecycle hooks
+ * are barriers, and the timer phase follows ordinary dispatch. An edge's
+ * batch sample observes registers before dispatch and is not a use of them.
  *
  * Constant conditions, constant selectors and loops proven empty rule out
  * the actions they skip; anything else that may run counts. */
 #include "model.h"
 
 #include <stdlib.h>
-#include <string.h>
 
 /* How one dispatch may use one resource, and where it first does. */
 typedef struct use {
@@ -32,13 +31,17 @@ typedef struct analysis {
     const nmf_behavior_t *b;
     /* Resources are numbered registers first, then columns, then entities. */
     size_t columns, entities, resources;
-    use_t *uses;   /* Of the dispatch being collected. */
+    use_t *uses;   /* Scratch for the dispatch being collected. */
+    size_t *touched;
+    size_t touched_count;
     bool sampling; /* Registers are observed, not used. */
 } analysis_t;
 
 static void touch(analysis_t *a, size_t resource, bool write, nmf_span_t at)
 {
     use_t *use = &a->uses[resource];
+    if (!use->read && !use->write)
+        a->touched[a->touched_count++] = resource;
     if (write && !use->write) {
         use->write = true;
         use->write_at = at;
@@ -47,18 +50,6 @@ static void touch(analysis_t *a, size_t resource, bool write, nmf_span_t at)
         use->read_at = at;
     }
 }
-/* Entities declared apart can name the same saved object. */
-static size_t entity(const analysis_t *a, unsigned index)
-{
-    const nmf_entity_t *entities = a->b->entities;
-    unsigned first = 0;
-    while (entities[first].object.size != entities[index].object.size ||
-           memcmp(entities[first].object.data, entities[index].object.data,
-                  entities[index].object.size))
-        first++;
-    return a->entities + first;
-}
-
 static void value(analysis_t *a, const nmf_value_t *v)
 {
     if (!v)
@@ -73,7 +64,7 @@ static void value(analysis_t *a, const nmf_value_t *v)
             touch(a, v->index, false, v->span);
         break;
     case NMF_FORM_POSITION:
-        touch(a, entity(a, v->index), false, v->span);
+        touch(a, a->entities + a->b->entities[v->index].storage, false, v->span);
         break;
     case NMF_FORM_UNARY:
         value(a, v->a);
@@ -116,7 +107,8 @@ static void cell(analysis_t *a, const nmf_action_t *access)
     value(a, access->as.array.row);
     value(a, access->as.array.value);
     /* The whole column, whatever the row. */
-    touch(a, a->columns + access->as.array.column, access->as.array.value != NULL, access->span);
+    touch(a, a->columns + a->b->columns[access->as.array.column].storage,
+          access->as.array.value != NULL, access->span);
 }
 
 static void block(analysis_t *a, nmf_actions_t actions, unsigned owner);
@@ -191,7 +183,8 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
         case NMF_ACTION_CALL:
             if (b->instances[action->as.call.instance].kind != NMF_INSTANCE_NOP) {
                 value(a, action->as.call.vector);
-                touch(a, entity(a, action->as.call.entity), true, action->span);
+                touch(a, a->entities + b->entities[action->as.call.entity].storage,
+                      true, action->span);
             }
             break;
         case NMF_ACTION_ARM:
@@ -222,14 +215,124 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
 typedef struct dispatch {
     nmf_text_t name;
     unsigned owner;
-    use_t *uses;
+    const nmf_value_t *sample;
+    nmf_actions_t actions;
 } dispatch_t;
 
-/* Handlers of different states of one machine are never current together. */
-static bool exclusive(const nmf_behavior_t *b, const dispatch_t *x, const dispatch_t *y)
+typedef struct resource {
+    size_t head[2]; /* Previous uses: pure readers and writers, separately. */
+} resource_t;
+
+typedef struct occurrence {
+    size_t dispatch, next; /* Link indices are one-based. */
+} occurrence_t;
+
+typedef struct index {
+    resource_t *resources;
+    occurrence_t *uses;
+    size_t count, capacity;
+    size_t *marks, *work; /* Only needed if explicit precedence exists. */
+} index_t;
+
+static dispatch_t dispatch(const nmf_behavior_t *b, size_t id)
 {
-    return x->owner && y->owner && x->owner != y->owner &&
-           b->states[x->owner - 1].machine == b->states[y->owner - 1].machine;
+    if (id >= b->reaction_count) {
+        const nmf_timer_slot_t *t = &b->timers[id - b->reaction_count];
+        return (dispatch_t){t->name, t->owner, NULL, t->body};
+    }
+    const nmf_reaction_t *r = &b->reactions[id];
+    if (r->trigger == NMF_TRIGGER_START || r->trigger == NMF_TRIGGER_STOP ||
+        r->trigger >= NMF_TRIGGER_ENTER)
+        return (dispatch_t){0};
+    return (dispatch_t){r->name, r->owner, r->sample, r->body};
+}
+
+/* Different states of one machine are never current together. */
+static bool exclusive(const nmf_behavior_t *b, unsigned x, unsigned y)
+{
+    return x && y && x != y && b->states[x - 1].machine == b->states[y - 1].machine;
+}
+
+static bool append(index_t *idx, size_t *head, size_t id)
+{
+    if (idx->count == idx->capacity) {
+        if (idx->capacity > SIZE_MAX / 2 / sizeof(*idx->uses))
+            return false;
+        size_t capacity = idx->capacity ? 2 * idx->capacity : 16;
+        occurrence_t *uses = realloc(idx->uses, capacity * sizeof(*uses));
+        if (!uses)
+            return false;
+        idx->uses = uses;
+        idx->capacity = capacity;
+    }
+    idx->uses[idx->count++] = (occurrence_t){id, *head};
+    *head = idx->count;
+    return true;
+}
+
+static bool scan(analysis_t *a, index_t *idx, size_t id, const nmf_source_t *source,
+                 nmf_diagnostics_t *diagnostics)
+{
+    const nmf_behavior_t *b = a->b;
+    dispatch_t current = dispatch(b, id);
+    if (!current.name.data)
+        return true;
+    if (current.sample)
+        sample(a, current.sample);
+    block(a, current.actions, current.owner);
+
+    size_t earlier = SIZE_MAX, resource = SIZE_MAX;
+    bool marked = false;
+    for (size_t k = 0; k < a->touched_count; k++) {
+        size_t i = a->touched[k];
+        for (unsigned lane = a->uses[i].write ? 0 : 1; lane < 2; lane++)
+            for (size_t j = idx->resources[i].head[lane]; j;) {
+                occurrence_t use = idx->uses[j - 1];
+                j = use.next;
+                if (use.dispatch > earlier || (use.dispatch == earlier && i >= resource) ||
+                    exclusive(b, dispatch(b, use.dispatch).owner, current.owner))
+                    continue;
+                if (idx->marks && !marked) {
+                    nmf_dispatch_related(&b->dispatch, id, idx->marks, idx->work);
+                    marked = true;
+                }
+                if (marked && idx->marks[use.dispatch] == id + 1)
+                    continue;
+                earlier = use.dispatch;
+                resource = i;
+            }
+    }
+    if (resource != SIZE_MAX) {
+        dispatch_t other = dispatch(b, earlier);
+        const use_t *use = &a->uses[resource];
+        nmf_span_t at = use->write ? use->write_at : use->read_at;
+        if (resource < a->columns)
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
+                                "%s and %s access register %s without ordering",
+                                other.name.data, current.name.data, b->registers[resource].name.data);
+        else if (resource < a->entities) {
+            const nmf_column_t *column = &b->columns[resource - a->columns];
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
+                                "%s and %s access array column %s.%s without ordering",
+                                other.name.data, current.name.data, column->array.data,
+                                column->column.data);
+        } else
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
+                                "%s and %s access entity %s without ordering", other.name.data,
+                                current.name.data, b->entities[resource - a->entities].object.data);
+        return false;
+    }
+    for (size_t k = 0; k < a->touched_count; k++) {
+        size_t i = a->touched[k];
+        if (!append(idx, &idx->resources[i].head[a->uses[i].write], id)) {
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
+                                "allocation failed");
+            return false;
+        }
+        a->uses[i] = (use_t){0};
+    }
+    a->touched_count = 0;
+    return true;
 }
 
 bool nmf_behavior_check_conflicts(const nmf_behavior_t *b, const nmf_source_t *source,
@@ -238,65 +341,32 @@ bool nmf_behavior_check_conflicts(const nmf_behavior_t *b, const nmf_source_t *s
     analysis_t a = {.b = b, .columns = b->register_count};
     a.entities = a.columns + b->column_count;
     a.resources = a.entities + b->entity_count;
-    size_t capacity = b->reaction_count + b->timer_count, count = 0;
-    dispatch_t *dispatches = calloc(capacity ? capacity : 1, sizeof(*dispatches));
-    use_t *uses = calloc(capacity * a.resources ? capacity * a.resources : 1, sizeof(*uses));
-    if (!dispatches || !uses) {
-        free(dispatches);
-        free(uses);
-        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
-                             "allocation failed");
-        return false;
-    }
-    /* In the order they are written: handlers, then timer callbacks. */
-    for (size_t i = 0; i < b->reaction_count; i++) {
-        const nmf_reaction_t *r = &b->reactions[i];
-        if (r->trigger == NMF_TRIGGER_START || r->trigger == NMF_TRIGGER_STOP ||
-            r->trigger >= NMF_TRIGGER_ENTER)
-            continue;
-        a.uses = uses + count * a.resources;
-        dispatches[count++] = (dispatch_t){r->name, r->owner, a.uses};
-        if (edge(r->trigger))
-            sample(&a, r->sample);
-        block(&a, r->body, r->owner);
-    }
-    for (size_t i = 0; i < b->timer_count; i++) {
-        a.uses = uses + count * a.resources;
-        dispatches[count++] = (dispatch_t){b->timers[i].name, b->timers[i].owner, a.uses};
-        block(&a, b->timers[i].body, b->timers[i].owner);
-    }
-
-    bool ordered = true;
-    for (size_t later = 1; ordered && later < count; later++)
-        for (size_t earlier = 0; ordered && earlier < later; earlier++) {
-            const dispatch_t *x = &dispatches[earlier], *y = &dispatches[later];
-            if (exclusive(b, x, y))
-                continue;
-            for (size_t i = 0; ordered && i < a.resources; i++) {
-                const use_t *p = &x->uses[i], *q = &y->uses[i];
-                if (!((p->write && (q->read || q->write)) || (p->read && q->write)))
-                    continue;
-                /* Point at the later handler's side of the conflict. */
-                nmf_span_t at = q->write ? q->write_at : q->read_at;
-                ordered = false;
-                if (i < a.columns)
-                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
-                                         "%s and %s access register %s without ordering",
-                                         x->name.data, y->name.data, b->registers[i].name.data);
-                else if (i < a.entities)
-                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
-                                         "%s and %s access array column %s.%s without ordering",
-                                         x->name.data, y->name.data,
-                                         b->columns[i - a.columns].array.data,
-                                         b->columns[i - a.columns].column.data);
-                else
-                    nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
-                                         "%s and %s access entity %s without ordering",
-                                         x->name.data, y->name.data,
-                                         b->entities[i - a.entities].object.data);
+    if (!a.resources)
+        return true;
+    size_t total = b->reaction_count + b->timer_count;
+    a.uses = calloc(a.resources, sizeof(*a.uses));
+    a.touched = calloc(a.resources, sizeof(*a.touched));
+    index_t idx = {.resources = calloc(a.resources, sizeof(*idx.resources)),
+                   .marks = b->dispatch.nodes ? calloc(total, 2 * sizeof(size_t)) : NULL};
+    bool ok = a.uses && a.touched && idx.resources && (!b->dispatch.nodes || idx.marks);
+    if (ok) {
+        idx.work = idx.marks ? idx.marks + total : NULL;
+        for (size_t id = 0; ok && id < total; id++) {
+            if (id == b->reaction_count) {
+                /* A different phase; reuse the index rather than comparing across it. */
+                idx.count = 0;
+                for (size_t i = 0; i < a.resources; i++)
+                    idx.resources[i].head[0] = idx.resources[i].head[1] = 0;
             }
+            ok = scan(&a, &idx, id, source, diagnostics);
         }
-    free(dispatches);
-    free(uses);
-    return ordered;
+    } else
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
+                            "allocation failed");
+    free(idx.marks);
+    free(idx.uses);
+    free(idx.resources);
+    free(a.uses);
+    free(a.touched);
+    return ok;
 }

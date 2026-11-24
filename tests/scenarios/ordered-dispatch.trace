@@ -1,0 +1,46 @@
+# visit 1 0 Start
+write flag = false
+write score = 0
+write result = 0
+enter Mode.Running
+# send "Ping"
+# visit 2 0 Go
+message Ping
+write score = 2
+emit Heard
+write score = 23
+emit Either
+write score = 24
+write flag = true
+write score = 244
+emit Worked
+arm last
+arm first
+message Ping
+write score = 2445
+emit Echoed
+fire first
+write score = 24456
+emit First
+fire last
+write result = 244567
+write score = 0
+emit Last
+# visit 3 0 Go
+write score = 1
+emit Rising
+write score = 13
+emit Either
+write score = 14
+write flag = false
+write score = 144
+emit Worked
+arm last
+arm first
+fire first
+write score = 1446
+emit First
+fire last
+write result = 14467
+write score = 0
+emit Last

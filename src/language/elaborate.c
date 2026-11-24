@@ -1602,7 +1602,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
-        if (!name && behavior && v->kind == NMF_ITEM_LIFECYCLE)
+        if (!name && behavior && (v->kind == NMF_ITEM_LIFECYCLE || v->kind == NMF_ITEM_ORDER))
             continue;
         if (!name) {
             fail(e, v->span, "enter and exit belong inside a state");

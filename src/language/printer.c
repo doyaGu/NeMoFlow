@@ -515,6 +515,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         block(b, v->as.handler.body, depth + 1);
         text(b, "\n");
         return;
+    case NMF_ITEM_ORDER:
+        text(b, "order ");
+        type_name(b, v->as.order.before);
+        text(b, " < ");
+        type_name(b, v->as.order.after);
+        break;
     case NMF_ITEM_LIFECYCLE: {
         nmf_ast_name_t start = v->as.lifecycle.start, stop = v->as.lifecycle.stop;
         /* Keep field order when writing source trivia, so that a comment on

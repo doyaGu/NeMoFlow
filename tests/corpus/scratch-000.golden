@@ -7,6 +7,14 @@ text sha256=8732b00ebe33fb78e76f12f8e88d9b9bb4164b86e65e08453378a7e7a4c92c30 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=8 column=43 detail=E_FLOW_RTL_CONFLICT 8:43: tick and due access register score without ordering
+status=0
+behavior worker inputs=4 outputs=1 registers=1 handlers=3 statements=5
+expanded sha256=33be39d980983a8242d61ac99d5ac3f89da8e45983042f514e51aa748fb5e1cd size=974
+[run]
+behavior worker visits=12 faults=0 pulses=0 trace sha256=448592997da566b454aab173d0af14fb22dbe7a96efbf35433e97e04e4bf5802 size=497
+[lower]
+behavior worker graph sha256=ed6316443d75f3b3aa8dcbcb7a82a3a9dde40378b27a23de0455d153e5733126 size=44368
+[build]
+behavior worker roles=475 wires=116 objects=475 calls sha256=b9cae44b0450e8ea6f5ea72f5f8c40cf190412a47e20925c2d7a30250408bb33 size=25064
 [damage]
 cases=488 diagnostics sha256=ea980b976d71d391110157981eee9f32e2e06590d78e92cd5fae86f3a55cddce size=46545

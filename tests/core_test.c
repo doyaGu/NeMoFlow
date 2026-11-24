@@ -429,10 +429,89 @@ static void checks_conflicts(void)
                    " on arm(A) { let saved = n; after later(frames(1)) { m = saved; } }\n"
                    " on set(B) { n = 1; }\n"),
             NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register n"));
-    rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
+    /* Different stages already have a barrier. */
+    accepts(SCRIPT(" in A; in B; reg m: int = 0;\n"
                    " on arm(A) { after later(frames(1)) { m = 1; } }\n"
-                   " on set(B) { m = 2; }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("4:39", "set and later access register m"));
+                   " on set(B) { m = 2; }\n"));
+    rejects("extern array Energy = object(\"Energy\") { column Points: int; }\n"
+            "extern array Alias = object(\"Energy\") { column Points: int; }\n"
+            SCRIPT(" in A; in B;\n"
+                   " on first(A) { let _ = read(Energy[0].Points); }\n"
+                   " on second(B) { let _ = write(Alias[1].Points, 5); }\n"),
+            NMF_INVALID_SOURCE, "first and second access array column Energy.Points without ordering");
+}
+
+static void checks_resource_aliases(void)
+{
+    const char text[] =
+        "extern array Energy = object(\"Storage\") { column Points: int; }"
+        "extern array Alias = object(\"Storage\") { column Points: int; }"
+        "extern object trap: Entity3D = object(\"Trap\");"
+        "extern object alias: Entity3D = object(\"Trap\");"
+        SCRIPT("in Go; out Read; order write_point < inspect; "
+               "on write_point(lifecycle.start) { let _ = write(Energy[0].Points, 7); "
+               "let q = position(trap); } "
+               "on inspect(Go) { if let Ok(n) = read(Alias[0].Points) { "
+               "if (n == 7) { emit Read; } } let p = position(alias); }");
+    const nmf_source_t source = SOURCE("resources.nmf", text);
+    nmf_program_t *program = NULL;
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    const nmf_behavior_t *b = nmf_program_behavior(program, 0);
+    REQUIRE(b && nmf_world_create(b, &world) == NMF_OK &&
+            nmf_interpreter_create(b, world, &in) == NMF_OK);
+    REQUIRE(nmf_world_array_rows(world, "Alias", 1) == NMF_OK);
+    REQUIRE(nmf_world_entity(world, "trap", true, (const float[]){2, 3, 4}) == NMF_OK);
+    nmf_visit_result_t got;
+    REQUIRE(nmf_interpreter_visit(in, 1 | 4, 1, 0, &got) == NMF_OK && got.pulses == 1 && !got.fault);
+    const char *position = strstr(nmf_interpreter_trace(in, NULL), "vec3(2, 3, 4)");
+    REQUIRE(position && strstr(position + 1, "vec3(2, 3, 4)"));
+    REQUIRE(nmf_world_array_exists(world, "Energy", false) == NMF_OK);
+    REQUIRE(nmf_interpreter_visit(in, 4, 2, 0, &got) == NMF_OK && !got.pulses);
+    nmf_interpreter_destroy(in);
+    nmf_world_destroy(world);
+    nmf_program_destroy(program);
+}
+
+static void checks_order(void)
+{
+#define CHAIN " in A; in B; in C; reg n: int = 0; " \
+              "on first(A) { n = 1; } on middle(B) {} on last(C) { let saved = n; } "
+    accepts(SCRIPT(CHAIN "order last < middle; order middle < first;"));
+    rejects(SCRIPT(CHAIN "order first < middle;"),
+            NMF_INVALID_SOURCE, "first and last access register n without ordering");
+    rejects(SCRIPT(CHAIN "order last < middle; order middle < first; order first < last;"),
+            NMF_INVALID_SOURCE, "Order constraints contain a cycle");
+    rejects(SCRIPT(CHAIN "order first < first;"), NMF_INVALID_SOURCE,
+            "Order constraints contain a cycle");
+    rejects(SCRIPT(CHAIN "order first < missing;"), NMF_INVALID_SOURCE,
+            "Unknown handler or timer 'missing' in order");
+    rejects(SCRIPT(CHAIN "order first < Mode.Running;"), NMF_INVALID_SOURCE,
+            "as name or Machine.State.name");
+    rejects(SCRIPT(CHAIN "order first < Mode.Running.work;"), NMF_INVALID_SOURCE,
+            "Unknown state 'Mode.Running' in order");
+#undef CHAIN
+#define TIMERS " in A; in B; reg n: int = 0; " \
+               "on one(A) { after first(frames(0)) { n = 1; } } " \
+               "on two(B) { after second(frames(0)) { n = 2; } } "
+    rejects(SCRIPT(TIMERS), NMF_INVALID_SOURCE, "first and second access register n without ordering");
+    accepts(SCRIPT(TIMERS "order second < first; order one < second;"));
+    rejects(SCRIPT(TIMERS "order second < one;"), NMF_INVALID_SOURCE,
+            "cannot reverse the lifecycle, event and timer stages");
+#undef TIMERS
+    accepts(SCRIPT(" in A; in B; reg n: int = 0; on plan(A) { n = 1; } "
+                   " fsm Mode(initial: Running) { state Running { "
+                   " on work(B) { n = 2; } on more(any(A, B)) { n = 3; } order more < work; } } "
+                   " order plan < Mode.Running.more; "));
+    accepts(SCRIPT(" in A; in B; reg n: int = 0; "
+                   " on sample(A) { let saved = n; } "
+                   " fsm Mode(initial: Idle) { state Idle { on go(B) { goto Active; } } "
+                   " state Active { enter { n = 9; } } } order Mode.Idle.go < sample;"));
+    rejects(SCRIPT(" in A; in B; on a(A) { after b(frames(0)) {} } on b(B) {} order b < a;"),
+            NMF_INVALID_SOURCE, "both a handler and a timer");
+    rejects(SCRIPT(" in A; on go(A) {} on init(lifecycle.start) {} order go < init;"),
+            NMF_INVALID_SOURCE, "cannot reverse the lifecycle, event and timer stages");
 }
 
 static void checks_effects(void)
@@ -443,12 +522,12 @@ static void checks_effects(void)
             " on work(Work) { score += 1; }\n"
             " on sample(change(score)) { let snapshot = score; emit Done; }\n"
             "}", NMF_INVALID_SOURCE, "work and sample access register score");
-    rejects("script Conflict on none {\n"
+    accepts("script Phases on none {\n"
             " in Start; in Stop; in Work; reg score: int = 0;\n"
             " lifecycle(start: Start, stop: Stop);\n"
             " on boot(lifecycle.start) { after pending(frames(2)) { score = 3; } }\n"
             " on read(Work) { let snapshot = score; }\n"
-            "}", NMF_INVALID_SOURCE, "read and pending access register score");
+            "}");
     const char valid[] =
         "script Safe on none {\n"
         " in Work; in Trigger; out Done; reg score: int = 0;\n"
@@ -607,13 +686,15 @@ static bool deliver_during_body(nmf_interpreter_t *in, unsigned reaction)
     return nmf_model_engine.reaction(in, reaction);
 }
 
-static void freezes_message_deliveries(void)
+static void freezes_message_deliveries(bool ordered)
 {
-    const char text[] =
-        "script S on none { in Start; in Stop; in Go; out A; out B;"
-        "lifecycle(start: Start, stop: Stop); on inject(Go) {}"
-        "on first(message(\"Ping\")) { emit A; } on second(message(\"Ping\")) { emit B; } }";
-    const nmf_source_t source = SOURCE("batch.nmf", text);
+#define HANDLERS "script S on none { in Start; in Stop; in Go; out A; out B;" \
+                 "lifecycle(start: Start, stop: Stop); on inject(Go) {}" \
+                 "on first(message(\"Ping\")) { emit A; } on second(message(\"Ping\")) { emit B; }"
+    const char *text = ordered ? HANDLERS "order inject < first; order first < second; }"
+                               : HANDLERS "}";
+#undef HANDLERS
+    const nmf_source_t source = {"batch.nmf", text, strlen(text)};
     nmf_program_t *program = NULL;
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
@@ -658,11 +739,15 @@ int main(int argc, char **argv)
         checks_types_and_bounds();
     else if (!strcmp(argv[1], "effects"))
         checks_effects();
-    else if (!strcmp(argv[1], "conflicts"))
+    else if (!strcmp(argv[1], "conflicts")) {
         checks_conflicts();
-    else if (!strcmp(argv[1], "batch"))
-        freezes_message_deliveries();
-    else
+        checks_resource_aliases();
+    } else if (!strcmp(argv[1], "order"))
+        checks_order();
+    else if (!strcmp(argv[1], "batch")) {
+        freezes_message_deliveries(false);
+        freezes_message_deliveries(true);
+    } else
         REQUIRE(0);
     return EXIT_SUCCESS;
 }

@@ -94,12 +94,23 @@ nmf_status_t nmf_world_parameter(nmf_world_t *w, const char *name, double value)
     return NMF_INVALID_ARGUMENT;
 }
 
+static nmf_text_t array_object(const nmf_world_t *w, const char *array)
+{
+    for (size_t i = 0; i < w->b->column_count; i++)
+        if (is(w->b->columns[i].array, array))
+            return w->b->columns[i].object;
+    return (nmf_text_t){0};
+}
+
 nmf_status_t nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows)
 {
-    bool found = false;
+    nmf_text_t object = array_object(w, array);
+    if (!object.data)
+        return NMF_INVALID_ARGUMENT;
     for (size_t i = 0; i < w->b->column_count; i++) {
         array_column_t *column = &w->columns[i];
-        if (!is(w->b->columns[i].array, array))
+        const nmf_column_t *definition = &w->b->columns[i];
+        if (definition->storage != i || !nmf_text_equal(definition->object, object))
             continue;
         int32_t *cells = realloc(column->cells, (rows ? rows : 1) * sizeof(*cells));
         if (!cells)
@@ -108,31 +119,32 @@ nmf_status_t nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows
             cells[row] = 0;
         column->cells = cells;
         column->rows = rows;
-        found = true;
     }
-    return found ? NMF_OK : NMF_INVALID_ARGUMENT;
+    return NMF_OK;
 }
 
 nmf_status_t nmf_world_array_exists(nmf_world_t *w, const char *array, bool exists)
 {
-    bool found = false;
+    nmf_text_t object = array_object(w, array);
+    if (!object.data)
+        return NMF_INVALID_ARGUMENT;
     for (size_t i = 0; i < w->b->column_count; i++)
-        if (is(w->b->columns[i].array, array)) {
+        if (w->b->columns[i].storage == i && nmf_text_equal(w->b->columns[i].object, object))
             w->columns[i].missing = !exists;
-            found = true;
-        }
-    return found ? NMF_OK : NMF_INVALID_ARGUMENT;
+    return NMF_OK;
 }
 
 nmf_status_t nmf_world_cell(nmf_world_t *w, const char *array, const char *column, size_t row,
                             int32_t value)
 {
-    for (size_t i = 0; i < w->b->column_count; i++)
-        if (is(w->b->columns[i].array, array) && is(w->b->columns[i].column, column) &&
-            row < w->columns[i].rows) {
-            w->columns[i].cells[row] = value;
+    for (size_t i = 0; i < w->b->column_count; i++) {
+        const nmf_column_t *definition = &w->b->columns[i];
+        array_column_t *storage = &w->columns[definition->storage];
+        if (is(definition->array, array) && is(definition->column, column) && row < storage->rows) {
+            storage->cells[row] = value;
             return NMF_OK;
         }
+    }
     return NMF_INVALID_ARGUMENT;
 }
 
@@ -141,9 +153,10 @@ nmf_status_t nmf_world_entity(nmf_world_t *w, const char *name, bool exists,
 {
     for (size_t i = 0; i < w->b->entity_count; i++)
         if (is(w->b->entities[i].name, name)) {
-            w->entities[i].missing = !exists;
+            entity_state_t *storage = &w->entities[w->b->entities[i].storage];
+            storage->missing = !exists;
             if (position)
-                memcpy(w->entities[i].position, position, sizeof(w->entities[i].position));
+                memcpy(storage->position, position, sizeof(storage->position));
             return NMF_OK;
         }
     return NMF_INVALID_ARGUMENT;
@@ -167,7 +180,7 @@ int32_t nmf_world_parameter_word(const nmf_world_t *w, unsigned index)
 nmf_cell_result_t nmf_world_read(const nmf_world_t *w, unsigned column, int32_t row,
                                    int32_t *value)
 {
-    const array_column_t *c = &w->columns[column];
+    const array_column_t *c = &w->columns[w->b->columns[column].storage];
     if (c->missing)
         return NMF_CELL_LOST;
     if (row < 0 || (size_t)row >= c->rows)
@@ -178,7 +191,7 @@ nmf_cell_result_t nmf_world_read(const nmf_world_t *w, unsigned column, int32_t 
 
 nmf_cell_result_t nmf_world_write(nmf_world_t *w, unsigned column, int32_t row, int32_t value)
 {
-    array_column_t *c = &w->columns[column];
+    array_column_t *c = &w->columns[w->b->columns[column].storage];
     if (c->missing)
         return NMF_CELL_LOST;
     if (row < 0 || (size_t)row >= c->rows)
@@ -189,15 +202,16 @@ nmf_cell_result_t nmf_world_write(nmf_world_t *w, unsigned column, int32_t row, 
 
 bool nmf_world_position(const nmf_world_t *w, unsigned entity, float position[3])
 {
-    if (w->entities[entity].missing)
+    const entity_state_t *storage = &w->entities[w->b->entities[entity].storage];
+    if (storage->missing)
         return false;
-    memcpy(position, w->entities[entity].position, sizeof(w->entities[entity].position));
+    memcpy(position, storage->position, sizeof(storage->position));
     return true;
 }
 
 bool nmf_world_move(nmf_world_t *w, unsigned entity, bool relative, const float vector[3])
 {
-    entity_state_t *e = &w->entities[entity];
+    entity_state_t *e = &w->entities[w->b->entities[entity].storage];
     if (e->missing)
         return false;
     for (unsigned i = 0; i < 3; i++)

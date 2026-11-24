@@ -1,0 +1,43 @@
+script OrderedDispatch on none {
+    in Start; in Stop; in Go; in Alternate;
+    out Rising; out Heard; out Either; out Worked; out Echoed; out First; out Last;
+    lifecycle(start: Start, stop: Stop);
+    reg flag: bool = false;
+    reg score: int = 0;
+    reg result: int = 0;
+
+    order edge_seen < heard;
+    order heard < either;
+    order either < Mode.Running.bump;
+    order Mode.Running.bump < work;
+    order work < echoed;
+    order first < last;
+
+    on work(Go) {
+        flag = !flag;
+        if (score == 24) { score = 244; } else if (score == 14) { score = 144; }
+        emit Worked;
+        after last(frames(0)) {
+            if (score == 24456) { result = 244567; } else if (score == 1446) { result = 14467; }
+            else { result = -1; }
+            score = 0;
+            emit Last;
+        }
+        after first(frames(0)) {
+            if (score == 2445) { score = 24456; } else if (score == 144) { score = 1446; }
+            emit First;
+        }
+    }
+    on either(any(Go, Alternate)) {
+        if (score == 2) { score = 23; } else if (score == 1) { score = 13; }
+        emit Either;
+    }
+    on edge_seen(rise(flag)) { score = 1; emit Rising; }
+    on echoed(message("Ping")) { if (score == 244) { score = 2445; } emit Echoed; }
+    on heard(message("Ping")) { score = 2; emit Heard; }
+    fsm Mode(initial: Running) {
+        state Running {
+            on bump(Go) { if (score == 23) { score = 24; } else if (score == 13) { score = 14; } }
+        }
+    }
+}

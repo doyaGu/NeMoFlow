@@ -2,6 +2,7 @@
  * are collected, names resolved, expressions typed and the rules of
  * handlers, timers and state machines enforced. */
 #include "model.h"
+#include "../model/set.h"
 
 #include <float.h>
 #include <limits.h>
@@ -207,6 +208,7 @@ bool nmf_behavior_items(nmf_ast_items_t items)
         case NMF_ITEM_REG:
         case NMF_ITEM_HANDLER:
         case NMF_ITEM_LIFECYCLE:
+        case NMF_ITEM_ORDER:
         case NMF_ITEM_FSM:
             return true;
         default:
@@ -1548,11 +1550,10 @@ static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *e
 }
 
 /* object("exact name"): how a saved object is named. */
-static bool object_selector(const nmf_ast_expr_t *e)
+static bool object_selector(const nmf_ast_expr_t *e, nmf_text_t *text)
 {
-    nmf_text_t text;
     return call_of(e, "object") && arguments_of(e).count == 1 && !arguments_of(e).items[0].key &&
-           exact_string(arguments_of(e).items[0].value, &text);
+           exact_string(arguments_of(e).items[0].value, text);
 }
 
 /* A plain event: an input pulse, frame, lifecycle.start or lifecycle.stop. */
@@ -1714,6 +1715,8 @@ static void check_state(checker_t *c, unsigned owner)
             PUSH(c, c->reactions, reaction);
             continue;
         }
+        if (v->kind == NMF_ITEM_ORDER)
+            continue;
         if (v->kind != NMF_ITEM_HANDLER) {
             fail(c, v->span, "A state holds enter, exit and handlers; declare everything else "
                              "in the module");
@@ -1829,7 +1832,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
             fail(c, v->span, "An entity is declared once, as 'name: Entity3D = object(\"exact name\")'");
             return;
         }
-        nmf_entity_t entity = {name.text, text};
+        nmf_entity_t entity = {.name = name.text, .object = text};
         PUSH(c, c->entities, entity);
         return;
     }
@@ -1887,7 +1890,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
             fail(c, v->span, "An extern array has a unique name and at least one column");
             return;
         }
-        if (!object_selector(v->as.extern_array.object)) {
+        if (!object_selector(v->as.extern_array.object, &text)) {
             fail(c, v->as.extern_array.object ? v->as.extern_array.object->span : v->span,
                  "An extern array names its array object as object(\"exact name\")");
             return;
@@ -1905,7 +1908,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
                          column->name.text.data);
                     return;
                 }
-            nmf_column_t entry = {name.text, column->name.text};
+            nmf_column_t entry = {.array = name.text, .column = column->name.text, .object = text};
             PUSH(c, c->columns, entry);
         }
         return;
@@ -1947,6 +1950,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         fail(c, v->span, "A behavior has one lifecycle");
         return;
     case NMF_ITEM_HANDLER:
+    case NMF_ITEM_ORDER:
     case NMF_ITEM_FSM:
         return;
     default:
@@ -2016,6 +2020,46 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     reaction.body = block(c, v->as.handler.body, false);
     c->stopping = false;
     PUSH(c, c->reactions, reaction);
+}
+
+static bool same_column(const void *x, const void *y)
+{
+    const nmf_column_t *a = x, *b = y;
+    return nmf_text_equal(a->object, b->object) && nmf_text_equal(a->column, b->column);
+}
+
+static bool same_entity(const void *x, const void *y)
+{
+    const nmf_entity_t *a = x, *b = y;
+    return nmf_text_equal(a->object, b->object);
+}
+
+/* Reference storage and effect checking use the same canonical identity. */
+static bool index_resources(nmf_behavior_t *b)
+{
+    nmf_set_t columns = {.same = same_column}, entities = {.same = same_entity};
+    bool ok = true;
+    for (size_t i = 0; ok && i < b->column_count; i++) {
+        nmf_column_t *column = &b->columns[i];
+        uint64_t hash = nmf_hash_bytes(NMF_HASH_SEED, column->object.data, column->object.size);
+        hash = nmf_hash_bytes(hash, column->column.data, column->column.size);
+        const nmf_column_t *first = nmf_set_add(&columns, nmf_hash_done(hash), column);
+        if (first)
+            column->storage = (size_t)(first - b->columns);
+        else
+            ok = false;
+    }
+    for (size_t i = 0; ok && i < b->entity_count; i++) {
+        nmf_entity_t *entity = &b->entities[i];
+        const nmf_entity_t *first = nmf_set_add(&entities, nmf_hash_text(entity->object), entity);
+        if (first)
+            entity->storage = (size_t)(first - b->entities);
+        else
+            ok = false;
+    }
+    nmf_set_release(&entities);
+    nmf_set_release(&columns);
+    return ok;
 }
 
 nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *source,
@@ -2105,9 +2149,9 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     b->uses.any = uses.any;
     b->uses.wall = uses.wall;
     b->uses.entities = uses.entity;
-    if (!nmf_dispatch_plan_build(b, &arena)) {
-        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, source, (nmf_span_t){0},
-                            "Out of memory");
+    if (!index_resources(b))
+        out_of_memory(&c);
+    if (c.failed || !nmf_dispatch_plan_build(b, &arena, items, diagnostics)) {
         nmf_arena_release(&arena);
         return NULL;
     }

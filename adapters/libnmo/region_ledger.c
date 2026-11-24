@@ -557,6 +557,7 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     r->native_fsm = c->protocol == NMF_NATIVE_FSM_LEDGER;
     r->native_edges = c->protocol == NMF_NATIVE_EDGE_LEDGER;
     r->native_any = c->protocol == NMF_NATIVE_ANY_LEDGER;
+    r->native_order = c->protocol == NMF_NATIVE_ORDER_LEDGER;
     r->reserved_roles = r->live_roles = 0;
     r->tracked_regions = c->count;
     r->active_regions = 0;

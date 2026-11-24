@@ -419,6 +419,17 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_name(t, o, "stop", v->as.lifecycle.stop);
         put_kind(t, o, "lifecycle");
         break;
+    case NMF_ITEM_ORDER: {
+        nmf_ast_qualified_name_t paths[] = {v->as.order.before, v->as.order.after};
+        for (size_t i = 0; i < 2; i++) {
+            json_t *path = array(t);
+            for (size_t j = 0; j < paths[i].count; j++)
+                append(t, path, string(t, paths[i].segments[j].text));
+            put(t, o, i ? "after" : "before", path);
+        }
+        put_kind(t, o, "order");
+        break;
+    }
     case NMF_ITEM_HANDLER:
         put_name(t, o, "name", v->as.handler.name);
         put(t, o, "event", expression(t, v->as.handler.event));

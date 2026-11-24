@@ -167,7 +167,8 @@ typedef struct nmf_parameter {
 } nmf_parameter_t;
 
 typedef struct nmf_column {
-    nmf_text_t array, column;
+    nmf_text_t array, column, object;
+    size_t storage; /* First declaration of this saved array and column. */
 } nmf_column_t;
 
 typedef enum nmf_instance_kind {
@@ -183,6 +184,7 @@ typedef struct nmf_instance {
 
 typedef struct nmf_entity {
     nmf_text_t name, object; /* The saved object's exact name. */
+    size_t storage; /* First declaration of this saved object. */
 } nmf_entity_t;
 
 typedef enum nmf_timer_clock {
@@ -231,15 +233,22 @@ typedef struct nmf_state {
 typedef struct nmf_event_dispatch {
     size_t reaction;
     unsigned input; /* The latched input for a single-pulse reaction. */
+    bool rearm;     /* First message handler of the scope in an ordered plan. */
 } nmf_event_dispatch_t;
 
-/* Lifecycle and state hooks never appear in the plan. Message handlers are
- * contiguous, grouped by owner in the default plan. When more than one
- * delivery is frozen, order by arrival first and use the plan for ties. */
+typedef struct nmf_dispatch_node nmf_dispatch_node_t;
+typedef struct nmf_dispatch_edge nmf_dispatch_edge_t;
+
+/* Dispatch ID: a reaction index, or reaction_count + timer index. Lifecycle
+ * and state hooks never appear in the execution sequences. The graph holds
+ * only explicit same-stage precedence, not the implicit tie-breaks. */
 typedef struct nmf_dispatch_plan {
     const nmf_event_dispatch_t *events; /* In dispatch order, not sampling order. */
+    const size_t *timers;              /* Timer slot indices in callback order. */
     size_t event_count, message_first, message_count;
-    const size_t *timers; /* Timer slot indices in callback order. */
+    bool explicit_order, ordered_events;
+    const nmf_dispatch_node_t *nodes;
+    const nmf_dispatch_edge_t *edges;
 } nmf_dispatch_plan_t;
 
 struct nmf_behavior {
@@ -304,7 +313,13 @@ bool nmf_behavior_check_conflicts(const nmf_behavior_t *, const nmf_source_t *so
                                    nmf_diagnostics_t *diagnostics);
 
 /* Compile the dispatch plan after all reactions and timers are checked. */
-bool nmf_dispatch_plan_build(nmf_behavior_t *, nmf_arena_t *);
+bool nmf_dispatch_plan_build(nmf_behavior_t *, nmf_arena_t *, nmf_ast_items_t,
+                             nmf_diagnostics_t *);
+/* Mark every dispatch explicitly ordered before or after `id`. When the
+ * plan has a graph, `marks` and `work` hold one cell per dispatch ID. This
+ * stamps related IDs with `id + 1`; start with zeroed marks and call once per
+ * ID, in any order. */
+void nmf_dispatch_related(const nmf_dispatch_plan_t *, size_t id, size_t *marks, size_t *work);
 
 /* Interval analysis; see bounds.c. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *);

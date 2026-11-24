@@ -19,6 +19,7 @@ lifecycle-update
 linked-pin
 machine-shapes
 message-join
+ordered-dispatch
 state-machine
 state-machine-self
 step-patterns
