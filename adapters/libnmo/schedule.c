@@ -2,6 +2,7 @@
  * The scope/entry contract is public in nmo_flow.h; unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
+#include "../../src/regions/fingerprint.h"
 #include "nmf/native.h"
 #include "type/nmo_type_guids.h"
 #include "runtime/nmo_workspace.h"
@@ -496,16 +497,69 @@ static void word(nmf_buffer_t *b, uint32_t x)
                           (unsigned char)(x >> 24)};
     nmf_append(b, v, 4);
 }
-static void text_field(nmf_buffer_t *b, const char *s)
+typedef struct bridge_fingerprint_document {
+    const nmo_object_repository_t *repo;
+    const nmo_behavior_state_t *root;
+} bridge_fingerprint_document_t;
+
+static nmf_fingerprint_child_t fingerprint_child(const void *data, size_t index)
 {
-    word(b, s ? (uint32_t)strlen(s) : 0);
-    if (s)
-        nmf_append(b, s, strlen(s));
+    const bridge_fingerprint_document_t *doc = data;
+    const nmo_object_t *object = nmo_object_repository_find_by_id(
+        doc->repo, nmo_behavior_ref_array_get_id(&doc->root->sub_behaviors, index));
+    nmf_fingerprint_child_t record = {0};
+    if (object) {
+        record.file_id = object->file_id;
+        record.class_id = object->class_id;
+        if (object->class_id == NMO_CID_BEHAVIOR && object->state) {
+            const nmo_behavior_state_t *state = object->state;
+            record.has_behavior = true;
+            record.flags = state->flags;
+            record.runtime_flags = state->runtime_flags;
+            record.priority = state->priority;
+            record.prototype = (nmf_guid_t){state->block_guid.d1, state->block_guid.d2};
+            record.version = state->block_version;
+        }
+    }
+    return record;
+}
+
+static nmf_fingerprint_edge_t fingerprint_edge(const void *data, size_t index)
+{
+    const bridge_fingerprint_document_t *doc = data;
+    const nmo_object_t *object = nmo_object_repository_find_by_id(
+        doc->repo, nmo_behavior_ref_array_get_id(&doc->root->sub_behavior_links, index));
+    nmf_fingerprint_edge_t record = {0};
+    if (object) {
+        record.file_id = object->file_id;
+        record.class_id = object->class_id;
+        if (object->class_id == NMO_CID_BEHAVIORLINK && object->state) {
+            const nmo_behaviorlink_state_t *state = object->state;
+            record.has_link = true;
+            record.source_file_id = nmf_file_id(doc->repo, nmo_behaviorlink_in_io_id(state));
+            record.target_file_id = nmf_file_id(doc->repo, nmo_behaviorlink_out_io_id(state));
+            record.current_delay = state->activation_delay;
+            record.initial_delay = state->initial_activation_delay;
+        }
+    }
+    return record;
+}
+
+static nmo_status_t fingerprint_bridge(const nmo_object_repository_t *repo, nmf_plan_t *plan)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, plan->root_file_id);
+    const nmo_behavior_state_t *root = object->state;
+    const bridge_fingerprint_document_t doc = {repo, root};
+    const nmf_bridge_fingerprint_snapshot_t snapshot = {
+        .data = &doc, .flags = root->flags, .save_flags = root->save_flags, .priority = root->priority,
+        .child_count = root->sub_behaviors.count, .edge_count = root->sub_behavior_links.count,
+        .child_at = fingerprint_child, .edge_at = fingerprint_edge,
+    };
+    return nmf_core_status(NULL, nmf_region_bridge_fingerprint(&snapshot, plan), NULL);
 }
 nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
 {
     nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
-    nmf_buffer_t before = {0}, after = {0};
     p->region = (nmf_region_report_t){.owner_file_id = p->root_file_id,
                                            .consumed_link_file_id = p->link_file_id,
                                            .source_io_file_id = p->source_file_id,
@@ -516,70 +570,20 @@ nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
         memcpy(p->region.after_sha256, p->region.before_sha256, 65);
         return NMO_OK;
     }
-    if (p->kind == NMF_VALUE) {
-        nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, p->value_file_id);
-        nmo_parameterlocal_state_t *s = o->state;
-        p->region.owner_file_id = nmf_file_id(repo, nmo_ref_runtime_id(&s->owner));
-        word(&before, o->file_id);
-        word(&before, s->base.type_guid.d1);
-        word(&before, s->base.type_guid.d2);
-        word(&before, s->base.mode);
-        nmf_append(&after, before.data, before.size);
-        nmf_append(&before, s->base.buffer_data.data, 4);
-        nmf_append(&after, p->value, 4);
-    } else {
-        nmo_behavior_state_t *s =
-            nmo_object_repository_find_by_file_id(repo, p->root_file_id)->state;
-        word(&before, p->root_file_id);
-        word(&before, p->link_file_id);
-        word(&before, p->source_file_id);
-        word(&before, p->target_file_id);
-        word(&before, s->flags);
-        word(&before, (uint32_t)s->priority);
-        word(&before, s->save_flags);
-        word(&before, (uint32_t)s->sub_behaviors.count);
-        for (size_t i = 0; i < s->sub_behaviors.count; ++i) {
-            nmo_object_t *o = nmo_object_repository_find_by_id(
-                repo, nmo_behavior_ref_array_get_id(&s->sub_behaviors, i));
-            word(&before, o ? o->file_id : 0);
-            word(&before, o ? o->class_id : 0);
-            if (o && o->class_id == NMO_CID_BEHAVIOR && o->state) {
-                nmo_behavior_state_t *b = o->state;
-                word(&before, b->flags);
-                word(&before, b->runtime_flags);
-                word(&before, (uint32_t)b->priority);
-                word(&before, b->block_guid.d1);
-                word(&before, b->block_guid.d2);
-                word(&before, b->block_version);
-            }
-        }
-        word(&before, (uint32_t)s->sub_behavior_links.count);
-        for (size_t i = 0; i < s->sub_behavior_links.count; ++i) {
-            nmo_object_t *o = nmo_object_repository_find_by_id(
-                repo, nmo_behavior_ref_array_get_id(&s->sub_behavior_links, i));
-            word(&before, o ? o->file_id : 0);
-            word(&before, o ? o->class_id : 0);
-            if (o && o->class_id == NMO_CID_BEHAVIORLINK && o->state) {
-                nmo_behaviorlink_state_t *l = o->state;
-                word(&before, nmf_file_id(repo, nmo_behaviorlink_in_io_id(l)));
-                word(&before, nmf_file_id(repo, nmo_behaviorlink_out_io_id(l)));
-                word(&before, (uint32_t)(int32_t)l->activation_delay);
-                word(&before, (uint32_t)(int32_t)l->initial_activation_delay);
-            }
-        }
-        nmf_append(&after, before.data, before.size);
-        text_field(&after, "bridge.roles.v1");
-        text_field(&after, p->graph_name);
-        text_field(&after, p->node_name);
-        text_field(&after, p->graph_in);
-        text_field(&after, p->graph_out);
-        text_field(&after, p->node_in);
-        text_field(&after, p->node_out);
-        word(&after, 0x302561C4u);
-        word(&after, 0x0D282980u);
-        word(&after, 65536);
-        word(&after, p->routed_layout);
-    }
+    if (p->kind != NMF_VALUE)
+        return fingerprint_bridge(repo, p);
+
+    nmf_buffer_t before = {0}, after = {0};
+    nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, p->value_file_id);
+    nmo_parameterlocal_state_t *s = o->state;
+    p->region.owner_file_id = nmf_file_id(repo, nmo_ref_runtime_id(&s->owner));
+    word(&before, o->file_id);
+    word(&before, s->base.type_guid.d1);
+    word(&before, s->base.type_guid.d2);
+    word(&before, s->base.mode);
+    nmf_append(&after, before.data, before.size);
+    nmf_append(&before, s->base.buffer_data.data, 4);
+    nmf_append(&after, p->value, 4);
     nmo_status_t status = before.failed || after.failed ? NMO_ERR_NOMEM : NMO_OK;
     if (status == NMO_OK) {
         nmf_sha256(before.data, before.size, p->region.before_sha256);
