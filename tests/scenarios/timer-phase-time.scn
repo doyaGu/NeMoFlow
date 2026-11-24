@@ -1,0 +1,12 @@
+# A zero-frame timer armed by lifecycle.start is eligible in the same batch.
+visit 1 0 Start
+expect emits Began
+visit 2 8 Go
+expect emits Phase
+visit 2 8
+expect emits
+# The 12 ms timer started in frame 2, so it already has 8 ms.
+visit 3 4
+expect emits Immediate Counted
+visit 4 0
+expect emits

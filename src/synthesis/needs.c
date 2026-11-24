@@ -66,7 +66,8 @@ nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
         pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
     if (timed)
         *timed = pumped;
-    return b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
+    return b->uses.timer_rearm        ? NMF_NATIVE_TIMER_GATE_LEDGER
+           : b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
            : b->uses.any             ? NMF_NATIVE_ANY_LEDGER
            : b->uses.edges         ? NMF_NATIVE_EDGE_LEDGER
            : b->machine_count      ? NMF_NATIVE_FSM_LEDGER
@@ -83,7 +84,8 @@ nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
     *out = (nmf_native_needs_t){0};
     if (!b)
         return NMF_INVALID_ARGUMENT;
-    *out = (nmf_native_needs_t){.frame = b->uses.frame_handler || b->uses.edges};
+    *out = (nmf_native_needs_t){.frame = b->uses.frame_handler || b->uses.edges ||
+                                       b->uses.timer_rearm};
     out->level = nmf_native_level(b, &out->timed);
     nmf_steps_t *steps = NULL;
     bool ok = nmf_steps_build(b, &steps) == NMF_OK;

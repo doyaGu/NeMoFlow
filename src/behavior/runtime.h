@@ -19,6 +19,7 @@ typedef struct nmf_timer_state {
     double elapsed, duration;
     uint64_t deadline;   /* Monotonic nanoseconds. */
     bool reachable;      /* The deadline fits the clock's range. */
+    bool deferred;       /* Registered by a timer; blocked until a fresh active frame. */
     int32_t *captures;
 } nmf_timer_state_t;
 
@@ -79,7 +80,7 @@ struct nmf_interpreter {
     uint64_t generation, activation, deliveries, last_frame, visit_frame;
     double delta;
     /* During an access. */
-    bool fault;
+    bool fault, dispatching_timers;
     unsigned destination; /* A state's index plus one after goto. */
     unsigned pulses;
     nmf_buffer_t trace; /* Since it was last cleared. */

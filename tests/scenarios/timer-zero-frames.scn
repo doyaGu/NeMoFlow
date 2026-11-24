@@ -1,33 +1,42 @@
-# Zero-frame timers run after the handler, in declaration order; one armed by a callback waits for the next access.
+# A zero-frame timer armed by a callback cannot fire on a same-frame revisit.
 visit 0 0 Run
 expect pulses 0
 visit 0 0 Start Run
 expect pulses 2
-visit 0 0 
+visit 0 0
+expect pulses 0
+visit 1 0
 expect pulses 1
-visit 0 0 Start Run
+visit 1 0 Start Run
 expect pulses 2
-visit 0 0 Stop Run
+visit 1 0 Stop Run
 expect pulses 0
-visit 0 0 Start
+visit 1 0 Start
 expect pulses 0
-visit 0 0 
+visit 2 0
 expect pulses 0
-visit 0 0 Run
+# The second dispatch replaces the deferred registration, including its capture.
+visit 2 0 Run
 expect pulses 2
-visit 0 0 Run
+visit 2 0 Run
 expect pulses 2
-visit 0 0 
+visit 2 0
+expect pulses 0
+expect reg b 11
+visit 3 0
 expect pulses 1
-visit 0 0 Run
+expect reg b 95
+visit 3 0 Run
 expect pulses 2
-visit 0 0 Abort
+visit 3 0 Abort
 expect pulses 0
-visit 0 0 
+visit 4 0
 expect pulses 0
-visit 0 0 Start Run
+visit 4 0 Start Run
 expect pulses 2
-visit 0 0 Start Run
+visit 4 0 Start Run
 expect pulses 2
-visit 0 0 
+visit 4 0
+expect pulses 0
+visit 5 0
 expect pulses 1

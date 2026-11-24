@@ -133,6 +133,7 @@ typedef struct nmf_report {
     bool native_edges;         /* Native edge-sampling graph ledger. */
     bool native_any;           /* Native any pulse-union graph ledger. */
     bool native_order;         /* Native dispatch order graph ledger. */
+    bool native_timer_gate;    /* Native timer-phase frame-gating ledger. */
     uint32_t file_id;
     /* Half-open range: one-based line and byte column, all zero if unknown. */
     size_t line, column, end_line, end_column;

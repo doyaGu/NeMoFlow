@@ -11,11 +11,12 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 
+# visit 0 0
+# visit 1 0
 fire deferred
 write b = 7
 emit Done
-# visit 0 0 Start Run
+# visit 1 0 Start Run
 write a = 7
 write b = 11
 write ready = true
@@ -27,13 +28,13 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 Stop Run
-# visit 0 0 Start
+# visit 1 0 Stop Run
+# visit 1 0 Start
 write a = 7
 write b = 11
 write ready = true
-# visit 0 0 
-# visit 0 0 Run
+# visit 2 0
+# visit 2 0 Run
 arm first
 arm stale
 write a = 95
@@ -42,7 +43,7 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 Run
+# visit 2 0 Run
 arm first
 arm stale
 write a = 95
@@ -51,11 +52,12 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 
+# visit 2 0
+# visit 3 0
 fire deferred
 write b = 95
 emit Done
-# visit 0 0 Run
+# visit 3 0 Run
 arm first
 arm stale
 write a = 95
@@ -64,10 +66,10 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 Abort
+# visit 3 0 Abort
 cancel deferred
-# visit 0 0 
-# visit 0 0 Start Run
+# visit 4 0
+# visit 4 0 Start Run
 write a = 7
 write b = 11
 write ready = true
@@ -79,7 +81,7 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 Start Run
+# visit 4 0 Start Run
 write a = 7
 write b = 11
 write ready = true
@@ -91,7 +93,8 @@ fire first
 cancel stale
 arm deferred
 emit Phase
-# visit 0 0 
+# visit 4 0
+# visit 5 0
 fire deferred
 write b = 7
 emit Done

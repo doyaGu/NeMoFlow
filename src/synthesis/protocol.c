@@ -760,6 +760,10 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
         done = set(n, pending[i], false, "clear", (unsigned)i, done);
     }
 
+    /* Shared tail, including an error while changing state in a callback. */
+    if (n->timer_phase)
+        done = set(n, n->timer_phase, false, "timer_phase_end", 0, done);
+
     /* The handlers, last to first. */
     nmf_pin_t work = b->timer_count ? nmf_native_fire_timers(n, run_body, done) : done;
     const char *fresh = clocked ? nmf_graph_local(g, "$flow.clock.fresh", NMF_TYPE_BOOL, 0) : NULL;

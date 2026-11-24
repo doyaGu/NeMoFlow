@@ -68,6 +68,7 @@ typedef struct checker {
     closure_t *closure;
     unsigned owner; /* 0 in the module, otherwise the state's index plus one. */
     bool stopping, entering, exiting, sampling;
+    bool callback_arm, callback_goto, enter_arm;
 } checker_t;
 
 /* ---- Helpers ----------------------------------------------------------- */
@@ -1095,6 +1096,8 @@ static void timer_action(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
                                      : "An exit block cannot start a timer");
         return;
     }
+    c->callback_arm |= c->closure != NULL;
+    c->enter_arm |= c->entering;
     a->as.arm.timer = (unsigned)index;
     nmf_timer_slot_t *timer = &c->timers.items[index];
     const nmf_ast_expr_t *length = s->as.after.duration;
@@ -1314,8 +1317,10 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
                 if (!state)
                     fail(c, s->as.target.span, "'%s' is not a state of this state machine",
                          s->as.target.text.data);
-                else
+                else {
                     a->as.state = state - 1;
+                    c->callback_goto |= c->closure != NULL;
+                }
             }
             break;
         case NMF_STMT_EMIT: {
@@ -2149,6 +2154,8 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
     b->uses.any = uses.any;
     b->uses.wall = uses.wall;
     b->uses.entities = uses.entity;
+    /* A synchronous entry inherits the timer phase of the transition. */
+    b->uses.timer_rearm = c.callback_arm || (c.callback_goto && c.enter_arm);
     if (!index_resources(b))
         out_of_memory(&c);
     if (c.failed || !nmf_dispatch_plan_build(b, &arena, items, diagnostics)) {

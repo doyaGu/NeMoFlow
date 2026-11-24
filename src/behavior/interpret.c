@@ -166,6 +166,7 @@ bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
     for (size_t i = 0; i < timer->capture_count; i++)
         next.captures[i] = in->cells[timer->captures[i]];
     next.remaining = timer->frames;
+    next.deferred = in->dispatching_timers;
     next.generation = ++in->generation;
     in->timers[index] = next;
     note(in, "arm %s", timer->name.data);
@@ -432,8 +433,8 @@ static void dispatch_events(nmf_interpreter_t *in)
     }
 }
 
-/* The registrations that are due are fixed first. Each still has to be the
- * current registration of its timer when its turn comes. */
+/* Freeze due registrations. A registration made during timer dispatch is
+ * ineligible until the next active frame, regardless of its clock. */
 static void callbacks(nmf_interpreter_t *in)
 {
     size_t count = in->b->timer_count;
@@ -459,9 +460,10 @@ static void callbacks(nmf_interpreter_t *in)
             due = have_wall && t->reachable && now >= t->deadline;
         } else
             due = !t->remaining && t->elapsed >= t->duration;
-        if (due)
+        if (due && !t->deferred)
             selected[i] = t->generation;
     }
+    in->dispatching_timers = true;
     for (size_t order = 0; in->active && order < count; order++) {
         size_t i = in->b->dispatch.timers[order];
         const nmf_timer_slot_t *timer = &in->b->timers[i];
@@ -473,6 +475,7 @@ static void callbacks(nmf_interpreter_t *in)
         note(in, "fire %s", timer->name.data);
         react(in, timer->owner, true, i);
     }
+    in->dispatching_timers = false;
     free(selected);
 }
 
@@ -515,6 +518,7 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
             if (!start)
                 for (size_t i = 0; i < b->timer_count; i++)
                     if (in->timers[i].generation) {
+                        in->timers[i].deferred = false;
                         if (b->timers[i].clock == NMF_CLOCK_ACTIVITY)
                             in->timers[i].elapsed += in->delta;
                         else if (in->timers[i].remaining)

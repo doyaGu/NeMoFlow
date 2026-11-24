@@ -1,0 +1,37 @@
+# visit 1 0 Start
+enter Mode.Idle
+# visit 2 0 Go
+exit Mode.Idle
+enter Mode.First
+emit Entered
+arm hop
+fire hop
+emit Stepped
+emit relay.in[0]
+exit Mode.First
+enter Mode.Cycling
+arm again
+# visit 2 0 relay.out[0]
+emit Revisited
+# visit 2 0
+# visit 3 0
+fire again
+emit Fired
+emit relay.in[0]
+exit Mode.Cycling
+enter Mode.Cycling
+arm again
+# visit 3 0 relay.out[0]
+emit Revisited
+# visit 4 0
+fire again
+emit Fired
+emit relay.in[0]
+exit Mode.Cycling
+enter Mode.Cycling
+arm again
+# visit 4 0 relay.out[0]
+emit Revisited
+# visit 5 0 Stop
+exit Mode.Cycling
+# visit 6 0

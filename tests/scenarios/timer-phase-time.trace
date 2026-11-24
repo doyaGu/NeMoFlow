@@ -1,0 +1,17 @@
+# visit 1 0 Start
+arm boot
+fire boot
+emit Began
+# visit 2 8 Go
+arm parent
+fire parent
+emit Phase
+arm zero
+arm elapsed
+# visit 2 8
+# visit 3 4
+fire zero
+emit Immediate
+fire elapsed
+emit Counted
+# visit 4 0

@@ -473,6 +473,16 @@ ledger(ordered.nms regions.v42 bridge=active)
 run(0 apply-patch ordered.patch.json base.nms -o ordered-replayed.nms MATCHES "patch replay matched")
 same_file(ordered.nms ordered-replayed.nms)
 
+string(REPLACE "BODY" [=[after first(frames(0)) {
+        after second(frames(0)) { emit Done; }
+    }]=] HEAD "${module}")
+overlay(timer-gate.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 timer-gate.nmf base.nms timer-gate.nms --emit-patch timer-gate.patch.json)
+ledger(timer-gate.nms regions.v43 bridge=active)
+run(0 apply-patch timer-gate.patch.json base.nms -o timer-gate-replayed.nms MATCHES "patch replay matched")
+same_file(timer-gate.nms timer-gate-replayed.nms)
+
 # ---- Generated regions ------------------------------------------------------
 # Their declarations carry scoped names, which only the ledger may hold.
 foreach(bound IN ITEMS 0 1 2)

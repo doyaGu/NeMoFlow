@@ -285,6 +285,7 @@ struct nmf_behavior {
         bool extended; /* compound assignment, case or for */
         bool effects;  /* array access, calls and Result handling */
         bool timers;   /* anything driven by frames or time */
+        bool timer_rearm; /* A timer phase can register another generation. */
         bool frame_handler, time, subscriptions, edges, any, wall, entities;
     } uses;
 };

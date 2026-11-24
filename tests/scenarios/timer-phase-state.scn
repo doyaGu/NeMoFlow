@@ -1,0 +1,23 @@
+visit 1 0 Start
+expect emits
+# The event's enter can arm a timer that fires in this batch.
+visit 2 0 Go
+expect emits Entered Stepped relay.in[0]
+# Its timer's enter also arms a timer, but even a return from a sibling can't fire it yet.
+visit 2 0 relay.out[0]
+expect emits Revisited
+visit 2 0
+expect emits
+# The callback re-enters its own state and replaces its registration.
+visit 3 0
+expect emits Fired relay.in[0]
+visit 3 0 relay.out[0]
+expect emits Revisited
+visit 4 0
+expect emits Fired relay.in[0]
+visit 4 0 relay.out[0]
+expect emits Revisited
+visit 5 0 Stop
+expect emits
+visit 6 0
+expect emits

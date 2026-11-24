@@ -33,6 +33,8 @@ void nmf_native_timer_storage(nmf_native_t *n)
 {
     nmf_graph_t *g = &n->graph;
     const nmf_behavior_t *b = n->b;
+    if (b->uses.timer_rearm)
+        n->timer_phase = nmf_graph_local(g, "$flow.timer.phase", NMF_TYPE_BOOL, 0);
     for (size_t i = 0; i < b->timer_count; i++) {
         const nmf_timer_slot_t *timer = &b->timers[i];
         nmf_timer_storage_t *storage = &n->timers[i];
@@ -41,6 +43,8 @@ void nmf_native_timer_storage(nmf_native_t *n)
 #define TIME(kind) nmf_graph_local(g, nmf_graph_name(g, kind, slot), NMF_TYPE_TIME, 0)
         storage->pending = FLAG("timer_pending");
         storage->eligible = FLAG("timer_eligible");
+        if (n->timer_phase)
+            storage->deferred = FLAG("timer_deferred");
         if (timer->clock == NMF_CLOCK_ACTIVITY || timer->frames > 0)
             storage->ready = FLAG("timer_ready");
         if (timer->clock == NMF_CLOCK_FRAMES && timer->frames > 0)
@@ -149,8 +153,11 @@ nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, const char *duration, n
         next = move(n, n->cell_types[cell], nmf_native_cell(n, cell), storage->captures[i],
                     "timer_capture", slot, next);
     }
-    /* A registration that replaces one frozen as due is not due itself. */
+    /* Replace the frozen generation and its gate together. A successful
+     * ordinary-phase replacement is not held back by a previous generation. */
     next = set(n, storage->eligible, false, "timer_invalidate", slot, next);
+    if (storage->deferred)
+        next = move(n, NMF_TYPE_BOOL, n->timer_phase, storage->deferred, "timer_defer", slot, next);
     if (!timed)
         return next;
     /* Everything above happens only once the duration is known to be one
@@ -208,13 +215,20 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
             fire = set(n, storage->ready, false, "timer_due_clear", slot, fire);
         next = branch(n, storage->eligible, "timer_due", fire, next);
     }
-    /* Which timers are due is fixed before the first callback runs: one that
-     * a callback registers waits for a later access. */
+    if (n->timer_phase)
+        next = set(n, n->timer_phase, true, "timer_phase_begin", 0, next);
+    /* Freeze after ordinary dispatch. The defer bit filters eligibility,
+     * not elapsed time, and stays latched over every same-frame visit. */
     for (size_t i = b->timer_count; i-- > 0;) {
         const nmf_timer_storage_t *storage = &n->timers[i];
         n->graph.span = b->timers[i].span;
-        next = move(n, NMF_TYPE_BOOL, storage->ready ? storage->ready : storage->pending,
-                    storage->eligible, "timer_freeze", (unsigned)i, next);
+        nmf_pin_t freeze = move(n, NMF_TYPE_BOOL, storage->ready ? storage->ready : storage->pending,
+                                 storage->eligible, "timer_freeze", (unsigned)i, next);
+        if (storage->deferred) {
+            nmf_pin_t blocked = set(n, storage->eligible, false, "timer_blocked", (unsigned)i, next);
+            freeze = branch(n, storage->deferred, "timer_frame_gate", blocked, freeze);
+        }
+        next = freeze;
     }
     n->graph.origin = NULL;
     return next;
@@ -267,13 +281,15 @@ nmf_pin_t nmf_native_advance_timers(nmf_native_t *n, nmf_pin_t next)
 {
     for (size_t i = n->b->timer_count; i-- > 0;) {
         const nmf_timer_storage_t *timer = &n->timers[i];
-        if (!timer->ready)
-            continue;
-        nmf_pin_t advance = n->b->timers[i].clock == NMF_CLOCK_ACTIVITY
-                                 ? advance_time(n, (unsigned)i, next)
-                                 : advance_frames(n, (unsigned)i, next);
-        advance = branch(n, timer->ready, "timer_already_due", next, advance);
-        next = branch(n, timer->pending, "timer_counting", advance, next);
+        if (timer->ready) {
+            nmf_pin_t advance = n->b->timers[i].clock == NMF_CLOCK_ACTIVITY
+                                     ? advance_time(n, (unsigned)i, next)
+                                     : advance_frames(n, (unsigned)i, next);
+            advance = branch(n, timer->ready, "timer_already_due", next, advance);
+            next = branch(n, timer->pending, "timer_counting", advance, next);
+        }
+        if (timer->deferred)
+            next = set(n, timer->deferred, false, "timer_new_frame", (unsigned)i, next);
     }
     return next;
 }

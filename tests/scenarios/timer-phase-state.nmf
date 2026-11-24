@@ -1,0 +1,21 @@
+script TimerPhase on none {
+    in Start; in Stop; in Go;
+    out Entered; out Stepped; out Fired; out Revisited;
+    lifecycle(start: Start, stop: Stop);
+    node relay: Nop;
+    fsm Mode(initial: Idle) {
+        state Idle { on go(Go) { goto First; } }
+        state First {
+            enter {
+                emit Entered;
+                after hop(frames(0)) { emit Stepped; emit relay.in[0]; goto Cycling; }
+            }
+        }
+        state Cycling {
+            enter {
+                after again(frames(0)) { emit Fired; emit relay.in[0]; goto Cycling; }
+            }
+            on visit_again(relay.out[0]) { emit Revisited; }
+        }
+    }
+}

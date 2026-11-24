@@ -24,6 +24,8 @@ state-machine
 state-machine-self
 step-patterns
 timer-captures
+timer-phase-state
+timer-phase-time
 timer-replaced
 timer-zero-frames
 update-repeats

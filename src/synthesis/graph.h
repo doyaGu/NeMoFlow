@@ -16,7 +16,8 @@
 
 typedef struct nmf_timer_storage {
     const char *pending;  /* Registered. */
-    const char *eligible; /* Due when the access began; only such a timer fires in it. */
+    const char *eligible; /* This generation was due when the timer phase opened. */
+    const char *deferred; /* Registered in the timer phase of the current frame. */
     const char *ready;    /* Counted down or run out; unused for a timer of zero frames. */
     const char *first;    /* A frame timer has not counted a frame yet. */
     const char *deadline_high, *deadline_low, *elapsed_high, *elapsed_low;
@@ -56,6 +57,7 @@ typedef struct nmf_native {
     nmf_pin_t *built;
     int *stack;
     nmf_timer_storage_t *timers;   /* Per timer. */
+    const char *timer_phase;      /* Set while dispatching callbacks and their synchronous hooks. */
     nmf_scope_storage_t *scopes;   /* Per scope. */
     nmf_edge_storage_t *edges;     /* Per reaction; set for rise, fall and change. */
     const char **join_bits;         /* Per reaction and input: reaction * inputs + input. */

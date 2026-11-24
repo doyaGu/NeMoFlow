@@ -29,7 +29,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
     }
     bool edit = r->changed_objects || r->created_objects || r->deleted_objects;
     const char *phase = (r->activity_time || r->native_reception || r->native_fsm || r->native_edges ||
-                         r->native_any || r->native_order)
+                         r->native_any || r->native_order || r->native_timer_gate)
                         ? "2B"
                         : r->synchronous_rtl ? "2A" : r->managed ? "1C" : edit ? "1B" : "1A";
     if (json) {
@@ -52,6 +52,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
             "\"behavior.native-fsm.v1\":\"verified\","
             "\"behavior.native-edge.v1\":\"verified\","
             "\"behavior.native-order.v1\":\"verified\","
+            "\"behavior.native-timer-phase.v1\":\"verified\","
             "\"structure.overlay\":\"unsupported\","
             "\"structure.overlay.bridge.v1\":\"verified\","
             "\"structure.value.int-bool.v1\":\"verified\","
@@ -86,7 +87,8 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                r->structural_templates ? "structure-birth-grid-v1" : "bridge-pair-v1");
         if (r->synchronous_rtl)
             printf("\"rtl\":{\"lowering\":\"%s\"},",
-                   r->native_order ? "native-sync.order.v1"
+                   r->native_timer_gate ? "native-sync.timer-phase.v1"
+                   : r->native_order ? "native-sync.order.v1"
                    : r->native_any ? "native-sync.any.v1"
                    : r->native_edges ? "native-sync.edges.v1"
                    : r->native_fsm ? "native-sync.fsm.v1"
