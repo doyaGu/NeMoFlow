@@ -29,7 +29,16 @@ typedef struct nmf_bridge_fingerprint_snapshot {
     nmf_fingerprint_edge_t (*edge_at)(const void *, size_t);
 } nmf_bridge_fingerprint_snapshot_t;
 
-/* Update the two digests of a validated bridge plan together. */
+typedef struct nmf_value_fingerprint_snapshot {
+    uint32_t file_id, owner_file_id;
+    nmf_guid_t type;
+    uint32_t mode;
+    uint8_t bytes[4];
+} nmf_value_fingerprint_snapshot_t;
+
+/* Initialize the region report of a validated plan and compute its digests. */
+void nmf_region_keep_fingerprint(nmf_plan_t *);
+nmf_status_t nmf_region_value_fingerprint(const nmf_value_fingerprint_snapshot_t *, nmf_plan_t *);
 nmf_status_t nmf_region_bridge_fingerprint(const nmf_bridge_fingerprint_snapshot_t *, nmf_plan_t *);
 
 #endif

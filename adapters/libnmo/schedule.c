@@ -491,12 +491,6 @@ nmo_status_t nmf_schedule_case(nmo_workspace_t *w, const nmf_plan_t *p, bool aft
     model_destroy(&m);
     return status;
 }
-static void word(nmf_buffer_t *b, uint32_t x)
-{
-    unsigned char v[4] = {(unsigned char)x, (unsigned char)(x >> 8), (unsigned char)(x >> 16),
-                          (unsigned char)(x >> 24)};
-    nmf_append(b, v, 4);
-}
 typedef struct bridge_fingerprint_document {
     const nmo_object_repository_t *repo;
     const nmo_behavior_state_t *root;
@@ -559,39 +553,24 @@ static nmo_status_t fingerprint_bridge(const nmo_object_repository_t *repo, nmf_
 }
 nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
 {
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
-    p->region = (nmf_region_report_t){.owner_file_id = p->root_file_id,
-                                           .consumed_link_file_id = p->link_file_id,
-                                           .source_io_file_id = p->source_file_id,
-                                           .target_io_file_id = p->target_file_id,
-                                           .parameter_file_id = p->value_file_id};
     if (p->kind == NMF_KEEP) {
-        nmf_sha256("no_edit", 7, p->region.before_sha256);
-        memcpy(p->region.after_sha256, p->region.before_sha256, 65);
+        nmf_region_keep_fingerprint(p);
         return NMO_OK;
     }
+    const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
     if (p->kind != NMF_VALUE)
         return fingerprint_bridge(repo, p);
 
-    nmf_buffer_t before = {0}, after = {0};
-    nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, p->value_file_id);
-    nmo_parameterlocal_state_t *s = o->state;
-    p->region.owner_file_id = nmf_file_id(repo, nmo_ref_runtime_id(&s->owner));
-    word(&before, o->file_id);
-    word(&before, s->base.type_guid.d1);
-    word(&before, s->base.type_guid.d2);
-    word(&before, s->base.mode);
-    nmf_append(&after, before.data, before.size);
-    nmf_append(&before, s->base.buffer_data.data, 4);
-    nmf_append(&after, p->value, 4);
-    nmo_status_t status = before.failed || after.failed ? NMO_ERR_NOMEM : NMO_OK;
-    if (status == NMO_OK) {
-        nmf_sha256(before.data, before.size, p->region.before_sha256);
-        nmf_sha256(after.data, after.size, p->region.after_sha256);
-    }
-    free(before.data);
-    free(after.data);
-    return status;
+    const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, p->value_file_id);
+    const nmo_parameterlocal_state_t *state = object->state;
+    nmf_value_fingerprint_snapshot_t snapshot = {
+        .file_id = object->file_id,
+        .owner_file_id = nmf_file_id(repo, nmo_ref_runtime_id(&state->owner)),
+        .type = {state->base.type_guid.d1, state->base.type_guid.d2},
+        .mode = state->base.mode,
+    };
+    memcpy(snapshot.bytes, state->base.buffer_data.data, sizeof(snapshot.bytes));
+    return nmf_core_status(NULL, nmf_region_value_fingerprint(&snapshot, p), NULL);
 }
 nmo_status_t nmf_schedule_analyze(nmo_workspace_t *w, nmf_plan_t *p, nmf_report_t *report)
 {

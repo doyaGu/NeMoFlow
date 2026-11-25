@@ -4,6 +4,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void init_report(nmf_plan_t *plan)
+{
+    plan->region = (nmf_region_report_t){
+        .owner_file_id = plan->root_file_id,
+        .consumed_link_file_id = plan->link_file_id,
+        .source_io_file_id = plan->source_file_id,
+        .target_io_file_id = plan->target_file_id,
+        .parameter_file_id = plan->value_file_id,
+    };
+}
+
 static void word(nmf_buffer_t *bytes, uint32_t value)
 {
     const unsigned char le[4] = {(unsigned char)value, (unsigned char)(value >> 8),
@@ -19,9 +30,42 @@ static void text_field(nmf_buffer_t *bytes, const char *text)
         nmf_append(bytes, text, size);
 }
 
+void nmf_region_keep_fingerprint(nmf_plan_t *plan)
+{
+    init_report(plan);
+    nmf_sha256("no_edit", sizeof("no_edit") - 1, plan->region.before_sha256);
+    memcpy(plan->region.after_sha256, plan->region.before_sha256, sizeof(plan->region.after_sha256));
+}
+
+nmf_status_t nmf_region_value_fingerprint(const nmf_value_fingerprint_snapshot_t *snapshot,
+                                        nmf_plan_t *plan)
+{
+    init_report(plan);
+    plan->region.owner_file_id = snapshot->owner_file_id;
+
+    nmf_buffer_t before = {0}, after = {0};
+    word(&before, snapshot->file_id);
+    word(&before, snapshot->type.d1);
+    word(&before, snapshot->type.d2);
+    word(&before, snapshot->mode);
+    nmf_append(&after, before.data, before.size);
+    nmf_append(&before, snapshot->bytes, sizeof(snapshot->bytes));
+    nmf_append(&after, plan->value, sizeof(plan->value));
+
+    const nmf_status_t status = before.failed || after.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+    if (status == NMF_OK) {
+        nmf_sha256(before.data, before.size, plan->region.before_sha256);
+        nmf_sha256(after.data, after.size, plan->region.after_sha256);
+    }
+    free(before.data);
+    free(after.data);
+    return status;
+}
+
 nmf_status_t nmf_region_bridge_fingerprint(const nmf_bridge_fingerprint_snapshot_t *snapshot,
                                          nmf_plan_t *plan)
 {
+    init_report(plan);
     nmf_buffer_t bytes = {0};
     word(&bytes, plan->root_file_id);
     word(&bytes, plan->link_file_id);
