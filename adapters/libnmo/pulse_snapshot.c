@@ -2,7 +2,6 @@
 #include "anchor_snapshot.h"
 #include "../../src/build/roles.h"
 #include "../../src/build/sdk.h"
-#include "../../src/model/set.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
@@ -332,7 +331,7 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
 
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
                                        const nmf_instances_t *instances, nmf_arena_t *arena,
-                                       nmf_pulse_snapshot_t *snapshot, size_t *covered_objects)
+                                       nmf_pulse_snapshot_t *snapshot, nmf_set_t *covered)
 {
     const nmo_behavior_state_t *state = root->state;
     if (!state || (!state->sub_behavior_links.count && !state->sub_behaviors.count && !has_data_slots(state)))
@@ -343,8 +342,8 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
         if (!snapshot->name)
             return NMO_ERR_NOMEM;
     }
-    nmf_set_t covered = {.arena = arena, .same = same_id};
-    NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &covered, "graph", 0, &snapshot->graph));
+    *covered = (nmf_set_t){.arena = arena, .same = same_id};
+    NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, covered, "graph", 0, &snapshot->graph));
     /* Keep the old raw form for pulse-only roots with neither control links
      * nor nested graphs. Roots with supported data slots can stand on their own. */
     if (!snapshot->graph.edges.count && !has_data_slots(state)) {
@@ -354,6 +353,5 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
         if (i == snapshot->graph.node_count)
             return NMO_ERR_NOT_SUPPORTED;
     }
-    *covered_objects = covered.count;
     return NMO_OK;
 }

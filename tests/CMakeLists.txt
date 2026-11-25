@@ -297,6 +297,16 @@ if(TARGET nmf_cli)
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-data-links"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_data_links.cmake")
+    add_executable(make_nmf_multiple_roots multiple_roots_fixture.c)
+    target_link_libraries(make_nmf_multiple_roots PRIVATE nmo::edit)
+    target_compile_features(make_nmf_multiple_roots PRIVATE c_std_17)
+    add_test(NAME nmf_file_multiple_roots
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_multiple_roots>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-multiple-roots"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_multiple_roots.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

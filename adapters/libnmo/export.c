@@ -7,7 +7,9 @@
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
 #include "object/nmo_class_ids.h"
+#include "object/nmo_context.h"
 #include "object/nmo_ref.h"
+#include "object/nmo_ref_graph.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
@@ -488,33 +490,104 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
     }
     return n;
 }
-static nmo_status_t pulse_root(records_t *b, const nmo_object_t *root, const nmf_instances_t *instances,
-                               size_t count, nmf_ast_root_t *out, size_t *covered)
+typedef struct root_projection {
+    nmo_object_t *object;
+    nmf_ast_root_t *source;
+    size_t covered; /* Zero when the root uses raw records. */
+} root_projection_t;
+
+typedef struct root_member {
+    uint32_t file_id;
+    root_projection_t *root;
+} root_member_t;
+
+static bool same_member(const void *a, const void *b)
+{
+    return ((const root_member_t *)a)->file_id == ((const root_member_t *)b)->file_id;
+}
+
+static const root_member_t *find_member(const nmf_set_t *members, uint32_t file_id)
+{
+    const root_member_t key = {.file_id = file_id};
+    return nmf_set_find(members, nmf_hash_u32(file_id), &key);
+}
+
+static nmo_status_t claim_member(nmf_set_t *members, root_projection_t *root, uint32_t file_id)
+{
+    const root_member_t *previous = find_member(members, file_id);
+    if (previous) {
+        if (previous->root != root) {
+            previous->root->covered = 0;
+            root->covered = 0;
+        }
+        return NMO_OK;
+    }
+    root_member_t *member = nmf_arena_alloc(members->arena, sizeof(*member));
+    if (!member)
+        return NMO_ERR_NOMEM;
+    *member = (root_member_t){.file_id = file_id, .root = root};
+    return nmf_set_add(members, nmf_hash_u32(file_id), member) ? NMO_OK : NMO_ERR_NOMEM;
+}
+
+static nmo_status_t pulse_root(records_t *b, root_projection_t *root, const nmf_instances_t *instances,
+                               size_t expected_count, nmf_set_t *members)
 {
     nmf_arena_t arena = {0};
     nmf_pulse_snapshot_t snapshot = {0};
-    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root, instances, &arena, &snapshot, covered);
+    nmf_set_t covered = {0};
+    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, instances, &arena,
+                                                  &snapshot, &covered);
+    if (status == NMO_OK && expected_count && covered.count != expected_count)
+        status = NMO_ERR_NOT_SUPPORTED;
+    if (status == NMO_OK)
+        status = nmf_core_status(NULL, nmf_decompile_pulse(&snapshot, b->arena, root->source), NULL);
     if (status == NMO_OK) {
-        size_t relevant = 0;
-        for (size_t i = 0; i < count; ++i) {
-            const nmo_object_t *object = nmo_object_repository_get_by_index(b->repo, i);
-            if (object && raw_kind(object->class_id))
-                relevant++;
-        }
-        /* A compact root covers the same records the raw source would assert.
-         * The original chunks, layout and file order stay in its anchored base. */
-        status = relevant == *covered
-                     ? nmf_core_status(NULL, nmf_decompile_pulse(&snapshot, b->arena, out), NULL)
-                     : NMO_ERR_NOT_SUPPORTED;
+        root->covered = covered.count;
+        for (size_t i = 0; status == NMO_OK && i < covered.capacity; ++i)
+            if (covered.keys[i])
+                status = claim_member(members, root, *(const uint32_t *)covered.keys[i]);
     }
     nmf_arena_release(&arena);
     return status;
 }
 
+/* A projected root must be closed over references between exported objects.
+ * Other objects, such as a script's scene owner, remain in the anchored base. */
+static bool close_projections(nmo_document_t *document, nmo_object_repository_t *repo,
+                              nmo_arena_t *arena, const nmf_set_t *members)
+{
+    const nmo_type_registry_t *types = nmo_context_get_type_registry(nmo_document_get_context(document));
+    nmo_ref_graph_t *graph = nmo_ref_graph_create(repo, types, arena);
+    nmo_ref_edge_t *edges = NULL;
+    size_t count = 0;
+    if (!graph || nmo_ref_graph_get_edges(graph, &edges, &count) != NMO_OK)
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *from = nmo_object_repository_find_by_id(repo, edges[i].from);
+        const nmo_object_t *to = nmo_object_repository_find_by_id(repo, edges[i].to);
+        if (!from || !to || !raw_kind(from->class_id) || !raw_kind(to->class_id))
+            continue;
+        const root_member_t *a = find_member(members, from->file_id);
+        const root_member_t *b = find_member(members, to->file_id);
+        if (a && (!b || a->root != b->root))
+            a->root->covered = 0;
+        if (b && (!a || a->root != b->root))
+            b->root->covered = 0;
+    }
+    return true;
+}
+
+static bool raw_script(const nmf_ast_root_t *root)
+{
+    return root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.record_count &&
+           names(root->as.script.records[0].object, "self");
+}
+
 /* The complete exact source of the base, with verified instances written
- * in place of their objects' records. */
+ * in place of their objects' records. When checking source, keep each root's
+ * requested raw form so old exports use their original record order. */
 static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
-                                  const nmf_instances_t *instances, bool compact, nmf_ast_t **out,
+                                  const nmf_instances_t *instances, const nmf_ast_t *input, nmf_ast_t **out,
                                   nmf_report_t *report)
 {
     *out = NULL;
@@ -535,6 +608,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     size_t root_count = 0;
     const nmo_object_id_t *root_ids = nmo_script_model_roots(model, &root_count);
     nmf_arena_t tree = {0};
+    nmf_arena_t projection_arena = {0};
+    nmf_set_t members = {.arena = &projection_arena, .same = same_member};
     records_t b = {.arena = &tree, .repo = repo};
     nmf_ast_t *ast = nmf_arena_alloc(&tree, sizeof(*ast));
     nmo_arena_t *arena = nmo_arena_create(NULL, 65536);
@@ -553,23 +628,28 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     if (status != NMO_OK)
         goto fail;
     size_t count = nmo_object_repository_get_count(repo);
+    size_t relevant = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *object = nmo_object_repository_get_by_index(repo, i);
+        if (object && raw_kind(object->class_id))
+            relevant++;
+    }
     size_t instance_count = instances ? instances->block_count : 0;
     size_t operation_count = instances ? instances->operation_count : 0;
     /* At most an import for each block and four for each operation. */
     ast->roots = nmf_arena_alloc(&tree, (root_count + instance_count + 4 * operation_count) *
                                             sizeof(*ast->roots));
     written = calloc(instance_count + operation_count + 1, sizeof(*written));
-    if (!ast->roots || !written || (instance_imports(&b, instances, ast), b.failed)) {
+    root_projection_t *roots = nmf_arena_alloc(&projection_arena, root_count * sizeof(*roots));
+    if (!ast->roots || !written || !roots || (instance_imports(&b, instances, ast), b.failed)) {
         status = NMO_ERR_NOMEM;
         goto fail;
     }
-    /* Raw records carry explicit native ownership. Non-root records are listed
-       once, in file order, under the first root, including foreign parameters.
-       The enclosing source block does not transfer their native ownership. */
+    const size_t first_script = ast->root_count;
     for (size_t r = 0; r < root_count; r++) {
         nmo_object_t *o = nmo_object_repository_find_by_id(repo, root_ids[r]);
         const nmo_script_node_t *root_node = nmo_script_model_find_node(model, root_ids[r]);
-        if (!o || !o->file_id || !o->state) {
+        if (!o || !o->file_id || !o->state || find_member(&members, o->file_id)) {
             status = NMO_ERR_NOT_SUPPORTED;
             goto fail;
         }
@@ -593,28 +673,58 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             status = NMO_ERR_NOMEM;
             goto fail;
         }
-        if (compact && root_count == 1) {
-            size_t covered = 0;
-            status = pulse_root(&b, o, instances, count, root, &covered);
-            if (status == NMO_OK) {
-                if (report) {
-                    report->roots++;
-                    report->objects += covered;
-                }
-                continue;
+        roots[r] = (root_projection_t){.object = o, .source = root};
+        status = claim_member(&members, &roots[r], o->file_id);
+        if (status != NMO_OK)
+            goto fail;
+    }
+    bool projected = false;
+    for (size_t r = 0; r < root_count; r++) {
+        const size_t index = first_script + r;
+        if (input && index < input->root_count && raw_script(input->roots[index]))
+            continue;
+        status = pulse_root(&b, &roots[r], instances, root_count == 1 ? relevant : 0, &members);
+        if (status == NMO_OK)
+            projected = true;
+        else if (status != NMO_ERR_NOT_SUPPORTED)
+            goto fail;
+    }
+    status = NMO_OK;
+    if (projected && root_count > 1) {
+        if (!close_projections(document, repo, arena, &members))
+            for (size_t r = 0; r < root_count; ++r)
+                roots[r].covered = 0;
+        nmo_arena_reset(arena);
+    }
+    size_t raw_root = root_count, covered = 0;
+    for (size_t r = 0; r < root_count; ++r) {
+        covered += roots[r].covered;
+        if (!roots[r].covered && raw_root == root_count)
+            raw_root = r;
+    }
+    /* An orphan record still needs a raw script to carry it. */
+    if (raw_root == root_count && covered != relevant) {
+        raw_root = 0;
+        roots[0].covered = 0;
+    }
+    for (size_t r = 0; r < root_count; r++) {
+        nmo_object_t *o = roots[r].object;
+        nmf_ast_root_t *root = roots[r].source;
+        if (roots[r].covered) {
+            if (report) {
+                report->roots++;
+                report->objects += roots[r].covered;
             }
-            if (status != NMO_ERR_NOT_SUPPORTED)
-                goto fail;
-            status = NMO_OK;
+            continue;
         }
 
-        /* Non-root records go under the first root. Recognized operations
-         * can also write a connection for each output destination. */
+        /* Remaining objects are listed once under the first raw root, in
+         * file order. Their records carry their original ownership. */
         size_t writes = 0;
-        for (size_t i = 0; !r && i < operation_count; i++)
+        for (size_t i = 0; r == raw_root && i < operation_count; i++)
             writes += instances->operations[i].destination_count;
         nmf_ast_record_t *records =
-            nmf_arena_alloc(&tree, (r ? 1 : count + 1 + writes) * sizeof(*records));
+            nmf_arena_alloc(&tree, (r == raw_root ? count + 1 + writes : 1) * sizeof(*records));
         nmf_buffer_t name = {0};
         nmf_printf(&name, "script_%u", o->file_id);
         if (!records || name.failed) {
@@ -624,7 +734,9 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         }
         root->name = word(&b, name.data);
         free(name.data);
+        root->attribute_count = 2;
         root->as.script.records = records;
+        root->as.script.record_count = 0;
         size_t ordinal = 0;
         while (ordinal < count && nmo_object_repository_get_by_index(repo, ordinal) != o)
             ordinal++;
@@ -636,20 +748,15 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             report->objects++;
         }
         nmo_arena_reset(arena);
-        if (r)
+        if (r != raw_root)
             continue;
         for (size_t i = 0; i < count; i++) {
             nmo_object_t *item = nmo_object_repository_get_by_index(repo, i);
             const char *kind = item ? raw_kind(item->class_id) : NULL;
             if (!kind)
                 continue;
-            bool is_root = false;
-            for (size_t j = 0; j < root_count; j++)
-                if (item->id == root_ids[j]) {
-                    is_root = true;
-                    break;
-                }
-            if (is_root)
+            const root_member_t *member = find_member(&members, item->file_id);
+            if (member && (member->root->object == item || member->root->covered))
                 continue;
             /* An operation is its record where its first object is, with
              * the connections of its inputs. */
@@ -698,6 +805,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         }
     }
     free(written);
+    nmf_arena_release(&projection_arena);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
     nmo_script_model_destroy(model);
@@ -710,6 +818,7 @@ fail:
     nmf_error(report, status, "E_FLOW_STRUCTURE: cannot export complete Level 0 (status %d)",
                status);
     free(written);
+    nmf_arena_release(&projection_arena);
     nmf_arena_release(&tree);
     nmo_arena_destroy(arena);
     nmo_arena_destroy(map_arena);
@@ -740,7 +849,7 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
     if (found != NMO_OK)
         return found;
     nmf_ast_t *tree = NULL;
-    nmo_status_t status = source_build(workspace, sha, &instances, true, &tree, report);
+    nmo_status_t status = source_build(workspace, sha, &instances, NULL, &tree, report);
     nmf_instances_dispose(&instances);
     if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
@@ -992,10 +1101,11 @@ static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_val
 /* A node of the source the base has no instance for: building its block
  * afresh does not make the base's objects. */
 static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances_t *instances,
-                                     bool compact, nmf_report_t *report)
+                                     nmf_report_t *report)
 {
     for (size_t i = 0; i < input->root_count; i++) {
         const nmf_ast_root_t *root = input->roots[i];
+        const bool compact = !raw_script(root);
         for (size_t j = 0; root->kind == NMF_ROOT_EXACT_SCRIPT && j < root->as.script.record_count;
              j++) {
             const nmf_ast_record_t *node = &root->as.script.records[j];
@@ -1061,26 +1171,14 @@ static nmo_status_t missing_operation(const nmf_ast_t *input, const nmf_instance
     }
     return NMO_OK;
 }
-static bool compact_source(const nmf_ast_t *input)
-{
-    for (size_t i = 0; i < input->root_count; ++i) {
-        const nmf_ast_root_t *root = input->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.record_count &&
-            names(root->as.script.records[0].object, "self"))
-            return false;
-    }
-    return true;
-}
-
 nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
                                const nmf_ast_t *input, const nmf_instances_t *instances,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
-    const bool compact = compact_source(input);
-    NMO_RETURN_IF_ERROR(missing_instance(input, instances, compact, report));
+    NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
     NMO_RETURN_IF_ERROR(missing_operation(input, instances, report));
     nmf_ast_t *expected = NULL;
-    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, compact, &expected, report));
+    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, &expected, report));
     nmo_object_repository_t *repo =
         nmo_document_get_repository(nmo_workspace_get_document(workspace));
     comparison_t c = {0};

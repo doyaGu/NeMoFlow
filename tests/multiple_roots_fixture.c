@@ -1,0 +1,85 @@
+/* Add independent roots, including a graph the compact exporter cannot write. */
+#include "document/nmo_document_load.h"
+#include "document/nmo_document_save.h"
+#include "edit/nmo_script_edit.h"
+#include "format/nmo_object.h"
+#include "object/builtin/nmo_parameterin_schemas.h"
+#include "object/nmo_class_ids.h"
+#include "object/nmo_context.h"
+#include "object/nmo_object_edit.h"
+#include "object/nmo_object_repository.h"
+#include "runtime/nmo_workspace.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) do {                                                 \
+    if (!(condition)) {                                                       \
+        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition);         \
+        return EXIT_FAILURE;                                                  \
+    }                                                                         \
+} while (0)
+
+static nmo_status_t add_relay(nmo_script_edit_tx_t *tx, const char *name, nmo_object_id_t *root)
+{
+    nmo_object_id_t start = 0, done = 0, edge = 0;
+    NMO_RETURN_IF_ERROR(nmo_script_edit_add_graph(tx, 0, name, root));
+    NMO_RETURN_IF_ERROR(nmo_script_edit_add_io(tx, *root, NMO_SCRIPT_EDIT_IO_INPUT, "Accept", &start));
+    NMO_RETURN_IF_ERROR(nmo_script_edit_add_io(tx, *root, NMO_SCRIPT_EDIT_IO_OUTPUT, "Finish", &done));
+    return nmo_script_edit_add_behavior_link(tx, *root, start, done, 0, &edge);
+}
+
+int main(int argc, char **argv)
+{
+    CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
+    const bool mixed = !strcmp(argv[3], "mixed");
+    const bool cross = !strcmp(argv[3], "cross");
+    const bool orphan = !strcmp(argv[3], "orphan");
+    CHECK(mixed || cross || orphan || !strcmp(argv[3], "compact"));
+    nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+    CHECK(context);
+    nmo_document_t *doc = NULL;
+    CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
+    nmo_workspace_t *workspace = NULL;
+    CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
+
+    nmo_script_edit_tx_t *tx = NULL;
+    CHECK(nmo_script_edit_begin(workspace, "add test roots", &tx) == NMO_OK);
+    nmo_object_id_t second = 0, parameter = 0;
+    CHECK(add_relay(tx, "Second", &second) == NMO_OK);
+    const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
+    if (mixed) {
+        CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_SETTING, integer,
+                                             "Options", &parameter) == NMO_OK);
+        const uint8_t setting[] = {3, 0, 0, 0};
+        CHECK(nmo_script_edit_set_parameter_bytes(tx, parameter, setting, sizeof(setting)) == NMO_OK);
+    }
+    if (cross) {
+        CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_IN, integer,
+                                             "Reader", &parameter) == NMO_OK);
+        nmo_object_id_t independent = 0;
+        CHECK(add_relay(tx, "Independent", &independent) == NMO_OK);
+    }
+    if (orphan)
+        CHECK(nmo_object_edit_create_parameter(nmo_script_edit_workspace_edit(tx), "Unowned",
+                                               integer, &parameter) == NMO_OK);
+    CHECK(nmo_script_edit_commit(tx) == NMO_OK);
+
+    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    if (cross) {
+        const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
+        const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);
+        CHECK(source && source->class_id == NMO_CID_PARAMETERIN);
+        CHECK(target && target->class_id == NMO_CID_PARAMETERIN && target->state);
+        /* A saved foreign input is representable in a raw record. */
+        nmo_parameterin_state_t *pin = target->state;
+        nmo_parameterin_set_source_id(pin, source->id);
+        pin->is_shared = 1;
+    }
+    CHECK(nmo_document_save_file(doc, argv[4], NULL) == NMO_OK);
+    nmo_workspace_destroy(workspace);
+    nmo_document_destroy(doc);
+    nmo_context_release(context);
+    return EXIT_SUCCESS;
+}
