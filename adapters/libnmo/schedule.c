@@ -572,155 +572,64 @@ nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
     memcpy(snapshot.bytes, state->base.buffer_data.data, sizeof(snapshot.bytes));
     return nmf_core_status(NULL, nmf_region_value_fingerprint(&snapshot, p), NULL);
 }
+static nmf_status_t schedule_status(nmo_status_t status, nmo_status_t *failure)
+{
+    if (status == NMO_OK)
+        return NMF_OK;
+    if (status == NMO_ERR_NOT_SUPPORTED)
+        return NMF_UNSUPPORTED;
+    *failure = status;
+    return NMF_HOST_FAILED;
+}
+
+typedef struct bridge_schedule {
+    nmo_workspace_t *workspace;
+    const nmf_plan_t *plan;
+    control_model_t models[2];
+    nmo_status_t failure;
+} bridge_schedule_t;
+
+static nmf_status_t read_bridge_schedule(void *user, bool edited, nmf_bridge_schedule_model_t *out)
+{
+    bridge_schedule_t *bridge = user;
+    control_model_t *model = &bridge->models[edited];
+    nmo_status_t status = model_build(bridge->workspace, bridge->plan, edited, model);
+    *out = (nmf_bridge_schedule_model_t){
+        .child_count = model->root_children, .source_ordinal = model->source_ordinal,
+        .reason = model->reason, .unknown_file_id = model->unknown,
+    };
+    return schedule_status(status, &bridge->failure);
+}
+
+static nmf_status_t visit_bridge_schedule(void *user, bool edited, const uint8_t *pending,
+                                          size_t count, uint64_t allowance,
+                                          nmf_schedule_trace_t *trace)
+{
+    bridge_schedule_t *bridge = user;
+    nmo_status_t status = run(&bridge->models[edited], pending, count, allowance, trace);
+    return schedule_status(status, &bridge->failure);
+}
+
+static void release_bridge_schedule(void *user)
+{
+    bridge_schedule_t *bridge = user;
+    model_destroy(&bridge->models[0]);
+    model_destroy(&bridge->models[1]);
+}
+
 nmo_status_t nmf_schedule_analyze(nmo_workspace_t *w, nmf_plan_t *p, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(nmf_region_fingerprint(w, p));
     nmf_schedule_report_t *s = &p->schedule;
-    *s = (nmf_schedule_report_t){.status = NMF_SCHEDULE_UNKNOWN,
-                                      .reason = NMF_SCHEDULE_PARAMETER_EFFECT};
+    *s = (nmf_schedule_report_t){0};
     read_budget(nmo_workspace_get_document(w), s);
-    nmo_status_t status = NMO_OK;
-    if (p->kind == NMF_KEEP) {
-        s->status = NMF_SCHEDULE_PRESERVED;
-        s->reason = NMF_SCHEDULE_NO_EDIT;
-        s->exhaustive = true;
-        goto done;
-    }
-    if (p->kind == NMF_VALUE)
-        goto done;
-    control_model_t old = {0}, edited = {0};
-    status = model_build(w, p, false, &old);
-    if (status == NMO_ERR_NOT_SUPPORTED) {
-        s->reason = old.reason;
-        s->unknown_file_id = old.unknown;
-        status = NMO_OK;
-        goto models_done;
-    }
-    if (status != NMO_OK)
-        goto models_done;
-    status = model_build(w, p, true, &edited);
-    if (status == NMO_ERR_NOT_SUPPORTED) {
-        s->reason = edited.reason;
-        s->unknown_file_id = edited.unknown;
-        status = NMO_OK;
-        goto models_done;
-    }
-    if (status != NMO_OK)
-        goto models_done;
-    s->model_supported = true;
-    s->reason = NMF_SCHEDULE_FINITE_NOP;
-    s->exhaustive = old.root_children <= 6;
-    if (!s->exhaustive)
-        s->reason = NMF_SCHEDULE_LIMIT;
-    if (!s->budget_known) {
-        s->reason = NMF_SCHEDULE_INVALID_BUDGET;
-        goto models_done;
-    }
-    size_t cases = 1;
-    if (s->exhaustive)
-        for (size_t i = 1; i < old.root_children; ++i)
-            cases *= 3;
-    uint8_t *pending = calloc(old.root_children, sizeof(*pending));
-    if (!pending) {
-        status = NMO_ERR_NOMEM;
-        goto models_done;
-    }
-    bool changed = false;
-    for (size_t c = 0; c < cases; ++c) {
-        size_t bits = c;
-        for (size_t i = 0; i < old.root_children; ++i) {
-            pending[i] = i == old.source_ordinal ? 2 : (uint8_t)(bits % 3);
-            if (i != old.source_ordinal)
-                bits /= 3;
-        }
-        nmf_schedule_trace_t a = {0}, b = {0};
-        status = run(&old, pending, old.root_children, s->allowed_dequeues, &a);
-        if (status == NMO_OK)
-            status = run(&edited, pending, old.root_children, s->allowed_dequeues, &b);
-        if (status == NMO_ERR_NOT_SUPPORTED) {
-            s->exhaustive = false;
-            s->reason = NMF_SCHEDULE_LIMIT;
-            status = NMO_OK;
-            nmf_schedule_trace_dispose(&a);
-            nmf_schedule_trace_dispose(&b);
-            break;
-        }
-        if (status != NMO_OK) {
-            nmf_schedule_trace_dispose(&a);
-            nmf_schedule_trace_dispose(&b);
-            break;
-        }
-        s->scenarios++;
-        if (a.root_dequeues > s->old_root_dequeues)
-            s->old_root_dequeues = a.root_dequeues;
-        if (b.root_dequeues > s->new_root_dequeues)
-            s->new_root_dequeues = b.root_dequeues;
-        if (a.nested_dequeues > s->old_nested_dequeues)
-            s->old_nested_dequeues = a.nested_dequeues;
-        if (b.nested_dequeues > s->new_nested_dequeues)
-            s->new_nested_dequeues = b.nested_dequeues;
-        if (a.pending_merges > s->old_pending_merges)
-            s->old_pending_merges = a.pending_merges;
-        if (b.pending_merges > s->new_pending_merges)
-            s->new_pending_merges = b.pending_merges;
-        if (a.coalesced_inputs > s->old_coalesced_inputs)
-            s->old_coalesced_inputs = a.coalesced_inputs;
-        if (b.coalesced_inputs > s->new_coalesced_inputs)
-            s->new_coalesced_inputs = b.coalesced_inputs;
-        s->baseline_budget_fault |= a.budget_fault;
-        bool difference = a.count != b.count ||
-                          (a.count && memcmp(a.events, b.events, a.count * sizeof(uint64_t)));
-        if (c == 0 || (difference && !s->witness_valid)) {
-            status = nmf_core_status(NULL, nmf_schedule_trace_hash(&a, s->old_trace_sha256), NULL);
-            if (status == NMO_OK)
-                status = nmf_core_status(NULL, nmf_schedule_trace_hash(&b, s->new_trace_sha256), NULL);
-            if (status != NMO_OK) {
-                nmf_schedule_trace_dispose(&a);
-                nmf_schedule_trace_dispose(&b);
-                break;
-            }
-        }
-        if (difference) {
-            changed = true;
-            s->changed_scenarios++;
-            if (!s->witness_valid) {
-                s->witness_valid = true;
-                s->first_changed_scenario = c;
-                size_t i = 0;
-                while (i < a.count && i < b.count && a.events[i] == b.events[i])
-                    i++;
-                if (i < a.count) {
-                    s->old_witness_kind = (uint32_t)(a.events[i] >> 32);
-                    s->old_witness_file_id = (uint32_t)a.events[i];
-                }
-                if (i < b.count) {
-                    s->new_witness_kind = (uint32_t)(b.events[i] >> 32);
-                    s->new_witness_file_id = (uint32_t)b.events[i];
-                }
-            }
-        }
-        s->coalescence_changed |=
-            a.coalesced_inputs != b.coalesced_inputs || a.pending_merges != b.pending_merges;
-        if (!a.budget_fault && b.budget_fault) {
-            s->new_budget_fault = true;
-            s->budget_graph_file_id = b.budget_graph_file_id;
-        }
-        nmf_schedule_trace_dispose(&a);
-        nmf_schedule_trace_dispose(&b);
-        if (s->new_budget_fault) {
-            if (c + 1 < cases)
-                s->exhaustive = false;
-            break;
-        }
-    }
-    free(pending);
-    if (status == NMO_OK && s->exhaustive && !s->baseline_budget_fault && !s->new_budget_fault &&
-        s->reason == NMF_SCHEDULE_FINITE_NOP)
-        s->status = changed ? NMF_SCHEDULE_CHANGED : NMF_SCHEDULE_PRESERVED;
-models_done:
-    model_destroy(&old);
-    model_destroy(&edited);
-done:
+    bridge_schedule_t bridge = {.workspace = w, .plan = p};
+    const nmf_bridge_schedule_reader_t reader = {
+        &bridge, read_bridge_schedule, visit_bridge_schedule, release_bridge_schedule,
+    };
+    nmf_status_t analyzed = nmf_region_schedule_plan(p->kind, &reader, s);
+    nmo_status_t status = analyzed == NMF_HOST_FAILED ? bridge.failure
+                                                     : nmf_core_status(NULL, analyzed, NULL);
     if (report) {
         report->schedule = *s;
         report->region = p->region;
@@ -786,16 +695,6 @@ typedef struct document_schedule {
     nmo_status_t failure;
 } document_schedule_t;
 
-static nmf_status_t schedule_status(document_schedule_t *documents, nmo_status_t status)
-{
-    if (status == NMO_OK)
-        return NMF_OK;
-    if (status == NMO_ERR_NOT_SUPPORTED)
-        return NMF_UNSUPPORTED;
-    documents->failure = status;
-    return NMF_HOST_FAILED;
-}
-
 static const nmf_schedule_child_t *schedule_children(control_model_t *model)
 {
     nmf_schedule_child_t *children = nmo_arena_alloc(
@@ -822,7 +721,7 @@ static nmf_status_t read_schedule(void *user, size_t entry, nmf_schedule_root_pa
     if (status != NMO_OK) {
         pair->reason = after->reason ? after->reason : before->reason;
         pair->unknown_file_id = after->unknown ? after->unknown : before->unknown;
-        return schedule_status(documents, status);
+        return schedule_status(status, &documents->failure);
     }
     pair->before = schedule_children(before);
     pair->after = schedule_children(after);
@@ -839,7 +738,7 @@ static nmf_status_t visit_schedule(void *user, bool observed, const uint8_t *pen
     document_schedule_t *documents = user;
     nmo_status_t status = run_state(&documents->models[observed], pending, count, allowance,
                                    trace, false);
-    return schedule_status(documents, status);
+    return schedule_status(status, &documents->failure);
 }
 
 static void release_schedule(void *user)

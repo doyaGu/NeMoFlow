@@ -102,8 +102,8 @@ static size_t maximum(size_t a, size_t b)
     return a > b ? a : b;
 }
 
-static nmf_status_t record_visit(nmf_schedule_report_t *result, size_t scenario,
-                                 const nmf_schedule_trace_t *a, const nmf_schedule_trace_t *b)
+static void record_visit_costs(nmf_schedule_report_t *result, const nmf_schedule_trace_t *a,
+                               const nmf_schedule_trace_t *b)
 {
     result->scenarios++;
     result->old_root_dequeues = maximum(result->old_root_dequeues, a->root_dequeues);
@@ -114,19 +114,31 @@ static nmf_status_t record_visit(nmf_schedule_report_t *result, size_t scenario,
     result->new_pending_merges = maximum(result->new_pending_merges, b->pending_merges);
     result->old_coalesced_inputs = maximum(result->old_coalesced_inputs, a->coalesced_inputs);
     result->new_coalesced_inputs = maximum(result->new_coalesced_inputs, b->coalesced_inputs);
+    result->baseline_budget_fault |= a->budget_fault;
+}
 
-    bool different = a->count != b->count ||
-                     (a->count && memcmp(a->events, b->events, a->count * sizeof(*a->events)));
-    bool first_difference = different && !result->witness_valid;
-    nmf_status_t status = NMF_OK;
-    if (result->scenarios == 1 || first_difference) {
-        status = nmf_schedule_trace_hash(a, result->old_trace_sha256);
-        if (status == NMF_OK)
-            status = nmf_schedule_trace_hash(b, result->new_trace_sha256);
-    }
+static bool traces_differ(const nmf_schedule_trace_t *a, const nmf_schedule_trace_t *b)
+{
+    return a->count != b->count ||
+           (a->count && memcmp(a->events, b->events, a->count * sizeof(*a->events)));
+}
+
+static nmf_status_t record_visit_hashes(nmf_schedule_report_t *result, const nmf_schedule_trace_t *a,
+                                       const nmf_schedule_trace_t *b, bool different)
+{
+    if (result->scenarios != 1 && (!different || result->witness_valid))
+        return NMF_OK;
+    nmf_status_t status = nmf_schedule_trace_hash(a, result->old_trace_sha256);
+    return status == NMF_OK ? nmf_schedule_trace_hash(b, result->new_trace_sha256) : status;
+}
+
+static void record_visit_outcome(nmf_schedule_report_t *result, size_t scenario,
+                                 const nmf_schedule_trace_t *a, const nmf_schedule_trace_t *b,
+                                 bool different)
+{
     if (different)
         result->changed_scenarios++;
-    if (first_difference) {
+    if (different && !result->witness_valid) {
         result->witness_valid = true;
         result->first_changed_scenario = scenario;
         size_t i = 0;
@@ -143,12 +155,117 @@ static nmf_status_t record_visit(nmf_schedule_report_t *result, size_t scenario,
     }
     result->coalescence_changed |=
         a->pending_merges != b->pending_merges || a->coalesced_inputs != b->coalesced_inputs;
-    result->baseline_budget_fault |= a->budget_fault;
     if (!a->budget_fault && b->budget_fault) {
         result->new_budget_fault = true;
         result->budget_graph_file_id = b->budget_graph_file_id;
-        result->exhaustive = false;
     }
+}
+
+static nmf_status_t record_visit(nmf_schedule_report_t *result, size_t scenario,
+                                 const nmf_schedule_trace_t *a, const nmf_schedule_trace_t *b)
+{
+    record_visit_costs(result, a, b);
+    bool different = traces_differ(a, b);
+    nmf_status_t status = record_visit_hashes(result, a, b, different);
+    record_visit_outcome(result, scenario, a, b, different);
+    if (result->new_budget_fault)
+        result->exhaustive = false;
+    return status;
+}
+
+static nmf_status_t compare_bridge(const nmf_bridge_schedule_model_t *before,
+                                   const nmf_bridge_schedule_reader_t *reader,
+                                   nmf_schedule_report_t *result)
+{
+    result->model_supported = true;
+    result->exhaustive = before->child_count <= 6;
+    result->reason = result->exhaustive ? NMF_SCHEDULE_FINITE_NOP : NMF_SCHEDULE_LIMIT;
+    if (!result->budget_known) {
+        result->reason = NMF_SCHEDULE_INVALID_BUDGET;
+        return NMF_OK;
+    }
+
+    size_t cases = 1;
+    if (result->exhaustive)
+        for (size_t i = 1; i < before->child_count; ++i)
+            cases *= 3;
+    uint8_t *pending = calloc(before->child_count, sizeof(*pending));
+    if (!pending)
+        return NMF_OUT_OF_MEMORY;
+
+    nmf_status_t status = NMF_OK;
+    for (size_t c = 0; c < cases && status == NMF_OK; ++c) {
+        size_t digits = c;
+        for (size_t i = 0; i < before->child_count; ++i) {
+            if (i == before->source_ordinal)
+                pending[i] = 2;
+            else {
+                pending[i] = (uint8_t)(digits % 3);
+                digits /= 3;
+            }
+        }
+        nmf_schedule_trace_t a = {0}, b = {0};
+        status = reader->visit(reader->user, false, pending, before->child_count,
+                               result->allowed_dequeues, &a);
+        if (status == NMF_OK)
+            status = reader->visit(reader->user, true, pending, before->child_count,
+                                   result->allowed_dequeues, &b);
+        if (status == NMF_OK) {
+            record_visit_costs(result, &a, &b);
+            bool different = traces_differ(&a, &b);
+            status = record_visit_hashes(result, &a, &b, different);
+            if (status == NMF_OK)
+                record_visit_outcome(result, c, &a, &b, different);
+        }
+        nmf_schedule_trace_dispose(&a);
+        nmf_schedule_trace_dispose(&b);
+        if (status == NMF_UNSUPPORTED) {
+            result->exhaustive = false;
+            result->reason = NMF_SCHEDULE_LIMIT;
+            status = NMF_OK;
+            break;
+        }
+        if (result->new_budget_fault) {
+            if (c + 1 < cases)
+                result->exhaustive = false;
+            break;
+        }
+    }
+    free(pending);
+    if (status == NMF_OK && result->exhaustive && !result->baseline_budget_fault &&
+        !result->new_budget_fault && result->reason == NMF_SCHEDULE_FINITE_NOP)
+        result->status = result->changed_scenarios ? NMF_SCHEDULE_CHANGED : NMF_SCHEDULE_PRESERVED;
+    return status;
+}
+
+nmf_status_t nmf_region_schedule_plan(nmf_edit_kind_t kind, const nmf_bridge_schedule_reader_t *reader,
+                                      nmf_schedule_report_t *result)
+{
+    result->status = NMF_SCHEDULE_UNKNOWN;
+    result->reason = NMF_SCHEDULE_PARAMETER_EFFECT;
+    if (kind == NMF_KEEP) {
+        result->status = NMF_SCHEDULE_PRESERVED;
+        result->reason = NMF_SCHEDULE_NO_EDIT;
+        result->exhaustive = true;
+        return NMF_OK;
+    }
+    if (kind == NMF_VALUE)
+        return NMF_OK;
+
+    nmf_bridge_schedule_model_t before = {0}, edited = {0};
+    nmf_bridge_schedule_model_t *model = &before;
+    nmf_status_t status = reader->read(reader->user, false, model);
+    if (status == NMF_OK) {
+        model = &edited;
+        status = reader->read(reader->user, true, model);
+    }
+    if (status == NMF_UNSUPPORTED) {
+        result->reason = model->reason;
+        result->unknown_file_id = model->unknown_file_id;
+        status = NMF_OK;
+    } else if (status == NMF_OK)
+        status = compare_bridge(&before, reader, result);
+    reader->release(reader->user);
     return status;
 }
 

@@ -81,6 +81,135 @@ static void release(void *user)
     fixture->releases++;
 }
 
+typedef struct bridge_fixture {
+    size_t reads, visits, releases;
+    size_t new_fault_on_visit;
+    bool wide, unsupported_edit, limited_visit;
+} bridge_fixture_t;
+
+static nmf_status_t read_bridge(void *user, bool edited, nmf_bridge_schedule_model_t *model)
+{
+    bridge_fixture_t *fixture = user;
+    if (fixture->reads++ != (size_t)edited)
+        return NMF_HOST_FAILED;
+    if (edited && fixture->unsupported_edit) {
+        model->reason = NMF_SCHEDULE_DELAY;
+        model->unknown_file_id = 91;
+        return NMF_UNSUPPORTED;
+    }
+    model->child_count = fixture->wide ? 7 : 3;
+    model->source_ordinal = 1;
+    return NMF_OK;
+}
+
+static nmf_status_t visit_bridge(void *user, bool edited, const uint8_t *pending, size_t count,
+                                 uint64_t allowance, nmf_schedule_trace_t *trace)
+{
+    bridge_fixture_t *fixture = user;
+    size_t visit = fixture->visits++;
+    size_t scenario = visit / 2;
+    if (edited != (bool)(visit % 2) || allowance != 10)
+        return NMF_HOST_FAILED;
+    if (fixture->wide) {
+        static const uint8_t states[] = {0, 2, 0, 0, 0, 0, 0};
+        if (scenario || count != sizeof(states) || memcmp(pending, states, count))
+            return NMF_HOST_FAILED;
+    } else {
+        static const uint8_t states[][3] = {
+            {0, 2, 0}, {1, 2, 0}, {2, 2, 0}, {0, 2, 1}, {1, 2, 1},
+            {2, 2, 1}, {0, 2, 2}, {1, 2, 2}, {2, 2, 2},
+        };
+        if (scenario >= sizeof(states) / sizeof(states[0]) || count != sizeof(states[0]) ||
+            memcmp(pending, states[scenario], count))
+            return NMF_HOST_FAILED;
+    }
+    if (edited && fixture->limited_visit)
+        return NMF_UNSUPPORTED;
+
+    trace->events = malloc(sizeof(*trace->events));
+    if (!trace->events)
+        return NMF_OUT_OF_MEMORY;
+    const bool changed = edited && (scenario == 4 || scenario == 8);
+    trace->count = 1;
+    trace->events[0] = changed ? ((uint64_t)NMF_SCHEDULE_ARRIVE << 32) | 10
+                               : ((uint64_t)NMF_SCHEDULE_EXECUTE << 32) | 9;
+    trace->root_dequeues = scenario + (edited ? 1 : 0);
+    trace->coalesced_inputs = changed ? 3 : 2;
+    trace->budget_fault = edited && fixture->new_fault_on_visit == scenario + 1;
+    trace->budget_graph_file_id = trace->budget_fault ? 55 : 0;
+    return NMF_OK;
+}
+
+static void release_bridge(void *user)
+{
+    ((bridge_fixture_t *)user)->releases++;
+}
+
+static int check_bridge(void)
+{
+    bridge_fixture_t fixture = {0};
+    const nmf_bridge_schedule_reader_t reader = {&fixture, read_bridge, visit_bridge, release_bridge};
+    const nmf_schedule_report_t budget = {.budget_known = true, .allowed_dequeues = 10};
+    nmf_schedule_report_t report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.reads == 2 && fixture.releases == 1 && fixture.visits == 18);
+    CHECK(report.status == NMF_SCHEDULE_CHANGED && report.exhaustive && report.model_supported);
+    CHECK(report.scenarios == 9 && report.changed_scenarios == 2);
+    CHECK(report.old_root_dequeues == 8 && report.new_root_dequeues == 9);
+    CHECK(report.coalescence_changed && report.old_coalesced_inputs == 2 && report.new_coalesced_inputs == 3);
+    CHECK(report.witness_valid && report.first_changed_scenario == 4);
+    CHECK(report.old_witness_kind == NMF_SCHEDULE_EXECUTE && report.old_witness_file_id == 9);
+    CHECK(report.new_witness_kind == NMF_SCHEDULE_ARRIVE && report.new_witness_file_id == 10);
+    CHECK(!strcmp(report.old_trace_sha256, "849fe3a3ba24eefa45046ed6472b16b12ef1d707703c63c0d68e13b79dcc578a"));
+    CHECK(!strcmp(report.new_trace_sha256, "09f6f412bf565aa36974a2f7383bff57cd6a9826bad56c37c37302d94f4fc241"));
+
+    fixture = (bridge_fixture_t){.new_fault_on_visit = 1};
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 2 && fixture.releases == 1 && !report.exhaustive);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.new_budget_fault);
+    CHECK(report.budget_graph_file_id == 55 && !report.baseline_budget_fault);
+
+    fixture = (bridge_fixture_t){.new_fault_on_visit = 9};
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 18 && fixture.releases == 1 && report.exhaustive);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.new_budget_fault);
+
+    fixture = (bridge_fixture_t){.wide = true};
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 2 && report.scenarios == 1 && report.model_supported && !report.exhaustive);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_LIMIT);
+
+    fixture = (bridge_fixture_t){.unsupported_edit = true};
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.reads == 2 && fixture.releases == 1 && fixture.visits == 0);
+    CHECK(!report.model_supported && report.reason == NMF_SCHEDULE_DELAY && report.unknown_file_id == 91);
+
+    fixture = (bridge_fixture_t){.limited_visit = true};
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.visits == 2 && fixture.releases == 1 && report.scenarios == 0);
+    CHECK(report.model_supported && !report.exhaustive && report.reason == NMF_SCHEDULE_LIMIT);
+
+    fixture = (bridge_fixture_t){0};
+    report = (nmf_schedule_report_t){0};
+    CHECK(nmf_region_schedule_plan(NMF_BRIDGE, &reader, &report) == NMF_OK);
+    CHECK(fixture.reads == 2 && fixture.releases == 1 && fixture.visits == 0);
+    CHECK(report.model_supported && report.exhaustive && report.reason == NMF_SCHEDULE_INVALID_BUDGET);
+
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_KEEP, NULL, &report) == NMF_OK);
+    CHECK(report.status == NMF_SCHEDULE_PRESERVED && report.reason == NMF_SCHEDULE_NO_EDIT);
+    CHECK(report.exhaustive && report.budget_known && report.allowed_dequeues == 10);
+    report = budget;
+    CHECK(nmf_region_schedule_plan(NMF_VALUE, NULL, &report) == NMF_OK);
+    CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_PARAMETER_EFFECT);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     const nmf_schedule_entry_t entries[] = {{1, 20}, {1, 40}};
@@ -121,5 +250,5 @@ int main(void)
     CHECK(fixture.reads == 1 && fixture.releases == 1 && fixture.visits == 0);
     CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_DELAY);
     CHECK(!report.model_supported && !report.exhaustive && report.unknown_file_id == 91);
-    return EXIT_SUCCESS;
+    return check_bridge();
 }
