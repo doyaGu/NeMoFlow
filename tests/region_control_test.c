@@ -1,4 +1,5 @@
 #include "../src/regions/control.h"
+#include "../src/build/sdk.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,132 @@ static bool hidden(const void *data, uint32_t file_id)
 {
     const uint32_t *ids = data;
     return file_id == ids[0] || file_id == ids[1] || file_id == ids[2];
+}
+
+typedef struct input_node {
+    nmf_control_behavior_record_t record;
+    uint32_t children[3];
+    nmf_control_edge_record_t edges[3];
+} input_node_t;
+
+static uint32_t identity_for_file(const void *data, uint32_t file_id)
+{
+    (void)data;
+    if (file_id == 10)
+        return 1;
+    return file_id >= 202 && file_id <= 209 ? file_id - 100 : 0;
+}
+
+static nmf_control_behavior_record_t behavior_at(const void *data, uint32_t identity)
+{
+    const input_node_t *nodes = data;
+    if (!identity || identity > 4)
+        return (nmf_control_behavior_record_t){0};
+    const input_node_t *node = &nodes[identity - 1];
+    nmf_control_behavior_record_t record = node->record;
+    record.lanes = node;
+    return record;
+}
+
+static nmf_control_port_record_t port_at(const void *data, uint32_t identity)
+{
+    (void)data;
+    return (nmf_control_port_record_t){.file_id = identity >= 102 && identity <= 109 ? identity + 1000 : 0};
+}
+
+static uint32_t child_at(const void *lanes, size_t index)
+{
+    return ((const input_node_t *)lanes)->children[index];
+}
+
+static nmf_control_edge_record_t edge_at(const void *data, const void *lanes, size_t index)
+{
+    (void)data;
+    return ((const input_node_t *)lanes)->edges[index];
+}
+
+static bool build_fails(const nmf_control_input_t *input, const nmf_plan_t *plan, bool virtual_bridge,
+                         nmf_schedule_reason_t reason, uint32_t file_id)
+{
+    nmf_control_model_t model = {0};
+    nmf_status_t status = nmf_region_control_build(input, plan, virtual_bridge, &model);
+    const bool expected = status == NMF_UNSUPPORTED && model.reason == reason && model.unknown_file_id == file_id;
+    nmf_region_control_dispose(&model);
+    return expected;
+}
+
+static int check_model_build(void)
+{
+    input_node_t nodes[] = {
+        {.record = {.identity = 1, .raw_file_id = 10, .file_id = 1010, .root_only_flags = true,
+                    .input_count = 1, .output_count = 1, .input = 102, .output = 103,
+                    .child_count = 3, .edge_count = 3},
+         .children = {4, 2, 3},
+         .edges = {{.valid = true, .file_id = 55, .source = 105, .target = 106},
+                   {.valid = true, .file_id = 56, .source = 105, .target = 108},
+                   {.valid = true, .file_id = 57, .source = 107, .target = 103}}},
+        {.record = {.identity = 2, .raw_file_id = 20, .file_id = 1020, .function = true,
+                    .prototype = NMF_BLOCK_NOP, .version = NMF_BLOCK_NOP_VERSION, .priority = 3,
+                    .input_count = 1, .output_count = 1, .input = 104, .output = 105}},
+        {.record = {.identity = 3, .raw_file_id = 30, .file_id = 1030, .priority = 7,
+                    .input_count = 1, .output_count = 1, .input = 106, .output = 107}},
+        {.record = {.identity = 4, .raw_file_id = 40, .file_id = 1040, .function = true,
+                    .prototype = NMF_BLOCK_NOP, .version = NMF_BLOCK_NOP_VERSION, .priority = 3,
+                    .input_count = 1, .output_count = 1, .input = 108, .output = 109}},
+    };
+    const nmf_control_input_t input = {nodes, identity_for_file, behavior_at, port_at, child_at, edge_at};
+    const nmf_plan_t plan = {.root_file_id = 10, .link_file_id = 55, .source_file_id = 205, .target_file_id = 206};
+    nmf_control_model_t model = {0};
+    CHECK(nmf_region_control_build(&input, &plan, false, &model) == NMF_OK);
+    CHECK(model.node_count == 4 && model.root_children == 3 && model.source_ordinal == 1 && model.source == 2);
+    const nmf_schedule_child_t *children = nmf_region_control_children(&model);
+    CHECK(children && children[0].file_id == 1040 && children[1].file_id == 1020 && children[2].file_id == 1030);
+    CHECK(children[1].output_file_id == 1105);
+    CHECK(model.nodes[0].ordered[0].index == 3 && model.nodes[0].ordered[1].index == 1 &&
+          model.nodes[0].ordered[2].index == 2);
+    CHECK(model.first_outgoing[5] == 0 && model.edges[0].to == 6 && model.edges[0].next_io == 1 &&
+          model.edges[1].to == 2);
+    nmf_region_control_dispose(&model);
+
+    CHECK(nmf_region_control_build(&input, &plan, true, &model) == NMF_OK);
+    CHECK(model.node_count == 6 && model.root_children == 3 && model.nodes[0].count == 4);
+    CHECK(model.nodes[4].file_id == 0 && model.nodes[4].children[0] == 5 && model.nodes[5].function);
+    CHECK(model.first_outgoing[5] == 0 && model.edges[0].to == 2 && model.edges[0].next_io == 2 &&
+          model.edges[2].to == 8);
+    CHECK(model.edges[model.first_outgoing[9]].to == 6);
+    nmf_region_control_dispose(&model);
+
+    nodes[0].children[0] = 0;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_INVALID_STRUCTURE, 0));
+    nodes[0].children[0] = 2;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_INVALID_STRUCTURE, 1020));
+    nodes[0].children[0] = 4;
+
+    nodes[1].record.version++;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_UNKNOWN_BLOCK, 1020));
+    nodes[1].record.version--;
+    nodes[2].record.root_only_flags = true;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_STATE_OR_DATA, 1030));
+    nodes[2].record.root_only_flags = false;
+    nodes[3].record.input = 104;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_STATE_OR_DATA, 1020));
+    nodes[3].record.input = 108;
+
+    nodes[0].edges[0].valid = false;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_INVALID_STRUCTURE, 1010));
+    nodes[0].edges[0].valid = true;
+    nodes[0].edges[0].current_delay = 1;
+    CHECK(build_fails(&input, &plan, true, NMF_SCHEDULE_DELAY, 55));
+    nodes[0].edges[0].current_delay = 0;
+    nodes[0].edges[0].initial_delay = 1;
+    CHECK(build_fails(&input, &plan, true, NMF_SCHEDULE_DELAY, 55));
+    nodes[0].edges[0].initial_delay = 0;
+    nodes[0].edges[0].source = 104;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_INVALID_STRUCTURE, 55));
+    nodes[0].edges[0].source = 105;
+    nodes[0].edges[2].target = 104;
+    CHECK(build_fails(&input, &plan, false, NMF_SCHEDULE_CYCLE, 1010));
+    return EXIT_SUCCESS;
 }
 
 int main(void)
@@ -84,5 +211,5 @@ int main(void)
     CHECK(nmf_region_control_run(&model, pending, 2, 2, true, &trace) == NMF_OK);
     CHECK(trace.root_dequeues == 2 && trace.nested_dequeues == 1 && !trace.budget_fault);
     nmf_schedule_trace_dispose(&trace);
-    return EXIT_SUCCESS;
+    return check_model_build();
 }
