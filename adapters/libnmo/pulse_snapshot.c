@@ -316,7 +316,17 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
             nmf_retained_graph_t *retained = nmf_arena_alloc(covered->arena, sizeof(*retained));
             if (!retained)
                 return NMO_ERR_NOMEM;
+            nmf_anchor_objects_t inputs, outputs;
+            status = capture_ports(repo, state, true, covered->arena, &inputs);
+            if (status == NMO_OK)
+                status = capture_ports(repo, state, false, covered->arena, &outputs);
+            if (status != NMO_OK && status != NMO_ERR_NOT_SUPPORTED)
+                return status;
             *graph = (nmf_pulse_graph_snapshot_t){.retained = retained};
+            if (status == NMO_OK) {
+                graph->inputs = inputs;
+                graph->outputs = outputs;
+            }
             return NMO_OK;
         }
         return status;

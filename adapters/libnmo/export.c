@@ -534,6 +534,7 @@ typedef struct exact_export {
     records_t *output;
     nmo_document_t *document;
     const nmo_script_model_t *model;
+    const nmf_instances_t *instances;
     nmo_arena_t *chunks, *references;
     const nmo_id_remap_t *remap;
     nmo_ref_graph_t *ref_graph;
@@ -593,9 +594,40 @@ static nmo_status_t retain_subtree(const exact_export_t *export, nmo_object_id_t
     return NMO_OK;
 }
 
-/* Only the parent lane and the child's owner reference may cross the boundary. */
+static bool same_control_link(const void *a, const void *b)
+{
+    return ((const nmf_anchor_edge_t *)a)->identity == ((const nmf_anchor_edge_t *)b)->identity;
+}
+
+static nmo_status_t index_control_links(nmf_set_t *links, nmf_anchor_edges_t edges)
+{
+    for (size_t i = 0; i < edges.count; ++i) {
+        const nmf_anchor_edge_t *link = &edges.items[i];
+        if (!link->identity || !link->file_id)
+            return NMO_ERR_NOT_SUPPORTED;
+        const void *found = nmf_set_add(links, nmf_hash_u32(link->identity), link);
+        if (found != link)
+            return found ? NMO_ERR_NOT_SUPPORTED : NMO_ERR_NOMEM;
+    }
+    return NMO_OK;
+}
+
+/* The parent projection will also resolve each end to a visible pulse port
+ * with the required direction. It never sees the child's private endpoints. */
+static bool parent_control_ref(const nmf_set_t *links, const nmo_ref_edge_t *edge, const nmo_object_t *port)
+{
+    if (port->class_id != NMO_CID_BEHAVIORIO || edge->to != port->id || !edge->field_path)
+        return false;
+    const nmf_anchor_edge_t key = {.identity = edge->from};
+    const nmf_anchor_edge_t *link = nmf_set_find(links, nmf_hash_u32(key.identity), &key);
+    return link && ((link->source == port->id && !strcmp(edge->field_path, "in_io")) ||
+                    (link->target == port->id && !strcmp(edge->field_path, "out_io")));
+}
+
+/* Keep structural ownership and control links in the immediate parent scope. */
 static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *subtree,
-                                       nmo_object_id_t child, nmo_object_id_t parent)
+                                       nmo_object_id_t child, nmo_object_id_t parent,
+                                       const nmf_set_t *parent_links, bool *crosses_control)
 {
     nmo_ref_graph_t *graph = reference_graph(export);
     if (!graph)
@@ -619,6 +651,10 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
                     ((edge->from == parent && !strcmp(edge->field_path, "sub_behaviors")) ||
                      (edge->from == child && !strcmp(edge->field_path, "owner_id"))))
                     continue;
+                if (parent_control_ref(parent_links, edge, object)) {
+                    *crosses_control = true;
+                    continue;
+                }
                 return NMO_ERR_NOT_SUPPORTED;
             }
         }
@@ -626,13 +662,39 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
     return NMO_OK;
 }
 
+static bool contains_verified_items(const exact_export_t *export, const nmf_set_t *subtree)
+{
+    const nmf_instances_t *instances = export->instances;
+    nmo_object_repository_t *repo = export->output->repo;
+    for (size_t i = 0; instances && i < instances->block_count; ++i) {
+        const nmf_block_instance_t *instance = &instances->blocks[i];
+        const nmo_object_t *graph = nmo_object_repository_find_by_file_id(repo, instance->graph);
+        if (graph && nmf_set_find(subtree, nmf_hash_pointer(graph), graph) && *instance->name &&
+            nmf_literal_valid_utf8((nmf_text_t){instance->name, strlen(instance->name)}))
+            return true;
+    }
+    for (size_t i = 0; instances && i < instances->operation_count; ++i) {
+        const nmo_object_t *operation =
+            nmo_object_repository_find_by_file_id(repo, instances->operations[i].members[0]);
+        if (operation && nmf_set_find(subtree, nmf_hash_pointer(operation), operation))
+            return true;
+    }
+    return false;
+}
+
 static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_snapshot_t *node,
-                                   nmo_object_id_t parent, nmf_set_t *covered, size_t *opaque)
+                                   nmo_object_id_t parent, const nmf_set_t *parent_links,
+                                   nmf_set_t *covered, size_t *opaque)
 {
     const nmo_object_id_t child = node->object.identity;
     nmf_set_t subtree = {.arena = covered->arena, .same = nmf_set_same_pointer};
     NMO_RETURN_IF_ERROR(retain_subtree(export, child, 0, &subtree));
-    NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent));
+    bool crosses_control = false;
+    NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent, parent_links, &crosses_control));
+    /* The legacy export already writes verified items inside such a child.
+     * Keep those shorthands until nested raw bodies can write them too. */
+    if (crosses_control && contains_verified_items(export, &subtree))
+        return NMO_ERR_NOT_SUPPORTED;
     for (size_t i = 0; i < subtree.capacity; ++i) {
         const nmo_object_t *object = subtree.keys[i];
         if (!object)
@@ -668,27 +730,29 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
 static nmo_status_t retained_graphs(exact_export_t *export, const nmf_pulse_graph_snapshot_t *graph,
                                     nmo_object_id_t owner, nmf_set_t *covered, size_t *opaque)
 {
+    nmf_set_t parent_links = {.arena = covered->arena, .same = same_control_link};
     for (size_t i = 0; i < graph->node_count; ++i) {
         const nmf_pulse_node_snapshot_t *node = &graph->nodes[i];
         if (!node->graph)
             continue;
-        nmo_status_t status = node->graph->retained
-                                  ? retained_graph(export, node, owner, covered, opaque)
-                                  : retained_graphs(export, node->graph, node->object.identity, covered, opaque);
-        if (status != NMO_OK)
-            return status;
+        if (node->graph->retained) {
+            if (!parent_links.capacity)
+                NMO_RETURN_IF_ERROR(index_control_links(&parent_links, graph->edges));
+            NMO_RETURN_IF_ERROR(retained_graph(export, node, owner, &parent_links, covered, opaque));
+        } else
+            NMO_RETURN_IF_ERROR(retained_graphs(export, node->graph, node->object.identity, covered, opaque));
     }
     return NMO_OK;
 }
 
-static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root, const nmf_instances_t *instances,
+static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
                                size_t expected_count, nmf_set_t *members)
 {
     nmf_arena_t arena = {0};
     records_t *b = export->output;
     nmf_pulse_snapshot_t snapshot = {0};
     nmf_set_t covered = {0};
-    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, instances, &arena,
+    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, export->instances, &arena,
                                                   &snapshot, &covered);
     if (status == NMO_OK)
         status = retained_graphs(export, &snapshot.graph, root->object->id, &covered, &root->opaque);
@@ -781,7 +845,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     status = nmf_file_remap(document, map_arena, &remap);
     if (status != NMO_OK)
         goto fail;
-    exact_export_t exact = {.output = &b, .document = document, .model = model,
+    exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
                             .chunks = arena, .references = map_arena, .remap = remap};
     size_t count = nmo_object_repository_get_count(repo);
     size_t relevant = 0;
@@ -839,7 +903,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         const size_t index = first_script + r;
         if (input && index < input->root_count && raw_script(input->roots[index]))
             continue;
-        status = pulse_root(&exact, &roots[r], instances, root_count == 1 ? relevant : 0, &members);
+        status = pulse_root(&exact, &roots[r], root_count == 1 ? relevant : 0, &members);
         if (status == NMO_OK)
             projected = true;
         else if (status != NMO_ERR_NOT_SUPPORTED)

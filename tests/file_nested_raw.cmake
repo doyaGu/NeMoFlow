@@ -9,6 +9,21 @@ function(run_cli expected diagnostic)
     endif()
 endfunction()
 
+function(refuse_change name diagnostic old new)
+    string(REPLACE "${old}" "${new}" changed "${actual}")
+    if(changed STREQUAL actual)
+        message(FATAL_ERROR "${mode}: did not exercise the ${name} assertion")
+    endif()
+    set(forged "${SCRATCH}/${mode}-changed-${name}.nmf")
+    file(WRITE "${forged}" "${changed}")
+    run_cli(2 "${diagnostic}" check "${forged}" "${base}")
+    run_cli(2 "${diagnostic}" compile "${forged}" "${base}" -o "${rebuilt}")
+    file(SHA256 "${rebuilt}" after)
+    if(NOT before STREQUAL after)
+        message(FATAL_ERROR "Changing the ${name} assertion overwrote the result")
+    endif()
+endfunction()
+
 set(template [=[
 script Mixed on none {
     in Start;
@@ -50,26 +65,71 @@ script Mixed on none {
 }
 ]=])
 
-foreach(mode IN ITEMS closed control data-read data-write)
+set(parent_links [=[
+        link Start -> First.in[0];
+        link First.out[0] -> Last.in[0];
+        link Last.out[0] -> Done;
+]=])
+
+foreach(mode IN ITEMS closed control through delayed data-read data-write)
     set(source "${SCRATCH}/${mode}.nmf")
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.back.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(body "${template}")
+    set(links "${parent_links}")
     if(mode STREQUAL control)
-        string(REPLACE "link Start -> First.in[0];" "link Start -> \"Saved options\".in[0];" body "${body}")
+        string(REPLACE "link Start -> First.in[0];" "link Start -> \"Saved options\".in[0];" links "${links}")
+    elseif(mode MATCHES "^(through|delayed)$")
+        string(REPLACE "            pin Value: int;" "            in Alternate;\n            out Spare;\n            pin Value: int;" body "${body}")
+        set(links [=[
+        link Start -> First.in[0];
+        link First.out[0] -> "Saved options".in[1];
+        link "Saved options".out[1] -> Last.in[0];
+        link Last.out[0] -> Done;
+]=])
+        if(mode STREQUAL delayed)
+            set(links [=[
+        link Start -> "Saved options".in[1];
+        link Start -> First.in[0];
+        link "Saved options".out[1] -> Last.in[0];
+        link First.out[0] -> "Saved options".in[1];
+        link Last.out[0] -> Done;
+]=])
+        endif()
     elseif(mode STREQUAL data-read)
         string(REPLACE "link Start -> First.in[0];"
-            "link Feed -> \"Saved options\".pin[0];\n        link Start -> First.in[0];" body "${body}")
+            "link Feed -> \"Saved options\".pin[0];\n        link Start -> First.in[0];" links "${links}")
     elseif(mode STREQUAL data-write)
         string(REPLACE "link Start -> First.in[0];"
-            "link \"Saved options\".pout[0] -> Feed;\n        link Start -> First.in[0];" body "${body}")
+            "link \"Saved options\".pout[0] -> Feed;\n        link Start -> First.in[0];" links "${links}")
     endif()
+    string(REPLACE "${parent_links}" "${links}" body "${body}")
     file(WRITE "${source}" "${body}")
-    run_cli(0 "" compile --new "${source}" -o "${base}")
+    if(mode STREQUAL delayed)
+        set(seed "${SCRATCH}/delayed.seed.nms")
+        run_cli(0 "" compile --new "${source}" -o "${seed}")
+        execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${base}" Pipeline
+            RESULT_VARIABLE result OUTPUT_VARIABLE edge_ids OUTPUT_STRIP_TRAILING_WHITESPACE)
+        if(NOT result EQUAL 0)
+            message(FATAL_ERROR "Could not prepare delayed parent edges: ${result}")
+        endif()
+        list(GET edge_ids 0 parallel_first)
+        list(GET edge_ids 1 parallel_second)
+        list(GET edge_ids 2 initial)
+        list(GET edge_ids 3 current)
+        set(first "        @[file_id: ${parallel_first}] link edge_${parallel_first} = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
+        set(second "        @[file_id: ${parallel_second}] link edge_${parallel_second} = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
+        string(CONCAT links "${first}\n${second}\n"
+            "        @[file_id: ${initial}] link edge_${initial} = \"Saved options\".out[1] -> Last.in[0] { current_delay: 0, initial_delay: 7 };\n"
+            "        @[file_id: ${current}] link edge_${current} = First.out[0] -> \"Saved options\".in[1] { current_delay: 2, initial_delay: 0 };\n"
+            "        link Last.out[0] -> Done;\n")
+    else()
+        run_cli(0 "" compile --new "${source}" -o "${base}")
+    endif()
     run_cli(0 "" decompile "${base}" -o "${exported}")
     file(READ "${exported}" actual)
-    if(mode STREQUAL closed)
+    if(NOT mode MATCHES "^data-")
         set(expected [=[
 script Mixed on none {
     in Start;
@@ -87,25 +147,25 @@ script Mixed on none {
             raw self = {
 ]=])
         string(FIND "${actual}" "${expected}" prefix)
-        string(FIND "${actual}" [=[
+        set(tail [=[
         graph Last {
             in Start;
             out Done;
             link Start -> Done;
         }
-        link Start -> First.in[0];
-        link First.out[0] -> Last.in[0];
-        link Last.out[0] -> Done;
+]=])
+        string(APPEND tail "${links}" [=[
     }
     link Start -> Pipeline.in[0];
     link Pipeline.out[0] -> Done;
 }
-]=] suffix)
+]=])
+        string(FIND "${actual}" "${tail}" suffix)
         string(REGEX MATCHALL "raw self" selves "${actual}")
         list(LENGTH selves raw_count)
         if(prefix LESS 0 OR suffix LESS 0 OR NOT raw_count EQUAL 1
            OR NOT actual MATCHES "\"is_setting\": 1" OR NOT actual MATCHES "raw behavior o_")
-            message(FATAL_ERROR "Expected only the closed child to retain its complete raw subtree")
+            message(FATAL_ERROR "${mode}: expected nested raw records and the saved parent links")
         endif()
     elseif(NOT actual MATCHES "script script_[0-9]+ on none" OR NOT actual MATCHES "raw self"
            OR actual MATCHES "graph Pipeline")
@@ -125,15 +185,12 @@ script Mixed on none {
         message(FATAL_ERROR "${mode}: export changed after reload")
     endif()
     if(mode STREQUAL closed)
-        string(REPLACE "\"is_setting\": 1" "\"is_setting\": 0" changed "${actual}")
-        set(forged "${SCRATCH}/changed-setting.nmf")
-        file(WRITE "${forged}" "${changed}")
-        set(diagnostic "E_FLOW_PRECONDITION.*records.*is_setting")
-        run_cli(2 "${diagnostic}" check "${forged}" "${base}")
-        run_cli(2 "${diagnostic}" compile "${forged}" "${base}" -o "${rebuilt}")
-        file(SHA256 "${rebuilt}" after)
-        if(NOT before STREQUAL after)
-            message(FATAL_ERROR "Changing a nested raw assertion overwrote the result")
-        endif()
+        refuse_change(setting "E_FLOW_PRECONDITION.*records.*is_setting" "\"is_setting\": 1" "\"is_setting\": 0")
+    elseif(mode STREQUAL through)
+        refuse_change(port E_FLOW_PRECONDITION "link First.out[0] -> \"Saved options\".in[1];"
+            "link First.out[0] -> \"Saved options\".in[0];")
+    elseif(mode STREQUAL delayed)
+        refuse_change(order E_FLOW_PRECONDITION "${first}\n${second}" "${second}\n${first}")
+        refuse_change(delay E_FLOW_PRECONDITION "initial_delay: 7" "initial_delay: 6")
     endif()
 endforeach()

@@ -668,10 +668,9 @@ static nmf_status_t children(nmf_arena_t *arena, data_links_t *data, name_scope_
                     return NMF_UNSUPPORTED;
                 item->as.graph.records = graph->retained->records;
                 item->as.graph.record_count = graph->retained->count;
-                continue;
-            }
-            status = graph_records(arena, data, graph, depth + 1, &item->as.graph.records,
-                                   &item->as.graph.record_count);
+            } else
+                status = graph_records(arena, data, graph, depth + 1, &item->as.graph.records,
+                                       &item->as.graph.record_count);
         } else
             status = prototype_record(arena, node, record);
         if (status != NMF_OK)

@@ -161,7 +161,7 @@ int main(void)
     const nmf_anchor_object_t inner_in = {.identity = 201, .file_id = 7, .name = "Start", .selectable = true};
     const nmf_anchor_object_t inner_out = {.identity = 202, .file_id = 8, .name = "Done", .selectable = true};
     nmf_anchor_edge_t inner_link = {.identity = 203, .file_id = 9, .source = 201, .target = 202};
-    const nmf_pulse_graph_snapshot_t inner = {
+    nmf_pulse_graph_snapshot_t inner = {
         .inputs = {&inner_in, 1}, .outputs = {&inner_out, 1}, .edges = {&inner_link, 1},
     };
     const nmf_pulse_node_snapshot_t child = {.object = {.file_id = 6, .name = "Child"}, .graph = &inner};
@@ -170,6 +170,17 @@ int main(void)
     edges[0].target = inner_in.identity;
     CHECK(project(&snapshot) == NMF_OK);
     inner_link.source = start.identity;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+
+    nmf_ast_value_t raw_self = {.kind = NMF_VALUE_RECORD};
+    nmf_ast_record_t raw_child = {.object = {.text = {"self", 4}}, .data = &raw_self};
+    nmf_retained_graph_t retained = {.records = &raw_child, .count = 1};
+    inner.retained = &retained;
+    inner.edges = (nmf_anchor_edges_t){0};
+    CHECK(project(&snapshot) == NMF_OK);
+    edges[0].target = inner_out.identity;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    edges[0].target = 999; /* A port absent from the child's public lanes. */
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
     CHECK(data_link_checks() == EXIT_SUCCESS);
     return shared_input_checks();

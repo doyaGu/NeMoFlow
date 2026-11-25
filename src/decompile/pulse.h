@@ -43,7 +43,7 @@ struct nmf_pulse_graph_snapshot {
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;
     nmf_anchor_edges_t edges;
-    /* Exact records for a closed child graph. Its endpoints are unavailable. */
+    /* Exact records for a child graph. Only its captured pulse lanes are visible outside. */
     nmf_retained_graph_t *retained;
 };
 

@@ -20,13 +20,14 @@
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 4); /* Data directory, input graph, output graph. */
+    CHECK(argc == 4 || argc == 5); /* Data directory, input, output, optional graph name. */
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
     CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_object_t *root = nmo_object_repository_find_by_file_id(repo, 1);
+    const nmo_object_t *root = argc == 5 ? nmo_object_repository_find_by_name(repo, argv[4])
+                                        : nmo_object_repository_find_by_file_id(repo, 1);
     CHECK(root && root->class_id == NMO_CID_BEHAVIOR && root->state);
     nmo_behavior_state_t *graph = root->state;
     CHECK(graph->sub_behavior_links.count == 5);

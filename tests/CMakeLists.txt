@@ -290,6 +290,8 @@ if(TARGET nmf_cli)
     add_test(NAME nmf_file_nested_raw
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_pulse_links>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-nested-raw"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_nested_raw.cmake")
     add_test(NAME nmf_file_data_slots
