@@ -264,6 +264,66 @@ static int check_native_budget(void)
     return EXIT_SUCCESS;
 }
 
+typedef struct saved_budget_fixture {
+    nmf_schedule_budget_record_t records[5];
+    size_t *reads;
+} saved_budget_fixture_t;
+
+static nmf_schedule_budget_record_t saved_budget_at(const void *data, size_t index)
+{
+    const saved_budget_fixture_t *fixture = data;
+    ++*fixture->reads;
+    return fixture->records[index];
+}
+
+static int check_saved_budget(void)
+{
+    size_t reads = 0;
+    saved_budget_fixture_t fixture = {
+        .records = {{NMF_SCHEDULE_BUDGET_UNRELATED, 0}, {NMF_SCHEDULE_BUDGET_VALUE, 7},
+                    {NMF_SCHEDULE_BUDGET_UNRELATED, 0}, {NMF_SCHEDULE_BUDGET_VALUE, INT32_MAX},
+                    {NMF_SCHEDULE_BUDGET_EMPTY, 0}},
+        .reads = &reads,
+    };
+    nmf_schedule_budget_snapshot_t snapshot = {.data = &fixture, .at = saved_budget_at};
+    nmf_schedule_report_t report = {.reason = NMF_SCHEDULE_DELAY, .private_max_dequeues = 17};
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(!reads && report.budget_known && !report.budget_from_file);
+    CHECK(report.budget == 8000 && report.allowed_dequeues == 8001);
+
+    snapshot.count = 3;
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(report.budget_known && report.budget_from_file);
+    CHECK(report.budget == 7 && report.allowed_dequeues == 8);
+
+    snapshot.count = 4;
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(report.budget_known && report.budget_from_file);
+    CHECK(report.budget == INT32_MAX && report.allowed_dequeues == UINT64_C(2147483648));
+
+    fixture.records[3].value = -1;
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(report.budget_known && report.budget_from_file);
+    CHECK(report.budget == -1 && !report.allowed_dequeues);
+
+    snapshot.count = 5;
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(report.budget_known && report.budget_from_file);
+    CHECK(report.budget == 8000 && report.allowed_dequeues == 8001);
+
+    fixture.records[3].kind = NMF_SCHEDULE_BUDGET_UNREADABLE;
+    reads = 0;
+    nmf_region_schedule_read_budget(&snapshot, &report);
+    CHECK(reads == 4 && !report.budget_known && report.budget_from_file);
+    CHECK(report.budget == 8000 && report.allowed_dequeues == 8001);
+
+    nmf_region_schedule_read_budget(NULL, &report);
+    CHECK(!report.budget_known && !report.budget_from_file);
+    CHECK(report.budget == 8000 && !report.allowed_dequeues);
+    CHECK(report.reason == NMF_SCHEDULE_DELAY && report.private_max_dequeues == 17);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     const nmf_schedule_entry_t entries[] = {{1, 20}, {1, 40}};
@@ -304,7 +364,7 @@ int main(void)
     CHECK(fixture.reads == 1 && fixture.releases == 1 && fixture.visits == 0);
     CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_DELAY);
     CHECK(!report.model_supported && !report.exhaustive && report.unknown_file_id == 91);
-    if (check_bridge() != EXIT_SUCCESS)
+    if (check_bridge() != EXIT_SUCCESS || check_native_budget() != EXIT_SUCCESS)
         return EXIT_FAILURE;
-    return check_native_budget();
+    return check_saved_budget();
 }

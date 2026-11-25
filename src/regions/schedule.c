@@ -45,6 +45,31 @@ nmf_status_t nmf_schedule_trace_hash(const nmf_schedule_trace_t *trace, char has
     return bytes.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
 }
 
+void nmf_region_schedule_read_budget(const nmf_schedule_budget_snapshot_t *snapshot,
+                                     nmf_schedule_report_t *report)
+{
+    const int32_t default_budget = 8000;
+    report->budget = default_budget;
+    report->budget_known = snapshot != NULL;
+    report->budget_from_file = false;
+    report->allowed_dequeues = 0;
+    if (!snapshot)
+        return;
+
+    for (size_t i = 0; i < snapshot->count; ++i) {
+        const nmf_schedule_budget_record_t record = snapshot->at(snapshot->data, i);
+        if (record.kind == NMF_SCHEDULE_BUDGET_UNRELATED)
+            continue;
+        report->budget_from_file = true;
+        report->budget = record.kind == NMF_SCHEDULE_BUDGET_VALUE ? record.value : default_budget;
+        if (record.kind == NMF_SCHEDULE_BUDGET_UNREADABLE) {
+            report->budget_known = false;
+            break;
+        }
+    }
+    report->allowed_dequeues = report->budget >= 0 ? (uint64_t)report->budget + 1 : 0;
+}
+
 typedef struct common_child {
     size_t before, after;
     bool source;

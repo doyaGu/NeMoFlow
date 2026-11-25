@@ -15,6 +15,28 @@ typedef struct nmf_schedule_trace {
 void nmf_schedule_trace_dispose(nmf_schedule_trace_t *);
 nmf_status_t nmf_schedule_trace_hash(const nmf_schedule_trace_t *, char hash[65]);
 
+typedef enum nmf_schedule_budget_record_kind {
+    NMF_SCHEDULE_BUDGET_UNRELATED,
+    NMF_SCHEDULE_BUDGET_EMPTY,
+    NMF_SCHEDULE_BUDGET_VALUE,
+    NMF_SCHEDULE_BUDGET_UNREADABLE
+} nmf_schedule_budget_record_kind_t;
+
+typedef struct nmf_schedule_budget_record {
+    nmf_schedule_budget_record_kind_t kind;
+    int32_t value;
+} nmf_schedule_budget_record_t;
+
+typedef struct nmf_schedule_budget_snapshot {
+    const void *data;
+    size_t count;
+    nmf_schedule_budget_record_t (*at)(const void *, size_t);
+} nmf_schedule_budget_snapshot_t;
+
+/* Read the manager records in file order and initialize the saved budget
+ * fields. An empty view has no records. NULL means the view is unavailable. */
+void nmf_region_schedule_read_budget(const nmf_schedule_budget_snapshot_t *, nmf_schedule_report_t *);
+
 typedef struct nmf_bridge_schedule_model {
     size_t child_count, source_ordinal;
     nmf_schedule_reason_t reason;

@@ -447,34 +447,39 @@ static nmo_status_t run(control_model_t *m, const uint8_t *pending, size_t count
 {
     return run_state(m, pending, count, allowance, out, true);
 }
-static void read_budget(nmo_document_t *doc, nmf_schedule_report_t *s)
+typedef struct budget_document {
+    const nmo_file_state_t *file;
+    nmo_arena_t *arena;
+} budget_document_t;
+
+static nmf_schedule_budget_record_t budget_record_at(const void *data, size_t index)
 {
-    s->budget_known = true;
-    s->budget = 8000;
-    const nmo_file_state_t *f = nmo_document_get_file_state(doc);
-    nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
-    if (!arena) {
-        s->budget_known = false;
-        return;
-    }
-    for (uint32_t i = 0; f && i < f->manager_data_count; ++i) {
-        nmo_manager_data_t *entry = &f->manager_data[i];
-        if (entry->guid.d1 != 0x58d621aeu || entry->guid.d2)
-            continue;
-        s->budget_from_file = true;
-        s->budget = 8000;
-        if (entry->chunk) {
-            nmo_chunk_t *c = nmo_chunk_clone(entry->chunk, arena);
-            if (!c || nmo_chunk_start_read(c) != NMO_OK ||
-                nmo_chunk_seek_identifier(c, 0x58d621aeu) != NMO_OK ||
-                nmo_chunk_read_int(c, &s->budget) != NMO_OK) {
-                s->budget_known = false;
-                break;
-            }
-        }
-    }
-    s->allowed_dequeues = s->budget >= 0 ? (uint64_t)s->budget + 1 : 0;
-    nmo_arena_destroy(arena);
+    const budget_document_t *document = data;
+    const nmo_manager_data_t *entry = &document->file->manager_data[index];
+    const nmo_guid_t behavior_manager = NMO_MANAGER_GUID_BEHAVIOR;
+    if (!nmo_guid_equals(entry->guid, behavior_manager))
+        return (nmf_schedule_budget_record_t){.kind = NMF_SCHEDULE_BUDGET_UNRELATED};
+    if (!entry->chunk)
+        return (nmf_schedule_budget_record_t){.kind = NMF_SCHEDULE_BUDGET_EMPTY};
+
+    nmo_chunk_t *chunk = nmo_chunk_clone(entry->chunk, document->arena);
+    int32_t value;
+    if (!chunk || nmo_chunk_start_read(chunk) != NMO_OK ||
+        nmo_chunk_seek_identifier(chunk, behavior_manager.d1) != NMO_OK ||
+        nmo_chunk_read_int(chunk, &value) != NMO_OK)
+        return (nmf_schedule_budget_record_t){.kind = NMF_SCHEDULE_BUDGET_UNREADABLE};
+    return (nmf_schedule_budget_record_t){.kind = NMF_SCHEDULE_BUDGET_VALUE, .value = value};
+}
+
+static void read_budget(nmo_document_t *doc, nmf_schedule_report_t *report)
+{
+    const budget_document_t document = {nmo_document_get_file_state(doc), nmo_arena_create(NULL, 4096)};
+    const nmf_schedule_budget_snapshot_t snapshot = {
+        .data = &document, .count = document.file ? document.file->manager_data_count : 0,
+        .at = budget_record_at,
+    };
+    nmf_region_schedule_read_budget(document.arena ? &snapshot : NULL, report);
+    nmo_arena_destroy(document.arena);
 }
 nmo_status_t nmf_schedule_case(nmo_workspace_t *w, const nmf_plan_t *p, bool after,
                                 const uint8_t *pending, size_t count, nmf_schedule_trace_t *out)
