@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "instances.h"
+#include "object_snapshot.h"
 #include "pulse_snapshot.h"
 #include "../../src/build/literal.h"
 #include "../../src/language/literal.h"
@@ -1047,6 +1048,59 @@ static bool raw_script(const nmf_ast_root_t *root)
            names(root->as.script.records[0].object, "self");
 }
 
+static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *objects,
+                                nmf_ast_t *ast, const char *sha, nmf_report_t *report)
+{
+    for (size_t i = 0; i < objects->count; ++i) {
+        const nmf_object_snapshot_t *object = &objects->items[i];
+        nmf_ast_root_t *root = nmf_arena_alloc(b->arena, sizeof(*root));
+        nmf_ast_attribute_t *attrs = nmf_arena_alloc(b->arena, 3 * sizeof(*attrs));
+        if (!root || !attrs)
+            return NMO_ERR_NOMEM;
+        nmf_ast_value_t *digest = make(b, NMF_VALUE_STRING);
+        if (!digest)
+            return NMO_ERR_NOMEM;
+        digest->as.text = word(b, sha).text;
+        attrs[0] = (nmf_ast_attribute_t){word(b, "file_id"), number(b, object->file_id)};
+        attrs[1] = (nmf_ast_attribute_t){word(b, "base_sha256"), digest};
+        root->kind = NMF_ROOT_EXACT_OBJECT;
+        root->attributes = attrs;
+        root->attribute_count = 2;
+        if (object->name.size && nmf_literal_valid_utf8(object->name))
+            root->name = word(b, object->name.data);
+        else {
+            root->name = symbol_of(b, object->file_id);
+            nmf_ast_value_t *name = object->name.data
+                ? bytes(b, object->name.data, object->name.size) : make(b, NMF_VALUE_NONE);
+            attrs[root->attribute_count++] = (nmf_ast_attribute_t){word(b, "raw_name"), name};
+        }
+        root->as.object.type.name = word(b, object->type);
+        record_t fields = record(b);
+        if (object->members) {
+            nmf_ast_value_t *members = list(b, object->member_count);
+            if (!members)
+                return NMO_ERR_NOMEM;
+            for (size_t j = 0; j < object->member_count; ++j) {
+                const nmf_scene_member_snapshot_t *member = &object->members[j];
+                record_t scene_desc = record(b);
+                put(b, &scene_desc, "file_id", number(b, member->file_id));
+                put(b, &scene_desc, "flags", number(b, member->flags));
+                put(b, &scene_desc, "initial_condition", chunk(b, member->initial_condition, 0));
+                put(b, &scene_desc, "reserved", chunk(b, member->reserved, 0));
+                members->as.array.items[j] = scene_desc.value;
+            }
+            put(b, &fields, "members", members);
+        }
+        root->as.object.fields = fields.value;
+        if (b->failed)
+            return NMO_ERR_NOMEM;
+        ast->roots[ast->root_count++] = root;
+        if (report)
+            report->objects++;
+    }
+    return NMO_OK;
+}
+
 /* The complete exact source of the base, with verified instances written
  * in place of their objects' records. When checking source, keep each root's
  * requested raw form so old exports use their original record order. */
@@ -1096,8 +1150,11 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                             .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
+    /* Earlier exact sources assert only the scripts. Retain that form on replay. */
+    bool export_objects = !input;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
+        export_objects |= root->kind == NMF_ROOT_EXACT_OBJECT;
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = legacy_raw_bodies(&exact, root->as.script.records,
@@ -1114,8 +1171,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     }
     size_t instance_count = instances ? instances->block_count : 0;
     size_t operation_count = instances ? instances->operation_count : 0;
+    nmf_object_snapshots_t objects = {0};
+    if (export_objects) {
+        status = nmf_libnmo_object_snapshots(repo, &projection_arena, map_arena, &objects);
+        if (status != NMO_OK)
+            goto fail;
+    }
     /* At most an import for each block and four for each operation. */
-    ast->roots = nmf_arena_alloc(&tree, (root_count + instance_count + 4 * operation_count) *
+    ast->roots = nmf_arena_alloc(&tree, (objects.count + root_count + instance_count + 4 * operation_count) *
                                             sizeof(*ast->roots));
     written = calloc(instance_count + operation_count + 1, sizeof(*written));
     root_projection_t *roots = nmf_arena_alloc(&projection_arena, root_count * sizeof(*roots));
@@ -1123,6 +1186,9 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         status = NMO_ERR_NOMEM;
         goto fail;
     }
+    status = object_roots(&b, &objects, ast, sha, report);
+    if (status != NMO_OK)
+        goto fail;
     const size_t first_script = ast->root_count;
     for (size_t r = 0; r < root_count; r++) {
         nmo_object_t *o = nmo_object_repository_find_by_id(repo, root_ids[r]);
@@ -1509,7 +1575,7 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
             nmf_printf(&c->path, ".import");
         return same_import;
     }
-    if (actual->kind != NMF_ROOT_EXACT_SCRIPT)
+    if (actual->kind != expected->kind)
         return false;
     for (size_t i = 0; i < expected->attribute_count; i++) {
         const nmf_ast_attribute_t *attribute = &expected->attributes[i];
@@ -1527,6 +1593,19 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
     }
     if (!same_name(expected->name, actual->name)) {
         nmf_printf(&c->path, ".name");
+        return false;
+    }
+    if (expected->kind == NMF_ROOT_EXACT_OBJECT) {
+        if (!same_type_ref(expected->as.object.type, actual->as.object.type)) {
+            nmf_printf(&c->path, ".type");
+            return false;
+        }
+        const nmf_ast_value_t *fields = expected->as.object.fields;
+        const nmf_ast_value_t *other = actual->as.object.fields;
+        if (same(c, fields, other))
+            return true;
+        nmf_printf(&c->path, ".fields");
+        locate(c, fields, other);
         return false;
     }
     if (!same(c, expected->as.script.owner, actual->as.script.owner)) {

@@ -328,6 +328,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-multiple-roots"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_multiple_roots.cmake")
+    add_executable(make_nmf_object_model object_model_fixture.c)
+    target_link_libraries(make_nmf_object_model PRIVATE nmo::edit)
+    target_compile_features(make_nmf_object_model PRIVATE c_std_17)
+    add_test(NAME nmf_file_object_model
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_object_model>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-object-model"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_object_model.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

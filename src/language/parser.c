@@ -1675,13 +1675,13 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
 /* The attributes declarations may carry: the kinds of declaration that take
  * each, and whether its value is a type, named as in a type's place. A
  * type's declaration writes what the host's type is (§3.10.13). */
-enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8 };
+enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8, ON_OBJECT = 16 };
 static const struct {
     const char *name;
     unsigned on;
     bool type;
 } known_attributes[] = {
-    {"file_id", ON_SCRIPT, false},         {"base_sha256", ON_SCRIPT, false},
+    {"file_id", ON_SCRIPT | ON_OBJECT, false}, {"base_sha256", ON_SCRIPT | ON_OBJECT, false},
     {"guid", ON_BLOCK | ON_TYPE | ON_OPERATION, false}, {"version", ON_BLOCK, false},
     {"compatible_class", ON_BLOCK, true},  {"variable", ON_BLOCK, false},
     {"creates", ON_BLOCK, false},          {"messages", ON_BLOCK, false},
@@ -1690,7 +1690,7 @@ static const struct {
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
-    {"raw_name", ON_SCRIPT, false},
+    {"raw_name", ON_SCRIPT | ON_OBJECT, false},
 };
 
 /* The attribute of a name; -1 for none. */
@@ -1991,6 +1991,43 @@ static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *root, unsigned k
     return NULL;
 }
 
+static bool root_anchor(parser_t *p, const nmf_ast_root_t *root, const char *kind)
+{
+    const nmf_ast_value_t *id = attribute(root, "file_id"),
+                          *hash = attribute(root, "base_sha256"),
+                          *original_name = attribute(root, "raw_name");
+    if (!id || id->kind != NMF_VALUE_UNSIGNED || !id->as.unsigned_integer ||
+        !hash || hash->kind != NMF_VALUE_STRING || hash->as.text.size != 64) {
+        const nmf_ast_value_t *site = id ? id : hash ? hash : original_name;
+        fail_at(p, site ? site->span : p->lex.span,
+                "An anchored %s needs a positive file_id and a 64-digit base_sha256", kind);
+        return false;
+    }
+    for (size_t i = 0; i < 64; i++)
+        if (!nmf_ascii_hex(hash->as.text.data[i]))
+            fail_at(p, hash->span, "base_sha256 must be hexadecimal");
+    return (!original_name || saved_name(p, original_name)) && !p->failed;
+}
+
+static bool object_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, ON_OBJECT);
+    if (other) {
+        fail_at(p, other->name.span, "An object cannot have the attribute '%s'", other->name.text.data);
+        return false;
+    }
+    if (!root_anchor(p, root, "object") || !structural_name(p, &root->name) || !need(p, ':') ||
+        !qualified_type(p, &root->as.object.type))
+        return false;
+    if (p->lex.kind != '{') {
+        fail_found(p, "Expected an object record but found %s");
+        return false;
+    }
+    root->kind = NMF_ROOT_EXACT_OBJECT;
+    root->as.object.fields = value(p, 0);
+    return root->as.object.fields != NULL;
+}
+
 static bool script(parser_t *p, nmf_ast_root_t *root)
 {
     const nmf_ast_attribute_t *other = foreign(root, ON_SCRIPT);
@@ -2002,19 +2039,8 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
                            *hash = attribute(root, "base_sha256"),
                            *raw_name = attribute(root, "raw_name");
     bool anchored = anchor || hash || raw_name;
-    if (anchored) {
-        if (!anchor || anchor->kind != NMF_VALUE_UNSIGNED || !anchor->as.unsigned_integer ||
-            !hash || hash->kind != NMF_VALUE_STRING || hash->as.text.size != 64) {
-            fail_at(p, (anchor ? anchor : hash ? hash : raw_name)->span,
-                    "An anchored script needs a positive file_id and a 64-digit base_sha256");
-            return false;
-        }
-        for (size_t i = 0; i < 64; i++)
-            if (!nmf_ascii_hex(hash->as.text.data[i]))
-                fail_at(p, hash->span, "base_sha256 must be hexadecimal");
-        if (raw_name && !saved_name(p, raw_name))
-            return false;
-    }
+    if (anchored && !root_anchor(p, root, "script"))
+        return false;
     if (p->failed)
         return false;
     if (!structural_name(p, &root->name) || !need_word(p, "on"))
@@ -2295,6 +2321,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     }
     if (word(p, "script"))
         return script(p, out);
+    if (word(p, "object"))
+        return object_declaration(p, out);
     if (word(p, "block"))
         return block_declaration(p, out, false, 0);
     if (word(p, "operation"))

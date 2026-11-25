@@ -522,7 +522,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_BLOCK,        /* block or extern block */
     NMF_ROOT_TYPE,         /* extern type */
     NMF_ROOT_OPERATION,   /* extern operation */
-    NMF_ROOT_OPERATION_DEFINITION /* operation with expression bodies */
+    NMF_ROOT_OPERATION_DEFINITION, /* operation with expression bodies */
+    NMF_ROOT_EXACT_OBJECT /* object and relation assertions anchored to a base */
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection
@@ -564,6 +565,10 @@ typedef struct nmf_ast_root {
             nmf_ast_record_t *records;     /* EXACT_SCRIPT */
             size_t record_count;
         } script;
+        struct {
+            nmf_ast_type_ref_t type;
+            nmf_ast_value_t *fields;
+        } object;
         struct {
             nmf_ast_items_t items; /* Slots, then for a definition its implementation. */
             bool external;         /* Implemented by the host: slots only. */

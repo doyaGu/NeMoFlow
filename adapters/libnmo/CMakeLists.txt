@@ -8,6 +8,7 @@ add_library(nmf_libnmo STATIC
     structure.c
     host.c
     export.c
+    object_snapshot.c
     pulse_snapshot.c
     instances.c
     operations.c

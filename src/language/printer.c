@@ -943,6 +943,16 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         records(b, r->as.script.records, r->as.script.record_count, 1);
         text(b, "\n");
         break;
+    case NMF_ROOT_EXACT_OBJECT:
+        attributes(b, r);
+        text(b, "object ");
+        name(b, r->name);
+        text(b, ": ");
+        type_reference(b, r->as.object.type);
+        text(b, " ");
+        value(b, r->as.object.fields, 1);
+        text(b, "\n");
+        break;
     case NMF_ROOT_BLOCK:
     case NMF_ROOT_TYPE:
     case NMF_ROOT_OPERATION:

@@ -1903,7 +1903,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_OPERATION_DEFINITION:
             break;
         case NMF_ROOT_EXACT_SCRIPT:
-            roots[count++] = (nmf_ast_root_t *)root; /* Raw records pass through. */
+        case NMF_ROOT_EXACT_OBJECT:
+            roots[count++] = (nmf_ast_root_t *)root; /* Base assertions pass through. */
             break;
         default:
             if ((roots[count] = elaborate_root(&e, root)))

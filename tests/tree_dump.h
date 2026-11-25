@@ -614,6 +614,13 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "owner", value(t, r->as.script.owner));
         put(t, o, "records", records(t, r->as.script.records, r->as.script.record_count));
         break;
+    case NMF_ROOT_EXACT_OBJECT:
+        put_kind(t, o, "object");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put_type_ref(t, o, r->as.object.type);
+        put(t, o, "fields", value(t, r->as.object.fields));
+        break;
     case NMF_ROOT_BLOCK: {
         json_t *parameters = array(t);
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {
