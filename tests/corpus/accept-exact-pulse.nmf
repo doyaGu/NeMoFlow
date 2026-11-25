@@ -1,9 +1,9 @@
-@[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
-script S on none {
-    in A;
-    out B;
-    node relay: Nop;
-    link A -> relay.in[0];
-    @[file_id: 11] link edge_11 = relay.out[0] -> B { initial_delay: 32767, current_delay: /* saved */ -32768 };
-    @[file_id: 10] link edge_10 = relay.out[0] -> B { current_delay: 0, initial_delay: 0 };
+@[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab", raw_name: bytes"FF"]
+script script_7 on none {
+    @[file_id: 8, raw_name: "Shared"] in in_8;
+    @[file_id: 9, raw_name: "Shared"] out out_9;
+    @[file_id: 12, raw_name: ""] node node_12: Nop;
+    link in_8 -> node_12.in[0];
+    @[file_id: 11] link edge_11 = node_12.out[0] -> out_9 { initial_delay: 32767, current_delay: /* saved */ -32768 };
+    @[file_id: 10] link edge_10 = node_12.out[0] -> out_9 { current_delay: 0, initial_delay: 0 };
 }

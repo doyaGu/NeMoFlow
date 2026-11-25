@@ -2,6 +2,7 @@
 #include "instances.h"
 #include "pulse_snapshot.h"
 #include "../../src/build/literal.h"
+#include "../../src/language/literal.h"
 #include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
 #include "runtime/nmo_workspace.h"
@@ -78,20 +79,13 @@ static nmf_ast_value_t *integer(records_t *b, int64_t x)
 }
 static nmf_ast_value_t *bytes(records_t *b, const void *p, size_t n)
 {
-    static const char digits[] = "0123456789abcdef";
     nmf_ast_value_t *v = make(b, NMF_VALUE_BYTES);
-    char *hex = n <= (SIZE_MAX - 1) / 2 && (!n || p) ? nmf_arena_alloc(b->arena, n * 2 + 1) : NULL;
-    if (!v || !hex) {
-        b->failed = true;
+    if (!v)
         return NULL;
-    }
-    for (size_t i = 0; i < n; i++) {
-        unsigned byte = ((const unsigned char *)p)[i];
-        hex[i * 2] = digits[byte >> 4];
-        hex[i * 2 + 1] = digits[byte & 15];
-    }
-    v->as.text = (nmf_text_t){hex, n * 2};
-    return v;
+    v->as.text = nmf_literal_encode_bytes(b->arena, p, n);
+    if (!v->as.text.data)
+        b->failed = true;
+    return v->as.text.data ? v : NULL;
 }
 static nmf_ast_value_t *guid(records_t *b, nmo_guid_t g)
 {
@@ -679,7 +673,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             /* An instance is one node where its first object is. */
             const nmf_block_instance_t *instance =
                 nmf_instances_owner(instances, item->file_id);
-            if (instance) {
+            if (instance && *instance->name &&
+                nmf_literal_valid_utf8((nmf_text_t){instance->name, strlen(instance->name)})) {
                 size_t k = (size_t)(instance - instances->blocks);
                 if (!written[k] &&
                     !instance_record(&b, instance, &records[root->as.script.record_count++])) {
@@ -899,7 +894,8 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         const nmf_ast_record_t *other =
             i < actual->as.script.record_count ? &actual->as.script.records[i] : NULL;
         if (other && same_name(record->object, other->object) &&
-            same_name(record->symbol, other->symbol) && !record->data == !other->data &&
+            same_name(record->symbol, other->symbol) && record->file_id == other->file_id &&
+            nmf_ast_value_equal(record->raw_name, other->raw_name) && !record->data == !other->data &&
             !record->item == !other->item &&
             (record->item   ? same_item(record->item, other->item)
              : record->data ? same(c, record->data, other->data)
@@ -912,6 +908,10 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
             nmf_printf(&c->path, ".kind");
         else if (!same_name(record->symbol, other->symbol))
             nmf_printf(&c->path, ".symbol");
+        else if (record->file_id != other->file_id)
+            nmf_printf(&c->path, ".file_id");
+        else if (!nmf_ast_value_equal(record->raw_name, other->raw_name))
+            nmf_printf(&c->path, ".raw_name");
         else if (record->item || other->item)
             nmf_printf(&c->path, ".item");
         else if (!record->data || !other->data)
@@ -987,7 +987,8 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
             bool found = false;
             for (size_t k = 0; !found && instances && k < instances->block_count; k++) {
                 const nmf_block_instance_t *it = &instances->blocks[k];
-                found = node->type.count == 2 && names(node->symbol, it->name) &&
+                found = node->type.count == 2 &&
+                        (node->file_id ? node->file_id == it->graph : names(node->symbol, it->name)) &&
                         names(node->type.segments[0], it->alias) &&
                         names(node->type.segments[1], it->block);
             }

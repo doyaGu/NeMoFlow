@@ -14,6 +14,7 @@ typedef struct nmf_pulse_node_snapshot {
  * accounted for every exported object, including verified instance members. */
 typedef struct nmf_pulse_snapshot {
     const char *name;
+    uint32_t file_id;
     nmf_anchor_objects_t inputs, outputs;
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;

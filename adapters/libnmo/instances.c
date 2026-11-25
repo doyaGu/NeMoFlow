@@ -173,6 +173,13 @@ static void probe_dispose(probe_t *p)
     free(p->text.data);
 }
 
+static const char *probe_graph_name(const nmo_object_t *graph)
+{
+    const char *name = graph->name;
+    return name && *name && nmf_literal_valid_utf8((nmf_text_t){name, strlen(name)})
+               ? name : "ProbeGraph";
+}
+
 static const nmf_ast_root_t *probe(nmo_context_t *ctx, const nmf_libraries_t *libraries,
                                    const block_entry_t *block, nmo_object_t *const *path,
                                    size_t depth, probe_t *p, nmo_status_t *result,
@@ -181,12 +188,14 @@ static const nmf_ast_root_t *probe(nmo_context_t *ctx, const nmf_libraries_t *li
     nmf_printf(&p->text, "import %s as %s;\nscript probe on none {", block->import->name,
                block->import->alias);
     for (size_t i = 1; i < depth; i++) {
+        const char *name = probe_graph_name(path[i]);
         nmf_printf(&p->text, " graph ");
-        nmf_literal_write_name(&p->text, (nmf_text_t){path[i]->name, strlen(path[i]->name)});
+        nmf_literal_write_name(&p->text, (nmf_text_t){name, strlen(name)});
         nmf_printf(&p->text, " {");
     }
     nmf_printf(&p->text, " node ");
-    nmf_literal_write_name(&p->text, (nmf_text_t){path[depth]->name, strlen(path[depth]->name)});
+    const char *name = probe_graph_name(path[depth]);
+    nmf_literal_write_name(&p->text, (nmf_text_t){name, strlen(name)});
     nmf_printf(&p->text, ": %s.", block->import->alias);
     nmf_literal_write_name(&p->text, (nmf_text_t){block->name, strlen(block->name)});
     nmf_printf(&p->text, ";");
@@ -364,9 +373,19 @@ static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
         if (same)
             fresh_path[0] = s->root;
         for (size_t i = 1; same && i <= depth; i++)
-            same = (fresh_path[i] = nmf_structure_named(s, fresh_path[i - 1], path[i]->name)) >= 0;
+            same = (fresh_path[i] = nmf_structure_named(s, fresh_path[i - 1],
+                                                       probe_graph_name(path[i]))) >= 0;
         same = same && pair_behavior(&pairs, s->roles[fresh_path[depth]].id, path[depth]->id, 0);
         *status = pairs.failed || !fresh_path ? NMO_ERR_NOMEM : NMO_OK;
+        if (same && path[depth]->name != probe_graph_name(path[depth])) {
+            /* Only the disposable instance needed a source spelling. Verify
+             * it with the exact saved name, including empty or invalid bytes. */
+            nmo_status_t renamed = nmo_object_edit_rename(nmo_script_edit_workspace_edit(tx),
+                                                          s->roles[fresh_path[depth]].id,
+                                                          path[depth]->name);
+            same = renamed == NMO_OK;
+            *status = probe_status(renamed);
+        }
         if (same) {
             nmo_status_t compared = compare_instance(doc, before, ids, count, &pairs, s,
                                                       fresh_path, path, depth);
@@ -539,7 +558,7 @@ static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *li
         const nmo_behavior_state_t *b = behavior(repo, ids[i]);
         nmf_guid_t guid;
         uint32_t version;
-        if (!b || !parent[i] || !graph->name || !identity_of(repo, b, &guid, &version))
+        if (!b || !parent[i] || !identity_of(repo, b, &guid, &version))
             continue;
         const block_entry_t *block = NULL;
         for (size_t j = 0; !block && j < block_count; j++)
@@ -547,18 +566,15 @@ static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *li
                 block = &blocks[j];
         nmo_object_t **path = NULL;
         size_t depth = block ? owners(repo, ids, parent, count, i, &path) : 0;
-        bool names = depth > 0;
-        for (size_t j = 1; names && j < depth; j++)
-            names = path[j]->name != NULL;
         nmf_block_instance_t found = {0};
-        bool same = names && verify(w, libraries, block, path, depth, before, ids, count,
+        bool same = depth && verify(w, libraries, block, path, depth, before, ids, count,
                                     &found, &status, r);
         free(path);
         if (!same)
             continue;
         qsort(found.members, found.member_count, sizeof(*found.members), by_file_id);
         found.graph = graph->file_id;
-        found.name = copy(graph->name);
+        found.name = copy(graph->name ? graph->name : "");
         found.library = copy(block->import->name);
         found.alias = copy(block->import->alias);
         found.block = copy(block->name);

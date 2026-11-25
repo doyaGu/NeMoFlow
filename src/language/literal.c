@@ -22,6 +22,46 @@ bool nmf_literal_decode_string(nmf_arena_t *arena, const char *token, size_t siz
     return ok;
 }
 
+bool nmf_literal_valid_utf8(nmf_text_t text)
+{
+    const unsigned char *bytes = (const unsigned char *)text.data;
+    for (size_t i = 0; i < text.size;) {
+        const unsigned char lead = bytes[i++];
+        if (lead < 0x80)
+            continue;
+        if (lead < 0xc2 || lead > 0xf4)
+            return false;
+        const size_t rest = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        if (rest > text.size - i)
+            return false;
+        const unsigned char first = bytes[i];
+        /* Exclude overlong encodings, surrogates and values above U+10FFFF. */
+        if ((lead == 0xe0 && first < 0xa0) || (lead == 0xed && first >= 0xa0) ||
+            (lead == 0xf0 && first < 0x90) || (lead == 0xf4 && first >= 0x90))
+            return false;
+        const size_t end = i + rest;
+        while (i < end)
+            if ((bytes[i++] & 0xc0) != 0x80)
+                return false;
+    }
+    return true;
+}
+
+nmf_text_t nmf_literal_encode_bytes(nmf_arena_t *arena, const void *data, size_t size)
+{
+    static const char digits[] = "0123456789abcdef";
+    char *hex = size <= (SIZE_MAX - 1) / 2 && (!size || data)
+                    ? nmf_arena_alloc(arena, size * 2 + 1) : NULL;
+    if (!hex)
+        return (nmf_text_t){0};
+    const unsigned char *bytes = data;
+    for (size_t i = 0; i < size; ++i) {
+        hex[i * 2] = digits[bytes[i] >> 4];
+        hex[i * 2 + 1] = digits[bytes[i] & 15];
+    }
+    return (nmf_text_t){hex, size * 2};
+}
+
 static void write_scalar(nmf_buffer_t *b, yyjson_mut_doc *doc, yyjson_mut_val *value,
                          yyjson_write_flag flags)
 {

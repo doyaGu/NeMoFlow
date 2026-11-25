@@ -96,12 +96,15 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
                                        nmf_pulse_snapshot_t *snapshot, size_t *covered_objects)
 {
     const nmo_behavior_state_t *state = root->state;
-    if (!root->file_id || !root->name || !state || (state->flags & CKBEHAVIOR_USEFUNCTION) ||
+    if (!root->file_id || !state || (state->flags & CKBEHAVIOR_USEFUNCTION) ||
         !pulse_only(state) || !state->sub_behavior_links.count)
         return NMO_ERR_NOT_SUPPORTED;
-    snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
-    if (!snapshot->name)
-        return NMO_ERR_NOMEM;
+    snapshot->file_id = root->file_id;
+    if (root->name) {
+        snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
+        if (!snapshot->name)
+            return NMO_ERR_NOMEM;
+    }
     nmf_set_t covered = {.arena = arena, .same = same_id};
     NMO_RETURN_IF_ERROR(cover(&covered, root->file_id));
     NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, arena, &snapshot->inputs));

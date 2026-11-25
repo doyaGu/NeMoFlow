@@ -47,7 +47,7 @@ int main(void)
          .current_delay = INT16_MIN, .initial_delay = INT16_MAX},
     };
     nmf_pulse_snapshot_t snapshot = {
-        .name = "Relay", .inputs = {&start, 1}, .outputs = {&done, 1}, .edges = {edges, 1},
+        .name = "Relay", .file_id = 1, .inputs = {&start, 1}, .outputs = {&done, 1}, .edges = {edges, 1},
     };
     CHECK(project(&snapshot) == NMF_OK);
     snapshot.edges.count = 2;
@@ -67,8 +67,19 @@ int main(void)
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
     edges[0].target = done.identity;
     done.name = start.name;
-    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    CHECK(project(&snapshot) == NMF_OK);
     done.name = "\xff";
-    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    snapshot.name = "";
+    root = (nmf_ast_root_t){0};
+    CHECK(nmf_decompile_pulse(&snapshot, &arena, &root) == NMF_OK);
+    CHECK(nmf_text_is(root.name.text, "script_1"));
+    const nmf_ast_attribute_t *attr = nmf_ast_attribute(&root, "raw_name");
+    CHECK(attr);
+    const nmf_ast_value_t *raw = attr->value;
+    CHECK(raw && raw->kind == NMF_VALUE_STRING && raw->as.text.size == 0);
+    CHECK(nmf_text_is(root.as.script.records[1].symbol.text, "out_3"));
+    raw = root.as.script.records[1].raw_name;
+    CHECK(raw && raw->kind == NMF_VALUE_BYTES && nmf_text_is(raw->as.text, "ff"));
+    nmf_arena_release(&arena);
     return EXIT_SUCCESS;
 }

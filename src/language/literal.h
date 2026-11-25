@@ -11,6 +11,8 @@
 /* Decode a quoted string token, quotes included. False on a bad escape or
  * encoding, or when the arena is exhausted. */
 bool nmf_literal_decode_string(nmf_arena_t *, const char *token, size_t size, nmf_text_t *out);
+bool nmf_literal_valid_utf8(nmf_text_t text);
+nmf_text_t nmf_literal_encode_bytes(nmf_arena_t *, const void *data, size_t size);
 void nmf_literal_write_string(nmf_buffer_t *, nmf_text_t text);
 void nmf_literal_write_real(nmf_buffer_t *, double value);
 /* A binary32 in the fewest digits that read back as it, a whole one as an

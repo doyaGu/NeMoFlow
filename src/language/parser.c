@@ -1690,6 +1690,7 @@ static const struct {
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
+    {"raw_name", ON_SCRIPT, false},
 };
 
 /* The attribute of a name; -1 for none. */
@@ -1807,24 +1808,50 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     root->as.block.parameter_count = list.count;
 }
 
-static bool link_anchor(parser_t *p, nmf_ast_item_t *item)
+static bool saved_name(parser_t *p, const nmf_ast_value_t *name)
+{
+    if (!name)
+        return false;
+    if (name->kind == NMF_VALUE_NONE || name->kind == NMF_VALUE_BYTES ||
+        (name->kind == NMF_VALUE_STRING && !has_nul(name->as.text)))
+        return true;
+    fail_at(p, name->span, "raw_name must be a string without NUL, bytes, or none");
+    return false;
+}
+
+static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
 {
     advance(p); /* @ */
     if (!need(p, '[') || !need_word(p, "file_id") || !need(p, ':'))
         return false;
     uint64_t file_id = 0;
     const nmf_span_t span = p->lex.span;
-    if (!integer(p, &file_id) || !need(p, ']'))
+    if (!integer(p, &file_id))
+        return false;
+    if (take(p, ',')) {
+        if (!need_word(p, "raw_name") || !need(p, ':'))
+            return false;
+        record->raw_name = value(p, 0);
+        if (!saved_name(p, record->raw_name))
+            return false;
+    }
+    if (!need(p, ']'))
         return false;
     if (!file_id) {
-        fail_at(p, span, "A named link needs a positive file_id");
+        fail_at(p, span, record->raw_name ? "A saved name needs a positive file_id"
+                                          : "A named link needs a positive file_id");
         return false;
     }
-    if (!at_word(p, "link")) {
+    if (record->raw_name) {
+        if (!at_word(p, "in") && !at_word(p, "out") && !at_word(p, "node")) {
+            fail_found(p, "Expected in, out or node after the raw_name assertion but found %s");
+            return false;
+        }
+    } else if (!at_word(p, "link")) {
         fail_found(p, "Expected a named link after the file_id anchor but found %s");
         return false;
     }
-    item->as.connect.file_id = (uint32_t)file_id;
+    record->file_id = (uint32_t)file_id;
     return true;
 }
 
@@ -1844,14 +1871,15 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
+        const size_t begin = p->lex.span.begin;
+        if (p->lex.kind == '@' && !record_anchor(p, &record))
+            return false;
         bool pulse = at_word(p, "in") || at_word(p, "out");
-        bool anchored_link = p->lex.kind == '@';
-        if (pulse || anchored_link || at_word(p, "operation") || at_word(p, "link")) {
+        if (pulse || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
                 return false;
-            size_t begin = p->lex.span.begin;
             if (pulse) {
                 bool input = at_word(p, "in");
                 record.object.text = nmf_arena_text(p->arena, token_text(p), token_size(p));
@@ -1863,14 +1891,14 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
                     return false;
                 record.symbol = record.item->as.port.name;
             } else {
-                if (anchored_link && !link_anchor(p, record.item))
-                    return false;
                 record.object = word_name(p);
                 if (operation) {
                     operation_item(p, record.item);
                     need(p, ';');
                     record.symbol = record.item->as.operation.name;
                 } else {
+                    record.item->as.connect.file_id = record.file_id;
+                    record.file_id = 0;
                     connection(p, record.item);
                     record.symbol = record.item->as.connect.name;
                 }
@@ -1956,18 +1984,21 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         return false;
     }
     const nmf_ast_value_t *anchor = attribute(root, "file_id"),
-                           *hash = attribute(root, "base_sha256");
-    bool anchored = anchor || hash;
+                           *hash = attribute(root, "base_sha256"),
+                           *raw_name = attribute(root, "raw_name");
+    bool anchored = anchor || hash || raw_name;
     if (anchored) {
         if (!anchor || anchor->kind != NMF_VALUE_UNSIGNED || !anchor->as.unsigned_integer ||
             !hash || hash->kind != NMF_VALUE_STRING || hash->as.text.size != 64) {
-            fail_at(p, (anchor ? anchor : hash)->span,
+            fail_at(p, (anchor ? anchor : hash ? hash : raw_name)->span,
                     "An anchored script needs a positive file_id and a 64-digit base_sha256");
             return false;
         }
         for (size_t i = 0; i < 64; i++)
             if (!nmf_ascii_hex(hash->as.text.data[i]))
                 fail_at(p, hash->span, "base_sha256 must be hexadecimal");
+        if (raw_name && !saved_name(p, raw_name))
+            return false;
     }
     if (p->failed)
         return false;

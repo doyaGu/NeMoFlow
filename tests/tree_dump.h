@@ -588,6 +588,10 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             put_name(t, entry, "kind", record->object);
             if (record->symbol.text.data)
                 put_name(t, entry, "symbol", record->symbol);
+            if (record->raw_name) {
+                put(t, entry, "file_id", checked(t, yyjson_mut_uint(t->doc, record->file_id)));
+                put(t, entry, "raw_name", value(t, record->raw_name));
+            }
             if (record->item)
                 put(t, entry, "item", item(t, record->item));
             else if (record->data)

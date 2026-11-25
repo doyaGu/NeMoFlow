@@ -474,7 +474,16 @@ static void function(out_t *b, const nmf_ast_function_t *f)
     type_reference(b, f->result);
 }
 
-static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
+static void saved_name(out_t *b, const nmf_ast_record_t *record, unsigned depth)
+{
+    if (record && record->raw_name) {
+        nmf_printf(b->text, "@[file_id: %u, raw_name: ", record->file_id);
+        value(b, record->raw_name, depth);
+        text(b, "] ");
+    }
+}
+
+static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
     static const char *const parameters[] = {"pin", "pout"};
@@ -483,6 +492,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         return;
     }
     indent(b, depth);
+    saved_name(b, record, depth);
     switch (v->kind) {
     case NMF_ITEM_REPLACE:
         text(b, "replace ");
@@ -697,7 +707,7 @@ static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
 {
     text(b, " {\n");
     for (size_t i = 0; i < list.count; i++)
-        item(b, list.data[i], depth);
+        item(b, list.data[i], depth, NULL);
     indent(b, depth ? depth - 1 : 0);
     text(b, "}\n");
 }
@@ -898,11 +908,13 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         for (size_t i = 0; i < r->as.script.record_count; i++) {
             const nmf_ast_record_t *record = &r->as.script.records[i];
             if (record->item) {
-                item(b, record->item, 1);
+                item(b, record->item, 1, record);
                 continue;
             }
             if (!record->data) {
-                text(b, "    node ");
+                indent(b, 1);
+                saved_name(b, record, 1);
+                text(b, "node ");
                 name(b, record->symbol);
                 text(b, ": ");
                 type_name(b, record->type);
