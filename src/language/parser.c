@@ -1819,11 +1819,6 @@ static bool saved_name(parser_t *p, const nmf_ast_value_t *name)
     return false;
 }
 
-static bool anchored_slot(const parser_t *p, nmf_port_kind_t *lane, bool *pulse)
-{
-    return slot_kind(p, lane, pulse) && *lane <= NMF_PORT_SETTING;
-}
-
 static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
 {
     advance(p); /* @ */
@@ -1850,7 +1845,7 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
     if (record->raw_name) {
         nmf_port_kind_t lane;
         bool pulse;
-        if (!anchored_slot(p, &lane, &pulse) && !at_word(p, "node") && !at_word(p, "graph")) {
+        if (!slot_kind(p, &lane, &pulse) && !at_word(p, "node") && !at_word(p, "graph")) {
             fail_found(p, "Expected an interface slot, local, node or graph after the raw_name assertion but found %s");
             return false;
         }
@@ -1887,7 +1882,7 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
             return false;
         nmf_port_kind_t lane;
         bool pulse;
-        bool port = anchored_slot(p, &lane, &pulse);
+        bool port = slot_kind(p, &lane, &pulse);
         bool graph = at_word(p, "graph");
         if (port || graph || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");

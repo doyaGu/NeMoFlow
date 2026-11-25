@@ -74,7 +74,7 @@ static bool reserve_names(name_scope_t *scope, const nmf_pulse_graph_snapshot_t 
         for (size_t i = 0; i < lanes[lane].count; ++i)
             if (!reserve_name(scope, lanes[lane].items[i].name))
                 return false;
-    for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
+    for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_TARGET; ++lane)
         for (size_t i = 0; i < snapshot->data[lane].count; ++i)
             if (!reserve_name(scope, snapshot->data[lane].items[i].object.name))
                 return false;
@@ -280,12 +280,14 @@ static nmf_status_t slot_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_
 static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf_data_slot_snapshot_t *slot,
                                nmf_port_kind_t lane, nmf_ast_record_t *record)
 {
-    static const char *const kinds[] = {"pin", "pout", "local", "setting"};
+    static const char *const kinds[] = {"pin", "pout", "local", "setting", "target"};
     const nmf_word_t *type = nmf_word_of_guid(slot->type);
-    if (!slot->object.file_id || !type || (slot->setting && lane != NMF_PORT_LOCAL) ||
-        (!slot->bytes && (slot->size || lane != NMF_PORT_IN)))
+    const bool input = lane == NMF_PORT_IN || lane == NMF_PORT_TARGET;
+    if (!slot->object.file_id || (!type && !slot->type_name) || (slot->setting && lane != NMF_PORT_LOCAL) ||
+        (!slot->bytes && (slot->size || (!input && !slot->null_object))) ||
+        (slot->null_object && (input || slot->bytes || !slot->type_name)))
         return NMF_UNSUPPORTED;
-    if (slot->source_is_shared && (lane != NMF_PORT_IN || !slot->source || slot->bytes))
+    if (slot->source_is_shared && (!input || !slot->source || slot->bytes))
         return NMF_UNSUPPORTED;
     nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
     if (!item)
@@ -302,7 +304,17 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
     item->kind = NMF_ITEM_PORT;
     item->as.port.lane = port;
     item->as.port.name = record->symbol;
-    item->as.port.type.name = word(type->word);
+    if (type)
+        item->as.port.type.name = word(type->word);
+    else {
+        item->as.port.type.name.text = nmf_arena_text(arena, slot->type_name, strlen(slot->type_name));
+        if (!item->as.port.type.name.text.data)
+            return NMF_OUT_OF_MEMORY;
+    }
+    if (slot->null_object) {
+        item->as.port.value = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_NONE});
+        return item->as.port.value ? NMF_OK : NMF_OUT_OF_MEMORY;
+    }
     return slot->bytes ? slot_value(arena, slot, &item->as.port.value) : NMF_OK;
 }
 
@@ -311,7 +323,7 @@ static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
 {
     const nmf_data_slots_snapshot_t locals = graph->data[NMF_PORT_LOCAL];
     size_t local = 0;
-    for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane) {
+    for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_TARGET; ++lane) {
         const nmf_data_slots_snapshot_t slots = graph->data[lane];
         for (size_t i = lane == NMF_PORT_LOCAL ? local : 0; i < slots.count; ++i) {
             const nmf_data_slot_snapshot_t *slot = &slots.items[i];
@@ -461,14 +473,15 @@ static const nmf_data_slots_snapshot_t *data_lanes(const nmf_pulse_graph_snapsho
 static size_t data_slot_count(const nmf_pulse_graph_snapshot_t *graph)
 {
     const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
-    return lanes[NMF_PORT_IN].count + lanes[NMF_PORT_OUT].count + lanes[NMF_PORT_LOCAL].count;
+    return lanes[NMF_PORT_IN].count + lanes[NMF_PORT_OUT].count + lanes[NMF_PORT_LOCAL].count +
+           lanes[NMF_PORT_TARGET].count;
 }
 
 static size_t data_reference_count(const nmf_pulse_graph_snapshot_t *graph)
 {
     size_t count = 0;
     const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
-    for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
+    for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_TARGET; ++lane)
         for (size_t i = 0; i < lanes[lane].count; ++i) {
             const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[i];
             count += (slot->source != 0) + slot->destination_count;
@@ -520,8 +533,12 @@ static bool in_data_scope(const data_endpoint_t *from, const data_endpoint_t *to
 static nmf_status_t write_data_link(nmf_arena_t *arena, data_links_t *links, const data_endpoint_t *from,
                                      const data_endpoint_t *to, nmf_ast_record_t *record)
 {
-    static const char *const lane[] = {"pin", "pout", "local"};
-    if (from->id == to->id || !nmf_guid_equal(from->slot->type, to->slot->type))
+    static const char *const lane[] = {
+        [NMF_PORT_IN] = "pin", [NMF_PORT_OUT] = "pout", [NMF_PORT_LOCAL] = "local",
+        [NMF_PORT_TARGET] = "target",
+    };
+    if (from->id == to->id ||
+        (to->lane != NMF_PORT_TARGET && !nmf_guid_equal(from->slot->type, to->slot->type)))
         return NMF_UNSUPPORTED;
     data_write_t *write = nmf_arena_alloc(links->writes.arena, sizeof(*write));
     if (!write)
@@ -559,7 +576,7 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
         return NMF_OUT_OF_MEMORY;
     nmf_set_t seen = {.arena = scratch, .same = same_data_endpoint};
     size_t count = 0;
-    size_t ordinal[NMF_PORT_LOCAL + 1] = {0};
+    size_t ordinal[NMF_PORT_TARGET + 1] = {0};
     for (size_t i = 0; i < own; ++i) {
         const nmf_port_kind_t port = slots[i].item->as.port.lane;
         const nmf_port_kind_t lane = port == NMF_PORT_SETTING ? NMF_PORT_LOCAL : port;
@@ -575,7 +592,7 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
             continue;
         const nmf_data_slots_snapshot_t *lanes = data_lanes(child->graph);
         size_t settings = 0;
-        for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
+        for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_TARGET; ++lane)
             for (size_t j = 0; j < lanes[lane].count; ++j) {
                 const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[j];
                 if (child->graph->retained && !slot->object.identity)
@@ -596,10 +613,10 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
     for (size_t i = 0; i < count; ++i) {
         const data_endpoint_t *endpoint = &ends[i];
         const nmf_data_slot_snapshot_t *slot = endpoint->slot;
-        if (endpoint->lane == NMF_PORT_IN && slot->source) {
+        if ((endpoint->lane == NMF_PORT_IN || endpoint->lane == NMF_PORT_TARGET) && slot->source) {
             const data_endpoint_t *source = find_data_endpoint(&seen, slot->source);
             if (in_data_scope(source, endpoint)) {
-                if ((source->lane == NMF_PORT_IN) != slot->source_is_shared)
+                if (source->lane == NMF_PORT_TARGET || (source->lane == NMF_PORT_IN) != slot->source_is_shared)
                     return NMF_UNSUPPORTED;
                 nmf_status_t status = write_data_link(arena, links, source, endpoint, out++);
                 if (status != NMF_OK)
@@ -612,7 +629,7 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
             const data_endpoint_t *target = find_data_endpoint(&seen, slot->destinations[j]);
             if (!in_data_scope(endpoint, target))
                 continue;
-            if (target->lane == NMF_PORT_IN || target->slot->setting)
+            if (target->lane == NMF_PORT_IN || target->lane == NMF_PORT_TARGET || target->slot->setting)
                 return NMF_UNSUPPORTED;
             /* Nested declarations and the builder both visit children before
              * the parent's links. Every earlier target must already be written. */

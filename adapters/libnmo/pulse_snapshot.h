@@ -8,6 +8,7 @@
 /* The snapshot and the set of covered file IDs both live in the provided arena.
  * Retain any child graph already written as a raw body in the source. */
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *, const nmo_object_t *root,
+                                       const nmo_type_registry_t *,
                                        const nmf_instances_t *, const nmf_set_t *retained_bodies, nmf_arena_t *,
                                        nmf_pulse_snapshot_t *, nmf_set_t *covered);
 

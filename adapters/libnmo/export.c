@@ -996,7 +996,9 @@ static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
     records_t *b = export->output;
     nmf_pulse_snapshot_t snapshot = {0};
     nmf_set_t covered = {0};
-    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, export->instances,
+    const nmo_context_t *context = nmo_document_get_context(export->document);
+    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object,
+                                                  nmo_context_get_type_registry(context), export->instances,
                                                   &export->retained_bodies, &arena, &snapshot, &covered);
     if (status == NMO_OK)
         status = retained_graphs(export, &snapshot.graph, root->object->id, &covered, &root->opaque);

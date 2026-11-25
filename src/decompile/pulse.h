@@ -16,12 +16,14 @@ typedef struct nmf_pulse_node_snapshot {
 typedef struct nmf_data_slot_snapshot {
     nmf_anchor_object_t object;
     nmf_guid_t type;
-    const void *bytes; /* NULL for a pin with no saved default. */
+    const char *type_name; /* Reversible spelling of a registered object type. */
+    const void *bytes; /* Saved literal buffer, if any. */
     size_t size;
     size_t local_index; /* Saved ordinal in the lane shared by locals, settings and pin default holders. */
-    uint32_t source; /* Immediate source of a pin, after excluding a verified default. */
+    uint32_t source; /* Immediate source of an input, after excluding a verified default. */
     bool source_is_shared;
     bool setting; /* A setting in the local lane. */
+    bool null_object; /* An explicit null object value. */
     const uint32_t *destinations; /* An output's saved target sequence. */
     size_t destination_count;
 } nmf_data_slot_snapshot_t;
@@ -40,7 +42,7 @@ typedef struct nmf_retained_graph {
     nmf_ast_record_t *records;
     size_t count;
     /* Saved pin and pout lanes, with gaps for slots that cannot be bound. */
-    nmf_data_slots_snapshot_t data[NMF_PORT_LOCAL + 1];
+    nmf_data_slots_snapshot_t data[NMF_PORT_TARGET + 1];
     const nmf_data_link_snapshot_t *boundary_links;
 } nmf_retained_graph_t;
 
@@ -48,7 +50,9 @@ typedef struct nmf_retained_graph {
  * accounted for every exported object, including verified instance members. */
 struct nmf_pulse_graph_snapshot {
     nmf_anchor_objects_t inputs, outputs;
-    nmf_data_slots_snapshot_t data[NMF_PORT_LOCAL + 1];
+    /* Settings share the local lane. Target sources have passed the host's
+     * type compatibility check, which can admit a more specific object type. */
+    nmf_data_slots_snapshot_t data[NMF_PORT_TARGET + 1];
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;
     nmf_anchor_edges_t edges;

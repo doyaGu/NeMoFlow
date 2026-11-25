@@ -2,12 +2,14 @@
 #include "anchor_snapshot.h"
 #include "../../src/build/roles.h"
 #include "../../src/build/sdk.h"
+#include "../../src/language/literal.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_object_enum_defs.h"
+#include "type/nmo_type_system.h"
 
 #include <stdlib.h>
 
@@ -28,6 +30,7 @@ typedef struct captured_ids {
     nmf_set_t seen;
     captured_id_t *last;
     const nmf_set_t *retained_bodies;
+    const nmo_type_registry_t *types;
 } captured_ids_t;
 
 static bool same_capture(const void *a, const void *b)
@@ -72,13 +75,13 @@ static bool slot_owner(nmo_ref_t ref, nmo_object_id_t owner)
 
 static bool has_data_slots(const nmo_behavior_state_t *state)
 {
-    return state->in_parameters.count || state->out_parameters.count || state->local_parameters.count;
+    return state->in_parameters.count || state->out_parameters.count || state->local_parameters.count ||
+           !no_ref(state->target_parameter);
 }
 
 static bool simple_behavior(const nmo_behavior_state_t *state)
 {
-    return !(state->flags & (CKBEHAVIOR_ACTIVE | CKBEHAVIOR_TARGETABLE)) && !state->runtime_flags &&
-           !state->operations.count && no_ref(state->target_parameter);
+    return !(state->flags & CKBEHAVIOR_ACTIVE) && !state->runtime_flags && !state->operations.count;
 }
 
 static nmo_status_t capture_ports(const nmo_object_repository_t *repo, const nmo_behavior_state_t *state,
@@ -148,9 +151,48 @@ static nmo_status_t slot_buffer(nmf_arena_t *arena, const nmo_parameter_state_t 
     return NMO_OK;
 }
 
+static nmo_status_t object_type(const captured_ids_t *covered, nmo_guid_t guid,
+                                nmf_data_slot_snapshot_t *slot)
+{
+    const nmo_type_descriptor_t *type = nmo_type_registry_find_by_guid(covered->types, guid);
+    const char *name = nmo_type_registry_guid_to_name(covered->types, guid);
+    nmo_guid_t named;
+    if (!type || !type->object_class_id || !name || !*name || nmf_word_of_name(name) ||
+        nmo_type_registry_name_to_guid(covered->types, name, &named) != NMO_OK ||
+        !nmo_guid_equals(guid, named))
+        return NMO_ERR_NOT_SUPPORTED;
+    const nmf_text_t text = {name, strlen(name)};
+    if (!nmf_literal_valid_utf8(text))
+        return NMO_ERR_NOT_SUPPORTED;
+    slot->type = (nmf_guid_t){guid.d1, guid.d2};
+    slot->type_name = nmf_arena_text(covered->arena, text.data, text.size).data;
+    return slot->type_name ? NMO_OK : NMO_ERR_NOMEM;
+}
+
+static nmo_status_t slot_value(captured_ids_t *covered, const nmo_parameter_state_t *value,
+                                nmf_data_slot_snapshot_t *slot)
+{
+    if (value->mode != CKPARAM_MODE_OBJECT)
+        return slot_buffer(covered->arena, value, slot);
+    if (!value->has_state || !no_ref(value->object_ref) || value->buffer_data.count || value->subchunk ||
+        !nmo_guid_is_null(value->manager_guid) || value->manager_value)
+        return NMO_ERR_NOT_SUPPORTED;
+    NMO_RETURN_IF_ERROR(object_type(covered, value->type_guid, slot));
+    slot->null_object = true;
+    return NMO_OK;
+}
+
 static bool plain_local(const nmo_parameterlocal_state_t *local, nmo_object_id_t owner)
 {
     return slot_owner(local->owner, owner) && !local->is_setting && !local->is_myself;
+}
+
+static nmo_status_t input_source(const nmo_parameterin_state_t *input, nmf_data_slot_snapshot_t *slot)
+{
+    slot->source = nmo_parameterin_source_id(input);
+    slot->source_is_shared = input->is_shared;
+    return !slot->source && (!no_ref(input->source) || slot->source_is_shared)
+               ? NMO_ERR_NOT_SUPPORTED : NMO_OK;
 }
 
 /* The builder stores a pin default in a private local in the same graph.
@@ -161,14 +203,9 @@ static nmo_status_t pin_source(const nmo_object_repository_t *repo, captured_ids
                                 nmf_data_slot_snapshot_t *slot)
 {
     const nmo_parameterin_state_t *input = pin->state;
-    slot->source_is_shared = input->is_shared;
-    if (no_ref(input->source))
-        return NMO_OK;
-    const nmo_object_id_t source = nmo_parameterin_source_id(input);
-    if (!source)
-        return NMO_ERR_NOT_SUPPORTED;
-    slot->source = source;
-    if (slot->source_is_shared)
+    NMO_RETURN_IF_ERROR(input_source(input, slot));
+    const nmo_object_id_t source = slot->source;
+    if (!source || slot->source_is_shared)
         return NMO_OK;
     const nmo_object_t *holder = nmo_object_repository_find_by_id(repo, source);
     if (!holder || holder->class_id != NMO_CID_PARAMETERLOCAL || !holder->name || !pin->name)
@@ -222,7 +259,41 @@ static bool plain_pin(const nmo_parameterin_state_t *pin, nmo_object_id_t owner,
 {
     slot->type = (nmf_guid_t){pin->type_guid.d1, pin->type_guid.d2};
     return slot_owner(pin->owner, owner) && !pin->is_disabled && !pin->has_legacy_layout &&
-           !pin->has_file_type_guid && nmf_word_of_guid(slot->type);
+           !pin->has_file_type_guid;
+}
+
+static nmo_status_t capture_target(const nmo_object_repository_t *repo, const nmo_object_t *owner,
+                                   captured_ids_t *covered, nmf_pulse_graph_snapshot_t *graph)
+{
+    const nmo_behavior_state_t *state = owner->state;
+    if (!(state->flags & CKBEHAVIOR_TARGETABLE))
+        return no_ref(state->target_parameter) ? NMO_OK : NMO_ERR_NOT_SUPPORTED;
+    const nmo_object_t *object =
+        nmo_object_repository_find_by_id(repo, nmo_behavior_target_parameter_id(state));
+    if (!object || object->class_id != NMO_CID_PARAMETERIN || !object->state)
+        return NMO_ERR_NOT_SUPPORTED;
+    nmf_data_slot_snapshot_t *slot = nmf_arena_alloc(covered->arena, sizeof(*slot));
+    if (!slot)
+        return NMO_ERR_NOMEM;
+    const nmo_parameterin_state_t *target = object->state;
+    if (!plain_pin(target, owner->id, slot))
+        return NMO_ERR_NOT_SUPPORTED;
+    NMO_RETURN_IF_ERROR(object_type(covered, target->type_guid, slot));
+    NMO_RETURN_IF_ERROR(input_source(target, slot));
+    if (slot->source) {
+        const nmo_object_t *source = nmo_object_repository_find_by_id(repo, slot->source);
+        if (!source || !source->state || !source->file_id)
+            return NMO_ERR_NOT_SUPPORTED;
+        const nmo_parameter_state_t *value = nmo_parameter_get_state(source);
+        const nmo_guid_t type = source->class_id == NMO_CID_PARAMETERIN
+            ? ((const nmo_parameterin_state_t *)source->state)->type_guid
+            : value ? value->type_guid : NMO_GUID_NULL;
+        if (nmo_guid_is_null(type) || !nmo_type_guids_compatible(covered->types, type, target->type_guid))
+            return NMO_ERR_NOT_SUPPORTED;
+    }
+    NMO_RETURN_IF_ERROR(slot_object(covered, object, slot));
+    graph->data[NMF_PORT_TARGET] = (nmf_data_slots_snapshot_t){slot, 1};
+    return NMO_OK;
 }
 
 static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo_object_t *owner,
@@ -256,6 +327,8 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
                 const nmo_parameterin_state_t *pin = object->state;
                 if (!plain_pin(pin, owner->id, slot))
                     return NMO_ERR_NOT_SUPPORTED;
+                if (!nmf_word_of_guid(slot->type))
+                    NMO_RETURN_IF_ERROR(object_type(covered, pin->type_guid, slot));
                 NMO_RETURN_IF_ERROR(pin_source(repo, covered, object, locals, owner_key, owner->id,
                                                &next_holder, slot));
                 if (slot->bytes) {
@@ -266,7 +339,7 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
                 const nmo_parameterout_state_t *out = object->state;
                 if (!slot_owner(out->owner, owner->id))
                     return NMO_ERR_NOT_SUPPORTED;
-                NMO_RETURN_IF_ERROR(slot_buffer(covered->arena, &out->base, slot));
+                NMO_RETURN_IF_ERROR(slot_value(covered, &out->base, slot));
                 NMO_RETURN_IF_ERROR(output_destinations(covered->arena, out, slot));
             } else {
                 const nmo_parameterlocal_state_t *local = object->state;
@@ -276,7 +349,7 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
                     return NMO_ERR_NOT_SUPPORTED;
                 slot->local_index = i;
                 slot->setting = local->is_setting != 0;
-                NMO_RETURN_IF_ERROR(slot_buffer(covered->arena, &local->base, slot));
+                NMO_RETURN_IF_ERROR(slot_value(covered, &local->base, slot));
             }
         }
         graph->data[lane] = (nmf_data_slots_snapshot_t){slots, count};
@@ -297,7 +370,7 @@ static nmo_status_t retained_port(const nmo_object_repository_t *repo, const nmf
 {
     if (object->class_id == NMO_CID_PARAMETERIN) {
         const nmo_parameterin_state_t *pin = object->state;
-        if (!plain_pin(pin, child, slot))
+        if (!plain_pin(pin, child, slot) || !nmf_word_of_guid(slot->type))
             return NMO_ERR_NOT_SUPPORTED;
         const nmo_object_id_t source = nmo_parameterin_source_id(pin);
         if (!source && (!no_ref(pin->source) || pin->is_shared))
@@ -417,7 +490,7 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
         return status;
     } else {
         const nmf_guid_t prototype = {state->block_guid.d1, state->block_guid.d2};
-        if (!simple_behavior(state) || has_data_slots(state) ||
+        if (!simple_behavior(state) || (state->flags & CKBEHAVIOR_TARGETABLE) || has_data_slots(state) ||
             !nmf_guid_equal(prototype, NMF_BLOCK_NOP) || state->block_version != NMF_BLOCK_NOP_VERSION ||
             state->sub_behaviors.count || state->sub_behavior_links.count ||
             state->inputs.count != 1 || state->outputs.count != 1)
@@ -449,7 +522,8 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
     NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, arena, &graph->outputs));
     NMO_RETURN_IF_ERROR(cover_ports(covered, graph->inputs));
     NMO_RETURN_IF_ERROR(cover_ports(covered, graph->outputs));
-    if (has_data_slots(state))
+    NMO_RETURN_IF_ERROR(capture_target(repo, object, covered, graph));
+    if (state->in_parameters.count || state->out_parameters.count || state->local_parameters.count)
         NMO_RETURN_IF_ERROR(capture_slots(repo, object, key, covered, graph));
 
     nmf_anchor_objects_t children;
@@ -469,6 +543,7 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
 }
 
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
+                                       const nmo_type_registry_t *types,
                                        const nmf_instances_t *instances, const nmf_set_t *retained_bodies,
                                        nmf_arena_t *arena,
                                        nmf_pulse_snapshot_t *snapshot, nmf_set_t *covered)
@@ -483,7 +558,7 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
             return NMO_ERR_NOMEM;
     }
     captured_ids_t ids = {.arena = arena, .seen = {.arena = arena, .same = same_capture},
-                          .retained_bodies = retained_bodies};
+                          .retained_bodies = retained_bodies, .types = types};
     NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &ids, "graph", 0, &snapshot->graph));
     /* Keep the old raw form for pulse-only roots with neither control links
      * nor nested graphs. Roots with supported data slots can stand on their own. */
