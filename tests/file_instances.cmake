@@ -220,8 +220,8 @@ run_cli(0 "${lib}" compile "${SCRATCH}/native-pulse.back.nmf" "${SCRATCH}/native
     -o "${SCRATCH}/native-pulse.again.nms")
 run_cli(0 "${lib}" compare "${SCRATCH}/native-pulse.nms" "${SCRATCH}/native-pulse.again.nms")
 
-# An instance inside another is written by the outer one's node; alone, the
-# inner block is found where it is.
+# An instance inside another is written by the outer one's node. With only
+# the inner block imported, keep it in the original owner's retained body.
 run_cli(0 "${lib}" decompile "${SCRATCH}/nest.nms" --import pairs --import gates
     -o "${SCRATCH}/nest.back.nmf")
 exported("${SCRATCH}/nest.back.nmf" "${node_lines}" found)
@@ -230,11 +230,60 @@ if(NOT found STREQUAL "import pairs as pairs;\n    node p: pairs.Pair;")
 endif()
 run_cli(0 "${lib}" check "${SCRATCH}/nest.back.nmf" "${SCRATCH}/nest.nms")
 run_cli(0 "${lib}" decompile "${SCRATCH}/nest.nms" --import gates -o "${SCRATCH}/inner.nmf")
-exported("${SCRATCH}/inner.nmf" "${node_lines}" found)
-if(NOT found STREQUAL "import gates as gates;\n    node x: gates.Gate;")
+exported("${SCRATCH}/inner.nmf" "^(import |        node )" found)
+if(NOT found STREQUAL "import gates as gates;\n        node x: gates.Gate;")
     message(FATAL_ERROR "Expected the inner instance:\n${found}")
 endif()
+file(READ "${SCRATCH}/inner.nmf" inner)
+string(FIND "${inner}" "    graph p {\n        raw self = {" graph)
+string(FIND "${inner}" "    link Go -> p.in[2];" parent_link)
+if(graph LESS 0 OR parent_link LESS 0)
+    message(FATAL_ERROR "The inner instance lost its owner scope or the parent's link")
+endif()
 run_cli(0 "${lib}" check "${SCRATCH}/inner.nmf" "${SCRATCH}/nest.nms")
+run_cli(0 "${lib}" compile "${SCRATCH}/inner.nmf" "${SCRATCH}/nest.nms" -o "${SCRATCH}/inner.again.nms")
+run_cli(0 "${lib}" compare "${SCRATCH}/nest.nms" "${SCRATCH}/inner.again.nms")
+file(SHA256 "${SCRATCH}/nest.nms" nest_sha)
+file(SHA256 "${SCRATCH}/inner.again.nms" rebuilt_sha)
+if(NOT nest_sha STREQUAL rebuilt_sha)
+    message(FATAL_ERROR "The nested node changed the saved graph")
+endif()
+run_cli(2 "${SCRATCH}/changed" check "${SCRATCH}/inner.nmf" "${SCRATCH}/nest.nms")
+if(NOT cli_error MATCHES "node x at source\\[1\\].records\\[[0-9]+\\].item.records\\[[0-9]+\\] is not an instance")
+    message(FATAL_ERROR "Expected the stale nested node to be named: ${cli_error}")
+endif()
+
+# An instance named self must coexist with the retained graph's raw self.
+# The old all-raw body is still accepted when it names the same library.
+file(WRITE "${SCRATCH}/closed.nmf" [=[
+import gates as G;
+script Closed on none {
+    graph Retained {
+        setting Options: int = 3;
+        node "self": G.Gate;
+    }
+}
+]=])
+run_cli(0 "${lib}" compile --new "${SCRATCH}/closed.nmf" -o "${SCRATCH}/closed.nms")
+run_cli(0 "${lib}" decompile "${SCRATCH}/closed.nms" --import gates -o "${SCRATCH}/closed.back.nmf")
+file(READ "${SCRATCH}/closed.back.nmf" closed)
+if(NOT closed MATCHES "@\\[file_id: [1-9][0-9]*, raw_name: \"self\"\\] node o_[1-9][0-9]*: gates\\.Gate;")
+    message(FATAL_ERROR "Expected an anchored symbol for the nested block named self")
+endif()
+run_cli(0 "${lib}" decompile "${SCRATCH}/closed.nms" -o "${SCRATCH}/closed.raw.nmf")
+file(READ "${SCRATCH}/closed.raw.nmf" old_body)
+file(WRITE "${SCRATCH}/closed.legacy.nmf" "import gates as gates;\n${old_body}")
+file(SHA256 "${SCRATCH}/closed.nms" closed_sha)
+foreach(form IN ITEMS back legacy)
+    run_cli(0 "${lib}" check "${SCRATCH}/closed.${form}.nmf" "${SCRATCH}/closed.nms")
+    run_cli(0 "${lib}" compile "${SCRATCH}/closed.${form}.nmf" "${SCRATCH}/closed.nms"
+        -o "${SCRATCH}/closed.${form}.again.nms")
+    run_cli(0 "${lib}" compare "${SCRATCH}/closed.nms" "${SCRATCH}/closed.${form}.again.nms")
+    file(SHA256 "${SCRATCH}/closed.${form}.again.nms" rebuilt_sha)
+    if(NOT closed_sha STREQUAL rebuilt_sha)
+        message(FATAL_ERROR "The ${form} retained body changed the saved graph")
+    endif()
+endforeach()
 
 # A wired instance keeps its exact body and uses a parent link at its pin.
 # The unwired instance still fits one node.
