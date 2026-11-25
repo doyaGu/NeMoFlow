@@ -1,0 +1,225 @@
+#include "pulse.h"
+#include "../language/literal.h"
+#include "../model/set.h"
+
+#include <stdlib.h>
+
+typedef struct endpoint {
+    uint32_t identity;
+    nmf_ast_name_t name;
+    size_t ordinal;
+    bool child, source;
+} endpoint_t;
+
+static nmf_ast_name_t word(const char *text)
+{
+    return (nmf_ast_name_t){.text = {text, strlen(text)}};
+}
+
+static bool copy_name(nmf_arena_t *arena, const char *text, nmf_ast_name_t *out)
+{
+    if (!text || !*text)
+        return false;
+    nmf_text_t name = {text, strlen(text)};
+    if (!nmf_literal_plain_name(name)) {
+        /* The string writer checks UTF-8 and preserves the original spelling. */
+        nmf_buffer_t quoted = {0};
+        nmf_literal_write_string(&quoted, name);
+        free(quoted.data);
+        if (quoted.failed)
+            return false;
+    }
+    out->text = nmf_arena_text(arena, text, name.size);
+    return out->text.data != NULL;
+}
+
+static bool same_endpoint(const void *a, const void *b)
+{
+    return ((const endpoint_t *)a)->identity == ((const endpoint_t *)b)->identity;
+}
+
+static bool same_edge(const void *a, const void *b)
+{
+    const nmf_anchor_edge_t *left = a, *right = b;
+    return left->source == right->source && left->target == right->target;
+}
+
+static nmf_status_t add_port_lane(nmf_set_t *ports, nmf_anchor_objects_t lane,
+                                  nmf_ast_name_t owner, bool source)
+{
+    for (size_t i = 0; i < lane.count; ++i) {
+        const nmf_anchor_object_t *port = &lane.items[i];
+        if (!port->identity || !port->file_id || !port->selectable)
+            return NMF_UNSUPPORTED;
+        endpoint_t *endpoint = nmf_arena_alloc(ports->arena, sizeof(*endpoint));
+        if (!endpoint)
+            return NMF_OUT_OF_MEMORY;
+        *endpoint = (endpoint_t){port->identity, owner, i, true, source};
+        const void *found = nmf_set_add(ports, nmf_hash_u32(port->identity), endpoint);
+        if (found != endpoint)
+            return found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+    }
+    return NMF_OK;
+}
+
+static nmf_status_t declare_name(nmf_arena_t *arena, nmf_set_t *names, const char *text,
+                                 nmf_ast_name_t *name)
+{
+    if (!copy_name(arena, text, name))
+        return arena->failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
+    const void *found = nmf_set_add(names, nmf_hash_text(name->text), &name->text);
+    return found == &name->text ? NMF_OK : found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+}
+
+static nmf_status_t root_ports(nmf_arena_t *arena, nmf_set_t *names, nmf_set_t *ports,
+                               nmf_anchor_objects_t lane, bool input, nmf_ast_record_t *records)
+{
+    for (size_t i = 0; i < lane.count; ++i) {
+        const nmf_anchor_object_t *port = &lane.items[i];
+        if (!port->identity || !port->file_id || !port->selectable)
+            return NMF_UNSUPPORTED;
+        nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+        endpoint_t *endpoint = nmf_arena_alloc(ports->arena, sizeof(*endpoint));
+        if (!item || !endpoint)
+            return NMF_OUT_OF_MEMORY;
+        item->kind = NMF_ITEM_PORT;
+        item->as.port.pulse = true;
+        item->as.port.lane = input ? NMF_PORT_IN : NMF_PORT_OUT;
+        nmf_status_t status = declare_name(arena, names, port->name, &item->as.port.name);
+        if (status != NMF_OK)
+            return status;
+        *endpoint = (endpoint_t){.identity = port->identity, .name = item->as.port.name, .source = input};
+        const void *found = nmf_set_add(ports, nmf_hash_u32(port->identity), endpoint);
+        if (found != endpoint)
+            return found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+        records[i] = (nmf_ast_record_t){.object = word(input ? "in" : "out"),
+                                       .symbol = item->as.port.name, .item = item};
+    }
+    return NMF_OK;
+}
+
+static nmf_ast_expr_t *selector(nmf_arena_t *arena, const endpoint_t *endpoint)
+{
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    if (!expr)
+        return NULL;
+    if (!endpoint->child && !nmf_literal_plain_name(endpoint->name.text)) {
+        nmf_ast_value_t *name = nmf_arena_alloc(arena, sizeof(*name));
+        if (!name)
+            return NULL;
+        name->kind = NMF_VALUE_STRING;
+        name->as.text = endpoint->name.text;
+        *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = name};
+        return expr;
+    }
+    expr->kind = NMF_EXPR_PATH;
+    expr->as.path.name = endpoint->name;
+    if (!endpoint->child)
+        return expr;
+    nmf_ast_postfix_t *step = nmf_arena_alloc(arena, sizeof(*step));
+    nmf_ast_expr_t *index = nmf_arena_alloc(arena, sizeof(*index));
+    nmf_ast_value_t *ordinal = nmf_arena_alloc(arena, sizeof(*ordinal));
+    if (!step || !index || !ordinal)
+        return NULL;
+    ordinal->kind = NMF_VALUE_UNSIGNED;
+    ordinal->as.unsigned_integer = endpoint->ordinal;
+    *index = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = ordinal};
+    step->kind = NMF_POSTFIX_PORT;
+    step->as.port.lane = word(endpoint->source ? "out" : "in");
+    step->as.port.index = index;
+    expr->as.path.postfix = step;
+    expr->as.path.count = 1;
+    return expr;
+}
+
+static const endpoint_t *find_endpoint(const nmf_set_t *ports, uint32_t identity)
+{
+    const endpoint_t key = {.identity = identity};
+    return nmf_set_find(ports, nmf_hash_u32(identity), &key);
+}
+
+static nmf_status_t links(nmf_arena_t *arena, const nmf_set_t *ports, nmf_anchor_edges_t edges,
+                          nmf_ast_record_t *records)
+{
+    nmf_set_t declared = {.arena = ports->arena, .same = same_edge};
+    for (size_t i = 0; i < edges.count; ++i) {
+        const nmf_anchor_edge_t *edge = &edges.items[i];
+        if (!edge->identity || !edge->file_id || edge->initial_delay || edge->current_delay)
+            return NMF_UNSUPPORTED;
+        const endpoint_t *from = find_endpoint(ports, edge->source), *to = find_endpoint(ports, edge->target);
+        if (!from || !from->source || !to || to->source)
+            return NMF_UNSUPPORTED;
+        const uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_u32(edge->source),
+                                                           &edge->target, sizeof(edge->target)));
+        const void *found = nmf_set_add(&declared, hash, edge);
+        if (found != edge)
+            return found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+        nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+        if (!item)
+            return NMF_OUT_OF_MEMORY;
+        item->kind = NMF_ITEM_CONNECT;
+        item->as.connect.from = selector(arena, from);
+        item->as.connect.to = selector(arena, to);
+        if (!item->as.connect.from || !item->as.connect.to)
+            return NMF_OUT_OF_MEMORY;
+        records[i] = (nmf_ast_record_t){.object = word("link"), .item = item};
+    }
+    return NMF_OK;
+}
+
+static nmf_status_t nodes(nmf_arena_t *arena, nmf_set_t *names, nmf_set_t *ports,
+                          const nmf_pulse_snapshot_t *snapshot, nmf_ast_record_t *records)
+{
+    for (size_t i = 0; i < snapshot->node_count; ++i) {
+        const nmf_pulse_node_snapshot_t *node = &snapshot->nodes[i];
+        nmf_ast_record_t *record = &records[i];
+        nmf_status_t status = declare_name(arena, names, node->object.name, &record->symbol);
+        if (status != NMF_OK)
+            return status;
+        size_t count = node->qualifier ? 2 : 1;
+        nmf_ast_name_t *type = nmf_arena_alloc(arena, count * sizeof(*type));
+        if (!type)
+            return NMF_OUT_OF_MEMORY;
+        if ((node->qualifier && !copy_name(arena, node->qualifier, &type[0])) ||
+            !copy_name(arena, node->prototype, &type[count - 1]))
+            return arena->failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
+        record->object = word("node");
+        record->type = (nmf_ast_type_name_t){type, count};
+        status = add_port_lane(ports, node->inputs, record->symbol, false);
+        if (status == NMF_OK)
+            status = add_port_lane(ports, node->outputs, record->symbol, true);
+        if (status != NMF_OK)
+            return status;
+    }
+    return NMF_OK;
+}
+
+nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *snapshot, nmf_arena_t *arena,
+                                nmf_ast_root_t *root)
+{
+    nmf_ast_name_t name = {0};
+    if (!copy_name(arena, snapshot->name, &name))
+        return arena->failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
+    const size_t inputs = snapshot->inputs.count, outputs = snapshot->outputs.count;
+    const size_t count = inputs + outputs + snapshot->node_count + snapshot->edges.count;
+    nmf_ast_record_t *records = nmf_arena_alloc(arena, count * sizeof(*records));
+    if (!records)
+        return NMF_OUT_OF_MEMORY;
+    nmf_arena_t scratch = {0};
+    nmf_set_t names = {.arena = &scratch, .same = nmf_set_same_text};
+    nmf_set_t ports = {.arena = &scratch, .same = same_endpoint};
+    nmf_status_t status = root_ports(arena, &names, &ports, snapshot->inputs, true, records);
+    if (status == NMF_OK)
+        status = root_ports(arena, &names, &ports, snapshot->outputs, false, records + inputs);
+    if (status == NMF_OK)
+        status = nodes(arena, &names, &ports, snapshot, records + inputs + outputs);
+    if (status == NMF_OK)
+        status = links(arena, &ports, snapshot->edges, records + inputs + outputs + snapshot->node_count);
+    nmf_arena_release(&scratch);
+    if (status == NMF_OK) {
+        root->name = name;
+        root->as.script.records = records;
+        root->as.script.record_count = count;
+    }
+    return status;
+}

@@ -1,5 +1,6 @@
 #include "internal.h"
 #include "instances.h"
+#include "pulse_snapshot.h"
 #include "../../src/build/literal.h"
 #include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
@@ -493,10 +494,33 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
     }
     return n;
 }
+static nmo_status_t pulse_root(records_t *b, const nmo_object_t *root, const nmf_instances_t *instances,
+                               size_t count, nmf_ast_root_t *out, size_t *covered)
+{
+    nmf_arena_t arena = {0};
+    nmf_pulse_snapshot_t snapshot = {0};
+    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root, instances, &arena, &snapshot, covered);
+    if (status == NMO_OK) {
+        size_t relevant = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const nmo_object_t *object = nmo_object_repository_get_by_index(b->repo, i);
+            if (object && raw_kind(object->class_id))
+                relevant++;
+        }
+        /* A compact root covers the same records the raw source would assert.
+         * The original chunks, layout and file order stay in its anchored base. */
+        status = relevant == *covered
+                     ? nmf_core_status(NULL, nmf_decompile_pulse(&snapshot, b->arena, out), NULL)
+                     : NMO_ERR_NOT_SUPPORTED;
+    }
+    nmf_arena_release(&arena);
+    return status;
+}
+
 /* The complete exact source of the base, with verified instances written
  * in place of their objects' records. */
 static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
-                                  const nmf_instances_t *instances, nmf_ast_t **out,
+                                  const nmf_instances_t *instances, bool compact, nmf_ast_t **out,
                                   nmf_report_t *report)
 {
     *out = NULL;
@@ -557,19 +581,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         }
         nmf_ast_root_t *root = nmf_arena_alloc(&tree, sizeof(*root));
         nmf_ast_attribute_t *attributes = nmf_arena_alloc(&tree, 2 * sizeof(*attributes));
-        /* Every object but the roots is a record of the first root; an
-         * operation's four may be more records, one for each parameter its
-         * output writes. */
-        size_t writes = 0;
-        for (size_t i = 0; !r && i < operation_count; i++)
-            writes += instances->operations[i].destination_count;
-        nmf_ast_record_t *records =
-            nmf_arena_alloc(&tree, (r ? 1 : count + 1 + writes) * sizeof(*records));
         nmf_ast_value_t *digest = make(&b, NMF_VALUE_STRING);
-        nmf_buffer_t name = {0};
-        nmf_printf(&name, "script_%u", o->file_id);
-        if (!root || !attributes || !records || !digest || name.failed) {
-            free(name.data);
+        if (!root || !attributes || !digest) {
             status = NMO_ERR_NOMEM;
             goto fail;
         }
@@ -579,16 +592,45 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         root->kind = NMF_ROOT_EXACT_SCRIPT;
         root->attributes = attributes;
         root->attribute_count = 2;
-        root->name = word(&b, name.data);
-        free(name.data);
         root->as.script.owner =
             number(&b, nmf_file_id(repo, root_node ? root_node->owner_object_id : 0));
-        root->as.script.records = records;
         ast->roots[ast->root_count++] = root;
         if (b.failed || !digest->as.text.data) {
             status = NMO_ERR_NOMEM;
             goto fail;
         }
+        if (compact && root_count == 1) {
+            size_t covered = 0;
+            status = pulse_root(&b, o, instances, count, root, &covered);
+            if (status == NMO_OK) {
+                if (report) {
+                    report->roots++;
+                    report->objects += covered;
+                }
+                continue;
+            }
+            if (status != NMO_ERR_NOT_SUPPORTED)
+                goto fail;
+            status = NMO_OK;
+        }
+
+        /* Non-root records go under the first root. Recognized operations
+         * can also write a connection for each output destination. */
+        size_t writes = 0;
+        for (size_t i = 0; !r && i < operation_count; i++)
+            writes += instances->operations[i].destination_count;
+        nmf_ast_record_t *records =
+            nmf_arena_alloc(&tree, (r ? 1 : count + 1 + writes) * sizeof(*records));
+        nmf_buffer_t name = {0};
+        nmf_printf(&name, "script_%u", o->file_id);
+        if (!records || name.failed) {
+            free(name.data);
+            status = NMO_ERR_NOMEM;
+            goto fail;
+        }
+        root->name = word(&b, name.data);
+        free(name.data);
+        root->as.script.records = records;
         size_t ordinal = 0;
         while (ordinal < count && nmo_object_repository_get_by_index(repo, ordinal) != o)
             ordinal++;
@@ -703,7 +745,7 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
     if (found != NMO_OK)
         return found;
     nmf_ast_t *tree = NULL;
-    nmo_status_t status = source_build(workspace, sha, &instances, &tree, report);
+    nmo_status_t status = source_build(workspace, sha, &instances, true, &tree, report);
     nmf_instances_dispose(&instances);
     if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
@@ -793,8 +835,7 @@ static bool same_type_ref(nmf_ast_type_ref_t a, nmf_ast_type_ref_t b)
 {
     return same_name(a.qualifier, b.qualifier) && same_name(a.name, b.name);
 }
-/* Whether two items of anchored scripts say the same: operations and
- * connections, as they are written. */
+/* Whether the structured assertions in two anchored scripts agree. */
 static bool same_item(const nmf_ast_item_t *a, const nmf_ast_item_t *b)
 {
     if (a->kind != b->kind)
@@ -802,6 +843,9 @@ static bool same_item(const nmf_ast_item_t *a, const nmf_ast_item_t *b)
     if (a->kind == NMF_ITEM_CONNECT)
         return nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
                nmf_ast_expr_equal(a->as.connect.to, b->as.connect.to);
+    if (a->kind == NMF_ITEM_PORT)
+        return a->as.port.pulse && b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
+               same_name(a->as.port.name, b->as.port.name);
     const nmf_ast_function_t *f = &a->as.operation.function, *g = &b->as.operation.function;
     bool same = a->kind == NMF_ITEM_OPERATION && same_name(a->as.operation.name, b->as.operation.name) &&
                 same_type_ref(a->as.operation.operation, b->as.operation.operation) &&
@@ -925,7 +969,7 @@ static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_val
 /* A node of the source the base has no instance for: building its block
  * afresh does not make the base's objects. */
 static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances_t *instances,
-                                     nmf_report_t *report)
+                                     bool compact, nmf_report_t *report)
 {
     for (size_t i = 0; i < input->root_count; i++) {
         const nmf_ast_root_t *root = input->roots[i];
@@ -933,6 +977,10 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
              j++) {
             const nmf_ast_record_t *node = &root->as.script.records[j];
             if (node->data || node->item)
+                continue;
+            /* The compact projection verifies a native Nop against its GUID,
+             * version and port lanes. Imported nodes use the instance probe. */
+            if (compact && node->type.count == 1 && names(node->type.segments[0], "Nop"))
                 continue;
             bool found = false;
             for (size_t k = 0; !found && instances && k < instances->block_count; k++) {
@@ -989,14 +1037,26 @@ static nmo_status_t missing_operation(const nmf_ast_t *input, const nmf_instance
     }
     return NMO_OK;
 }
+static bool compact_source(const nmf_ast_t *input)
+{
+    for (size_t i = 0; i < input->root_count; ++i) {
+        const nmf_ast_root_t *root = input->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.record_count &&
+            names(root->as.script.records[0].object, "self"))
+            return false;
+    }
+    return true;
+}
+
 nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
                                const nmf_ast_t *input, const nmf_instances_t *instances,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
-    NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
+    const bool compact = compact_source(input);
+    NMO_RETURN_IF_ERROR(missing_instance(input, instances, compact, report));
     NMO_RETURN_IF_ERROR(missing_operation(input, instances, report));
     nmf_ast_t *expected = NULL;
-    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, &expected, report));
+    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, compact, &expected, report));
     nmo_object_repository_t *repo =
         nmo_document_get_repository(nmo_workspace_get_document(workspace));
     comparison_t c = {0};

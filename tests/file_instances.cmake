@@ -134,6 +134,92 @@ run_cli(0 "${lib}" compile "${SCRATCH}/demo.back.nmf" "${SCRATCH}/demo.nms"
     -o "${SCRATCH}/demo.again.nms")
 run_cli(0 "${lib}" compare "${SCRATCH}/demo.nms" "${SCRATCH}/demo.again.nms")
 
+# The anchored simple pulse graph uses the original names and the same
+# declaration and connection syntax as a new script.
+file(READ "${SCRATCH}/demo.back.nmf" demo_export)
+file(SHA256 "${SCRATCH}/demo.nms" demo_sha)
+file(SHA256 "${SCRATCH}/demo.again.nms" demo_again_sha)
+set(demo_expected "import gates as gates;\n@[file_id: 1, base_sha256: \"${demo_sha}\"]\n")
+string(APPEND demo_expected [=[
+script Demo on none {
+    in Start;
+    in Stop;
+    in Go;
+    out Finished;
+    out Missed;
+    node a: gates.Gate;
+    node b: gates.Gate;
+    link Start -> a.in[0];
+    link Stop -> a.in[1];
+    link Go -> a.in[2];
+    link a.out[0] -> b.in[2];
+    link Start -> b.in[0];
+    link Stop -> b.in[1];
+    link b.out[0] -> Finished;
+    link a.out[1] -> Missed;
+}
+
+]=])
+if(NOT demo_export STREQUAL demo_expected OR NOT demo_again_sha STREQUAL demo_sha)
+    message(FATAL_ERROR "Expected a compact anchored graph and an exact roundtrip:\n${demo_export}")
+endif()
+run_cli(0 "${lib}" decompile "${SCRATCH}/demo.again.nms" --import gates -o "${SCRATCH}/demo-again.nmf")
+file(READ "${SCRATCH}/demo-again.nmf" demo_again_export)
+if(NOT demo_again_export STREQUAL demo_export)
+    message(FATAL_ERROR "The compact export changed after a roundtrip")
+endif()
+
+function(refuse_pulse_change name old new)
+    string(REPLACE "${old}" "${new}" changed "${demo_export}")
+    if(changed STREQUAL demo_export)
+        message(FATAL_ERROR "The ${name} assertion was not changed")
+    endif()
+    file(WRITE "${SCRATCH}/pulse-${name}.nmf" "${changed}")
+    run_cli(2 "${lib}" check "${SCRATCH}/pulse-${name}.nmf" "${SCRATCH}/demo.nms")
+    if(NOT cli_error MATCHES "E_FLOW_PRECONDITION")
+        message(FATAL_ERROR "Expected ${name} to fail the base assertions: ${cli_error}")
+    endif()
+    run_cli(2 "${lib}" compile "${SCRATCH}/pulse-${name}.nmf" "${SCRATCH}/demo.nms"
+        -o "${SCRATCH}/demo.again.nms")
+    file(SHA256 "${SCRATCH}/demo.again.nms" after)
+    if(NOT after STREQUAL demo_sha)
+        message(FATAL_ERROR "A failed ${name} assertion overwrote the output")
+    endif()
+endfunction()
+refuse_pulse_change(wrong-name "script Demo" "script Renamed")
+refuse_pulse_change(wrong-base "${demo_sha}" "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+refuse_pulse_change(missing-port "    in Go;\n" "")
+refuse_pulse_change(rewired "link Start -> a.in[0];" "link Start -> a.in[1];")
+refuse_pulse_change(missing-edge "    link a.out[1] -> Missed;\n" "")
+refuse_pulse_change(duplicate-edge "link a.out[1] -> Missed;"
+    "link a.out[1] -> Missed;\n    link a.out[1] -> Missed;")
+refuse_pulse_change(reordered "link Start -> a.in[0];\n    link Stop -> a.in[1];"
+    "link Stop -> a.in[1];\n    link Start -> a.in[0];")
+
+# The native Nop needs no library. Quoted names also work in selectors.
+set(native_pulse [=[
+script "Pulse Test" on none {
+    in "Start Here";
+    out Done;
+    node "Pass-Through": Nop;
+    link "Start Here" -> "Pass-Through".in[0];
+    link "Pass-Through".out[0] -> Done;
+}
+]=])
+file(WRITE "${SCRATCH}/native-pulse.nmf" "${native_pulse}")
+run_cli(0 "${lib}" compile --new "${SCRATCH}/native-pulse.nmf" -o "${SCRATCH}/native-pulse.nms")
+run_cli(0 "${lib}" decompile "${SCRATCH}/native-pulse.nms" -o "${SCRATCH}/native-pulse.back.nmf")
+file(READ "${SCRATCH}/native-pulse.back.nmf" native_export)
+file(SHA256 "${SCRATCH}/native-pulse.nms" native_sha)
+set(native_expected "@[file_id: 1, base_sha256: \"${native_sha}\"]\n${native_pulse}\n")
+if(NOT native_export STREQUAL native_expected)
+    message(FATAL_ERROR "Expected the anchored native pulse graph:\n${native_export}")
+endif()
+run_cli(0 "${lib}" check "${SCRATCH}/native-pulse.back.nmf" "${SCRATCH}/native-pulse.nms")
+run_cli(0 "${lib}" compile "${SCRATCH}/native-pulse.back.nmf" "${SCRATCH}/native-pulse.nms"
+    -o "${SCRATCH}/native-pulse.again.nms")
+run_cli(0 "${lib}" compare "${SCRATCH}/native-pulse.nms" "${SCRATCH}/native-pulse.again.nms")
+
 # An instance inside another is written by the outer one's node; alone, the
 # inner block is found where it is.
 run_cli(0 "${lib}" decompile "${SCRATCH}/nest.nms" --import pairs --import gates

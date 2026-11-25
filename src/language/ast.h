@@ -475,14 +475,13 @@ typedef struct nmf_ast_parameter {
  * record its object's file id would have; or a connection that says what an
  * input of such an operation reads. */
 typedef struct nmf_ast_record {
-    /* raw: self, behavior, io, parameter, operation or link; else node,
-     * operation or anonymous link */
+    /* raw: self, behavior, io, parameter, operation or link.
+     * Structured assertions: in, out, node, operation and anonymous link. */
     nmf_ast_name_t object;
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */
     nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
-    /* An operation's or a connection's, written as in a graph; NULL for
-     * the others. */
+    /* A port, operation or connection written as in a graph. */
     nmf_ast_item_t *item;
 } nmf_ast_record_t;
 

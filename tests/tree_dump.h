@@ -581,7 +581,8 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             const nmf_ast_record_t *record = &r->as.script.records[i];
             json_t *entry = object(t);
             put_name(t, entry, "kind", record->object);
-            put_name(t, entry, "symbol", record->symbol);
+            if (record->symbol.text.data)
+                put_name(t, entry, "symbol", record->symbol);
             if (record->item)
                 put(t, entry, "item", item(t, record->item));
             else if (record->data)

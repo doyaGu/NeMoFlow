@@ -112,6 +112,7 @@ add_library(nmf_workflow STATIC
     src/app/file_workflow.c
     src/artifacts/publication.c
     src/artifacts/manifest.c
+    src/decompile/pulse.c
     src/regions/anchors.c
     src/regions/control.c
     src/regions/control_model.c

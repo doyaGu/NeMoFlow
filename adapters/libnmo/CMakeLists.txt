@@ -8,6 +8,7 @@ add_library(nmf_libnmo STATIC
     structure.c
     host.c
     export.c
+    pulse_snapshot.c
     instances.c
     operations.c
     oracle.c

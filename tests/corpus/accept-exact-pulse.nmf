@@ -1,4 +1,8 @@
 @[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
 script S on none {
- in A;
+    in A;
+    out B;
+    node relay: Nop;
+    link A -> relay.in[0];
+    link relay.out[0] -> B;
 }

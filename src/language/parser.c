@@ -1781,7 +1781,8 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
  * nodes that stand for instances of blocks with identity,
  * `node name: Alias.Block;`, operations that stand for parameter operations,
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
- * read, `link o_5 -> o_7.pin[0];`. */
+ * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
+ * their interface and control links with ordinary items. */
 static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1792,24 +1793,37 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         return false;
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
-        if (at_word(p, "operation") || at_word(p, "link")) {
+        bool pulse = at_word(p, "in") || at_word(p, "out");
+        if (pulse || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
-            record.object = word_name(p);
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
                 return false;
             size_t begin = p->lex.span.begin;
-            if (operation) {
-                operation_item(p, record.item);
-                need(p, ';');
-                record.symbol = record.item->as.operation.name;
-            } else
-                connection(p, record.item);
+            if (pulse) {
+                bool input = at_word(p, "in");
+                record.object.text = nmf_arena_text(p->arena, token_text(p), token_size(p));
+                if (!record.object.text.data) {
+                    out_of_memory(p);
+                    return false;
+                }
+                if (!slot(p, record.item, input ? NMF_PORT_IN : NMF_PORT_OUT, true, false))
+                    return false;
+                record.symbol = record.item->as.port.name;
+            } else {
+                record.object = word_name(p);
+                if (operation) {
+                    operation_item(p, record.item);
+                    need(p, ';');
+                    record.symbol = record.item->as.operation.name;
+                } else
+                    connection(p, record.item);
+            }
             record.item->span = span_from(p, begin);
             record.item->origin = p->source;
             if (p->failed)
                 return false;
-            for (size_t i = 0; operation && i < list.count; i++)
+            for (size_t i = 0; (operation || pulse) && i < list.count; i++)
                 if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
                     fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
             PUSH(p, list, record);
