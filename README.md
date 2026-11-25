@@ -1,11 +1,21 @@
 # NeMoFlow
 
-NeMoFlow is a statically typed language and toolchain for programming and editing
-Virtools behavior graphs. A `.nmf` file can combine native connections, reusable
-blocks, pure source operations, pulse handlers, and timed state machines. The
-file adapter can build a standalone `.nms` script, export an existing graph for
-exact structural checking, or edit a managed region in an existing `.cmo` or
-`.nmo` file.
+**Object Graph & Behavior Language**
+
+NeMoFlow is a statically typed, compositional language for describing,
+synthesizing, analyzing, and transforming object graphs and their behavior.
+Virtools is its first target.
+
+The current toolchain focuses on Virtools behavior graphs. A `.nmf` file can
+combine native connections, reusable blocks, pure source operations, pulse
+handlers, and timed state machines. The file adapter can build a standalone
+`.nms` script, export an existing graph for exact structural checking, or edit
+a managed region in an existing `.cmo` or `.nmo` file.
+
+The object model design extends this scope to native objects, shared resources,
+scene membership, and document records. General `object` and `extern class`
+declarations are proposed. Today, behavior definitions use `block` and
+`extern block`. The proposed names are `behavior` and `extern behavior`.
 
 ## Try NeMoFlow
 
