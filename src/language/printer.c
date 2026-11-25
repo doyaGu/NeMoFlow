@@ -631,10 +631,29 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth)
         nmf_literal_write_string(b->text, v->as.remove.text);
         break;
     case NMF_ITEM_CONNECT:
+        if (v->as.connect.file_id)
+            nmf_printf(b->text, "@[file_id: %u] ", v->as.connect.file_id);
         text(b, "link ");
+        if (v->as.connect.file_id) {
+            name(b, v->as.connect.name);
+            text(b, " = ");
+        }
         expression(b, v->as.connect.from);
         text(b, " -> ");
         expression(b, v->as.connect.to);
+        if (v->as.connect.delays) {
+            const nmf_ast_value_t *delays = v->as.connect.delays;
+            text(b, " { ");
+            for (size_t i = 0; i < delays->as.record.count; ++i) {
+                const nmf_ast_field_t *field = &delays->as.record.fields[i];
+                if (i)
+                    text(b, ", ");
+                nmf_append(b->text, field->key.data, field->key.size);
+                text(b, ": ");
+                value(b, field->value, depth + 1);
+            }
+            text(b, " }");
+        }
         break;
     case NMF_ITEM_PORT:
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]

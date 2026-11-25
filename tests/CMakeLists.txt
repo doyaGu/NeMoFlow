@@ -262,6 +262,16 @@ if(TARGET nmf_cli)
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-instances"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_instances.cmake")
+    add_executable(make_nmf_pulse_links pulse_link_fixture.c)
+    target_link_libraries(make_nmf_pulse_links PRIVATE nmo::edit)
+    target_compile_features(make_nmf_pulse_links PRIVATE c_std_17)
+    add_test(NAME nmf_file_pulse_links
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_pulse_links>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-links"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_links.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

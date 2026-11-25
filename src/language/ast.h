@@ -386,6 +386,10 @@ struct nmf_ast_item {
         } graph; /* GRAPH and STATE. */
         struct {
             nmf_ast_expr_t *from, *to;
+            /* Only a named control link in an anchored script has these. */
+            nmf_ast_name_t name;
+            uint32_t file_id;
+            nmf_ast_value_t *delays;
         } connect;
         struct {
             nmf_ast_name_t name;
@@ -472,11 +476,11 @@ typedef struct nmf_ast_parameter {
  * stands for every object of an inline instance of a block with identity
  * (§3.10.14 B4), named by its graph's name; an operation that stands for a
  * parameter operation and its three parameters (§3.10.18), named by the
- * record its object's file id would have; or a connection that says what an
- * input of such an operation reads. */
+ * record its object's file id would have; or a connection asserting a
+ * control edge or an operation's parameter source. */
 typedef struct nmf_ast_record {
     /* raw: self, behavior, io, parameter, operation or link.
-     * Structured assertions: in, out, node, operation and anonymous link. */
+     * Structured assertions: in, out, node, operation and link. */
     nmf_ast_name_t object;
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */

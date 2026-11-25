@@ -19,27 +19,50 @@ static nmf_status_t project(const nmf_pulse_snapshot_t *snapshot)
     return result;
 }
 
+static bool anchored(const nmf_ast_record_t *record, uint32_t file_id, const char *name,
+                     int16_t current, int16_t initial)
+{
+    const nmf_ast_item_t *link = record->item;
+    if (!link || link->kind != NMF_ITEM_CONNECT || link->as.connect.file_id != file_id ||
+        !nmf_text_is(record->symbol.text, name))
+        return false;
+    const nmf_ast_value_t *delays = link->as.connect.delays;
+    nmf_ast_value_t expected_current = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = (uint16_t)current};
+    nmf_ast_value_t expected_initial = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = (uint16_t)initial};
+    if (current < 0)
+        expected_current = (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = current};
+    if (initial < 0)
+        expected_initial = (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = initial};
+    return nmf_ast_value_equal(nmf_ast_record_field(delays, "current_delay"), &expected_current) &&
+           nmf_ast_value_equal(nmf_ast_record_field(delays, "initial_delay"), &expected_initial);
+}
+
 int main(void)
 {
-    const nmf_anchor_object_t start = {.identity = 101, .file_id = 2, .name = "Start", .selectable = true};
+    const nmf_anchor_object_t start = {.identity = 101, .file_id = 2, .name = "edge_5", .selectable = true};
     nmf_anchor_object_t done = {.identity = 102, .file_id = 3, .name = "Done", .selectable = true};
     nmf_anchor_edge_t edges[] = {
-        {.identity = 103, .file_id = 4, .source = 101, .target = 102},
         {.identity = 104, .file_id = 5, .source = 101, .target = 102},
+        {.identity = 103, .file_id = 4, .source = 101, .target = 102,
+         .current_delay = INT16_MIN, .initial_delay = INT16_MAX},
     };
     nmf_pulse_snapshot_t snapshot = {
         .name = "Relay", .inputs = {&start, 1}, .outputs = {&done, 1}, .edges = {edges, 1},
     };
     CHECK(project(&snapshot) == NMF_OK);
     snapshot.edges.count = 2;
-    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    nmf_arena_t arena = {0};
+    nmf_ast_root_t root = {0};
+    CHECK(nmf_decompile_pulse(&snapshot, &arena, &root) == NMF_OK);
+    CHECK(root.as.script.record_count == 4);
+    CHECK(anchored(&root.as.script.records[2], 5, "edge_5_1", 0, 0));
+    CHECK(anchored(&root.as.script.records[3], 4, "edge_4", INT16_MIN, INT16_MAX));
+    nmf_arena_release(&arena);
+
     snapshot.edges.count = 1;
-    edges[0].initial_delay = 3;
+    edges[0].file_id = 0;
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
-    edges[0].initial_delay = 0;
-    edges[0].current_delay = 1;
-    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
-    edges[0].current_delay = 0;
+    edges[0].file_id = 5;
     edges[0].target = start.identity;
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
     edges[0].target = done.identity;

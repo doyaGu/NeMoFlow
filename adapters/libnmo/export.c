@@ -841,8 +841,10 @@ static bool same_item(const nmf_ast_item_t *a, const nmf_ast_item_t *b)
     if (a->kind != b->kind)
         return false;
     if (a->kind == NMF_ITEM_CONNECT)
-        return nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
-               nmf_ast_expr_equal(a->as.connect.to, b->as.connect.to);
+        return a->as.connect.file_id == b->as.connect.file_id &&
+               nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
+               nmf_ast_expr_equal(a->as.connect.to, b->as.connect.to) &&
+               nmf_ast_value_equal(a->as.connect.delays, b->as.connect.delays);
     if (a->kind == NMF_ITEM_PORT)
         return a->as.port.pulse && b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
                same_name(a->as.port.name, b->as.port.name);

@@ -2,6 +2,7 @@
 #include "../language/literal.h"
 #include "../model/set.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 typedef struct endpoint {
@@ -138,22 +139,77 @@ static const endpoint_t *find_endpoint(const nmf_set_t *ports, uint32_t identity
     return nmf_set_find(ports, nmf_hash_u32(identity), &key);
 }
 
-static nmf_status_t links(nmf_arena_t *arena, const nmf_set_t *ports, nmf_anchor_edges_t edges,
-                          nmf_ast_record_t *records)
+/* Every member of a repeated endpoint pair needs its own file ID. The
+ * first edge of the pair must be marked even when its own delays are zero. */
+static nmf_status_t classify_edges(nmf_arena_t *scratch, nmf_anchor_edges_t edges, bool *named)
 {
-    nmf_set_t declared = {.arena = ports->arena, .same = same_edge};
+    nmf_set_t pairs = {.arena = scratch, .same = same_edge};
     for (size_t i = 0; i < edges.count; ++i) {
         const nmf_anchor_edge_t *edge = &edges.items[i];
-        if (!edge->identity || !edge->file_id || edge->initial_delay || edge->current_delay)
-            return NMF_UNSUPPORTED;
-        const endpoint_t *from = find_endpoint(ports, edge->source), *to = find_endpoint(ports, edge->target);
-        if (!from || !from->source || !to || to->source)
+        if (!edge->identity || !edge->file_id)
             return NMF_UNSUPPORTED;
         const uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_u32(edge->source),
                                                            &edge->target, sizeof(edge->target)));
-        const void *found = nmf_set_add(&declared, hash, edge);
-        if (found != edge)
-            return found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+        const nmf_anchor_edge_t *first = nmf_set_add(&pairs, hash, edge);
+        if (!first)
+            return NMF_OUT_OF_MEMORY;
+        named[i] = first != edge || edge->initial_delay || edge->current_delay;
+        if (first != edge)
+            named[first - edges.items] = true;
+    }
+    return NMF_OK;
+}
+
+static nmf_ast_value_t delay_value(int16_t ticks)
+{
+    if (ticks < 0)
+        return (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = ticks};
+    return (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = (uint16_t)ticks};
+}
+
+static nmf_status_t named_link(nmf_arena_t *arena, nmf_set_t *names,
+                               const nmf_anchor_edge_t *edge, nmf_ast_record_t *record)
+{
+    char name[48];
+    snprintf(name, sizeof(name), "edge_%u", edge->file_id);
+    nmf_text_t key = word(name).text;
+    for (size_t suffix = 1; nmf_set_find(names, nmf_hash_text(key), &key); ++suffix) {
+        snprintf(name, sizeof(name), "edge_%u_%zu", edge->file_id, suffix);
+        key = word(name).text;
+    }
+    nmf_status_t status = declare_name(arena, names, name, &record->symbol);
+    if (status != NMF_OK)
+        return status;
+
+    nmf_ast_value_t *values = nmf_arena_alloc(arena, 3 * sizeof(*values));
+    nmf_ast_field_t *fields = nmf_arena_alloc(arena, 2 * sizeof(*fields));
+    if (!values || !fields)
+        return NMF_OUT_OF_MEMORY;
+    values[0] = (nmf_ast_value_t){.kind = NMF_VALUE_RECORD, .as.record = {fields, 2}};
+    values[1] = delay_value(edge->current_delay);
+    values[2] = delay_value(edge->initial_delay);
+    fields[0] = (nmf_ast_field_t){word("current_delay").text, &values[1]};
+    fields[1] = (nmf_ast_field_t){word("initial_delay").text, &values[2]};
+    record->item->as.connect.name = record->symbol;
+    record->item->as.connect.file_id = edge->file_id;
+    record->item->as.connect.delays = values;
+    return NMF_OK;
+}
+
+static nmf_status_t links(nmf_arena_t *arena, nmf_set_t *names, const nmf_set_t *ports,
+                          nmf_anchor_edges_t edges, nmf_ast_record_t *records)
+{
+    bool *named = nmf_arena_alloc(ports->arena, edges.count * sizeof(*named));
+    if (!named)
+        return NMF_OUT_OF_MEMORY;
+    nmf_status_t status = classify_edges(ports->arena, edges, named);
+    if (status != NMF_OK)
+        return status;
+    for (size_t i = 0; i < edges.count; ++i) {
+        const nmf_anchor_edge_t *edge = &edges.items[i];
+        const endpoint_t *from = find_endpoint(ports, edge->source), *to = find_endpoint(ports, edge->target);
+        if (!from || !from->source || !to || to->source)
+            return NMF_UNSUPPORTED;
         nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
         if (!item)
             return NMF_OUT_OF_MEMORY;
@@ -163,6 +219,11 @@ static nmf_status_t links(nmf_arena_t *arena, const nmf_set_t *ports, nmf_anchor
         if (!item->as.connect.from || !item->as.connect.to)
             return NMF_OUT_OF_MEMORY;
         records[i] = (nmf_ast_record_t){.object = word("link"), .item = item};
+        if (named[i]) {
+            status = named_link(arena, names, edge, &records[i]);
+            if (status != NMF_OK)
+                return status;
+        }
     }
     return NMF_OK;
 }
@@ -214,7 +275,8 @@ nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *snapshot, nmf_arena
     if (status == NMF_OK)
         status = nodes(arena, &names, &ports, snapshot, records + inputs + outputs);
     if (status == NMF_OK)
-        status = links(arena, &ports, snapshot->edges, records + inputs + outputs + snapshot->node_count);
+        status = links(arena, &names, &ports, snapshot->edges,
+                       records + inputs + outputs + snapshot->node_count);
     nmf_arena_release(&scratch);
     if (status == NMF_OK) {
         root->name = name;

@@ -1213,18 +1213,48 @@ static nmf_ast_function_t function(parser_t *p)
     return f;
 }
 
-/* from -> to; after `link`. */
+static bool signed_link_delay(const nmf_ast_value_t *v)
+{
+    return v && ((v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT16_MIN) ||
+                 (v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT16_MAX));
+}
+
+/* from -> to; after `link`, with a name and two delays for a saved edge. */
 static void connection(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_CONNECT;
+    const bool anchored = item->as.connect.file_id != 0;
+    if (anchored && (!structural_name(p, &item->as.connect.name) || !need(p, '=')))
+        return;
     item->as.connect.from = selector(p, 0);
-    if (p->lex.kind == '=') {
+    if (!anchored && p->lex.kind == '=') {
         fail(p, "Named pulse links are not enabled; use 'link source -> target;'");
         return;
     }
     need(p, '-');
     need(p, '>');
     item->as.connect.to = selector(p, 0);
+    if (anchored && !p->failed) {
+        const size_t begin = p->lex.span.begin;
+        if (!need(p, '{'))
+            return;
+        nmf_ast_value_t *delays = record_value(p, 0, begin);
+        if (!delays)
+            return;
+        const nmf_ast_value_t *current = nmf_ast_record_field(delays, "current_delay");
+        const nmf_ast_value_t *initial = nmf_ast_record_field(delays, "initial_delay");
+        if (delays->as.record.count != 2 || !current || !initial) {
+            fail_at(p, delays->span, "A named link needs current_delay and initial_delay");
+            return;
+        }
+        const nmf_ast_value_t *invalid = !signed_link_delay(current) ? current
+                                       : !signed_link_delay(initial) ? initial : NULL;
+        if (invalid) {
+            fail_at(p, invalid->span, "A link delay must be a signed 16-bit integer");
+            return;
+        }
+        item->as.connect.delays = delays;
+    }
     need(p, ';');
 }
 
@@ -1777,12 +1807,33 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     root->as.block.parameter_count = list.count;
 }
 
+static bool link_anchor(parser_t *p, nmf_ast_item_t *item)
+{
+    advance(p); /* @ */
+    if (!need(p, '[') || !need_word(p, "file_id") || !need(p, ':'))
+        return false;
+    uint64_t file_id = 0;
+    const nmf_span_t span = p->lex.span;
+    if (!integer(p, &file_id) || !need(p, ']'))
+        return false;
+    if (!file_id) {
+        fail_at(p, span, "A named link needs a positive file_id");
+        return false;
+    }
+    if (!at_word(p, "link")) {
+        fail_found(p, "Expected a named link after the file_id anchor but found %s");
+        return false;
+    }
+    item->as.connect.file_id = (uint32_t)file_id;
+    return true;
+}
+
 /* The items of an anchored script: raw records, `raw kind symbol = { ... };`,
  * nodes that stand for instances of blocks with identity,
  * `node name: Alias.Block;`, operations that stand for parameter operations,
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
  * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
- * their interface and control links with ordinary items. */
+ * their interface and control links with ordinary items or named links. */
 static bool records(parser_t *p, nmf_ast_root_t *root)
 {
     struct {
@@ -1794,7 +1845,8 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
         bool pulse = at_word(p, "in") || at_word(p, "out");
-        if (pulse || at_word(p, "operation") || at_word(p, "link")) {
+        bool anchored_link = p->lex.kind == '@';
+        if (pulse || anchored_link || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
@@ -1811,19 +1863,23 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
                     return false;
                 record.symbol = record.item->as.port.name;
             } else {
+                if (anchored_link && !link_anchor(p, record.item))
+                    return false;
                 record.object = word_name(p);
                 if (operation) {
                     operation_item(p, record.item);
                     need(p, ';');
                     record.symbol = record.item->as.operation.name;
-                } else
+                } else {
                     connection(p, record.item);
+                    record.symbol = record.item->as.connect.name;
+                }
             }
             record.item->span = span_from(p, begin);
             record.item->origin = p->source;
             if (p->failed)
                 return false;
-            for (size_t i = 0; (operation || pulse) && i < list.count; i++)
+            for (size_t i = 0; record.symbol.text.data && i < list.count; i++)
                 if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
                     fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
             PUSH(p, list, record);

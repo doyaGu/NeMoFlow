@@ -472,6 +472,11 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     case NMF_ITEM_CONNECT:
         put(t, o, "from", expression(t, v->as.connect.from));
         put(t, o, "to", expression(t, v->as.connect.to));
+        if (v->as.connect.file_id) {
+            put_name(t, o, "name", v->as.connect.name);
+            put(t, o, "file_id", checked(t, yyjson_mut_uint(t->doc, v->as.connect.file_id)));
+            put(t, o, "delays", value(t, v->as.connect.delays));
+        }
         put_kind(t, o, "connect");
         break;
     case NMF_ITEM_NODE:
