@@ -176,7 +176,7 @@ static int named_role(declaring_t *c, int parent, const char *tag, const char *n
     if (native_kind(s->roles[parent].kind) && (kind == NMF_ROLE_IN || kind == NMF_ROLE_OUT))
         nmf_printf(&b, "%s/%s[%zu]", s->roles[parent].key, tag, slots(s, parent, kind));
     else
-        nmf_printf(&b, "%s/%s:%zu:%s", s->roles[parent].key, tag, strlen(name), name);
+        nmf_named_role_key(&b, s->roles[parent].key, tag, name);
     return keyed(c, &b, kind, name, parent, -1, -1);
 }
 
@@ -399,8 +399,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
         nmf_printf(&key, "%s/%s[%zu]/%08x-%08x", s->roles[owner].key, tag, slots(s, owner, kind),
                    type.d1, type.d2);
     else
-        nmf_printf(&key, "%s/%s:%zu:%s/%08x-%08x", s->roles[owner].key, tag, strlen(name), name,
-                   type.d1, type.d2);
+        nmf_typed_role_key(&key, s->roles[owner].key, tag, name, type);
     int at = keyed(c, &key, kind, name, owner, -1, -1);
     if (at < 0)
         return c->role_status;

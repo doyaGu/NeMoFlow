@@ -13,10 +13,24 @@ typedef struct nmf_pulse_node_snapshot {
     const nmf_pulse_graph_snapshot_t *graph; /* Nested graph, otherwise a leaf. */
 } nmf_pulse_node_snapshot_t;
 
+typedef struct nmf_data_slot_snapshot {
+    nmf_anchor_object_t object;
+    nmf_guid_t type;
+    const void *bytes; /* NULL for an unconnected pin with no default. */
+    size_t size;
+    size_t local_index; /* Saved ordinal of a local or of a pin's default holder. */
+} nmf_data_slot_snapshot_t;
+
+typedef struct nmf_data_slots_snapshot {
+    const nmf_data_slot_snapshot_t *items;
+    size_t count;
+} nmf_data_slots_snapshot_t;
+
 /* Direct child and edge lanes are in their native order. The adapter has
  * accounted for every exported object, including verified instance members. */
 struct nmf_pulse_graph_snapshot {
     nmf_anchor_objects_t inputs, outputs;
+    nmf_data_slots_snapshot_t data[NMF_PORT_LOCAL + 1];
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;
     nmf_anchor_edges_t edges;

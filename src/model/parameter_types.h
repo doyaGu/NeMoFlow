@@ -3,6 +3,8 @@
 
 #include "common.h"
 
+enum { NMF_PLAIN_VALUE_LIMIT = 4096 };
+
 /* Parameter types of the Virtools SDK by guid, and the managers that save
  * values of some of them: the SDK's own values, the same for every host. */
 

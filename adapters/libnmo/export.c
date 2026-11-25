@@ -849,8 +849,10 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
                nmf_ast_expr_equal(a->as.connect.to, b->as.connect.to) &&
                nmf_ast_value_equal(a->as.connect.delays, b->as.connect.delays);
     if (a->kind == NMF_ITEM_PORT)
-        return a->as.port.pulse && b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
-               same_name(a->as.port.name, b->as.port.name);
+        return a->as.port.pulse == b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
+               same_name(a->as.port.name, b->as.port.name) &&
+               same_type_ref(a->as.port.type, b->as.port.type) &&
+               nmf_ast_expr_equal(a->as.port.value, b->as.port.value);
     const nmf_ast_function_t *f = &a->as.operation.function, *g = &b->as.operation.function;
     bool same = a->kind == NMF_ITEM_OPERATION && same_name(a->as.operation.name, b->as.operation.name) &&
                 same_type_ref(a->as.operation.operation, b->as.operation.operation) &&

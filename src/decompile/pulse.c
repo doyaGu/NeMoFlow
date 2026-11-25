@@ -1,7 +1,9 @@
 #include "pulse.h"
 #include "../language/literal.h"
+#include "../model/parameter_types.h"
 #include "../model/set.h"
 
+#include <math.h>
 #include <stdio.h>
 
 typedef struct endpoint {
@@ -52,6 +54,10 @@ static bool reserve_names(name_scope_t *scope, const nmf_pulse_graph_snapshot_t 
     for (size_t lane = 0; lane < sizeof(lanes) / sizeof(*lanes); ++lane)
         for (size_t i = 0; i < lanes[lane].count; ++i)
             if (!reserve_name(scope, lanes[lane].items[i].name))
+                return false;
+    for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
+        for (size_t i = 0; i < snapshot->data[lane].count; ++i)
+            if (!reserve_name(scope, snapshot->data[lane].items[i].object.name))
                 return false;
     for (size_t i = 0; i < snapshot->node_count; ++i)
         if (!reserve_name(scope, snapshot->nodes[i].object.name))
@@ -160,6 +166,144 @@ static nmf_status_t graph_ports(nmf_arena_t *arena, name_scope_t *names, nmf_set
         const void *found = nmf_set_add(ports, nmf_hash_u32(port->identity), endpoint);
         if (found != endpoint)
             return found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
+    }
+    return NMF_OK;
+}
+
+static nmf_ast_expr_t *value_expr(nmf_arena_t *arena, nmf_ast_value_t value)
+{
+    nmf_ast_value_t *literal = nmf_arena_alloc(arena, sizeof(*literal));
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    if (!literal || !expr)
+        return NULL;
+    *literal = value;
+    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = literal};
+    return expr;
+}
+
+static nmf_status_t vector_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_t *slot,
+                                  nmf_ast_expr_t **out)
+{
+    float parts[3];
+    if (slot->size != sizeof(parts))
+        return NMF_UNSUPPORTED;
+    memcpy(parts, slot->bytes, sizeof(parts));
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    nmf_ast_postfix_t *call = nmf_arena_alloc(arena, sizeof(*call));
+    nmf_ast_argument_t *args = nmf_arena_alloc(arena, 3 * sizeof(*args));
+    if (!expr || !call || !args)
+        return NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < 3; ++i) {
+        if (!isfinite(parts[i]))
+            return NMF_UNSUPPORTED;
+        args[i].value = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = parts[i]});
+        if (!args[i].value)
+            return NMF_OUT_OF_MEMORY;
+    }
+    *call = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {.items = args, .count = 3}};
+    expr->kind = NMF_EXPR_PATH;
+    expr->as.path.name = word("vec3");
+    expr->as.path.postfix = call;
+    expr->as.path.count = 1;
+    *out = expr;
+    return NMF_OK;
+}
+
+/* Decode the exact saved buffer, using only source literals that preserve it. */
+static nmf_status_t slot_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_t *slot,
+                                nmf_ast_expr_t **out)
+{
+    const nmf_guid_t type = slot->type;
+    if (nmf_guid_equal(type, NMF_GUID_VECTOR))
+        return vector_value(arena, slot, out);
+    nmf_ast_value_t value = {0};
+    if (nmf_guid_equal(type, NMF_GUID_STRING)) {
+        if (!slot->size || slot->size > NMF_PLAIN_VALUE_LIMIT)
+            return NMF_UNSUPPORTED;
+        const char *bytes = slot->bytes;
+        const size_t size = slot->size - 1;
+        if (bytes[size] || memchr(bytes, 0, size) || !nmf_literal_valid_utf8((nmf_text_t){bytes, size}))
+            return NMF_UNSUPPORTED;
+        value.kind = NMF_VALUE_STRING;
+        value.as.text = nmf_arena_text(arena, bytes, size);
+        if (!value.as.text.data)
+            return NMF_OUT_OF_MEMORY;
+    } else {
+        if (slot->size != 4)
+            return NMF_UNSUPPORTED;
+        if (nmf_guid_equal(type, NMF_GUID_INT)) {
+            int32_t number;
+            memcpy(&number, slot->bytes, sizeof(number));
+            if (number < 0)
+                value = (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = number};
+            else
+                value = (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = (uint32_t)number};
+        } else if (nmf_guid_equal(type, NMF_GUID_BOOL)) {
+            uint32_t number;
+            memcpy(&number, slot->bytes, sizeof(number));
+            if (number > 1)
+                return NMF_UNSUPPORTED;
+            value = (nmf_ast_value_t){.kind = NMF_VALUE_BOOL, .as.boolean = number != 0};
+        } else {
+            float number;
+            memcpy(&number, slot->bytes, sizeof(number));
+            if (!isfinite(number))
+                return NMF_UNSUPPORTED;
+            value = (nmf_ast_value_t){.kind = nmf_guid_equal(type, NMF_GUID_TIME) ? NMF_VALUE_TIME
+                                                                               : NMF_VALUE_REAL,
+                                      .as.real = number};
+        }
+    }
+    *out = value_expr(arena, value);
+    return *out ? NMF_OK : NMF_OUT_OF_MEMORY;
+}
+
+static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf_data_slot_snapshot_t *slot,
+                               nmf_port_kind_t lane, nmf_ast_record_t *record)
+{
+    static const char *const kinds[] = {"pin", "pout", "local"};
+    const nmf_word_t *type = nmf_word_of_guid(slot->type);
+    if (!slot->object.file_id || !type || (!slot->bytes && (slot->size || lane != NMF_PORT_IN)))
+        return NMF_UNSUPPORTED;
+    nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+    if (!item)
+        return NMF_OUT_OF_MEMORY;
+    const char *kind = kinds[lane];
+    nmf_status_t status = saved_name(arena, names, kind, slot->object.file_id, slot->object.name,
+                                     &record->symbol, &record->raw_name);
+    if (status != NMF_OK)
+        return status;
+    record->file_id = record->raw_name ? slot->object.file_id : 0;
+    record->object = word(kind);
+    record->item = item;
+    item->kind = NMF_ITEM_PORT;
+    item->as.port.lane = lane;
+    item->as.port.name = record->symbol;
+    item->as.port.type.name = word(type->word);
+    return slot->bytes ? slot_value(arena, slot, &item->as.port.value) : NMF_OK;
+}
+
+static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
+                                const nmf_pulse_graph_snapshot_t *graph, nmf_ast_record_t *record)
+{
+    const nmf_data_slots_snapshot_t locals = graph->data[NMF_PORT_LOCAL];
+    size_t local = 0;
+    for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane) {
+        const nmf_data_slots_snapshot_t slots = graph->data[lane];
+        for (size_t i = lane == NMF_PORT_LOCAL ? local : 0; i < slots.count; ++i) {
+            const nmf_data_slot_snapshot_t *slot = &slots.items[i];
+            /* A pin declaration with a default also occupies a local slot.
+             * Emit the locals that preceded that holder before the pin. */
+            while (lane == NMF_PORT_IN && slot->bytes && local < locals.count &&
+                   locals.items[local].local_index < slot->local_index) {
+                nmf_status_t status = data_slot(arena, names, &locals.items[local++], NMF_PORT_LOCAL, record++);
+                if (status != NMF_OK)
+                    return status;
+            }
+            nmf_status_t status = data_slot(arena, names, slot, lane, record++);
+            if (status != NMF_OK)
+                return status;
+        }
     }
     return NMF_OK;
 }
@@ -345,7 +489,10 @@ static nmf_status_t graph_records(nmf_arena_t *arena, const nmf_pulse_graph_snap
     if (depth > NMF_GRAPH_DEPTH_MAX)
         return NMF_UNSUPPORTED;
     const size_t inputs = graph->inputs.count, outputs = graph->outputs.count;
-    const size_t count = inputs + outputs + graph->node_count + graph->edges.count;
+    const size_t slots = graph->data[NMF_PORT_IN].count + graph->data[NMF_PORT_OUT].count +
+                         graph->data[NMF_PORT_LOCAL].count;
+    const size_t children_at = inputs + outputs + slots;
+    const size_t count = children_at + graph->node_count + graph->edges.count;
     nmf_ast_record_t *records = nmf_arena_alloc(arena, count * sizeof(*records));
     if (!records)
         return NMF_OUT_OF_MEMORY;
@@ -361,10 +508,12 @@ static nmf_status_t graph_records(nmf_arena_t *arena, const nmf_pulse_graph_snap
     if (status == NMF_OK)
         status = graph_ports(arena, &names, &ports, graph->outputs, false, records + inputs);
     if (status == NMF_OK)
-        status = children(arena, &names, &ports, graph, depth, records + inputs + outputs);
+        status = data_slots(arena, &names, graph, records + inputs + outputs);
+    if (status == NMF_OK)
+        status = children(arena, &names, &ports, graph, depth, records + children_at);
     if (status == NMF_OK)
         status = links(arena, &names.occupied, &ports, graph->edges,
-                       records + inputs + outputs + graph->node_count);
+                       records + children_at + graph->node_count);
     nmf_arena_release(&scratch);
     if (status == NMF_OK) {
         *out = records;

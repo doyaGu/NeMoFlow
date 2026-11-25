@@ -2,7 +2,24 @@
 #define NMF_BUILD_ROLES_H
 
 #include "prototypes.h"
+#include "../model/common.h"
 #include "../model/diagnostic.h"
+
+#include <string.h>
+
+/* Graph and parameter keys also name the private local holding a pin default. */
+static inline void nmf_named_role_key(nmf_buffer_t *out, const char *owner, const char *kind,
+                                      const char *name)
+{
+    nmf_printf(out, "%s/%s:%zu:%s", owner, kind, strlen(name), name);
+}
+
+static inline void nmf_typed_role_key(nmf_buffer_t *out, const char *owner, const char *kind,
+                                      const char *name, nmf_guid_t type)
+{
+    nmf_named_role_key(out, owner, kind, name);
+    nmf_printf(out, "/%08x-%08x", type.d1, type.d2);
+}
 
 /* A role is one thing a structure consists of: a graph, a node, a port, a
  * parameter, a link. Roles are what declarations are turned into before

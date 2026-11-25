@@ -2,9 +2,12 @@
 script script_7 on none {
     @[file_id: 8, raw_name: "Shared"] in in_8;
     @[file_id: 9, raw_name: "Shared"] out out_9;
+    pin Optional: bool;
+    pout Signal: int = -2147483648;
     @[file_id: 13, raw_name: ""] graph graph_13 {
         in Start;
         out Done;
+        @[file_id: 14, raw_name: ""] local local_14: str = "";
         @[file_id: 12, raw_name: ""] node node_12: Nop;
         link Start -> node_12.in[0];
         @[file_id: 11] link edge_11 = node_12.out[0] -> Done { initial_delay: 32767, current_delay: /* saved */ -32768 };

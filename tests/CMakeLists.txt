@@ -287,6 +287,11 @@ if(TARGET nmf_cli)
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-graphs"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_graphs.cmake")
+    add_test(NAME nmf_file_data_slots
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-data-slots"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_data_slots.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

@@ -15,7 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { STORAGE_LIMIT = 1024 * 1024, PLAIN_LIMIT = 4096 };
+enum { STORAGE_LIMIT = 1024 * 1024, PLAIN_LIMIT = NMF_PLAIN_VALUE_LIMIT };
 
 static bool eq(const char *a, const char *b)
 {

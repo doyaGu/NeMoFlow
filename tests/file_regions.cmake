@@ -617,11 +617,13 @@ string(REPLACE "graph bridge" "graph \"routes[0].bridge\"" text "${text}")
 file(WRITE "${SCRATCH}/scoped.nmf" "${text}")
 managed(2 scoped.nmf base.nms no.nms MATCHES "A declared name cannot contain")
 
-# ---- A complete source edits one stored value -------------------------------
+# ---- A raw source edits one stored value -----------------------------------
+# The noncanonical bool keeps this fixture on the raw export path.
 file(WRITE "${SCRATCH}/valued.nmf" [=[
 script Valued on none {
     in Go; out Done;
     local Count: Integer = 1; local On: Boolean = true;
+    local Raw: bool = bytes"02000000";
     node relay: Nop { in In; out Out; }
     link Go -> relay.in[0]; link relay.out[0] -> Done;
 }

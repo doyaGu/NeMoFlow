@@ -1819,6 +1819,11 @@ static bool saved_name(parser_t *p, const nmf_ast_value_t *name)
     return false;
 }
 
+static bool anchored_slot(const parser_t *p, nmf_port_kind_t *lane, bool *pulse)
+{
+    return slot_kind(p, lane, pulse) && *lane <= NMF_PORT_LOCAL;
+}
+
 static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
 {
     advance(p); /* @ */
@@ -1843,8 +1848,10 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
         return false;
     }
     if (record->raw_name) {
-        if (!at_word(p, "in") && !at_word(p, "out") && !at_word(p, "node") && !at_word(p, "graph")) {
-            fail_found(p, "Expected in, out, node or graph after the raw_name assertion but found %s");
+        nmf_port_kind_t lane;
+        bool pulse;
+        if (!anchored_slot(p, &lane, &pulse) && !at_word(p, "node") && !at_word(p, "graph")) {
+            fail_found(p, "Expected an interface slot, local, node or graph after the raw_name assertion but found %s");
             return false;
         }
     } else if (!at_word(p, "link")) {
@@ -1878,21 +1885,22 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
         const size_t begin = p->lex.span.begin;
         if (p->lex.kind == '@' && !record_anchor(p, &record))
             return false;
-        bool pulse = at_word(p, "in") || at_word(p, "out");
+        nmf_port_kind_t lane;
+        bool pulse;
+        bool port = anchored_slot(p, &lane, &pulse);
         bool graph = at_word(p, "graph");
-        if (pulse || graph || at_word(p, "operation") || at_word(p, "link")) {
+        if (port || graph || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
                 return false;
-            if (pulse) {
-                bool input = at_word(p, "in");
+            if (port) {
                 record.object.text = nmf_arena_text(p->arena, token_text(p), token_size(p));
                 if (!record.object.text.data) {
                     out_of_memory(p);
                     return false;
                 }
-                if (!slot(p, record.item, input ? NMF_PORT_IN : NMF_PORT_OUT, true, false))
+                if (!slot(p, record.item, lane, pulse, false))
                     return false;
                 record.symbol = record.item->as.port.name;
             } else {
