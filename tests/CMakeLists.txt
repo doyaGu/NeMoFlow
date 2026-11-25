@@ -282,6 +282,11 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-names"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_names.cmake")
+    add_test(NAME nmf_file_pulse_graphs
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-graphs"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_graphs.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
@@ -305,9 +310,14 @@ if(TARGET nmf_cli)
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/library-generated"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/library_generated.cmake")
+    add_executable(find_nmf_fixture_ids fixture_ids.c)
+    target_link_libraries(find_nmf_fixture_ids PRIVATE nmo::edit)
+    target_compile_features(find_nmf_fixture_ids PRIVATE c_std_17)
     add_test(NAME nmf_file_regions
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE_IDS=$<TARGET_FILE:find_nmf_fixture_ids>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DLIBRARY=${NMF_LIBRARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-regions"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_regions.cmake")

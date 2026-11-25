@@ -19,7 +19,7 @@
 enum {
     VALUE_DEPTH = 256,     /* Nested arrays and records. */
     EXPRESSION_DEPTH = 64,
-    BLOCK_DEPTH = 32       /* Nested statements, and nested graph bodies. */
+    BLOCK_DEPTH = NMF_GRAPH_DEPTH_MAX /* Nested statements, and nested graph bodies. */
 };
 
 typedef struct parser {
@@ -1843,8 +1843,8 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
         return false;
     }
     if (record->raw_name) {
-        if (!at_word(p, "in") && !at_word(p, "out") && !at_word(p, "node")) {
-            fail_found(p, "Expected in, out or node after the raw_name assertion but found %s");
+        if (!at_word(p, "in") && !at_word(p, "out") && !at_word(p, "node") && !at_word(p, "graph")) {
+            fail_found(p, "Expected in, out, node or graph after the raw_name assertion but found %s");
             return false;
         }
     } else if (!at_word(p, "link")) {
@@ -1860,13 +1860,17 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
  * `node name: Alias.Block;`, operations that stand for parameter operations,
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
  * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
- * their interface and control links with ordinary items or named links. */
-static bool records(parser_t *p, nmf_ast_root_t *root)
+ * their interface, children and control links with ordinary items or named links. */
+static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t *count)
 {
     struct {
         nmf_ast_record_t *items;
         size_t count, capacity;
     } list = {0};
+    if (depth > BLOCK_DEPTH) {
+        fail(p, "Graph bodies are nested too deeply");
+        return false;
+    }
     if (!need(p, '{'))
         return false;
     while (!p->failed && p->lex.kind != '}') {
@@ -1875,7 +1879,8 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
         if (p->lex.kind == '@' && !record_anchor(p, &record))
             return false;
         bool pulse = at_word(p, "in") || at_word(p, "out");
-        if (pulse || at_word(p, "operation") || at_word(p, "link")) {
+        bool graph = at_word(p, "graph");
+        if (pulse || graph || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
@@ -1892,7 +1897,14 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
                 record.symbol = record.item->as.port.name;
             } else {
                 record.object = word_name(p);
-                if (operation) {
+                if (graph) {
+                    record.item->kind = NMF_ITEM_GRAPH;
+                    if (!structural_name(p, &record.symbol) ||
+                        !records(p, depth + 1, &record.item->as.graph.records,
+                                 &record.item->as.graph.record_count))
+                        return false;
+                    record.item->as.graph.name = record.symbol;
+                } else if (operation) {
                     operation_item(p, record.item);
                     need(p, ';');
                     record.symbol = record.item->as.operation.name;
@@ -1961,8 +1973,8 @@ static bool records(parser_t *p, nmf_ast_root_t *root)
             return false;
         PUSH(p, list, record);
     }
-    root->as.script.records = list.items;
-    root->as.script.record_count = list.count;
+    *out = list.items;
+    *count = list.count;
     return need(p, '}');
 }
 
@@ -2024,7 +2036,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     root->as.script.owner = file_id;
     if (anchored) {
         root->kind = NMF_ROOT_EXACT_SCRIPT;
-        return records(p, root);
+        return records(p, 0, &root->as.script.records, &root->as.script.record_count);
     }
     if (take(p, '=')) {
         bool present = false;

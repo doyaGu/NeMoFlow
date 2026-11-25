@@ -56,9 +56,13 @@ static nmo_status_t cover_ports(nmf_set_t *covered, nmf_anchor_objects_t ports)
     return NMO_OK;
 }
 
+static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo_object_t *object,
+                                  const nmf_instances_t *instances, nmf_set_t *covered,
+                                  unsigned depth, nmf_pulse_graph_snapshot_t *graph);
+
 static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor_object_t child,
                                   const nmf_instances_t *instances, nmf_set_t *covered,
-                                  nmf_pulse_node_snapshot_t *node)
+                                  unsigned depth, nmf_pulse_node_snapshot_t *node)
 {
     if (!child.selectable || !child.file_id)
         return NMO_ERR_NOT_SUPPORTED;
@@ -71,9 +75,15 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
         node->prototype = instance->block;
         for (size_t i = 0; i < instance->member_count; ++i)
             NMO_RETURN_IF_ERROR(cover(covered, instance->members[i]));
+    } else if (!(state->flags & CKBEHAVIOR_USEFUNCTION)) {
+        nmf_pulse_graph_snapshot_t *graph = nmf_arena_alloc(covered->arena, sizeof(*graph));
+        if (!graph)
+            return NMO_ERR_NOMEM;
+        node->graph = graph;
+        return capture_graph(repo, object, instances, covered, depth, graph);
     } else {
         const nmf_guid_t prototype = {state->block_guid.d1, state->block_guid.d2};
-        if (!(state->flags & CKBEHAVIOR_USEFUNCTION) || !pulse_only(state) ||
+        if (!pulse_only(state) ||
             !nmf_guid_equal(prototype, NMF_BLOCK_NOP) || state->block_version != NMF_BLOCK_NOP_VERSION ||
             state->sub_behaviors.count || state->sub_behavior_links.count ||
             state->inputs.count != 1 || state->outputs.count != 1)
@@ -91,26 +101,20 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
     return NMO_OK;
 }
 
-nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
-                                       const nmf_instances_t *instances, nmf_arena_t *arena,
-                                       nmf_pulse_snapshot_t *snapshot, size_t *covered_objects)
+static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo_object_t *object,
+                                  const nmf_instances_t *instances, nmf_set_t *covered,
+                                  unsigned depth, nmf_pulse_graph_snapshot_t *graph)
 {
-    const nmo_behavior_state_t *state = root->state;
-    if (!root->file_id || !state || (state->flags & CKBEHAVIOR_USEFUNCTION) ||
-        !pulse_only(state) || !state->sub_behavior_links.count)
+    const nmo_behavior_state_t *state = object->state;
+    if (depth > NMF_GRAPH_DEPTH_MAX || !state || (state->flags & CKBEHAVIOR_USEFUNCTION) ||
+        !pulse_only(state))
         return NMO_ERR_NOT_SUPPORTED;
-    snapshot->file_id = root->file_id;
-    if (root->name) {
-        snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
-        if (!snapshot->name)
-            return NMO_ERR_NOMEM;
-    }
-    nmf_set_t covered = {.arena = arena, .same = same_id};
-    NMO_RETURN_IF_ERROR(cover(&covered, root->file_id));
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, arena, &snapshot->inputs));
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, arena, &snapshot->outputs));
-    NMO_RETURN_IF_ERROR(cover_ports(&covered, snapshot->inputs));
-    NMO_RETURN_IF_ERROR(cover_ports(&covered, snapshot->outputs));
+    NMO_RETURN_IF_ERROR(cover(covered, object->file_id));
+    nmf_arena_t *arena = covered->arena;
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, arena, &graph->inputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, arena, &graph->outputs));
+    NMO_RETURN_IF_ERROR(cover_ports(covered, graph->inputs));
+    NMO_RETURN_IF_ERROR(cover_ports(covered, graph->outputs));
 
     nmf_anchor_objects_t children;
     NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_lane(repo, state, NMF_ANCHOR_CHILDREN, arena, &children));
@@ -119,12 +123,39 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
     if (!nodes)
         return NMO_ERR_NOMEM;
     for (size_t i = 0; i < children.count; ++i)
-        NMO_RETURN_IF_ERROR(capture_node(repo, children.items[i], instances, &covered, &nodes[i]));
-    snapshot->nodes = nodes;
-    snapshot->node_count = children.count;
-    NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_edges(repo, state, arena, &snapshot->edges));
-    for (size_t i = 0; i < snapshot->edges.count; ++i)
-        NMO_RETURN_IF_ERROR(cover(&covered, snapshot->edges.items[i].file_id));
+        NMO_RETURN_IF_ERROR(capture_node(repo, children.items[i], instances, covered, depth + 1, &nodes[i]));
+    graph->nodes = nodes;
+    graph->node_count = children.count;
+    NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_edges(repo, state, arena, &graph->edges));
+    for (size_t i = 0; i < graph->edges.count; ++i)
+        NMO_RETURN_IF_ERROR(cover(covered, graph->edges.items[i].file_id));
+    return NMO_OK;
+}
+
+nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
+                                       const nmf_instances_t *instances, nmf_arena_t *arena,
+                                       nmf_pulse_snapshot_t *snapshot, size_t *covered_objects)
+{
+    const nmo_behavior_state_t *state = root->state;
+    if (!state || (!state->sub_behavior_links.count && !state->sub_behaviors.count))
+        return NMO_ERR_NOT_SUPPORTED;
+    snapshot->file_id = root->file_id;
+    if (root->name) {
+        snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
+        if (!snapshot->name)
+            return NMO_ERR_NOMEM;
+    }
+    nmf_set_t covered = {.arena = arena, .same = same_id};
+    NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &covered, 0, &snapshot->graph));
+    /* A root without links can still describe a hierarchy. Keep the old
+     * raw spelling for roots with neither control links nor nested graphs. */
+    if (!snapshot->graph.edges.count) {
+        size_t i = 0;
+        while (i < snapshot->graph.node_count && !snapshot->graph.nodes[i].graph)
+            ++i;
+        if (i == snapshot->graph.node_count)
+            return NMO_ERR_NOT_SUPPORTED;
+    }
     *covered_objects = covered.count;
     return NMO_OK;
 }

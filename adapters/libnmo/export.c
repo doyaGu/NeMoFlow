@@ -830,11 +830,19 @@ static bool same_type_ref(nmf_ast_type_ref_t a, nmf_ast_type_ref_t b)
 {
     return same_name(a.qualifier, b.qualifier) && same_name(a.name, b.name);
 }
+
+static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size_t expected_count,
+                         const nmf_ast_record_t *actual, size_t actual_count);
+
 /* Whether the structured assertions in two anchored scripts agree. */
-static bool same_item(const nmf_ast_item_t *a, const nmf_ast_item_t *b)
+static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_item_t *b)
 {
     if (a->kind != b->kind)
         return false;
+    if (a->kind == NMF_ITEM_GRAPH)
+        return same_name(a->as.graph.name, b->as.graph.name) &&
+               same_records(c, a->as.graph.records, a->as.graph.record_count,
+                            b->as.graph.records, b->as.graph.record_count);
     if (a->kind == NMF_ITEM_CONNECT)
         return a->as.connect.file_id == b->as.connect.file_id &&
                nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
@@ -851,6 +859,53 @@ static bool same_item(const nmf_ast_item_t *a, const nmf_ast_item_t *b)
         same = same_type_ref(f->inputs[k], g->inputs[k]);
     return same;
 }
+
+static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const nmf_ast_record_t *actual)
+{
+    if (!same_name(expected->object, actual->object))
+        nmf_printf(&c->path, ".kind");
+    else if (!same_name(expected->symbol, actual->symbol))
+        nmf_printf(&c->path, ".symbol");
+    else if (expected->file_id != actual->file_id)
+        nmf_printf(&c->path, ".file_id");
+    else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
+        nmf_printf(&c->path, ".raw_name");
+    else if (expected->item || actual->item) {
+        nmf_printf(&c->path, ".item");
+        return expected->item && actual->item && !expected->data && !actual->data &&
+               same_item(c, expected->item, actual->item);
+    } else if (!expected->data && !actual->data) {
+        if (nmf_ast_type_name_equal(expected->type, actual->type))
+            return true;
+        nmf_printf(&c->path, ".type");
+    } else if (!expected->data || !actual->data)
+        nmf_printf(&c->path, ".type");
+    else {
+        if (same(c, expected->data, actual->data))
+            return true;
+        nmf_printf(&c->path, ".data");
+        locate(c, expected->data, actual->data);
+    }
+    return false;
+}
+
+static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size_t expected_count,
+                         const nmf_ast_record_t *actual, size_t actual_count)
+{
+    const size_t mark = c->path.size;
+    for (size_t i = 0; i < expected_count; ++i) {
+        nmf_printf(&c->path, ".records[%zu]", i);
+        if (i >= actual_count || !same_record(c, &expected[i], &actual[i]))
+            return false;
+        c->path.size = mark;
+    }
+    if (expected_count != actual_count) {
+        nmf_printf(&c->path, ".records");
+        return false;
+    }
+    return true;
+}
+
 /* Whether a root of the source says what the base's root does; when it does
  * not, the path is extended to the first difference. */
 static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
@@ -889,44 +944,8 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         locate(c, expected->as.script.owner, actual->as.script.owner);
         return false;
     }
-    for (size_t i = 0; i < expected->as.script.record_count; i++) {
-        const nmf_ast_record_t *record = &expected->as.script.records[i];
-        const nmf_ast_record_t *other =
-            i < actual->as.script.record_count ? &actual->as.script.records[i] : NULL;
-        if (other && same_name(record->object, other->object) &&
-            same_name(record->symbol, other->symbol) && record->file_id == other->file_id &&
-            nmf_ast_value_equal(record->raw_name, other->raw_name) && !record->data == !other->data &&
-            !record->item == !other->item &&
-            (record->item   ? same_item(record->item, other->item)
-             : record->data ? same(c, record->data, other->data)
-                            : nmf_ast_type_name_equal(record->type, other->type)))
-            continue;
-        nmf_printf(&c->path, ".records[%zu]", i);
-        if (!other)
-            return false;
-        if (!same_name(record->object, other->object))
-            nmf_printf(&c->path, ".kind");
-        else if (!same_name(record->symbol, other->symbol))
-            nmf_printf(&c->path, ".symbol");
-        else if (record->file_id != other->file_id)
-            nmf_printf(&c->path, ".file_id");
-        else if (!nmf_ast_value_equal(record->raw_name, other->raw_name))
-            nmf_printf(&c->path, ".raw_name");
-        else if (record->item || other->item)
-            nmf_printf(&c->path, ".item");
-        else if (!record->data || !other->data)
-            nmf_printf(&c->path, ".type");
-        else {
-            nmf_printf(&c->path, ".data");
-            locate(c, record->data, other->data);
-        }
-        return false;
-    }
-    if (expected->as.script.record_count != actual->as.script.record_count) {
-        nmf_printf(&c->path, ".records");
-        return false;
-    }
-    return true;
+    return same_records(c, expected->as.script.records, expected->as.script.record_count,
+                        actual->as.script.records, actual->as.script.record_count);
 }
 /* The edit a source makes to one stored buffer, if it is one the plan can
  * carry: four bytes of a plain int or bool Local. */

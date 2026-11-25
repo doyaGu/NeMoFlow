@@ -17,6 +17,8 @@ typedef struct nmf_ast_value nmf_ast_value_t;
 typedef struct nmf_ast_stmt nmf_ast_stmt_t;
 typedef struct nmf_ast_item nmf_ast_item_t;
 
+enum { NMF_GRAPH_DEPTH_MAX = 32 };
+
 /* An identifier, or a quoted name that may hold any characters. */
 typedef struct nmf_ast_name {
     nmf_text_t text;
@@ -383,6 +385,8 @@ struct nmf_ast_item {
         struct {
             nmf_ast_name_t name;
             nmf_ast_items_t items;
+            struct nmf_ast_record *records; /* A graph in an anchored script. */
+            size_t record_count;
         } graph; /* GRAPH and STATE. */
         struct {
             nmf_ast_expr_t *from, *to;
@@ -480,14 +484,14 @@ typedef struct nmf_ast_parameter {
  * control edge or an operation's parameter source. */
 typedef struct nmf_ast_record {
     /* raw: self, behavior, io, parameter, operation or link.
-     * Structured assertions: in, out, node, operation and link. */
+     * Structured assertions: in, out, node, graph, operation and link. */
     nmf_ast_name_t object;
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */
     nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
-    uint32_t file_id; /* A port or node that uses a generated symbol. */
-    nmf_ast_value_t *raw_name; /* The saved name of that port or node. */
-    /* A port, operation or connection written as in a graph. */
+    uint32_t file_id; /* A declaration that uses a generated symbol. */
+    nmf_ast_value_t *raw_name; /* The saved name of that declaration. */
+    /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;
 } nmf_ast_record_t;
 

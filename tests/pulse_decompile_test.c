@@ -47,10 +47,11 @@ int main(void)
          .current_delay = INT16_MIN, .initial_delay = INT16_MAX},
     };
     nmf_pulse_snapshot_t snapshot = {
-        .name = "Relay", .file_id = 1, .inputs = {&start, 1}, .outputs = {&done, 1}, .edges = {edges, 1},
+        .name = "Relay", .file_id = 1,
+        .graph = {.inputs = {&start, 1}, .outputs = {&done, 1}, .edges = {edges, 1}},
     };
     CHECK(project(&snapshot) == NMF_OK);
-    snapshot.edges.count = 2;
+    snapshot.graph.edges.count = 2;
     nmf_arena_t arena = {0};
     nmf_ast_root_t root = {0};
     CHECK(nmf_decompile_pulse(&snapshot, &arena, &root) == NMF_OK);
@@ -59,7 +60,7 @@ int main(void)
     CHECK(anchored(&root.as.script.records[3], 4, "edge_4", INT16_MIN, INT16_MAX));
     nmf_arena_release(&arena);
 
-    snapshot.edges.count = 1;
+    snapshot.graph.edges.count = 1;
     edges[0].file_id = 0;
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
     edges[0].file_id = 5;
@@ -81,5 +82,19 @@ int main(void)
     raw = root.as.script.records[1].raw_name;
     CHECK(raw && raw->kind == NMF_VALUE_BYTES && nmf_text_is(raw->as.text, "ff"));
     nmf_arena_release(&arena);
+
+    const nmf_anchor_object_t inner_in = {.identity = 201, .file_id = 7, .name = "Start", .selectable = true};
+    const nmf_anchor_object_t inner_out = {.identity = 202, .file_id = 8, .name = "Done", .selectable = true};
+    nmf_anchor_edge_t inner_link = {.identity = 203, .file_id = 9, .source = 201, .target = 202};
+    const nmf_pulse_graph_snapshot_t inner = {
+        .inputs = {&inner_in, 1}, .outputs = {&inner_out, 1}, .edges = {&inner_link, 1},
+    };
+    const nmf_pulse_node_snapshot_t child = {.object = {.file_id = 6, .name = "Child"}, .graph = &inner};
+    snapshot.graph.nodes = &child;
+    snapshot.graph.node_count = 1;
+    edges[0].target = inner_in.identity;
+    CHECK(project(&snapshot) == NMF_OK);
+    inner_link.source = start.identity;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
     return EXIT_SUCCESS;
 }

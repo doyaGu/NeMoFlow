@@ -429,6 +429,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 }
 
 static void items(out_t *b, nmf_ast_items_t list, unsigned depth);
+static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth);
 static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth);
 
 static void external(out_t *b, const nmf_ast_item_t *item, unsigned depth)
@@ -593,7 +594,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     case NMF_ITEM_GRAPH:
         text(b, "graph ");
         name(b, v->as.graph.name);
-        items(b, v->as.graph.items, depth + 1);
+        if (record)
+            records(b, v->as.graph.records, v->as.graph.record_count, depth + 1);
+        else
+            items(b, v->as.graph.items, depth + 1);
         return;
     case NMF_ITEM_DECLARATION:
         definition(b, v->as.definition, depth);
@@ -709,6 +713,38 @@ static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
     for (size_t i = 0; i < list.count; i++)
         item(b, list.data[i], depth, NULL);
     indent(b, depth ? depth - 1 : 0);
+    text(b, "}\n");
+}
+
+static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth)
+{
+    text(b, " {\n");
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &list[i];
+        if (record->item) {
+            item(b, record->item, depth, record);
+            continue;
+        }
+        indent(b, depth);
+        if (!record->data) {
+            saved_name(b, record, depth);
+            text(b, "node ");
+            name(b, record->symbol);
+            text(b, ": ");
+            type_name(b, record->type);
+        } else {
+            text(b, "raw ");
+            raw(b, record->object);
+            if (!nmf_text_is(record->object.text, "self")) {
+                text(b, " ");
+                raw(b, record->symbol);
+            }
+            text(b, " = ");
+            value(b, record->data, depth + 1);
+        }
+        text(b, ";\n");
+    }
+    indent(b, depth - 1);
     text(b, "}\n");
 }
 
@@ -904,34 +940,8 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         name(b, r->name);
         text(b, " on ");
         owner(b, r->as.script.owner);
-        text(b, " {\n");
-        for (size_t i = 0; i < r->as.script.record_count; i++) {
-            const nmf_ast_record_t *record = &r->as.script.records[i];
-            if (record->item) {
-                item(b, record->item, 1, record);
-                continue;
-            }
-            if (!record->data) {
-                indent(b, 1);
-                saved_name(b, record, 1);
-                text(b, "node ");
-                name(b, record->symbol);
-                text(b, ": ");
-                type_name(b, record->type);
-                text(b, ";\n");
-                continue;
-            }
-            text(b, "    raw ");
-            raw(b, record->object);
-            if (record->object.text.size != 4 || memcmp(record->object.text.data, "self", 4)) {
-                text(b, " ");
-                raw(b, record->symbol);
-            }
-            text(b, " = ");
-            value(b, record->data, 2);
-            text(b, ";\n");
-        }
-        text(b, "}\n\n");
+        records(b, r->as.script.records, r->as.script.record_count, 1);
+        text(b, "\n");
         break;
     case NMF_ROOT_BLOCK:
     case NMF_ROOT_TYPE:

@@ -334,6 +334,7 @@ static json_t *block(tree_t *t, nmf_ast_block_t body)
 }
 
 static json_t *items(tree_t *t, nmf_ast_items_t list);
+static json_t *records(tree_t *t, const nmf_ast_record_t *list, size_t count);
 
 static json_t *root(tree_t *t, const nmf_ast_root_t *r);
 
@@ -366,7 +367,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     case NMF_ITEM_STATE:
     case NMF_ITEM_GRAPH:
         put_name(t, o, "name", v->as.graph.name);
-        put(t, o, "items", items(t, v->as.graph.items));
+        if (v->as.graph.records)
+            put(t, o, "records", records(t, v->as.graph.records, v->as.graph.record_count));
+        else
+            put(t, o, "items", items(t, v->as.graph.items));
         put_kind(t, o, v->kind == NMF_ITEM_STATE ? "state" : "graph");
         break;
     case NMF_ITEM_ENTER:
@@ -529,6 +533,30 @@ static json_t *items(tree_t *t, nmf_ast_items_t list)
     return a;
 }
 
+static json_t *records(tree_t *t, const nmf_ast_record_t *list, size_t count)
+{
+    json_t *body = array(t);
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &list[i];
+        json_t *entry = object(t);
+        put_name(t, entry, "kind", record->object);
+        if (record->symbol.text.data)
+            put_name(t, entry, "symbol", record->symbol);
+        if (record->raw_name) {
+            put(t, entry, "file_id", checked(t, yyjson_mut_uint(t->doc, record->file_id)));
+            put(t, entry, "raw_name", value(t, record->raw_name));
+        }
+        if (record->item)
+            put(t, entry, "item", item(t, record->item));
+        else if (record->data)
+            put(t, entry, "data", value(t, record->data));
+        else
+            put_type(t, entry, record->type);
+        append(t, body, entry);
+    }
+    return body;
+}
+
 static json_t *attributes(tree_t *t, const nmf_ast_root_t *r)
 {
     json_t *o = object(t);
@@ -579,33 +607,13 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         } else
             put(t, o, "items", items(t, r->as.script.items));
         break;
-    case NMF_ROOT_EXACT_SCRIPT: {
+    case NMF_ROOT_EXACT_SCRIPT:
         /* An anchored script is recognised by the absence of "kind". */
-        json_t *records = array(t);
-        for (size_t i = 0; i < r->as.script.record_count; i++) {
-            const nmf_ast_record_t *record = &r->as.script.records[i];
-            json_t *entry = object(t);
-            put_name(t, entry, "kind", record->object);
-            if (record->symbol.text.data)
-                put_name(t, entry, "symbol", record->symbol);
-            if (record->raw_name) {
-                put(t, entry, "file_id", checked(t, yyjson_mut_uint(t->doc, record->file_id)));
-                put(t, entry, "raw_name", value(t, record->raw_name));
-            }
-            if (record->item)
-                put(t, entry, "item", item(t, record->item));
-            else if (record->data)
-                put(t, entry, "data", value(t, record->data));
-            else
-                put_type(t, entry, record->type);
-            append(t, records, entry);
-        }
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
         put(t, o, "owner", value(t, r->as.script.owner));
-        put(t, o, "records", records);
+        put(t, o, "records", records(t, r->as.script.records, r->as.script.record_count));
         break;
-    }
     case NMF_ROOT_BLOCK: {
         json_t *parameters = array(t);
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {
