@@ -1,4 +1,6 @@
 #include "../src/regions/schedule.h"
+#include "../src/build/structure.h"
+#include "nmf/native.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -210,6 +212,58 @@ static int check_bridge(void)
     return EXIT_SUCCESS;
 }
 
+static int check_native_budget(void)
+{
+    const nmf_prototype_t pump = {.guid = NMF_BLOCK_KEEP_ACTIVE};
+    const nmf_prototype_t wait = {.guid = NMF_BLOCK_WAIT_MESSAGE};
+    enum { FIRST, SECOND, NOP, RETIRED, PUMP, WAIT, SECOND_NOP, OPERATION, NESTED, NESTED_NOP };
+    nmf_role_t roles[] = {
+        [FIRST] = {.name = "First", .kind = NMF_ROLE_GRAPH, .present = true, .native_rtl = true,
+                   .transition_limit = 1, .first_child = NOP},
+        [SECOND] = {.name = "Second", .kind = NMF_ROLE_GRAPH, .present = true, .native_rtl = true,
+                    .transition_limit = 8, .first_child = SECOND_NOP},
+        [NOP] = {.kind = NMF_ROLE_NOP, .parent = FIRST, .present = true, .next_sibling = PUMP},
+        [RETIRED] = {.kind = NMF_ROLE_NOP, .parent = FIRST, .next_sibling = -1},
+        [PUMP] = {.kind = NMF_ROLE_NATIVE, .parent = FIRST, .present = true, .prototype = &pump,
+                  .next_sibling = WAIT},
+        [WAIT] = {.kind = NMF_ROLE_NATIVE, .parent = FIRST, .present = true, .prototype = &wait,
+                  .next_sibling = OPERATION},
+        [SECOND_NOP] = {.kind = NMF_ROLE_NOP, .parent = SECOND, .present = true, .next_sibling = -1},
+        [OPERATION] = {.kind = NMF_ROLE_OPERATION, .parent = FIRST, .present = true, .next_sibling = NESTED},
+        [NESTED] = {.kind = NMF_ROLE_GRAPH, .parent = FIRST, .present = true, .first_child = NESTED_NOP,
+                    .next_sibling = -1},
+        [NESTED_NOP] = {.kind = NMF_ROLE_NOP, .parent = NESTED, .present = true, .next_sibling = -1},
+    };
+    nmf_structure_t structure = {
+        .roles = roles, .count = sizeof(roles) / sizeof(roles[0]), .protocol = NMF_NATIVE_TIME_LEDGER,
+    };
+    nmf_native_budget_violation_t violation;
+    nmf_schedule_report_t budget = {.budget_known = true, .allowed_dequeues = 9};
+    CHECK(nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(budget.private_budget_checked && budget.private_budget_proven && budget.private_max_dequeues == 9);
+
+    budget = (nmf_schedule_report_t){.budget_known = true, .allowed_dequeues = 8};
+    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!strcmp(violation.graph_name, "Second") && violation.required_dequeues == 9);
+    CHECK(budget.private_budget_checked && budget.private_budget_proven && budget.private_max_dequeues == 8);
+
+    structure.protocol = NMF_NATIVE_RECEPTION_LEDGER;
+    budget = (nmf_schedule_report_t){.budget_known = true, .allowed_dequeues = 9};
+    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!strcmp(violation.graph_name, "First") && violation.required_dequeues == 10);
+    CHECK(budget.private_budget_checked && !budget.private_budget_proven && !budget.private_max_dequeues);
+
+    budget.allowed_dequeues = 10;
+    CHECK(nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(budget.private_budget_proven && budget.private_max_dequeues == 10);
+
+    budget = (nmf_schedule_report_t){0};
+    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!strcmp(violation.graph_name, "First") && violation.required_dequeues == 10);
+    CHECK(budget.private_budget_checked && !budget.private_budget_proven);
+    return EXIT_SUCCESS;
+}
+
 int main(void)
 {
     const nmf_schedule_entry_t entries[] = {{1, 20}, {1, 40}};
@@ -250,5 +304,7 @@ int main(void)
     CHECK(fixture.reads == 1 && fixture.releases == 1 && fixture.visits == 0);
     CHECK(report.status == NMF_SCHEDULE_UNKNOWN && report.reason == NMF_SCHEDULE_DELAY);
     CHECK(!report.model_supported && !report.exhaustive && report.unknown_file_id == 91);
-    return check_bridge();
+    if (check_bridge() != EXIT_SUCCESS)
+        return EXIT_FAILURE;
+    return check_native_budget();
 }

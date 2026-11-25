@@ -651,41 +651,15 @@ nmo_status_t nmf_schedule_analyze(nmo_workspace_t *w, nmf_plan_t *p, nmf_report_
     return NMO_OK;
 }
 
-/* The batch visits each ordinary node at most once. Parameter operations
- * are pulled by their consumers and never dequeued. A pump can fire and
- * then receive Reset. A message wait can receive Stop followed by In on restart. */
-nmo_status_t nmf_native_budget(const nmf_structure_t *s, nmf_schedule_report_t *budget,
-                                nmf_report_t *r)
+static nmo_status_t check_native_budget(const nmf_structure_t *structure,
+                                        nmf_schedule_report_t *budget, nmf_report_t *r)
 {
-    for (size_t g = 0; g < s->count; ++g) {
-        const nmf_role_t *graph = &s->roles[g];
-        if (!graph->present || !graph->native_rtl)
-            continue;
-        budget->private_budget_checked = true;
-        size_t children = 0;
-        for (size_t i = 0; i < s->count; ++i) {
-            const nmf_role_t *child = &s->roles[i];
-            if (child->present && child->parent == (int)g &&
-                (child->kind == NMF_ROLE_NATIVE || child->kind == NMF_ROLE_NOP)) {
-                ++children;
-                if (child->prototype &&
-                    (nmf_guid_equal(child->prototype->guid, NMF_BLOCK_KEEP_ACTIVE) ||
-                     (s->protocol >= NMF_NATIVE_RECEPTION_LEDGER &&
-                      nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE))))
-                    ++children;
-            }
-        }
-        /* A shared transition chain may execute again before dispatch ends. */
-        children *= 1 + graph->transition_limit;
-        if (!budget->budget_known || children > budget->allowed_dequeues)
-            return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
-                              "E_FLOW_BUDGET: native graph %s needs a saved allowance of at least %zu dequeues",
-                              graph->name, children);
-        budget->private_budget_proven = true;
-        if (children > budget->private_max_dequeues)
-            budget->private_max_dequeues = children;
-    }
-    return NMO_OK;
+    nmf_native_budget_violation_t violation;
+    if (nmf_region_schedule_native_budget(structure, budget, &violation))
+        return NMO_OK;
+    return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
+                      "E_FLOW_BUDGET: native graph %s needs a saved allowance of at least %zu dequeues",
+                      violation.graph_name, violation.required_dequeues);
 }
 typedef struct document_schedule {
     nmo_workspace_t *before, *after;
@@ -783,7 +757,7 @@ nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *af
         for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
             if ((replay_origin || catalog->items[i].action) && catalog->items[i].active &&
                 catalog->items[i].structure)
-                status = nmf_native_budget(catalog->items[i].structure, &result, r);
+                status = check_native_budget(catalog->items[i].structure, &result, r);
 
     const nmf_schedule_reader_t reader = {&documents, read_schedule, visit_schedule, release_schedule};
     const nmf_status_t compared =

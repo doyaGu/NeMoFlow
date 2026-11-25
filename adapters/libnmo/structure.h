@@ -61,8 +61,6 @@ nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *, nmf_plan_t *, nmf_r
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *, const nmf_ast_root_t *,
                                           unsigned, const nmf_libraries_t *, nmf_plan_t *,
                                           nmf_report_t *);
-nmo_status_t nmf_native_budget(const nmf_structure_t *, nmf_schedule_report_t *,
-                              nmf_report_t *);
 nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *, nmf_plan_t *,
                                          nmf_report_t *);
 size_t nmf_structure_layout_count(const nmf_plan_t *);
