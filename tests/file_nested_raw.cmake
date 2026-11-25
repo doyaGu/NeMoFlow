@@ -24,6 +24,7 @@ function(refuse_change name diagnostic old new)
     endif()
 endfunction()
 
+# A private local keeps the child retained even when its settings can be printed.
 set(template [=[
 script Mixed on none {
     in Start;
@@ -43,6 +44,7 @@ script Mixed on none {
             pin Value: int;
             pout Result: int = 9;
             setting Options: int = 3;
+            local "$flow.retained": int = 0;
             graph "Private relay" {
                 in Start;
                 out Done;

@@ -71,23 +71,25 @@ script Values on none {
 }
 ]=])
 
-file(READ "${SCRATCH}/slots.back.nmf" actual)
-file(SHA256 "${SCRATCH}/slots.nms" original)
 function(refuse_change name from to)
     string(REPLACE "${from}" "${to}" changed "${actual}")
     if(changed STREQUAL actual)
         message(FATAL_ERROR "The ${name} assertion was not changed")
     endif()
-    set(source "${SCRATCH}/slots-${name}.nmf")
-    set(rebuilt "${SCRATCH}/slots.again.nms")
+    set(source "${SCRATCH}/${fixture}-${name}.nmf")
+    set(base "${SCRATCH}/${fixture}.nms")
+    set(rebuilt "${SCRATCH}/${fixture}.again.nms")
+    file(SHA256 "${base}" original)
     file(WRITE "${source}" "${changed}")
-    run_cli(2 "E_FLOW_PRECONDITION" check "${source}" "${SCRATCH}/slots.nms")
-    run_cli(2 "E_FLOW_PRECONDITION" compile "${source}" "${SCRATCH}/slots.nms" -o "${rebuilt}")
+    run_cli(2 "E_FLOW_PRECONDITION" check "${source}" "${base}")
+    run_cli(2 "E_FLOW_PRECONDITION" compile "${source}" "${base}" -o "${rebuilt}")
     file(SHA256 "${rebuilt}" after)
     if(NOT after STREQUAL original)
         message(FATAL_ERROR "A rejected assertion overwrote the output")
     endif()
 endfunction()
+set(fixture slots)
+file(READ "${SCRATCH}/${fixture}.back.nmf" actual)
 refuse_change(name "local Leading:" "local Renamed:")
 refuse_change(type "local Leading: int" "local Leading: float")
 refuse_change(pin-default "int = -2147483648" "int = -2147483647")
@@ -97,6 +99,41 @@ refuse_change(zero-sign "float = -0.0" "float = 0.0")
 refuse_change(order
     "        local Leading: int = 12;\n        pin Flag: bool = true;"
     "        pin Flag: bool = true;\n        local Leading: int = 12;")
+
+# The saved local lane interleaves settings, locals and hidden pin defaults.
+# .local[2] counts the holder and skips the settings in the child.
+roundtrip(settings [=[
+script "Saved settings" on none {
+    pin FromSetting: int;
+    setting "Saved mask": int = -7;
+    pin Default: int = 19;
+    pout Value: int = 1;
+    local Tail: int = 12;
+    setting Enabled: bool = true;
+    graph Inner {
+        pin Input: int;
+        local First: int = 1;
+        setting Options: int = 23;
+        pin Default: int = 27;
+        setting Saved: float = -0.0;
+        local Last: int = 29;
+        setting Label: str = "café";
+        link Options -> Input;
+    }
+    link "Saved mask" -> FromSetting;
+    link Value -> Inner.local[2];
+}
+]=])
+set(fixture settings)
+file(READ "${SCRATCH}/${fixture}.back.nmf" actual)
+refuse_change(setting-kind "setting Options:" "local Options:")
+refuse_change(setting-name "setting Label:" "setting Renamed:")
+refuse_change(setting-type "setting Options: int" "setting Options: float")
+refuse_change(setting-value "setting Enabled: bool = true;" "setting Enabled: bool = false;")
+refuse_change(setting-zero-sign "setting Saved: float = -0.0;" "setting Saved: float = 0.0;")
+refuse_change(setting-order
+    "        setting Options: int = 23;\n        pin Default: int = 27;"
+    "        pin Default: int = 27;\n        setting Options: int = 23;")
 
 # A nonfinite float cannot be asserted by an ordinary numeric literal.
 file(WRITE "${SCRATCH}/nonfinite.nmf" [=[

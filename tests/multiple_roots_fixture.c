@@ -34,9 +34,10 @@ int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
     const bool mixed = !strcmp(argv[3], "mixed");
+    const bool opaque = !strcmp(argv[3], "opaque");
     const bool cross = !strcmp(argv[3], "cross");
     const bool orphan = !strcmp(argv[3], "orphan");
-    CHECK(mixed || cross || orphan || !strcmp(argv[3], "compact"));
+    CHECK(mixed || opaque || cross || orphan || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -49,11 +50,13 @@ int main(int argc, char **argv)
     nmo_object_id_t second = 0, parameter = 0;
     CHECK(add_relay(tx, "Second", &second) == NMO_OK);
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
-    if (mixed) {
-        CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_SETTING, integer,
+    if (mixed || opaque) {
+        const nmo_guid_t type = opaque ? NMO_GUID(0x47884c3fu, 0x432c2c20u) : integer;
+        CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_SETTING, type,
                                              "Options", &parameter) == NMO_OK);
-        const uint8_t setting[] = {3, 0, 0, 0};
-        CHECK(nmo_script_edit_set_parameter_bytes(tx, parameter, setting, sizeof(setting)) == NMO_OK);
+        const uint8_t setting[] = {3, 0, 0, 0}, nan[] = {1, 0, 0xc0, 0x7f};
+        CHECK(nmo_script_edit_set_parameter_bytes(tx, parameter, opaque ? nan : setting,
+                                                   sizeof(setting)) == NMO_OK);
     }
     if (cross) {
         CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_IN, integer,

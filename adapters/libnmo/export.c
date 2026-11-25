@@ -545,7 +545,7 @@ typedef struct exact_export {
     nmo_document_t *document;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
-    nmf_set_t legacy_raw_nodes, legacy_raw_operations;
+    nmf_set_t retained_bodies, legacy_raw_nodes, legacy_raw_operations;
     nmo_arena_t *chunks, *references;
     const nmo_id_remap_t *remap;
     nmo_ref_graph_t *ref_graph;
@@ -554,8 +554,7 @@ typedef struct exact_export {
 
 static bool same_raw_id(const void *a, const void *b)
 {
-    return ((const nmf_ast_value_t *)a)->as.unsigned_integer ==
-           ((const nmf_ast_value_t *)b)->as.unsigned_integer;
+    return *(const uint32_t *)a == *(const uint32_t *)b;
 }
 
 /* Reproduce the body of an earlier export that retained verified members
@@ -576,9 +575,14 @@ static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_reco
             }
             const nmf_ast_value_t *id = nmf_ast_record_field(body[0].data, "file_id");
             if (id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX) {
-                const uint64_t hash = nmf_hash_u32((uint32_t)id->as.unsigned_integer);
-                if ((!has_node && !nmf_set_add(&export->legacy_raw_nodes, hash, id)) ||
-                    (!has_operation && !nmf_set_add(&export->legacy_raw_operations, hash, id)))
+                uint32_t *file_id = nmf_arena_alloc(export->retained_bodies.arena, sizeof(*file_id));
+                if (!file_id)
+                    return NMO_ERR_NOMEM;
+                *file_id = (uint32_t)id->as.unsigned_integer;
+                const uint64_t hash = nmf_hash_u32(*file_id);
+                if (!nmf_set_add(&export->retained_bodies, hash, file_id) ||
+                    (!has_node && !nmf_set_add(&export->legacy_raw_nodes, hash, file_id)) ||
+                    (!has_operation && !nmf_set_add(&export->legacy_raw_operations, hash, file_id)))
                     return NMO_ERR_NOMEM;
             }
         }
@@ -742,8 +746,7 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
 
 static bool has_raw_body(const nmf_set_t *bodies, uint32_t file_id)
 {
-    const nmf_ast_value_t key = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id};
-    return nmf_set_find(bodies, nmf_hash_u32(file_id), &key) != NULL;
+    return nmf_set_find(bodies, nmf_hash_u32(file_id), &file_id) != NULL;
 }
 
 static bool in_subtree(const nmf_set_t *subtree, const nmo_object_t *object)
@@ -993,8 +996,8 @@ static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
     records_t *b = export->output;
     nmf_pulse_snapshot_t snapshot = {0};
     nmf_set_t covered = {0};
-    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, export->instances, &arena,
-                                                  &snapshot, &covered);
+    nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, export->instances,
+                                                  &export->retained_bodies, &arena, &snapshot, &covered);
     if (status == NMO_OK)
         status = retained_graphs(export, &snapshot.graph, root->object->id, &covered, &root->opaque);
     if (status == NMO_OK && expected_count && covered.count != expected_count)
@@ -1087,6 +1090,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     if (status != NMO_OK)
         goto fail;
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
+                            .retained_bodies = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};

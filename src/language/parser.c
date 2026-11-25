@@ -1821,7 +1821,7 @@ static bool saved_name(parser_t *p, const nmf_ast_value_t *name)
 
 static bool anchored_slot(const parser_t *p, nmf_port_kind_t *lane, bool *pulse)
 {
-    return slot_kind(p, lane, pulse) && *lane <= NMF_PORT_LOCAL;
+    return slot_kind(p, lane, pulse) && *lane <= NMF_PORT_SETTING;
 }
 
 static bool record_anchor(parser_t *p, nmf_ast_record_t *record)

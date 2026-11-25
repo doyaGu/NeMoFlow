@@ -280,16 +280,18 @@ static nmf_status_t slot_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_
 static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf_data_slot_snapshot_t *slot,
                                nmf_port_kind_t lane, nmf_ast_record_t *record)
 {
-    static const char *const kinds[] = {"pin", "pout", "local"};
+    static const char *const kinds[] = {"pin", "pout", "local", "setting"};
     const nmf_word_t *type = nmf_word_of_guid(slot->type);
-    if (!slot->object.file_id || !type || (!slot->bytes && (slot->size || lane != NMF_PORT_IN)))
+    if (!slot->object.file_id || !type || (slot->setting && lane != NMF_PORT_LOCAL) ||
+        (!slot->bytes && (slot->size || lane != NMF_PORT_IN)))
         return NMF_UNSUPPORTED;
     if (slot->source_is_shared && (lane != NMF_PORT_IN || !slot->source || slot->bytes))
         return NMF_UNSUPPORTED;
     nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
     if (!item)
         return NMF_OUT_OF_MEMORY;
-    const char *kind = kinds[lane];
+    const nmf_port_kind_t port = slot->setting ? NMF_PORT_SETTING : lane;
+    const char *kind = kinds[port];
     nmf_status_t status = saved_name(arena, names, kind, slot->object.file_id, slot->object.name,
                                      &record->symbol, &record->raw_name);
     if (status != NMF_OK)
@@ -298,7 +300,7 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
     record->object = word(kind);
     record->item = item;
     item->kind = NMF_ITEM_PORT;
-    item->as.port.lane = lane;
+    item->as.port.lane = port;
     item->as.port.name = record->symbol;
     item->as.port.type.name = word(type->word);
     return slot->bytes ? slot_value(arena, slot, &item->as.port.value) : NMF_OK;
@@ -499,12 +501,12 @@ static const data_endpoint_t *find_data_endpoint(const nmf_set_t *names, uint32_
 static nmf_status_t data_endpoint(nmf_set_t *seen, data_endpoint_t *out,
                                    const nmf_data_slot_snapshot_t *slot,
                                    const nmf_pulse_node_snapshot_t *child, nmf_ast_name_t name,
-                                   nmf_port_kind_t lane, size_t index)
+                                   nmf_port_kind_t lane, size_t ordinal)
 {
     if (!slot->object.identity)
         return NMF_UNSUPPORTED;
     *out = (data_endpoint_t){.id = slot->object.identity, .slot = slot, .child = child, .name = name,
-                             .lane = lane, .ordinal = lane == NMF_PORT_LOCAL ? slot->local_index : index};
+                             .lane = lane, .ordinal = ordinal};
     const void *found = nmf_set_add(seen, nmf_hash_u32(out->id), out);
     return found == out ? NMF_OK : found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
 }
@@ -559,7 +561,8 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
     size_t count = 0;
     size_t ordinal[NMF_PORT_LOCAL + 1] = {0};
     for (size_t i = 0; i < own; ++i) {
-        const nmf_port_kind_t lane = slots[i].item->as.port.lane;
+        const nmf_port_kind_t port = slots[i].item->as.port.lane;
+        const nmf_port_kind_t lane = port == NMF_PORT_SETTING ? NMF_PORT_LOCAL : port;
         const size_t at = ordinal[lane]++;
         nmf_status_t status = data_endpoint(&seen, &ends[count++], &graph->data[lane].items[at],
                                              NULL, slots[i].symbol, lane, at);
@@ -571,13 +574,20 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
         if (!child->graph)
             continue;
         const nmf_data_slots_snapshot_t *lanes = data_lanes(child->graph);
+        size_t settings = 0;
         for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
             for (size_t j = 0; j < lanes[lane].count; ++j) {
                 const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[j];
                 if (child->graph->retained && !slot->object.identity)
                     continue;
+                /* A child's .local selector includes hidden pin holders but excludes settings. */
+                if (slot->setting) {
+                    ++settings;
+                    continue;
+                }
+                const size_t index = lane == NMF_PORT_LOCAL ? slot->local_index - settings : j;
                 nmf_status_t status = data_endpoint(&seen, &ends[count++], slot,
-                                                     child, children[i].symbol, lane, j);
+                                                     child, children[i].symbol, lane, index);
                 if (status != NMF_OK)
                     return status;
             }
@@ -602,7 +612,7 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
             const data_endpoint_t *target = find_data_endpoint(&seen, slot->destinations[j]);
             if (!in_data_scope(endpoint, target))
                 continue;
-            if (target->lane == NMF_PORT_IN)
+            if (target->lane == NMF_PORT_IN || target->slot->setting)
                 return NMF_UNSUPPORTED;
             /* Nested declarations and the builder both visit children before
              * the parent's links. Every earlier target must already be written. */

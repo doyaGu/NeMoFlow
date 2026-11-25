@@ -260,6 +260,7 @@ import gates as G;
 script Closed on none {
     graph Retained {
         setting Options: int = 3;
+        local "$flow.retained": int = 0;
         node "self": G.Gate;
     }
 }
