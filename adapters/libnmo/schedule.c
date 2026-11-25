@@ -2,6 +2,7 @@
  * The scope/entry contract is public in nmo_flow.h; unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
+#include "../../src/regions/control.h"
 #include "../../src/regions/fingerprint.h"
 #include "nmf/native.h"
 #include "type/nmo_type_guids.h"
@@ -19,31 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { MODEL_NODES = 8192, MODEL_EDGES = 32768, MODEL_EVENTS = 100000, MODEL_DEPTH = 32 };
-typedef struct child_order {
-    int index, priority;
-    size_t ordinal;
-} child_order_t;
-typedef struct control_node {
-    nmo_object_t *object;
-    uint32_t file_id, in_file_id, out_file_id;
-    int parent, priority;
-    bool function;
-    int *children;
-    child_order_t *ordered;
-    size_t count;
-    int first_edge, last_edge;
-} control_node_t;
-typedef struct control_edge {
-    int from, to, next_io, next_graph;
-} control_edge_t;
+enum { MODEL_NODES = 8192, MODEL_EDGES = 32768, MODEL_DEPTH = 32 };
 typedef struct control_model {
     nmo_object_repository_t *repo;
     const nmo_id_remap_t *file_ids, *hidden;
     nmo_arena_t *arena;
     nmo_id_remap_t *nodes, *ios;
-    control_node_t *node;
-    control_edge_t *edge;
+    nmf_control_node_t *node;
+    nmf_control_edge_t *edge;
     int *head, *tail;
     size_t count, edge_count, root_children, source_ordinal;
     int source, from, to, bridge, relay;
@@ -58,7 +42,7 @@ static nmo_status_t unknown(control_model_t *m, nmf_schedule_reason_t reason, ui
 }
 static int order_compare(const void *a, const void *b)
 {
-    const child_order_t *x = a, *y = b;
+    const nmf_control_child_order_t *x = a, *y = b;
     if (x->priority != y->priority)
         return x->priority > y->priority ? -1 : 1;
     return (x->ordinal > y->ordinal) - (x->ordinal < y->ordinal);
@@ -97,8 +81,8 @@ static nmo_status_t collect(control_model_t *m, nmo_object_t *o, int parent, uns
         (fn && (s->sub_behaviors.count || s->sub_behavior_links.count)))
         return unknown(m, NMF_SCHEDULE_STATE_OR_DATA, fid);
     int index = (int)m->count++;
-    control_node_t *n = &m->node[index];
-    *n = (control_node_t){.object = o,
+    nmf_control_node_t *n = &m->node[index];
+    *n = (nmf_control_node_t){.identity = o->id,
                           .file_id = fid,
                           .parent = parent,
                           .priority = s->priority,
@@ -125,8 +109,8 @@ static nmo_status_t collect(control_model_t *m, nmo_object_t *o, int parent, uns
         return unknown(m, NMF_SCHEDULE_LIMIT, fid);
     if (n->count) {
         n->children = nmo_arena_alloc(m->arena, (n->count + 1) * sizeof(int), _Alignof(int));
-        n->ordered = nmo_arena_alloc(m->arena, (n->count + 1) * sizeof(child_order_t),
-                                     _Alignof(child_order_t));
+        n->ordered = nmo_arena_alloc(m->arena, (n->count + 1) * sizeof(nmf_control_child_order_t),
+                                     _Alignof(nmf_control_child_order_t));
         if (!n->children || !n->ordered)
             return NMO_ERR_NOMEM;
     }
@@ -143,7 +127,7 @@ static nmo_status_t add_edge(control_model_t *m, int graph, int from, int to)
     if (m->edge_count >= MODEL_EDGES)
         return unknown(m, NMF_SCHEDULE_LIMIT, m->node[graph].file_id);
     int e = (int)m->edge_count++;
-    m->edge[e] = (control_edge_t){from, to, -1, -1};
+    m->edge[e] = (nmf_control_edge_t){from, to, -1, -1};
     if (m->tail[from] >= 0)
         m->edge[m->tail[from]].next_io = e;
     else
@@ -168,7 +152,7 @@ static nmo_status_t acyclic(control_model_t *m)
     nmo_status_t status = NMO_OK;
     for (size_t g = 0; g < m->count; ++g)
         if (!m->node[g].function) {
-            control_node_t *n = &m->node[g];
+            nmf_control_node_t *n = &m->node[g];
             for (int e = n->first_edge; e >= 0; e = m->edge[e].next_graph) {
                 int a = m->edge[e].from / 2, b = m->edge[e].to / 2;
                 if (a != (int)g && b != (int)g)
@@ -241,7 +225,8 @@ static nmo_status_t model_build(nmo_workspace_t *w, const nmf_plan_t *p, bool af
             m->source_ordinal = i;
     for (size_t g = 0; g < m->count; ++g)
         if (!m->node[g].function) {
-            nmo_behavior_state_t *s = m->node[g].object->state;
+            const nmo_object_t *owner = nmo_object_repository_find_by_id(m->repo, m->node[g].identity);
+            const nmo_behavior_state_t *s = owner->state;
             for (size_t i = 0; i < s->sub_behavior_links.count; ++i) {
                 nmo_object_t *o = nmo_object_repository_find_by_id(
                     m->repo, nmo_behavior_ref_array_get_id(&s->sub_behavior_links, i));
@@ -268,12 +253,12 @@ static nmo_status_t model_build(nmo_workspace_t *w, const nmf_plan_t *p, bool af
         m->bridge = (int)m->count++;
         m->relay = (int)m->count++;
         m->node[m->bridge] =
-            (control_node_t){.parent = 0, .first_edge = -1, .last_edge = -1, .count = 1};
-        m->node[m->relay] = (control_node_t){
+            (nmf_control_node_t){.parent = 0, .first_edge = -1, .last_edge = -1, .count = 1};
+        m->node[m->relay] = (nmf_control_node_t){
             .parent = m->bridge, .function = true, .first_edge = -1, .last_edge = -1};
         m->node[m->bridge].children = nmo_arena_alloc(m->arena, sizeof(int), _Alignof(int));
         m->node[m->bridge].ordered =
-            nmo_arena_alloc(m->arena, sizeof(child_order_t), _Alignof(child_order_t));
+            nmo_arena_alloc(m->arena, sizeof(nmf_control_child_order_t), _Alignof(nmf_control_child_order_t));
         if (!m->node[m->bridge].children || !m->node[m->bridge].ordered)
             return NMO_ERR_NOMEM;
         m->node[m->bridge].children[0] = m->relay;
@@ -285,168 +270,33 @@ static nmo_status_t model_build(nmo_workspace_t *w, const nmf_plan_t *p, bool af
     }
     for (size_t g = 0; g < m->count; ++g)
         if (!m->node[g].function) {
-            control_node_t *n = &m->node[g];
+            nmf_control_node_t *n = &m->node[g];
             for (size_t i = 0; i < n->count; ++i)
                 n->ordered[i] =
-                    (child_order_t){n->children[i], m->node[n->children[i]].priority, i};
+                    (nmf_control_child_order_t){n->children[i], m->node[n->children[i]].priority, i};
             if (n->count > 1)
                 qsort(n->ordered, n->count, sizeof(*n->ordered), order_compare);
         }
     return acyclic(m);
 }
-typedef struct control_run {
-    control_model_t *m;
-    bool *active, *in_stack, *io;
-    nmf_buffer_t events;
-    nmf_schedule_trace_t result;
-    uint64_t allowance;
-    nmo_status_t status;
-    size_t work;
-} control_run_t;
-static void event(control_run_t *r, uint32_t kind, uint32_t file_id)
+static bool control_file_hidden(const void *data, uint32_t file_id)
 {
-    if (!file_id || r->status != NMO_OK)
-        return;
     uint32_t ignored = 0;
-    if (r->m->hidden && nmo_id_remap_lookup_id(r->m->hidden, file_id, &ignored) == NMO_OK)
-        return;
-    if (r->events.size / 8 >= MODEL_EVENTS) {
-        r->status = NMO_ERR_NOT_SUPPORTED;
-        return;
-    }
-    uint64_t token = ((uint64_t)kind << 32) | file_id;
-    nmf_append(&r->events, &token, sizeof(token));
-    if (r->events.failed)
-        r->status = NMO_ERR_NOMEM;
+    return nmo_id_remap_lookup_id(data, file_id, &ignored) == NMO_OK;
 }
-static void arrival(control_run_t *r, int io, int *stack, size_t *count)
+
+static nmf_status_t run_control_model(const control_model_t *model, const uint8_t *pending,
+                                      size_t count, uint64_t allowance, bool force_source,
+                                      nmf_schedule_trace_t *out)
 {
-    control_model_t *m = r->m;
-    int node = io / 2;
-    if (r->io[io])
-        r->result.coalesced_inputs++;
-    r->io[io] = true;
-    event(r, NMF_SCHEDULE_ARRIVE, io % 2 ? m->node[node].out_file_id : m->node[node].in_file_id);
-    if (io % 2)
-        return;
-    r->active[node] = true;
-    if (!stack)
-        return;
-    if (r->in_stack[node]) {
-        r->result.pending_merges++;
-        return;
-    }
-    r->in_stack[node] = true;
-    size_t pos = *count;
-    while (pos && m->node[node].priority < m->node[stack[pos - 1]].priority)
-        pos--;
-    memmove(stack + pos + 1, stack + pos, (*count - pos) * sizeof(int));
-    stack[pos] = node;
-    (*count)++;
+    const nmf_control_snapshot_t snapshot = {
+        .nodes = model->node, .edges = model->edge, .first_outgoing = model->head,
+        .node_count = model->count, .root_children = model->root_children, .source = model->source,
+        .hidden = model->hidden, .is_hidden = model->hidden ? control_file_hidden : NULL,
+    };
+    return nmf_region_control_run(&snapshot, pending, count, allowance, force_source, out);
 }
-static void execute(control_run_t *r, int index)
-{
-    if (r->status != NMO_OK)
-        return;
-    if (++r->work > MODEL_EVENTS) {
-        r->status = NMO_ERR_NOT_SUPPORTED;
-        return;
-    }
-    control_model_t *m = r->m;
-    control_node_t *n = &m->node[index];
-    if (n->function) {
-        r->io[index * 2 + 1] = true;
-        r->io[index * 2] = false;
-        r->active[index] = false;
-        event(r, NMF_SCHEDULE_EXECUTE, n->file_id);
-        return;
-    }
-    for (int e = n->first_edge; e >= 0; e = m->edge[e].next_graph)
-        if (r->io[m->edge[e].from])
-            arrival(r, m->edge[e].to, NULL, NULL);
-    for (int e = n->first_edge; e >= 0; e = m->edge[e].next_graph)
-        r->io[m->edge[e].from] = false;
-    int *stack = malloc((n->count ? n->count : 1) * sizeof(int));
-    if (!stack) {
-        r->status = NMO_ERR_NOMEM;
-        return;
-    }
-    size_t count = 0, dequeues = 0;
-    for (size_t i = n->count; i-- > 0;) {
-        int child = n->ordered[i].index;
-        if (r->active[child]) {
-            stack[count++] = child;
-            r->in_stack[child] = true;
-        }
-    }
-    while (count && r->status == NMO_OK) {
-        int child = stack[--count];
-        r->in_stack[child] = false;
-        dequeues++;
-        execute(r, child);
-        if (!r->io[child * 2 + 1])
-            continue;
-        r->io[child * 2 + 1] = false;
-        for (int e = m->head[child * 2 + 1]; e >= 0; e = m->edge[e].next_io)
-            arrival(r, m->edge[e].to, stack, &count);
-    }
-    if (index == 0)
-        r->result.root_dequeues = dequeues;
-    else if (dequeues > r->result.nested_dequeues)
-        r->result.nested_dequeues = dequeues;
-    if (dequeues > r->allowance) {
-        r->result.budget_fault = true;
-        r->result.budget_graph_file_id = n->file_id;
-    }
-    r->active[index] = false;
-    if (r->io[index * 2 + 1])
-        event(r, NMF_SCHEDULE_RETURN, n->out_file_id);
-    event(r, NMF_SCHEDULE_EXECUTE, n->file_id);
-    free(stack);
-}
-static nmo_status_t run_state(control_model_t *m, const uint8_t *pending, size_t count,
-                              uint64_t allowance, nmf_schedule_trace_t *out, bool force_source)
-{
-    if (count != m->root_children)
-        return NMO_ERR_INVALID_ARGUMENT;
-    control_run_t r = {.m = m, .allowance = allowance, .status = NMO_OK};
-    r.active = calloc(m->count, sizeof(bool));
-    r.in_stack = calloc(m->count, sizeof(bool));
-    r.io = calloc(m->count * 2, sizeof(bool));
-    if (!r.active || !r.in_stack || !r.io)
-        r.status = NMO_ERR_NOMEM;
-    if (r.status == NMO_OK) {
-        for (size_t i = 0; i < count; ++i) {
-            if (pending[i] > 2) {
-                r.status = NMO_ERR_INVALID_ARGUMENT;
-                break;
-            }
-            int c = m->node[0].children[i];
-            r.active[c] = pending[i] != 0;
-            r.io[c * 2] = pending[i] == 2;
-        }
-        if (force_source) {
-            r.active[m->source] = true;
-            r.io[m->source * 2] = true;
-        }
-        execute(&r, 0);
-    }
-    if (r.status == NMO_OK) {
-        *out = r.result;
-        out->events = (uint64_t *)r.events.data;
-        out->count = r.events.size / 8;
-    } else
-        free(r.events.data);
-    free(r.active);
-    free(r.in_stack);
-    free(r.io);
-    return r.status;
-}
-static nmo_status_t run(control_model_t *m, const uint8_t *pending, size_t count,
-                        uint64_t allowance, nmf_schedule_trace_t *out)
-{
-    return run_state(m, pending, count, allowance, out, true);
-}
+
 typedef struct budget_document {
     const nmo_file_state_t *file;
     nmo_arena_t *arena;
@@ -490,7 +340,8 @@ nmo_status_t nmf_schedule_case(nmo_workspace_t *w, const nmf_plan_t *p, bool aft
     nmf_schedule_report_t s = {0};
     read_budget(nmo_workspace_get_document(w), &s);
     if (status == NMO_OK && s.budget_known)
-        status = run(&m, pending, count, s.allowed_dequeues, out);
+        status = nmf_core_status(NULL, run_control_model(&m, pending, count, s.allowed_dequeues,
+                                                        true, out), NULL);
     else if (status == NMO_OK)
         status = NMO_ERR_NOT_SUPPORTED;
     model_destroy(&m);
@@ -611,8 +462,7 @@ static nmf_status_t visit_bridge_schedule(void *user, bool edited, const uint8_t
                                           nmf_schedule_trace_t *trace)
 {
     bridge_schedule_t *bridge = user;
-    nmo_status_t status = run(&bridge->models[edited], pending, count, allowance, trace);
-    return schedule_status(status, &bridge->failure);
+    return run_control_model(&bridge->models[edited], pending, count, allowance, true, trace);
 }
 
 static void release_bridge_schedule(void *user)
@@ -681,7 +531,7 @@ static const nmf_schedule_child_t *schedule_children(control_model_t *model)
     if (!children)
         return NULL;
     for (size_t i = 0; i < model->root_children; ++i) {
-        const control_node_t *child = &model->node[model->node[0].children[i]];
+        const nmf_control_node_t *child = &model->node[model->node[0].children[i]];
         children[i] = (nmf_schedule_child_t){child->file_id, child->out_file_id};
     }
     return children;
@@ -715,9 +565,7 @@ static nmf_status_t visit_schedule(void *user, bool observed, const uint8_t *pen
                                    uint64_t allowance, nmf_schedule_trace_t *trace)
 {
     document_schedule_t *documents = user;
-    nmo_status_t status = run_state(&documents->models[observed], pending, count, allowance,
-                                   trace, false);
-    return schedule_status(status, &documents->failure);
+    return run_control_model(&documents->models[observed], pending, count, allowance, false, trace);
 }
 
 static void release_schedule(void *user)

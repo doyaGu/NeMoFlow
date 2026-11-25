@@ -113,6 +113,7 @@ add_library(nmf_workflow STATIC
     src/artifacts/publication.c
     src/artifacts/manifest.c
     src/regions/anchors.c
+    src/regions/control.c
     src/regions/exterior.c
     src/regions/fingerprint.c
     src/regions/layout.c
