@@ -418,15 +418,24 @@ static nmf_ast_type_ref_t written(records_t *b, const nmf_written_type_t *t)
         .qualifier = t->qualifier ? word(b, t->qualifier) : (nmf_ast_name_t){0},
         .name = word(b, t->name)};
 }
+
+typedef enum retained_operation {
+    OPERATION_RAW,
+    OPERATION_SELECTED,
+    OPERATION_WRITTEN,
+} retained_operation_t;
+
 /* What reads or is read, as a connection names it: the record of an object,
- * or a parameter of an operation written as an item. */
+ * or a parameter of an operation written in this body. A null selection
+ * means the flat script body, where all verified operations are items. */
 static nmf_ast_expr_t *endpoint_of(records_t *b, const nmf_instances_t *instances,
+                                   const retained_operation_t *operations,
                                    uint32_t file_id, int port)
 {
     size_t member = 0;
     const nmf_operation_instance_t *owner =
         port < 0 ? nmf_instances_operation(instances, file_id, &member) : NULL;
-    if (owner && member) {
+    if (owner && member && (!operations || operations[owner - instances->operations] != OPERATION_RAW)) {
         file_id = owner->members[0];
         port = (int)member - 1;
     }
@@ -452,6 +461,7 @@ static nmf_ast_expr_t *endpoint_of(records_t *b, const nmf_instances_t *instance
 /* An operation's record and the connections that say what each input reads
  * and what its output writes; how many records were written. */
 static size_t operation_records(records_t *b, const nmf_instances_t *instances,
+                                const retained_operation_t *operations,
                                 const nmf_operation_instance_t *it, nmf_ast_record_t *out)
 {
     size_t capacity = 3 + it->destination_count;
@@ -477,15 +487,15 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
             continue;
         nmf_ast_item_t *link = &items[n];
         link->kind = NMF_ITEM_CONNECT;
-        link->as.connect.from = endpoint_of(b, instances, it->sources[k], -1);
-        link->as.connect.to = endpoint_of(b, instances, it->members[0], (int)k);
+        link->as.connect.from = endpoint_of(b, instances, operations, it->sources[k], -1);
+        link->as.connect.to = endpoint_of(b, instances, operations, it->members[0], (int)k);
         out[n++] = (nmf_ast_record_t){.object = word(b, "link"), .item = link};
     }
     for (size_t k = 0; k < it->destination_count; k++) {
         nmf_ast_item_t *link = &items[n];
         link->kind = NMF_ITEM_CONNECT;
-        link->as.connect.from = endpoint_of(b, instances, it->members[0], 2);
-        link->as.connect.to = endpoint_of(b, instances, it->destinations[k], -1);
+        link->as.connect.from = endpoint_of(b, instances, operations, it->members[0], 2);
+        link->as.connect.to = endpoint_of(b, instances, operations, it->destinations[k], -1);
         out[n++] = (nmf_ast_record_t){.object = word(b, "link"), .item = link};
     }
     return n;
@@ -535,7 +545,7 @@ typedef struct exact_export {
     nmo_document_t *document;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
-    nmf_set_t legacy_raw_bodies;
+    nmf_set_t legacy_raw_nodes, legacy_raw_operations;
     nmo_arena_t *chunks, *references;
     const nmo_id_remap_t *remap;
     nmo_ref_graph_t *ref_graph;
@@ -548,9 +558,9 @@ static bool same_raw_id(const void *a, const void *b)
            ((const nmf_ast_value_t *)b)->as.unsigned_integer;
 }
 
-/* Earlier exports could retain the entire body even with a verified block
- * inside it. Reproduce that choice when checking such a source. */
-static nmo_status_t legacy_raw_bodies(nmf_set_t *legacy, const nmf_ast_record_t *records, size_t count)
+/* Reproduce the body of an earlier export that retained verified members
+ * as raw records, including bodies that already used node shorthand. */
+static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_record_t *records, size_t count)
 {
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_item_t *item = records[i].item;
@@ -559,15 +569,20 @@ static nmo_status_t legacy_raw_bodies(nmf_set_t *legacy, const nmf_ast_record_t 
         const nmf_ast_record_t *body = item->as.graph.records;
         const size_t length = item->as.graph.record_count;
         if (length && names(body[0].object, "self")) {
-            bool has_node = false;
-            for (size_t j = 1; j < length && !has_node; ++j)
-                has_node = body[j].type.count != 0;
+            bool has_node = false, has_operation = false;
+            for (size_t j = 1; j < length; ++j) {
+                has_node |= body[j].type.count != 0;
+                has_operation |= body[j].item && body[j].item->kind == NMF_ITEM_OPERATION;
+            }
             const nmf_ast_value_t *id = nmf_ast_record_field(body[0].data, "file_id");
-            if (!has_node && id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX &&
-                !nmf_set_add(legacy, nmf_hash_u32((uint32_t)id->as.unsigned_integer), id))
-                return NMO_ERR_NOMEM;
+            if (id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX) {
+                const uint64_t hash = nmf_hash_u32((uint32_t)id->as.unsigned_integer);
+                if ((!has_node && !nmf_set_add(&export->legacy_raw_nodes, hash, id)) ||
+                    (!has_operation && !nmf_set_add(&export->legacy_raw_operations, hash, id)))
+                    return NMO_ERR_NOMEM;
+            }
         }
-        NMO_RETURN_IF_ERROR(legacy_raw_bodies(legacy, body, length));
+        NMO_RETURN_IF_ERROR(legacy_raw_bodies(export, body, length));
     }
     return NMO_OK;
 }
@@ -725,17 +740,65 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
     return NMO_OK;
 }
 
-static bool contains_verified_operations(const exact_export_t *export, const nmf_set_t *subtree)
+static bool has_raw_body(const nmf_set_t *bodies, uint32_t file_id)
+{
+    const nmf_ast_value_t key = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id};
+    return nmf_set_find(bodies, nmf_hash_u32(file_id), &key) != NULL;
+}
+
+static bool in_subtree(const nmf_set_t *subtree, const nmo_object_t *object)
+{
+    return object && nmf_set_find(subtree, nmf_hash_pointer(object), object);
+}
+
+static bool operation_in_subtree(const nmf_operation_instance_t *op, const nmo_object_repository_t *repo,
+                                 const nmf_set_t *subtree)
+{
+    for (size_t i = 1; i < sizeof(op->members) / sizeof(*op->members); ++i)
+        if (!in_subtree(subtree, nmo_object_repository_find_by_file_id(repo, op->members[i])))
+            return false;
+    for (size_t i = 0; i < op->input_count; ++i)
+        if (op->sources[i] &&
+            !in_subtree(subtree, nmo_object_repository_find_by_file_id(repo, op->sources[i])))
+            return false;
+    for (size_t i = 0; i < op->destination_count; ++i)
+        if (!in_subtree(subtree, nmo_object_repository_find_by_file_id(repo, op->destinations[i])))
+            return false;
+    return true;
+}
+
+static nmo_status_t retained_operations(const exact_export_t *export, const nmf_set_t *subtree,
+                                        const nmf_pulse_node_snapshot_t *node, bool connected,
+                                        retained_operation_t **out, size_t *record_capacity)
 {
     const nmf_instances_t *instances = export->instances;
+    if (!instances || !instances->operation_count ||
+        has_raw_body(&export->legacy_raw_operations, node->object.file_id))
+        return NMO_OK;
     nmo_object_repository_t *repo = export->output->repo;
-    for (size_t i = 0; instances && i < instances->operation_count; ++i) {
-        const nmo_object_t *operation =
-            nmo_object_repository_find_by_file_id(repo, instances->operations[i].members[0]);
-        if (operation && nmf_set_find(subtree, nmf_hash_pointer(operation), operation))
-            return true;
+    retained_operation_t *operations =
+        nmf_arena_alloc(subtree->arena, instances->operation_count * sizeof(*operations));
+    if (!operations)
+        return NMO_ERR_NOMEM;
+    *out = operations;
+    for (size_t i = 0; i < instances->operation_count; ++i) {
+        const nmf_operation_instance_t *op = &instances->operations[i];
+        const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, op->members[0]);
+        if (!in_subtree(subtree, object))
+            continue;
+        const nmo_script_operation_t *model = nmo_script_model_find_operation(export->model, object->id);
+        if (!model || model->graph_id != node->object.identity || !operation_in_subtree(op, repo, subtree)) {
+            if (connected)
+                return NMO_ERR_NOT_SUPPORTED;
+            continue;
+        }
+        operations[i] = OPERATION_SELECTED;
+        /* The four members cover the declaration and up to two input links. */
+        if (op->destination_count > SIZE_MAX - *record_capacity)
+            return NMO_ERR_NOMEM;
+        *record_capacity += op->destination_count;
     }
-    return false;
+    return NMO_OK;
 }
 
 typedef struct retained_node {
@@ -749,7 +812,7 @@ static bool instance_in_subtree(const nmf_block_instance_t *instance, const nmo_
 {
     for (size_t i = 0; i < instance->member_count; ++i) {
         const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, instance->members[i]);
-        if (!object || object->id == child || !nmf_set_find(subtree, nmf_hash_pointer(object), object))
+        if (!in_subtree(subtree, object) || object->id == child)
             return false;
     }
     return true;
@@ -764,9 +827,7 @@ static nmo_status_t retained_nodes(const exact_export_t *export, const nmf_set_t
         return NMO_OK;
     nmo_object_repository_t *repo = export->output->repo;
     nmf_set_t names_seen = {.arena = subtree->arena, .same = nmf_set_same_text};
-    const uint32_t file_id = node->object.file_id;
-    const nmf_ast_value_t key = {.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id};
-    const bool legacy = nmf_set_find(&export->legacy_raw_bodies, nmf_hash_u32(file_id), &key) != NULL;
+    const bool legacy = has_raw_body(&export->legacy_raw_nodes, node->object.file_id);
     retained_node_t *nodes = nmf_arena_alloc(subtree->arena, instances->block_count * sizeof(*nodes));
     if (!nodes)
         return NMO_ERR_NOMEM;
@@ -774,7 +835,7 @@ static nmo_status_t retained_nodes(const exact_export_t *export, const nmf_set_t
     for (size_t i = 0; i < instances->block_count; ++i) {
         const nmf_block_instance_t *instance = &instances->blocks[i];
         const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, instance->graph);
-        if (!object || !nmf_set_find(subtree, nmf_hash_pointer(object), object))
+        if (!in_subtree(subtree, object))
             continue;
         const nmo_script_node_t *model_node = nmo_script_model_find_node(export->model, object->id);
         const nmf_text_t name = {object->name, object->name ? strlen(object->name) : 0};
@@ -837,8 +898,10 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
     NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent, parent_links, retained,
                                           &crosses_control));
     const bool connected = crosses_control || retained->boundary_links;
-    if (connected && contains_verified_operations(export, &subtree))
-        return NMO_ERR_NOT_SUPPORTED;
+    size_t record_capacity = subtree.count;
+    retained_operation_t *operations = NULL;
+    NMO_RETURN_IF_ERROR(retained_operations(export, &subtree, node, connected, &operations,
+                                             &record_capacity));
     retained_node_t *nodes = NULL;
     nmf_set_t repeated = {.arena = subtree.arena, .same = nmf_set_same_text};
     NMO_RETURN_IF_ERROR(retained_nodes(export, &subtree, node, connected, &nodes, &repeated));
@@ -857,16 +920,31 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
             return NMO_ERR_NOMEM;
     }
     records_t *b = export->output;
-    nmf_ast_record_t *records = nmf_arena_alloc(b->arena, subtree.count * sizeof(*records));
+    if (record_capacity > SIZE_MAX / sizeof(nmf_ast_record_t))
+        return NMO_ERR_NOMEM;
+    nmf_ast_record_t *records = nmf_arena_alloc(b->arena, record_capacity * sizeof(*records));
     if (!records)
         return NMO_ERR_NOMEM;
     const size_t count = nmo_object_repository_get_count(b->repo);
     size_t next = 1;
     for (size_t i = 0; i < count; ++i) {
         nmo_object_t *object = nmo_object_repository_get_by_index(b->repo, i);
-        if (!object || !nmf_set_find(&subtree, nmf_hash_pointer(object), object))
+        if (!in_subtree(&subtree, object))
             continue;
         const bool self = object->id == child;
+        const nmf_operation_instance_t *op =
+            operations && !self ? nmf_instances_operation(export->instances, object->file_id, NULL) : NULL;
+        if (op) {
+            retained_operation_t *state = &operations[op - export->instances->operations];
+            if (*state == OPERATION_SELECTED) {
+                next += operation_records(b, export->instances, operations, op, &records[next]);
+                if (b->failed)
+                    return NMO_ERR_NOMEM;
+                *state = OPERATION_WRITTEN;
+            }
+            if (*state == OPERATION_WRITTEN)
+                continue;
+        }
         const nmf_block_instance_t *instance =
             nodes && !self ? nmf_instances_owner(export->instances, object->file_id) : NULL;
         if (instance) {
@@ -1009,13 +1087,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     if (status != NMO_OK)
         goto fail;
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
-                            .legacy_raw_bodies = {.arena = &projection_arena, .same = same_raw_id},
+                            .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
+                            .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
-        status = legacy_raw_bodies(&exact.legacy_raw_bodies, root->as.script.records,
+        status = legacy_raw_bodies(&exact, root->as.script.records,
                                    root->as.script.record_count);
         if (status != NMO_OK)
             goto fail;
@@ -1160,7 +1239,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                 size_t k = instance_count + (size_t)(operation - instances->operations);
                 if (!written[k]) {
                     root->as.script.record_count += operation_records(
-                        &b, instances, operation, &records[root->as.script.record_count]);
+                        &b, instances, NULL, operation, &records[root->as.script.record_count]);
                     if (b.failed) {
                         status = NMO_ERR_NOMEM;
                         goto fail;
@@ -1513,6 +1592,25 @@ static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_insta
                      alias ? "." : "", (int)block->text.size, block->text.data);
 }
 
+/* An operation item asserts the identity of a verified operation in the base. */
+static nmo_status_t check_operation(const nmf_ast_name_t *name, const nmf_instances_t *instances,
+                                     const nmf_buffer_t *path, nmf_report_t *report)
+{
+    unsigned long file_id = 0;
+    int used = 0;
+    if (sscanf(name->text.data, "o_%lu%n", &file_id, &used) == 1 &&
+        (size_t)used == name->text.size && file_id <= UINT32_MAX) {
+        size_t member = 0;
+        if (nmf_instances_operation(instances, (uint32_t)file_id, &member) && !member)
+            return NMO_OK;
+    }
+    return nmf_error(report, NMO_ERR_INVALID_STATE,
+                     "E_FLOW_PRECONDITION: operation %.*s at %.*s "
+                     "is not one the base has: building it afresh, linked as the "
+                     "base's object is, does not make the base's objects",
+                     (int)name->text.size, name->text.data, (int)path->size, path->data);
+}
+
 static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t count,
                                      const nmf_instances_t *instances, nmf_buffer_t *path,
                                      nmf_report_t *report)
@@ -1525,6 +1623,11 @@ static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t coun
             nmf_printf(path, ".records[%zu].item", i);
             NMO_RETURN_IF_ERROR(check_instances(record->item->as.graph.records,
                                                  record->item->as.graph.record_count, instances, path, report));
+        } else if (record->item && record->item->kind == NMF_ITEM_OPERATION) {
+            nmf_printf(path, ".records[%zu]", i);
+            if (path->failed)
+                return NMO_ERR_NOMEM;
+            NMO_RETURN_IF_ERROR(check_operation(&record->item->as.operation.name, instances, path, report));
         } else if (record->type.count) {
             /* Ordinary graphs verify Nop by GUID, version and port lanes. */
             if (!raw && record->type.count == 1 && names(record->type.segments[0], "Nop"))
@@ -1539,7 +1642,7 @@ static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t coun
     return path->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
-/* The source's node assertions only name verified instances of the base. */
+/* Node and operation assertions only name verified instances of the base. */
 static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances_t *instances,
                                      nmf_report_t *report)
 {
@@ -1556,45 +1659,11 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
     free(path.data);
     return status;
 }
-/* An operation of the source the base has none of as written: building it
- * afresh, linked as the base's object is, does not make the base's objects. */
-static nmo_status_t missing_operation(const nmf_ast_t *input, const nmf_instances_t *instances,
-                                      nmf_report_t *report)
-{
-    for (size_t i = 0; i < input->root_count; i++) {
-        const nmf_ast_root_t *root = input->roots[i];
-        for (size_t j = 0; root->kind == NMF_ROOT_EXACT_SCRIPT && j < root->as.script.record_count;
-             j++) {
-            const nmf_ast_item_t *item = root->as.script.records[j].item;
-            if (!item || item->kind != NMF_ITEM_OPERATION)
-                continue;
-            const nmf_ast_name_t *name = &item->as.operation.name;
-            unsigned long file_id = 0;
-            int used = 0;
-            bool found = false;
-            if (sscanf(name->text.data, "o_%lu%n", &file_id, &used) == 1 &&
-                (size_t)used == name->text.size && file_id <= UINT32_MAX) {
-                size_t member = 0;
-                const nmf_operation_instance_t *it =
-                    nmf_instances_operation(instances, (uint32_t)file_id, &member);
-                found = it && !member;
-            }
-            if (!found)
-                return nmf_error(report, NMO_ERR_INVALID_STATE,
-                                 "E_FLOW_PRECONDITION: operation %.*s at source[%zu].records[%zu] "
-                                 "is not one the base has: building it afresh, linked as the "
-                                 "base's object is, does not make the base's objects",
-                                 (int)name->text.size, name->text.data, i, j);
-        }
-    }
-    return NMO_OK;
-}
 nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
                                const nmf_ast_t *input, const nmf_instances_t *instances,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
-    NMO_RETURN_IF_ERROR(missing_operation(input, instances, report));
     nmf_ast_t *expected = NULL;
     NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, &expected, report));
     nmo_object_repository_t *repo =

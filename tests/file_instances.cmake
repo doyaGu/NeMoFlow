@@ -453,3 +453,125 @@ run_cli(2 "${lib}" check "${SCRATCH}/legacy.renamed.nmf" "${SCRATCH}/legacy.nms"
 if(NOT cli_error MATCHES "data\\.raw_name")
     message(FATAL_ERROR "Expected a renamed legacy slot to be refused: ${cli_error}")
 endif()
+
+# A connected retained graph can name its verified operations and their
+# links while other records, including unverified operations, stay raw.
+file(WRITE "${SCRATCH}/retained-ops.nmf" [=[
+import gates as G;
+import operations as O;
+script RetainedOperations on none {
+    in Start; out Done;
+    local base: int = 17;
+    pout result: int;
+    graph Compute {
+        in Start; out Done;
+        pin Value: int;
+        pout Sum: int; pout Also: int;
+        local constant: int = 23;
+        setting Options: int = 3;
+        node dormant: G.Gate;
+        operation add: O.Addition(int, int) -> int;
+        operation twice: O.Addition(int, int) -> int;
+        link Value -> twice.pin[0];
+        link Value -> twice.pin[1];
+        link twice.pout[0] -> add.pin[0];
+        link constant -> add.pin[1];
+        link add.pout[0] -> Also;
+        link add.pout[0] -> Sum;
+        link Start -> Done;
+    }
+    link Start -> Compute.in[0];
+    link Compute.out[0] -> Done;
+    link base -> Compute.pin[0];
+    link Compute.pout[0] -> result;
+}
+]=])
+run_cli(0 "${lib}" compile --new "${SCRATCH}/retained-ops.nmf" -o "${SCRATCH}/retained-ops.nms")
+run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops.nms" --import gates --import operations
+    -o "${SCRATCH}/retained-ops.back.nmf")
+file(READ "${SCRATCH}/retained-ops.back.nmf" back)
+foreach(line IN ITEMS
+        "    graph Compute {\n        raw self = {"
+        "        node dormant: gates.Gate;"
+        "    link Start -> Compute.in[0];"
+        "    link Compute.out[0] -> Done;"
+        "    link base -> Compute.pin[0];"
+        "    link Compute.pout[0] -> result;")
+    string(FIND "${back}" "${line}" found)
+    if(found LESS 0)
+        message(FATAL_ERROR "Missing ${line} in the operation graph export")
+    endif()
+endforeach()
+exported("${SCRATCH}/retained-ops.back.nmf" "^        (operation |link )" found)
+if(NOT found MATCHES
+        "operation (o_[0-9]+): operations[.]Addition[(]int, int[)] -> int;\n        link (o_[0-9]+)[.]pout")
+    message(FATAL_ERROR "Expected a nested operation reading another operation's output:\n${found}")
+endif()
+set(add "${CMAKE_MATCH_1}")
+set(twice "${CMAKE_MATCH_2}")
+set(want [=[
+        operation @add@: operations.Addition(int, int) -> int;
+        link @twice@.pout[0] -> @add@.pin[0];
+        link o_12 -> @add@.pin[1];
+        link @add@.pout[0] -> o_11;
+        link @add@.pout[0] -> o_10;
+        operation @twice@: operations.Addition(int, int) -> int;
+        link o_9 -> @twice@.pin[0];
+        link o_9 -> @twice@.pin[1];]=])
+string(CONFIGURE "${want}" want @ONLY)
+if(NOT found STREQUAL want)
+    message(FATAL_ERROR "Expected nested operations and links in saved order:\n${found}")
+endif()
+string(REPLACE "operation ${twice}:" "operation o_4294967295:" wrong "${back}")
+file(WRITE "${SCRATCH}/retained-ops.absent.nmf" "${wrong}")
+run_cli(2 "${lib}" check "${SCRATCH}/retained-ops.absent.nmf" "${SCRATCH}/retained-ops.nms")
+if(NOT cli_error MATCHES
+        "operation o_4294967295 at source\\[2\\]\\.records\\[[0-9]+\\]\\.item\\.records\\[[0-9]+\\] is not one the base has")
+    message(FATAL_ERROR "Expected the missing nested operation to be named: ${cli_error}")
+endif()
+string(REPLACE "link ${add}.pout[0] -> o_11;" "link ${add}.pout[0] -> o_10;" wrong "${back}")
+file(WRITE "${SCRATCH}/retained-ops.wrong.nmf" "${wrong}")
+run_cli(2 "${lib}" check "${SCRATCH}/retained-ops.wrong.nmf" "${SCRATCH}/retained-ops.nms")
+if(NOT cli_error MATCHES "mismatch at source\\[2\\]\\.records\\[[0-9]+\\]\\.item\\.records\\[[0-9]+\\]\\.item")
+    message(FATAL_ERROR "Expected the changed nested link to be refused: ${cli_error}")
+endif()
+
+# The second operation has old slot names. The modern one must link to its
+# retained raw output record, which has a different symbol from the operation.
+string(SUBSTRING "${twice}" 2 -1 legacy_id)
+execute_process(COMMAND "${LEGACY_OPERATION}" "${DATA_DIR}"
+    "${SCRATCH}/retained-ops.nms" "${SCRATCH}/retained-ops-legacy.nms" "${legacy_id}" RESULT_VARIABLE made)
+if(NOT made STREQUAL "0")
+    message(FATAL_ERROR "Could not write the nested legacy operation fixture: ${made}")
+endif()
+run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops-legacy.nms" --import gates --import operations
+    -o "${SCRATCH}/retained-ops-legacy.back.nmf")
+file(READ "${SCRATCH}/retained-ops-legacy.back.nmf" legacy)
+if(NOT legacy MATCHES "        raw operation ${twice} = [{]"
+        OR NOT legacy MATCHES "        link (o_[0-9]+) -> ${add}[.]pin\\[0\\];")
+    message(FATAL_ERROR "Expected a link from the legacy operation's retained raw output")
+endif()
+set(raw_output "${CMAKE_MATCH_1}")
+if(raw_output STREQUAL twice OR NOT legacy MATCHES "        raw parameter ${raw_output} = [{]")
+    message(FATAL_ERROR "Missing raw parameter ${raw_output} for the legacy operation's output")
+endif()
+
+# Keep accepting retained bodies that already use nodes but leave all
+# operations raw, even if the source imports their catalog.
+run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops.nms" --import gates
+    -o "${SCRATCH}/retained-ops.raw.nmf")
+file(READ "${SCRATCH}/retained-ops.raw.nmf" raw)
+string(REPLACE "import gates as gates;" "import gates as gates;\nimport operations as operations;" raw "${raw}")
+file(WRITE "${SCRATCH}/retained-ops.raw.nmf" "${raw}")
+foreach(form IN ITEMS retained-ops.back retained-ops-legacy.back retained-ops.raw)
+    string(REGEX REPLACE "[.][^.]+$" "" base "${form}")
+    run_cli(0 "${lib}" check "${SCRATCH}/${form}.nmf" "${SCRATCH}/${base}.nms")
+    run_cli(0 "${lib}" compile "${SCRATCH}/${form}.nmf" "${SCRATCH}/${base}.nms"
+        -o "${SCRATCH}/${form}.again.nms")
+    run_cli(0 "${lib}" compare "${SCRATCH}/${base}.nms" "${SCRATCH}/${form}.again.nms")
+    file(SHA256 "${SCRATCH}/${base}.nms" base_sha)
+    file(SHA256 "${SCRATCH}/${form}.again.nms" rebuilt_sha)
+    if(NOT base_sha STREQUAL rebuilt_sha)
+        message(FATAL_ERROR "The ${form} retained operation body changed the saved graph")
+    endif()
+endforeach()

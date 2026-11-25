@@ -23,8 +23,9 @@
 
 int main(int argc, char **argv)
 {
-    /* argv: data directory, input .nms, output .nms */
-    CHECK(argc == 4);
+    /* argv: data directory, input .nms, output .nms, optional operation file ID */
+    CHECK(argc == 4 || argc == 5);
+    const unsigned long file_id = argc == 5 ? strtoul(argv[4], NULL, 10) : 0;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(ctx);
     nmo_document_t *doc = NULL;
@@ -37,10 +38,13 @@ int main(int argc, char **argv)
     size_t count = 0;
     for (size_t i = 0; i < nmo_object_repository_get_count(repo); i++) {
         const nmo_object_t *object = nmo_object_repository_get_by_index(repo, i);
-        if (object->class_id == NMO_CID_PARAMETEROPERATION && ++count == 2)
+        if (object->class_id != NMO_CID_PARAMETEROPERATION)
+            continue;
+        ++count;
+        if (file_id ? object->file_id == file_id : count == 2)
             legacy = object->state;
     }
-    CHECK(count == 2 && legacy);
+    CHECK(legacy && (file_id || count == 2));
     nmo_object_id_t in1 = nmo_parameteroperation_in1_id(legacy);
     nmo_object_id_t in2 = nmo_parameteroperation_in2_id(legacy);
     nmo_object_id_t out = nmo_parameteroperation_out_id(legacy);
