@@ -451,17 +451,24 @@ static nmf_status_t links(nmf_arena_t *arena, nmf_set_t *names, const nmf_set_t 
     return NMF_OK;
 }
 
+static const nmf_data_slots_snapshot_t *data_lanes(const nmf_pulse_graph_snapshot_t *graph)
+{
+    return graph->retained ? graph->retained->data : graph->data;
+}
+
 static size_t data_slot_count(const nmf_pulse_graph_snapshot_t *graph)
 {
-    return graph->data[NMF_PORT_IN].count + graph->data[NMF_PORT_OUT].count + graph->data[NMF_PORT_LOCAL].count;
+    const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
+    return lanes[NMF_PORT_IN].count + lanes[NMF_PORT_OUT].count + lanes[NMF_PORT_LOCAL].count;
 }
 
 static size_t data_reference_count(const nmf_pulse_graph_snapshot_t *graph)
 {
     size_t count = 0;
+    const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
     for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
-        for (size_t i = 0; i < graph->data[lane].count; ++i) {
-            const nmf_data_slot_snapshot_t *slot = &graph->data[lane].items[i];
+        for (size_t i = 0; i < lanes[lane].count; ++i) {
+            const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[i];
             count += (slot->source != 0) + slot->destination_count;
         }
     return count;
@@ -563,9 +570,13 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
         const nmf_pulse_node_snapshot_t *child = &graph->nodes[i];
         if (!child->graph)
             continue;
+        const nmf_data_slots_snapshot_t *lanes = data_lanes(child->graph);
         for (nmf_port_kind_t lane = NMF_PORT_IN; lane <= NMF_PORT_LOCAL; ++lane)
-            for (size_t j = 0; j < child->graph->data[lane].count; ++j) {
-                nmf_status_t status = data_endpoint(&seen, &ends[count++], &child->graph->data[lane].items[j],
+            for (size_t j = 0; j < lanes[lane].count; ++j) {
+                const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[j];
+                if (child->graph->retained && !slot->object.identity)
+                    continue;
+                nmf_status_t status = data_endpoint(&seen, &ends[count++], slot,
                                                      child, children[i].symbol, lane, j);
                 if (status != NMF_OK)
                     return status;
@@ -621,6 +632,22 @@ static bool acyclic_data(const nmf_set_t *writes)
         for (link = first; link && link->visit == VISITING; link = find_data_write(writes, link->source))
             link->visit = VISITED;
     }
+    return true;
+}
+
+static bool retained_links_match(const nmf_pulse_graph_snapshot_t *graph, const nmf_set_t *writes)
+{
+    if (graph->retained) {
+        for (const nmf_data_link_snapshot_t *link = graph->retained->boundary_links; link; link = link->next) {
+            const data_write_t *write = find_data_write(writes, link->target);
+            if (!write || write->source != link->source)
+                return false;
+        }
+        return true;
+    }
+    for (size_t i = 0; i < graph->node_count; ++i)
+        if (graph->nodes[i].graph && !retained_links_match(graph->nodes[i].graph, writes))
+            return false;
     return true;
 }
 
@@ -696,9 +723,15 @@ static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const 
     const size_t own_references = data_reference_count(graph);
     data->expected += own_references;
     size_t potential = own_references;
-    for (size_t i = 0; i < graph->node_count; ++i)
-        if (graph->nodes[i].graph)
-            potential += data_reference_count(graph->nodes[i].graph);
+    for (size_t i = 0; i < graph->node_count; ++i) {
+        const nmf_pulse_graph_snapshot_t *child = graph->nodes[i].graph;
+        if (!child)
+            continue;
+        const size_t references = data_reference_count(child);
+        potential += references;
+        if (child->retained)
+            data->expected += references;
+    }
     nmf_ast_record_t *records = potential <= SIZE_MAX - count && count + potential <= SIZE_MAX / sizeof(*records)
                                     ? nmf_arena_alloc(arena, (count + potential) * sizeof(*records)) : NULL;
     if (!records)
@@ -746,7 +779,9 @@ nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *snapshot, nmf_arena
         nmf_arena_t scratch = {0};
         data_links_t data = {.writes = {.arena = &scratch, .same = same_data_write}};
         status = graph_records(arena, &data, &snapshot->graph, 0, &records, &record_count);
-        if (status == NMF_OK && (data.expected != data.emitted || !acyclic_data(&data.writes)))
+        if (status == NMF_OK && (data.expected != data.emitted ||
+                                 !retained_links_match(&snapshot->graph, &data.writes) ||
+                                 !acyclic_data(&data.writes)))
             status = NMF_UNSUPPORTED;
         nmf_arena_release(&scratch);
     }

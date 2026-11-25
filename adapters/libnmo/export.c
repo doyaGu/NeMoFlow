@@ -624,10 +624,34 @@ static bool parent_control_ref(const nmf_set_t *links, const nmo_ref_edge_t *edg
                     (link->target == port->id && !strcmp(edge->field_path, "out_io")));
 }
 
-/* Keep structural ownership and control links in the immediate parent scope. */
+static bool parent_data_ref(const nmo_ref_edge_t *edge, const nmo_object_t *member,
+                            const nmo_object_t *peer, nmf_data_link_snapshot_t *link)
+{
+    if (!peer || !edge->field_path ||
+        (member->class_id != NMO_CID_PARAMETERIN && member->class_id != NMO_CID_PARAMETEROUT))
+        return false;
+    const nmo_object_t *holder = edge->from == member->id ? member : peer;
+    const nmo_object_t *value = edge->to == member->id ? member : peer;
+    const bool output_or_local = value->class_id == NMO_CID_PARAMETEROUT ||
+                                 value->class_id == NMO_CID_PARAMETERLOCAL;
+    if (holder->class_id == NMO_CID_PARAMETERIN && !strcmp(edge->field_path, "source") &&
+        (value->class_id == NMO_CID_PARAMETERIN || output_or_local)) {
+        *link = (nmf_data_link_snapshot_t){.source = value->id, .target = holder->id};
+        return true;
+    }
+    if (holder->class_id == NMO_CID_PARAMETEROUT && output_or_local &&
+        !strcmp(edge->field_path, "destination_ids")) {
+        *link = (nmf_data_link_snapshot_t){.source = holder->id, .target = value->id};
+        return true;
+    }
+    return false;
+}
+
+/* Keep structural ownership and the links the parent can assert. */
 static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *subtree,
                                        nmo_object_id_t child, nmo_object_id_t parent,
-                                       const nmf_set_t *parent_links, bool *crosses_control)
+                                       const nmf_set_t *parent_links, nmf_retained_graph_t *retained,
+                                       bool *crosses_control)
 {
     nmo_ref_graph_t *graph = reference_graph(export);
     if (!graph)
@@ -655,7 +679,15 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
                     *crosses_control = true;
                     continue;
                 }
-                return NMO_ERR_NOT_SUPPORTED;
+                nmf_data_link_snapshot_t link;
+                if (!parent_data_ref(edge, object, peer, &link))
+                    return NMO_ERR_NOT_SUPPORTED;
+                nmf_data_link_snapshot_t *expected = nmf_arena_alloc(subtree->arena, sizeof(*expected));
+                if (!expected)
+                    return NMO_ERR_NOMEM;
+                link.next = retained->boundary_links;
+                *expected = link;
+                retained->boundary_links = expected;
             }
         }
     }
@@ -689,12 +721,18 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
     const nmo_object_id_t child = node->object.identity;
     nmf_set_t subtree = {.arena = covered->arena, .same = nmf_set_same_pointer};
     NMO_RETURN_IF_ERROR(retain_subtree(export, child, 0, &subtree));
+    nmf_retained_graph_t *retained = node->graph->retained;
     bool crosses_control = false;
-    NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent, parent_links, &crosses_control));
+    NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent, parent_links, retained,
+                                          &crosses_control));
     /* The legacy export already writes verified items inside such a child.
      * Keep those shorthands until nested raw bodies can write them too. */
-    if (crosses_control && contains_verified_items(export, &subtree))
+    if ((crosses_control || retained->boundary_links) && contains_verified_items(export, &subtree))
         return NMO_ERR_NOT_SUPPORTED;
+    if (retained->boundary_links) {
+        const nmo_object_t *object = nmo_object_repository_find_by_id(export->output->repo, child);
+        NMO_RETURN_IF_ERROR(nmf_libnmo_retained_data(export->output->repo, object, &subtree, retained));
+    }
     for (size_t i = 0; i < subtree.capacity; ++i) {
         const nmo_object_t *object = subtree.keys[i];
         if (!object)
@@ -723,7 +761,8 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
         *opaque += !object->state;
         nmo_arena_reset(export->chunks);
     }
-    *node->graph->retained = (nmf_retained_graph_t){.records = records, .count = subtree.count};
+    retained->records = records;
+    retained->count = subtree.count;
     return NMO_OK;
 }
 

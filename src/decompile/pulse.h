@@ -30,9 +30,17 @@ typedef struct nmf_data_slots_snapshot {
     size_t count;
 } nmf_data_slots_snapshot_t;
 
+typedef struct nmf_data_link_snapshot {
+    uint32_t source, target;
+    const struct nmf_data_link_snapshot *next;
+} nmf_data_link_snapshot_t;
+
 typedef struct nmf_retained_graph {
     nmf_ast_record_t *records;
     size_t count;
+    /* Saved pin and pout lanes, with gaps for slots that cannot be bound. */
+    nmf_data_slots_snapshot_t data[NMF_PORT_LOCAL + 1];
+    const nmf_data_link_snapshot_t *boundary_links;
 } nmf_retained_graph_t;
 
 /* Direct child and edge lanes are in their native order. The adapter has
@@ -43,7 +51,7 @@ struct nmf_pulse_graph_snapshot {
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;
     nmf_anchor_edges_t edges;
-    /* Exact records for a child graph. Only its captured pulse lanes are visible outside. */
+    /* Exact records for a child graph, with its captured boundary ports. */
     nmf_retained_graph_t *retained;
 };
 

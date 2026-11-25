@@ -236,8 +236,8 @@ if(NOT found STREQUAL "import gates as gates;\n    node x: gates.Gate;")
 endif()
 run_cli(0 "${lib}" check "${SCRATCH}/inner.nmf" "${SCRATCH}/nest.nms")
 
-# A pin wired from beside an instance is more than its node says: that
-# instance stays raw records, the other one is a node.
+# A wired instance keeps its exact body and uses a parent link at its pin.
+# The unwired instance still fits one node.
 run_cli(0 "${lib}" compile --new "${SCRATCH}/wired.nmf" -o "${SCRATCH}/wired.nms")
 run_cli(0 "${lib}" decompile "${SCRATCH}/wired.nms" --import lamps -o "${SCRATCH}/wired.back.nmf")
 exported("${SCRATCH}/wired.back.nmf" "${node_lines}" found)
@@ -248,13 +248,18 @@ run_cli(0 "${lib}" compile "${SCRATCH}/wired.back.nmf" "${SCRATCH}/wired.nms"
     -o "${SCRATCH}/wired.again.nms")
 run_cli(0 "${lib}" compare "${SCRATCH}/wired.nms" "${SCRATCH}/wired.again.nms")
 file(READ "${SCRATCH}/wired.back.nmf" back)
+string(FIND "${back}" "    graph wired {\n        raw self = {" wired_graph)
+string(FIND "${back}" "    link lit -> wired.pin[0];" wired_link)
+if(wired_graph LESS 0 OR wired_link LESS 0)
+    message(FATAL_ERROR "Expected the wired Lamp's raw body and its parent link")
+endif()
 # The raw input named On must retain its direct data source, not just its name.
-string(REGEX MATCH "\"raw_name\": bytes\"4f6e\",(\n        [^\n]*)*" pin "${back}")
-set(source "\"source\": [{]\n            \"state\": 1,\n            \"id\": [1-9][0-9]*,")
+string(REGEX MATCH "\"raw_name\": bytes\"4f6e\",(\n            [^\n]*)*" pin "${back}")
+set(source "\"source\": [{]\n                \"state\": 1,\n                \"id\": [1-9][0-9]*,")
 if(NOT pin MATCHES "${source}")
     message(FATAL_ERROR "Missing the wired Lamp input's saved source")
 endif()
-string(REGEX REPLACE "${source}" "\"source\": {\n            \"state\": 0,\n            \"id\": 0,"
+string(REGEX REPLACE "${source}" "\"source\": {\n                \"state\": 0,\n                \"id\": 0,"
     detached "${pin}")
 string(REPLACE "${pin}" "${detached}" wrong "${back}")
 file(WRITE "${SCRATCH}/wired.detached.nmf" "${wrong}")

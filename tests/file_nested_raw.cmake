@@ -71,13 +71,15 @@ set(parent_links [=[
         link Last.out[0] -> Done;
 ]=])
 
-foreach(mode IN ITEMS closed control through delayed data-read data-write)
+foreach(mode IN ITEMS closed control through delayed data-read data-write shared ordered interleaved private)
     set(source "${SCRATCH}/${mode}.nmf")
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.back.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(body "${template}")
     set(links "${parent_links}")
+    set(extra_slots "")
+    set(projected_data "")
     if(mode STREQUAL control)
         string(REPLACE "link Start -> First.in[0];" "link Start -> \"Saved options\".in[0];" links "${links}")
     elseif(mode MATCHES "^(through|delayed)$")
@@ -98,12 +100,35 @@ foreach(mode IN ITEMS closed control through delayed data-read data-write)
 ]=])
         endif()
     elseif(mode STREQUAL data-read)
+        set(projected_data "        link Feed -> \"Saved options\".pin[0];\n")
         string(REPLACE "link Start -> First.in[0];"
             "link Feed -> \"Saved options\".pin[0];\n        link Start -> First.in[0];" links "${links}")
     elseif(mode STREQUAL data-write)
+        set(projected_data "        link \"Saved options\".pout[0] -> Feed;\n")
         string(REPLACE "link Start -> First.in[0];"
             "link \"Saved options\".pout[0] -> Feed;\n        link Start -> First.in[0];" links "${links}")
+    elseif(mode STREQUAL shared)
+        set(extra_slots "        pin Source: int = 6;\n        pin FromChild: int;\n")
+        string(APPEND links [=[
+        link "Saved options".pin[0] -> FromChild;
+        link Source -> "Saved options".pin[0];
+]=])
+    elseif(mode MATCHES "^(ordered|interleaved|private)$")
+        string(REPLACE "            setting Options: int = 3;"
+            "            local Inner: int = 0;\n            setting Options: int = 3;" body "${body}")
+        if(NOT mode STREQUAL private)
+            set(extra_slots "        local SecondSink: int = 0;\n")
+            string(REPLACE "            link Start -> \"Private relay\".in[0];"
+                "            link Result -> Inner;\n            link Start -> \"Private relay\".in[0];" body "${body}")
+            set(first_write "        link \"Saved options\".pout[0] -> SecondSink;")
+            set(second_write "        link \"Saved options\".pout[0] -> Feed;")
+            string(APPEND links "${first_write}\n${second_write}\n")
+        else()
+            set(extra_slots "        pout Output: int = 2;\n")
+            string(APPEND links "        link Output -> \"Saved options\".local[0];\n")
+        endif()
     endif()
+    string(REPLACE "        local Feed: int = 8;" "${extra_slots}        local Feed: int = 8;" body "${body}")
     string(REPLACE "${parent_links}" "${links}" body "${body}")
     file(WRITE "${source}" "${body}")
     if(mode STREQUAL delayed)
@@ -124,12 +149,21 @@ foreach(mode IN ITEMS closed control through delayed data-read data-write)
             "        @[file_id: ${initial}] link edge_${initial} = \"Saved options\".out[1] -> Last.in[0] { current_delay: 0, initial_delay: 7 };\n"
             "        @[file_id: ${current}] link edge_${current} = First.out[0] -> \"Saved options\".in[1] { current_delay: 2, initial_delay: 0 };\n"
             "        link Last.out[0] -> Done;\n")
+    elseif(mode STREQUAL interleaved)
+        execute_process(COMMAND "${DATA_FIXTURE}" "${DATA_DIR}" "${SCRATCH}/ordered.nms" "${base}"
+            RESULT_VARIABLE result)
+        if(NOT result EQUAL 0)
+            message(FATAL_ERROR "Could not prepare the interleaved destinations: ${result}")
+        endif()
     else()
         run_cli(0 "" compile --new "${source}" -o "${base}")
     endif()
     run_cli(0 "" decompile "${base}" -o "${exported}")
     file(READ "${exported}" actual)
-    if(NOT mode MATCHES "^data-")
+    if(mode MATCHES "^data-")
+        set(links "${parent_links}${projected_data}")
+    endif()
+    if(NOT mode MATCHES "^(private|interleaved)$")
         set(expected [=[
 script Mixed on none {
     in Start;
@@ -146,6 +180,7 @@ script Mixed on none {
         graph "Saved options" {
             raw self = {
 ]=])
+        string(REPLACE "        local Feed: int = 8;" "${extra_slots}        local Feed: int = 8;" expected "${expected}")
         string(FIND "${actual}" "${expected}" prefix)
         set(tail [=[
         graph Last {
@@ -169,7 +204,7 @@ script Mixed on none {
         endif()
     elseif(NOT actual MATCHES "script script_[0-9]+ on none" OR NOT actual MATCHES "raw self"
            OR actual MATCHES "graph Pipeline")
-        message(FATAL_ERROR "A ${mode} link across the child boundary must keep the whole root raw")
+        message(FATAL_ERROR "${mode}: expected the whole root to keep its raw data references")
     endif()
     run_cli(0 "" check "${exported}" "${base}")
     run_cli(0 "" compile "${exported}" "${base}" -o "${rebuilt}")
@@ -192,5 +227,13 @@ script Mixed on none {
     elseif(mode STREQUAL delayed)
         refuse_change(order E_FLOW_PRECONDITION "${first}\n${second}" "${second}\n${first}")
         refuse_change(delay E_FLOW_PRECONDITION "initial_delay: 7" "initial_delay: 6")
+    elseif(mode STREQUAL shared)
+        refuse_change(mode E_FLOW_PRECONDITION "link Source -> \"Saved options\".pin[0];"
+            "link Feed -> \"Saved options\".pin[0];")
+        refuse_change(source E_FLOW_PRECONDITION "link \"Saved options\".pin[0] -> FromChild;"
+            "link Source -> FromChild;")
+    elseif(mode STREQUAL ordered)
+        refuse_change(order E_FLOW_PRECONDITION "${first_write}\n${second_write}"
+            "${second_write}\n${first_write}")
     endif()
 endforeach()

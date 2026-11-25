@@ -10,4 +10,8 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *, const nm
                                        const nmf_instances_t *, nmf_arena_t *,
                                        nmf_pulse_snapshot_t *, nmf_set_t *covered);
 
+/* Read only the child's public data lanes and the references that leave its subtree. */
+nmo_status_t nmf_libnmo_retained_data(const nmo_object_repository_t *, const nmo_object_t *child,
+                                       const nmf_set_t *subtree, nmf_retained_graph_t *);
+
 #endif

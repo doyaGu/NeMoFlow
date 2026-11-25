@@ -216,6 +216,14 @@ static nmo_status_t output_destinations(nmf_arena_t *arena, const nmo_parametero
     return NMO_OK;
 }
 
+static bool plain_pin(const nmo_parameterin_state_t *pin, nmo_object_id_t owner,
+                      nmf_data_slot_snapshot_t *slot)
+{
+    slot->type = (nmf_guid_t){pin->type_guid.d1, pin->type_guid.d2};
+    return slot_owner(pin->owner, owner) && !pin->is_disabled && !pin->has_legacy_layout &&
+           !pin->has_file_type_guid && nmf_word_of_guid(slot->type);
+}
+
 static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo_object_t *owner,
                                   const char *owner_key, captured_ids_t *covered,
                                   nmf_pulse_graph_snapshot_t *graph)
@@ -245,9 +253,7 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
             NMO_RETURN_IF_ERROR(slot_object(covered, object, slot));
             if (lane == NMF_PORT_IN) {
                 const nmo_parameterin_state_t *pin = object->state;
-                slot->type = (nmf_guid_t){pin->type_guid.d1, pin->type_guid.d2};
-                if (!slot_owner(pin->owner, owner->id) || pin->is_disabled ||
-                    pin->has_legacy_layout || pin->has_file_type_guid || !nmf_word_of_guid(slot->type))
+                if (!plain_pin(pin, owner->id, slot))
                     return NMO_ERR_NOT_SUPPORTED;
                 NMO_RETURN_IF_ERROR(pin_source(repo, covered, object, locals, owner_key, owner->id,
                                                &next_holder, slot));
@@ -272,6 +278,80 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
             }
         }
         graph->data[lane] = (nmf_data_slots_snapshot_t){slots, count};
+    }
+    return NMO_OK;
+}
+
+static bool inside_subtree(const nmo_object_repository_t *repo, const nmf_set_t *subtree,
+                           nmo_object_id_t id)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
+    return object && nmf_set_find(subtree, nmf_hash_pointer(object), object);
+}
+
+static nmo_status_t retained_port(const nmo_object_repository_t *repo, const nmf_set_t *subtree,
+                                  nmo_object_id_t child, const nmo_object_t *object,
+                                  nmf_data_slot_snapshot_t *slot)
+{
+    if (object->class_id == NMO_CID_PARAMETERIN) {
+        const nmo_parameterin_state_t *pin = object->state;
+        if (!plain_pin(pin, child, slot))
+            return NMO_ERR_NOT_SUPPORTED;
+        const nmo_object_id_t source = nmo_parameterin_source_id(pin);
+        if (!source && (!no_ref(pin->source) || pin->is_shared))
+            return NMO_ERR_NOT_SUPPORTED;
+        if (source && !inside_subtree(repo, subtree, source)) {
+            slot->source = source;
+            slot->source_is_shared = pin->is_shared;
+        }
+    } else {
+        const nmo_parameterout_state_t *output = object->state;
+        slot->type = (nmf_guid_t){output->base.type_guid.d1, output->base.type_guid.d2};
+        if (!slot_owner(output->owner, child) || !nmf_word_of_guid(slot->type))
+            return NMO_ERR_NOT_SUPPORTED;
+        NMO_RETURN_IF_ERROR(output_destinations(subtree->arena, output, slot));
+        /* The raw body keeps the initial internal writes. The parent links
+         * must be able to append the rest in the saved order. */
+        size_t prefix = 0;
+        while (prefix < slot->destination_count && inside_subtree(repo, subtree, slot->destinations[prefix]))
+            ++prefix;
+        for (size_t i = prefix; i < slot->destination_count; ++i)
+            if (inside_subtree(repo, subtree, slot->destinations[i]))
+                return NMO_ERR_NOT_SUPPORTED;
+        slot->destination_count -= prefix;
+        slot->destinations = slot->destination_count ? slot->destinations + prefix : NULL;
+    }
+    slot->object = (nmf_anchor_object_t){.identity = object->id, .file_id = object->file_id,
+                                         .selectable = true};
+    return NMO_OK;
+}
+
+nmo_status_t nmf_libnmo_retained_data(const nmo_object_repository_t *repo, const nmo_object_t *child,
+                                       const nmf_set_t *subtree, nmf_retained_graph_t *retained)
+{
+    const nmo_behavior_state_t *state = child->state;
+    const nmo_array_t *lanes[] = {&state->in_parameters, &state->out_parameters};
+    const nmo_class_id_t kinds[] = {NMO_CID_PARAMETERIN, NMO_CID_PARAMETEROUT};
+    for (size_t lane = 0; lane < sizeof(lanes) / sizeof(*lanes); ++lane) {
+        const size_t count = lanes[lane]->count;
+        if (!count)
+            continue;
+        nmf_data_slot_snapshot_t *slots = count <= SIZE_MAX / sizeof(*slots)
+            ? nmf_arena_alloc(subtree->arena, count * sizeof(*slots)) : NULL;
+        if (!slots)
+            return NMO_ERR_NOMEM;
+        for (size_t i = 0; i < count; ++i) {
+            const nmo_object_t *object = data_object(repo, lanes[lane], i, kinds[lane]);
+            if (!object || !nmf_set_find(subtree, nmf_hash_pointer(object), object))
+                continue;
+            nmf_data_slot_snapshot_t slot = {0};
+            const nmo_status_t status = retained_port(repo, subtree, child->id, object, &slot);
+            if (status == NMO_OK)
+                slots[i] = slot;
+            else if (status != NMO_ERR_NOT_SUPPORTED)
+                return status;
+        }
+        retained->data[lane] = (nmf_data_slots_snapshot_t){slots, count};
     }
     return NMO_OK;
 }
