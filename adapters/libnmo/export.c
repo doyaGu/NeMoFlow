@@ -494,6 +494,7 @@ typedef struct root_projection {
     nmo_object_t *object;
     nmf_ast_root_t *source;
     size_t covered; /* Zero when the root uses raw records. */
+    size_t opaque;
 } root_projection_t;
 
 typedef struct root_member {
@@ -529,14 +530,168 @@ static nmo_status_t claim_member(nmf_set_t *members, root_projection_t *root, ui
     return nmf_set_add(members, nmf_hash_u32(file_id), member) ? NMO_OK : NMO_ERR_NOMEM;
 }
 
-static nmo_status_t pulse_root(records_t *b, root_projection_t *root, const nmf_instances_t *instances,
+typedef struct exact_export {
+    records_t *output;
+    nmo_document_t *document;
+    const nmo_script_model_t *model;
+    nmo_arena_t *chunks, *references;
+    const nmo_id_remap_t *remap;
+    nmo_ref_graph_t *ref_graph;
+    bool scanned_refs;
+} exact_export_t;
+
+static nmo_ref_graph_t *reference_graph(exact_export_t *export)
+{
+    if (!export->scanned_refs) {
+        const nmo_type_registry_t *types =
+            nmo_context_get_type_registry(nmo_document_get_context(export->document));
+        export->ref_graph = nmo_ref_graph_create(export->output->repo, types, export->references);
+        export->scanned_refs = true;
+    }
+    return export->ref_graph;
+}
+
+static nmo_status_t retain_member(nmo_object_repository_t *repo, nmf_set_t *subtree, nmo_object_id_t id)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
+    if (!object || !object->file_id || !raw_kind(object->class_id))
+        return NMO_ERR_NOT_SUPPORTED;
+    const uint64_t hash = nmf_hash_pointer(object);
+    if (nmf_set_find(subtree, hash, object))
+        return NMO_ERR_NOT_SUPPORTED;
+    return nmf_set_add(subtree, hash, object) ? NMO_OK : NMO_ERR_NOMEM;
+}
+
+static nmo_status_t retain_subtree(const exact_export_t *export, nmo_object_id_t id,
+                                   unsigned depth, nmf_set_t *subtree)
+{
+    const nmo_script_model_t *model = export->model;
+    const nmo_script_node_t *node = nmo_script_model_find_node(model, id);
+    if (!node || depth > NMF_GRAPH_DEPTH_MAX)
+        return NMO_ERR_NOT_SUPPORTED;
+    nmo_object_repository_t *repo = export->output->repo;
+    NMO_RETURN_IF_ERROR(retain_member(repo, subtree, id));
+    const nmo_script_io_t *ios = nmo_script_model_ios(model, NULL);
+    for (size_t i = 0; i < node->input_count + node->output_count; ++i)
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, ios[node->first_io + i].id));
+    const nmo_script_param_t *params = nmo_script_model_params(model, NULL);
+    for (size_t i = 0; i < node->param_count; ++i)
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, params[node->first_param + i].id));
+    const nmo_script_operation_t *ops = nmo_script_model_operations(model, NULL);
+    for (size_t i = 0; i < node->operation_count; ++i) {
+        const nmo_script_operation_t *op = &ops[node->first_operation + i];
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, op->id));
+        for (size_t j = 0; j < op->param_count; ++j)
+            NMO_RETURN_IF_ERROR(retain_member(repo, subtree, params[op->first_param + j].id));
+    }
+    const nmo_script_link_t *links = nmo_script_model_links(model, NULL);
+    for (size_t i = 0; i < node->link_count; ++i)
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, links[node->first_link + i].id));
+    const nmo_object_id_t *children = nmo_script_model_children(model, NULL);
+    for (size_t i = 0; i < node->child_count; ++i)
+        NMO_RETURN_IF_ERROR(retain_subtree(export, children[node->first_child + i], depth + 1, subtree));
+    return NMO_OK;
+}
+
+/* Only the parent lane and the child's owner reference may cross the boundary. */
+static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *subtree,
+                                       nmo_object_id_t child, nmo_object_id_t parent)
+{
+    nmo_ref_graph_t *graph = reference_graph(export);
+    if (!graph)
+        return NMO_ERR_NOT_SUPPORTED;
+    const nmo_ref_direction_t directions[] = {NMO_REF_DIR_INCOMING, NMO_REF_DIR_OUTGOING};
+    for (size_t i = 0; i < subtree->capacity; ++i) {
+        const nmo_object_t *object = subtree->keys[i];
+        if (!object)
+            continue;
+        for (size_t d = 0; d < sizeof(directions) / sizeof(*directions); ++d) {
+            nmo_ref_edge_t *edges = NULL;
+            size_t count = 0;
+            NMO_RETURN_IF_ERROR(nmo_ref_graph_get_object_edges(graph, object->id, directions[d], &edges, &count));
+            for (size_t j = 0; j < count; ++j) {
+                const nmo_ref_edge_t *edge = &edges[j];
+                const nmo_object_id_t other = directions[d] == NMO_REF_DIR_INCOMING ? edge->from : edge->to;
+                const nmo_object_t *peer = nmo_object_repository_find_by_id(export->output->repo, other);
+                if (peer && nmf_set_find(subtree, nmf_hash_pointer(peer), peer))
+                    continue;
+                if (object->id == child && other == parent && edge->field_path &&
+                    ((edge->from == parent && !strcmp(edge->field_path, "sub_behaviors")) ||
+                     (edge->from == child && !strcmp(edge->field_path, "owner_id"))))
+                    continue;
+                return NMO_ERR_NOT_SUPPORTED;
+            }
+        }
+    }
+    return NMO_OK;
+}
+
+static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_snapshot_t *node,
+                                   nmo_object_id_t parent, nmf_set_t *covered, size_t *opaque)
+{
+    const nmo_object_id_t child = node->object.identity;
+    nmf_set_t subtree = {.arena = covered->arena, .same = nmf_set_same_pointer};
+    NMO_RETURN_IF_ERROR(retain_subtree(export, child, 0, &subtree));
+    NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent));
+    for (size_t i = 0; i < subtree.capacity; ++i) {
+        const nmo_object_t *object = subtree.keys[i];
+        if (!object)
+            continue;
+        const uint64_t hash = nmf_hash_u32(object->file_id);
+        if (nmf_set_find(covered, hash, &object->file_id))
+            return NMO_ERR_NOT_SUPPORTED;
+        if (!nmf_set_add(covered, hash, &object->file_id))
+            return NMO_ERR_NOMEM;
+    }
+    records_t *b = export->output;
+    nmf_ast_record_t *records = nmf_arena_alloc(b->arena, subtree.count * sizeof(*records));
+    if (!records)
+        return NMO_ERR_NOMEM;
+    const size_t count = nmo_object_repository_get_count(b->repo);
+    size_t next = 1;
+    for (size_t i = 0; i < count; ++i) {
+        nmo_object_t *object = nmo_object_repository_get_by_index(b->repo, i);
+        if (!object || !nmf_set_find(&subtree, nmf_hash_pointer(object), object))
+            continue;
+        const bool self = object->id == child;
+        nmo_status_t status = NMO_OK;
+        if (!describe(b, &records[self ? 0 : next++], self ? "self" : raw_kind(object->class_id),
+                      export->document, object, i, export->chunks, export->remap, &status))
+            return status == NMO_OK ? NMO_ERR_NOMEM : status;
+        *opaque += !object->state;
+        nmo_arena_reset(export->chunks);
+    }
+    *node->graph->retained = (nmf_retained_graph_t){.records = records, .count = subtree.count};
+    return NMO_OK;
+}
+
+static nmo_status_t retained_graphs(exact_export_t *export, const nmf_pulse_graph_snapshot_t *graph,
+                                    nmo_object_id_t owner, nmf_set_t *covered, size_t *opaque)
+{
+    for (size_t i = 0; i < graph->node_count; ++i) {
+        const nmf_pulse_node_snapshot_t *node = &graph->nodes[i];
+        if (!node->graph)
+            continue;
+        nmo_status_t status = node->graph->retained
+                                  ? retained_graph(export, node, owner, covered, opaque)
+                                  : retained_graphs(export, node->graph, node->object.identity, covered, opaque);
+        if (status != NMO_OK)
+            return status;
+    }
+    return NMO_OK;
+}
+
+static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root, const nmf_instances_t *instances,
                                size_t expected_count, nmf_set_t *members)
 {
     nmf_arena_t arena = {0};
+    records_t *b = export->output;
     nmf_pulse_snapshot_t snapshot = {0};
     nmf_set_t covered = {0};
     nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object, instances, &arena,
                                                   &snapshot, &covered);
+    if (status == NMO_OK)
+        status = retained_graphs(export, &snapshot.graph, root->object->id, &covered, &root->opaque);
     if (status == NMO_OK && expected_count && covered.count != expected_count)
         status = NMO_ERR_NOT_SUPPORTED;
     if (status == NMO_OK)
@@ -553,11 +708,10 @@ static nmo_status_t pulse_root(records_t *b, root_projection_t *root, const nmf_
 
 /* A projected root must be closed over references between exported objects.
  * Other objects, such as a script's scene owner, remain in the anchored base. */
-static bool close_projections(nmo_document_t *document, nmo_object_repository_t *repo,
-                              nmo_arena_t *arena, const nmf_set_t *members)
+static bool close_projections(exact_export_t *export, const nmf_set_t *members)
 {
-    const nmo_type_registry_t *types = nmo_context_get_type_registry(nmo_document_get_context(document));
-    nmo_ref_graph_t *graph = nmo_ref_graph_create(repo, types, arena);
+    nmo_object_repository_t *repo = export->output->repo;
+    nmo_ref_graph_t *graph = reference_graph(export);
     nmo_ref_edge_t *edges = NULL;
     size_t count = 0;
     if (!graph || nmo_ref_graph_get_edges(graph, &edges, &count) != NMO_OK)
@@ -627,6 +781,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     status = nmf_file_remap(document, map_arena, &remap);
     if (status != NMO_OK)
         goto fail;
+    exact_export_t exact = {.output = &b, .document = document, .model = model,
+                            .chunks = arena, .references = map_arena, .remap = remap};
     size_t count = nmo_object_repository_get_count(repo);
     size_t relevant = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -683,7 +839,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         const size_t index = first_script + r;
         if (input && index < input->root_count && raw_script(input->roots[index]))
             continue;
-        status = pulse_root(&b, &roots[r], instances, root_count == 1 ? relevant : 0, &members);
+        status = pulse_root(&exact, &roots[r], instances, root_count == 1 ? relevant : 0, &members);
         if (status == NMO_OK)
             projected = true;
         else if (status != NMO_ERR_NOT_SUPPORTED)
@@ -691,7 +847,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     }
     status = NMO_OK;
     if (projected && root_count > 1) {
-        if (!close_projections(document, repo, arena, &members))
+        if (!close_projections(&exact, &members))
             for (size_t r = 0; r < root_count; ++r)
                 roots[r].covered = 0;
         nmo_arena_reset(arena);
@@ -714,6 +870,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             if (report) {
                 report->roots++;
                 report->objects += roots[r].covered;
+                report->retained += roots[r].opaque;
             }
             continue;
         }

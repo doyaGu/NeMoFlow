@@ -663,6 +663,13 @@ static nmf_status_t children(nmf_arena_t *arena, data_links_t *data, name_scope_
             item->kind = NMF_ITEM_GRAPH;
             item->as.graph.name = record->symbol;
             record->item = item;
+            if (graph->retained) {
+                if (!graph->retained->count || !graph->retained->records)
+                    return NMF_UNSUPPORTED;
+                item->as.graph.records = graph->retained->records;
+                item->as.graph.record_count = graph->retained->count;
+                continue;
+            }
             status = graph_records(arena, data, graph, depth + 1, &item->as.graph.records,
                                    &item->as.graph.record_count);
         } else

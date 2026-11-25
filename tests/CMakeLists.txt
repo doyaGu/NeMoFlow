@@ -287,6 +287,11 @@ if(TARGET nmf_cli)
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-graphs"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_graphs.cmake")
+    add_test(NAME nmf_file_nested_raw
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-nested-raw"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_nested_raw.cmake")
     add_test(NAME nmf_file_data_slots
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

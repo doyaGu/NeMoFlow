@@ -30,6 +30,11 @@ typedef struct nmf_data_slots_snapshot {
     size_t count;
 } nmf_data_slots_snapshot_t;
 
+typedef struct nmf_retained_graph {
+    nmf_ast_record_t *records;
+    size_t count;
+} nmf_retained_graph_t;
+
 /* Direct child and edge lanes are in their native order. The adapter has
  * accounted for every exported object, including verified instance members. */
 struct nmf_pulse_graph_snapshot {
@@ -38,6 +43,8 @@ struct nmf_pulse_graph_snapshot {
     const nmf_pulse_node_snapshot_t *nodes;
     size_t node_count;
     nmf_anchor_edges_t edges;
+    /* Exact records for a closed child graph. Its endpoints are unavailable. */
+    nmf_retained_graph_t *retained;
 };
 
 typedef struct nmf_pulse_snapshot {

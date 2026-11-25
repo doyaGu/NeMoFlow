@@ -16,16 +16,45 @@ static bool same_id(const void *a, const void *b)
     return *(const uint32_t *)a == *(const uint32_t *)b;
 }
 
-static nmo_status_t cover(nmf_set_t *covered, uint32_t file_id)
+typedef struct captured_id {
+    uint32_t file_id;
+    struct captured_id *previous;
+    bool active;
+} captured_id_t;
+
+/* Detect shared objects while capturing, and discard a failed child's claims. */
+typedef struct captured_ids {
+    nmf_arena_t *arena;
+    nmf_set_t seen;
+    captured_id_t *last;
+} captured_ids_t;
+
+static bool same_capture(const void *a, const void *b)
+{
+    return ((const captured_id_t *)a)->file_id == ((const captured_id_t *)b)->file_id;
+}
+
+static nmo_status_t cover(captured_ids_t *covered, uint32_t file_id)
 {
     if (!file_id)
         return NMO_ERR_NOT_SUPPORTED;
-    uint32_t *key = nmf_arena_alloc(covered->arena, sizeof(*key));
-    if (!key)
-        return NMO_ERR_NOMEM;
-    *key = file_id;
-    const void *found = nmf_set_add(covered, nmf_hash_u32(file_id), key);
-    return found == key ? NMO_OK : found ? NMO_ERR_NOT_SUPPORTED : NMO_ERR_NOMEM;
+    const uint64_t hash = nmf_hash_u32(file_id);
+    const captured_id_t key = {.file_id = file_id};
+    captured_id_t *entry = (captured_id_t *)nmf_set_find(&covered->seen, hash, &key);
+    if (!entry) {
+        entry = nmf_arena_alloc(covered->arena, sizeof(*entry));
+        if (!entry)
+            return NMO_ERR_NOMEM;
+        entry->file_id = file_id;
+        if (!nmf_set_add(&covered->seen, hash, entry))
+            return NMO_ERR_NOMEM;
+    }
+    if (entry->active)
+        return NMO_ERR_NOT_SUPPORTED;
+    entry->active = true;
+    entry->previous = covered->last;
+    covered->last = entry;
+    return NMO_OK;
 }
 
 static bool no_ref(nmo_ref_t ref)
@@ -69,7 +98,7 @@ static nmo_status_t capture_ports(const nmo_object_repository_t *repo, const nmo
     return NMO_OK;
 }
 
-static nmo_status_t cover_ports(nmf_set_t *covered, nmf_anchor_objects_t ports)
+static nmo_status_t cover_ports(captured_ids_t *covered, nmf_anchor_objects_t ports)
 {
     for (size_t i = 0; i < ports.count; ++i)
         NMO_RETURN_IF_ERROR(cover(covered, ports.items[i].file_id));
@@ -84,7 +113,7 @@ static const nmo_object_t *data_object(const nmo_object_repository_t *repo,
     return object && object->class_id == kind && object->state && object->file_id ? object : NULL;
 }
 
-static nmo_status_t slot_object(nmf_set_t *covered, const nmo_object_t *object,
+static nmo_status_t slot_object(captured_ids_t *covered, const nmo_object_t *object,
                                  nmf_data_slot_snapshot_t *slot)
 {
     NMO_RETURN_IF_ERROR(cover(covered, object->file_id));
@@ -125,7 +154,7 @@ static bool plain_local(const nmo_parameterlocal_state_t *local, nmo_object_id_t
 
 /* The builder stores a pin default in a private local in the same graph.
  * Require the matching key and its position in pin order before hiding it. */
-static nmo_status_t pin_source(const nmo_object_repository_t *repo, nmf_set_t *covered,
+static nmo_status_t pin_source(const nmo_object_repository_t *repo, captured_ids_t *covered,
                                 const nmo_object_t *pin, const nmo_array_t *locals,
                                 const char *owner_key, nmo_object_id_t owner, size_t *next_holder,
                                 nmf_data_slot_snapshot_t *slot)
@@ -188,7 +217,8 @@ static nmo_status_t output_destinations(nmf_arena_t *arena, const nmo_parametero
 }
 
 static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo_object_t *owner,
-                                  const char *owner_key, nmf_set_t *covered, nmf_pulse_graph_snapshot_t *graph)
+                                  const char *owner_key, captured_ids_t *covered,
+                                  nmf_pulse_graph_snapshot_t *graph)
 {
     const nmo_behavior_state_t *state = owner->state;
     const nmo_array_t *lanes[] = {&state->in_parameters, &state->out_parameters, &state->local_parameters};
@@ -247,11 +277,11 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
 }
 
 static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo_object_t *object,
-                                  const nmf_instances_t *instances, nmf_set_t *covered,
+                                  const nmf_instances_t *instances, captured_ids_t *covered,
                                   const char *key, unsigned depth, nmf_pulse_graph_snapshot_t *graph);
 
 static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor_object_t child,
-                                  const nmf_instances_t *instances, nmf_set_t *covered,
+                                  const nmf_instances_t *instances, captured_ids_t *covered,
                                   const char *owner_key, unsigned depth, nmf_pulse_node_snapshot_t *node)
 {
     if (!child.selectable || !child.file_id)
@@ -266,15 +296,29 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
         for (size_t i = 0; i < instance->member_count; ++i)
             NMO_RETURN_IF_ERROR(cover(covered, instance->members[i]));
     } else if (!(state->flags & CKBEHAVIOR_USEFUNCTION)) {
+        if (depth > NMF_GRAPH_DEPTH_MAX)
+            return NMO_ERR_NOT_SUPPORTED;
         nmf_pulse_graph_snapshot_t *graph = nmf_arena_alloc(covered->arena, sizeof(*graph));
         if (!graph)
             return NMO_ERR_NOMEM;
         node->graph = graph;
         nmf_buffer_t key = {0};
         nmf_named_role_key(&key, owner_key, "graph", child.name ? child.name : "");
+        captured_id_t *before = covered->last;
         nmo_status_t status = key.failed ? NMO_ERR_NOMEM
                               : capture_graph(repo, object, instances, covered, key.data, depth, graph);
         free(key.data);
+        if (status == NMO_ERR_NOT_SUPPORTED) {
+            while (covered->last != before) {
+                covered->last->active = false;
+                covered->last = covered->last->previous;
+            }
+            nmf_retained_graph_t *retained = nmf_arena_alloc(covered->arena, sizeof(*retained));
+            if (!retained)
+                return NMO_ERR_NOMEM;
+            *graph = (nmf_pulse_graph_snapshot_t){.retained = retained};
+            return NMO_OK;
+        }
         return status;
     } else {
         const nmf_guid_t prototype = {state->block_guid.d1, state->block_guid.d2};
@@ -297,7 +341,7 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
 }
 
 static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo_object_t *object,
-                                  const nmf_instances_t *instances, nmf_set_t *covered,
+                                  const nmf_instances_t *instances, captured_ids_t *covered,
                                   const char *key, unsigned depth, nmf_pulse_graph_snapshot_t *graph)
 {
     const nmo_behavior_state_t *state = object->state;
@@ -342,8 +386,8 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
         if (!snapshot->name)
             return NMO_ERR_NOMEM;
     }
-    *covered = (nmf_set_t){.arena = arena, .same = same_id};
-    NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, covered, "graph", 0, &snapshot->graph));
+    captured_ids_t ids = {.arena = arena, .seen = {.arena = arena, .same = same_capture}};
+    NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &ids, "graph", 0, &snapshot->graph));
     /* Keep the old raw form for pulse-only roots with neither control links
      * nor nested graphs. Roots with supported data slots can stand on their own. */
     if (!snapshot->graph.edges.count && !has_data_slots(state)) {
@@ -352,6 +396,11 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
             ++i;
         if (i == snapshot->graph.node_count)
             return NMO_ERR_NOT_SUPPORTED;
+    }
+    *covered = (nmf_set_t){.arena = arena, .same = same_id};
+    for (const captured_id_t *entry = ids.last; entry; entry = entry->previous) {
+        if (!nmf_set_add(covered, nmf_hash_u32(entry->file_id), &entry->file_id))
+            return NMO_ERR_NOMEM;
     }
     return NMO_OK;
 }
