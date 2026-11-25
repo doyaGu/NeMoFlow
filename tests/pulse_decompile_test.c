@@ -1,4 +1,5 @@
 #include "../src/decompile/pulse.h"
+#include "../src/model/parameter_types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,53 @@ static nmf_status_t project(const nmf_pulse_snapshot_t *snapshot)
     nmf_status_t result = nmf_decompile_pulse(snapshot, &arena, &root);
     nmf_arena_release(&arena);
     return result;
+}
+
+static nmf_data_slot_snapshot_t integer_slot(const char *name, uint32_t id, const int32_t *value)
+{
+    return (nmf_data_slot_snapshot_t){.object = {.identity = id, .file_id = id, .name = name},
+                                     .type = NMF_GUID_INT, .bytes = value, .size = sizeof(*value)};
+}
+
+static int data_link_checks(void)
+{
+    const int32_t value = 0;
+    const nmf_data_slot_snapshot_t inner = integer_slot("Inner", 3, &value);
+    const nmf_data_slot_snapshot_t outer = integer_slot("Outer", 4, &value);
+    uint32_t targets[] = {3, 4};
+    nmf_data_slot_snapshot_t output = integer_slot("Output", 5, &value);
+    output.destinations = targets;
+    output.destination_count = 2;
+    const nmf_pulse_graph_snapshot_t nested = {
+        .data = {[NMF_PORT_OUT] = {&output, 1}, [NMF_PORT_LOCAL] = {&inner, 1}},
+    };
+    const nmf_pulse_node_snapshot_t child = {.object = {.file_id = 2, .name = "Child"}, .graph = &nested};
+    nmf_pulse_snapshot_t snapshot = {
+        .name = "Wires", .file_id = 1,
+        .graph = {.nodes = &child, .node_count = 1, .data = {[NMF_PORT_LOCAL] = {&outer, 1}}},
+    };
+    CHECK(project(&snapshot) == NMF_OK);
+    targets[0] = 4;
+    targets[1] = 3; /* A parent link cannot precede a child's own link. */
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    targets[0] = 3;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED); /* Duplicate target. */
+    targets[1] = 99;
+    nmf_arena_t arena = {0};
+    nmf_ast_root_t root = {0};
+    CHECK(nmf_decompile_pulse(&snapshot, &arena, &root) == NMF_UNSUPPORTED);
+    CHECK(!root.as.script.records && !root.as.script.record_count);
+    nmf_arena_release(&arena);
+
+    nmf_data_slot_snapshot_t parent_output = integer_slot("Result", 6, &value);
+    uint32_t child_output_id = 5;
+    parent_output.destinations = &child_output_id;
+    parent_output.destination_count = 1;
+    snapshot.graph.data[NMF_PORT_OUT] = (nmf_data_slots_snapshot_t){&parent_output, 1};
+    targets[0] = 6;
+    output.destination_count = 1;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED); /* Two outputs write each other. */
+    return EXIT_SUCCESS;
 }
 
 static bool anchored(const nmf_ast_record_t *record, uint32_t file_id, const char *name,
@@ -96,5 +144,5 @@ int main(void)
     CHECK(project(&snapshot) == NMF_OK);
     inner_link.source = start.identity;
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
-    return EXIT_SUCCESS;
+    return data_link_checks();
 }

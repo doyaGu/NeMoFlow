@@ -126,24 +126,63 @@ static bool plain_local(const nmo_parameterlocal_state_t *local, nmo_object_id_t
 
 /* The builder stores a pin default in a private local in the same graph.
  * Require the matching key and its position in pin order before hiding it. */
-static nmo_status_t pin_default(nmf_set_t *covered, const nmo_object_t *pin, const nmo_object_t *holder,
-                                 const char *owner_key, nmo_object_id_t owner, nmf_data_slot_snapshot_t *slot)
+static nmo_status_t pin_source(const nmo_object_repository_t *repo, nmf_set_t *covered,
+                                const nmo_object_t *pin, const nmo_array_t *locals,
+                                const char *owner_key, nmo_object_id_t owner, size_t *next_holder,
+                                nmf_data_slot_snapshot_t *slot)
 {
     const nmo_parameterin_state_t *input = pin->state;
-    if (!holder || !holder->name || !pin->name || nmo_parameterin_source_id(input) != holder->id)
+    if (no_ref(input->source))
+        return NMO_OK;
+    const nmo_object_id_t source = nmo_parameterin_source_id(input);
+    if (!source)
         return NMO_ERR_NOT_SUPPORTED;
-    const nmo_parameterlocal_state_t *local = holder->state;
-    if (!plain_local(local, owner) || !nmo_guid_equals(input->type_guid, local->base.type_guid))
-        return NMO_ERR_NOT_SUPPORTED;
+    slot->source = source;
+    const nmo_object_t *holder = nmo_object_repository_find_by_id(repo, source);
+    if (!holder || holder->class_id != NMO_CID_PARAMETERLOCAL || !holder->name || !pin->name)
+        return NMO_OK;
     nmf_buffer_t key = {0};
     nmf_typed_role_key(&key, owner_key, "pin", pin->name, slot->type);
     nmf_printf(&key, "/value");
-    const nmo_status_t matched = key.failed ? NMO_ERR_NOMEM
-                                 : strcmp(holder->name, key.data) ? NMO_ERR_NOT_SUPPORTED : NMO_OK;
+    const bool failed = key.failed;
+    const bool matches = !failed && !strcmp(holder->name, key.data);
     free(key.data);
-    NMO_RETURN_IF_ERROR(matched);
+    if (failed)
+        return NMO_ERR_NOMEM;
+    if (!matches)
+        return NMO_OK;
+    const nmo_parameterlocal_state_t *local = holder->state;
+    if (!local || !plain_local(local, owner) || !nmo_guid_equals(input->type_guid, local->base.type_guid))
+        return NMO_ERR_NOT_SUPPORTED;
+    while (*next_holder < locals->count && nmo_behavior_ref_array_get_id(locals, *next_holder) != source)
+        ++*next_holder;
+    if (*next_holder == locals->count)
+        return NMO_ERR_NOT_SUPPORTED;
     NMO_RETURN_IF_ERROR(cover(covered, holder->file_id));
+    slot->source = 0;
+    slot->local_index = (*next_holder)++;
     return slot_buffer(covered->arena, &local->base, slot);
+}
+
+static nmo_status_t output_destinations(nmf_arena_t *arena, const nmo_parameterout_state_t *output,
+                                         nmf_data_slot_snapshot_t *slot)
+{
+    const size_t count = output->destination_count;
+    if ((output->has_destinations != (count != 0)) || (count && !output->destination_ids))
+        return NMO_ERR_NOT_SUPPORTED;
+    if (!count)
+        return NMO_OK;
+    uint32_t *ids = count <= SIZE_MAX / sizeof(*ids) ? nmf_arena_alloc(arena, count * sizeof(*ids)) : NULL;
+    if (!ids)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < count; ++i) {
+        ids[i] = nmo_ref_runtime_id(&output->destination_ids[i]);
+        if (!ids[i])
+            return NMO_ERR_NOT_SUPPORTED;
+    }
+    slot->destinations = ids;
+    slot->destination_count = count;
+    return NMO_OK;
 }
 
 static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo_object_t *owner,
@@ -178,25 +217,18 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
                 if (!slot_owner(pin->owner, owner->id) || pin->is_shared || pin->is_disabled ||
                     pin->has_legacy_layout || pin->has_file_type_guid || !nmf_word_of_guid(slot->type))
                     return NMO_ERR_NOT_SUPPORTED;
-                if (no_ref(pin->source))
-                    continue;
-                const nmo_object_id_t source = nmo_parameterin_source_id(pin);
-                if (!source)
-                    return NMO_ERR_NOT_SUPPORTED;
-                while (next_holder < locals->count && nmo_behavior_ref_array_get_id(locals, next_holder) != source)
-                    ++next_holder;
-                if (next_holder == locals->count)
-                    return NMO_ERR_NOT_SUPPORTED;
-                const nmo_object_t *holder = data_object(repo, locals, next_holder, NMO_CID_PARAMETERLOCAL);
-                NMO_RETURN_IF_ERROR(pin_default(covered, object, holder, owner_key, owner->id, slot));
-                slot->local_index = next_holder;
-                holders[next_holder++] = true;
-                ++defaults;
+                NMO_RETURN_IF_ERROR(pin_source(repo, covered, object, locals, owner_key, owner->id,
+                                               &next_holder, slot));
+                if (slot->bytes) {
+                    holders[slot->local_index] = true;
+                    ++defaults;
+                }
             } else if (lane == NMF_PORT_OUT) {
                 const nmo_parameterout_state_t *out = object->state;
-                if (!slot_owner(out->owner, owner->id) || out->has_destinations || out->destination_count)
+                if (!slot_owner(out->owner, owner->id))
                     return NMO_ERR_NOT_SUPPORTED;
                 NMO_RETURN_IF_ERROR(slot_buffer(covered->arena, &out->base, slot));
+                NMO_RETURN_IF_ERROR(output_destinations(covered->arena, out, slot));
             } else {
                 const nmo_parameterlocal_state_t *local = object->state;
                 /* Compiled behavior and block identity locals are private metadata. */

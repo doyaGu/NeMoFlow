@@ -87,16 +87,16 @@ refuse_change(cross-scope "link Start -> relay.in[0];" "link Start -> Spare.in[0
 refuse_change(edge-order "            link Start -> relay.in[0];\n            link relay.out[0] -> Done;"
     "            link relay.out[0] -> Done;\n            link Start -> relay.in[0];")
 
-# An explicit data connection inside a child still requires a raw source.
+# Keep the child's direct data connection in its own graph.
 string(REPLACE "graph \"Inner relay\" {"
     "graph \"Inner relay\" {\n            local remembered: bool = false;\n            pin Stored: bool;\n            link remembered -> Stored;"
     with_data "${ordinary}")
 file(WRITE "${SCRATCH}/data.nmf" "${with_data}")
 run_cli(0 "" compile --new "${SCRATCH}/data.nmf" -o "${SCRATCH}/data.nms")
 run_cli(0 "" decompile "${SCRATCH}/data.nms" -o "${SCRATCH}/data.back.nmf")
-file(READ "${SCRATCH}/data.back.nmf" raw)
-if(NOT raw MATCHES "raw self")
-    message(FATAL_ERROR "Expected a raw export for the graph with a nested data connection")
+file(READ "${SCRATCH}/data.back.nmf" exported_data)
+if(NOT exported_data MATCHES "            link remembered -> Stored;" OR exported_data MATCHES "raw self")
+    message(FATAL_ERROR "Expected a scoped link for the graph with a nested data connection")
 endif()
 run_cli(0 "" compile "${SCRATCH}/data.back.nmf" "${SCRATCH}/data.nms" -o "${SCRATCH}/data.again.nms")
 run_cli(0 "" compare "${SCRATCH}/data.nms" "${SCRATCH}/data.again.nms")

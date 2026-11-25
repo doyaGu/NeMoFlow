@@ -16,9 +16,12 @@ typedef struct nmf_pulse_node_snapshot {
 typedef struct nmf_data_slot_snapshot {
     nmf_anchor_object_t object;
     nmf_guid_t type;
-    const void *bytes; /* NULL for an unconnected pin with no default. */
+    const void *bytes; /* NULL for a pin with no saved default. */
     size_t size;
     size_t local_index; /* Saved ordinal of a local or of a pin's default holder. */
+    uint32_t source; /* Direct source of a pin, after excluding a verified default. */
+    const uint32_t *destinations; /* An output's saved target sequence. */
+    size_t destination_count;
 } nmf_data_slot_snapshot_t;
 
 typedef struct nmf_data_slots_snapshot {
