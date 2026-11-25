@@ -9,6 +9,23 @@ function(run_cli expected diagnostic)
     endif()
 endfunction()
 
+function(check_roundtrip base exported rebuilt reexported)
+    run_cli(0 "" check "${exported}" "${base}")
+    run_cli(0 "" compile "${exported}" "${base}" -o "${rebuilt}")
+    run_cli(0 "" compare "${base}" "${rebuilt}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${base}" "${rebuilt}"
+        RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${base} changed on a roundtrip")
+    endif()
+    run_cli(0 "" decompile "${rebuilt}" -o "${reexported}")
+    file(READ "${exported}" before)
+    file(READ "${reexported}" after)
+    if(NOT after STREQUAL before)
+        message(FATAL_ERROR "${exported} changed when exported again after reload")
+    endif()
+endfunction()
+
 set(source "${SCRATCH}/wires.nmf")
 set(base "${SCRATCH}/wires.nms")
 set(exported "${SCRATCH}/wires.back.nmf")
@@ -64,26 +81,15 @@ set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${ordinary}\n")
 if(NOT actual STREQUAL expected)
     message(FATAL_ERROR "Expected direct endpoints and the original destination order. Got\n${actual}")
 endif()
-run_cli(0 "" check "${exported}" "${base}")
-run_cli(0 "" compile "${exported}" "${base}" -o "${rebuilt}")
-run_cli(0 "" compare "${base}" "${rebuilt}")
-execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${base}" "${rebuilt}"
-    RESULT_VARIABLE result)
-if(NOT result EQUAL 0)
-    message(FATAL_ERROR "The data links changed on a roundtrip")
-endif()
-run_cli(0 "" decompile "${rebuilt}" -o "${SCRATCH}/wires.again.nmf")
-file(READ "${SCRATCH}/wires.again.nmf" reexported)
-if(NOT reexported STREQUAL actual)
-    message(FATAL_ERROR "The data links changed when exported again after reload")
-endif()
+check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/wires.again.nmf")
 
 function(refuse_change name from to)
     string(REPLACE "${from}" "${to}" changed "${actual}")
     if(changed STREQUAL actual)
         message(FATAL_ERROR "The ${name} assertion was not changed")
     endif()
-    set(source "${SCRATCH}/wires-${name}.nmf")
+    get_filename_component(stem "${base}" NAME_WE)
+    set(source "${SCRATCH}/${stem}-${name}.nmf")
     file(WRITE "${source}" "${changed}")
     run_cli(2 "E_FLOW_PRECONDITION" check "${source}" "${base}")
     run_cli(2 "E_FLOW_PRECONDITION" compile "${source}" "${base}" -o "${rebuilt}")
@@ -100,20 +106,44 @@ refuse_change(order "link Output -> Later;\n        link Output -> Earlier;"
                     "link Output -> Earlier;\n        link Output -> Later;")
 refuse_change(missing "    link \"First stage\".pout[0] -> RootResult;\n" "")
 
-# Shared pins use their own stored mode and remain on the exact raw path.
-file(WRITE "${SCRATCH}/shared.nmf" [=[
+# The shared chain keeps each immediate input source, including across graphs.
+set(base "${SCRATCH}/shared.nms")
+set(rebuilt "${SCRATCH}/shared.again.nms")
+set(exported "${SCRATCH}/shared.back.nmf")
+set(shared [=[
 script SharedPins on none {
-    pin Source: int;
-    pin Target: int;
-    link Source -> Target;
+    pin Source: int = 7;
+    pin Tap: int;
+    pin FromChild: int;
+    pout Feed: int = 17;
+    graph First {
+        pin Input: int;
+        pin Alias: int;
+        pin External: int;
+        pin Forward: int;
+        link Input -> Alias;
+        link External -> Forward;
+    }
+    graph Second {
+        pin Input: int;
+    }
+    link Source -> Tap;
+    link First.pin[1] -> FromChild;
+    link Tap -> First.pin[0];
+    link Feed -> First.pin[2];
+    link First.pin[1] -> Second.pin[0];
 }
 ]=])
-run_cli(0 "" compile --new "${SCRATCH}/shared.nmf" -o "${SCRATCH}/shared.nms")
-run_cli(0 "" decompile "${SCRATCH}/shared.nms" -o "${SCRATCH}/shared.back.nmf")
-file(READ "${SCRATCH}/shared.back.nmf" raw)
-if(NOT raw MATCHES "raw self" OR NOT raw MATCHES "\"is_shared\": 1")
-    message(FATAL_ERROR "Expected the shared input's raw storage mode")
+file(WRITE "${SCRATCH}/shared.nmf" "${shared}")
+run_cli(0 "" compile --new "${SCRATCH}/shared.nmf" -o "${base}")
+run_cli(0 "" decompile "${base}" -o "${exported}")
+file(READ "${exported}" actual)
+file(SHA256 "${base}" base_sha)
+set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${shared}\n")
+if(NOT actual STREQUAL expected)
+    message(FATAL_ERROR "Expected ordinary links with the immediate shared sources")
 endif()
-run_cli(0 "" compile "${SCRATCH}/shared.back.nmf" "${SCRATCH}/shared.nms"
-    -o "${SCRATCH}/shared.again.nms")
-run_cli(0 "" compare "${SCRATCH}/shared.nms" "${SCRATCH}/shared.again.nms")
+check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/shared.again.nmf")
+refuse_change(mode "link Source -> Tap;" "link Feed -> Tap;")
+refuse_change(source "link Tap -> First.pin[0];" "link Source -> First.pin[0];")
+refuse_change(missing "    link First.pin[1] -> Second.pin[0];\n" "")

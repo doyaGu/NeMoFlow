@@ -284,6 +284,8 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
     const nmf_word_t *type = nmf_word_of_guid(slot->type);
     if (!slot->object.file_id || !type || (!slot->bytes && (slot->size || lane != NMF_PORT_IN)))
         return NMF_UNSUPPORTED;
+    if (slot->source_is_shared && (lane != NMF_PORT_IN || !slot->source || slot->bytes))
+        return NMF_UNSUPPORTED;
     nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
     if (!item)
         return NMF_OUT_OF_MEMORY;
@@ -576,8 +578,8 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
         if (endpoint->lane == NMF_PORT_IN && slot->source) {
             const data_endpoint_t *source = find_data_endpoint(&seen, slot->source);
             if (in_data_scope(source, endpoint)) {
-                if (source->lane == NMF_PORT_IN)
-                    return NMF_UNSUPPORTED; /* A pin source is a shared input. */
+                if ((source->lane == NMF_PORT_IN) != slot->source_is_shared)
+                    return NMF_UNSUPPORTED;
                 nmf_status_t status = write_data_link(arena, links, source, endpoint, out++);
                 if (status != NMF_OK)
                     return status;

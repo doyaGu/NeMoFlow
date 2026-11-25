@@ -19,7 +19,8 @@ typedef struct nmf_data_slot_snapshot {
     const void *bytes; /* NULL for a pin with no saved default. */
     size_t size;
     size_t local_index; /* Saved ordinal of a local or of a pin's default holder. */
-    uint32_t source; /* Direct source of a pin, after excluding a verified default. */
+    uint32_t source; /* Immediate source of a pin, after excluding a verified default. */
+    bool source_is_shared;
     const uint32_t *destinations; /* An output's saved target sequence. */
     size_t destination_count;
 } nmf_data_slot_snapshot_t;

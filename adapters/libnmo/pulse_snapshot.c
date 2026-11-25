@@ -132,12 +132,15 @@ static nmo_status_t pin_source(const nmo_object_repository_t *repo, nmf_set_t *c
                                 nmf_data_slot_snapshot_t *slot)
 {
     const nmo_parameterin_state_t *input = pin->state;
+    slot->source_is_shared = input->is_shared;
     if (no_ref(input->source))
         return NMO_OK;
     const nmo_object_id_t source = nmo_parameterin_source_id(input);
     if (!source)
         return NMO_ERR_NOT_SUPPORTED;
     slot->source = source;
+    if (slot->source_is_shared)
+        return NMO_OK;
     const nmo_object_t *holder = nmo_object_repository_find_by_id(repo, source);
     if (!holder || holder->class_id != NMO_CID_PARAMETERLOCAL || !holder->name || !pin->name)
         return NMO_OK;
@@ -214,7 +217,7 @@ static nmo_status_t capture_slots(const nmo_object_repository_t *repo, const nmo
             if (lane == NMF_PORT_IN) {
                 const nmo_parameterin_state_t *pin = object->state;
                 slot->type = (nmf_guid_t){pin->type_guid.d1, pin->type_guid.d2};
-                if (!slot_owner(pin->owner, owner->id) || pin->is_shared || pin->is_disabled ||
+                if (!slot_owner(pin->owner, owner->id) || pin->is_disabled ||
                     pin->has_legacy_layout || pin->has_file_type_guid || !nmf_word_of_guid(slot->type))
                     return NMO_ERR_NOT_SUPPORTED;
                 NMO_RETURN_IF_ERROR(pin_source(repo, covered, object, locals, owner_key, owner->id,

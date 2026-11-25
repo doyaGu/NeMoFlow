@@ -23,7 +23,34 @@ static nmf_status_t project(const nmf_pulse_snapshot_t *snapshot)
 static nmf_data_slot_snapshot_t integer_slot(const char *name, uint32_t id, const int32_t *value)
 {
     return (nmf_data_slot_snapshot_t){.object = {.identity = id, .file_id = id, .name = name},
-                                     .type = NMF_GUID_INT, .bytes = value, .size = sizeof(*value)};
+                                     .type = NMF_GUID_INT, .bytes = value,
+                                     .size = value ? sizeof(*value) : 0};
+}
+
+static int shared_input_checks(void)
+{
+    const int32_t value = 0;
+    const nmf_data_slot_snapshot_t local = integer_slot("Local", 4, &value);
+    nmf_data_slot_snapshot_t pins[] = {integer_slot("Source", 2, NULL), integer_slot("Target", 3, NULL)};
+    const nmf_pulse_snapshot_t snapshot = {
+        .name = "Shared", .file_id = 1,
+        .graph = {.data = {[NMF_PORT_IN] = {pins, 2}, [NMF_PORT_LOCAL] = {&local, 1}}},
+    };
+    pins[1].source_is_shared = true;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    pins[1].source = 2;
+    CHECK(project(&snapshot) == NMF_OK);
+    pins[1].source_is_shared = false;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    pins[1].source = 4;
+    CHECK(project(&snapshot) == NMF_OK);
+    pins[1].source_is_shared = true;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    pins[1].source = 2;
+    pins[0].source = 3;
+    pins[0].source_is_shared = true;
+    CHECK(project(&snapshot) == NMF_UNSUPPORTED);
+    return EXIT_SUCCESS;
 }
 
 static int data_link_checks(void)
@@ -144,5 +171,6 @@ int main(void)
     CHECK(project(&snapshot) == NMF_OK);
     inner_link.source = start.identity;
     CHECK(project(&snapshot) == NMF_UNSUPPORTED);
-    return data_link_checks();
+    CHECK(data_link_checks() == EXIT_SUCCESS);
+    return shared_input_checks();
 }
