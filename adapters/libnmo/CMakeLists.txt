@@ -9,6 +9,7 @@ add_library(nmf_libnmo STATIC
     host.c
     export.c
     object_snapshot.c
+    scene_overlay.c
     pulse_snapshot.c
     instances.c
     operations.c

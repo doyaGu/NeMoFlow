@@ -6,7 +6,17 @@
 #include "nmf/region.h"
 #include "nmf/schedule.h"
 
-typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE } nmf_edit_kind_t;
+typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE, NMF_SCENE_STARTUP } nmf_edit_kind_t;
+
+static inline bool nmf_plan_uses_retained_chunks(nmf_edit_kind_t kind)
+{
+    return kind == NMF_KEEP || kind == NMF_SCENE_STARTUP;
+}
+
+typedef struct nmf_scene_startup_edit {
+    uint32_t scene_file_id, member_file_id, old_flags, new_flags;
+    size_t flags_offset; /* DWORD offset in the retained Scene chunk. */
+} nmf_scene_startup_edit_t;
 
 struct nmf_structure;
 typedef struct nmf_plan {
@@ -14,6 +24,7 @@ typedef struct nmf_plan {
     nmf_edit_kind_t kind;
     uint32_t root_file_id, value_file_id, link_file_id, source_file_id, target_file_id;
     uint8_t value[4];
+    nmf_scene_startup_edit_t scene_startup;
     char *graph_name, *node_name, *graph_in, *graph_out, *node_in, *node_out;
     /* Runtime identities filled in by the edit transaction. */
     uint32_t created[10];

@@ -919,6 +919,18 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         expression(b, r->as.overlay.selector);
         items(b, r->as.overlay.items, 1);
         break;
+    case NMF_ROOT_OBJECT_OVERLAY:
+        attributes(b, r);
+        text(b, "overlay ");
+        raw(b, r->name);
+        text(b, " on ");
+        expression(b, r->as.object_overlay.selector);
+        text(b, " {\n    set ");
+        expression(b, r->as.object_overlay.target);
+        text(b, " = ");
+        expression(b, r->as.object_overlay.value);
+        text(b, ";\n}\n");
+        break;
     case NMF_ROOT_SCRIPT:
     case NMF_ROOT_INSTANCE:
         text(b, "script ");

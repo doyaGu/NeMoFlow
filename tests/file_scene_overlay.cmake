@@ -1,0 +1,80 @@
+file(MAKE_DIRECTORY "${SCRATCH}")
+unset(ENV{NMO_DATA_DIR})
+
+function(run_cli expected diagnostic)
+    execute_process(COMMAND "${CLI}" ${ARGN}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL expected OR NOT "${output}${error}" MATCHES "${diagnostic}")
+        message(FATAL_ERROR "nemoflow ${ARGN}: ${result}, expected ${expected} ${diagnostic}\n${output}${error}")
+    endif()
+endfunction()
+
+function(seed path startup)
+    execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${path}" "${startup}" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not create the ${startup} Scene fixture: ${result}")
+    endif()
+endfunction()
+
+set(base "${SCRATCH}/base.cmo")
+set(expected "${SCRATCH}/expected.cmo")
+set(edited "${SCRATCH}/edited.cmo")
+set(restored "${SCRATCH}/restored.cmo")
+set(source "${SCRATCH}/startup.nmf")
+set(inverse "${SCRATCH}/inverse.nmf")
+seed("${base}" activate)
+seed("${expected}" deactivate)
+file(SHA256 "${base}" base_sha)
+
+set(body [=[overlay Startup on object(file_id: 2) {
+    set member(file_id: 1).startup = deactivate;
+}
+]=])
+set(assertion "@[base_sha256: \"${base_sha}\"]\n")
+file(WRITE "${source}" "${assertion}${body}")
+run_cli(0 "scene_lifecycle" check "${source}" "${base}")
+run_cli(0 "Delta: 1 changed, 0 created, 0 deleted" compile "${source}" "${base}" -o "${edited}")
+# Compare to a separately saved fixture with just one descriptor's policy set.
+# The source and expected fixture both carry the opaque section in that Scene.
+run_cli(0 "native structures matched" compare "${expected}" "${edited}")
+file(SHA256 "${edited}" edited_sha)
+
+string(REPLACE "= deactivate" "= activate" reverse "${body}")
+file(WRITE "${inverse}" "@[base_sha256: \"${edited_sha}\"]\n${reverse}")
+run_cli(0 "expected delta verified" compile "${inverse}" "${edited}" -o "${restored}")
+run_cli(0 "native structures matched" compare "${base}" "${restored}")
+file(SHA256 "${restored}" restored_sha)
+if(NOT restored_sha STREQUAL base_sha)
+    message(FATAL_ERROR "Reversing the Scene edit changed the saved fixture bytes")
+endif()
+
+set(noop "${SCRATCH}/noop.nmf")
+file(WRITE "${noop}" "@[base_sha256: \"${edited_sha}\"]\n${body}")
+run_cli(0 "roundtrip matched" compile "${noop}" "${edited}" -o "${restored}" --require-schedule-preserved)
+file(SHA256 "${restored}" noop_sha)
+if(NOT noop_sha STREQUAL edited_sha)
+    message(FATAL_ERROR "Reapplying the same Scene policy changed the saved bytes")
+endif()
+
+function(refuse source_text diagnostic)
+    set(rejected "${SCRATCH}/rejected.nmf")
+    file(WRITE "${rejected}" "${source_text}")
+    run_cli(2 "${diagnostic}" check "${rejected}" "${base}")
+    run_cli(2 "${diagnostic}" compile "${rejected}" "${base}" -o "${edited}")
+endfunction()
+
+refuse("${body}" "E_FLOW_PRECONDITION")
+refuse("@[base_sha256: \"${edited_sha}\"]\n${body}" "E_FLOW_PRECONDITION")
+string(REPLACE "object(file_id: 2)" "object(file_id: 1)" wrong_class "${body}")
+refuse("${assertion}${wrong_class}" "E_FLOW_BINDING")
+string(REPLACE "member(file_id: 1)" "member(file_id: 3)" wrong_member "${body}")
+refuse("${assertion}${wrong_member}" "E_FLOW_BINDING")
+string(REPLACE ".startup = deactivate" ".flags = 80" wrong_field "${body}")
+refuse("${assertion}${wrong_field}" "E_FLOW_CAPABILITY")
+run_cli(2 "E_SCHEDULE_INTERFERENCE.*scene_lifecycle"
+    compile "${source}" "${base}" -o "${edited}" --require-schedule-preserved)
+file(SHA256 "${edited}" after)
+file(SHA256 "${base}" base_after)
+if(NOT after STREQUAL edited_sha OR NOT base_after STREQUAL base_sha)
+    message(FATAL_ERROR "Checking or rejecting a Scene edit overwrote a saved file")
+endif()

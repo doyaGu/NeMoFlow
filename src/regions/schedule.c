@@ -17,7 +17,7 @@ const char *nmf_schedule_reason_name(nmf_schedule_reason_t s)
     static const char *names[] = {"no_edit",          "finite_nop_entry_v1",  "parameter_effect",
                                   "unknown_block",    "state_or_data_effect", "delay",
                                   "zero_delay_cycle", "analysis_limit",       "invalid_budget",
-                                  "invalid_structure"};
+                                  "invalid_structure", "scene_lifecycle"};
     return (unsigned)s < sizeof(names) / sizeof(*names) ? names[s] : "invalid_structure";
 }
 
@@ -278,6 +278,10 @@ nmf_status_t nmf_region_schedule_plan(nmf_edit_kind_t kind, const nmf_bridge_sch
     }
     if (kind == NMF_VALUE)
         return NMF_OK;
+    if (kind == NMF_SCENE_STARTUP) {
+        result->reason = NMF_SCHEDULE_SCENE_LIFECYCLE;
+        return NMF_OK;
+    }
 
     nmf_bridge_schedule_model_t before = {0}, edited = {0};
     nmf_bridge_schedule_model_t *model = &before;

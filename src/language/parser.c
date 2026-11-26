@@ -2314,8 +2314,21 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     if (word(p, "overlay")) {
         if (!identifier(p, &out->name) || !need_word(p, "on"))
             return false;
+        nmf_ast_expr_t *subject = selector(p, 0);
+        if (subject && subject->kind == NMF_EXPR_PATH &&
+            !subject->as.path.name.quoted && nmf_text_is(subject->as.path.name.text, "object")) {
+            out->kind = NMF_ROOT_OBJECT_OVERLAY;
+            out->as.object_overlay.selector = subject;
+            if (!need(p, '{') || !need_word(p, "set"))
+                return false;
+            out->as.object_overlay.target = selector(p, 0);
+            if (!need(p, '='))
+                return false;
+            out->as.object_overlay.value = selector(p, 0);
+            return need(p, ';') && need(p, '}');
+        }
         out->kind = NMF_ROOT_OVERLAY;
-        out->as.overlay.selector = selector(p, 0);
+        out->as.overlay.selector = subject;
         out->as.overlay.items = items(p, 0);
         return true;
     }

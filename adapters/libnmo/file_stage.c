@@ -37,7 +37,7 @@ static int observe_document(void *user, const nmf_snapshot_t **observed)
     nmf_file_stage_t *stage = user;
     NMO_RETURN_IF_ERROR(nmo_document_load_file(stage->context, stage->path, NULL,
                                                 &stage->observed_document));
-    nmo_status_t status = stage->kind && *stage->kind == NMF_KEEP
+    nmo_status_t status = stage->kind && nmf_plan_uses_retained_chunks(*stage->kind)
         ? nmf_libnmo_snapshot_capture(stage->observed_document, &stage->observed)
         : nmf_snapshot_native(stage->observed_document, NULL, NULL, 0, &stage->observed);
     if (status == NMO_OK)

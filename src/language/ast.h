@@ -523,7 +523,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_TYPE,         /* extern type */
     NMF_ROOT_OPERATION,   /* extern operation */
     NMF_ROOT_OPERATION_DEFINITION, /* operation with expression bodies */
-    NMF_ROOT_EXACT_OBJECT /* object and relation assertions anchored to a base */
+    NMF_ROOT_EXACT_OBJECT, /* object and relation assertions anchored to a base */
+    NMF_ROOT_OBJECT_OVERLAY
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection
@@ -557,6 +558,9 @@ typedef struct nmf_ast_root {
             nmf_ast_expr_t *selector;
             nmf_ast_items_t items;
         } overlay;
+        struct {
+            nmf_ast_expr_t *selector, *target, *value;
+        } object_overlay;
         struct {
             nmf_ast_value_t *owner; /* File ID of the owning object; 0 for none. */
             nmf_ast_items_t items;

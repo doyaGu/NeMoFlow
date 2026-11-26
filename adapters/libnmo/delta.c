@@ -1,5 +1,6 @@
 /* Allowed-delta audit uses native state, not source records or exporter IR. */
 #include "internal.h"
+#include "scene_overlay.h"
 #include "runtime/nmo_workspace.h"
 #include "session/nmo_serializer.h"
 #include "object/nmo_class_ids.h"
@@ -152,6 +153,8 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
 {
     if (p->kind == NMF_KEEP)
         return NMO_OK;
+    if (p->kind == NMF_SCENE_STARTUP)
+        return nmf_scene_overlay_audit(base_doc, edited_doc, &p->scene_startup, r);
     const nmf_plan_t unchanged_raw = {0};
     NMO_RETURN_IF_ERROR(nmf_plan_preserved_chunks(base_doc, edited_doc, &unchanged_raw, r));
     nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
@@ -297,7 +300,7 @@ done:
 }
 nmo_status_t nmf_plan_expected(nmo_document_t *doc, nmf_plan_t *p, nmf_libnmo_snapshot_t **out)
 {
-    if (p->kind == NMF_KEEP)
+    if (nmf_plan_uses_retained_chunks(p->kind))
         return nmf_libnmo_snapshot_capture(doc, out);
     if (p->kind == NMF_VALUE)
         return nmf_snapshot_native(doc, NULL, NULL, 0, out);
@@ -330,6 +333,7 @@ nmo_status_t nmf_plan_preserved_chunks(nmo_document_t *base_doc, nmo_document_t 
     for (size_t i = 0; i < nmo_object_repository_get_count(base); ++i) {
         nmo_object_t *o = nmo_object_repository_get_by_index(base, i);
         if ((p->kind == NMF_VALUE && o->file_id == p->value_file_id) ||
+            (p->kind == NMF_SCENE_STARTUP && o->file_id == p->scene_startup.scene_file_id) ||
             (p->kind == NMF_BRIDGE &&
              (o->file_id == p->root_file_id || o->file_id == p->link_file_id)))
             continue;

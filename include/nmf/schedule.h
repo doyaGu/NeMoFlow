@@ -22,7 +22,8 @@ typedef enum nmf_schedule_reason {
     NMF_SCHEDULE_CYCLE,
     NMF_SCHEDULE_LIMIT,
     NMF_SCHEDULE_INVALID_BUDGET,
-    NMF_SCHEDULE_INVALID_STRUCTURE
+    NMF_SCHEDULE_INVALID_STRUCTURE,
+    NMF_SCHEDULE_SCENE_LIFECYCLE
 } nmf_schedule_reason_t;
 /** Scope of the finite certificate: one fresh graph visit with the selected source's
  * first input active; all other direct children enumerate inactive, active

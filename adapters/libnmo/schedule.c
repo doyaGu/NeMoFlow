@@ -258,6 +258,8 @@ nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
         nmf_region_keep_fingerprint(p);
         return NMO_OK;
     }
+    if (p->kind == NMF_SCENE_STARTUP)
+        return NMO_OK;
     const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
     if (p->kind != NMF_VALUE)
         return fingerprint_bridge(repo, p);

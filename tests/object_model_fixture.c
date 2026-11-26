@@ -1,5 +1,6 @@
 /* Make two scene descriptors for the same scripted entity. */
 #include "document/nmo_document_save.h"
+#include "document/nmo_document_load.h"
 #include "edit/nmo_script_edit.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_object.h"
@@ -13,9 +14,11 @@
 #include "object/nmo_serialize_context.h"
 #include "object/nmo_statesave_ids.h"
 #include "runtime/nmo_workspace.h"
+#include "session/nmo_serializer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CHECK(condition) do {                                                 \
     if (!(condition)) {                                                       \
@@ -55,9 +58,42 @@ static nmo_status_t initial_condition(nmo_object_repository_t *repo, nmo_arena_t
     return NMO_OK;
 }
 
+/* Append an unrecognized section to the edited Scene itself. Save the raw
+ * chunk so that the expected document includes this data as well. */
+static int add_opaque_scene_section(nmo_context_t *context, const char *path)
+{
+    nmo_document_t *doc = NULL;
+    CHECK(nmo_document_load_file(context, path, NULL, &doc) == NMO_OK);
+    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_t *scene = nmo_object_repository_find_by_file_id(repo, 2);
+    CHECK(scene && scene->class_id == NMO_CID_SCENE && scene->chunk);
+    nmo_chunk_t *chunk = scene->chunk;
+    const size_t end = chunk->data.count;
+    const uint32_t *original = chunk->data.data;
+    CHECK(original && end >= 2 && end <= UINT32_MAX - 4);
+    size_t last = 0;
+    while (original[last + 1]) {
+        size_t next = original[last + 1];
+        CHECK(next >= last + 2 && next <= end - 2);
+        last = next;
+    }
+    CHECK(nmo_chunk_array_resize(&chunk->data, chunk->arena, sizeof(uint32_t), end + 4) == NMO_OK);
+    uint32_t *data = chunk->data.data;
+    data[last + 1] = (uint32_t)end;
+    data[end] = 0x7e000001u;
+    data[end + 1] = 0;
+    data[end + 2] = 0x12345678u;
+    data[end + 3] = 0x0123fedcu;
+    nmo_save_options_t save = nmo_save_options_default();
+    save.flags |= NMO_SAVE_CHANGED_OBJECTS_ONLY;
+    CHECK(nmo_document_save_file(doc, path, &save) == NMO_OK);
+    nmo_document_destroy(doc);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
-    CHECK(argc == 3);
+    CHECK(argc == 3 || (argc == 4 && (!strcmp(argv[3], "activate") || !strcmp(argv[3], "deactivate"))));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *document = nmo_document_create(context);
@@ -91,11 +127,18 @@ int main(int argc, char **argv)
     CHECK(arena);
     CHECK(initial_condition(repo, arena, current, gameplay, 2.0f) == NMO_OK);
     CHECK(initial_condition(repo, arena, current, preview, 4.0f) == NMO_OK);
+    if (argc == 4 && !strcmp(argv[3], "deactivate")) {
+        nmo_scene_state_t *scene = nmo_object_repository_find_by_id(repo, gameplay)->state;
+        nmo_scene_object_desc_t *member = scene->object_descs.data;
+        member->flags = (member->flags & ~CK_SCENEOBJECT_START_ACTIVATE) |
+                        CK_SCENEOBJECT_START_DEACTIVATE;
+    }
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
 
     nmo_workspace_destroy(workspace);
     nmo_document_destroy(document);
     nmo_arena_destroy(arena);
+    int result = argc == 4 ? add_opaque_scene_section(context, argv[2]) : EXIT_SUCCESS;
     nmo_context_release(context);
-    return EXIT_SUCCESS;
+    return result;
 }

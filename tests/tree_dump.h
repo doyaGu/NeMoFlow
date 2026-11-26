@@ -621,6 +621,14 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_type_ref(t, o, r->as.object.type);
         put(t, o, "fields", value(t, r->as.object.fields));
         break;
+    case NMF_ROOT_OBJECT_OVERLAY:
+        put_kind(t, o, "object_overlay");
+        put(t, o, "attrs", attributes(t, r));
+        put_name(t, o, "name", r->name);
+        put(t, o, "selector", expression(t, r->as.object_overlay.selector));
+        put(t, o, "target", expression(t, r->as.object_overlay.target));
+        put(t, o, "value", expression(t, r->as.object_overlay.value));
+        break;
     case NMF_ROOT_BLOCK: {
         json_t *parameters = array(t);
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {

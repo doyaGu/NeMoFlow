@@ -181,6 +181,10 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
             complete = true;
             continue;
         }
+        if (root->kind == NMF_ROOT_OBJECT_OVERLAY) {
+            status = fail(r, "object overlays use standalone compilation against a base document");
+            break;
+        }
         overlay = true;
         const char *module = root->name.text.data;
         const char *asserted = nmf_root_attribute_text(root, "base_sha256");

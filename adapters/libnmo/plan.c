@@ -1,6 +1,7 @@
 #include "internal.h"
 #include "anchor_snapshot.h"
 #include "import.h"
+#include "scene_overlay.h"
 #include "../../src/build/literal.h"
 #include "../../src/build/lower.h"
 #include "../../src/language/selector.h"
@@ -242,6 +243,10 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
                        : nmf_region_fingerprint(workspace, plan);
     }
     const nmf_ast_root_t *overlay = ast->roots[0];
+    if (ast->root_count == 1 && overlay->kind == NMF_ROOT_OBJECT_OVERLAY) {
+        NMO_RETURN_IF_ERROR(nmf_scene_overlay_plan(workspace, sha, overlay, plan, r));
+        return analyze ? nmf_schedule_analyze(workspace, plan, r) : NMO_OK;
+    }
     nmf_ast_items_t items = {0};
     if (nmf_ast_root_children(overlay, &items))
         NMO_RETURN_IF_ERROR(check_type_names(items, r));
@@ -456,6 +461,8 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
     nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
     if (p->kind == NMF_KEEP)
         return NMO_OK;
+    if (p->kind == NMF_SCENE_STARTUP)
+        return nmf_scene_overlay_apply(repo, tx, &p->scene_startup, r);
     if (p->kind == NMF_VALUE) {
         nmo_object_t *o = by_file(repo, p->value_file_id);
         if (!o)
