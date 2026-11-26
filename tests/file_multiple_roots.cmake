@@ -414,6 +414,42 @@ string(APPEND comparison_seed [=[
 file(WRITE "${SCRATCH}/test-block-input.nmf" "${comparison_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/test-block-input.nmf" -o "${SCRATCH}/test-block-input.nms")
 
+set(sequencer_seed [=[
+script Ready on none {
+    in Restart;
+    in Start;
+    out ResetDone;
+    out FirstDone;
+    out ThirdDone;
+    local CurrentValue: int = 0;
+]=])
+foreach(name IN ITEMS Sequence "Wrong current" "Wrong direction")
+    string(APPEND sequencer_seed "    graph \"${name}\" {\n" [=[
+        in Reset;
+        in In;
+        out "Exit Reset";
+        out "Out 1";
+        out "Out 3";
+]=])
+    if(name STREQUAL "Wrong current")
+        string(APPEND sequencer_seed "        pout Current: bool;\n")
+    else()
+        string(APPEND sequencer_seed "        pout Current: int;\n")
+    endif()
+    string(APPEND sequencer_seed "    }\n")
+endforeach()
+string(APPEND sequencer_seed [=[
+    link Restart -> Sequence.in[0];
+    link Start -> Sequence.in[1];
+    link Sequence.out[0] -> ResetDone;
+    link Sequence.out[1] -> FirstDone;
+    link Sequence.out[2] -> ThirdDone;
+    link Sequence.pout[0] -> CurrentValue;
+}
+]=])
+file(WRITE "${SCRATCH}/sequencer-input.nmf" "${sequencer_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/sequencer-input.nmf" -o "${SCRATCH}/sequencer-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -423,19 +459,19 @@ function(expect_count pattern count)
 endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
-                      activation execute iterator identity test-block)
+                      activation execute iterator identity test-block sequencer)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -449,7 +485,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode MATCHES "^(wait|test-block|execute|iterator)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
@@ -457,7 +493,20 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL iterator)
+    if(mode STREQUAL sequencer)
+        expect_count("@\\[file_id: [0-9]+\\] node Sequence: Logics.Sequencer" 1)
+        expect_count("link Restart -> Sequence.in\\[0\\]" 1)
+        expect_count("link Start -> Sequence.in\\[1\\]" 1)
+        expect_count("link Sequence.out\\[0\\] -> ResetDone" 1)
+        expect_count("link Sequence.out\\[1\\] -> FirstDone" 1)
+        expect_count("link Sequence.out\\[2\\] -> ThirdDone" 1)
+        expect_count("link Sequence.pout\\[0\\] -> file_id\\([0-9]+\\)" 1)
+        foreach(name IN ITEMS "Wrong current" "Wrong direction")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Sequencer interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL iterator)
         expect_count("@\\[file_id: [0-9]+\\] node (Fixed|Dynamic): Logics.Iterator" 2)
         expect_count("link Start -> Fixed.in\\[0\\]" 1)
         expect_count("link Again -> Fixed.in\\[1\\]" 1)

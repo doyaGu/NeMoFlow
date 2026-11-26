@@ -43,6 +43,7 @@ typedef enum interface_kind {
     INTERFACE_IDENTITY,
     INTERFACE_TEST,
     INTERFACE_ITERATOR,
+    INTERFACE_SEQUENCER,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -144,6 +145,13 @@ static const nmo_object_t *lane_slot(const nmo_object_repository_t *repo, const 
     return object && object->file_id && object->class_id == class_id && object->state ? object : NULL;
 }
 
+static bool pulse_direction_matches(const nmo_object_t *object, bool output)
+{
+    const nmo_behaviorio_state_t *io = object->state;
+    const uint32_t direction = output ? NMO_BEHAVIORIO_OLD_OUT : NMO_BEHAVIORIO_OLD_IN;
+    return (io->old_flags & (NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT)) == direction;
+}
+
 static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                           const nmf_block_t *block, nmf_slot_kind_t lane, const nmo_array_t *saved,
                           size_t count, interface_kind_t kind)
@@ -162,9 +170,7 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
         if (strcmp(slot.name, name) && !saved_ib)
             return false;
         if (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_PULSE_OUT) {
-            const nmo_behaviorio_state_t *io = object->state;
-            const uint32_t direction = lane == NMF_SLOT_PULSE_IN ? NMO_BEHAVIORIO_OLD_IN : NMO_BEHAVIORIO_OLD_OUT;
-            if ((io->old_flags & (NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT)) != direction)
+            if (!pulse_direction_matches(object, lane == NMF_SLOT_PULSE_OUT))
                 return false;
         } else if (!variable_type(kind, lane, i) &&
                    !parameter_matches(types, lane, &slot, object, i == 0 ? kind : INTERFACE_EXACT))
@@ -253,10 +259,11 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
         /* Activate Script can also save the default with no Awake Object slot. */
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
-        const bool iterator_outputs = kind == INTERFACE_ITERATOR && lane == NMF_SLOT_OUT;
+        const bool extended = (kind == INTERFACE_ITERATOR && lane == NMF_SLOT_OUT) ||
+                              (kind == INTERFACE_SEQUENCER && lane == NMF_SLOT_PULSE_OUT);
         const size_t saved = lanes[lane]->count, declared = info->slots[lane];
-        if ((!missing_awake && (iterator_outputs ? saved <= declared : saved != declared)) ||
-            !lane_matches(repo, types, block, lane, lanes[lane], iterator_outputs ? declared : saved, kind))
+        if ((!missing_awake && (extended ? saved <= declared : saved != declared)) ||
+            !lane_matches(repo, types, block, lane, lanes[lane], extended ? declared : saved, kind))
             return false;
     }
     if (kind == INTERFACE_SEND_MESSAGE || kind == INTERFACE_WAIT_MESSAGE) {
@@ -302,6 +309,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_TEST;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x198f0af9, 0x0268249f}))
         return INTERFACE_ITERATOR;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x42530844, 0x257b6053}))
+        return INTERFACE_SEQUENCER;
     return INTERFACE_EXACT;
 }
 
@@ -317,6 +326,33 @@ static nmo_guid_t parameter_type(const nmo_object_t *object)
         return ((const nmo_parameterin_state_t *)object->state)->type_guid;
     const nmo_parameter_state_t *value = nmo_parameter_get_state(object);
     return value ? value->type_guid : NMO_GUID_NULL;
+}
+
+static bool sequencer_signature(const nmo_object_repository_t *repo, const nmo_behavior_state_t *state,
+                                 const nmf_block_info_t *info)
+{
+    const uint32_t variable = CKBEHAVIOR_VARIABLEOUTPUTS;
+    if (info->target || info->version != 0x00020000u || !(info->flags & variable) || !(state->flags & variable) ||
+        info->slots[NMF_SLOT_PULSE_IN] != 2 || info->slots[NMF_SLOT_PULSE_OUT] != 2 ||
+        info->slots[NMF_SLOT_IN] || info->slots[NMF_SLOT_OUT] != 1 || info->slots[NMF_SLOT_LOCAL])
+        return false;
+    const nmo_object_t *current = lane_slot(repo, &state->out_parameters, 0, NMO_CID_PARAMETEROUT);
+    if (!current || !nmo_guid_equals(parameter_type(current), CKPGUID_INT))
+        return false;
+
+    /* The saved order controls dispatch, even when a port name skips a number. */
+    nmf_set_t ports = {.same = nmf_set_same_pointer};
+    bool matched = true;
+    for (size_t i = 0; i < state->outputs.count; ++i) {
+        const nmo_object_t *port = lane_slot(repo, &state->outputs, i, NMO_CID_BEHAVIORIO);
+        if (!port || !pulse_direction_matches(port, true) ||
+            !nmf_set_add(&ports, nmf_hash_pointer(port), port) || ports.count != i + 1) {
+            matched = false;
+            break;
+        }
+    }
+    nmf_set_release(&ports);
+    return matched;
 }
 
 static bool test_signature(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
@@ -569,6 +605,10 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 if (!iterator_signature(repo, types, state, &info))
                     continue;
                 projection |= NMF_NATIVE_ITERATOR;
+            } else if (kind == INTERFACE_SEQUENCER) {
+                if (!sequencer_signature(repo, state, &info))
+                    continue;
+                projection |= NMF_NATIVE_SEQUENCER;
             } else if (kind == INTERFACE_TEST) {
                 if (!test_signature(repo, types, state, &info))
                     continue;
