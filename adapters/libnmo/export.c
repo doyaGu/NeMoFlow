@@ -422,8 +422,12 @@ static unsigned native_projection_in(const nmf_ast_record_t *records, size_t cou
     unsigned projection = 0;
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
-        if (record->type.count == 2 && nmf_instances_native(instances, record->file_id)) {
+        const nmf_native_node_t *native = record->type.count == 2
+            ? nmf_instances_native(instances, record->file_id) : NULL;
+        if (native) {
             projection |= NMF_NATIVE_PROJECT;
+            /* Earlier exports retain blocks with an implicit target as raw. */
+            projection |= native->projection & NMF_NATIVE_OWNER_TARGET;
             if (record->operation)
                 projection |= NMF_NATIVE_OP;
             if (record->cell_type)
@@ -439,7 +443,7 @@ static unsigned native_projection_in(const nmf_ast_record_t *records, size_t cou
 static unsigned native_projection(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
 {
     if (!source)
-        return NMF_NATIVE_PROJECT | NMF_NATIVE_OP | NMF_NATIVE_CELL;
+        return NMF_NATIVE_PROJECT | NMF_NATIVE_OP | NMF_NATIVE_CELL | NMF_NATIVE_OWNER_TARGET;
     unsigned projection = 0;
     for (size_t i = first_script; i < source->root_count; ++i) {
         const nmf_ast_root_t *root = source->roots[i];

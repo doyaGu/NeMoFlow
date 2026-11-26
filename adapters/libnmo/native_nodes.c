@@ -32,6 +32,7 @@ typedef enum interface_kind {
     INTERFACE_OP,
     INTERFACE_GET_CELL,
     INTERFACE_SET_CELL,
+    INTERFACE_SEND_MESSAGE,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -152,6 +153,12 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
         if (lanes[lane]->count != info->slots[lane] ||
             !lane_matches(repo, types, block, lane, lanes[lane], kind))
             return false;
+    if (kind == INTERFACE_SEND_MESSAGE) {
+        /* An implicit sender uses the behavior owner. Dest is still pin[1]. */
+        const uint32_t flags = CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_MESSAGESENDER;
+        return info->target && (state->flags & flags) == flags &&
+               state->target_parameter.state == NMO_REF_NONE;
+    }
     const nmo_object_id_t target_id = nmo_behavior_target_parameter_id(state);
     if (!info->target)
         return state->target_parameter.state == NMO_REF_NONE;
@@ -165,12 +172,16 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
     return type_matches(types, info->target_type, info->target_declared, input->type_guid);
 }
 
-static interface_kind_t cell_kind(nmf_guid_t prototype)
+static interface_kind_t specialized_kind(nmf_guid_t prototype)
 {
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x2d5d6d01, 0x6a353eb0}))
+        return INTERFACE_OP;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x33b99f51, 0x07d95c45}))
         return INTERFACE_GET_CELL;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x30ed1c6d, 0x4a3b7067}))
         return INTERFACE_SET_CELL;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0xa20e8d5b, 0xdf002150}))
+        return INTERFACE_SEND_MESSAGE;
     return INTERFACE_EXACT;
 }
 
@@ -308,7 +319,6 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
     nmo_context_t *context = nmo_document_get_context(document);
     nmo_type_registry_t *types = nmo_context_get_type_registry(context);
     const nmf_catalog_t catalog = nmf_libnmo_catalog(context);
-    const nmf_guid_t op_prototype = {0x2d5d6d01, 0x6a353eb0};
     const size_t count = nmo_object_repository_get_count(repo);
     nmf_arena_t *arena = &instances->native_arena;
     nmf_native_node_t *nodes = count <= SIZE_MAX / sizeof(*nodes)
@@ -336,11 +346,12 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
         nmf_guid_t cell_type = {0};
         unsigned projection = NMF_NATIVE_PROJECT;
         if (!interface_matches(repo, types, entry->block, state, &info, INTERFACE_EXACT)) {
-            const interface_kind_t kind = nmf_guid_equal(key.guid, op_prototype)
-                ? INTERFACE_OP : cell_kind(key.guid);
+            const interface_kind_t kind = specialized_kind(key.guid);
             if (kind == INTERFACE_EXACT || !interface_matches(repo, types, entry->block, state, &info, kind))
                 continue;
-            if (kind == INTERFACE_OP) {
+            if (kind == INTERFACE_SEND_MESSAGE)
+                projection |= NMF_NATIVE_OWNER_TARGET;
+            else if (kind == INTERFACE_OP) {
                 if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
                     continue;
                 projection |= NMF_NATIVE_OP;

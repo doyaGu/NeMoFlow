@@ -125,6 +125,39 @@ string(APPEND cell_seed [=[
 file(WRITE "${SCRATCH}/cells-input.nmf" "${cell_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/cells-input.nmf" -o "${SCRATCH}/cells-input.nms")
 
+set(message_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    out Done;
+    local Notice: T.Message = "OnClick";
+    local Recipient: T."Behavioral Object" = none;
+    local Sender: T."Behavioral Object" = none;
+]=])
+foreach(name IN ITEMS Notify Explicit "Wrong type" "Wrong flags")
+    string(APPEND message_seed "    graph \"${name}\" {\n" [=[
+        in In;
+        out Out;
+        pin Message: T.Message;
+]=])
+    if(name STREQUAL "Wrong type")
+        string(APPEND message_seed "        pin Dest: int;\n")
+    else()
+        string(APPEND message_seed "        pin Dest: T.\"Behavioral Object\";\n")
+    endif()
+    string(APPEND message_seed "    }\n")
+endforeach()
+string(APPEND message_seed [=[
+    link Start -> Notify.in[0];
+    link Notify.out[0] -> Explicit.in[0];
+    link Explicit.out[0] -> Done;
+    link Notice -> Notify.pin[0];
+    link Recipient -> Notify.pin[1];
+}
+]=])
+file(WRITE "${SCRATCH}/message-input.nmf" "${message_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/message-input.nmf" -o "${SCRATCH}/message-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -133,15 +166,15 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native|op|cells)$")
+    if(mode MATCHES "^(topology|native|op|cells|message)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells)$")
+        if(mode MATCHES "^(native|op|cells|message)$")
             set(imports --import Logics)
         endif()
     endif()
@@ -153,7 +186,18 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL cells)
+    if(mode STREQUAL message)
+        expect_count("@\\[file_id: [0-9]+\\] node Notify: Logics.\"Send Message\"" 1)
+        expect_count("node Explicit: Logics.\"Send Message\"" 1)
+        expect_count("raw behavior \"Wrong type\"" 1)
+        expect_count("raw behavior \"Wrong flags\"" 1)
+        expect_count("link Start -> Notify.in\\[0\\]" 1)
+        expect_count("link Notify.out\\[0\\] -> Explicit.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Notify.pin\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Notify.pin\\[1\\]" 1)
+        expect_count("Notify.target\\[" 0)
+        expect_count("link file_id\\([0-9]+\\) -> Explicit.target\\[0\\]" 1)
+    elseif(mode STREQUAL cells)
         expect_count("cell_type: guid\"1ad52a8e-5e741920\"" 2)
         expect_count("node Read: Logics.\"Get Cell\"" 1)
         expect_count("node Write: Logics.\"Set Cell\"" 1)

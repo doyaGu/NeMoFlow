@@ -31,7 +31,12 @@ typedef struct nmf_block_instance {
     char *library, *alias, *block; /* Where its block is declared, and the block's name. */
 } nmf_block_instance_t;
 
-enum { NMF_NATIVE_PROJECT = 1 << 0, NMF_NATIVE_OP = 1 << 1, NMF_NATIVE_CELL = 1 << 2 };
+enum {
+    NMF_NATIVE_PROJECT = 1 << 0,
+    NMF_NATIVE_OP = 1 << 1,
+    NMF_NATIVE_CELL = 1 << 2,
+    NMF_NATIVE_OWNER_TARGET = 1 << 3,
+};
 
 /* An anchored native node asserts a saved prototype and its interface. */
 typedef struct nmf_native_node {
