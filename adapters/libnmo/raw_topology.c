@@ -1,11 +1,14 @@
 #include "raw_topology.h"
 #include "anchor_snapshot.h"
+#include "pulse_snapshot.h"
 #include "../../src/decompile/pulse.h"
 #include "../../src/language/literal.h"
+#include "../../src/model/parameter_types.h"
 #include "format/nmo_object.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameter_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
+#include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
@@ -30,6 +33,8 @@ typedef struct record_entry {
     const scope_t *port_scope;
     nmf_ast_name_t port_name;
     bool moved;
+    bool operation_endpoint;
+    bool linked_local;
 } record_entry_t;
 
 typedef struct behavior_entry {
@@ -44,6 +49,7 @@ typedef struct topology {
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
     unsigned native_projection;
+    bool project_locals;
     const nmo_type_registry_t *types;
     nmf_arena_t *arena;
     nmf_set_t records, behaviors;
@@ -179,14 +185,8 @@ static nmo_status_t index_root(topology_t *topology, scope_t *scope)
     return append(topology, scope, records[boundary]);
 }
 
-static nmo_status_t native_record(nmf_arena_t *arena, const nmf_native_node_t *native,
-                                   nmf_text_t name, nmf_ast_record_t *record)
+static nmo_status_t assert_saved_name(nmf_arena_t *arena, nmf_text_t name, nmf_ast_record_t *record)
 {
-    nmf_ast_name_t *type = nmf_arena_alloc(arena, 2 * sizeof(*type));
-    if (!type)
-        return NMO_ERR_NOMEM;
-    type[0] = copy_name(arena, native->alias);
-    type[1] = copy_name(arena, native->block);
     if (!nmf_text_equal(name, record->symbol.text)) {
         nmf_ast_value_t *saved = nmf_arena_alloc(arena, sizeof(*saved));
         if (!saved)
@@ -202,6 +202,18 @@ static nmo_status_t native_record(nmf_arena_t *arena, const nmf_native_node_t *n
         }
         record->raw_name = saved;
     }
+    return arena->failed ? NMO_ERR_NOMEM : NMO_OK;
+}
+
+static nmo_status_t native_record(nmf_arena_t *arena, const nmf_native_node_t *native,
+                                   nmf_text_t name, nmf_ast_record_t *record)
+{
+    nmf_ast_name_t *type = nmf_arena_alloc(arena, 2 * sizeof(*type));
+    if (!type)
+        return NMO_ERR_NOMEM;
+    type[0] = copy_name(arena, native->alias);
+    type[1] = copy_name(arena, native->block);
+    NMO_RETURN_IF_ERROR(assert_saved_name(arena, name, record));
     record->object = word("node");
     record->file_id = native->file_id;
     record->data = NULL;
@@ -405,6 +417,9 @@ static nmf_ast_expr_t *file_selector(nmf_arena_t *arena, uint32_t file_id)
 static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *scope,
                                        const nmo_object_t *object)
 {
+    const record_entry_t *entry = record_of(topology, object->file_id);
+    if (entry && entry->port_scope == scope)
+        return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
     const nmo_script_param_t *slot = nmo_script_model_find_param(topology->model, object->id);
     const behavior_entry_t *owner = slot ? native_child(topology, scope, slot->owner_id) : NULL;
     if (owner) {
@@ -422,21 +437,131 @@ static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *
     return file_selector(topology->arena, object->file_id);
 }
 
+static bool native_data_edge(const topology_t *topology, const scope_t *scope,
+                             const nmo_script_data_edge_t *edge,
+                             const nmo_object_t **source, const nmo_object_t **target)
+{
+    if (!native_child(topology, scope, edge->source_owner_id) &&
+        !native_child(topology, scope, edge->target_owner_id))
+        return false;
+    *source = parameter_object(topology, edge->source_id);
+    *target = parameter_object(topology, edge->target_id);
+    if (!*source || !*target)
+        return false;
+    const nmo_guid_t from = parameter_type(*source), to = parameter_type(*target);
+    return !nmo_guid_is_null(from) && !nmo_guid_is_null(to) &&
+           nmo_type_guids_compatible(topology->types, from, to);
+}
+
+static void mark_linked_local(const topology_t *topology, const scope_t *scope, nmo_object_id_t owner,
+                              const nmo_object_t *object)
+{
+    if (owner != scope->node->id || object->class_id != NMO_CID_PARAMETERLOCAL)
+        return;
+    record_entry_t *entry = record_of(topology, object->file_id);
+    if (entry)
+        entry->linked_local = true;
+}
+
+/* Existing operation assertions use flat raw symbols. Keep those endpoints
+ * where the operation's links can still address them. */
+static void protect_operation_endpoints(const topology_t *topology)
+{
+    if (!topology->instances)
+        return;
+    for (size_t i = 0; i < topology->instances->operation_count; ++i) {
+        const nmf_operation_instance_t *op = &topology->instances->operations[i];
+        for (size_t j = 0; j < op->input_count; ++j) {
+            record_entry_t *entry = record_of(topology, op->sources[j]);
+            if (entry)
+                entry->operation_endpoint = true;
+        }
+        for (size_t j = 0; j < op->destination_count; ++j) {
+            record_entry_t *entry = record_of(topology, op->destinations[j]);
+            if (entry)
+                entry->operation_endpoint = true;
+        }
+    }
+}
+
+static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
+{
+    const nmo_script_node_t *graph = scope->node;
+    const nmo_script_param_t *params = nmo_script_model_params(topology->model, NULL);
+    for (size_t i = 0; i < graph->param_count; ++i) {
+        const nmo_script_param_t *param = &params[graph->first_param + i];
+        if (param->role != NMO_SCRIPT_PARAM_LOCAL)
+            continue;
+        const nmo_object_t *object = object_of(topology, param->id);
+        if (!object || object->class_id != NMO_CID_PARAMETERLOCAL || !object->state)
+            continue;
+        record_entry_t *entry = record_of(topology, object->file_id);
+        const nmo_parameterlocal_state_t *local = object->state;
+        if (!entry || !entry->linked_local || entry->moved || entry->operation_endpoint ||
+            local->is_myself || local->is_setting > 1 ||
+            (local->owner.state != NMO_REF_NONE && nmo_ref_runtime_id(&local->owner) != graph->id) ||
+            (object->name && !strncmp(object->name, "$flow.", sizeof("$flow.") - 1)))
+            continue;
+        const nmf_guid_t type = {local->base.type_guid.d1, local->base.type_guid.d2};
+        if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
+            !nmf_guid_equal(type, NMF_GUID_STRING))
+            continue;
+        nmf_data_slot_snapshot_t slot = {0};
+        nmo_status_t status = nmf_libnmo_slot_buffer(topology->arena, &local->base, &slot);
+        if (status == NMO_ERR_NOT_SUPPORTED)
+            continue;
+        NMO_RETURN_IF_ERROR(status);
+        nmf_ast_expr_t *value = NULL;
+        nmf_status_t decoded = nmf_decompile_slot_value(topology->arena, &slot, &value);
+        if (decoded == NMF_UNSUPPORTED)
+            continue;
+        NMO_RETURN_IF_ERROR(nmf_core_status(NULL, decoded, NULL));
+
+        nmf_ast_item_t *item = nmf_arena_alloc(topology->arena, sizeof(*item));
+        if (!item)
+            return NMO_ERR_NOMEM;
+        const char *kind = local->is_setting ? "setting" : "local";
+        nmf_ast_record_t record = {.object = word(kind), .file_id = object->file_id,
+                                   .symbol = entry->record->symbol, .item = item};
+        const nmf_text_t name = {object->name, object->name ? strlen(object->name) : 0};
+        if (available(scope, name)) {
+            record.symbol.text = nmf_arena_text(topology->arena, name.data, name.size);
+            if (!record.symbol.text.data)
+                return NMO_ERR_NOMEM;
+        }
+        NMO_RETURN_IF_ERROR(assert_saved_name(topology->arena, name, &record));
+        item->kind = NMF_ITEM_PORT;
+        item->as.port.lane = local->is_setting ? NMF_PORT_SETTING : NMF_PORT_LOCAL;
+        item->as.port.name = record.symbol;
+        item->as.port.type.name = word(nmf_word_of_guid(type)->word);
+        item->as.port.value = value;
+        NMO_RETURN_IF_ERROR(append(topology, scope, record));
+        entry->moved = true;
+        entry->port_scope = scope;
+        entry->port_name = record.symbol;
+    }
+    return NMO_OK;
+}
+
 static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
 {
     const nmo_script_data_edge_t *edges = nmo_script_model_data_edges(topology->model, NULL);
-    for (size_t i = 0; i < scope->node->data_edge_count; ++i) {
-        const nmo_script_data_edge_t *edge = &edges[scope->node->first_data_edge + i];
-        if (!native_child(topology, scope, edge->source_owner_id) &&
-            !native_child(topology, scope, edge->target_owner_id))
-            continue;
-        const nmo_object_t *source = parameter_object(topology, edge->source_id);
-        const nmo_object_t *target = parameter_object(topology, edge->target_id);
-        if (!source || !target)
-            continue;
-        const nmo_guid_t from = parameter_type(source), to = parameter_type(target);
-        if (nmo_guid_is_null(from) || nmo_guid_is_null(to) ||
-            !nmo_type_guids_compatible(topology->types, from, to))
+    const size_t count = scope->node->data_edge_count;
+    const size_t first = scope->node->first_data_edge;
+    if (topology->project_locals) {
+        for (size_t i = 0; i < count; ++i) {
+            const nmo_script_data_edge_t *edge = &edges[first + i];
+            const nmo_object_t *source, *target;
+            if (!native_data_edge(topology, scope, edge, &source, &target))
+                continue;
+            mark_linked_local(topology, scope, edge->source_owner_id, source);
+            mark_linked_local(topology, scope, edge->target_owner_id, target);
+        }
+        NMO_RETURN_IF_ERROR(graph_locals(topology, scope));
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *source, *target;
+        if (!native_data_edge(topology, scope, &edges[first + i], &source, &target))
             continue;
         nmf_ast_item_t *item = nmf_arena_alloc(topology->arena, sizeof(*item));
         if (!item)
@@ -458,9 +583,12 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     const size_t first = boundary_count(raw) + 1;
     for (size_t i = first; i < raw->as.script.record_count; ++i) {
         const nmf_ast_record_t *record = &raw->as.script.records[i];
-        if (named(record, "behavior") || named(record, "io") || named(record, "link"))
+        if (named(record, "behavior") || named(record, "io") || named(record, "link") ||
+            (topology->project_locals && named(record, "parameter")))
             NMO_RETURN_IF_ERROR(index_record(topology, raw_id(record), record, NULL));
     }
+    if (topology->project_locals)
+        protect_operation_endpoints(topology);
     size_t node_count = 0;
     const nmo_script_node_t *nodes = nmo_script_model_nodes(topology->model, &node_count);
     nmf_arena_t *scratch = topology->records.arena;
@@ -522,7 +650,7 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     for (size_t i = 0; i < node_count; ++i)
         if (entries[i].scope) {
             NMO_RETURN_IF_ERROR(graph_links(topology, &scopes[i]));
-            if (topology->instances)
+            if (topology->native_projection & NMF_NATIVE_PROJECT)
                 NMO_RETURN_IF_ERROR(graph_data(topology, &scopes[i]));
         }
     for (size_t i = first; i < raw->as.script.record_count; ++i) {
@@ -552,13 +680,13 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
 }
 
 nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, nmo_document_t *document,
-                                     const nmf_instances_t *instances, unsigned native_projection,
+                                     const nmf_instances_t *instances, unsigned native_projection, bool project_locals,
                                      nmf_ast_root_t *const roots[], size_t count, size_t carrier,
                                      nmf_arena_t *arena)
 {
     nmf_arena_t scratch = {0};
     topology_t topology = {.repo = nmo_document_get_repository(document), .model = model, .instances = instances,
-                           .native_projection = native_projection,
+                           .native_projection = native_projection, .project_locals = project_locals,
                            .types = nmo_context_get_type_registry(nmo_document_get_context(document)), .arena = arena,
                            .records = {.arena = &scratch, .same = same_record_id},
                            .behaviors = {.arena = &scratch, .same = same_behavior_id}};
@@ -579,6 +707,34 @@ bool nmf_libnmo_source_has_raw_topology(const nmf_ast_t *source)
                 record->item->kind == NMF_ITEM_GRAPH)
                 return true;
         }
+    }
+    return false;
+}
+
+static bool projected_locals(const nmf_ast_record_t *records, size_t count)
+{
+    const bool raw = nmf_raw_body_index(records, count) < count;
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        const nmf_ast_item_t *item = record->item;
+        if (!item)
+            continue;
+        if (raw && record->file_id && item->kind == NMF_ITEM_PORT &&
+            (item->as.port.lane == NMF_PORT_LOCAL || item->as.port.lane == NMF_PORT_SETTING))
+            return true;
+        if (item->kind == NMF_ITEM_GRAPH && projected_locals(item->as.graph.records, item->as.graph.record_count))
+            return true;
+    }
+    return false;
+}
+
+bool nmf_libnmo_source_has_projected_locals(const nmf_ast_t *source)
+{
+    for (size_t i = 0; i < source->root_count; ++i) {
+        const nmf_ast_root_t *root = source->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT &&
+            projected_locals(root->as.script.records, root->as.script.record_count))
+            return true;
     }
     return false;
 }

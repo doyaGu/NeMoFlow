@@ -1759,8 +1759,9 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             goto fail;
         const unsigned mode = native_count ? native_projection(input, instances, input_first_script) : 0;
         const bool native = mode & NMF_NATIVE_PROJECT;
+        const bool locals = native && (!input || nmf_libnmo_source_has_projected_locals(input));
         if (!input || native || nmf_libnmo_source_has_raw_topology(input)) {
-            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, mode,
+            status = nmf_libnmo_raw_topology(model, document, instances, mode, locals,
                                             ast->roots + first_script, root_count, raw_root, &tree);
             if (status != NMO_OK)
                 goto fail;

@@ -4,6 +4,9 @@
 #include "instances.h"
 #include "../../src/decompile/pulse.h"
 #include "../../src/model/set.h"
+#include "object/builtin/nmo_parameter_schemas.h"
+
+nmo_status_t nmf_libnmo_slot_buffer(nmf_arena_t *, const nmo_parameter_state_t *, nmf_data_slot_snapshot_t *);
 
 /* The snapshot and the set of covered file IDs both live in the provided arena.
  * Retain any child graph already written as a raw body in the source. */

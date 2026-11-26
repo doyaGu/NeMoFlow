@@ -135,7 +135,7 @@ static nmo_status_t slot_object(captured_ids_t *covered, const nmo_object_t *obj
     return NMO_OK;
 }
 
-static nmo_status_t slot_buffer(nmf_arena_t *arena, const nmo_parameter_state_t *value,
+nmo_status_t nmf_libnmo_slot_buffer(nmf_arena_t *arena, const nmo_parameter_state_t *value,
                                  nmf_data_slot_snapshot_t *slot)
 {
     const nmf_guid_t type = {value->type_guid.d1, value->type_guid.d2};
@@ -177,7 +177,7 @@ static nmo_status_t slot_value(captured_ids_t *covered, const nmo_parameter_stat
                                 nmf_data_slot_snapshot_t *slot)
 {
     if (value->mode != CKPARAM_MODE_OBJECT)
-        return slot_buffer(covered->arena, value, slot);
+        return nmf_libnmo_slot_buffer(covered->arena, value, slot);
     if (!value->has_state || !no_ref(value->object_ref) || value->buffer_data.count || value->subchunk ||
         !nmo_guid_is_null(value->manager_guid) || value->manager_value)
         return NMO_ERR_NOT_SUPPORTED;
@@ -234,7 +234,7 @@ static nmo_status_t pin_source(const nmo_object_repository_t *repo, captured_ids
     NMO_RETURN_IF_ERROR(cover(covered, holder->file_id));
     slot->source = 0;
     slot->local_index = (*next_holder)++;
-    return slot_buffer(covered->arena, &local->base, slot);
+    return nmf_libnmo_slot_buffer(covered->arena, &local->base, slot);
 }
 
 static nmo_status_t output_destinations(nmf_arena_t *arena, const nmo_parameterout_state_t *output,

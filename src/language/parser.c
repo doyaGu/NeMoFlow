@@ -1899,7 +1899,8 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
             fail_found(p, "Expected an interface slot, local, node or graph after the raw_name assertion but found %s");
             return false;
         }
-    } else if (!(port && pulse) && !at_word(p, "graph") && !at_word(p, "node") && !at_word(p, "link")) {
+    } else if (!(port && (pulse || lane == NMF_PORT_LOCAL || lane == NMF_PORT_SETTING)) &&
+               !at_word(p, "graph") && !at_word(p, "node") && !at_word(p, "link")) {
         fail_found(p, "Expected a pulse port, graph, node or named link after the file_id anchor but found %s");
         return false;
     }

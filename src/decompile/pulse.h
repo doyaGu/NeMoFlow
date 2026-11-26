@@ -72,6 +72,9 @@ typedef struct nmf_pulse_snapshot {
  * Unsupported graphs use the raw export. Other fields stay in the base. */
 nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *, nmf_arena_t *, nmf_ast_root_t *);
 
+/* Decode a supported saved buffer without changing the bytes it denotes. */
+nmf_status_t nmf_decompile_slot_value(nmf_arena_t *, const nmf_data_slot_snapshot_t *, nmf_ast_expr_t **);
+
 typedef struct nmf_control_endpoint {
     nmf_ast_name_t name;
     bool child;

@@ -231,7 +231,7 @@ static nmf_status_t vector_value(nmf_arena_t *arena, const nmf_data_slot_snapsho
 }
 
 /* Decode the exact saved buffer, using only source literals that preserve it. */
-static nmf_status_t slot_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_t *slot,
+nmf_status_t nmf_decompile_slot_value(nmf_arena_t *arena, const nmf_data_slot_snapshot_t *slot,
                                 nmf_ast_expr_t **out)
 {
     const nmf_guid_t type = slot->type;
@@ -317,7 +317,7 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
         item->as.port.value = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_NONE});
         return item->as.port.value ? NMF_OK : NMF_OUT_OF_MEMORY;
     }
-    return slot->bytes ? slot_value(arena, slot, &item->as.port.value) : NMF_OK;
+    return slot->bytes ? nmf_decompile_slot_value(arena, slot, &item->as.port.value) : NMF_OK;
 }
 
 static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
