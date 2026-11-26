@@ -8,6 +8,7 @@
 #include "nmf/block.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
+#include "object/builtin/nmo_dataarray_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"
@@ -15,6 +16,7 @@
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
 #include "runtime/nmo_workspace.h"
+#include "type/nmo_object_guids.h"
 #include "type/nmo_param_guids.h"
 #include "type/nmo_type_guids.h"
 #include "type/nmo_type_system.h"
@@ -40,6 +42,7 @@ typedef enum interface_kind {
     INTERFACE_EXECUTE_SCRIPT,
     INTERFACE_IDENTITY,
     INTERFACE_TEST,
+    INTERFACE_ITERATOR,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -143,11 +146,11 @@ static const nmo_object_t *lane_slot(const nmo_object_repository_t *repo, const 
 
 static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                           const nmf_block_t *block, nmf_slot_kind_t lane, const nmo_array_t *saved,
-                          interface_kind_t kind)
+                          size_t count, interface_kind_t kind)
 {
     static const nmo_class_id_t classes[] = {NMO_CID_BEHAVIORIO, NMO_CID_BEHAVIORIO, NMO_CID_PARAMETERIN,
                                               NMO_CID_PARAMETEROUT, NMO_CID_PARAMETERLOCAL};
-    for (size_t i = 0; i < saved->count; ++i) {
+    for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *object = lane_slot(repo, saved, i, classes[lane]);
         nmf_block_slot_t slot;
         if (!object || !nmf_block_slot(block, lane, i, &slot))
@@ -250,8 +253,10 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
         /* Activate Script can also save the default with no Awake Object slot. */
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
-        if ((!missing_awake && lanes[lane]->count != info->slots[lane]) ||
-            !lane_matches(repo, types, block, lane, lanes[lane], kind))
+        const bool iterator_outputs = kind == INTERFACE_ITERATOR && lane == NMF_SLOT_OUT;
+        const size_t saved = lanes[lane]->count, declared = info->slots[lane];
+        if ((!missing_awake && (iterator_outputs ? saved <= declared : saved != declared)) ||
+            !lane_matches(repo, types, block, lane, lanes[lane], iterator_outputs ? declared : saved, kind))
             return false;
     }
     if (kind == INTERFACE_SEND_MESSAGE || kind == INTERFACE_WAIT_MESSAGE) {
@@ -295,10 +300,12 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_IDENTITY;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x17d66d26, 0x726b7dec}))
         return INTERFACE_TEST;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x198f0af9, 0x0268249f}))
+        return INTERFACE_ITERATOR;
     return INTERFACE_EXACT;
 }
 
-static const nmo_object_t *saved_parameter(const nmo_object_repository_t *repo, const nmo_ref_t *ref)
+static const nmo_object_t *saved_object(const nmo_object_repository_t *repo, const nmo_ref_t *ref)
 {
     const nmo_object_t *object = nmo_object_repository_find_by_id(repo, nmo_ref_runtime_id(ref));
     return object && object->file_id && object->state ? object : NULL;
@@ -343,6 +350,81 @@ static bool object_subtype(nmo_type_registry_t *types, nmf_guid_t actual, nmf_gu
                                          nmo_type_registry_guid_to_type_id(types, parent)) >= 0;
 }
 
+static const nmo_object_t *object_source(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
+                                         const nmo_parameterin_state_t *input)
+{
+    const nmo_object_t *source = saved_object(repo, &input->source);
+    if (!source || (source->class_id == NMO_CID_PARAMETERIN) != (input->is_shared != 0))
+        return NULL;
+    const nmo_guid_t actual = parameter_type(source), declared = input->type_guid;
+    return object_subtype(types, (nmf_guid_t){actual.d1, actual.d2}, (nmf_guid_t){declared.d1, declared.d2})
+        ? source : NULL;
+}
+
+static bool iterator_column_type(const nmo_type_registry_t *types, const nmo_dataarray_column_format_t *column,
+                                 nmo_guid_t type)
+{
+    switch (column->type) {
+    case CKARRAYTYPE_INT: return nmo_guid_equals(type, CKPGUID_INT);
+    case CKARRAYTYPE_FLOAT: return nmo_guid_equals(type, CKPGUID_FLOAT);
+    case CKARRAYTYPE_STRING: return nmo_guid_equals(type, CKPGUID_STRING);
+    case CKARRAYTYPE_OBJECT: {
+        const nmo_type_descriptor_t *desc = nmo_type_registry_find_by_guid(types, type);
+        return desc && desc->object_class_id;
+    }
+    case CKARRAYTYPE_PARAMETER: return nmo_guid_equals(type, column->parameter_type_guid);
+    default: return false;
+    }
+}
+
+static bool iterator_signature(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
+                                const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_INTERNALLYCREATEDOUTPUTPARAMS;
+    const nmo_array_t *outputs = &state->out_parameters;
+    if ((info->flags & flags) != flags || (state->flags & flags) != flags ||
+        info->slots[NMF_SLOT_OUT] != 1 || outputs->count < 2)
+        return false;
+    const nmo_object_t *target = saved_object(repo, &state->target_parameter);
+    if (!target || target->class_id != NMO_CID_PARAMETERIN || !nmo_guid_equals(parameter_type(target), CKPGUID_DATAARRAY))
+        return false;
+    const nmo_object_t *source = object_source(repo, types, target->state);
+    if (!source)
+        return false;
+
+    const nmo_parameter_state_t *value = nmo_parameter_get_state(source);
+    if (value && value->mode != CKPARAM_MODE_OBJECT)
+        return false;
+    const nmo_dataarray_state_t *array = NULL;
+    if (value && value->object_ref.state != NMO_REF_NONE) {
+        const nmo_object_t *table = saved_object(repo, &value->object_ref);
+        if (!table || table->class_id != NMO_CID_DATAARRAY)
+            return false;
+        array = table->state;
+        if (!array->column_formats || array->column_count != outputs->count - 1)
+            return false;
+    }
+    /* The row index is followed by the saved column slots, in order. An
+     * Array supplied at runtime has no saved schema to compare against. */
+    nmf_set_t slots = {.same = nmf_set_same_pointer};
+    bool matched = true;
+    for (size_t i = 0; i < outputs->count; ++i) {
+        const nmo_object_t *slot = lane_slot(repo, outputs, i, NMO_CID_PARAMETEROUT);
+        if (!slot || !nmf_set_add(&slots, nmf_hash_pointer(slot), slot) || slots.count != i + 1) {
+            matched = false;
+            break;
+        }
+        const nmo_guid_t type = parameter_type(slot);
+        if (!registered_value_type(types, type) ||
+            (i && array && !iterator_column_type(types, &array->column_formats[i - 1], type))) {
+            matched = false;
+            break;
+        }
+    }
+    nmf_set_release(&slots);
+    return matched;
+}
+
 /* The blocks have fixed index and target slots and one variable value
  * slot. The saved type specializes that slot without changing its index. */
 static bool cell_signature(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
@@ -356,18 +438,12 @@ static bool cell_signature(const nmo_object_repository_t *repo, nmo_type_registr
         state->in_parameters.count != (get ? 2u : 3u) || state->out_parameters.count != (get ? 1u : 0u))
         return false;
     const nmo_guid_t array = NMO_GUID(0x024d52f1, 0x678223b2);
-    const nmo_object_t *target = saved_parameter(repo, &state->target_parameter);
+    const nmo_object_t *target = saved_object(repo, &state->target_parameter);
     if (!target || target->class_id != NMO_CID_PARAMETERIN || !nmo_guid_equals(parameter_type(target), array))
         return false;
     const nmo_parameterin_state_t *input = target->state;
-    if (input->source.state != NMO_REF_NONE || input->is_shared) {
-        const nmo_object_t *source = saved_parameter(repo, &input->source);
-        if (!source || (source->class_id == NMO_CID_PARAMETERIN) != (input->is_shared != 0))
-            return false;
-        const nmo_guid_t type = parameter_type(source);
-        if (!object_subtype(types, (nmf_guid_t){type.d1, type.d2}, (nmf_guid_t){array.d1, array.d2}))
-            return false;
-    }
+    if ((input->source.state != NMO_REF_NONE || input->is_shared) && !object_source(repo, types, input))
+        return false;
     const nmo_array_t *lane = get ? &state->out_parameters : &state->in_parameters;
     const nmo_object_t *value = nmo_object_repository_find_by_id(
         repo, nmo_behavior_ref_array_get_id(lane, get ? 0 : 2));
@@ -489,7 +565,11 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 projection |= NMF_NATIVE_EXECUTE_SCRIPT;
             else if (kind == INTERFACE_IDENTITY)
                 projection |= NMF_NATIVE_IDENTITY;
-            else if (kind == INTERFACE_TEST) {
+            else if (kind == INTERFACE_ITERATOR) {
+                if (!iterator_signature(repo, types, state, &info))
+                    continue;
+                projection |= NMF_NATIVE_ITERATOR;
+            } else if (kind == INTERFACE_TEST) {
                 if (!test_signature(repo, types, state, &info))
                     continue;
                 projection |= NMF_NATIVE_TEST;

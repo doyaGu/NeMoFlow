@@ -263,6 +263,60 @@ string(APPEND execution_seed [=[
 file(WRITE "${SCRATCH}/execute-input.nmf" "${execution_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/execute-input.nmf" -o "${SCRATCH}/execute-input.nms")
 
+set(iterator_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    in Again;
+    out Done;
+    local Table: T.Array = none;
+    local RuntimeTable: T.Array = none;
+    local FirstRow: int = 0;
+    local LastRow: int = -1;
+    local Reverse: bool = false;
+    local RowNumber: int = 0;
+    local TextValue: str = "";
+    local EnabledValue: bool = false;
+]=])
+foreach(name IN ITEMS Fixed Dynamic "Wrong column" "Wrong width" "Wrong target")
+    string(APPEND iterator_seed "    graph \"${name}\" {\n" [=[
+        in In;
+        in "Loop In";
+        out Out;
+        out "Loop Out";
+        pin "Starting Row": int;
+        pin "Ending Row": int;
+        pin Backward: bool;
+        pout "Row Index": int;
+]=])
+    if(name STREQUAL Dynamic)
+        string(APPEND iterator_seed "        pout Transform: T.Matrix;\n        pout Object: T.\"3D Entity\";\n")
+    else()
+        string(APPEND iterator_seed "        pout Text: str;\n")
+        if(name STREQUAL "Wrong column")
+            string(APPEND iterator_seed "        pout Enabled: int;\n")
+        elseif(NOT name STREQUAL "Wrong width")
+            string(APPEND iterator_seed "        pout Enabled: bool;\n")
+        endif()
+    endif()
+    string(APPEND iterator_seed "    }\n")
+endforeach()
+string(APPEND iterator_seed [=[
+    link Start -> Fixed.in[0];
+    link Again -> Fixed.in[1];
+    link Fixed.out[0] -> Done;
+    link Fixed.out[1] -> Dynamic.in[0];
+    link FirstRow -> Fixed.pin[0];
+    link LastRow -> Fixed.pin[1];
+    link Reverse -> Fixed.pin[2];
+    link Fixed.pout[0] -> RowNumber;
+    link Fixed.pout[1] -> TextValue;
+    link Fixed.pout[2] -> EnabledValue;
+}
+]=])
+file(WRITE "${SCRATCH}/iterator-input.nmf" "${iterator_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/iterator-input.nmf" -o "${SCRATCH}/iterator-input.nms")
+
 file(WRITE "${SCRATCH}/identity-input.nmf" [=[
 script Ready on none {
     in Start;
@@ -369,19 +423,19 @@ function(expect_count pattern count)
 endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
-                      activation execute identity test-block)
+                      activation execute iterator identity test-block)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|identity|test-block)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|identity|test-block)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -395,7 +449,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode MATCHES "^(wait|test-block|execute)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
@@ -403,7 +457,21 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL execute)
+    if(mode STREQUAL iterator)
+        expect_count("@\\[file_id: [0-9]+\\] node (Fixed|Dynamic): Logics.Iterator" 2)
+        expect_count("link Start -> Fixed.in\\[0\\]" 1)
+        expect_count("link Again -> Fixed.in\\[1\\]" 1)
+        expect_count("link Fixed.out\\[0\\] -> Done" 1)
+        expect_count("link Fixed.out\\[1\\] -> Dynamic.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> (Fixed|Dynamic).target\\[0\\]" 2)
+        expect_count("link file_id\\([0-9]+\\) -> Fixed.pin\\[[012]\\]" 3)
+        expect_count("link Fixed.pout\\[[012]\\] -> file_id\\([0-9]+\\)" 3)
+        foreach(name IN ITEMS "Wrong column" "Wrong width" "Wrong target")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Iterator interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL execute)
         expect_count("@\\[file_id: [0-9]+\\] node Run: Narratives.\"Execute Script\"" 1)
         expect_count("link Start -> Run.in\\[0\\]" 1)
         expect_count("link Run.out\\[0\\] -> Done" 1)

@@ -41,6 +41,7 @@ enum {
     NMF_NATIVE_WAIT_MESSAGE = 1 << 6,
     NMF_NATIVE_TEST = 1 << 7,
     NMF_NATIVE_EXECUTE_SCRIPT = 1 << 8,
+    NMF_NATIVE_ITERATOR = 1 << 9,
 };
 
 /* An anchored native node asserts a saved prototype and its interface. */
