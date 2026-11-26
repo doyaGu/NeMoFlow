@@ -158,6 +158,42 @@ string(APPEND message_seed [=[
 file(WRITE "${SCRATCH}/message-input.nmf" "${message_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/message-input.nmf" -o "${SCRATCH}/message-input.nms")
 
+set(wait_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    in Cancel;
+    out Done;
+    local Notice: T.Message = "OnClick";
+    local Listener: T."Behavioral Object" = none;
+]=])
+foreach(name IN ITEMS Listen Explicit "Wrong order" "Wrong type")
+    string(APPEND wait_seed "    graph \"${name}\" {\n")
+    if(name STREQUAL "Wrong order")
+        string(APPEND wait_seed "        in Stop;\n        in In;\n")
+    else()
+        string(APPEND wait_seed "        in In;\n        in Stop;\n")
+    endif()
+    string(APPEND wait_seed "        out Out;\n")
+    if(name STREQUAL "Wrong type")
+        string(APPEND wait_seed "        pin Message: int;\n")
+    else()
+        string(APPEND wait_seed "        pin Message: T.Message;\n")
+    endif()
+    string(APPEND wait_seed "    }\n")
+endforeach()
+string(APPEND wait_seed [=[
+    link Start -> Listen.in[0];
+    link Cancel -> Listen.in[1];
+    link Listen.out[0] -> Explicit.in[0];
+    link Explicit.out[0] -> Done;
+    link Notice -> Listen.pin[0];
+    link Notice -> Explicit.pin[0];
+}
+]=])
+file(WRITE "${SCRATCH}/wait-input.nmf" "${wait_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/wait-input.nmf" -o "${SCRATCH}/wait-input.nms")
+
 set(activation_seed [=[
 import types as T;
 script Ready on none {
@@ -248,15 +284,19 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message activation identity)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait activation identity)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native|op|cells|message|activation|identity)$")
+    set(export_format --inline-raw)
+    if(mode STREQUAL wait)
+        unset(export_format)
+    endif()
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|identity)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|identity)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|identity)$")
             set(imports --import Logics)
         elseif(mode STREQUAL activation)
             set(imports --import Narratives)
@@ -267,10 +307,31 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Could not make the ${mode} fixture: ${result}\n${error}")
     endif()
-    run_cli(0 "" decompile --inline-raw "${base}" ${imports} -o "${exported}")
+    run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL identity)
+    if(mode STREQUAL wait)
+        string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
+        set(digest "${CMAKE_MATCH_1}")
+        if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
+            message(FATAL_ERROR "Expected the Wait Message export to detach raw records")
+        endif()
+        file(READ "${exported}.${digest}.raw.nmf" raw)
+        if(NOT raw MATCHES "raw behavior \"Wrong order\"" OR NOT raw MATCHES "raw behavior \"Wrong type\"")
+            message(FATAL_ERROR "Expected incompatible Wait Message interfaces to stay raw")
+        endif()
+        expect_count("@\\[file_id: [0-9]+\\] node (Listen|Explicit): Logics.\"Wait Message\"" 2)
+        expect_count("link Start -> Listen.in\\[0\\]" 1)
+        expect_count("link Cancel -> Listen.in\\[1\\]" 1)
+        expect_count("link Listen.out\\[0\\] -> Explicit.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Explicit.target\\[0\\]" 1)
+        expect_count("Listen.target\\[" 0)
+        string(REGEX MATCH "link file_id\\(([0-9]+)\\) -> Listen.pin\\[0\\]" binding "${actual}")
+        if(NOT binding)
+            message(FATAL_ERROR "The saved Wait Message parameter binding was not projected")
+        endif()
+        expect_count("link file_id\\(${CMAKE_MATCH_1}\\) -> Explicit.pin\\[0\\]" 1)
+    elseif(mode STREQUAL identity)
         expect_count("@\\[file_id: [0-9]+\\] node (Single|Pair): Logics.Identity" 2)
         expect_count("raw behavior \"Wrong count\"" 1)
         expect_count("raw behavior \"Wrong type\"" 1)
@@ -410,7 +471,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     if(NOT sha STREQUAL saved_sha)
         message(FATAL_ERROR "${mode}: saved file changed")
     endif()
-    run_cli(0 "" decompile --inline-raw "${rebuilt}" ${imports} -o "${SCRATCH}/${mode}.again.nmf")
+    run_cli(0 "" decompile ${export_format} "${rebuilt}" ${imports} -o "${SCRATCH}/${mode}.again.nmf")
     file(READ "${SCRATCH}/${mode}.again.nmf" again)
     if(NOT actual STREQUAL again)
         message(FATAL_ERROR "${mode}: the export changed after reload")

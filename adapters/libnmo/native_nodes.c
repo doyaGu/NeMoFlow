@@ -33,6 +33,7 @@ typedef enum interface_kind {
     INTERFACE_GET_CELL,
     INTERFACE_SET_CELL,
     INTERFACE_SEND_MESSAGE,
+    INTERFACE_WAIT_MESSAGE,
     INTERFACE_ACTIVATE_SCRIPT,
     INTERFACE_IDENTITY,
 } interface_kind_t;
@@ -235,9 +236,11 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
             !lane_matches(repo, types, block, lane, lanes[lane], kind))
             return false;
     }
-    if (kind == INTERFACE_SEND_MESSAGE) {
-        /* An implicit sender uses the behavior owner. Dest is still pin[1]. */
-        const uint32_t flags = CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_MESSAGESENDER;
+    if (kind == INTERFACE_SEND_MESSAGE || kind == INTERFACE_WAIT_MESSAGE) {
+        /* The message block uses its behavior owner when no target slot is saved. */
+        const uint32_t role = kind == INTERFACE_SEND_MESSAGE ? CKBEHAVIOR_MESSAGESENDER
+                                                             : CKBEHAVIOR_MESSAGERECEIVER;
+        const uint32_t flags = CKBEHAVIOR_TARGETABLE | role;
         return info->target && (state->flags & flags) == flags &&
                state->target_parameter.state == NMO_REF_NONE;
     }
@@ -264,6 +267,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_SET_CELL;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0xa20e8d5b, 0xdf002150}))
         return INTERFACE_SEND_MESSAGE;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x4587ffee, 0x4587ffdd}))
+        return INTERFACE_WAIT_MESSAGE;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x4c7e7bc3, 0x0b693155}))
         return INTERFACE_ACTIVATE_SCRIPT;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x15151652, 0xaeefffd5}))
@@ -435,6 +440,8 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 continue;
             if (kind == INTERFACE_SEND_MESSAGE)
                 projection |= NMF_NATIVE_OWNER_TARGET;
+            else if (kind == INTERFACE_WAIT_MESSAGE)
+                projection |= NMF_NATIVE_WAIT_MESSAGE;
             else if (kind == INTERFACE_ACTIVATE_SCRIPT)
                 projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
             else if (kind == INTERFACE_IDENTITY)

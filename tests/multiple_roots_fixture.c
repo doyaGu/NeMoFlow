@@ -257,6 +257,21 @@ static int save_message_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static int save_wait_nodes(nmo_object_repository_t *repo)
+{
+    const char *const names[] = {"Listen", "Explicit", "Wrong order", "Wrong type"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, names[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        nmo_behavior_state_t *node = object->state;
+        node->block_guid = NMO_GUID(0x4587ffee, 0x4587ffdd);
+        node->block_version = 65536;
+        node->flags |= CKBEHAVIOR_USEFUNCTION | CKBEHAVIOR_BUILDINGBLOCK |
+                       CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_MESSAGERECEIVER;
+    }
+    return EXIT_SUCCESS;
+}
+
 static int save_activation_nodes(nmo_object_repository_t *repo)
 {
     const char *const names[] = {"Missing", "Stored", "Wrong local", "Wrong order"};
@@ -301,10 +316,11 @@ int main(int argc, char **argv)
     const bool op = !strcmp(argv[3], "op");
     const bool cells = !strcmp(argv[3], "cells");
     const bool message = !strcmp(argv[3], "message");
+    const bool wait = !strcmp(argv[3], "wait");
     const bool activation = !strcmp(argv[3], "activation");
     const bool identity = !strcmp(argv[3], "identity");
     CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
-          identity || !strcmp(argv[3], "compact"));
+          identity || wait || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -312,7 +328,7 @@ int main(int argc, char **argv)
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const bool opaque_ready = topology || native || op || cells || message || activation || identity;
+    const bool opaque_ready = topology || native || op || cells || message || activation || identity || wait;
     const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
@@ -327,11 +343,11 @@ int main(int argc, char **argv)
         CHECK(ready && add_setting(tx, ready, true) == NMO_OK);
     if (cells)
         CHECK(add_cell_targets(workspace, tx, repo) == EXIT_SUCCESS);
-    if (message) {
-        const nmo_object_t *sender = nmo_object_repository_find_by_name(repo, "Sender");
+    if (message || wait) {
+        const nmo_object_t *target = nmo_object_repository_find_by_name(repo, wait ? "Listener" : "Sender");
         const nmo_object_t *node = nmo_object_repository_find_by_name(repo, "Explicit");
-        CHECK(sender && sender->class_id == NMO_CID_PARAMETERLOCAL);
-        CHECK(add_bound_target(workspace, tx, node, NMO_GUID(0x71d80779, 0x402f42f3), sender->id) == EXIT_SUCCESS);
+        CHECK(target && target->class_id == NMO_CID_PARAMETERLOCAL);
+        CHECK(add_bound_target(workspace, tx, node, NMO_GUID(0x71d80779, 0x402f42f3), target->id) == EXIT_SUCCESS);
     }
     if (activation) {
         const nmo_object_t *runnable = nmo_object_repository_find_by_name(repo, "Runnable");
@@ -367,6 +383,8 @@ int main(int argc, char **argv)
         CHECK(specialize_cells(repo) == EXIT_SUCCESS);
     if (message)
         CHECK(save_message_nodes(repo) == EXIT_SUCCESS);
+    if (wait)
+        CHECK(save_wait_nodes(repo) == EXIT_SUCCESS);
     if (activation)
         CHECK(save_activation_nodes(repo) == EXIT_SUCCESS);
     if (identity)
