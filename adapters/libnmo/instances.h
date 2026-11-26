@@ -3,9 +3,9 @@
 #include "internal.h"
 #include "nmf/behavior.h"
 
-/* What of a document a Level 0 export writes as items of the language, in
- * place of the raw records of its objects, for the libraries a source
- * imports: each is exactly what that item makes when it is built afresh.
+/* Library declarations used by a Level 0 export. Inline blocks and
+ * operations reproduce their saved objects when built afresh. Native nodes
+ * assert the prototype and interface of an existing object in the base.
  *
  * An inline instance of a block with identity (§3.10.14 B4) is a graph that
  * keeps its block's identity in a local (NMF_BLOCK_IDENTITY_LOCAL), written
@@ -31,6 +31,12 @@ typedef struct nmf_block_instance {
     char *library, *alias, *block; /* Where its block is declared, and the block's name. */
 } nmf_block_instance_t;
 
+/* An anchored native node asserts a saved prototype and its interface. */
+typedef struct nmf_native_node {
+    uint32_t file_id;
+    const char *library, *alias, *block;
+} nmf_native_node_t;
+
 /* A type as a Level 0 export writes it: a word of the language, or the name
  * of a type an imported library declares, after its alias. */
 typedef struct nmf_written_type {
@@ -55,6 +61,9 @@ typedef struct nmf_instances {
     size_t block_count;
     nmf_operation_instance_t *operations; /* In the order of their objects. */
     size_t operation_count;
+    nmf_arena_t native_arena;
+    nmf_native_node_t *native_nodes; /* Ascending by file ID. */
+    size_t native_count;
     /* Every member of an operation by its file id, ascending: the
      * operation's index and which member it is. */
     struct nmf_operation_member {
@@ -85,6 +94,7 @@ nmo_status_t nmf_instances_of_file(nmo_context_t *, const char *path,
                                    nmf_instances_t *out, nmf_report_t *);
 /* The instance an object belongs to; NULL for none. */
 const nmf_block_instance_t *nmf_instances_owner(const nmf_instances_t *, uint32_t file_id);
+const nmf_native_node_t *nmf_instances_native(const nmf_instances_t *, uint32_t file_id);
 /* The operation an object is the operation or a parameter of, and in
  * `member` which (0 the operation, 1 and 2 its inputs, 3 its output); NULL
  * for none. */
@@ -100,6 +110,8 @@ const nmf_operation_instance_t *nmf_instances_operation(const nmf_instances_t *,
 nmo_status_t nmf_operation_instances_find(nmo_workspace_t *, const nmf_program_t *program,
                                           const nmf_library_import_t *imports, size_t import_count,
                                           nmf_instances_t *);
+nmo_status_t nmf_native_nodes_find(nmo_workspace_t *, const nmf_program_t *,
+                                   const nmf_library_import_t *, size_t, nmf_instances_t *);
 void nmf_operation_instance_dispose(nmf_operation_instance_t *);
 void nmf_instances_dispose(nmf_instances_t *);
 

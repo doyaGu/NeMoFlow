@@ -79,6 +79,27 @@ static int save_topology(nmo_object_repository_t *repo, nmo_object_id_t ready)
     return EXIT_SUCCESS;
 }
 
+static int vary_native_nodes(nmo_object_repository_t *repo)
+{
+    const nmo_object_t *copy = nmo_object_repository_find_by_name(repo, "Delay copy");
+    const nmo_object_t *version = nmo_object_repository_find_by_name(repo, "Wrong version");
+    const nmo_object_t *shape = nmo_object_repository_find_by_name(repo, "Wrong shape");
+    const nmo_object_t *type = nmo_object_repository_find_by_name(repo, "Wrong type");
+    CHECK(copy && version && version->state && shape && shape->state && type && type->state);
+    CHECK(nmo_object_repository_rename(repo, copy->id, "Pulse delay") == NMO_OK);
+    nmo_behavior_state_t *version_state = version->state;
+    ++version_state->block_version;
+    const nmo_behavior_state_t *shape_state = shape->state;
+    const nmo_object_id_t input = nmo_behavior_ref_array_get_id(&shape_state->in_parameters, 0);
+    CHECK(input && nmo_object_repository_rename(repo, input, "Different slot") == NMO_OK);
+    const nmo_behavior_state_t *type_state = type->state;
+    const nmo_object_t *parameter = nmo_object_repository_find_by_id(
+        repo, nmo_behavior_ref_array_get_id(&type_state->in_parameters, 0));
+    CHECK(parameter && parameter->class_id == NMO_CID_PARAMETERIN && parameter->state);
+    ((nmo_parameterin_state_t *)parameter->state)->type_guid = NMO_GUID(0x5a5716fd, 0x44e276d7);
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -89,7 +110,8 @@ int main(int argc, char **argv)
     const bool cross = !strcmp(argv[3], "cross");
     const bool orphan = !strcmp(argv[3], "orphan");
     const bool topology = !strcmp(argv[3], "topology");
-    CHECK(mixed || opaque || active || cross || orphan || topology || !strcmp(argv[3], "compact"));
+    const bool native = !strcmp(argv[3], "native");
+    CHECK(mixed || opaque || active || cross || orphan || topology || native || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -97,7 +119,7 @@ int main(int argc, char **argv)
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_object_t *object = topology ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
+    const nmo_object_t *object = topology || native ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
     nmo_script_edit_tx_t *tx = NULL;
@@ -107,7 +129,7 @@ int main(int argc, char **argv)
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
     if (mixed || opaque)
         CHECK(add_setting(tx, second, opaque) == NMO_OK);
-    if (topology)
+    if (topology || native)
         CHECK(ready && add_setting(tx, ready, true) == NMO_OK);
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
@@ -130,6 +152,8 @@ int main(int argc, char **argv)
         CHECK(activate_port(repo, third, false) == EXIT_SUCCESS);
     if (topology)
         CHECK(save_topology(repo, ready) == EXIT_SUCCESS);
+    if (native)
+        CHECK(vary_native_nodes(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

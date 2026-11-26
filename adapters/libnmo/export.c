@@ -415,6 +415,70 @@ static void instance_imports(records_t *b, const nmf_instances_t *instances, nmf
     }
 }
 
+static bool native_node_in(const nmf_ast_record_t *records, size_t count, const nmf_instances_t *instances)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        if (record->type.count == 2 && nmf_instances_native(instances, record->file_id))
+            return true;
+        const nmf_ast_item_t *item = record->item;
+        if (item && item->kind == NMF_ITEM_GRAPH &&
+            native_node_in(item->as.graph.records, item->as.graph.record_count, instances))
+            return true;
+    }
+    return false;
+}
+
+static bool native_node_source(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
+{
+    for (size_t i = first_script; i < source->root_count; ++i) {
+        const nmf_ast_root_t *root = source->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT &&
+            native_node_in(root->as.script.records, root->as.script.record_count, instances))
+            return true;
+    }
+    return false;
+}
+
+static void native_imports_in(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
+                              const nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count && !b->failed; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        const nmf_native_node_t *native = record->type.count == 2
+            ? nmf_instances_native(instances, record->file_id) : NULL;
+        if (native)
+            add_import(b, ast, native->library, native->alias);
+        const nmf_ast_item_t *item = record->item;
+        if (item && item->kind == NMF_ITEM_GRAPH)
+            native_imports_in(b, ast, instances, item->as.graph.records, item->as.graph.record_count);
+    }
+}
+
+/* Native catalogs are needed only once a node of theirs actually replaces a
+ * raw record. Keep their imports with the original prefix. */
+static nmo_status_t add_native_imports(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
+                                       size_t prefix, size_t first_script, nmf_arena_t *scratch)
+{
+    const size_t end = ast->root_count;
+    for (size_t i = first_script; i < end; ++i) {
+        const nmf_ast_root_t *root = ast->roots[i];
+        native_imports_in(b, ast, instances, root->as.script.records, root->as.script.record_count);
+    }
+    if (b->failed)
+        return NMO_ERR_NOMEM;
+    const size_t added = ast->root_count - end;
+    if (!added)
+        return NMO_OK;
+    nmf_ast_root_t **imports = nmf_arena_alloc(scratch, added * sizeof(*imports));
+    if (!imports)
+        return NMO_ERR_NOMEM;
+    memcpy(imports, ast->roots + end, added * sizeof(*imports));
+    memmove(ast->roots + prefix + added, ast->roots + prefix, (end - prefix) * sizeof(*imports));
+    memcpy(ast->roots + prefix, imports, added * sizeof(*imports));
+    return NMO_OK;
+}
+
 /* ---- Operations as items ------------------------------------------------ */
 
 static nmf_ast_type_ref_t written(records_t *b, const nmf_written_type_t *t)
@@ -1403,6 +1467,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     }
     size_t instance_count = instances ? instances->block_count : 0;
     size_t operation_count = instances ? instances->operation_count : 0;
+    size_t native_count = instances ? instances->native_count : 0;
     nmf_object_snapshots_t objects = {0};
     if (projection) {
         status = nmf_libnmo_object_snapshots(repo, projection, &projection_arena, map_arena, &objects);
@@ -1414,19 +1479,24 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         status = NMO_ERR_NOT_SUPPORTED;
         goto fail;
     }
-    /* At most an import for each block and four for each operation. */
-    ast->roots = nmf_arena_alloc(&tree, (objects.count + root_count + instance_count + 4 * operation_count) *
-                                            sizeof(*ast->roots));
+    /* At most one import per node and four per operation. */
+    ast->roots = nmf_arena_alloc(&tree,
+        (objects.count + root_count + instance_count + native_count + 4 * operation_count) * sizeof(*ast->roots));
     written = calloc(instance_count + operation_count + 1, sizeof(*written));
     root_projection_t *roots = nmf_arena_alloc(&projection_arena, root_count * sizeof(*roots));
     if (!ast->roots || !written || !roots || (instance_imports(&b, instances, ast), b.failed)) {
         status = NMO_ERR_NOMEM;
         goto fail;
     }
+    const size_t import_prefix = ast->root_count;
     status = object_roots(&b, &objects, ast, sha, report);
     if (status != NMO_OK)
         goto fail;
     const size_t first_script = ast->root_count;
+    size_t input_first_script = 0;
+    while (input && input_first_script < input->root_count &&
+           input->roots[input_first_script]->kind != NMF_ROOT_EXACT_SCRIPT)
+        ++input_first_script;
     for (size_t r = 0; r < root_count; r++) {
         nmo_object_t *o = nmo_object_repository_find_by_id(repo, root_ids[r]);
         const nmo_script_node_t *root_node = nmo_script_model_find_node(model, root_ids[r]);
@@ -1461,7 +1531,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     }
     bool projected = false;
     for (size_t r = 0; r < root_count; r++) {
-        const size_t index = first_script + r;
+        const size_t index = input_first_script + r;
         if (input && index < input->root_count && input->roots[index]->kind == NMF_ROOT_EXACT_SCRIPT &&
             raw_script_body(input->roots[index]) < input->roots[index]->as.script.record_count)
             continue;
@@ -1588,12 +1658,19 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         }
     }
     if (raw_root < root_count) {
-        status = project_raw_boundaries(&b, roots, root_count, raw_root, input, first_script, &projection_arena);
+        status = project_raw_boundaries(&b, roots, root_count, raw_root, input, input_first_script,
+                                         &projection_arena);
         if (status != NMO_OK)
             goto fail;
-        if (!input || nmf_libnmo_source_has_raw_topology(input)) {
-            status = nmf_libnmo_raw_topology(model, repo, ast->roots + first_script, root_count,
-                                            raw_root, &tree);
+        const bool native = native_count && (!input || native_node_source(input, instances, input_first_script));
+        if (!input || native || nmf_libnmo_source_has_raw_topology(input)) {
+            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, ast->roots + first_script,
+                                            root_count, raw_root, &tree);
+            if (status != NMO_OK)
+                goto fail;
+        }
+        if (native) {
+            status = add_native_imports(&b, ast, instances, import_prefix, first_script, &projection_arena);
             if (status != NMO_OK)
                 goto fail;
         }
@@ -1910,6 +1987,15 @@ static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_val
 static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_instances_t *instances,
                                     const nmf_buffer_t *path, nmf_report_t *report)
 {
+    const nmf_native_node_t *native = node->type.count == 2 && node->file_id
+        ? nmf_instances_native(instances, node->file_id) : NULL;
+    if (native) {
+        if (names(node->type.segments[0], native->alias) && names(node->type.segments[1], native->block))
+            return NMO_OK;
+        return nmf_error(report, NMO_ERR_INVALID_STATE,
+                         "E_FLOW_PRECONDITION: node %.*s at %.*s does not match the saved native prototype",
+                         (int)node->symbol.text.size, node->symbol.text.data, (int)path->size, path->data);
+    }
     for (size_t i = 0; node->type.count == 2 && instances && i < instances->block_count; ++i) {
         const nmf_block_instance_t *it = &instances->blocks[i];
         if ((node->file_id ? node->file_id == it->graph : names(node->symbol, it->name)) &&

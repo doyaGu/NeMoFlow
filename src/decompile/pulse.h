@@ -78,6 +78,8 @@ typedef struct nmf_control_endpoint {
     size_t ordinal;
 } nmf_control_endpoint_t;
 
+nmf_ast_expr_t *nmf_decompile_selector(nmf_arena_t *, nmf_ast_name_t, const char *lane, size_t ordinal);
+
 /* Mark repeated endpoint pairs and edges with saved delays. Empty entries
  * describe unresolved lanes and have no assertion. */
 nmf_status_t nmf_decompile_name_control_edges(nmf_arena_t *, nmf_anchor_edges_t, bool *named);

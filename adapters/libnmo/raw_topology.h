@@ -1,12 +1,13 @@
 #ifndef NMF_LIBNMO_RAW_TOPOLOGY_H
 #define NMF_LIBNMO_RAW_TOPOLOGY_H
 
-#include "../../src/language/ast.h"
+#include "instances.h"
 #include "behavior/nmo_script_model.h"
 #include "object/nmo_object_repository.h"
 
 /* Regroup retained control records using the saved graph and port lanes. */
-nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *, const nmo_object_repository_t *,
+nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *, nmo_document_t *,
+                                     const nmf_instances_t *,
                                      nmf_ast_root_t *const roots[], size_t count, size_t carrier,
                                      nmf_arena_t *);
 

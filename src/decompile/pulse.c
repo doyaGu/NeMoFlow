@@ -345,8 +345,8 @@ static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
     return NMF_OK;
 }
 
-static nmf_ast_expr_t *selector(nmf_arena_t *arena, nmf_ast_name_t label, const char *lane,
-                                 size_t ordinal)
+nmf_ast_expr_t *nmf_decompile_selector(nmf_arena_t *arena, nmf_ast_name_t label, const char *lane,
+                                        size_t ordinal)
 {
     nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
     if (!expr)
@@ -446,8 +446,8 @@ nmf_status_t nmf_decompile_control_link(nmf_arena_t *arena, nmf_set_t *names,
     if (!item)
         return NMF_OUT_OF_MEMORY;
     item->kind = NMF_ITEM_CONNECT;
-    item->as.connect.from = selector(arena, source.name, source.child ? "out" : NULL, source.ordinal);
-    item->as.connect.to = selector(arena, target.name, target.child ? "in" : NULL, target.ordinal);
+    item->as.connect.from = nmf_decompile_selector(arena, source.name, source.child ? "out" : NULL, source.ordinal);
+    item->as.connect.to = nmf_decompile_selector(arena, target.name, target.child ? "in" : NULL, target.ordinal);
     if (!item->as.connect.from || !item->as.connect.to)
         return NMF_OUT_OF_MEMORY;
     *out = (nmf_ast_record_t){.object = word("link"), .item = item};
@@ -563,8 +563,10 @@ static nmf_status_t write_data_link(nmf_arena_t *arena, data_links_t *links, con
     if (!item)
         return NMF_OUT_OF_MEMORY;
     item->kind = NMF_ITEM_CONNECT;
-    item->as.connect.from = selector(arena, from->name, from->child ? lane[from->lane] : NULL, from->ordinal);
-    item->as.connect.to = selector(arena, to->name, to->child ? lane[to->lane] : NULL, to->ordinal);
+    item->as.connect.from = nmf_decompile_selector(arena, from->name, from->child ? lane[from->lane] : NULL,
+                                                   from->ordinal);
+    item->as.connect.to = nmf_decompile_selector(arena, to->name, to->child ? lane[to->lane] : NULL,
+                                                 to->ordinal);
     if (!item->as.connect.from || !item->as.connect.to)
         return NMF_OUT_OF_MEMORY;
     *record = (nmf_ast_record_t){.object = word("link"), .item = item};

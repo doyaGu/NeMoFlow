@@ -614,6 +614,8 @@ static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *li
     free(inside);
     /* The operations, whose inputs may read what the instances hold. */
     status = nmf_operation_instances_find(w, program, imports, import_count, out);
+    if (status == NMO_OK)
+        status = nmf_native_nodes_find(w, program, imports, import_count, out);
     nmf_program_destroy(program);
     if (status != NMO_OK)
         nmf_instances_dispose(out);
@@ -741,5 +743,6 @@ void nmf_instances_dispose(nmf_instances_t *instances)
     free(instances->blocks);
     free(instances->operations);
     free(instances->members);
+    nmf_arena_release(&instances->native_arena);
     *instances = (nmf_instances_t){0};
 }

@@ -42,6 +42,30 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/topology-input.nmf" -o "${SCRATCH}/topology-input.nms")
 
+file(WRITE "${SCRATCH}/native-input.nmf" [=[
+import Logics as Logics;
+script Ready on none {
+    in Start;
+    out Done;
+    local Wait: time = 250ms;
+    local Earlier: time = 0ms;
+    local Later: time = 0ms;
+    node "Pulse delay": Logics.Delayer;
+    node "Delay copy": Logics.Delayer;
+    node "Wrong version": Logics.Delayer;
+    node "Wrong shape": Logics.Delayer;
+    node "Wrong type": Logics.Delayer;
+    link Start -> "Pulse delay".in[0];
+    link "Pulse delay".out[0] -> "Delay copy".in[0];
+    link "Delay copy".out[0] -> Done;
+    link Wait -> "Pulse delay".pin[0];
+    link "Pulse delay".pout[0] -> "Delay copy".pin[0];
+    link "Delay copy".pout[0] -> Later;
+    link "Delay copy".pout[0] -> Earlier;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/native-input.nmf" -o "${SCRATCH}/native-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -50,23 +74,39 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
-    if(mode STREQUAL topology)
-        set(seed "${SCRATCH}/topology-input.nms")
+    set(imports)
+    if(mode MATCHES "^(topology|native)$")
+        set(seed "${SCRATCH}/${mode}-input.nms")
+        if(mode STREQUAL native)
+            set(imports --import Logics)
+        endif()
     endif()
     execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
         RESULT_VARIABLE result ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Could not make the ${mode} fixture: ${result}\n${error}")
     endif()
-    run_cli(0 "" decompile "${base}" -o "${exported}")
+    run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL topology)
+    if(mode STREQUAL native)
+        expect_count("import Logics as Logics" 1)
+        expect_count("@\\[file_id: [0-9]+\\] node \"Pulse delay\": Logics.Delayer" 1)
+        expect_count("@\\[file_id: [0-9]+, raw_name: \"Pulse delay\"\\] node o_[0-9]+: Logics.Delayer" 1)
+        expect_count("raw behavior \"Wrong version\"" 1)
+        expect_count("raw behavior \"Wrong shape\"" 1)
+        expect_count("raw behavior \"Wrong type\"" 1)
+        expect_count("link Start -> \"Pulse delay\".in\\[0\\]" 1)
+        expect_count("link \"Pulse delay\".out\\[0\\] -> o_[0-9]+.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> \"Pulse delay\".pin\\[0\\]" 1)
+        expect_count("link \"Pulse delay\".pout\\[0\\] -> o_[0-9]+.pin\\[0\\]" 1)
+        expect_count("link o_[0-9]+.pout\\[0\\] -> file_id\\([0-9]+\\)" 2)
+    elseif(mode STREQUAL topology)
         expect_count("script Ready on none" 1)
         expect_count("@\\[file_id: [0-9]+\\] graph \"Saved flow\"" 1)
         expect_count("raw behavior \"Native step\"" 1)
@@ -127,7 +167,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     if(NOT sha STREQUAL saved_sha)
         message(FATAL_ERROR "${mode}: saved file changed")
     endif()
-    run_cli(0 "" decompile "${rebuilt}" -o "${SCRATCH}/${mode}.again.nmf")
+    run_cli(0 "" decompile "${rebuilt}" ${imports} -o "${SCRATCH}/${mode}.again.nmf")
     file(READ "${SCRATCH}/${mode}.again.nmf" again)
     if(NOT actual STREQUAL again)
         message(FATAL_ERROR "${mode}: the export changed after reload")
@@ -182,6 +222,36 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             file(SHA256 "${rebuilt}" after)
             if(NOT after STREQUAL sha)
                 message(FATAL_ERROR "A rejected nested ${assertion} overwrote the result")
+            endif()
+        endforeach()
+    endif()
+    if(mode STREQUAL native)
+        set(legacy "${SCRATCH}/native-raw.nmf")
+        run_cli(0 "" decompile "${base}" -o "${legacy}")
+        run_cli(0 "" check "${legacy}" "${base}")
+        string(REGEX MATCHALL "link o_[0-9]+.pout\\[0\\] -> file_id\\([0-9]+\\)" writes "${actual}")
+        list(GET writes 0 first)
+        list(GET writes 1 second)
+        foreach(assertion IN ITEMS prototype parameter writes)
+            if(assertion STREQUAL prototype)
+                string(REPLACE "node \"Pulse delay\": Logics.Delayer" "node \"Pulse delay\": Logics.Nop"
+                    changed "${actual}")
+            elseif(assertion STREQUAL parameter)
+                string(REPLACE "-> \"Pulse delay\".pin[0]" "-> \"Pulse delay\".pin[1]" changed "${actual}")
+            else()
+                string(REPLACE "${first};\n    ${second};" "${second};\n    ${first};"
+                    changed "${actual}")
+            endif()
+            if(changed STREQUAL actual)
+                message(FATAL_ERROR "Did not exercise the native ${assertion} assertion")
+            endif()
+            set(edited "${SCRATCH}/native.${assertion}.nmf")
+            file(WRITE "${edited}" "${changed}")
+            run_cli(2 "E_FLOW_PRECONDITION" check "${edited}" "${base}")
+            run_cli(2 "E_FLOW_PRECONDITION" compile "${edited}" "${base}" -o "${rebuilt}")
+            file(SHA256 "${rebuilt}" after)
+            if(NOT after STREQUAL sha)
+                message(FATAL_ERROR "A rejected native ${assertion} overwrote the result")
             endif()
         endforeach()
     endif()
