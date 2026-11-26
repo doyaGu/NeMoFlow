@@ -22,7 +22,8 @@ static void usage(FILE *out)
           "\n"
           "compile, apply-patch and recover accept --dry-run.\n"
           "compile and apply-patch accept --require-schedule-preserved.\n"
-          "decompile -o keeps raw records in a companion file unless --inline-raw is used.\n"
+          "decompile -o keeps raw records and their anchors in a companion file.\n"
+          "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
           NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
 }

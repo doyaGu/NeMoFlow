@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "../../src/language/lexer.h"
 #include "io/nmo_artifact_fs.h"
 
 #include <errno.h>
@@ -53,8 +54,8 @@ nmo_status_t nmf_write_source(const char *path, const char *base, const char *te
     return status;
 }
 
-static nmo_status_t reassemble(const char *line, const char *end, const nmf_buffer_t *raw,
-                                nmf_buffer_t *text)
+static nmo_status_t reassemble_markers(const char *line, const char *end, const nmf_buffer_t *raw,
+                                        nmf_buffer_t *text)
 {
     static const char marker[] = NMF_RAW_REFERENCE;
     size_t offset = 0;
@@ -84,6 +85,66 @@ static nmo_status_t reassemble(const char *line, const char *end, const nmf_buff
     if (text->failed)
         return NMO_ERR_NOMEM;
     return offset == raw->size ? NMO_OK : NMO_ERR_INVALID_STATE;
+}
+
+static bool range_number(const char **cursor, const char *end, char separator, size_t *out)
+{
+    const char *p = *cursor;
+    if (p == end || *p < '0' || *p > '9')
+        return false;
+    size_t value = 0;
+    do {
+        const unsigned digit = (unsigned)(*p - '0');
+        if (value > (SIZE_MAX - digit) / 10)
+            return false;
+        value = value * 10 + digit;
+        ++p;
+    } while (p < end && *p >= '0' && *p <= '9');
+    if (p == end || *p != separator)
+        return false;
+    *cursor = p + 1;
+    *out = value;
+    return true;
+}
+
+static nmo_status_t reassemble_map(const char *source, size_t size, const char *range,
+                                    const char *end, nmf_buffer_t *text)
+{
+    static const char marker[] = NMF_RAW_MAP_RANGE;
+    if (range == end)
+        return NMO_ERR_INVALID_STATE;
+    nmf_lexer_t lex;
+    nmf_lexer_start(&lex, (nmf_source_t){.text = source, .size = size});
+    size_t token = 0, copied = 0;
+    for (; range < end; ++range) {
+        if ((size_t)(end - range) < sizeof(marker) - 1 || memcmp(range, marker, sizeof(marker) - 1))
+            return NMO_ERR_INVALID_STATE;
+        range += sizeof(marker) - 1;
+        size_t at, before, length;
+        if (!range_number(&range, end, ' ', &at) || at < token ||
+            !range_number(&range, end, ' ', &before) || !range_number(&range, end, '\n', &length) ||
+            !length || length >= (size_t)(end - range) || range[length] != '\n')
+            return NMO_ERR_INVALID_STATE;
+        while (token < at && !lex.error && lex.kind != NMF_TOKEN_END) {
+            nmf_lexer_next(&lex);
+            ++token;
+        }
+        if (lex.error || token != at || lex.span.begin < copied)
+            return NMO_ERR_INVALID_STATE;
+        /* Restore the original indent when it exists. With reformatted
+         * input, stop at the first non-indent character in this line. */
+        size_t offset = lex.span.begin;
+        while (before && offset > copied && (source[offset - 1] == ' ' || source[offset - 1] == '\t')) {
+            --offset;
+            --before;
+        }
+        nmf_append(text, source + copied, offset - copied);
+        nmf_append(text, range, length);
+        copied = offset;
+        range += length;
+    }
+    nmf_append(text, source + copied, size - copied);
+    return text->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
 nmo_status_t nmf_read_source(const char *path, const char *output, nmf_buffer_t *source,
@@ -124,7 +185,13 @@ nmo_status_t nmf_read_source(const char *path, const char *output, nmf_buffer_t 
         }
     }
     if (status == NMO_OK) {
-        status = reassemble(newline + 1, source->data + source->size, &raw, &joined);
+        const char *start = newline + 1, *end = source->data + source->size;
+        static const char map[] = NMF_RAW_MAP_HEADER;
+        if (raw.size >= sizeof(map) - 1 && !memcmp(raw.data, map, sizeof(map) - 1))
+            status = reassemble_map(start, (size_t)(end - start), raw.data + sizeof(map) - 1,
+                                    raw.data + raw.size, &joined);
+        else
+            status = reassemble_markers(start, end, &raw, &joined);
         if (status == NMO_ERR_INVALID_STATE)
             nmf_error(report, status, "E_FLOW_RAW_SIDECAR: invalid byte ranges for %s", companion);
     }

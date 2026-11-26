@@ -10,14 +10,49 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct detached_range {
+    size_t source_offset, payload_offset;
+    struct detached_range *next;
+} detached_range_t;
+
+typedef struct detached {
+    nmf_arena_t arena;
+    nmf_buffer_t payload;
+    detached_range_t *first, *last;
+    bool has_raw_records;
+} detached_t;
+
 typedef struct out {
     nmf_buffer_t *text;
-    nmf_buffer_t *detached_raw;
+    detached_t *detached;
     nmf_trivia_layout_t *layout;
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
     nmf_ast_call_name_fn call_name;
     void *user;
 } out_t;
+
+/* Consecutive fragments before one visible token share a range. */
+static out_t before_source(out_t *out)
+{
+    detached_t *detached = out->detached;
+    if (!detached)
+        return *out;
+    if (!detached->last || detached->last->source_offset != out->text->size) {
+        detached_range_t *range = nmf_arena_alloc(&detached->arena, sizeof(*range));
+        if (!range)
+            detached->payload.failed = true;
+        else {
+            range->source_offset = out->text->size;
+            range->payload_offset = detached->payload.size;
+            if (detached->last)
+                detached->last->next = range;
+            else
+                detached->first = range;
+            detached->last = range;
+        }
+    }
+    return (out_t){.text = &detached->payload};
+}
 
 static void text(out_t *b, const char *s)
 {
@@ -480,6 +515,8 @@ static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth
 {
     if (!record || !record->file_id)
         return;
+    out_t anchor = before_source(b);
+    b = &anchor;
     nmf_printf(b->text, "@[file_id: %u", record->file_id);
     if (record->raw_name) {
         text(b, ", raw_name: ");
@@ -659,8 +696,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         nmf_literal_write_string(b->text, v->as.remove.text);
         break;
     case NMF_ITEM_CONNECT:
-        if (v->as.connect.file_id)
-            nmf_printf(b->text, "@[file_id: %u] ", v->as.connect.file_id);
+        if (v->as.connect.file_id) {
+            out_t anchor = before_source(b);
+            nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
+        }
         text(b, "link ");
         if (v->as.connect.file_id) {
             name(b, v->as.connect.name);
@@ -758,18 +797,12 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
 static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth)
 {
     text(b, " {\n");
-    size_t raw_start = 0;
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < count; i++) {
         const nmf_ast_record_t *record = &list[i];
-        if (b->detached_raw && record->data && !record->item) {
-            if (i == 0 || !list[i - 1].data || list[i - 1].item)
-                raw_start = b->detached_raw->size;
-            out_t raw_out = {.text = b->detached_raw};
+        if (b->detached && record->data && !record->item) {
+            b->detached->has_raw_records = true;
+            out_t raw_out = before_source(b);
             exact_record(&raw_out, record, depth);
-            if (i + 1 == count || !list[i + 1].data || list[i + 1].item) {
-                indent(b, depth);
-                nmf_printf(b->text, NMF_RAW_REFERENCE "%zu\n", b->detached_raw->size - raw_start);
-            }
             continue;
         }
         if (record->item) {
@@ -786,6 +819,8 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
 {
     if (!root->attribute_count)
         return;
+    out_t anchor = before_source(b);
+    b = &anchor;
     const nmf_ast_attribute_join_t *join = b->layout ? root->attribute_joins : NULL;
     text(b, "@[");
     for (size_t i = 0; i < root->attribute_count; i++) {
@@ -1029,12 +1064,12 @@ void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
 }
 
 static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia,
-                          nmf_ast_call_name_fn call_name, void *user, nmf_buffer_t *detached_raw)
+                          nmf_ast_call_name_fn call_name, void *user, detached_t *detached)
 {
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;
-    out_t printer = {.text = &b, .detached_raw = detached_raw, .layout = keep ? &layout : NULL,
+    out_t printer = {.text = &b, .detached = detached, .layout = keep ? &layout : NULL,
                      .source = keep ? &ast->source : NULL, .call_name = call_name, .user = user};
     text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)
@@ -1043,7 +1078,7 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
         nmf_trivia_write(ast, &layout, &b);
     free(layout.omitted.data);
     free(layout.added.data);
-    if (b.failed || (detached_raw && detached_raw->failed)) {
+    if (b.failed || (detached && detached->payload.failed)) {
         free(b.data);
         return NMF_OUT_OF_MEMORY;
     }
@@ -1063,9 +1098,51 @@ nmf_status_t nmf_ast_print_structure(const nmf_ast_t *ast, char **out, size_t *s
     return print(ast, out, size, false, NULL, NULL, NULL);
 }
 
+static nmf_status_t write_detached_map(const detached_t *detached, const char *source, size_t size,
+                                       nmf_buffer_t *raw)
+{
+    nmf_lexer_t lex;
+    nmf_lexer_start(&lex, (nmf_source_t){.text = source, .size = size});
+    size_t token = 0, previous_end = 0;
+    nmf_append(raw, NMF_RAW_MAP_HEADER, sizeof(NMF_RAW_MAP_HEADER) - 1);
+    for (const detached_range_t *range = detached->first; range; range = range->next) {
+        while (!lex.error && lex.kind != NMF_TOKEN_END && lex.span.begin < range->source_offset) {
+            previous_end = lex.span.end;
+            nmf_lexer_next(&lex);
+            ++token;
+        }
+        if (lex.error || range->source_offset < previous_end || lex.span.begin < range->source_offset)
+            return NMF_INVALID_SOURCE;
+        const size_t length = (range->next ? range->next->payload_offset : detached->payload.size) -
+                              range->payload_offset;
+        /* The distance before the token preserves the original indentation. */
+        nmf_printf(raw, NMF_RAW_MAP_RANGE "%zu %zu %zu\n", token, lex.span.begin - range->source_offset, length);
+        nmf_append(raw, detached->payload.data + range->payload_offset, length);
+        nmf_append(raw, "\n", 1);
+    }
+    return raw->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
 nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *ast, char **out, size_t *size, nmf_buffer_t *raw)
 {
-    return print(ast, out, size, false, NULL, NULL, raw);
+    detached_t detached = {0};
+    char *source = NULL;
+    size_t source_size = 0;
+    nmf_status_t status = print(ast, &source, &source_size, false, NULL, NULL, &detached);
+    if (status == NMF_OK && detached.has_raw_records)
+        status = write_detached_map(&detached, source, source_size, raw);
+    if (status == NMF_OK && detached.has_raw_records) {
+        *out = source;
+        if (size)
+            *size = source_size;
+    } else {
+        free(source);
+        if (status == NMF_OK)
+            status = nmf_ast_print_structure(ast, out, size);
+    }
+    free(detached.payload.data);
+    nmf_arena_release(&detached.arena);
+    return status;
 }
 
 nmf_status_t nmf_ast_print_bound_calls(const nmf_ast_t *ast, nmf_ast_call_name_fn call_name,
