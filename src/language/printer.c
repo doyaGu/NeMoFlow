@@ -12,6 +12,7 @@
 
 typedef struct out {
     nmf_buffer_t *text;
+    nmf_buffer_t *detached_raw;
     nmf_trivia_layout_t *layout;
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
     nmf_ast_call_name_fn call_name;
@@ -729,36 +730,53 @@ static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
     text(b, "}\n");
 }
 
+static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned depth)
+{
+    indent(b, depth);
+    if (!record->data) {
+        item_anchor(b, record, depth);
+        text(b, "node ");
+        name(b, record->symbol);
+        text(b, ": ");
+        type_name(b, record->type);
+    } else {
+        text(b, "raw ");
+        raw(b, record->object);
+        if (!nmf_text_is(record->object.text, "self")) {
+            text(b, " ");
+            if (nmf_text_is(record->object.text, "behavior"))
+                name(b, record->symbol);
+            else
+                raw(b, record->symbol);
+        }
+        text(b, " = ");
+        value(b, record->data, depth + 1);
+    }
+    text(b, ";\n");
+}
+
 static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth)
 {
     text(b, " {\n");
+    size_t raw_start = 0;
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &list[i];
+        if (b->detached_raw && record->data && !record->item) {
+            if (i == 0 || !list[i - 1].data || list[i - 1].item)
+                raw_start = b->detached_raw->size;
+            out_t raw_out = {.text = b->detached_raw};
+            exact_record(&raw_out, record, depth);
+            if (i + 1 == count || !list[i + 1].data || list[i + 1].item) {
+                indent(b, depth);
+                nmf_printf(b->text, NMF_RAW_REFERENCE "%zu\n", b->detached_raw->size - raw_start);
+            }
+            continue;
+        }
         if (record->item) {
             item(b, record->item, depth, record);
             continue;
         }
-        indent(b, depth);
-        if (!record->data) {
-            item_anchor(b, record, depth);
-            text(b, "node ");
-            name(b, record->symbol);
-            text(b, ": ");
-            type_name(b, record->type);
-        } else {
-            text(b, "raw ");
-            raw(b, record->object);
-            if (!nmf_text_is(record->object.text, "self")) {
-                text(b, " ");
-                if (nmf_text_is(record->object.text, "behavior"))
-                    name(b, record->symbol);
-                else
-                    raw(b, record->symbol);
-            }
-            text(b, " = ");
-            value(b, record->data, depth + 1);
-        }
-        text(b, ";\n");
+        exact_record(b, record, depth);
     }
     indent(b, depth - 1);
     text(b, "}\n");
@@ -1005,12 +1023,12 @@ void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
 }
 
 static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia,
-                          nmf_ast_call_name_fn call_name, void *user)
+                          nmf_ast_call_name_fn call_name, void *user, nmf_buffer_t *detached_raw)
 {
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;
-    out_t printer = {.text = &b, .layout = keep ? &layout : NULL,
+    out_t printer = {.text = &b, .detached_raw = detached_raw, .layout = keep ? &layout : NULL,
                      .source = keep ? &ast->source : NULL, .call_name = call_name, .user = user};
     text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)
@@ -1019,7 +1037,7 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
         nmf_trivia_write(ast, &layout, &b);
     free(layout.omitted.data);
     free(layout.added.data);
-    if (b.failed) {
+    if (b.failed || (detached_raw && detached_raw->failed)) {
         free(b.data);
         return NMF_OUT_OF_MEMORY;
     }
@@ -1031,16 +1049,21 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
 
 nmf_status_t nmf_ast_print(const nmf_ast_t *ast, char **out, size_t *size)
 {
-    return print(ast, out, size, true, NULL, NULL);
+    return print(ast, out, size, true, NULL, NULL, NULL);
 }
 
 nmf_status_t nmf_ast_print_structure(const nmf_ast_t *ast, char **out, size_t *size)
 {
-    return print(ast, out, size, false, NULL, NULL);
+    return print(ast, out, size, false, NULL, NULL, NULL);
+}
+
+nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *ast, char **out, size_t *size, nmf_buffer_t *raw)
+{
+    return print(ast, out, size, false, NULL, NULL, raw);
 }
 
 nmf_status_t nmf_ast_print_bound_calls(const nmf_ast_t *ast, nmf_ast_call_name_fn call_name,
                                        void *user, char **out)
 {
-    return print(ast, out, NULL, false, call_name, user);
+    return print(ast, out, NULL, false, call_name, user, NULL);
 }

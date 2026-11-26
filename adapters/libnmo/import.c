@@ -97,7 +97,7 @@ nmo_status_t nmf_sources_open(nmf_sources_t *s, const char *path, const nmf_buff
 nmo_status_t nmf_sources_recheck(const nmf_sources_t *s, const char *entry, nmf_report_t *r)
 {
     char latest[65];
-    NMO_RETURN_IF_ERROR(nmf_file_sha256(entry, latest));
+    NMO_RETURN_IF_ERROR(nmf_source_sha256(entry, latest, r));
     if (strcmp(latest, s->units[0].sha))
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_REGION: source changed during compilation");

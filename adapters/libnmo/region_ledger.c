@@ -709,7 +709,7 @@ bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const c
         yes = true;
     nmf_buffer_t source = {0};
     nmf_ast_t *ast = NULL;
-    if (nmf_read(source_path, &source) == NMO_OK)
+    if (nmf_read_source(source_path, NULL, &source, NULL) == NMO_OK)
         (void)nmf_ast_parse(source.data, source.size, &ast, NULL);
     if (ast && nmf_ast_needs_elaboration(ast))
         yes = true;
@@ -846,7 +846,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         else
             status = patch_requests(patch, &request, r);
     } else {
-        status = nmf_read(source_path, &source);
+        status = nmf_read_source(source_path, output_path, &source, r);
         if (status == NMO_OK)
             status = nmf_sources_open(&sources, source_path, &source, &input, &out, libraries, r);
         if (status == NMO_OK)

@@ -14,7 +14,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]...\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]... [--inline-raw]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -22,6 +22,7 @@ static void usage(FILE *out)
           "\n"
           "compile, apply-patch and recover accept --dry-run.\n"
           "compile and apply-patch accept --require-schedule-preserved.\n"
+          "decompile -o keeps raw records in a companion file unless --inline-raw is used.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
           NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
 }
@@ -45,6 +46,7 @@ int main(int argc, char **argv)
         {"--require-schedule-preserved", &request.options.require_schedule_preserved},
         {"--new", &request.create_new},
         {"--all", &all},
+        {"--inline-raw", &request.inline_raw},
     };
     const char *pos[3];
     size_t count = 0;
@@ -141,7 +143,7 @@ int main(int argc, char **argv)
         (request.output && !writes && !decompile) ||
         (request.options.dry_run && !writes && !recover) ||
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
-        (import_count && !decompile) ||
+        ((import_count || request.inline_raw) && !decompile) ||
         (request.json && decompile && !request.output) ||
         (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
         (!writes && (request.options.map_input_path || request.options.map_output_path ||

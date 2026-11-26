@@ -33,6 +33,10 @@ nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *, const nmf_libnm
 struct nmf_snapshot_difference;
 nmo_status_t nmf_report_snapshot_difference(const struct nmf_snapshot_difference *, nmf_report_t *);
 nmo_status_t nmf_read(const char *path, nmf_buffer_t *b);
+nmo_status_t nmf_read_source(const char *path, const char *output, nmf_buffer_t *b, nmf_report_t *);
+nmo_status_t nmf_source_sha256(const char *path, char digest[65], nmf_report_t *);
+nmo_status_t nmf_write_source(const char *path, const char *base, const char *text, size_t size,
+                              const nmf_buffer_t *raw, nmf_report_t *);
 nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit);
 nmo_status_t nmf_write(const char *path, const void *data, size_t size);
 uint32_t nmf_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id);

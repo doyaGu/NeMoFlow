@@ -626,6 +626,12 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
 /* Structural serialization for generated output and artifact identities:
  * author comments do not participate. */
 nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size);
+/* Detached exact records are concatenated in order. Each reference gives the
+ * byte count of the next fragment, including its indent and final newline. */
+#define NMF_RAW_HEADER "// nmf raw sidecar sha256: "
+#define NMF_RAW_REFERENCE "// nmf raw bytes: "
+nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *, char **out, size_t *size,
+                                       nmf_buffer_t *raw);
 /* Print a closed copy: for a path naming a bound call, `call_name` may
  * return its replacement identifier. Arguments print as expressions in
  * the same environment. A NULL result leaves the path unchanged. */

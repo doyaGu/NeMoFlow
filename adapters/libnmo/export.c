@@ -1730,17 +1730,10 @@ fail:
     nmo_script_model_destroy(model);
     return status;
 }
-nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
-                                  const nmf_libraries_t *libraries, const char *const *imports,
-                                  size_t import_count, char **out, size_t *size,
-                                  nmf_report_t *report)
+static nmo_status_t decompile_tree(nmo_workspace_t *workspace, const char *sha,
+                                   const nmf_libraries_t *libraries, const char *const *imports,
+                                   size_t import_count, nmf_ast_t **tree, nmf_report_t *report)
 {
-    nmf_report_release(report);
-    if (!out)
-        return NMO_ERR_INVALID_ARGUMENT;
-    *out = NULL;
-    if (size)
-        *size = 0;
     /* The libraries named here, each imported under its name. */
     nmf_library_import_t *named = calloc(import_count + 1, sizeof(*named));
     if (!named)
@@ -1753,11 +1746,51 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
     free(named);
     if (found != NMO_OK)
         return found;
-    nmf_ast_t *tree = NULL;
-    nmo_status_t status = source_build(workspace, sha, &instances, NULL, &tree, report);
+    nmo_status_t status = source_build(workspace, sha, &instances, NULL, tree, report);
     nmf_instances_dispose(&instances);
+    return status;
+}
+
+nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
+                                  const nmf_libraries_t *libraries, const char *const *imports,
+                                  size_t import_count, char **out, size_t *size, nmf_report_t *report)
+{
+    nmf_report_release(report);
+    if (!out)
+        return NMO_ERR_INVALID_ARGUMENT;
+    *out = NULL;
+    if (size)
+        *size = 0;
+    nmf_ast_t *tree = NULL;
+    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, &tree, report);
     if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
+    nmf_ast_destroy(tree);
+    return status;
+}
+
+nmo_status_t nmf_libnmo_decompile_file(nmo_workspace_t *workspace, const char *base, const char *path,
+                                       const nmf_libraries_t *libraries, const char *const *imports,
+                                       size_t import_count, nmf_report_t *report)
+{
+    nmf_report_release(report);
+    if (!base || !path)
+        return NMO_ERR_INVALID_ARGUMENT;
+    char sha[65];
+    NMO_RETURN_IF_ERROR(nmf_file_sha256(base, sha));
+    nmf_ast_t *tree = NULL;
+    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, &tree, report);
+    char *source = NULL;
+    size_t size = 0;
+    nmf_buffer_t raw = {0};
+    if (status == NMO_OK)
+        status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
+    if (status == NMO_OK)
+        status = nmf_write_source(path, base, source, size, &raw, report);
+    if (status == NMO_OK && report)
+        report->artifact_written = true;
+    free(source);
+    free(raw.data);
     nmf_ast_destroy(tree);
     return status;
 }

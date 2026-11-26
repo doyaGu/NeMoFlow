@@ -107,6 +107,11 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *base_s
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, char **out_source, size_t *out_size,
                                   nmf_report_t *report);
+/** Export a readable source with exact raw records in a sibling file when
+ * needed. Keep both files together for path-based check and compilation. */
+nmo_status_t nmf_libnmo_decompile_file(nmo_workspace_t *workspace, const char *base_path,
+                                       const char *source_path, const nmf_libraries_t *libraries,
+                                       const char *const *imports, size_t import_count, nmf_report_t *report);
 /** Check exact assertions or the bounded Phase 1B edit subset. No writes.
  * For one known four-byte int/bool Local, only `buffer` may change in an
  * exported raw record; original/saved_state and all other fields assert

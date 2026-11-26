@@ -12,6 +12,7 @@ add_library(nmf_libnmo STATIC
     scene_overlay.c
     pulse_snapshot.c
     raw_topology.c
+    raw_source.c
     instances.c
     native_nodes.c
     operations.c

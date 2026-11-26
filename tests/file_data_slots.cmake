@@ -142,7 +142,7 @@ script Nonfinite on none {
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/nonfinite.nmf" -o "${SCRATCH}/nonfinite.nms")
-run_cli(0 "" decompile "${SCRATCH}/nonfinite.nms" -o "${SCRATCH}/nonfinite.back.nmf")
+run_cli(0 "" decompile --inline-raw "${SCRATCH}/nonfinite.nms" -o "${SCRATCH}/nonfinite.back.nmf")
 file(READ "${SCRATCH}/nonfinite.back.nmf" exact)
 if(NOT exact MATCHES "raw self" OR NOT exact MATCHES "bytes\"0100c07f\"")
     message(FATAL_ERROR "Expected exact raw preservation of the nonfinite buffer")

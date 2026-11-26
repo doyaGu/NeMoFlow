@@ -229,7 +229,7 @@ if(NOT found STREQUAL "import pairs as pairs;\n    node p: pairs.Pair;")
     message(FATAL_ERROR "Expected only the outer instance:\n${found}")
 endif()
 run_cli(0 "${lib}" check "${SCRATCH}/nest.back.nmf" "${SCRATCH}/nest.nms")
-run_cli(0 "${lib}" decompile "${SCRATCH}/nest.nms" --import gates -o "${SCRATCH}/inner.nmf")
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/nest.nms" --import gates -o "${SCRATCH}/inner.nmf")
 exported("${SCRATCH}/inner.nmf" "^(import |        node )" found)
 if(NOT found STREQUAL "import gates as gates;\n        node x: gates.Gate;")
     message(FATAL_ERROR "Expected the inner instance:\n${found}")
@@ -271,7 +271,7 @@ file(READ "${SCRATCH}/closed.back.nmf" closed)
 if(NOT closed MATCHES "@\\[file_id: [1-9][0-9]*, raw_name: \"self\"\\] node o_[1-9][0-9]*: gates\\.Gate;")
     message(FATAL_ERROR "Expected an anchored symbol for the nested block named self")
 endif()
-run_cli(0 "${lib}" decompile "${SCRATCH}/closed.nms" -o "${SCRATCH}/closed.raw.nmf")
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/closed.nms" -o "${SCRATCH}/closed.raw.nmf")
 file(READ "${SCRATCH}/closed.raw.nmf" old_body)
 file(WRITE "${SCRATCH}/closed.legacy.nmf" "import gates as gates;\n${old_body}")
 file(SHA256 "${SCRATCH}/closed.nms" closed_sha)
@@ -289,7 +289,7 @@ endforeach()
 # A wired instance keeps its exact body and uses a parent link at its pin.
 # The unwired instance still fits one node.
 run_cli(0 "${lib}" compile --new "${SCRATCH}/wired.nmf" -o "${SCRATCH}/wired.nms")
-run_cli(0 "${lib}" decompile "${SCRATCH}/wired.nms" --import lamps -o "${SCRATCH}/wired.back.nmf")
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/wired.nms" --import lamps -o "${SCRATCH}/wired.back.nmf")
 exported("${SCRATCH}/wired.back.nmf" "${node_lines}" found)
 if(NOT found STREQUAL "import lamps as lamps;\n    node loose: lamps.Lamp;")
     message(FATAL_ERROR "Expected only the unwired instance:\n${found}")
@@ -377,7 +377,7 @@ set(operated "\
     link o_14.pout[0] -> o_5;
     operation o_18: operations.\"Get Mouse X\"() -> int;")
 run_cli(0 "${lib}" compile --new "${SCRATCH}/ops.nmf" -o "${SCRATCH}/ops.nms")
-run_cli(0 "${lib}" decompile "${SCRATCH}/ops.nms" --import operations --import types
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/ops.nms" --import operations --import types
     -o "${SCRATCH}/ops.back.nmf")
 exported("${SCRATCH}/ops.back.nmf" "${operation_lines}" found)
 set(want "import operations as operations;\nimport types as types;\n${operated}
@@ -390,7 +390,7 @@ run_cli(0 "${lib}" check "${SCRATCH}/ops.back.nmf" "${SCRATCH}/ops.nms")
 run_cli(0 "${lib}" compile "${SCRATCH}/ops.back.nmf" "${SCRATCH}/ops.nms"
     -o "${SCRATCH}/ops.again.nms")
 run_cli(0 "${lib}" compare "${SCRATCH}/ops.nms" "${SCRATCH}/ops.again.nms")
-run_cli(0 "${lib}" decompile "${SCRATCH}/ops.nms" --import operations -o "${SCRATCH}/ops.word.nmf")
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/ops.nms" --import operations -o "${SCRATCH}/ops.word.nmf")
 exported("${SCRATCH}/ops.word.nmf" "${operation_lines}" found)
 set(want "import operations as operations;\n${operated}\n    raw operation o_22 = {")
 if(NOT found STREQUAL want)
@@ -433,7 +433,7 @@ execute_process(COMMAND "${LEGACY_OPERATION}" "${DATA_DIR}"
 if(NOT made STREQUAL "0")
     message(FATAL_ERROR "Could not write the legacy operation fixture: ${made}")
 endif()
-run_cli(0 "${lib}" decompile "${SCRATCH}/legacy.nms" --import operations
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/legacy.nms" --import operations
     -o "${SCRATCH}/legacy.back.nmf")
 exported("${SCRATCH}/legacy.back.nmf" "^(import |    operation |    raw operation )" found)
 if(NOT found MATCHES "^import operations as operations;\n    operation o_[0-9]+: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
@@ -488,7 +488,7 @@ script RetainedOperations on none {
 }
 ]=])
 run_cli(0 "${lib}" compile --new "${SCRATCH}/retained-ops.nmf" -o "${SCRATCH}/retained-ops.nms")
-run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops.nms" --import gates --import operations
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops.nms" --import gates --import operations
     -o "${SCRATCH}/retained-ops.back.nmf")
 file(READ "${SCRATCH}/retained-ops.back.nmf" back)
 foreach(line IN ITEMS
@@ -545,7 +545,7 @@ execute_process(COMMAND "${LEGACY_OPERATION}" "${DATA_DIR}"
 if(NOT made STREQUAL "0")
     message(FATAL_ERROR "Could not write the nested legacy operation fixture: ${made}")
 endif()
-run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops-legacy.nms" --import gates --import operations
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops-legacy.nms" --import gates --import operations
     -o "${SCRATCH}/retained-ops-legacy.back.nmf")
 file(READ "${SCRATCH}/retained-ops-legacy.back.nmf" legacy)
 if(NOT legacy MATCHES "        raw operation ${twice} = [{]"
@@ -559,7 +559,7 @@ endif()
 
 # Keep accepting retained bodies that already use nodes but leave all
 # operations raw, even if the source imports their catalog.
-run_cli(0 "${lib}" decompile "${SCRATCH}/retained-ops.nms" --import gates
+run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops.nms" --import gates
     -o "${SCRATCH}/retained-ops.raw.nmf")
 file(READ "${SCRATCH}/retained-ops.raw.nmf" raw)
 string(REPLACE "import gates as gates;" "import gates as gates;\nimport operations as operations;" raw "${raw}")

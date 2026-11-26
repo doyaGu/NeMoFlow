@@ -415,7 +415,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
         if (status == NMO_OK && (!current.overlay || current.omitted || !equal(current.text, decl)))
             status = map_error(r, "patch does not contain a canonical bridge declaration");
     } else {
-        status = nmf_read(source_path, &source);
+        status = nmf_read_source(source_path, output_path, &source, r);
         if (status == NMO_OK) {
             nmf_sha256(source.data, source.size, source_file_sha);
             status = decl_open(source.data, source.size, &current, r);
@@ -549,7 +549,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
         goto done;
     char checked_source[65];
     status = patch ? nmf_patch_recheck(patch, source_path, r)
-                   : nmf_file_sha256(source_path, checked_source);
+                   : nmf_source_sha256(source_path, checked_source, r);
     if (!patch && status == NMO_OK && !equal(checked_source, source_file_sha))
         status = map_error(r, "source changed during compilation");
     if (status != NMO_OK)
@@ -652,7 +652,7 @@ nmo_status_t nmf_managed_compile_v1(nmo_context_t *ctx, const char *source_path,
     }
     char latest[65];
     status = patch ? nmf_patch_recheck(patch, source_path, r)
-                   : nmf_file_sha256(source_path, latest);
+                   : nmf_source_sha256(source_path, latest, r);
     if (!patch && status == NMO_OK && !equal(latest, source_file_sha))
         status = map_error(r, "source changed during compilation");
     if (status != NMO_OK)

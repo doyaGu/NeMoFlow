@@ -201,7 +201,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     char *directory = NULL, *stage = NULL;
     nmo_status_t status = nmf_group_paths(source_path, &input_group, &output_group, r);
     if (status == NMO_OK)
-        status = nmf_read(source_path, &source);
+        status = nmf_read_source(source_path, output_path, &source, report);
     if (status == NMO_OK)
         status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group,
                                   libraries, r);
@@ -319,7 +319,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
         if (source.failed)
             status = NMO_ERR_NOMEM;
     } else
-        status = nmf_read(source_path, &source);
+        status = nmf_read_source(source_path, output_path, &source, report);
     if (status != NMO_OK)
         goto done;
     status = nmf_file_sha256(base_path, sha);

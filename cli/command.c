@@ -274,19 +274,22 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
         if (status == NMO_OK)
             status = nmf_libnmo_snapshot_compare(before, after, &report);
     } else if (status == NMO_OK) {
-        char sha[65];
         status = nmo_workspace_create(ctx, document, &workspace);
-        if (status == NMO_OK)
+        if (status == NMO_OK && output && !request->inline_raw) {
+            status = nmf_libnmo_decompile_file(workspace, input, output, options.libraries,
+                                               request->imports, request->import_count, &report);
+        } else if (status == NMO_OK) {
+            char sha[65];
             status = nmf_file_sha256(input, sha);
-        if (status == NMO_OK)
-            status = nmf_libnmo_decompile(workspace, sha, options.libraries, request->imports,
-                                          request->import_count, &source, &source_size,
-                                          &report);
-        if (status == NMO_OK && output) {
-            status = write_source(output, source, source_size);
-            report.artifact_written = status == NMO_OK;
-        } else if (status == NMO_OK && fwrite(source, 1, source_size, stdout) != source_size) {
-            status = NMO_ERR_CANT_WRITE_FILE;
+            if (status == NMO_OK)
+                status = nmf_libnmo_decompile(workspace, sha, options.libraries, request->imports,
+                                              request->import_count, &source, &source_size, &report);
+            if (status == NMO_OK && output) {
+                status = write_source(output, source, source_size);
+                report.artifact_written = status == NMO_OK;
+            } else if (status == NMO_OK && fwrite(source, 1, source_size, stdout) != source_size) {
+                status = NMO_ERR_CANT_WRITE_FILE;
+            }
         }
     }
     nmf_free(source);
