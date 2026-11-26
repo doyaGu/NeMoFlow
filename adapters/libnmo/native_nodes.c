@@ -44,6 +44,7 @@ typedef enum interface_kind {
     INTERFACE_TEST,
     INTERFACE_ITERATOR,
     INTERFACE_SEQUENCER,
+    INTERFACE_PARAMETER_SELECTOR,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -130,7 +131,7 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
 
 static bool variable_type(interface_kind_t kind, nmf_slot_kind_t lane, size_t index)
 {
-    if (kind == INTERFACE_OP)
+    if (kind == INTERFACE_OP || kind == INTERFACE_PARAMETER_SELECTOR)
         return lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT;
     if (kind == INTERFACE_TEST)
         return lane == NMF_SLOT_IN && index > 0;
@@ -260,9 +261,10 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
         const bool extended = (kind == INTERFACE_ITERATOR && lane == NMF_SLOT_OUT) ||
-                              (kind == INTERFACE_SEQUENCER && lane == NMF_SLOT_PULSE_OUT);
+                              (kind == INTERFACE_SEQUENCER && lane == NMF_SLOT_PULSE_OUT) ||
+                              (kind == INTERFACE_PARAMETER_SELECTOR && (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_IN));
         const size_t saved = lanes[lane]->count, declared = info->slots[lane];
-        if ((!missing_awake && (extended ? saved <= declared : saved != declared)) ||
+        if ((!missing_awake && (extended ? saved < declared : saved != declared)) ||
             !lane_matches(repo, types, block, lane, lanes[lane], extended ? declared : saved, kind))
             return false;
     }
@@ -311,6 +313,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_ITERATOR;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x42530844, 0x257b6053}))
         return INTERFACE_SEQUENCER;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x63eb2b0c, 0x27e2767e}))
+        return INTERFACE_PARAMETER_SELECTOR;
     return INTERFACE_EXACT;
 }
 
@@ -333,7 +337,7 @@ static bool sequencer_signature(const nmo_object_repository_t *repo, const nmo_b
 {
     const uint32_t variable = CKBEHAVIOR_VARIABLEOUTPUTS;
     if (info->target || info->version != 0x00020000u || !(info->flags & variable) || !(state->flags & variable) ||
-        info->slots[NMF_SLOT_PULSE_IN] != 2 || info->slots[NMF_SLOT_PULSE_OUT] != 2 ||
+        state->outputs.count <= 2 || info->slots[NMF_SLOT_PULSE_IN] != 2 || info->slots[NMF_SLOT_PULSE_OUT] != 2 ||
         info->slots[NMF_SLOT_IN] || info->slots[NMF_SLOT_OUT] != 1 || info->slots[NMF_SLOT_LOCAL])
         return false;
     const nmo_object_t *current = lane_slot(repo, &state->out_parameters, 0, NMO_CID_PARAMETEROUT);
@@ -352,6 +356,42 @@ static bool sequencer_signature(const nmo_object_repository_t *repo, const nmo_b
         }
     }
     nmf_set_release(&ports);
+    return matched;
+}
+
+static bool parameter_selector_signature(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+                                          const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_VARIABLEINPUTS | CKBEHAVIOR_VARIABLEPARAMETEROUTPUTS |
+                           CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    const size_t count = state->inputs.count;
+    if (info->target || info->version != 0x00010000u || (info->flags & flags) != flags ||
+        (state->flags & flags) != flags || count != state->in_parameters.count ||
+        info->slots[NMF_SLOT_PULSE_IN] != 2 || info->slots[NMF_SLOT_IN] != 2 ||
+        info->slots[NMF_SLOT_PULSE_OUT] != 1 || info->slots[NMF_SLOT_OUT] != 1 || info->slots[NMF_SLOT_LOCAL])
+        return false;
+    const nmo_object_t *selected = lane_slot(repo, &state->out_parameters, 0, NMO_CID_PARAMETEROUT);
+    if (!selected)
+        return false;
+    const nmo_guid_t type = parameter_type(selected);
+    if (!registered_value_type(types, type))
+        return false;
+
+    /* A pulse selects the parameter at the same saved index. */
+    nmf_set_t slots = {.same = nmf_set_same_pointer};
+    bool matched = true;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *port = lane_slot(repo, &state->inputs, i, NMO_CID_BEHAVIORIO);
+        const nmo_object_t *input = lane_slot(repo, &state->in_parameters, i, NMO_CID_PARAMETERIN);
+        const size_t used = slots.count;
+        if (!port || !input || !pulse_direction_matches(port, false) ||
+            !nmo_guid_equals(parameter_type(input), type) || !nmf_set_add(&slots, nmf_hash_pointer(port), port) ||
+            !nmf_set_add(&slots, nmf_hash_pointer(input), input) || slots.count - used != 2) {
+            matched = false;
+            break;
+        }
+    }
+    nmf_set_release(&slots);
     return matched;
 }
 
@@ -609,6 +649,10 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 if (!sequencer_signature(repo, state, &info))
                     continue;
                 projection |= NMF_NATIVE_SEQUENCER;
+            } else if (kind == INTERFACE_PARAMETER_SELECTOR) {
+                if (!parameter_selector_signature(repo, types, state, &info))
+                    continue;
+                projection |= NMF_NATIVE_PARAMETER_SELECTOR;
             } else if (kind == INTERFACE_TEST) {
                 if (!test_signature(repo, types, state, &info))
                     continue;

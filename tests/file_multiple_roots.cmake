@@ -450,6 +450,54 @@ string(APPEND sequencer_seed [=[
 file(WRITE "${SCRATCH}/sequencer-input.nmf" "${sequencer_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/sequencer-input.nmf" -o "${SCRATCH}/sequencer-input.nms")
 
+set(selector_seed [=[
+import types as T;
+script Ready on none {
+    in ChooseText;
+    in ChooseArray;
+    out TextReady;
+    out ArrayReady;
+    local TextA: str = "first";
+    local TextB: str = "second";
+    local TextSink: str = "";
+    local ArrayA: T.Array = none;
+    local ArrayB: T.Array = none;
+    local ArrayC: T.Array = none;
+    local ArraySink: T.Array = none;
+]=])
+foreach(name IN ITEMS Pair Expanded "Wrong width" "Wrong type" "Wrong direction")
+    string(APPEND selector_seed "    graph \"${name}\" {\n        in \"In 0\";\n        in \"In 1\";\n")
+    set(type T.Array)
+    if(name STREQUAL Pair)
+        set(type str)
+    else()
+        string(APPEND selector_seed "        in \"In 2\";\n")
+    endif()
+    string(APPEND selector_seed "        out Out;\n        pin \"pIn 0\": ${type};\n        pin \"pIn 1\": ${type};\n")
+    if(name STREQUAL "Wrong type")
+        string(APPEND selector_seed "        pin \"pIn 2\": int;\n")
+    elseif(NOT name MATCHES "^(Pair|Wrong width)$")
+        string(APPEND selector_seed "        pin \"pIn 2\": ${type};\n")
+    endif()
+    string(APPEND selector_seed "        pout Selected: ${type};\n    }\n")
+endforeach()
+string(APPEND selector_seed [=[
+    link ChooseText -> Pair.in[1];
+    link ChooseArray -> Expanded.in[2];
+    link Pair.out[0] -> TextReady;
+    link Expanded.out[0] -> ArrayReady;
+    link TextA -> Pair.pin[0];
+    link TextB -> Pair.pin[1];
+    link ArrayA -> Expanded.pin[0];
+    link ArrayB -> Expanded.pin[1];
+    link ArrayC -> Expanded.pin[2];
+    link Pair.pout[0] -> TextSink;
+    link Expanded.pout[0] -> ArraySink;
+}
+]=])
+file(WRITE "${SCRATCH}/selector-input.nmf" "${selector_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/selector-input.nmf" -o "${SCRATCH}/selector-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -459,19 +507,19 @@ function(expect_count pattern count)
 endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
-                      activation execute iterator identity test-block sequencer)
+                      activation execute iterator identity test-block sequencer selector)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -485,7 +533,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
@@ -493,7 +541,21 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL sequencer)
+    if(mode STREQUAL selector)
+        expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)
+        expect_count("link ChooseText -> Pair.in\\[1\\]" 1)
+        expect_count("link ChooseArray -> Expanded.in\\[2\\]" 1)
+        expect_count("link Pair.out\\[0\\] -> TextReady" 1)
+        expect_count("link Expanded.out\\[0\\] -> ArrayReady" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Pair.pin\\[[01]\\]" 2)
+        expect_count("link file_id\\([0-9]+\\) -> Expanded.pin\\[[012]\\]" 3)
+        expect_count("link (Pair|Expanded).pout\\[0\\] -> file_id\\([0-9]+\\)" 2)
+        foreach(name IN ITEMS "Wrong width" "Wrong type" "Wrong direction")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Parameter Selector interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL sequencer)
         expect_count("@\\[file_id: [0-9]+\\] node Sequence: Logics.Sequencer" 1)
         expect_count("link Restart -> Sequence.in\\[0\\]" 1)
         expect_count("link Start -> Sequence.in\\[1\\]" 1)

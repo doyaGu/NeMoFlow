@@ -43,6 +43,7 @@ enum {
     NMF_NATIVE_EXECUTE_SCRIPT = 1 << 8,
     NMF_NATIVE_ITERATOR = 1 << 9,
     NMF_NATIVE_SEQUENCER = 1 << 10,
+    NMF_NATIVE_PARAMETER_SELECTOR = 1 << 11,
 };
 
 /* An anchored native node asserts a saved prototype and its interface. */
