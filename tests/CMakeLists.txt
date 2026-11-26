@@ -365,6 +365,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-level-scenes"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_level_scenes.cmake")
+    add_executable(make_nmf_entity_hierarchy entity_hierarchy_fixture.c)
+    target_link_libraries(make_nmf_entity_hierarchy PRIVATE nmo::edit)
+    target_compile_features(make_nmf_entity_hierarchy PRIVATE c_std_17)
+    add_test(NAME nmf_file_entity_hierarchy
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_entity_hierarchy>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-entity-hierarchy"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_entity_hierarchy.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

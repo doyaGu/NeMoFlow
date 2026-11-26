@@ -1,21 +1,26 @@
 #include "object_snapshot.h"
 #include "format/nmo_object.h"
-#include "object/builtin/nmo_material_schemas.h"
+#include "object/builtin/nmo_3dentity_schemas.h"
 #include "object/builtin/nmo_level_schemas.h"
+#include "object/builtin/nmo_material_schemas.h"
 #include "object/builtin/nmo_scene_schemas.h"
 #include "object/nmo_class_ids.h"
+#include "object/nmo_object_enum_defs.h"
 #include "object/nmo_ref.h"
 
 #include <string.h>
 
-static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level";
+static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level",
+                  entity_type[] = "Entity3D";
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type)
+unsigned nmf_object_snapshot_projection(nmf_text_t type, bool parent_asserted)
 {
     if (nmf_text_is(type, level_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_LEVELS;
     if (nmf_text_is(type, texture_type) || nmf_text_is(type, material_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES;
+    if (parent_asserted && nmf_text_is(type, entity_type))
+        return NMF_OBJECT_SCENES | NMF_OBJECT_ENTITY_PARENTS;
     return NMF_OBJECT_SCENES;
 }
 
@@ -25,7 +30,7 @@ static const char *object_type(const nmo_object_t *object, unsigned projection)
         return NULL;
     switch (object->class_id) {
     case NMO_CID_3DENTITY:
-        return projection & NMF_OBJECT_SCENES ? "Entity3D" : NULL;
+        return projection & NMF_OBJECT_SCENES ? entity_type : NULL;
     case NMO_CID_SCENE:
         return projection & NMF_OBJECT_SCENES ? "Scene" : NULL;
     case NMO_CID_TEXTURE:
@@ -82,6 +87,18 @@ static bool saved_ref(const nmo_object_repository_t *repo, const nmo_ref_t *ref,
     }
     *out = (nmf_object_ref_snapshot_t){ref->state, id};
     return true;
+}
+
+static nmo_status_t entity_parent(const nmo_object_repository_t *repo, const nmo_3dentity_state_t *entity,
+                                    nmf_object_snapshot_t *out)
+{
+    /* The native reader resolves the modern and legacy layouts into parent.
+     * An explicitly stored null is still an assertion. */
+    out->has_parent = entity->parent.state != NMO_REF_NONE || entity->has_parent_chunk ||
+                      (entity->has_entityndata_chunk && (entity->entity_flags & CK_3DENTITY_PARENTVALID));
+    if (out->has_parent && !saved_ref(repo, &entity->parent, &out->parent))
+        return NMO_ERR_NOT_SUPPORTED;
+    return NMO_OK;
 }
 
 static nmo_status_t material_textures(const nmo_object_repository_t *repo,
@@ -155,6 +172,8 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
             status = material_textures(repo, object->state, arena, &snapshot);
         else if (object->class_id == NMO_CID_LEVEL)
             status = level_scenes(repo, object->state, arena, &snapshot);
+        else if (object->class_id == NMO_CID_3DENTITY && (projection & NMF_OBJECT_ENTITY_PARENTS))
+            status = entity_parent(repo, object->state, &snapshot);
         if (status == NMO_ERR_NOT_SUPPORTED)
             continue;
         if (status != NMO_OK)

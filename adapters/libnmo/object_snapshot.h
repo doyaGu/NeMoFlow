@@ -32,6 +32,8 @@ typedef struct nmf_object_snapshot {
     size_t member_count;
     const nmf_object_ref_snapshot_t *textures; /* Material slots, including empty ones. */
     const nmf_level_snapshot_t *level;
+    nmf_object_ref_snapshot_t parent;
+    bool has_parent;
 } nmf_object_snapshot_t;
 
 typedef struct nmf_object_snapshots {
@@ -43,10 +45,12 @@ enum {
     NMF_OBJECT_SCENES = 1 << 0,
     NMF_OBJECT_RESOURCES = 1 << 1,
     NMF_OBJECT_LEVELS = 1 << 2,
-    NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS
+    NMF_OBJECT_ENTITY_PARENTS = 1 << 3,
+    NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS |
+                     NMF_OBJECT_ENTITY_PARENTS
 };
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type);
+unsigned nmf_object_snapshot_projection(nmf_text_t type, bool parent_asserted);
 
 /* Copy object identities and ordered relationships. Unsupported relationships
  * of a skipped object are retained in the base. */

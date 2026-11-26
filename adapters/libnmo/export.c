@@ -1101,6 +1101,8 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
         }
         root->as.object.type.name = word(b, object->type);
         record_t fields = record(b);
+        if (object->has_parent)
+            put(b, &fields, "parent", saved_object_ref(b, object->parent));
         if (object->members) {
             nmf_ast_value_t *members = list(b, object->member_count);
             if (!members)
@@ -1189,7 +1191,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
         if (root->kind == NMF_ROOT_EXACT_OBJECT)
-            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text);
+            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text,
+                nmf_ast_record_field(root->as.object.fields, "parent") != NULL);
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = legacy_raw_bodies(&exact, root->as.script.records,
