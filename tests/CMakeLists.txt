@@ -375,6 +375,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-entity-hierarchy"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_entity_hierarchy.cmake")
+    add_executable(make_nmf_entity_transforms entity_transform_fixture.c)
+    target_link_libraries(make_nmf_entity_transforms PRIVATE nmo::edit)
+    target_compile_features(make_nmf_entity_transforms PRIVATE c_std_17)
+    add_test(NAME nmf_file_entity_transforms
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_entity_transforms>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-entity-transforms"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_entity_transforms.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

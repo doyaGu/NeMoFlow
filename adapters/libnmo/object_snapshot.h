@@ -15,7 +15,7 @@ typedef struct nmf_object_ref_snapshot {
     uint32_t id; /* File ID when resolved, original saved ID otherwise. */
 } nmf_object_ref_snapshot_t;
 
-enum { NMF_MATERIAL_TEXTURE_SLOTS = 4 };
+enum { NMF_MATERIAL_TEXTURE_SLOTS = 4, NMF_ENTITY_MATRIX_ELEMENTS = 16 };
 
 typedef struct nmf_level_snapshot {
     nmf_object_ref_snapshot_t default_scene, current_scene;
@@ -34,6 +34,7 @@ typedef struct nmf_object_snapshot {
     const nmf_level_snapshot_t *level;
     nmf_object_ref_snapshot_t parent;
     bool has_parent;
+    const uint32_t *world_matrix; /* Saved binary32 components in row order. */
 } nmf_object_snapshot_t;
 
 typedef struct nmf_object_snapshots {
@@ -46,11 +47,12 @@ enum {
     NMF_OBJECT_RESOURCES = 1 << 1,
     NMF_OBJECT_LEVELS = 1 << 2,
     NMF_OBJECT_ENTITY_PARENTS = 1 << 3,
+    NMF_OBJECT_ENTITY_TRANSFORMS = 1 << 4,
     NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS |
-                     NMF_OBJECT_ENTITY_PARENTS
+                     NMF_OBJECT_ENTITY_PARENTS | NMF_OBJECT_ENTITY_TRANSFORMS
 };
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type, bool parent_asserted);
+unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields);
 
 /* Copy object identities and ordered relationships. Unsupported relationships
  * of a skipped object are retained in the base. */

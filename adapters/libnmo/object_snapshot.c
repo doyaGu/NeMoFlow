@@ -8,19 +8,20 @@
 #include "object/nmo_object_enum_defs.h"
 #include "object/nmo_ref.h"
 
+#include <float.h>
 #include <string.h>
 
 static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level",
                   entity_type[] = "Entity3D";
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type, bool parent_asserted)
+unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields)
 {
     if (nmf_text_is(type, level_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_LEVELS;
     if (nmf_text_is(type, texture_type) || nmf_text_is(type, material_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES;
-    if (parent_asserted && nmf_text_is(type, entity_type))
-        return NMF_OBJECT_SCENES | NMF_OBJECT_ENTITY_PARENTS;
+    if (nmf_text_is(type, entity_type))
+        return NMF_OBJECT_SCENES | entity_fields;
     return NMF_OBJECT_SCENES;
 }
 
@@ -101,6 +102,29 @@ static nmo_status_t entity_parent(const nmo_object_repository_t *repo, const nmo
     return NMO_OK;
 }
 
+static nmo_status_t entity_transform(const nmo_3dentity_state_t *entity, nmf_arena_t *arena,
+                                      nmf_object_snapshot_t *out)
+{
+    _Static_assert(sizeof(float) == sizeof(uint32_t) && FLT_RADIX == 2 &&
+                       FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
+                   "Entity3D matrices use binary32");
+    _Static_assert(sizeof(entity->world_matrix) == NMF_ENTITY_MATRIX_ELEMENTS * sizeof(float),
+                   "Entity3D matrix dimensions");
+    static const float identity[NMF_ENTITY_MATRIX_ELEMENTS] = {
+        [0] = 1.0f, [5] = 1.0f, [10] = 1.0f, [15] = 1.0f,
+    };
+    if ((!entity->has_entityndata_chunk && !entity->has_matrix_chunk) ||
+        !memcmp(entity->world_matrix, identity, sizeof(identity)))
+        return NMO_OK;
+
+    uint32_t *words = nmf_arena_alloc(arena, sizeof(entity->world_matrix));
+    if (!words)
+        return NMO_ERR_NOMEM;
+    memcpy(words, entity->world_matrix, sizeof(entity->world_matrix));
+    out->world_matrix = words;
+    return NMO_OK;
+}
+
 static nmo_status_t material_textures(const nmo_object_repository_t *repo,
                                       const nmo_material_state_t *material, nmf_arena_t *arena,
                                       nmf_object_snapshot_t *out)
@@ -172,8 +196,12 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
             status = material_textures(repo, object->state, arena, &snapshot);
         else if (object->class_id == NMO_CID_LEVEL)
             status = level_scenes(repo, object->state, arena, &snapshot);
-        else if (object->class_id == NMO_CID_3DENTITY && (projection & NMF_OBJECT_ENTITY_PARENTS))
-            status = entity_parent(repo, object->state, &snapshot);
+        else if (object->class_id == NMO_CID_3DENTITY) {
+            if (projection & NMF_OBJECT_ENTITY_PARENTS)
+                status = entity_parent(repo, object->state, &snapshot);
+            if (status == NMO_OK && (projection & NMF_OBJECT_ENTITY_TRANSFORMS))
+                status = entity_transform(object->state, arena, &snapshot);
+        }
         if (status == NMO_ERR_NOT_SUPPORTED)
             continue;
         if (status != NMO_OK)

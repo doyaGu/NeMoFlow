@@ -149,17 +149,20 @@ static nmf_ast_value_t *list(records_t *b, size_t count)
         b->failed = true;
     return v->as.array.items ? v : NULL;
 }
-static nmf_ast_value_t *words(records_t *b, const nmo_chunk_array_t *a)
+static nmf_ast_value_t *word_values(records_t *b, const uint32_t *words, size_t count)
 {
-    nmf_ast_value_t *v = a->count && !a->data ? NULL : list(b, a->count);
-    const uint32_t *p = a->data;
+    nmf_ast_value_t *v = count && !words ? NULL : list(b, count);
     if (!v) {
         b->failed = true;
         return NULL;
     }
-    for (size_t i = 0; i < a->count; i++)
-        v->as.array.items[i] = number(b, p[i]);
+    for (size_t i = 0; i < count; i++)
+        v->as.array.items[i] = number(b, words[i]);
     return v;
+}
+static nmf_ast_value_t *words(records_t *b, const nmo_chunk_array_t *a)
+{
+    return word_values(b, a->data, a->count);
 }
 static nmf_ast_value_t *chunk(records_t *b, const nmo_chunk_t *c, unsigned depth)
 {
@@ -1073,6 +1076,43 @@ static nmf_ast_value_t *saved_object_refs(records_t *b, const nmf_object_ref_sna
     return values;
 }
 
+static nmf_ast_value_t *matrix_row(records_t *b, const uint32_t *words, size_t size)
+{
+    nmf_ast_value_t *row = list(b, size);
+    for (size_t i = 0; row && !b->failed && i < size; ++i) {
+        float component;
+        memcpy(&component, &words[i], sizeof(component));
+        nmf_ast_value_t *v = make(b, NMF_VALUE_REAL);
+        if (!v)
+            break;
+        v->as.real = component; /* Every finite binary32 is exact as binary64. */
+        row->as.array.items[i] = v;
+    }
+    return row;
+}
+
+static void transform_fields(records_t *b, record_t *fields, const uint32_t *matrix)
+{
+    bool translation = true;
+    for (size_t i = 0; i < NMF_ENTITY_MATRIX_ELEMENTS; ++i) {
+        if ((matrix[i] & 0x7f800000u) == 0x7f800000u) {
+            put(b, fields, "world_matrix_bits", word_values(b, matrix, NMF_ENTITY_MATRIX_ELEMENTS));
+            return;
+        }
+        /* A translation has bitwise identity outside the three position components. */
+        if ((i < 12 || i == 15) && matrix[i] != (i % 5 ? 0u : 0x3f800000u))
+            translation = false;
+    }
+    if (translation) {
+        put(b, fields, "world_position", matrix_row(b, matrix + 12, 3));
+        return;
+    }
+    nmf_ast_value_t *rows = list(b, 4);
+    for (size_t i = 0; rows && !b->failed && i < 4; ++i)
+        rows->as.array.items[i] = matrix_row(b, matrix + i * 4, 4);
+    put(b, fields, "world_matrix", rows);
+}
+
 static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *objects,
                                 nmf_ast_t *ast, const char *sha, nmf_report_t *report)
 {
@@ -1103,6 +1143,8 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
         record_t fields = record(b);
         if (object->has_parent)
             put(b, &fields, "parent", saved_object_ref(b, object->parent));
+        if (object->world_matrix)
+            transform_fields(b, &fields, object->world_matrix);
         if (object->members) {
             nmf_ast_value_t *members = list(b, object->member_count);
             if (!members)
@@ -1190,9 +1232,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     unsigned projection = input ? 0 : NMF_OBJECT_ALL;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_OBJECT)
-            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text,
-                nmf_ast_record_field(root->as.object.fields, "parent") != NULL);
+        if (root->kind == NMF_ROOT_EXACT_OBJECT) {
+            const nmf_ast_value_t *fields = root->as.object.fields;
+            unsigned entity_fields = nmf_ast_record_field(fields, "parent") ? NMF_OBJECT_ENTITY_PARENTS : 0;
+            if (nmf_ast_record_field(fields, "world_position") || nmf_ast_record_field(fields, "world_matrix") ||
+                nmf_ast_record_field(fields, "world_matrix_bits"))
+                entity_fields |= NMF_OBJECT_ENTITY_TRANSFORMS;
+            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text, entity_fields);
+        }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = legacy_raw_bodies(&exact, root->as.script.records,
