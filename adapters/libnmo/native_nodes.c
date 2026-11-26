@@ -37,6 +37,7 @@ typedef enum interface_kind {
     INTERFACE_SEND_MESSAGE,
     INTERFACE_WAIT_MESSAGE,
     INTERFACE_ACTIVATE_SCRIPT,
+    INTERFACE_EXECUTE_SCRIPT,
     INTERFACE_IDENTITY,
     INTERFACE_TEST,
 } interface_kind_t;
@@ -111,7 +112,8 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
             /* These settings can be saved as ordinary locals at index zero. */
             const bool op_buffer = kind == INTERFACE_OP && nmo_guid_equals(
                 local->base.type_guid, NMO_GUID(0x4d082c90, 0x0c8339a2));
-            const bool awake = kind == INTERFACE_ACTIVATE_SCRIPT && !local->is_myself &&
+            const bool awake = (kind == INTERFACE_ACTIVATE_SCRIPT || kind == INTERFACE_EXECUTE_SCRIPT) &&
+                               !local->is_myself &&
                                local->base.has_state && local->base.mode == CKPARAM_MODE_BUFFER &&
                                local->base.buffer_data.count == sizeof(uint32_t);
             if (!slot->setting || local->is_setting || (!op_buffer && !awake))
@@ -215,17 +217,20 @@ static bool identity_pairs(const nmo_object_repository_t *repo, const nmo_type_r
     return match;
 }
 
-static bool activate_script_interface(const nmo_type_registry_t *types, const nmf_block_t *block,
-                                      const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+static bool script_awake_interface(const nmo_type_registry_t *types, const nmf_block_t *block,
+                                   const nmo_behavior_state_t *state, const nmf_block_info_t *info,
+                                   interface_kind_t kind)
 {
-    const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    if (kind == INTERFACE_ACTIVATE_SCRIPT) {
+        const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+        if ((state->flags & flags) != flags || (info->flags & flags) != flags)
+            return false;
+    }
     nmf_block_slot_t awake;
-    /* In the Reset/Script form, a missing local leaves Awake Object true. */
-    return !info->target && (state->flags & flags) == flags && (info->flags & flags) == flags &&
-           info->slots[NMF_SLOT_IN] == 2 && info->slots[NMF_SLOT_LOCAL] == 1 &&
+    return !info->target && info->slots[NMF_SLOT_IN] == 2 && info->slots[NMF_SLOT_LOCAL] == 1 &&
            nmf_block_slot(block, NMF_SLOT_LOCAL, 0, &awake) && awake.setting &&
            !strcmp(awake.name, "Awake Object") && awake.value && !strcmp(awake.value, "true") &&
-           type_matches(types, awake.type, awake.declared, NMO_GUID(0x1ad52a8e, 0x5e741920));
+           type_matches(types, awake.type, awake.declared, CKPGUID_BOOL);
 }
 
 static bool interface_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
@@ -234,13 +239,15 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
 {
     const nmo_array_t *lanes[] = {&state->inputs, &state->outputs, &state->in_parameters,
                                   &state->out_parameters, &state->local_parameters};
-    if (kind == INTERFACE_ACTIVATE_SCRIPT && !activate_script_interface(types, block, state, info))
+    if ((kind == INTERFACE_ACTIVATE_SCRIPT || kind == INTERFACE_EXECUTE_SCRIPT) &&
+        !script_awake_interface(types, block, state, info, kind))
         return false;
     if (kind == INTERFACE_IDENTITY && !identity_pairs(repo, types, block, state, info))
         return false;
     for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane) {
         if (kind == INTERFACE_IDENTITY && (lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT))
             continue;
+        /* Activate Script can also save the default with no Awake Object slot. */
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
         if ((!missing_awake && lanes[lane]->count != info->slots[lane]) ||
@@ -282,6 +289,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_WAIT_MESSAGE;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x4c7e7bc3, 0x0b693155}))
         return INTERFACE_ACTIVATE_SCRIPT;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x706c5a40, 0x5bb31a0b}))
+        return INTERFACE_EXECUTE_SCRIPT;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x15151652, 0xaeefffd5}))
         return INTERFACE_IDENTITY;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x17d66d26, 0x726b7dec}))
@@ -476,6 +485,8 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 projection |= NMF_NATIVE_WAIT_MESSAGE;
             else if (kind == INTERFACE_ACTIVATE_SCRIPT)
                 projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
+            else if (kind == INTERFACE_EXECUTE_SCRIPT)
+                projection |= NMF_NATIVE_EXECUTE_SCRIPT;
             else if (kind == INTERFACE_IDENTITY)
                 projection |= NMF_NATIVE_IDENTITY;
             else if (kind == INTERFACE_TEST) {

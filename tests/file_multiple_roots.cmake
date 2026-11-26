@@ -229,6 +229,40 @@ string(APPEND activation_seed [=[
 file(WRITE "${SCRATCH}/activation-input.nmf" "${activation_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/activation-input.nmf" -o "${SCRATCH}/activation-input.nms")
 
+set(execution_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    out Done;
+    local Reset: bool = false;
+    local Runnable: T.Script = none;
+    local Receiver: T."Behavioral Object" = none;
+]=])
+foreach(name IN ITEMS Run "Wrong script" "Wrong awake" "Unexpected target")
+    string(APPEND execution_seed "    graph \"${name}\" {\n        in In;\n        out Out;\n")
+    string(APPEND execution_seed "        pin \"Reset ?\": bool;\n")
+    if(name STREQUAL "Wrong script")
+        string(APPEND execution_seed "        pin Script: int;\n")
+    else()
+        string(APPEND execution_seed "        pin Script: T.Script;\n")
+    endif()
+    if(name STREQUAL "Wrong awake")
+        string(APPEND execution_seed "        local \"Awake Object\": int = 1;\n")
+    else()
+        string(APPEND execution_seed "        local \"Awake Object\": bool = false;\n")
+    endif()
+    string(APPEND execution_seed "    }\n")
+endforeach()
+string(APPEND execution_seed [=[
+    link Start -> Run.in[0];
+    link Run.out[0] -> Done;
+    link Reset -> Run.pin[0];
+    link Runnable -> Run.pin[1];
+}
+]=])
+file(WRITE "${SCRATCH}/execute-input.nmf" "${execution_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/execute-input.nmf" -o "${SCRATCH}/execute-input.nms")
+
 file(WRITE "${SCRATCH}/identity-input.nmf" [=[
 script Ready on none {
     in Start;
@@ -334,21 +368,22 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait activation identity test-block)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
+                      activation execute identity test-block)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block)$")
+    if(mode MATCHES "^(wait|test-block|execute)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|identity|test-block)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|identity|test-block)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
         if(mode MATCHES "^(native|op|cells|message|wait|identity|test-block)$")
             set(imports --import Logics)
-        elseif(mode STREQUAL activation)
+        elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
         endif()
     endif()
@@ -360,7 +395,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode MATCHES "^(wait|test-block)$")
+    if(mode MATCHES "^(wait|test-block|execute)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
@@ -368,7 +403,19 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL test-block)
+    if(mode STREQUAL execute)
+        expect_count("@\\[file_id: [0-9]+\\] node Run: Narratives.\"Execute Script\"" 1)
+        expect_count("link Start -> Run.in\\[0\\]" 1)
+        expect_count("link Run.out\\[0\\] -> Done" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Run.pin\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Run.pin\\[1\\]" 1)
+        expect_count("Run.target\\[" 0)
+        foreach(name IN ITEMS "Wrong script" "Wrong awake" "Unexpected target")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Execute Script interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL test-block)
         expect_count("@\\[file_id: [0-9]+\\] node (Compare|Classify): Logics.Test" 2)
         expect_count("link Start -> Compare.in\\[0\\]" 1)
         expect_count("link Compare.out\\[0\\] -> Classify.in\\[0\\]" 1)
