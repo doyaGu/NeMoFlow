@@ -63,6 +63,7 @@ struct nmf_pulse_graph_snapshot {
 typedef struct nmf_pulse_snapshot {
     const char *name;
     uint32_t file_id;
+    bool anchor_boundary;
     nmf_pulse_graph_snapshot_t graph;
 } nmf_pulse_snapshot_t;
 

@@ -475,13 +475,18 @@ static void function(out_t *b, const nmf_ast_function_t *f)
     type_reference(b, f->result);
 }
 
-static void saved_name(out_t *b, const nmf_ast_record_t *record, unsigned depth)
+static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth)
 {
-    if (record && record->raw_name) {
-        nmf_printf(b->text, "@[file_id: %u, raw_name: ", record->file_id);
+    if (!record || !record->file_id)
+        return;
+    nmf_printf(b->text, "@[file_id: %u", record->file_id);
+    if (record->raw_name) {
+        text(b, ", raw_name: ");
         value(b, record->raw_name, depth);
-        text(b, "] ");
     }
+    if (record->saved_active)
+        text(b, ", saved_active: true");
+    text(b, "] ");
 }
 
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
@@ -493,7 +498,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     }
     indent(b, depth);
-    saved_name(b, record, depth);
+    item_anchor(b, record, depth);
     switch (v->kind) {
     case NMF_ITEM_REPLACE:
         text(b, "replace ");
@@ -727,7 +732,7 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
         }
         indent(b, depth);
         if (!record->data) {
-            saved_name(b, record, depth);
+            item_anchor(b, record, depth);
             text(b, "node ");
             name(b, record->symbol);
             text(b, ": ");

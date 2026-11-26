@@ -507,6 +507,7 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
 typedef struct root_projection {
     nmo_object_t *object;
     nmf_ast_root_t *source;
+    nmf_ast_root_t *boundary;
     size_t covered; /* Zero when the root uses raw records. */
     size_t opaque;
 } root_projection_t;
@@ -1045,10 +1046,150 @@ static bool close_projections(exact_export_t *export, const nmf_set_t *members)
     return true;
 }
 
-static bool raw_script(const nmf_ast_root_t *root)
+/* The raw body can follow ordinary anchored pulse declarations. */
+static size_t raw_body(const nmf_ast_record_t *records, size_t count)
 {
-    return root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.record_count &&
-           names(root->as.script.records[0].object, "self");
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        if (names(record->object, "self"))
+            return i;
+        if (!record->item || record->item->kind != NMF_ITEM_PORT ||
+            !record->item->as.port.pulse)
+            break;
+    }
+    return count;
+}
+
+static size_t raw_script_body(const nmf_ast_root_t *root)
+{
+    return raw_body(root->as.script.records, root->as.script.record_count);
+}
+
+static uint32_t raw_port_id(const nmf_ast_record_t *record)
+{
+    if (!names(record->object, "io"))
+        return 0;
+    const nmf_ast_value_t *id = nmf_ast_record_field(record->data, "file_id");
+    return id ? (uint32_t)id->as.unsigned_integer : 0;
+}
+
+typedef struct raw_port {
+    uint32_t id;
+    bool projected;
+} raw_port_t;
+
+static bool same_raw_port(const void *a, const void *b)
+{
+    return ((const raw_port_t *)a)->id == ((const raw_port_t *)b)->id;
+}
+
+static const raw_port_t *find_raw_port(const nmf_set_t *ports, uint32_t id)
+{
+    const raw_port_t key = {.id = id};
+    return nmf_set_find(ports, nmf_hash_u32(id), &key);
+}
+
+static nmo_status_t bind_raw_boundary(nmf_set_t *ports, const nmf_ast_root_t *boundary,
+                                      const nmf_ast_root_t *body)
+{
+    nmf_set_t names = {.arena = ports->arena, .same = nmf_set_same_text};
+    for (size_t j = 0; j < body->as.script.record_count; ++j) {
+        const nmf_text_t *symbol = &body->as.script.records[j].symbol.text;
+        if (symbol->data && !nmf_set_add(&names, nmf_hash_text(*symbol), symbol))
+            return NMO_ERR_NOMEM;
+    }
+    const size_t count = boundary->as.script.record_count;
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &boundary->as.script.records[i];
+        const raw_port_t *port = find_raw_port(ports, record->file_id);
+        const nmf_text_t symbol = record->symbol.text;
+        if (!port || port->projected || nmf_set_find(&names, nmf_hash_text(symbol), &symbol))
+            return NMO_ERR_NOT_SUPPORTED;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t id = boundary->as.script.records[i].file_id;
+        raw_port_t *port = (raw_port_t *)find_raw_port(ports, id);
+        port->projected = true;
+    }
+    return NMO_OK;
+}
+
+/* The raw carrier holds all remaining I/O records, regardless of their
+ * owner. Move each asserted boundary port out of the carrier just once. */
+static nmo_status_t project_raw_boundaries(records_t *b, root_projection_t *roots, size_t count,
+                                            size_t carrier, const nmf_ast_t *input, size_t first_script,
+                                            nmf_arena_t *scratch)
+{
+    const nmf_ast_root_t *raw = roots[carrier].source;
+    nmf_set_t ports = {.arena = scratch, .same = same_raw_port};
+    for (size_t i = 0; i < raw->as.script.record_count; ++i) {
+        const uint32_t id = raw_port_id(&raw->as.script.records[i]);
+        if (!id)
+            continue;
+        raw_port_t *port = nmf_arena_alloc(scratch, sizeof(*port));
+        if (!port)
+            return NMO_ERR_NOMEM;
+        port->id = id;
+        if (!nmf_set_add(&ports, nmf_hash_u32(id), port))
+            return NMO_ERR_NOMEM;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        root_projection_t *root = &roots[i];
+        if (root->covered)
+            continue;
+        if (input) {
+            const size_t index = first_script + i;
+            if (index >= input->root_count || input->roots[index]->kind != NMF_ROOT_EXACT_SCRIPT)
+                continue;
+            const nmf_ast_root_t *old = input->roots[index];
+            const size_t body = raw_script_body(old);
+            if (!body || body == old->as.script.record_count)
+                continue;
+        }
+        nmf_pulse_snapshot_t snapshot = {0};
+        nmo_status_t status = nmf_libnmo_pulse_boundary(b->repo, root->object, scratch, &snapshot);
+        nmf_ast_root_t boundary = *root->source;
+        if (status == NMO_OK)
+            status = nmf_core_status(NULL, nmf_decompile_pulse(&snapshot, b->arena, &boundary), NULL);
+        if (status == NMO_OK)
+            status = bind_raw_boundary(&ports, &boundary, root->source);
+        if (status == NMO_ERR_NOT_SUPPORTED)
+            continue;
+        if (status != NMO_OK)
+            return status;
+        root->boundary = nmf_arena_alloc(scratch, sizeof(*root->boundary));
+        if (!root->boundary)
+            return NMO_ERR_NOMEM;
+        *root->boundary = boundary;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        nmf_ast_root_t *root = roots[i].source;
+        const nmf_ast_root_t *boundary = roots[i].boundary;
+        if (!boundary && i != carrier)
+            continue;
+        const size_t prefix = boundary ? boundary->as.script.record_count : 0;
+        nmf_ast_record_t *records = root->as.script.records;
+        if (boundary) {
+            const size_t length = root->as.script.record_count;
+            records = prefix <= SIZE_MAX / sizeof(*records) - length
+                ? nmf_arena_alloc(b->arena, (prefix + length) * sizeof(*records)) : NULL;
+            if (!records)
+                return NMO_ERR_NOMEM;
+            memcpy(records, boundary->as.script.records, prefix * sizeof(*records));
+        }
+        size_t written = prefix;
+        for (size_t j = 0; j < root->as.script.record_count; ++j) {
+            const nmf_ast_record_t *record = &root->as.script.records[j];
+            const raw_port_t *port = find_raw_port(&ports, raw_port_id(record));
+            if (!port || !port->projected)
+                records[written++] = *record;
+        }
+        if (boundary)
+            *root = *boundary;
+        root->as.script.records = records;
+        root->as.script.record_count = written;
+    }
+    return NMO_OK;
 }
 
 static nmf_ast_value_t *saved_object_ref(records_t *b, nmf_object_ref_snapshot_t ref)
@@ -1150,6 +1291,12 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
             put(b, &fields, "current_mesh", saved_object_ref(b, binding->current));
             put(b, &fields, "meshes", saved_object_refs(b, binding->slots, binding->count));
         }
+        if (object->materials.present)
+            put(b, &fields, "materials",
+                saved_object_refs(b, object->materials.items, object->materials.count));
+        if (object->channel_materials.present)
+            put(b, &fields, "channel_materials",
+                saved_object_refs(b, object->channel_materials.items, object->channel_materials.count));
         if (object->members) {
             nmf_ast_value_t *members = list(b, object->member_count);
             if (!members)
@@ -1239,13 +1386,15 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         const nmf_ast_root_t *root = input->roots[i];
         if (root->kind == NMF_ROOT_EXACT_OBJECT) {
             const nmf_ast_value_t *fields = root->as.object.fields;
-            unsigned entity_fields = nmf_ast_record_field(fields, "parent") ? NMF_OBJECT_ENTITY_PARENTS : 0;
+            unsigned projected_fields = nmf_ast_record_field(fields, "parent") ? NMF_OBJECT_ENTITY_PARENTS : 0;
             if (nmf_ast_record_field(fields, "world_position") || nmf_ast_record_field(fields, "world_matrix") ||
                 nmf_ast_record_field(fields, "world_matrix_bits"))
-                entity_fields |= NMF_OBJECT_ENTITY_TRANSFORMS;
+                projected_fields |= NMF_OBJECT_ENTITY_TRANSFORMS;
             if (nmf_ast_record_field(fields, "current_mesh") || nmf_ast_record_field(fields, "meshes"))
-                entity_fields |= NMF_OBJECT_MESHES;
-            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text, entity_fields);
+                projected_fields |= NMF_OBJECT_MESHES;
+            if (nmf_ast_record_field(fields, "materials") || nmf_ast_record_field(fields, "channel_materials"))
+                projected_fields |= NMF_OBJECT_MESH_MATERIALS;
+            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text, projected_fields);
         }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
@@ -1322,7 +1471,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     bool projected = false;
     for (size_t r = 0; r < root_count; r++) {
         const size_t index = first_script + r;
-        if (input && index < input->root_count && raw_script(input->roots[index]))
+        if (input && index < input->root_count && input->roots[index]->kind == NMF_ROOT_EXACT_SCRIPT &&
+            raw_script_body(input->roots[index]) < input->roots[index]->as.script.record_count)
             continue;
         status = pulse_root(&exact, &roots[r], root_count == 1 ? relevant : 0, &members);
         if (status == NMO_OK)
@@ -1445,6 +1595,11 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             }
             nmo_arena_reset(arena);
         }
+    }
+    if (raw_root < root_count) {
+        status = project_raw_boundaries(&b, roots, root_count, raw_root, input, first_script, &projection_arena);
+        if (status != NMO_OK)
+            goto fail;
     }
     free(written);
     nmf_arena_release(&projection_arena);
@@ -1623,6 +1778,8 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".file_id");
     else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
         nmf_printf(&c->path, ".raw_name");
+    else if (expected->saved_active != actual->saved_active)
+        nmf_printf(&c->path, ".saved_active");
     else if (expected->item || actual->item) {
         nmf_printf(&c->path, ".item");
         return expected->item && actual->item && !expected->data && !actual->data &&
@@ -1797,7 +1954,7 @@ static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t coun
                                      const nmf_instances_t *instances, nmf_buffer_t *path,
                                      nmf_report_t *report)
 {
-    const bool raw = count && names(records[0].object, "self");
+    const bool raw = raw_body(records, count) < count;
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
         const size_t mark = path->size;

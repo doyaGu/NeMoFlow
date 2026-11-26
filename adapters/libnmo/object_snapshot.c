@@ -3,6 +3,7 @@
 #include "object/builtin/nmo_3dentity_schemas.h"
 #include "object/builtin/nmo_level_schemas.h"
 #include "object/builtin/nmo_material_schemas.h"
+#include "object/builtin/nmo_mesh_schemas.h"
 #include "object/builtin/nmo_scene_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_object_enum_defs.h"
@@ -14,16 +15,17 @@
 static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level",
                   entity_type[] = "Entity3D", mesh_type[] = "Mesh";
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields)
+unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned fields)
 {
     if (nmf_text_is(type, level_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_LEVELS;
     if (nmf_text_is(type, texture_type) || nmf_text_is(type, material_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES;
     if (nmf_text_is(type, mesh_type))
-        return NMF_OBJECT_SCENES | NMF_OBJECT_MESHES;
+        return NMF_OBJECT_SCENES | NMF_OBJECT_MESHES | (fields & NMF_OBJECT_MESH_MATERIALS);
     if (nmf_text_is(type, entity_type))
-        return NMF_OBJECT_SCENES | entity_fields;
+        return NMF_OBJECT_SCENES | (fields & (NMF_OBJECT_ENTITY_PARENTS |
+                                            NMF_OBJECT_ENTITY_TRANSFORMS | NMF_OBJECT_MESHES));
     return NMF_OBJECT_SCENES;
 }
 
@@ -176,6 +178,32 @@ static nmo_status_t entity_meshes(const nmo_object_repository_t *repo, const nmo
     return NMO_OK;
 }
 
+static nmo_status_t mesh_material_slots(const nmo_object_repository_t *repo,
+                                        const nmo_mesh_state_t *mesh, bool channels,
+                                        nmf_arena_t *arena, nmf_object_ref_slots_t *out)
+{
+    const size_t count = channels ? mesh->material_channel_count : mesh->material_group_count;
+    const bool present = channels ? mesh->has_material_channels : mesh->has_material_groups;
+    if (!count) {
+        *out = (nmf_object_ref_slots_t){.present = present};
+        return NMO_OK;
+    }
+    if (channels ? !mesh->material_channels : !mesh->material_groups)
+        return NMO_ERR_NOT_SUPPORTED;
+    nmf_object_ref_snapshot_t *refs = count <= SIZE_MAX / sizeof(*refs)
+        ? nmf_arena_alloc(arena, count * sizeof(*refs)) : NULL;
+    if (!refs)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_ref_t *ref = channels ? &mesh->material_channels[i].material
+                                       : &mesh->material_groups[i].material;
+        if (!saved_ref(repo, ref, &refs[i]))
+            return NMO_ERR_NOT_SUPPORTED;
+    }
+    *out = (nmf_object_ref_slots_t){refs, count, true};
+    return NMO_OK;
+}
+
 static nmo_status_t level_scenes(const nmo_object_repository_t *repo, const nmo_level_state_t *level,
                                   nmf_arena_t *arena, nmf_object_snapshot_t *out)
 {
@@ -219,6 +247,11 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
             status = scene_members(repo, object->state, arena, chunks, &snapshot);
         else if (object->class_id == NMO_CID_MATERIAL)
             status = material_textures(repo, object->state, arena, &snapshot);
+        else if (object->class_id == NMO_CID_MESH && (projection & NMF_OBJECT_MESH_MATERIALS)) {
+            status = mesh_material_slots(repo, object->state, false, arena, &snapshot.materials);
+            if (status == NMO_OK)
+                status = mesh_material_slots(repo, object->state, true, arena, &snapshot.channel_materials);
+        }
         else if (object->class_id == NMO_CID_LEVEL)
             status = level_scenes(repo, object->state, arena, &snapshot);
         else if (object->class_id == NMO_CID_3DENTITY) {

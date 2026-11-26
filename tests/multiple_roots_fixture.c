@@ -3,6 +3,8 @@
 #include "document/nmo_document_save.h"
 #include "edit/nmo_script_edit.h"
 #include "format/nmo_object.h"
+#include "object/builtin/nmo_behavior_schemas.h"
+#include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
@@ -30,14 +32,40 @@ static nmo_status_t add_relay(nmo_script_edit_tx_t *tx, const char *name, nmo_ob
     return nmo_script_edit_add_behavior_link(tx, *root, start, done, 0, &edge);
 }
 
+static nmo_status_t add_setting(nmo_script_edit_tx_t *tx, nmo_object_id_t root, bool opaque)
+{
+    const nmo_guid_t type = opaque ? NMO_GUID(0x47884c3fu, 0x432c2c20u)
+                                   : NMO_GUID(0x5a5716fdu, 0x44e276d7u);
+    nmo_object_id_t parameter = 0;
+    NMO_RETURN_IF_ERROR(nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_SETTING, type,
+                                                      "Options", &parameter));
+    const uint8_t setting[] = {3, 0, 0, 0}, nan[] = {1, 0, 0xc0, 0x7f};
+    return nmo_script_edit_set_parameter_bytes(tx, parameter, opaque ? nan : setting, sizeof(setting));
+}
+
+static int activate_port(nmo_object_repository_t *repo, nmo_object_id_t graph, bool input)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_id(repo, graph);
+    CHECK(object && object->state);
+    const nmo_behavior_state_t *state = object->state;
+    const nmo_array_t *lane = input ? &state->inputs : &state->outputs;
+    const nmo_object_t *port = nmo_object_repository_find_by_id(repo, nmo_behavior_ref_array_get_id(lane, 0));
+    CHECK(port && port->class_id == NMO_CID_BEHAVIORIO && port->state);
+    nmo_behaviorio_state_t *io = port->state;
+    io->old_flags |= NMO_BEHAVIORIO_OLD_ACTIVE;
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
     const bool mixed = !strcmp(argv[3], "mixed");
-    const bool opaque = !strcmp(argv[3], "opaque");
+    const bool active_opaque = !strcmp(argv[3], "active-opaque");
+    const bool active = active_opaque || !strcmp(argv[3], "active");
+    const bool opaque = active_opaque || !strcmp(argv[3], "opaque");
     const bool cross = !strcmp(argv[3], "cross");
     const bool orphan = !strcmp(argv[3], "orphan");
-    CHECK(mixed || opaque || cross || orphan || !strcmp(argv[3], "compact"));
+    CHECK(mixed || opaque || active || cross || orphan || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -47,16 +75,14 @@ int main(int argc, char **argv)
 
     nmo_script_edit_tx_t *tx = NULL;
     CHECK(nmo_script_edit_begin(workspace, "add test roots", &tx) == NMO_OK);
-    nmo_object_id_t second = 0, parameter = 0;
+    nmo_object_id_t second = 0, third = 0, parameter = 0;
     CHECK(add_relay(tx, "Second", &second) == NMO_OK);
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
-    if (mixed || opaque) {
-        const nmo_guid_t type = opaque ? NMO_GUID(0x47884c3fu, 0x432c2c20u) : integer;
-        CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_SETTING, type,
-                                             "Options", &parameter) == NMO_OK);
-        const uint8_t setting[] = {3, 0, 0, 0}, nan[] = {1, 0, 0xc0, 0x7f};
-        CHECK(nmo_script_edit_set_parameter_bytes(tx, parameter, opaque ? nan : setting,
-                                                   sizeof(setting)) == NMO_OK);
+    if (mixed || opaque)
+        CHECK(add_setting(tx, second, opaque) == NMO_OK);
+    if (active_opaque) {
+        CHECK(add_relay(tx, "Third", &third) == NMO_OK);
+        CHECK(add_setting(tx, third, true) == NMO_OK);
     }
     if (cross) {
         CHECK(nmo_script_edit_add_parameter(tx, second, NMO_SCRIPT_EDIT_PARAM_IN, integer,
@@ -70,6 +96,10 @@ int main(int argc, char **argv)
     CHECK(nmo_script_edit_commit(tx) == NMO_OK);
 
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    if (active)
+        CHECK(activate_port(repo, second, true) == EXIT_SUCCESS);
+    if (active_opaque)
+        CHECK(activate_port(repo, third, false) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

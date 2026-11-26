@@ -489,8 +489,9 @@ typedef struct nmf_ast_record {
     nmf_ast_name_t symbol; /* "self" for the script's own record; a node's name. */
     nmf_ast_value_t *data; /* A raw record's: always a record. */
     nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
-    uint32_t file_id; /* A declaration that uses a generated symbol. */
+    uint32_t file_id; /* An explicit declaration anchor. */
     nmf_ast_value_t *raw_name; /* The saved name of that declaration. */
+    bool saved_active; /* The active bit on a saved pulse port. */
     /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;
 } nmf_ast_record_t;

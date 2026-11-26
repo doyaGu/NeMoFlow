@@ -30,6 +30,12 @@ typedef struct nmf_mesh_binding_snapshot {
     size_t count;
 } nmf_mesh_binding_snapshot_t;
 
+typedef struct nmf_object_ref_slots {
+    const nmf_object_ref_snapshot_t *items;
+    size_t count;
+    bool present;
+} nmf_object_ref_slots_t;
+
 typedef struct nmf_object_snapshot {
     uint32_t file_id;
     const char *type;
@@ -42,6 +48,7 @@ typedef struct nmf_object_snapshot {
     bool has_parent;
     const uint32_t *world_matrix; /* Saved binary32 components in row order. */
     const nmf_mesh_binding_snapshot_t *meshes;
+    nmf_object_ref_slots_t materials, channel_materials;
 } nmf_object_snapshot_t;
 
 typedef struct nmf_object_snapshots {
@@ -56,11 +63,13 @@ enum {
     NMF_OBJECT_ENTITY_PARENTS = 1 << 3,
     NMF_OBJECT_ENTITY_TRANSFORMS = 1 << 4,
     NMF_OBJECT_MESHES = 1 << 5,
+    NMF_OBJECT_MESH_MATERIALS = 1 << 6,
     NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS |
-                     NMF_OBJECT_ENTITY_PARENTS | NMF_OBJECT_ENTITY_TRANSFORMS | NMF_OBJECT_MESHES
+                     NMF_OBJECT_ENTITY_PARENTS | NMF_OBJECT_ENTITY_TRANSFORMS | NMF_OBJECT_MESHES |
+                     NMF_OBJECT_MESH_MATERIALS
 };
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields);
+unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned fields);
 
 /* Copy object identities and ordered relationships. Unsupported relationships
  * of a skipped object are retained in the base. */

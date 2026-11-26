@@ -85,7 +85,8 @@ static bool simple_behavior(const nmo_behavior_state_t *state)
 }
 
 static nmo_status_t capture_ports(const nmo_object_repository_t *repo, const nmo_behavior_state_t *state,
-                                   bool input, nmf_arena_t *arena, nmf_anchor_objects_t *out)
+                                   bool input, bool allow_active, nmf_arena_t *arena,
+                                   nmf_anchor_objects_t *out)
 {
     NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_lane(repo, state, input ? NMF_ANCHOR_INPUTS : NMF_ANCHOR_OUTPUTS,
                                                 arena, out));
@@ -95,8 +96,11 @@ static nmo_status_t capture_ports(const nmo_object_repository_t *repo, const nmo
         if (!object || object->class_id != NMO_CID_BEHAVIORIO || !object->state || !port->file_id)
             return NMO_ERR_NOT_SUPPORTED;
         const nmo_behaviorio_state_t *io = object->state;
-        const uint32_t mask = NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT | NMO_BEHAVIORIO_OLD_ACTIVE;
+        const uint32_t mask = NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT;
         if ((io->old_flags & mask) != (input ? NMO_BEHAVIORIO_OLD_IN : NMO_BEHAVIORIO_OLD_OUT))
+            return NMO_ERR_NOT_SUPPORTED;
+        if (port->saved_active && (!allow_active || !io->has_flags ||
+                                   (io->old_flags & ~(mask | NMO_BEHAVIORIO_OLD_ACTIVE))))
             return NMO_ERR_NOT_SUPPORTED;
     }
     return NMO_OK;
@@ -475,9 +479,9 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
             if (!retained)
                 return NMO_ERR_NOMEM;
             nmf_anchor_objects_t inputs, outputs;
-            status = capture_ports(repo, state, true, covered->arena, &inputs);
+            status = capture_ports(repo, state, true, true, covered->arena, &inputs);
             if (status == NMO_OK)
-                status = capture_ports(repo, state, false, covered->arena, &outputs);
+                status = capture_ports(repo, state, false, true, covered->arena, &outputs);
             if (status != NMO_OK && status != NMO_ERR_NOT_SUPPORTED)
                 return status;
             *graph = (nmf_pulse_graph_snapshot_t){.retained = retained};
@@ -499,8 +503,8 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
         NMO_RETURN_IF_ERROR(cover(covered, child.file_id));
     }
 
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, covered->arena, &node->inputs));
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, covered->arena, &node->outputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, false, covered->arena, &node->inputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, false, covered->arena, &node->outputs));
     if (!node->qualifier) {
         NMO_RETURN_IF_ERROR(cover_ports(covered, node->inputs));
         NMO_RETURN_IF_ERROR(cover_ports(covered, node->outputs));
@@ -518,8 +522,8 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
         return NMO_ERR_NOT_SUPPORTED;
     NMO_RETURN_IF_ERROR(cover(covered, object->file_id));
     nmf_arena_t *arena = covered->arena;
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, arena, &graph->inputs));
-    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, arena, &graph->outputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, true, arena, &graph->inputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, true, arena, &graph->outputs));
     NMO_RETURN_IF_ERROR(cover_ports(covered, graph->inputs));
     NMO_RETURN_IF_ERROR(cover_ports(covered, graph->outputs));
     NMO_RETURN_IF_ERROR(capture_target(repo, object, covered, graph));
@@ -542,6 +546,34 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
     return NMO_OK;
 }
 
+static nmo_status_t capture_script_name(const nmo_object_t *root, nmf_arena_t *arena,
+                                         nmf_pulse_snapshot_t *snapshot)
+{
+    snapshot->file_id = root->file_id;
+    if (root->name) {
+        snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
+        if (!snapshot->name)
+            return NMO_ERR_NOMEM;
+    }
+    return NMO_OK;
+}
+
+nmo_status_t nmf_libnmo_pulse_boundary(const nmo_object_repository_t *repo, const nmo_object_t *root,
+                                       nmf_arena_t *arena, nmf_pulse_snapshot_t *snapshot)
+{
+    const nmo_behavior_state_t *state = root->state;
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, true, true, arena, &snapshot->graph.inputs));
+    NMO_RETURN_IF_ERROR(capture_ports(repo, state, false, true, arena, &snapshot->graph.outputs));
+    const nmf_anchor_objects_t lanes[] = {snapshot->graph.inputs, snapshot->graph.outputs};
+    for (size_t lane = 0; lane < sizeof(lanes) / sizeof(*lanes); ++lane)
+        for (size_t i = 0; i < lanes[lane].count; ++i)
+            if (lanes[lane].items[i].saved_active) {
+                snapshot->anchor_boundary = true;
+                return capture_script_name(root, arena, snapshot);
+            }
+    return NMO_ERR_NOT_SUPPORTED;
+}
+
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
                                        const nmo_type_registry_t *types,
                                        const nmf_instances_t *instances, const nmf_set_t *retained_bodies,
@@ -551,12 +583,7 @@ nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, cons
     const nmo_behavior_state_t *state = root->state;
     if (!state || (!state->sub_behavior_links.count && !state->sub_behaviors.count && !has_data_slots(state)))
         return NMO_ERR_NOT_SUPPORTED;
-    snapshot->file_id = root->file_id;
-    if (root->name) {
-        snapshot->name = nmf_arena_text(arena, root->name, strlen(root->name)).data;
-        if (!snapshot->name)
-            return NMO_ERR_NOMEM;
-    }
+    NMO_RETURN_IF_ERROR(capture_script_name(root, arena, snapshot));
     captured_ids_t ids = {.arena = arena, .seen = {.arena = arena, .same = same_capture},
                           .retained_bodies = retained_bodies, .types = types};
     NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &ids, "graph", 0, &snapshot->graph));

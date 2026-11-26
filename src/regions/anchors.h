@@ -10,7 +10,7 @@
 typedef struct nmf_anchor_object {
     uint32_t identity, file_id;
     const char *name;
-    bool selectable;
+    bool selectable, saved_active;
 } nmf_anchor_object_t;
 
 typedef struct nmf_anchor_objects {

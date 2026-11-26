@@ -1828,29 +1828,42 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
     const nmf_span_t span = p->lex.span;
     if (!integer(p, &file_id))
         return false;
-    if (take(p, ',')) {
-        if (!need_word(p, "raw_name") || !need(p, ':'))
+    while (take(p, ',')) {
+        if (!record->raw_name && word(p, "raw_name")) {
+            if (!need(p, ':'))
+                return false;
+            record->raw_name = value(p, 0);
+            if (!saved_name(p, record->raw_name))
+                return false;
+        } else if (!record->saved_active && word(p, "saved_active")) {
+            if (!need(p, ':') || !need_word(p, "true"))
+                return false;
+            record->saved_active = true;
+        } else {
+            fail_found(p, "Expected an unused raw_name or saved_active attribute but found %s");
             return false;
-        record->raw_name = value(p, 0);
-        if (!saved_name(p, record->raw_name))
-            return false;
+        }
     }
     if (!need(p, ']'))
         return false;
-    if (!file_id) {
-        fail_at(p, span, record->raw_name ? "A saved name needs a positive file_id"
-                                          : "A named link needs a positive file_id");
+    if (!file_id || file_id > UINT32_MAX) {
+        fail_at(p, span, "An item anchor needs a positive 32-bit file_id");
+        return false;
+    }
+    nmf_port_kind_t lane;
+    bool pulse = false;
+    bool port = slot_kind(p, &lane, &pulse);
+    if (record->saved_active && !(port && pulse)) {
+        fail_found(p, "Expected a pulse port after saved_active but found %s");
         return false;
     }
     if (record->raw_name) {
-        nmf_port_kind_t lane;
-        bool pulse;
-        if (!slot_kind(p, &lane, &pulse) && !at_word(p, "node") && !at_word(p, "graph")) {
+        if (!port && !at_word(p, "node") && !at_word(p, "graph")) {
             fail_found(p, "Expected an interface slot, local, node or graph after the raw_name assertion but found %s");
             return false;
         }
-    } else if (!at_word(p, "link")) {
-        fail_found(p, "Expected a named link after the file_id anchor but found %s");
+    } else if (!(port && pulse) && !at_word(p, "link")) {
+        fail_found(p, "Expected a pulse port or named link after the file_id anchor but found %s");
         return false;
     }
     record->file_id = (uint32_t)file_id;

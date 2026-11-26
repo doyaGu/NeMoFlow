@@ -1,5 +1,6 @@
 #include "anchor_snapshot.h"
 #include "behavior/nmo_script_model.h"
+#include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "runtime/nmo_workspace.h"
@@ -59,6 +60,10 @@ nmo_status_t nmf_snapshot_anchor_lane(const nmo_object_repository_t *repo,
         if (object)
             capture_object(arena, object, !children || (object->class_id == NMO_CID_BEHAVIOR && object->state),
                            &records[i]);
+        if (!children && object && object->class_id == NMO_CID_BEHAVIORIO && object->state) {
+            const nmo_behaviorio_state_t *io = object->state;
+            records[i].saved_active = (io->old_flags & NMO_BEHAVIORIO_OLD_ACTIVE) != 0;
+        }
     }
     if (arena->failed)
         return NMO_ERR_NOMEM;

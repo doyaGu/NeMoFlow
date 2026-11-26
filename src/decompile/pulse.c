@@ -158,7 +158,8 @@ static nmf_status_t add_port_lane(nmf_set_t *ports, nmf_anchor_objects_t lane,
 }
 
 static nmf_status_t graph_ports(nmf_arena_t *arena, name_scope_t *names, nmf_set_t *ports,
-                                nmf_anchor_objects_t lane, bool input, nmf_ast_record_t *records)
+                                nmf_anchor_objects_t lane, bool input, bool anchored,
+                                nmf_ast_record_t *records)
 {
     for (size_t i = 0; i < lane.count; ++i) {
         const nmf_anchor_object_t *port = &lane.items[i];
@@ -177,7 +178,8 @@ static nmf_status_t graph_ports(nmf_arena_t *arena, name_scope_t *names, nmf_set
                                          &record->symbol, &record->raw_name);
         if (status != NMF_OK)
             return status;
-        record->file_id = record->raw_name ? port->file_id : 0;
+        record->saved_active = port->saved_active;
+        record->file_id = anchored || record->raw_name || record->saved_active ? port->file_id : 0;
         record->object = word(kind);
         record->item = item;
         item->as.port.name = record->symbol;
@@ -679,7 +681,7 @@ static bool retained_links_match(const nmf_pulse_graph_snapshot_t *graph, const 
 }
 
 static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const nmf_pulse_graph_snapshot_t *graph,
-                                   unsigned depth, nmf_ast_record_t **out, size_t *record_count);
+                                   unsigned depth, bool anchored, nmf_ast_record_t **out, size_t *record_count);
 
 static nmf_status_t prototype_record(nmf_arena_t *arena, const nmf_pulse_node_snapshot_t *node,
                                      nmf_ast_record_t *record)
@@ -723,7 +725,7 @@ static nmf_status_t children(nmf_arena_t *arena, data_links_t *data, name_scope_
                 item->as.graph.records = graph->retained->records;
                 item->as.graph.record_count = graph->retained->count;
             } else
-                status = graph_records(arena, data, graph, depth + 1, &item->as.graph.records,
+                status = graph_records(arena, data, graph, depth + 1, false, &item->as.graph.records,
                                        &item->as.graph.record_count);
         } else
             status = prototype_record(arena, node, record);
@@ -739,7 +741,7 @@ static nmf_status_t children(nmf_arena_t *arena, data_links_t *data, name_scope_
 }
 
 static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const nmf_pulse_graph_snapshot_t *graph,
-                                   unsigned depth, nmf_ast_record_t **out, size_t *record_count)
+                                   unsigned depth, bool anchored, nmf_ast_record_t **out, size_t *record_count)
 {
     if (depth > NMF_GRAPH_DEPTH_MAX)
         return NMF_UNSUPPORTED;
@@ -770,10 +772,10 @@ static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const 
     };
     nmf_set_t ports = {.arena = &scratch, .same = same_endpoint};
     nmf_status_t status = reserve_names(&names, graph)
-                              ? graph_ports(arena, &names, &ports, graph->inputs, true, records)
+                              ? graph_ports(arena, &names, &ports, graph->inputs, true, anchored, records)
                               : NMF_OUT_OF_MEMORY;
     if (status == NMF_OK)
-        status = graph_ports(arena, &names, &ports, graph->outputs, false, records + inputs);
+        status = graph_ports(arena, &names, &ports, graph->outputs, false, anchored, records + inputs);
     if (status == NMF_OK)
         status = data_slots(arena, &names, graph, records + inputs + outputs);
     if (status == NMF_OK)
@@ -805,7 +807,8 @@ nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *snapshot, nmf_arena
     if (status == NMF_OK) {
         nmf_arena_t scratch = {0};
         data_links_t data = {.writes = {.arena = &scratch, .same = same_data_write}};
-        status = graph_records(arena, &data, &snapshot->graph, 0, &records, &record_count);
+        status = graph_records(arena, &data, &snapshot->graph, 0, snapshot->anchor_boundary,
+                               &records, &record_count);
         if (status == NMF_OK && (data.expected != data.emitted ||
                                  !retained_links_match(&snapshot->graph, &data.writes) ||
                                  !acyclic_data(&data.writes)))

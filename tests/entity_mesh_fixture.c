@@ -1,6 +1,7 @@
 #include "document/nmo_document_save.h"
 #include "format/nmo_object.h"
 #include "object/builtin/nmo_3dentity_schemas.h"
+#include "object/builtin/nmo_mesh_schemas.h"
 #include "object/nmo_asset_edit.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
@@ -23,7 +24,8 @@
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 3);
+    CHECK(argc == 3 || (argc == 4 && !strcmp(argv[3], "materials")));
+    const bool materials = argc == 4;
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *document = nmo_document_create(context);
@@ -41,8 +43,21 @@ int main(int argc, char **argv)
                                          .name = names[i]};
         CHECK(nmo_object_edit_create(edit, &desc, &id[i]) == NMO_OK);
     }
+    nmo_object_id_t paint = 0, other = 0, texture = 0;
+    if (materials) {
+        const nmo_object_create_desc_t material = {.class_id = NMO_CID_MATERIAL, .name = "Paint"};
+        const nmo_object_create_desc_t bitmap = {.class_id = NMO_CID_TEXTURE, .name = "Coating"};
+        CHECK(nmo_object_edit_create(edit, &material, &paint) == NMO_OK);
+        CHECK(nmo_object_edit_create(edit, &material, &other) == NMO_OK);
+        CHECK(nmo_object_edit_create(edit, &bitmap, &texture) == NMO_OK);
+        const uint8_t pixel[] = {20, 40, 120, 255};
+        CHECK(nmo_asset_edit_set_texture_rgba(edit, texture, pixel, 1, 1) == NMO_OK);
+        CHECK(nmo_asset_edit_bind_material_texture(edit, paint, texture, 0) == NMO_OK);
+        CHECK(nmo_asset_edit_bind_material_texture(edit, other, texture, 2) == NMO_OK);
+    }
     for (size_t i = 0; i < PLATFORM; ++i)
-        CHECK(nmo_asset_edit_set_primitive_mesh(edit, id[i], NMO_PRIMITIVE_CUBE, 0) == NMO_OK);
+        CHECK(nmo_asset_edit_set_primitive_mesh(edit, id[i], NMO_PRIMITIVE_CUBE,
+                                                 i == DECOY ? other : paint) == NMO_OK);
     CHECK(nmo_asset_edit_bind_entity_mesh(edit, id[PLATFORM], id[SHARED]) == NMO_OK);
     CHECK(nmo_asset_edit_bind_entity_mesh(edit, id[WALL], id[SHARED]) == NMO_OK);
     CHECK(nmo_asset_edit_bind_entity_mesh(edit, id[PREVIEW], id[DECOY]) == NMO_OK);
@@ -68,6 +83,28 @@ int main(int argc, char **argv)
     preview->current_mesh = nmo_ref_from_id(id[DETAIL]);
     empty->has_mesh_chunk = 1;
     pending->current_mesh = nmo_ref_from_raw(7100);
+    if (materials) {
+        nmo_mesh_state_t *mesh = nmo_object_repository_find_by_id(repo, id[SHARED])->state;
+        const nmo_material_group_t groups[] = {
+            {.material = nmo_ref_from_id(paint)},
+            {.material = nmo_ref_from_raw(NMO_OBJECT_ID_NONE)},
+            {.material = nmo_ref_from_id(other)},
+            {.material = nmo_ref_from_id(paint)},
+        };
+        const nmo_material_channel_t channels[] = {
+            {.material = nmo_ref_from_id(other)},
+            {.material = nmo_ref_from_raw(7200)},
+            {.material = nmo_ref_from_id(paint)},
+        };
+        mesh->material_groups = nmo_arena_alloc(arena, sizeof(groups), _Alignof(nmo_material_group_t));
+        mesh->material_channels = nmo_arena_alloc(arena, sizeof(channels), _Alignof(nmo_material_channel_t));
+        CHECK(mesh->material_groups && mesh->material_channels);
+        memcpy(mesh->material_groups, groups, sizeof(groups));
+        memcpy(mesh->material_channels, channels, sizeof(channels));
+        mesh->material_group_count = sizeof(groups) / sizeof(*groups);
+        mesh->material_channel_count = sizeof(channels) / sizeof(*channels);
+        mesh->has_material_channels = 1;
+    }
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
 
     nmo_workspace_destroy(workspace);
