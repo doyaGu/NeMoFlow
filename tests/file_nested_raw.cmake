@@ -204,9 +204,11 @@ script Mixed on none {
            OR NOT actual MATCHES "\"is_setting\": 1" OR NOT actual MATCHES "raw behavior o_")
             message(FATAL_ERROR "${mode}: expected nested raw records and the saved parent links")
         endif()
-    elseif(NOT actual MATCHES "script script_[0-9]+ on none" OR NOT actual MATCHES "raw self"
-           OR actual MATCHES "graph Pipeline")
-        message(FATAL_ERROR "${mode}: expected the whole root to keep its raw data references")
+    elseif(NOT actual MATCHES "script Mixed on none"
+           OR NOT actual MATCHES "    @\\[file_id: [0-9]+\\] graph Pipeline [{]\n        raw self"
+           OR NOT actual MATCHES "    link Start -> Pipeline.in\\[0\\]"
+           OR NOT actual MATCHES "raw parameter " OR actual MATCHES "link \"Saved options\".pout")
+        message(FATAL_ERROR "${mode}: expected named control structure with the data references retained")
     endif()
     run_cli(0 "" check "${exported}" "${base}")
     run_cli(0 "" compile "${exported}" "${base}" -o "${rebuilt}")
@@ -237,5 +239,20 @@ script Mixed on none {
     elseif(mode STREQUAL ordered)
         refuse_change(order E_FLOW_PRECONDITION "${first_write}\n${second_write}"
             "${second_write}\n${first_write}")
+    elseif(mode STREQUAL interleaved)
+        set(destinations [=[        "destinations": [{
+                "state": 1,
+                "id": 7,
+            }, {
+                "state": 1,
+                "id": 18,
+            }, {
+                "state": 1,
+                "id": 8,
+            }],]=])
+        string(FIND "${actual}" "${destinations}" ordered)
+        if(ordered LESS 0)
+            message(FATAL_ERROR "The interleaved destination order was not preserved")
+        endif()
     endif()
 endforeach()

@@ -742,7 +742,10 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
             raw(b, record->object);
             if (!nmf_text_is(record->object.text, "self")) {
                 text(b, " ");
-                raw(b, record->symbol);
+                if (nmf_text_is(record->object.text, "behavior"))
+                    name(b, record->symbol);
+                else
+                    raw(b, record->symbol);
             }
             text(b, " = ");
             value(b, record->data, depth + 1);

@@ -388,13 +388,15 @@ static const endpoint_t *find_endpoint(const nmf_set_t *ports, uint32_t identity
 
 /* Every member of a repeated endpoint pair needs its own file ID. The
  * first edge of the pair must be marked even when its own delays are zero. */
-static nmf_status_t classify_edges(nmf_arena_t *scratch, nmf_anchor_edges_t edges, bool *named)
+nmf_status_t nmf_decompile_name_control_edges(nmf_arena_t *scratch, nmf_anchor_edges_t edges, bool *named)
 {
     nmf_set_t pairs = {.arena = scratch, .same = same_edge};
     for (size_t i = 0; i < edges.count; ++i) {
         const nmf_anchor_edge_t *edge = &edges.items[i];
-        if (!edge->identity || !edge->file_id)
-            return NMF_UNSUPPORTED;
+        if (!edge->identity || !edge->file_id) {
+            named[i] = false;
+            continue;
+        }
         const uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_u32(edge->source),
                                                            &edge->target, sizeof(edge->target)));
         const nmf_anchor_edge_t *first = nmf_set_add(&pairs, hash, edge);
@@ -435,34 +437,42 @@ static nmf_status_t named_link(nmf_arena_t *arena, nmf_set_t *names,
     return NMF_OK;
 }
 
+nmf_status_t nmf_decompile_control_link(nmf_arena_t *arena, nmf_set_t *names,
+                                       const nmf_anchor_edge_t *edge, bool named,
+                                       nmf_control_endpoint_t source, nmf_control_endpoint_t target,
+                                       nmf_ast_record_t *out)
+{
+    nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+    if (!item)
+        return NMF_OUT_OF_MEMORY;
+    item->kind = NMF_ITEM_CONNECT;
+    item->as.connect.from = selector(arena, source.name, source.child ? "out" : NULL, source.ordinal);
+    item->as.connect.to = selector(arena, target.name, target.child ? "in" : NULL, target.ordinal);
+    if (!item->as.connect.from || !item->as.connect.to)
+        return NMF_OUT_OF_MEMORY;
+    *out = (nmf_ast_record_t){.object = word("link"), .item = item};
+    return named ? named_link(arena, names, edge, out) : NMF_OK;
+}
+
 static nmf_status_t links(nmf_arena_t *arena, nmf_set_t *names, const nmf_set_t *ports,
                           nmf_anchor_edges_t edges, nmf_ast_record_t *records)
 {
     bool *named = nmf_arena_alloc(ports->arena, edges.count * sizeof(*named));
     if (!named)
         return NMF_OUT_OF_MEMORY;
-    nmf_status_t status = classify_edges(ports->arena, edges, named);
+    nmf_status_t status = nmf_decompile_name_control_edges(ports->arena, edges, named);
     if (status != NMF_OK)
         return status;
     for (size_t i = 0; i < edges.count; ++i) {
         const nmf_anchor_edge_t *edge = &edges.items[i];
         const endpoint_t *from = find_endpoint(ports, edge->source), *to = find_endpoint(ports, edge->target);
-        if (!from || !from->source || !to || to->source)
+        if (!edge->identity || !edge->file_id || !from || !from->source || !to || to->source)
             return NMF_UNSUPPORTED;
-        nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
-        if (!item)
-            return NMF_OUT_OF_MEMORY;
-        item->kind = NMF_ITEM_CONNECT;
-        item->as.connect.from = selector(arena, from->name, from->child ? "out" : NULL, from->ordinal);
-        item->as.connect.to = selector(arena, to->name, to->child ? "in" : NULL, to->ordinal);
-        if (!item->as.connect.from || !item->as.connect.to)
-            return NMF_OUT_OF_MEMORY;
-        records[i] = (nmf_ast_record_t){.object = word("link"), .item = item};
-        if (named[i]) {
-            status = named_link(arena, names, edge, &records[i]);
-            if (status != NMF_OK)
-                return status;
-        }
+        const nmf_control_endpoint_t source = {from->name, from->child, from->ordinal};
+        const nmf_control_endpoint_t target = {to->name, to->child, to->ordinal};
+        status = nmf_decompile_control_link(arena, names, edge, named[i], source, target, &records[i]);
+        if (status != NMF_OK)
+            return status;
     }
     return NMF_OK;
 }

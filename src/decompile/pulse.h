@@ -2,6 +2,7 @@
 #define NMF_DECOMPILE_PULSE_H
 
 #include "../language/ast.h"
+#include "../model/set.h"
 #include "../regions/anchors.h"
 
 typedef struct nmf_pulse_graph_snapshot nmf_pulse_graph_snapshot_t;
@@ -70,5 +71,20 @@ typedef struct nmf_pulse_snapshot {
 /* Set the name and exact records of an anchored root from the snapshot.
  * Unsupported graphs use the raw export. Other fields stay in the base. */
 nmf_status_t nmf_decompile_pulse(const nmf_pulse_snapshot_t *, nmf_arena_t *, nmf_ast_root_t *);
+
+typedef struct nmf_control_endpoint {
+    nmf_ast_name_t name;
+    bool child;
+    size_t ordinal;
+} nmf_control_endpoint_t;
+
+/* Mark repeated endpoint pairs and edges with saved delays. Empty entries
+ * describe unresolved lanes and have no assertion. */
+nmf_status_t nmf_decompile_name_control_edges(nmf_arena_t *, nmf_anchor_edges_t, bool *named);
+
+/* Assert a saved control edge in a body that also retains raw records. */
+nmf_status_t nmf_decompile_control_link(nmf_arena_t *, nmf_set_t *, const nmf_anchor_edge_t *,
+                                      bool named, nmf_control_endpoint_t source,
+                                      nmf_control_endpoint_t target, nmf_ast_record_t *);
 
 #endif

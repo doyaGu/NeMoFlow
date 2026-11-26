@@ -1,0 +1,432 @@
+#include "raw_topology.h"
+#include "anchor_snapshot.h"
+#include "../../src/decompile/pulse.h"
+#include "../../src/language/literal.h"
+#include "format/nmo_object.h"
+#include "object/builtin/nmo_behaviorio_schemas.h"
+#include "object/nmo_class_ids.h"
+#include "object/nmo_object_enum_defs.h"
+
+typedef struct body {
+    nmf_ast_record_t *items;
+    size_t count, capacity;
+} body_t;
+
+typedef struct scope {
+    const nmo_script_node_t *node;
+    nmf_ast_root_t *root;
+    nmf_ast_item_t *graph;
+    body_t body;
+    nmf_set_t names;
+} scope_t;
+
+typedef struct record_entry {
+    uint32_t file_id;
+    const nmf_ast_record_t *record;
+    const scope_t *port_scope;
+    nmf_ast_name_t port_name;
+    bool moved;
+} record_entry_t;
+
+typedef struct behavior_entry {
+    nmo_object_id_t id;
+    scope_t *parent, *scope;
+    nmf_ast_name_t symbol;
+} behavior_entry_t;
+
+typedef struct topology {
+    const nmo_object_repository_t *repo;
+    const nmo_script_model_t *model;
+    nmf_arena_t *arena;
+    nmf_set_t records, behaviors;
+} topology_t;
+
+static nmf_ast_name_t word(const char *s)
+{
+    return (nmf_ast_name_t){.text = {s, strlen(s)}};
+}
+
+static bool named(const nmf_ast_record_t *record, const char *name)
+{
+    return nmf_text_is(record->object.text, name);
+}
+
+static bool same_record_id(const void *a, const void *b)
+{
+    return ((const record_entry_t *)a)->file_id == ((const record_entry_t *)b)->file_id;
+}
+
+static record_entry_t *record_of(const topology_t *topology, uint32_t file_id)
+{
+    const record_entry_t key = {.file_id = file_id};
+    return (record_entry_t *)nmf_set_find(&topology->records, nmf_hash_u32(file_id), &key);
+}
+
+static bool same_behavior_id(const void *a, const void *b)
+{
+    return ((const behavior_entry_t *)a)->id == ((const behavior_entry_t *)b)->id;
+}
+
+static const behavior_entry_t *behavior_of(const topology_t *topology, nmo_object_id_t id)
+{
+    const behavior_entry_t key = {.id = id};
+    return nmf_set_find(&topology->behaviors, nmf_hash_u32(id), &key);
+}
+
+static const nmo_object_t *object_of(const topology_t *topology, nmo_object_id_t id)
+{
+    return nmo_object_repository_find_by_id(topology->repo, id);
+}
+
+static uint32_t raw_id(const nmf_ast_record_t *record)
+{
+    const nmf_ast_value_t *id = nmf_ast_record_field(record->data, "file_id");
+    return id && id->kind == NMF_VALUE_UNSIGNED ? (uint32_t)id->as.unsigned_integer : 0;
+}
+
+static nmo_status_t index_record(topology_t *topology, uint32_t file_id,
+                                   const nmf_ast_record_t *record, scope_t *scope)
+{
+    if (!file_id)
+        return NMO_OK;
+    record_entry_t *entry = nmf_arena_alloc(topology->records.arena, sizeof(*entry));
+    if (!entry)
+        return NMO_ERR_NOMEM;
+    *entry = (record_entry_t){.file_id = file_id, .record = record, .port_scope = scope,
+                               .port_name = scope ? record->symbol : (nmf_ast_name_t){0}};
+    return nmf_set_add(&topology->records, nmf_hash_u32(file_id), entry) ? NMO_OK : NMO_ERR_NOMEM;
+}
+
+static nmo_status_t reserve_name(scope_t *scope, nmf_text_t symbol)
+{
+    if (!symbol.data)
+        return NMO_OK;
+    nmf_text_t *name = nmf_arena_alloc(scope->names.arena, sizeof(*name));
+    if (!name)
+        return NMO_ERR_NOMEM;
+    *name = symbol;
+    return nmf_set_add(&scope->names, nmf_hash_text(*name), name) ? NMO_OK : NMO_ERR_NOMEM;
+}
+
+static nmo_status_t append(topology_t *topology, scope_t *scope, nmf_ast_record_t record)
+{
+    body_t *body = &scope->body;
+    if (body->count == body->capacity) {
+        if (body->capacity > SIZE_MAX / sizeof(*body->items) / 2)
+            return NMO_ERR_NOMEM;
+        const size_t capacity = body->capacity ? body->capacity * 2 : 8;
+        nmf_ast_record_t *items = nmf_arena_alloc(topology->arena, capacity * sizeof(*items));
+        if (!items)
+            return NMO_ERR_NOMEM;
+        if (body->count)
+            memcpy(items, body->items, body->count * sizeof(*items));
+        body->items = items;
+        body->capacity = capacity;
+    }
+    /* The hash entries must survive growth of the record array. */
+    NMO_RETURN_IF_ERROR(reserve_name(scope, record.symbol.text));
+    body->items[body->count++] = record;
+    return NMO_OK;
+}
+
+static bool available(const scope_t *scope, nmf_text_t name)
+{
+    /* Raw members may still need these generated symbols in this body. */
+    if (!name.size || !nmf_literal_valid_utf8(name) || nmf_text_is(name, "self") ||
+        (name.size >= 2 && !memcmp(name.data, "o_", 2)))
+        return false;
+    return !nmf_set_find(&scope->names, nmf_hash_text(name), &name);
+}
+
+size_t nmf_raw_body_index(const nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        if (named(record, "self"))
+            return i;
+        if (!record->item || record->item->kind != NMF_ITEM_PORT || !record->item->as.port.pulse)
+            break;
+    }
+    return count;
+}
+
+static size_t boundary_count(const nmf_ast_root_t *root)
+{
+    return nmf_raw_body_index(root->as.script.records, root->as.script.record_count);
+}
+
+static nmo_status_t index_root(topology_t *topology, scope_t *scope)
+{
+    const size_t boundary = boundary_count(scope->root);
+    const nmf_ast_record_t *records = scope->root->as.script.records;
+    for (size_t i = 0; i < boundary; ++i) {
+        NMO_RETURN_IF_ERROR(index_record(topology, records[i].file_id, &records[i], scope));
+        NMO_RETURN_IF_ERROR(append(topology, scope, records[i]));
+    }
+    return append(topology, scope, records[boundary]);
+}
+
+static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry, scope_t *parent,
+                                    scope_t *body, record_entry_t *original)
+{
+    nmf_ast_record_t record = *original->record;
+    const char *saved = body->node->name;
+    const nmf_text_t name = {saved, strlen(saved)};
+    if (available(parent, name)) {
+        record.symbol.text = nmf_arena_text(topology->arena, name.data, name.size);
+        if (!record.symbol.text.data)
+            return NMO_ERR_NOMEM;
+    }
+    entry->parent = parent;
+    entry->symbol = record.symbol;
+    if (!(body->node->flags & CKBEHAVIOR_USEFUNCTION) && body->node->depth <= NMF_GRAPH_DEPTH_MAX) {
+        nmf_ast_item_t *graph = nmf_arena_alloc(topology->arena, sizeof(*graph));
+        if (!graph)
+            return NMO_ERR_NOMEM;
+        graph->kind = NMF_ITEM_GRAPH;
+        graph->as.graph.name = record.symbol;
+        body->graph = graph;
+        nmf_ast_record_t self = {.object = word("self"), .symbol = word("self"), .data = record.data};
+        NMO_RETURN_IF_ERROR(append(topology, body, self));
+        record.object = word("graph");
+        record.file_id = original->file_id;
+        record.data = NULL;
+        record.item = graph;
+        entry->scope = body;
+    }
+    NMO_RETURN_IF_ERROR(append(topology, parent, record));
+    original->moved = true;
+    return NMO_OK;
+}
+
+static const nmo_behaviorio_state_t *saved_io(const topology_t *topology, const nmo_script_io_t *io)
+{
+    const nmo_object_t *object = object_of(topology, io->id);
+    const nmo_behaviorio_state_t *saved =
+        object && object->class_id == NMO_CID_BEHAVIORIO ? object->state : NULL;
+    const uint32_t mask = NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT;
+    const uint32_t direction = io->is_output ? NMO_BEHAVIORIO_OLD_OUT : NMO_BEHAVIORIO_OLD_IN;
+    return saved && (saved->old_flags & mask) == direction ? saved : NULL;
+}
+
+static record_entry_t *io_record(const topology_t *topology, nmo_object_id_t id)
+{
+    const nmo_object_t *object = object_of(topology, id);
+    return object ? record_of(topology, object->file_id) : NULL;
+}
+
+static nmo_status_t graph_ports(topology_t *topology, scope_t *scope)
+{
+    const nmo_script_node_t *graph = scope->node;
+    const nmo_script_io_t *ios = nmo_script_model_ios(topology->model, NULL);
+    for (size_t i = 0; i < graph->input_count + graph->output_count; ++i) {
+        const nmo_script_io_t *io = &ios[graph->first_io + i];
+        record_entry_t *entry = io_record(topology, io->id);
+        if (!entry || entry->moved || entry->port_scope || !named(entry->record, "io"))
+            continue;
+        nmf_ast_record_t record = *entry->record;
+        const nmo_behaviorio_state_t *saved = saved_io(topology, io);
+        const uint32_t direction = io->is_output ? NMO_BEHAVIORIO_OLD_OUT : NMO_BEHAVIORIO_OLD_IN;
+        const nmf_text_t name = {io->name, strlen(io->name)};
+        if (saved && saved->has_flags && (saved->old_flags & ~NMO_BEHAVIORIO_OLD_ACTIVE) == direction &&
+            available(scope, name)) {
+            nmf_ast_item_t *port = nmf_arena_alloc(topology->arena, sizeof(*port));
+            if (!port)
+                return NMO_ERR_NOMEM;
+            record.symbol.text = nmf_arena_text(topology->arena, name.data, name.size);
+            if (!record.symbol.text.data)
+                return NMO_ERR_NOMEM;
+            port->kind = NMF_ITEM_PORT;
+            port->as.port.pulse = true;
+            port->as.port.lane = io->is_output ? NMF_PORT_OUT : NMF_PORT_IN;
+            port->as.port.name = record.symbol;
+            record.object = word(io->is_output ? "out" : "in");
+            record.data = NULL;
+            record.item = port;
+            record.file_id = entry->file_id;
+            record.saved_active = (saved->old_flags & NMO_BEHAVIORIO_OLD_ACTIVE) != 0;
+        }
+        NMO_RETURN_IF_ERROR(append(topology, scope, record));
+        entry->moved = true;
+        entry->port_scope = scope;
+        entry->port_name = record.symbol;
+    }
+    return NMO_OK;
+}
+
+static nmf_control_endpoint_t endpoint(const topology_t *topology, const scope_t *scope,
+                                         nmo_object_id_t io_id, bool source)
+{
+    const nmo_script_io_t *io = nmo_script_model_find_io(topology->model, io_id);
+    if (!io || !saved_io(topology, io))
+        return (nmf_control_endpoint_t){0};
+    if (io->node_id == scope->node->id && io->is_output != source) {
+        const record_entry_t *entry = io_record(topology, io_id);
+        if (entry && entry->port_scope == scope)
+            return (nmf_control_endpoint_t){.name = entry->port_name};
+    } else if (io->is_output == source) {
+        const behavior_entry_t *child = behavior_of(topology, io->node_id);
+        if (child && child->parent == scope)
+            return (nmf_control_endpoint_t){.name = child->symbol, .child = true, .ordinal = io->index};
+    }
+    return (nmf_control_endpoint_t){0};
+}
+
+static nmo_status_t graph_links(topology_t *topology, scope_t *scope)
+{
+    const nmo_object_t *graph = object_of(topology, scope->node->id);
+    nmf_arena_t *scratch = scope->names.arena;
+    nmf_anchor_edges_t edges;
+    NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_edges(topology->repo, graph->state, scratch, &edges));
+    bool *named_edges = nmf_arena_alloc(scratch, edges.count * sizeof(*named_edges));
+    if (!named_edges || nmf_decompile_name_control_edges(scratch, edges, named_edges) != NMF_OK)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < edges.count; ++i) {
+        const nmf_anchor_edge_t *edge = &edges.items[i];
+        record_entry_t *entry = record_of(topology, edge->file_id);
+        if (!entry || entry->moved || !named(entry->record, "link"))
+            continue;
+        nmf_ast_record_t record = *entry->record;
+        const nmf_control_endpoint_t from = endpoint(topology, scope, edge->source, true);
+        const nmf_control_endpoint_t to = endpoint(topology, scope, edge->target, false);
+        if (from.name.text.data && to.name.text.data) {
+            nmf_ast_record_t *projected = nmf_arena_alloc(scratch, sizeof(*projected));
+            if (!projected)
+                return NMO_ERR_NOMEM;
+            const nmf_status_t status = nmf_decompile_control_link(topology->arena, &scope->names, edge,
+                                                                  named_edges[i], from, to, projected);
+            if (status != NMF_OK)
+                return NMO_ERR_NOMEM;
+            record = *projected;
+        }
+        NMO_RETURN_IF_ERROR(append(topology, scope, record));
+        entry->moved = true;
+    }
+    return NMO_OK;
+}
+
+static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[], size_t count,
+                              size_t carrier)
+{
+    const nmf_ast_root_t *raw = roots[carrier];
+    const size_t first = boundary_count(raw) + 1;
+    for (size_t i = first; i < raw->as.script.record_count; ++i) {
+        const nmf_ast_record_t *record = &raw->as.script.records[i];
+        if (named(record, "behavior") || named(record, "io") || named(record, "link"))
+            NMO_RETURN_IF_ERROR(index_record(topology, raw_id(record), record, NULL));
+    }
+    size_t node_count = 0;
+    const nmo_script_node_t *nodes = nmo_script_model_nodes(topology->model, &node_count);
+    nmf_arena_t *scratch = topology->records.arena;
+    if (node_count > SIZE_MAX / sizeof(scope_t) || node_count > SIZE_MAX / sizeof(behavior_entry_t))
+        return NMO_ERR_NOMEM;
+    scope_t *scopes = nmf_arena_alloc(scratch, node_count * sizeof(*scopes));
+    behavior_entry_t *entries = nmf_arena_alloc(scratch, node_count * sizeof(*entries));
+    if (!scopes || !entries)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < count; ++i) {
+        nmf_ast_root_t *root = roots[i];
+        const size_t body = boundary_count(root);
+        if (body == root->as.script.record_count)
+            continue;
+        const uint32_t file_id = raw_id(&root->as.script.records[body]);
+        const nmo_object_t *object = nmo_object_repository_find_by_file_id(topology->repo, file_id);
+        const nmo_script_node_t *node = object ? nmo_script_model_find_node(topology->model, object->id) : NULL;
+        if (node && !node->parent_id)
+            scopes[node - nodes].root = root;
+    }
+    scope_t *raw_scope = NULL;
+    bool nested = false;
+    /* Model nodes are listed parent first, then in saved child order. */
+    for (size_t i = 0; i < node_count; ++i) {
+        const nmo_script_node_t *node = &nodes[i];
+        const nmo_object_t *object = object_of(topology, node->id);
+        if (!object || !object->file_id)
+            continue;
+        behavior_entry_t *entry = &entries[i];
+        scope_t *scope = &scopes[i];
+        scope->node = node;
+        scope->names = (nmf_set_t){.arena = scratch, .same = nmf_set_same_text};
+        entry->id = node->id;
+        const behavior_entry_t *parent = behavior_of(topology, node->parent_id);
+        if (scope->root) {
+            NMO_RETURN_IF_ERROR(index_root(topology, scope));
+            entry->scope = scope;
+            if (scope->root == raw) {
+                raw_scope = scope;
+                for (size_t j = first; j < raw->as.script.record_count; ++j)
+                    if (!raw->as.script.records[j].data)
+                        NMO_RETURN_IF_ERROR(reserve_name(scope, raw->as.script.records[j].symbol.text));
+            }
+        } else if (parent && parent->scope) {
+            record_entry_t *original = record_of(topology, object->file_id);
+            if (!original || original->moved || !named(original->record, "behavior"))
+                continue;
+            NMO_RETURN_IF_ERROR(child_behavior(topology, entry, parent->scope, scope, original));
+            nested |= scope->graph != NULL;
+        } else
+            continue;
+        if (!nmf_set_add(&topology->behaviors, nmf_hash_u32(entry->id), entry))
+            return NMO_ERR_NOMEM;
+        if (entry->scope)
+            NMO_RETURN_IF_ERROR(graph_ports(topology, scope));
+    }
+    if (!nested || !raw_scope)
+        return NMO_OK;
+    for (size_t i = 0; i < node_count; ++i)
+        if (entries[i].scope)
+            NMO_RETURN_IF_ERROR(graph_links(topology, &scopes[i]));
+    for (size_t i = first; i < raw->as.script.record_count; ++i) {
+        const nmf_ast_record_t *record = &raw->as.script.records[i];
+        const record_entry_t *entry = record_of(topology, raw_id(record));
+        if (!entry || !entry->moved)
+            NMO_RETURN_IF_ERROR(append(topology, raw_scope, *record));
+    }
+    for (size_t i = 0; i < node_count; ++i) {
+        scope_t *scope = &scopes[i];
+        if (scope->root) {
+            const char *saved = scope->node->name;
+            nmf_text_t name = {saved, strlen(saved)};
+            if (name.size && nmf_literal_valid_utf8(name)) {
+                scope->root->name.text = nmf_arena_text(topology->arena, name.data, name.size);
+                if (!scope->root->name.text.data)
+                    return NMO_ERR_NOMEM;
+            }
+            scope->root->as.script.records = scope->body.items;
+            scope->root->as.script.record_count = scope->body.count;
+        } else if (scope->graph) {
+            scope->graph->as.graph.records = scope->body.items;
+            scope->graph->as.graph.record_count = scope->body.count;
+        }
+    }
+    return NMO_OK;
+}
+
+nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, const nmo_object_repository_t *repo,
+                                     nmf_ast_root_t *const roots[], size_t count, size_t carrier,
+                                     nmf_arena_t *arena)
+{
+    nmf_arena_t scratch = {0};
+    topology_t topology = {.repo = repo, .model = model, .arena = arena,
+                           .records = {.arena = &scratch, .same = same_record_id},
+                           .behaviors = {.arena = &scratch, .same = same_behavior_id}};
+    const nmo_status_t status = arrange(&topology, roots, count, carrier);
+    nmf_arena_release(&scratch);
+    return status;
+}
+
+bool nmf_libnmo_source_has_raw_topology(const nmf_ast_t *source)
+{
+    for (size_t i = 0; i < source->root_count; ++i) {
+        const nmf_ast_root_t *root = source->roots[i];
+        if (root->kind != NMF_ROOT_EXACT_SCRIPT || boundary_count(root) == root->as.script.record_count)
+            continue;
+        for (size_t j = 0; j < root->as.script.record_count; ++j) {
+            const nmf_ast_record_t *record = &root->as.script.records[j];
+            if (record->file_id && !record->raw_name && record->item &&
+                record->item->kind == NMF_ITEM_GRAPH)
+                return true;
+        }
+    }
+    return false;
+}

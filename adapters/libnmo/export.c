@@ -2,6 +2,7 @@
 #include "instances.h"
 #include "object_snapshot.h"
 #include "pulse_snapshot.h"
+#include "raw_topology.h"
 #include "../../src/build/literal.h"
 #include "../../src/language/literal.h"
 #include "../../src/model/ascii.h"
@@ -567,8 +568,12 @@ static bool same_raw_id(const void *a, const void *b)
 static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_record_t *records, size_t count)
 {
     for (size_t i = 0; i < count; ++i) {
-        const nmf_ast_item_t *item = records[i].item;
+        const nmf_ast_record_t *record = &records[i];
+        const nmf_ast_item_t *item = record->item;
         if (!item || item->kind != NMF_ITEM_GRAPH)
+            continue;
+        /* A bare graph ID belongs to the separate control projection. */
+        if (record->file_id && !record->raw_name)
             continue;
         const nmf_ast_record_t *body = item->as.graph.records;
         const size_t length = item->as.graph.record_count;
@@ -1046,23 +1051,9 @@ static bool close_projections(exact_export_t *export, const nmf_set_t *members)
     return true;
 }
 
-/* The raw body can follow ordinary anchored pulse declarations. */
-static size_t raw_body(const nmf_ast_record_t *records, size_t count)
-{
-    for (size_t i = 0; i < count; ++i) {
-        const nmf_ast_record_t *record = &records[i];
-        if (names(record->object, "self"))
-            return i;
-        if (!record->item || record->item->kind != NMF_ITEM_PORT ||
-            !record->item->as.port.pulse)
-            break;
-    }
-    return count;
-}
-
 static size_t raw_script_body(const nmf_ast_root_t *root)
 {
-    return raw_body(root->as.script.records, root->as.script.record_count);
+    return nmf_raw_body_index(root->as.script.records, root->as.script.record_count);
 }
 
 static uint32_t raw_port_id(const nmf_ast_record_t *record)
@@ -1600,6 +1591,12 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         status = project_raw_boundaries(&b, roots, root_count, raw_root, input, first_script, &projection_arena);
         if (status != NMO_OK)
             goto fail;
+        if (!input || nmf_libnmo_source_has_raw_topology(input)) {
+            status = nmf_libnmo_raw_topology(model, repo, ast->roots + first_script, root_count,
+                                            raw_root, &tree);
+            if (status != NMO_OK)
+                goto fail;
+        }
     }
     free(written);
     nmf_arena_release(&projection_arena);
@@ -1954,7 +1951,7 @@ static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t coun
                                      const nmf_instances_t *instances, nmf_buffer_t *path,
                                      nmf_report_t *report)
 {
-    const bool raw = raw_body(records, count) < count;
+    const bool raw = nmf_raw_body_index(records, count) < count;
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
         const size_t mark = path->size;

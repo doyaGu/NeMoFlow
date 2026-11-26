@@ -5,6 +5,7 @@
 #include "format/nmo_object.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
+#include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
@@ -56,6 +57,28 @@ static int activate_port(nmo_object_repository_t *repo, nmo_object_id_t graph, b
     return EXIT_SUCCESS;
 }
 
+static int save_topology(nmo_object_repository_t *repo, nmo_object_id_t ready)
+{
+    const nmo_object_t *child = nmo_object_repository_find_by_name(repo, "Saved flow");
+    const nmo_object_t *root = nmo_object_repository_find_by_id(repo, ready);
+    CHECK(child && child->state && root && root->state);
+    const nmo_behavior_state_t *graph = child->state, *parent = root->state;
+    CHECK(graph->sub_behavior_links.count == 4);
+    nmo_behaviorlink_state_t *edges[4];
+    for (size_t i = 0; i < sizeof(edges) / sizeof(*edges); ++i) {
+        const nmo_object_id_t id = nmo_behavior_ref_array_get_id(&graph->sub_behavior_links, i);
+        const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIORLINK && object->state);
+        edges[i] = object->state;
+    }
+    edges[2]->out_io = edges[0]->out_io;
+    edges[2]->initial_activation_delay = 7;
+    edges[2]->activation_delay = 2;
+    /* A saved link outside the local scope still has its exact raw record. */
+    edges[3]->out_io = nmo_ref_from_id(nmo_behavior_ref_array_get_id(&parent->outputs, 0));
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -65,13 +88,17 @@ int main(int argc, char **argv)
     const bool opaque = active_opaque || !strcmp(argv[3], "opaque");
     const bool cross = !strcmp(argv[3], "cross");
     const bool orphan = !strcmp(argv[3], "orphan");
-    CHECK(mixed || opaque || active || cross || orphan || !strcmp(argv[3], "compact"));
+    const bool topology = !strcmp(argv[3], "topology");
+    CHECK(mixed || opaque || active || cross || orphan || topology || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
     CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
+    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_t *object = topology ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
+    const nmo_object_id_t ready = object ? object->id : 0;
 
     nmo_script_edit_tx_t *tx = NULL;
     CHECK(nmo_script_edit_begin(workspace, "add test roots", &tx) == NMO_OK);
@@ -80,6 +107,8 @@ int main(int argc, char **argv)
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
     if (mixed || opaque)
         CHECK(add_setting(tx, second, opaque) == NMO_OK);
+    if (topology)
+        CHECK(ready && add_setting(tx, ready, true) == NMO_OK);
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
         CHECK(add_setting(tx, third, true) == NMO_OK);
@@ -95,11 +124,12 @@ int main(int argc, char **argv)
                                                integer, &parameter) == NMO_OK);
     CHECK(nmo_script_edit_commit(tx) == NMO_OK);
 
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     if (active)
         CHECK(activate_port(repo, second, true) == EXIT_SUCCESS);
     if (active_opaque)
         CHECK(activate_port(repo, third, false) == EXIT_SUCCESS);
+    if (topology)
+        CHECK(save_topology(repo, ready) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

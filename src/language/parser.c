@@ -1862,8 +1862,8 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
             fail_found(p, "Expected an interface slot, local, node or graph after the raw_name assertion but found %s");
             return false;
         }
-    } else if (!(port && pulse) && !at_word(p, "link")) {
-        fail_found(p, "Expected a pulse port or named link after the file_id anchor but found %s");
+    } else if (!(port && pulse) && !at_word(p, "graph") && !at_word(p, "link")) {
+        fail_found(p, "Expected a pulse port, graph or named link after the file_id anchor but found %s");
         return false;
     }
     record->file_id = (uint32_t)file_id;
@@ -1962,7 +1962,8 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
             return false;
         }
         bool self = at_word(p, "self");
-        bool known = self || at_word(p, "behavior") || at_word(p, "io") ||
+        bool behavior = at_word(p, "behavior");
+        bool known = self || behavior || at_word(p, "io") ||
                      at_word(p, "parameter") || at_word(p, "operation") || at_word(p, "link");
         if (!known) {
             fail_found(p, "Expected self, behavior, io, parameter, operation or link but found %s");
@@ -1971,7 +1972,7 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
         record.object = word_name(p);
         if (self)
             record.symbol = record.object;
-        else if (!identifier(p, &record.symbol))
+        else if (!(behavior ? structural_name(p, &record.symbol) : identifier(p, &record.symbol)))
             return false;
         if (!need(p, '='))
             return false;

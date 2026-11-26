@@ -22,6 +22,26 @@ script Ready on none {
 file(WRITE "${SCRATCH}/first.nmf" "${simple}")
 run_cli(0 "" compile --new "${SCRATCH}/first.nmf" -o "${SCRATCH}/first.nms")
 
+file(WRITE "${SCRATCH}/topology-input.nmf" [=[
+script Ready on none {
+    in Start;
+    out Done;
+    graph "Saved flow" {
+        in Request;
+        out Reply;
+        out Spare;
+        node "Native step": Nop;
+        link Request -> "Native step".in[0];
+        link "Native step".out[0] -> Reply;
+        link Request -> Spare;
+        link "Native step".out[0] -> Spare;
+    }
+    link Start -> "Saved flow".in[0];
+    link "Saved flow".out[0] -> Done;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/topology-input.nmf" -o "${SCRATCH}/topology-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -30,11 +50,15 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
-    execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${SCRATCH}/first.nms" "${mode}" "${base}"
+    set(seed "${SCRATCH}/first.nms")
+    if(mode STREQUAL topology)
+        set(seed "${SCRATCH}/topology-input.nms")
+    endif()
+    execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
         RESULT_VARIABLE result ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "Could not make the ${mode} fixture: ${result}\n${error}")
@@ -42,7 +66,18 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque)
     run_cli(0 "" decompile "${base}" -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL cross)
+    if(mode STREQUAL topology)
+        expect_count("script Ready on none" 1)
+        expect_count("@\\[file_id: [0-9]+\\] graph \"Saved flow\"" 1)
+        expect_count("raw behavior \"Native step\"" 1)
+        expect_count("        @\\[file_id: [0-9]+\\] in Request" 1)
+        expect_count("link Start -> \"Saved flow\".in\\[0\\]" 1)
+        expect_count("link \"Native step\".out\\[0\\] -> Reply" 1)
+        expect_count("link edge_[0-9]+ = Request -> \"Native step\".in\\[0\\]" 2)
+        expect_count("current_delay: 2, initial_delay: 7" 1)
+        expect_count("        raw link o_" 1)
+        expect_count("raw parameter " 1)
+    elseif(mode STREQUAL cross)
         expect_count("raw self" 2)
         expect_count("script Independent on none" 1)
         expect_count("script Ready on none" 0)
@@ -127,5 +162,27 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque)
         if(NOT after STREQUAL sha)
             message(FATAL_ERROR "A rejected saved_active assertion overwrote the result")
         endif()
+    endif()
+    if(mode STREQUAL topology)
+        foreach(assertion IN ITEMS delay endpoint)
+            if(assertion STREQUAL delay)
+                string(REPLACE "current_delay: 2, initial_delay: 7" "current_delay: 2, initial_delay: 6"
+                    changed "${actual}")
+            else()
+                string(REPLACE "link \"Native step\".out[0] -> Reply" "link \"Native step\".out[0] -> Spare"
+                    changed "${actual}")
+            endif()
+            if(changed STREQUAL actual)
+                message(FATAL_ERROR "Did not exercise the nested ${assertion} assertion")
+            endif()
+            set(edited "${SCRATCH}/topology.${assertion}.nmf")
+            file(WRITE "${edited}" "${changed}")
+            run_cli(2 "E_FLOW_PRECONDITION" check "${edited}" "${base}")
+            run_cli(2 "E_FLOW_PRECONDITION" compile "${edited}" "${base}" -o "${rebuilt}")
+            file(SHA256 "${rebuilt}" after)
+            if(NOT after STREQUAL sha)
+                message(FATAL_ERROR "A rejected nested ${assertion} overwrote the result")
+            endif()
+        endforeach()
     endif()
 endforeach()

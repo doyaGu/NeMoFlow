@@ -11,6 +11,7 @@ add_library(nmf_libnmo STATIC
     object_snapshot.c
     scene_overlay.c
     pulse_snapshot.c
+    raw_topology.c
     instances.c
     operations.c
     oracle.c
