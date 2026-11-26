@@ -10,12 +10,20 @@ typedef struct nmf_scene_member_snapshot {
     const nmo_chunk_t *initial_condition, *reserved;
 } nmf_scene_member_snapshot_t;
 
+typedef struct nmf_object_ref_snapshot {
+    nmo_ref_state_t state;
+    uint32_t id; /* File ID when resolved, original saved ID otherwise. */
+} nmf_object_ref_snapshot_t;
+
+enum { NMF_MATERIAL_TEXTURE_SLOTS = 4 };
+
 typedef struct nmf_object_snapshot {
     uint32_t file_id;
     const char *type;
     nmf_text_t name;
     const nmf_scene_member_snapshot_t *members;
     size_t member_count;
+    const nmf_object_ref_snapshot_t *textures; /* Material slots, including empty ones. */
 } nmf_object_snapshot_t;
 
 typedef struct nmf_object_snapshots {
@@ -23,9 +31,12 @@ typedef struct nmf_object_snapshots {
     size_t count;
 } nmf_object_snapshots_t;
 
-/* Copy names, file identities, and Scene Descriptors in their saved order.
- * Scenes with unresolved members remain in the base. */
-nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *, nmf_arena_t *,
+bool nmf_object_snapshot_is_resource(nmf_text_t type);
+
+/* Copy object identities and ordered relationships. Unsupported relationships
+ * of a skipped object are retained in the base. */
+nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *, bool include_resources,
+                                        nmf_arena_t *,
                                         nmo_arena_t *chunks, nmf_object_snapshots_t *);
 
 #endif

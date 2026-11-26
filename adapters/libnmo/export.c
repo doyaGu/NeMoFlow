@@ -1048,6 +1048,22 @@ static bool raw_script(const nmf_ast_root_t *root)
            names(root->as.script.records[0].object, "self");
 }
 
+static nmf_ast_value_t *saved_object_ref(records_t *b, nmf_object_ref_snapshot_t ref)
+{
+    switch (ref.state) {
+    case NMO_REF_NONE:
+        return make(b, NMF_VALUE_NONE);
+    case NMO_REF_RESOLVED:
+        return number(b, ref.id);
+    default: {
+        record_t raw = record(b);
+        put(b, &raw, "raw_id", number(b, ref.id));
+        put(b, &raw, "state", number(b, ref.state));
+        return raw.value;
+    }
+    }
+}
+
 static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *objects,
                                 nmf_ast_t *ast, const char *sha, nmf_report_t *report)
 {
@@ -1090,6 +1106,14 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
                 members->as.array.items[j] = scene_desc.value;
             }
             put(b, &fields, "members", members);
+        }
+        if (object->textures) {
+            nmf_ast_value_t *slots = list(b, NMF_MATERIAL_TEXTURE_SLOTS);
+            if (!slots)
+                return NMO_ERR_NOMEM;
+            for (size_t j = 0; j < NMF_MATERIAL_TEXTURE_SLOTS; ++j)
+                slots->as.array.items[j] = saved_object_ref(b, object->textures[j]);
+            put(b, &fields, "textures", slots);
         }
         root->as.object.fields = fields.value;
         if (b->failed)
@@ -1138,10 +1162,6 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         status = NMO_ERR_NOMEM;
         goto fail;
     }
-    if (!root_count) {
-        status = NMO_ERR_NOT_SUPPORTED;
-        goto fail;
-    }
     status = nmf_file_remap(document, map_arena, &remap);
     if (status != NMO_OK)
         goto fail;
@@ -1150,11 +1170,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                             .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
-    /* Earlier exact sources assert only the scripts. Retain that form on replay. */
-    bool export_objects = !input;
+    /* Replay the projection used by older script-only and scene sources. */
+    bool export_objects = !input, export_resources = !input;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
-        export_objects |= root->kind == NMF_ROOT_EXACT_OBJECT;
+        if (root->kind == NMF_ROOT_EXACT_OBJECT) {
+            export_objects = true;
+            export_resources |= nmf_object_snapshot_is_resource(root->as.object.type.name.text);
+        }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = legacy_raw_bodies(&exact, root->as.script.records,
@@ -1173,9 +1196,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     size_t operation_count = instances ? instances->operation_count : 0;
     nmf_object_snapshots_t objects = {0};
     if (export_objects) {
-        status = nmf_libnmo_object_snapshots(repo, &projection_arena, map_arena, &objects);
+        status = nmf_libnmo_object_snapshots(repo, export_resources, &projection_arena, map_arena, &objects);
         if (status != NMO_OK)
             goto fail;
+    }
+    /* Without a script there is nowhere to assert orphan behavior records. */
+    if (!root_count && (!objects.count || relevant)) {
+        status = NMO_ERR_NOT_SUPPORTED;
+        goto fail;
     }
     /* At most an import for each block and four for each operation. */
     ast->roots = nmf_arena_alloc(&tree, (objects.count + root_count + instance_count + 4 * operation_count) *

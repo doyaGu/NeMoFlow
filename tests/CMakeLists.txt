@@ -345,6 +345,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-scene-overlay"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_scene_overlay.cmake")
+    add_executable(make_nmf_material_textures material_texture_fixture.c)
+    target_link_libraries(make_nmf_material_textures PRIVATE nmo::edit)
+    target_compile_features(make_nmf_material_textures PRIVATE c_std_17)
+    add_test(NAME nmf_file_material_textures
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_material_textures>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-material-textures"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_material_textures.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
