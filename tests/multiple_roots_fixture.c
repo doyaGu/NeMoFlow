@@ -361,6 +361,23 @@ static int save_identity_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static int give_locals_conflicting_names(nmo_object_repository_t *repo)
+{
+    const nmo_object_t *toggle = nmo_object_repository_find_by_name(repo, "Toggle");
+    const nmo_object_t *value = nmo_object_repository_find_by_name(repo, "Value");
+    CHECK(toggle && toggle->file_id && value);
+    CHECK(nmo_object_repository_rename(repo, toggle->id, "Count") == NMO_OK);
+    const int length = snprintf(NULL, 0, "Count_%u", toggle->file_id);
+    CHECK(length > 0);
+    char *existing = malloc((size_t)length + 1);
+    CHECK(existing);
+    snprintf(existing, (size_t)length + 1, "Count_%u", toggle->file_id);
+    const nmo_status_t status = nmo_object_repository_rename(repo, value->id, existing);
+    free(existing);
+    CHECK(status == NMO_OK);
+    return EXIT_SUCCESS;
+}
+
 static int save_test_nodes(nmo_object_repository_t *repo)
 {
     const char *const names[] = {"Compare", "Classify", "Wrong operands", "Wrong operator", "Wrong ports"};
@@ -510,7 +527,8 @@ int main(int argc, char **argv)
     const bool activation = !strcmp(argv[3], "activation");
     const bool execution = !strcmp(argv[3], "execute");
     const bool iterator = !strcmp(argv[3], "iterator");
-    const bool identity = !strcmp(argv[3], "identity");
+    const bool identity_alias = !strcmp(argv[3], "identity-alias");
+    const bool identity = identity_alias || !strcmp(argv[3], "identity");
     const bool test_block = !strcmp(argv[3], "test-block");
     const bool sequencer = !strcmp(argv[3], "sequencer");
     const bool selector = !strcmp(argv[3], "selector");
@@ -604,6 +622,8 @@ int main(int argc, char **argv)
         CHECK(save_iterator_nodes(repo) == EXIT_SUCCESS);
     if (identity)
         CHECK(save_identity_nodes(repo) == EXIT_SUCCESS);
+    if (identity_alias)
+        CHECK(give_locals_conflicting_names(repo) == EXIT_SUCCESS);
     if (test_block)
         CHECK(save_test_nodes(repo) == EXIT_SUCCESS);
     if (sequencer)
