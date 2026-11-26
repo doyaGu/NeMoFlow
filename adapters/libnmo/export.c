@@ -1145,6 +1145,11 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
             put(b, &fields, "parent", saved_object_ref(b, object->parent));
         if (object->world_matrix)
             transform_fields(b, &fields, object->world_matrix);
+        if (object->meshes) {
+            const nmf_mesh_binding_snapshot_t *binding = object->meshes;
+            put(b, &fields, "current_mesh", saved_object_ref(b, binding->current));
+            put(b, &fields, "meshes", saved_object_refs(b, binding->slots, binding->count));
+        }
         if (object->members) {
             nmf_ast_value_t *members = list(b, object->member_count);
             if (!members)
@@ -1238,6 +1243,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             if (nmf_ast_record_field(fields, "world_position") || nmf_ast_record_field(fields, "world_matrix") ||
                 nmf_ast_record_field(fields, "world_matrix_bits"))
                 entity_fields |= NMF_OBJECT_ENTITY_TRANSFORMS;
+            if (nmf_ast_record_field(fields, "current_mesh") || nmf_ast_record_field(fields, "meshes"))
+                entity_fields |= NMF_OBJECT_MESHES;
             projection |= nmf_object_snapshot_projection(root->as.object.type.name.text, entity_fields);
         }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)

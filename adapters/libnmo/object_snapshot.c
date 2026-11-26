@@ -12,7 +12,7 @@
 #include <string.h>
 
 static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level",
-                  entity_type[] = "Entity3D";
+                  entity_type[] = "Entity3D", mesh_type[] = "Mesh";
 
 unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields)
 {
@@ -20,6 +20,8 @@ unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned entity_fields)
         return NMF_OBJECT_SCENES | NMF_OBJECT_LEVELS;
     if (nmf_text_is(type, texture_type) || nmf_text_is(type, material_type))
         return NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES;
+    if (nmf_text_is(type, mesh_type))
+        return NMF_OBJECT_SCENES | NMF_OBJECT_MESHES;
     if (nmf_text_is(type, entity_type))
         return NMF_OBJECT_SCENES | entity_fields;
     return NMF_OBJECT_SCENES;
@@ -40,6 +42,8 @@ static const char *object_type(const nmo_object_t *object, unsigned projection)
         return projection & NMF_OBJECT_RESOURCES ? material_type : NULL;
     case NMO_CID_LEVEL:
         return projection & NMF_OBJECT_LEVELS ? level_type : NULL;
+    case NMO_CID_MESH:
+        return projection & NMF_OBJECT_MESHES ? mesh_type : NULL;
     default:
         return NULL;
     }
@@ -90,6 +94,27 @@ static bool saved_ref(const nmo_object_repository_t *repo, const nmo_ref_t *ref,
     return true;
 }
 
+static nmo_status_t saved_refs(const nmo_object_repository_t *repo, const nmo_ref_t *refs,
+                                size_t count, nmf_arena_t *arena,
+                                const nmf_object_ref_snapshot_t **out)
+{
+    if (!count) {
+        *out = NULL;
+        return NMO_OK;
+    }
+    if (!refs)
+        return NMO_ERR_NOT_SUPPORTED;
+    nmf_object_ref_snapshot_t *items = count <= SIZE_MAX / sizeof(*items)
+        ? nmf_arena_alloc(arena, count * sizeof(*items)) : NULL;
+    if (!items)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < count; ++i)
+        if (!saved_ref(repo, &refs[i], &items[i]))
+            return NMO_ERR_NOT_SUPPORTED;
+    *out = items;
+    return NMO_OK;
+}
+
 static nmo_status_t entity_parent(const nmo_object_repository_t *repo, const nmo_3dentity_state_t *entity,
                                     nmf_object_snapshot_t *out)
 {
@@ -132,37 +157,37 @@ static nmo_status_t material_textures(const nmo_object_repository_t *repo,
     _Static_assert(sizeof(material->textures) / sizeof(*material->textures) ==
                        NMF_MATERIAL_TEXTURE_SLOTS,
                    "Material texture slot count");
-    nmf_object_ref_snapshot_t *textures = nmf_arena_alloc(arena,
-        NMF_MATERIAL_TEXTURE_SLOTS * sizeof(*textures));
-    if (!textures)
+    return saved_refs(repo, material->textures, NMF_MATERIAL_TEXTURE_SLOTS, arena, &out->textures);
+}
+
+static nmo_status_t entity_meshes(const nmo_object_repository_t *repo, const nmo_3dentity_state_t *entity,
+                                  nmf_arena_t *arena, nmf_object_snapshot_t *out)
+{
+    if (!entity->has_mesh_chunk && entity->current_mesh.state == NMO_REF_NONE && !entity->mesh_count)
+        return NMO_OK;
+    nmf_mesh_binding_snapshot_t *binding = nmf_arena_alloc(arena, sizeof(*binding));
+    if (!binding)
         return NMO_ERR_NOMEM;
-    for (size_t i = 0; i < NMF_MATERIAL_TEXTURE_SLOTS; ++i)
-        if (!saved_ref(repo, &material->textures[i], &textures[i]))
-            return NMO_ERR_NOT_SUPPORTED;
-    out->textures = textures;
+    if (!saved_ref(repo, &entity->current_mesh, &binding->current))
+        return NMO_ERR_NOT_SUPPORTED;
+    binding->count = entity->mesh_count;
+    NMO_RETURN_IF_ERROR(saved_refs(repo, entity->mesh_ids, binding->count, arena, &binding->slots));
+    out->meshes = binding;
     return NMO_OK;
 }
 
 static nmo_status_t level_scenes(const nmo_object_repository_t *repo, const nmo_level_state_t *level,
                                   nmf_arena_t *arena, nmf_object_snapshot_t *out)
 {
-    const nmo_ref_t *scenes = level->scene_ids.data;
-    size_t count = level->scene_ids.count;
-    if (count && !scenes)
-        return NMO_ERR_NOT_SUPPORTED;
     nmf_level_snapshot_t *snapshot = nmf_arena_alloc(arena, sizeof(*snapshot));
-    nmf_object_ref_snapshot_t *refs = count <= SIZE_MAX / sizeof(*refs)
-        ? nmf_arena_alloc(arena, count * sizeof(*refs)) : NULL;
-    if (!snapshot || !refs)
+    if (!snapshot)
         return NMO_ERR_NOMEM;
     if (!saved_ref(repo, &level->level_scene, &snapshot->default_scene) ||
         !saved_ref(repo, &level->current_scene, &snapshot->current_scene))
         return NMO_ERR_NOT_SUPPORTED;
-    for (size_t i = 0; i < count; ++i)
-        if (!saved_ref(repo, &scenes[i], &refs[i]))
-            return NMO_ERR_NOT_SUPPORTED;
-    snapshot->scenes = refs;
-    snapshot->scene_count = count;
+    snapshot->scene_count = level->scene_ids.count;
+    NMO_RETURN_IF_ERROR(saved_refs(repo, level->scene_ids.data, snapshot->scene_count,
+                                  arena, &snapshot->scenes));
     snapshot->has_embedded_scene = level->level_scene_chunk != NULL;
     out->level = snapshot;
     return NMO_OK;
@@ -201,6 +226,8 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
                 status = entity_parent(repo, object->state, &snapshot);
             if (status == NMO_OK && (projection & NMF_OBJECT_ENTITY_TRANSFORMS))
                 status = entity_transform(object->state, arena, &snapshot);
+            if (status == NMO_OK && (projection & NMF_OBJECT_MESHES))
+                status = entity_meshes(repo, object->state, arena, &snapshot);
         }
         if (status == NMO_ERR_NOT_SUPPORTED)
             continue;
