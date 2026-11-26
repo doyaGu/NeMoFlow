@@ -46,6 +46,7 @@ enum {
     NMF_NATIVE_PARAMETER_SELECTOR = 1 << 11,
     NMF_NATIVE_TEXT_DISPLAY = 1 << 12,
     NMF_NATIVE_REMOVE_ROW_IF = 1 << 13,
+    NMF_NATIVE_ROW_SEARCH = 1 << 14,
 };
 
 /* An anchored native node asserts a saved prototype and its interface. */

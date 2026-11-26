@@ -431,7 +431,8 @@ static unsigned native_projection_in(const nmf_ast_record_t *records, size_t cou
                                                  NMF_NATIVE_WAIT_MESSAGE | NMF_NATIVE_TEST |
                                                  NMF_NATIVE_EXECUTE_SCRIPT | NMF_NATIVE_ITERATOR |
                                                  NMF_NATIVE_SEQUENCER | NMF_NATIVE_PARAMETER_SELECTOR |
-                                                 NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF);
+                                                 NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF |
+                                                 NMF_NATIVE_ROW_SEARCH);
             if (record->operation)
                 projection |= NMF_NATIVE_OP;
             if (record->cell_type)
@@ -450,7 +451,8 @@ static unsigned native_projection(const nmf_ast_t *source, const nmf_instances_t
         return NMF_NATIVE_PROJECT | NMF_NATIVE_OP | NMF_NATIVE_CELL | NMF_NATIVE_OWNER_TARGET |
                NMF_NATIVE_ACTIVATE_SCRIPT | NMF_NATIVE_IDENTITY | NMF_NATIVE_WAIT_MESSAGE |
                NMF_NATIVE_TEST | NMF_NATIVE_EXECUTE_SCRIPT | NMF_NATIVE_ITERATOR | NMF_NATIVE_SEQUENCER |
-               NMF_NATIVE_PARAMETER_SELECTOR | NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF;
+               NMF_NATIVE_PARAMETER_SELECTOR | NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF |
+               NMF_NATIVE_ROW_SEARCH;
     unsigned projection = 0;
     for (size_t i = first_script; i < source->root_count; ++i) {
         const nmf_ast_root_t *root = source->roots[i];

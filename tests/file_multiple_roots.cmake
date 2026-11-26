@@ -527,7 +527,8 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/text-display-input.nmf" -o "${SCRATCH}/text-display-input.nms")
 
-set(remove_row_seed [=[
+function(make_row_condition_seed mode plain typed key_type key_value result)
+    set(seed [=[
 import types as T;
 script Ready on none {
     in Start;
@@ -538,42 +539,58 @@ script Ready on none {
     local FlagColumn: int = 1;
     local CompareOp: T."Comparison Operator" = 1;
     local IndexKey: int = 3;
-    local FlagKey: bool = true;
-    local Count: int = 0;
 ]=])
-foreach(name IN ITEMS Remove "Remove by flag" "Wrong key" "Wrong array" "Wrong port")
-    set(type int)
-    set(column IndexColumn)
-    set(key IndexKey)
-    if(name STREQUAL "Remove by flag")
-        set(type bool)
-        set(column FlagColumn)
-        set(key FlagKey)
+    string(APPEND seed "    local FlagKey: ${key_type} = ${key_value};\n    local Count: int = 0;\n")
+    set(first_slot "")
+    set(first_link "")
+    set(op_index 1)
+    set(key_index 2)
+    if(mode STREQUAL row-search)
+        string(APPEND seed "    local FirstRow: int = 2;\n")
+        set(first_slot "        pin \"First Search Row\": int;\n")
+        set(op_index 2)
+        set(key_index 3)
     endif()
-    string(APPEND remove_row_seed
-        "    graph \"${name}\" {\n"
-        "        in In;\n"
-        "        out Found;\n"
-        "        out \"Not Found\";\n"
-        "        pin Column: int;\n"
-        "        pin Operation: T.\"Comparison Operator\";\n"
-        "        pin \"Reference Value\": ${type};\n"
-        "        pout \"Number Removed\": int;\n"
-        "    }\n"
-        "    link ${column} -> \"${name}\".pin[0];\n"
-        "    link CompareOp -> \"${name}\".pin[1];\n"
-        "    link ${key} -> \"${name}\".pin[2];\n")
-endforeach()
-string(APPEND remove_row_seed [=[
-    link Start -> Remove.in[0];
-    link Remove.out[0] -> Removed;
-    link Remove.out[1] -> "Remove by flag".in[0];
-    link "Remove by flag".out[1] -> NoMatch;
-    link Remove.pout[0] -> Count;
-}
-]=])
-file(WRITE "${SCRATCH}/remove-row-input.nmf" "${remove_row_seed}")
-run_cli(0 "" compile --new "${SCRATCH}/remove-row-input.nmf" -o "${SCRATCH}/remove-row-input.nms")
+    foreach(name IN ITEMS "${plain}" "${typed}" "Wrong key" "Wrong array" "Wrong port")
+        set(type int)
+        set(column IndexColumn)
+        set(key IndexKey)
+        if(name STREQUAL typed)
+            set(type "${key_type}")
+            set(column FlagColumn)
+            set(key FlagKey)
+        endif()
+        if(mode STREQUAL row-search)
+            set(first_link "    link FirstRow -> \"${name}\".pin[1];\n")
+        endif()
+        string(APPEND seed
+            "    graph \"${name}\" {\n"
+            "        in In;\n"
+            "        out Found;\n"
+            "        out \"Not Found\";\n"
+            "        pin Column: int;\n"
+            "${first_slot}"
+            "        pin Operation: T.\"Comparison Operator\";\n"
+            "        pin \"Reference Value\": ${type};\n"
+            "        pout \"${result}\": int;\n"
+            "    }\n"
+            "    link ${column} -> \"${name}\".pin[0];\n"
+            "${first_link}"
+            "    link CompareOp -> \"${name}\".pin[${op_index}];\n"
+            "    link ${key} -> \"${name}\".pin[${key_index}];\n")
+    endforeach()
+    string(APPEND seed
+        "    link Start -> ${plain}.in[0];\n"
+        "    link ${plain}.out[0] -> Removed;\n"
+        "    link ${plain}.out[1] -> \"${typed}\".in[0];\n"
+        "    link \"${typed}\".out[1] -> NoMatch;\n"
+        "    link ${plain}.pout[0] -> Count;\n}\n")
+    file(WRITE "${SCRATCH}/${mode}-input.nmf" "${seed}")
+    run_cli(0 "" compile --new "${SCRATCH}/${mode}-input.nmf" -o "${SCRATCH}/${mode}-input.nms")
+endfunction()
+
+make_row_condition_seed(remove-row Remove "Remove by flag" bool true "Number Removed")
+make_row_condition_seed(row-search Search "Search by key" "T.\"Keyboard Key\"" "bytes\"1e000000\"" "First Row Found")
 
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
@@ -584,19 +601,19 @@ function(expect_count pattern count)
 endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
-                      activation execute iterator identity test-block sequencer selector text-display remove-row)
+                      activation execute iterator identity test-block sequencer selector text-display remove-row row-search)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row|row-search)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row|row-search)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row|row-search)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -620,20 +637,33 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL remove-row)
-        expect_count("@\\[file_id: [0-9]+\\] node (Remove|\"Remove by flag\"): Logics.\"Remove Row If\"" 2)
-        expect_count("link Start -> Remove.in\\[0\\]" 1)
-        expect_count("link Remove.out\\[0\\] -> Removed" 1)
-        expect_count("link Remove.out\\[1\\] -> \"Remove by flag\".in\\[0\\]" 1)
-        expect_count("link \"Remove by flag\".out\\[1\\] -> NoMatch" 1)
-        foreach(name IN ITEMS Remove "\"Remove by flag\"")
-            expect_count("link file_id\\([0-9]+\\) -> ${name}.pin\\[[012]\\]" 3)
+    if(mode MATCHES "^(remove-row|row-search)$")
+        if(mode STREQUAL row-search)
+            set(plain Search)
+            set(typed "\"Search by key\"")
+            set(block "Row Search")
+            set(last_pin 3)
+        else()
+            set(plain Remove)
+            set(typed "\"Remove by flag\"")
+            set(block "Remove Row If")
+            set(last_pin 2)
+        endif()
+        expect_count("@\\[file_id: [0-9]+\\] node (${plain}|${typed}): Logics.\"${block}\"" 2)
+        expect_count("link Start -> ${plain}.in\\[0\\]" 1)
+        expect_count("link ${plain}.out\\[0\\] -> Removed" 1)
+        expect_count("link ${plain}.out\\[1\\] -> ${typed}.in\\[0\\]" 1)
+        expect_count("link ${typed}.out\\[1\\] -> NoMatch" 1)
+        foreach(name IN ITEMS "${plain}" "${typed}")
+            foreach(index RANGE ${last_pin})
+                expect_count("link file_id\\([0-9]+\\) -> ${name}.pin\\[${index}\\]" 1)
+            endforeach()
             expect_count("link file_id\\([0-9]+\\) -> ${name}.target\\[0\\]" 1)
         endforeach()
-        expect_count("link Remove.pout\\[0\\] -> file_id\\([0-9]+\\)" 1)
+        expect_count("link ${plain}.pout\\[0\\] -> file_id\\([0-9]+\\)" 1)
         foreach(name IN ITEMS "Wrong key" "Wrong array" "Wrong port")
             if(NOT raw MATCHES "raw behavior \"${name}\"")
-                message(FATAL_ERROR "Expected ${name} to retain its raw Remove Row If interface")
+                message(FATAL_ERROR "Expected ${name} to retain its raw ${block} interface")
             endif()
         endforeach()
     elseif(mode STREQUAL text-display)
