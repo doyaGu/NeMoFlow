@@ -177,7 +177,8 @@ static nmo_status_t read_requests(nmo_workspace_t *w, const nmf_sources_t *sourc
     bool complete = false, overlay = false;
     for (size_t ri = 0; ri < d->root_count; ri++) {
         const nmf_ast_root_t *root = d->roots[ri];
-        if (root->kind == NMF_ROOT_EXACT_SCRIPT || root->kind == NMF_ROOT_EXACT_OBJECT) {
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT || root->kind == NMF_ROOT_EXACT_OBJECT ||
+            root->kind == NMF_ROOT_EXACT_DOCUMENT) {
             complete = true;
             continue;
         }

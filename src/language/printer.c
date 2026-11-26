@@ -999,6 +999,12 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         value(b, r->as.object.fields, 1);
         text(b, "\n");
         break;
+    case NMF_ROOT_EXACT_DOCUMENT:
+        attributes(b, r);
+        text(b, "document");
+        records(b, r->as.document.records, r->as.document.record_count, 1);
+        text(b, "\n");
+        break;
     case NMF_ROOT_BLOCK:
     case NMF_ROOT_TYPE:
     case NMF_ROOT_OPERATION:

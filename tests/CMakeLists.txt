@@ -338,6 +338,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-object-model"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_object_model.cmake")
+    add_executable(make_nmf_document_root document_root_fixture.c)
+    target_link_libraries(make_nmf_document_root PRIVATE nmo::edit)
+    target_compile_features(make_nmf_document_root PRIVATE c_std_17)
+    add_test(NAME nmf_file_document_root
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_document_root>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-document-root"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_document_root.cmake")
     add_test(NAME nmf_file_scene_overlay
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

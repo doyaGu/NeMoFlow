@@ -1675,13 +1675,13 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
 /* The attributes declarations may carry: the kinds of declaration that take
  * each, and whether its value is a type, named as in a type's place. A
  * type's declaration writes what the host's type is (§3.10.13). */
-enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8, ON_OBJECT = 16 };
+enum { ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8, ON_OBJECT = 16, ON_DOCUMENT = 32 };
 static const struct {
     const char *name;
     unsigned on;
     bool type;
 } known_attributes[] = {
-    {"file_id", ON_SCRIPT | ON_OBJECT, false}, {"base_sha256", ON_SCRIPT | ON_OBJECT, false},
+    {"file_id", ON_SCRIPT | ON_OBJECT, false}, {"base_sha256", ON_SCRIPT | ON_OBJECT | ON_DOCUMENT, false},
     {"guid", ON_BLOCK | ON_TYPE | ON_OPERATION, false}, {"version", ON_BLOCK, false},
     {"compatible_class", ON_BLOCK, true},  {"variable", ON_BLOCK, false},
     {"creates", ON_BLOCK, false},          {"messages", ON_BLOCK, false},
@@ -1907,13 +1907,37 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
     return true;
 }
 
+static bool raw_record_head(parser_t *p, nmf_ast_record_t *record, bool document)
+{
+    if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
+        fail_found(p, "Expected a raw record kind but found %s");
+        return false;
+    }
+    const bool self = !document && at_word(p, "self");
+    const bool behavior = !document && at_word(p, "behavior");
+    const bool known = document ? at_word(p, "object")
+                                : self || behavior || at_word(p, "io") || at_word(p, "parameter") ||
+                                  at_word(p, "operation") || at_word(p, "link");
+    if (!known) {
+        fail_found(p, document ? "Expected a raw object but found %s"
+                               : "Expected self, behavior, io, parameter, operation or link but found %s");
+        return false;
+    }
+    record->object = word_name(p);
+    if (self)
+        record->symbol = record->object;
+    else if (!(behavior ? structural_name(p, &record->symbol) : identifier(p, &record->symbol)))
+        return false;
+    return need(p, '=');
+}
+
 /* The items of an anchored script: raw records, `raw kind symbol = { ... };`,
  * nodes that stand for instances of blocks with identity,
  * `node name: Alias.Block;`, operations that stand for parameter operations,
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
  * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
  * their interface, children and control links with ordinary items or named links. */
-static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t *count)
+static bool records(parser_t *p, unsigned depth, bool document, nmf_ast_record_t **out, size_t *count)
 {
     struct {
         nmf_ast_record_t *items;
@@ -1928,6 +1952,22 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
         const size_t begin = p->lex.span.begin;
+        if (document || at_word(p, "raw")) {
+            if (!need_word(p, "raw") || !raw_record_head(p, &record, document))
+                return false;
+            for (size_t i = 0; i < list.count; i++)
+                if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
+                    fail_at(p, record.symbol.span, "Duplicate raw record '%s'", record.symbol.text.data);
+            if (p->lex.kind != '{') {
+                fail_found(p, "Expected a record but found %s");
+                return false;
+            }
+            record.data = value(p, 0);
+            if (!record.data || !need(p, ';'))
+                return false;
+            PUSH(p, list, record);
+            continue;
+        }
         if (p->lex.kind == '@' && !record_anchor(p, &record))
             return false;
         nmf_port_kind_t lane;
@@ -1953,7 +1993,7 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
                 if (graph) {
                     record.item->kind = NMF_ITEM_GRAPH;
                     if (!structural_name(p, &record.symbol) ||
-                        !records(p, depth + 1, &record.item->as.graph.records,
+                        !records(p, depth + 1, false, &record.item->as.graph.records,
                                  &record.item->as.graph.record_count))
                         return false;
                     record.item->as.graph.name = record.symbol;
@@ -1978,53 +2018,19 @@ static bool records(parser_t *p, unsigned depth, nmf_ast_record_t **out, size_t 
             PUSH(p, list, record);
             continue;
         }
-        if (at_word(p, "node")) {
-            record.object = word_name(p);
-            if (!structural_name(p, &record.symbol) || !need(p, ':'))
-                return false;
-            record.type = type_name(p);
-            if (p->failed || !need(p, ';'))
-                return false;
-        } else if (!need_word(p, "raw"))
-            return false;
-        if (record.data == NULL && record.type.count) {
-            for (size_t i = 0; i < list.count; i++)
-                if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
-                    fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
-            PUSH(p, list, record);
-            continue;
-        }
-        if (p->lex.kind != NMF_TOKEN_IDENTIFIER) {
-            fail_found(p, "Expected a raw record kind but found %s");
-            return false;
-        }
-        bool self = at_word(p, "self");
-        bool behavior = at_word(p, "behavior");
-        bool known = self || behavior || at_word(p, "io") ||
-                     at_word(p, "parameter") || at_word(p, "operation") || at_word(p, "link");
-        if (!known) {
-            fail_found(p, "Expected self, behavior, io, parameter, operation or link but found %s");
+        if (!at_word(p, "node")) {
+            fail_found(p, "Expected 'raw' but found %s");
             return false;
         }
         record.object = word_name(p);
-        if (self)
-            record.symbol = record.object;
-        else if (!(behavior ? structural_name(p, &record.symbol) : identifier(p, &record.symbol)))
+        if (!structural_name(p, &record.symbol) || !need(p, ':'))
             return false;
-        if (!need(p, '='))
+        record.type = type_name(p);
+        if (p->failed || !need(p, ';'))
             return false;
         for (size_t i = 0; i < list.count; i++)
-            if (list.items[i].symbol.text.size == record.symbol.text.size &&
-                !memcmp(list.items[i].symbol.text.data, record.symbol.text.data,
-                        record.symbol.text.size))
-                fail_at(p, record.symbol.span, "Duplicate raw record '%s'", record.symbol.text.data);
-        if (p->lex.kind != '{') {
-            fail_found(p, "Expected a record but found %s");
-            return false;
-        }
-        record.data = value(p, 0);
-        if (!record.data || !need(p, ';'))
-            return false;
+            if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))
+                fail_at(p, record.symbol.span, "Duplicate item '%s'", record.symbol.text.data);
         PUSH(p, list, record);
     }
     *out = list.items;
@@ -2079,6 +2085,27 @@ static bool object_declaration(parser_t *p, nmf_ast_root_t *root)
     return root->as.object.fields != NULL;
 }
 
+static bool document_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, ON_DOCUMENT);
+    if (other) {
+        fail_at(p, other->name.span, "A document cannot have the attribute '%s'", other->name.text.data);
+        return false;
+    }
+    const nmf_ast_value_t *hash = attribute(root, "base_sha256");
+    if (!hash || hash->kind != NMF_VALUE_STRING || hash->as.text.size != 64) {
+        fail_at(p, hash ? hash->span : p->lex.span, "An anchored document needs a 64-digit base_sha256");
+        return false;
+    }
+    for (size_t i = 0; i < 64; i++)
+        if (!nmf_ascii_hex(hash->as.text.data[i])) {
+            fail_at(p, hash->span, "base_sha256 must be hexadecimal");
+            return false;
+        }
+    root->kind = NMF_ROOT_EXACT_DOCUMENT;
+    return records(p, 0, true, &root->as.document.records, &root->as.document.record_count);
+}
+
 static bool script(parser_t *p, nmf_ast_root_t *root)
 {
     const nmf_ast_attribute_t *other = foreign(root, ON_SCRIPT);
@@ -2116,7 +2143,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     root->as.script.owner = file_id;
     if (anchored) {
         root->kind = NMF_ROOT_EXACT_SCRIPT;
-        return records(p, 0, &root->as.script.records, &root->as.script.record_count);
+        return records(p, 0, false, &root->as.script.records, &root->as.script.record_count);
     }
     if (take(p, '=')) {
         bool present = false;
@@ -2387,6 +2414,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return script(p, out);
     if (word(p, "object"))
         return object_declaration(p, out);
+    if (word(p, "document"))
+        return document_declaration(p, out);
     if (word(p, "block"))
         return block_declaration(p, out, false, 0);
     if (word(p, "operation"))

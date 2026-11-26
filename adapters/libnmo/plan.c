@@ -222,7 +222,7 @@ static bool zero(const nmf_ast_argument_t *argument, const char *key)
            nmf_name_is(argument->key->as.path.name, key) &&
            nmf_literal_unsigned(argument->value, &value) && !value;
 }
-/* Whether a source is anchored: exact objects or scripts, after the libraries it
+/* Whether a source is anchored: exact objects, documents or scripts, after the libraries it
  * imports by name for the instances it writes as nodes. */
 static bool anchored(const nmf_ast_t *ast)
 {
@@ -231,6 +231,7 @@ static bool anchored(const nmf_ast_t *ast)
            ast->roots[i]->as.import.library)
         i++;
     return i == ast->root_count || ast->roots[i]->kind == NMF_ROOT_EXACT_OBJECT ||
+           ast->roots[i]->kind == NMF_ROOT_EXACT_DOCUMENT ||
            ast->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT;
 }
 static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,

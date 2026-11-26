@@ -303,7 +303,9 @@ static nmf_ast_value_t *object_record(records_t *b, nmo_document_t *document, nm
         PUT_R("result", s->out.ref);
         break;
     }
-    default: {
+    case NMO_CID_PARAMETER:
+    case NMO_CID_PARAMETEROUT:
+    case NMO_CID_PARAMETERLOCAL: {
         nmo_parameter_state_t *s = state;
         PUT_V("parameter_type", guid(b, s->type_guid));
         PUT_U("storage", s->mode);
@@ -1434,6 +1436,51 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
 /* The complete exact source of the base, with verified instances written
  * in place of their objects' records. When checking source, keep each root's
  * requested raw form so old exports use their original record order. */
+static nmo_status_t document_root(records_t *b, nmo_document_t *document, const char *sha,
+                                  const nmf_object_snapshots_t *objects, nmo_arena_t *arena,
+                                  const nmo_id_remap_t *remap, nmf_ast_t *ast, nmf_report_t *report)
+{
+    const size_t count = nmo_object_repository_get_count(b->repo);
+    const size_t unprojected = count - objects->count;
+    nmf_ast_root_t *root = nmf_arena_alloc(b->arena, sizeof(*root));
+    nmf_ast_attribute_t *attribute = nmf_arena_alloc(b->arena, sizeof(*attribute));
+    nmf_ast_value_t *digest = make(b, NMF_VALUE_STRING);
+    nmf_ast_record_t *records = unprojected <= SIZE_MAX / sizeof(*records)
+        ? nmf_arena_alloc(b->arena, unprojected * sizeof(*records)) : NULL;
+    if (!root || !attribute || !digest || !records)
+        return NMO_ERR_NOMEM;
+    digest->as.text = word(b, sha).text;
+    *attribute = (nmf_ast_attribute_t){word(b, "base_sha256"), digest};
+    root->kind = NMF_ROOT_EXACT_DOCUMENT;
+    root->attributes = attribute;
+    root->attribute_count = 1;
+    root->as.document.records = records;
+    ast->roots[ast->root_count++] = root;
+
+    /* Object projections preserve repository order. Keep the other saved
+       objects in that same order, including parameters without a script. */
+    size_t projected = 0;
+    for (size_t i = 0; i < count; ++i) {
+        nmo_object_t *object = nmo_object_repository_get_by_index(b->repo, i);
+        if (!object || !object->file_id)
+            return NMO_ERR_NOT_SUPPORTED;
+        if (projected < objects->count && objects->items[projected].file_id == object->file_id) {
+            ++projected;
+            continue;
+        }
+        nmo_status_t status = NMO_OK;
+        if (!describe(b, &records[root->as.document.record_count++], "object", document, object,
+                      i, arena, remap, &status))
+            return status == NMO_OK ? NMO_ERR_NOMEM : status;
+        if (report) {
+            report->objects++;
+            report->retained += object->state == NULL;
+        }
+        nmo_arena_reset(arena);
+    }
+    return b->failed ? NMO_ERR_NOMEM : NMO_OK;
+}
+
 static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                                   const nmf_instances_t *instances, const nmf_ast_t *input, nmf_ast_t **out,
                                   nmf_report_t *report)
@@ -1478,8 +1525,10 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                             .chunks = arena, .references = map_arena, .remap = remap};
     /* Replay the object groups asserted by older exact sources. */
     unsigned projection = input ? 0 : NMF_OBJECT_ALL;
+    bool document_asserted = false;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
+        document_asserted |= root->kind == NMF_ROOT_EXACT_DOCUMENT;
         if (root->kind == NMF_ROOT_EXACT_OBJECT) {
             const nmf_ast_value_t *fields = root->as.object.fields;
             unsigned projected_fields = nmf_ast_record_field(fields, "parent") ? NMF_OBJECT_ENTITY_PARENTS : 0;
@@ -1515,14 +1564,14 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         if (status != NMO_OK)
             goto fail;
     }
-    /* Without a script there is nowhere to assert orphan behavior records. */
-    if (!root_count && (!objects.count || relevant)) {
-        status = NMO_ERR_NOT_SUPPORTED;
-        goto fail;
-    }
+    /* Replay older object-only sources when they already covered this kind
+       of document. New exports assert any objects without a projection. */
+    const bool retain_document = !root_count && (!objects.count || relevant ||
+                                                  (input ? document_asserted : count > objects.count));
     /* At most one import per node and four per operation. */
     ast->roots = nmf_arena_alloc(&tree,
-        (objects.count + root_count + instance_count + native_count + 4 * operation_count) * sizeof(*ast->roots));
+        (objects.count + root_count + retain_document + instance_count + native_count +
+         4 * operation_count) * sizeof(*ast->roots));
     written = calloc(instance_count + operation_count + 1, sizeof(*written));
     root_projection_t *roots = nmf_arena_alloc(&projection_arena, root_count * sizeof(*roots));
     if (!ast->roots || !written || !roots || (instance_imports(&b, instances, ast), b.failed)) {
@@ -1533,6 +1582,11 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     status = object_roots(&b, &objects, ast, sha, report);
     if (status != NMO_OK)
         goto fail;
+    if (retain_document) {
+        status = document_root(&b, document, sha, &objects, arena, remap, ast, report);
+        if (status != NMO_OK)
+            goto fail;
+    }
     const size_t first_script = ast->root_count;
     size_t input_first_script = 0;
     while (input && input_first_script < input->root_count &&
@@ -1596,7 +1650,7 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
             raw_root = r;
     }
     /* An orphan record still needs a raw script to carry it. */
-    if (raw_root == root_count && covered != relevant) {
+    if (root_count && raw_root == root_count && covered != relevant) {
         raw_root = 0;
         roots[0].covered = 0;
     }
@@ -2017,6 +2071,9 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         locate(c, fields, other);
         return false;
     }
+    if (expected->kind == NMF_ROOT_EXACT_DOCUMENT)
+        return same_records(c, expected->as.document.records, expected->as.document.record_count,
+                            actual->as.document.records, actual->as.document.record_count);
     if (!same(c, expected->as.script.owner, actual->as.script.owner)) {
         nmf_printf(&c->path, ".owner");
         locate(c, expected->as.script.owner, actual->as.script.owner);

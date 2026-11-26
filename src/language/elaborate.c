@@ -1904,6 +1904,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
             break;
         case NMF_ROOT_EXACT_SCRIPT:
         case NMF_ROOT_EXACT_OBJECT:
+        case NMF_ROOT_EXACT_DOCUMENT:
         case NMF_ROOT_OBJECT_OVERLAY:
             roots[count++] = (nmf_ast_root_t *)root; /* Stored identities pass through. */
             break;

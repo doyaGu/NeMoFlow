@@ -621,6 +621,11 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_type_ref(t, o, r->as.object.type);
         put(t, o, "fields", value(t, r->as.object.fields));
         break;
+    case NMF_ROOT_EXACT_DOCUMENT:
+        put_kind(t, o, "document");
+        put(t, o, "attrs", attributes(t, r));
+        put(t, o, "records", records(t, r->as.document.records, r->as.document.record_count));
+        break;
     case NMF_ROOT_OBJECT_OVERLAY:
         put_kind(t, o, "object_overlay");
         put(t, o, "attrs", attributes(t, r));
