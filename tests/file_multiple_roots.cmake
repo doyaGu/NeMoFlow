@@ -276,6 +276,56 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/identity-input.nmf" -o "${SCRATCH}/identity-input.nms")
 
+set(comparison_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    out Done;
+    out Missed;
+    local Mode: T."Comparison Operator" = 3;
+    local Left: int = 5;
+    local Right: int = 7;
+    local ClassA: T."Registered Class" = 19;
+    local ClassB: T."Registered Class" = 33;
+]=])
+foreach(name IN ITEMS Compare Classify "Wrong operands" "Wrong operator" "Wrong ports")
+    string(APPEND comparison_seed "    graph \"${name}\" {\n        in In;\n")
+    if(name STREQUAL "Wrong ports")
+        string(APPEND comparison_seed "        out False;\n        out True;\n")
+    else()
+        string(APPEND comparison_seed "        out True;\n        out False;\n")
+    endif()
+    if(name STREQUAL "Wrong operator")
+        string(APPEND comparison_seed "        pin Test: int;\n")
+    else()
+        string(APPEND comparison_seed "        pin Test: T.\"Comparison Operator\";\n")
+    endif()
+    if(name STREQUAL Classify)
+        string(APPEND comparison_seed "        pin A: T.\"Registered Class\";\n        pin B: T.\"Registered Class\";\n")
+    elseif(name STREQUAL "Wrong operands")
+        string(APPEND comparison_seed "        pin A: int;\n        pin B: bool;\n")
+    else()
+        string(APPEND comparison_seed "        pin A: int;\n        pin iB: int;\n")
+    endif()
+    string(APPEND comparison_seed "    }\n")
+endforeach()
+string(APPEND comparison_seed [=[
+    link Start -> Compare.in[0];
+    link Compare.out[0] -> Classify.in[0];
+    link Compare.out[1] -> Missed;
+    link Classify.out[0] -> Done;
+    link Classify.out[1] -> Missed;
+    link Mode -> Compare.pin[0];
+    link Left -> Compare.pin[1];
+    link Right -> Compare.pin[2];
+    link Mode -> Classify.pin[0];
+    link ClassA -> Classify.pin[1];
+    link ClassB -> Classify.pin[2];
+}
+]=])
+file(WRITE "${SCRATCH}/test-block-input.nmf" "${comparison_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/test-block-input.nmf" -o "${SCRATCH}/test-block-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -284,19 +334,19 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait activation identity)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait activation identity test-block)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode STREQUAL wait)
+    if(mode MATCHES "^(wait|test-block)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|identity)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|identity|test-block)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|identity)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|identity|test-block)$")
             set(imports --import Logics)
         elseif(mode STREQUAL activation)
             set(imports --import Narratives)
@@ -310,13 +360,28 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL wait)
+    if(mode MATCHES "^(wait|test-block)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
-            message(FATAL_ERROR "Expected the Wait Message export to detach raw records")
+            message(FATAL_ERROR "Expected the ${mode} export to detach raw records")
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
+    endif()
+    if(mode STREQUAL test-block)
+        expect_count("@\\[file_id: [0-9]+\\] node (Compare|Classify): Logics.Test" 2)
+        expect_count("link Start -> Compare.in\\[0\\]" 1)
+        expect_count("link Compare.out\\[0\\] -> Classify.in\\[0\\]" 1)
+        expect_count("link Compare.out\\[1\\] -> Missed" 1)
+        expect_count("link Classify.out\\[0\\] -> Done" 1)
+        expect_count("link Classify.out\\[1\\] -> Missed" 1)
+        expect_count("link file_id\\([0-9]+\\) -> (Compare|Classify).pin\\[[012]\\]" 6)
+        foreach(name IN ITEMS "Wrong operands" "Wrong operator" "Wrong ports")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Test interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL wait)
         if(NOT raw MATCHES "raw behavior \"Wrong order\"" OR NOT raw MATCHES "raw behavior \"Wrong type\"")
             message(FATAL_ERROR "Expected incompatible Wait Message interfaces to stay raw")
         endif()

@@ -15,6 +15,8 @@
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
 #include "runtime/nmo_workspace.h"
+#include "type/nmo_param_guids.h"
+#include "type/nmo_type_guids.h"
 #include "type/nmo_type_system.h"
 
 #include <stdlib.h>
@@ -36,6 +38,7 @@ typedef enum interface_kind {
     INTERFACE_WAIT_MESSAGE,
     INTERFACE_ACTIVATE_SCRIPT,
     INTERFACE_IDENTITY,
+    INTERFACE_TEST,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -123,6 +126,8 @@ static bool variable_type(interface_kind_t kind, nmf_slot_kind_t lane, size_t in
 {
     if (kind == INTERFACE_OP)
         return lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT;
+    if (kind == INTERFACE_TEST)
+        return lane == NMF_SLOT_IN && index > 0;
     return (kind == INTERFACE_GET_CELL && lane == NMF_SLOT_OUT && index == 0) ||
            (kind == INTERFACE_SET_CELL && lane == NMF_SLOT_IN && index == 2);
 }
@@ -143,7 +148,13 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
     for (size_t i = 0; i < saved->count; ++i) {
         const nmo_object_t *object = lane_slot(repo, saved, i, classes[lane]);
         nmf_block_slot_t slot;
-        if (!object || !nmf_block_slot(block, lane, i, &slot) || strcmp(slot.name, object->name ? object->name : ""))
+        if (!object || !nmf_block_slot(block, lane, i, &slot))
+            return false;
+        const char *name = object->name ? object->name : "";
+        /* Some Virtools saves label the second Test operand iB. */
+        const bool saved_ib = kind == INTERFACE_TEST && lane == NMF_SLOT_IN && i == 2 &&
+                              !strcmp(slot.name, "B") && !strcmp(name, "iB");
+        if (strcmp(slot.name, name) && !saved_ib)
             return false;
         if (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_PULSE_OUT) {
             const nmo_behaviorio_state_t *io = object->state;
@@ -273,6 +284,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_ACTIVATE_SCRIPT;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x15151652, 0xaeefffd5}))
         return INTERFACE_IDENTITY;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x17d66d26, 0x726b7dec}))
+        return INTERFACE_TEST;
     return INTERFACE_EXACT;
 }
 
@@ -288,6 +301,25 @@ static nmo_guid_t parameter_type(const nmo_object_t *object)
         return ((const nmo_parameterin_state_t *)object->state)->type_guid;
     const nmo_parameter_state_t *value = nmo_parameter_get_state(object);
     return value ? value->type_guid : NMO_GUID_NULL;
+}
+
+static bool test_signature(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+                            const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    const nmo_array_t *inputs = &state->in_parameters;
+    if (info->target || inputs->count != 3 || (info->flags & flags) != flags ||
+        (state->flags & flags) != flags)
+        return false;
+    /* The interface check proved these three saved lane entries. */
+    const nmo_guid_t op = parameter_type(lane_slot(repo, inputs, 0, NMO_CID_PARAMETERIN));
+    const nmo_guid_t a = parameter_type(lane_slot(repo, inputs, 1, NMO_CID_PARAMETERIN));
+    const nmo_guid_t b = parameter_type(lane_slot(repo, inputs, 2, NMO_CID_PARAMETERIN));
+    return nmo_guid_equals(op, CKPGUID_COMPOPERATOR) && nmo_guid_equals(a, b) &&
+           registered_value_type(types, a) &&
+           (nmo_guid_equals(a, CKPGUID_INT) || nmo_guid_equals(a, CKPGUID_BOOL) ||
+            nmo_guid_equals(a, CKPGUID_CLASSID) || nmo_guid_equals(a, CKPGUID_FLOAT) ||
+            nmo_guid_equals(a, CKPGUID_STRING));
 }
 
 static bool object_subtype(nmo_type_registry_t *types, nmf_guid_t actual, nmf_guid_t declared)
@@ -446,7 +478,11 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
             else if (kind == INTERFACE_IDENTITY)
                 projection |= NMF_NATIVE_IDENTITY;
-            else if (kind == INTERFACE_OP) {
+            else if (kind == INTERFACE_TEST) {
+                if (!test_signature(repo, types, state, &info))
+                    continue;
+                projection |= NMF_NATIVE_TEST;
+            } else if (kind == INTERFACE_OP) {
                 if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
                     continue;
                 projection |= NMF_NATIVE_OP;
