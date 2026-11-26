@@ -37,6 +37,7 @@ enum {
     NMF_NATIVE_CELL = 1 << 2,
     NMF_NATIVE_OWNER_TARGET = 1 << 3,
     NMF_NATIVE_ACTIVATE_SCRIPT = 1 << 4,
+    NMF_NATIVE_IDENTITY = 1 << 5,
 };
 
 /* An anchored native node asserts a saved prototype and its interface. */

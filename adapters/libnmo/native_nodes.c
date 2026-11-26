@@ -34,6 +34,7 @@ typedef enum interface_kind {
     INTERFACE_SET_CELL,
     INTERFACE_SEND_MESSAGE,
     INTERFACE_ACTIVATE_SCRIPT,
+    INTERFACE_IDENTITY,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -125,6 +126,13 @@ static bool variable_type(interface_kind_t kind, nmf_slot_kind_t lane, size_t in
            (kind == INTERFACE_SET_CELL && lane == NMF_SLOT_IN && index == 2);
 }
 
+static const nmo_object_t *lane_slot(const nmo_object_repository_t *repo, const nmo_array_t *lane,
+                                     size_t index, nmo_class_id_t class_id)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_id(repo, nmo_behavior_ref_array_get_id(lane, index));
+    return object && object->file_id && object->class_id == class_id && object->state ? object : NULL;
+}
+
 static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                           const nmf_block_t *block, nmf_slot_kind_t lane, const nmo_array_t *saved,
                           interface_kind_t kind)
@@ -132,11 +140,9 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
     static const nmo_class_id_t classes[] = {NMO_CID_BEHAVIORIO, NMO_CID_BEHAVIORIO, NMO_CID_PARAMETERIN,
                                               NMO_CID_PARAMETEROUT, NMO_CID_PARAMETERLOCAL};
     for (size_t i = 0; i < saved->count; ++i) {
-        const nmo_object_t *object = nmo_object_repository_find_by_id(
-            repo, nmo_behavior_ref_array_get_id(saved, i));
+        const nmo_object_t *object = lane_slot(repo, saved, i, classes[lane]);
         nmf_block_slot_t slot;
-        if (!object || !object->file_id || object->class_id != classes[lane] || !object->state ||
-            !nmf_block_slot(block, lane, i, &slot) || strcmp(slot.name, object->name ? object->name : ""))
+        if (!object || !nmf_block_slot(block, lane, i, &slot) || strcmp(slot.name, object->name ? object->name : ""))
             return false;
         if (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_PULSE_OUT) {
             const nmo_behaviorio_state_t *io = object->state;
@@ -148,6 +154,53 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
             return false;
     }
     return true;
+}
+
+static bool registered_value_type(const nmo_type_registry_t *types, nmo_guid_t guid)
+{
+    const nmo_type_descriptor_t *type = nmo_type_registry_find_by_guid(types, guid);
+    return type && type->valid && !(type->category & NMO_TYPE_CATEGORY_OPERATION) &&
+           !nmo_guid_is_null(guid) && !nmf_guid_equal((nmf_guid_t){guid.d1, guid.d2}, NMF_GUID_NONE);
+}
+
+static bool identity_pairs(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+                            const nmf_block_t *block, const nmo_behavior_state_t *state,
+                            const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDOUTPUTPARAMS;
+    const nmo_array_t *inputs = &state->in_parameters, *outputs = &state->out_parameters;
+    nmf_block_slot_t first_input, first_output;
+    if (info->target || (state->flags & flags) != flags || (info->flags & flags) != flags ||
+        !inputs->count || inputs->count != outputs->count ||
+        info->slots[NMF_SLOT_IN] != 1 || info->slots[NMF_SLOT_OUT] != 1 ||
+        !nmf_block_slot(block, NMF_SLOT_IN, 0, &first_input) ||
+        !nmf_block_slot(block, NMF_SLOT_OUT, 0, &first_output))
+        return false;
+
+    nmf_set_t slots = {.same = nmf_set_same_pointer};
+    bool match = true;
+    for (size_t i = 0; i < inputs->count; ++i) {
+        const nmo_object_t *input = lane_slot(repo, inputs, i, NMO_CID_PARAMETERIN);
+        const nmo_object_t *output = lane_slot(repo, outputs, i, NMO_CID_PARAMETEROUT);
+        const size_t used = slots.count;
+        if (!input || !output ||
+            (i == 0 && (!input->name || !output->name || strcmp(first_input.name, input->name) ||
+                        strcmp(first_output.name, output->name))) ||
+            !nmf_set_add(&slots, nmf_hash_pointer(input), input) ||
+            !nmf_set_add(&slots, nmf_hash_pointer(output), output) || slots.count - used != 2) {
+            match = false;
+            break;
+        }
+        const nmo_parameterin_state_t *from = input->state;
+        const nmo_parameterout_state_t *to = output->state;
+        /* Identity copies each input to the output at the same ordinal. */
+        if (!nmo_guid_equals(from->type_guid, to->base.type_guid) || !registered_value_type(types, from->type_guid)) {
+            match = false;
+            break;
+        }
+    }
+    nmf_set_release(&slots);
+    return match;
 }
 
 static bool activate_script_interface(const nmo_type_registry_t *types, const nmf_block_t *block,
@@ -171,7 +224,11 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
                                   &state->out_parameters, &state->local_parameters};
     if (kind == INTERFACE_ACTIVATE_SCRIPT && !activate_script_interface(types, block, state, info))
         return false;
+    if (kind == INTERFACE_IDENTITY && !identity_pairs(repo, types, block, state, info))
+        return false;
     for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane) {
+        if (kind == INTERFACE_IDENTITY && (lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT))
+            continue;
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
         if ((!missing_awake && lanes[lane]->count != info->slots[lane]) ||
@@ -209,6 +266,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_SEND_MESSAGE;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x4c7e7bc3, 0x0b693155}))
         return INTERFACE_ACTIVATE_SCRIPT;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x15151652, 0xaeefffd5}))
+        return INTERFACE_IDENTITY;
     return INTERFACE_EXACT;
 }
 
@@ -267,10 +326,8 @@ static bool cell_signature(const nmo_object_repository_t *repo, nmo_type_registr
     const nmo_object_t *value = nmo_object_repository_find_by_id(
         repo, nmo_behavior_ref_array_get_id(lane, get ? 0 : 2));
     const nmo_guid_t guid = parameter_type(value); /* The interface check verified the saved lane. */
-    const nmo_type_descriptor_t *type = nmo_type_registry_find_by_guid(types, guid);
     *out = (nmf_guid_t){guid.d1, guid.d2};
-    return type && type->valid && !(type->category & NMO_TYPE_CATEGORY_OPERATION) &&
-           !nmo_guid_is_null(guid) && !nmf_guid_equal(*out, NMF_GUID_NONE);
+    return registered_value_type(types, guid);
 }
 
 static bool verified_signature(const nmf_catalog_t *catalog, nmo_type_registry_t *types,
@@ -380,6 +437,8 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 projection |= NMF_NATIVE_OWNER_TARGET;
             else if (kind == INTERFACE_ACTIVATE_SCRIPT)
                 projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
+            else if (kind == INTERFACE_IDENTITY)
+                projection |= NMF_NATIVE_IDENTITY;
             else if (kind == INTERFACE_OP) {
                 if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
                     continue;

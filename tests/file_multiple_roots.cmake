@@ -193,6 +193,53 @@ string(APPEND activation_seed [=[
 file(WRITE "${SCRATCH}/activation-input.nmf" "${activation_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/activation-input.nmf" -o "${SCRATCH}/activation-input.nms")
 
+file(WRITE "${SCRATCH}/identity-input.nmf" [=[
+script Ready on none {
+    in Start;
+    out Done;
+    local Count: int = 3;
+    local Toggle: bool = true;
+    local Value: int = 0;
+    local State: bool = false;
+    graph Single {
+        in In;
+        out Out;
+        pin "pIn 0": int;
+        pout "pOut 0": int;
+    }
+    graph Pair {
+        in In;
+        out Out;
+        pin "pIn 0": int;
+        pin "Pin 1": bool;
+        pout "pOut 0": int;
+        pout "pOut 1": bool;
+    }
+    graph "Wrong count" {
+        in In;
+        out Out;
+        pin "pIn 0": int;
+        pin "Pin 1": bool;
+        pout "pOut 0": int;
+    }
+    graph "Wrong type" {
+        in In;
+        out Out;
+        pin "pIn 0": int;
+        pout "pOut 0": bool;
+    }
+    link Start -> Single.in[0];
+    link Single.out[0] -> Pair.in[0];
+    link Pair.out[0] -> Done;
+    link Count -> Single.pin[0];
+    link Single.pout[0] -> Pair.pin[0];
+    link Toggle -> Pair.pin[1];
+    link Pair.pout[0] -> Value;
+    link Pair.pout[1] -> State;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/identity-input.nmf" -o "${SCRATCH}/identity-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -201,15 +248,15 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message activation)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message activation identity)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native|op|cells|message|activation)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|activation|identity)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message)$")
+        if(mode MATCHES "^(native|op|cells|message|identity)$")
             set(imports --import Logics)
         elseif(mode STREQUAL activation)
             set(imports --import Narratives)
@@ -223,7 +270,17 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL activation)
+    if(mode STREQUAL identity)
+        expect_count("@\\[file_id: [0-9]+\\] node (Single|Pair): Logics.Identity" 2)
+        expect_count("raw behavior \"Wrong count\"" 1)
+        expect_count("raw behavior \"Wrong type\"" 1)
+        expect_count("link Start -> Single.in\\[0\\]" 1)
+        expect_count("link Single.out\\[0\\] -> Pair.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Single.pin\\[0\\]" 1)
+        expect_count("link Single.pout\\[0\\] -> Pair.pin\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Pair.pin\\[1\\]" 1)
+        expect_count("link Pair.pout\\[[01]\\] -> file_id\\([0-9]+\\)" 2)
+    elseif(mode STREQUAL activation)
         expect_count("@\\[file_id: [0-9]+\\] node (Missing|Stored): Narratives.\"Activate Script\"" 2)
         expect_count("raw behavior \"Wrong local\"" 1)
         expect_count("raw behavior \"Wrong order\"" 1)
