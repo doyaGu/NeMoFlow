@@ -165,6 +165,74 @@ static int specialize_ops(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static const char *const cell_names[] = {"Read", "Write", "Wrong target", "Wrong index", "Wrong value"};
+
+static int add_cell_targets(nmo_workspace_t *workspace, nmo_script_edit_tx_t *tx,
+                              nmo_object_repository_t *repo)
+{
+    const nmo_object_t *table = nmo_object_repository_find_by_name(repo, "Table");
+    CHECK(table && table->class_id == NMO_CID_PARAMETERLOCAL);
+    const nmo_object_create_desc_t desc = {.class_id = NMO_CID_DATAARRAY, .name = "Saved table"};
+    nmo_object_id_t array = 0;
+    CHECK(nmo_object_edit_create(nmo_script_edit_workspace_edit(tx), &desc, &array) == NMO_OK);
+    CHECK(nmo_script_edit_set_parameter_object(tx, table->id, array) == NMO_OK);
+    for (size_t i = 0; i < sizeof(cell_names) / sizeof(*cell_names); ++i) {
+        const nmo_object_t *node = nmo_object_repository_find_by_name(repo, cell_names[i]);
+        CHECK(node && node->class_id == NMO_CID_BEHAVIOR);
+        nmo_script_edit_attributes_t attributes;
+        CHECK(nmo_script_edit_get_attributes(workspace, node->id, &attributes) == NMO_OK);
+        attributes.flags |= CKBEHAVIOR_TARGETABLE;
+        CHECK(nmo_script_edit_set_attributes(tx, node->id, &attributes) == NMO_OK);
+        nmo_object_id_t target = 0;
+        CHECK(nmo_script_edit_add_parameter(tx, node->id, NMO_SCRIPT_EDIT_PARAM_TARGET,
+                                            NMO_GUID(0x024d52f1, 0x678223b2), "Target", &target) == NMO_OK);
+        CHECK(nmo_script_edit_connect_parameter(tx, table->id, target) == NMO_OK);
+    }
+    return EXIT_SUCCESS;
+}
+
+static int specialize_cells(nmo_object_repository_t *repo)
+{
+    const nmo_guid_t boolean = NMO_GUID(0x1ad52a8e, 0x5e741920);
+    const nmo_object_t *column = nmo_object_repository_find_by_name(repo, "Column");
+    CHECK(column);
+    for (size_t i = 0; i < sizeof(cell_names) / sizeof(*cell_names); ++i) {
+        const bool get = i == 0 || i >= 3;
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, cell_names[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        nmo_behavior_state_t *node = object->state;
+        node->flags |= CKBEHAVIOR_USEFUNCTION | CKBEHAVIOR_BUILDINGBLOCK |
+                       (get ? CKBEHAVIOR_VARIABLEPARAMETEROUTPUTS : CKBEHAVIOR_VARIABLEPARAMETERINPUTS);
+        node->block_guid = get ? NMO_GUID(0x33b99f51, 0x07d95c45) : NMO_GUID(0x30ed1c6d, 0x4a3b7067);
+        node->block_version = 65536;
+        if (get) {
+            const nmo_object_t *value = lane_object(repo, &node->out_parameters, 0);
+            CHECK(value && value->class_id == NMO_CID_PARAMETEROUT && value->state);
+            nmo_parameterout_state_t *output = value->state;
+            output->base.type_guid = boolean;
+            if (i == 4) {
+                output->base.type_guid = NMO_GUID(0x1cb10760, 0x419f50c5);
+                output->base.buffer_data.count = 0;
+            }
+        } else {
+            const nmo_object_t *value = lane_object(repo, &node->in_parameters, 2);
+            CHECK(value && value->class_id == NMO_CID_PARAMETERIN && value->state);
+            ((nmo_parameterin_state_t *)value->state)->type_guid = boolean;
+        }
+        if (i == 2) {
+            const nmo_object_t *target = nmo_object_repository_find_by_id(
+                repo, nmo_behavior_target_parameter_id(node));
+            CHECK(target && target->class_id == NMO_CID_PARAMETERIN && target->state);
+            nmo_parameterin_set_source_id(target->state, column->id);
+        } else if (i == 3) {
+            const nmo_object_t *index = lane_object(repo, &node->in_parameters, 1);
+            CHECK(index && index->class_id == NMO_CID_PARAMETERIN && index->state);
+            ((nmo_parameterin_state_t *)index->state)->type_guid = boolean;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -177,7 +245,9 @@ int main(int argc, char **argv)
     const bool topology = !strcmp(argv[3], "topology");
     const bool native = !strcmp(argv[3], "native");
     const bool op = !strcmp(argv[3], "op");
-    CHECK(mixed || opaque || active || cross || orphan || topology || native || op || !strcmp(argv[3], "compact"));
+    const bool cells = !strcmp(argv[3], "cells");
+    CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells ||
+          !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -185,7 +255,8 @@ int main(int argc, char **argv)
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_object_t *object = topology || native || op ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
+    const bool opaque_ready = topology || native || op || cells;
+    const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
     nmo_script_edit_tx_t *tx = NULL;
@@ -195,8 +266,10 @@ int main(int argc, char **argv)
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
     if (mixed || opaque)
         CHECK(add_setting(tx, second, opaque) == NMO_OK);
-    if (topology || native || op)
+    if (opaque_ready)
         CHECK(ready && add_setting(tx, ready, true) == NMO_OK);
+    if (cells)
+        CHECK(add_cell_targets(workspace, tx, repo) == EXIT_SUCCESS);
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
         CHECK(add_setting(tx, third, true) == NMO_OK);
@@ -222,6 +295,8 @@ int main(int argc, char **argv)
         CHECK(vary_native_nodes(repo) == EXIT_SUCCESS);
     if (op)
         CHECK(specialize_ops(repo) == EXIT_SUCCESS);
+    if (cells)
+        CHECK(specialize_cells(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

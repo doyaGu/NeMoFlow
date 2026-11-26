@@ -27,6 +27,13 @@ typedef struct prototype {
     bool ambiguous;
 } prototype_t;
 
+typedef enum interface_kind {
+    INTERFACE_EXACT,
+    INTERFACE_OP,
+    INTERFACE_GET_CELL,
+    INTERFACE_SET_CELL,
+} interface_kind_t;
+
 static bool same_prototype(const void *a, const void *b)
 {
     const prototype_t *x = a, *y = b;
@@ -102,9 +109,17 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
     return value && type_matches(types, slot->type, slot->declared, value->type_guid);
 }
 
+static bool variable_type(interface_kind_t kind, nmf_slot_kind_t lane, size_t index)
+{
+    if (kind == INTERFACE_OP)
+        return lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT;
+    return (kind == INTERFACE_GET_CELL && lane == NMF_SLOT_OUT && index == 0) ||
+           (kind == INTERFACE_SET_CELL && lane == NMF_SLOT_IN && index == 2);
+}
+
 static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                           const nmf_block_t *block, nmf_slot_kind_t lane, const nmo_array_t *saved,
-                          bool specialized_op)
+                          interface_kind_t kind)
 {
     static const nmo_class_id_t classes[] = {NMO_CID_BEHAVIORIO, NMO_CID_BEHAVIORIO, NMO_CID_PARAMETERIN,
                                               NMO_CID_PARAMETEROUT, NMO_CID_PARAMETERLOCAL};
@@ -120,8 +135,8 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
             const uint32_t direction = lane == NMF_SLOT_PULSE_IN ? NMO_BEHAVIORIO_OLD_IN : NMO_BEHAVIORIO_OLD_OUT;
             if ((io->old_flags & (NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT)) != direction)
                 return false;
-        } else if ((!specialized_op || lane == NMF_SLOT_LOCAL) &&
-                   !parameter_matches(types, lane, &slot, object, specialized_op && i == 0))
+        } else if (!variable_type(kind, lane, i) &&
+                   !parameter_matches(types, lane, &slot, object, kind == INTERFACE_OP && i == 0))
             return false;
     }
     return true;
@@ -129,13 +144,13 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
 
 static bool interface_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                                const nmf_block_t *block, const nmo_behavior_state_t *state,
-                               const nmf_block_info_t *info, bool specialized_op)
+                               const nmf_block_info_t *info, interface_kind_t kind)
 {
     const nmo_array_t *lanes[] = {&state->inputs, &state->outputs, &state->in_parameters,
                                   &state->out_parameters, &state->local_parameters};
     for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane)
         if (lanes[lane]->count != info->slots[lane] ||
-            !lane_matches(repo, types, block, lane, lanes[lane], specialized_op))
+            !lane_matches(repo, types, block, lane, lanes[lane], kind))
             return false;
     const nmo_object_id_t target_id = nmo_behavior_target_parameter_id(state);
     if (!info->target)
@@ -150,6 +165,29 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
     return type_matches(types, info->target_type, info->target_declared, input->type_guid);
 }
 
+static interface_kind_t cell_kind(nmf_guid_t prototype)
+{
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x33b99f51, 0x07d95c45}))
+        return INTERFACE_GET_CELL;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x30ed1c6d, 0x4a3b7067}))
+        return INTERFACE_SET_CELL;
+    return INTERFACE_EXACT;
+}
+
+static const nmo_object_t *saved_parameter(const nmo_object_repository_t *repo, const nmo_ref_t *ref)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_id(repo, nmo_ref_runtime_id(ref));
+    return object && object->file_id && object->state ? object : NULL;
+}
+
+static nmo_guid_t parameter_type(const nmo_object_t *object)
+{
+    if (object->class_id == NMO_CID_PARAMETERIN)
+        return ((const nmo_parameterin_state_t *)object->state)->type_guid;
+    const nmo_parameter_state_t *value = nmo_parameter_get_state(object);
+    return value ? value->type_guid : NMO_GUID_NULL;
+}
+
 static bool object_subtype(nmo_type_registry_t *types, nmf_guid_t actual, nmf_guid_t declared)
 {
     if (nmf_guid_equal(actual, declared))
@@ -160,6 +198,41 @@ static bool object_subtype(nmo_type_registry_t *types, nmf_guid_t actual, nmf_gu
     return a && b && a->object_class_id && b->object_class_id &&
            nmo_type_get_derivation_depth(types, nmo_type_registry_guid_to_type_id(types, child),
                                          nmo_type_registry_guid_to_type_id(types, parent)) >= 0;
+}
+
+/* The blocks have fixed index and target slots and one variable value
+ * slot. The saved type specializes that slot without changing its index. */
+static bool cell_signature(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
+                            const nmo_behavior_state_t *state, const nmf_block_info_t *info,
+                            interface_kind_t kind, nmf_guid_t *out)
+{
+    const bool get = kind == INTERFACE_GET_CELL;
+    const uint32_t variable = get ? CKBEHAVIOR_VARIABLEPARAMETEROUTPUTS
+                                  : CKBEHAVIOR_VARIABLEPARAMETERINPUTS;
+    if (!(info->flags & variable) || !(state->flags & variable) || !(state->flags & CKBEHAVIOR_TARGETABLE) ||
+        state->in_parameters.count != (get ? 2u : 3u) || state->out_parameters.count != (get ? 1u : 0u))
+        return false;
+    const nmo_guid_t array = NMO_GUID(0x024d52f1, 0x678223b2);
+    const nmo_object_t *target = saved_parameter(repo, &state->target_parameter);
+    if (!target || target->class_id != NMO_CID_PARAMETERIN || !nmo_guid_equals(parameter_type(target), array))
+        return false;
+    const nmo_parameterin_state_t *input = target->state;
+    if (input->source.state != NMO_REF_NONE || input->is_shared) {
+        const nmo_object_t *source = saved_parameter(repo, &input->source);
+        if (!source || (source->class_id == NMO_CID_PARAMETERIN) != (input->is_shared != 0))
+            return false;
+        const nmo_guid_t type = parameter_type(source);
+        if (!object_subtype(types, (nmf_guid_t){type.d1, type.d2}, (nmf_guid_t){array.d1, array.d2}))
+            return false;
+    }
+    const nmo_array_t *lane = get ? &state->out_parameters : &state->in_parameters;
+    const nmo_object_t *value = nmo_object_repository_find_by_id(
+        repo, nmo_behavior_ref_array_get_id(lane, get ? 0 : 2));
+    const nmo_guid_t guid = parameter_type(value); /* The interface check verified the saved lane. */
+    const nmo_type_descriptor_t *type = nmo_type_registry_find_by_guid(types, guid);
+    *out = (nmf_guid_t){guid.d1, guid.d2};
+    return type && type->valid && !(type->category & NMO_TYPE_CATEGORY_OPERATION) &&
+           !nmo_guid_is_null(guid) && !nmf_guid_equal(*out, NMF_GUID_NONE);
 }
 
 static bool verified_signature(const nmf_catalog_t *catalog, nmo_type_registry_t *types,
@@ -260,22 +333,35 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
         nmf_block_describe(entry->block, &info);
         nmf_guid_t operation = {0};
         nmf_operation_function_t signature = {0};
-        if (!interface_matches(repo, types, entry->block, state, &info, false)) {
-            if (!nmf_guid_equal(key.guid, op_prototype) ||
-                !interface_matches(repo, types, entry->block, state, &info, true) ||
-                !op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
+        nmf_guid_t cell_type = {0};
+        unsigned projection = NMF_NATIVE_PROJECT;
+        if (!interface_matches(repo, types, entry->block, state, &info, INTERFACE_EXACT)) {
+            const interface_kind_t kind = nmf_guid_equal(key.guid, op_prototype)
+                ? INTERFACE_OP : cell_kind(key.guid);
+            if (kind == INTERFACE_EXACT || !interface_matches(repo, types, entry->block, state, &info, kind))
                 continue;
+            if (kind == INTERFACE_OP) {
+                if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
+                    continue;
+                projection |= NMF_NATIVE_OP;
+            } else {
+                if (!cell_signature(repo, types, state, &info, kind, &cell_type))
+                    continue;
+                projection |= NMF_NATIVE_CELL;
+            }
         }
         nmf_native_node_t *node = &nodes[instances->native_count++];
         *node = (nmf_native_node_t){
             .file_id = object->file_id,
+            .projection = projection,
             .library = nmf_arena_text(arena, entry->import->name, strlen(entry->import->name)).data,
             .alias = nmf_arena_text(arena, entry->import->alias, strlen(entry->import->alias)).data,
             .block = nmf_arena_text(arena, info.name, strlen(info.name)).data,
             .operation = operation,
             .signature = signature,
+            .cell_type = cell_type,
         };
-        if (operation.d1 || operation.d2)
+        if (projection & NMF_NATIVE_OP)
             for (size_t k = 0; k < 2; ++k)
                 node->operation_locals[k] = nmf_file_id(
                     repo, nmo_behavior_ref_array_get_id(&state->local_parameters, k + 1));

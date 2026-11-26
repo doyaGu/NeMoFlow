@@ -492,6 +492,7 @@ typedef struct nmf_ast_record {
     uint32_t file_id; /* An explicit declaration anchor. */
     nmf_ast_value_t *raw_name; /* The saved name of that declaration. */
     nmf_ast_value_t *operation; /* The GUID and saved data signature of an Op node. */
+    nmf_ast_value_t *cell_type; /* The saved type of a Get Cell or Set Cell value. */
     bool saved_active; /* The active bit on a saved pulse port. */
     /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;

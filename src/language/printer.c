@@ -490,6 +490,10 @@ static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth
         text(b, ", operation: ");
         value(b, record->operation, depth);
     }
+    if (record->cell_type) {
+        text(b, ", cell_type: ");
+        value(b, record->cell_type, depth);
+    }
     text(b, "] ");
 }
 

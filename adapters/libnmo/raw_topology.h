@@ -7,7 +7,7 @@
 
 /* Regroup retained control records using the saved graph and port lanes. */
 nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *, nmo_document_t *,
-                                     const nmf_instances_t *, bool project_ops,
+                                     const nmf_instances_t *, unsigned native_projection,
                                      nmf_ast_root_t *const roots[], size_t count, size_t carrier,
                                      nmf_arena_t *);
 

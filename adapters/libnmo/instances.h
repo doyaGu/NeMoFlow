@@ -31,13 +31,17 @@ typedef struct nmf_block_instance {
     char *library, *alias, *block; /* Where its block is declared, and the block's name. */
 } nmf_block_instance_t;
 
+enum { NMF_NATIVE_PROJECT = 1 << 0, NMF_NATIVE_OP = 1 << 1, NMF_NATIVE_CELL = 1 << 2 };
+
 /* An anchored native node asserts a saved prototype and its interface. */
 typedef struct nmf_native_node {
     uint32_t file_id;
+    unsigned projection;
     const char *library, *alias, *block;
     nmf_guid_t operation; /* Nonzero for a specialized Op node. */
     nmf_operation_function_t signature;
     uint32_t operation_locals[2]; /* Saved integer slots holding the GUID halves. */
+    nmf_guid_t cell_type; /* The saved Get Cell result or Set Cell value type. */
 } nmf_native_node_t;
 
 /* A type as a Level 0 export writes it: a word of the language, or the name

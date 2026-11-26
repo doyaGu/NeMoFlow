@@ -89,6 +89,42 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/op-input.nmf" -o "${SCRATCH}/op-input.nms")
 
+set(cell_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    out Done;
+    local Table: T.Array = none;
+    local Row: int = 1;
+    local Column: int = 2;
+]=])
+foreach(name IN ITEMS Read Write "Wrong target" "Wrong index" "Wrong value")
+    string(APPEND cell_seed "    graph \"${name}\" {\n" [=[
+        in In;
+        out Found;
+        out "Not Found";
+        pin "Row Index": int;
+        pin "Column Index": int;
+]=])
+    if(name MATCHES "^(Write|Wrong target)$")
+        string(APPEND cell_seed "        pin Value: int;\n")
+    else()
+        string(APPEND cell_seed "        pout \"Cell Value\": int = 0;\n")
+    endif()
+    string(APPEND cell_seed "    }\n")
+endforeach()
+string(APPEND cell_seed [=[
+    link Start -> Read.in[0];
+    link Read.out[0] -> Write.in[0];
+    link Write.out[0] -> Done;
+    link Row -> Read.pin[0];
+    link Column -> Read.pin[1];
+    link Read.pout[0] -> Write.pin[2];
+}
+]=])
+file(WRITE "${SCRATCH}/cells-input.nmf" "${cell_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/cells-input.nmf" -o "${SCRATCH}/cells-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -97,15 +133,15 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native|op)$")
+    if(mode MATCHES "^(topology|native|op|cells)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op)$")
+        if(mode MATCHES "^(native|op|cells)$")
             set(imports --import Logics)
         endif()
     endif()
@@ -117,7 +153,24 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL op)
+    if(mode STREQUAL cells)
+        expect_count("cell_type: guid\"1ad52a8e-5e741920\"" 2)
+        expect_count("node Read: Logics.\"Get Cell\"" 1)
+        expect_count("node Write: Logics.\"Set Cell\"" 1)
+        expect_count("raw behavior \"Wrong target\"" 1)
+        expect_count("raw behavior \"Wrong index\"" 1)
+        expect_count("raw behavior \"Wrong value\"" 1)
+        expect_count("link Start -> Read.in\\[0\\]" 1)
+        expect_count("link Read.out\\[0\\] -> Write.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Read.pin\\[[01]\\]" 2)
+        expect_count("link Read.pout\\[0\\] -> Write.pin\\[2\\]" 1)
+        string(REGEX MATCH "link file_id\\(([0-9]+)\\) -> Read.target\\[0\\]" binding "${actual}")
+        if(NOT binding)
+            message(FATAL_ERROR "The saved Cell target binding was not projected")
+        endif()
+        set(table_id "${CMAKE_MATCH_1}")
+        expect_count("link file_id\\(${table_id}\\) -> Write.target\\[0\\]" 1)
+    elseif(mode STREQUAL op)
         expect_count("operation: [{]" 2)
         expect_count("node Sum: Logics.Op" 1)
         expect_count("node Lookup: Logics.Op" 1)
@@ -318,6 +371,29 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             file(SHA256 "${rebuilt}" after)
             if(NOT after STREQUAL sha)
                 message(FATAL_ERROR "A rejected Op ${assertion} overwrote the result")
+            endif()
+        endforeach()
+    endif()
+    if(mode STREQUAL cells)
+        foreach(assertion IN ITEMS type target ordinal)
+            if(assertion STREQUAL type)
+                string(REPLACE "cell_type: guid\"1ad52a8e-5e741920\"" "cell_type: guid\"5a5716fd-44e276d7\""
+                    changed "${actual}")
+            elseif(assertion STREQUAL target)
+                string(REPLACE "-> Read.target[0]" "-> Read.target[1]" changed "${actual}")
+            else()
+                string(REPLACE "-> Write.pin[2]" "-> Write.pin[1]" changed "${actual}")
+            endif()
+            if(changed STREQUAL actual)
+                message(FATAL_ERROR "Did not exercise the Cell ${assertion} assertion")
+            endif()
+            set(edited "${SCRATCH}/cells.${assertion}.nmf")
+            file(WRITE "${edited}" "${changed}")
+            run_cli(2 "E_FLOW_PRECONDITION" check "${edited}" "${base}")
+            run_cli(2 "E_FLOW_PRECONDITION" compile "${edited}" "${base}" -o "${rebuilt}")
+            file(SHA256 "${rebuilt}" after)
+            if(NOT after STREQUAL sha)
+                message(FATAL_ERROR "A rejected Cell ${assertion} overwrote the result")
             endif()
         endforeach()
     endif()

@@ -416,8 +416,6 @@ static void instance_imports(records_t *b, const nmf_instances_t *instances, nmf
     }
 }
 
-enum { PROJECT_NATIVE = 1 << 0, PROJECT_OP = 1 << 1 };
-
 static unsigned native_projection_in(const nmf_ast_record_t *records, size_t count,
                                        const nmf_instances_t *instances)
 {
@@ -425,9 +423,11 @@ static unsigned native_projection_in(const nmf_ast_record_t *records, size_t cou
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
         if (record->type.count == 2 && nmf_instances_native(instances, record->file_id)) {
-            projection |= PROJECT_NATIVE;
+            projection |= NMF_NATIVE_PROJECT;
             if (record->operation)
-                projection |= PROJECT_OP;
+                projection |= NMF_NATIVE_OP;
+            if (record->cell_type)
+                projection |= NMF_NATIVE_CELL;
         }
         const nmf_ast_item_t *item = record->item;
         if (item && item->kind == NMF_ITEM_GRAPH)
@@ -439,7 +439,7 @@ static unsigned native_projection_in(const nmf_ast_record_t *records, size_t cou
 static unsigned native_projection(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
 {
     if (!source)
-        return PROJECT_NATIVE | PROJECT_OP;
+        return NMF_NATIVE_PROJECT | NMF_NATIVE_OP | NMF_NATIVE_CELL;
     unsigned projection = 0;
     for (size_t i = first_script; i < source->root_count; ++i) {
         const nmf_ast_root_t *root = source->roots[i];
@@ -472,8 +472,10 @@ static void native_metadata_in(records_t *b, nmf_ast_t *ast, const nmf_instances
             ? nmf_instances_native(instances, record->file_id) : NULL;
         if (native) {
             add_import(b, ast, native->library, native->alias);
-            if (native->operation.d1 || native->operation.d2)
+            if (native->projection & NMF_NATIVE_OP)
                 record->operation = operation_signature(b, native);
+            if (native->projection & NMF_NATIVE_CELL)
+                record->cell_type = guid(b, nmf_libnmo_guid(native->cell_type));
         }
         const nmf_ast_item_t *item = record->item;
         if (item && item->kind == NMF_ITEM_GRAPH)
@@ -1689,9 +1691,9 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
         if (status != NMO_OK)
             goto fail;
         const unsigned mode = native_count ? native_projection(input, instances, input_first_script) : 0;
-        const bool native = mode & PROJECT_NATIVE;
+        const bool native = mode & NMF_NATIVE_PROJECT;
         if (!input || native || nmf_libnmo_source_has_raw_topology(input)) {
-            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, mode & PROJECT_OP,
+            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, mode,
                                             ast->roots + first_script, root_count, raw_root, &tree);
             if (status != NMO_OK)
                 goto fail;
@@ -1879,6 +1881,8 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".file_id");
     else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
         nmf_printf(&c->path, ".raw_name");
+    else if (!nmf_ast_value_equal(expected->cell_type, actual->cell_type))
+        nmf_printf(&c->path, ".cell_type");
     else if (!nmf_ast_value_equal(expected->operation, actual->operation)) {
         nmf_printf(&c->path, ".operation");
         if (expected->operation && actual->operation)

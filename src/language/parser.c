@@ -1861,8 +1861,15 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
             record->operation = value(p, 0);
             if (!saved_operation(p, record->operation))
                 return false;
+        } else if (!record->cell_type && word(p, "cell_type")) {
+            if (!need(p, ':') || !(record->cell_type = value(p, 0)))
+                return false;
+            if (record->cell_type->kind != NMF_VALUE_GUID) {
+                fail_at(p, record->cell_type->span, "cell_type must be a type GUID");
+                return false;
+            }
         } else {
-            fail_found(p, "Expected an unused raw_name, saved_active or operation attribute but found %s");
+            fail_found(p, "Expected an unused raw_name, saved_active, operation or cell_type attribute but found %s");
             return false;
         }
     }
@@ -1881,6 +1888,10 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
     }
     if (record->operation && !at_word(p, "node")) {
         fail_found(p, "Expected a node after the operation assertion but found %s");
+        return false;
+    }
+    if (record->cell_type && !at_word(p, "node")) {
+        fail_found(p, "Expected a node after the cell_type assertion but found %s");
         return false;
     }
     if (record->raw_name) {
