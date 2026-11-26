@@ -498,6 +498,35 @@ string(APPEND selector_seed [=[
 file(WRITE "${SCRATCH}/selector-input.nmf" "${selector_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/selector-input.nmf" -o "${SCRATCH}/selector-input.nms")
 
+file(WRITE "${SCRATCH}/text-display-input.nmf" [=[
+import Interface as UI;
+import types as T;
+script Ready on none {
+    in Show;
+    in Hide;
+    out Shown;
+    out Hidden;
+    local Position: T."Vector 2D" = T."Vector 2D"(2, 4);
+    local Tint: T.Color = T.Color(1, 1, 1, 1);
+    local Align: T."Sprite Text Alignment" = 2;
+    local PointSize: int = 12;
+    local Caption: str = "Saved text";
+    node Display: UI."Text Display";
+    node "Wrong size": UI."Text Display";
+    node "Wrong text": UI."Text Display";
+    link Show -> Display.in[0];
+    link Hide -> Display.in[1];
+    link Display.out[0] -> Shown;
+    link Display.out[1] -> Hidden;
+    link Position -> Display.pin[0];
+    link Tint -> Display.pin[1];
+    link Align -> Display.pin[2];
+    link PointSize -> Display.pin[3];
+    link Caption -> Display.pin[4];
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/text-display-input.nmf" -o "${SCRATCH}/text-display-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -507,22 +536,24 @@ function(expect_count pattern count)
 endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
-                      activation execute iterator identity test-block sequencer selector)
+                      activation execute iterator identity test-block sequencer selector text-display)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
         if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
+        elseif(mode STREQUAL text-display)
+            set(imports --import Interface)
         endif()
     endif()
     execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
@@ -533,7 +564,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile ${export_format} "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display)$")
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         if(NOT header OR actual MATCHES "raw (self|behavior|parameter) ")
@@ -541,7 +572,20 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
     endif()
-    if(mode STREQUAL selector)
+    if(mode STREQUAL text-display)
+        expect_count("@\\[file_id: [0-9]+\\] node Display: Interface.\"Text Display\"" 1)
+        expect_count("link Show -> Display.in\\[0\\]" 1)
+        expect_count("link Hide -> Display.in\\[1\\]" 1)
+        expect_count("link Display.out\\[0\\] -> Shown" 1)
+        expect_count("link Display.out\\[1\\] -> Hidden" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Display.pin\\[[0-4]\\]" 5)
+        expect_count("Display.target\\[" 0)
+        foreach(name IN ITEMS "Wrong size" "Wrong text")
+            if(NOT raw MATCHES "raw behavior \"${name}\"")
+                message(FATAL_ERROR "Expected ${name} to retain its raw Text Display interface")
+            endif()
+        endforeach()
+    elseif(mode STREQUAL selector)
         expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)
         expect_count("link ChooseText -> Pair.in\\[1\\]" 1)
         expect_count("link ChooseArray -> Expanded.in\\[2\\]" 1)

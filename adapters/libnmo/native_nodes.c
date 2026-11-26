@@ -45,6 +45,7 @@ typedef enum interface_kind {
     INTERFACE_ITERATOR,
     INTERFACE_SEQUENCER,
     INTERFACE_PARAMETER_SELECTOR,
+    INTERFACE_TEXT_DISPLAY,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -105,7 +106,7 @@ static bool type_matches(const nmo_type_registry_t *types, const char *name,
 
 static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t lane,
                                const nmf_block_slot_t *slot, const nmo_object_t *object,
-                               interface_kind_t kind)
+                               interface_kind_t kind, size_t index)
 {
     if (lane == NMF_SLOT_IN) {
         const nmo_parameterin_state_t *input = object->state;
@@ -114,14 +115,17 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
     if (lane == NMF_SLOT_LOCAL) {
         const nmo_parameterlocal_state_t *local = object->state;
         if (local->is_setting != (unsigned)slot->setting) {
-            /* These settings can be saved as ordinary locals at index zero. */
-            const bool op_buffer = kind == INTERFACE_OP && nmo_guid_equals(
+            /* Some blocks save a settings slot as an ordinary local. */
+            const bool op_buffer = kind == INTERFACE_OP && index == 0 && nmo_guid_equals(
                 local->base.type_guid, NMO_GUID(0x4d082c90, 0x0c8339a2));
-            const bool awake = (kind == INTERFACE_ACTIVATE_SCRIPT || kind == INTERFACE_EXECUTE_SCRIPT) &&
-                               !local->is_myself &&
-                               local->base.has_state && local->base.mode == CKPARAM_MODE_BUFFER &&
-                               local->base.buffer_data.count == sizeof(uint32_t);
-            if (!slot->setting || local->is_setting || (!op_buffer && !awake))
+            const bool awake = index == 0 && (kind == INTERFACE_ACTIVATE_SCRIPT || kind == INTERFACE_EXECUTE_SCRIPT);
+            const bool sprite_size = kind == INTERFACE_TEXT_DISPLAY && index == 4 &&
+                                     !strcmp(slot->name, "Sprite Size") &&
+                                     nmo_guid_equals(local->base.type_guid, CKPGUID_2DVECTOR);
+            const bool buffer = (awake || sprite_size) && !local->is_myself &&
+                                local->base.has_state && local->base.mode == CKPARAM_MODE_BUFFER &&
+                                local->base.buffer_data.count == (awake ? sizeof(uint32_t) : 2 * sizeof(float));
+            if (!slot->setting || local->is_setting || (!op_buffer && !buffer))
                 return false;
         }
     }
@@ -174,7 +178,7 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
             if (!pulse_direction_matches(object, lane == NMF_SLOT_PULSE_OUT))
                 return false;
         } else if (!variable_type(kind, lane, i) &&
-                   !parameter_matches(types, lane, &slot, object, i == 0 ? kind : INTERFACE_EXACT))
+                   !parameter_matches(types, lane, &slot, object, kind, i))
             return false;
     }
     return true;
@@ -315,6 +319,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_SEQUENCER;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0x63eb2b0c, 0x27e2767e}))
         return INTERFACE_PARAMETER_SELECTOR;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0xf22d010a, 0xf2cd010a}))
+        return INTERFACE_TEXT_DISPLAY;
     return INTERFACE_EXACT;
 }
 
@@ -330,6 +336,15 @@ static nmo_guid_t parameter_type(const nmo_object_t *object)
         return ((const nmo_parameterin_state_t *)object->state)->type_guid;
     const nmo_parameter_state_t *value = nmo_parameter_get_state(object);
     return value ? value->type_guid : NMO_GUID_NULL;
+}
+
+static bool text_display_signature(const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_CUSTOMSETTINGSEDITDIALOG;
+    return info->version == 0x00020000u && !info->target &&
+           (info->flags & flags) == flags && (state->flags & flags) == flags &&
+           info->slots[NMF_SLOT_PULSE_IN] == 2 && info->slots[NMF_SLOT_PULSE_OUT] == 2 &&
+           info->slots[NMF_SLOT_IN] == 5 && !info->slots[NMF_SLOT_OUT] && info->slots[NMF_SLOT_LOCAL] == 5;
 }
 
 static bool sequencer_signature(const nmo_object_repository_t *repo, const nmo_behavior_state_t *state,
@@ -653,6 +668,10 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 if (!parameter_selector_signature(repo, types, state, &info))
                     continue;
                 projection |= NMF_NATIVE_PARAMETER_SELECTOR;
+            } else if (kind == INTERFACE_TEXT_DISPLAY) {
+                if (!text_display_signature(state, &info))
+                    continue;
+                projection |= NMF_NATIVE_TEXT_DISPLAY;
             } else if (kind == INTERFACE_TEST) {
                 if (!test_signature(repo, types, state, &info))
                     continue;

@@ -415,6 +415,29 @@ static int save_selector_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static int save_text_display_nodes(nmo_object_repository_t *repo)
+{
+    const char *const names[] = {"Display", "Wrong size", "Wrong text"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, names[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        const nmo_behavior_state_t *node = object->state;
+        const nmo_object_t *size = lane_object(repo, &node->local_parameters, 4);
+        CHECK(size && size->class_id == NMO_CID_PARAMETERLOCAL && size->state);
+        nmo_parameterlocal_state_t *sprite_size = size->state;
+        CHECK(sprite_size->base.mode == CKPARAM_MODE_BUFFER && sprite_size->base.buffer_data.count == 2 * sizeof(float));
+        sprite_size->is_setting = 0;
+        if (!strcmp(names[i], "Wrong size")) {
+            sprite_size->base.buffer_data.count = sizeof(float);
+        } else if (!strcmp(names[i], "Wrong text")) {
+            const nmo_object_t *text = lane_object(repo, &node->in_parameters, 4);
+            CHECK(text && text->class_id == NMO_CID_PARAMETERIN && text->state);
+            ((nmo_parameterin_state_t *)text->state)->type_guid = NMO_GUID(0x5a5716fd, 0x44e276d7);
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -437,8 +460,9 @@ int main(int argc, char **argv)
     const bool test_block = !strcmp(argv[3], "test-block");
     const bool sequencer = !strcmp(argv[3], "sequencer");
     const bool selector = !strcmp(argv[3], "selector");
+    const bool text_display = !strcmp(argv[3], "text-display");
     CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
-          execution || iterator || identity || wait || test_block || sequencer || selector ||
+          execution || iterator || identity || wait || test_block || sequencer || selector || text_display ||
           !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
@@ -448,7 +472,7 @@ int main(int argc, char **argv)
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const bool opaque_ready = topology || native || op || cells || message || activation || execution ||
-                              identity || iterator || wait || test_block || sequencer || selector;
+                              identity || iterator || wait || test_block || sequencer || selector || text_display;
     const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
@@ -527,6 +551,8 @@ int main(int argc, char **argv)
         CHECK(save_sequencer_nodes(repo) == EXIT_SUCCESS);
     if (selector)
         CHECK(save_selector_nodes(repo) == EXIT_SUCCESS);
+    if (text_display)
+        CHECK(save_text_display_nodes(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);
