@@ -257,6 +257,21 @@ static int save_message_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static int save_activation_nodes(nmo_object_repository_t *repo)
+{
+    const char *const names[] = {"Missing", "Stored", "Wrong local", "Wrong order"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, names[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        nmo_behavior_state_t *node = object->state;
+        node->block_guid = NMO_GUID(0x4c7e7bc3, 0x0b693155);
+        node->block_version = 65536;
+        node->flags |= CKBEHAVIOR_USEFUNCTION | CKBEHAVIOR_BUILDINGBLOCK |
+                       CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -271,7 +286,8 @@ int main(int argc, char **argv)
     const bool op = !strcmp(argv[3], "op");
     const bool cells = !strcmp(argv[3], "cells");
     const bool message = !strcmp(argv[3], "message");
-    CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message ||
+    const bool activation = !strcmp(argv[3], "activation");
+    CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
           !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
@@ -280,7 +296,7 @@ int main(int argc, char **argv)
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const bool opaque_ready = topology || native || op || cells || message;
+    const bool opaque_ready = topology || native || op || cells || message || activation;
     const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
@@ -300,6 +316,11 @@ int main(int argc, char **argv)
         const nmo_object_t *node = nmo_object_repository_find_by_name(repo, "Explicit");
         CHECK(sender && sender->class_id == NMO_CID_PARAMETERLOCAL);
         CHECK(add_bound_target(workspace, tx, node, NMO_GUID(0x71d80779, 0x402f42f3), sender->id) == EXIT_SUCCESS);
+    }
+    if (activation) {
+        const nmo_object_t *runnable = nmo_object_repository_find_by_name(repo, "Runnable");
+        CHECK(runnable && runnable->class_id == NMO_CID_PARAMETERLOCAL);
+        CHECK(nmo_script_edit_set_parameter_object(tx, runnable->id, second) == NMO_OK);
     }
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
@@ -330,6 +351,8 @@ int main(int argc, char **argv)
         CHECK(specialize_cells(repo) == EXIT_SUCCESS);
     if (message)
         CHECK(save_message_nodes(repo) == EXIT_SUCCESS);
+    if (activation)
+        CHECK(save_activation_nodes(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

@@ -158,6 +158,41 @@ string(APPEND message_seed [=[
 file(WRITE "${SCRATCH}/message-input.nmf" "${message_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/message-input.nmf" -o "${SCRATCH}/message-input.nms")
 
+set(activation_seed [=[
+import types as T;
+script Ready on none {
+    in Start;
+    out Done;
+    local Reset: bool = true;
+    local Runnable: T.Script = none;
+]=])
+foreach(name IN ITEMS Missing Stored "Wrong local" "Wrong order")
+    string(APPEND activation_seed "    graph \"${name}\" {\n        in In;\n        out Out;\n")
+    if(name STREQUAL "Wrong order")
+        string(APPEND activation_seed "        pin Script: T.Script;\n        pin \"Reset ?\": bool;\n")
+    else()
+        string(APPEND activation_seed "        pin \"Reset ?\": bool;\n        pin Script: T.Script;\n")
+    endif()
+    if(name STREQUAL Stored)
+        string(APPEND activation_seed "        local \"Awake Object\": bool = false;\n")
+    elseif(name STREQUAL "Wrong local")
+        string(APPEND activation_seed "        local \"Awake Object\": int = 1;\n")
+    endif()
+    string(APPEND activation_seed "    }\n")
+endforeach()
+string(APPEND activation_seed [=[
+    link Start -> Missing.in[0];
+    link Missing.out[0] -> Stored.in[0];
+    link Stored.out[0] -> Done;
+    link Reset -> Missing.pin[0];
+    link Reset -> Stored.pin[0];
+    link Runnable -> Missing.pin[1];
+    link Runnable -> Stored.pin[1];
+}
+]=])
+file(WRITE "${SCRATCH}/activation-input.nmf" "${activation_seed}")
+run_cli(0 "" compile --new "${SCRATCH}/activation-input.nmf" -o "${SCRATCH}/activation-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -166,16 +201,18 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message activation)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native|op|cells|message)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|activation)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
         if(mode MATCHES "^(native|op|cells|message)$")
             set(imports --import Logics)
+        elseif(mode STREQUAL activation)
+            set(imports --import Narratives)
         endif()
     endif()
     execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
@@ -186,7 +223,21 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL message)
+    if(mode STREQUAL activation)
+        expect_count("@\\[file_id: [0-9]+\\] node (Missing|Stored): Narratives.\"Activate Script\"" 2)
+        expect_count("raw behavior \"Wrong local\"" 1)
+        expect_count("raw behavior \"Wrong order\"" 1)
+        expect_count("link Start -> Missing.in\\[0\\]" 1)
+        expect_count("link Missing.out\\[0\\] -> Stored.in\\[0\\]" 1)
+        expect_count("(Missing|Stored).target\\[" 0)
+        foreach(slot IN ITEMS 0 1)
+            string(REGEX MATCH "link file_id\\(([0-9]+)\\) -> Missing.pin\\[${slot}\\]" binding "${actual}")
+            if(NOT binding)
+                message(FATAL_ERROR "Missing Activate Script binding at pin ${slot}")
+            endif()
+            expect_count("link file_id\\(${CMAKE_MATCH_1}\\) -> Stored.pin\\[${slot}\\]" 1)
+        endforeach()
+    elseif(mode STREQUAL message)
         expect_count("@\\[file_id: [0-9]+\\] node Notify: Logics.\"Send Message\"" 1)
         expect_count("node Explicit: Logics.\"Send Message\"" 1)
         expect_count("raw behavior \"Wrong type\"" 1)

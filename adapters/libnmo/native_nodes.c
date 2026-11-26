@@ -33,6 +33,7 @@ typedef enum interface_kind {
     INTERFACE_GET_CELL,
     INTERFACE_SET_CELL,
     INTERFACE_SEND_MESSAGE,
+    INTERFACE_ACTIVATE_SCRIPT,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -92,7 +93,8 @@ static bool type_matches(const nmo_type_registry_t *types, const char *name,
 }
 
 static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t lane,
-                               const nmf_block_slot_t *slot, const nmo_object_t *object, bool op_buffer)
+                               const nmf_block_slot_t *slot, const nmo_object_t *object,
+                               interface_kind_t kind)
 {
     if (lane == NMF_SLOT_IN) {
         const nmo_parameterin_state_t *input = object->state;
@@ -100,11 +102,16 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
     }
     if (lane == NMF_SLOT_LOCAL) {
         const nmo_parameterlocal_state_t *local = object->state;
-        /* Op's editor buffer, declared as a setting, can be saved as a local. */
-        const nmo_guid_t buffer = NMO_GUID(0x4d082c90, 0x0c8339a2);
-        if (local->is_setting != (unsigned)slot->setting &&
-            !(op_buffer && slot->setting && !local->is_setting && nmo_guid_equals(local->base.type_guid, buffer)))
-            return false;
+        if (local->is_setting != (unsigned)slot->setting) {
+            /* These settings can be saved as ordinary locals at index zero. */
+            const bool op_buffer = kind == INTERFACE_OP && nmo_guid_equals(
+                local->base.type_guid, NMO_GUID(0x4d082c90, 0x0c8339a2));
+            const bool awake = kind == INTERFACE_ACTIVATE_SCRIPT && !local->is_myself &&
+                               local->base.has_state && local->base.mode == CKPARAM_MODE_BUFFER &&
+                               local->base.buffer_data.count == sizeof(uint32_t);
+            if (!slot->setting || local->is_setting || (!op_buffer && !awake))
+                return false;
+        }
     }
     const nmo_parameter_state_t *value = nmo_parameter_get_state(object);
     return value && type_matches(types, slot->type, slot->declared, value->type_guid);
@@ -137,10 +144,23 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
             if ((io->old_flags & (NMO_BEHAVIORIO_OLD_IN | NMO_BEHAVIORIO_OLD_OUT)) != direction)
                 return false;
         } else if (!variable_type(kind, lane, i) &&
-                   !parameter_matches(types, lane, &slot, object, kind == INTERFACE_OP && i == 0))
+                   !parameter_matches(types, lane, &slot, object, i == 0 ? kind : INTERFACE_EXACT))
             return false;
     }
     return true;
+}
+
+static bool activate_script_interface(const nmo_type_registry_t *types, const nmf_block_t *block,
+                                      const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    nmf_block_slot_t awake;
+    /* In the Reset/Script form, a missing local leaves Awake Object true. */
+    return !info->target && (state->flags & flags) == flags && (info->flags & flags) == flags &&
+           info->slots[NMF_SLOT_IN] == 2 && info->slots[NMF_SLOT_LOCAL] == 1 &&
+           nmf_block_slot(block, NMF_SLOT_LOCAL, 0, &awake) && awake.setting &&
+           !strcmp(awake.name, "Awake Object") && awake.value && !strcmp(awake.value, "true") &&
+           type_matches(types, awake.type, awake.declared, NMO_GUID(0x1ad52a8e, 0x5e741920));
 }
 
 static bool interface_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
@@ -149,10 +169,15 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
 {
     const nmo_array_t *lanes[] = {&state->inputs, &state->outputs, &state->in_parameters,
                                   &state->out_parameters, &state->local_parameters};
-    for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane)
-        if (lanes[lane]->count != info->slots[lane] ||
+    if (kind == INTERFACE_ACTIVATE_SCRIPT && !activate_script_interface(types, block, state, info))
+        return false;
+    for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane) {
+        const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
+                                   !lanes[lane]->count;
+        if ((!missing_awake && lanes[lane]->count != info->slots[lane]) ||
             !lane_matches(repo, types, block, lane, lanes[lane], kind))
             return false;
+    }
     if (kind == INTERFACE_SEND_MESSAGE) {
         /* An implicit sender uses the behavior owner. Dest is still pin[1]. */
         const uint32_t flags = CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_MESSAGESENDER;
@@ -182,6 +207,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_SET_CELL;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0xa20e8d5b, 0xdf002150}))
         return INTERFACE_SEND_MESSAGE;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x4c7e7bc3, 0x0b693155}))
+        return INTERFACE_ACTIVATE_SCRIPT;
     return INTERFACE_EXACT;
 }
 
@@ -351,6 +378,8 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 continue;
             if (kind == INTERFACE_SEND_MESSAGE)
                 projection |= NMF_NATIVE_OWNER_TARGET;
+            else if (kind == INTERFACE_ACTIVATE_SCRIPT)
+                projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
             else if (kind == INTERFACE_OP) {
                 if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
                     continue;
