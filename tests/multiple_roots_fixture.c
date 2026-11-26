@@ -438,6 +438,53 @@ static int save_text_display_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static const char *const remove_row_names[] = {"Remove", "Remove by flag", "Wrong key", "Wrong array", "Wrong port"};
+
+static int add_remove_row_targets(nmo_workspace_t *workspace, nmo_script_edit_tx_t *tx,
+                                   nmo_object_repository_t *repo)
+{
+    const nmo_object_t *table = nmo_object_repository_find_by_name(repo, "Table");
+    CHECK(table && table->class_id == NMO_CID_PARAMETERLOCAL);
+    nmo_workspace_edit_t *edit = nmo_script_edit_workspace_edit(tx);
+    const nmo_object_create_desc_t desc = {.class_id = NMO_CID_DATAARRAY, .name = "Saved table"};
+    nmo_object_id_t array = 0;
+    CHECK(nmo_object_edit_create(edit, &desc, &array) == NMO_OK);
+    CHECK(nmo_object_edit_add_dataarray_column(edit, array, "Index", CKARRAYTYPE_INT, NMO_GUID_NULL) == NMO_OK);
+    CHECK(nmo_script_edit_set_parameter_object(tx, table->id, array) == NMO_OK);
+    for (size_t i = 0; i < sizeof(remove_row_names) / sizeof(*remove_row_names); ++i) {
+        const nmo_object_t *node = nmo_object_repository_find_by_name(repo, remove_row_names[i]);
+        CHECK(add_bound_target(workspace, tx, node, NMO_GUID(0x024d52f1, 0x678223b2), table->id) == EXIT_SUCCESS);
+    }
+    return EXIT_SUCCESS;
+}
+
+static int save_remove_row_nodes(nmo_object_repository_t *repo)
+{
+    for (size_t i = 0; i < sizeof(remove_row_names) / sizeof(*remove_row_names); ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, remove_row_names[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        nmo_behavior_state_t *node = object->state;
+        node->block_guid = NMO_GUID(0x57865622, 0x662d2fee);
+        node->block_version = 65536;
+        node->flags |= CKBEHAVIOR_USEFUNCTION | CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+        if (!strcmp(remove_row_names[i], "Wrong key")) {
+            const nmo_object_t *key = lane_object(repo, &node->in_parameters, 2);
+            CHECK(key && key->class_id == NMO_CID_PARAMETERIN && key->state);
+            ((nmo_parameterin_state_t *)key->state)->type_guid = NMO_GUID(0x1ad52a8e, 0x5e741920);
+        } else if (!strcmp(remove_row_names[i], "Wrong array")) {
+            const nmo_object_t *target = nmo_object_repository_find_by_id(repo, nmo_behavior_target_parameter_id(node));
+            const nmo_object_t *index = nmo_object_repository_find_by_name(repo, "IndexColumn");
+            CHECK(target && target->class_id == NMO_CID_PARAMETERIN && target->state && index);
+            nmo_parameterin_set_source_id(target->state, index->id);
+        } else if (!strcmp(remove_row_names[i], "Wrong port")) {
+            const nmo_object_t *port = lane_object(repo, &node->outputs, 0);
+            CHECK(port && port->class_id == NMO_CID_BEHAVIORIO && port->state);
+            ((nmo_behaviorio_state_t *)port->state)->old_flags = NMO_BEHAVIORIO_OLD_IN;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -461,9 +508,10 @@ int main(int argc, char **argv)
     const bool sequencer = !strcmp(argv[3], "sequencer");
     const bool selector = !strcmp(argv[3], "selector");
     const bool text_display = !strcmp(argv[3], "text-display");
+    const bool remove_row = !strcmp(argv[3], "remove-row");
     CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
           execution || iterator || identity || wait || test_block || sequencer || selector || text_display ||
-          !strcmp(argv[3], "compact"));
+          remove_row || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -472,7 +520,8 @@ int main(int argc, char **argv)
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const bool opaque_ready = topology || native || op || cells || message || activation || execution ||
-                              identity || iterator || wait || test_block || sequencer || selector || text_display;
+                              identity || iterator || wait || test_block || sequencer || selector || text_display ||
+                              remove_row;
     const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
@@ -489,6 +538,8 @@ int main(int argc, char **argv)
         CHECK(add_cell_targets(workspace, tx, repo) == EXIT_SUCCESS);
     if (iterator)
         CHECK(add_iterator_targets(workspace, tx, repo) == EXIT_SUCCESS);
+    if (remove_row)
+        CHECK(add_remove_row_targets(workspace, tx, repo) == EXIT_SUCCESS);
     if (message || wait) {
         const nmo_object_t *target = nmo_object_repository_find_by_name(repo, wait ? "Listener" : "Sender");
         const nmo_object_t *node = nmo_object_repository_find_by_name(repo, "Explicit");
@@ -553,6 +604,8 @@ int main(int argc, char **argv)
         CHECK(save_selector_nodes(repo) == EXIT_SUCCESS);
     if (text_display)
         CHECK(save_text_display_nodes(repo) == EXIT_SUCCESS);
+    if (remove_row)
+        CHECK(save_remove_row_nodes(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

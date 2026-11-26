@@ -46,6 +46,7 @@ typedef enum interface_kind {
     INTERFACE_SEQUENCER,
     INTERFACE_PARAMETER_SELECTOR,
     INTERFACE_TEXT_DISPLAY,
+    INTERFACE_REMOVE_ROW_IF,
 } interface_kind_t;
 
 static bool same_prototype(const void *a, const void *b)
@@ -266,6 +267,7 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
                                    !lanes[lane]->count;
         const bool extended = (kind == INTERFACE_ITERATOR && lane == NMF_SLOT_OUT) ||
                               (kind == INTERFACE_SEQUENCER && lane == NMF_SLOT_PULSE_OUT) ||
+                              (kind == INTERFACE_REMOVE_ROW_IF && lane == NMF_SLOT_IN) ||
                               (kind == INTERFACE_PARAMETER_SELECTOR && (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_IN));
         const size_t saved = lanes[lane]->count, declared = info->slots[lane];
         if ((!missing_awake && (extended ? saved < declared : saved != declared)) ||
@@ -321,6 +323,8 @@ static interface_kind_t specialized_kind(nmf_guid_t prototype)
         return INTERFACE_PARAMETER_SELECTOR;
     if (nmf_guid_equal(prototype, (nmf_guid_t){0xf22d010a, 0xf2cd010a}))
         return INTERFACE_TEXT_DISPLAY;
+    if (nmf_guid_equal(prototype, (nmf_guid_t){0x57865622, 0x662d2fee}))
+        return INTERFACE_REMOVE_ROW_IF;
     return INTERFACE_EXACT;
 }
 
@@ -452,6 +456,57 @@ static const nmo_object_t *object_source(const nmo_object_repository_t *repo, nm
         ? source : NULL;
 }
 
+static bool array_target_matches(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
+                                 const nmo_behavior_state_t *state, const nmo_dataarray_state_t **array)
+{
+    const nmo_object_t *target = saved_object(repo, &state->target_parameter);
+    if (!target || target->class_id != NMO_CID_PARAMETERIN ||
+        !nmo_guid_equals(parameter_type(target), CKPGUID_DATAARRAY))
+        return false;
+    const nmo_object_t *source = object_source(repo, types, target->state);
+    if (!source)
+        return false;
+    const nmo_parameter_state_t *value = nmo_parameter_get_state(source);
+    if (value && value->mode != CKPARAM_MODE_OBJECT)
+        return false;
+    if (value && value->object_ref.state != NMO_REF_NONE) {
+        const nmo_object_t *table = saved_object(repo, &value->object_ref);
+        if (!table || table->class_id != NMO_CID_DATAARRAY)
+            return false;
+        if (array)
+            *array = table->state;
+    }
+    return true;
+}
+
+static bool remove_row_if_signature(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
+                                    const nmo_behavior_state_t *state, const nmf_block_info_t *info)
+{
+    const uint32_t flags = CKBEHAVIOR_TARGETABLE | CKBEHAVIOR_INTERNALLYCREATEDINPUTPARAMS;
+    if ((info->flags & flags) != flags || (state->flags & flags) != flags ||
+        info->slots[NMF_SLOT_PULSE_IN] != 1 || info->slots[NMF_SLOT_PULSE_OUT] != 2 ||
+        info->slots[NMF_SLOT_IN] != 2 || state->in_parameters.count != 3 ||
+        info->slots[NMF_SLOT_OUT] != 1 || info->slots[NMF_SLOT_LOCAL] ||
+        !array_target_matches(repo, types, state, NULL))
+        return false;
+
+    const nmo_guid_t fixed_types[] = {CKPGUID_INT, CKPGUID_COMPOPERATOR};
+    for (size_t i = 0; i < sizeof(fixed_types) / sizeof(*fixed_types); ++i) {
+        const nmo_object_t *slot = lane_slot(repo, &state->in_parameters, i, NMO_CID_PARAMETERIN);
+        if (!slot || !nmo_guid_equals(parameter_type(slot), fixed_types[i]) || !object_source(repo, types, slot->state))
+            return false;
+    }
+
+    /* Virtools creates the comparison key as the third input. The table
+     * can acquire columns at runtime, so use the saved slot and source types. */
+    const nmo_object_t *key = lane_slot(repo, &state->in_parameters, 2, NMO_CID_PARAMETERIN);
+    if (!key || !key->name || strcmp(key->name, "Reference Value") ||
+        !registered_value_type(types, parameter_type(key)) || !object_source(repo, types, key->state))
+        return false;
+    const nmo_object_t *removed = lane_slot(repo, &state->out_parameters, 0, NMO_CID_PARAMETEROUT);
+    return removed && nmo_guid_equals(parameter_type(removed), CKPGUID_INT);
+}
+
 static bool iterator_column_type(const nmo_type_registry_t *types, const nmo_dataarray_column_format_t *column,
                                  nmo_guid_t type)
 {
@@ -476,25 +531,10 @@ static bool iterator_signature(const nmo_object_repository_t *repo, nmo_type_reg
     if ((info->flags & flags) != flags || (state->flags & flags) != flags ||
         info->slots[NMF_SLOT_OUT] != 1 || outputs->count < 2)
         return false;
-    const nmo_object_t *target = saved_object(repo, &state->target_parameter);
-    if (!target || target->class_id != NMO_CID_PARAMETERIN || !nmo_guid_equals(parameter_type(target), CKPGUID_DATAARRAY))
-        return false;
-    const nmo_object_t *source = object_source(repo, types, target->state);
-    if (!source)
-        return false;
-
-    const nmo_parameter_state_t *value = nmo_parameter_get_state(source);
-    if (value && value->mode != CKPARAM_MODE_OBJECT)
-        return false;
     const nmo_dataarray_state_t *array = NULL;
-    if (value && value->object_ref.state != NMO_REF_NONE) {
-        const nmo_object_t *table = saved_object(repo, &value->object_ref);
-        if (!table || table->class_id != NMO_CID_DATAARRAY)
-            return false;
-        array = table->state;
-        if (!array->column_formats || array->column_count != outputs->count - 1)
-            return false;
-    }
+    if (!array_target_matches(repo, types, state, &array) ||
+        (array && (!array->column_formats || array->column_count != outputs->count - 1)))
+        return false;
     /* The row index is followed by the saved column slots, in order. An
      * Array supplied at runtime has no saved schema to compare against. */
     nmf_set_t slots = {.same = nmf_set_same_pointer};
@@ -672,6 +712,10 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
                 if (!text_display_signature(state, &info))
                     continue;
                 projection |= NMF_NATIVE_TEXT_DISPLAY;
+            } else if (kind == INTERFACE_REMOVE_ROW_IF) {
+                if (!remove_row_if_signature(repo, types, state, &info))
+                    continue;
+                projection |= NMF_NATIVE_REMOVE_ROW_IF;
             } else if (kind == INTERFACE_TEST) {
                 if (!test_signature(repo, types, state, &info))
                     continue;
