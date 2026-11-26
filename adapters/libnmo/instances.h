@@ -35,6 +35,9 @@ typedef struct nmf_block_instance {
 typedef struct nmf_native_node {
     uint32_t file_id;
     const char *library, *alias, *block;
+    nmf_guid_t operation; /* Nonzero for a specialized Op node. */
+    nmf_operation_function_t signature;
+    uint32_t operation_locals[2]; /* Saved integer slots holding the GUID halves. */
 } nmf_native_node_t;
 
 /* A type as a Level 0 export writes it: a word of the language, or the name

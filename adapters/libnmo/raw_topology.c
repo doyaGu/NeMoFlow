@@ -43,6 +43,7 @@ typedef struct topology {
     const nmo_object_repository_t *repo;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
+    bool project_ops;
     const nmo_type_registry_t *types;
     nmf_arena_t *arena;
     nmf_set_t records, behaviors;
@@ -223,7 +224,7 @@ static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry
     entry->parent = parent;
     entry->symbol = record.symbol;
     const nmf_native_node_t *native = nmf_instances_native(topology->instances, original->file_id);
-    if (native) {
+    if (native && (topology->project_ops || !(native->operation.d1 || native->operation.d2))) {
         NMO_RETURN_IF_ERROR(native_record(topology->arena, native, name, &record));
         entry->native = true;
     } else if (!(body->node->flags & CKBEHAVIOR_USEFUNCTION) && body->node->depth <= NMF_GRAPH_DEPTH_MAX) {
@@ -551,12 +552,13 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
 }
 
 nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, nmo_document_t *document,
-                                     const nmf_instances_t *instances,
+                                     const nmf_instances_t *instances, bool project_ops,
                                      nmf_ast_root_t *const roots[], size_t count, size_t carrier,
                                      nmf_arena_t *arena)
 {
     nmf_arena_t scratch = {0};
     topology_t topology = {.repo = nmo_document_get_repository(document), .model = model, .instances = instances,
+                           .project_ops = project_ops,
                            .types = nmo_context_get_type_registry(nmo_document_get_context(document)), .arena = arena,
                            .records = {.arena = &scratch, .same = same_record_id},
                            .behaviors = {.arena = &scratch, .same = same_behavior_id}};

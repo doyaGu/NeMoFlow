@@ -1819,6 +1819,22 @@ static bool saved_name(parser_t *p, const nmf_ast_value_t *name)
     return false;
 }
 
+static bool saved_operation(parser_t *p, const nmf_ast_value_t *operation)
+{
+    if (!operation)
+        return false;
+    const nmf_ast_value_t *guid = nmf_ast_record_field(operation, "guid");
+    const nmf_ast_value_t *inputs = nmf_ast_record_field(operation, "inputs");
+    const nmf_ast_value_t *result = nmf_ast_record_field(operation, "result");
+    if (guid && inputs && result && operation->as.record.count == 3 &&
+        guid->kind == NMF_VALUE_GUID && result->kind == NMF_VALUE_GUID &&
+        inputs->kind == NMF_VALUE_ARRAY && inputs->as.array.count == 2 &&
+        inputs->as.array.items[0]->kind == NMF_VALUE_GUID && inputs->as.array.items[1]->kind == NMF_VALUE_GUID)
+        return true;
+    fail_at(p, operation->span, "An operation assertion needs a GUID, two input type GUIDs and a result type GUID");
+    return false;
+}
+
 static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
 {
     advance(p); /* @ */
@@ -1839,8 +1855,14 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
             if (!need(p, ':') || !need_word(p, "true"))
                 return false;
             record->saved_active = true;
+        } else if (!record->operation && word(p, "operation")) {
+            if (!need(p, ':'))
+                return false;
+            record->operation = value(p, 0);
+            if (!saved_operation(p, record->operation))
+                return false;
         } else {
-            fail_found(p, "Expected an unused raw_name or saved_active attribute but found %s");
+            fail_found(p, "Expected an unused raw_name, saved_active or operation attribute but found %s");
             return false;
         }
     }
@@ -1855,6 +1877,10 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
     bool port = slot_kind(p, &lane, &pulse);
     if (record->saved_active && !(port && pulse)) {
         fail_found(p, "Expected a pulse port after saved_active but found %s");
+        return false;
+    }
+    if (record->operation && !at_word(p, "node")) {
+        fail_found(p, "Expected a node after the operation assertion but found %s");
         return false;
     }
     if (record->raw_name) {

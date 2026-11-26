@@ -491,6 +491,7 @@ typedef struct nmf_ast_record {
     nmf_ast_type_name_t type; /* A node's: the block it is an instance of. */
     uint32_t file_id; /* An explicit declaration anchor. */
     nmf_ast_value_t *raw_name; /* The saved name of that declaration. */
+    nmf_ast_value_t *operation; /* The GUID and saved data signature of an Op node. */
     bool saved_active; /* The active bit on a saved pulse port. */
     /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;

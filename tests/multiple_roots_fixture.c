@@ -7,6 +7,8 @@
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
+#include "object/builtin/nmo_parameterlocal_schemas.h"
+#include "object/builtin/nmo_parameterout_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_object_edit.h"
@@ -100,6 +102,69 @@ static int vary_native_nodes(nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+static nmo_object_t *lane_object(nmo_object_repository_t *repo, const nmo_array_t *lane, size_t i)
+{
+    return nmo_object_repository_find_by_id(repo, nmo_behavior_ref_array_get_id(lane, i));
+}
+
+static int specialize_ops(nmo_object_repository_t *repo)
+{
+    const nmo_guid_t integer = NMO_GUID(0x5a5716fd, 0x44e276d7);
+    const nmo_guid_t string = NMO_GUID(0x6bd010e2, 0x115617ea);
+    const nmo_guid_t none = NMO_GUID(0x1cb10760, 0x419f50c5);
+    const nmo_guid_t script = NMO_GUID(0x7ea4176d, 0x1b405d30);
+    for (const char **name = (const char *[]){"Left", "Right", "Sink", NULL}; *name; ++name) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, *name);
+        CHECK(object && object->state && object->class_id == NMO_CID_PARAMETERLOCAL);
+        ((nmo_parameterlocal_state_t *)object->state)->base.type_guid = integer;
+    }
+    const nmo_object_t *key = nmo_object_repository_find_by_name(repo, "Key");
+    CHECK(key && key->class_id == NMO_CID_PARAMETERLOCAL);
+    const struct {
+        const char *name;
+        nmo_guid_t operation, input1, input2, result;
+    } ops[] = {
+        {"Sum", NMO_GUID(0x33cc6b49, 0x3589282b), integer, integer, integer},
+        {"Lookup", NMO_GUID(0x599203f6, 0x23b06096), string, none, script},
+        {"Wrong signature", NMO_GUID(0x33cc6b49, 0x3589282b), string, integer, integer},
+        {"Unknown operation", NMO_GUID(0x12345678, 0x76543210), integer, integer, integer},
+    };
+    for (size_t i = 0; i < sizeof(ops) / sizeof(*ops); ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, ops[i].name);
+        CHECK(object && object->state && object->class_id == NMO_CID_BEHAVIOR);
+        const nmo_behavior_state_t *node = object->state;
+        nmo_object_t *pin1 = lane_object(repo, &node->in_parameters, 0);
+        nmo_object_t *pin2 = lane_object(repo, &node->in_parameters, 1);
+        nmo_object_t *pout = lane_object(repo, &node->out_parameters, 0);
+        nmo_object_t *buffer = lane_object(repo, &node->local_parameters, 0);
+        CHECK(pin1 && pin1->class_id == NMO_CID_PARAMETERIN && pin1->state);
+        CHECK(pin2 && pin2->class_id == NMO_CID_PARAMETERIN && pin2->state);
+        CHECK(pout && pout->class_id == NMO_CID_PARAMETEROUT && pout->state);
+        CHECK(buffer && buffer->class_id == NMO_CID_PARAMETERLOCAL && buffer->state);
+        nmo_parameterin_state_t *first = pin1->state, *second = pin2->state;
+        nmo_parameterout_state_t *out = pout->state;
+        first->type_guid = ops[i].input1;
+        second->type_guid = ops[i].input2;
+        out->base.type_guid = ops[i].result;
+        ((nmo_parameterlocal_state_t *)buffer->state)->is_setting = 0;
+        const uint32_t words[] = {ops[i].operation.d1, ops[i].operation.d2};
+        for (size_t j = 0; j < sizeof(words) / sizeof(*words); ++j) {
+            const nmo_object_t *slot = lane_object(repo, &node->local_parameters, 1 + j);
+            CHECK(slot && slot->class_id == NMO_CID_PARAMETERLOCAL && slot->state);
+            nmo_parameterlocal_state_t *local = slot->state;
+            CHECK(local->base.buffer_data.data && local->base.buffer_data.count == sizeof(words[j]));
+            memcpy(local->base.buffer_data.data, &words[j], sizeof(words[j]));
+        }
+        if (nmo_guid_equals(out->base.type_guid, script)) {
+            nmo_parameterin_set_source_id(first, key->id);
+            nmo_parameterin_set_source_id(second, 0);
+            out->base.mode = CKPARAM_MODE_OBJECT;
+            out->base.buffer_data.count = 0;
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 5); /* Data directory, input graph, mode, output graph. */
@@ -111,7 +176,8 @@ int main(int argc, char **argv)
     const bool orphan = !strcmp(argv[3], "orphan");
     const bool topology = !strcmp(argv[3], "topology");
     const bool native = !strcmp(argv[3], "native");
-    CHECK(mixed || opaque || active || cross || orphan || topology || native || !strcmp(argv[3], "compact"));
+    const bool op = !strcmp(argv[3], "op");
+    CHECK(mixed || opaque || active || cross || orphan || topology || native || op || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -119,7 +185,7 @@ int main(int argc, char **argv)
     nmo_workspace_t *workspace = NULL;
     CHECK(nmo_workspace_create(context, doc, &workspace) == NMO_OK);
     nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_object_t *object = topology || native ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
+    const nmo_object_t *object = topology || native || op ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
     nmo_script_edit_tx_t *tx = NULL;
@@ -129,7 +195,7 @@ int main(int argc, char **argv)
     const nmo_guid_t integer = NMO_GUID(0x5a5716fdu, 0x44e276d7u);
     if (mixed || opaque)
         CHECK(add_setting(tx, second, opaque) == NMO_OK);
-    if (topology || native)
+    if (topology || native || op)
         CHECK(ready && add_setting(tx, ready, true) == NMO_OK);
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
@@ -154,6 +220,8 @@ int main(int argc, char **argv)
         CHECK(save_topology(repo, ready) == EXIT_SUCCESS);
     if (native)
         CHECK(vary_native_nodes(repo) == EXIT_SUCCESS);
+    if (op)
+        CHECK(specialize_ops(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

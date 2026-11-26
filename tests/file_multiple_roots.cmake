@@ -66,6 +66,29 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/native-input.nmf" -o "${SCRATCH}/native-input.nms")
 
+file(WRITE "${SCRATCH}/op-input.nmf" [=[
+import Logics as Logics;
+script Ready on none {
+    in Start;
+    out Done;
+    local Left: float = 1.0;
+    local Right: float = 2.0;
+    local Sink: float = 0.0;
+    local Key: str = "example";
+    node Sum: Logics.Op;
+    node Lookup: Logics.Op;
+    node "Wrong signature": Logics.Op;
+    node "Unknown operation": Logics.Op;
+    link Start -> Sum.in[0];
+    link Sum.out[0] -> Lookup.in[0];
+    link Lookup.out[0] -> Done;
+    link Left -> Sum.pin[0];
+    link Right -> Sum.pin[1];
+    link Sum.pout[0] -> Sink;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/op-input.nmf" -o "${SCRATCH}/op-input.nms")
+
 function(expect_count pattern count)
     string(REGEX MATCHALL "${pattern}" matches "${actual}")
     list(LENGTH matches found)
@@ -74,15 +97,15 @@ function(expect_count pattern count)
     endif()
 endfunction()
 
-foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native)
+foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports)
-    if(mode MATCHES "^(topology|native)$")
+    if(mode MATCHES "^(topology|native|op)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode STREQUAL native)
+        if(mode MATCHES "^(native|op)$")
             set(imports --import Logics)
         endif()
     endif()
@@ -94,7 +117,22 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     run_cli(0 "" decompile "${base}" ${imports} -o "${exported}")
     file(READ "${exported}" actual)
     file(SHA256 "${base}" sha)
-    if(mode STREQUAL native)
+    if(mode STREQUAL op)
+        expect_count("operation: [{]" 2)
+        expect_count("node Sum: Logics.Op" 1)
+        expect_count("node Lookup: Logics.Op" 1)
+        expect_count("\"guid\": guid\"33cc6b49-3589282b\"" 1)
+        expect_count("\"guid\": guid\"599203f6-23b06096\"" 1)
+        expect_count("\"inputs\": \\[guid\"6bd010e2-115617ea\", guid\"1cb10760-419f50c5\"\\]" 1)
+        expect_count("\"result\": guid\"7ea4176d-1b405d30\"" 1)
+        expect_count("raw behavior \"Wrong signature\"" 1)
+        expect_count("raw behavior \"Unknown operation\"" 1)
+        expect_count("link Start -> Sum.in\\[0\\]" 1)
+        expect_count("link Sum.out\\[0\\] -> Lookup.in\\[0\\]" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Sum.pin\\[[01]\\]" 2)
+        expect_count("link Sum.pout\\[0\\] -> file_id\\([0-9]+\\)" 1)
+        expect_count("link file_id\\([0-9]+\\) -> Lookup.pin\\[0\\]" 1)
+    elseif(mode STREQUAL native)
         expect_count("import Logics as Logics" 1)
         expect_count("@\\[file_id: [0-9]+\\] node \"Pulse delay\": Logics.Delayer" 1)
         expect_count("@\\[file_id: [0-9]+, raw_name: \"Pulse delay\"\\] node o_[0-9]+: Logics.Delayer" 1)
@@ -252,6 +290,34 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             file(SHA256 "${rebuilt}" after)
             if(NOT after STREQUAL sha)
                 message(FATAL_ERROR "A rejected native ${assertion} overwrote the result")
+            endif()
+        endforeach()
+    endif()
+    if(mode STREQUAL op)
+        foreach(assertion IN ITEMS guid result binding local)
+            set(diagnostic "E_FLOW_PRECONDITION")
+            if(assertion STREQUAL guid)
+                string(REPLACE "guid\"33cc6b49-3589282b\"" "guid\"67641171-6499077a\"" changed "${actual}")
+            elseif(assertion STREQUAL result)
+                string(REPLACE "\"result\": guid\"7ea4176d-1b405d30\"" "\"result\": guid\"30ec20ab-6df6517d\""
+                    changed "${actual}")
+            elseif(assertion STREQUAL binding)
+                string(REPLACE "-> Sum.pin[1]" "-> Sum.pin[0]" changed "${actual}")
+            else()
+                string(REPLACE "\"buffer\": bytes\"496bcc33\"" "\"buffer\": bytes\"71416467\""
+                    changed "${actual}")
+                set(diagnostic "E_FLOW_PRECONDITION.*stores an asserted Op operation GUID")
+            endif()
+            if(changed STREQUAL actual)
+                message(FATAL_ERROR "Did not exercise the Op ${assertion} assertion")
+            endif()
+            set(edited "${SCRATCH}/op.${assertion}.nmf")
+            file(WRITE "${edited}" "${changed}")
+            run_cli(2 "${diagnostic}" check "${edited}" "${base}")
+            run_cli(2 "${diagnostic}" compile "${edited}" "${base}" -o "${rebuilt}")
+            file(SHA256 "${rebuilt}" after)
+            if(NOT after STREQUAL sha)
+                message(FATAL_ERROR "A rejected Op ${assertion} overwrote the result")
             endif()
         endforeach()
     endif()

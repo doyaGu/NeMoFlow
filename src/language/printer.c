@@ -486,6 +486,10 @@ static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth
     }
     if (record->saved_active)
         text(b, ", saved_active: true");
+    if (record->operation) {
+        text(b, ", operation: ");
+        value(b, record->operation, depth);
+    }
     text(b, "] ");
 }
 

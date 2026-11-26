@@ -3,6 +3,7 @@
 #include "object_snapshot.h"
 #include "pulse_snapshot.h"
 #include "raw_topology.h"
+#include "structure.h"
 #include "../../src/build/literal.h"
 #include "../../src/language/literal.h"
 #include "../../src/model/ascii.h"
@@ -415,55 +416,80 @@ static void instance_imports(records_t *b, const nmf_instances_t *instances, nmf
     }
 }
 
-static bool native_node_in(const nmf_ast_record_t *records, size_t count, const nmf_instances_t *instances)
+enum { PROJECT_NATIVE = 1 << 0, PROJECT_OP = 1 << 1 };
+
+static unsigned native_projection_in(const nmf_ast_record_t *records, size_t count,
+                                       const nmf_instances_t *instances)
 {
+    unsigned projection = 0;
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
-        if (record->type.count == 2 && nmf_instances_native(instances, record->file_id))
-            return true;
-        const nmf_ast_item_t *item = record->item;
-        if (item && item->kind == NMF_ITEM_GRAPH &&
-            native_node_in(item->as.graph.records, item->as.graph.record_count, instances))
-            return true;
-    }
-    return false;
-}
-
-static bool native_node_source(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
-{
-    for (size_t i = first_script; i < source->root_count; ++i) {
-        const nmf_ast_root_t *root = source->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_SCRIPT &&
-            native_node_in(root->as.script.records, root->as.script.record_count, instances))
-            return true;
-    }
-    return false;
-}
-
-static void native_imports_in(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
-                              const nmf_ast_record_t *records, size_t count)
-{
-    for (size_t i = 0; i < count && !b->failed; ++i) {
-        const nmf_ast_record_t *record = &records[i];
-        const nmf_native_node_t *native = record->type.count == 2
-            ? nmf_instances_native(instances, record->file_id) : NULL;
-        if (native)
-            add_import(b, ast, native->library, native->alias);
+        if (record->type.count == 2 && nmf_instances_native(instances, record->file_id)) {
+            projection |= PROJECT_NATIVE;
+            if (record->operation)
+                projection |= PROJECT_OP;
+        }
         const nmf_ast_item_t *item = record->item;
         if (item && item->kind == NMF_ITEM_GRAPH)
-            native_imports_in(b, ast, instances, item->as.graph.records, item->as.graph.record_count);
+            projection |= native_projection_in(item->as.graph.records, item->as.graph.record_count, instances);
+    }
+    return projection;
+}
+
+static unsigned native_projection(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
+{
+    if (!source)
+        return PROJECT_NATIVE | PROJECT_OP;
+    unsigned projection = 0;
+    for (size_t i = first_script; i < source->root_count; ++i) {
+        const nmf_ast_root_t *root = source->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT)
+            projection |= native_projection_in(root->as.script.records, root->as.script.record_count, instances);
+    }
+    return projection;
+}
+
+static nmf_ast_value_t *operation_signature(records_t *b, const nmf_native_node_t *native)
+{
+    record_t signature = record(b);
+    put(b, &signature, "guid", guid(b, nmf_libnmo_guid(native->operation)));
+    nmf_ast_value_t *inputs = list(b, 2);
+    if (inputs) {
+        inputs->as.array.items[0] = guid(b, nmf_libnmo_guid(native->signature.input1));
+        inputs->as.array.items[1] = guid(b, nmf_libnmo_guid(native->signature.input2));
+    }
+    put(b, &signature, "inputs", inputs);
+    put(b, &signature, "result", guid(b, nmf_libnmo_guid(native->signature.result)));
+    return signature.value;
+}
+
+static void native_metadata_in(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
+                                nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count && !b->failed; ++i) {
+        nmf_ast_record_t *record = &records[i];
+        const nmf_native_node_t *native = record->type.count == 2
+            ? nmf_instances_native(instances, record->file_id) : NULL;
+        if (native) {
+            add_import(b, ast, native->library, native->alias);
+            if (native->operation.d1 || native->operation.d2)
+                record->operation = operation_signature(b, native);
+        }
+        const nmf_ast_item_t *item = record->item;
+        if (item && item->kind == NMF_ITEM_GRAPH)
+            native_metadata_in(b, ast, instances, item->as.graph.records, item->as.graph.record_count);
     }
 }
 
 /* Native catalogs are needed only once a node of theirs actually replaces a
  * raw record. Keep their imports with the original prefix. */
-static nmo_status_t add_native_imports(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
-                                       size_t prefix, size_t first_script, nmf_arena_t *scratch)
+static nmo_status_t add_native_metadata(records_t *b, nmf_ast_t *ast, const nmf_instances_t *instances,
+                                        size_t prefix, size_t first_script, nmf_arena_t *scratch)
 {
     const size_t end = ast->root_count;
     for (size_t i = first_script; i < end; ++i) {
         const nmf_ast_root_t *root = ast->roots[i];
-        native_imports_in(b, ast, instances, root->as.script.records, root->as.script.record_count);
+        native_metadata_in(b, ast, instances, root->as.script.records, root->as.script.record_count);
     }
     if (b->failed)
         return NMO_ERR_NOMEM;
@@ -1662,15 +1688,16 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                                          &projection_arena);
         if (status != NMO_OK)
             goto fail;
-        const bool native = native_count && (!input || native_node_source(input, instances, input_first_script));
+        const unsigned mode = native_count ? native_projection(input, instances, input_first_script) : 0;
+        const bool native = mode & PROJECT_NATIVE;
         if (!input || native || nmf_libnmo_source_has_raw_topology(input)) {
-            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, ast->roots + first_script,
-                                            root_count, raw_root, &tree);
+            status = nmf_libnmo_raw_topology(model, document, native ? instances : NULL, mode & PROJECT_OP,
+                                            ast->roots + first_script, root_count, raw_root, &tree);
             if (status != NMO_OK)
                 goto fail;
         }
         if (native) {
-            status = add_native_imports(&b, ast, instances, import_prefix, first_script, &projection_arena);
+            status = add_native_metadata(&b, ast, instances, import_prefix, first_script, &projection_arena);
             if (status != NMO_OK)
                 goto fail;
         }
@@ -1852,7 +1879,11 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".file_id");
     else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
         nmf_printf(&c->path, ".raw_name");
-    else if (expected->saved_active != actual->saved_active)
+    else if (!nmf_ast_value_equal(expected->operation, actual->operation)) {
+        nmf_printf(&c->path, ".operation");
+        if (expected->operation && actual->operation)
+            locate(c, expected->operation, actual->operation);
+    } else if (expected->saved_active != actual->saved_active)
         nmf_printf(&c->path, ".saved_active");
     else if (expected->item || actual->item) {
         nmf_printf(&c->path, ".item");
@@ -1944,16 +1975,47 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
     return same_records(c, expected->as.script.records, expected->as.script.record_count,
                         actual->as.script.records, actual->as.script.record_count);
 }
+
+static bool operation_local_in(const nmf_ast_record_t *records, size_t count,
+                                 const nmf_instances_t *instances, uint32_t id)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const nmf_ast_record_t *record = &records[i];
+        const nmf_native_node_t *node = record->operation ? nmf_instances_native(instances, record->file_id) : NULL;
+        if (node && (id == node->operation_locals[0] || id == node->operation_locals[1]))
+            return true;
+        const nmf_ast_item_t *item = record->item;
+        if (item && item->kind == NMF_ITEM_GRAPH &&
+            operation_local_in(item->as.graph.records, item->as.graph.record_count, instances, id))
+            return true;
+    }
+    return false;
+}
+
+static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instances_t *instances, uint32_t id)
+{
+    for (size_t i = 0; id && i < source->root_count; ++i) {
+        const nmf_ast_root_t *root = source->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT &&
+            operation_local_in(root->as.script.records, root->as.script.record_count, instances, id))
+            return true;
+    }
+    return false;
+}
+
 /* The edit a source makes to one stored buffer, if it is one the plan can
  * carry: four bytes of a plain int or bool Local. */
 static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_value_t *original,
-                                const nmf_ast_value_t *edited, nmf_plan_t *plan,
-                                nmf_report_t *report)
+                                 const nmf_ast_value_t *edited, const nmf_ast_t *expected,
+                                 const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report)
 {
     const nmf_ast_value_t *file_id = nmf_ast_record_field(original, "file_id");
     uint32_t id = file_id && file_id->kind == NMF_VALUE_UNSIGNED
                       ? (uint32_t)file_id->as.unsigned_integer
                       : 0;
+    if (asserted_operation_local(expected, instances, id))
+        return nmf_error(report, NMO_ERR_INVALID_STATE,
+                         "E_FLOW_PRECONDITION: Local %u stores an asserted Op operation GUID", id);
     nmo_object_t *obj = NULL;
     for (size_t k = 0; k < nmo_object_repository_get_count(repo); ++k) {
         nmo_object_t *o = nmo_object_repository_get_by_index(repo, k);
@@ -2111,7 +2173,7 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
                     : NULL;
             if (!a || !b || nmf_ast_value_equal(a, b))
                 continue;
-            status = buffer_edit(repo, original, b, plan, report);
+            status = buffer_edit(repo, original, b, expected, instances, plan, report);
             c.accepted = a;
         }
     }
