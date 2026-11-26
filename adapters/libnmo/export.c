@@ -1064,6 +1064,15 @@ static nmf_ast_value_t *saved_object_ref(records_t *b, nmf_object_ref_snapshot_t
     }
 }
 
+static nmf_ast_value_t *saved_object_refs(records_t *b, const nmf_object_ref_snapshot_t *refs,
+                                         size_t count)
+{
+    nmf_ast_value_t *values = list(b, count);
+    for (size_t i = 0; values && !b->failed && i < count; ++i)
+        values->as.array.items[i] = saved_object_ref(b, refs[i]);
+    return values;
+}
+
 static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *objects,
                                 nmf_ast_t *ast, const char *sha, nmf_report_t *report)
 {
@@ -1107,13 +1116,18 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
             }
             put(b, &fields, "members", members);
         }
-        if (object->textures) {
-            nmf_ast_value_t *slots = list(b, NMF_MATERIAL_TEXTURE_SLOTS);
-            if (!slots)
+        if (object->textures)
+            put(b, &fields, "textures", saved_object_refs(b, object->textures, NMF_MATERIAL_TEXTURE_SLOTS));
+        if (object->level) {
+            const nmf_level_snapshot_t *level = object->level;
+            nmf_ast_value_t *embedded = make(b, NMF_VALUE_BOOL);
+            if (!embedded)
                 return NMO_ERR_NOMEM;
-            for (size_t j = 0; j < NMF_MATERIAL_TEXTURE_SLOTS; ++j)
-                slots->as.array.items[j] = saved_object_ref(b, object->textures[j]);
-            put(b, &fields, "textures", slots);
+            embedded->as.boolean = level->has_embedded_scene;
+            put(b, &fields, "default_scene", saved_object_ref(b, level->default_scene));
+            put(b, &fields, "current_scene", saved_object_ref(b, level->current_scene));
+            put(b, &fields, "scenes", saved_object_refs(b, level->scenes, level->scene_count));
+            put(b, &fields, "has_embedded_scene", embedded);
         }
         root->as.object.fields = fields.value;
         if (b->failed)
@@ -1170,14 +1184,12 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
                             .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
-    /* Replay the projection used by older script-only and scene sources. */
-    bool export_objects = !input, export_resources = !input;
+    /* Replay the object groups asserted by older exact sources. */
+    unsigned projection = input ? 0 : NMF_OBJECT_ALL;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_OBJECT) {
-            export_objects = true;
-            export_resources |= nmf_object_snapshot_is_resource(root->as.object.type.name.text);
-        }
+        if (root->kind == NMF_ROOT_EXACT_OBJECT)
+            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text);
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = legacy_raw_bodies(&exact, root->as.script.records,
@@ -1195,8 +1207,8 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     size_t instance_count = instances ? instances->block_count : 0;
     size_t operation_count = instances ? instances->operation_count : 0;
     nmf_object_snapshots_t objects = {0};
-    if (export_objects) {
-        status = nmf_libnmo_object_snapshots(repo, export_resources, &projection_arena, map_arena, &objects);
+    if (projection) {
+        status = nmf_libnmo_object_snapshots(repo, projection, &projection_arena, map_arena, &objects);
         if (status != NMO_OK)
             goto fail;
     }

@@ -17,6 +17,13 @@ typedef struct nmf_object_ref_snapshot {
 
 enum { NMF_MATERIAL_TEXTURE_SLOTS = 4 };
 
+typedef struct nmf_level_snapshot {
+    nmf_object_ref_snapshot_t default_scene, current_scene;
+    const nmf_object_ref_snapshot_t *scenes;
+    size_t scene_count;
+    bool has_embedded_scene;
+} nmf_level_snapshot_t;
+
 typedef struct nmf_object_snapshot {
     uint32_t file_id;
     const char *type;
@@ -24,6 +31,7 @@ typedef struct nmf_object_snapshot {
     const nmf_scene_member_snapshot_t *members;
     size_t member_count;
     const nmf_object_ref_snapshot_t *textures; /* Material slots, including empty ones. */
+    const nmf_level_snapshot_t *level;
 } nmf_object_snapshot_t;
 
 typedef struct nmf_object_snapshots {
@@ -31,11 +39,18 @@ typedef struct nmf_object_snapshots {
     size_t count;
 } nmf_object_snapshots_t;
 
-bool nmf_object_snapshot_is_resource(nmf_text_t type);
+enum {
+    NMF_OBJECT_SCENES = 1 << 0,
+    NMF_OBJECT_RESOURCES = 1 << 1,
+    NMF_OBJECT_LEVELS = 1 << 2,
+    NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS
+};
+
+unsigned nmf_object_snapshot_projection(nmf_text_t type);
 
 /* Copy object identities and ordered relationships. Unsupported relationships
  * of a skipped object are retained in the base. */
-nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *, bool include_resources,
+nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *, unsigned projection,
                                         nmf_arena_t *,
                                         nmo_arena_t *chunks, nmf_object_snapshots_t *);
 

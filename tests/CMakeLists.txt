@@ -355,6 +355,16 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-material-textures"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_material_textures.cmake")
+    add_executable(make_nmf_level_scenes level_scene_fixture.c)
+    target_link_libraries(make_nmf_level_scenes PRIVATE nmo::edit)
+    target_compile_features(make_nmf_level_scenes PRIVATE c_std_17)
+    add_test(NAME nmf_file_level_scenes
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE=$<TARGET_FILE:make_nmf_level_scenes>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-level-scenes"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_level_scenes.cmake")
     add_test(NAME nmf_file_integer_comparison
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
