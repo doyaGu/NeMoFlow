@@ -7,6 +7,13 @@ endif()
 # Where the tests read the libraries generated from the original.
 add_compile_definitions(NMF_TEST_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
 
+if(TARGET nmf::ck2)
+    add_executable(test_nmf_ck2_catalog ck2_catalog_test.cpp)
+    target_link_libraries(test_nmf_ck2_catalog PRIVATE nmf::ck2 CK2)
+    target_compile_features(test_nmf_ck2_catalog PRIVATE cxx_std_17)
+    add_test(NAME nmf_ck2_catalog COMMAND test_nmf_ck2_catalog)
+endif()
+
 add_executable(test_nmf_core core_test.c)
 target_link_libraries(test_nmf_core PRIVATE nmf::core)
 target_compile_features(test_nmf_core PRIVATE c_std_17)
