@@ -42,8 +42,7 @@ static nmo_status_t create_graphs(nmo_behavior_execution_t *execution, void *use
     if (status == NMO_OK)
         status = nmo_id_remap_add(map, fixture->order[1], 2);
     if (status == NMO_OK) {
-        nmo_document_t *document = nmo_workspace_get_document(
-            nmo_behavior_execution_workspace(execution));
+        nmo_document_t *document = nmo_behavior_execution_document(execution);
         status = nmf_snapshot_native(document, map, fixture->order, 2, &fixture->expected);
     }
     nmo_arena_destroy(arena);

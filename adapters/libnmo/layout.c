@@ -4,13 +4,13 @@
 #include "internal.h"
 #include "layout_view.h"
 #include "format/nmo_interface_edit.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "object/nmo_class_ids.h"
 #include "core/nmo_arena.h"
 #include <string.h>
 
 typedef struct layout_ids {
-    nmo_object_repository_t *repo;
+    const nmo_object_repository_t *repo;
     bool runtime, failed;
 } layout_ids_t;
 typedef struct layout_reference {
@@ -168,8 +168,8 @@ nmo_status_t nmf_layout_apply(nmo_behavior_execution_t *e, const nmf_plan_t *p,
 {
     if (!p->routed_layout)
         return NMO_OK;
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = nmo_behavior_execution_document(e);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = nmo_object_repository_find_by_file_id(repo, p->root_file_id);
     nmo_behavior_state_t *s = root->state;
     nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);

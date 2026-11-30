@@ -19,7 +19,7 @@
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_statesave_ids.h"
 #include "object/nmo_object_enum_defs.h"
@@ -40,11 +40,11 @@ static nmo_status_t fail(nmf_report_t *r, const char *s)
     return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_STRUCTURE: %s", s);
 }
 
-static nmo_object_t *object(nmo_object_repository_t *r, uint32_t id)
+static nmo_object_t *object(const nmo_object_repository_t *r, uint32_t id)
 {
     return nmo_object_repository_find_by_id(r, id);
 }
-static nmo_object_t *file(nmo_object_repository_t *r, uint32_t id)
+static nmo_object_t *file(const nmo_object_repository_t *r, uint32_t id)
 {
     return nmo_object_repository_find_by_file_id(r, id);
 }
@@ -234,7 +234,7 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
     }
     return d;
 }
-static uint32_t fixed_array_target(nmo_object_repository_t *repo, nmo_object_id_t id)
+static uint32_t fixed_array_target(const nmo_object_repository_t *repo, nmo_object_id_t id)
 {
     for (unsigned depth = 0; id && depth < 32; ++depth) {
         const nmo_object_t *o = object(repo, id);
@@ -253,7 +253,7 @@ static uint32_t fixed_array_target(nmo_object_repository_t *repo, nmo_object_id_
     }
     return 0; /* No statically known target. */
 }
-static bool native_peer_conflict(const nmo_script_model_t *model, nmo_object_repository_t *repo,
+static bool native_peer_conflict(const nmo_script_model_t *model, const nmo_object_repository_t *repo,
                                  const nmo_script_node_t *node,
                                  const nmf_libnmo_structure_t *s, unsigned depth)
 {
@@ -280,17 +280,17 @@ static bool native_peer_conflict(const nmo_script_model_t *model, nmo_object_rep
             return true;
     return false;
 }
-static nmo_status_t check_native_array_peers(nmo_workspace_t *w, const nmf_plan_t *plan,
+static nmo_status_t check_native_array_peers(nmo_document_t *w, const nmf_plan_t *plan,
                                              const nmf_libnmo_structure_t *s, nmf_report_t *r)
 {
     if (!s->resource_effect_count)
         return NMO_OK;
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
     const nmo_object_t *source = file(repo, plan->source_file_id);
     if (!source)
         return NMO_ERR_VALIDATION_FAILED;
     nmo_script_model_t *model = NULL;
-    NMO_RETURN_IF_ERROR(nmo_script_model_build(w, &model));
+    NMO_RETURN_IF_ERROR(nmo_script_model_build(w, NULL, &model));
     size_t count;
     const nmo_script_link_t *const *links =
         nmo_script_model_links_from_io(model, source->id, &count);
@@ -321,7 +321,7 @@ static const nmf_resource_effect_t *conflicting_regions(const nmf_libnmo_structu
         }
     return NULL;
 }
-static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t *v,
+static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *v,
                          const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_plan_dispose(&v->plan);
@@ -343,10 +343,10 @@ static nmo_status_t plan(nmo_workspace_t *w, const char *sha, nmf_region_item_t 
             return NMO_ERR_NOMEM;
         }
     }
-    attach(v->structure, nmo_document_get_context(nmo_workspace_get_document(w)), libraries);
+    attach(v->structure, nmo_document_get_context(w), libraries);
     nmf_libnmo_structure(v->structure)->resource_effect_count = 0;
     nmo_status_t status = build(
-        v->structure, nmo_document_get_repository(nmo_workspace_get_document(w)), ast, r);
+        v->structure, nmo_document_get_repository(w), ast, r);
     nmf_ast_t *probe = status == NMO_OK ? anchor_ast(ast, r) : NULL;
     nmf_report_t bound = {0};
     if (status == NMO_OK)
@@ -414,10 +414,10 @@ static nmo_status_t seed_roles(nmo_context_t *ctx, nmf_region_item_t *item,
     nmf_structure_destroy(expected);
     return status;
 }
-nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledger_t *c,
+nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledger_t *c,
                                     nmf_report_t *r)
 {
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
     uint64_t highest = 0;
     for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
         uint32_t id = nmo_object_repository_get_by_index(repo, i)->file_id;
@@ -453,7 +453,7 @@ nmo_status_t nmf_structure_prepare(nmo_workspace_t *w, const char *sha, nmf_ledg
         for (size_t j = 0; j < 10; ++j)
             if (v->ids[j] > highest)
                 highest = v->ids[j];
-        status = seed_roles(nmo_document_get_context(nmo_workspace_get_document(w)), v,
+        status = seed_roles(nmo_document_get_context(w), v,
                             c->libraries, r);
     }
     nmf_role_pool_t pool;
@@ -657,7 +657,7 @@ static nmo_status_t apply_roles(const nmf_builder_t *b, const nmf_objects_t *obj
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
     nmf_structure_t *s = p->structure;
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
+    nmo_document_t *doc = nmo_behavior_execution_document(e);
     const nmf_libnmo_origin_t origin = {nmo_document_get_context(doc),
                                         nmo_document_get_repository(doc)};
     nmf_builder_t b = nmf_libnmo_builder(nmo_behavior_execution_transaction(e));
@@ -734,7 +734,7 @@ static bool operation_valid(const nmf_structure_t *s, int at, const nmo_object_t
     return n == 3;
 }
 
-bool nmf_structure_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
+bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *p)
 {
     const nmf_structure_t *s = p->structure;
     nmo_object_t *owner = NULL, *from = NULL, *to = NULL;
@@ -1058,8 +1058,8 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
                                           unsigned protocol, const nmf_libraries_t *libraries,
                                           nmf_plan_t *p, nmf_report_t *r)
 {
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_script_edit_workspace(tx));
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = nmo_script_edit_document(tx);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmf_structure_t *s = nmf_structure_create();
     if (!s)
         return NMO_ERR_NOMEM;
@@ -1125,8 +1125,8 @@ nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *e, nmf_plan_t 
 {
     if (!p->routed_layout)
         return NMO_OK;
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = nmo_behavior_execution_document(e);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = file(repo, p->root_file_id);
     nmo_behavior_state_t *b = root->state;
     nmo_arena_t *arena = nmo_object_get_storage_arena(root);

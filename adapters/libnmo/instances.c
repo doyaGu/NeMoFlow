@@ -16,15 +16,15 @@
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "core/nmo_arena.h"
 #include "document/nmo_document_load.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include <stdlib.h>
 #include <string.h>
 
-static nmo_object_t *object(nmo_object_repository_t *repo, nmo_object_id_t id)
+static nmo_object_t *object(const nmo_object_repository_t *repo, nmo_object_id_t id)
 {
     return nmo_object_repository_find_by_id(repo, id);
 }
-static nmo_behavior_state_t *behavior(nmo_object_repository_t *repo, nmo_object_id_t id)
+static nmo_behavior_state_t *behavior(const nmo_object_repository_t *repo, nmo_object_id_t id)
 {
     nmo_object_t *o = object(repo, id);
     return o && o->class_id == NMO_CID_BEHAVIOR ? o->state : NULL;
@@ -36,7 +36,7 @@ static nmo_object_id_t lane_id(const nmo_array_t *lane, size_t i)
 }
 
 /* The identity a graph keeps, when it is a graph that keeps one. */
-static bool identity_of(nmo_object_repository_t *repo, const nmo_behavior_state_t *b,
+static bool identity_of(const nmo_object_repository_t *repo, const nmo_behavior_state_t *b,
                         nmf_guid_t *guid, uint32_t *version)
 {
     if (b->flags & (CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_USEFUNCTION))
@@ -62,7 +62,7 @@ static bool identity_of(nmo_object_repository_t *repo, const nmo_behavior_state_
 typedef struct pairs {
     nmo_object_id_t *fresh, *base;
     size_t count, capacity;
-    nmo_object_repository_t *repo;
+    const nmo_object_repository_t *repo;
     bool failed; /* memory ran out */
 } pairs_t;
 
@@ -231,13 +231,15 @@ static nmo_status_t compare_chunks(nmo_document_t *doc, const pairs_t *pairs,
     nmo_context_t *ctx = nmo_document_get_context(doc);
     nmo_arena_t *arena = nmo_arena_create(NULL, 4096), *scratch = nmo_arena_create(NULL, 4096);
     const nmo_chunk_file_context_t file = {
-        .runtime_to_file = indices, .ref_tokens = nmo_object_repository_ref_tokens(pairs->repo)};
+        .runtime_to_file = indices,
+        .ref_tokens = nmo_object_repository_ref_tokens((nmo_object_repository_t *)pairs->repo)};
     nmo_status_t status = arena && scratch ? NMO_OK : NMO_ERR_NOMEM;
     for (size_t i = 0; status == NMO_OK && i < pairs->count; i++) {
         nmo_object_t *base = object(pairs->repo, pairs->base[i]);
         nmo_object_t *fresh = object(pairs->repo, pairs->fresh[i]);
         nmo_chunk_t *chunk = nmo_object_system_serialize_object_chunk(
-            fresh, nmo_context_get_type_runtime(ctx), arena, scratch, pairs->repo,
+            fresh, nmo_context_get_type_runtime(ctx), arena, scratch,
+            (nmo_object_repository_t *)pairs->repo,
             nmo_context_get_logger(ctx), NULL, &file, &status);
         if (status != NMO_OK)
             break;
@@ -330,13 +332,13 @@ static nmo_status_t probe_status(nmo_status_t status)
  * runs from the script down to the graph, which is path[depth]. True with
  * the graph's objects in `members` when they are the same; false when they
  * are not, or on an error, which goes to `status`. */
-static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+static bool verify(nmo_document_t *w, const nmf_libraries_t *libraries,
                    const block_entry_t *block, nmo_object_t *const *path, size_t depth,
                    const nmf_libnmo_snapshot_t *before, const nmo_object_id_t *ids, size_t count,
                    nmf_block_instance_t *found, nmo_status_t *status, nmf_report_t *r)
 {
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = w;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_context_t *ctx = nmo_document_get_context(doc);
     probe_t made = {0};
     nmf_report_t trial = {0};
@@ -380,7 +382,7 @@ static bool verify(nmo_workspace_t *w, const nmf_libraries_t *libraries,
         if (same && path[depth]->name != probe_graph_name(path[depth])) {
             /* Only the disposable instance needed a source spelling. Verify
              * it with the exact saved name, including empty or invalid bytes. */
-            nmo_status_t renamed = nmo_object_edit_rename(nmo_script_edit_workspace_edit(tx),
+            nmo_status_t renamed = nmo_object_edit_rename(nmo_script_edit_document_edit(tx),
                                                           s->roles[fresh_path[depth]].id,
                                                           path[depth]->name);
             same = renamed == NMO_OK;
@@ -481,7 +483,7 @@ static char *copy(const char *text)
 
 /* The objects from the script down to the graph at `index`; its depth, or
  * zero when it has no owner or memory runs out. */
-static size_t owners(nmo_object_repository_t *repo, const nmo_object_id_t *ids,
+static size_t owners(const nmo_object_repository_t *repo, const nmo_object_id_t *ids,
                      const nmo_object_id_t *parent, size_t count, size_t index,
                      nmo_object_t ***out)
 {
@@ -508,14 +510,14 @@ static size_t owners(nmo_object_repository_t *repo, const nmo_object_id_t *ids,
     return depth;
 }
 
-static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+static nmo_status_t find_instances(nmo_document_t *w, const nmf_libraries_t *libraries,
                                     const nmf_library_import_t *imports, size_t import_count,
                                     nmf_instances_t *out, nmf_report_t *r)
 {
     *out = (nmf_instances_t){0};
     if (!import_count)
         return NMO_OK;
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
     size_t count = nmo_object_repository_get_count(repo);
     /* Each graph's owner, from the lanes that hold graphs. */
     nmo_object_id_t *parent = calloc(count + 1, sizeof(*parent));
@@ -551,7 +553,7 @@ static nmo_status_t find_instances(nmo_workspace_t *w, const nmf_libraries_t *li
         status = NMO_ERR_NOMEM;
     nmf_libnmo_snapshot_t *before = NULL;
     if (status == NMO_OK && block_count)
-        status = probe_status(nmf_snapshot_native(nmo_workspace_get_document(w), NULL, NULL, 0,
+        status = probe_status(nmf_snapshot_native(w, NULL, NULL, 0,
                                                   &before));
     for (size_t i = 0; before && status == NMO_OK && i < count; i++) {
         nmo_object_t *graph = object(repo, ids[i]);
@@ -665,7 +667,7 @@ static nmf_status_t baseline_read(void *user, const char *name, const char **tex
     return base->entries[i].status;
 }
 
-nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+nmo_status_t nmf_instances_find(nmo_document_t *w, const nmf_libraries_t *libraries,
                                 const nmf_library_import_t *imports, size_t import_count,
                                 nmf_instances_t *out, nmf_report_t *r)
 {
@@ -676,7 +678,7 @@ nmo_status_t nmf_instances_find(nmo_workspace_t *w, const nmf_libraries_t *libra
     return status;
 }
 
-nmo_status_t nmf_instances_of_source(nmo_workspace_t *w, const nmf_libraries_t *libraries,
+nmo_status_t nmf_instances_of_source(nmo_document_t *w, const nmf_libraries_t *libraries,
                                      const nmf_ast_t *source, nmf_instances_t *out,
                                      nmf_report_t *r)
 {
@@ -712,14 +714,10 @@ nmo_status_t nmf_instances_of_file(nmo_context_t *ctx, const char *path,
     if (!imports)
         return NMO_OK;
     nmo_document_t *doc = NULL;
-    nmo_workspace_t *w = NULL;
-    nmo_status_t status = nmo_document_load_file(ctx, path, NULL, &doc);
+    nmo_status_t status = nmo_document_load_file(ctx, path, NULL, NULL, &doc);
     if (status == NMO_OK)
-        status = nmo_workspace_create(ctx, doc, &w);
-    if (status == NMO_OK)
-        status = nmf_instances_of_source(w, libraries, source, out, r);
-    nmo_workspace_destroy(w);
-    nmo_document_destroy(doc);
+        status = nmf_instances_of_source(doc, libraries, source, out, r);
+    nmo_document_release(doc);
     return status;
 }
 

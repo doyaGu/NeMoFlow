@@ -3,7 +3,7 @@
 #include "storage.h"
 #include "../../src/build/values.h"
 #include "object/nmo_context.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "document/nmo_document_load.h"
 #include "format/nmo_data.h"
 #include "format/nmo_chunk_api.h"
@@ -108,11 +108,11 @@ size_t nmf_storage_size(const nmf_structure_t *s)
             n += s->roles[i].byte_count;
     return n;
 }
-nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t consumed,
+nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t consumed,
                                nmf_report_t *r)
 {
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = w;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_context_t *ctx = nmf_libnmo_structure(s)->ctx;
     nmo_arena_t *arena = nmf_libnmo_structure(s)->value_arena;
     size_t total = nmf_storage_size(s);
@@ -236,7 +236,7 @@ nmo_status_t nmf_storage_bind(nmo_workspace_t *w, nmf_structure_t *s, uint32_t c
 }
 /* A newly created script owns its saved Message table. Managed overlays
  * instead resolve the same parameter against their immutable preimage. */
-bool nmf_storage_valid(nmo_object_repository_t *repo, const nmf_role_t *v,
+bool nmf_storage_valid(const nmo_object_repository_t *repo, const nmf_role_t *v,
                         const nmo_parameter_state_t *p)
 {
     if (!nmo_guid_equals(p->type_guid, nmf_libnmo_guid(v->type)) ||

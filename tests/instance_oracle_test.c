@@ -29,19 +29,18 @@ static nmf_status_t read_once(void *user, const char *name, const char **text, s
     return library->underlying->read(library->underlying->user, name, text, size);
 }
 
-static int check_export(nmo_workspace_t *workspace, const nmf_libraries_t *libraries,
+static int check_export(nmo_document_t *doc, const nmf_libraries_t *libraries,
                         bool shorthand)
 {
     const char *const imports[] = {"fixtures"};
     const char sha[] = "0000000000000000000000000000000000000000000000000000000000000000";
-    nmo_document_t *doc = nmo_workspace_get_document(workspace);
     nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
     nmf_report_t report = {0};
     char *text = NULL;
     once_library_t single = {.underlying = libraries};
     const nmf_libraries_t changing = {&single, read_once};
     CHECK(nmf_libnmo_snapshot_capture(doc, &before) == NMO_OK);
-    CHECK(nmf_libnmo_decompile(workspace, sha, &changing, imports, 1, &text, NULL, &report) ==
+    CHECK(nmf_libnmo_decompile(doc, sha, &changing, imports, 1, &text, NULL, &report) ==
           NMO_OK);
     CHECK(single.reads == 1 && !report.detail);
     CHECK((strstr(text, "node plain: fixtures.Sample;") != NULL) == shorthand);
@@ -80,12 +79,10 @@ int main(int argc, char **argv)
     const nmf_compile_options_t options = {.libraries = libraries};
     CHECK(nmf_libnmo_compile_new(ctx, "instance.nmf", "instance.nms", &options, NULL) == NMO_OK);
     nmo_document_t *doc = NULL;
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_document_load_file(ctx, "instance.nms", NULL, &doc) == NMO_OK);
-    CHECK(nmo_workspace_create(ctx, doc, &workspace) == NMO_OK);
-    CHECK(check_export(workspace, libraries, true) == EXIT_SUCCESS);
+    CHECK(nmo_document_load_file(ctx, "instance.nms", NULL, NULL, &doc) == NMO_OK);
+    CHECK(check_export(doc, libraries, true) == EXIT_SUCCESS);
 
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *plain = NULL;
     for (size_t i = 0; i < nmo_object_repository_get_count(repo); i++) {
         nmo_object_t *obj = nmo_object_repository_get_by_index(repo, i);
@@ -97,18 +94,23 @@ int main(int argc, char **argv)
      * original chunk must nevertheless be reconstructed without losing it. */
     uint8_t version = plain->chunk->data_version;
     plain->chunk->data_version++;
-    CHECK(check_export(workspace, libraries, false) == EXIT_SUCCESS);
+    CHECK(check_export(doc, libraries, false) == EXIT_SUCCESS);
     plain->chunk->data_version = version;
 
     /* A dependency of an unrelated native node was absent from the file.
      * Comparing only the inline subtree cannot see that rebuilding the
-     * complete document would add it. */
-    CHECK(nmo_document_get_file_state(doc)->plugin_dep_count > 0);
-    CHECK(nmo_document_set_plugin_dependencies(doc, NULL, 0) == NMO_OK);
-    CHECK(check_export(workspace, libraries, false) == EXIT_SUCCESS);
+     * complete document would add it. Cloning keeps the objects and file info
+     * without the saved plugin dependency table. */
+    const nmo_file_state_t *file_state = nmo_document_get_file_state(doc);
+    CHECK(file_state && file_state->plugin_dep_count > 0);
+    nmo_document_t *without_deps = NULL;
+    const nmo_document_desc_t clone_desc = {.file_info = &file_state->info};
+    CHECK(nmo_document_clone(ctx, doc, &clone_desc, &without_deps) == NMO_OK);
+    CHECK(nmo_document_get_file_state(without_deps)->plugin_dep_count == 0);
+    CHECK(check_export(without_deps, libraries, false) == EXIT_SUCCESS);
 
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(doc);
+    nmo_document_release(without_deps);
+    nmo_document_release(doc);
     nmo_context_release(ctx);
     nmf_library_path_destroy(path);
     return EXIT_SUCCESS;

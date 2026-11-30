@@ -13,8 +13,8 @@
 #include "object/nmo_scene_edit.h"
 #include "object/nmo_serialize_context.h"
 #include "object/nmo_statesave_ids.h"
-#include "runtime/nmo_workspace.h"
-#include "session/nmo_serializer.h"
+#include "document/nmo_document_edit.h"
+#include "document/nmo_save_options.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,13 +27,13 @@
     }                                                                         \
 } while (0)
 
-static nmo_status_t create(nmo_workspace_edit_t *edit, nmo_class_id_t kind, const char *name,
+static nmo_status_t create(nmo_document_edit_t *edit, nmo_class_id_t kind, const char *name,
                             nmo_object_id_t *id)
 {
     return nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = kind, .name = name}, id);
 }
 
-static nmo_status_t initial_condition(nmo_object_repository_t *repo, nmo_arena_t *arena,
+static nmo_status_t initial_condition(const nmo_object_repository_t *repo, nmo_arena_t *arena,
                                       const nmo_3dentity_state_t *entity, nmo_object_id_t scene_id,
                                       float x)
 {
@@ -49,7 +49,7 @@ static nmo_status_t initial_condition(nmo_object_repository_t *repo, nmo_arena_t
     nmo_3dentity_state_t value = *entity;
     nmo_3dentity_set_position(&value, x, 0, 0);
     nmo_serialize_context_t context =
-        nmo_serialize_context_create_nonfile(arena, repo, CK_STATESAVE_3DENTITYMATRIX);
+        nmo_serialize_context_create_nonfile(arena, (void *)repo, CK_STATESAVE_3DENTITYMATRIX);
     NMO_RETURN_IF_ERROR(nmo_chunk_start_write(chunk));
     NMO_RETURN_IF_ERROR(nmo_3dentity_serialize(&value, chunk, NULL, &context));
     nmo_chunk_close(chunk);
@@ -63,8 +63,8 @@ static nmo_status_t initial_condition(nmo_object_repository_t *repo, nmo_arena_t
 static int add_opaque_scene_section(nmo_context_t *context, const char *path)
 {
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, path, NULL, &doc) == NMO_OK);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    CHECK(nmo_document_load_file(context, path, NULL, NULL, &doc) == NMO_OK);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *scene = nmo_object_repository_find_by_file_id(repo, 2);
     CHECK(scene && scene->class_id == NMO_CID_SCENE && scene->chunk);
     nmo_chunk_t *chunk = scene->chunk;
@@ -87,7 +87,7 @@ static int add_opaque_scene_section(nmo_context_t *context, const char *path)
     nmo_save_options_t save = nmo_save_options_default();
     save.flags |= NMO_SAVE_CHANGED_OBJECTS_ONLY;
     CHECK(nmo_document_save_file(doc, path, &save) == NMO_OK);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     return EXIT_SUCCESS;
 }
 
@@ -96,32 +96,30 @@ int main(int argc, char **argv)
     CHECK(argc == 3 || (argc == 4 && (!strcmp(argv[3], "activate") || !strcmp(argv[3], "deactivate"))));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
-    nmo_document_t *document = nmo_document_create(context);
+    nmo_document_t *document = nmo_document_create(context, NULL);
     CHECK(document);
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_workspace_create(context, document, &workspace) == NMO_OK);
-    nmo_workspace_edit_t *edit = NULL;
-    CHECK(nmo_workspace_edit_begin(workspace, "create scene objects", &edit) == NMO_OK);
+    nmo_document_edit_t *edit = NULL;
+    CHECK(nmo_document_edit_begin(document, "create scene objects", &edit) == NMO_OK);
     nmo_object_id_t entity = 0, gameplay = 0, preview = 0;
     CHECK(create(edit, NMO_CID_3DENTITY, "Moving Platform", &entity) == NMO_OK);
     CHECK(create(edit, NMO_CID_SCENE, "Gameplay", &gameplay) == NMO_OK);
     CHECK(create(edit, NMO_CID_SCENE, "Preview", &preview) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
 
     nmo_script_edit_tx_t *tx = NULL;
     nmo_object_id_t behavior = 0, start = 0, done = 0, edge = 0;
-    CHECK(nmo_script_edit_begin(workspace, "bind script", &tx) == NMO_OK);
+    CHECK(nmo_script_edit_begin(document, "bind script", &tx) == NMO_OK);
     CHECK(nmo_script_edit_add_graph(tx, entity, "Motion", &behavior) == NMO_OK);
     CHECK(nmo_script_edit_add_io(tx, behavior, NMO_SCRIPT_EDIT_IO_INPUT, "Start", &start) == NMO_OK);
     CHECK(nmo_script_edit_add_io(tx, behavior, NMO_SCRIPT_EDIT_IO_OUTPUT, "Done", &done) == NMO_OK);
     CHECK(nmo_script_edit_add_behavior_link(tx, behavior, start, done, 0, &edge) == NMO_OK);
     CHECK(nmo_script_edit_commit(tx) == NMO_OK);
 
-    CHECK(nmo_workspace_edit_begin(workspace, "add memberships", &edit) == NMO_OK);
+    CHECK(nmo_document_edit_begin(document, "add memberships", &edit) == NMO_OK);
     CHECK(nmo_scene_edit_add_object(edit, gameplay, entity, NMO_SCENE_MEMBERSHIP_START_ACTIVE) == NMO_OK);
     CHECK(nmo_scene_edit_add_object(edit, preview, entity, NMO_SCENE_MEMBERSHIP_ACTIVE) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     const nmo_3dentity_state_t *current = nmo_object_repository_find_by_id(repo, entity)->state;
     nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
     CHECK(arena);
@@ -134,9 +132,7 @@ int main(int argc, char **argv)
                         CK_SCENEOBJECT_START_DEACTIVATE;
     }
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
-
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_arena_destroy(arena);
     int result = argc == 4 ? add_opaque_scene_section(context, argv[2]) : EXIT_SUCCESS;
     nmo_context_release(context);

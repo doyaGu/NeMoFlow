@@ -14,7 +14,6 @@ extern "C" {
 #endif
 typedef struct nmo_context nmo_context_t;
 typedef struct nmo_document nmo_document_t;
-typedef struct nmo_workspace nmo_workspace_t;
 typedef struct nmf_libnmo_snapshot nmf_libnmo_snapshot_t;
 typedef enum nmf_capability_status {
     NMF_CAPABILITY_VERIFIED,
@@ -103,13 +102,13 @@ typedef struct nmf_compile_options {
  * of the libraries `imports` names declares (found through `libraries`) is
  * written `node name: Library.Block;` in place of its objects' records, with
  * `import Library as Library;`. */
-nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *base_sha256,
+nmo_status_t nmf_libnmo_decompile(nmo_document_t *document, const char *base_sha256,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, char **out_source, size_t *out_size,
                                   nmf_report_t *report);
 /** Export a readable source with exact raw records in a sibling file when
  * needed. Keep both files together for path-based check and compilation. */
-nmo_status_t nmf_libnmo_decompile_file(nmo_workspace_t *workspace, const char *base_path,
+nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *document, const char *base_path,
                                        const char *source_path, const nmf_libraries_t *libraries,
                                        const char *const *imports, size_t import_count, nmf_report_t *report);
 /** Check exact assertions or the bounded Phase 1B edit subset. No writes.
@@ -120,7 +119,7 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_workspace_t *workspace, const char *b
  * bend (straight routes use the two node origins' midpoint). Old bend bits,
  * endpoint/highlight data and all other layout entries are preserved; the
  * new graph/Nop use explicit fixed sizes and local coordinates. */
-nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *base_sha256,
+nmo_status_t nmf_libnmo_check(nmo_document_t *document, const char *base_sha256,
                               const char *source, size_t size, const nmf_libraries_t *libraries,
                               nmf_report_t *report);
 /** Canonical parse/print. Does not authorize unsupported syntax or edits. */

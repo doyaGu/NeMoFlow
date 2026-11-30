@@ -14,7 +14,7 @@
 #include "object/builtin/nmo_parameterout_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "core/nmo_arena.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -161,7 +161,7 @@ static int by_operation(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-static nmo_object_t *referenced(nmo_object_repository_t *repo, const nmo_ref_t *ref)
+static nmo_object_t *referenced(const nmo_object_repository_t *repo, const nmo_ref_t *ref)
 {
     return ref->state == NMO_REF_RESOLVED ? nmo_object_repository_find_by_id(repo, ref->id) : NULL;
 }
@@ -190,7 +190,7 @@ static bool nameable(const nmf_instances_t *instances, const nmo_object_t *o)
  * one it cannot write: of an operation no import declares, of types it
  * cannot name or the operation has no function for, or whose parameters
  * read or write what has no record. */
-static bool describe(nmo_object_repository_t *repo, const declared_t *d,
+static bool describe(const nmo_object_repository_t *repo, const declared_t *d,
                      const nmf_instances_t *instances, nmo_object_t *o, nmo_object_t *graph,
                      candidate_t *c)
 {
@@ -409,7 +409,7 @@ const nmf_operation_instance_t *nmf_instances_operation(const nmf_instances_t *i
 /* ---- Finding them -------------------------------------------------------- */
 
 /* Each operation of the document and the graph it is in, by the operation. */
-static placed_t *placements(nmo_object_repository_t *repo, size_t *count)
+static placed_t *placements(const nmo_object_repository_t *repo, size_t *count)
 {
     size_t objects = nmo_object_repository_get_count(repo), n = 0;
     for (size_t i = 0; i < objects; i++) {
@@ -434,14 +434,14 @@ static placed_t *placements(nmo_object_repository_t *repo, size_t *count)
     return out;
 }
 
-nmo_status_t nmf_operation_instances_find(nmo_workspace_t *w, const nmf_program_t *program,
+nmo_status_t nmf_operation_instances_find(nmo_document_t *w, const nmf_program_t *program,
                                           const nmf_library_import_t *imports, size_t import_count,
                                           nmf_instances_t *out)
 {
     if (!program || !import_count || !nmf_program_operation_count(program))
         return NMO_OK;
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = w;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     size_t objects = nmo_object_repository_get_count(repo), placed_count = 0, count = 0;
     declared_t d = {0};
     placed_t *placed = placements(repo, &placed_count);

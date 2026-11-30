@@ -142,18 +142,18 @@ static void chunk(nmf_buffer_t *b, const nmo_chunk_t *c, unsigned depth)
     for (size_t i = 0; i < c->chunks.count; i++)
         chunk(b, ((nmo_chunk_t **)c->chunks.data)[i], depth + 1);
 }
-static uint32_t mapped_id(nmo_object_repository_t *repo, const nmo_id_remap_t *map, uint32_t id)
+static uint32_t mapped_id(const nmo_object_repository_t *repo, const nmo_id_remap_t *map, uint32_t id)
 {
     uint32_t file = 0;
     return map && nmo_id_remap_lookup_id(map, id, &file) == NMO_OK ? file : nmf_file_id(repo, id);
 }
-static void ref(nmf_buffer_t *b, nmo_object_repository_t *repo, const nmo_id_remap_t *map,
+static void ref(nmf_buffer_t *b, const nmo_object_repository_t *repo, const nmo_id_remap_t *map,
                 const nmo_ref_t *r)
 {
     u32(b, r->state);
     u32(b, r->state == NMO_REF_RESOLVED ? mapped_id(repo, map, r->id) : r->raw_id);
 }
-static void supplemental(nmf_buffer_t *b, nmo_object_repository_t *repo, const nmo_id_remap_t *map,
+static void supplemental(nmf_buffer_t *b, const nmo_object_repository_t *repo, const nmo_id_remap_t *map,
                          const nmo_object_t *o, bool native)
 {
     if (!o->state)
@@ -267,7 +267,7 @@ static void file_state(nmf_buffer_t *b, nmo_document_t *document, bool derive, b
             u32(b, f->plugin_deps[i].version);
         }
     } else {
-        nmo_object_repository_t *repo = nmo_document_get_repository(document);
+        const nmo_object_repository_t *repo = nmo_document_get_repository(document);
         const nmo_behavior_registry_t *registry =
             nmo_context_get_bb_registry(nmo_document_get_context(document));
         size_t cap = f->plugin_dep_count + 2 * count;
@@ -354,7 +354,7 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
     if (!document || !out)
         return NMO_ERR_INVALID_ARGUMENT;
     *out = NULL;
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     nmf_libnmo_snapshot_t *s = calloc(1, sizeof(*s));
     nmo_arena_t *arena = nmo_arena_create(NULL, 65536), *map_arena = nmo_arena_create(NULL, 65536);

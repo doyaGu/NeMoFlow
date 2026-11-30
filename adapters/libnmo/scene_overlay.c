@@ -4,7 +4,7 @@
 #include "object/builtin/nmo_scene_schemas.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_statesave_ids.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 typedef struct scene_member {
     nmo_chunk_t *chunk;
@@ -12,13 +12,13 @@ typedef struct scene_member {
     size_t count, index;
 } scene_member_t;
 
-static nmo_object_t *by_file(nmo_object_repository_t *repo, uint32_t file_id)
+static nmo_object_t *by_file(const nmo_object_repository_t *repo, uint32_t file_id)
 {
     nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, file_id);
     return object && object->file_id == file_id ? object : NULL;
 }
 
-static bool bind(nmo_object_repository_t *repo, const nmf_scene_startup_edit_t *edit,
+static bool bind(const nmo_object_repository_t *repo, const nmf_scene_startup_edit_t *edit,
                  scene_member_t *out)
 {
     const nmo_object_t *scene = by_file(repo, edit->scene_file_id);
@@ -106,7 +106,7 @@ static uint32_t policy(const nmf_ast_expr_t *value)
     return 0;
 }
 
-nmo_status_t nmf_scene_overlay_plan(nmo_workspace_t *workspace, const char *sha,
+nmo_status_t nmf_scene_overlay_plan(nmo_document_t *document, const char *sha,
                                     const nmf_ast_root_t *root, nmf_plan_t *plan, nmf_report_t *report)
 {
     uint32_t scene_id = nmf_selector_stored_id(
@@ -123,7 +123,7 @@ nmo_status_t nmf_scene_overlay_plan(nmo_workspace_t *workspace, const char *sha,
     NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(root, sha, report));
 
     nmf_scene_startup_edit_t edit = {.scene_file_id = scene_id, .member_file_id = member};
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(workspace));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     scene_member_t bound;
     if (!bind(repo, &edit, &bound))
         return nmf_error(report, NMO_ERR_INVALID_STATE,
@@ -155,7 +155,7 @@ typedef struct scene_flags {
     uint32_t *state, *saved;
 } scene_flags_t;
 
-static bool bind_flags(nmo_object_repository_t *repo, const nmf_scene_startup_edit_t *edit,
+static bool bind_flags(const nmo_object_repository_t *repo, const nmf_scene_startup_edit_t *edit,
                        uint32_t expected, scene_flags_t *out)
 {
     scene_member_t member;
@@ -167,20 +167,20 @@ static bool bind_flags(nmo_object_repository_t *repo, const nmf_scene_startup_ed
     return *out->state == expected && *out->saved == expected;
 }
 
-nmo_status_t nmf_scene_overlay_apply(nmo_object_repository_t *repo, nmo_script_edit_tx_t *tx,
+nmo_status_t nmf_scene_overlay_apply(const nmo_object_repository_t *repo, nmo_script_edit_tx_t *tx,
                                      const nmf_scene_startup_edit_t *edit, nmf_report_t *report)
 {
     scene_flags_t flags;
     if (!bind_flags(repo, edit, edit->old_flags, &flags))
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: bound Scene descriptor changed before edit");
-    nmo_workspace_edit_t *journal = nmo_script_edit_workspace_edit(tx);
-    NMO_RETURN_IF_ERROR(nmo_workspace_edit_snapshot_bytes(journal, flags.state, sizeof(*flags.state)));
-    NMO_RETURN_IF_ERROR(nmo_workspace_edit_snapshot_bytes(journal, flags.saved, sizeof(*flags.saved)));
+    nmo_document_edit_t *journal = nmo_script_edit_document_edit(tx);
+    NMO_RETURN_IF_ERROR(nmo_document_edit_snapshot_bytes(journal, flags.state, sizeof(*flags.state)));
+    NMO_RETURN_IF_ERROR(nmo_document_edit_snapshot_bytes(journal, flags.saved, sizeof(*flags.saved)));
     *flags.state = *flags.saved = edit->new_flags;
     /* The saver reuses this chunk. Reserializing the Scene would lose opaque
      * sections outside SCENENEWDATA. */
-    nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE);
+    nmo_script_edit_mark(tx, NMO_DOCUMENT_EDIT_OBJECT_STATE);
     return NMO_OK;
 }
 

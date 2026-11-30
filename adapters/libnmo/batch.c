@@ -5,15 +5,15 @@
 #include "../../src/regions/ledger.h"
 #include "../../src/verification/managed.h"
 #include "document/nmo_document_load.h"
-#include "runtime/nmo_workspace.h"
-#include "session/nmo_serializer.h"
+#include "document/nmo_document_edit.h"
+#include "document/nmo_save_options.h"
 #include "object/nmo_class_ids.h"
 #include "core/nmo_arena.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-static nmo_object_t *file(nmo_object_repository_t *r, uint32_t id)
+static nmo_object_t *file(const nmo_object_repository_t *r, uint32_t id)
 {
     return nmo_object_repository_find_by_file_id(r, id);
 }
@@ -35,7 +35,7 @@ void nmf_ledger_dispose(nmf_ledger_t *c)
     }
     memset(c, 0, sizeof(*c));
 }
-static nmo_status_t legacy_ids(nmo_object_repository_t *repo, const nmf_plan_t *p,
+static nmo_status_t legacy_ids(const nmo_object_repository_t *repo, const nmf_plan_t *p,
                                uint32_t out[10])
 {
     size_t count = nmo_object_repository_get_count(repo);
@@ -70,12 +70,12 @@ static nmo_status_t legacy_ids(nmo_object_repository_t *repo, const nmf_plan_t *
     free(objects);
     return status;
 }
-nmo_status_t nmf_ledger_prepare(nmo_workspace_t *w, const char *sha, nmf_ledger_t *c,
+nmo_status_t nmf_ledger_prepare(nmo_document_t *w, const char *sha, nmf_ledger_t *c,
                                   nmf_report_t *r)
 {
     if (c->protocol >= 3)
         return nmf_structure_prepare(w, sha, c, r);
-    nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
     uint32_t highest = 0;
     for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
         uint32_t id = nmo_object_repository_get_by_index(repo, i)->file_id;
@@ -166,7 +166,6 @@ static bool root_changed(const nmf_ledger_t *c, uint32_t id)
 typedef struct batch_state {
     nmf_ledger_t *catalog;
     nmo_document_t *origin, *before;
-    nmo_workspace_t *before_workspace;
     const char *sha;
     nmo_save_options_t save;
     nmo_arena_t *arena;
@@ -194,7 +193,6 @@ static void batch_clear(batch_state_t *s)
 }
 typedef struct batch_candidate {
     batch_state_t *batch;
-    nmo_workspace_t *workspace;
     nmo_document_t *document;
     size_t original, active;
     nmo_save_id_remap_plan_t *remap;
@@ -213,7 +211,7 @@ static int plan_save(void *user)
 {
     batch_candidate_t *candidate = user;
     batch_state_t *s = candidate->batch;
-    nmo_object_repository_t *repo = nmo_document_get_repository(candidate->document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(candidate->document);
     s->arena = nmo_arena_create(NULL, 32768);
     if (!s->arena)
         return NMO_ERR_NOMEM;
@@ -312,7 +310,7 @@ static int audit_schedule(void *user, bool replay_origin, nmf_schedule_report_t 
 {
     const batch_candidate_t *candidate = user;
     const batch_state_t *s = candidate->batch;
-    return nmf_schedule_documents(s->before_workspace, candidate->workspace,
+    return nmf_schedule_documents(s->before, candidate->document,
                                   nmo_save_id_remap_plan_get_table(candidate->remap),
                                   s->catalog, replay_origin, schedule, available, s->report);
 }
@@ -351,11 +349,10 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
 {
     batch_state_t *s = data;
     batch_clear(s);
-    nmo_workspace_t *w = nmo_behavior_execution_workspace(e);
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(w, s->sha, s->catalog, s->report));
-    batch_candidate_t candidate = {.batch = s, .workspace = w, .document = doc,
+    nmo_document_t *doc = nmo_behavior_execution_document(e);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(doc, s->sha, s->catalog, s->report));
+    batch_candidate_t candidate = {.batch = s, .document = doc,
                                    .original = nmo_object_repository_get_count(repo)};
     for (size_t i = 0; i < s->catalog->count; ++i)
         if (s->catalog->items[i].active) {
@@ -420,11 +417,9 @@ nmo_status_t nmf_ledger_produce(nmo_context_t *ctx, const char *origin, const ch
                            .strict = strict,
                            .compare_exterior = before != NULL,
                            .save = nmo_save_options_default()};
-    nmo_status_t status = nmo_document_load_file(ctx, origin, NULL, &state.origin);
+    nmo_status_t status = nmo_document_load_file(ctx, origin, NULL, NULL, &state.origin);
     if (status == NMO_OK)
-        status = nmo_document_load_file(ctx, before ? before : origin, NULL, &state.before);
-    if (status == NMO_OK)
-        status = nmo_workspace_create(ctx, state.before, &state.before_workspace);
+        status = nmo_document_load_file(ctx, before ? before : origin, NULL, NULL, &state.before);
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     opts.dry_run = dry;
     nmf_file_stage_t stage = {
@@ -434,8 +429,8 @@ nmo_status_t nmf_ledger_produce(nmo_context_t *ctx, const char *origin, const ch
     if (status == NMO_OK)
         status = nmf_file_stage_verify(&stage);
     if (status == NMO_OK && !dry) {
-        nmo_object_repository_t *a = nmo_document_get_repository(state.origin),
-                                *b = nmo_document_get_repository(stage.observed_document);
+        const nmo_object_repository_t *a = nmo_document_get_repository(state.origin),
+                                      *b = nmo_document_get_repository(stage.observed_document);
         for (size_t i = 0; i < nmo_object_repository_get_count(a); ++i) {
             nmo_object_t *o = nmo_object_repository_get_by_index(a, i);
             if (active_consumes(catalog, o->file_id, NULL) || root_changed(catalog, o->file_id))
@@ -454,8 +449,7 @@ nmo_status_t nmf_ledger_produce(nmo_context_t *ctx, const char *origin, const ch
     }
     nmf_file_stage_dispose(&stage);
     batch_clear(&state);
-    nmo_workspace_destroy(state.before_workspace);
-    nmo_document_destroy(state.before);
-    nmo_document_destroy(state.origin);
+    nmo_document_release(state.before);
+    nmo_document_release(state.origin);
     return status;
 }

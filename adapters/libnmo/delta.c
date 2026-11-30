@@ -1,8 +1,8 @@
 /* Allowed-delta audit uses native state, not source records or exporter IR. */
 #include "internal.h"
 #include "scene_overlay.h"
-#include "runtime/nmo_workspace.h"
-#include "session/nmo_serializer.h"
+#include "document/nmo_document_edit.h"
+#include "document/nmo_save_options.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_statesave_ids.h"
 #include "object/builtin/nmo_behavior_schemas.h"
@@ -13,12 +13,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-static nmo_object_t *file(nmo_object_repository_t *repo, uint32_t id)
+static nmo_object_t *file(const nmo_object_repository_t *repo, uint32_t id)
 {
     nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, id);
     return o && o->file_id == id ? o : NULL;
 }
-static nmo_object_t *object(nmo_object_repository_t *repo, uint32_t id, uint32_t cid,
+static nmo_object_t *object(const nmo_object_repository_t *repo, uint32_t id, uint32_t cid,
                             const char *name)
 {
     nmo_object_t *o = nmo_object_repository_find_by_id(repo, id);
@@ -53,7 +53,7 @@ static bool exact_ref(const nmo_array_t *a, size_t index, uint32_t id)
     const nmo_behavior_ref_t *r = (const nmo_behavior_ref_t *)a->data + index;
     return r->ref.state == NMO_REF_RESOLVED && r->ref.id == id && !r->chunk;
 }
-bool nmf_new_bridge_valid(nmo_object_repository_t *repo, const nmf_plan_t *p)
+bool nmf_new_bridge_valid(const nmo_object_repository_t *repo, const nmf_plan_t *p)
 {
     if (p->created_count != 10)
         return false;
@@ -126,7 +126,7 @@ static bool same_ref(const nmo_array_t *a, size_t ai, const nmo_array_t *b, size
         return false;
     return nmf_chunks_equal(x->chunk, y->chunk, 0);
 }
-static nmo_status_t mapped_lane(nmo_object_repository_t *base, nmo_object_repository_t *edited,
+static nmo_status_t mapped_lane(const nmo_object_repository_t *base, const nmo_object_repository_t *edited,
                                 const nmo_array_t *src, nmo_array_t *out)
 {
     *out = *src;
@@ -157,7 +157,7 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
         return nmf_scene_overlay_audit(base_doc, edited_doc, &p->scene_startup, r);
     const nmf_plan_t unchanged_raw = {0};
     NMO_RETURN_IF_ERROR(nmf_plan_preserved_chunks(base_doc, edited_doc, &unchanged_raw, r));
-    nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
+    const nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
                             *edited = nmo_document_get_repository(edited_doc);
     size_t count = nmo_object_repository_get_count(base);
     if (nmo_object_repository_get_count(edited) != count + p->created_count ||
@@ -304,7 +304,7 @@ nmo_status_t nmf_plan_expected(nmo_document_t *doc, nmf_plan_t *p, nmf_libnmo_sn
         return nmf_libnmo_snapshot_capture(doc, out);
     if (p->kind == NMF_VALUE)
         return nmf_snapshot_native(doc, NULL, NULL, 0, out);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t **objects = calloc(p->order_count, sizeof(*objects));
     if (!objects)
         return NMO_ERR_NOMEM;
@@ -327,7 +327,7 @@ nmo_status_t nmf_plan_expected(nmo_document_t *doc, nmf_plan_t *p, nmf_libnmo_sn
 nmo_status_t nmf_plan_preserved_chunks(nmo_document_t *base_doc, nmo_document_t *saved_doc,
                                         const nmf_plan_t *p, nmf_report_t *r)
 {
-    nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
+    const nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
                             *saved = nmo_document_get_repository(saved_doc);
     nmo_status_t status = NMO_OK;
     for (size_t i = 0; i < nmo_object_repository_get_count(base); ++i) {

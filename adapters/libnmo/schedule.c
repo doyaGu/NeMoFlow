@@ -5,7 +5,7 @@
 #include "../../src/regions/control.h"
 #include "../../src/regions/fingerprint.h"
 #include "nmf/native.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "document/nmo_document_file_state.h"
 #include "format/nmo_data.h"
 #include "format/nmo_chunk_api.h"
@@ -109,12 +109,12 @@ static nmf_control_edge_record_t control_edge_at(const void *data, const void *l
     };
 }
 
-static nmf_status_t read_control_model(nmo_workspace_t *workspace, const nmf_plan_t *plan,
+static nmf_status_t read_control_model(nmo_document_t *workspace, const nmf_plan_t *plan,
                                        bool virtual_bridge, const nmo_id_remap_t *file_ids,
                                        nmf_control_model_t *model)
 {
     const control_document_t document = {
-        nmo_document_get_repository(nmo_workspace_get_document(workspace)), file_ids,
+        nmo_document_get_repository(workspace), file_ids,
     };
     const nmf_control_input_t input = {
         .data = &document, .identity_for_file = control_identity_for_file,
@@ -176,14 +176,14 @@ static void read_budget(nmo_document_t *doc, nmf_schedule_report_t *report)
     nmf_region_schedule_read_budget(document.arena ? &snapshot : NULL, report);
     nmo_arena_destroy(document.arena);
 }
-nmo_status_t nmf_schedule_case(nmo_workspace_t *w, const nmf_plan_t *p, bool after,
+nmo_status_t nmf_schedule_case(nmo_document_t *w, const nmf_plan_t *p, bool after,
                                 const uint8_t *pending, size_t count, nmf_schedule_trace_t *out)
 {
     memset(out, 0, sizeof(*out));
     nmf_control_model_t model = {0};
     nmf_status_t status = read_control_model(w, p, after, NULL, &model);
     nmf_schedule_report_t s = {0};
-    read_budget(nmo_workspace_get_document(w), &s);
+    read_budget(w, &s);
     if (status == NMF_OK && s.budget_known)
         status = run_control_model(&model, NULL, pending, count, s.allowed_dequeues, true, out);
     else if (status == NMF_OK)
@@ -252,7 +252,7 @@ static nmo_status_t fingerprint_bridge(const nmo_object_repository_t *repo, nmf_
     };
     return nmf_core_status(NULL, nmf_region_bridge_fingerprint(&snapshot, plan), NULL);
 }
-nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
+nmo_status_t nmf_region_fingerprint(nmo_document_t *w, nmf_plan_t *p)
 {
     if (p->kind == NMF_KEEP) {
         nmf_region_keep_fingerprint(p);
@@ -260,7 +260,7 @@ nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
     }
     if (p->kind == NMF_SCENE_STARTUP)
         return NMO_OK;
-    const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(w));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
     if (p->kind != NMF_VALUE)
         return fingerprint_bridge(repo, p);
 
@@ -276,7 +276,7 @@ nmo_status_t nmf_region_fingerprint(nmo_workspace_t *w, nmf_plan_t *p)
     return nmf_core_status(NULL, nmf_region_value_fingerprint(&snapshot, p), NULL);
 }
 typedef struct bridge_schedule {
-    nmo_workspace_t *workspace;
+    nmo_document_t *workspace;
     const nmf_plan_t *plan;
     nmf_control_model_t models[2];
 } bridge_schedule_t;
@@ -308,12 +308,12 @@ static void release_bridge_schedule(void *user)
     nmf_region_control_dispose(&bridge->models[1]);
 }
 
-nmo_status_t nmf_schedule_analyze(nmo_workspace_t *w, nmf_plan_t *p, nmf_report_t *report)
+nmo_status_t nmf_schedule_analyze(nmo_document_t *w, nmf_plan_t *p, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(nmf_region_fingerprint(w, p));
     nmf_schedule_report_t *s = &p->schedule;
     *s = (nmf_schedule_report_t){0};
-    read_budget(nmo_workspace_get_document(w), s);
+    read_budget(w, s);
     bridge_schedule_t bridge = {.workspace = w, .plan = p};
     const nmf_bridge_schedule_reader_t reader = {
         &bridge, read_bridge_schedule, visit_bridge_schedule, release_bridge_schedule,
@@ -351,7 +351,7 @@ static nmo_status_t check_native_budget(const nmf_structure_t *structure,
                       violation.graph_name, violation.required_dequeues);
 }
 typedef struct document_schedule {
-    nmo_workspace_t *before, *after;
+    nmo_document_t *before, *after;
     const nmo_id_remap_t *file_ids, *hidden;
     const nmf_plan_t *plans[NMF_REGION_LIMIT];
     nmf_control_model_t models[2];
@@ -394,14 +394,14 @@ static void release_schedule(void *user)
 }
 
 /* Supply the two actual merged control graphs and the saved budget. */
-nmo_status_t nmf_schedule_documents(nmo_workspace_t *before, nmo_workspace_t *after,
+nmo_status_t nmf_schedule_documents(nmo_document_t *before, nmo_document_t *after,
                                      const nmo_id_remap_t *map, const nmf_ledger_t *catalog,
                                      bool replay_origin, nmf_schedule_report_t *out,
                                      bool *available, nmf_report_t *r)
 {
     *available = false;
     nmf_schedule_report_t result = {0};
-    read_budget(nmo_workspace_get_document(after), &result);
+    read_budget(after, &result);
     nmo_arena_t *arena = nmo_arena_create(NULL, 8192);
     if (!arena)
         return NMO_ERR_NOMEM;

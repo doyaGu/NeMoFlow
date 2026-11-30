@@ -12,7 +12,7 @@
 
 typedef struct reference_document {
     nmo_document_t *doc;
-    nmo_object_repository_t *repo;
+    const nmo_object_repository_t *repo;
     const nmo_object_t *parent, *consumed;
     const nmo_file_state_t *file_state;
     const nmo_included_file_t *included;

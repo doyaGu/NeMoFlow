@@ -10,7 +10,7 @@
 #include "object/nmo_statesave_ids.h"
 #include <stdlib.h>
 
-static uint32_t identity(nmo_object_repository_t *repo, const nmo_id_remap_t *map, uint32_t id)
+static uint32_t identity(const nmo_object_repository_t *repo, const nmo_id_remap_t *map, uint32_t id)
 {
     uint32_t out = 0;
     return map && nmo_id_remap_lookup_id(map, id, &out) == NMO_OK ? out : nmf_file_id(repo, id);
@@ -35,13 +35,13 @@ static bool select_exterior(const nmf_ledger_t *catalog, nmf_region_exterior_t *
     return true;
 }
 
-static bool excluded(const nmf_region_exterior_t *exterior, nmo_object_repository_t *repo,
+static bool excluded(const nmf_region_exterior_t *exterior, const nmo_object_repository_t *repo,
                      const nmo_id_remap_t *map, nmo_object_id_t id)
 {
     return nmf_region_exterior_record(exterior, identity(repo, map, id)) == NMF_EXTERIOR_EXCLUDE;
 }
 
-static nmo_status_t filter_lane(nmo_object_repository_t *repo, const nmo_id_remap_t *map,
+static nmo_status_t filter_lane(const nmo_object_repository_t *repo, const nmo_id_remap_t *map,
                                 const nmf_region_exterior_t *exterior, const nmo_array_t *in,
                                 nmo_arena_t *arena, nmo_array_t *out)
 {
@@ -77,7 +77,7 @@ static nmo_status_t project(nmo_document_t *doc, const nmo_id_remap_t *map,
                             const nmf_region_exterior_t *exterior,
                             const nmo_object_repository_t *before, projection_t *p)
 {
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     p->arena = nmo_arena_create(NULL, 32768);
     p->order = calloc(count ? count : 1, sizeof(*p->order));
@@ -201,7 +201,7 @@ static nmo_status_t origin_failure(nmf_report_t *report, const char *detail)
     return nmf_error(report, NMO_ERR_INVALID_STATE, "E_FLOW_REGION: %s", detail);
 }
 
-static nmo_status_t map_lane(nmo_object_repository_t *base, nmo_object_repository_t *edited,
+static nmo_status_t map_lane(const nmo_object_repository_t *base, const nmo_object_repository_t *edited,
                              const nmo_array_t *in, nmo_arena_t *arena, nmo_array_t *out)
 {
     *out = *in;
@@ -244,7 +244,7 @@ static nmo_status_t project_origin_root(nmo_document_t *origin, nmo_document_t *
     nmo_behavior_state_t *b = object->state;
     if (old->class_id != NMO_CID_BEHAVIOR || object->class_id != NMO_CID_BEHAVIOR || !a || !b)
         return origin_failure(report, "unexpected parent array/save flags");
-    nmo_object_repository_t *br = nmo_document_get_repository(origin),
+    const nmo_object_repository_t *br = nmo_document_get_repository(origin),
                             *er = nmo_document_get_repository(edited);
     nmo_array_t children = {0}, links = {0};
     NMO_RETURN_IF_ERROR(map_lane(br, er, &a->sub_behaviors, p->arena, &children));
@@ -258,7 +258,7 @@ static nmo_status_t project_origin_root(nmo_document_t *origin, nmo_document_t *
                                        .has_save_flags = b->has_save_flags};
     const nmf_origin_mismatch_t mismatch = nmf_region_origin_check_root(
         rules, old->file_id, &before, &after, CK_STATESAVE_BEHAVIORSUBBEHAV | CK_STATESAVE_BEHAVIORSUBLINKS,
-        origin_ref, er);
+        origin_ref, (void *)er);
     if (mismatch != NMF_ORIGIN_MATCH) {
         static const char *const details[] = {
             [NMF_ORIGIN_PARENT_SHAPE] = "unexpected parent array/save flags",
@@ -288,7 +288,7 @@ static nmo_status_t project_origin_root(nmo_document_t *origin, nmo_document_t *
 nmo_status_t nmf_ledger_audit_origin(nmo_document_t *origin, nmo_document_t *edited,
                                        const nmf_ledger_t *catalog, nmf_report_t *report)
 {
-    nmo_object_repository_t *br = nmo_document_get_repository(origin),
+    const nmo_object_repository_t *br = nmo_document_get_repository(origin),
                             *er = nmo_document_get_repository(edited);
     const nmf_plan_t *plans[NMF_REGION_LIMIT];
     nmf_origin_edit_t edits[NMF_REGION_LIMIT];

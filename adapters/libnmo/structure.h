@@ -52,10 +52,10 @@ static inline nmo_guid_t nmf_libnmo_guid(nmf_guid_t g)
 }
 void nmf_structure_destroy(nmf_structure_t *);
 nmo_status_t nmf_structure_upgrade(nmf_ledger_t *, nmf_report_t *);
-nmo_status_t nmf_structure_prepare(nmo_workspace_t *, const char *, nmf_ledger_t *,
+nmo_status_t nmf_structure_prepare(nmo_document_t *, const char *, nmf_ledger_t *,
                                     nmf_report_t *);
 size_t nmf_structure_count(const nmf_region_item_t *);
-bool nmf_structure_valid(nmo_object_repository_t *, const nmf_plan_t *);
+bool nmf_structure_valid(const nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *, nmf_plan_t *, nmf_report_t *);
 /* A script of its own made in an edit transaction, at a ledger protocol. */
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *, const nmf_ast_root_t *,

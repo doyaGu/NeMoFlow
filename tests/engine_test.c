@@ -64,7 +64,7 @@
 #include "object/nmo_context.h"
 #include "object/nmo_object_edit.h"
 #include "object/nmo_object_repository.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 static const nmo_guid_t sequencer = {0x42530844u, 0x257B6053u};
 
@@ -499,7 +499,6 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     const nmf_behavior_t *b = NULL;
     outcome_t outcome = FAILED;
     nmo_document_t *document = NULL;
-    nmo_workspace_t *workspace = NULL;
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
     run_t r = {0};
@@ -580,8 +579,7 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
     }
 
     /* Load what was saved, give the script an owner and start the engine. */
-    if (nmo_document_load_file(ctx, graph_path.data, NULL, &document) != NMO_OK ||
-        nmo_workspace_create(ctx, document, &workspace) != NMO_OK) {
+    if (nmo_document_load_file(ctx, graph_path.data, NULL, NULL, &document) != NMO_OK) {
         nmf_printf(summary, "%s: cannot load the compiled graph\n", stem);
         goto done;
     }
@@ -635,15 +633,15 @@ static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const cha
             r.marks[r.mark_count++] = (mark_t){o->id, fork ? FORK : LATCH, (unsigned)index};
     }
 
-    nmo_workspace_edit_t *edit = NULL;
+    nmo_document_edit_t *edit = NULL;
     nmo_object_create_desc_t owner_desc = {.class_id = NMO_CID_BEOBJECT, .name = "Scenario owner"};
     nmo_engine_block_desc_t driver = {.guid = sequencer, .name = "Sequencer", .function = drive,
                                       .user_data = &r};
-    if (nmo_workspace_edit_begin(workspace, "bind-scenario", &edit) != NMO_OK ||
+    if (nmo_document_edit_begin(document, "bind-scenario", &edit) != NMO_OK ||
         nmo_object_edit_create(edit, &owner_desc, &owner) != NMO_OK ||
         nmo_object_edit_bind_script(edit, owner, harness_script) != NMO_OK ||
-        nmo_workspace_edit_commit(edit) != NMO_OK ||
-        nmo_engine_create(workspace, NULL, &r.engine) != NMO_OK ||
+        nmo_document_edit_commit(edit) != NMO_OK ||
+        nmo_engine_create(document, NULL, &r.engine) != NMO_OK ||
         nmo_bb_virtools_register(r.engine) != NMO_OK ||
         nmo_engine_register_block(r.engine, &driver) != NMO_OK) {
         nmf_printf(summary, "%s: cannot set the engine up\n", stem);
@@ -864,10 +862,8 @@ done:
     nmf_world_destroy(world);
     if (r.engine)
         nmo_engine_destroy(r.engine);
-    if (workspace)
-        nmo_workspace_destroy(workspace);
     if (document)
-        nmo_document_destroy(document);
+        nmo_document_release(document);
     behaviors_close(&set);
     free(r.events);
     free(sent);

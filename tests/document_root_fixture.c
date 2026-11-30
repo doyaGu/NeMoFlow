@@ -3,7 +3,7 @@
 #include "object/nmo_context.h"
 #include "object/nmo_object_edit.h"
 #include "object/nmo_object_enum_defs.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "type/nmo_type_guids.h"
 
 #include <stdio.h>
@@ -25,12 +25,10 @@ int main(int argc, char **argv)
     CHECK(raw || mixed || !strcmp(argv[2], "legacy"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
-    nmo_document_t *document = nmo_document_create(context);
+    nmo_document_t *document = nmo_document_create(context, NULL);
     CHECK(document);
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_workspace_create(context, document, &workspace) == NMO_OK);
-    nmo_workspace_edit_t *edit = NULL;
-    CHECK(nmo_workspace_edit_begin(workspace, "create objects without scripts", &edit) == NMO_OK);
+    nmo_document_edit_t *edit = NULL;
+    CHECK(nmo_document_edit_begin(document, "create objects without scripts", &edit) == NMO_OK);
 
     nmo_object_id_t group = 0, table = 0;
     const nmo_object_create_desc_t group_desc = {.class_id = NMO_CID_GROUP, .name = "Saved group"};
@@ -52,11 +50,9 @@ int main(int argc, char **argv)
         CHECK(nmo_object_edit_create_parameter(edit, "Unowned", CKPGUID_INT, &parameter) == NMO_OK);
         CHECK(nmo_object_edit_set_parameter_value(edit, parameter, "7") == NMO_OK);
     }
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
     CHECK(nmo_document_save_file(document, argv[3], NULL) == NMO_OK);
-
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

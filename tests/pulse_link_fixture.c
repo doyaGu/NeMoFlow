@@ -24,7 +24,7 @@ int main(int argc, char **argv)
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(context, argv[2], NULL, NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const nmo_object_t *root = argc == 5 ? nmo_object_repository_find_by_name(repo, argv[4])
                                         : nmo_object_repository_find_by_file_id(repo, 1);
@@ -54,7 +54,7 @@ int main(int argc, char **argv)
     *second = saved;
     CHECK(nmo_document_save_file(doc, argv[3], NULL) == NMO_OK);
     printf("%u;%u;%u;%u\n", links[1]->file_id, links[0]->file_id, links[2]->file_id, links[3]->file_id);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

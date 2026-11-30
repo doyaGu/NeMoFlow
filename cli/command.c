@@ -3,7 +3,7 @@
 #include "io/nmo_artifact_fs.h"
 #include "io/nmo_txn.h"
 #include "object/nmo_object_repository.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -252,14 +252,13 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     }
 
     nmo_document_t *document = NULL, *other = NULL;
-    nmo_workspace_t *workspace = NULL;
     nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
     char *source = NULL;
     size_t source_size = 0;
     status = nmf_libnmo_verify_artifacts(ctx, input, options.libraries, &report);
     if (status == NMO_OK) {
         nmf_report_release(&report);
-        status = nmo_document_load_file(ctx, input, NULL, &document);
+        status = nmo_document_load_file(ctx, input, NULL, NULL, &document);
     }
     if (status == NMO_OK && action == NMF_CLI_COMPARE) {
         status = nmf_libnmo_snapshot_capture(document, &before);
@@ -267,22 +266,21 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
             status = nmf_libnmo_verify_artifacts(ctx, base, options.libraries, &report);
         if (status == NMO_OK) {
             nmf_report_release(&report);
-            status = nmo_document_load_file(ctx, base, NULL, &other);
+            status = nmo_document_load_file(ctx, base, NULL, NULL, &other);
         }
         if (status == NMO_OK)
             status = nmf_libnmo_snapshot_capture(other, &after);
         if (status == NMO_OK)
             status = nmf_libnmo_snapshot_compare(before, after, &report);
     } else if (status == NMO_OK) {
-        status = nmo_workspace_create(ctx, document, &workspace);
-        if (status == NMO_OK && output && !request->inline_raw) {
-            status = nmf_libnmo_decompile_file(workspace, input, output, options.libraries,
+        if (output && !request->inline_raw) {
+            status = nmf_libnmo_decompile_file(document, input, output, options.libraries,
                                                request->imports, request->import_count, &report);
-        } else if (status == NMO_OK) {
+        } else {
             char sha[65];
             status = nmf_file_sha256(input, sha);
             if (status == NMO_OK)
-                status = nmf_libnmo_decompile(workspace, sha, options.libraries, request->imports,
+                status = nmf_libnmo_decompile(document, sha, options.libraries, request->imports,
                                               request->import_count, &source, &source_size, &report);
             if (status == NMO_OK && output) {
                 status = write_source(output, source, source_size);
@@ -295,9 +293,8 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     nmf_free(source);
     nmf_libnmo_snapshot_destroy(before);
     nmf_libnmo_snapshot_destroy(after);
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(other);
-    nmo_document_destroy(document);
+    nmo_document_release(other);
+    nmo_document_release(document);
     if (status == NMO_OK && action == NMF_CLI_DECOMPILE && !output) {
         nmf_report_release(&report);
         return NMF_CLI_OK;

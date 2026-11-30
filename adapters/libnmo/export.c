@@ -8,7 +8,7 @@
 #include "../../src/language/literal.h"
 #include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_ref.h"
@@ -52,7 +52,7 @@ static const char *raw_kind(uint32_t c)
  * that cannot be represented sets `failed`. */
 typedef struct records {
     nmf_arena_t *arena;
-    nmo_object_repository_t *repo;
+    const nmo_object_repository_t *repo;
     bool failed;
 } records_t;
 
@@ -713,13 +713,14 @@ static nmo_ref_graph_t *reference_graph(exact_export_t *export)
     if (!export->scanned_refs) {
         const nmo_type_registry_t *types =
             nmo_context_get_type_registry(nmo_document_get_context(export->document));
-        export->ref_graph = nmo_ref_graph_create(export->output->repo, types, export->references);
+        export->ref_graph = nmo_ref_graph_create(
+            (nmo_object_repository_t *)export->output->repo, types, export->references);
         export->scanned_refs = true;
     }
     return export->ref_graph;
 }
 
-static nmo_status_t retain_member(nmo_object_repository_t *repo, nmf_set_t *subtree, nmo_object_id_t id)
+static nmo_status_t retain_member(const nmo_object_repository_t *repo, nmf_set_t *subtree, nmo_object_id_t id)
 {
     const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
     if (!object || !object->file_id || !raw_kind(object->class_id))
@@ -737,7 +738,7 @@ static nmo_status_t retain_subtree(const exact_export_t *export, nmo_object_id_t
     const nmo_script_node_t *node = nmo_script_model_find_node(model, id);
     if (!node || depth > NMF_GRAPH_DEPTH_MAX)
         return NMO_ERR_NOT_SUPPORTED;
-    nmo_object_repository_t *repo = export->output->repo;
+    const nmo_object_repository_t *repo = export->output->repo;
     NMO_RETURN_IF_ERROR(retain_member(repo, subtree, id));
     const nmo_script_io_t *ios = nmo_script_model_ios(model, NULL);
     for (size_t i = 0; i < node->input_count + node->output_count; ++i)
@@ -895,7 +896,7 @@ static nmo_status_t retained_operations(const exact_export_t *export, const nmf_
     if (!instances || !instances->operation_count ||
         has_raw_body(&export->legacy_raw_operations, node->object.file_id))
         return NMO_OK;
-    nmo_object_repository_t *repo = export->output->repo;
+    const nmo_object_repository_t *repo = export->output->repo;
     retained_operation_t *operations =
         nmf_arena_alloc(subtree->arena, instances->operation_count * sizeof(*operations));
     if (!operations)
@@ -945,7 +946,7 @@ static nmo_status_t retained_nodes(const exact_export_t *export, const nmf_set_t
     const nmf_instances_t *instances = export->instances;
     if (!instances || !instances->block_count)
         return NMO_OK;
-    nmo_object_repository_t *repo = export->output->repo;
+    const nmo_object_repository_t *repo = export->output->repo;
     nmf_set_t names_seen = {.arena = subtree->arena, .same = nmf_set_same_text};
     const bool legacy = has_raw_body(&export->legacy_raw_nodes, node->object.file_id);
     retained_node_t *nodes = nmf_arena_alloc(subtree->arena, instances->block_count * sizeof(*nodes));
@@ -1137,7 +1138,7 @@ static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
  * Other objects, such as a script's scene owner, remain in the anchored base. */
 static bool close_projections(exact_export_t *export, const nmf_set_t *members)
 {
-    nmo_object_repository_t *repo = export->output->repo;
+    const nmo_object_repository_t *repo = export->output->repo;
     nmo_ref_graph_t *graph = reference_graph(export);
     nmo_ref_edge_t *edges = NULL;
     size_t count = 0;
@@ -1481,7 +1482,7 @@ static nmo_status_t document_root(records_t *b, nmo_document_t *document, const 
     return b->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
-static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
+static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
                                   const nmf_instances_t *instances, const nmf_ast_t *input, nmf_ast_t **out,
                                   nmf_report_t *report)
 {
@@ -1491,13 +1492,13 @@ static nmo_status_t source_build(nmo_workspace_t *workspace, const char *sha,
     for (size_t i = 0; i < 64; i++)
         if (!nmf_ascii_hex(sha[i]))
             return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "Invalid base SHA-256");
-    nmo_document_t *document = nmo_workspace_get_document(workspace);
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    nmo_document_t *document = workspace;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     /* Match the edit transaction's materialized layout view. Failed layouts
        remain raw and are still represented exactly. */
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     nmo_script_model_t *model = NULL;
-    nmo_status_t status = nmo_script_model_build(workspace, &model);
+    nmo_status_t status = nmo_script_model_build(workspace, NULL, &model);
     if (status != NMO_OK)
         return status;
     size_t root_count = 0;
@@ -1794,7 +1795,7 @@ fail:
     nmo_script_model_destroy(model);
     return status;
 }
-static nmo_status_t decompile_tree(nmo_workspace_t *workspace, const char *sha,
+static nmo_status_t decompile_tree(nmo_document_t *workspace, const char *sha,
                                    const nmf_libraries_t *libraries, const char *const *imports,
                                    size_t import_count, nmf_ast_t **tree, nmf_report_t *report)
 {
@@ -1815,7 +1816,7 @@ static nmo_status_t decompile_tree(nmo_workspace_t *workspace, const char *sha,
     return status;
 }
 
-nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
+nmo_status_t nmf_libnmo_decompile(nmo_document_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, char **out, size_t *size, nmf_report_t *report)
 {
@@ -1833,7 +1834,7 @@ nmo_status_t nmf_libnmo_decompile(nmo_workspace_t *workspace, const char *sha,
     return status;
 }
 
-nmo_status_t nmf_libnmo_decompile_file(nmo_workspace_t *workspace, const char *base, const char *path,
+nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *base, const char *path,
                                        const nmf_libraries_t *libraries, const char *const *imports,
                                        size_t import_count, nmf_report_t *report)
 {
@@ -2114,7 +2115,7 @@ static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instance
 
 /* The edit a source makes to one stored buffer, if it is one the plan can
  * carry: four bytes of a plain int or bool Local. */
-static nmo_status_t buffer_edit(nmo_object_repository_t *repo, const nmf_ast_value_t *original,
+static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_ast_value_t *original,
                                  const nmf_ast_value_t *edited, const nmf_ast_t *expected,
                                  const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report)
 {
@@ -2252,15 +2253,15 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
     free(path.data);
     return status;
 }
-nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
+nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
                                const nmf_ast_t *input, const nmf_instances_t *instances,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
     nmf_ast_t *expected = NULL;
     NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, &expected, report));
-    nmo_object_repository_t *repo =
-        nmo_document_get_repository(nmo_workspace_get_document(workspace));
+    const nmo_object_repository_t *repo =
+        nmo_document_get_repository(workspace);
     comparison_t c = {0};
     nmo_status_t status = NMO_OK;
     /* A changed buffer is the declared delta; it is settled before anything
@@ -2319,7 +2320,7 @@ nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha,
     }
     return NMO_OK;
 }
-nmo_status_t nmf_libnmo_check(nmo_workspace_t *workspace, const char *sha, const char *source,
+nmo_status_t nmf_libnmo_check(nmo_document_t *workspace, const char *sha, const char *source,
                               size_t size, const nmf_libraries_t *libraries,
                               nmf_report_t *report)
 {

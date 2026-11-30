@@ -15,7 +15,7 @@
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "type/nmo_object_guids.h"
 #include "type/nmo_param_guids.h"
 #include "type/nmo_type_guids.h"
@@ -617,7 +617,7 @@ static bool verified_signature(const nmf_catalog_t *catalog, nmo_type_registry_t
 /* Op specializes only its data types. The native prototype still fixes
  * the lanes, names and private locals. Read the operation from those
  * saved locals and match the actual types against the host's catalog. */
-static bool op_signature(nmo_workspace_t *workspace, const nmo_object_repository_t *repo,
+static bool op_signature(nmo_document_t *workspace, const nmo_object_repository_t *repo,
                          const nmf_catalog_t *catalog, nmo_type_registry_t *types,
                          nmo_object_id_t id, const nmo_behavior_state_t *state,
                          nmf_guid_t *operation, nmf_operation_function_t *function)
@@ -652,12 +652,12 @@ static int by_file_id(const void *a, const void *b)
     return (x->file_id > y->file_id) - (x->file_id < y->file_id);
 }
 
-static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *prototypes,
+static nmo_status_t capture_nodes(nmo_document_t *workspace, const nmf_set_t *prototypes,
                                   nmf_instances_t *instances)
 {
     if (!prototypes->count)
         return NMO_OK;
-    nmo_document_t *document = nmo_workspace_get_document(workspace);
+    nmo_document_t *document = workspace;
     const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_context_t *context = nmo_document_get_context(document);
     nmo_type_registry_t *types = nmo_context_get_type_registry(context);
@@ -758,7 +758,7 @@ static nmo_status_t capture_nodes(nmo_workspace_t *workspace, const nmf_set_t *p
     return NMO_OK;
 }
 
-nmo_status_t nmf_native_nodes_find(nmo_workspace_t *workspace, const nmf_program_t *program,
+nmo_status_t nmf_native_nodes_find(nmo_document_t *workspace, const nmf_program_t *program,
                                    const nmf_library_import_t *imports, size_t count, nmf_instances_t *instances)
 {
     nmf_arena_t scratch = {0};

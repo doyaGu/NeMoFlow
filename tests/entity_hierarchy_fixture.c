@@ -8,7 +8,7 @@
 #include "object/nmo_object_repository.h"
 #include "object/nmo_ref.h"
 #include "object/nmo_scene_edit.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,12 +25,10 @@ int main(int argc, char **argv)
     CHECK(argc == 3);
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
-    nmo_document_t *document = nmo_document_create(context);
+    nmo_document_t *document = nmo_document_create(context, NULL);
     CHECK(document);
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_workspace_create(context, document, &workspace) == NMO_OK);
-    nmo_workspace_edit_t *edit = NULL;
-    CHECK(nmo_workspace_edit_begin(workspace, "create entity hierarchy", &edit) == NMO_OK);
+    nmo_document_edit_t *edit = NULL;
+    CHECK(nmo_document_edit_begin(document, "create entity hierarchy", &edit) == NMO_OK);
     enum { MOUNT, DECOY, LEFT, RIGHT, TIP, LEGACY, UNRESOLVED, EXPLICIT_NULL, COUNT };
     const char *const names[COUNT] = {"Mount", "Mount", "Left", "Right", "Tip",
                                       "Legacy", "Unresolved", "ExplicitNull"};
@@ -41,17 +39,17 @@ int main(int argc, char **argv)
     }
     const nmo_object_create_desc_t room = {.class_id = NMO_CID_SCENE, .name = "Preview"};
     CHECK(nmo_object_edit_create(edit, &room, &scene) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
 
-    CHECK(nmo_workspace_edit_begin(workspace, "bind parents and a scene member", &edit) == NMO_OK);
+    CHECK(nmo_document_edit_begin(document, "bind parents and a scene member", &edit) == NMO_OK);
     CHECK(nmo_entity_edit_set_parent(edit, id[RIGHT], id[MOUNT]) == NMO_OK);
     CHECK(nmo_entity_edit_set_parent(edit, id[LEFT], id[MOUNT]) == NMO_OK);
     CHECK(nmo_entity_edit_set_parent(edit, id[TIP], id[LEFT]) == NMO_OK);
     CHECK(nmo_entity_edit_set_parent(edit, id[LEGACY], id[DECOY]) == NMO_OK);
     CHECK(nmo_scene_edit_add_object(edit, scene, id[RIGHT], NMO_SCENE_MEMBERSHIP_START_ACTIVE) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
 
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_3dentity_state_t *tip = nmo_object_repository_find_by_id(repo, id[TIP])->state;
     nmo_3dentity_state_t *legacy = nmo_object_repository_find_by_id(repo, id[LEGACY])->state;
     nmo_3dentity_state_t *unresolved = nmo_object_repository_find_by_id(repo, id[UNRESOLVED])->state;
@@ -65,9 +63,7 @@ int main(int argc, char **argv)
     explicit_null->has_entityndata_chunk = 0;
     explicit_null->has_parent_chunk = 1;
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
-
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

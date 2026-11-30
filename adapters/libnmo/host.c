@@ -11,7 +11,7 @@
 #include "object/nmo_manager_guids.h"
 #include "object/nmo_object_edit.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "type/nmo_type_query.h"
 #include "type/nmo_type_system.h"
 #include <stdio.h>
@@ -292,7 +292,7 @@ static int node(void *user, nmf_object_t parent, nmf_guid_t prototype, const cha
     if (status != NMO_OK || !priority)
         return status;
     nmo_script_edit_attributes_t attributes;
-    status = nmo_script_edit_get_attributes(nmo_script_edit_workspace(tx), id, &attributes);
+    status = nmo_script_edit_get_attributes(nmo_script_edit_document(tx), id, &attributes);
     if (status != NMO_OK)
         return status;
     attributes.priority = priority;
@@ -331,9 +331,9 @@ static nmo_status_t sized(nmo_script_edit_tx_t *tx, uint32_t id, const void *byt
 {
     nmo_parameter_write_options_t options = {.resize = true,
                                              .manager_entry = nmo_manager_entry_options_default()};
-    NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(nmo_script_edit_workspace_edit(tx),
+    NMO_RETURN_IF_ERROR(nmo_object_edit_set_parameter_bytes_ex(nmo_script_edit_document_edit(tx),
                                                                id, bytes, size, &options));
-    nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+    nmo_script_edit_mark(tx, NMO_DOCUMENT_EDIT_OBJECT_STATE | NMO_DOCUMENT_EDIT_REFERENCES);
     return NMO_OK;
 }
 
@@ -388,7 +388,7 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
         /* CKStructSaver makes the chunk with no file, and it is saved so;
          * the bytes above cannot say that. */
         nmo_object_t *o = nmo_object_repository_find_by_id(
-            nmo_document_get_repository(nmo_workspace_get_document(nmo_script_edit_workspace(tx))),
+            nmo_document_get_repository(nmo_script_edit_document(tx)),
             id);
         nmo_parameter_state_t *p = o ? nmo_parameter_get_mutable_state(o) : NULL;
         if (!p || !p->subchunk)
@@ -426,10 +426,10 @@ static int object(void *user, int class_id, const char *name, nmf_object_t *out)
     nmo_script_edit_tx_t *tx = user;
     nmo_object_create_desc_t desc = {.class_id = (nmo_class_id_t)class_id, .name = name};
     uint32_t id = 0;
-    nmo_status_t status = nmo_object_edit_create(nmo_script_edit_workspace_edit(tx), &desc, &id);
+    nmo_status_t status = nmo_object_edit_create(nmo_script_edit_document_edit(tx), &desc, &id);
     *out = id;
     if (status == NMO_OK)
-        nmo_script_edit_mark(tx, NMO_WORKSPACE_EDIT_OBJECT_STATE | NMO_WORKSPACE_EDIT_REFERENCES);
+        nmo_script_edit_mark(tx, NMO_DOCUMENT_EDIT_OBJECT_STATE | NMO_DOCUMENT_EDIT_REFERENCES);
     return status;
 }
 
@@ -437,12 +437,12 @@ static int message(void *user, const char *name, uint32_t *index)
 {
     nmo_script_edit_tx_t *tx = user;
     nmo_status_t status =
-        nmo_object_edit_ensure_message_manager_entry(nmo_script_edit_workspace_edit(tx), name, index);
+        nmo_object_edit_ensure_message_manager_entry(nmo_script_edit_document_edit(tx), name, index);
     if (status != NMO_OK)
         return status;
     /* Capture the newly authored chunk with the FILE bit used by the
      * serializer. The full reload oracle still compares the payload. */
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_script_edit_workspace(tx));
+    nmo_document_t *doc = nmo_script_edit_document(tx);
     const nmo_file_state_t *f = nmo_document_get_file_state(doc);
     for (uint32_t i = 0; i < f->manager_data_count; ++i)
         if (nmo_guid_equals(f->manager_data[i].guid, NMO_MANAGER_GUID_MESSAGE))
@@ -464,8 +464,8 @@ static int make_operation(void *user, nmf_object_t graph, nmf_guid_t operation,
     *out = id;
     if (status != NMO_OK)
         return status;
-    nmo_object_repository_t *repo =
-        nmo_document_get_repository(nmo_workspace_get_document(nmo_script_edit_workspace(tx)));
+    const nmo_object_repository_t *repo =
+        nmo_document_get_repository(nmo_script_edit_document(tx));
     nmo_object_t *o = nmo_object_repository_find_by_id(repo, id);
     const nmo_parameteroperation_state_t *state =
         o && o->class_id == NMO_CID_PARAMETEROPERATION ? o->state : NULL;

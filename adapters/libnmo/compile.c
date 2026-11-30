@@ -8,8 +8,8 @@
 #include "expand.h"
 #include "edit/nmo_behavior_execute.h"
 #include "document/nmo_document_load.h"
-#include "runtime/nmo_workspace.h"
-#include "session/nmo_serializer.h"
+#include "document/nmo_document_edit.h"
+#include "document/nmo_save_options.h"
 #include "object/nmo_context.h"
 #include "extension/nmo_extension_registry.h"
 #include "io/nmo_artifact_fs.h"
@@ -57,7 +57,7 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
 {
     compile_state_t *s = data;
     nmf_report_release(s->report);
-    nmo_workspace_t *workspace = nmo_behavior_execution_workspace(execution);
+    nmo_document_t *workspace = nmo_behavior_execution_document(execution);
     nmf_plan_dispose(&s->plan);
     nmf_ast_t *ast = NULL;
     NMO_RETURN_IF_ERROR(nmf_source_parse(s->source, &ast, s->report));
@@ -72,7 +72,7 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
                           nmf_schedule_status_name(s->plan.schedule.status),
                           nmf_schedule_reason_name(s->plan.schedule.reason));
     status = nmf_plan_apply(execution, &s->plan, s->report);
-    nmo_document_t *document = nmo_workspace_get_document(workspace);
+    nmo_document_t *document = workspace;
     if (status == NMO_OK)
         status = nmf_plan_audit(s->base, document, &s->plan, s->report);
     if (status == NMO_OK)
@@ -130,9 +130,8 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
         nmf_structure_create_script(nmo_behavior_execution_transaction(execution), s->declaration,
                                     s->protocol, s->libraries, &plan, s->report);
     if (status == NMO_OK) {
-        nmo_document_t *doc = nmo_workspace_get_document(
-            nmo_behavior_execution_workspace(execution));
-        nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+        nmo_document_t *doc = nmo_behavior_execution_document(execution);
+        const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
         const nmf_structure_t *graph = plan.structure;
         nmo_object_t **objects = calloc(graph->count, sizeof(*objects));
         s->order = calloc(graph->count, sizeof(*s->order));
@@ -331,7 +330,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     nmo_save_options_t save = nmo_save_options_default();
     state.save = &save;
-    status = nmo_document_load_file(ctx, base_path, NULL, &state.base);
+    status = nmo_document_load_file(ctx, base_path, NULL, NULL, &state.base);
     if (status != NMO_OK)
         goto done;
     /* The items an anchored source may write, found in a load of the base of
@@ -400,7 +399,7 @@ done:
     }
     nmf_libnmo_snapshot_destroy(state.before);
     nmf_file_stage_dispose(&saved);
-    nmo_document_destroy(state.base);
+    nmo_document_release(state.base);
     nmf_instances_dispose(&state.instances);
     nmf_plan_dispose(&state.plan);
     if (stage)

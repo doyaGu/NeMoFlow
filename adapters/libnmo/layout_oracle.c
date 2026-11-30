@@ -10,7 +10,7 @@
 #include <string.h>
 
 typedef struct oracle_ids {
-    nmo_object_repository_t *from, *to;
+    const nmo_object_repository_t *from, *to;
     bool failed;
 } oracle_ids_t;
 static uint32_t paired_id(uint32_t id, void *user)
@@ -101,7 +101,7 @@ nmo_status_t nmf_layout_audit(nmo_document_t *base, nmo_document_t *edited, cons
     *restored = NULL;
     if (!p->routed_layout)
         return NMO_OK;
-    nmo_object_repository_t *br = nmo_document_get_repository(base),
+    const nmo_object_repository_t *br = nmo_document_get_repository(base),
                             *er = nmo_document_get_repository(edited);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(br));
     nmo_object_t *bo = nmo_object_repository_find_by_file_id(br, p->root_file_id),
@@ -207,7 +207,7 @@ nmo_status_t nmf_layout_audit_many(nmo_document_t *base, nmo_document_t *edited,
                                     nmf_report_t *r)
 {
     *restored = NULL;
-    nmo_object_repository_t *br = nmo_document_get_repository(base),
+    const nmo_object_repository_t *br = nmo_document_get_repository(base),
                             *er = nmo_document_get_repository(edited);
     nmo_object_t *bo = nmo_object_repository_find_by_file_id(br, root_id),
                  *eo = nmo_object_repository_find_by_file_id(er, root_id);

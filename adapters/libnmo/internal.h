@@ -5,10 +5,10 @@
 #include "format/nmo_chunk.h"
 #include "format/nmo_id_remap.h"
 #include "object/nmo_object_repository.h"
-#include "runtime/nmo_document.h"
+#include "document/nmo_document.h"
 #include "../../src/model/json.h"
 #include "edit/nmo_behavior_execute.h"
-#include "session/nmo_serializer.h"
+#include "document/nmo_save_options.h"
 #include "format/nmo_interface_chunk.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include <stdint.h>
@@ -44,7 +44,7 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *object, nmo
                               const nmo_id_remap_t *remap, nmo_chunk_t **out_chunk);
 nmo_status_t nmf_file_remap(nmo_document_t *document, nmo_arena_t *arena,
                              nmo_id_remap_t **out_remap);
-nmo_status_t nmf_prepare_interfaces(nmo_object_repository_t *repo);
+nmo_status_t nmf_prepare_interfaces(const nmo_object_repository_t *repo);
 /* The syntax tree of a source text; NULL with the reason reported. */
 nmo_status_t nmf_source_parse(nmf_source_t, nmf_ast_t **, nmf_report_t *);
 /* The syntax tree of a region's text as a ledger records it: the canonical
@@ -53,20 +53,20 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **, nmf_report_t *);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
 struct nmf_instances;
-nmo_status_t nmf_plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
+nmo_status_t nmf_plan_build(nmo_document_t *document, const char *sha, const nmf_ast_t *ast,
                             const struct nmf_instances *instances, nmf_plan_t *plan,
                             nmf_report_t *report);
-nmo_status_t nmf_plan_structure(nmo_workspace_t *, const char *, const nmf_ast_t *, nmf_plan_t *,
+nmo_status_t nmf_plan_structure(nmo_document_t *, const char *, const nmf_ast_t *, nmf_plan_t *,
                                  nmf_report_t *);
 /* Bind selectors against the unedited origin, never against the result of a region. */
 nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *, const char *origin_sha,
                                         nmf_report_t *);
-nmo_status_t nmf_bind_script_root(nmo_workspace_t *, const nmf_ast_root_t *, const char *origin_sha,
+nmo_status_t nmf_bind_script_root(nmo_document_t *, const nmf_ast_root_t *, const char *origin_sha,
                                   nmf_bound_anchor_t *, nmf_report_t *);
-nmo_status_t nmf_region_fingerprint(nmo_workspace_t *, nmf_plan_t *);
-bool nmf_new_bridge_valid(nmo_object_repository_t *, const nmf_plan_t *);
+nmo_status_t nmf_region_fingerprint(nmo_document_t *, nmf_plan_t *);
+bool nmf_new_bridge_valid(const nmo_object_repository_t *, const nmf_plan_t *);
 nmo_status_t nmf_require_isolated_context(nmo_context_t *, nmf_report_t *);
-nmo_status_t nmf_complete_plan(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
+nmo_status_t nmf_complete_plan(nmo_document_t *document, const char *sha, const nmf_ast_t *ast,
                                const struct nmf_instances *instances, nmf_plan_t *plan,
                                nmf_report_t *report);
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *execution, nmf_plan_t *plan,
@@ -94,9 +94,9 @@ nmo_status_t nmf_check_external_link_refs(nmo_document_t *, const nmo_object_t *
 nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_object_t *old,
                                    nmo_object_t *from, nmo_object_t *to, bool *routed,
                                    nmf_report_t *report);
-nmo_status_t nmf_schedule_analyze(nmo_workspace_t *workspace, nmf_plan_t *plan,
+nmo_status_t nmf_schedule_analyze(nmo_document_t *document, nmf_plan_t *plan,
                                    nmf_report_t *report);
-nmo_status_t nmf_schedule_case(nmo_workspace_t *workspace, const nmf_plan_t *plan, bool after,
+nmo_status_t nmf_schedule_case(nmo_document_t *document, const nmf_plan_t *plan, bool after,
                                 const uint8_t *pending, size_t count, nmf_schedule_trace_t *out);
 nmo_status_t nmf_layout_without_link(const nmo_behavior_state_t *state, uint32_t id,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);

@@ -6,7 +6,7 @@
 #include "object/nmo_entity_edit.h"
 #include "object/nmo_object_edit.h"
 #include "object/nmo_object_repository.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,12 +24,10 @@ int main(int argc, char **argv)
     CHECK(argc == 3);
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
-    nmo_document_t *document = nmo_document_create(context);
+    nmo_document_t *document = nmo_document_create(context, NULL);
     CHECK(document);
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_workspace_create(context, document, &workspace) == NMO_OK);
-    nmo_workspace_edit_t *edit = NULL;
-    CHECK(nmo_workspace_edit_begin(workspace, "create transform fixture", &edit) == NMO_OK);
+    nmo_document_edit_t *edit = NULL;
+    CHECK(nmo_document_edit_begin(document, "create transform fixture", &edit) == NMO_OK);
     enum { RIG, CHILD, LEGACY, RAW, IDENTITY, COUNT };
     const char *const names[COUNT] = {"Rig", "Child", "Legacy", "Raw", "Identity"};
     nmo_object_id_t id[COUNT] = {0};
@@ -59,9 +57,9 @@ int main(int argc, char **argv)
     CHECK(nmo_entity_edit_set_world_matrix(edit, id[RIG], parent) == NMO_OK);
     CHECK(nmo_entity_edit_set_world_matrix(edit, id[CHILD], child) == NMO_OK);
     CHECK(nmo_entity_edit_set_world_matrix(edit, id[LEGACY], legacy) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
 
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_3dentity_state_t *legacy_state = nmo_object_repository_find_by_id(repo, id[LEGACY])->state;
     legacy_state->has_entityndata_chunk = 0;
     legacy_state->has_matrix_chunk = 1;
@@ -69,9 +67,7 @@ int main(int argc, char **argv)
     const uint32_t exceptional[] = {0x7fc12345u, 0xff800000u};
     memcpy(raw_state->world_matrix, exceptional, sizeof(exceptional));
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
-
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

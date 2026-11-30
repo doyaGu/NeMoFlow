@@ -16,7 +16,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     nmo_document_t *document = NULL;
     int result = EXIT_FAILURE;
-    if (nmo_document_load_file(context, argv[2], NULL, &document) == NMO_OK) {
+    if (nmo_document_load_file(context, argv[2], NULL, NULL, &document) == NMO_OK) {
         const nmo_object_repository_t *repo = nmo_document_get_repository(document);
         result = EXIT_SUCCESS;
         for (int i = 3; i < argc; ++i) {
@@ -30,7 +30,7 @@ int main(int argc, char **argv)
         }
         putchar('\n');
     }
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_context_release(context);
     return result;
 }

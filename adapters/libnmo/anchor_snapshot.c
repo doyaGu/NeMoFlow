@@ -3,7 +3,7 @@
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "object/nmo_class_ids.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 #include <string.h>
 
@@ -16,15 +16,15 @@ static void capture_object(nmf_arena_t *arena, const nmo_object_t *object, bool 
                                     .selectable = selectable};
 }
 
-nmo_status_t nmf_snapshot_anchor_roots(nmo_workspace_t *workspace, nmf_arena_t *arena,
+nmo_status_t nmf_snapshot_anchor_roots(nmo_document_t *workspace, nmf_arena_t *arena,
                                        nmf_anchor_objects_t *out)
 {
     *out = (nmf_anchor_objects_t){0};
     nmo_script_model_t *model = NULL;
-    NMO_RETURN_IF_ERROR(nmo_script_model_build(workspace, &model));
+    NMO_RETURN_IF_ERROR(nmo_script_model_build(workspace, NULL, &model));
     size_t count = 0;
     const nmo_object_id_t *roots = nmo_script_model_roots(model, &count);
-    const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_workspace_get_document(workspace));
+    const nmo_object_repository_t *repo = nmo_document_get_repository(workspace);
     nmf_anchor_object_t *records = count <= SIZE_MAX / sizeof(*records)
         ? nmf_arena_alloc(arena, count * sizeof(*records)) : NULL;
     if (records)

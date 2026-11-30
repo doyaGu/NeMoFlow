@@ -285,7 +285,7 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_aren
                               const nmo_id_remap_t *remap, nmo_chunk_t **out)
 {
     nmo_context_t *ctx = nmo_document_get_context(document);
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     *out = NULL;
     if (!o->state)
         return NMO_OK;
@@ -314,14 +314,15 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_aren
         nmo_arena_alloc(arena, sizeof(*file), _Alignof(nmo_chunk_file_context_t));
     if (!file)
         return NMO_ERR_NOMEM;
-    *file = (nmo_chunk_file_context_t){.runtime_to_file = remap,
-                                       .ref_tokens = nmo_object_repository_ref_tokens(repo)};
+    *file = (nmo_chunk_file_context_t){
+        .runtime_to_file = remap,
+        .ref_tokens = nmo_object_repository_ref_tokens((nmo_object_repository_t *)repo)};
     nmo_chunk_set_file_context(c, file);
     nmo_status_t status = nmo_chunk_start_write(c);
     if (status != NMO_OK)
         return status;
     nmo_serialize_context_t ser =
-        nmo_serialize_context_create(arena, repo, NMO_SERIALIZE_FLAG_FILE_MODE, 0);
+        nmo_serialize_context_create(arena, (void *)repo, NMO_SERIALIZE_FLAG_FILE_MODE, 0);
     ser.type_registry = types;
     status = type->vtable->serialize(o->state, c, type, &ser);
     if (status == NMO_OK)
@@ -330,7 +331,7 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_aren
 }
 nmo_status_t nmf_file_remap(nmo_document_t *document, nmo_arena_t *arena, nmo_id_remap_t **out)
 {
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_id_remap_t *remap = nmo_id_remap_create(arena);
     if (!remap)
         return NMO_ERR_NOMEM;
@@ -346,7 +347,7 @@ nmo_status_t nmf_file_remap(nmo_document_t *document, nmo_arena_t *arena, nmo_id
     *out = remap;
     return NMO_OK;
 }
-nmo_status_t nmf_prepare_interfaces(nmo_object_repository_t *repo)
+nmo_status_t nmf_prepare_interfaces(const nmo_object_repository_t *repo)
 {
     size_t count = nmo_object_repository_get_count(repo);
     nmo_chunk_t **kept = calloc(count ? count : 1, sizeof(*kept));
@@ -365,7 +366,7 @@ nmo_status_t nmf_prepare_interfaces(nmo_object_repository_t *repo)
             s->interface_chunk = NULL;
         }
     }
-    nmo_status_t status = nmo_behavior_parse_all_interfaces(repo, NULL);
+    nmo_status_t status = nmo_behavior_parse_all_interfaces((nmo_object_repository_t *)repo, NULL);
     for (size_t i = 0; i < count; i++)
         if (kept[i]) {
             nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);

@@ -12,8 +12,8 @@ typedef enum nmf_anchor_lane {
 } nmf_anchor_lane_t;
 
 /* Captured fields, including names, belong to the arena. Entries refer to
- * objects by runtime ID within the workspace the adapter captured. */
-nmo_status_t nmf_snapshot_anchor_roots(nmo_workspace_t *, nmf_arena_t *, nmf_anchor_objects_t *);
+ * objects by runtime ID within the document the adapter captured. */
+nmo_status_t nmf_snapshot_anchor_roots(nmo_document_t *, nmf_arena_t *, nmf_anchor_objects_t *);
 nmo_status_t nmf_snapshot_anchor_lane(const nmo_object_repository_t *, const nmo_behavior_state_t *,
                                      nmf_anchor_lane_t, nmf_arena_t *, nmf_anchor_objects_t *);
 nmo_status_t nmf_snapshot_anchor_edges(const nmo_object_repository_t *, const nmo_behavior_state_t *,

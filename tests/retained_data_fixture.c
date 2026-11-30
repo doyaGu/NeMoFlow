@@ -23,7 +23,7 @@ int main(int argc, char **argv)
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(context, argv[2], NULL, NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const nmo_object_t *output = nmo_object_repository_find_by_name(repo, "Result");
     CHECK(output && output->class_id == NMO_CID_PARAMETEROUT && output->state);
@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     state->destination_ids[0] = state->destination_ids[1];
     state->destination_ids[1] = first;
     CHECK(nmo_document_save_file(doc, argv[3], NULL) == NMO_OK);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

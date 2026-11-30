@@ -22,8 +22,8 @@ int main(int argc, char **argv)
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    CHECK(nmo_document_load_file(context, argv[2], NULL, NULL, &doc) == NMO_OK);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     char reserved[32];
     const struct {
         const char *before, *after;
@@ -54,11 +54,12 @@ int main(int argc, char **argv)
         if (!strcmp(changes[i].before, "First"))
             snprintf(reserved, sizeof(reserved), "in_%u", match->file_id);
         printf("%s%u", i ? ";" : "", match->file_id);
-        CHECK(nmo_object_repository_rename(repo, match->id, changes[i].after) == NMO_OK);
+        CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, match->id,
+                                           changes[i].after) == NMO_OK);
     }
     putchar('\n');
     CHECK(nmo_document_save_file(doc, argv[3], NULL) == NMO_OK);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     nmo_context_release(context);
     return EXIT_SUCCESS;
 }

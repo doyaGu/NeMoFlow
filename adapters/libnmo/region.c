@@ -8,7 +8,7 @@
 #include "../../src/build/literal.h"
 #include "../../src/language/selector.h"
 #include "document/nmo_document_load.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -170,7 +170,7 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declarati
     }
     nmo_document_t *doc = NULL;
     if (status == NMO_OK) {
-        status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
+        status = nmo_document_load_file(ctx, g->paths[0], NULL, NULL, &doc);
         if (status == NMO_OK)
             status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
         if (status == NMO_OK)
@@ -182,7 +182,7 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_group_t *g, declarati
     yyjson_mut_doc_free(canonical);
     nmf_libnmo_snapshot_destroy(expected);
     nmf_libnmo_snapshot_destroy(actual);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     return status;
 }
 /* An empty overlay retains the old region only if it still names that root.
@@ -205,17 +205,13 @@ static nmo_status_t omitted_owner(nmo_context_t *ctx, const nmf_group_t *g, cons
     if (nmf_ast_expr_equal(selector, old->root->as.overlay.selector))
         return NMO_OK; /* Validation already proved the same selector unique. */
     nmo_document_t *doc = NULL;
-    nmo_workspace_t *w = NULL;
     nmf_bound_anchor_t root;
-    nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, &doc);
+    nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, NULL, &doc);
     if (status == NMO_OK)
-        status = nmo_workspace_create(ctx, doc, &w);
-    if (status == NMO_OK)
-        status = nmf_bind_script_root(w, current->root, g->hashes[2], &root, r);
+        status = nmf_bind_script_root(doc, current->root, g->hashes[2], &root, r);
     if (status == NMO_OK && root.file_id != owner)
         status = map_error(r, "omitted region selector does not match its owner");
-    nmo_workspace_destroy(w);
-    nmo_document_destroy(doc);
+    nmo_document_release(doc);
     return status;
 }
 

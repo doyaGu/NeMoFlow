@@ -9,7 +9,7 @@
 #include "object/nmo_object_edit.h"
 #include "object/nmo_object_repository.h"
 #include "object/nmo_ref.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,12 +28,10 @@ int main(int argc, char **argv)
     const bool materials = argc == 4;
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
-    nmo_document_t *document = nmo_document_create(context);
+    nmo_document_t *document = nmo_document_create(context, NULL);
     CHECK(document);
-    nmo_workspace_t *workspace = NULL;
-    CHECK(nmo_workspace_create(context, document, &workspace) == NMO_OK);
-    nmo_workspace_edit_t *edit = NULL;
-    CHECK(nmo_workspace_edit_begin(workspace, "create entity meshes", &edit) == NMO_OK);
+    nmo_document_edit_t *edit = NULL;
+    CHECK(nmo_document_edit_begin(document, "create entity meshes", &edit) == NMO_OK);
     enum { SHARED, DECOY, DETAIL, PLATFORM, WALL, PREVIEW, EMPTY, PLAIN, PENDING, COUNT };
     const char *const names[COUNT] = {"Surface", "Surface", "Detail", "Platform", "Wall",
                                       "Preview", "Empty", "Plain", "Pending"};
@@ -62,9 +60,9 @@ int main(int argc, char **argv)
     CHECK(nmo_asset_edit_bind_entity_mesh(edit, id[WALL], id[SHARED]) == NMO_OK);
     CHECK(nmo_asset_edit_bind_entity_mesh(edit, id[PREVIEW], id[DECOY]) == NMO_OK);
     CHECK(nmo_entity_edit_set_parent(edit, id[WALL], id[PLATFORM]) == NMO_OK);
-    CHECK(nmo_workspace_edit_commit(edit) == NMO_OK);
+    CHECK(nmo_document_edit_commit(edit) == NMO_OK);
 
-    nmo_object_repository_t *repo = nmo_document_get_repository(document);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
     nmo_3dentity_state_t *platform = nmo_object_repository_find_by_id(repo, id[PLATFORM])->state;
     nmo_3dentity_state_t *wall = nmo_object_repository_find_by_id(repo, id[WALL])->state;
     nmo_3dentity_state_t *preview = nmo_object_repository_find_by_id(repo, id[PREVIEW])->state;
@@ -106,9 +104,7 @@ int main(int argc, char **argv)
         mesh->has_material_channels = 1;
     }
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
-
-    nmo_workspace_destroy(workspace);
-    nmo_document_destroy(document);
+    nmo_document_release(document);
     nmo_arena_destroy(arena);
     nmo_context_release(context);
     return EXIT_SUCCESS;

@@ -3,9 +3,9 @@
 #include "structure.h"
 #include "../../src/build/literal.h"
 #include "object/builtin/nmo_parameter_schemas.h"
-nmo_status_t nmf_storage_bind(nmo_workspace_t *, nmf_structure_t *, uint32_t,
+nmo_status_t nmf_storage_bind(nmo_document_t *, nmf_structure_t *, uint32_t,
                                nmf_report_t *);
-bool nmf_storage_valid(nmo_object_repository_t *, const nmf_role_t *,
+bool nmf_storage_valid(const nmo_object_repository_t *, const nmf_role_t *,
                         const nmo_parameter_state_t *);
 size_t nmf_storage_size(const nmf_structure_t *);
 /* A structure's value as CK2.dll saves it, a parameter for each member. */

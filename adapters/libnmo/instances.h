@@ -102,12 +102,12 @@ typedef struct nmf_instances {
  * original indices leaves the complete snapshot equal; and the parameter
  * operations nmf_operation_instances_find finds.
  * The workspace is left as it was and must not be in an edit. */
-nmo_status_t nmf_instances_find(nmo_workspace_t *, const nmf_libraries_t *,
+nmo_status_t nmf_instances_find(nmo_document_t *, const nmf_libraries_t *,
                                 const nmf_library_import_t *imports, size_t import_count,
                                 nmf_instances_t *out, nmf_report_t *);
 /* The same, for the libraries an anchored source imports by name: what it
  * may write as items. */
-nmo_status_t nmf_instances_of_source(nmo_workspace_t *, const nmf_libraries_t *,
+nmo_status_t nmf_instances_of_source(nmo_document_t *, const nmf_libraries_t *,
                                      const nmf_ast_t *source, nmf_instances_t *out,
                                      nmf_report_t *);
 /* The same, for a base file loaded afresh, so that the document a caller
@@ -130,10 +130,10 @@ const nmf_operation_instance_t *nmf_instances_operation(const nmf_instances_t *,
  * the source can name and the operation has a function for, and whose
  * parameters read and write only objects that have records, when building
  * it afresh in its graph, linked as it is, makes the same objects. */
-nmo_status_t nmf_operation_instances_find(nmo_workspace_t *, const nmf_program_t *program,
+nmo_status_t nmf_operation_instances_find(nmo_document_t *, const nmf_program_t *program,
                                           const nmf_library_import_t *imports, size_t import_count,
                                           nmf_instances_t *);
-nmo_status_t nmf_native_nodes_find(nmo_workspace_t *, const nmf_program_t *,
+nmo_status_t nmf_native_nodes_find(nmo_document_t *, const nmf_program_t *,
                                    const nmf_library_import_t *, size_t, nmf_instances_t *);
 void nmf_operation_instance_dispose(nmf_operation_instance_t *);
 void nmf_instances_dispose(nmf_instances_t *);

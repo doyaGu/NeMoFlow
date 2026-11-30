@@ -7,7 +7,7 @@
 #include "../../src/language/selector.h"
 #include "instances.h"
 #include "structure.h"
-#include "runtime/nmo_workspace.h"
+#include "document/nmo_document_edit.h"
 #include "object/nmo_context.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_object_enum_defs.h"
@@ -22,7 +22,7 @@ static bool eq(const char *a, const char *b)
 {
     return a && b && !strcmp(a, b);
 }
-static nmo_object_t *by_file(nmo_object_repository_t *repo, uint32_t id)
+static nmo_object_t *by_file(const nmo_object_repository_t *repo, uint32_t id)
 {
     nmo_object_t *o = nmo_object_repository_find_by_file_id(repo, id);
     return o && o->file_id == id ? o : NULL;
@@ -59,7 +59,7 @@ nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *overlay, const char
                            "E_FLOW_PRECONDITION: a file ID selector requires the origin base_sha256");
 }
 
-nmo_status_t nmf_bind_script_root(nmo_workspace_t *w, const nmf_ast_root_t *overlay,
+nmo_status_t nmf_bind_script_root(nmo_document_t *w, const nmf_ast_root_t *overlay,
                                   const char *sha, nmf_bound_anchor_t *out, nmf_report_t *r)
 {
     *out = (nmf_bound_anchor_t){0};
@@ -84,7 +84,7 @@ nmo_status_t nmf_bind_script_root(nmo_workspace_t *w, const nmf_ast_root_t *over
 }
 
 /* Both name and ID lookup are restricted to this parent's direct children. */
-static nmo_status_t bind_path(nmo_object_repository_t *repo, nmf_anchor_objects_t children,
+static nmo_status_t bind_path(const nmo_object_repository_t *repo, nmf_anchor_objects_t children,
                                const nmf_ast_expr_t *v, const char *sha,
                                const nmf_ast_root_t *overlay, nmo_object_t **out, nmf_report_t *r)
 {
@@ -121,13 +121,13 @@ static nmo_status_t check_namespace(nmf_ast_type_name_t type, nmf_report_t *r)
     free(qualifier.data);
     return status;
 }
-nmo_status_t nmf_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const char *sha,
+nmo_status_t nmf_validate_read_ref(nmo_document_t *w, uint32_t owner, const char *sha,
                                     const nmf_ast_root_t *declaration, const nmf_ast_item_t *v,
                                     nmf_report_t *r)
 {
     NMO_RETURN_IF_ERROR(check_namespace(v->as.ref.type, r));
-    nmo_document_t *doc = nmo_workspace_get_document(w);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = w;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = by_file(repo, owner);
     nmo_object_t *o = NULL;
     nmf_arena_t arena = {0};
@@ -149,7 +149,7 @@ nmo_status_t nmf_validate_read_ref(nmo_workspace_t *w, uint32_t owner, const cha
     return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_CAPABILITY: ref type/catalog mismatch");
 }
 /* The control port an endpoint such as node.out[0] names on a bound node. */
-static nmo_status_t bind_port(nmo_object_repository_t *repo, const nmo_object_t *node, bool output,
+static nmo_status_t bind_port(const nmo_object_repository_t *repo, const nmo_object_t *node, bool output,
                                const nmf_ast_expr_t *ep, nmf_bound_anchor_t *out)
 {
     *out = (nmf_bound_anchor_t){0};
@@ -174,7 +174,7 @@ static nmo_status_t bind_port(nmo_object_repository_t *repo, const nmo_object_t 
     return status;
 }
 
-static nmo_status_t bind_edge(nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
+static nmo_status_t bind_edge(const nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
                                uint32_t source, uint32_t target, nmf_bound_anchor_t *out, nmf_report_t *r)
 {
     *out = (nmf_bound_anchor_t){0};
@@ -234,7 +234,7 @@ static bool anchored(const nmf_ast_t *ast)
            ast->roots[i]->kind == NMF_ROOT_EXACT_DOCUMENT ||
            ast->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT;
 }
-static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, const nmf_ast_t *ast,
+static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const nmf_ast_t *ast,
                                const nmf_instances_t *instances, nmf_plan_t *plan,
                                nmf_report_t *r, bool analyze)
 {
@@ -260,8 +260,8 @@ static nmo_status_t plan_build(nmo_workspace_t *workspace, const char *sha, cons
                           "E_FLOW_PRECONDITION: overlay base digest/root attributes mismatch");
     nmf_bridge_anchors_t anchors = {0};
     NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &anchors.root, r));
-    nmo_document_t *doc = nmo_workspace_get_document(workspace);
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = workspace;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = nmo_object_repository_find_by_id(repo, anchors.root.identity);
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
     nmo_behavior_state_t *rs = root->state;
@@ -399,7 +399,7 @@ shape:
                       "by one graph containing one Nop (§4.5)");
 }
 
-nmo_status_t nmf_plan_build(nmo_workspace_t *w, const char *sha, const nmf_ast_t *ast,
+nmo_status_t nmf_plan_build(nmo_document_t *w, const char *sha, const nmf_ast_t *ast,
                             const nmf_instances_t *instances, nmf_plan_t *p, nmf_report_t *r)
 {
     if (nmf_ast_has_behavior(ast))
@@ -411,7 +411,7 @@ nmo_status_t nmf_plan_build(nmo_workspace_t *w, const char *sha, const nmf_ast_t
                           "E_FLOW_CAPABILITY: imports require managed file compilation");
     return plan_build(w, sha, ast, instances, p, r, true);
 }
-nmo_status_t nmf_plan_structure(nmo_workspace_t *w, const char *sha, const nmf_ast_t *ast,
+nmo_status_t nmf_plan_structure(nmo_document_t *w, const char *sha, const nmf_ast_t *ast,
                                  nmf_plan_t *p, nmf_report_t *r)
 {
     return plan_build(w, sha, ast, NULL, p, r, false);
@@ -457,8 +457,8 @@ static uint32_t bridge_object_at(void *user, size_t index)
 
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
-    nmo_document_t *doc = nmo_workspace_get_document(nmo_behavior_execution_workspace(e));
-    nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_document_t *doc = nmo_behavior_execution_document(e);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
     if (p->kind == NMF_KEEP)
         return NMO_OK;
