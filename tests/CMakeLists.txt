@@ -12,6 +12,11 @@ if(TARGET nmf::ck2)
     target_link_libraries(test_nmf_ck2_catalog PRIVATE nmf::ck2 CK2)
     target_compile_features(test_nmf_ck2_catalog PRIVATE cxx_std_17)
     add_test(NAME nmf_ck2_catalog COMMAND test_nmf_ck2_catalog)
+
+    add_executable(test_nmf_ck2_host ck2_host_test.cpp)
+    target_link_libraries(test_nmf_ck2_host PRIVATE nmf::ck2 nmf::build CK2)
+    target_compile_features(test_nmf_ck2_host PRIVATE cxx_std_17)
+    add_test(NAME nmf_ck2_host COMMAND test_nmf_ck2_host "${NMF_LIBRARY_DIR}")
 endif()
 
 add_executable(test_nmf_core core_test.c)
@@ -225,7 +230,7 @@ endif()
 # Scenarios that native graphs can express are compiled, run in the libnmo
 # engine and compared with the reference interpreter.
 if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
-    add_executable(test_nmf_engine engine_test.c)
+    add_executable(test_nmf_engine engine_test.c engine_harness.c)
     target_link_libraries(test_nmf_engine PRIVATE nmf::libnmo nmo::bb_virtools)
     target_include_directories(test_nmf_engine PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_engine PRIVATE c_std_17)
@@ -247,6 +252,27 @@ if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
     # Both write the harness of a source under the source's name.
     set_tests_properties(nmf_file_engine_corpus_first nmf_file_engine_corpus_second
         PROPERTIES RESOURCE_LOCK nmf_engine_corpus)
+endif()
+
+# The same comparison against a live NeMo2 CKContext built through nmf::ck2.
+if(TARGET nmf::ck2 AND TARGET Logics AND TARGET ParameterOperations)
+    add_executable(test_nmf_ck2_engine ck2_engine_test.cpp engine_harness.c)
+    target_link_libraries(test_nmf_ck2_engine PRIVATE nmf::ck2 nmf::build CK2)
+    target_compile_features(test_nmf_ck2_engine PRIVATE c_std_17 cxx_std_17)
+    add_test(NAME nmf_ck2_engine
+        COMMAND test_nmf_ck2_engine
+            "$<TARGET_FILE:Logics>"
+            "$<TARGET_FILE:ParameterOperations>"
+            "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/engine.required")
+    foreach(seed IN ITEMS first second)
+        add_test(NAME nmf_ck2_engine_corpus_${seed}
+            COMMAND test_nmf_ck2_engine
+                "$<TARGET_FILE:Logics>"
+                "$<TARGET_FILE:ParameterOperations>"
+                "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list"
+                "${CMAKE_CURRENT_SOURCE_DIR}/corpus/engine.required" ${seed})
+    endforeach()
 endif()
 
 if(TARGET nmf_cli)

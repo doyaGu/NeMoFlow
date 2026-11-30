@@ -168,6 +168,86 @@ void check_types(CKContext &ctx, const nmf_catalog_t &c)
                 !c.member(c.user, {structure.d1, structure.d2}, 2, &member), "structure callback");
 }
 
+void dummy_op(CKContext *, CKParameterOut *, CKParameterIn *, CKParameterIn *)
+{
+}
+
+void check_operations(CKContext &ctx, const nmf_catalog_t &c)
+{
+    auto *manager = ctx.GetParameterManager();
+    const CKGUID op_guid(0xce3248d1, 0x76913219);
+    const CKGUID missing_guid(0xcf3248d1, 0x76913219);
+
+    size_t count = 99;
+    require(!c.operation(c.user, {missing_guid.d1, missing_guid.d2}, &count) && count == 0,
+            "unknown operation returns NULL and zero count");
+    nmf_operation_function_t fn{};
+    require(!c.operation_function(c.user, {missing_guid.d1, missing_guid.d2}, 0, &fn),
+            "unknown operation function returns false");
+
+    // Register a custom type derived from Float so CK2's GetAvailableOperationsDesc()
+    // expands Float results to include this derived type.
+    const CKGUID derived_float(0xd03248d1, 0x76913219);
+    CKParameterTypeDesc derived_desc{};
+    derived_desc.Guid = derived_float;
+    derived_desc.DerivedFrom = CKPGUID_FLOAT;
+    derived_desc.TypeName = "Derived Float";
+    derived_desc.Valid = TRUE;
+    derived_desc.DefaultSize = sizeof(float);
+    require(manager->RegisterParameterType(&derived_desc) == CK_OK, "register derived float");
+
+    require(manager->RegisterOperationType(op_guid, "Fixture Op") >= 0, "register operation type");
+    // Register (Float, Int, Int) — must NOT leak synthetic (Derived Float, Int, Int) or (Time, Int, Int).
+    require(manager->RegisterOperationFunction(op_guid, CKPGUID_FLOAT, CKPGUID_INT, CKPGUID_INT,
+                                               dummy_op) == CK_OK,
+            "register base float op");
+    // Register BOTH base (Object, Int, None) AND derived (Group, Int, None) with the SAME function
+    // pointer to ensure explicitly registered derived results are preserved while synthetic ones are stripped.
+    require(manager->RegisterOperationFunction(op_guid, CKPGUID_OBJECT, CKPGUID_INT, CKPGUID_NONE,
+                                               dummy_op) == CK_OK,
+            "register base object op");
+    require(manager->RegisterOperationFunction(op_guid, CKPGUID_GROUP, CKPGUID_INT, CKPGUID_NONE,
+                                               dummy_op) == CK_OK,
+            "register derived group op");
+
+    // Verify CK2's raw query actually expanded derived results beyond the 3 registered functions.
+    const int raw_count = manager->GetAvailableOperationsDesc(op_guid, nullptr, nullptr, nullptr, nullptr);
+    require(raw_count > 3, "CK2 raw query expands derived result types");
+
+    require(text(c.operation(c.user, {op_guid.d1, op_guid.d2}, &count), "Fixture Op") && count == 3,
+            "exact operation function count strips synthetic derived expansions");
+
+    bool saw_float = false, saw_obj = false, saw_group = false;
+    for (size_t i = 0; i < count; ++i) {
+        require(c.operation_function(c.user, {op_guid.d1, op_guid.d2}, i, &fn),
+                "enumerate exact operation function");
+        if (equal(fn.result, CKPGUID_FLOAT) && equal(fn.input1, CKPGUID_INT) &&
+            equal(fn.input2, CKPGUID_INT))
+            saw_float = true;
+        else if (equal(fn.result, CKPGUID_OBJECT) && equal(fn.input1, CKPGUID_INT) &&
+                 equal(fn.input2, CKPGUID_NONE))
+            saw_obj = true;
+        else if (equal(fn.result, CKPGUID_GROUP) && equal(fn.input1, CKPGUID_INT) &&
+                 equal(fn.input2, CKPGUID_NONE))
+            saw_group = true;
+        else
+            require(false, "unexpected synthetic or mismatched operation signature");
+    }
+    require(saw_float && saw_obj && saw_group, "all three registered signatures present");
+    require(!c.operation_function(c.user, {op_guid.d1, op_guid.d2}, count, &fn),
+            "out-of-range operation function index");
+
+    require(manager->UnRegisterOperationFunction(op_guid, CKPGUID_GROUP, CKPGUID_INT,
+                                                 CKPGUID_NONE) == CK_OK,
+            "unregister one function");
+    require(text(c.operation(c.user, {op_guid.d1, op_guid.d2}, &count), "Fixture Op") && count == 2,
+            "unregistered function disappears");
+
+    require(manager->UnRegisterOperationType(op_guid) == CK_OK, "unregister operation type");
+    require(!c.operation(c.user, {op_guid.d1, op_guid.d2}, &count) && count == 0,
+            "unregistered operation returns NULL");
+}
+
 } // namespace
 
 int main()
@@ -181,6 +261,7 @@ int main()
     const auto catalog = nmf_ck2_catalog(*context);
     check_prototypes(catalog);
     check_types(*context, catalog);
+    check_operations(*context, catalog);
     CKCloseContext(context);
     CKShutdown();
 }

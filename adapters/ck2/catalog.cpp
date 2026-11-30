@@ -1,24 +1,19 @@
 #include "catalog.h"
-
-#include "CKAll.h"
+#include "internal.h"
 
 #include <cstring>
+#include <unordered_map>
+#include <vector>
 
 namespace {
 
-CKGUID ck_guid(nmf_guid_t guid)
-{
-    return CKGUID(guid.d1, guid.d2);
-}
-
-nmf_guid_t nmf_guid(CKGUID guid)
-{
-    return {guid.d1, guid.d2};
-}
+using nmf_ck2::ck_guid;
+using nmf_ck2::guid_key;
+using nmf_ck2::nmf_guid;
 
 nmf_entry_t entry(CKGUID guid)
 {
-    return (static_cast<nmf_entry_t>(guid.d1) << 32) | guid.d2;
+    return guid_key(guid);
 }
 
 CKGUID entry_guid(nmf_entry_t id)
@@ -199,6 +194,109 @@ bool member(void *user, nmf_guid_t type, size_t index, nmf_type_member_t *out)
     return true;
 }
 
+/* CKParameterManager::GetAvailableOperationsDesc() with no result filter
+ * emits each registered signature followed by AddCompatibleDerivedOperations()
+ * expansions for non-flags/struct/enum types derived from ResGuid. Strip those
+ * expansions by matching the exact sequence CK2 emits. */
+std::vector<nmf_operation_function_t> exact_operations(CKParameterManager &manager, CKGUID op_guid)
+{
+    const int raw_count = manager.GetAvailableOperationsDesc(op_guid, nullptr, nullptr, nullptr, nullptr);
+    if (raw_count <= 0)
+        return {};
+
+    std::vector<CKOperationDesc> raw(static_cast<size_t>(raw_count));
+    const int filled = manager.GetAvailableOperationsDesc(op_guid, nullptr, nullptr, nullptr, raw.data());
+    if (filled <= 0)
+        return {};
+    raw.resize(static_cast<size_t>(filled));
+
+    constexpr CKDWORD excluded = CKPARAMETERTYPE_FLAGS | CKPARAMETERTYPE_STRUCT | CKPARAMETERTYPE_ENUMS;
+    std::vector<CKGUID> candidates;
+    const int type_count = manager.GetParameterTypesCount();
+    if (type_count > 0) {
+        candidates.reserve(static_cast<size_t>(type_count));
+        for (int t = 0; t < type_count; ++t) {
+            const CKParameterTypeDesc *desc = manager.GetParameterTypeDescription(t);
+            if (!desc || (desc->dwFlags & excluded))
+                continue;
+            candidates.push_back(desc->Guid);
+        }
+    }
+
+    std::unordered_map<uint64_t, std::vector<CKGUID>> derived_cache;
+    auto derived_for = [&](CKGUID res_guid) -> const std::vector<CKGUID> & {
+        const uint64_t key = guid_key(res_guid);
+        auto [it, inserted] = derived_cache.emplace(key, std::vector<CKGUID>{});
+        if (!inserted)
+            return it->second;
+        if (manager.ParameterGuidToType(res_guid) < 0)
+            return it->second;
+        for (const CKGUID &candidate : candidates) {
+            if (manager.IsDerivedFrom(candidate, res_guid))
+                it->second.push_back(candidate);
+        }
+        return it->second;
+    };
+
+    std::vector<nmf_operation_function_t> exact;
+    for (size_t i = 0; i < raw.size();) {
+        const CKOperationDesc &cur = raw[i];
+        exact.push_back({nmf_guid(cur.ResGuid), nmf_guid(cur.P1Guid), nmf_guid(cur.P2Guid)});
+
+        const auto &derived = derived_for(cur.ResGuid);
+        size_t skip = 0;
+        if (!derived.empty() && i + 1 + derived.size() <= raw.size()) {
+            bool matches = true;
+            for (size_t k = 0; k < derived.size(); ++k) {
+                const CKOperationDesc &next = raw[i + 1 + k];
+                if (next.OpGuid != cur.OpGuid || next.P1Guid != cur.P1Guid ||
+                    next.P2Guid != cur.P2Guid || next.Fct != cur.Fct ||
+                    next.ResGuid != derived[k]) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches)
+                skip = derived.size();
+        }
+        i += 1 + skip;
+    }
+    return exact;
+}
+
+const char *operation(void *user, nmf_guid_t guid, size_t *functions)
+{
+    auto &manager = parameters(user);
+    const CKGUID key = ck_guid(guid);
+    if (!key.IsValid() || manager.OperationGuidToCode(key) < 0) {
+        if (functions)
+            *functions = 0;
+        return nullptr;
+    }
+    const char *name = manager.OperationGuidToName(key);
+    if (!name) {
+        if (functions)
+            *functions = 0;
+        return nullptr;
+    }
+    if (functions)
+        *functions = exact_operations(manager, key).size();
+    return name;
+}
+
+bool operation_function(void *user, nmf_guid_t guid, size_t index, nmf_operation_function_t *out)
+{
+    auto &manager = parameters(user);
+    const CKGUID key = ck_guid(guid);
+    if (!key.IsValid() || manager.OperationGuidToCode(key) < 0)
+        return false;
+    const auto list = exact_operations(manager, key);
+    if (index >= list.size())
+        return false;
+    *out = list[index];
+    return true;
+}
+
 } // namespace
 
 nmf_catalog_t nmf_ck2_catalog(CKContext &context)
@@ -216,5 +314,7 @@ nmf_catalog_t nmf_ck2_catalog(CKContext &context)
     catalog.compatible = compatible;
     catalog.lookup = lookup;
     catalog.member = member;
+    catalog.operation = operation;
+    catalog.operation_function = operation_function;
     return catalog;
 }

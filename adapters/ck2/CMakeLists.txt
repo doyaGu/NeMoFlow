@@ -1,4 +1,4 @@
-add_library(nmf_ck2 STATIC catalog.cpp)
+add_library(nmf_ck2 STATIC catalog.cpp objects.cpp builder.cpp)
 add_library(nmf::ck2 ALIAS nmf_ck2)
 target_include_directories(nmf_ck2 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(nmf_ck2 PUBLIC nmf::core PRIVATE CK2)
