@@ -14,6 +14,8 @@
  * structure. */
 nmf_status_t nmf_build_expand(const nmf_catalog_t *, const nmf_sources_t *, nmf_ast_t **out,
                               nmf_diagnostic_t *);
+nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *, const nmf_sources_t *,
+                                 nmf_realization_t, nmf_ast_t **out, nmf_diagnostic_t *);
 
 /* Whether an entry source is one script on no owner, with what it
  * imports and instantiates. */

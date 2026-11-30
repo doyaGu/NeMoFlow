@@ -1284,6 +1284,19 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     bool host = nmf_text_is(scope, "virtools");
     const nmf_block_t *block = host ? NULL : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
     bool body = block && !block->info.external;
+    if (body && block->info.identity && e->catalog && e->catalog->realize_registered &&
+        e->catalog->realize_registered(e->catalog->user, block)) {
+        if (!nmf_block_is_pure_behavior(block)) {
+            e->st.failed = true;
+            nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source,
+                                leaf.span,
+                                "Block '%s' cannot be realized as registered: its body must be a "
+                                "pure behavior without child nodes or structure",
+                                block->info.name);
+            return;
+        }
+        body = false;
+    }
     const void *native = NULL;
     if (block && !body && e->catalog && v->as.node.with_values) {
         /* Inspect the instance's real slot list before comparing defaults. */
@@ -1300,7 +1313,9 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         }
     } else if (!scope.size || host || (block && !body))
         native = native_named(e, leaf.text);
-    if (body && native && !scope.size) {
+    if (body && native && !scope.size &&
+        !(block->info.identity && e->catalog && e->catalog->prototype_has_guid &&
+          e->catalog->prototype_has_guid(e->catalog->user, native, block->info.guid))) {
         fail(e, leaf.span, "'%s' is both a block and a native prototype; write file.%s or "
                            "virtools.%s", leaf.text.data, leaf.text.data, leaf.text.data);
         return;
@@ -1326,7 +1341,12 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         return;
     }
     if (!native && e->catalog) {
-        if (block)
+        if (block && !block->info.external)
+            fail(e, leaf.span,
+                 "Block '%s' is realized as registered, but the host has no prototype of guid "
+                 "%08X-%08X",
+                 block->info.name, block->info.guid.d1, block->info.guid.d2);
+        else if (block)
             fail(e, leaf.span, "'%s' is declared as an extern block, but the host has no prototype "
                                "of that name", leaf.text.data);
         else
@@ -1852,45 +1872,60 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
     return e->st.failed ? NULL : out;
 }
 
+static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
+                                const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
+                                nmf_diagnostics_t *diagnostics, nmf_ast_t **out_ast)
+{
+    const nmf_ast_t *entry = sources->units[0].tree;
+    *e = (elaboration_t){.st = {.arena = arena, .diagnostics = diagnostics, .source = &entry->source},
+                         .sources = sources,
+                         .catalog = catalog};
+    *out_ast = nmf_arena_alloc(arena, sizeof(**out_ast));
+    /* One per unit, the standard declaration included, numbered as the units are. */
+    e->globals = nmf_arena_alloc(arena, NMF_SOURCE_UNITS * sizeof(*e->globals));
+    e->unit_types = nmf_arena_alloc(arena, NMF_SOURCE_UNITS * sizeof(*e->unit_types));
+    if (!*out_ast || !e->globals || !e->unit_types)
+        nmf_static_out_of_memory(&e->st);
+    for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
+        declare_unit(e, unit);
+    if (!e->st.failed)
+        nmf_blocks_declare(&e->st, e->globals, sources, &e->blocks);
+    for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
+        evaluate_unit(e, unit);
+    if (!e->st.failed)
+        nmf_operation_bodies_check(&e->st, sources, &e->blocks.scopes, &e->blocks.types,
+                                   &e->blocks.source_operations, e->globals);
+    if (!e->st.failed && e->blocks.scopes.operation_count) {
+        nmf_operation_context_t *operations = nmf_static_alloc(&e->st, sizeof(*operations));
+        if (operations) {
+            *operations = (nmf_operation_context_t){.scopes = e->blocks.scopes,
+                                                    .types = e->blocks.types,
+                                                    .definitions = e->blocks.source_operations,
+                                                    .sources = sources, .globals = e->globals};
+            e->operations = operations;
+        }
+    }
+    e->types = (nmf_static_types_t){elaborated_type, e};
+    e->st.types = &e->types;
+    e->st.source = &entry->source;
+    e->unit = 0;
+    return !e->st.failed;
+}
+
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
                            nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     const nmf_ast_t *entry = sources->units[0].tree;
-    elaboration_t e = {.st = {.arena = &arena, .diagnostics = diagnostics, .source = &entry->source},
-                       .sources = sources,
-                       .catalog = catalog};
-    nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
-    /* One per unit, the standard declaration included, numbered as the units are. */
-    e.globals = nmf_arena_alloc(&arena, NMF_SOURCE_UNITS * sizeof(*e.globals));
-    e.unit_types = nmf_arena_alloc(&arena, NMF_SOURCE_UNITS * sizeof(*e.unit_types));
-    nmf_ast_root_t **roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
+    elaboration_t e;
+    nmf_ast_t *ast = NULL;
+    nmf_ast_root_t **roots = NULL;
     size_t count = 0;
-    if (!ast || !e.globals || !e.unit_types || !roots)
-        nmf_static_out_of_memory(&e.st);
-    for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
-        declare_unit(&e, unit);
-    if (!e.st.failed)
-        nmf_blocks_declare(&e.st, e.globals, sources, &e.blocks);
-    for (size_t unit = 0; unit < sources->count && !e.st.failed; unit++)
-        evaluate_unit(&e, unit);
-    if (!e.st.failed)
-        nmf_operation_bodies_check(&e.st, sources, &e.blocks.scopes, &e.blocks.types,
-                                   &e.blocks.source_operations, e.globals);
-    if (!e.st.failed && e.blocks.scopes.operation_count) {
-        nmf_operation_context_t *operations = nmf_static_alloc(&e.st, sizeof(*operations));
-        if (operations) {
-            *operations = (nmf_operation_context_t){.scopes = e.blocks.scopes,
-                                                    .types = e.blocks.types,
-                                                    .definitions = e.blocks.source_operations,
-                                                    .sources = sources, .globals = e.globals};
-            e.operations = operations;
-        }
+    if (prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast)) {
+        roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
+        if (!roots)
+            nmf_static_out_of_memory(&e.st);
     }
-    e.types = (nmf_static_types_t){elaborated_type, &e};
-    e.st.types = &e.types;
-    e.st.source = &entry->source;
-    e.unit = 0;
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
         switch (root->kind) {
@@ -1927,5 +1962,46 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     ast->arena = arena;
     if (blocks)
         *blocks = e.blocks;
+    return ast;
+}
+
+nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *sources, nmf_blocks_t *blocks,
+                                nmf_ast_items_t **bodies, nmf_diagnostics_t *diagnostics)
+{
+    nmf_arena_t arena = {0};
+    const nmf_ast_t *entry = sources->units[0].tree;
+    elaboration_t e;
+    nmf_ast_t *ast = NULL;
+    nmf_ast_items_t *items = NULL;
+    if (prepare_elaboration(&e, &arena, NULL, sources, diagnostics, &ast)) {
+        items = nmf_arena_alloc(&arena, (e.blocks.count + 1) * sizeof(*items));
+        if (!items)
+            nmf_static_out_of_memory(&e.st);
+    }
+    for (size_t i = 0; i < e.blocks.count && !e.st.failed; i++) {
+        const nmf_block_t *block = &e.blocks.items[i];
+        if (!nmf_block_is_pure_behavior(block))
+            continue;
+        size_t unit = block->declaration->unit;
+        const nmf_ast_root_t *root = block->declaration->root;
+        item_list_t body = {0};
+        nmf_static_scope_t env = {.parent = &e.globals[unit]};
+        enter(&e, unit);
+        expand(&e, &env, NULL, root->as.block.items, &body, (nmf_text_t){0}, 1, false);
+        items[i] = (nmf_ast_items_t){body.items, body.count};
+    }
+    if (e.st.failed || arena.failed) {
+        if (!e.st.failed)
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
+                                 "Out of memory");
+        nmf_arena_release(&arena);
+        return NULL;
+    }
+    ast->source = entry->source;
+    ast->arena = arena;
+    if (blocks)
+        *blocks = e.blocks;
+    if (bodies)
+        *bodies = items;
     return ast;
 }

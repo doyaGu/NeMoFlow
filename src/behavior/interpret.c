@@ -14,6 +14,8 @@
 
 void nmf_runtime_note(nmf_interpreter_t *in, const char *format, ...)
 {
+    if (in->quiet_trace)
+        return;
     va_list args, copy;
     va_start(args, format);
     va_copy(copy, args);
@@ -76,11 +78,22 @@ void nmf_runtime_store(nmf_interpreter_t *in, unsigned reg, const int32_t *words
 void nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)
 {
     in->pulses++;
+    if (in->hooks && in->hooks->emit_output)
+        in->hooks->emit_output(in->hook_user, output);
     note(in, "emit %s", in->b->outputs[output].name.data);
+}
+
+static bool sample_wall(const nmf_interpreter_t *in, uint64_t *out_ns)
+{
+    if (in->hooks && in->hooks->wall_clock_ns)
+        return in->hooks->wall_clock_ns(in->hook_user, out_ns);
+    return in->world && nmf_world_sample_wall(in->world, out_ns);
 }
 
 bool nmf_runtime_position(nmf_interpreter_t *in, unsigned entity, int32_t words[3])
 {
+    if (!in->world)
+        return false;
     const char *object = in->b->entities[entity].object.data;
     float position[3];
     char text[96];
@@ -97,6 +110,8 @@ bool nmf_runtime_position(nmf_interpreter_t *in, unsigned entity, int32_t words[
 bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const int32_t *value,
                        unsigned slot)
 {
+    if (!in->world)
+        return false;
     const nmf_column_t *name = &in->b->columns[column];
     int32_t read = 0;
     nmf_cell_result_t result = value ? nmf_world_write(in->world, column, row, *value)
@@ -126,6 +141,8 @@ bool nmf_runtime_call(nmf_interpreter_t *in, unsigned index, unsigned entity,
         note(in, "call %s", instance->name.data);
         return true;
     }
+    if (!in->world)
+        return false;
     float amount[3];
     char text[96];
     const char *object = in->b->entities[entity].object.data;
@@ -151,7 +168,7 @@ bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
         if (timer->clock == NMF_CLOCK_WALL) {
             double nanoseconds = ceil(duration * 1000000.0);
             uint64_t now;
-            if (nanoseconds >= 0x1p64 || !nmf_world_sample_wall(in->world, &now))
+            if (nanoseconds >= 0x1p64 || !sample_wall(in, &now))
                 return false;
             uint64_t delay = (uint64_t)nanoseconds;
             next.reachable = delay <= UINT64_MAX - now;
@@ -454,7 +471,7 @@ static void callbacks(nmf_interpreter_t *in)
         if (in->b->timers[i].clock == NMF_CLOCK_WALL) {
             if (!read_wall) {
                 read_wall = true;
-                have_wall = nmf_world_sample_wall(in->world, &now);
+                have_wall = sample_wall(in, &now);
                 if (!have_wall)
                     fault(in);
             }
@@ -649,12 +666,12 @@ static void *zeroed(size_t count, size_t size)
 }
 
 static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nmf_world_t *world,
-                           nmf_interpreter_t **out)
+                           bool runtime, nmf_interpreter_t **out)
 {
     if (!out)
         return NMF_INVALID_ARGUMENT;
     *out = NULL;
-    if (!b || !world)
+    if (!b || (!world && !runtime))
         return NMF_INVALID_ARGUMENT;
     nmf_interpreter_t *in = calloc(1, sizeof(*in));
     if (!in)
@@ -663,6 +680,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     in->steps = steps;
     in->engine = steps ? &nmf_steps_engine : &nmf_model_engine;
     in->world = world;
+    in->quiet_trace = runtime;
     in->registers = zeroed(b->register_count, sizeof(*in->registers));
     in->cells = zeroed(steps ? steps->cell_count : b->local_slots, sizeof(*in->cells));
     in->timers = zeroed(b->timer_count, sizeof(*in->timers));
@@ -688,7 +706,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
 nmf_status_t nmf_interpreter_create(const nmf_behavior_t *b, nmf_world_t *world,
                                     nmf_interpreter_t **out)
 {
-    return create(b, NULL, world, out);
+    return create(b, NULL, world, false, out);
 }
 
 nmf_status_t nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t *world,
@@ -699,7 +717,107 @@ nmf_status_t nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t 
             *out = NULL;
         return NMF_INVALID_ARGUMENT;
     }
-    return create(steps->model, steps, world, out);
+    return create(steps->model, steps, world, false, out);
+}
+
+nmf_status_t nmf_interpreter_create_runtime(const nmf_steps_t *steps, nmf_interpreter_t **out)
+{
+    if (!steps) {
+        if (out)
+            *out = NULL;
+        return NMF_INVALID_ARGUMENT;
+    }
+    return create(steps->model, steps, NULL, true, out);
+}
+
+void nmf_interpreter_set_hooks(nmf_interpreter_t *in, const nmf_runtime_hooks_t *hooks, void *user)
+{
+    if (!in)
+        return;
+    in->hooks = hooks;
+    in->hook_user = user;
+}
+
+void nmf_interpreter_reset(nmf_interpreter_t *in)
+{
+    if (!in)
+        return;
+    const nmf_behavior_t *b = in->b;
+    size_t cell_count = in->steps ? in->steps->cell_count : b->local_slots;
+    for (size_t i = 0; i < b->register_count; i++)
+        memcpy(in->registers[i], b->registers[i].initial, sizeof(in->registers[i]));
+    if (cell_count)
+        memset(in->cells, 0, cell_count * sizeof(*in->cells));
+    for (size_t i = 0; i < b->timer_count; i++) {
+        int32_t *captures = in->timers[i].captures;
+        in->timers[i] = (nmf_timer_state_t){.captures = captures};
+        if (b->timers[i].parameter_words)
+            memset(captures, 0, b->timers[i].parameter_words * sizeof(*captures));
+    }
+    if (b->reaction_count)
+        memset(in->reactions, 0, b->reaction_count * sizeof(*in->reactions));
+    memset(in->scopes, 0, (b->state_count + 1) * sizeof(*in->scopes));
+    if (b->machine_count)
+        memset(in->current, 0, b->machine_count * sizeof(*in->current));
+    if (b->register_count)
+        memset(in->update, 0, b->register_count * sizeof(*in->update));
+    in->active = false;
+    in->saw_frame = false;
+    in->memory_failed = false;
+    in->generation = 0;
+    in->activation = 0;
+    in->deliveries = 0;
+    in->last_frame = 0;
+    in->visit_frame = 0;
+    in->delta = 0;
+    in->fault = false;
+    in->dispatching_timers = false;
+    in->destination = 0;
+    in->pulses = 0;
+    in->returning = false;
+    nmf_interpreter_clear_trace(in);
+}
+
+void nmf_interpreter_deliver_reactions(nmf_interpreter_t *in, const size_t *reactions, size_t count)
+{
+    if (!in || !reactions || !count)
+        return;
+    uint64_t order = ++in->deliveries;
+    for (size_t k = 0; k < count; k++) {
+        size_t i = reactions[k];
+        if (i >= in->b->reaction_count || !in->reactions[i].waiting)
+            continue;
+        in->reactions[i].waiting = false;
+        in->reactions[i].ready = true;
+        in->reactions[i].delivery = order;
+    }
+}
+
+bool nmf_interpreter_awaits_reactions(const nmf_interpreter_t *in, const size_t *reactions,
+                                      size_t count)
+{
+    if (!in || !reactions)
+        return false;
+    for (size_t k = 0; k < count; k++) {
+        size_t i = reactions[k];
+        if (i < in->b->reaction_count && in->reactions[i].waiting)
+            return true;
+    }
+    return false;
+}
+
+bool nmf_interpreter_scope_awaits_reactions(const nmf_interpreter_t *in, unsigned owner,
+                                            const size_t *reactions, size_t count)
+{
+    if (!in || !reactions)
+        return false;
+    for (size_t k = 0; k < count; k++) {
+        size_t i = reactions[k];
+        if (i < in->b->reaction_count && in->b->reactions[i].owner == owner &&
+            in->reactions[i].waiting)
+            return true;
+    }
+    return false;
 }
 
 void nmf_interpreter_destroy(nmf_interpreter_t *in)

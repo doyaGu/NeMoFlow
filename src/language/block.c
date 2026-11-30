@@ -821,6 +821,35 @@ const nmf_block_t *nmf_blocks_find(const nmf_blocks_t *b, const nmf_ast_root_t *
     return number == NMF_NO_BLOCK ? NULL : &b->items[number];
 }
 
+bool nmf_block_is_pure_behavior(const nmf_block_t *block)
+{
+    if (!block || !block->info.identity || block->info.external || !block->behavior)
+        return false;
+    nmf_ast_items_t items = root_of(block)->as.block.items;
+    for (size_t i = 0; i < items.count; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        switch (v->kind) {
+        case NMF_ITEM_PORT:
+            if (!v->as.port.pulse &&
+                (v->as.port.lane == NMF_PORT_OUT || v->as.port.lane == NMF_PORT_TARGET))
+                return false;
+            break;
+        case NMF_ITEM_REG:
+        case NMF_ITEM_CONST:
+        case NMF_ITEM_LIFECYCLE:
+        case NMF_ITEM_HANDLER:
+        case NMF_ITEM_FSM:
+        case NMF_ITEM_DECLARATION:
+        case NMF_ITEM_ORDER:
+        case NMF_ITEM_TIMER:
+            break;
+        default:
+            return false;
+        }
+    }
+    return true;
+}
+
 /* ---- What the public interface gives ----------------------------------- */
 
 void nmf_block_describe(const nmf_block_t *block, nmf_block_info_t *out)

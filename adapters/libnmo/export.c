@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "fs.h"
 #include "instances.h"
 #include "object_snapshot.h"
 #include "pulse_snapshot.h"
@@ -9,6 +10,7 @@
 #include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
 #include "document/nmo_document_edit.h"
+#include "document/nmo_document_load.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_ref.h"
@@ -1857,6 +1859,96 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *ba
     free(source);
     free(raw.data);
     nmf_ast_destroy(tree);
+    return status;
+}
+
+nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_path,
+                                       const char *output_path,
+                                       const nmf_decompile_options_t *options, char **out_source,
+                                       size_t *out_size, nmf_report_t *report)
+{
+    nmf_report_release(report);
+    if (out_source)
+        *out_source = NULL;
+    if (out_size)
+        *out_size = 0;
+    if (!ctx || !graph_path || (!output_path && !out_source))
+        return NMO_ERR_INVALID_ARGUMENT;
+    const nmf_fs_t *fs = nmf_libnmo_fs();
+    if (output_path &&
+        (!strcmp(output_path, graph_path) || fs->same_file(fs->user, output_path, graph_path)))
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
+                         "decompile output must not overwrite base");
+    const nmf_libraries_t *libraries = options ? options->libraries : NULL;
+    const char *const *imports = options ? options->imports : NULL;
+    size_t import_count = options ? options->import_count : 0;
+    bool inline_raw = options && options->inline_raw;
+    nmo_document_t *document = NULL;
+    nmo_status_t status = nmf_libnmo_verify_artifacts(ctx, graph_path, libraries, report);
+    if (status == NMO_OK) {
+        nmf_report_release(report);
+        status = nmo_document_load_file(ctx, graph_path, NULL, NULL, &document);
+    }
+    if (status == NMO_OK) {
+        if (output_path && !inline_raw) {
+            status = nmf_libnmo_decompile_file(document, graph_path, output_path, libraries,
+                                               imports, import_count, report);
+        } else {
+            char sha[65];
+            char *source = NULL;
+            size_t size = 0;
+            status = nmf_file_sha256(graph_path, sha);
+            if (status == NMO_OK)
+                status = nmf_libnmo_decompile(document, sha, libraries, imports, import_count,
+                                              &source, &size, report);
+            if (status == NMO_OK && output_path) {
+                status = nmf_write(output_path, source, size);
+                if (report)
+                    report->artifact_written = status == NMO_OK;
+                nmf_free(source);
+            } else if (status == NMO_OK) {
+                *out_source = source;
+                if (out_size)
+                    *out_size = size;
+            } else {
+                nmf_free(source);
+            }
+        }
+    }
+    nmo_document_release(document);
+    return status;
+}
+
+nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_path,
+                                      const char *actual_path, const nmf_libraries_t *libraries,
+                                      nmf_report_t *report)
+{
+    nmf_report_release(report);
+    if (!ctx || !expected_path || !actual_path)
+        return NMO_ERR_INVALID_ARGUMENT;
+    nmo_document_t *first = NULL, *second = NULL;
+    nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
+    nmo_status_t status = nmf_libnmo_verify_artifacts(ctx, expected_path, libraries, report);
+    if (status == NMO_OK) {
+        nmf_report_release(report);
+        status = nmo_document_load_file(ctx, expected_path, NULL, NULL, &first);
+    }
+    if (status == NMO_OK)
+        status = nmf_libnmo_snapshot_capture(first, &before);
+    if (status == NMO_OK)
+        status = nmf_libnmo_verify_artifacts(ctx, actual_path, libraries, report);
+    if (status == NMO_OK) {
+        nmf_report_release(report);
+        status = nmo_document_load_file(ctx, actual_path, NULL, NULL, &second);
+    }
+    if (status == NMO_OK)
+        status = nmf_libnmo_snapshot_capture(second, &after);
+    if (status == NMO_OK)
+        status = nmf_libnmo_snapshot_compare(before, after, report);
+    nmf_libnmo_snapshot_destroy(before);
+    nmf_libnmo_snapshot_destroy(after);
+    nmo_document_release(second);
+    nmo_document_release(first);
     return status;
 }
 

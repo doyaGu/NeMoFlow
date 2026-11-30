@@ -4,6 +4,7 @@
 #define NMF_LIBNMO_H
 #include "common.h"
 #include "region.h"
+#include "runtime.h"
 #include "schedule.h"
 #include "nmo_types.h"
 #include "core/nmo_error.h"
@@ -96,7 +97,17 @@ typedef struct nmf_compile_options {
     const char *map_output_path;
     /** Optional recoverable *.patch.json export beside the logical output. */
     const char *emit_patch_path;
+    /** Realize eligible defined identity blocks as registered prototypes
+     * (USEFUNCTION) instead of expanding them inline as graphs (§3.10.6). */
+    bool registered;
 } nmf_compile_options_t;
+typedef struct nmf_decompile_options {
+    const nmf_libraries_t *libraries;
+    const char *const *imports;
+    size_t import_count;
+    bool inline_raw; /* Embed raw records inline instead of writing a .raw.nmf companion. */
+} nmf_decompile_options_t;
+
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A
  * graph that is exactly an inline instance of a block with identity that one
  * of the libraries `imports` names declares (found through `libraries`) is
@@ -110,7 +121,20 @@ nmo_status_t nmf_libnmo_decompile(nmo_document_t *document, const char *base_sha
  * needed. Keep both files together for path-based check and compilation. */
 nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *document, const char *base_path,
                                        const char *source_path, const nmf_libraries_t *libraries,
-                                       const char *const *imports, size_t import_count, nmf_report_t *report);
+                                       const char *const *imports, size_t import_count,
+                                       nmf_report_t *report);
+/** Verify managed artifacts (when present), load `graph_path`, and decompile
+ * either to `output_path` (when non-NULL) or into `*out_source` (when
+ * `output_path` is NULL; free with nmf_free()). */
+nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_path,
+                                       const char *output_path,
+                                       const nmf_decompile_options_t *options, char **out_source,
+                                       size_t *out_size, nmf_report_t *report);
+/** Verify managed artifacts (when present), load both files, and compare
+ * their independent full-document snapshots. */
+nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_path,
+                                      const char *actual_path, const nmf_libraries_t *libraries,
+                                      nmf_report_t *report);
 /** Check exact assertions or the bounded Phase 1B edit subset. No writes.
  * For one known four-byte int/bool Local, only `buffer` may change in an
  * exported raw record; original/saved_state and all other fields assert
@@ -187,6 +211,17 @@ nmo_status_t nmf_libnmo_snapshot_compare(const nmf_libnmo_snapshot_t *expected,
                                                const nmf_libnmo_snapshot_t *actual,
                                                nmf_report_t *report);
 void nmf_libnmo_snapshot_destroy(nmf_libnmo_snapshot_t *snapshot);
+
+/** Register or remove prototype metadata for compiled nmf::runtime blocks in
+ * `ctx`'s behavior registry so nmf::build and document serialization recognize
+ * them as registered building block prototypes (§3.10.6). */
+nmo_status_t nmf_libnmo_register_runtime_block(nmo_context_t *ctx,
+                                               const nmf_runtime_block_t *block);
+void nmf_libnmo_unregister_runtime_block(nmo_context_t *ctx, const nmf_runtime_block_t *block);
+nmo_status_t nmf_libnmo_register_runtime_library(nmo_context_t *ctx,
+                                                 const nmf_runtime_library_t *library);
+void nmf_libnmo_unregister_runtime_library(nmo_context_t *ctx,
+                                           const nmf_runtime_library_t *library);
 #ifdef __cplusplus
 }
 #endif

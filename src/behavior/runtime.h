@@ -65,11 +65,24 @@ typedef struct nmf_pending_update {
     size_t order; /* Position of the last assignment, from 1; 0 when untouched. */
 } nmf_pending_update_t;
 
+/* Optional host hooks used by nmf::runtime to execute step-form behaviors
+ * directly without an nmf_world_t or trace allocation. */
+typedef struct nmf_runtime_hooks {
+    /* Read parameter `index` as a 32-bit word (int32, bool 0/1, or binary32
+     * milliseconds for time). Return false to fall back to its declared default. */
+    bool (*read_parameter)(void *user, unsigned index, int32_t *out_word);
+    void (*emit_output)(void *user, unsigned output);
+    bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
+} nmf_runtime_hooks_t;
+
 struct nmf_interpreter {
     const nmf_behavior_t *b;
     const nmf_engine_t *engine;
     const nmf_steps_t *steps; /* For the step engine. */
     nmf_world_t *world;
+    const nmf_runtime_hooks_t *hooks;
+    void *hook_user;
+    bool quiet_trace;
     int32_t (*registers)[3];
     int32_t *cells; /* The model's local slots, then the step form's temporaries. */
     nmf_timer_state_t *timers;
@@ -133,5 +146,15 @@ bool nmf_runtime_schedule(nmf_interpreter_t *, unsigned timer, int32_t duration)
 void nmf_runtime_cancel(nmf_interpreter_t *, unsigned timer);
 /* Drop everything a scope registered: joins, waits and timers. */
 void nmf_runtime_forget(nmf_interpreter_t *, unsigned owner);
+
+/* Runtime execution helpers used by nmf::runtime (step engine, no trace). */
+nmf_status_t nmf_interpreter_create_runtime(const nmf_steps_t *steps, nmf_interpreter_t **out);
+void nmf_interpreter_set_hooks(nmf_interpreter_t *in, const nmf_runtime_hooks_t *hooks, void *user);
+void nmf_interpreter_reset(nmf_interpreter_t *in);
+void nmf_interpreter_deliver_reactions(nmf_interpreter_t *in, const size_t *reactions, size_t count);
+bool nmf_interpreter_awaits_reactions(const nmf_interpreter_t *in, const size_t *reactions,
+                                      size_t count);
+bool nmf_interpreter_scope_awaits_reactions(const nmf_interpreter_t *in, unsigned owner,
+                                            const size_t *reactions, size_t count);
 
 #endif

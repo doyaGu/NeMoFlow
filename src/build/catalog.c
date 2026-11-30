@@ -276,9 +276,12 @@ static const nmf_block_t *listed_block(const void *blocks, size_t index)
     return ((const nmf_block_t *const *)blocks)[index];
 }
 
-/* A catalog of the extern blocks among `total`, each found by `block`. */
+/* A catalog of the blocks among `total`, each found by `block`. When
+ * `extern_only` is set (from a whole program), only extern blocks enter;
+ * otherwise any block with prototype identity does (contract checking for
+ * both extern and registered defined blocks). */
 static nmf_status_t create(const void *blocks, size_t total,
-                           const nmf_block_t *(*block)(const void *, size_t),
+                           const nmf_block_t *(*block)(const void *, size_t), bool extern_only,
                            const nmf_catalog_t *types, nmf_build_catalog_t **out,
                            nmf_diagnostic_t *d)
 {
@@ -325,7 +328,7 @@ static nmf_status_t create(const void *blocks, size_t total,
         listed_t *e = &c->listed[c->count];
         e->block = block(blocks, i);
         nmf_block_describe(e->block, &e->info);
-        if (!e->info.external)
+        if (extern_only ? !e->info.external : !e->info.identity)
             continue;
         /* Extern blocks of one guid are one prototype; analysis made sure
          * they say the same. */
@@ -367,15 +370,15 @@ static nmf_status_t create(const void *blocks, size_t total,
 nmf_status_t nmf_build_catalog_create(const nmf_program_t *program, const nmf_catalog_t *types,
                                       nmf_build_catalog_t **out, nmf_diagnostic_t *d)
 {
-    return create(program, program ? nmf_program_block_count(program) : 0, program_block, types,
-                  out, d);
+    return create(program, program ? nmf_program_block_count(program) : 0, program_block, true,
+                  types, out, d);
 }
 
 nmf_status_t nmf_build_catalog_blocks(const nmf_block_t *const *blocks, size_t count,
                                       const nmf_catalog_t *types, nmf_build_catalog_t **out,
                                       nmf_diagnostic_t *d)
 {
-    return create(blocks, count, listed_block, types, out, d);
+    return create(blocks, count, listed_block, false, types, out, d);
 }
 
 const nmf_catalog_t *nmf_build_catalog_table(const nmf_build_catalog_t *c)

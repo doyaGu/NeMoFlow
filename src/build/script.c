@@ -16,6 +16,7 @@ typedef struct asking {
     nmf_prototypes_t prototypes;
     nmf_buffer_t why; /* The last difference found. */
     bool quiet;
+    nmf_realization_t realization;
     nmf_set_t agreed; /* Declared types found to be the host's, each asked once. */
 } asking_t;
 
@@ -117,11 +118,26 @@ static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *a
     return NMF_OK;
 }
 
-nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *sources,
-                              nmf_ast_t **out, nmf_diagnostic_t *d)
+static bool realize_registered(void *user, const nmf_block_t *block)
+{
+    (void)block;
+    return ((const asking_t *)user)->realization == NMF_REALIZE_REGISTERED;
+}
+
+static bool native_has_guid(void *user, const void *prototype, nmf_guid_t guid)
+{
+    (void)user;
+    return prototype && nmf_guid_equal(((const nmf_prototype_t *)prototype)->guid, guid);
+}
+
+nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t *sources,
+                                 nmf_realization_t realization, nmf_ast_t **out,
+                                 nmf_diagnostic_t *d)
 {
     /* A node keeps the prototype it names until its ports are written out below. */
-    asking_t asking = {.quiet = !d, .agreed = {.same = nmf_set_same_pointer}};
+    asking_t asking = {.quiet = !d,
+                       .realization = realization,
+                       .agreed = {.same = nmf_set_same_pointer}};
     nmf_prototypes_init(&asking.prototypes, host, NULL);
     const nmf_frontend_catalog_t catalog = {.user = &asking,
                                             .find = find_native,
@@ -130,7 +146,9 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
                                             .slots = native_slots,
                                             .type_guid = native_type_guid,
                                             .declared_type = declared_type,
-                                            .declared_operation = declared_operation};
+                                            .declared_operation = declared_operation,
+                                            .realize_registered = realize_registered,
+                                            .prototype_has_guid = native_has_guid};
     nmf_diagnostics_t diagnostics = {.quiet = !d};
     nmf_status_t status = NMF_OK;
     *out = nmf_elaborate(&catalog, sources, NULL, &diagnostics);
@@ -149,6 +167,12 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
         *out = NULL;
     }
     return status;
+}
+
+nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *sources,
+                              nmf_ast_t **out, nmf_diagnostic_t *d)
+{
+    return nmf_build_expand_ex(host, sources, NMF_REALIZE_INLINE, out, d);
 }
 
 nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
@@ -225,10 +249,10 @@ static void adopt(void *table, size_t full, const void *given, size_t size)
     memcpy(table, given, size < full ? size : full);
 }
 
-nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
-                              const nmf_libraries_t *libraries, const nmf_host_t *host,
-                              const nmf_build_limits_t *limits, nmf_script_t *out,
-                              nmf_diagnostic_t *d)
+nmf_status_t nmf_build_script_ex(const nmf_source_t *sources, size_t count,
+                                 const nmf_libraries_t *libraries, const nmf_host_t *host,
+                                 const nmf_build_options_t *options, nmf_script_t *out,
+                                 nmf_diagnostic_t *d)
 {
     nmf_diagnostic_release(d);
     if (out)
@@ -238,6 +262,18 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
         host->builder->size < sizeof(size_t) || (host->objects && host->objects->size < sizeof(size_t)))
         return nmf_core_error(d, NMF_INVALID_ARGUMENT,
                               "E_FLOW_HOST: expected a host with a catalog and a builder");
+    nmf_build_options_t opt = {.size = sizeof(opt), .realization = NMF_REALIZE_INLINE};
+    if (options) {
+        if (options->size < sizeof(size_t))
+            return nmf_core_error(d, NMF_INVALID_ARGUMENT,
+                                  "E_FLOW_BUILD: invalid build options table size");
+        adopt(&opt, sizeof(opt), options, options->size);
+        opt.size = sizeof(opt);
+    }
+    if (opt.realization != NMF_REALIZE_INLINE && opt.realization != NMF_REALIZE_REGISTERED)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT,
+                              "E_FLOW_BUILD: unknown block realization mode");
+
     nmf_catalog_t catalog;
     nmf_builder_t builder;
     nmf_objects_t objects;
@@ -257,7 +293,7 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
     if (status == NMF_OK)
         status = nmf_build_check_new(loaded.units[0].tree, d);
     if (status == NMF_OK)
-        status = nmf_build_expand(&catalog, &loaded, &elaborated, d);
+        status = nmf_build_expand_ex(&catalog, &loaded, opt.realization, &elaborated, d);
     if (status == NMF_OK && !elaborated->root_count)
         status = nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_NEW: expected exactly one script");
     if (status == NMF_OK) {
@@ -267,10 +303,10 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
             out->level = (nmf_native_level_t)demand.protocol;
             out->timed = demand.timed;
         }
-        if (limits) {
-            s.limits.roles = limits->roles;
-            s.limits.wires = limits->wires;
-            s.limits.storage = limits->storage;
+        if (opt.limits) {
+            s.limits.roles = opt.limits->roles;
+            s.limits.wires = opt.limits->wires;
+            s.limits.storage = opt.limits->storage;
         }
         nmf_emitted_t made = {0};
         status = nmf_structure_make_script(&s, elaborated->roots[0], &builder,
@@ -289,4 +325,17 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
         d->status = status;
     }
     return status;
+}
+
+nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
+                              const nmf_libraries_t *libraries, const nmf_host_t *host,
+                              const nmf_build_limits_t *limits, nmf_script_t *out,
+                              nmf_diagnostic_t *d)
+{
+    const nmf_build_options_t options = {
+        .size = sizeof(options),
+        .realization = NMF_REALIZE_INLINE,
+        .limits = limits,
+    };
+    return nmf_build_script_ex(sources, count, libraries, host, &options, out, d);
 }

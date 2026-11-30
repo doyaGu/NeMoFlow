@@ -3,6 +3,10 @@ get_target_property(core_object_links nmf_core_objects LINK_LIBRARIES)
 if(core_object_links OR (core_links AND NOT core_links STREQUAL "m"))
     message(FATAL_ERROR "NeMoFlow core must link independently of host libraries")
 endif()
+get_target_property(runtime_links nmf_runtime LINK_LIBRARIES)
+if(NOT runtime_links STREQUAL "nmf::core")
+    message(FATAL_ERROR "NeMoFlow runtime must link independently of host libraries")
+endif()
 
 # Where the tests read the libraries generated from the original.
 add_compile_definitions(NMF_TEST_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
@@ -109,16 +113,27 @@ add_test(NAME nmf_core_dependency_audit
         -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_dependencies.cmake"
 )
 
+add_test(NAME nmf_cli_thin_audit
+    COMMAND "${CMAKE_COMMAND}"
+        "-DCLI_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/../cli"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_cli_thin.cmake"
+)
+
 # The core as an embedder sees it, through its public header alone.
 add_executable(test_nmf_public public_test.c)
 target_link_libraries(test_nmf_public PRIVATE nmf::core)
 target_compile_features(test_nmf_public PRIVATE c_std_17)
 add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
+add_executable(test_nmf_runtime runtime_test.c)
+target_link_libraries(test_nmf_runtime PRIVATE nmf::runtime nmf::build)
+target_compile_features(test_nmf_runtime PRIVATE c_std_17)
+add_test(NAME nmf_runtime COMMAND test_nmf_runtime)
+
 # Each public header compiles by itself, as C and, given a compiler for it,
 # as C++, with every warning an error.
-set(nmf_public_headers common syntax behavior block steps interpreter native core host build workflow
-    library export region schedule)
+set(nmf_public_headers common syntax behavior block steps interpreter native core host build runtime
+    workflow files library export region schedule)
 include(CheckLanguage)
 check_language(CXX)
 if(CMAKE_CXX_COMPILER)
@@ -136,7 +151,7 @@ foreach(header IN LISTS nmf_public_headers)
     endif()
 endforeach()
 add_library(test_nmf_headers OBJECT ${header_sources})
-target_link_libraries(test_nmf_headers PRIVATE nmf::build nmf::workflow)
+target_link_libraries(test_nmf_headers PRIVATE nmf::build nmf::runtime nmf::workflow)
 set_target_properties(test_nmf_headers PROPERTIES C_STANDARD 17 C_EXTENSIONS OFF
                                                    CXX_STANDARD 17 CXX_EXTENSIONS OFF)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
@@ -171,42 +186,55 @@ if(CMAKE_CXX_COMPILER)
                 "${NMF_SOURCE_ROOT}/examples/host-cpp/counter.nmf")
 endif()
 
-get_target_property(workflow_links nmf_workflow LINK_LIBRARIES)
-if(NOT workflow_links STREQUAL "nmf::core")
-    message(FATAL_ERROR "NeMoFlow workflow must link independently of host libraries")
+get_target_property(regions_links nmf_regions LINK_LIBRARIES)
+if(NOT regions_links STREQUAL "nmf::core")
+    message(FATAL_ERROR "NeMoFlow regions must link independently of host libraries")
 endif()
+get_target_property(files_links nmf_files LINK_LIBRARIES)
+if(NOT files_links STREQUAL "nmf::regions")
+    message(FATAL_ERROR "NeMoFlow files must link only nmf::regions")
+endif()
+get_target_property(workflow_links nmf_workflow INTERFACE_LINK_LIBRARIES)
+if(NOT workflow_links STREQUAL "nmf::files")
+    message(FATAL_ERROR "NeMoFlow workflow compatibility target must link only nmf::files")
+endif()
+add_executable(test_nmf_files files_test.c)
+target_link_libraries(test_nmf_files PRIVATE nmf::files)
+target_include_directories(test_nmf_files PRIVATE "${NMF_YYJSON_DIR}/src")
+target_compile_features(test_nmf_files PRIVATE c_std_17)
+add_test(NAME nmf_files COMMAND test_nmf_files)
 add_executable(test_nmf_workflow workflow_test.c)
 target_link_libraries(test_nmf_workflow PRIVATE nmf::workflow)
 add_test(NAME nmf_workflow_document_port COMMAND test_nmf_workflow)
 add_executable(test_nmf_pulse_decompile pulse_decompile_test.c)
-target_link_libraries(test_nmf_pulse_decompile PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_pulse_decompile PRIVATE nmf::regions)
 add_test(NAME nmf_decompile_pulse COMMAND test_nmf_pulse_decompile)
 add_executable(test_nmf_region_schedule region_schedule_test.c)
-target_link_libraries(test_nmf_region_schedule PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_schedule PRIVATE nmf::regions)
 add_test(NAME nmf_regions_schedule COMMAND test_nmf_region_schedule)
 add_executable(test_nmf_region_control region_control_test.c)
-target_link_libraries(test_nmf_region_control PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_control PRIVATE nmf::regions)
 add_test(NAME nmf_regions_control COMMAND test_nmf_region_control)
 add_executable(test_nmf_managed_verification managed_verification_test.c)
-target_link_libraries(test_nmf_managed_verification PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_managed_verification PRIVATE nmf::regions)
 add_test(NAME nmf_regions_managed_verification COMMAND test_nmf_managed_verification)
 add_executable(test_nmf_region_fingerprint region_fingerprint_test.c)
-target_link_libraries(test_nmf_region_fingerprint PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_fingerprint PRIVATE nmf::regions)
 add_test(NAME nmf_regions_bridge_fingerprint COMMAND test_nmf_region_fingerprint)
 add_executable(test_nmf_region_anchors region_anchors_test.c)
-target_link_libraries(test_nmf_region_anchors PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_anchors PRIVATE nmf::regions)
 add_test(NAME nmf_regions_anchors COMMAND test_nmf_region_anchors)
 add_executable(test_nmf_region_link_references region_link_references_test.c)
-target_link_libraries(test_nmf_region_link_references PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_link_references PRIVATE nmf::regions)
 add_test(NAME nmf_regions_link_references COMMAND test_nmf_region_link_references)
 add_executable(test_nmf_region_layout_preflight region_layout_preflight_test.c)
-target_link_libraries(test_nmf_region_layout_preflight PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_layout_preflight PRIVATE nmf::regions)
 add_test(NAME nmf_regions_layout_preflight COMMAND test_nmf_region_layout_preflight)
 add_executable(test_nmf_region_plan region_plan_test.c)
-target_link_libraries(test_nmf_region_plan PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_plan PRIVATE nmf::regions)
 add_test(NAME nmf_regions_bridge_plan COMMAND test_nmf_region_plan)
 add_executable(test_nmf_region_bridge_apply region_bridge_apply_test.c)
-target_link_libraries(test_nmf_region_bridge_apply PRIVATE nmf::workflow)
+target_link_libraries(test_nmf_region_bridge_apply PRIVATE nmf::regions)
 add_test(NAME nmf_regions_bridge_apply COMMAND test_nmf_region_bridge_apply)
 
 if(TARGET nmf_libnmo)
@@ -252,6 +280,19 @@ if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
     # Both write the harness of a source under the source's name.
     set_tests_properties(nmf_file_engine_corpus_first nmf_file_engine_corpus_second
         PROPERTIES RESOURCE_LOCK nmf_engine_corpus)
+
+    if(TARGET nmf::libnmo_engine)
+        add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c engine_harness.c)
+        target_link_libraries(test_nmf_libnmo_runtime PRIVATE nmf::libnmo_engine nmo::bb_virtools)
+        target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_YYJSON_DIR}/src")
+        target_compile_features(test_nmf_libnmo_runtime PRIVATE c_std_17)
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine-registered")
+        add_test(NAME nmf_file_registered
+            COMMAND test_nmf_libnmo_runtime "${libnmo_DATA_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/engine-registered"
+                "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+                "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list")
+    endif()
 endif()
 
 # The same comparison against a live NeMo2 CKContext built through nmf::ck2.
@@ -273,6 +314,16 @@ if(TARGET nmf::ck2 AND TARGET Logics AND TARGET ParameterOperations)
                 "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list"
                 "${CMAKE_CURRENT_SOURCE_DIR}/corpus/engine.required" ${seed})
     endforeach()
+
+    add_executable(test_nmf_ck2_runtime ck2_runtime_test.cpp engine_harness.c)
+    target_link_libraries(test_nmf_ck2_runtime PRIVATE nmf::ck2 nmf::build CK2)
+    target_compile_features(test_nmf_ck2_runtime PRIVATE c_std_17 cxx_std_17)
+    add_test(NAME nmf_ck2_registered
+        COMMAND test_nmf_ck2_runtime
+            "$<TARGET_FILE:Logics>"
+            "$<TARGET_FILE:ParameterOperations>"
+            "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+            "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list")
 endif()
 
 if(TARGET nmf_cli)

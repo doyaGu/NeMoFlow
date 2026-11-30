@@ -1,10 +1,12 @@
 #include "internal.h"
+#include "fs.h"
 #include "file_stage.h"
 #include "../../src/build/lower.h"
+#include "../../src/files/artifact.h"
+#include "../../src/files/import.h"
 #include "instances.h"
 #include "../../src/build/script.h"
 #include "structure.h"
-#include "import.h"
 #include "expand.h"
 #include "edit/nmo_behavior_execute.h"
 #include "document/nmo_document_load.h"
@@ -12,7 +14,6 @@
 #include "document/nmo_save_options.h"
 #include "object/nmo_context.h"
 #include "extension/nmo_extension_registry.h"
-#include "io/nmo_artifact_fs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -185,10 +186,11 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                           "E_FLOW_NEW: output belongs to a managed artifact group");
     NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
 
+    const nmf_fs_t *fs = nmf_libnmo_fs();
     nmf_buffer_t source = {0}, output = {0};
     nmf_sources_t sources = {0};
-    nmf_diagnostic_t checked = {0};
-    const nmf_group_t input_group = {0}, output_group = {.logical = (char *)output_path};
+    nmf_diagnostic_t checked = {0}, diag = {0};
+    const nmf_file_group_t input_group = {0}, output_group = {.logical = (char *)output_path};
     nmf_ast_t *elaborated = NULL;
     nmf_file_stage_t saved = {0};
     nmo_save_options_t save = nmo_save_options_default();
@@ -198,17 +200,23 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     opts.label = "nemoflow-new";
     opts.dry_run = dry;
     char *directory = NULL, *stage = NULL;
-    nmo_status_t status = nmf_group_paths(source_path, &input_group, &output_group, r);
+    nmo_status_t status = nmf_core_status(
+        r, nmf_file_group_paths(fs, source_path, &input_group, &output_group, r ? &diag : NULL),
+        &diag);
     if (status == NMO_OK)
         status = nmf_read_source(source_path, output_path, &source, report);
     if (status == NMO_OK)
-        status = nmf_sources_open(&sources, source_path, &source, &input_group, &output_group,
-                                  libraries, r);
+        status = nmf_core_status(
+            r, nmf_file_sources_open(fs, &sources, source_path, &source, &input_group,
+                                     &output_group, libraries, r ? &diag : NULL),
+            &diag);
     if (status == NMO_OK)
         status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, r ? &checked : NULL),
                                  &checked);
     if (status == NMO_OK)
-        status = nmf_source_elaborate(ctx, &sources, &elaborated, r);
+        status = nmf_source_elaborate_ex(
+            ctx, &sources,
+            (o && o->registered) ? NMF_REALIZE_REGISTERED : NMF_REALIZE_INLINE, &elaborated, r);
     if (status != NMO_OK)
         goto done;
     bool rtl = nmf_ast_has_behavior(elaborated);
@@ -249,7 +257,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     free(script.order);
     script.order = NULL;
     save = nmo_save_options_default();
-    directory = nmo_platform_make_temporary_directory("nmo-flow-new-");
+    directory = fs->make_temp_directory(fs->user, "nmo-flow-new-");
     if (!directory) {
         status = NMO_ERR_CANT_WRITE_FILE;
         goto done;
@@ -267,7 +275,8 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     if (status == NMO_OK)
         status = nmf_read(stage, &output);
     if (status == NMO_OK)
-        status = nmf_sources_recheck(&sources, source_path, r);
+        status = nmf_core_status(
+            r, nmf_file_sources_recheck(fs, &sources, source_path, r ? &diag : NULL), &diag);
     if (status == NMO_OK)
         status = nmf_write(output_path, output.data, output.size);
     if (status == NMO_OK && r)
@@ -282,9 +291,9 @@ done:
     nmf_ast_destroy(elaborated);
     nmf_sources_dispose(&sources);
     if (stage)
-        (void)nmo_platform_remove(stage);
+        (void)fs->remove_file(fs->user, stage);
     if (directory)
-        (void)nmo_platform_remove_directory(directory);
+        (void)fs->remove_directory(fs->user, directory);
     free(stage);
     free(directory);
     free(source.data);
@@ -302,8 +311,9 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     if (!ctx || (!source_path && !inline_source) || !base_path || (!dry_run && !output_path))
         return NMO_ERR_INVALID_ARGUMENT;
     NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
+    const nmf_fs_t *fs = nmf_libnmo_fs();
     if (source_path && output_path &&
-        (!strcmp(source_path, output_path) || nmo_platform_same_file(source_path, output_path)))
+        (!strcmp(source_path, output_path) || fs->same_file(fs->user, source_path, output_path)))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
                           "Output must not overwrite the .nmf source");
     nmf_buffer_t source = {0}, output = {0};
@@ -353,7 +363,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     status = nmf_file_stage_verify(&saved);
     if (status != NMO_OK || dry_run)
         goto done;
-    directory = nmo_platform_make_temporary_directory("nmo-flow-");
+    directory = fs->make_temp_directory(fs->user, "nmo-flow-");
     if (!directory) {
         status = NMO_ERR_CANT_WRITE_FILE;
         goto done;
@@ -403,9 +413,9 @@ done:
     nmf_instances_dispose(&state.instances);
     nmf_plan_dispose(&state.plan);
     if (stage)
-        (void)nmo_platform_remove(stage);
+        (void)fs->remove_file(fs->user, stage);
     if (directory)
-        (void)nmo_platform_remove_directory(directory);
+        (void)fs->remove_directory(fs->user, directory);
     free(directory);
     free(stage);
     free(source.data);

@@ -30,6 +30,19 @@ typedef struct nmf_script {
     int host_status; /* With NMF_HOST_FAILED: what the host's callback returned. */
 } nmf_script_t;
 
+/* How defined blocks with identity are realized (§3.10.6). */
+typedef enum nmf_realization {
+    NMF_REALIZE_INLINE = 0,     /* Expand defined identity blocks inline as graphs. */
+    NMF_REALIZE_REGISTERED = 1  /* Realize pure-behavior identity blocks as host prototypes. */
+} nmf_realization_t;
+
+/* Extended build options; zero-initialize after setting `size = sizeof(nmf_build_options_t)`. */
+typedef struct nmf_build_options {
+    size_t size;
+    nmf_realization_t realization;
+    const nmf_build_limits_t *limits;
+} nmf_build_options_t;
+
 /* Make the one complete script that sources declare on no owner, with what
  * it imports and instantiates: sources[0] is the entry and `libraries` has
  * the libraries, as for nmf_program_analyze. Native nodes take their ports
@@ -42,6 +55,13 @@ nmf_status_t nmf_build_script(const nmf_source_t *sources, size_t count,
                               const nmf_libraries_t *libraries, const nmf_host_t *host,
                               const nmf_build_limits_t *limits, nmf_script_t *out,
                               nmf_diagnostic_t *diagnostic);
+
+/* Like nmf_build_script, with explicit realization and limit options. When
+ * `options` is NULL, defaults to inline realization with no limits. */
+nmf_status_t nmf_build_script_ex(const nmf_source_t *sources, size_t count,
+                                 const nmf_libraries_t *libraries, const nmf_host_t *host,
+                                 const nmf_build_options_t *options, nmf_script_t *out,
+                                 nmf_diagnostic_t *diagnostic);
 
 /* A program as a catalog: the prototypes are its extern blocks, one for each
  * guid, and the parameter types are those of `types`, a host's catalog whose

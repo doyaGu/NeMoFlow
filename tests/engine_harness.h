@@ -48,6 +48,19 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
                             bool *skip_as_not_driven);
 void nmf_test_scenario_close(nmf_test_scenario_t *scenario);
 
+/* Re-wrap a pure-behavior scenario's FlowUnit as an identity block
+ * `@[guid: ..., version: ...]` so the same source builds both inline and
+ * registered. Returns NULL when the behavior holds structure, document
+ * references, called nodes or targeted object messages. Caller frees. */
+char *nmf_test_scenario_wrap_identity(const nmf_test_scenario_t *scenario, nmf_guid_t guid,
+                                      uint32_t version);
+/* True when any timer or handler requires the native frame clock (Get Sound
+ * Spectrum) in inline realization. */
+bool nmf_test_scenario_needs_frame_clock(const nmf_test_scenario_t *scenario);
+/* True when the behavior can be lowered as a native inline graph (no for loops,
+ * vec3, wall timers, etc.). */
+bool nmf_test_scenario_inline_lowerable(const nmf_test_scenario_t *scenario);
+
 /* What the scenario needs besides pulses, messages and pre-visit pin inputs;
  * NULL when it needs nothing else. */
 const char *nmf_test_surroundings(const nmf_test_scenario_t *scenario);

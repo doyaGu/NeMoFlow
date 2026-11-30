@@ -1,6 +1,5 @@
 #include "internal.h"
 #include "anchor_snapshot.h"
-#include "import.h"
 #include "scene_overlay.h"
 #include "../../src/build/literal.h"
 #include "../../src/build/lower.h"

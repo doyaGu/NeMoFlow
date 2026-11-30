@@ -21,7 +21,13 @@ static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t ou
         memcpy(out, in->registers[o->index], size);
         return true;
     case NMF_OPERAND_PARAMETER:
-        out[0] = nmf_world_parameter_word(in->world, o->index);
+        if (in->hooks && in->hooks->read_parameter) {
+            if (!in->hooks->read_parameter(in->hook_user, o->index, &out[0]))
+                out[0] = in->b->parameters[o->index].initial;
+        } else if (in->world)
+            out[0] = nmf_world_parameter_word(in->world, o->index);
+        else
+            out[0] = in->b->parameters[o->index].initial;
         return o->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     }
     return false;

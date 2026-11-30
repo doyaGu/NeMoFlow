@@ -5,8 +5,11 @@ get_filename_component(YYJSON_ROOT "${YYJSON_ROOT}" REALPATH)
 set(c17_headers "assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbool|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype")
 file(GLOB_RECURSE sources "${CORE_ROOT}/src/*.c" "${CORE_ROOT}/src/*.h"
                           "${CORE_ROOT}/include/*.h")
-set(adapter_header "${CORE_ROOT}/include/nmf/libnmo.h")
-list(REMOVE_ITEM sources "${adapter_header}")
+set(adapter_headers
+    "${CORE_ROOT}/include/nmf/libnmo.h"
+    "${CORE_ROOT}/include/nmf/libnmo_engine.h"
+)
+list(REMOVE_ITEM sources ${adapter_headers})
 foreach(source IN LISTS sources)
     get_filename_component(directory "${source}" DIRECTORY)
     file(STRINGS "${source}" includes REGEX "^[ \t]*#[ \t]*include[ \t]*[\"<]")
@@ -22,7 +25,8 @@ foreach(source IN LISTS sources)
             endforeach()
             string(FIND "${resolved}" "${CORE_ROOT}/src/" source_header)
             string(FIND "${resolved}" "${CORE_ROOT}/include/" public_header)
-            if(resolved STREQUAL adapter_header OR
+            list(FIND adapter_headers "${resolved}" is_adapter_header)
+            if(NOT is_adapter_header EQUAL -1 OR
                (NOT source_header EQUAL 0 AND NOT public_header EQUAL 0 AND
                 NOT resolved STREQUAL "${YYJSON_ROOT}/yyjson.h" AND
                 NOT resolved STREQUAL "${YYJSON_ROOT}/yyjson.c"))

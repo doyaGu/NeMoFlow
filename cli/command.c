@@ -1,9 +1,4 @@
 #include "command.h"
-#include "document/nmo_document_load.h"
-#include "io/nmo_artifact_fs.h"
-#include "io/nmo_txn.h"
-#include "object/nmo_object_repository.h"
-#include "document/nmo_document.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -205,20 +200,6 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
     nmf_report_release(r);
     return NMF_CLI_OK;
 }
-static nmo_status_t write_source(const char *path, const char *source, size_t size)
-{
-    nmo_txn_desc_t desc = {.path = path, .durability = NMO_TXN_FSYNC};
-    nmo_txn_handle_t *tx = nmo_txn_open(&desc);
-    if (!tx)
-        return NMO_ERR_CANT_WRITE_FILE;
-    nmo_status_t status = nmo_txn_write(tx, source, size);
-    if (status == NMO_OK)
-        status = nmo_txn_commit(tx);
-    if (status != NMO_OK)
-        (void)nmo_txn_rollback(tx);
-    nmo_txn_close(tx);
-    return status;
-}
 int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
 {
     const char *input = request->input, *base = request->base, *output = request->output;
@@ -241,63 +222,40 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
     case NMF_CLI_APPLY:
         status = nmf_libnmo_apply_patch(ctx, input, base, output, &options, &report);
         return nmf_result(status, &report, request->json, options.dry_run, action);
-    case NMF_CLI_DECOMPILE:
-        if (output && (!strcmp(output, input) || nmo_platform_same_file(output, input))) {
-            fprintf(stderr, "Error: decompile output must not overwrite base\n");
+    case NMF_CLI_COMPARE:
+        status = nmf_libnmo_compare_files(ctx, input, base, options.libraries, &report);
+        return nmf_result(status, &report, request->json, options.dry_run, action);
+    case NMF_CLI_DECOMPILE: {
+        nmf_decompile_options_t decompile = {
+            .libraries = options.libraries,
+            .imports = request->imports,
+            .import_count = request->import_count,
+            .inline_raw = request->inline_raw,
+        };
+        char *source = NULL;
+        size_t source_size = 0;
+        status = nmf_libnmo_decompile_path(ctx, input, output, &decompile,
+                                           output ? NULL : &source,
+                                           output ? NULL : &source_size, &report);
+        if (status == NMO_ERR_INVALID_ARGUMENT && report.detail &&
+            !strcmp(report.detail, "decompile output must not overwrite base")) {
+            fprintf(stderr, "Error: %s\n", report.detail);
+            nmf_report_release(&report);
             return NMF_CLI_USAGE;
         }
-        break;
-    case NMF_CLI_COMPARE:
-        break;
-    }
-
-    nmo_document_t *document = NULL, *other = NULL;
-    nmf_libnmo_snapshot_t *before = NULL, *after = NULL;
-    char *source = NULL;
-    size_t source_size = 0;
-    status = nmf_libnmo_verify_artifacts(ctx, input, options.libraries, &report);
-    if (status == NMO_OK) {
-        nmf_report_release(&report);
-        status = nmo_document_load_file(ctx, input, NULL, NULL, &document);
-    }
-    if (status == NMO_OK && action == NMF_CLI_COMPARE) {
-        status = nmf_libnmo_snapshot_capture(document, &before);
-        if (status == NMO_OK)
-            status = nmf_libnmo_verify_artifacts(ctx, base, options.libraries, &report);
-        if (status == NMO_OK) {
-            nmf_report_release(&report);
-            status = nmo_document_load_file(ctx, base, NULL, NULL, &other);
-        }
-        if (status == NMO_OK)
-            status = nmf_libnmo_snapshot_capture(other, &after);
-        if (status == NMO_OK)
-            status = nmf_libnmo_snapshot_compare(before, after, &report);
-    } else if (status == NMO_OK) {
-        if (output && !request->inline_raw) {
-            status = nmf_libnmo_decompile_file(document, input, output, options.libraries,
-                                               request->imports, request->import_count, &report);
-        } else {
-            char sha[65];
-            status = nmf_file_sha256(input, sha);
-            if (status == NMO_OK)
-                status = nmf_libnmo_decompile(document, sha, options.libraries, request->imports,
-                                              request->import_count, &source, &source_size, &report);
-            if (status == NMO_OK && output) {
-                status = write_source(output, source, source_size);
-                report.artifact_written = status == NMO_OK;
-            } else if (status == NMO_OK && fwrite(source, 1, source_size, stdout) != source_size) {
-                status = NMO_ERR_CANT_WRITE_FILE;
+        if (status == NMO_OK && !output) {
+            bool ok = fwrite(source, 1, source_size, stdout) == source_size;
+            nmf_free(source);
+            if (ok) {
+                nmf_report_release(&report);
+                return NMF_CLI_OK;
             }
+            status = NMO_ERR_CANT_WRITE_FILE;
+        } else {
+            nmf_free(source);
         }
+        return nmf_result(status, &report, request->json, options.dry_run, action);
     }
-    nmf_free(source);
-    nmf_libnmo_snapshot_destroy(before);
-    nmf_libnmo_snapshot_destroy(after);
-    nmo_document_release(other);
-    nmo_document_release(document);
-    if (status == NMO_OK && action == NMF_CLI_DECOMPILE && !output) {
-        nmf_report_release(&report);
-        return NMF_CLI_OK;
     }
-    return nmf_result(status, &report, request->json, options.dry_run, action);
+    return NMF_CLI_USAGE;
 }

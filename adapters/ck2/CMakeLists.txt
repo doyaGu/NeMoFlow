@@ -1,6 +1,6 @@
-add_library(nmf_ck2 STATIC catalog.cpp objects.cpp builder.cpp)
+add_library(nmf_ck2 STATIC catalog.cpp objects.cpp builder.cpp runtime.cpp)
 add_library(nmf::ck2 ALIAS nmf_ck2)
 target_include_directories(nmf_ck2 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(nmf_ck2 PUBLIC nmf::core PRIVATE CK2)
+target_link_libraries(nmf_ck2 PUBLIC nmf::core nmf::runtime PRIVATE CK2)
 target_compile_features(nmf_ck2 PRIVATE cxx_std_17)
 set_target_properties(nmf_ck2 PROPERTIES POSITION_INDEPENDENT_CODE ON)

@@ -49,5 +49,9 @@ bool nmf_block_identity_read(const char *text, nmf_guid_t *guid, uint32_t *versi
 const nmf_block_t *nmf_blocks_resolve(const nmf_blocks_t *, size_t scope, nmf_ast_type_name_t type);
 /* The block a declaration declares. */
 const nmf_block_t *nmf_blocks_find(const nmf_blocks_t *, const nmf_ast_root_t *root);
+/* Whether a block is a defined identity block whose body is a pure behavior
+ * (no child nodes, graphs, connections, operations, or data outputs/targets),
+ * eligible for registered realization via nmf::runtime (§3.10.6). */
+bool nmf_block_is_pure_behavior(const nmf_block_t *block);
 
 #endif

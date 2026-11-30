@@ -109,10 +109,7 @@ if(UNIX)
     target_link_libraries(nmf_core PUBLIC m)
 endif()
 
-add_library(nmf_workflow STATIC
-    src/app/file_workflow.c
-    src/artifacts/publication.c
-    src/artifacts/manifest.c
+add_library(nmf_regions STATIC
     src/decompile/pulse.c
     src/regions/anchors.c
     src/regions/control.c
@@ -128,11 +125,43 @@ add_library(nmf_workflow STATIC
     src/verification/managed.c
     src/verification/snapshot.c
 )
+add_library(nmf::regions ALIAS nmf_regions)
+target_link_libraries(nmf_regions PUBLIC nmf::core)
+target_compile_features(nmf_regions PRIVATE c_std_17)
+set_target_properties(nmf_regions PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+    EXPORT_NAME regions
+)
+
+add_library(nmf_files STATIC
+    src/app/file_workflow.c
+    src/artifacts/publication.c
+    src/artifacts/manifest.c
+    src/files/fs.c
+    src/files/artifact.c
+    src/files/patch.c
+    src/files/import.c
+    src/files/raw_source.c
+)
+add_library(nmf::files ALIAS nmf_files)
+target_link_libraries(nmf_files PUBLIC nmf::regions)
+target_include_directories(nmf_files PRIVATE "${NMF_YYJSON_DIR}/src")
+target_compile_features(nmf_files PRIVATE c_std_17)
+set_target_properties(nmf_files PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    POSITION_INDEPENDENT_CODE ON
+    EXPORT_NAME files
+)
+
+add_library(nmf_workflow INTERFACE)
 add_library(nmf::workflow ALIAS nmf_workflow)
-target_link_libraries(nmf_workflow PUBLIC nmf::core)
-target_include_directories(nmf_workflow PRIVATE "${NMF_YYJSON_DIR}/src")
-target_compile_features(nmf_workflow PRIVATE c_std_17)
-set_target_properties(nmf_workflow PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME workflow)
+target_link_libraries(nmf_workflow INTERFACE nmf::files)
+set_target_properties(nmf_workflow PROPERTIES EXPORT_NAME workflow)
 
 # What turns declarations into objects of a host, through the host interface.
 add_library(nmf_build STATIC
@@ -155,6 +184,15 @@ add_library(nmf::build ALIAS nmf_build)
 target_link_libraries(nmf_build PUBLIC nmf::core)
 target_compile_features(nmf_build PRIVATE c_std_17)
 set_target_properties(nmf_build PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME build)
+
+# Host-agnostic runtime for registered defined identity blocks (step form).
+add_library(nmf_runtime STATIC
+    src/runtime/runtime.c
+)
+add_library(nmf::runtime ALIAS nmf_runtime)
+target_link_libraries(nmf_runtime PUBLIC nmf::core)
+target_compile_features(nmf_runtime PRIVATE c_std_17)
+set_target_properties(nmf_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME runtime)
 
 if(NMF_WITH_LIBNMO)
     # A project that builds libnmo itself has its targets already.
@@ -183,12 +221,14 @@ endif()
 if(NOT NMF_INSTALL)
     return()
 endif()
-install(TARGETS nmf_core nmf_build nmf_workflow EXPORT NeMoFlowTargets
+install(TARGETS nmf_core nmf_build nmf_runtime nmf_regions nmf_files nmf_workflow
+    EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
-              include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/workflow.h
-              include/nmf/library.h include/nmf/export.h include/nmf/region.h include/nmf/schedule.h
+              include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/runtime.h
+              include/nmf/workflow.h include/nmf/files.h include/nmf/library.h include/nmf/export.h
+              include/nmf/region.h include/nmf/schedule.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(DIRECTORY library/ DESTINATION "${NMF_LIBRARY_INSTALL_DIR}" FILES_MATCHING PATTERN "*.nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")

@@ -83,11 +83,19 @@ nmo_status_t nmf_libnmo_format(const char *source, size_t size, char **out, size
     return nmf_core_status(report, status, &diagnostic);
 }
 
-nmo_status_t nmf_source_elaborate(nmo_context_t *ctx, const nmf_sources_t *sources,
-                                   nmf_ast_t **out, nmf_report_t *report)
+nmo_status_t nmf_source_elaborate_ex(nmo_context_t *ctx, const nmf_sources_t *sources,
+                                      nmf_realization_t realization, nmf_ast_t **out,
+                                      nmf_report_t *report)
 {
     const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_build_expand(&catalog, sources, out, report ? &diagnostic : NULL);
+    nmf_status_t status =
+        nmf_build_expand_ex(&catalog, sources, realization, out, report ? &diagnostic : NULL);
     return nmf_core_status(report, status, &diagnostic);
+}
+
+nmo_status_t nmf_source_elaborate(nmo_context_t *ctx, const nmf_sources_t *sources,
+                                   nmf_ast_t **out, nmf_report_t *report)
+{
+    return nmf_source_elaborate_ex(ctx, sources, NMF_REALIZE_INLINE, out, report);
 }

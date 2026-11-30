@@ -1,0 +1,130 @@
+#ifndef NMF_RUNTIME_H
+#define NMF_RUNTIME_H
+
+#include "block.h"
+#include "steps.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Execution layer for registered defined identity blocks (nmf::runtime,
+ * §3.10.6 / §3.10.8). Pure C17 and host-agnostic: compiles eligible defined
+ * identity blocks whose bodies are pure behaviors into checked step form and
+ * executes each instance per access inside a host's building block function. */
+
+typedef struct nmf_runtime_library nmf_runtime_library_t;
+typedef struct nmf_runtime_block nmf_runtime_block_t;
+typedef struct nmf_runtime_instance nmf_runtime_instance_t;
+
+/* A slot of a registered block prototype, ready to declare on any host. */
+typedef struct nmf_runtime_slot {
+    const char *name;
+    /* Written type name ("int", "bool", "time", "str", ...); NULL for pulses. */
+    const char *type;
+    /* Parameter type GUID for built-in words and declared extern types; zero
+     * when the slot names a host type by name alone or is a pulse. */
+    nmf_guid_t type_guid;
+    /* Default formatted in the original Virtools catalog text convention
+     * ("5", "TRUE", "0m 0s 150ms", unquoted strings, "1,2,3"); NULL for none. */
+    const char *default_text;
+    bool setting; /* NMF_SLOT_LOCAL: a setting rather than a local. */
+} nmf_runtime_slot_t;
+
+/* One scalar parameter the block's behavior handlers read during execution. */
+typedef struct nmf_runtime_parameter {
+    const char *name;
+    nmf_slot_kind_t lane; /* NMF_SLOT_IN or NMF_SLOT_LOCAL (includes settings). */
+    size_t slot_index;    /* Index within that lane on the host block instance. */
+    nmf_type_t type;      /* NMF_TYPE_INT, NMF_TYPE_BOOL or NMF_TYPE_TIME. */
+    int32_t default_word; /* Fallback scalar word when the host has no value. */
+} nmf_runtime_parameter_t;
+
+/* Host callbacks supplied for one access of an instance. Any callback may be
+ * NULL when unused by the block or caller. */
+typedef struct nmf_runtime_env {
+    void *user;
+    /* Read the current 32-bit scalar word (int32, bool 0/1, or binary32
+     * milliseconds bits for time) for `parameter`. Return false to fall back
+     * to `parameter->default_word`. */
+    bool (*read_parameter)(void *user, const nmf_runtime_parameter_t *parameter,
+                           int32_t *out_word);
+    /* Activate output pulse `output_index` on the host block instance. */
+    void (*emit_output)(void *user, unsigned output_index);
+    /* Sample a monotonic wall clock in nanoseconds (used by wall timers). */
+    bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
+} nmf_runtime_env_t;
+
+typedef struct nmf_runtime_visit_result {
+    bool fault;
+    unsigned pulses; /* Number of output pulse emissions during the access. */
+    bool pending;    /* Active with at least one timer, frame handler, or edge. */
+    size_t waiting;  /* Active scopes currently awaiting at least one message. */
+} nmf_runtime_visit_result_t;
+
+/* Compile every eligible pure-behavior defined identity block declared across
+ * `sources` (entry and imported files/libraries) into a runtime library.
+ * Structural identity blocks (bodies containing nodes/graphs/connections) and
+ * blocks without identity are skipped; behavior-checking errors inside pure
+ * behavior identity blocks fail compilation with a diagnostic. */
+nmf_status_t nmf_runtime_compile(const nmf_source_t *sources, size_t count,
+                                 const nmf_libraries_t *libraries,
+                                 nmf_runtime_library_t **out, nmf_diagnostic_t *diagnostic);
+
+size_t nmf_runtime_library_count(const nmf_runtime_library_t *library);
+const nmf_runtime_block_t *nmf_runtime_library_block(const nmf_runtime_library_t *library,
+                                                     size_t index);
+const nmf_runtime_block_t *nmf_runtime_library_find(const nmf_runtime_library_t *library,
+                                                    nmf_guid_t guid);
+void nmf_runtime_library_destroy(nmf_runtime_library_t *library);
+
+/* Prototype metadata and runtime tables of one compiled block. */
+void nmf_runtime_block_describe(const nmf_runtime_block_t *block, nmf_block_info_t *out);
+bool nmf_runtime_block_slot(const nmf_runtime_block_t *block, nmf_slot_kind_t kind, size_t index,
+                            nmf_runtime_slot_t *out);
+size_t nmf_runtime_block_parameter_count(const nmf_runtime_block_t *block);
+bool nmf_runtime_block_parameter(const nmf_runtime_block_t *block, size_t index,
+                                 nmf_runtime_parameter_t *out);
+size_t nmf_runtime_block_message_count(const nmf_runtime_block_t *block);
+const char *nmf_runtime_block_message(const nmf_runtime_block_t *block, size_t index);
+/* Number of scopes (module scope 0 plus each declared state). */
+size_t nmf_runtime_block_scope_count(const nmf_runtime_block_t *block);
+const nmf_behavior_t *nmf_runtime_block_behavior(const nmf_runtime_block_t *block);
+const nmf_steps_t *nmf_runtime_block_steps(const nmf_runtime_block_t *block);
+
+/* Per-instance runtime state. The owning nmf_runtime_library_t must outlive
+ * every instance created from its blocks. */
+nmf_status_t nmf_runtime_instance_create(const nmf_runtime_block_t *block,
+                                         nmf_runtime_instance_t **out);
+void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance);
+void nmf_runtime_instance_destroy(nmf_runtime_instance_t *instance);
+
+/* Deliver one arrival of subscribed message `message_index` (in exact host
+ * send order) before the next visit. */
+void nmf_runtime_deliver_message(nmf_runtime_instance_t *instance, size_t message_index);
+/* True when at least one active scope is waiting for `message_index`. */
+bool nmf_runtime_awaits_message(const nmf_runtime_instance_t *instance, size_t message_index);
+/* True when scope `scope` (0 = module, 1..state_count = states) awaits `message_index`. */
+bool nmf_runtime_scope_awaits_message(const nmf_runtime_instance_t *instance, size_t scope,
+                                      size_t message_index);
+
+/* Execute one access of `instance` for the active input pulse bitmask `pulses`,
+ * host frame number `frame`, and frame duration `delta_ms` in milliseconds. */
+nmf_status_t nmf_runtime_visit(nmf_runtime_instance_t *instance, uint32_t pulses, uint64_t frame,
+                               double delta_ms, const nmf_runtime_env_t *env,
+                               nmf_runtime_visit_result_t *result);
+
+/* Inspection helpers (mirrors nmf_interpreter_* queries). */
+bool nmf_runtime_active(const nmf_runtime_instance_t *instance);
+bool nmf_runtime_pending(const nmf_runtime_instance_t *instance);
+size_t nmf_runtime_waiting(const nmf_runtime_instance_t *instance);
+const int32_t *nmf_runtime_register(const nmf_runtime_instance_t *instance, const char *name);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

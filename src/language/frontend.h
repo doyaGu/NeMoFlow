@@ -67,6 +67,12 @@ typedef struct nmf_frontend_catalog {
     bool (*type_guid)(void *, const char *, nmf_guid_t *);
     bool (*declared_type)(void *, const nmf_extern_type_t *, const char **why);
     bool (*declared_operation)(void *, const struct nmf_extern_operation *, const char **why);
+    /* Whether a defined identity block should be realized as a registered host
+     * prototype (USEFUNCTION) instead of expanded inline as a graph (§3.10.6). */
+    bool (*realize_registered)(void *, const nmf_block_t *);
+    /* True when a native prototype returned by `find` has `guid` (so a defined
+     * identity block does not clash with its own registered prototype inline). */
+    bool (*prototype_has_guid)(void *, const void *, nmf_guid_t);
 } nmf_frontend_catalog_t;
 
 /* Read the standard declaration from the libraries into its unit, once. */
@@ -84,6 +90,12 @@ nmf_status_t nmf_core_parse_entry(nmf_sources_t *, nmf_source_t, const nmf_libra
 struct nmf_blocks;
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, const nmf_sources_t *,
                          struct nmf_blocks *blocks, nmf_diagnostics_t *);
+/* Elaborate every pure-behavior defined identity block declared in `sources`
+ * (entry or imported, top-level or in-place). The returned AST owns the arena
+ * backing `blocks` and `bodies` (parallel arrays: `bodies[i]` is the elaborated
+ * body of `&blocks->items[i]` when `nmf_block_is_pure_behavior` holds, else empty). */
+nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *, struct nmf_blocks *blocks,
+                                nmf_ast_items_t **bodies, nmf_diagnostics_t *);
 /* The entry tree and its canonical slash-separated path are supplied by the
  * caller. The reader fills a buffer owned and released by the import walker;
  * a library imported by name is read from `libraries`. */

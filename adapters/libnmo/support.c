@@ -1,8 +1,6 @@
 #include "internal.h"
 #include "core/nmo_arena.h"
 #include "core/nmo_error.h"
-#include "io/nmo_io_file.h"
-#include "io/nmo_txn.h"
 #include "object/nmo_object_system.h"
 #include "object/nmo_context.h"
 #include "object/nmo_serialize_context.h"
@@ -221,54 +219,6 @@ nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...)
     nmo_last_error_setf((nmo_error_code_t)code, NMO_SEVERITY_ERROR, __FILE__, __LINE__, "%s",
                         message);
     return code;
-}
-nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit)
-{
-    nmo_io_interface_t *io = nmo_file_io_open(path, NMO_IO_READ);
-    if (!io)
-        return NMO_ERR_CANT_READ_FILE;
-    char block[16384];
-    nmo_status_t status = NMO_OK;
-    for (;;) {
-        size_t n = 0;
-        status = nmo_io_read(io, block, sizeof(block), &n);
-        if (b->size > limit || n > limit - b->size) {
-            status = NMO_ERR_VALIDATION_FAILED;
-            break;
-        }
-        if (n)
-            nmf_append(b, block, n);
-        if (b->failed) {
-            status = NMO_ERR_NOMEM;
-            break;
-        }
-        if (status == NMO_ERR_EOF)
-            status = NMO_OK;
-        if (status != NMO_OK || n == 0)
-            break;
-    }
-    nmo_io_close(io);
-    if (status == NMO_OK && !b->data)
-        nmf_append(b, "", 0);
-    return status;
-}
-nmo_status_t nmf_read(const char *path, nmf_buffer_t *b)
-{
-    return nmf_read_limited(path, b, SIZE_MAX);
-}
-nmo_status_t nmf_write(const char *path, const void *p, size_t n)
-{
-    nmo_txn_desc_t desc = {.path = path, .durability = NMO_TXN_FSYNC};
-    nmo_txn_handle_t *tx = nmo_txn_open(&desc);
-    if (!tx)
-        return NMO_ERR_CANT_WRITE_FILE;
-    nmo_status_t s = nmo_txn_write(tx, p, n);
-    if (s == NMO_OK)
-        s = nmo_txn_commit(tx);
-    if (s != NMO_OK)
-        (void)nmo_txn_rollback(tx);
-    nmo_txn_close(tx);
-    return s;
 }
 uint32_t nmf_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id)
 {

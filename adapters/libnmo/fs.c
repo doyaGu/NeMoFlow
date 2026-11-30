@@ -1,0 +1,313 @@
+/* libnmo implementation of nmf_fs_t backed by nmo_artifact_fs, nmo_io_file,
+ * and nmo_txn. All portable file-layer logic lives in nmf::files. */
+#include "fs.h"
+#include "../../src/files/artifact.h"
+#include "../../src/files/raw_source.h"
+#include "io/nmo_artifact_fs.h"
+#include "io/nmo_io_file.h"
+#include "io/nmo_txn.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static bool fs_durable_groups_supported(void *user)
+{
+    (void)user;
+    return nmo_platform_durable_groups_supported();
+}
+
+static int fs_path_kind(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_path_kind(path);
+}
+
+static char *fs_canonical_path(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_canonical_path(path);
+}
+
+static bool fs_same_file(void *user, const char *a, const char *b)
+{
+    (void)user;
+    return nmo_platform_same_file(a, b);
+}
+
+static int fs_make_directory(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_make_directory(path);
+}
+
+static int fs_remove_file(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_remove(path);
+}
+
+static int fs_remove_directory(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_remove_directory(path);
+}
+
+static char *fs_make_temp_directory(void *user, const char *prefix)
+{
+    (void)user;
+    return nmo_platform_make_temporary_directory(prefix);
+}
+
+static int fs_replace(void *user, const char *from, const char *to, bool write_through)
+{
+    (void)user;
+    return nmo_platform_replace(from, to, write_through);
+}
+
+static int fs_sync_directory(void *user, const char *path)
+{
+    (void)user;
+    return nmo_platform_sync_directory(path);
+}
+
+static nmf_status_t fs_read_file(void *user, const char *path, size_t limit, char **out_data,
+                                 size_t *out_size)
+{
+    (void)user;
+    nmo_io_interface_t *io = nmo_file_io_open(path, NMO_IO_READ);
+    if (!io)
+        return NMF_SOURCE_UNAVAILABLE;
+    nmf_buffer_t b = {0};
+    char block[16384];
+    nmf_status_t status = NMF_OK;
+    for (;;) {
+        size_t n = 0;
+        nmo_status_t io_status = nmo_io_read(io, block, sizeof(block), &n);
+        if (b.size > limit || n > limit - b.size) {
+            status = NMF_INVALID_SOURCE;
+            break;
+        }
+        if (n)
+            nmf_append(&b, block, n);
+        if (b.failed) {
+            status = NMF_OUT_OF_MEMORY;
+            break;
+        }
+        if (io_status == NMO_ERR_EOF)
+            io_status = NMO_OK;
+        if (io_status != NMO_OK) {
+            status = NMF_SOURCE_UNAVAILABLE;
+            break;
+        }
+        if (n == 0)
+            break;
+    }
+    nmo_io_close(io);
+    if (status == NMF_OK && !b.data) {
+        nmf_append(&b, "", 0);
+        if (b.failed)
+            status = NMF_OUT_OF_MEMORY;
+    }
+    if (status != NMF_OK) {
+        free(b.data);
+        return status;
+    }
+    *out_data = b.data;
+    *out_size = b.size;
+    return NMF_OK;
+}
+
+static nmf_status_t fs_write_file(void *user, const char *path, const void *data, size_t size)
+{
+    (void)user;
+    nmo_txn_desc_t desc = {.path = path, .durability = NMO_TXN_FSYNC};
+    nmo_txn_handle_t *tx = nmo_txn_open(&desc);
+    if (!tx)
+        return NMF_HOST_FAILED;
+    nmo_status_t s = nmo_txn_write(tx, data, size);
+    if (s == NMO_OK)
+        s = nmo_txn_commit(tx);
+    if (s != NMO_OK)
+        (void)nmo_txn_rollback(tx);
+    nmo_txn_close(tx);
+    if (s == NMO_OK)
+        return NMF_OK;
+    return s == NMO_ERR_NOMEM ? NMF_OUT_OF_MEMORY : NMF_HOST_FAILED;
+}
+
+static int fs_file_create_new(void *user, const char *path, const char *like, nmf_fs_file_t **out)
+{
+    (void)user;
+    nmo_platform_file_t *file = NULL;
+    int rc = nmo_platform_file_create_new(path, like, &file);
+    *out = (nmf_fs_file_t *)file;
+    return rc;
+}
+
+static int fs_file_write(void *user, nmf_fs_file_t *file, const void *data, size_t size)
+{
+    (void)user;
+    return nmo_platform_file_write((nmo_platform_file_t *)file, data, size);
+}
+
+static int fs_file_sync(void *user, nmf_fs_file_t *file, bool data_only)
+{
+    (void)user;
+    return nmo_platform_file_sync((nmo_platform_file_t *)file, data_only);
+}
+
+static int fs_file_close(void *user, nmf_fs_file_t *file)
+{
+    (void)user;
+    return nmo_platform_file_close((nmo_platform_file_t *)file);
+}
+
+static int fs_lock_file(void *user, const char *path, nmf_fs_lock_t **out)
+{
+    (void)user;
+    nmo_platform_lock_t *lock = NULL;
+    int rc = nmo_platform_lock_file(path, &lock);
+    *out = (nmf_fs_lock_t *)lock;
+    return rc;
+}
+
+static void fs_unlock_file(void *user, nmf_fs_lock_t *lock)
+{
+    (void)user;
+    nmo_platform_unlock_file((nmo_platform_lock_t *)lock);
+}
+
+static unsigned long fs_process_id(void *user)
+{
+    (void)user;
+    return nmo_platform_process_id();
+}
+
+static uint64_t fs_ticks(void *user)
+{
+    (void)user;
+    return nmo_platform_ticks();
+}
+
+static const nmf_fs_t libnmo_fs = {
+    .size = sizeof(nmf_fs_t),
+    .user = NULL,
+    .durable_groups_supported = fs_durable_groups_supported,
+    .path_kind = fs_path_kind,
+    .canonical_path = fs_canonical_path,
+    .same_file = fs_same_file,
+    .make_directory = fs_make_directory,
+    .remove_file = fs_remove_file,
+    .remove_directory = fs_remove_directory,
+    .make_temp_directory = fs_make_temp_directory,
+    .replace = fs_replace,
+    .sync_directory = fs_sync_directory,
+    .read_file = fs_read_file,
+    .write_file = fs_write_file,
+    .file_create_new = fs_file_create_new,
+    .file_write = fs_file_write,
+    .file_sync = fs_file_sync,
+    .file_close = fs_file_close,
+    .lock_file = fs_lock_file,
+    .unlock_file = fs_unlock_file,
+    .process_id = fs_process_id,
+    .ticks = fs_ticks,
+};
+
+const nmf_fs_t *nmf_libnmo_fs(void)
+{
+    return &libnmo_fs;
+}
+
+nmf_status_t nmf_libnmo_hook_thunk(const char *checkpoint, void *user)
+{
+    nmf_libnmo_hook_bridge_t *bridge = user;
+    if (!bridge || !bridge->hook)
+        return NMF_OK;
+    nmo_status_t status = bridge->hook(checkpoint, bridge->user);
+    if (status != NMO_OK) {
+        bridge->status = status;
+        return NMF_HOST_FAILED;
+    }
+    return NMF_OK;
+}
+
+void nmf_libnmo_apply_publish_result(nmf_report_t *report,
+                                     const nmf_file_publish_result_t *result)
+{
+    if (!report || !result)
+        return;
+    report->artifact_committed = result->committed;
+    report->committed_export_pending = result->export_pending;
+    report->artifact_written = result->artifact_written;
+    if (result->generation[0])
+        memcpy(report->generation, result->generation, 65);
+}
+
+nmo_status_t nmf_libnmo_file_status(nmf_report_t *report, nmf_status_t status,
+                                    nmf_diagnostic_t *diagnostic,
+                                    const nmf_libnmo_hook_bridge_t *hook)
+{
+    if (status != NMF_OK && hook && hook->status != NMO_OK)
+        return nmf_report_core_error(report, hook->status, diagnostic);
+    return nmf_core_status(report, status, diagnostic);
+}
+
+nmo_status_t nmf_file_sha256(const char *path, char out[65])
+{
+    return nmf_core_status(NULL, nmf_fs_sha256(&libnmo_fs, path, out), NULL);
+}
+
+bool nmf_commit_present(const char *path)
+{
+    return nmf_file_commit_present(&libnmo_fs, path);
+}
+
+bool nmf_sidecar_present(const char *path)
+{
+    return nmf_file_sidecar_present(&libnmo_fs, path);
+}
+
+nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit)
+{
+    return nmf_core_status(NULL, nmf_file_read_buffer(&libnmo_fs, path, limit, b), NULL);
+}
+
+nmo_status_t nmf_read(const char *path, nmf_buffer_t *b)
+{
+    return nmf_read_limited(path, b, SIZE_MAX);
+}
+
+nmo_status_t nmf_write(const char *path, const void *data, size_t size)
+{
+    nmf_status_t status = nmf_fs_write(&libnmo_fs, path, data, size);
+    if (status == NMF_OK)
+        return NMO_OK;
+    return status == NMF_OUT_OF_MEMORY ? NMO_ERR_NOMEM : NMO_ERR_CANT_WRITE_FILE;
+}
+
+nmo_status_t nmf_read_source(const char *path, const char *output, nmf_buffer_t *b,
+                             nmf_report_t *report)
+{
+    nmf_diagnostic_t diagnostic = {0};
+    nmf_status_t status =
+        nmf_file_read_source_buffer(&libnmo_fs, path, output, b, report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
+}
+
+nmo_status_t nmf_write_source(const char *path, const char *base, const char *text, size_t size,
+                              const nmf_buffer_t *raw, nmf_report_t *report)
+{
+    nmf_diagnostic_t diagnostic = {0};
+    nmf_status_t status = nmf_file_write_source_buffer(&libnmo_fs, path, base, text, size, raw,
+                                                       report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
+}
+
+nmo_status_t nmf_source_sha256(const char *path, char digest[65], nmf_report_t *report)
+{
+    nmf_diagnostic_t diagnostic = {0};
+    nmf_status_t status =
+        nmf_file_source_sha256(&libnmo_fs, path, digest, report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
+}

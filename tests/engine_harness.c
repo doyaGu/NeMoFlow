@@ -12,6 +12,7 @@
 typedef struct scenario_storage {
     behavior_set_t set;
     char *text;
+    nmf_ast_items_t declarations;
 } scenario_storage_t;
 
 double nmf_test_native_time_limit_ms(void)
@@ -96,7 +97,7 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
  * from the elaborated tree, and a harness script that holds one instance of
  * it, with the pins the scenario gives linked. NULL when memory runs out. */
 static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, const char *script_text,
-                     const nmf_ast_t *written)
+                     const nmf_ast_t *written, const nmf_guid_t *identity_guid, uint32_t version)
 {
     nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
                                  .name.text = {"FlowUnit", strlen("FlowUnit")},
@@ -123,7 +124,20 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     if (printed != NMF_OK)
         return NULL;
     nmf_buffer_t out = {0};
-    nmf_append(&out, unit, unit_size);
+    if (identity_guid) {
+        const char *block_kw = strstr(unit, "block FlowUnit");
+        if (!block_kw) {
+            free(unit);
+            return NULL;
+        }
+        size_t prefix = (size_t)(block_kw - unit);
+        nmf_append(&out, unit, prefix);
+        nmf_printf(&out, "@[guid: guid\"%08X-%08X\", version: %u]\n",
+                   (unsigned)identity_guid->d1, (unsigned)identity_guid->d2, (unsigned)version);
+        nmf_append(&out, block_kw, unit_size - prefix);
+    } else {
+        nmf_append(&out, unit, unit_size);
+    }
     free(unit);
     /* The drivers share a graph of their own, so every pulse of a frame has
      * left it before the unit runs: the pulses of one visit reach the unit in
@@ -284,7 +298,7 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
     char *wrapped = NULL;
     if (!b || b->input_count > 32 || b->output_count > 32 ||
         !(wrapped = harness(declarations, b, written ? script : NULL,
-                            storage->set.sources.units[0].tree)) ||
+                            storage->set.sources.units[0].tree, NULL, 0)) ||
         (!written && !(script = invented(b, stem, seed ? seed : "", invented_frames)))) {
         if (error) {
             nmf_buffer_t msg = {0};
@@ -317,8 +331,82 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
     out->timed = false;
     for (size_t i = 0; i < b->timer_count; i++)
         out->timed |= b->timers[i].clock == NMF_CLOCK_ACTIVITY;
+    storage->declarations = declarations;
     out->opaque = storage;
     return true;
+}
+
+char *nmf_test_scenario_wrap_identity(const nmf_test_scenario_t *scenario, nmf_guid_t guid,
+                                      uint32_t version)
+{
+    if (!scenario || !scenario->behavior || !scenario->opaque)
+        return NULL;
+    const nmf_behavior_t *b = scenario->behavior;
+    if (scenario->beside || b->column_count || b->entity_count || b->instance_count)
+        return NULL;
+    for (size_t i = 0; i < b->reaction_count; i++) {
+        const nmf_reaction_t *r = &b->reactions[i];
+        if (r->trigger == NMF_TRIGGER_MESSAGE && (r->target.size || r->entity >= 0))
+            return NULL;
+    }
+    const scenario_storage_t *storage = scenario->opaque;
+    nmf_ast_items_t src = storage->declarations;
+    nmf_ast_item_t **filtered = calloc(src.count ? src.count : 1, sizeof(*filtered));
+    if (!filtered)
+        return NULL;
+    size_t count = 0;
+    for (size_t i = 0; i < src.count; i++) {
+        nmf_ast_item_t *v = src.data[i];
+        if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.lane == NMF_PORT_LOCAL &&
+            nmf_text_is(v->as.port.name.text, "$flow.block"))
+            continue;
+        switch (v->kind) {
+        case NMF_ITEM_PORT:
+            if (!v->as.port.pulse &&
+                (v->as.port.lane == NMF_PORT_OUT || v->as.port.lane == NMF_PORT_TARGET)) {
+                free(filtered);
+                return NULL;
+            }
+            break;
+        case NMF_ITEM_REG:
+        case NMF_ITEM_CONST:
+        case NMF_ITEM_LIFECYCLE:
+        case NMF_ITEM_HANDLER:
+        case NMF_ITEM_FSM:
+        case NMF_ITEM_DECLARATION:
+        case NMF_ITEM_ORDER:
+        case NMF_ITEM_TIMER:
+            break;
+        default:
+            free(filtered);
+            return NULL;
+        }
+        filtered[count++] = v;
+    }
+    nmf_ast_items_t clean = {.data = filtered, .count = count};
+    char *wrapped = harness(clean, b, scenario->written ? scenario->script : NULL,
+                            storage->set.sources.units[0].tree, &guid, version);
+    free(filtered);
+    return wrapped;
+}
+
+bool nmf_test_scenario_needs_frame_clock(const nmf_test_scenario_t *scenario)
+{
+    if (!scenario || !scenario->behavior)
+        return false;
+    nmf_native_needs_t needs = {0};
+    if (nmf_native_assess(scenario->behavior, &needs) == NMF_OK && needs.frame)
+        return true;
+    const nmf_behavior_t *b = scenario->behavior;
+    return b->uses.frame_handler || b->uses.edges || b->timer_count > 0;
+}
+
+bool nmf_test_scenario_inline_lowerable(const nmf_test_scenario_t *scenario)
+{
+    if (!scenario || !scenario->behavior)
+        return false;
+    nmf_native_needs_t needs = {0};
+    return nmf_native_assess(scenario->behavior, &needs) == NMF_OK && needs.supported;
 }
 
 void nmf_test_scenario_close(nmf_test_scenario_t *scenario)

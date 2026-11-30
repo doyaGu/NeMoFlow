@@ -1,9 +1,10 @@
 /* Multi-region requests and append-only ownership ledgers. Deletion is the
  * inverse structural replacement: restore the original edge and route. */
 #include "region_ledger.h"
+#include "fs.h"
 #include "expand.h"
-#include "import.h"
-#include "patch.h"
+#include "../../src/files/import.h"
+#include "../../src/files/patch.h"
 #include "../../src/build/lower.h"
 #include "../../src/build/ports.h"
 #include "storage.h"
@@ -70,7 +71,7 @@ static nmo_status_t add_request(requests_t *q, const char *key, char *source, bo
     v->remove = remove;
     return NMO_OK;
 }
-static nmo_status_t patch_requests(const nmf_patch_t *patch, requests_t *q, nmf_report_t *r)
+static nmo_status_t patch_requests(const nmf_file_patch_t *patch, requests_t *q, nmf_report_t *r)
 {
     size_t i, n;
     yyjson_val *op;
@@ -373,7 +374,7 @@ static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation
     yyjson_mut_val *m = yyjson_mut_obj(d), *regions = yyjson_mut_arr(d);
     yyjson_mut_doc_set_root(d, m);
     char rules[65], profile[65];
-    nmf_protocol_hashes(c->protocol >= 3 ? c->protocol : 2, rules, profile);
+    nmf_file_protocol_hashes(c->protocol >= 3 ? c->protocol : 2, rules, profile);
     unsigned protocol = c->protocol >= 3 ? c->protocol : 2;
     bool ok = yyjson_mut_obj_add_uint(d, m, "schema", protocol) &&
               yyjson_mut_obj_add_str(d, m, "kind", nmf_region_kind(protocol)) &&
@@ -446,7 +447,7 @@ static nmo_status_t open_origin(nmo_context_t *ctx, const char *path, nmo_docume
 {
     return nmo_document_load_file(ctx, path, NULL, NULL, doc);
 }
-static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_ledger_t *c,
+static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, nmf_ledger_t *c,
                                  nmf_report_t *r)
 {
     yyjson_val *map = yyjson_doc_get_root(g->map);
@@ -532,7 +533,7 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_group_t *g, nmf_l
         if (!actual)
             status = NMO_ERR_NOMEM;
         else {
-            nmf_strip_legacy_metadata(actual);
+            nmf_file_strip_legacy_metadata(actual);
             if (!yyjson_mut_equals(actual, yyjson_mut_doc_get_root(expected)))
                 status = fail(r, "ledger, tombstone or role map disagrees with the original preimage");
         }
@@ -576,7 +577,7 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     if (c->count)
         r->region = c->items[0].plan.region;
 }
-nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_group_t *g,
+nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_file_group_t *g,
                                  const nmf_libraries_t *libraries, nmf_report_t *r)
 {
     nmf_ledger_t c = {.libraries = libraries};
@@ -688,7 +689,7 @@ static nmo_status_t merge(nmo_document_t *w, const char *origin_sha, nmf_ledger_
     }
     return status;
 }
-static bool map2(const nmf_group_t *g)
+static bool map2(const nmf_file_group_t *g)
 {
     if (!g->present)
         return false;
@@ -697,10 +698,11 @@ static bool map2(const nmf_group_t *g)
 }
 bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const char *output_path)
 {
-    nmf_group_t base = {0}, out = {0};
+    const nmf_fs_t *fs = nmf_libnmo_fs();
+    nmf_file_group_t base = {0}, out = {0};
     bool yes = false;
-    if (nmf_group_open(base_path, false, &base, NULL) != NMO_OK ||
-        nmf_group_open(output_path, false, &out, NULL) != NMO_OK)
+    if (nmf_file_group_open(fs, base_path, false, &base, NULL) != NMF_OK ||
+        nmf_file_group_open(fs, output_path, false, &out, NULL) != NMF_OK)
         yes = true;
     if (map2(&base) || map2(&out))
         yes = true;
@@ -746,27 +748,29 @@ bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const c
     }
     nmf_ast_destroy(ast);
     free(source.data);
-    nmf_group_dispose(&base);
-    nmf_group_dispose(&out);
+    nmf_file_group_dispose(&base);
+    nmf_file_group_dispose(&out);
     return yes;
 }
-static nmo_status_t map_path(const char *arg, const char *expected, nmf_report_t *r)
+static nmo_status_t map_path(const nmf_fs_t *fs, const char *arg, const char *expected,
+                             nmf_report_t *r)
 {
     if (!arg)
         return NMO_OK;
-    char *p = nmo_platform_canonical_path(arg);
+    char *p = fs->canonical_path(fs->user, arg);
     bool match = eq(p, expected);
     free(p);
     return match ? NMO_OK
                  : nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                              "E_FLOW_CAPABILITY: only default .flow-map.json paths are enabled");
+                             "E_FLOW_CAPABILITY: only default .flow-map.json paths are enabled");
 }
 nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
-                                  const char *base_path, const char *output_path,
-                                  const nmf_compile_options_t *options,
-                                  nmf_report_t *report, nmf_artifact_hook_t hook, void *user,
-                                  const nmf_patch_t *patch)
+                                const char *base_path, const char *output_path,
+                                const nmf_compile_options_t *options, nmf_report_t *report,
+                                nmf_artifact_hook_t hook, void *user,
+                                const nmf_file_patch_t *patch)
 {
+    const nmf_fs_t *fs = nmf_libnmo_fs();
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
     nmf_report_release(report);
@@ -774,13 +778,17 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     bool dry = options && options->dry_run;
     if (!ctx || !source_path || !base_path || !output_path)
         return NMO_ERR_INVALID_ARGUMENT;
-    if (!nmo_platform_durable_groups_supported())
+    if (!fs->durable_groups_supported(fs->user))
         return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: managed catalog requires POSIX durability");
+                         "E_FLOW_CAPABILITY: managed catalog requires POSIX durability");
     NMO_RETURN_IF_ERROR(nmf_require_isolated_context(ctx, report));
-    nmf_group_t input = {0}, out = {0};
-    nmf_group_locks_t locks = {0};
-    nmf_stage_t stage = {0};
+    nmf_file_group_t input = {0}, out = {0};
+    nmf_file_locks_t locks = {0};
+    nmf_group_stage_t stage = {0};
+    nmf_libnmo_hook_bridge_t hook_bridge = {.hook = hook, .user = user};
+    nmf_file_hook_fn file_hook = hook ? nmf_libnmo_hook_thunk : NULL;
+    void *hook_user = hook ? &hook_bridge : NULL;
+    nmf_diagnostic_t diag = {0};
     const nmf_libraries_t *libraries = options ? options->libraries : NULL;
     nmf_ledger_t catalog = {.libraries = libraries};
     requests_t request = {0};
@@ -788,24 +796,28 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     nmf_sources_t sources = {0};
     nmo_document_t *doc = NULL;
     char old_state[65], new_state[65], origin_sha[65], base_sha[65];
-    nmo_status_t status = nmf_group_open(base_path, true, &input, r);
+    nmo_status_t status =
+        nmf_core_status(r, nmf_file_group_open(fs, base_path, true, &input, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = nmf_group_open(output_path, true, &out, r);
+    status = nmf_core_status(r, nmf_file_group_open(fs, output_path, true, &out, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = nmf_group_request_patch(&out, options ? options->emit_patch_path : NULL, r);
+    status = nmf_core_status(
+        r,
+        nmf_file_group_request_patch(fs, &out, options ? options->emit_patch_path : NULL, &diag),
+        &diag);
     if (status == NMO_OK)
-        status = nmf_patch_check_base(patch, &input, r);
+        status = nmf_core_status(r, nmf_file_patch_check_base(patch, &input, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = nmf_group_paths(source_path, &input, &out, r);
+    status = nmf_core_status(r, nmf_file_group_paths(fs, source_path, &input, &out, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = map_path(options ? options->map_input_path : NULL, input.map_export, r);
+    status = map_path(fs, options ? options->map_input_path : NULL, input.map_export, r);
     if (status != NMO_OK)
         goto done;
-    status = map_path(options ? options->map_output_path : NULL, out.map_export, r);
+    status = map_path(fs, options ? options->map_output_path : NULL, out.map_export, r);
     if (status != NMO_OK)
         goto done;
     if (!input.present && (input.exports[1][0] || (options && options->map_input_path))) {
@@ -844,10 +856,13 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     } else {
         status = nmf_read_source(source_path, output_path, &source, r);
         if (status == NMO_OK)
-            status = nmf_sources_open(&sources, source_path, &source, &input, &out, libraries, r);
+            status = nmf_core_status(
+                r,
+                nmf_file_sources_open(fs, &sources, source_path, &source, &input, &out, libraries,
+                                      &diag),
+                &diag);
         if (status == NMO_OK)
-            status = read_requests(doc, &sources, origin_sha, base_sha, &request,
-                                   r);
+            status = read_requests(doc, &sources, origin_sha, base_sha, &request, r);
     }
     if (status != NMO_OK)
         goto done;
@@ -908,8 +923,10 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     yyjson_mut_doc_free(planned);
     bool reuse = input.present && !strcmp(old_state, new_state);
     unsigned protocol = catalog.protocol >= 3 ? catalog.protocol : 2;
-    status = nmf_patch_check_target(patch, protocol, new_state,
-                                     reuse ? input.hashes[NMF_GRAPH] : NULL, r);
+    status = nmf_core_status(
+        r, nmf_file_patch_check_target(patch, protocol, new_state,
+                                       reuse ? input.hashes[NMF_GRAPH] : NULL, &diag),
+        &diag);
     if (status != NMO_OK)
         goto done;
     if (!reuse)
@@ -988,27 +1005,32 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     }
     if (dry) {
         if (patch)
-            status = nmf_patch_recheck(patch, source_path, r);
+            status =
+                nmf_core_status(r, nmf_file_patch_recheck(fs, patch, source_path, &diag), &diag);
         else if (nmf_sources_has_file_imports(&sources))
-            status = nmf_sources_recheck(&sources, source_path, r);
+            status = nmf_core_status(r, nmf_file_sources_recheck(fs, &sources, source_path, &diag),
+                                     &diag);
         if (input.present)
             memcpy(r->generation, input.generation, 65);
         goto done;
     }
-    status = nmf_group_lock(&input, &out, &locks, r);
+    status = nmf_core_status(r, nmf_file_group_lock(fs, &input, &out, &locks, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = nmf_group_recheck(&input, r);
+    status = nmf_core_status(r, nmf_file_group_recheck(fs, &input, &diag), &diag);
     if (status == NMO_OK)
-        status = nmf_group_recheck(&out, r);
+        status = nmf_core_status(r, nmf_file_group_recheck(fs, &out, &diag), &diag);
     if (status != NMO_OK)
         goto done;
-    status = nmf_artifact_point(hook, user, "locks.acquired");
+    status = nmf_libnmo_file_status(r, nmf_file_point(file_hook, hook_user, "locks.acquired"),
+                                    NULL, &hook_bridge);
     if (status != NMO_OK)
         goto done;
     char latest[65];
-    status = patch ? nmf_patch_recheck(patch, source_path, r)
-                   : nmf_sources_recheck(&sources, source_path, r);
+    status = patch ? nmf_core_status(r, nmf_file_patch_recheck(fs, patch, source_path, &diag),
+                                     &diag)
+                   : nmf_core_status(r, nmf_file_sources_recheck(fs, &sources, source_path, &diag),
+                                     &diag);
     if (status != NMO_OK)
         goto done;
     if (reuse && eq(input.logical, out.logical) && !out.patch_requested &&
@@ -1017,7 +1039,9 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         memcpy(r->generation, input.generation, 65);
         goto done;
     }
-    status = nmf_stage_begin(&out, &stage, hook, user, r);
+    status = nmf_libnmo_file_status(
+        r, nmf_group_stage_begin(fs, &out, &stage, file_hook, hook_user, &diag), &diag,
+        &hook_bridge);
     if (status != NMO_OK)
         goto done;
     stage.protocol = protocol;
@@ -1029,24 +1053,28 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         status = fail(r, "original preimage changed");
         goto done;
     }
-    status = nmf_stage_write(&stage, 2, origin.data, origin.size);
+    status = nmf_libnmo_file_status(r, nmf_group_stage_write(&stage, 2, origin.data, origin.size),
+                                    NULL, &hook_bridge);
     if (status != NMO_OK)
         goto done;
     if (reuse) {
         nmf_buffer_t bytes = {0};
         status = nmf_read(input.paths[0], &bytes);
         if (status == NMO_OK)
-            status = nmf_stage_write(&stage, 0, bytes.data, bytes.size);
+            status = nmf_libnmo_file_status(
+                r, nmf_group_stage_write(&stage, 0, bytes.data, bytes.size), NULL, &hook_bridge);
         free(bytes.data);
     } else {
-        status = nmf_artifact_point(hook, user, "graph.before_write");
+        status = nmf_libnmo_file_status(
+            r, nmf_file_point(file_hook, hook_user, "graph.before_write"), NULL, &hook_bridge);
         if (status == NMO_OK)
             status = nmf_ledger_produce(
                 ctx, stage.paths[2], input.present ? input.paths[0] : input.logical, &catalog,
                 stage.paths[0], false, options && options->require_schedule_preserved, r, NULL);
     }
     if (status == NMO_OK)
-        status = nmf_artifact_point(hook, user, "graph.ready");
+        status = nmf_libnmo_file_status(r, nmf_file_point(file_hook, hook_user, "graph.ready"),
+                                        NULL, &hook_bridge);
     if (status != NMO_OK)
         goto done;
     status = nmf_file_sha256(stage.paths[0], stage.expected_hashes[0]);
@@ -1059,7 +1087,9 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         status = NMO_ERR_NOMEM;
         goto done;
     }
-    status = nmf_patch_check_target(patch, protocol, new_state, stage.expected_hashes[0], r);
+    status = nmf_core_status(
+        r, nmf_file_patch_check_target(patch, protocol, new_state, stage.expected_hashes[0], &diag),
+        &diag);
     if (status != NMO_OK) {
         yyjson_mut_doc_free(map);
         goto done;
@@ -1072,11 +1102,12 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         goto done;
     }
     nmf_sha256(json, size, stage.expected_hashes[1]);
-    status = nmf_stage_write(&stage, 1, json, size);
+    status = nmf_libnmo_file_status(r, nmf_group_stage_write(&stage, 1, json, size), NULL,
+                                    &hook_bridge);
     free(json);
     if (status != NMO_OK)
         goto done;
-    nmf_group_t prepared = {0};
+    nmf_file_group_t prepared = {0};
     memcpy(prepared.generation, stage.generation, 65);
     for (size_t i = 0; i < 3 && status == NMO_OK; ++i) {
         prepared.paths[i] = stage.paths[i];
@@ -1084,11 +1115,16 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         if (status == NMO_OK && !eq(prepared.hashes[i], stage.expected_hashes[i]))
             status = fail(r, "prepared catalog artifacts changed");
     }
-    prepared.map = status == NMO_OK ? nmf_strict_json(stage.paths[1], r) : NULL;
+    if (status == NMO_OK) {
+        prepared.map = nmf_file_strict_json(fs, stage.paths[1], &diag);
+        if (!prepared.map)
+            status = nmf_core_status(r, NMF_HOST_FAILED, &diag);
+        else
+            nmf_diagnostic_release(&diag);
+    }
     nmf_report_t verification = {0};
     if (status == NMO_OK)
-        status = prepared.map ? nmf_ledger_validate(ctx, &prepared, libraries, &verification)
-                              : NMO_ERR_INVALID_STATE;
+        status = nmf_ledger_validate(ctx, &prepared, libraries, &verification);
     yyjson_doc_free(prepared.map);
     if (status != NMO_OK)
         nmf_report_forward(r, &verification);
@@ -1097,17 +1133,28 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         goto done;
     if (out.patch_requested) {
         yyjson_mut_doc *operations = request_operations(&request);
-        status = operations ? nmf_patch_stage(&stage, &input, operations, new_state,
-                                               options->require_schedule_preserved, r)
-                            : NMO_ERR_NOMEM;
+        status = operations
+                     ? nmf_libnmo_file_status(
+                           r,
+                           nmf_file_patch_stage(&stage, &input, operations, new_state,
+                                                options->require_schedule_preserved, &diag),
+                           &diag, &hook_bridge)
+                     : NMO_ERR_NOMEM;
         yyjson_mut_doc_free(operations);
         if (status != NMO_OK)
             goto done;
     }
-    status = patch ? nmf_patch_recheck(patch, source_path, r)
-                   : nmf_sources_recheck(&sources, source_path, r);
-    if (status == NMO_OK)
-        status = nmf_group_publish(&input, &out, &stage, base_sha, new_state, r);
+    status = patch ? nmf_core_status(r, nmf_file_patch_recheck(fs, patch, source_path, &diag),
+                                     &diag)
+                   : nmf_core_status(r, nmf_file_sources_recheck(fs, &sources, source_path, &diag),
+                                     &diag);
+    if (status == NMO_OK) {
+        nmf_file_publish_result_t published = {0};
+        nmf_status_t pub_status = nmf_file_group_publish(fs, &input, &out, &stage, base_sha,
+                                                         new_state, &published, &diag);
+        nmf_libnmo_apply_publish_result(r, &published);
+        status = nmf_libnmo_file_status(r, pub_status, &diag, &hook_bridge);
+    }
 done:
     r->managed = r->multi_region = true;
     if (status != NMO_OK && !nmf_report_has_diagnostic(r))
@@ -1116,10 +1163,10 @@ done:
     nmo_document_release(doc);
     nmf_ledger_dispose(&catalog);
     requests_dispose(&request);
-    nmf_group_dispose(&input);
-    nmf_group_dispose(&out);
-    nmf_stage_dispose(&stage);
-    nmf_group_unlock(&locks);
+    nmf_file_group_dispose(&input);
+    nmf_file_group_dispose(&out);
+    nmf_group_stage_dispose(&stage);
+    nmf_file_group_unlock(&locks);
     nmf_sources_dispose(&sources);
     free(source.data);
     free(origin.data);
