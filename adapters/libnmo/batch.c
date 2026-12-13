@@ -17,10 +17,6 @@ static nmo_object_t *file(const nmo_object_repository_t *r, uint32_t id)
 {
     return nmo_object_repository_find_by_file_id(r, id);
 }
-static bool eq(const char *a, const char *b)
-{
-    return a && b && !strcmp(a, b);
-}
 static nmo_status_t fail(nmf_report_t *r, const char *s)
 {
     return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_REGION: %s", s);
@@ -29,122 +25,10 @@ void nmf_ledger_dispose(nmf_ledger_t *c)
 {
     for (size_t i = 0; i < c->count; ++i) {
         free(c->items[i].source);
-        free(c->items[i].seed_source);
         nmf_structure_destroy(c->items[i].structure);
         nmf_plan_dispose(&c->items[i].plan);
     }
     memset(c, 0, sizeof(*c));
-}
-static nmo_status_t legacy_ids(const nmo_object_repository_t *repo, const nmf_plan_t *p,
-                               uint32_t out[10])
-{
-    size_t count = nmo_object_repository_get_count(repo);
-    uint32_t max = 0;
-    for (size_t i = 0; i < count; ++i) {
-        nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
-        if (o->id > max)
-            max = o->id;
-    }
-    if (max > UINT32_MAX - 11)
-        return NMO_ERR_NOT_SUPPORTED;
-    nmo_object_t dummy[10] = {0};
-    for (size_t i = 0; i < 10; ++i)
-        dummy[i].id = max + 1 + (uint32_t)i;
-    nmo_object_t **objects = calloc(count + 9, sizeof(*objects));
-    if (!objects)
-        return NMO_ERR_NOMEM;
-    size_t k = 0;
-    for (size_t i = 0; i < count; ++i) {
-        nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
-        objects[k++] = o->file_id == p->link_file_id ? &dummy[8] : o;
-    }
-    for (size_t i = 0; i < 10; ++i)
-        if (i != 8)
-            objects[k++] = &dummy[i];
-    nmo_save_id_remap_plan_t *map = nmo_save_id_remap_plan_create(repo, objects, count + 9);
-    nmo_status_t status = map ? NMO_OK : NMO_ERR_NOMEM;
-    for (size_t i = 0; i < 10 && status == NMO_OK; ++i)
-        status =
-            nmo_id_remap_lookup_id(nmo_save_id_remap_plan_get_table(map), dummy[i].id, &out[i]);
-    nmo_save_id_remap_plan_destroy(map);
-    free(objects);
-    return status;
-}
-nmo_status_t nmf_ledger_prepare(nmo_document_t *w, const char *sha, nmf_ledger_t *c,
-                                  nmf_report_t *r)
-{
-    if (c->protocol >= 3)
-        return nmf_structure_prepare(w, sha, c, r);
-    const nmo_object_repository_t *repo = nmo_document_get_repository(w);
-    uint32_t highest = 0;
-    for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
-        uint32_t id = nmo_object_repository_get_by_index(repo, i)->file_id;
-        if (id > highest)
-            highest = id;
-    }
-    for (size_t i = 0; i < c->count; ++i) {
-        nmf_region_item_t *item = &c->items[i];
-        nmf_plan_dispose(&item->plan);
-        nmf_ast_t *ast = NULL;
-        NMO_RETURN_IF_ERROR(nmf_region_parse(item->source, &ast, r));
-        char *canonical = NULL;
-        size_t canonical_size = 0;
-        nmo_status_t status = nmf_source_print(ast, &canonical, &canonical_size);
-        if (status == NMO_OK && strcmp(canonical, item->source))
-            status = fail(r, "region declaration is not canonical");
-        free(canonical);
-        nmf_report_t one = {0};
-        if (status == NMO_OK)
-            status = nmf_plan_structure(w, sha, ast, &item->plan, &one, false);
-        const char *overlay = ast->root_count ? ast->roots[0]->name.text.data : NULL;
-        if (status == NMO_OK && item->plan.kind == NMF_BRIDGE && overlay) {
-            char actual[65];
-            if (!nmf_region_key(nmf_plan_script_file_id(&item->plan), overlay, item->plan.graph_name, actual))
-                status = NMO_ERR_NOMEM;
-            else if (item->key[0] && strcmp(item->key, actual))
-                status = fail(r, "region key disagrees with its declaration");
-            else
-                memcpy(item->key, actual, sizeof(item->key));
-        } else if (status == NMO_OK)
-            status = fail(r, "catalog declarations must be bridge units");
-        nmf_ast_destroy(ast);
-        if (status != NMO_OK)
-            nmf_report_forward(r, &one);
-        nmf_report_release(&one);
-        if (status != NMO_OK)
-            return status;
-        uint32_t allocated[10] = {0};
-        if (item->legacy) {
-            if (i)
-                return fail(r, "legacy allocation can only seed the first ledger entry");
-            NMO_RETURN_IF_ERROR(legacy_ids(repo, &item->plan, allocated));
-            for (size_t j = 0; j < 10; ++j)
-                if (allocated[j] > highest)
-                    highest = allocated[j];
-        } else if (!nmf_region_bridge_ids(&highest, item->plan.link_file_id, allocated))
-            return fail(r, "persistent role identity space exhausted");
-        if (item->ids[0] && memcmp(item->ids, allocated, sizeof(allocated)))
-            return fail(r, "role identities disagree with the append-only birth ledger");
-        memcpy(item->ids, allocated, sizeof(allocated));
-        memcpy(item->plan.region.created_file_ids, item->ids, sizeof(item->ids));
-        item->plan.region.identities_planned = true;
-        for (size_t j = 0; j < i; ++j) {
-            nmf_region_item_t *other = &c->items[j];
-            if (!strcmp(other->key, item->key))
-                return fail(r, "duplicate region key");
-            if (item->active && other->active) {
-                if (item->plan.root_file_id == other->plan.root_file_id &&
-                    (eq(item->plan.graph_name, other->plan.graph_name) ||
-                     item->plan.link_file_id == other->plan.link_file_id))
-                    return fail(r, "overlapping active regions or duplicate graph name");
-                for (size_t a = 0; a < 10; ++a)
-                    for (size_t b = 0; b < 10; ++b)
-                        if (item->ids[a] == other->ids[b])
-                            return fail(r, "overlapping active role identities");
-            }
-        }
-    }
-    return NMO_OK;
 }
 static bool active_consumes(const nmf_ledger_t *c, uint32_t id, size_t *index)
 {
@@ -246,26 +130,15 @@ static int plan_save(void *user)
             s->changed[s->changed_count++] = file(repo, p->root_file_id)->id;
             if (p->layout_file_id)
                 s->changed[s->changed_count++] = file(repo, p->layout_file_id)->id;
-            if (item->structure) {
-                nmf_structure_t *net = item->structure;
-                for (size_t j = 0; j < net->count && status == NMO_OK; ++j)
-                    if (net->roles[j].present) {
-                        nmf_role_t *role = &net->roles[j];
-                        if ((int)j != net->incoming)
-                            s->order[k++] = role->id;
-                        s->changed[s->changed_count++] = role->id;
-                        status = nmo_id_remap_add(fixed, role->id, role->file_id);
-                    }
-                continue;
-            }
-            for (size_t j = 0; j < 10; ++j) {
-                if (j != 8)
-                    s->order[k++] = p->created[j];
-                s->changed[s->changed_count++] = p->created[j];
-                status = nmo_id_remap_add(fixed, p->created[j], item->ids[j]);
-                if (status != NMO_OK)
-                    break;
-            }
+            nmf_structure_t *net = item->structure;
+            for (size_t j = 0; j < net->count && status == NMO_OK; ++j)
+                if (net->roles[j].present) {
+                    nmf_role_t *role = &net->roles[j];
+                    if ((int)j != net->incoming)
+                        s->order[k++] = role->id;
+                    s->changed[s->changed_count++] = role->id;
+                    status = nmo_id_remap_add(fixed, role->id, role->file_id);
+                }
         }
     for (size_t i = 0; i < s->order_count; ++i)
         objects[i] = nmo_object_repository_find_by_id(repo, s->order[i]);
@@ -280,7 +153,7 @@ static int plan_save(void *user)
     size_t count = 0;
     for (size_t i = 0; i < s->catalog->count; i++) {
         const nmf_region_item_t *item = &s->catalog->items[i];
-        if (item->active && item->structure)
+        if (item->active)
             structures[count++] = item->structure;
     }
     const nmo_id_remap_t *ids = nmo_save_id_remap_plan_get_table(candidate->remap);
@@ -366,14 +239,12 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
     batch_clear(s);
     nmo_document_t *doc = nmo_behavior_execution_document(e);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    NMO_RETURN_IF_ERROR(nmf_ledger_prepare(doc, s->sha, s->catalog, s->report));
+    NMO_RETURN_IF_ERROR(nmf_structure_prepare(doc, s->sha, s->catalog, s->report));
     batch_candidate_t candidate = {.batch = s, .document = doc,
                                    .original = nmo_object_repository_get_count(repo)};
     for (size_t i = 0; i < s->catalog->count; ++i)
         if (s->catalog->items[i].active) {
-            NMO_RETURN_IF_ERROR(s->catalog->items[i].structure
-                                    ? nmf_structure_apply(e, &s->catalog->items[i].plan, s->report)
-                                    : nmf_plan_apply(e, &s->catalog->items[i].plan, NULL));
+            NMO_RETURN_IF_ERROR(nmf_structure_apply(e, &s->catalog->items[i].plan, s->report));
             candidate.active++;
         }
     const nmf_managed_verify_port_t port = {
@@ -382,7 +253,7 @@ static nmo_status_t batch_action(nmo_behavior_execution_t *e, void *data)
         .release_snapshots = release_candidates, .schedule = audit_schedule,
     };
     const nmf_managed_verify_options_t options = {
-        .compare_exterior = s->compare_exterior, .count_delta = s->catalog->protocol >= 3,
+        .compare_exterior = s->compare_exterior, .count_delta = true,
         .strict = s->strict,
     };
     nmf_managed_verification_t result;

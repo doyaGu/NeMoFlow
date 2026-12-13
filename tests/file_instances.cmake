@@ -280,10 +280,8 @@ if(NOT closed_topology MATCHES "@\\[file_id: [1-9][0-9]*, raw_name: \"self\"\\] 
     message(FATAL_ERROR "Expected an anchored symbol for the nested block named self")
 endif()
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/closed.nms" -o "${SCRATCH}/closed.raw.nmf")
-file(READ "${SCRATCH}/closed.raw.nmf" old_body)
-file(WRITE "${SCRATCH}/closed.legacy.nmf" "import gates as gates;\n${old_body}")
 file(SHA256 "${SCRATCH}/closed.nms" closed_sha)
-foreach(form IN ITEMS back legacy)
+foreach(form IN ITEMS back raw)
     run_cli(0 "${lib}" check "${SCRATCH}/closed.${form}.nmf" "${SCRATCH}/closed.nms")
     run_cli(0 "${lib}" compile "${SCRATCH}/closed.${form}.nmf" "${SCRATCH}/closed.nms"
         -o "${SCRATCH}/closed.${form}.again.nms")
@@ -567,13 +565,8 @@ if(raw_output STREQUAL twice OR NOT legacy MATCHES "        raw parameter ${raw_
     message(FATAL_ERROR "Missing raw parameter ${raw_output} for the legacy operation's output")
 endif()
 
-# Keep accepting retained bodies that already use nodes but leave all
-# operations raw, even if the source imports their catalog.
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops.nms" --import gates
     -o "${SCRATCH}/retained-ops.raw.nmf")
-file(READ "${SCRATCH}/retained-ops.raw.nmf" raw)
-string(REPLACE "import gates as gates;" "import gates as gates;\nimport operations as operations;" raw "${raw}")
-file(WRITE "${SCRATCH}/retained-ops.raw.nmf" "${raw}")
 foreach(form IN ITEMS retained-ops.back retained-ops-legacy.back retained-ops.raw)
     string(REGEX REPLACE "[.][^.]+$" "" base "${form}")
     run_cli(0 "${lib}" check "${SCRATCH}/${form}.nmf" "${SCRATCH}/${base}.nms")

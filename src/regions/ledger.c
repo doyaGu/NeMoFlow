@@ -56,26 +56,15 @@ bool nmf_region_choose(const nmf_region_record_t *records, size_t count, size_t 
     return true;
 }
 
-bool nmf_region_bridge_ids(uint32_t *highest, uint32_t consumed, uint32_t out[10])
-{
-    if (*highest > UINT32_MAX - 10)
-        return false;
-    for (size_t i = 0; i < 10; ++i)
-        out[i] = i == 8 ? consumed : ++*highest;
-    return true;
-}
-
 bool nmf_region_role_pool(nmf_role_pool_t *pool, uint64_t highest, size_t regions, size_t stride,
                             size_t records)
 {
-    /* Reserve nine bridge IDs per region, then whole banks of role IDs. */
-    if (!regions || !stride || highest >= UINT32_MAX || regions > (UINT32_MAX - highest) / 9)
+    if (!regions || !stride || highest >= UINT32_MAX)
         return false;
-    const uint64_t first = highest + (uint64_t)regions * 9;
     const size_t banks = records / stride + (records % stride != 0);
-    if (first >= UINT32_MAX || banks > (UINT32_MAX - 1 - first) / regions / stride)
+    if (banks > (UINT32_MAX - 1 - highest) / regions / stride)
         return false;
-    *pool = (nmf_role_pool_t){first, regions, stride};
+    *pool = (nmf_role_pool_t){highest, regions, stride};
     return true;
 }
 

@@ -53,7 +53,6 @@ typedef struct nmf_entity_storage {
 
 typedef struct nmf_native {
     nmf_graph_t graph;
-    bool legacy_delta;
     const nmf_behavior_t *b;
     const nmf_steps_t *steps; /* Folded. */
     const nmf_bound_column_t *columns; /* Saved identity and ordinal per declared column. */

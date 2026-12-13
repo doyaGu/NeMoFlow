@@ -4,7 +4,6 @@
 #include "../language/ast.h"
 #include "../language/lexer.h"
 
-#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +40,10 @@ nmf_status_t nmf_file_write_source_buffer(const nmf_fs_t *fs, const char *path,
     if (!raw || !raw->size)
         return nmf_fs_write(fs, path, text, size);
 
+    if (!raw->data || raw->size <= sizeof(NMF_RAW_MAP_HEADER) - 1 ||
+        memcmp(raw->data, NMF_RAW_MAP_HEADER, sizeof(NMF_RAW_MAP_HEADER) - 1))
+        return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
+                              "E_FLOW_RAW_SIDECAR: expected a raw token map");
     char digest[65];
     nmf_sha256(raw->data, raw->size, digest);
     char *companion = raw_path(path, digest);
@@ -72,40 +75,6 @@ nmf_status_t nmf_file_source_write(const nmf_fs_t *fs, const char *path, const c
     nmf_buffer_t raw = {.data = (char *)raw_text, .size = raw_size};
     return nmf_file_write_source_buffer(fs, path, base_path, text, size, raw_size ? &raw : NULL,
                                         diagnostic);
-}
-
-static nmf_status_t reassemble_markers(const char *line, const char *end, const nmf_buffer_t *raw,
-                                       nmf_buffer_t *text)
-{
-    static const char marker[] = NMF_RAW_REFERENCE;
-    size_t offset = 0;
-    while (line < end) {
-        const char *newline = memchr(line, '\n', (size_t)(end - line));
-        const char *next = newline ? newline + 1 : end;
-        const char *content = line;
-        while (content < next && (*content == ' ' || *content == '\t'))
-            ++content;
-        if ((size_t)(next - content) >= sizeof(marker) - 1 &&
-            !memcmp(content, marker, sizeof(marker) - 1)) {
-            const char *number = content + sizeof(marker) - 1;
-            char *tail;
-            errno = 0;
-            unsigned long long size = strtoull(number, &tail, 10);
-            const char *line_end =
-                newline && newline > number && newline[-1] == '\r' ? newline - 1 : newline;
-            if (number == tail || *number < '0' || *number > '9' || tail != line_end ||
-                errno == ERANGE || !size || size > raw->size - offset)
-                return NMF_HOST_FAILED;
-            nmf_append(text, raw->data + offset, (size_t)size);
-            offset += (size_t)size;
-        } else {
-            nmf_append(text, line, (size_t)(next - line));
-        }
-        line = next;
-    }
-    if (text->failed)
-        return NMF_OUT_OF_MEMORY;
-    return offset == raw->size ? NMF_OK : NMF_HOST_FAILED;
 }
 
 static bool range_number(const char **cursor, const char *end, char separator, size_t *out)
@@ -220,7 +189,7 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
             status = reassemble_map(start, (size_t)(end - start), raw.data + sizeof(map) - 1,
                                     raw.data + raw.size, &joined);
         else
-            status = reassemble_markers(start, end, &raw, &joined);
+            status = NMF_HOST_FAILED;
         if (status == NMF_HOST_FAILED)
             nmf_core_error(diagnostic, status, "E_FLOW_RAW_SIDECAR: invalid byte ranges for %s",
                            companion);

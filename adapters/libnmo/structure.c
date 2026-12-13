@@ -9,7 +9,7 @@
 #include "../../src/synthesis/array.h"
 #include "../../src/synthesis/entity.h"
 #include "storage.h"
-#include "../../src/artifacts/manifest.h"
+#include "../../src/build/lower.h"
 #include "behavior/nmo_script_model.h"
 #include "type/nmo_object_guids.h"
 #include "type/nmo_param_guids.h"
@@ -84,34 +84,11 @@ static void attach(nmf_structure_t *s, nmo_context_t *ctx, const nmf_libraries_t
 }
 size_t nmf_structure_count(const nmf_region_item_t *v)
 {
-    if (!v->structure)
-        return 10;
     size_t n = 0;
     for (size_t i = 0; i < v->structure->count; ++i)
         n += v->structure->roles[i].present;
     return n;
 }
-nmo_status_t nmf_structure_upgrade(nmf_ledger_t *c, nmf_report_t *r)
-{
-    if (c->protocol >= 3)
-        return NMO_OK;
-    for (size_t i = 0; i < c->count; ++i) {
-        c->items[i].seed_source = strdup(c->items[i].source);
-        if (!c->items[i].seed_source)
-            return NMO_ERR_NOMEM;
-    }
-    c->protocol = 3;
-    (void)r;
-    return NMO_OK;
-}
-
-static size_t region_role_limit(unsigned protocol)
-{
-    /* Native lowering can use several ID banks for one behavior. Older structural
-     * ledgers retain their single bank per region. */
-    return protocol >= NMF_NATIVE_RTL_LEDGER ? NMF_STRUCT_TOTAL_LIMIT : NMF_ROLE_STRIDE;
-}
-
 static bool behavior_kind(nmf_role_kind_t k)
 {
     return k <= NMF_ROLE_NOP || k == NMF_ROLE_NATIVE;
@@ -156,7 +133,7 @@ static bool members(const nmf_structure_t *s, int parent, unsigned kinds, role_m
 /* What a region or a script of this level may grow to. */
 static void limit(nmf_structure_t *s)
 {
-    s->limits.roles = region_role_limit(s->protocol);
+    s->limits.roles = NMF_STRUCT_TOTAL_LIMIT;
     s->limits.wires = NMF_STRUCT_TOTAL_LIMIT;
     s->limits.storage = 16u * 1024u * 1024u;
 }
@@ -240,14 +217,6 @@ static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *ori
     return declared == NMO_OK ? record_resource_effects(s, r) : declared;
 }
 /* Build from the text of a region. */
-static nmo_status_t build_source(nmf_structure_t *s, const char *source, nmf_report_t *r)
-{
-    nmf_ast_t *tree = NULL;
-    NMO_RETURN_IF_ERROR(nmf_region_parse(source, &tree, r));
-    nmo_status_t status = build(s, NULL, tree, r);
-    nmf_ast_destroy(tree);
-    return status;
-}
 /* A synthetic ONE-Nop body reuses the established anchor/reference gate only.
  * The actual instantiated topology has its own independent role oracle. */
 static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
@@ -421,13 +390,7 @@ static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *
         nmf_ast_destroy(ast);
         return printed == NMO_OK ? fail(r, "noncanonical structural region declaration") : printed;
     }
-    if (!v->structure) {
-        v->structure = nmf_structure_create();
-        if (!v->structure) {
-            nmf_ast_destroy(ast);
-            return NMO_ERR_NOMEM;
-        }
-    }
+    v->native_level = nmf_ast_has_behavior(ast) ? nmf_native_rtl_demand(ast).protocol : 0;
     attach(v->structure, nmo_document_get_context(w), libraries);
     nmf_libnmo_structure(v->structure)->resource_effect_count = 0;
     nmo_status_t status = build(
@@ -475,37 +438,6 @@ static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *
     nmf_ast_destroy(ast);
     return status;
 }
-static nmo_status_t seed_roles(nmo_context_t *ctx, nmf_region_item_t *item,
-                               const nmf_libraries_t *libraries, nmf_report_t *r)
-{
-    nmf_structure_t *expected = nmf_structure_create();
-    if (!expected)
-        return NMO_ERR_NOMEM;
-    attach(expected, ctx, libraries);
-    nmo_status_t status = build_source(expected, item->seed_source, r);
-    if (status == NMO_OK && expected->count != 10)
-        status = fail(r, "v2 seed does not describe ten bridge roles");
-    if (status == NMO_OK && !item->structure) {
-        item->structure = expected;
-        expected = NULL;
-    }
-    if (status == NMO_OK) {
-        nmf_structure_t *s = item->structure;
-        if (s->count < 10)
-            status = fail(r, "incomplete legacy role seed");
-        for (size_t i = 0; i < 10 && status == NMO_OK; ++i) {
-            if (expected && (!eq(s->roles[i].key, expected->roles[i].key) ||
-                             s->roles[i].kind != expected->roles[i].kind))
-                status = fail(r, "legacy role path differs from its original seed");
-            if (s->roles[i].file_id && s->roles[i].file_id != item->ids[i])
-                status = fail(r, "legacy role ID differs from its original allocation");
-            s->roles[i].file_id = item->ids[i];
-        }
-        s->seeded = true;
-    }
-    nmf_structure_destroy(expected);
-    return status;
-}
 nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledger_t *c,
                                     nmf_report_t *r)
 {
@@ -516,61 +448,10 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
         if (id > highest)
             highest = id;
     }
-    nmf_ledger_t *seeds = calloc(1, sizeof(*seeds));
-    if (!seeds)
-        return NMO_ERR_NOMEM;
-    seeds->libraries = c->libraries;
-    bool ended = false;
     nmo_status_t status = NMO_OK;
-    for (size_t i = 0; i < c->count; ++i) {
-        nmf_region_item_t *v = &c->items[i];
-        if (!v->seed_source) {
-            ended = true;
-            continue;
-        }
-        if (ended) {
-            status = fail(r, "legacy seeds must form the original ledger prefix");
-            break;
-        }
-        nmf_region_item_t *s = &seeds->items[seeds->count++];
-        s->source = v->seed_source;
-        s->legacy = v->legacy;
-        memcpy(s->ids, v->ids, sizeof(s->ids));
-    }
-    if (status == NMO_OK)
-        status = nmf_ledger_prepare(w, sha, seeds, r);
-    for (size_t i = 0; i < seeds->count && status == NMO_OK; ++i) {
-        nmf_region_item_t *v = &c->items[i];
-        memcpy(v->ids, seeds->items[i].ids, sizeof(v->ids));
-        for (size_t j = 0; j < 10; ++j)
-            if (v->ids[j] > highest)
-                highest = v->ids[j];
-        status = seed_roles(nmo_document_get_context(w), v,
-                            c->libraries, r);
-    }
     size_t total = 0, storage_total = 0;
     for (size_t i = 0; i < c->count && status == NMO_OK; ++i) {
         nmf_region_item_t *v = &c->items[i];
-        if (c->protocol == 3) {
-            nmf_ast_t *source = NULL;
-            status = nmf_region_parse(v->source, &source, r);
-            if (status != NMO_OK)
-                break;
-            bool native = nmf_source_uses_native(source);
-            nmf_ast_destroy(source);
-            if (native) {
-                status = fail(r, "v3 profile does not authorize native parameter structure");
-                break;
-            }
-            if (v->structure)
-                for (size_t j = 0; j < v->structure->count; j++)
-                    if (v->structure->roles[j].kind > NMF_ROLE_LINK) {
-                        status = fail(r, "v3 profile does not authorize native role kinds");
-                        break;
-                    }
-            if (status != NMO_OK)
-                break;
-        }
         if (!v->structure) {
             v->structure = nmf_structure_create();
             if (!v->structure) {
@@ -578,7 +459,7 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
                 break;
             }
         }
-        v->structure->protocol = c->protocol;
+        v->structure->protocol = NMF_NATIVE_DELTA_LEDGER;
         nmf_libnmo_structure_t *bound = nmf_libnmo_structure(v->structure);
         if (!bound->value_arena)
             bound->value_arena = nmo_arena_create(NULL, 4096);
@@ -595,11 +476,6 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
             status = fail(r, "catalog storage exceeds 64 MiB");
             break;
         }
-        if (v->seed_source &&
-            !eq(v->plan.region.before_sha256, seeds->items[i].plan.region.before_sha256)) {
-            status = fail(r, "instantiated region retargeted its legacy consumed anchor");
-            break;
-        }
         nmf_structure_t *s = v->structure;
         total += s->count;
         if (total > NMF_STRUCT_TOTAL_LIMIT) {
@@ -613,16 +489,14 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
         }
         for (size_t j = 0; j < s->count && status == NMO_OK; ++j) {
             nmf_role_t *p = &s->roles[j];
-            uint32_t expected = v->seed_source && j < 10 ? v->ids[j]
-                                : eq(p->key, "link.incoming")
-                                    ? v->plan.link_file_id
-                                    : nmf_region_role_id(&pool, i, j);
+            uint32_t expected = eq(p->key, "link.incoming") ? v->plan.link_file_id
+                                                            : nmf_region_role_id(&pool, i, j);
             if (p->file_id && p->file_id != expected)
                 status = fail(r, "role ID disagrees with its reserved region birth slot");
             p->file_id = expected;
         }
-        if (status == NMO_OK && v->dag_layout && v->plan.routed_layout)
-            status = nmf_layout_remember_positions(s, false);
+        if (status == NMO_OK && v->plan.routed_layout)
+            status = nmf_layout_remember_positions(s);
         if (status != NMO_OK)
             break;
         memset(v->plan.region.created_file_ids, 0, sizeof(v->plan.region.created_file_ids));
@@ -656,10 +530,6 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
                                 status = fail(r, "overlapping live role identities");
         }
     }
-    for (size_t i = 0; i < seeds->count; ++i)
-        seeds->items[i].source = NULL;
-    nmf_ledger_dispose(seeds);
-    free(seeds);
     return status;
 }
 static const char *kinds[] = {"graph", "nop",     "input",           "output",
@@ -689,11 +559,11 @@ yyjson_mut_val *nmf_structure_roles_write(yyjson_mut_doc *doc, const nmf_region_
     }
     return roles;
 }
-nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, unsigned protocol,
+nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v,
                                        nmf_report_t *r)
 {
-    if (protocol < 3 || !yyjson_is_arr(value) || !yyjson_arr_size(value) ||
-        yyjson_arr_size(value) > region_role_limit(protocol))
+    if (!yyjson_is_arr(value) || !yyjson_arr_size(value) ||
+        yyjson_arr_size(value) > NMF_STRUCT_TOTAL_LIMIT)
         return fail(r, "invalid persistent structure role ledger");
     v->structure = nmf_structure_create();
     if (!v->structure)
@@ -713,8 +583,7 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
         for (; k < sizeof(kinds) / sizeof(*kinds); ++k)
             if (eq(kind, kinds[k]))
                 break;
-        if (k == sizeof(kinds) / sizeof(*kinds) ||
-            (k == NMF_ROLE_CLOCK_WAVE && protocol < NMF_NATIVE_FRAME_LEDGER))
+        if (k == sizeof(kinds) / sizeof(*kinds))
             return fail(r, "unknown role kind");
         if (!nmf_structure_record(s, key, (nmf_role_kind_t)k, (uint32_t)id))
             return nmf_structure_find(s, key) >= 0 ? fail(r, "duplicate persistent role key")
@@ -725,7 +594,7 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
             yyjson_val *x = yyjson_arr_get(position, 1), *y = yyjson_arr_get(position, 2);
             uint64_t owner_id = yyjson_get_uint(owner);
             double px = yyjson_get_real(x), py = yyjson_get_real(y);
-            if (!v->dag_layout || !behavior_kind((nmf_role_kind_t)k) || yyjson_arr_size(position) != 3 ||
+            if (!behavior_kind((nmf_role_kind_t)k) || yyjson_arr_size(position) != 3 ||
                 !yyjson_is_uint(owner) || !owner_id || owner_id >= UINT32_MAX ||
                 !yyjson_is_real(x) || !yyjson_is_real(y) || !isfinite(px) || !isfinite(py) ||
                 px < 0 || px > FLT_MAX || py < 0 || py > FLT_MAX)

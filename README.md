@@ -785,8 +785,10 @@ check the edit, save it to a separate file, and verify patch replay.
 
 Managed edits track region identities. Keep the output, its commit manifest and
 region map, and the `.flow-artifacts` directory together for subsequent edits and
-recovery. If the compiler rejects an older artifact's rule or profile, rebuild
-from the original base and updated source. Use `--require-schedule-preserved` on
+recovery. Every managed edit writes a `regions.v49` map with a `dag.v1` layout
+for each region. The schema 2 manifest lists the graph, map, original file and
+any requested patch. Replay checks the input hashes and verifies both the
+resulting graph and region state before publication. Use `--require-schedule-preserved` on
 compilation or replay to require a proof under the supported scheduling model.
 An overlay can assert a saved node or graph with a nested `ref` path such as
 `path(["Inner", { name: "Wait", occurrence: 1 }])`. The occurrence is zero-based

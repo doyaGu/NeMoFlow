@@ -229,8 +229,6 @@ nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t co
         total += v->byte_count - before;
         if (total > 16u * 1024u * 1024u)
             return fail(r, "region storage exceeds 16 MiB");
-        if (s->protocol < 5)
-            return fail(r, "this saved storage contract requires the v5 profile");
     }
     return NMO_OK;
 }
@@ -332,75 +330,4 @@ bool nmf_storage_members_valid(const nmf_catalog_t *catalog, const nmf_role_t *v
     if (arena)
         nmo_arena_destroy(arena);
     return same;
-}
-/* Values and types that are stored as more than a fixed buffer. */
-static bool stored_port(nmo_context_t *ctx, const nmf_ast_item_t *v)
-{
-    if (v->as.port.lane == NMF_PORT_TARGET)
-        return true;
-    const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
-    nmf_guid_t named;
-    if (v->as.port.pulse || !nmf_type_named(&catalog, v->as.port.type.name.text.data, &named))
-        return false;
-    nmo_guid_t g = nmf_libnmo_guid(named);
-    const nmo_type_descriptor_t *t =
-        nmo_type_registry_find_by_guid(nmo_context_get_type_registry(ctx), g);
-    return t && (nmo_guid_equals(g, CKPGUID_MESSAGE) || nmo_guid_equals(g, CKPGUID_ATTRIBUTE) ||
-                 ((!t->size || t->category & (NMO_TYPE_CATEGORY_POINTER | NMO_TYPE_CATEGORY_ARRAY)) &&
-                  !(t->category & NMO_TYPE_CATEGORY_OBJECT_REF) &&
-                  !nmo_guid_equals(g, CKPGUID_STRING)));
-}
-static bool stored_value(const nmf_ast_expr_t *value)
-{
-    static const char *const constructors[] = {"object", "saved_value", "subchunk", "message",
-                                               "attribute"};
-    const nmf_ast_arguments_t *arguments;
-    const char *name = nmf_literal_call(value, &arguments);
-    if (!name || !arguments)
-        return false;
-    for (size_t i = 0; i < sizeof(constructors) / sizeof(*constructors); i++)
-        if (!strcmp(name, constructors[i]))
-            return true;
-    return false;
-}
-static bool stored(nmo_context_t *ctx, nmf_ast_items_t items)
-{
-    for (size_t i = 0; i < items.count; i++) {
-        const nmf_ast_item_t *v = items.data[i];
-        nmf_ast_items_t children;
-        bool found = false;
-        switch (v->kind) {
-        case NMF_ITEM_PORT:
-            found = stored_port(ctx, v) || stored_value(v->as.port.value);
-            break;
-        case NMF_ITEM_REG:
-        case NMF_ITEM_CONST:
-            found = stored_value(v->as.variable.value);
-            break;
-        case NMF_ITEM_REF:
-            found = stored_value(v->as.ref.selector);
-            break;
-        case NMF_ITEM_EXTERN_OBJECT:
-            found = stored_value(v->as.extern_object.value);
-            break;
-        default:
-            break;
-        }
-        if (found || (nmf_ast_item_children(v, &children) && stored(ctx, children)))
-            return true;
-    }
-    return false;
-}
-bool nmf_source_uses_storage(nmo_context_t *ctx, const nmf_ast_t *tree)
-{
-    nmf_ast_items_t items;
-    for (size_t i = 0; i < tree->root_count; i++) {
-        const nmf_ast_root_t *root = tree->roots[i];
-        if ((root->kind == NMF_ROOT_CONST && stored_value(root->as.constant.value)) ||
-            (root->kind == NMF_ROOT_EXTERN && root->as.item->kind == NMF_ITEM_EXTERN_OBJECT &&
-             stored_value(root->as.item->as.extern_object.value)) ||
-            (nmf_ast_root_children(root, &items) && stored(ctx, items)))
-            return true;
-    }
-    return false;
 }

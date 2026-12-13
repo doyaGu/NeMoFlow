@@ -103,15 +103,6 @@ const nmf_capability_t *nmf_capability(const char *key)
          "Ordinary qualified prototype names with a quoted catalog leaf; bare names and "
          "virtools-qualified native types bind in this profile; other namespaces fail at binding",
          "test_flow.overlay_format_and_edit_delta_save_guards; test_cli_flow_managed"},
-        {"structure.region.bridge.v1", NMF_CAPABILITY_VERIFIED,
-         "One managed Nop bridge: original-preimage/native-afterimage proof, consumed-anchor "
-         "record, saved role file IDs, repeat/omission and label-only updates; no region deletion",
-         "test_cli_flow_managed"},
-        {"structure.region.set.v2", NMF_CAPABILITY_VERIFIED,
-         "Up to 64 original-anchor Nop bridge records across roots; merged create/update/inverse "
-         "delete; tombstones reserve stable role IDs; omitted regions and exterior native state/"
-         "layout are independently asserted; POSIX managed artifact protocol required",
-         "test_cli_flow_regions; test_flow.persistent_role_id_planning"},
         {"schedule.finite-nop-set.v2", NMF_CAPABILITY_VERIFIED,
          "Actual merged before/after documents; common direct children enumerate three pending "
          "states with any affected source input active; private children and descendants idle; "
@@ -132,11 +123,11 @@ const nmf_capability_t *nmf_capability(const char *key)
          "paths, zero runtime steps; selected generator shrink restores original boundaries, "
          "omission retains regions and returning indices reuse their reserved roles",
          "test_cli_flow_templates"},
-        {"structure.region.graph.v3", NMF_CAPABILITY_VERIFIED,
-         "Dynamic role tombstones and reserved per-region identity slots; legacy seed proof, "
-         "native role manifests, saved afterimage and CURRENT-to-target exterior/layout oracle; "
-         "1024 roles per pre-v28 region, 8192 cumulative roles total, 64 region records, POSIX artifacts",
-         "test_cli_flow_templates; test_flow_artifacts outside probes"},
+        {"structure.region.graph.v49", NMF_CAPABILITY_VERIFIED,
+         "Up to 64 regions and 8192 cumulative roles, with stable file identities and "
+         "positions. Deletion restores the original delays and route. Verification checks "
+         "the full saved document and the exterior of edited regions.",
+         "nmf_file_regions; nmf_file_managed_scenarios"},
         {"structure.native.parameters.v4", NMF_CAPABILITY_VERIFIED,
          "Frozen non-targetable native catalog signatures, typed input/output parameters, "
          "buffer/null-object locals and settings; exact direct/shared/output destinations; "
@@ -149,9 +140,9 @@ const nmf_capability_t *nmf_capability(const char *key)
          "stable roles, exact exterior/layout and saved native afterimage; behavior remains "
          "unverified",
          "test_cli_flow_storage; test_flow_artifacts native storage probes"},
-        {"artifacts.manifest.v1", NMF_CAPABILITY_VERIFIED,
+        {"artifacts.manifest.v2", NMF_CAPABILITY_VERIFIED,
          "POSIX directory fsync/atomic rename; locked graph/map/origin generation with one "
-         "commit pointer; default exports only; recovery refuses unknown user edits",
+         "commit pointer and an optional patch. Recovery refuses unknown user edits",
          "test_flow_artifacts; test_cli_flow_managed publication error/process-crash matrix"},
         {"structure.patch.v2", NMF_CAPABILITY_VERIFIED,
          "Resolved region operations bound to exact input graph/map and target graph/ledger; "

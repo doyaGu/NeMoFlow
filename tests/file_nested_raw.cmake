@@ -307,16 +307,6 @@ file(WRITE "${split}" "${changed_link}")
 run_cli(2 "E_FLOW_PRECONDITION" check "${split}" "${base}")
 file(WRITE "${split}" "${readable}")
 
-# Old sources still take their raw fragments from byte-count markers.
-set(legacy "${SCRATCH}/legacy-readable.nmf")
-run_cli(0 "" decompile --inline-raw "${base}" -o "${legacy}")
-file(READ "${legacy}" legacy_exact)
-file(SHA256 "${legacy}" legacy_digest)
-string(LENGTH "${legacy_exact}" legacy_size)
-file(WRITE "${legacy}.${legacy_digest}.raw.nmf" "${legacy_exact}")
-file(WRITE "${legacy}" "// nmf raw sidecar sha256: ${legacy_digest}\n// nmf raw bytes: ${legacy_size}\n")
-run_cli(0 "" check "${legacy}" "${base}")
-
 file(RENAME "${companion}" "${companion}.saved")
 run_cli(2 E_FLOW_RAW_SIDECAR check "${split}" "${base}")
 file(RENAME "${companion}.saved" "${companion}")

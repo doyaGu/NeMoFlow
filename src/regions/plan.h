@@ -84,7 +84,7 @@ typedef struct nmf_bridge_runtime {
 typedef struct nmf_bridge_edit_port {
     const nmf_builder_t *builder;
     void *user;
-    /* The legacy relay is a Nop with its prototype's ports already present. */
+    /* The bridge relay is a Nop with its prototype's ports already present. */
     int (*relay)(void *, nmf_object_t graph, const char *name, nmf_object_t *input, nmf_object_t *output);
     int (*rename_pulse)(void *, nmf_object_t port, const char *name);
     size_t (*object_count)(void *);

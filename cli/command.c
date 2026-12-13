@@ -80,10 +80,10 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
             "\"structure.value.int-bool.v1\":\"verified\","
             "\"structure.layout.bridge.v1\":\"verified\","
             "\"schedule.finite-nop-entry.v1\":\"verified\",\"syntax.type-name.v1\":\"verified\","
-            "\"structure.region.bridge.v1\":\"verified\",\"artifacts.manifest.v1\":\"verified\","
-            "\"structure.region.set.v2\":\"verified\",\"schedule.finite-nop-set.v2\":"
+            "\"artifacts.manifest.v2\":\"verified\","
+            "\"schedule.finite-nop-set.v2\":"
             "\"verified\",\"structure.module.static.v1\":\"verified\",\"structure.generate."
-            "static.v1\":\"verified\",\"structure.region.graph.v3\":\"verified\","
+            "static.v1\":\"verified\",\"structure.region.graph.v49\":\"verified\","
             "\"structure.native.parameters.v4\":\"verified\",\"structure.storage.v5\":\"verified\","
             "\"structure.import.local.v1\":\"verified\",\"structure.patch.v2\":\"verified\"},"
             "\"delta\":{\"changed\":%zu,\"created\":%zu,\"deleted\":%zu},"
@@ -104,9 +104,9 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                r->deleted_regions, r->retained_regions);
         printf("\"static_structure\":{\"enabled\":%s,\"reserved_roles\":%zu,\"live_roles\":%zu,"
                "\"delta_basis\":\"%s\",\"layout_subtree_rule\":\"%s\"},",
-               r->structural_templates ? "true" : "false", r->reserved_roles, r->live_roles,
-               r->structural_templates ? "native-file-identities-v1" : "edit-objects-v1",
-               r->structural_templates ? "structure-birth-grid-v1" : "bridge-pair-v1");
+               r->managed ? "true" : "false", r->reserved_roles, r->live_roles,
+               r->managed ? "native-file-identities-v1" : "edit-objects-v1",
+               r->managed ? "structure-birth-grid-v1" : "bridge-pair-v1");
         if (r->synchronous_rtl)
             printf("\"rtl\":{\"lowering\":\"%s\"},",
                    r->native_delta ? "native-sync.activity-time.v2"
@@ -126,12 +126,12 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                "\"consumed_link_file_id\":%u,\"source_io_file_id\":%u,\"target_io_file_id\":%u,"
                "\"parameter_file_id\":%u,\"before_sha256\":\"%s\",\"after_sha256\":\"%s\","
                "\"identities_planned\":%s,\"created_file_ids\":[",
-               r->structural_templates ? "partial-role-preview-v3" : "planned-roles-v1",
+               r->managed ? "partial-role-preview-v3" : "planned-roles-v1",
                r->region.owner_file_id, r->region.consumed_link_file_id,
                r->region.source_io_file_id, r->region.target_io_file_id,
                r->region.parameter_file_id, r->region.before_sha256, r->region.after_sha256,
                r->region.identities_planned ? "true" : "false");
-        for (size_t i = 0; !r->multi_region && i < r->created_objects && i < 10; ++i)
+        for (size_t i = 0; !r->managed && i < r->created_objects && i < 10; ++i)
             printf("%s%u", i ? "," : "", r->region.created_file_ids[i]);
         printf("],\"role_file_ids\":[");
         if (r->region.identities_planned)
@@ -186,7 +186,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                 ? "reachable visits from saved and reset state under the configured budget, including "
                   "supported pending pulses and message deliveries. All input combinations are checked "
                   "for up to six root inputs"
-                : r->multi_region
+                : r->managed
                 ? "Common direct children enumerate idle, active without input, active with input "
                   "0; at least one affected Source input 0 active; private added/removed children "
                   "and descendants idle; no runtime budget override"

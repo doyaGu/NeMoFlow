@@ -1047,19 +1047,12 @@ nmo_status_t nmf_schedule_documents(nmo_document_t *before, nmo_document_t *afte
             nested_script = item->plan.script_file_id;
         documents.plans[count] = &item->plan;
         entries[count++] = (nmf_schedule_entry_t){item->plan.root_file_id, item->plan.source_file_id};
-        if (item->structure) {
-            for (size_t j = 0; j < item->structure->count && status == NMO_OK; ++j)
-                status = nmo_id_remap_add(hidden, item->structure->roles[j].file_id, 1);
-        } else {
-            for (size_t j = 0; j < 10; ++j)
-                status = nmo_id_remap_add(hidden, item->ids[j], 1);
-        }
+        for (size_t j = 0; j < item->structure->count && status == NMO_OK; ++j)
+            status = nmo_id_remap_add(hidden, item->structure->roles[j].file_id, 1);
     }
-    if (catalog->protocol >= NMF_NATIVE_RTL_LEDGER)
-        for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
-            if ((replay_origin || catalog->items[i].action) && catalog->items[i].active &&
-                catalog->items[i].structure)
-                status = check_native_budget(catalog->items[i].structure, &result, r);
+    for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i)
+        if ((replay_origin || catalog->items[i].action) && catalog->items[i].active)
+            status = check_native_budget(catalog->items[i].structure, &result, r);
 
     for (size_t i = 0; i < catalog->count && status == NMO_OK; ++i) {
         const nmf_region_item_t *item = &catalog->items[i];

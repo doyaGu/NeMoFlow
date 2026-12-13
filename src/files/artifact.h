@@ -31,22 +31,9 @@ typedef struct nmf_group_stage {
     char generation[65];
     char expected_hashes[NMF_ARTIFACT_COUNT][65];
     bool frozen;
-    unsigned protocol;
     nmf_file_hook_fn hook;
     void *user;
 } nmf_group_stage_t;
-
-void nmf_file_rules_hash_v5(char out[65]);
-void nmf_file_profile_hash_v5(char out[65]);
-void nmf_file_rules_hash_v4(char out[65]);
-void nmf_file_profile_hash_v4(char out[65]);
-void nmf_file_rules_hash_v3(char out[65]);
-void nmf_file_profile_hash_v3(char out[65]);
-void nmf_file_rules_hash_v2(char out[65]);
-void nmf_file_profile_hash_v2(char out[65]);
-void nmf_file_rules_hash(char out[65]);
-void nmf_file_profile_hash(char out[65]);
-void nmf_file_strip_legacy_metadata(yyjson_mut_val *object);
 
 yyjson_doc *nmf_file_parse_strict_json(const nmf_buffer_t *bytes);
 yyjson_doc *nmf_file_strict_json(const nmf_fs_t *fs, const char *path,

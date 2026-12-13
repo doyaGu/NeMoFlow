@@ -19,10 +19,7 @@ nmo_status_t nmf_managed_replay(nmo_context_t *ctx, const char *path, const char
         nmf_compile_options_t opts = options ? *options : (nmf_compile_options_t){0};
         opts.require_schedule_preserved |= patch.strict;
         const char *target = output ? output : base;
-        if (patch.protocol == 1)
-            status = nmf_managed_compile_v1(ctx, path, base, target, &opts, r, hook, user, &patch);
-        else
-            status = nmf_ledger_compile(ctx, path, base, target, &opts, r, hook, user, &patch);
+        status = nmf_ledger_compile(ctx, path, base, target, &opts, r, hook, user, &patch);
     }
     nmf_file_patch_dispose(&patch);
     return status;

@@ -74,7 +74,7 @@ nmf_status_t nmf_fs_read(const nmf_fs_t *fs, const char *path, size_t limit, cha
 nmf_status_t nmf_fs_write(const nmf_fs_t *fs, const char *path, const void *data, size_t size);
 nmf_status_t nmf_fs_sha256(const nmf_fs_t *fs, const char *path, char out_hex[65]);
 
-/* Presence probes for managed commit manifests and legacy sidecar maps. */
+/* Presence probes for managed commit manifests and region maps. */
 bool nmf_file_commit_present(const nmf_fs_t *fs, const char *path);
 bool nmf_file_sidecar_present(const nmf_fs_t *fs, const char *path);
 
@@ -90,7 +90,7 @@ nmf_status_t nmf_file_source_sha256(const nmf_fs_t *fs, const char *path, char o
 
 /* Protocol digest helpers for manifests, ledgers, and portable patches. */
 bool nmf_file_digest_valid(const char *s);
-void nmf_file_protocol_hashes(unsigned protocol, char rules[65], char profile[65]);
+void nmf_file_protocol_hashes(char rules[65], char profile[65]);
 
 #ifdef __cplusplus
 }

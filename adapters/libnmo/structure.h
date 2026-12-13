@@ -52,7 +52,6 @@ static inline nmo_guid_t nmf_libnmo_guid(nmf_guid_t g)
     return NMO_GUID(g.d1, g.d2);
 }
 void nmf_structure_destroy(nmf_structure_t *);
-nmo_status_t nmf_structure_upgrade(nmf_ledger_t *, nmf_report_t *);
 nmo_status_t nmf_structure_prepare(nmo_document_t *, const char *, nmf_ledger_t *,
                                     nmf_report_t *);
 size_t nmf_structure_count(const nmf_region_item_t *);
@@ -69,6 +68,6 @@ nmo_status_t nmf_structure_layout_audit(nmo_arena_t *, const nmo_interface_data_
                                          const nmo_interface_behavior_t *, size_t,
                                          const nmf_plan_t *, float, float);
 yyjson_mut_val *nmf_structure_roles_write(yyjson_mut_doc *, const nmf_region_item_t *);
-nmo_status_t nmf_structure_roles_read(yyjson_val *, nmf_region_item_t *, unsigned,
+nmo_status_t nmf_structure_roles_read(yyjson_val *, nmf_region_item_t *,
                                        nmf_report_t *);
 #endif

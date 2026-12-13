@@ -175,8 +175,6 @@ static int named_role(declaring_t *c, int parent, const char *tag, const char *n
                       nmf_role_kind_t kind)
 {
     nmf_structure_t *s = c->s;
-    if (s->legacy_single && parent == s->root && kind == NMF_ROLE_NOP && s->count >= 10)
-        return role(c, s->roles[3].key, kind, name, parent, -1, -1);
     nmf_buffer_t b = {0};
     if (native_kind(s->roles[parent].kind) && (kind == NMF_ROLE_IN || kind == NMF_ROLE_OUT))
         nmf_printf(&b, "%s/%s[%zu]", s->roles[parent].key, tag, slots(s, parent, kind));
@@ -501,7 +499,7 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
 static nmf_status_t expose(declaring_t *c, int owner, const nmf_ast_item_t *v)
 {
     nmf_structure_t *s = c->s;
-    if (s->roles[owner].kind != NMF_ROLE_GRAPH || (!s->standalone && s->protocol < 4))
+    if (s->roles[owner].kind != NMF_ROLE_GRAPH)
         return fail(c, "expose requires a graph with native parameter slots");
     const nmf_ast_expr_t *value = v->as.expose.parameter;
     endpoint_ref_t ref;
@@ -666,11 +664,9 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
         if (lane(v, NMF_PORT_TARGET)) {
             nmf_guid_t expected;
             int cid = p->compatible_class ? p->compatible_class : NMF_CLASS_BEHAVIORAL_OBJECT;
-            /* v5 is a managed-region ledger gate. New scripts have no ledger. */
-            if ((!s->standalone && s->protocol < 5) ||
-                !(p->flags & NMF_BEHAVIOR_TARGETABLE) || targets++ ||
+            if (!(p->flags & NMF_BEHAVIOR_TARGETABLE) || targets++ ||
                 !catalog->class_type(catalog->user, cid, &expected))
-                return fail(c, "target slot requires a v5 targetable catalog signature");
+                return fail(c, "target slot requires a targetable catalog signature");
             if ((status = typed(c, v, &type)) != NMF_OK)
                 return status;
             if (!nmf_guid_equal(type, expected))
@@ -1190,7 +1186,7 @@ static bool linked_pulse(nmf_ast_items_t items, const char *name)
 static nmf_status_t pulse(declaring_t *c, int owner, const char *name, nmf_ast_items_t items)
 {
     nmf_structure_t *s = c->s;
-    if (s->roles[owner].kind != NMF_ROLE_GRAPH || (!s->standalone && s->protocol < 3))
+    if (s->roles[owner].kind != NMF_ROLE_GRAPH)
         return fail(c, "internal pulses require a structural graph");
     if (!linked_pulse(items, name))
         return NMF_OK;
@@ -1339,8 +1335,7 @@ static nmf_status_t connect(declaring_t *c, int owner, const nmf_ast_item_t *v,
         return wire(c, owner, source->result, target);
     }
     int a = endpoint(s, owner, from, true), b = endpoint(s, owner, to, false);
-    if (v->as.connect.delays && (s->roles[owner].kind != NMF_ROLE_GRAPH ||
-                                (!s->standalone && s->protocol < 3)))
+    if (v->as.connect.delays && s->roles[owner].kind != NMF_ROLE_GRAPH)
         return fail(c, "named pulse links require a graph with structural roles");
     if (v->as.connect.delays || (a >= 0 && b >= 0))
         return add_link(c, owner, a, b, v) < 0 ? c->role_status : NMF_OK;
@@ -1365,7 +1360,7 @@ static nmf_status_t connections(declaring_t *c, int owner, nmf_ast_items_t items
         if (v->kind != NMF_ITEM_WIRE)
             continue;
         c->at = written(v, enclosing);
-        if (native_kind(c->s->roles[owner].kind) || (!c->s->standalone && c->s->protocol < 4)) {
+        if (native_kind(c->s->roles[owner].kind)) {
             status = fail(c, "wires require a graph with native parameter operations");
             break;
         }
@@ -1591,11 +1586,7 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
     c.at = enclosing;
     const bool native = g->kind == NMF_ITEM_NODE;
     nmf_ast_items_t body = native ? g->as.node.body : g->as.graph.items;
-    const nmf_ast_item_t *node = body.count > 2 ? body.data[2] : NULL;
     const char *qualifier = NULL, *graph_name = declared(g);
-    s->legacy_single = !native && s->seeded && body.count == 5 && node && node->kind == NMF_ITEM_NODE &&
-                       (node->as.node.prototype_guid ? nmf_guid_equal(node->as.node.guid, NMF_BLOCK_NOP)
-                                                    : eq(prototype_name(node, &qualifier), "Nop"));
     const nmf_prototype_t *proto = NULL;
     if (native) {
         const char *name = prototype_name(g, &qualifier);

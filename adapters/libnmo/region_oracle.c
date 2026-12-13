@@ -28,9 +28,9 @@ static bool select_exterior(const nmf_ledger_t *catalog, nmf_region_exterior_t *
             !nmf_region_exterior_mark(exterior, item->plan.link_file_id, NMF_EXTERIOR_EXCLUDE))
             return false;
         const nmf_structure_t *structure = item->structure;
-        const size_t count = structure ? structure->count : sizeof(item->ids) / sizeof(item->ids[0]);
+        const size_t count = structure->count;
         for (size_t j = 0; j < count; ++j) {
-            const uint32_t id = structure ? structure->roles[j].file_id : item->ids[j];
+            const uint32_t id = structure->roles[j].file_id;
             if (!nmf_region_exterior_mark(exterior, id, NMF_EXTERIOR_EXCLUDE))
                 return false;
         }
@@ -320,7 +320,7 @@ nmo_status_t nmf_ledger_audit_origin(nmo_document_t *origin, nmo_document_t *edi
         if (!item->active)
             continue;
         const nmf_plan_t *plan = &item->plan;
-        if (!(item->structure ? nmf_structure_valid(er, plan) : nmf_new_bridge_valid(er, plan)))
+        if (!nmf_structure_valid(er, plan))
             return origin_failure(report, "new bridge differs from its role manifest");
         plans[active] = plan;
         edits[active++] = (nmf_origin_edit_t){.root_file_id = plan->root_file_id,

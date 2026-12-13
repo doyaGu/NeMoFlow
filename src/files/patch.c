@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PATCH_LIMIT = 1024 * 1024, REGION_LIMIT = 64 };
+enum { PATCH_LIMIT = 1024 * 1024, PATCH_SCHEMA = 2 };
 
 static const char *str(yyjson_val *v, const char *key)
 {
@@ -60,12 +60,10 @@ nmf_status_t nmf_file_patch_open(const nmf_fs_t *fs, const char *path, nmf_file_
         return status;
     yyjson_val *v = yyjson_doc_get_root(p->doc);
     uint64_t version = yyjson_get_uint(yyjson_obj_get(v, "region_protocol"));
-    if (yyjson_obj_size(v) != 12 || yyjson_get_uint(yyjson_obj_get(v, "schema")) != 2 ||
-        !eq(str(v, "kind"), "nemoflow.regions") || version > UINT32_MAX ||
-        !nmf_region_kind((unsigned)version) ||
+    if (yyjson_obj_size(v) != 12 || yyjson_get_uint(yyjson_obj_get(v, "schema")) != PATCH_SCHEMA ||
+        !eq(str(v, "kind"), "nemoflow.regions") || version != NMF_REGION_PROTOCOL ||
         !yyjson_is_bool(yyjson_obj_get(v, "require_schedule_preserved")))
         return invalid(d, "invalid schema or region protocol");
-    p->protocol = (unsigned)version;
     p->strict = yyjson_get_bool(yyjson_obj_get(v, "require_schedule_preserved"));
     p->base_graph = str(v, "base_graph_sha256");
     p->base_map = str(v, "base_map_sha256");
@@ -74,22 +72,15 @@ nmf_status_t nmf_file_patch_open(const nmf_fs_t *fs, const char *path, nmf_file_
     p->target_graph = str(v, "target_graph_sha256");
     p->operations = yyjson_obj_get(v, "operations");
     char rules[65], profile[65];
-    nmf_file_protocol_hashes(p->protocol, rules, profile);
+    nmf_file_protocol_hashes(rules, profile);
     if (!nmf_file_digest_valid(p->base_graph) ||
         (!nmf_file_digest_valid(p->base_map) &&
          !yyjson_is_null(yyjson_obj_get(v, "base_map_sha256"))) ||
         !nmf_file_digest_valid(p->origin) || !nmf_file_digest_valid(p->target_state) ||
         !nmf_file_digest_valid(p->target_graph) || !eq(rules, str(v, "rules_sha256")) ||
         !eq(profile, str(v, "structure_profile_sha256")) || !yyjson_is_arr(p->operations) ||
-        yyjson_arr_size(p->operations) > REGION_LIMIT)
+        yyjson_arr_size(p->operations) > NMF_REGION_LIMIT)
         return invalid(d, "digest, profile or operation list is invalid");
-    if (p->protocol == 1) {
-        yyjson_val *op = yyjson_arr_get(p->operations, 0);
-        const char *source = str(op, "source");
-        if (yyjson_arr_size(p->operations) != 1 || yyjson_obj_size(op) != 1 || !source || !*source)
-            return invalid(d, "bridge patch needs one resolved declaration");
-        return NMF_OK;
-    }
     const char *prior = NULL;
     size_t i, n;
     yyjson_val *op;
@@ -100,9 +91,7 @@ nmf_status_t nmf_file_patch_open(const nmf_fs_t *fs, const char *path, nmf_file_
         if (!nmf_file_digest_valid(key) || (prior && strcmp(prior, key) >= 0) ||
             !((eq(action, "delete") && yyjson_obj_size(op) == 2) ||
               (eq(action, "upsert") && source && *source &&
-               (yyjson_obj_size(op) == 3 ||
-                (p->protocol >= 3 && yyjson_obj_size(op) == 4 &&
-                 eq(str(op, "layout"), NMF_REGION_LAYOUT_DAG))))))
+               yyjson_obj_size(op) == 4 && eq(str(op, "layout"), NMF_REGION_LAYOUT_DAG))))
             return invalid(d, "malformed, duplicate or unordered region operation");
         prior = key;
     }
@@ -142,10 +131,10 @@ nmf_status_t nmf_file_patch_check_base(const nmf_file_patch_t *p, const nmf_file
     return NMF_OK;
 }
 
-nmf_status_t nmf_file_patch_check_target(const nmf_file_patch_t *p, unsigned protocol,
+nmf_status_t nmf_file_patch_check_target(const nmf_file_patch_t *p,
                                          const char *state, const char *graph, nmf_diagnostic_t *d)
 {
-    if (p && (p->protocol != protocol || !eq(state, p->target_state) ||
+    if (p && (!eq(state, p->target_state) ||
               (graph && !eq(graph, p->target_graph))))
         return invalid(d, "replayed graph or region ledger differs from expected target");
     return NMF_OK;
@@ -156,14 +145,13 @@ nmf_status_t nmf_file_patch_stage(nmf_group_stage_t *s, const nmf_file_group_t *
                                   nmf_diagnostic_t *diagnostic)
 {
     yyjson_mut_val *ops = yyjson_mut_doc_get_root(d), *root = yyjson_mut_obj(d);
-    unsigned protocol = s->protocol ? s->protocol : 1;
     char rules[65], profile[65];
-    nmf_file_protocol_hashes(protocol, rules, profile);
+    nmf_file_protocol_hashes(rules, profile);
     yyjson_mut_doc_set_root(d, root);
     bool ok =
-        root && ops && yyjson_mut_obj_add_uint(d, root, "schema", 2) &&
+        root && ops && yyjson_mut_obj_add_uint(d, root, "schema", PATCH_SCHEMA) &&
         yyjson_mut_obj_add_str(d, root, "kind", "nemoflow.regions") &&
-        yyjson_mut_obj_add_uint(d, root, "region_protocol", protocol) &&
+        yyjson_mut_obj_add_uint(d, root, "region_protocol", NMF_REGION_PROTOCOL) &&
         yyjson_mut_obj_add_strcpy(d, root, "rules_sha256", rules) &&
         yyjson_mut_obj_add_strcpy(d, root, "structure_profile_sha256", profile) &&
         yyjson_mut_obj_add_strcpy(d, root, "base_graph_sha256", input->exports[NMF_GRAPH]) &&
@@ -202,8 +190,6 @@ static bool same_region_key(const void *a, const void *b)
 
 static bool matches_operations(const nmf_file_patch_t *p, yyjson_val *map)
 {
-    if (p->protocol == 1)
-        return eq(str(yyjson_arr_get(p->operations, 0), "source"), str(map, "region_source"));
     yyjson_val *regions = yyjson_obj_get(map, "regions");
     size_t rcount = yyjson_arr_size(regions);
     region_index_entry_t *entries = rcount ? calloc(rcount, sizeof(*entries)) : NULL;
@@ -240,7 +226,7 @@ static bool matches_operations(const nmf_file_patch_t *p, yyjson_val *map)
             if (!eq(state, "deleted"))
                 ok = false;
         } else if (!eq(state, "active") || !eq(str(op, "source"), str(region, "region_source")) ||
-                   !same_nullable(str(op, "layout"), str(region, "layout"))) {
+                   !eq(str(op, "layout"), str(region, "layout"))) {
             ok = false;
         }
     }
@@ -250,7 +236,7 @@ static bool matches_operations(const nmf_file_patch_t *p, yyjson_val *map)
 }
 
 nmf_status_t nmf_file_patch_verify_group(const nmf_fs_t *fs, const nmf_file_group_t *g,
-                                         unsigned protocol, nmf_diagnostic_t *d)
+                                         nmf_diagnostic_t *d)
 {
     nmf_file_patch_t p = {0};
     nmf_status_t status = nmf_file_patch_open(fs, g->paths[NMF_PATCH], &p, d);
@@ -261,7 +247,7 @@ nmf_status_t nmf_file_patch_verify_group(const nmf_fs_t *fs, const nmf_file_grou
                              !eq(p.origin, g->hashes[NMF_ORIGIN]) || !matches_operations(&p, map)))
         status = invalid(d, "committed patch disagrees with the manifest or region ledger");
     if (status == NMF_OK)
-        status = nmf_file_patch_check_target(&p, protocol, str(map, "source_sha256"),
+        status = nmf_file_patch_check_target(&p, str(map, "source_sha256"),
                                              g->hashes[NMF_GRAPH], d);
     nmf_file_patch_dispose(&p);
     return status;

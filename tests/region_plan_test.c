@@ -16,9 +16,10 @@ int main(void)
 {
     /* Extending one region cannot renumber either of the two existing ID ranges. */
     nmf_role_pool_t small, large;
-    const uint32_t first = 100 + 64 * 9;
+    const uint32_t first = 100;
     CHECK(nmf_region_role_pool(&small, 100, 64, 1024, 2048));
     CHECK(nmf_region_role_pool(&large, 100, 64, 1024, 8192));
+    CHECK(nmf_region_role_id(&large, 0, 0) == first + 1);
     for (size_t region = 0; region < 64; ++region) {
         for (size_t slot = 0; slot < 2048; ++slot)
             CHECK(nmf_region_role_id(&small, region, slot) == nmf_region_role_id(&large, region, slot));
@@ -27,7 +28,7 @@ int main(void)
     }
     CHECK(nmf_region_role_id(&large, 63, 8191) == first + 64 * 8192);
     /* Reserve further ranges only when needed, and never allocate UINT32_MAX. */
-    const uint32_t high = UINT32_MAX - 64 * (9 + 2048) - 1;
+    const uint32_t high = UINT32_MAX - 64 * 2048 - 1;
     CHECK(nmf_region_role_pool(&small, high, 64, 1024, 2048));
     CHECK(!nmf_region_role_pool(&large, high, 64, 1024, 2049));
     CHECK(!nmf_region_role_pool(&large, high + 1, 64, 1024, 2048));

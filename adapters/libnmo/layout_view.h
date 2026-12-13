@@ -15,8 +15,8 @@ bool nmf_layout_scope(nmo_interface_data_t *, uint32_t graph, nmf_layout_scope_t
 struct nmf_structure;
 /* Defaults for the visible behavior roles in each graph, indexed by role. */
 nmo_status_t nmf_layout_positions(const struct nmf_structure *, nmf_layout_position_t *);
-/* In legacy mode, preserve the old positional defaults before an edit. */
-nmo_status_t nmf_layout_remember_positions(struct nmf_structure *, bool legacy);
+/* Retain saved positions and place newly visible roles in unoccupied rows. */
+nmo_status_t nmf_layout_remember_positions(struct nmf_structure *);
 nmf_layout_position_t nmf_layout_region_position(const struct nmf_structure *, size_t);
 
 static inline nmf_layout_route_t nmf_layout_route_at(const void *links, size_t index)

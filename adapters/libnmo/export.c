@@ -700,7 +700,7 @@ typedef struct exact_export {
     nmo_document_t *document;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
-    nmf_set_t retained_bodies, legacy_raw_nodes, legacy_raw_operations;
+    nmf_set_t retained_bodies;
     nmo_arena_t *chunks, *references;
     const nmo_id_remap_t *remap;
     nmo_ref_graph_t *ref_graph;
@@ -712,9 +712,8 @@ static bool same_raw_id(const void *a, const void *b)
     return *(const uint32_t *)a == *(const uint32_t *)b;
 }
 
-/* Reproduce the body of an earlier export that retained verified members
- * as raw records, including bodies that already used node shorthand. */
-static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_record_t *records, size_t count)
+/* Index retained graph bodies by the saved identity of their self record. */
+static nmo_status_t index_retained_bodies(exact_export_t *export, const nmf_ast_record_t *records, size_t count)
 {
     for (size_t i = 0; i < count; ++i) {
         const nmf_ast_record_t *record = &records[i];
@@ -727,12 +726,6 @@ static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_reco
         const nmf_ast_record_t *body = item->as.graph.records;
         const size_t length = item->as.graph.record_count;
         if (length && names(body[0].object, "self")) {
-            bool has_node = false, has_operation = false;
-            for (size_t j = 1; j < length; ++j) {
-                has_node |= body[j].type.count != 0;
-                has_operation |= body[j].item && (body[j].item->kind == NMF_ITEM_OPERATION ||
-                                                  body[j].item->kind == NMF_ITEM_WIRE);
-            }
             const nmf_ast_value_t *id = nmf_ast_record_field(body[0].data, "file_id");
             if (id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX) {
                 uint32_t *file_id = nmf_arena_alloc(export->retained_bodies.arena, sizeof(*file_id));
@@ -740,13 +733,11 @@ static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_reco
                     return NMO_ERR_NOMEM;
                 *file_id = (uint32_t)id->as.unsigned_integer;
                 const uint64_t hash = nmf_hash_u32(*file_id);
-                if (!nmf_set_add(&export->retained_bodies, hash, file_id) ||
-                    (!has_node && !nmf_set_add(&export->legacy_raw_nodes, hash, file_id)) ||
-                    (!has_operation && !nmf_set_add(&export->legacy_raw_operations, hash, file_id)))
+                if (!nmf_set_add(&export->retained_bodies, hash, file_id))
                     return NMO_ERR_NOMEM;
             }
         }
-        NMO_RETURN_IF_ERROR(legacy_raw_bodies(export, body, length));
+        NMO_RETURN_IF_ERROR(index_retained_bodies(export, body, length));
     }
     return NMO_OK;
 }
@@ -948,11 +939,6 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
     return NMO_OK;
 }
 
-static bool has_raw_body(const nmf_set_t *bodies, uint32_t file_id)
-{
-    return nmf_set_find(bodies, nmf_hash_u32(file_id), &file_id) != NULL;
-}
-
 static bool in_subtree(const nmf_set_t *subtree, const nmo_object_t *object)
 {
     return object && nmf_set_find(subtree, nmf_hash_pointer(object), object);
@@ -979,8 +965,7 @@ static nmo_status_t retained_operations(const exact_export_t *export, const nmf_
                                         retained_operation_t **out, size_t *record_capacity)
 {
     const nmf_instances_t *instances = export->instances;
-    if (!instances || !instances->operation_count ||
-        has_raw_body(&export->legacy_raw_operations, node->object.file_id))
+    if (!instances || !instances->operation_count)
         return NMO_OK;
     const nmo_object_repository_t *repo = export->output->repo;
     retained_operation_t *operations =
@@ -1034,7 +1019,6 @@ static nmo_status_t retained_nodes(const exact_export_t *export, const nmf_set_t
         return NMO_OK;
     const nmo_object_repository_t *repo = export->output->repo;
     nmf_set_t names_seen = {.arena = subtree->arena, .same = nmf_set_same_text};
-    const bool legacy = has_raw_body(&export->legacy_raw_nodes, node->object.file_id);
     retained_node_t *nodes = nmf_arena_alloc(subtree->arena, instances->block_count * sizeof(*nodes));
     if (!nodes)
         return NMO_ERR_NOMEM;
@@ -1046,7 +1030,7 @@ static nmo_status_t retained_nodes(const exact_export_t *export, const nmf_set_t
             continue;
         const nmo_script_node_t *model_node = nmo_script_model_find_node(export->model, object->id);
         const nmf_text_t name = {object->name, object->name ? strlen(object->name) : 0};
-        if (legacy || !model_node || model_node->parent_id != node->object.identity ||
+        if (!model_node || model_node->parent_id != node->object.identity ||
             !instance_in_subtree(instance, repo, subtree, node->object.identity)) {
             if (connected && name.size && nmf_literal_valid_utf8(name))
                 return NMO_ERR_NOT_SUPPORTED;
@@ -1678,8 +1662,6 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
 
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
                             .retained_bodies = {.arena = &projection_arena, .same = same_raw_id},
-                            .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
-                            .legacy_raw_operations = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
     /* Replay the object groups asserted by older exact sources. */
     unsigned projection = input ? 0 : NMF_OBJECT_ALL;
@@ -1701,7 +1683,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
-        status = legacy_raw_bodies(&exact, root->as.script.records,
+        status = index_retained_bodies(&exact, root->as.script.records,
                                    root->as.script.record_count);
         if (status != NMO_OK)
             goto fail;

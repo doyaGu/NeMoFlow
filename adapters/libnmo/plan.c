@@ -330,7 +330,7 @@ static bool port_of(const nmf_ast_item_t *v, nmf_port_kind_t lane)
 {
     return v->kind == NMF_ITEM_PORT && v->as.port.lane == lane;
 }
-bool nmf_legacy_bridge_body(const nmf_ast_item_t *graph, nmf_bridge_labels_t *labels)
+static bool bridge_body(const nmf_ast_item_t *graph, nmf_bridge_labels_t *labels)
 {
     if (graph->kind != NMF_ITEM_GRAPH || graph->annotations)
         return false;
@@ -456,7 +456,7 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
         del->kind != NMF_ITEM_DELETE)
         goto shape;
     nmf_bridge_labels_t labels;
-    if (!nmf_legacy_bridge_body(graph, &labels))
+    if (!bridge_body(graph, &labels))
         goto shape;
     const char *sn = sr->as.ref.name.text.data, *tn = tr->as.ref.name.text.data,
                *ln = lr->as.ref.name.text.data, *gn = labels.graph_name;

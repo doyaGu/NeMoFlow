@@ -2,10 +2,11 @@
 #define NMF_ARTIFACTS_MANIFEST_H
 
 #include "../model/json.h"
-#include "../../include/nmf/native.h"
 
-const char *nmf_region_kind(unsigned protocol);
-unsigned nmf_region_protocol(const char *kind);
+#define NMF_REGION_PROTOCOL 49
+#define NMF_REGION_KIND "regions.v49"
+#define NMF_MANIFEST_SCHEMA 2
+#define NMF_REGION_LIMIT 64
 
 enum { NMF_GRAPH, NMF_MAP, NMF_ORIGIN, NMF_PATCH, NMF_ARTIFACT_COUNT };
 

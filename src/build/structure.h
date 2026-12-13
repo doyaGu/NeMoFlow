@@ -46,7 +46,7 @@ typedef struct nmf_structure {
     /* How a graph added to a script names its roles: on its own as a script,
      * or as a region whose first ten roles a ledger of the first kind
      * recorded. */
-    bool standalone, seeded, legacy_single;
+    bool standalone;
     bool editor_layout_available;
     bool activity_time; /* At least one lowered graph samples the engine delta. */
     /* What the structure may grow to; zero for no limit. */

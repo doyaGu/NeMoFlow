@@ -5,6 +5,7 @@
 #include "patch.h"
 #include "../artifacts/publication.h"
 #include "../model/set.h"
+#include "../regions/layout.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -72,215 +73,18 @@ static nmf_status_t conflict(nmf_diagnostic_t *d, const char *detail)
 #define ARRAY_RULES ";dataarray-saved-id;exact-unique-int-column-and-ordinal;array-conflicts-v1"
 #define CALL_RULES ";isolated-call;named-snapshots-in-source-order;done-on-success;call-conflicts-v1"
 
-void nmf_file_rules_hash_v5(char out[65])
+void nmf_file_protocol_hashes(char rules[65], char profile[65])
 {
-    static const char text[] =
-        "NeMoFlow/"
-        "saved-storage-v5;target-slot;origin-object-class;existing-manager-only;dynamic-buffer-"
-        "1MiB;ref-free-subchunk-literal;canonical-file-subchunk;origin-value-copy;region-16MiB;"
-        "catalog-64MiB;expand-64MiB;role-birth-slots" SOURCE_RULES;
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_profile_hash_v5(char out[65])
-{
-    static const char text[] =
-        "regions.v5/"
-        "targetable-catalog;immutable-manager-binding;buffer-object-manager-"
-        "subchunk;native-exterior;independent-native-storage;posix-durable";
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_rules_hash_v4(char out[65])
-{
-    static const char text[] =
-        "NeMoFlow/"
-        "native-structure-v4;catalog-exact-shell;typed-value-buffers;direct-"
-        "shared-destinations;slot-contract-ids;native-layout-v2" SOURCE_RULES;
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_profile_hash_v4(char out[65])
-{
-    static const char text[] =
-        "regions.v4/"
-        "frozen-builtin-catalog;non-targetable;null-objects;fixed-buffers;"
-        "no-managers;structure-oracle;unknown-schedule;posix-durable";
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_rules_hash_v3(char out[65])
-{
-    static const char text[] =
-        "NeMoFlow/"
-        "structural-templates-v3;lexical-static-elaboration;module-graph-instance;generate-index-"
-        "paths;role-birth-slots;inverse-delete;structure-layout-v1" SOURCE_RULES;
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_profile_hash_v3(char out[65])
-{
-    static const char text[] =
-        "regions.v3/"
-        "static-int32-bool-str;graphs-and-exact-nop;original-anchors;native-"
-        "exterior;role-limit-1024;total-limit-8192;posix-durable";
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_rules_hash_v2(char out[65])
-{
-    static const char text[] =
-        "NeMoFlow/"
-        "managed-regions-v2;inverse-delete;birth-ledger-v2;median-bend-v1;merged-schedule-v1"
-        SOURCE_RULES;
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_profile_hash_v2(char out[65])
-{
-    static const char text[] =
-        "regions.v2/origin-anchors;stable-role-ids;native-exterior;limit-64;posix-durable";
-    nmf_sha256(text, sizeof(text) - 1, out);
-}
-
-void nmf_file_rules_hash(char out[65])
-{
-    static const char rules[] =
-        "NeMoFlow/managed-bridge-v1;raw-schema-1;median-bend-v1;"
-        "finite-nop-entry-v1;role-order-10-v1;manifest-origin-v1;type-names-v2-no-legacy-namespace"
-        SOURCE_RULES;
-    nmf_sha256(rules, sizeof(rules) - 1, out);
-}
-
-void nmf_file_profile_hash(char out[65])
-{
-    /* Frozen digest for structural regions.v1. */
-    memcpy(out, "9eba491197e1322e84d20a56673bc22e6bbd03eb831567cc9ea905c43f89800b", 65);
-}
-
-void nmf_file_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
-{
-    if (protocol == NMF_NATIVE_DELTA_LEDGER) {
-        static const char delta_rules[] = "regions.v49/native-sync.activity-time.v2"
-            ";frame-delta-2^-29ms;duration-2^-28ms"
-            ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
-            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
-            CALL_RULES ARRAY_RULES TIMER_RULES;
-        static const char delta_contract[] = "regions.v49/posix-durable+native-exterior"
-            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
-            "+libnmo-sync-call-v1+libnmo-entity-v1+libnmo-wall-v1+activity-time-v2";
-        nmf_sha256(delta_rules, sizeof(delta_rules) - 1, rules);
-        nmf_sha256(delta_contract, sizeof(delta_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_WALL_LEDGER) {
-        static const char wall_rules[] = "regions.v48/native-sync.wall.v1"
-            ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
-            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
-            CALL_RULES ARRAY_RULES TIMER_RULES;
-        static const char wall_contract[] = "regions.v48/posix-durable+native-exterior"
-            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
-            "+libnmo-sync-call-v1+libnmo-entity-v1+libnmo-wall-v1";
-        nmf_sha256(wall_rules, sizeof(wall_rules) - 1, rules);
-        nmf_sha256(wall_contract, sizeof(wall_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_ENTITY_LEDGER) {
-        static const char entity_rules[] = "regions.v47/native-sync.entities.v1"
-            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
-            CALL_RULES ARRAY_RULES TIMER_RULES;
-        static const char entity_contract[] = "regions.v47/posix-durable+native-exterior"
-            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
-            "+libnmo-sync-call-v1+libnmo-entity-v1";
-        nmf_sha256(entity_rules, sizeof(entity_rules) - 1, rules);
-        nmf_sha256(entity_contract, sizeof(entity_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_CALL_LEDGER) {
-        static const char call_rules[] = "regions.v46/native-sync.calls.v1"
-            CALL_RULES ARRAY_RULES TIMER_RULES;
-        static const char call_contract[] = "regions.v46/posix-durable+native-exterior"
-            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1+libnmo-sync-call-v1";
-        nmf_sha256(call_rules, sizeof(call_rules) - 1, rules);
-        nmf_sha256(call_contract, sizeof(call_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_ARRAY_LEDGER) {
-        static const char array_rules[] = "regions.v45/native-sync.array-cells.v1"
-            ARRAY_RULES TIMER_RULES;
-        static const char array_contract[] = "regions.v45/posix-durable+native-exterior"
-            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1";
-        nmf_sha256(array_rules, sizeof(array_rules) - 1, rules);
-        nmf_sha256(array_contract, sizeof(array_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER) {
-        static const char rules_text[] = "regions.v44/native-sync.timer-slots.v1" TIMER_RULES;
-        static const char contract[] =
-            "regions.v44/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1+timer-slots-v1";
-        nmf_sha256(rules_text, sizeof(rules_text) - 1, rules);
-        nmf_sha256(contract, sizeof(contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_ORDER_LEDGER) {
-        static const char order_rules[] = "regions.v42/native-sync.order.v1" TIMER_RULES;
-        static const char order_contract[] =
-            "regions.v42/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1";
-        nmf_sha256(order_rules, sizeof(order_rules) - 1, rules);
-        nmf_sha256(order_contract, sizeof(order_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_ANY_LEDGER) {
-        static const char any_rules[] = "regions.v41/native-sync.any.v3" TIMER_RULES;
-        static const char any_contract[] =
-            "regions.v41/posix-durable+native-exterior+visit-pulse-union-v1+frozen-events-v1";
-        nmf_sha256(any_rules, sizeof(any_rules) - 1, rules);
-        nmf_sha256(any_contract, sizeof(any_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_EDGE_LEDGER) {
-        static const char edge_rules[] = "regions.v40/native-sync.edges.v3" TIMER_RULES;
-        static const char edge_contract[] =
-            "regions.v40/posix-durable+native-exterior+frozen-events-v1";
-        nmf_sha256(edge_rules, sizeof(edge_rules) - 1, rules);
-        nmf_sha256(edge_contract, sizeof(edge_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_FSM_LEDGER) {
-        static const char fsm_rules[] = "regions.v39/native-sync.fsm.v2" TIMER_RULES;
-        static const char fsm_contract[] =
-            "regions.v39/posix-durable+native-exterior+frozen-events-v1";
-        nmf_sha256(fsm_rules, sizeof(fsm_rules) - 1, rules);
-        nmf_sha256(fsm_contract, sizeof(fsm_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_RECEPTION_LEDGER) {
-        static const char event_rules[] = "regions.v38/native-sync.reception.v2" TIMER_RULES;
-        static const char event_contract[] =
-            "regions.v38/posix-durable+native-exterior+frozen-events-v1";
-        nmf_sha256(event_rules, sizeof(event_rules) - 1, rules);
-        nmf_sha256(event_contract, sizeof(event_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_TIME_LEDGER) {
-        static const char time_rules[] = "regions.v31/native-sync.activity-time.v1" TIMER_RULES;
-        static const char time_contract[] =
-            "regions.v31/posix-durable+native-exterior+time-lattice-v1";
-        nmf_sha256(time_rules, sizeof(time_rules) - 1, rules);
-        nmf_sha256(time_contract, sizeof(time_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_FRAME_LEDGER) {
-        static const char frame_rules[] = "regions.v30/native-sync.frames.v1" TIMER_RULES;
-        static const char frame_contract[] =
-            "regions.v30/posix-durable+native-exterior+wave-tick-v1";
-        nmf_sha256(frame_rules, sizeof(frame_rules) - 1, rules);
-        nmf_sha256(frame_contract, sizeof(frame_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_QUEUED_LEDGER) {
-        static const char queued_rules[] = "regions.v29/native-sync.queued-zero.v1" TIMER_RULES;
-        static const char queued_contract[] =
-            "regions.v29/posix-durable+native-exterior+keep-active-v1";
-        nmf_sha256(queued_rules, sizeof(queued_rules) - 1, rules);
-        nmf_sha256(queued_contract, sizeof(queued_contract) - 1, profile);
-    } else if (protocol == NMF_NATIVE_RTL_LEDGER) {
-        static const char native_rules[] =
-            "regions.v28/native-sync.scalar.v1" NATIVE_SCALAR_RULES;
-        static const char native_contract[] =
-            "regions.v28/posix-durable+native-exterior+scalar-bb-v1";
-        nmf_sha256(native_rules, sizeof(native_rules) - 1, rules);
-        nmf_sha256(native_contract, sizeof(native_contract) - 1, profile);
-    } else if (protocol == 5) {
-        nmf_file_rules_hash_v5(rules);
-        nmf_file_profile_hash_v5(profile);
-    } else if (protocol == 4) {
-        nmf_file_rules_hash_v4(rules);
-        nmf_file_profile_hash_v4(profile);
-    } else if (protocol == 3) {
-        nmf_file_rules_hash_v3(rules);
-        nmf_file_profile_hash_v3(profile);
-    } else if (protocol == 2) {
-        nmf_file_rules_hash_v2(rules);
-        nmf_file_profile_hash_v2(profile);
-    } else {
-        nmf_file_rules_hash(rules);
-        nmf_file_profile_hash(profile);
-    }
+    static const char delta_rules[] = NMF_REGION_KIND "/native-sync.activity-time.v2"
+        ";frame-delta-2^-29ms;duration-2^-28ms;" NMF_REGION_LAYOUT_DAG ";role-banks-after-origin"
+        ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
+        ";saved-entity-weak-handle;world-transform;vec3-native-copy"
+        CALL_RULES ARRAY_RULES TIMER_RULES;
+    static const char delta_contract[] = NMF_REGION_KIND "/posix-durable+native-exterior"
+        "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
+        "+libnmo-sync-call-v1+libnmo-entity-v1+libnmo-wall-v1+activity-time-v2";
+    nmf_sha256(delta_rules, sizeof(delta_rules) - 1, rules);
+    nmf_sha256(delta_contract, sizeof(delta_contract) - 1, profile);
 }
 
 static bool same_cstr(const void *a, const void *b)
@@ -518,22 +322,6 @@ bool nmf_file_group_exports_pending(const nmf_file_group_t *g)
     return false;
 }
 
-/* Structural artifacts from schemas 1–5 used two reserved null fields. */
-static bool legacy_metadata_valid(yyjson_val *object, unsigned protocol)
-{
-    yyjson_val *runtime = yyjson_obj_get(object, "runtime_profile_sha256");
-    yyjson_val *host = yyjson_obj_get(object, "host_contract_sha256");
-    return protocol >= NMF_NATIVE_RTL_LEDGER
-               ? !runtime && !host
-               : (!runtime || yyjson_is_null(runtime)) && (!host || yyjson_is_null(host));
-}
-
-void nmf_file_strip_legacy_metadata(yyjson_mut_val *object)
-{
-    yyjson_mut_obj_remove_key(object, "runtime_profile_sha256");
-    yyjson_mut_obj_remove_key(object, "host_contract_sha256");
-}
-
 nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool check_exports,
                                  nmf_file_group_t *g, nmf_diagnostic_t *d)
 {
@@ -578,21 +366,12 @@ nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool chec
     yyjson_val *m = yyjson_doc_get_root(g->manifest);
     const char *generation = str(m, "generation");
     char rules[65], profile[65];
-    unsigned protocol = 0;
-    for (unsigned i = 1; i <= NMF_NATIVE_DELTA_LEDGER; ++i) {
-        if (!nmf_region_kind(i))
-            continue;
-        nmf_file_protocol_hashes(i, rules, profile);
-        if (eq(str(m, "rules_sha256"), rules) && eq(str(m, "structure_profile_sha256"), profile)) {
-            protocol = i;
-            break;
-        }
-    }
-    uint64_t schema = yyjson_get_uint(yyjson_obj_get(m, "schema"));
-    bool has_patch = schema == 2;
-    if (!yyjson_is_uint(yyjson_obj_get(m, "schema")) || (schema != 1 && !has_patch) ||
+    nmf_file_protocol_hashes(rules, profile);
+    bool has_patch = yyjson_obj_get(yyjson_obj_get(m, "artifacts"), "patch") != NULL;
+    if (yyjson_obj_size(m) != 12 || yyjson_get_uint(yyjson_obj_get(m, "schema")) != NMF_MANIFEST_SCHEMA ||
         !eq(str(m, "state"), "committed") || !nmf_file_digest_valid(generation) ||
-        !eq(str(m, "logical_name"), g->name) || !protocol || !legacy_metadata_valid(m, protocol) ||
+        !eq(str(m, "logical_name"), g->name) || !eq(str(m, "rules_sha256"), rules) ||
+        !eq(str(m, "structure_profile_sha256"), profile) ||
         !hash_or_null(yyjson_obj_get(m, "previous_manifest_sha256")) ||
         !nmf_file_digest_valid(str(m, "base_graph_sha256")) ||
         !hash_or_null(yyjson_obj_get(m, "base_map_sha256")) ||
@@ -650,7 +429,10 @@ nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool chec
     if (!g->map)
         return NMF_HOST_FAILED;
     yyjson_val *map = yyjson_doc_get_root(g->map);
-    if (!eq(str(map, "kind"), nmf_region_kind(protocol)) || !legacy_metadata_valid(map, protocol) ||
+    if (yyjson_obj_size(map) != 9 || !eq(str(map, "kind"), NMF_REGION_KIND) ||
+        yyjson_get_uint(yyjson_obj_get(map, "schema")) != NMF_REGION_PROTOCOL ||
+        !yyjson_is_arr(yyjson_obj_get(map, "regions")) ||
+        yyjson_arr_size(yyjson_obj_get(map, "regions")) > NMF_REGION_LIMIT ||
         !eq(str(map, "rules_sha256"), str(m, "rules_sha256")) ||
         !eq(str(map, "structure_profile_sha256"), str(m, "structure_profile_sha256")) ||
         !eq(str(map, "generation"), g->generation) || !eq(str(map, "graph_sha256"), g->hashes[0]) ||
@@ -658,7 +440,7 @@ nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool chec
         !eq(str(map, "source_sha256"), str(m, "source_sha256")))
         return conflict(d, "map and committed artifacts disagree");
     if (has_patch) {
-        status = nmf_file_patch_verify_group(fs, g, protocol, d);
+        status = nmf_file_patch_verify_group(fs, g, d);
         if (status != NMF_OK)
             return status;
     }
@@ -1069,7 +851,7 @@ nmf_status_t nmf_file_group_publish(const nmf_fs_t *fs, const nmf_file_group_t *
                                     nmf_file_publish_result_t *result, nmf_diagnostic_t *d)
 {
     char rules[65], profile[65];
-    nmf_file_protocol_hashes(s->protocol, rules, profile);
+    nmf_file_protocol_hashes(rules, profile);
     const size_t count = out->patch_requested ? NMF_ARTIFACT_COUNT : NMF_PATCH;
     nmf_manifest_record_t manifest = {
         .generation = s->generation,
@@ -1124,7 +906,7 @@ nmf_status_t nmf_file_group_publish(const nmf_fs_t *fs, const nmf_file_group_t *
         status = !prepared.manifest ? NMF_OUT_OF_MEMORY
                  : !prepared.map
                      ? NMF_HOST_FAILED
-                     : nmf_file_patch_verify_group(fs, &prepared, s->protocol ? s->protocol : 1, d);
+                     : nmf_file_patch_verify_group(fs, &prepared, d);
         yyjson_doc_free(prepared.manifest);
         yyjson_doc_free(prepared.map);
     }

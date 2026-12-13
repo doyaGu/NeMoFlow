@@ -57,7 +57,6 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **, nmf_report_t *);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
 struct nmf_instances;
-bool nmf_legacy_bridge_body(const nmf_ast_item_t *, nmf_bridge_labels_t *);
 bool nmf_region_edge_delays(const nmf_ast_arguments_t *, int16_t *initial, int16_t *current);
 nmo_status_t nmf_plan_build(nmo_document_t *document, const char *sha, const nmf_ast_t *ast,
                             const struct nmf_instances *instances, nmf_plan_t *plan,

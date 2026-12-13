@@ -1011,7 +1011,6 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
         return false;
     }
     nmf_native_t n = {.graph.arena = arena, .b = b, .steps = steps,
-                      .legacy_delta = bindings && bindings->legacy_delta,
                       .columns = bindings ? bindings->columns : NULL};
     nmf_graph_t *g = &n.graph;
     bool ok = prepare(&n);

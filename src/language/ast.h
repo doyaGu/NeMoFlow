@@ -714,7 +714,7 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
 /* Structural serialization for generated output and artifact identities:
  * author comments do not participate. */
 nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size);
-/* Legacy sources mark raw ranges inline. Mapped sources keep their saved
+/* Split sources keep their saved
  * records and anchors in the companion, indexed by visible source tokens. */
 #define NMF_RAW_HEADER "// nmf raw sidecar sha256: "
 #define NMF_WIRE_LIFT "wire.v5"
@@ -722,7 +722,6 @@ nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size
 #define NMF_BRANCH_LIFT "branch.v2"
 #define NMF_EVENTS_LIFT "events.v15"
 enum { NMF_SLOT_NUMBER_MAX = 4095 };
-#define NMF_RAW_REFERENCE "// nmf raw bytes: "
 #define NMF_RAW_MAP_HEADER "// nmf raw map v2\n"
 #define NMF_RAW_MAP_RANGE "// nmf raw range: "
 nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *, char **out, size_t *size,

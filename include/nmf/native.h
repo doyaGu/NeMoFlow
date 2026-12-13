@@ -12,11 +12,10 @@ extern "C" {
  * decided one step at a time. Building it in a host is nmf/build.h. */
 
 /* What the graph of a behavior may be made of is numbered: each level allows
- * what the ones before it do and something more. Whoever keeps graphs
- * records the level they were made at. */
+ * what the ones before it do and something more. These levels describe
+ * the features used by a graph, independent of its on-disk region map. */
 typedef enum nmf_native_level {
     NMF_NATIVE_RTL_LEDGER = 28,       /* storage, tests and pulses */
-    NMF_NATIVE_QUEUED_LEDGER = 29,    /* timers of no frames */
     NMF_NATIVE_FRAME_LEDGER = 30,     /* frame handlers and frame timers */
     NMF_NATIVE_TIME_LEDGER = 31,      /* engine time */
     NMF_NATIVE_RECEPTION_LEDGER = 38, /* messages and joins frozen before dispatch */

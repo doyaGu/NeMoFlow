@@ -119,8 +119,6 @@ nmf_layout_position_t nmf_layout_region_position(const nmf_structure_t *s, size_
     const nmf_role_t *role = &s->roles[index];
     if (role->editor_position.owner_file_id)
         return (nmf_layout_position_t){role->editor_position.x, role->editor_position.y};
-    if (s->seeded && index == 3)
-        return (nmf_layout_position_t){80.f, 40.f};
     return (nmf_layout_position_t){80.f + 160.f * (float)(index % 8),
                                     40.f + 96.f * (float)(index / 8)};
 }
@@ -176,14 +174,12 @@ static float free_y(const nmf_structure_t *s, const nmf_role_t *role, uint32_t o
     return coordinate(y);
 }
 
-nmo_status_t nmf_layout_remember_positions(nmf_structure_t *s, bool legacy)
+nmo_status_t nmf_layout_remember_positions(nmf_structure_t *s)
 {
     size_t count = s->count;
-    nmf_layout_position_t *defaults = legacy ? NULL : calloc(count, sizeof(*defaults));
-    vertical_span_t *occupied = legacy ? NULL : calloc(count, sizeof(*occupied));
-    nmo_status_t status = NMO_OK;
-    if (!legacy)
-        status = !defaults || !occupied ? NMO_ERR_NOMEM : nmf_layout_positions(s, defaults);
+    nmf_layout_position_t *defaults = calloc(count, sizeof(*defaults));
+    vertical_span_t *occupied = calloc(count, sizeof(*occupied));
+    nmo_status_t status = !defaults || !occupied ? NMO_ERR_NOMEM : nmf_layout_positions(s, defaults);
     for (size_t i = 0; status == NMO_OK && i < count; i++) {
         nmf_role_t *role = &s->roles[i];
         if (!visible(role) || role->parent < 0)
@@ -194,9 +190,8 @@ nmo_status_t nmf_layout_remember_positions(nmf_structure_t *s, bool legacy)
                 status = NMO_ERR_INVALID_STATE;
             continue;
         }
-        nmf_layout_position_t pos = legacy ? nmf_layout_region_position(s, i) : defaults[i];
-        if (!legacy)
-            pos.y = free_y(s, role, owner, pos, occupied);
+        nmf_layout_position_t pos = defaults[i];
+        pos.y = free_y(s, role, owner, pos, occupied);
         role->editor_position.owner_file_id = owner;
         role->editor_position.x = pos.x;
         role->editor_position.y = pos.y;

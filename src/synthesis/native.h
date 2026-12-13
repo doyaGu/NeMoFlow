@@ -27,7 +27,6 @@ typedef struct nmf_native_bindings {
     const nmf_bound_column_t *columns;
     const uint32_t *entities; /* Saved file ID per declared entity. */
     bool calls, entity_profile, wall_clock, inbox;
-    bool legacy_delta; /* Reproduce the frame validation wiring of ledgers up to v48. */
 } nmf_native_bindings_t;
 
 nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *, const nmf_native_bindings_t *,

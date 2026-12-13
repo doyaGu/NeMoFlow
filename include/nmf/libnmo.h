@@ -66,8 +66,6 @@ typedef struct nmf_report {
     bool artifact_written;     /* Completed publication/repair wrote public output(s). */
     bool standalone;           /* A new, independently loadable file. */
     bool authored_document;    /* A new document of objects and optional scripts. */
-    bool multi_region;         /* regions.v2 ledger; region above describes its first record. */
-    bool structural_templates; /* regions.v3: static modules and indexed generate. */
     bool synchronous_rtl;     /* Generated scalar native behavior graph. */
     bool queued_timers;       /* Native timed graph ledger. */
     bool activity_time;       /* Native activity-time graph ledger. */
@@ -187,7 +185,7 @@ nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path,
                                       const char *base_path, const char *output_path, bool dry_run,
                                       const nmf_libraries_t *libraries, nmf_report_t *report);
 /** Extended compile and managed preflight. Managed overlays may create, update
- * or inverse-delete up to 64 cumulative bridge records across script roots.
+ * or inverse-delete up to 64 cumulative region records across script roots.
  * Omitted records retain their state; deletion restores the original edge/route
  * and keeps a tombstone reserving role IDs. Only original preimage anchors are
  * supported. Full provenance and exterior native/layout checks precede publish.
@@ -203,10 +201,9 @@ nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path,
  * Paths resolve within the entry directory and library symbols use file scope.
  * Managed generations store expanded regions, so recovery needs no source files.
  * Explicit generators reconcile their indexed regions; omitting a generator
- * retains them. regions.v3 preserves removed role records and reserves their
- * identities. Limits: 32 nesting levels and 8192 cumulative roles across the
- * ledger, including tombstones. Before v28 each region is limited to 1024 roles.
- * v3 delta counters compare native records by file ID: replacing an original
+ * retains them. Removed roles reserve their identities. The ledger allows
+ * 32 nesting levels and 8192 cumulative roles, including tombstones.
+ * Delta counters compare native records by file ID. Replacing an original
  * link using that same file ID counts as a changed record. */
 nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path,
                                          const char *base_path, const char *output_path,

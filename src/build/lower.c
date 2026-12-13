@@ -396,7 +396,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                             uint32_t *targets, nmf_arena_t *arena, nmf_ast_items_t *out,
                             unsigned *transition_limit, nmf_buffer_t *why, nmf_diagnostic_t *report)
 {
-    nmf_native_bindings_t bindings = {.legacy_delta = protocol < NMF_NATIVE_DELTA_LEDGER};
+    nmf_native_bindings_t bindings = {0};
     if (b->dispatch.needs_inbox) {
         if (!checked_inbox(prototypes, why) ||
             !agree(prototypes, why, "Switch On Parameter", "Counter", NULL))

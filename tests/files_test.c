@@ -7,6 +7,7 @@
 #include "../src/files/import.h"
 #include "../src/files/patch.h"
 #include "../src/files/raw_source.h"
+#include "../src/regions/layout.h"
 #include "../src/model/common.h"
 #include "../src/model/json.h"
 
@@ -646,14 +647,10 @@ static void test_basic_fs_and_protocols(void)
     upper[0] = 'A';
     CHECK(!nmf_file_digest_valid(upper));
 
-    char r1[65], p1[65], r2[65], p2[65], r5[65], p5[65], r44[65], p44[65];
-    nmf_file_protocol_hashes(1, r1, p1);
-    nmf_file_protocol_hashes(2, r2, p2);
-    nmf_file_protocol_hashes(5, r5, p5);
-    nmf_file_protocol_hashes(44, r44, p44);
-    CHECK(nmf_file_digest_valid(r1) && nmf_file_digest_valid(p1));
-    CHECK(strcmp(r1, r2) != 0 && strcmp(r2, r5) != 0 && strcmp(r5, r44) != 0);
-    CHECK(strcmp(p1, p2) != 0 && strcmp(p2, p5) != 0 && strcmp(p5, p44) != 0);
+    char rules[65], profile[65];
+    nmf_file_protocol_hashes(rules, profile);
+    CHECK(nmf_file_digest_valid(rules) && nmf_file_digest_valid(profile));
+    CHECK(strcmp(rules, profile) != 0);
 
     CHECK(!nmf_file_commit_present(&fs, "/work/graph.nmo"));
     CHECK(!nmf_file_sidecar_present(&fs, "/work/graph.nmo"));
@@ -732,9 +729,9 @@ static char *make_test_map_json(const char *key, const char *source, const char 
     yyjson_mut_val *reg = yyjson_mut_obj(d);
     yyjson_mut_doc_set_root(d, m);
     char rules[65], profile[65];
-    nmf_file_protocol_hashes(2, rules, profile);
-    yyjson_mut_obj_add_uint(d, m, "schema", 2);
-    yyjson_mut_obj_add_str(d, m, "kind", "regions.v2");
+    nmf_file_protocol_hashes(rules, profile);
+    yyjson_mut_obj_add_uint(d, m, "schema", NMF_REGION_PROTOCOL);
+    yyjson_mut_obj_add_str(d, m, "kind", NMF_REGION_KIND);
     yyjson_mut_obj_add_strcpy(d, m, "generation", generation);
     yyjson_mut_obj_add_strcpy(d, m, "graph_sha256", graph_sha);
     yyjson_mut_obj_add_strcpy(d, m, "origin_sha256", origin_sha);
@@ -745,6 +742,7 @@ static char *make_test_map_json(const char *key, const char *source, const char 
     yyjson_mut_arr_append(regions, reg);
     yyjson_mut_obj_add_strcpy(d, reg, "key", key);
     yyjson_mut_obj_add_str(d, reg, "state", "active");
+    yyjson_mut_obj_add_str(d, reg, "layout", NMF_REGION_LAYOUT_DAG);
     yyjson_mut_obj_add_strcpy(d, reg, "region_source", source);
     char *json = yyjson_mut_write(d, YYJSON_WRITE_PRETTY, out_size);
     yyjson_mut_doc_free(d);
@@ -788,7 +786,6 @@ static void test_durable_group_publish_recover_and_patch(void)
     /* Stage generation 1 with patch. */
     nmf_group_stage_t stage = {0};
     CHECK(nmf_group_stage_begin(&fs, &out, &stage, NULL, NULL, &diag) == NMF_OK);
-    stage.protocol = 2;
     nmf_sha256(graph_v1, strlen(graph_v1), stage.expected_hashes[NMF_GRAPH]);
     nmf_sha256(base_bytes, strlen(base_bytes), stage.expected_hashes[NMF_ORIGIN]);
     CHECK(nmf_group_stage_write(&stage, NMF_GRAPH, graph_v1, strlen(graph_v1)) == NMF_OK);
@@ -813,6 +810,7 @@ static void test_durable_group_publish_recover_and_patch(void)
     yyjson_mut_obj_add_strcpy(ops_doc, op, "region_key", region_key);
     yyjson_mut_obj_add_str(ops_doc, op, "action", "upsert");
     yyjson_mut_obj_add_str(ops_doc, op, "source", "overlay A { graph g {} }");
+    yyjson_mut_obj_add_str(ops_doc, op, "layout", NMF_REGION_LAYOUT_DAG);
     yyjson_mut_arr_append(ops, op);
     CHECK(nmf_file_patch_stage(&stage, &input, ops_doc, state_sha, true, &diag) == NMF_OK);
     yyjson_mut_doc_free(ops_doc);
@@ -833,11 +831,11 @@ static void test_durable_group_publish_recover_and_patch(void)
 
     nmf_file_patch_t patch = {0};
     CHECK(nmf_file_patch_open(&fs, "/work/out.patch.json", &patch, &diag) == NMF_OK);
-    CHECK(patch.protocol == 2 && patch.strict);
+    CHECK(patch.strict);
     CHECK(nmf_file_patch_check_base(&patch, &input, &diag) == NMF_OK);
-    CHECK(nmf_file_patch_check_target(&patch, 2, state_sha, committed.hashes[NMF_GRAPH], &diag) ==
+    CHECK(nmf_file_patch_check_target(&patch, state_sha, committed.hashes[NMF_GRAPH], &diag) ==
           NMF_OK);
-    CHECK(nmf_file_patch_verify_group(&fs, &committed, 2, &diag) == NMF_OK);
+    CHECK(nmf_file_patch_verify_group(&fs, &committed, &diag) == NMF_OK);
     CHECK(nmf_file_patch_recheck(&fs, &patch, "/work/out.patch.json", &diag) == NMF_OK);
 
     /* Tampering with patch triggers recheck failure. */
@@ -871,7 +869,6 @@ static void test_durable_group_publish_recover_and_patch(void)
     hook_fault_t fault = {.target = "export.graph.before_write"};
     CHECK(nmf_file_group_lock(&fs, &prev, &prev, &locks, &diag) == NMF_OK);
     CHECK(nmf_group_stage_begin(&fs, &prev, &stage, fail_at_checkpoint, &fault, &diag) == NMF_OK);
-    stage.protocol = 2;
     nmf_sha256(graph_v2, strlen(graph_v2), stage.expected_hashes[NMF_GRAPH]);
     memcpy(stage.expected_hashes[NMF_ORIGIN], prev.hashes[NMF_ORIGIN], 65);
     CHECK(nmf_group_stage_write(&stage, NMF_GRAPH, graph_v2, strlen(graph_v2)) == NMF_OK);
@@ -988,13 +985,13 @@ static void test_raw_source_companions(void)
     mem_fs_init(&mem);
     nmf_fs_t fs = make_fs(&mem);
 
-    const char *raw_text = "  raw behavior o_1 {};\n";
+    const char *raw_text = "// nmf raw map v2\n// nmf raw range: 3 0 23\n  raw behavior o_1 {};\n\n";
     char raw_sha[65];
     nmf_sha256(raw_text, strlen(raw_text), raw_sha);
     nmf_buffer_t companion_path = {0};
     nmf_printf(&companion_path, "/work/demo.nmf.%s.raw.nmf", raw_sha);
     nmf_buffer_t main_buf = {0};
-    nmf_printf(&main_buf, "script S {\n  // nmf raw bytes: %zu\n}\n", strlen(raw_text));
+    nmf_printf(&main_buf, "script S {\n}\n");
     nmf_diagnostic_t diag = {0};
 
     /* Writing companion when base overlaps companion must be rejected. */
@@ -1013,7 +1010,7 @@ static void test_raw_source_companions(void)
     size_t joined_size = 0;
     CHECK(nmf_file_source_read(&fs, "/work/demo.nmf", "/work/out.nmo", &joined, &joined_size,
                                &diag) == NMF_OK);
-    CHECK(joined && strstr(joined, "raw behavior o_1 {};") != NULL);
+    CHECK(joined && !strcmp(joined, "script S {\n  raw behavior o_1 {};\n}\n"));
     CHECK(strstr(joined, "// nmf raw sidecar sha256:") == NULL);
     nmf_free(joined);
 

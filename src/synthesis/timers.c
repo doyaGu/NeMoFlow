@@ -137,8 +137,7 @@ nmf_pin_t nmf_native_sample_delta(nmf_native_t *n, nmf_pin_t next)
     nmf_pin_t split = time_split(n, raw, n->clock.high, n->clock.low, next);
     /* Both low limbs are bounded by 2^-6. Their sum fits 24 significant
      * bits even with 2^-29 resolution (at 2^-5 the sum is exact). */
-    const char *bias = n->legacy_delta ? n->clock.quantizer : n->clock.half;
-    split = time_on_grid(n, raw, bias, split, invalid);
+    split = time_on_grid(n, raw, n->clock.half, split, invalid);
     split = nmf_block_time_test(g, NMF_TIME_LESS, raw, n->clock.limit, split, saturated);
     split = nmf_block_time_test(g, NMF_TIME_AT_MOST, raw, most, split, invalid);
     split = nmf_block_time_test(g, NMF_TIME_AT_MOST, zero, raw, split, invalid);

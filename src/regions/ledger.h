@@ -24,7 +24,6 @@ bool nmf_region_key(uint32_t root, const char *overlay, const char *graph, char 
 bool nmf_generated_member(const char *name, const char *scope);
 bool nmf_region_choose(const nmf_region_record_t *, size_t count, size_t limit,
                          const char *key, const char *source, bool remove, nmf_region_choice_t *);
-bool nmf_region_bridge_ids(uint32_t *highest, uint32_t consumed, uint32_t out[10]);
 
 typedef struct nmf_role_pool {
     uint64_t first;

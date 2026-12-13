@@ -40,7 +40,7 @@ typedef enum nmf_schedule_reason {
  * direct children get exhaustive pending-state coverage; larger closures
  * provide one concrete witness and remain unknown. This is an offline
  * scheduler-rule certificate, not an original Player/CK2 compatibility claim.
- * Managed regions.v2 compares actual merged documents: common direct children
+ * Managed scheduling compares actual merged documents: common direct children
  * enumerate these states with at least one affected source input active;
  * added/removed private children and descendants start idle. The exhaustive
  * limit applies to the common direct children in this profile. */

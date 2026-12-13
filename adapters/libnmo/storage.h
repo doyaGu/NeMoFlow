@@ -14,6 +14,4 @@ nmo_status_t nmf_storage_members(nmo_arena_t *, const nmf_store_member_t *, size
 /* Whether a parameter keeps the structure's value a role has. */
 bool nmf_storage_members_valid(const nmf_catalog_t *, const nmf_role_t *,
                                const nmo_parameter_state_t *);
-/* Whether a source declares values or types that need stored structure. */
-bool nmf_source_uses_storage(nmo_context_t *, const nmf_ast_t *);
 #endif
