@@ -287,8 +287,20 @@ int main(int argc, char **argv)
                              type,           type_name,  class_type, type_info, compatible,
                              lookup,         member,     nullptr,    nullptr};
     Log log;
-    nmf_builder_t builder = {sizeof builder, &log, graph, node, pulse, parameter, store,
-                             link, unlink, connect, object, message, operation};
+    nmf_builder_t builder{};
+    builder.size = sizeof builder;
+    builder.user = &log;
+    builder.graph = graph;
+    builder.node = node;
+    builder.pulse = pulse;
+    builder.parameter = parameter;
+    builder.store = store;
+    builder.link = link;
+    builder.unlink = unlink;
+    builder.connect = connect;
+    builder.object = object;
+    builder.message = message;
+    builder.operation = operation;
     const nmf_host_t host = {sizeof host, &catalog, nullptr, &builder};
     nmf_script_t script;
     status = nmf_build_script(&source, 1, libraries, &host, nullptr, &script, &d);

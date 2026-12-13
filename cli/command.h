@@ -23,7 +23,7 @@ typedef struct nmf_cli_request {
      * identity from, as nodes. */
     const char *const *imports;
     size_t import_count;
-    bool json, create_new, inline_raw;
+    bool json, create_new, inline_raw, lift, objects, records, compact;
 } nmf_cli_request_t;
 
 int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request);

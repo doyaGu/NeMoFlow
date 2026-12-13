@@ -1,5 +1,6 @@
 # Build trees and machine-specific configuration
 /build*/
+/.bench_build/
 /CMakeUserPresets.json
 .DS_Store
 

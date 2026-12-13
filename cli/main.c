@@ -14,7 +14,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]... [--inline-raw]\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]... [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -22,6 +22,11 @@ static void usage(FILE *out)
           "\n"
           "compile, apply-patch and recover accept --dry-run.\n"
           "compile and apply-patch accept --require-schedule-preserved.\n"
+          "Use --target nmo-ext --profile libnmo-sync-v3 for checked arrays and synchronous calls.\n"
+          "Use --target nmo-ext --profile libnmo-entity-v1 for saved Entity3D operations.\n"
+          "Use --target nmo-ext --profile libnmo-wall-v1 for monotonic wall timers.\n"
+          "Use --target nmo-ext --profile libnmo-wire-v1 for lazy wire conditionals.\n"
+          "Use --target nmo-ext --profile libnmo-message-v1 for message arrival ordering.\n"
           "decompile -o keeps raw records and their anchors in a companion file.\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
@@ -31,11 +36,13 @@ static void usage(FILE *out)
 int main(int argc, char **argv)
 {
     nmf_cli_request_t request = {0};
-    const char *data_dir = NULL, *format = NULL;
+    const char *data_dir = NULL, *format = NULL, *target = NULL, *profile = NULL;
     struct { const char *name, *short_name; const char **value; } strings[] = {
         {"--output", "-o", &request.output},
         {"--format", "-f", &format},
         {"--data-dir", NULL, &data_dir},
+        {"--target", NULL, &target},
+        {"--profile", NULL, &profile},
         {"--map-in", NULL, &request.options.map_input_path},
         {"--map-out", NULL, &request.options.map_output_path},
         {"--emit-patch", NULL, &request.options.emit_patch_path},
@@ -48,6 +55,10 @@ int main(int argc, char **argv)
         {"--new", &request.create_new},
         {"--all", &all},
         {"--inline-raw", &request.inline_raw},
+        {"--lift", &request.lift},
+        {"--objects", &request.objects},
+        {"--compact", &request.compact},
+        {"--records", &request.records},
     };
     const char *pos[3];
     size_t count = 0;
@@ -133,6 +144,14 @@ int main(int argc, char **argv)
         goto invalid;
     if (format && strcmp(format, "text") && strcmp(format, "json") && strcmp(format, "json-pretty"))
         goto invalid;
+    bool extension = target && profile && !strcmp(target, "nmo-ext");
+    bool inbox = extension && !strcmp(profile, "libnmo-message-v1");
+    bool lazy_wires = inbox || (extension && !strcmp(profile, "libnmo-wire-v1"));
+    bool entities = lazy_wires || (extension && !strcmp(profile, "libnmo-entity-v1"));
+    bool wall = entities || (extension && !strcmp(profile, "libnmo-wall-v1"));
+    bool sync_v3 = wall || (extension && !strcmp(profile, "libnmo-sync-v3"));
+    if ((target || profile) && !sync_v3)
+        goto invalid;
     request.action = (nmf_cli_action_t)command;
     request.json = format && strcmp(format, "text");
     bool writes = command == NMF_CLI_COMPILE || command == NMF_CLI_APPLY;
@@ -144,7 +163,9 @@ int main(int argc, char **argv)
         (request.output && !writes && !decompile) ||
         (request.options.dry_run && !writes && !recover) ||
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
-        ((import_count || request.inline_raw) && !decompile) ||
+        (request.compact && !request.objects) ||
+        (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
+        ((import_count || request.inline_raw || request.lift || request.objects) && !decompile) ||
         (request.json && decompile && !request.output) ||
         (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
         (!writes && (request.options.map_input_path || request.options.map_output_path ||
@@ -175,14 +196,24 @@ int main(int argc, char **argv)
     request.options.libraries = nmf_library_path_libraries(path);
     request.imports = imports;
     request.import_count = import_count;
-    nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
+    nmo_context_t *ctx = lazy_wires ? nmf_libnmo_create_wire_context(data_dir)
+                                   : nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     if (!ctx) {
-        fprintf(stderr, "Error: could not initialize libnmo\n");
+        fprintf(stderr, "Error: could not initialize %s\n", extension ? profile : "libnmo");
         nmf_library_path_destroy(path);
         free(imports);
         return NMF_CLI_INTERNAL;
     }
-    int result = nmf_cli_execute(ctx, &request);
+    int result;
+    if (sync_v3 && ((inbox && nmf_libnmo_register_message_inbox(ctx) != NMO_OK) ||
+                    nmf_libnmo_register_array_cells(ctx) != NMO_OK ||
+                    nmf_libnmo_register_sync_calls(ctx) != NMO_OK ||
+                    (wall && nmf_libnmo_register_wall_timers(ctx) != NMO_OK) ||
+                    (entities && nmf_libnmo_register_entities(ctx) != NMO_OK))) {
+        fprintf(stderr, "Error: could not register the %s host capabilities\n", profile);
+        result = NMF_CLI_INTERNAL;
+    } else
+        result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
     nmf_library_path_destroy(path);
     free(imports);

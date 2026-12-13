@@ -2,6 +2,26 @@
 #include <stdio.h>
 #include <string.h>
 
+static void print_baseline_cycles(const nmf_report_t *r)
+{
+    for (size_t i = 0; i < r->data_cycle_count; i++) {
+        const nmf_data_cycle_warning_t *cycle = &r->data_cycles[i];
+        fprintf(stderr, "W_FLOW_DATA_CYCLE: baseline %s (file IDs",
+                cycle->output_propagation ? "output propagation" : "lazy read");
+        for (size_t j = 0; j < cycle->path_count; j++)
+            fprintf(stderr, "%s%u", j ? " -> " : " ", cycle->file_ids[j]);
+        fputs(")\n", stderr);
+    }
+    for (size_t i = 0; i < r->control_cycle_count; i++) {
+        const nmf_control_cycle_warning_t *cycle = &r->control_cycles[i];
+        fprintf(stderr, "W_FLOW_ZERO_DELAY: baseline possible same-frame control cycle%s (port file IDs",
+                cycle->uses_delayer ? " with Delayer and no proven frame delta bound" : "");
+        for (size_t j = 0; j < cycle->path_count; j++)
+            fprintf(stderr, "%s%u", j ? " -> " : " ", cycle->file_ids[j]);
+        fputs(")\n", stderr);
+    }
+}
+
 /* Print and consume the report, including on error. */
 static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_run,
                        nmf_cli_action_t mode)
@@ -19,12 +39,14 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         if (r->committed_export_pending)
             fprintf(stderr, "Commit state: committed_export_pending generation=%s\n",
                     r->generation);
+        print_baseline_cycles(r);
         nmf_report_release(r);
         return NMF_CLI_IO;
     }
     bool edit = r->changed_objects || r->created_objects || r->deleted_objects;
     const char *phase = (r->activity_time || r->native_reception || r->native_fsm || r->native_edges ||
-                         r->native_any || r->native_order || r->native_timer_slots)
+                         r->native_any || r->native_order || r->native_timer_slots || r->native_arrays ||
+                         r->native_calls || r->native_entities || r->native_wall || r->native_delta)
                         ? "2B"
                         : r->synchronous_rtl ? "2A" : r->managed ? "1C" : edit ? "1B" : "1A";
     if (json) {
@@ -50,6 +72,9 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
             "\"behavior.native-order.v1\":\"verified\","
             "\"behavior.native-timer-phase.v1\":\"verified\","
             "\"behavior.native-timer-slots.v1\":\"verified\","
+            "\"behavior.nmo-ext.sync.v3\":\"verified\","
+            "\"behavior.nmo-ext.wall.v1\":\"verified\","
+            "\"behavior.nmo-ext.entity.v1\":\"verified\","
             "\"structure.overlay\":\"unsupported\","
             "\"structure.overlay.bridge.v1\":\"verified\","
             "\"structure.value.int-bool.v1\":\"verified\","
@@ -84,7 +109,12 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                r->structural_templates ? "structure-birth-grid-v1" : "bridge-pair-v1");
         if (r->synchronous_rtl)
             printf("\"rtl\":{\"lowering\":\"%s\"},",
-                   r->native_timer_slots ? "native-sync.timer-slots.v1"
+                   r->native_delta ? "native-sync.activity-time.v2"
+                   : r->native_wall ? "native-sync.wall.v1"
+                   : r->native_entities ? "native-sync.entities.v1"
+                   : r->native_calls ? "native-sync.calls.v1"
+                   : r->native_arrays ? "native-sync.array-cells.v1"
+                   : r->native_timer_slots ? "native-sync.timer-slots.v1"
                    : r->native_order ? "native-sync.order.v1"
                    : r->native_any ? "native-sync.any.v1"
                    : r->native_edges ? "native-sync.edges.v1"
@@ -107,8 +137,26 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         if (r->region.identities_planned)
             for (size_t i = 0; i < 10; ++i)
                 printf("%s%u", i ? "," : "", r->region.created_file_ids[i]);
+        printf("]},\"data_cycles\":[");
+        for (size_t i = 0; i < r->data_cycle_count; i++) {
+            const nmf_data_cycle_warning_t *cycle = &r->data_cycles[i];
+            printf("%s{\"kind\":\"%s\",\"file_ids\":[", i ? "," : "",
+                   cycle->output_propagation ? "output_propagation" : "lazy_read");
+            for (size_t j = 0; j < cycle->path_count; j++)
+                printf("%s%u", j ? "," : "", cycle->file_ids[j]);
+            printf("]}");
+        }
+        printf("],\"control_cycles\":[");
+        for (size_t i = 0; i < r->control_cycle_count; i++) {
+            const nmf_control_cycle_warning_t *cycle = &r->control_cycles[i];
+            printf("%s{\"uses_delayer\":%s,\"port_file_ids\":[", i ? "," : "",
+                   cycle->uses_delayer ? "true" : "false");
+            for (size_t j = 0; j < cycle->path_count; j++)
+                printf("%s%u", j ? "," : "", cycle->file_ids[j]);
+            printf("]}");
+        }
         printf(
-            "]},\"schedule\":{\"status\":\"%s\",\"reason\":\"%s\",\"unknown_file_id\":%u,"
+            "],\"schedule\":{\"status\":\"%s\",\"reason\":\"%s\",\"unknown_file_id\":%u,"
             "\"warnings\":%zu,\"source_branches\":%zu,\"priority_peers\":%zu,"
             "\"shared_successors\":%zu,\"budget_unknown\":%s,\"model_supported\":%s,"
             "\"exhaustive\":%s,\"scenarios\":%zu,\"changed_scenarios\":%zu,"
@@ -135,7 +183,9 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
             r->standalone ? "generated native graph dequeue bound"
                           : "existing-object executions, pulse arrivals and graph returns",
             r->standalone
-                ? "standalone script without a saved exterior schedule"
+                ? "reachable visits from saved and reset state under the configured budget, including "
+                  "supported pending pulses and message deliveries. All input combinations are checked "
+                  "for up to six root inputs"
                 : r->multi_region
                 ? "Common direct children enumerate idle, active without input, active with input "
                   "0; at least one affected Source input 0 active; private added/removed children "
@@ -166,7 +216,8 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         printf("Phase %s: %zu roots, %zu records, %zu opaque; %s%s. Runtime compatibility "
                "unverified.\n",
                phase, r->roots, r->objects, r->retained,
-               r->standalone ? (dry_run ? "new script checked" : "standalone script reloaded")
+               r->authored_document ? (dry_run ? "new document checked" : "new document reloaded")
+               : r->standalone ? (dry_run ? "new script checked" : "standalone script reloaded")
                              : edit && mode == NMF_CLI_COMPILE ? "expected delta verified" : actions[mode],
                dry_run ? " (dry-run)" : "");
         if (r->managed)
@@ -176,6 +227,10 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                    dry_run               ? "preview"
                    : r->artifact_written ? "exports verified"
                                          : "exports already current");
+        if (r->standalone && r->schedule.root_budget_proven)
+            printf("Iteration budget: at most %llu dequeues in any checked graph visit "
+                   "(allows %llu).\n", (unsigned long long)r->schedule.root_max_dequeues,
+                   (unsigned long long)r->schedule.allowed_dequeues);
         if (edit && !r->standalone) {
             printf("Delta: %zu changed, %zu created, %zu deleted.\n", r->changed_objects,
                    r->created_objects, r->deleted_objects);
@@ -197,6 +252,8 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                    "supported effect-free blocks and zero-delay DAGs; no runtime budget override.\n");
         }
     }
+    if (!json)
+        print_baseline_cycles(r);
     nmf_report_release(r);
     return NMF_CLI_OK;
 }
@@ -231,6 +288,10 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
             .imports = request->imports,
             .import_count = request->import_count,
             .inline_raw = request->inline_raw,
+            .lift = request->lift,
+            .objects = request->objects,
+            .compact = request->compact,
+            .records = request->records,
         };
         char *source = NULL;
         size_t source_size = 0;
