@@ -396,6 +396,30 @@ static void operation(maker_t *m, nmo_object_id_t id, unsigned depth, nmf_buffer
     nmf_printf(b, ")");
 }
 
+/* The parameter output `id` writes, when it writes one and nothing else
+ * writes that parameter: a read of the output can name it. NULL otherwise. */
+static const nmo_script_param_t *sole_written(const maker_t *m, nmo_object_id_t id)
+{
+    size_t count = 0;
+    const nmo_script_data_edge_t *const *uses = nmo_script_model_param_uses(m->model, id, &count);
+    nmo_object_id_t written = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (uses[i]->source_id != id || uses[i]->kind != NMO_SCRIPT_DATA_WRITE)
+            continue;
+        if (written && uses[i]->target_id != written)
+            return NULL;
+        written = uses[i]->target_id;
+    }
+    if (!written)
+        return NULL;
+    uses = nmo_script_model_param_uses(m->model, written, &count);
+    for (size_t i = 0; i < count; ++i)
+        if (uses[i]->target_id == written && uses[i]->kind == NMO_SCRIPT_DATA_WRITE && uses[i]->source_id != id)
+            return NULL;
+    const nmo_script_param_t *param = nmo_script_model_find_param(m->model, written);
+    return param && param->name && *param->name ? param : NULL;
+}
+
 /* What an Op building block computes: its operation on what its inputs
  * read, in parentheses inside another operation. */
 static void op_block(maker_t *m, size_t index, unsigned depth, nmf_buffer_t *b)
@@ -438,8 +462,11 @@ static void read_into(maker_t *m, const nmo_script_param_t *param, unsigned dept
         literal(m, holder, param, b);
     else if (h && h->role == NMO_SCRIPT_PARAM_OUTPUT) {
         size_t owner = view_node(m, h->owner_id);
+        const nmo_script_param_t *written = NULL;
         if (owner != NMF_VIEW_NONE && m->inlined && m->inlined[owner] && depth < OPERATION_DEPTH)
             op_block(m, owner, depth + 1, b);
+        else if ((written = sole_written(m, h->id)))
+            nmf_printf(b, "%s", written->name); /* What it writes, and nothing else does. */
         else
             nmf_printf(b, "%s.%s", node_name(m, h->owner_id), named(h->name));
     }

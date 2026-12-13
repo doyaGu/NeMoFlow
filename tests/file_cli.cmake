@@ -104,7 +104,8 @@ endforeach()
 # Blocks that act as statements read as them: an Identity as assignment, a
 # Binary Switch as if, a Delayer as wait, a Group Iterator as a loop whose
 # way back is next, Get Cell and Set Cell as indexing that may not find the
-# cell; a Nop leaves nothing to read.
+# cell; a Nop leaves nothing to read. A read of a result the node writes to
+# a parameter, which nothing else writes, names that parameter.
 file(WRITE "${SCRATCH}/forms.nmf" [=[
 import Logics as L;
 import types as T;
@@ -112,15 +113,18 @@ script Forms on none {
     in Start; out Done;
     local flag: bool = true;
     local items: T.Group = none;
+    local total: float = 0.0;
     node copy: L.Identity with { pin "pIn 0" = 6.25; }
     node check: L."Binary Switch";
     node pause: L.Delayer with { pin "Time to Wait" = 2ms; }
     node skip: L.Nop;
     node each: L."Group Iterator";
-    node step: L.Identity with { pin "pIn 0" = 1.5; }
+    node step: L.Identity;
     node read: L."Get Cell" with { pin "Row Index" = 2; pin "Column Index" = 3; }
     node write: L."Set Cell" with { pin "Row Index" = 4; }
     link Start -> copy.in[0];
+    link copy.pout[0] -> total;
+    link copy.pout[0] -> step.pin[0];
     link copy.out[0] -> skip.in[0];
     link skip.out[0] -> check.in[0];
     link flag -> check.pin[0];
@@ -141,11 +145,11 @@ run_cli(compile --new "${SCRATCH}/forms.nmf" -o "${SCRATCH}/forms.nms")
 run_cli(decompile "${SCRATCH}/forms.nms" --view)
 set(expected_forms [=[
   on Start:
-    copy.pOut 0 = 6.25
+    total = 6.25
     if true:
       wait 2.0 ms
       for each each.Element in none:
-        step.pOut 0 = 1.5
+        step.pOut 0 = total
         next
       if read.Cell Value = _[2, 3]:
         if _[4, 0] = read.Cell Value:
