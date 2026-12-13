@@ -1,0 +1,365 @@
+/* Structural examples have no behavior for the interpreter. Compare their
+ * observable routes against independently written pulse handlers. */
+#include "nmo.h"
+#include "behaviors.h"
+#include "engine_harness.h"
+#include "nmf/libnmo.h"
+#include "bb/nmo_bb_virtools.h"
+#include "document/nmo_document_load.h"
+#include "object/nmo_context.h"
+#include "engine_objects.h"
+#include "document/nmo_document_save.h"
+#include "edit/nmo_script_edit.h"
+#include "object/builtin/nmo_behavior_schemas.h"
+#include "type/nmo_type_guids.h"
+
+typedef struct observation {
+    nmo_object_id_t entry, sink, second;
+    nmo_object_id_t worker;
+    unsigned visits, hits, other, work;
+    int32_t latest;
+    bool fault;
+} observation_t;
+
+static void observe(const nmo_engine_event_t *event, void *user)
+{
+    observation_t *o = user;
+    if (event->kind == NMO_ENGINE_EVENT_INFINITE_LOOP)
+        o->fault = true;
+    if (event->kind == NMO_ENGINE_EVENT_EXECUTE) {
+        o->visits += event->behavior_id == o->entry;
+        o->work += o->worker && event->behavior_id == o->worker;
+        o->hits += event->behavior_id == o->sink;
+        o->other += o->second && event->behavior_id == o->second;
+    }
+}
+
+static bool compare(const char *kind, const observation_t *o)
+{
+    bool message = !strcmp(kind, "message");
+    bool counter = !strcmp(kind, "counter");
+    const char *body = message || !strcmp(kind, "relay") ? "emit Done;" :
+                       !strcmp(kind, "wire") ? "if (true ? 1 : 0) == 1 { emit Done; }" :
+                       !strcmp(kind, "both") ? "emit Done; emit Other;" :
+                       !strcmp(kind, "second") ? "emit Other;" :
+                       !strcmp(kind, "quiet") ? "if false { emit Done; }" : NULL;
+    char oracle[256];
+    if (message)
+        snprintf(oracle, sizeof(oracle), "script Expected on none { in Start; in Stop; out Done;"
+                 " lifecycle(start: Start, stop: Stop);"
+                 " on heard(message(\"Custom Ping\", target: object(\"Receiver\"))) { emit Done; } }");
+    else if (counter)
+        snprintf(oracle, sizeof(oracle), "script Expected on none { in Start; in Stop; out Done;"
+                 " reg latest: int = 0; lifecycle(start: Start, stop: Stop);"
+                 " on count(lifecycle.start) { latest += 1; if latest > 4 { emit Done; } } }");
+    else if (body)
+        snprintf(oracle, sizeof(oracle), "script Expected on none { in Go; out Done; out Other;"
+                 " on run(Go) { %s } }", body);
+    else
+        return false;
+    behavior_set_t set = {0};
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *in = NULL;
+    nmf_visit_result_t result = {0};
+    bool ok = behaviors_open(&set, oracle, strlen(oracle)) && set.count == 1 &&
+              nmf_world_create(set.items[0].model, &world) == NMF_OK &&
+              nmf_interpreter_create(set.items[0].model, world, &in) == NMF_OK &&
+              nmf_interpreter_visit(in, 1, 1, 16.0, &result) == NMF_OK && !result.fault;
+    if (ok && counter) {
+        const int32_t *expected = nmf_interpreter_register(in, "latest");
+        ok = expected && *expected == o->latest && o->work == 1;
+    }
+    if (ok && message) {
+        ok = nmf_interpreter_awaiting(in, "Custom Ping", "Receiver") == 1;
+        nmf_interpreter_clear_trace(in);
+        nmf_interpreter_deliver(in, "Custom Ping", "Receiver");
+        ok = ok && nmf_interpreter_visit(in, 0, 2, 16.0, &result) == NMF_OK && !result.fault;
+    }
+    if (ok) {
+        size_t size;
+        const char *trace = nmf_interpreter_trace(in, &size);
+        uint32_t outputs = nmf_test_emitted(set.items[0].model, trace ? trace : "", size);
+        ok = !o->fault && o->visits && o->hits == (outputs & 1u) && o->other == (outputs >> 1);
+    } else {
+        fprintf(stderr, "reference %s failed: %s\n", kind, set.error);
+    }
+    nmf_interpreter_destroy(in);
+    nmf_world_destroy(world);
+    behaviors_close(&set);
+    return ok;
+}
+
+static bool compile(nmo_context_t *ctx, const char *name, const char *base, const char *out,
+                    nmf_report_t *report)
+{
+    char source[160];
+    snprintf(source, sizeof(source), "%s.nmf", name);
+    nmf_compile_options_t opts = {.libraries = test_libraries(), .managed = base != NULL};
+    return (base ? nmf_libnmo_compile_ex(ctx, source, base, out, &opts, report)
+                 : nmf_libnmo_compile_new(ctx, source, out, &opts, report)) == NMO_OK;
+}
+
+static bool iterator_resources(nmo_document_t *doc, nmo_object_id_t *group, nmo_object_id_t *array)
+{
+    nmo_document_edit_t *edit = NULL;
+    if (nmo_document_edit_begin(doc, "iterator inputs", &edit) != NMO_OK)
+        return false;
+    bool ok = nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_GROUP,
+                                                                      .name = "Members"}, group) == NMO_OK;
+    for (int i = 0; ok && i < 2; i++) {
+        nmo_object_id_t id;
+        ok = nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
+                                                                      .name = i ? "B" : "A"}, &id) == NMO_OK &&
+             nmo_object_edit_add_group_member(edit, *group, id) == NMO_OK;
+    }
+    if (ok && array) {
+        ok = nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_DATAARRAY,
+                                                                      .name = "Rows"}, array) == NMO_OK &&
+             nmo_object_edit_add_dataarray_column(edit, *array, "Number", CKARRAYTYPE_INT, NMO_GUID_NULL) == NMO_OK;
+        for (int i = 0; ok && i < 3; i++)
+            ok = nmo_object_edit_add_dataarray_row(edit, *array, NULL) == NMO_OK;
+    }
+    if (ok)
+        return nmo_document_edit_commit(edit) == NMO_OK;
+    nmo_document_edit_rollback(edit);
+    return false;
+}
+
+/* StoredListener uses literal file IDs. Build a fresh document in that
+ * order rather than rewriting the sample or resolving a different object. */
+static bool message_origin(nmo_context_t *ctx, bool curve)
+{
+    nmo_document_t *doc = nmo_document_create(ctx, NULL);
+    nmo_script_edit_tx_t *tx = NULL;
+    bool ok = false;
+    if (!doc || nmo_script_edit_begin(doc, "message host", &tx) != NMO_OK)
+        goto done;
+    nmo_document_edit_t *edit = nmo_script_edit_document_edit(tx);
+    uint32_t index;
+    nmo_object_id_t receiver, root, source, sink, start, end, target, in, out, edge;
+    const nmo_guid_t nop = NMO_GUID(0x302561c4, 0x0d282980);
+    if (nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
+                                                                .name = "Receiver"}, &receiver) != NMO_OK ||
+        nmo_object_edit_ensure_message_manager_entry(edit, "Custom Ping", &index) != NMO_OK ||
+        nmo_script_edit_add_graph(tx, 0, "Script", &root) != NMO_OK ||
+        nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_INPUT, "Go", &start) != NMO_OK ||
+        nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_OUTPUT, "End", &end) != NMO_OK ||
+        nmo_script_edit_add_node(tx, root, nop, "Source", &source) != NMO_OK ||
+        nmo_script_edit_add_graph(tx, root, "Target", &target) != NMO_OK ||
+        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_INPUT, "A", &in) != NMO_OK ||
+        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_OUTPUT, "B", &out) != NMO_OK ||
+        nmo_script_edit_add_node(tx, root, nop, "Sink", &sink) != NMO_OK)
+        goto done;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_behavior_state_t *a = nmo_object_repository_find_by_id(repo, source)->state;
+    const nmo_behavior_state_t *b = nmo_object_repository_find_by_id(repo, sink)->state;
+    nmo_object_id_t links[][3] = {
+        {root, start, nmo_behavior_ref_array_get_id(&a->inputs, 0)},
+        {root, nmo_behavior_ref_array_get_id(&a->outputs, 0), in},
+        {target, in, out},
+        {root, out, nmo_behavior_ref_array_get_id(&b->inputs, 0)},
+        {root, nmo_behavior_ref_array_get_id(&b->outputs, 0), end},
+    };
+    for (size_t i = 0; i < sizeof(links) / sizeof(*links); i++)
+        if (nmo_script_edit_add_behavior_link(tx, links[i][0], links[i][1], links[i][2], 0, &edge) != NMO_OK)
+            goto done;
+    if (curve) {
+        const nmo_manager_entry_create_options_t attr = {.enabled = true, .attribute_type_guid = CKPGUID_INT,
+            .category = "Gameplay", .has_compatible_class_id = true, .compatible_class_id = NMO_CID_BEOBJECT,
+            .has_flags = true};
+        if (nmo_object_edit_ensure_attribute_manager_entry(edit, "Energy", &attr, &index) != NMO_OK)
+            goto done;
+        nmo_object_id_t id;
+        for (size_t i = nmo_object_repository_get_count(repo); i < 98; ++i)
+            if (nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
+                                                                        .name = "Reserved"}, &id) != NMO_OK)
+                goto done;
+        if (nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, NMO_GUID(0x20ad345d, 0x1afb25b1),
+                                          "Curve", &id) != NMO_OK)
+            goto done;
+    }
+    ok = nmo_script_edit_commit(tx) == NMO_OK && nmo_document_save_file(doc, "base.nms", NULL) == NMO_OK;
+    tx = NULL;
+done:
+    if (tx)
+        nmo_script_edit_rollback(tx);
+    nmo_document_release(doc);
+    return ok;
+}
+
+static bool run(nmo_context_t *ctx, const char *name, const char *script, const char *previous,
+                const char *entry, const char *sink, const char *kind)
+{
+    nmf_report_t report = {0};
+    nmo_document_t *doc = NULL;
+    nmo_engine_t *engine = NULL;
+    observation_t o = {0};
+    const char *base = NULL;
+    bool ok = false;
+    char graph[160], prior[160];
+    snprintf(graph, sizeof(graph), "%s.nms", name);
+    snprintf(prior, sizeof(prior), "%s.prior.nms", name);
+    bool message = !strcmp(kind, "message");
+    if (message) {
+        if (!message_origin(ctx, !strcmp(name, "design-018")))
+            goto done;
+        base = "base.nms";
+    } else if (!strcmp(script, "Script") || !strcmp(script, "Gameplay_Energy")) {
+        if (!compile(ctx, script, NULL, "base.nms", &report))
+            goto done;
+        base = "base.nms";
+        if (strcmp(previous, "-")) {
+            if (!compile(ctx, previous, base, prior, &report))
+                goto done;
+            base = prior;
+        }
+    }
+    if (!compile(ctx, name, base, graph, &report) ||
+        nmo_document_load_file(ctx, graph, NULL, &doc) != NMO_OK)
+        goto done;
+
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t root = behavior_named(repo, script);
+    o.entry = behavior_named(repo, entry);
+    o.sink = behavior_named(repo, sink);
+    o.second = behavior_named(repo, "Sink2");
+    nmo_object_id_t group = 0, array = 0;
+    bool iterator = !strcmp(script, "SequenceWitness");
+    bool nested = !strcmp(entry, "rows");
+    o.worker = behavior_named(repo, !strcmp(kind, "counter") ? "counter" : "work");
+    if (iterator) {
+        if (!o.worker || !iterator_resources(doc, &group, nested ? &array : NULL))
+            goto done;
+    }
+    if (!o.entry || !o.sink || !bind_control_script(doc, root) ||
+        nmo_engine_create(doc, NULL, &engine) != NMO_OK ||
+        nmo_bb_virtools_register(engine) != NMO_OK ||
+        nmo_engine_start(engine, NMO_ENGINE_START_NONE) != NMO_OK)
+        goto done;
+    if ((group && nmo_engine_set_param_value(engine, local_named(repo, "Team"), &group, sizeof(group)) != NMO_OK) ||
+        (array && nmo_engine_set_param_value(engine, local_named(repo, "Table"), &array, sizeof(array)) != NMO_OK))
+        goto done;
+    nmo_engine_set_trace(engine, observe, &o);
+    if (nmo_engine_activate_script(engine, root, true, true) != NMO_OK ||
+        nmo_engine_step(engine, 16.0f) != NMO_OK)
+        goto done;
+    if (message) {
+        int32_t type = nmo_engine_message_type(engine, "Custom Ping");
+        if (type < 0 || o.hits ||
+            nmo_engine_send_message(engine, type, object_named(repo, "Receiver"), 0) != NMO_OK ||
+            nmo_engine_step(engine, 16.0f) != NMO_OK || nmo_engine_step(engine, 16.0f) != NMO_OK)
+            goto done;
+    }
+    int32_t value;
+    ok = (strcmp(kind, "counter") || word(engine, local_named(repo, "latest"), &o.latest)) &&
+         compare(kind, &o) && (strcmp(kind, "wire") ||
+         (word(engine, local_named(repo, "Captured"), &value) && value == 1)) &&
+         (!iterator || (o.work == (nested ? 6u : 2u) && o.visits == (nested ? 4u : 3u)));
+done:
+    if (!ok)
+        fprintf(stderr, "%s: %s failed, entry %u, work %u, exits %u/%u, %s\n", name, kind, o.visits, o.work, o.hits,
+                o.other, report.detail ? report.detail : "");
+    else
+        printf("%s: structural %s agreed, entry %u, exits %u/%u\n", name, kind, o.visits, o.hits, o.other);
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    nmf_report_release(&report);
+    return ok;
+}
+
+static bool check_refusals(nmo_context_t *ctx)
+{
+    size_t size, count = 0;
+    char *list;
+    if (!nmf_test_read_file("refusals.list", &list, &size))
+        return false;
+    bool ok = true;
+    char *cursor = list;
+    for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
+        char *parts[NMF_TEST_WORDS];
+        nmf_report_t report = {0};
+        size_t fields = nmf_test_split(line, parts);
+        if ((fields != 2 && fields != 3) ||
+            compile(ctx, parts[0], NULL, "unexpected.nms", &report) ||
+            !report.detail || !strstr(report.detail, parts[1]) ||
+            (fields == 3 && !strstr(report.detail, parts[2]))) {
+            fprintf(stderr, "%s: rejection failed: %s\n", line, report.detail ? report.detail : "accepted");
+            ok = false;
+        } else {
+            printf("%s: correctly refused: %s\n", parts[0], report.detail);
+            count++;
+        }
+        nmf_report_release(&report);
+    }
+    free(list);
+    printf("host contract refusals: %zu\n", count);
+    return ok && count;
+}
+
+/* A document can be valid without exposing an event path. Verify its
+ * storage independently, but never count a successful load as a visit. */
+static bool check_passive(nmo_context_t *ctx)
+{
+    char *list;
+    size_t size, count = 0;
+    if (!nmf_test_read_file("passive.list", &list, &size))
+        return false;
+    bool ok = true;
+    char *cursor = list;
+    for (char *name = nmf_test_next_line(&cursor); name; name = nmf_test_next_line(&cursor)) {
+        char graph[160];
+        snprintf(graph, sizeof(graph), "%s.nms", name);
+        nmf_report_t report = {0};
+        nmo_document_t *doc = NULL;
+        if (!compile(ctx, name, NULL, graph, &report) ||
+            nmo_document_load_file(ctx, graph, NULL, &doc) != NMO_OK) {
+            fprintf(stderr, "%s: passive document failed: %s\n", name, report.detail ? report.detail : "load");
+            ok = false;
+        } else {
+            printf("%s: passive document reloaded\n", name);
+            count++;
+        }
+        nmo_document_release(doc);
+        nmf_report_release(&report);
+    }
+    free(list);
+    printf("passive documents: %zu reloaded\n", count);
+    return ok && count;
+}
+
+int main(int argc, char **argv)
+{
+    char *list;
+    size_t size, total = 0, matched = 0, variants = 0;
+    if (argc != 2 || !nmf_test_read_file("cases.list", &list, &size))
+        return EXIT_FAILURE;
+    nmo_context_t *ctx = nmf_libnmo_create_wire_context(argv[1]);
+    if (!ctx) {
+        free(list);
+        return EXIT_FAILURE;
+    }
+    bool contracts = check_refusals(ctx);
+    contracts &= check_passive(ctx);
+    char *cursor = list;
+    for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
+        char *fields[NMF_TEST_WORDS];
+        if (nmf_test_split(line, fields) != 6) {
+            contracts = false;
+            continue;
+        }
+        bool variant = !strncmp(fields[0], "qualified-", 10);
+        bool ok = run(ctx, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
+        if (variant) {
+            contracts &= ok;
+            variants += ok;
+        } else {
+            total++;
+            matched += ok;
+        }
+    }
+    free(list);
+    nmo_context_release(ctx);
+    printf("structural corpus: %zu/%zu agreed, %zu extra variants\n", matched, total, variants);
+    return contracts && total && matched == total ? EXIT_SUCCESS : EXIT_FAILURE;
+}

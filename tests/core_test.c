@@ -23,6 +23,9 @@ static void rejects_syntax(const char *text, const char *message)
     nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_ast_format(text, strlen(text), &out, &size, &diagnostic);
     REQUIRE(status == NMF_INVALID_SOURCE && !out && size == 0);
+    if (!diagnostic.detail || !strstr(diagnostic.detail, message))
+        fprintf(stderr, "%s\nExpected %s, got %s\n", text, message,
+                diagnostic.detail ? diagnostic.detail : "(none)");
     REQUIRE(diagnostic.detail && strstr(diagnostic.detail, message));
     nmf_diagnostic_release(&diagnostic);
     REQUIRE(nmf_ast_format(text, strlen(text), &out, &size, NULL) == status);
@@ -109,7 +112,7 @@ static void parses_and_formats(void)
     rejects_syntax("script Plain on none { in Run }", "Expected ';' but found '}'");
     rejects_syntax("script Plain none { }", "Expected 'on' but found 'none'");
 
-    const char disabled[] = "script Plain on none { wire w; }";
+    const char disabled[] = "script Plain on none { raw w; }";
     nmf_ast_t *tree = NULL;
     REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, &diagnostic) == NMF_UNSUPPORTED);
     REQUIRE(!tree && diagnostic.status == NMF_UNSUPPORTED);
@@ -118,6 +121,37 @@ static void parses_and_formats(void)
     nmf_diagnostic_release(&diagnostic);
     nmf_diagnostic_release(&diagnostic);
     nmf_diagnostic_release(NULL);
+}
+
+static void expands_behavior_instances(void)
+{
+    const char text[] =
+        "script S on none { in Start; in Stop; lifecycle(start:Start, stop:Stop);"
+        "generate bank for i in 0..2 {in I; out O; pin v:int; pout w:int; reg r:int=i;"
+        "timer t(i:int):frames{r=i; emit O;}"
+        "node relay:Nop; on h(I){call relay(); r += i; w=v+r; if r>0 {after t(1,i:7);} else {cancel t;}}"
+        "order h < t;} }";
+    nmf_source_t input = SOURCE("generated.nmf", text);
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&input, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *expanded = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, &size) == NMF_OK);
+    REQUIRE(strstr(expanded, "bank[0].I") && strstr(expanded, "bank[1].O"));
+    REQUIRE(strstr(expanded, "reg \"bank[0].r\"") && strstr(expanded, " = i;"));
+    REQUIRE(strstr(expanded, "\"bank[1].w\" = \"bank[1].v\" + \"bank[1].r\";"));
+    REQUIRE(strstr(expanded, "order \"bank[0].h\" < \"bank[0].t\";"));
+    REQUIRE(strstr(expanded, "+= 0;") && strstr(expanded, "+= 1;") && !strstr(expanded, "const i "));
+    nmf_program_destroy(program);
+    input = (nmf_source_t){"expanded.nmf", expanded, size};
+    program = NULL;
+    REQUIRE(nmf_program_analyze(&input, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *again = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &again, NULL) == NMF_OK);
+    REQUIRE(!strcmp(expanded, again));
+    nmf_free(again);
+    nmf_program_destroy(program);
+    nmf_free(expanded);
 }
 
 static void expands_imported_templates(void)
@@ -281,6 +315,9 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
         fprintf(stderr, "status %d, diagnostic %s\n", (int)status,
                 diagnostic.detail ? diagnostic.detail : "unavailable");
     REQUIRE(status == expected && diagnostic.status == status && !program);
+    if (!diagnostic.detail || !strstr(diagnostic.detail, message))
+        fprintf(stderr, "%s\nExpected %s, got %s\n", text, message,
+                diagnostic.detail ? diagnostic.detail : "(none)");
     REQUIRE(diagnostic.detail && strstr(diagnostic.detail, message));
     nmf_diagnostic_release(&diagnostic);
     REQUIRE(nmf_program_analyze(sources, 1, test_libraries(), &program, NULL) == status);
@@ -424,8 +461,118 @@ static void accepts(const char *text)
     nmf_program_destroy(program);
 }
 
+static void checks_grammar(void)
+{
+    accepts("");
+    accepts("// library with no declarations\n");
+    rejects("block Unused { on h(Missing) { emit Bad; } } script S on none {}",
+            NMF_INVALID_SOURCE, "Unknown pulse or child 'Missing'");
+    rejects("block Unused { in X; on h(X) { emit Bad; } }",
+            NMF_INVALID_SOURCE, "Unknown pulse or child 'Bad'");
+    accepts("block Unused { in X; pulse Mid; out Y; on h(any(X, Mid)) { emit Y; } }");
+    accepts("const guid = 1; const bytes = 2; const R = { k: guid + bytes, xs: [1, 4 + 5] };"
+            "const K: int = R.k + R.xs[1] + [2, 3][0];"
+            "script S on none { local V: int = K; pin P: int; wire W: int = R.k; link W -> P; }");
+    rejects("const K = {a: 1}.b;", NMF_INVALID_SOURCE, "No record field");
+    rejects("const K = {a: 1 / 0};", NMF_INVALID_SOURCE, "E_FLOW_STATIC");
+    rejects("const K = [1,2][2];", NMF_INVALID_SOURCE, "outside the constant list");
+    accepts("const Offset = 2; @[guid: guid\"4E4D4605-00000001\"] extern type Effect = enum "
+            "{ A: 1 + 1, B: Offset + 1 };"
+            "@[guid: guid\"4E4D4605-00000002\"] extern type Marks = flags { On: Offset * 2 };");
+    rejects("@[guid: guid\"4E4D4605-00000001\"] extern type Effect = enum { A: 2 > 1 };",
+            NMF_INVALID_SOURCE, "integer of 32 bits");
+    rejects_syntax("extern type E = enum { A: 1, };", "type member");
+    rejects_syntax("extern type F = flags { A: 1, };", "type member");
+    rejects_syntax("extern type T = struct { A: int, };", "type member");
+    accepts("script S on none { in A; in B; lifecycle(\"start\": A, stop: B,);"
+            "fsm M(\"initial\": Idle,) { state Idle { enter {} exit {} } } }");
+    accepts("overlay Edit on script(\"Main\") { ref g: graph = "
+            "path({name: \"Tar\" + \"get\", occurrence: 1 - 1}); }");
+    rejects_syntax("script S on none { state A {} }", "inside a state machine");
+    rejects_syntax("block B { enter {} }", "inside a state");
+    rejects_syntax("block B { exit {} }", "inside a state");
+    rejects_syntax("block B { fsm M(initial: A) { in Start; } }", "holds states only");
+    rejects_syntax("block B { timer t: never {} }", "timer clock");
+    rejects_syntax("const K = f((k): 3);", "a name or a quoted name");
+    rejects_syntax("block B { on h(1 + 2) {} }", "Expected an event");
+    rejects_syntax("block B { on h(any(X, 1)) {} }", "Expected an event");
+    rejects_syntax("block B { on h(A) { emit 1; } }", "pulse output");
+    rejects_syntax("block B { on h(A) { after t(); } }", "duration first");
+    rejects_syntax("block B { on h(A) { after t(1, 2); } }", "parameter name");
+    rejects_syntax("block B { on h(A) { if {a: 1} {} } }", "parenthesized");
+    rejects("script S on none { in \"\"; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
+    rejects("script S on none { pin \"\": int; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
+}
+
+static void checks_connections(void)
+{
+#define GRAPH(x) "script S on none { " x " }"
+#define BAD(x, why) rejects(GRAPH(x), NMF_INVALID_SOURCE, why)
+    accepts(GRAPH("in A; out B; graph N { in Run; out Done; }"
+                  "link A -> (N).in[0]; link N.out[\"Done\"] -> B;"));
+    accepts(GRAPH("wire W: int = -7 % 3; pin P: int; link W -> P;"));
+    BAD("target T: int;", "requires an object reference type");
+    BAD("target T: Behavior; target U: Behavior;", "only one target");
+    BAD("wire X: bool = 1;", "result does not match");
+    BAD("wire X: float = 1;", "wire type must be int or bool");
+    BAD("wire X: int = 1 / (1 - 1);", "divide by zero");
+    BAD("wire Z: int = 0; wire X: int = 8 % Z;", "remainder divisor");
+    BAD("wire X: int = -2147483648 % -1;", "remainder quotient");
+    BAD("wire X: int = 2147483647 + 1;", "overflow int32");
+    BAD("wire X: bool = false && (8 / 0 == 4);", "divide by zero");
+    BAD("wire X: int = true ? 1 : false;", "alternatives");
+    BAD("wire X: int = 1 ? 2 : 3;", "bool condition");
+    BAD("pin X: int; wire Y: int = X; link Y -> X;", "cyclic wire dependency");
+    BAD("pin X: int; wire Y: int = X + 1; pin Z: int; link Y -> Z; link Z -> X;",
+        "cyclic wire dependency");
+    BAD("in A; out B; link A -> B; link A -> B;", "duplicate role path");
+    BAD("pin X: int; pin Y: int; pin Z: int; link X -> Z; link Y -> Z;", "multiple producers");
+    BAD("wire A: int = B; wire B: int = A;", "cyclic wire dependency");
+    BAD("pin X: int; link X -> X;", "self-reference");
+    BAD("target Actor: CKBeObject; local X: int; link X -> Actor;", "compatible object source");
+    BAD("pin X: float; wire W: int = X;", "int or bool data endpoint");
+    BAD("local X: str; pin P: int; link X -> P;", "identical type GUIDs");
+    BAD("in A; generate G for i in 0..1 { graph N { in Run; } } link A -> G[1].N.in[0];",
+        "unbound");
+    BAD("local B: bool = true; wire X: int = B + B;", "take int");
+    BAD("pin X: int; wire W: bool = !X;", "take bool");
+    BAD("wire X: int = 1; pin A: bool; link X -> A;", "identical type GUIDs");
+    BAD("in R; link R -> R;", "wrong pulse direction");
+    BAD("in A; out B; link B -> A;", "wrong pulse direction");
+    BAD("local A: int; local B: int; link A -> B;", "direction");
+    BAD("graph N { in Start; } in A; link A -> N.in[42];", "unbound");
+    BAD("node N: Nop { in A; out B; } out C; link N.out[1] -> C;", "unbound");
+    BAD("graph N { in Start; } in A; link A -> N.in[0].x;", "port must end");
+    BAD("pin A: int; wire X: int = 1; link A -> X;", "read-only");
+#undef BAD
+#undef GRAPH
+}
+
 static void checks_edit_placement(void)
 {
+#define EDIT(x) "overlay Edit on script(\"Main\") { " x " }"
+#define EMPTY(x) EDIT("generate empty for i in 0..0 { " x " }")
+#define WRONG(x) rejects(EMPTY(x), NMF_INVALID_SOURCE, "overlay edit level")
+    rejects(EDIT("in Run;"), NMF_INVALID_SOURCE, "overlay edit level");
+    WRONG("in Run;");
+    WRONG("pin X: int;");
+    WRONG("reg r: int = 0;");
+    WRONG("on h(A) {}");
+    WRONG("timer t: time {}");
+    WRONG("block Unused {}");
+    WRONG("extern object O: Entity3D = object(\"O\");");
+    WRONG("operation Plus: O.Addition(int, int) -> int;");
+    rejects(EDIT("ref g: graph<Missing> = path(\"Target\");"), NMF_INVALID_SOURCE, "cannot assert");
+    rejects(EMPTY("ref l: link<Nop> = edge(A,B);"), NMF_INVALID_SOURCE, "cannot assert");
+    rejects(EMPTY("ref n: node = path(\"X\");"), NMF_INVALID_SOURCE, "requires an asserted type");
+    rejects(EMPTY("ref p: parameter = parameter(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
+    rejects(EMPTY("ref o: object = object(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
+    rejects_syntax("@[base_sha256: 0] " EDIT(""), "base_sha256");
+    rejects_syntax("@[base_sha256: none] " EDIT(""), "base_sha256");
+    rejects_syntax("@[file_id: 3] " EDIT(""), "cannot have the attribute");
+#undef WRONG
+#undef EMPTY
+#undef EDIT
     rejects("script S on none { graph A {}\n    delete A;\n}\n", NMF_INVALID_SOURCE,
             "E_FLOW_STATIC 2:5: 'delete' is not allowed in a script body");
     rejects("script S on none {\n    ref x: node<Nop> = path(\"X\");\n}\n", NMF_INVALID_SOURCE,
@@ -808,7 +955,9 @@ static void checks_overlay_selectors(void)
     rejects("overlay Edit on script(\"Main\\u0000Other\") {}", NMF_INVALID_SOURCE,
             "A static string cannot contain NUL");
     rejects("overlay Edit on script(\"Main\") { ref a: parameter<int> = path(file_id: 4); }",
-            NMF_INVALID_SOURCE, "References to parameter are not supported");
+            NMF_INVALID_SOURCE, "Expected parameter(file_id: N)");
+    rejects("overlay Edit on script(\"Main\") { ref a: object<int> = object(file_id: 4); }",
+            NMF_INVALID_SOURCE, "requires an object reference type");
 }
 
 static void checks_event_pulses(void)
@@ -968,10 +1117,13 @@ int main(int argc, char **argv)
         parses_and_formats();
     else if (!strcmp(argv[1], "expansion")) {
         expands_imported_templates();
+        expands_behavior_instances();
         behaves_beside_structure();
         checks_event_pulses();
         checks_slot_overrides();
         checks_overlay_selectors();
+        checks_grammar();
+        checks_connections();
         expands_contextual_names();
     } else if (!strcmp(argv[1], "placement"))
         checks_edit_placement();

@@ -32,6 +32,8 @@ typedef struct test_env {
     bool has_local[8];
     uint32_t emitted;
     unsigned emit_count;
+    int32_t published[4];
+    size_t writes;
     uint64_t wall_ns;
     bool wall_ok;
 } test_env_t;
@@ -663,9 +665,111 @@ static void test_build_realization_modes(void)
     nmf_runtime_library_destroy(lib);
 }
 
+static void env_publish(void *user, const nmf_runtime_parameter_t *p, int32_t word)
+{
+    test_env_t *env = user;
+    CHECK(p->lane == NMF_SLOT_OUT && p->slot_index == 0 && !strcmp(p->name, "Count"),
+          "wrong output binding");
+    if (env->writes < 4)
+        env->published[env->writes] = word;
+    ++env->writes;
+}
+
+static void test_output_publication(void)
+{
+    const char src[] =
+        "@[guid: guid\"4E4D4610-00000009\", version: 1]\n"
+        "block Publish { in Go; out Done; pout Count: int = 5;\n"
+        "    pin divisor: int = 2;\n"
+        "    on run(Go) { Count += 1; Count /= divisor; emit Done; }\n"
+        "}\n";
+    const nmf_source_t source = {"publish.nmf", src, sizeof(src) - 1};
+    nmf_diagnostic_t d = {0};
+    nmf_runtime_library_t *lib = NULL;
+    CHECK(nmf_runtime_compile(&source, 1, test_libraries(), &lib, &d) == NMF_OK &&
+          nmf_runtime_library_count(lib) == 1, "compile Publish: %s", d.detail ? d.detail : "");
+    nmf_diagnostic_release(&d);
+    const nmf_runtime_block_t *block = nmf_runtime_library_block(lib, 0);
+    nmf_runtime_instance_t *instance = NULL;
+    if (!block || nmf_runtime_instance_create(block, &instance) != NMF_OK) {
+        CHECK(false, "missing Publish instance");
+        nmf_runtime_library_destroy(lib);
+        return;
+    }
+    test_env_t env = {0};
+    nmf_runtime_env_t hooks = make_env(&env);
+    hooks.publish_parameter = env_publish;
+    uint32_t inputs = 0, outputs = 0;
+    bool fault = false;
+    CHECK(!nmf_runtime_last_visit(instance, NULL, NULL, NULL), "spurious initial visit");
+    CHECK(nmf_runtime_visit(instance, 1, 1, 1, &hooks, NULL) == NMF_OK &&
+          nmf_runtime_last_visit(instance, &inputs, &outputs, &fault) &&
+          inputs == 1 && outputs == 1 && !fault && env.writes == 2 &&
+          env.published[0] == 6 && env.published[1] == 3, "output order and read-after-write");
+    env.has_pin[0] = true;
+    CHECK(nmf_runtime_visit(instance, 1, 2, 1, &hooks, NULL) == NMF_OK &&
+          nmf_runtime_last_visit(instance, NULL, &outputs, &fault) && fault && !outputs &&
+          env.writes == 3 && env.published[2] == 4, "failed division must not publish");
+    nmf_runtime_instance_reset(instance);
+    CHECK(!nmf_runtime_last_visit(instance, NULL, NULL, NULL), "reset left a stale visit");
+    CHECK(nmf_runtime_visit(instance, 1, 3, 1, &hooks, NULL) == NMF_OK &&
+          env.writes == 4 && env.published[3] == 6, "reset must restore the output default");
+    nmf_runtime_instance_destroy(instance);
+    nmf_runtime_library_destroy(lib);
+}
+
+/* Same message, distinct simultaneous recipients. The registered runtime
+ * keeps a slot per receiver even if the native profile cannot order them. */
+static void test_message_targets(void)
+{
+    const char source[] =
+        "script Listeners on none { in Start; in Stop; out Owner; out Named; out Third;"
+        " lifecycle(start: Start, stop: Stop);"
+        " on here(message(\"Ping\")) { emit Owner; }"
+        " on there(message(\"Ping\", target: object(\"Other\"))) { emit Named; }"
+        " on last(message(\"Ping\", target: object(\"Another\"))) { emit Third; } }";
+    const nmf_source_t entry = {"targets.nmf", source, sizeof(source) - 1};
+    nmf_program_t *program = NULL;
+    nmf_runtime_library_t *lib = NULL;
+    nmf_runtime_instance_t *instance = NULL;
+    nmf_diagnostic_t diag = {0};
+    CHECK(nmf_program_analyze(&entry, 1, test_libraries(), &program, &diag) == NMF_OK &&
+          nmf_runtime_compile_behavior(nmf_program_behavior(program, 0), "Listeners",
+              (nmf_guid_t){0x4E4D4610u, 19}, 1, &lib, &diag) == NMF_OK,
+          "message targets: %s", diag.detail ? diag.detail : "cannot compile");
+    if (lib) {
+        const nmf_runtime_block_t *block = nmf_runtime_library_block(lib, 0);
+        test_env_t state = {0};
+        nmf_runtime_env_t env = make_env(&state);
+        CHECK(nmf_runtime_block_message_count(block) == 3 &&
+              nmf_runtime_instance_create(block, &instance) == NMF_OK &&
+              nmf_runtime_visit(instance, 1, 1, 1, &env, NULL) == NMF_OK,
+              "three subscriptions must be armed");
+        unsigned seen = 0;
+        for (size_t i = 0; instance && i < 3; ++i) {
+            const char *name = nmf_runtime_block_message_target(block, i);
+            unsigned bit = !name ? 1u : !strcmp(name, "Other") ? 2u : !strcmp(name, "Another") ? 4u : 0;
+            state.emitted = 0;
+            CHECK(!nmf_runtime_block_message_entity(block, i) && nmf_runtime_awaits_message(instance, i),
+                  "wrong subscription %zu", i);
+            nmf_runtime_deliver_message(instance, i);
+            CHECK(nmf_runtime_visit(instance, 0, i + 2, 1, &env, NULL) == NMF_OK && state.emitted == bit,
+                  "message %zu reached outputs %u instead of %u", i, state.emitted, bit);
+            seen |= bit;
+        }
+        CHECK(seen == 7, "message targets were merged");
+    }
+    nmf_diagnostic_release(&diag);
+    nmf_runtime_instance_destroy(instance);
+    nmf_runtime_library_destroy(lib);
+    nmf_program_destroy(program);
+}
+
 int main(void)
 {
+    test_message_targets();
     test_eligibility_and_metadata();
+    test_output_publication();
     test_step_only_features_and_isolation();
     test_build_realization_modes();
     if (failed) {

@@ -13,6 +13,7 @@
  *   entity NAME X Y Z            place an entity
  *   entity NAME gone|back
  *   input NAME VALUE             set a parameter (a time in milliseconds)
+ *   trace inputs                 record each live parameter read by name
  *   wall NANOSECONDS             set the monotonic clock
  *   wall unavailable
  *   send "MESSAGE" [to OBJECT]   deliver a message; default target is the owner
@@ -28,6 +29,7 @@
  * `expect` lines are written by hand and state what must hold. The .trace
  * file records every observation and guards against unintended change. */
 #include "../src/behavior/interpret.h"
+#include "../src/behavior/runtime.h"
 #include "behaviors.h"
 #include "script.h"
 
@@ -38,6 +40,16 @@ typedef struct scenario {
     nmf_world_t *world;
     nmf_interpreter_t *interpreter;
 } scenario_t;
+
+static bool trace_input(void *user, unsigned index, int32_t *out_word)
+{
+    scenario_t *s = user;
+    nmf_runtime_note(s->interpreter, "sample %s", s->behavior->parameters[index].name.data);
+    *out_word = nmf_world_parameter_word(s->world, index);
+    return true;
+}
+
+static const nmf_runtime_hooks_t input_trace = {.read_parameter = trace_input};
 
 static void close_scenario(scenario_t *s)
 {
@@ -164,6 +176,9 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
                      nmf_world_entity(world, w[1], !strcmp(w[2], "back"), NULL) == NMF_OK));
         } else if (!strcmp(w[0], "input")) {
             REQUIRE(n == 3 && nmf_world_parameter(world, w[1], strtod(w[2], NULL)) == NMF_OK);
+        } else if (!strcmp(w[0], "trace")) {
+            REQUIRE(n == 2 && !strcmp(w[1], "inputs"));
+            nmf_interpreter_set_hooks(in, &input_trace, &s);
         } else if (!strcmp(w[0], "wall")) {
             REQUIRE(n == 2);
             if (!strcmp(w[1], "unavailable"))

@@ -62,15 +62,17 @@ static bool behaviors_collect(behavior_set_t *set, nmf_ast_items_t items, const 
     return true;
 }
 
-/* Parse, elaborate and check a source that imports nothing. On failure
- * `error` says why and the set is empty. */
-static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
+/* Engine probes also resolve library imports. The isolated model corpus
+ * deliberately keeps its original single-text contract. */
+static bool behaviors_open_source(behavior_set_t *set, const char *text, size_t size,
+                                  bool libraries)
 {
     nmf_diagnostic_t diagnostic = {0};
     nmf_diagnostics_t diagnostics = {0};
     memset(set, 0, sizeof(*set));
-    nmf_source_t source = {NULL, text, size};
-    bool ok = nmf_core_parse_entry(&set->sources, source, test_libraries(), &diagnostic) == NMF_OK;
+    nmf_source_t source = {libraries ? "main.nmf" : NULL, text, size};
+    bool ok = (libraries ? nmf_sources_load(&source, 1, test_libraries(), &set->sources, &diagnostic)
+                         : nmf_core_parse_entry(&set->sources, source, test_libraries(), &diagnostic)) == NMF_OK;
     const nmf_source_t *entry = ok ? &set->sources.units[0].tree->source : NULL;
     if (ok)
         ok = (set->tree = nmf_elaborate(NULL, &set->sources, NULL, &diagnostics)) != NULL;
@@ -94,6 +96,11 @@ static bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
     nmf_diagnostic_release(&diagnostic);
     nmf_diagnostics_release(&diagnostics);
     return ok;
+}
+
+static inline bool behaviors_open(behavior_set_t *set, const char *text, size_t size)
+{
+    return behaviors_open_source(set, text, size, false);
 }
 
 #endif

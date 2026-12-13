@@ -491,7 +491,7 @@ static void blocks(void)
     static const char script[] = "script S on none { in In; }\n";
     const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
     CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          d.detail && strstr(d.detail, "only imports, constants, blocks, types and operations"));
+          d.detail && strstr(d.detail, "only imports, constants, blocks, classes, types and operations"));
 
     /* A library found by its name is reached through the alias of the file
      * that imports it: a file may import it, and a file that imports that

@@ -19,6 +19,7 @@
 #include "behaviors.h"
 #include "fake_host.h"
 #include "tree_dump.h"
+#include "grammar_cases.h"
 
 enum { DAMAGE_POINTS = 256 };
 
@@ -252,6 +253,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
     nmf_diagnostic_t d = {0};
     nmf_ast_t *tree = NULL;
     nmf_ast_parse(source, size, &tree, &d);
+    char *original = detailed_tree(tree);
     yyjson_mut_doc *doc = tree ? tree_dump(tree) : NULL;
     nmf_ast_destroy(tree);
     if (tree && !doc)
@@ -285,6 +287,12 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
         /* Canonical text says what the source said. */
         nmf_ast_t *reread = NULL;
         nmf_ast_parse(text, text_size, &reread, NULL);
+        char *canonical = detailed_tree(reread);
+        if (!original || !canonical || strcmp(original, canonical)) {
+            fprintf(stderr, "%s: detailed syntax tree changed after formatting\n", path);
+            out->failed = true;
+        }
+        free(canonical);
         yyjson_mut_doc *redone = reread ? tree_dump(reread) : NULL;
         char *read_back = redone ? yyjson_mut_write(redone, 0, NULL) : NULL;
         nmf_printf(out, "faithful=%d\n", written && read_back && !strcmp(written, read_back));
@@ -293,6 +301,7 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
         nmf_ast_destroy(reread);
     }
     nmf_free(text);
+    free(original);
     free(written);
 
     nmf_printf(out, "[analyze]\n");
@@ -374,12 +383,12 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
                     nmf_printf(out, "behavior %s has no native graph\n", set.items[i].name);
                     continue;
                 }
-                uint32_t *targets = calloc(b->state_count + 1, sizeof(*targets));
+                uint32_t *targets = calloc(b->dispatch.subscription_count + 1, sizeof(*targets));
                 yyjson_mut_doc *graph = yyjson_mut_doc_new(NULL);
                 nmf_arena_t arena = {0};
                 nmf_ast_items_t declarations;
                 yyjson_mut_val *items =
-                    targets && graph && nmf_native_scalar_graph(b, targets, &arena, &declarations)
+                    targets && graph && nmf_native_scalar_graph(b, targets, NULL, &arena, &declarations)
                         ? tree_dump_items(graph, declarations)
                         : NULL;
                 char *json = items ? yyjson_mut_val_write(items, 0, NULL) : NULL;
@@ -483,6 +492,8 @@ static int run_list(const char *list_path, bool update)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "grammar"))
+        return grammar_cases(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "dump")) {
         nmf_buffer_t out = {0};
         if (!observe(argv[2], &out, true))
@@ -495,6 +506,6 @@ int main(int argc, char **argv)
     fake_declared = argc == 4 && !strcmp(argv[3], "declared");
     if ((argc == 3 || fake_declared) && (!strcmp(argv[1], "check") || !strcmp(argv[1], "update")))
         return run_list(argv[2], argv[1][0] == 'u');
-    fprintf(stderr, "usage: corpus_test check|update LIST [declared] | dump SOURCE\n");
+    fprintf(stderr, "usage: corpus_test check|update LIST [declared] | dump SOURCE | grammar SUITE\n");
     return EXIT_FAILURE;
 }
