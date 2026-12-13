@@ -352,6 +352,19 @@ static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t 
 
 static void read_into(maker_t *m, const nmo_script_param_t *param, unsigned depth, nmf_buffer_t *b);
 
+/* The operator an arithmetic operation reads as, with its spaces; NULL for
+ * one that reads as a call. */
+static const char *infix(const char *operation)
+{
+    static const char *const operators[][2] = {
+        {"Addition", " + "}, {"Subtraction", " - "}, {"Multiplication", " * "}, {"Division", " / "}, {"Modulo", " % "},
+    };
+    for (size_t i = 0; operation && i < sizeof(operators) / sizeof(*operators); ++i)
+        if (!strcmp(operation, operators[i][0]))
+            return operators[i][1];
+    return NULL;
+}
+
 /* A parameter operation as a call on what its inputs read. */
 static void operation(maker_t *m, nmo_object_id_t id, unsigned depth, nmf_buffer_t *b)
 {
@@ -360,14 +373,18 @@ static void operation(maker_t *m, nmo_object_id_t id, unsigned depth, nmf_buffer
         nmf_printf(b, "?");
         return;
     }
-    nmf_printf(b, "%s(", named(op->operation_name));
     const nmo_object_id_t inputs[2] = {op->input1_id, op->input2_id};
+    const nmo_script_param_t *params[2] = {NULL, NULL};
+    for (size_t i = 0; i < 2; ++i)
+        params[i] = inputs[i] ? nmo_script_model_find_param(m->model, inputs[i]) : NULL;
+    const char *symbol = params[0] && params[1] ? infix(op->operation_name) : NULL;
+    nmf_printf(b, "%s(", symbol ? "" : named(op->operation_name));
     bool first = true;
     for (size_t i = 0; i < 2; ++i) {
-        const nmo_script_param_t *input = inputs[i] ? nmo_script_model_find_param(m->model, inputs[i]) : NULL;
+        const nmo_script_param_t *input = params[i];
         if (!input)
             continue;
-        nmf_printf(b, "%s", first ? "" : ", ");
+        nmf_printf(b, "%s", first ? "" : symbol ? symbol : ", ");
         first = false;
         if (depth >= OPERATION_DEPTH)
             nmf_printf(b, "...");
@@ -423,6 +440,186 @@ static const char *write_text(maker_t *m, const nmo_script_param_t *param)
     return first ? (free(b.data), m->failed |= b.failed, NULL) : keep_buffer(m, &b);
 }
 
+/* Building blocks that read as statements, by prototype. */
+static const struct {
+    uint32_t d1, d2;
+    nmf_view_form_t form;
+} statement_blocks[] = {
+    {0xeb506901u, 0x984afcccu, NMF_VIEW_IF},     /* Binary Switch */
+    {0x17d66d26u, 0x726b7decu, NMF_VIEW_IF},     /* Test */
+    {0x4c42aaceu, 0x1da45635u, NMF_VIEW_SWITCH}, /* Switch On Parameter */
+    {0x63eb2b0cu, 0x27e2767eu, NMF_VIEW_SELECT}, /* Parameter Selector */
+    {0x15151652u, 0xaeefffd5u, NMF_VIEW_ASSIGN}, /* Identity */
+    {0x15d472a5u, 0x3bea409fu, NMF_VIEW_WAIT},   /* Delayer */
+    {0x302561c4u, 0x0d282980u, NMF_VIEW_PASS},   /* Nop */
+    {0x6050252fu, 0x3aa82d40u, NMF_VIEW_LOOP},   /* Group Iterator */
+};
+
+/* The value a node's input `name` reads; NULL when it reads none. */
+static const char *read_named(const nmf_view_node_t *v, const char *name)
+{
+    for (size_t i = 0; i < v->read_count; ++i)
+        if (v->reads[i].name && !strcmp(v->reads[i].name, name))
+            return v->reads[i].value;
+    return NULL;
+}
+
+/* The index of the port called `name`, or UINT32_MAX. */
+static uint32_t port_named(const char *const *names, size_t count, const char *name)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (!strcmp(names[i], name))
+            return (uint32_t)i;
+    return UINT32_MAX;
+}
+
+/* What an output sets, as the reads of other nodes name it. */
+static const char *set_by(maker_t *m, size_t index, const nmf_view_slot_t *w)
+{
+    if (w->value)
+        return w->value;
+    nmf_buffer_t b = {0};
+    nmf_printf(&b, "%s.%s", named(m->nodes[index].name), named(w->name));
+    return keep_buffer(m, &b);
+}
+
+/* `prefix k`'s value for the port `from k` (such as "Pin 2" for "Out 2"),
+ * per port; NULL where the port has no number or nothing to read. */
+static const char *const *numbered(maker_t *m, const nmf_view_node_t *v, const char *const *ports, size_t count,
+                                   const char *from, const char *prefix)
+{
+    const char **labels = nmf_arena_alloc(&m->arena, (count + 1) * sizeof(*labels));
+    if (!labels) {
+        m->failed = true;
+        return NULL;
+    }
+    size_t length = strlen(from);
+    for (size_t i = 0; i < count; ++i) {
+        labels[i] = NULL;
+        if (strncmp(ports[i], from, length) || !ports[i][length])
+            continue;
+        nmf_buffer_t b = {0};
+        nmf_printf(&b, "%s%s", prefix, ports[i] + length);
+        const char *pin = keep_buffer(m, &b);
+        labels[i] = pin ? read_named(v, pin) : NULL;
+        if (pin && !labels[i])
+            labels[i] = "_";
+    }
+    return labels;
+}
+
+/* `Test`'s comparison of A and B. */
+static const char *comparison(maker_t *m, const nmf_view_node_t *v)
+{
+    static const char *const operators[][2] = {
+        {"Equal", "=="}, {"Not Equal", "!="}, {"Less than", "<"},
+        {"Less or equal", "<="}, {"Greater than", ">"}, {"Greater or equal", ">="},
+    };
+    const char *test = read_named(v, "Test"), *a = read_named(v, "A"), *b = read_named(v, "B");
+    if (!test)
+        return NULL;
+    for (size_t i = 0; i < sizeof(operators) / sizeof(*operators); ++i)
+        if (!strcmp(test, operators[i][0])) {
+            test = operators[i][1];
+            break;
+        }
+    nmf_buffer_t text = {0};
+    nmf_printf(&text, "%s %s %s", a ? a : "_", test, b ? b : "_");
+    return keep_buffer(m, &text);
+}
+
+/* The statement node `index` reads as, when its block is one; a call
+ * otherwise. */
+static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
+{
+    nmf_view_node_t *v = &m->nodes[index];
+    if (n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK)
+        return;
+    nmf_view_form_t form = NMF_VIEW_CALL;
+    for (size_t i = 0; i < sizeof(statement_blocks) / sizeof(*statement_blocks); ++i)
+        if (n->prototype_guid.d1 == statement_blocks[i].d1 && n->prototype_guid.d2 == statement_blocks[i].d2)
+            form = statement_blocks[i].form;
+    uint32_t loop_in = port_named(v->inputs, v->input_count, "Loop In");
+    uint32_t loop_out = port_named(v->outputs, v->output_count, "Loop Out");
+    if (n->operation_name && v->write_count == 1) {
+        /* An Op: its operation on what its inputs read. */
+        const char *symbol = infix(n->operation_name);
+        const char *values[2] = {NULL, NULL};
+        size_t count = 0;
+        for (size_t i = 0; i < v->read_count && count < 2; ++i)
+            if (v->reads[i].value)
+                values[count++] = v->reads[i].value;
+        nmf_buffer_t b = {0};
+        if (symbol && count == 2)
+            nmf_printf(&b, "%s%s%s", values[0], symbol, values[1]);
+        else {
+            nmf_printf(&b, "%s(", n->operation_name);
+            for (size_t i = 0; i < count; ++i)
+                nmf_printf(&b, "%s%s", i ? ", " : "", values[i]);
+            nmf_printf(&b, ")");
+        }
+        v->form = NMF_VIEW_ASSIGN;
+        v->expression = keep_buffer(m, &b);
+        v->target = set_by(m, index, &v->writes[0]);
+        return;
+    }
+    switch (form) {
+    case NMF_VIEW_ASSIGN: { /* Identity: each input to its output. */
+        if (!v->read_count || v->read_count != v->write_count)
+            return;
+        nmf_buffer_t target = {0}, value = {0};
+        for (size_t i = 0; i < v->read_count; ++i) {
+            nmf_printf(&target, "%s%s", i ? ", " : "", set_by(m, index, &v->writes[i]));
+            nmf_printf(&value, "%s%s", i ? ", " : "", v->reads[i].value ? v->reads[i].value : "_");
+        }
+        v->target = keep_buffer(m, &target);
+        v->expression = keep_buffer(m, &value);
+        break;
+    }
+    case NMF_VIEW_IF:
+        if (v->output_count != 2)
+            return;
+        v->expression = v->read_count == 1 ? read_named(v, "Condition") : comparison(m, v);
+        break;
+    case NMF_VIEW_SWITCH:
+        v->expression = read_named(v, "Test");
+        v->labels = numbered(m, v, v->outputs, v->output_count, "Out ", "Pin ");
+        break;
+    case NMF_VIEW_SELECT:
+        if (v->write_count != 1)
+            return;
+        v->target = set_by(m, index, &v->writes[0]);
+        v->labels = numbered(m, v, v->inputs, v->input_count, "In ", "pIn ");
+        break;
+    case NMF_VIEW_WAIT:
+        v->expression = read_named(v, "Time to Wait");
+        break;
+    case NMF_VIEW_PASS:
+        if (v->input_count != 1 || v->output_count != 1)
+            return;
+        break;
+    case NMF_VIEW_LOOP:
+    default:
+        if (loop_in == UINT32_MAX || loop_out == UINT32_MAX)
+            return;
+        form = NMF_VIEW_LOOP;
+        v->body = loop_out;
+        v->again = loop_in;
+        if (n->prototype_guid.d1 == 0x6050252fu && v->write_count >= 1) {
+            /* Group Iterator: each element of the group, and its index. */
+            const char *group = read_named(v, "Group");
+            nmf_buffer_t b = {0};
+            nmf_printf(&b, "each %s", set_by(m, index, &v->writes[0]));
+            if (v->write_count > 1 && v->writes[1].value)
+                nmf_printf(&b, " (index %s)", v->writes[1].value);
+            nmf_printf(&b, " in %s", group ? group : "_");
+            v->expression = keep_buffer(m, &b);
+        }
+        break;
+    }
+    v->form = form;
+}
+
 static void describe(maker_t *m, size_t index, const nmo_script_io_t *ios, const nmo_script_param_t *params)
 {
     const nmo_script_node_t *n = &m->model_nodes[m->model_of[index]];
@@ -470,6 +667,7 @@ static void describe(maker_t *m, size_t index, const nmo_script_io_t *ios, const
     }
     v->reads = reads;
     v->writes = writes;
+    shape(m, index, n);
 }
 
 /* The links of every graph, by the view's nodes and the IOs' places. */

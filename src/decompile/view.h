@@ -22,6 +22,19 @@ typedef struct nmf_view_slot {
     const char *value;
 } nmf_view_slot_t;
 
+/* How a node reads: as a call, or in the shape of the statement it acts as. */
+typedef enum nmf_view_form {
+    NMF_VIEW_CALL,   /* `name(reads) => writes` */
+    NMF_VIEW_PASS,   /* Nothing to read; it goes on to what it activates. */
+    NMF_VIEW_ASSIGN, /* `target = expression`, or the expression alone with no target. */
+    NMF_VIEW_SELECT, /* `target = labels[the input it is entered on]` */
+    NMF_VIEW_IF,     /* `if expression:` output 0, `else:` output 1 */
+    NMF_VIEW_SWITCH, /* `switch expression:` a `case labels[o]:` per output; `default:` where NULL */
+    NMF_VIEW_WAIT,   /* `wait expression` */
+    NMF_VIEW_LOOP,   /* `for expression:` what output `body` runs, back on input `again`; then
+                      * what its other outputs run. With no expression, `loop` and the call. */
+} nmf_view_form_t;
+
 typedef struct nmf_view_node {
     const char *name;  /* Unique among the nodes of its graph. */
     const char *block; /* What a building block runs; NULL for a graph or script. */
@@ -35,6 +48,12 @@ typedef struct nmf_view_node {
     size_t read_count;
     const nmf_view_slot_t *writes;
     size_t write_count;
+    /* Its form, and what the form reads; unused parts are NULL or 0. */
+    nmf_view_form_t form;
+    const char *target;
+    const char *expression;
+    const char *const *labels; /* SWITCH: per output; SELECT: per input. */
+    uint32_t body, again;      /* LOOP */
 } nmf_view_node_t;
 
 /* An activation from an output of a node, or an input of the graph itself,

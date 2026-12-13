@@ -37,8 +37,9 @@ endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")
 
-# The view follows each input of the script along its links, writes no
-# companion file and takes none of the source forms' options.
+# The view follows each input of the script along its links, with
+# assignments and ifs for the blocks that act as them, writes no companion
+# file and takes none of the source forms' options.
 set(view "${SCRATCH}/merge.view.txt")
 file(GLOB stale "${view}*")
 if(stale)
@@ -49,8 +50,8 @@ file(READ "${view}" view_text)
 foreach(expected
         "^// merge\\.nms, for reading: this is not NMF source and does not compile\\.\n"
         "\nscript MergePulses \\(in Start, Stop, Left, Right; out Done\\)\n  on Start:\n"
-        "\n  on Left:\n    [^\n]*Identity\\(pIn 0: true\\) => [^\n]+\n    goto "
-        "Binary Switch\\(Condition: [^\n]+\\)\n +True:\n"
+        "\n  on Left:\n    [^\n]+ = true\n    goto "
+        "\n +if [^\n]+:\n" "\n +else:\n"
         "\n +emit Done\n")
     if(NOT view_text MATCHES "${expected}")
         message(FATAL_ERROR "The merge view lacks ${expected}:\n${view_text}")
@@ -66,7 +67,7 @@ if(NOT cli_output STREQUAL view_text)
     message(FATAL_ERROR "decompile --view printed other text than it wrote")
 endif()
 # Values read as a reader writes them: enums by the names the types library
-# gives, keys by name, strings escaped.
+# gives (a comparison by its operator), keys by name, strings escaped.
 file(WRITE "${SCRATCH}/values.nmf" [=[
 import Logics as L;
 import Controllers as C;
@@ -93,12 +94,60 @@ run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
 run_cli(decompile "${SCRATCH}/values.nms" --view)
 foreach(expected
         "\n    wait: Key Waiter\\(Key: key \"Esc\"\\)\n"
-        "\n    compare: Test\\(Test: Not Equal, A: 0, B: 0\\)\n"
-        "scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
+        "\n    if 0 != 0:\n      scan: "
+        "      scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
     if(NOT cli_output MATCHES "${expected}")
         message(FATAL_ERROR "The values view lacks ${expected}:\n${cli_output}")
     endif()
 endforeach()
+
+# Blocks that act as statements read as them: an Identity as assignment, a
+# Binary Switch as if, a Delayer as wait, a Group Iterator as a loop whose
+# way back is next; a Nop leaves nothing to read.
+file(WRITE "${SCRATCH}/forms.nmf" [=[
+import Logics as L;
+import types as T;
+script Forms on none {
+    in Start; out Done;
+    local flag: bool = true;
+    local items: T.Group = none;
+    node copy: L.Identity with { pin "pIn 0" = 6.25; }
+    node check: L."Binary Switch";
+    node pause: L.Delayer with { pin "Time to Wait" = 2ms; }
+    node skip: L.Nop;
+    node each: L."Group Iterator";
+    node step: L.Identity with { pin "pIn 0" = 1.5; }
+    link Start -> copy.in[0];
+    link copy.out[0] -> skip.in[0];
+    link skip.out[0] -> check.in[0];
+    link flag -> check.pin[0];
+    link check.out[0] -> pause.in[0];
+    link check.out[1] -> Done;
+    link pause.out[0] -> each.in[0];
+    link items -> each.pin[0];
+    link each.out[1] -> step.in[0];
+    link step.out[0] -> each.in[1];
+    link each.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/forms.nmf" -o "${SCRATCH}/forms.nms")
+run_cli(decompile "${SCRATCH}/forms.nms" --view)
+set(expected_forms [=[
+  on Start:
+    copy.pOut 0 = 6.25
+    if true:  // check
+      wait 2.0 ms
+      for each each.Element in none:
+        step.pOut 0 = 1.5
+        next
+      emit Done
+    else:
+      emit Done
+]=])
+string(FIND "${cli_output}" "${expected_forms}" at)
+if(at EQUAL -1 OR cli_output MATCHES "skip|Nop")
+    message(FATAL_ERROR "The forms view does not read as statements:\n${cli_output}")
+endif()
 
 # A named encoding reads text that is not UTF-8; one the system cannot
 # convert is refused, and the option belongs to the view alone.
