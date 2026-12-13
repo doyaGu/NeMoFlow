@@ -100,7 +100,19 @@ foreach(expected
     endif()
 endforeach()
 
-foreach(misuse "decompile;--view;--lift" "decompile;--view;--import;Logics" "decompile;--view;--no-import"
+# A named encoding reads text that is not UTF-8; one the system cannot
+# convert is refused, and the option belongs to the view alone.
+run_cli(decompile "${graph}" --view --encoding GBK)
+if(NOT cli_output STREQUAL view_text)
+    message(FATAL_ERROR "decompile --view --encoding GBK changed an ASCII view")
+endif()
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" decompile "${graph}" --view --encoding no-such-encoding
+    RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE error)
+if(result EQUAL 0 OR NOT error MATCHES "cannot read text in the encoding 'no-such-encoding'")
+    message(FATAL_ERROR "An unknown encoding was accepted: ${result}\n${error}")
+endif()
+
+foreach(misuse "decompile;--encoding;GBK" "decompile;--view;--lift" "decompile;--view;--import;Logics" "decompile;--view;--no-import"
         "decompile;--view;--objects" "decompile;--view;--records" "decompile;--view;--inline-raw"
         "check;--view")
     execute_process(COMMAND "${CLI}" --library "${LIBRARY}" ${misuse} "${graph}"

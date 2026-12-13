@@ -255,6 +255,12 @@ target_link_libraries(test_nmf_region_bridge_apply PRIVATE nmf::regions)
 add_test(NAME nmf_regions_bridge_apply COMMAND test_nmf_region_bridge_apply)
 
 if(TARGET nmf_libnmo)
+    add_executable(test_nmf_text_encoding text_encoding_test.c)
+    target_include_directories(test_nmf_text_encoding PRIVATE "${NMF_SOURCE_ROOT}")
+    target_link_libraries(test_nmf_text_encoding PRIVATE nmf::libnmo)
+    target_compile_features(test_nmf_text_encoding PRIVATE c_std_17)
+    add_test(NAME nmf_file_text_encoding COMMAND test_nmf_text_encoding)
+
     add_executable(test_nmf_data_cycles data_cycles_test.c)
     target_include_directories(test_nmf_data_cycles PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_data_cycles PRIVATE nmf::libnmo)

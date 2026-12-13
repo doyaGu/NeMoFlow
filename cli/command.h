@@ -27,6 +27,7 @@ typedef struct nmf_cli_request {
      * if importing them fails, decompile without. */
     bool bundled_imports;
     bool json, create_new, inline_raw, lift, objects, records, compact, view;
+    const char *encoding; /* Of the text in a view that is not UTF-8; NULL: Windows-1252. */
 } nmf_cli_request_t;
 
 int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request);

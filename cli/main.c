@@ -51,7 +51,7 @@ static void usage(FILE *out)
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
           "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
-          "  decompile GRAPH --view [-o VIEW.txt]\n"
+          "  decompile GRAPH --view [--encoding NAME] [-o VIEW.txt]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -68,7 +68,8 @@ static void usage(FILE *out)
           "is given, or --objects or --records.\n"
           "decompile -o keeps raw records and their anchors in a companion file.\n"
           "decompile --view writes the behavior graphs for reading, followed along their links;\n"
-          "it is not NMF source and does not compile.\n"
+          "it is not NMF source and does not compile. Text in it that is not UTF-8 is read as\n"
+          "Windows-1252, or as --encoding NAME says, such as GBK or Shift_JIS.\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
           NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
@@ -87,6 +88,7 @@ int main(int argc, char **argv)
         {"--map-in", NULL, &request.options.map_input_path},
         {"--map-out", NULL, &request.options.map_output_path},
         {"--emit-patch", NULL, &request.options.emit_patch_path},
+        {"--encoding", NULL, &request.encoding},
     };
     bool all = false, no_import = false;
     struct { const char *name; bool *value; } flags[] = {
@@ -209,6 +211,7 @@ int main(int argc, char **argv)
         (request.compact && !request.objects) ||
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||
+        (request.encoding && !request.view) ||
         (request.view && (!decompile || import_count || no_import || request.inline_raw || request.lift ||
                           request.objects || request.records || request.compact)) ||
         ((import_count || request.inline_raw || request.lift || request.objects) && !decompile) ||

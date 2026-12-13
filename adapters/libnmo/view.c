@@ -2,6 +2,7 @@
  * script model, with names a reader can tell apart and the values the
  * parameters read written out. */
 #include "view.h"
+#include "text_encoding.h"
 #include "src/decompile/view.h"
 #include "src/language/ast.h"
 #include "src/model/arena.h"
@@ -37,6 +38,7 @@ typedef struct maker {
     nmo_arena_t *attribute_arena;
     nmo_attributemanager_state_t attributes; /* Loaded on first use. */
     bool attributes_read;
+    nmf_text_decoder_t *decoder;
 } maker_t;
 
 static const char *named(const char *name)
@@ -61,41 +63,15 @@ static bool utf8(const unsigned char *text)
     return true;
 }
 
-/* Windows-1252, which Virtools files keep their text in, for 0x80 to 0x9f;
- * 0 for the bytes it leaves undefined. */
-static const unsigned short cp1252_high[32] = {
-    0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
-    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178};
-
-static void append_code_point(nmf_buffer_t *b, unsigned c)
-{
-    unsigned char bytes[3];
-    size_t n = 0;
-    if (c < 0x80)
-        bytes[n++] = (unsigned char)c;
-    else if (c < 0x800) {
-        bytes[n++] = (unsigned char)(0xc0 | c >> 6);
-        bytes[n++] = (unsigned char)(0x80 | (c & 0x3f));
-    } else {
-        bytes[n++] = (unsigned char)(0xe0 | c >> 12);
-        bytes[n++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
-        bytes[n++] = (unsigned char)(0x80 | (c & 0x3f));
-    }
-    nmf_append(b, bytes, n);
-}
-
-/* Text kept for the view, UTF-8: text that is not UTF-8 is read as
- * Windows-1252. */
+/* Text kept for the view, UTF-8: text that is not UTF-8 is read in the
+ * view's encoding. */
 static const char *keep(maker_t *m, const char *text)
 {
     if (!text)
         text = "";
     if (!utf8((const unsigned char *)text)) {
         nmf_buffer_t b = {0};
-        for (const unsigned char *c = (const unsigned char *)text; *c; ++c) {
-            unsigned code = *c >= 0x80 && *c < 0xa0 ? cp1252_high[*c - 0x80] : *c;
-            append_code_point(&b, code ? code : 0xfffd);
-        }
+        nmf_text_decode(m->decoder, text, &b);
         nmf_append(&b, "", 0);
         nmf_text_t t = b.failed ? (nmf_text_t){0} : nmf_arena_text(&m->arena, b.data, b.size);
         free(b.data);
@@ -536,16 +512,22 @@ static void read_types(maker_t *m, const nmf_libraries_t *libraries)
         m->types = NULL;
 }
 
-nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *libraries, const char *title,
-                             char **out, size_t *size, nmf_report_t *report)
+nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *libraries, const char *encoding,
+                             const char *title, char **out, size_t *size, nmf_report_t *report)
 {
     *out = NULL;
     *size = 0;
+    nmf_text_decoder_t *decoder = NULL;
+    if (!nmf_text_decoder_open(encoding, &decoder))
+        return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
+                         "E_FLOW_USAGE: this system cannot read text in the encoding '%s'", encoding ? encoding : "");
     nmo_script_model_t *model = NULL;
     nmo_status_t status = nmo_script_model_build(document, NULL, &model);
-    if (status != NMO_OK)
+    if (status != NMO_OK) {
+        nmf_text_decoder_close(decoder);
         return nmf_error(report, status, "E_FLOW_STRUCTURE: cannot read the behavior graphs (status %d)", status);
-    maker_t m = {.document = document, .model = model};
+    }
+    maker_t m = {.document = document, .model = model, .decoder = decoder};
     read_types(&m, libraries);
     m.model_nodes = nmo_script_model_nodes(model, &m.model_count);
     size_t child_count = 0, root_count = 0, io_count = 0, param_count = 0;
@@ -585,6 +567,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     free(m.model_of);
     free(m.nodes);
     nmf_ast_destroy(m.types);
+    nmf_text_decoder_close(decoder);
     if (m.attribute_arena)
         nmo_arena_destroy(m.attribute_arena);
     nmf_arena_release(&m.arena);

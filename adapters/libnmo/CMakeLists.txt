@@ -12,6 +12,7 @@ add_library(nmf_libnmo STATIC
     host.c
     export.c
     view.c
+    text_encoding.c
     lift.c
     lift_control.c
     lift_events.c
@@ -46,6 +47,12 @@ add_library(nmf_libnmo STATIC
 )
 add_library(nmf::libnmo ALIAS nmf_libnmo)
 target_link_libraries(nmf_libnmo PUBLIC nmf::files nmf::build nmf::runtime nmo::edit PRIVATE ZLIB::ZLIB)
+# Views read legacy text in a named encoding through iconv; Windows has its
+# code pages instead.
+if(NOT WIN32)
+    find_package(Iconv REQUIRED)
+    target_link_libraries(nmf_libnmo PRIVATE Iconv::Iconv)
+endif()
 # The adapter reaches the libraries' internal headers as "src/<area>/<file>.h"
 # (tests/verify_adapter_includes.cmake lists the areas it may use).
 target_include_directories(nmf_libnmo PRIVATE "${NMF_SOURCE_ROOT}" "${NMF_YYJSON_DIR}/src")

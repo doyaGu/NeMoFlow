@@ -2024,7 +2024,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             status = nmf_file_sha256(graph_path, sha);
             if (status == NMO_OK && options && options->view) {
                 const char *slash = strrchr(graph_path, '/');
-                status = nmf_libnmo_view(document, libraries, slash ? slash + 1 : graph_path, &source, &size, report);
+                status = nmf_libnmo_view(document, libraries, options->encoding, slash ? slash + 1 : graph_path, &source,
+                                         &size, report);
             } else if (status == NMO_OK && options && options->records)
                 status = nmf_records_export(graph_path, &source, &size, report);
             else if (status == NMO_OK && options && options->objects &&

@@ -123,6 +123,10 @@ typedef struct nmf_decompile_options {
     /* The behavior graphs as text for reading, followed along their links;
      * not NMF source. Imports and the other forms do not apply. */
     bool view;
+    /* The encoding of the view's text that is not UTF-8, a name the system's
+     * converter knows (iconv; on Windows, a common name or cpNNN). NULL:
+     * Windows-1252. */
+    const char *encoding;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A
