@@ -7,6 +7,6 @@ text sha256=5973aeb1158d153479332716368b0e5832b51f507bbfdbfe2fc97365f6d20d7e siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A node the behavior calls is a Nop, Translate or "Set Position" node declared once, without a body or arguments
+status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A node the behavior calls is a Nop, Translate, "Set Position" or "NeMoFlow Check Int v1" node declared once, without a body or arguments
 [damage]
-cases=480 diagnostics sha256=d3eea72e67cb57c8f54008f8280210185d8e21514c1ae86a5d0db3f3020564ba size=45399
+cases=480 diagnostics sha256=1cc705443a6a9586b86553fab18c31fcdf836cf54c3e02acf75833b5bd3e2e84 size=45385

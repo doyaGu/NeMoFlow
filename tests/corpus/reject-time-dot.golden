@@ -1,8 +1,12 @@
 [parse]
-status=3 line=2 column=19 detail=E_FLOW_SYNTAX 2:19: Expected ';' but found '.'
+status=0
+tree sha256=760b188ee50033478da67440f375bead40add4cbaeec426cf6b3468a517a9df5 size=151
 [format]
-status=3 line=2 column=19 detail=E_FLOW_SYNTAX 2:19: Expected ';' but found '.'
+status=0
+text sha256=79cb7b9e8b8dce166458f1a015408b5ca72662de0282f0854d2109637df54a58 size=47
+stable=1
+faithful=1
 [analyze]
-status=3 line=2 column=19 detail=E_FLOW_SYNTAX 2:19: Expected ';' but found '.'
+status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A constant has no members and cannot be called
 [damage]
-cases=88 diagnostics sha256=82d17aca8961c7b310cbb87413533e964d9b9f91dbd1385ef8c3c81794d8c6c1 size=8333
+cases=88 diagnostics sha256=9275c93d95834d76f16408dd7843d348a901e836ce6d2fa4e82f0e7b7c53d459 size=8241

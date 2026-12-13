@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=d641b94db48bdbd0fff77a1faa5c35164d3a8eedd9438147924a93c179827dd4 size=1507
+tree sha256=7ea21c372e54e8c2c5f37f8d20b58e2b923072e7d70c5f488646c69e642fc677 size=1516
 [format]
 status=0
 text sha256=8ce563747245b92ba83f5541cfe0019750d8f0523e289816545e259e19caa9c4 size=684
@@ -15,6 +15,6 @@ behavior Shaker visits=11 faults=0 pulses=0 trace sha256=81edf4d82776bbf9caf667c
 [lower]
 behavior Shaker has no native graph
 [build]
-behavior Shaker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
+behavior Shaker is not built: status=4 detail=E_FLOW_CAPABILITY: entity operations require the libnmo-entity-v1 profile
 [damage]
-cases=390 diagnostics sha256=015dc2f12daa99b908e13c91af8f6b3150fd2ba15afe7f4fbe5269ed31eb3e1d size=36315
+cases=390 diagnostics sha256=f479d450838bfc38e3e173fc16ae6233f5a82f0f1342d9cb059b7cc8f795d0cc size=36367

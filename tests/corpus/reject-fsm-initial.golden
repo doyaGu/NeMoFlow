@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected 'initial' but found 'first'
+status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected field 'initial'
 [format]
-status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected 'initial' but found 'first'
+status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected field 'initial'
 [analyze]
-status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected 'initial' but found 'first'
+status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected field 'initial'
 [damage]
-cases=84 diagnostics sha256=fc996cbf92bfe187920a1550260aa1fbbd4e282e499a48de39cd62163c17693f size=8002
+cases=84 diagnostics sha256=b9d35b7268f835ac1b7b89f891351fa140eff4696c1ca760cbfd1d7056e7aec7 size=7593

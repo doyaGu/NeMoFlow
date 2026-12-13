@@ -13,8 +13,8 @@ expanded sha256=9d9b043c62961abd046e78356b1ac33edfb79e624b715572432c09505787d641
 [run]
 behavior TimerClock visits=11 faults=0 pulses=10 trace sha256=05d8493b4b2bdce4c3c27ee4bff0b1c64aa536bb2fc766a0b57d61b85a883e2b size=591
 [lower]
-behavior TimerClock graph sha256=cbe06f622b9b84eacf2bae51f6e7bd77bdb2ee50cd2a2e8a4fc4732557b8243d size=136840
+behavior TimerClock graph sha256=180c8fa44c199922c9fed594991c3e4f9f7f9fae60dac3eaac972ea22247e342 size=136825
 [build]
-behavior TimerClock roles=1426 wires=430 objects=1426 calls sha256=82b6b1beaa3398717b5dfed62a25b50bc35bf0e05be7684ca5bb15990f7b30b0 size=83523
+behavior TimerClock roles=1426 wires=430 objects=1426 calls sha256=def58ed96aff555e3eda3760e514685ec76fc4bc32efc2f5e39e473fc02cbfab size=83523
 [damage]
-cases=492 diagnostics sha256=96eb0febf61d68e7a153b9df32af32646c1d6d0f66be63ad33997961cf2b044d size=46784
+cases=492 diagnostics sha256=d955eb6c563a23aafda4cd5e563f2776f99872fb507390607c34c4cdaec357d4 size=46893

@@ -1,8 +1,16 @@
 [parse]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: The source has no declarations
+status=0
+tree sha256=4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945 size=2
 [format]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: The source has no declarations
+status=0
+text sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 size=0
+stable=1
+faithful=1
 [analyze]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: The source has no declarations
+status=0
+expanded sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 size=0
+[run]
+[lower]
+[build]
 [damage]
 cases=0 diagnostics sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 size=0

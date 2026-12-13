@@ -7,6 +7,6 @@ text sha256=9ce597e5e7515176e7b0a1be7e458b3028ac6c1e897aecc795b392392d6e9131 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=28 detail=E_FLOW_STATIC 1:28: A block is declared in a graph of the overlay, not at its top level
+status=3 line=1 column=28 detail=E_FLOW_STATIC 1:28: This declaration is not allowed at the overlay edit level
 [damage]
-cases=94 diagnostics sha256=fc8f832a933922125bd2911c4a5b4257ae7924dd107b7d304895b46291ba1d35 size=8932
+cases=94 diagnostics sha256=2c1ccd525c3ca99fc3f554d07c4535e62e4ec574768aa7edfa637672f1824d4a size=8918

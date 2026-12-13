@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=6fde553a2962d182aada88a3cee4187b59e055823bf0bde614cddb64de8db924 size=506
+status=3 line=6 column=16 detail=E_FLOW_SYNTAX 6:16: Expected an event or input pulse
 [format]
-status=0
-text sha256=fa94b282f2a99e19b1c36828d96e0aea4342cbd40af83c6891390ec5cef0e3a7 size=218
-stable=1
-faithful=1
+status=3 line=6 column=16 detail=E_FLOW_SYNTAX 6:16: Expected an event or input pulse
 [analyze]
-status=3 line=6 column=16 detail=E_FLOW_RTL 6:16: A handler waits on an output pulse of a node beside it, written n.out[k]
+status=3 line=6 column=16 detail=E_FLOW_SYNTAX 6:16: Expected an event or input pulse
 [damage]
-cases=388 diagnostics sha256=2054e63e0c4a97a7e8d148a9baa4a5518a5cf7da63bff04dc00dbee07a190a15 size=36900
+cases=388 diagnostics sha256=7aa42fe579b237af33843165d904695666ec94269c0567a240f3ae634d4eb02a size=38186

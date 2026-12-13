@@ -1,8 +1,12 @@
 [parse]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=0
+tree sha256=8ac3dea5b21e5c66a81c5732691a920f7f36ddfbb6e1043c170e44be3da94ade size=201
 [format]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=0
+text sha256=1942b7382e44a8e75183590acb54028a7dda328ab0d5805c62cf846ac3bb65fe size=161
+stable=1
+faithful=1
 [analyze]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=3 line=3 column=18 detail=E_FLOW_STATIC 3:18: 'bytes' is not a constant
 [damage]
-cases=284 diagnostics sha256=cc38de07a122693abf1ca2fd7de0568588a1372f6abed0943845f2b7d2840b93 size=29362
+cases=284 diagnostics sha256=f8deb843b2c63b407d0f10bf587fd656f378fa242fe74f52a891ad9ffa6c9bc1 size=28235

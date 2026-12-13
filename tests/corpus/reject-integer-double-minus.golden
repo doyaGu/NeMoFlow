@@ -1,8 +1,16 @@
 [parse]
-status=3 line=3 column=20 detail=E_FLOW_SYNTAX 3:20: Expected an integer but found '-'
+status=0
+tree sha256=d8598ab94a5e6615ccc7bbd3b7916ee5a0fd9010da1877a500e59bb274804d67 size=227
 [format]
-status=3 line=3 column=20 detail=E_FLOW_SYNTAX 3:20: Expected an integer but found '-'
+status=0
+text sha256=2ce81b3f2615dfbb59172a8ddf568c5f9270b2b2af72d6feb12078519d8b3499 size=175
+stable=1
+faithful=1
 [analyze]
-status=3 line=3 column=20 detail=E_FLOW_SYNTAX 3:20: Expected an integer but found '-'
+status=0
+expanded sha256=0b8ea38d36b4c911e1aaed308a28fbed1451627e2308d6e730e213f8b35e0b66 size=173
+[run]
+[lower]
+[build]
 [damage]
-cases=294 diagnostics sha256=bc5f1bd4bb213ae6d1d550012265ca72496042400811bb870c7e8c67a0c2bb8e size=29471
+cases=294 diagnostics sha256=ef4122c29f2aa065e9d97effeb28cb2a1f92a604d808d88d12f185e09a754769 size=29288

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: Expected '}' but found '"00"'
 [format]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: Expected '}' but found '"00"'
 [analyze]
-status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: bytes must be followed directly by a quoted string without escapes
+status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: Expected '}' but found '"00"'
 [damage]
-cases=294 diagnostics sha256=d6204d339e32ccf1fab84c8a702970f96fc11555e434bc6aabc629772307f1e1 size=30406
+cases=294 diagnostics sha256=bfd5b866840bd7ec8a5f89cc0a696d7bafb90d2777e8df2303f4051bcbd1b7df size=29336

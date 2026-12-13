@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=7e3575532b52f2e671911551ea038a3958ffa3e0677a8be2da437e7a696405af size=546
+status=3 line=6 column=39 detail=E_FLOW_SYNTAX 6:39: Expected a pulse output after emit
 [format]
-status=0
-text sha256=681b310cd4a22c713f5536873f8469c87fbac2bb40fb60d9bbdcebeb23ec76e3 size=236
-stable=1
-faithful=1
+status=3 line=6 column=39 detail=E_FLOW_SYNTAX 6:39: Expected a pulse output after emit
 [analyze]
-status=3 line=6 column=39 detail=E_FLOW_RTL 6:39: emit sends to an input pulse of a node beside it, written n.in[k]
+status=3 line=6 column=39 detail=E_FLOW_SYNTAX 6:39: Expected a pulse output after emit
 [damage]
-cases=408 diagnostics sha256=7b48b0098eac91d4215a4d4b6a067dc57f19531219217813e1ad86c812f8164b size=38817
+cases=408 diagnostics sha256=4de00ab7e1015c273e593b5d5b764bae009ec0d8a73ca1c164fdaab3b632683a size=40611

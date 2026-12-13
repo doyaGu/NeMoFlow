@@ -1,8 +1,12 @@
 [parse]
-status=3 line=3 column=18 detail=E_FLOW_SYNTAX 3:18: Expected a literal value but found 'b'
+status=0
+tree sha256=32b2b7f4afb07b527277d367f7ad154f476b8e6d25ddfee6f5bb9f7e73871e4a size=197
 [format]
-status=3 line=3 column=18 detail=E_FLOW_SYNTAX 3:18: Expected a literal value but found 'b'
+status=0
+text sha256=87214a7118eb8b25530abd9e058001b440e42711ec320f8d03ac200e8b6f752e size=157
+stable=1
+faithful=1
 [analyze]
-status=3 line=3 column=18 detail=E_FLOW_SYNTAX 3:18: Expected a literal value but found 'b'
+status=3 line=3 column=18 detail=E_FLOW_STATIC 3:18: 'b' is not a constant
 [damage]
-cases=276 diagnostics sha256=fa55a735d6975c395628c7e4d01a1d76dda973281cc42e9d593ef4dd69193ae8 size=27901
+cases=276 diagnostics sha256=1d8e02cf851206c218016afe64ec47232d3959f30e8e380847967e64e5018bb8 size=27533

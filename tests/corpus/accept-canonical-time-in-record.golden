@@ -7,6 +7,10 @@ text sha256=fac863af4bc8be60ff35240a49550b532fce3ba575c88de3844c2ebd1bae6e0e siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: A GUID or record is not a static value here
+status=0
+expanded sha256=952ed4fe80400575770dcf42dba4a3e9c76fee975acfbba3a178ff99f74fb01a size=21
+[run]
+[lower]
+[build]
 [damage]
-cases=140 diagnostics sha256=18ee361cc8d6a631f52d8cfb77bee0070bcbd2bd67d9b16c9b68859400ed581f size=13099
+cases=140 diagnostics sha256=ae15ffe02b8621222da9b4dac889b0293493683d4d6edb1357886c700d55fbf2 size=13016

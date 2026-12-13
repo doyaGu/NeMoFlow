@@ -1,8 +1,8 @@
 [parse]
-status=3 line=3 column=274 detail=E_FLOW_SYNTAX 3:274: Values are nested too deeply
+status=3 line=3 column=50 detail=E_FLOW_SYNTAX 3:50: Expressions are nested too deeply
 [format]
-status=3 line=3 column=274 detail=E_FLOW_SYNTAX 3:274: Values are nested too deeply
+status=3 line=3 column=50 detail=E_FLOW_SYNTAX 3:50: Expressions are nested too deeply
 [analyze]
-status=3 line=3 column=274 detail=E_FLOW_SYNTAX 3:274: Values are nested too deeply
+status=3 line=3 column=50 detail=E_FLOW_SYNTAX 3:50: Expressions are nested too deeply
 [damage]
-cases=492 diagnostics sha256=4bf8891f373b060aa448aa9a2e217a38e4686fcd554c39f1a90487bb54915795 size=47895
+cases=492 diagnostics sha256=84b26bd82f896350edfa3d739ef66d3458811154574833f54cac8c2c8b798ee8 size=47007

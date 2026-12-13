@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+status=3 line=2 column=21 detail=E_FLOW_SYNTAX 2:21: Expected a member name but found ';'
 [format]
-status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+status=3 line=2 column=21 detail=E_FLOW_SYNTAX 2:21: Expected a member name but found ';'
 [analyze]
-status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found '.'
+status=3 line=2 column=21 detail=E_FLOW_SYNTAX 2:21: Expected a member name but found ';'
 [damage]
-cases=86 diagnostics sha256=4f80452cbea2e3af56e683c823d4c04fa29c4b3e36e707056592b815d01ad55d size=8181
+cases=86 diagnostics sha256=5f2b489dc9fa76a731cca4875af605da39ee608257684bf7b353bf9a585f43f4 size=8421

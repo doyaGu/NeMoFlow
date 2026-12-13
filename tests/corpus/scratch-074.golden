@@ -1,6 +1,6 @@
 [parse]
 status=0
-tree sha256=731255426459ba44ec3ed379b51d3afc4c5fd80be677a00c6f30d04907b51b8e size=3384
+tree sha256=f1bac0779980152c45c76893ec0bbddc372b65fcd9d564cf3b03753f33c1a016 size=3393
 [format]
 status=0
 text sha256=607c637711ac25fe41e312f03833b0c1d16fce1909aa7e1a145d5a65041259d7 size=1809
@@ -15,6 +15,6 @@ behavior worker visits=10 faults=0 pulses=0 trace sha256=e65687d985832abd321fe3d
 [lower]
 behavior worker has no native graph
 [build]
-behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: native-sync.scalar.v1 requires synchronous pulse handlers
+behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: entity operations require the libnmo-entity-v1 profile
 [damage]
-cases=456 diagnostics sha256=8177d3715fa03d3f521cc9a5d902ffe194196055fae979248bb4968f81ac846d size=43393
+cases=456 diagnostics sha256=ac3fdc393fbbe335d838b5b3eda0f8f71b60628ee6311368683bb0b03f5c1d7d size=43262

@@ -7,6 +7,6 @@ text sha256=c64985bb31a5649eeeac92a03de000c006e3f6b392489e91d72d908835fd2f1a siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: Register 'lit' feeds a parameter of a node beside the behavior, written n.pin[k]
+status=3 line=6 column=5 detail=E_FLOW_STATIC 6:5: unbound/ambiguous data endpoint or wrong pulse direction
 [damage]
-cases=428 diagnostics sha256=04d22a2a7eb709c3ab8bf6246e1422492274b9ad379f1ae0d3813767ac0c9a4c size=40722
+cases=428 diagnostics sha256=dba79b8d4c8ec2dfa3e928b3bb3a00addfe30aa699e8589e84092c8d46ef4f39 size=40280
