@@ -40,7 +40,9 @@ typedef struct maker {
     bool attributes_read;
     nmf_text_decoder_t *decoder;
     const nmo_script_param_t *params;
+    size_t param_count;
     bool *inlined; /* Per view node: an Op written where its result is read. */
+    const char **result_names; /* Per parameter: the short name of a result nothing else names. */
 } maker_t;
 
 static const char *named(const char *name)
@@ -420,6 +422,14 @@ static const nmo_script_param_t *sole_written(const maker_t *m, nmo_object_id_t 
     return param && param->name && *param->name ? param : NULL;
 }
 
+/* The short name the view gives result `param`; NULL when it has none. */
+static const char *result_name(const maker_t *m, const nmo_script_param_t *param)
+{
+    if (!m->result_names || param < m->params || param >= m->params + m->param_count)
+        return NULL;
+    return m->result_names[param - m->params];
+}
+
 /* What an Op building block computes: its operation on what its inputs
  * read, in parentheses inside another operation. */
 static void op_block(maker_t *m, size_t index, unsigned depth, nmf_buffer_t *b)
@@ -467,6 +477,8 @@ static void read_into(maker_t *m, const nmo_script_param_t *param, unsigned dept
             op_block(m, owner, depth + 1, b);
         else if ((written = sole_written(m, h->id)))
             nmf_printf(b, "%s", written->name); /* What it writes, and nothing else does. */
+        else if (result_name(m, h))
+            nmf_printf(b, "%s", result_name(m, h));
         else
             nmf_printf(b, "%s.%s", node_name(m, h->owner_id), named(h->name));
     }
@@ -655,6 +667,110 @@ static bool mark_inlined(maker_t *m, const nmf_view_link_t *links, size_t link_c
     return ok;
 }
 
+/* `words` as one name: the words run together, each after the first
+ * capitalized, the first letter lower case; "value" before a digit. */
+static void camel(const char *words, nmf_buffer_t *b)
+{
+    bool first = true, capital = false;
+    for (const unsigned char *c = (const unsigned char *)words; *c; ++c) {
+        bool letter = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || *c >= 0x80;
+        bool digit = *c >= '0' && *c <= '9';
+        if (!letter && !digit) {
+            capital = !first;
+            continue;
+        }
+        if (first && digit)
+            nmf_printf(b, "value");
+        unsigned char out = *c;
+        if (first && out >= 'A' && out <= 'Z')
+            out = (unsigned char)(out - 'A' + 'a');
+        else if (capital && out >= 'a' && out <= 'z')
+            out = (unsigned char)(out - 'a' + 'A');
+        nmf_append(b, &out, 1);
+        first = capital = false;
+    }
+    if (first)
+        nmf_printf(b, "value");
+}
+
+/* Whether a parameter of the document is called `name`. */
+static bool param_called(const maker_t *m, const char *name)
+{
+    for (size_t i = 0; i < m->param_count; ++i)
+        if (m->params[i].name && !strcmp(m->params[i].name, name))
+            return true;
+    return false;
+}
+
+/* Short names for the results the view reads that nothing else names: an
+ * output that is read, but written to no parameter of its own and not
+ * written where it is read. From the output's name, or an Op's operation;
+ * one name once in a script, and none a parameter of the document has. */
+static bool name_results(maker_t *m)
+{
+    m->result_names = calloc(m->param_count + 1, sizeof(*m->result_names));
+    typedef struct { size_t script; const char *name; } used_t;
+    used_t *used = NULL;
+    size_t used_count = 0, used_capacity = 0;
+    bool ok = m->result_names != NULL;
+    for (size_t k = 0; ok && k < m->count; ++k) {
+        const nmo_script_node_t *n = &m->model_nodes[m->model_of[k]];
+        if (n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK || m->inlined[k])
+            continue;
+        size_t script = k;
+        while (m->nodes[script].parent != NMF_VIEW_NONE)
+            script = m->nodes[script].parent;
+        for (size_t i = 0; ok && i < n->param_count; ++i) {
+            const nmo_script_param_t *param = &m->params[n->first_param + i];
+            if (param->role != NMO_SCRIPT_PARAM_OUTPUT || sole_written(m, param->id))
+                continue;
+            size_t count = 0;
+            const nmo_script_data_edge_t *const *uses = nmo_script_model_param_uses(m->model, param->id, &count);
+            bool read = false, written = false;
+            for (size_t u = 0; u < count; ++u)
+                if (uses[u]->source_id == param->id) {
+                    read |= uses[u]->kind == NMO_SCRIPT_DATA_READ;
+                    written |= uses[u]->kind == NMO_SCRIPT_DATA_WRITE;
+                }
+            if (!read || written)
+                continue;
+            nmf_buffer_t base = {0};
+            const char *operation = n->operation_name;
+            if (operation && !strncmp(operation, "Get ", 4))
+                operation += 4;
+            camel(operation ? operation : named(param->name), &base);
+            nmf_append(&base, "", 1);
+            for (unsigned number = 1; ok && !base.failed; ++number) {
+                nmf_buffer_t candidate = {0};
+                nmf_printf(&candidate, number == 1 ? "%s" : "%s%u", base.data, number);
+                const char *name = keep_buffer(m, &candidate);
+                bool taken = !name;
+                for (size_t u = 0; name && !taken && u < used_count; ++u)
+                    taken = used[u].script == script && !strcmp(used[u].name, name);
+                if (taken || (name && param_called(m, name)))
+                    continue;
+                if (used_count == used_capacity) {
+                    size_t capacity = used_capacity ? 2 * used_capacity : 64;
+                    used_t *more = realloc(used, capacity * sizeof(*used));
+                    if (!more) {
+                        ok = false;
+                        break;
+                    }
+                    used = more;
+                    used_capacity = capacity;
+                }
+                used[used_count++] = (used_t){script, name};
+                m->result_names[param - m->params] = name;
+                break;
+            }
+            ok &= !base.failed && !m->failed;
+            free(base.data);
+        }
+    }
+    free(used);
+    return ok;
+}
+
 /* The statement node `index` reads as, when its block is one; a call
  * otherwise. */
 static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
@@ -798,7 +914,10 @@ static void describe(maker_t *m, size_t index, const nmo_script_io_t *ios, const
         else if (param->role == NMO_SCRIPT_PARAM_INPUT)
             reads[v->read_count++] = (nmf_view_slot_t){keep(m, named(param->name)), read_text(m, param)};
         else if (param->role == NMO_SCRIPT_PARAM_OUTPUT)
-            writes[v->write_count++] = (nmf_view_slot_t){keep(m, named(param->name)), write_text(m, param)};
+        {
+            const char *set = write_text(m, param);
+            writes[v->write_count++] = (nmf_view_slot_t){keep(m, named(param->name)), set ? set : result_name(m, param)};
+        }
     }
     v->reads = reads;
     v->writes = writes;
@@ -863,6 +982,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     maker_t m = {.document = document, .model = model, .decoder = decoder};
     size_t param_count = 0;
     m.params = nmo_script_model_params(model, &param_count);
+    m.param_count = param_count;
     read_types(&m, libraries);
     m.model_nodes = nmo_script_model_nodes(model, &m.model_count);
     size_t child_count = 0, root_count = 0, io_count = 0;
@@ -883,7 +1003,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
             place(&m, roots[i], NMF_VIEW_NONE);
         if (name_nodes(&m)) {
             links = links_of(&m, &link_count);
-            if (!links || !mark_inlined(&m, links, link_count))
+            if (!links || !mark_inlined(&m, links, link_count) || !name_results(&m))
                 m.failed = true;
             for (size_t i = 0; !m.failed && i < m.count; ++i)
                 describe(&m, i, ios, m.params);
@@ -903,6 +1023,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     free(m.model_of);
     free(m.nodes);
     free(m.inlined);
+    free(m.result_names);
     nmf_ast_destroy(m.types);
     nmf_text_decoder_close(decoder);
     if (m.attribute_arena)
