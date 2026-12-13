@@ -209,6 +209,25 @@ import, the command writes that form and says which library failed.
 `--objects` imports only what `--import` names, and `--records` imports
 nothing.
 
+Ordinary `decompile` also writes what each graph reads by name. A parameter
+it cannot write in place, such as an object reference or a port of another
+graph, is declared once, as in
+`ref ActiveBall: parameter = parameter(file_id: 91);`, and links read it as
+`ActiveBall`. An `Op` node still saved as `Op` is named after its operation,
+as in `node getWorldMatrix: Logics.Op;`; check still compares the saved name.
+Int, bool, string, float and time locals read as `local` lines with their
+values. A float or time reads as the shortest decimal that names its saved
+32-bit value, such as `4.3` or `250ms`. A local that gives only one pin of a
+native node its value, under that pin's name and type, with nothing else
+reading or writing it, is written in the node instead:
+
+```nmf
+node Hide: Visuals.Hide with { pin Hierarchy = true; }
+```
+
+Check accepts the older form, a `local` line and a `link` to the pin, for
+the same value.
+
 Detached source uses names derived from saved display names. For example,
 two materials called `Coating` become `coatingMaterial` and
 `coatingMaterial2`. The `name` fields keep the original strings. Matrices
@@ -219,11 +238,17 @@ indexed names and field layout. Both formats reserve script names when
 allocating object symbols. References to scripts with spaces or reserved
 names use quotes, as in `&"My Motion"` or `&"in"`.
 
-In an anchored raw export you can change the four-byte `buffer` fields of
-multiple ordinary Integer and Boolean locals, including locals in nested
-graphs and across scripts. Boolean values must be 0 or 1. Settings, saved
-state and the other record fields still assert the original document.
-The compiler validates the whole edit before publishing the file.
+In an anchored export you can change the values of int, bool, float and
+time locals, whether a value is written as a `local` line or in a node's
+`with`, and the four-byte `buffer` fields of raw Integer and Boolean locals.
+This includes locals in nested graphs and across scripts. A float takes any
+number and a time a duration such as `2.5s`. Each is rounded to the 32-bit
+value the file stores, so other digits for the same value change nothing.
+A value the type cannot hold is refused, such as `2` for a bool, `1e39` for
+a float or a time without a unit; a raw Boolean buffer must be 0 or 1.
+String values, settings, saved state and the other record fields still
+assert the original document. The compiler validates the whole edit before
+publishing the file.
 
 ### Read behavior graphs
 
