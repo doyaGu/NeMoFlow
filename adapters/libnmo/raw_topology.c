@@ -445,24 +445,6 @@ static nmo_guid_t parameter_type(const nmo_object_t *object)
     return state ? state->type_guid : NMO_GUID_NULL;
 }
 
-static nmf_ast_expr_t *file_selector(nmf_arena_t *arena, uint32_t file_id)
-{
-    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
-    nmf_ast_postfix_t *call = nmf_arena_alloc(arena, sizeof(*call));
-    nmf_ast_argument_t *arg = nmf_arena_alloc(arena, sizeof(*arg));
-    nmf_ast_expr_t *literal = nmf_arena_alloc(arena, sizeof(*literal));
-    nmf_ast_value_t *value = nmf_arena_alloc(arena, sizeof(*value));
-    if (!expr || !call || !arg || !literal || !value)
-        return NULL;
-    *value = (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id};
-    *literal = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = value};
-    *arg = (nmf_ast_argument_t){.value = literal};
-    *call = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {arg, 1}};
-    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .as.path = {.name = word("file_id"),
-                                                             .postfix = call, .count = 1}};
-    return expr;
-}
-
 static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *scope,
                                        const nmo_object_t *object)
 {
@@ -483,7 +465,7 @@ static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *
             break;
         }
     }
-    return file_selector(topology->arena, object->file_id);
+    return nmf_ast_new_file_selector(topology->arena, object->file_id);
 }
 
 static bool native_data_edge(const topology_t *topology, const scope_t *scope,

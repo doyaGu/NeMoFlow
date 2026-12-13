@@ -614,6 +614,14 @@ typedef struct nmf_ast_item_attributes {
     nmf_layout_rect_t layout;
 } nmf_ast_item_attributes_t;
 
+/* `ref Name: parameter = parameter(file_id: N);` at the top of an anchored
+ * script: a name its links write for the saved parameter file_id(N). The
+ * parser writes each use back as file_id(N); the printer writes the name. */
+typedef struct nmf_ast_parameter_name {
+    nmf_ast_name_t name;
+    uint32_t file_id;
+} nmf_ast_parameter_name_t;
+
 typedef struct nmf_ast_root {
     nmf_root_kind_t kind;
     nmf_span_t span;
@@ -653,6 +661,8 @@ typedef struct nmf_ast_root {
             nmf_ast_arguments_t arguments; /* INSTANCE */
             nmf_ast_record_t *records;     /* EXACT_SCRIPT */
             size_t record_count;
+            nmf_ast_parameter_name_t *parameter_names; /* EXACT_SCRIPT */
+            size_t parameter_name_count;
             nmf_ast_behavior_state_t behavior_state; /* Saved state of the exact script. */
         } script;
         struct {
@@ -759,6 +769,14 @@ nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *);
 /* A call that names a document's saved data: object(...), saved_value(...),
  * file_id(...) or path(...). */
 bool nmf_ast_names_saved(const nmf_ast_expr_t *);
+/* The name a link endpoint writes and nothing more: an identifier, or a
+ * quoted name, which parses as a string when no member follows it. */
+bool nmf_ast_endpoint_name(const nmf_ast_expr_t *, nmf_text_t *out);
+/* N for an expression written file_id(N) and nothing more; 0 otherwise. */
+uint32_t nmf_ast_file_selector(const nmf_ast_expr_t *);
+/* An expression written file_id(N), allocated in the arena; NULL when it
+ * runs out. */
+nmf_ast_expr_t *nmf_ast_new_file_selector(nmf_arena_t *, uint32_t file_id);
 bool nmf_ast_root_children(const nmf_ast_root_t *, nmf_ast_items_t *out);
 /* The attribute of this name a declaration writes; NULL for none. */
 const nmf_ast_attribute_t *nmf_ast_attribute(const nmf_ast_root_t *, const char *name);

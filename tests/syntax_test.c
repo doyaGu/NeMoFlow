@@ -778,6 +778,49 @@ static void link_spelling(void)
     }
 }
 
+/* A ref at the top of an anchored script names a saved parameter; its links
+ * in every graph read the name back as file_id(N). */
+static void parameter_refs(void)
+{
+#define ANCHORED "@[file_id: 1, base_sha256: " \
+                 "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
+    const char source[] = ANCHORED
+        "script S on none { ref Ball: parameter = parameter(file_id: 91); "
+        "graph g { link Ball -> o_7.pin[0]; } link o_8.pout[0] -> \"Target (Array)\"; "
+        "ref \"Target (Array)\": parameter = parameter(file_id: 153); }";
+    nmf_ast_t *tree = parsed(source);
+    const nmf_ast_root_t *root = tree->roots[0];
+    REQUIRE(root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.parameter_name_count == 2);
+    const nmf_ast_item_t *graph = root->as.script.records[0].item;
+    REQUIRE(nmf_ast_file_selector(graph->as.graph.records[0].item->as.connect.from) == 91);
+    REQUIRE(nmf_ast_file_selector(root->as.script.records[1].item->as.connect.to) == 153);
+    char *text = NULL, *again = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_print(tree, &text, &size) == NMF_OK);
+    nmf_ast_destroy(tree);
+    REQUIRE(strstr(text, "{\n    ref Ball: parameter = parameter(file_id: 91);\n"
+                         "    ref \"Target (Array)\": parameter = parameter(file_id: 153);\n"));
+    REQUIRE(strstr(text, "link Ball -> o_7.pin[0];") && strstr(text, "link o_8.pout[0] -> \"Target (Array)\";"));
+    REQUIRE(nmf_ast_format(text, size, &again, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(text, again));
+    nmf_free(again);
+    nmf_free(text);
+
+    const char *const rejected[] = {
+        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 1); "
+                 "ref A: parameter = parameter(file_id: 2); }",
+        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 1); graph g { node A: X; } }",
+        ANCHORED "script S on none { graph g { ref A: parameter = parameter(file_id: 1); } }",
+        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 0); }",
+        ANCHORED "script S on none { ref A: node = parameter(file_id: 1); }",
+    };
+#undef ANCHORED
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
+        nmf_ast_t *bad = NULL;
+        REQUIRE(nmf_ast_parse(rejected[i], strlen(rejected[i]), &bad, NULL) == NMF_INVALID_SOURCE && !bad);
+    }
+}
+
 static void script_owners(void)
 {
 #define ANCHOR "@[file_id: 9, base_sha256: \"" \
@@ -921,6 +964,7 @@ int main(int argc, char **argv)
         formats_prototype_guids();
         contextual_names();
         link_spelling();
+    parameter_refs();
     } else if (!strcmp(argv[1], "objects"))
         object_syntax();
     else if (!strcmp(argv[1], "owners"))

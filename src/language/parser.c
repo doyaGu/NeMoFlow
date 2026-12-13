@@ -2423,13 +2423,85 @@ static bool raw_record_head(parser_t *p, nmf_ast_record_t *record, bool document
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
  * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
  * their interface, children and control links with ordinary items or named links. */
+/* Whether a record of an anchored script, at any depth, is called `name`. */
+static bool record_named(const nmf_ast_record_t *list, size_t count, nmf_text_t name)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (nmf_text_equal(list[i].symbol.text, name))
+            return true;
+        const nmf_ast_item_t *v = list[i].item;
+        if (v && v->kind == NMF_ITEM_GRAPH && record_named(v->as.graph.records, v->as.graph.record_count, name))
+            return true;
+    }
+    return false;
+}
+
+static void resolve_endpoint(parser_t *p, const nmf_ast_root_t *script, nmf_ast_expr_t **e)
+{
+    const nmf_ast_expr_t *path = *e;
+    nmf_text_t written;
+    if (!nmf_ast_endpoint_name(path, &written))
+        return;
+    for (size_t i = 0; i < script->as.script.parameter_name_count; i++) {
+        const nmf_ast_parameter_name_t *named = &script->as.script.parameter_names[i];
+        if (!nmf_text_equal(named->name.text, written))
+            continue;
+        nmf_ast_expr_t *selector = nmf_ast_new_file_selector(p->arena, named->file_id);
+        if (!selector) {
+            out_of_memory(p);
+            return;
+        }
+        selector->span = path->span;
+        *e = selector;
+        return;
+    }
+}
+
+/* Write each name a ref gives back as the file_id(N) it stands for, in the
+ * links of the script and of its graphs. */
+static void resolve_parameter_names(parser_t *p, const nmf_ast_root_t *script, nmf_ast_record_t *list, size_t count)
+{
+    for (size_t i = 0; i < count && !p->failed; i++) {
+        nmf_ast_item_t *v = list[i].item;
+        if (v && v->kind == NMF_ITEM_GRAPH)
+            resolve_parameter_names(p, script, v->as.graph.records, v->as.graph.record_count);
+        else if (v && v->kind == NMF_ITEM_CONNECT) {
+            resolve_endpoint(p, script, &v->as.connect.from);
+            resolve_endpoint(p, script, &v->as.connect.to);
+        }
+    }
+}
+
+/* ref Name: parameter = parameter(file_id: N); */
+static bool parameter_name(parser_t *p, nmf_ast_parameter_name_t *out)
+{
+    if (!need_word(p, "ref") || !structural_name(p, &out->name) || !need(p, ':') ||
+        !need_word(p, "parameter") || !need(p, '=') || !need_word(p, "parameter") || !need(p, '(') ||
+        !need_word(p, "file_id") || !need(p, ':'))
+        return false;
+    nmf_span_t digits = p->lex.span;
+    uint64_t id = 0;
+    if (!integer(p, &id) || !need(p, ')') || !need(p, ';'))
+        return false;
+    if (!id || id > UINT32_MAX - 1) {
+        fail_at(p, digits, "A parameter's file ID must be from 1 to 4294967294");
+        return false;
+    }
+    out->file_id = (uint32_t)id;
+    return true;
+}
+
 static bool records(parser_t *p, unsigned depth, bool document, bool lifted, const nmf_ast_value_t *control_lift,
-                    nmf_ast_record_t **out, size_t *count)
+                    nmf_ast_root_t *script, nmf_ast_record_t **out, size_t *count)
 {
     struct {
         nmf_ast_record_t *items;
         size_t count, capacity;
     } list = {0};
+    struct {
+        nmf_ast_parameter_name_t *items;
+        size_t count, capacity;
+    } names = {0};
     if (depth > BLOCK_DEPTH) {
         fail(p, "Graph bodies are nested too deeply");
         return false;
@@ -2440,6 +2512,16 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
         const size_t begin = p->lex.span.begin;
+        if (script && at_word(p, "ref")) {
+            nmf_ast_parameter_name_t named = {0};
+            if (!parameter_name(p, &named))
+                return false;
+            for (size_t i = 0; i < names.count; i++)
+                if (nmf_text_equal(names.items[i].name.text, named.name.text))
+                    fail_at(p, named.name.span, "Duplicate ref '%s'", named.name.text.data);
+            PUSH(p, names, named);
+            continue;
+        }
         if (document || at_word(p, "raw")) {
             if (!need_word(p, "raw") || !raw_record_head(p, &record, document))
                 return false;
@@ -2507,7 +2589,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                             return false;
                         }
                         record.item->as.graph.items = items(p, depth + 1, BODY_GRAPH);
-                    } else if (!records(p, depth + 1, false, lifted, NULL, &record.item->as.graph.records,
+                    } else if (!records(p, depth + 1, false, lifted, NULL, NULL, &record.item->as.graph.records,
                                         &record.item->as.graph.record_count))
                         return false;
                     record.item->as.graph.name = record.symbol;
@@ -2600,6 +2682,17 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
     }
     *out = list.items;
     *count = list.count;
+    if (script && !p->failed) {
+        for (size_t i = 0; i < names.count; i++)
+            if (record_named(list.items, list.count, names.items[i].name.text)) {
+                fail_at(p, names.items[i].name.span, "A ref cannot share the name '%s' with a declaration",
+                        names.items[i].name.text.data);
+                return false;
+            }
+        script->as.script.parameter_names = names.items;
+        script->as.script.parameter_name_count = names.count;
+        resolve_parameter_names(p, script, list.items, list.count);
+    }
     return need(p, '}');
 }
 
@@ -2674,7 +2767,7 @@ static bool document_declaration(parser_t *p, nmf_ast_root_t *root)
             return false;
         }
     root->kind = NMF_ROOT_EXACT_DOCUMENT;
-    return records(p, 0, true, false, NULL, &root->as.document.records, &root->as.document.record_count);
+    return records(p, 0, true, false, NULL, NULL, &root->as.document.records, &root->as.document.record_count);
 }
 
 static bool script(parser_t *p, nmf_ast_root_t *root)
@@ -2734,7 +2827,7 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     root->as.script.owner = file_id;
     if (anchored) {
         root->kind = NMF_ROOT_EXACT_SCRIPT;
-        return records(p, 0, false, lift != NULL, control_lift,
+        return records(p, 0, false, lift != NULL, control_lift, root,
                        &root->as.script.records, &root->as.script.record_count);
     }
     if (take(p, '=')) {

@@ -60,6 +60,52 @@ bool nmf_ast_names_saved(const nmf_ast_expr_t *e)
            nmf_text_is(name, "file_id") || nmf_text_is(name, "path");
 }
 
+bool nmf_ast_endpoint_name(const nmf_ast_expr_t *e, nmf_text_t *out)
+{
+    if (e && e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count) {
+        *out = e->as.path.name.text;
+        return true;
+    }
+    if (e && e->kind == NMF_EXPR_VALUE && e->as.value && e->as.value->kind == NMF_VALUE_STRING) {
+        *out = e->as.value->as.text;
+        return true;
+    }
+    return false;
+}
+
+uint32_t nmf_ast_file_selector(const nmf_ast_expr_t *e)
+{
+    if (!nmf_text_is(nmf_ast_callee(e), "file_id") || e->as.path.base || e->as.path.count != 1)
+        return 0;
+    const nmf_ast_arguments_t call = e->as.path.postfix[0].as.call;
+    if (call.count != 1 || call.items[0].key || !call.items[0].value ||
+        call.items[0].value->kind != NMF_EXPR_VALUE)
+        return 0;
+    const nmf_ast_value_t *v = call.items[0].value->as.value;
+    return v && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= UINT32_MAX
+               ? (uint32_t)v->as.unsigned_integer
+               : 0;
+}
+
+nmf_ast_expr_t *nmf_ast_new_file_selector(nmf_arena_t *arena, uint32_t file_id)
+{
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    nmf_ast_postfix_t *call = nmf_arena_alloc(arena, sizeof(*call));
+    nmf_ast_argument_t *arg = nmf_arena_alloc(arena, sizeof(*arg));
+    nmf_ast_expr_t *literal = nmf_arena_alloc(arena, sizeof(*literal));
+    nmf_ast_value_t *value = nmf_arena_alloc(arena, sizeof(*value));
+    if (!expr || !call || !arg || !literal || !value)
+        return NULL;
+    *value = (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = file_id};
+    *literal = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = value};
+    *arg = (nmf_ast_argument_t){.value = literal};
+    *call = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {arg, 1}};
+    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH,
+                             .as.path = {.name = {.text = {"file_id", sizeof("file_id") - 1}},
+                                         .postfix = call, .count = 1}};
+    return expr;
+}
+
 const nmf_ast_attribute_t *nmf_ast_attribute(const nmf_ast_root_t *root, const char *name)
 {
     for (size_t i = 0; i < root->attribute_count; i++)

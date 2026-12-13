@@ -32,6 +32,7 @@ typedef struct out {
     void *user;
     bool object_data, format_source;
     const nmf_set_t *identifiers;
+    const nmf_ast_root_t *script; /* The anchored script being written. */
 } out_t;
 
 /* Consecutive fragments before one visible token share a range. */
@@ -364,6 +365,19 @@ static void type_name(out_t *b, nmf_ast_type_name_t type)
             text(b, ".");
         name(b, type.segments[i]);
     }
+}
+
+/* A link endpoint in an anchored script: the name a ref gives file_id(N)
+ * there, else the expression. */
+static void endpoint(out_t *b, const nmf_ast_expr_t *e, const nmf_ast_record_t *record)
+{
+    const uint32_t id = record && b->script ? nmf_ast_file_selector(e) : 0;
+    for (size_t i = 0; id && i < b->script->as.script.parameter_name_count; i++)
+        if (b->script->as.script.parameter_names[i].file_id == id) {
+            name(b, b->script->as.script.parameter_names[i].name);
+            return;
+        }
+    expression(b, e);
 }
 
 static void prototype_ref(out_t *b, nmf_ast_type_name_t type, const nmf_ast_value_t *guid,
@@ -877,9 +891,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             name(b, v->as.connect.name);
             text(b, " = ");
         }
-        expression(b, v->as.connect.from);
+        endpoint(b, v->as.connect.from, record);
         text(b, " -> ");
-        expression(b, v->as.connect.to);
+        endpoint(b, v->as.connect.to, record);
         if (v->as.connect.delays) {
             const nmf_ast_value_t *delays = v->as.connect.delays;
             text(b, " { ");
@@ -1035,6 +1049,14 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
 static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth)
 {
     text(b, " {\n");
+    if (depth == 1 && b->script)
+        for (size_t i = 0; i < b->script->as.script.parameter_name_count; i++) {
+            const nmf_ast_parameter_name_t *named = &b->script->as.script.parameter_names[i];
+            indent(b, depth);
+            text(b, "ref ");
+            name(b, named->name);
+            nmf_printf(b->text, ": parameter = parameter(file_id: %u);\n", named->file_id);
+        }
     for (size_t i = 0; i < count; i++) {
         const nmf_ast_record_t *record = &list[i];
         if (b->detached && record->data && !record->item) {
@@ -1282,7 +1304,9 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         name(b, r->name);
         text(b, " on ");
         owner(b, r->as.script.owner);
+        b->script = r;
         records(b, r->as.script.records, r->as.script.record_count, 1);
+        b->script = NULL;
         text(b, "\n");
         break;
     case NMF_ROOT_CLASS:

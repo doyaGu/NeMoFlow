@@ -10,6 +10,7 @@
 #include "structure.h"
 #include "view.h"
 #include "src/build/literal.h"
+#include "src/decompile/parameter_names.h"
 #include "src/language/literal.h"
 #include "src/language/objects.h"
 #include "src/language/readable.h"
@@ -1866,6 +1867,25 @@ static nmo_status_t decompile_tree(nmo_document_t *workspace, const char *sha,
     return status;
 }
 
+static const char *saved_parameter_name(void *user, uint32_t file_id)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_file_id(user, file_id);
+    return object ? object->name : NULL;
+}
+
+/* The tree as decompile writes it: regions projected, and saved
+ * parameters its links reach by file ID named. */
+static nmo_status_t written_tree(nmo_document_t *workspace, const char *sha, nmf_ast_t *tree,
+                                 const nmf_region_views_t *views, nmf_report_t *report)
+{
+    project_regions(tree, sha, NULL, views);
+    return nmf_core_status(report,
+                           nmf_decompile_parameter_names(
+                               tree, saved_parameter_name,
+                               (void *)nmo_document_get_repository(workspace)),
+                           NULL);
+}
+
 static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, bool lift, char **out, size_t *size,
@@ -1879,10 +1899,10 @@ static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
         *size = 0;
     nmf_ast_t *tree = NULL;
     nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, lift, &tree, report);
-    if (status == NMO_OK) {
-        project_regions(tree, sha, NULL, views);
+    if (status == NMO_OK)
+        status = written_tree(workspace, sha, tree, views, report);
+    if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
-    }
     nmf_ast_destroy(tree);
     return status;
 }
@@ -1909,10 +1929,10 @@ static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, 
     char *source = NULL;
     size_t size = 0;
     nmf_buffer_t raw = {0};
-    if (status == NMO_OK) {
-        project_regions(tree, sha, NULL, views);
+    if (status == NMO_OK)
+        status = written_tree(workspace, sha, tree, views, report);
+    if (status == NMO_OK)
         status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
-    }
     if (status == NMO_OK)
         status = nmf_write_source(path, base, source, size, &raw, report);
     if (status == NMO_OK && report)
