@@ -134,11 +134,14 @@ with libnmo's `engine` component.
 
 Each part of the core has a public header in `include/nmf/`: `syntax.h`,
 `behavior.h`, `steps.h`, `interpreter.h` and `native.h`, gathered by `core.h`.
-They are C17 and can be included from C++. A host implements the callbacks of
-`host.h`; [`examples/host-cpp`](examples/host-cpp) is one written in C++.
-Set each host table's `size` to `sizeof` its current type and leave optional
-callbacks null when the host does not implement them. The compiler checks
-required callbacks as it lowers each behavior.
+They are C17 and can be included from C++. `block_ids.h` gives the GUIDs,
+names and versions of the blocks NeMoFlow knows by number: the original's
+prototypes it gives a meaning to and the helper blocks it writes into a graph.
+A host that runs or reads a graph NeMoFlow made needs them. A host implements
+the callbacks of `host.h`; [`examples/host-cpp`](examples/host-cpp) is one
+written in C++. Set each host table's `size` to `sizeof` its current type and
+leave optional callbacks null when the host does not implement them. The
+compiler checks required callbacks as it lowers each behavior.
 
 `nmf_script_t.features` and `nmf_report_t.native_features` combine the
 `NMF_NATIVE_*` flags from every compiled behavior. A zero mask means there
@@ -197,6 +200,15 @@ compile reproduces the entire input file byte for byte. Use ordinary
 `decompile` or `decompile --lift` for anchored editing of an existing
 document with unknown records, manager state or unsupported resources.
 
+Ordinary `decompile` imports the libraries NeMoFlow comes with for the
+building blocks the file uses, so its nodes read as the libraries' blocks,
+such as `node Hide: Visuals.Hide;`. Name the libraries with `--import LIBRARY`
+instead, which a library found only through `--library DIR` needs, or pass
+`--no-import` for the form without imports. If a bundled library does not
+import, the command writes that form and says which library failed.
+`--objects` imports only what `--import` names, and `--records` imports
+nothing.
+
 Detached source uses names derived from saved display names. For example,
 two materials called `Coating` become `coatingMaterial` and
 `coatingMaterial2`. The `name` fields keep the original strings. Matrices
@@ -212,6 +224,54 @@ multiple ordinary Integer and Boolean locals, including locals in nested
 graphs and across scripts. Boolean values must be 0 or 1. Settings, saved
 state and the other record fields still assert the original document.
 The compiler validates the whole edit before publishing the file.
+
+### Read behavior graphs
+
+```sh
+"$cli" decompile "$scratch/merge.nms" --view -o "$scratch/merge.view.txt"
+```
+
+`decompile --view` writes a document's behavior graphs as text to read. It
+is not NMF source and does not compile, it writes one file with no companion,
+and it takes none of the source forms' options. Each script and graph lists
+its inputs and outputs, then follows each input along its links. A node with
+one link out goes on at the same depth; the branches of the others go below
+their outputs. `after N frames:` marks a delayed link, `emit` a link to an
+output of the graph and `goto` a node written earlier. Nodes that no input
+reaches come next, then the graphs a graph holds.
+
+Common building blocks read as the statement they act as:
+
+| Block | Reads as |
+| --- | --- |
+| `Op` | `target = operation(inputs)`, arithmetic as `a + b` |
+| `Identity` | `a, b = x, y` |
+| `Binary Switch`, `Test` | `if condition:` and `else:`, a comparison as `A != B` |
+| `Switch On Parameter` | `switch value:`, a `case` per output labeled by its pin and `default:` for `None` |
+| `Parameter Selector` | `target =` the choice for the input it is entered on |
+| `Get Cell`, `Set Cell` | `if cell = Array[row, column]:` and `if Array[row, column] = value:`, which hold when the cell is there |
+| `Delayer` | `wait time` |
+| `Group Iterator` | `for each element in group:` |
+| Other blocks with `Loop In` and `Loop Out` | `loop call:` |
+| `Nop` | Nothing; its delay passes to what follows |
+
+The link back to a loop's start reads `next` inside its body. A statement
+that more than one way leads to ends with `// node name`, so a `goto` can be
+found.
+
+Values read as a reader names them: enumerations and flags by the names the
+`types` library gives, attributes and keys by name, saved data as `[Type]`.
+A local that no output writes reads as its saved value. An `Op` whose result
+only the node it goes straight on to reads is written inside that read.
+Another result reads as the parameter it writes, when nothing else writes
+that parameter, or else by a short name made from its output or operation,
+such as `cellValue` or `y`, which the call making it shows after `=>`.
+
+Text that is not UTF-8 reads as Windows-1252, the encoding Virtools files
+usually keep. With `--view`, `--encoding NAME` reads it in another, such as
+`GBK` or `Shift_JIS`: a name iconv knows, or on Windows a common name or
+`cpNNN`. A byte sequence the encoding does not define reads as U+FFFD, and an
+encoding the system cannot convert is refused.
 
 ### Editing objects in an existing document
 
