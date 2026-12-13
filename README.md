@@ -210,16 +210,22 @@ import, the command writes that form and says which library failed.
 nothing.
 
 Ordinary `decompile` also writes what each graph reads by name. A parameter
-it cannot write in place, such as an object reference or a port of another
-graph, is declared once, as in
-`ref ActiveBall: parameter = parameter(file_id: 91);`, and links read it as
-`ActiveBall`. An `Op` node still saved as `Op` is named after its operation,
+it cannot write in place, such as a local of an outer graph or a port of
+another graph, is declared once with its saved type, as in
+`ref ActiveBall: parameter<"3D Entity"> = parameter(file_id: 91);`, and
+links read it as `ActiveBall`. A type takes the name the bundled `types`
+library gives it. Check accepts any name for the same type, and a ref
+without one. An `Op` node still saved as `Op` is named after its operation,
 as in `node getWorldMatrix: Logics.Op;`; check still compares the saved name.
 Int, bool, string, float and time locals read as `local` lines with their
 values. A float or time reads as the shortest decimal that names its saved
-32-bit value, such as `4.3` or `250ms`. A local that gives only one pin of a
-native node its value, under that pin's name and type, with nothing else
-reading or writing it, is written in the node instead:
+32-bit value, such as `4.3` or `250ms`. A local of an object type reads as
+`none` or as the saved object it holds, by name when no other object in the
+file has that name and by file ID otherwise, as in
+`local "Target (Array)": Array = object("CurrentLevel");`. A local that
+gives only one pin of a native node its value, under that pin's name and
+type, with nothing else reading or writing it, is written in the node
+instead:
 
 ```nmf
 node Hide: Visuals.Hide with { pin Hierarchy = true; }
@@ -246,8 +252,8 @@ number and a time a duration such as `2.5s`. Each is rounded to the 32-bit
 value the file stores, so other digits for the same value change nothing.
 A value the type cannot hold is refused, such as `2` for a bool, `1e39` for
 a float or a time without a unit; a raw Boolean buffer must be 0 or 1.
-String values, settings, saved state and the other record fields still
-assert the original document. The compiler validates the whole edit before
+String and object values, settings, saved state and the other record fields
+still assert the original document. The compiler validates the whole edit before
 publishing the file.
 
 ### Read behavior graphs
