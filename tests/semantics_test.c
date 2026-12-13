@@ -1,0 +1,259 @@
+/* Public analysis, with no native catalog, original document or sidecar. */
+#include "nmf/core.h"
+#include "libraries.h"
+#include "script.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define HASH "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
+#define SAVED "@[file_id: 1, base_sha256: " HASH "] "
+#define SCRIPT "script S on none {\n"
+#define EDIT "overlay E on script(\"Main\") {\n"
+#define BASE "@[base_sha256: " HASH "] "
+#define EVENTS SAVED "@[control_lift:\"events.v15\"] " SCRIPT
+#define REGION SAVED SCRIPT "@[file_id:2,region_lift:\"events.v1\"] graph G {\n"
+#define REFS "ref a:graph=path(\"A\"); ref b:node<Nop>=path(\"B\");\n"
+#define OP "@[guid:guid\"6df3b5e2-4ee45a4b\"] extern operation Not { (bool)->bool; }\n"
+#define INV "operation inv:Not(bool)->bool; "
+#define BAD(source, reason) {source, "E_FLOW_STATIC", reason}
+#define RTL(source, reason) {source, "E_FLOW_RTL", reason}
+#define OK(source) {source, NULL, NULL}
+
+typedef struct {
+    const char *source, *code, *reason;
+} sample_t;
+
+static const sample_t standalone[] = {
+    OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
+              "generate bank for i in 0..2 {in I; out O; reg r:int=i; timer t:frames{emit O;}"
+              "on h(I){r += i; if r>0 {after t(1);} else {cancel t;}} order h < t;} }"),
+    OK(SCRIPT "in A; out B; generate bank for i in 0..2 {pulse P;}"
+              "on h(A){emit bank[1].P;} on g(bank[1].P){emit B;} }"),
+    OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
+              "generate bank for i in 0..2 {in I; out O; timer t:frames{emit O;}"
+              "fsm F(initial:X){state X{timer t:frames{emit O;} on fire(I){after t(1); cancel t;}}}}}"),
+    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on fire(I){case i {i:{emit O;}}}}}"),
+    OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {pulse \"in\";}}"
+              "in A; out B; on h(A){emit bank[1].row[0].\"in\";} on g(bank[1].row[0].\"in\"){emit B;} }"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){let \vi=7; let x=i;}}}", "already declared"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){for \vi in 0..2 {}}}}", "already declared"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){let \vI=7;}}}", "already declared"),
+    OK(SCRIPT "in \"in\"; in B; lifecycle(start:\"in\",stop:B); reg \"self\":int=1;"
+              "pin \"source pin\":int; pout \"out\":int; on h(lifecycle.start){"
+              "\"self\" += \"source pin\"; \"out\" = \"self\";}}"),
+    RTL(SCRIPT "in A; pin \"self\":int; on h(A){let z=\vself;}}", "reserved"),
+    BAD(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on readIt(I){let z=\vself;}}}",
+        "reserved"),
+    OK(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on readIt(I){let z=\"self\";}}}"),
+    OK(SCRIPT "const x:float=1; const y:float=true ? x : 1.0; pin i:float=y;}"),
+    BAD(SCRIPT "const x:float=1; const \vy:int=x;}", "another type"),
+    OK(SCRIPT "const x:float=1.0; pin p:float=x; const v:vec3=vec3(1,2,3); pin q:vec3=v; }"),
+    OK(SCRIPT "const x:bool=true || (1/0==1); const y:int=false ? 1/0 : 3; "
+              "const z:int=true ? 1 : [1,false][1-1]; }"),
+    BAD(SCRIPT "const x:bool=true || \v3; }", "bool operands"),
+    BAD(SCRIPT "const x:bool=false && \vMissing; }", "not a constant"),
+    BAD(SCRIPT "const x:int=true ? 1 : \vfalse; }", "same type"),
+    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on h(I){emit O;} } }"),
+    OK(SCRIPT "in Go; out Done; generate bank for i in 0..1 {in I; out O; link I->O;"
+              "on h(Go){emit Done;} } }"),
+    OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {"
+              "in I; out O; on h(I){emit O;} }} }"),
+    OK("block T {in A; out B; generate bank for i in 0..2 {pulse P;}"
+       "on h(A){emit bank[1].P;} on g(bank[1].P){emit B;} } script S on none=T;"),
+    BAD("block T(k:int=1){in \vk; out B; on h(k){emit B;}} script S on none=T;", "parameter"),
+    BAD(SCRIPT "in Go; const \vGo=\"str\"; on h(Go){} }", "declared twice"),
+    BAD(SCRIPT "in A; graph \"self\" {in I;} link A->\vself.in[0];}", "reserved"),
+    OK(SCRIPT "in A; graph \"self\" {in I;} link A->\"self\".in[0];}"),
+    OK(SCRIPT "in \"self\"; out \"_\"; on h(\"self\"){emit \"_\";} }"),
+    OK(SCRIPT "in A; in B; lifecycle(start:A, stop:B); timer t(v:int):frames {} "
+              "on h(message(\"Hi\", \"target\":self)){after t(1,\"v\":2);} }"),
+    RTL(SCRIPT "in A; graph G {in I;} on h(A){emit G.in[\v7];} }", "pulse index"),
+    RTL(SCRIPT "graph G {out O;} on h(G.out[\v1]){} }", "pulse index"),
+    BAD("block T {in A; on h(\vframe.out[0]){} } script S on none{}", "Unknown pulse"),
+    BAD("block T {local l:int; on h(\vl){} } script S on none{}", "Unknown pulse"),
+    OK(SCRIPT "pin x:int=1; local v:int=2; link v->x;}"),
+    OK(SCRIPT "graph A {pin p:int;} graph B {pin p:int;} local v:int; "
+              "link v->A.pin[0]; link v->B.pin[\"p\"]; }"),
+    OK(SCRIPT "graph A {graph B {pin p:int;} expose B.pin[0] as pin y;}"
+              "expose A.pin[0] as pin z; local v:int; link v->z;}"),
+    OK(SCRIPT "node A:HostOnly; local v:int; link v->A.pin[0];}"),
+    OK(SCRIPT "pout v:int=1; local x:int; pin p:int; link v->x; link x->p;}"),
+    OK(OP SCRIPT INV "local x:bool; link x->inv.pin[0]; link inv.pout[0]->x;}"),
+    BAD("block Unused(k:int) {in A; link A->\vMissing.in[k];}", "not declared"),
+    BAD("block Unused {expose \vMissing.pin[0] as pin p;}", "not declared"),
+    BAD("const Bad=true; " SCRIPT "local v:int=\vBad;}", "int32"),
+    BAD(SCRIPT "in A; graph G {in I;} link A->G.in[0]; \vlink A->G.in[\"I\"];}", "duplicate role"),
+    BAD(SCRIPT "pin v:int=\vtrue;}", "int32"),
+    BAD(SCRIPT "local v:int=\vmessage(\"Hello\");}", "manager constructor"),
+    BAD(SCRIPT "local v:int=\vobject(file_id:1);}", "object reference type"),
+    BAD(SCRIPT "pout v:bool=\v1;}", "true/false"),
+    BAD(SCRIPT "local v:str=\vfalse;}", "string literal"),
+    BAD(SCRIPT "local v:float=\v1ms;}", "number"),
+    BAD(SCRIPT "local v:int=\vbytes\"00\";}", "exact type width"),
+    BAD(SCRIPT "graph A {pin p:int;} local v:int; link v->A.pin[0];\n"
+               "\vlink v->A.pin[\"p\"];}", "multiple producers"),
+    BAD(SCRIPT "node A:Nop {pin p:int=1;} local v:int; \vlink v->A.pin[0];}", "explicit source"),
+    BAD(SCRIPT "node A:HostOnly; local v:int; link v->A.pin[1];\n"
+               "\vlink v->A.pin[1];}", "multiple producers"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x;\n"
+               "expose \vA.pin[\"p\"] as pin y;}", "only once"),
+    BAD(SCRIPT "graph A {pout p:int;} expose \vA.pout[0] as pin x;}", "same lane"),
+    BAD(SCRIPT "graph A {pin p:int;} expose \vA.pin[2] as pin x;}", "missing or ambiguous"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; \vlink x->A.pin[0];}", "self-reference"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; local b:bool;\n"
+               "\vlink b->x;}", "identical type GUIDs"),
+    BAD(SCRIPT "graph A {pin p:int; local v:int; link v->p;} local x:int;\n"
+               "\vlink x->A.pin[0];}", "multiple producers"),
+    BAD(SCRIPT "pin p:int; pin q:int; link p->q; \vlink q->p;}", "cyclic parameter reference"),
+    BAD(SCRIPT "pout a:int; pout b:int; link a->b; \vlink b->a;}", "output propagation"),
+    BAD(OP SCRIPT INV "\vlink inv.pout[0]->inv.pin[\"Pin 0\"];}", "cyclic parameter reference"),
+    BAD(OP SCRIPT INV "pin x:bool; \vlink x->inv.pin[\"Unknown\"];}", "unbound"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; "
+               "\vwire w:int=x+1; link w->A.pin[0];}", "cyclic wire"),
+    BAD(SCRIPT "in a; out b; link L=a->b {current_delay:0,initial_delay:1};\n"
+               "link \vL=a->b {current_delay:0,initial_delay:2};}", "duplicate role path"),
+};
+
+static const sample_t managed[] = {
+    OK(BASE EDIT "ref p:parameter<int>=parameter(\"file_id\":2); graph G {local v:int=p;}}"),
+    OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,delay:32767);"
+                 "delete old; graph G {in A; out B; link A->B;} link a.out[0]->G.in[0];"
+                 "link G.out[0]->b.in[0];}"),
+    OK(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:int=p;}}"),
+    BAD(EDIT "\vref p:parameter<int>=parameter(file_id:2);}", "origin base_sha256"),
+    BAD(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:bool=\vp;}}",
+        "exact type GUID"),
+    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0]);}", "signed 16-bit"),
+    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],delay:0,delay:0);}", "signed 16-bit"),
+    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],delay:32768,current_delay:0);}", "signed 16-bit"),
+    BAD(EDIT REFS "ref e:link=edge(\va.in[0],b.in[0],delay:1,current_delay:2);}", "saved child output"),
+    BAD(EDIT "ref a:graph=path([\"G\",\"A\"]); ref b:graph=path([\"H\",\"B\"]);"
+             "ref e:link=\vedge(a.out[0],b.in[0],delay:0,current_delay:0);}", "same parent"),
+    BAD(EDIT REFS "delete a; \vdelete a;}", "deleted twice"),
+    BAD(EDIT "graph G {} \vdelete G;}", "saved reference"),
+    OK(EDIT REFS "graph G {in A; in B; out C; out D;} link a.out[0]->G.in[\"B\"];"
+                 "link G.out[1]->b.in[0];}"),
+    BAD(EDIT REFS "graph G {in A;} link a.out[0]->\vG.in[1];}", "region pulse input"),
+    BAD(EDIT REFS "graph G {out B;} link \vG.out[\"missing\"]->b.in[0];}", "region pulse output"),
+    BAD(EDIT "graph G {pin a:int; pin b:int; link a->b; \vlink b->a;}}", "cyclic parameter"),
+    BAD(EDIT "graph G {graph N {pin p:bool;} expose N.pin[0] as pin x; "
+             "wire w:int=1; \vlink w->x;}}", "identical type GUIDs"),
+};
+
+static const sample_t anchored[] = {
+    OK(SAVED SCRIPT "in A; out B; @[file_id:2] link L=A->B {current_delay:-2, initial_delay:5};}"),
+    OK(SAVED SCRIPT "pin a:int; pin b:int; link a->b; link b->a;}"),
+    OK(SAVED SCRIPT "raw self={}; raw behavior n={};}"),
+    OK(EVENTS "in A; out Done; on go(A){emit Done;}}"),
+    OK(EVENTS "in A; pout v:int; on go(A){v=Twice(3);}} operation Twice {(n:int)->int=n+n;}"),
+    RTL(EVENTS "in A; pout v:int; on go(A){v=\vTwice(true);}} operation Twice {(n:int)->int=n+n;}",
+        "No overload of 'Twice'"),
+    OK(REGION "in A; out Done; on go(A){emit Done;}}}"),
+    BAD(SAVED SCRIPT "@[file_id:2] graph G { @[file_id:2] in \vA; }}", "file_id 2"),
+    BAD(SAVED SCRIPT "in A; out B; \v@[file_id:1] link L=A->B {current_delay:0, initial_delay:5};}",
+        "file_id 1"),
+    BAD(SAVED SCRIPT "} @[file_id:2,base_sha256:"
+        "\v\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"] "
+        "script T on none {}", "base_sha256"),
+    BAD(SAVED SCRIPT "graph G {pin p:bool;} local x:int; \vlink x->G.pin[0];}", "identical type GUIDs"),
+    BAD(SAVED SCRIPT "raw behavior n={}; pin p:int; local x:bool; \vlink x->p;}", "identical type"),
+    BAD(SAVED SCRIPT "in A; out B; \vlink B->A;}", "wrong pulse direction"),
+    BAD(SAVED SCRIPT "graph G {pin p:int;} expose \vG.pin[1] as pin x;}", "missing or ambiguous"),
+    BAD(REGION "local x:int=\vfalse;}}", "int32"),
+    BAD(REGION "\vdelete x;}}", "graph body"),
+    RTL(EVENTS "in A; out Done; on go(A){\vx=1;}}", "not a register"),
+    RTL(REGION "in A; out Done; on go(A){\vx=1;}}}", "not a register"),
+};
+
+/* The marker precedes the first offending token. A syntax failure must
+ * never satisfy a semantic negative test. Exercise quiet mode as well. */
+static int check(sample_t test)
+{
+    const char *mark = strchr(test.source, '\v');
+    size_t line = 1, column = 1;
+    char *text = malloc(strlen(test.source) + 1);
+    if (!text)
+        return 1;
+    strcpy(text, test.source);
+    if (mark) {
+        for (const char *p = test.source; p < mark; ++p)
+            if (*p == '\n') {
+                ++line;
+                column = 1;
+            } else
+                ++column;
+        strcpy(text + (mark - test.source), mark + 1);
+    }
+    nmf_source_t source = {"semantic.nmf", text, strlen(text)};
+    nmf_diagnostic_t d = {0};
+    nmf_ast_t *tree = NULL;
+    nmf_program_t *program = NULL;
+    int ok = nmf_ast_parse(text, source.size, &tree, &d) == NMF_OK;
+    nmf_ast_destroy(tree);
+    nmf_status_t expected = test.code ? NMF_INVALID_SOURCE : NMF_OK;
+    ok = ok && nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == expected;
+    if (test.code)
+        ok = ok && mark && !program && d.status == expected && d.path &&
+             !strcmp(d.path, source.path) && d.line == line && d.column == column &&
+             d.detail && strstr(d.detail, test.code) && strstr(d.detail, test.reason);
+    else
+        ok = ok && program;
+    nmf_program_destroy(program);
+    if (!ok)
+        fprintf(stderr, "%s\nExpected %s at %zu:%zu, got %s\n", text,
+                test.reason ? test.reason : "success", line, column, d.detail ? d.detail : "success");
+    nmf_diagnostic_release(&d);
+    program = NULL;
+    ok = ok && nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == expected;
+    nmf_program_destroy(program);
+    free(text);
+    return !ok;
+}
+
+/* Analyze source alone, without the base document or companion mapping. */
+static int analyze_file(const char *path)
+{
+    char *text;
+    size_t size;
+    if (!read_file(path, &text, &size))
+        return 2;
+    nmf_source_t source = {"export.nmf", text, size};
+    nmf_diagnostic_t d = {0};
+    nmf_program_t *program = NULL;
+    nmf_status_t status = nmf_program_analyze(&source, 1, test_libraries(), &program, &d);
+    if (status != NMF_OK)
+        fprintf(stderr, "%s: %s\n", path, d.detail ? d.detail : nmf_status_name(status));
+    nmf_diagnostic_release(&d);
+    nmf_program_destroy(program);
+    free(text);
+    return status != NMF_OK;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[1], "analyze"))
+        return analyze_file(argv[2]);
+    if (argc != 2)
+        return 2;
+    static const struct {
+        const char *name;
+        const sample_t *cases;
+        size_t count;
+    } suites[] = {
+        {"standalone", standalone, sizeof(standalone) / sizeof(*standalone)},
+        {"managed", managed, sizeof(managed) / sizeof(*managed)},
+        {"anchored", anchored, sizeof(anchored) / sizeof(*anchored)},
+    };
+    for (size_t i = 0; i < sizeof(suites) / sizeof(*suites); ++i) {
+        if (strcmp(argv[1], suites[i].name))
+            continue;
+        int failures = 0;
+        for (size_t j = 0; j < suites[i].count; ++j)
+            failures += check(suites[i].cases[j]);
+        printf("%s: %zu cases, %d failures\n", argv[1], suites[i].count, failures);
+        return failures != 0;
+    }
+    return 2;
+}

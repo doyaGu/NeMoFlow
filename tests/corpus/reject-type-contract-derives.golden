@@ -7,10 +7,6 @@ text sha256=1a8fd56e0c00747cb9672d12b9e7035e425db7a8dc3c77a8e6c2a80b4c2f88ba siz
 stable=1
 faithful=1
 [analyze]
-status=0
-expanded sha256=b2979fb89ea23a9822c7fbaeaf0d2cf52919f1594bf657a52159d396703365da size=52
-[run]
-[lower]
-[build]
+status=3 line=2 column=42 detail=E_FLOW_STATIC 2:42: integer storage requires an int32 value for 'p'
 [damage]
-cases=260 diagnostics sha256=a9e9f96ab6ae74dfbf0f16b39dbbc885649a9ba30a82aebe146be0a1e5d43724 size=24400
+cases=260 diagnostics sha256=a8d3ae672e8dec41c8c8b0a85afc0924b78549d80f403865516783bedd9d657b size=24384

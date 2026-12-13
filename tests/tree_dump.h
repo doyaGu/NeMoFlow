@@ -14,6 +14,7 @@
 typedef struct tree {
     yyjson_mut_doc *doc;
     bool failed;
+    bool detailed; /* Preserve the older corpus digest format unless requested. */
 } tree_t;
 
 typedef yyjson_mut_val json_t;
@@ -63,6 +64,8 @@ static void append(tree_t *t, json_t *a, json_t *v)
         t->failed = true;
 }
 
+static json_t *expression(tree_t *t, const nmf_ast_expr_t *e);
+
 static json_t *value(tree_t *t, const nmf_ast_value_t *v)
 {
     json_t *o;
@@ -77,6 +80,10 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
         return checked(t, yyjson_mut_sint(t->doc, v->as.signed_integer));
     case NMF_VALUE_REAL:
         return checked(t, yyjson_mut_real(t->doc, v->as.real));
+    case NMF_VALUE_REF:
+        o = object(t);
+        put(t, o, "$object", string(t, v->as.text));
+        return o;
     case NMF_VALUE_STRING:
         return string(t, v->as.text);
     case NMF_VALUE_TIME:
@@ -102,6 +109,8 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
                 t->failed = true;
         }
         return o;
+    case NMF_VALUE_EXPRESSION:
+        return expression(t, v->as.expression);
     case NMF_VALUE_TYPE:
         o = object(t);
         if (v->as.type.qualifier.text.data)
@@ -112,7 +121,6 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
     return NULL;
 }
 
-static json_t *expression(tree_t *t, const nmf_ast_expr_t *e);
 
 static json_t *arguments(tree_t *t, nmf_ast_arguments_t list)
 {
@@ -164,16 +172,24 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
         put(t, o, "else", expression(t, e->as.conditional.otherwise));
         return o;
     case NMF_EXPR_PATH: {
-        /* The tree keeps one call and the member/index chain separately, so
-         * the position of the call within the chain is not represented. */
+        /* The historical digest stores calls and ports outside the chain. */
         json_t *access = array(t);
         o = object(t);
-        put_name(t, o, "name", e->as.path.name);
+        if (e->as.path.base)
+            put(t, o, "base", expression(t, e->as.path.base));
+        else
+            put_name(t, o, "name", e->as.path.name);
         for (size_t i = 0; i < e->as.path.count; i++) {
             const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             json_t *link;
             switch (step->kind) {
             case NMF_POSTFIX_CALL:
+                if (t->detailed) {
+                    link = object(t);
+                    put(t, link, "call", arguments(t, step->as.call));
+                    append(t, access, link);
+                    break;
+                }
                 put(t, o, "args", arguments(t, step->as.call));
                 break;
             case NMF_POSTFIX_INDEX:
@@ -187,6 +203,13 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
                 append(t, access, link);
                 break;
             case NMF_POSTFIX_PORT:
+                if (t->detailed) {
+                    link = object(t);
+                    put_name(t, link, "port", step->as.port.lane);
+                    put(t, link, "index", expression(t, step->as.port.index));
+                    append(t, access, link);
+                    break;
+                }
                 put_name(t, o, "port", step->as.port.lane);
                 put(t, o, "index", expression(t, step->as.port.index));
                 break;
@@ -357,6 +380,14 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
     json_t *o = object(t);
+    if (t->detailed && v->annotations) {
+        json_t *attrs = object(t);
+        for (size_t i = 0; i < v->annotations->count; ++i) {
+            const nmf_ast_attribute_t *a = v->annotations->items + i;
+            put(t, attrs, a->name.text.data, value(t, a->value));
+        }
+        put(t, o, "annotations", attrs);
+    }
     switch (v->kind) {
     case NMF_ITEM_FSM:
         put_name(t, o, "name", v->as.fsm.name);
@@ -463,7 +494,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     case NMF_ITEM_REF:
         put_name(t, o, "type", v->as.ref.object);
-        put_type(t, o, v->as.ref.type);
+        if (v->as.ref.prototype_guid)
+            put(t, o, "prototype_guid", value(t, v->as.ref.prototype_guid));
+        else
+            put_type(t, o, v->as.ref.type);
         put_name(t, o, "name", v->as.ref.name);
         put(t, o, "value", expression(t, v->as.ref.selector));
         put_kind(t, o, "ref");
@@ -473,10 +507,25 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_name(t, o, "name", v->as.remove);
         put_kind(t, o, v->kind == NMF_ITEM_DELETE ? "delete" : "delete_region");
         break;
+    case NMF_ITEM_PULSE:
+        put_name(t, o, "name", v->as.pulse);
+        put_kind(t, o, "pulse");
+        break;
+    case NMF_ITEM_WIRE:
+        put_name(t, o, "name", v->as.wire.name);
+        put_type_ref(t, o, v->as.wire.type);
+        put(t, o, "value", expression(t, v->as.wire.value));
+        put_kind(t, o, "wire");
+        break;
+    case NMF_ITEM_EXPOSE:
+        put_name(t, o, "name", v->as.expose.name);
+        put(t, o, "parameter", expression(t, v->as.expose.parameter));
+        put_kind(t, o, v->as.expose.output ? "expose_pout" : "expose_pin");
+        break;
     case NMF_ITEM_CONNECT:
         put(t, o, "from", expression(t, v->as.connect.from));
         put(t, o, "to", expression(t, v->as.connect.to));
-        if (v->as.connect.file_id) {
+        if (v->as.connect.file_id || (t->detailed && v->as.connect.delays)) {
             put_name(t, o, "name", v->as.connect.name);
             put(t, o, "file_id", checked(t, yyjson_mut_uint(t->doc, v->as.connect.file_id)));
             put(t, o, "delays", value(t, v->as.connect.delays));
@@ -485,13 +534,18 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     case NMF_ITEM_NODE:
         put_name(t, o, "name", v->as.node.name);
-        put_type(t, o, v->as.node.type);
+        if (v->as.node.prototype_guid)
+            put(t, o, "prototype_guid", value(t, v->as.node.prototype_guid));
+        else
+            put_type(t, o, v->as.node.type);
         if (v->as.node.has_arguments)
             put(t, o, "arguments", arguments(t, v->as.node.arguments));
         if (v->as.node.exact)
             put(t, o, "items", items(t, v->as.node.body));
-        if (v->as.node.prioritized)
-            put(t, o, "native_priority", checked(t, yyjson_mut_uint(t->doc, v->as.node.priority)));
+        if (t->detailed && v->as.node.with_values)
+            put(t, o, "with", items(t, v->as.node.body));
+        if (v->as.node.priority.present)
+            put(t, o, "native_priority", checked(t, yyjson_mut_sint(t->doc, v->as.node.priority.value)));
         put_kind(t, o, "node");
         break;
     case NMF_ITEM_OPERATION: {
@@ -512,8 +566,13 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "clock_wave");
         break;
     case NMF_ITEM_PORT:
-        put_name(t, o, "name", v->as.port.name);
-        if (!v->as.port.pulse)
+        if (t->detailed && v->as.port.override_index)
+            put(t, o, "index", expression(t, v->as.port.override_index));
+        else
+            put_name(t, o, "name", v->as.port.name);
+        if (t->detailed)
+            put(t, o, "pulse", checked(t, yyjson_mut_bool(t->doc, v->as.port.pulse)));
+        if (!v->as.port.pulse && (!t->detailed || v->as.port.type.name.text.data))
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
@@ -545,6 +604,26 @@ static json_t *records(tree_t *t, const nmf_ast_record_t *list, size_t count)
         if (record->raw_name) {
             put(t, entry, "file_id", checked(t, yyjson_mut_uint(t->doc, record->file_id)));
             put(t, entry, "raw_name", value(t, record->raw_name));
+        }
+        if (record->priority.present)
+            put(t, entry, "priority", checked(t, yyjson_mut_sint(t->doc, record->priority.value)));
+        if (t->detailed) {
+            if (!record->raw_name && record->file_id)
+                put(t, entry, "file_id", checked(t, yyjson_mut_uint(t->doc, record->file_id)));
+            if (record->operation)
+                put(t, entry, "operation", value(t, record->operation));
+            if (record->cell_type)
+                put(t, entry, "cell_type", value(t, record->cell_type));
+            if (record->layout_literal)
+                put(t, entry, "layout", value(t, record->layout_literal));
+            if (record->behavior_state.fields)
+                put(t, entry, "state", value(t, record->behavior_state.fields));
+            if (record->region_lift)
+                put(t, entry, "region", checked(t, yyjson_mut_true(t->doc)));
+            if (record->saved_disabled)
+                put(t, entry, "disabled", checked(t, yyjson_mut_true(t->doc)));
+            if (record->saved_active)
+                put(t, entry, "active", checked(t, yyjson_mut_true(t->doc)));
         }
         if (record->item)
             put(t, entry, "item", item(t, record->item));
@@ -600,7 +679,10 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_kind(t, o, "complete");
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
-        put(t, o, "owner", value(t, r->as.script.owner));
+        if (r->as.script.owner_symbol.text.size)
+            put_name(t, o, "owner", r->as.script.owner_symbol);
+        else
+            put(t, o, "owner", value(t, r->as.script.owner));
         if (r->kind == NMF_ROOT_INSTANCE) {
             put_type(t, o, r->as.script.type);
             put(t, o, "arguments", arguments(t, r->as.script.arguments));
@@ -613,6 +695,17 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_name(t, o, "name", r->name);
         put(t, o, "owner", value(t, r->as.script.owner));
         put(t, o, "records", records(t, r->as.script.records, r->as.script.record_count));
+        break;
+    case NMF_ROOT_DOCUMENT:
+    case NMF_ROOT_OBJECT:
+    case NMF_ROOT_CLASS:
+        put_kind(t, o, r->kind == NMF_ROOT_CLASS ? "class" : r->kind == NMF_ROOT_OBJECT ? "instance" : "document");
+        put(t, o, "attrs", attributes(t, r));
+        if (r->name.text.size)
+            put_name(t, o, "name", r->name);
+        if (r->as.object.type.name.text.size)
+            put_type_ref(t, o, r->as.object.type);
+        put(t, o, "fields", value(t, r->as.object.fields));
         break;
     case NMF_ROOT_EXACT_OBJECT:
         put_kind(t, o, "object");
@@ -627,12 +720,17 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "records", records(t, r->as.document.records, r->as.document.record_count));
         break;
     case NMF_ROOT_OBJECT_OVERLAY:
-        put_kind(t, o, "object_overlay");
+        put_kind(t, o, r->as.object_overlay.remove ? "delete_object" : "object_overlay");
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
         put(t, o, "selector", expression(t, r->as.object_overlay.selector));
-        put(t, o, "target", expression(t, r->as.object_overlay.target));
-        put(t, o, "value", expression(t, r->as.object_overlay.value));
+        if (r->as.object_overlay.remove) break;
+        if (r->as.object_overlay.updates.count > 1) {
+            put(t, o, "updates", arguments(t, r->as.object_overlay.updates));
+            break;
+        }
+        put(t, o, "target", expression(t, r->as.object_overlay.updates.items[0].key));
+        put(t, o, "value", expression(t, r->as.object_overlay.updates.items[0].value));
         break;
     case NMF_ROOT_BLOCK: {
         json_t *parameters = array(t);
@@ -721,9 +819,9 @@ static yyjson_mut_val *tree_dump_items(yyjson_mut_doc *doc, nmf_ast_items_t list
 }
 
 /* A whole tree; NULL when memory runs out. */
-static yyjson_mut_doc *tree_dump(const nmf_ast_t *ast)
+static yyjson_mut_doc *tree_dump_mode(const nmf_ast_t *ast, bool detailed)
 {
-    tree_t t = {.doc = yyjson_mut_doc_new(NULL)};
+    tree_t t = {.doc = yyjson_mut_doc_new(NULL), .detailed = detailed};
     if (!t.doc)
         return NULL;
     json_t *roots = array(&t);
@@ -735,6 +833,11 @@ static yyjson_mut_doc *tree_dump(const nmf_ast_t *ast)
         return NULL;
     }
     return t.doc;
+}
+
+static yyjson_mut_doc *tree_dump(const nmf_ast_t *ast)
+{
+    return tree_dump_mode(ast, false);
 }
 
 #endif

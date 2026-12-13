@@ -277,9 +277,23 @@ static void keeps_long_diagnostics(void)
 
 static void item_attributes(void)
 {
-    const char text[] = "script S on none {\n @[priority: 2] node n: Nop;\n}\n";
+    const char priority[] =
+        "script S on none {\n @[priority: - /* bound */ 2147483648,] node n: Nop;\n}\n";
+    nmf_ast_t *tree = parsed(priority);
+    REQUIRE(tree->roots[0]->as.script.items.data[0]->as.node.priority.value == INT32_MIN);
+    char *printed = NULL;
+    REQUIRE(nmf_ast_print(tree, &printed, NULL) == NMF_OK);
+    REQUIRE(strstr(printed, "/* bound */"));
+    nmf_ast_destroy(tree);
+    tree = parsed(printed);
+    REQUIRE(tree->roots[0]->as.script.items.data[0]->as.node.priority.present);
+    REQUIRE(tree->roots[0]->as.script.items.data[0]->as.node.priority.value == INT32_MIN);
+    nmf_free(printed);
+    nmf_ast_destroy(tree);
+
+    const char text[] = "script S on none {\n @[priority: 2] in Start;\n}\n";
     nmf_source_t source = {"attrs.nmf", text, sizeof(text) - 1};
-    nmf_ast_t *tree = NULL;
+    tree = NULL;
     nmf_diagnostic_t d = {0};
     REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
     REQUIRE(d.detail && strstr(d.detail, "Attributes on items are not supported"));
@@ -292,9 +306,10 @@ static void item_attributes(void)
         "@[guid: guid\"4E4D4601-00000001\"] @[version: 1] @[version: 2] extern block X {}",
         "script S on none { @[guid: guid\"4E4D4601-00000001\"] @[size: 4]\n"
         " @[size: 8] extern type X; }",
+        "script S on none { @[priority: 2] @[priority: 3] node n: Nop; }",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
-        const char *key = i == 2 ? "size" : "version";
+        const char *key = i < 2 ? "version" : i == 2 ? "size" : "priority";
         source.text = bad[i];
         source.size = strlen(bad[i]);
         REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
@@ -308,9 +323,80 @@ static void item_attributes(void)
     source.text = unsupported;
     source.size = strlen(unsupported);
     REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
-    REQUIRE(d.detail && strstr(d.detail, "Attributes on items are not supported"));
-    REQUIRE(d.end_line == 2 && d.end_column == 16);
+    REQUIRE(d.detail && strstr(d.detail, "Attribute 'guid' is not allowed on a node"));
     nmf_diagnostic_release(&d);
+
+    const char *invalid[] = {
+        "script S on none { @[priority: 2147483648] node n: Nop; }",
+        "script S on none { @[priority: -2147483649] node n: Nop; }",
+        "script S on none { @[priority: true] node n: Nop; }",
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        source.text = invalid[i];
+        source.size = strlen(invalid[i]);
+        REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
+        REQUIRE(d.detail && strstr(d.detail, i == 1 ? "Integer does not fit a 32-bit field"
+                                                   : "priority must be a signed 32-bit integer"));
+        nmf_diagnostic_release(&d);
+    }
+}
+
+static void layout_attributes(void)
+{
+    const char text[] = "script S on none {\n"
+                        " @[layout: {x: -1.25, expanded_width: 100},] /* keep */\n"
+                        " @[priority: 8] node n: Nop;\n}\n";
+    char *formatted = NULL, *again = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_format(text, sizeof(text) - 1, &formatted, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(formatted, "/* keep */"));
+    REQUIRE(nmf_ast_format(formatted, size, &again, NULL, NULL) == NMF_OK && !strcmp(formatted, again));
+    nmf_ast_t *tree = parsed(again);
+    const nmf_ast_item_t *node = tree->roots[0]->as.script.items.data[0];
+    REQUIRE(node->kind == NMF_ITEM_NODE && node->as.node.priority.value == 8 && node->annotations);
+    const nmf_layout_rect_t *rect = &node->annotations->layout;
+    REQUIRE(rect->fields == ((1u << NMF_LAYOUT_X) | (1u << NMF_LAYOUT_EXPANDED_WIDTH)));
+    REQUIRE(rect->values[NMF_LAYOUT_X] == -1.25f && rect->values[NMF_LAYOUT_EXPANDED_WIDTH] == 100.0f);
+    nmf_ast_destroy(tree);
+    nmf_free(again);
+    nmf_free(formatted);
+
+    const char exact[] =
+        "@[file_id: 1, base_sha256: \"0000000000000000000000000000000000000000000000000000000000000000\"]\n"
+        "script S on none {\n"
+        "    @[file_id: 2, priority: 8] /* saved */ @[layout: {x: -1.25, y: -0.0}] node n: Nop;\n"
+        "}\n";
+    REQUIRE(nmf_ast_format(exact, sizeof(exact) - 1, &formatted, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(formatted, "/* saved */"));
+    REQUIRE(nmf_ast_format(formatted, size, &again, NULL, NULL) == NMF_OK && !strcmp(formatted, again));
+    tree = parsed(again);
+    const nmf_ast_record_t *saved = &tree->roots[0]->as.script.records[0];
+    REQUIRE(saved->file_id == 2 && saved->priority.value == 8 && saved->layout.fields == 3);
+    REQUIRE(saved->layout.values[NMF_LAYOUT_X] == -1.25f);
+    nmf_ast_destroy(tree);
+    nmf_free(again);
+    nmf_free(formatted);
+
+    static const struct { const char *literal, *diagnostic; } invalid[] = {
+        {"{}", "nonempty record"},
+        {"{z: 1}", "Unknown layout field 'z'"},
+        {"{x: 1, \"x\": 2}", "Duplicate record key"},
+        {"{height: -1}", "nonnegative finite float"},
+        {"{x: false}", "coordinates need a finite float"},
+        {"{x: 2e40}", "coordinates need a finite float"},
+        {"{x: 1e-50}", "coordinates need a finite float"},
+    };
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        char script[160];
+        int n = snprintf(script, sizeof(script), "script S on none { @[layout: %s] graph G {} }",
+                         invalid[i].literal);
+        REQUIRE(n > 0 && (size_t)n < sizeof(script));
+        nmf_diagnostic_t d = {0};
+        tree = NULL;
+        REQUIRE(nmf_ast_parse(script, (size_t)n, &tree, &d) == NMF_INVALID_SOURCE && !tree);
+        REQUIRE(d.detail && strstr(d.detail, invalid[i].diagnostic));
+        nmf_diagnostic_release(&d);
+    }
 }
 
 static void locale_independent(void)
@@ -347,6 +433,13 @@ static void locale_independent(void)
 static void formats_expressions(void)
 {
     static const struct { const char *input, *expected; } cases[] = {
+        {"(A).out[0]", "A.out[0]"},
+        {"A.out[0].value", "A.out[0].value"},
+        {"(A[1]).out[2]", "A[1].out[2]"},
+        {"[2, 3][0]", "[2, 3][0]"},
+        {"(a ? b : c)[0]", "(a ? b : c)[0]"},
+        {"guid + bytes", "guid + bytes"},
+        {"f(true: 1, none: 2)", "f(true: 1, none: 2)"},
         {"((a + (b * c)))", "a + b * c"},
         {"(a + b) * c", "(a + b) * c"},
         {"((a - b) - c)", "a - b - c"},
@@ -488,6 +581,71 @@ static void formats_slot_overrides(void)
     nmf_free(again);
 }
 
+static void formats_prototype_guids(void)
+{
+    const char source[] =
+        "script S on none { node relay: prototype< /* native */ guid\"302561C4-0D282980\">; }\n"
+        "overlay Edit on script(\"S\") { ref n: node<prototype<guid\"302561C4-0D282980\">>=path(\"relay\"); }\n";
+    char *out = NULL, *again = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &out, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "/* native */"));
+    REQUIRE(strstr(out, "guid\"302561c4-0d282980\">;"));
+    REQUIRE(strstr(out, "node<prototype<guid\"302561c4-0d282980\">> = path(\"relay\");"));
+    REQUIRE(nmf_ast_format(out, size, &again, NULL, NULL) == NMF_OK && !strcmp(out, again));
+    nmf_free(out);
+    nmf_free(again);
+}
+
+static void formats_saved_items(void)
+{
+#define SAVED "@[file_id: 1, base_sha256: \"" \
+              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] script S on none { "
+    const char annotated[] = SAVED
+        "@[priority:/* prio */3,file_id:/* id */2, layout:{x:5}] node N:Nop; }";
+    char *ordered = NULL;
+    REQUIRE(nmf_ast_format(annotated, strlen(annotated), &ordered, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(ordered, "@[priority: /* prio */ 3, file_id: /* id */ 2, layout:"));
+    nmf_free(ordered);
+    const char text[] = SAVED
+        "@[layout: {x: 4}] @[priority: 3,] @[file_id: 2] node N: Nop;"
+        "@[saved_active: true] @[raw_name: \"Before\"] @[file_id: 3] in A;"
+        "@[disabled: true] @[file_id: 4] @[raw_name: \"Value\"] pin X: int;"
+        "raw io \"one io\" = {n: 1 + 2}; raw behavior \"one behavior\" = {};"
+        "raw parameter \"one parameter\" = {}; raw operation \"one operation\" = {};"
+        "raw link \"one link\" = {};"
+        "}";
+    char *once = NULL, *twice = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_format(text, strlen(text), &once, &size, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_format(once, size, &twice, NULL, NULL) == NMF_OK && !strcmp(once, twice));
+    nmf_ast_t *tree = parsed(once);
+    const nmf_ast_record_t *r = tree->roots[0]->as.script.records;
+    REQUIRE(tree->roots[0]->as.script.record_count == 8);
+    REQUIRE(r[0].file_id == 2 && r[0].priority.value == 3 && r[0].layout.values[NMF_LAYOUT_X] == 4);
+    REQUIRE(r[1].file_id == 3 && r[1].saved_active && r[1].raw_name);
+    REQUIRE(r[2].file_id == 4 && r[2].saved_disabled && r[2].raw_name);
+    REQUIRE(nmf_text_is(r[6].symbol.text, "one operation"));
+    REQUIRE(nmf_ast_record_field(r[3].data, "n")->kind == NMF_VALUE_EXPRESSION);
+    nmf_ast_destroy(tree);
+    nmf_free(once);
+    nmf_free(twice);
+    const char *const bad[] = {
+        SAVED "@[file_id: 2] @[file_id: 3] in A; }",
+        SAVED "@[priority: 2] @[priority: 1] node N: Nop; }",
+        SAVED "@[saved_active: true] in A; }",
+        SAVED "@[file_id: 2] pin X: int; }",
+        SAVED "@[disabled: true] out P; }",
+        SAVED "raw io \"\" = {}; }",
+        SAVED "raw io \"A\" = {}; raw link A = {}; }",
+    };
+#undef SAVED
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        tree = NULL;
+        REQUIRE(nmf_ast_parse(bad[i], strlen(bad[i]), &tree, NULL) == NMF_INVALID_SOURCE && !tree);
+    }
+}
+
 static void formats_attribute_groups(void)
 {
     const char source[] =
@@ -579,6 +737,31 @@ static void link_spelling(void)
     REQUIRE(strstr(out, "link o_5 -> o_7.pin[0];"));
     nmf_free(out);
 
+    const char named[] =
+        "script S on none { in Start; out Done; "
+        "link \"edge one\"= Start -> Done { current_delay: -1, initial_delay: 7 }; }";
+    char *again = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_format(named, sizeof(named) - 1, &out, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "link \"edge one\" = Start -> Done { current_delay: -1, initial_delay: 7 };"));
+    REQUIRE(nmf_ast_format(out, size, &again, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(out, again));
+    nmf_free(again);
+    nmf_free(out);
+
+    const char exposure[] =
+        "script S on none { graph g { pin Internal: int; } "
+        "expose g.pin[0] as pin \"Public Input\"; }";
+    REQUIRE(nmf_ast_format(exposure, sizeof(exposure) - 1, &out, &size, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "expose g.pin[0] as pin \"Public Input\";"));
+    nmf_free(out);
+
+    const char relay[] = "script S on none { in Go; pulse \"Local Pulse\"; "
+                         "link Go -> \"Local Pulse\"; }";
+    REQUIRE(nmf_ast_format(relay, sizeof(relay) - 1, &out, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(out, "pulse \"Local Pulse\";") && strstr(out, "link Go -> \"Local Pulse\";"));
+    nmf_free(out);
+
     const char *const rejected[] = {
         "script S on none { in Go; out Done; connect Go -> Done; }",
         ANCHORED "script S on none { connect o_5 -> o_7.pin[0]; }",
@@ -616,6 +799,8 @@ static void script_owners(void)
         "script S on object(\"name\") {}",
         "script S on script(file_id: 9) {}",
         "script S on object(file_id: 9 + 1) {}",
+        "script S on none = B(3);",
+        "script S on none { node n: B(x: 1, 2); }",
         ANCHOR "script S on object(file_id: 0) {}",
     };
 #undef ANCHOR
@@ -623,6 +808,86 @@ static void script_owners(void)
         const char *source = rejected[i];
         tree = NULL;
         REQUIRE(nmf_ast_parse(source, strlen(source), &tree, NULL) == NMF_INVALID_SOURCE && !tree);
+    }
+}
+
+static void object_syntax(void)
+{
+    const char source[] =
+        "extern class View: Camera { fov: float; }\n"
+        "object lens: View {fov: 60deg; local_position: vec3(-2, 0.5, 4,);}\n"
+        "document {objects: [&lens]; tags: [vec3, guid, bytes, object];}\n"
+        "overlay Edit on object(\"lens\") {\n"
+        " set fov = 75deg; set flags = default;\n"
+        " set items = [{object: object(\"lens\"), other: object(file_id: 7),\n"
+        "               \"initial position\": vec3(-1, 2.5, 3,)}];\n"
+        " set parameter.target[0] = bytes\"00ff\";\n"
+        " set options = {\"quoted key\": default, other: \"default\"};\n"
+        "}";
+    nmf_ast_t *tree = parsed(source);
+    REQUIRE(tree->root_count == 4);
+    const nmf_ast_arguments_t edits = tree->roots[3]->as.object_overlay.updates;
+    REQUIRE(edits.count == 5);
+    const nmf_ast_expr_t *target = edits.items[3].key;
+    REQUIRE(target->kind == NMF_EXPR_PATH && target->as.path.count == 2);
+    REQUIRE(target->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER);
+    REQUIRE(target->as.path.postfix[1].kind == NMF_POSTFIX_INDEX);
+    char *text = NULL;
+    REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "fov: 60deg") && strstr(text, "set fov = 75deg"));
+    REQUIRE(strstr(text, "vec3(-2, 0.5, 4)") && strstr(text, "vec3(-1, 2.5, 3)"));
+    nmf_ast_t *copy = parsed(text);
+    REQUIRE(copy->root_count == tree->root_count);
+    for (size_t i = 0; i < 3; ++i)
+        REQUIRE(nmf_ast_value_equal(tree->roots[i]->as.object.fields, copy->roots[i]->as.object.fields));
+    const nmf_ast_arguments_t after = copy->roots[3]->as.object_overlay.updates;
+    REQUIRE(after.count == edits.count);
+    for (size_t i = 0; i < edits.count; ++i) {
+        REQUIRE(nmf_ast_expr_equal(edits.items[i].key, after.items[i].key));
+        REQUIRE(nmf_ast_expr_equal(edits.items[i].value, after.items[i].value));
+    }
+    nmf_ast_destroy(copy);
+    nmf_free(text);
+    nmf_ast_destroy(tree);
+
+    tree = parsed("overlay A on document() {set plugins = [];}\n"
+                  "overlay B on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"a0\";}\n"
+                  "overlay C on object(file_id: 0x12) {delete;}\n"
+                  "overlay D on object(\"S\") {set member(file_id: 2).startup = default;}");
+    REQUIRE(tree->root_count == 4 && tree->roots[2]->as.object_overlay.remove);
+    nmf_ast_destroy(tree);
+
+    const char *const rejected[] = {
+        "object x: Entity3D {local_position: vec3(1, true, 0);}",
+        "object x: Entity3D {local_position: vec3(1, 2, 3, 4);}",
+        "object x: Entity3D {local_position: vec3(1, 2);}",
+        "object x: Entity3D {local_position: vec3(-1ms, 2, 3);}",
+        "overlay A on object(2) {set name = \"n\";}",
+        "overlay A on object(file_id: 0) {delete;}",
+        "overlay A on object(\"x\") {delete;}",
+        "overlay A on document(1) {set files = [];}",
+        "overlay A on manager(\"m\") {set chunk = bytes\"\";}",
+        "overlay A on manager(guid\"01234567-89abcdef\") {set chunk = 1;}",
+        "overlay A on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"\";set chunk=bytes\"\";}",
+        "overlay A on object(\"x\") {set member(1).active = true;}",
+        "overlay A on object(\"x\") {set member(\"x\") = true;}",
+        "overlay A on object(\"x\") {set rows[-1] = 1;}",
+        "overlay A on object(\"x\") {set rows[1+2] = 1;}",
+        "object x: Camera {fov: false deg;}",
+        "document {objects: [{value: vec3(1, 2ms, 3)}];}",
+        "overlay E on object(\"x\") {set fov = auto deg;}",
+        "overlay E on object(\"x\") {set range = 1 + 2;}",
+        "overlay E on object(\"x\") {set shape = kind.foo;}",
+        "overlay E on object(\"x\") {set members = [object(7)];}",
+        "overlay E on object(\"x\") {set mesh = object(file_id: 1 + 2);}",
+        "overlay E on object(\"x\") {set mesh = object(\"A\").mesh;}",
+        "overlay E on object(\"x\") {set members = [{object: &x}];}",
+        "overlay E on object(\"x\") {set members = [{p: vec3(1, &x, 2)}];}",
+        "overlay E on object(\"x\") {set position = vec3(1, none, 2);}",
+    };
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
+        tree = NULL;
+        REQUIRE(nmf_ast_parse(rejected[i], strlen(rejected[i]), &tree, NULL) == NMF_INVALID_SOURCE && !tree);
     }
 }
 
@@ -640,6 +905,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "diagnostics")) {
         keeps_long_diagnostics();
         item_attributes();
+        layout_attributes();
     } else if (!strcmp(argv[1], "locale"))
         locale_independent();
     else if (!strcmp(argv[1], "format")) {
@@ -647,10 +913,14 @@ int main(int argc, char **argv)
         formats_comments();
         comments_on_rewritten_syntax();
         formats_attribute_groups();
+        formats_saved_items();
         formats_slot_overrides();
+        formats_prototype_guids();
         contextual_names();
         link_spelling();
-    } else if (!strcmp(argv[1], "owners"))
+    } else if (!strcmp(argv[1], "objects"))
+        object_syntax();
+    else if (!strcmp(argv[1], "owners"))
         script_owners();
     else
         REQUIRE(0);

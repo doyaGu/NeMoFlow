@@ -7,7 +7,6 @@ text sha256=b97eeedd92e010eef6002b2f421d5678d6e7b877db4435642e37516daa5950f0 siz
 stable=1
 faithful=1
 [analyze]
-status=0
-expanded sha256=cde86704bc99664871e3c920d3cdf44f2cd4aa26e4d9b8512ef650882201b3fc size=286
+status=3 line=9 column=5 detail=E_FLOW_STATIC 9:5: parameter has multiple producers or a value plus an explicit source
 [damage]
-cases=364 diagnostics sha256=583798c3c5e0f11d0bb91ebfbbd5e306909150a1cf801a42b21f23f2c237d905 size=33651
+cases=364 diagnostics sha256=49c207cad58d2ae54ddc527380fc4cd3de4b7daeef4a4e122b8abc0e1d9908bb size=32901

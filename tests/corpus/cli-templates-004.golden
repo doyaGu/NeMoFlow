@@ -7,10 +7,6 @@ text sha256=99676b9d24e9bafd6580115eb7e8789b7badf2e69bb71e94bd5b27e8b015786d siz
 stable=1
 faithful=1
 [analyze]
-status=0
-expanded sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 size=0
-[run]
-[lower]
-[build]
+status=3 line=2 column=7 detail=E_FLOW_STATIC 2:7: 'delay' is not declared in this graph
 [damage]
-cases=234 diagnostics sha256=ac6adec52e6d59728d453bff28c74a7b051a43d3c96273b8ec0c9fdea469f975 size=21879
+cases=234 diagnostics sha256=97df072aac609a8fb669484be3446b4f0192d1c4b2f60c9350138a9c9e62a797 size=21865

@@ -30,11 +30,21 @@ foreach(suite IN ITEMS syntax expansion placement types effects conflicts order 
     add_test(NAME nmf_core_${suite} COMMAND test_nmf_core ${suite})
 endforeach()
 
+add_executable(test_nmf_semantics semantics_test.c)
+target_link_libraries(test_nmf_semantics PRIVATE nmf::core)
+target_compile_features(test_nmf_semantics PRIVATE c_std_17)
+foreach(suite IN ITEMS standalone managed anchored)
+    add_test(NAME nmf_semantics_${suite} COMMAND test_nmf_semantics ${suite})
+endforeach()
+add_test(NAME nmf_semantics_corpus COMMAND "${CMAKE_COMMAND}"
+    "-DSEMANTICS=$<TARGET_FILE:test_nmf_semantics>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/semantic_corpus.cmake")
+
 # What is asked of a syntax tree before it is elaborated.
 add_executable(test_nmf_syntax syntax_test.c)
 target_link_libraries(test_nmf_syntax PRIVATE nmf::core)
 target_compile_features(test_nmf_syntax PRIVATE c_std_17)
-foreach(suite IN ITEMS expressions values features search diagnostics locale format owners)
+foreach(suite IN ITEMS expressions values features search diagnostics locale format owners objects)
     add_test(NAME nmf_core_tree_${suite} COMMAND test_nmf_syntax ${suite})
 endforeach()
 
