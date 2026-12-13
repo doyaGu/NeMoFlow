@@ -62,6 +62,7 @@ nmf_status_t nmf_region_schedule_plan(nmf_edit_kind_t, const nmf_bridge_schedule
 typedef struct nmf_native_budget_violation {
     const char *graph_name;
     size_t required_dequeues;
+    size_t graph_role;
 } nmf_native_budget_violation_t;
 
 /* Check the declared roles in manifest order. A failed check records the

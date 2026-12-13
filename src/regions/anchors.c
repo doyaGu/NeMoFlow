@@ -30,6 +30,21 @@ bool nmf_anchor_has_name(nmf_anchor_objects_t lane, const char *name)
     return false;
 }
 
+nmf_bound_anchor_t nmf_anchor_find_occurrence(nmf_anchor_objects_t lane, const char *name,
+                                             uint64_t occurrence)
+{
+    for (size_t i = 0; i < lane.count; i++) {
+        const nmf_anchor_object_t *object = &lane.items[i];
+        if (!object->identity || !same_name(object->name, name))
+            continue;
+        if (!occurrence)
+            return object->selectable ? (nmf_bound_anchor_t){object->identity, object->file_id}
+                                      : (nmf_bound_anchor_t){0};
+        occurrence--;
+    }
+    return (nmf_bound_anchor_t){0};
+}
+
 nmf_bound_anchor_t nmf_anchor_find_port(nmf_anchor_objects_t lane, const char *label, bool numbered,
                                        uint64_t index)
 {

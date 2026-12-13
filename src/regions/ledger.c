@@ -66,18 +66,23 @@ bool nmf_region_bridge_ids(uint32_t *highest, uint32_t consumed, uint32_t out[10
 }
 
 bool nmf_region_role_pool(nmf_role_pool_t *pool, uint64_t highest, size_t regions, size_t stride,
-                            size_t limit)
+                            size_t records)
 {
-    const uint64_t first = highest + regions * 9;
-    if (first + (uint64_t)regions * limit >= UINT32_MAX)
+    /* Reserve nine bridge IDs per region, then whole banks of role IDs. */
+    if (!regions || !stride || highest >= UINT32_MAX || regions > (UINT32_MAX - highest) / 9)
         return false;
-    *pool = (nmf_role_pool_t){first, first + (uint64_t)regions * stride, stride, limit - stride};
+    const uint64_t first = highest + (uint64_t)regions * 9;
+    const size_t banks = records / stride + (records % stride != 0);
+    if (first >= UINT32_MAX || banks > (UINT32_MAX - 1 - first) / regions / stride)
+        return false;
+    *pool = (nmf_role_pool_t){first, regions, stride};
     return true;
 }
 
 uint32_t nmf_region_role_id(const nmf_role_pool_t *pool, size_t region, size_t record)
 {
-    return (uint32_t)(record < pool->stride
-        ? pool->first + region * pool->stride + record + 1
-        : pool->extension + region * pool->extension_stride + record - pool->stride + 1);
+    /* Each bank spans every region. Growing the ledger leaves earlier IDs intact. */
+    const size_t bank = record / pool->stride;
+    return (uint32_t)(pool->first + (bank * pool->regions + region) * pool->stride
+                      + record % pool->stride + 1);
 }

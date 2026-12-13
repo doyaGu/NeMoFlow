@@ -17,9 +17,9 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *, const nmf_sources_t *, nmf_
 nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *, const nmf_sources_t *,
                                  nmf_realization_t, nmf_ast_t **out, nmf_diagnostic_t *);
 
-/* Whether an entry source is one script on no owner, with what it
- * imports and instantiates. */
-nmf_status_t nmf_build_check_new(const nmf_ast_t *entry, nmf_diagnostic_t *);
+/* The file builder accepts several ownerless roots. The single-script
+ * host API has room for just one result. */
+nmf_status_t nmf_build_check_new(const nmf_ast_t *entry, bool multiple, nmf_diagnostic_t *);
 
 /* Ask the host for the message types that the graphs of behaviors wait for,
  * in the order of their roles, and keep their indices for the values. */
@@ -29,6 +29,9 @@ nmf_status_t nmf_structure_seed_messages(nmf_structure_t *, const nmf_builder_t 
 /* Declare a script of its own and make it: the message types it needs at
  * its level, then every role. The structure's catalog, level and limits are
  * set by the caller. */
+/* Emit a script after declaration and any host interface bindings. */
+nmf_status_t nmf_structure_finish_script(nmf_structure_t *, const nmf_builder_t *,
+                                         const nmf_objects_t *, nmf_emitted_t *, nmf_diagnostic_t *);
 nmf_status_t nmf_structure_make_script(nmf_structure_t *, const nmf_ast_root_t *script,
                                        const nmf_builder_t *, const nmf_objects_t *,
                                        nmf_emitted_t *, nmf_diagnostic_t *);

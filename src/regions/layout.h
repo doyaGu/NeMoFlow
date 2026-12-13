@@ -1,6 +1,8 @@
 #ifndef NMF_REGIONS_LAYOUT_H
 #define NMF_REGIONS_LAYOUT_H
 
+#define NMF_REGION_LAYOUT_DAG "dag.v1"
+
 #include "nmf/host.h"
 
 typedef struct nmf_layout_endpoint {

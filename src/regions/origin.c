@@ -27,7 +27,7 @@ static bool same_root(const void *a, const void *b)
 
 static bool same_link(const void *a, const void *b)
 {
-    return *(const uint32_t *)a == *(const uint32_t *)b;
+    return ((const nmf_origin_edit_t *)a)->consumed_file_id == ((const nmf_origin_edit_t *)b)->consumed_file_id;
 }
 
 static const origin_root_t *find_root(const nmf_region_origin_t *origin, uint32_t id)
@@ -47,8 +47,8 @@ static bool index_edit(nmf_region_origin_t *origin, const nmf_origin_edit_t *edi
         if (!nmf_set_add(&origin->roots, nmf_hash_u32(root->file_id), root))
             return false;
     }
-    if (!nmf_set_add(&origin->consumed, nmf_hash_u32(edit->consumed_file_id),
-                     &edit->consumed_file_id) || edit->added_objects > SIZE_MAX - origin->added_objects)
+    if (!nmf_set_add(&origin->consumed, nmf_hash_u32(edit->consumed_file_id), edit) ||
+        edit->added_objects > SIZE_MAX - origin->added_objects)
         return false;
     root_edit_t *member = nmf_arena_alloc(&origin->arena, sizeof(*member));
     if (!member)
@@ -127,15 +127,18 @@ nmf_origin_mismatch_t nmf_region_origin_check_root(
     size_t child = before->children.count, link = 0;
     for (size_t i = 0; i < before->links.count; ++i) {
         const nmf_origin_ref_t ref = read(user, before->links.data, i, false);
-        if (nmf_set_find(&origin->consumed, nmf_hash_u32(ref.file_id), &ref.file_id))
-            continue;
-        if (!exact(after->links, link++, ref.id, read, user))
+        const nmf_origin_edit_t key = {.consumed_file_id = ref.file_id};
+        const nmf_origin_edit_t *edit = nmf_set_find(&origin->consumed, nmf_hash_u32(ref.file_id), &key);
+        if (edit) {
+            if (edit->incoming_in_original_slot && !exact(after->links, link++, edit->incoming, read, user))
+                mismatch = NMF_ORIGIN_ROLE_ORDER;
+        } else if (!exact(after->links, link++, ref.id, read, user))
             mismatch = NMF_ORIGIN_LINK_ORDER;
     }
     for (const root_edit_t *member = root->first; member; member = member->next) {
         const nmf_origin_edit_t *edit = member->edit;
         if (!exact(after->children, child++, edit->child, read, user) ||
-            !exact(after->links, link++, edit->incoming, read, user) ||
+            (!edit->incoming_in_original_slot && !exact(after->links, link++, edit->incoming, read, user)) ||
             !exact(after->links, link++, edit->outgoing, read, user))
             mismatch = NMF_ORIGIN_ROLE_ORDER;
     }

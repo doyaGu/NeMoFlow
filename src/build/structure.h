@@ -2,6 +2,7 @@
 #define NMF_BUILD_STRUCTURE_H
 
 #include "../language/ast.h"
+#include "dependency_graph.h"
 #include "roles.h"
 
 /* A structure is what one script, or one graph added to a script, consists
@@ -20,6 +21,13 @@ typedef struct nmf_wire {
     nmf_build_site_t site;
 } nmf_wire_t;
 
+/* An additional reference in a graph's interface to an existing parameter. */
+typedef struct nmf_exposed_parameter {
+    int graph, parameter;
+    char *name; /* Source alias. The saved parameter keeps its own name. */
+    nmf_build_site_t site;
+} nmf_exposed_parameter_t;
+
 typedef struct nmf_structure {
     unsigned protocol; /* The level it may be made at; see nmf/native.h. */
     nmf_prototypes_t prototypes;
@@ -27,6 +35,9 @@ typedef struct nmf_structure {
     size_t count;
     nmf_wire_t *wires;
     size_t wire_count;
+    nmf_dependency_graph_t handler_pulses;
+    nmf_exposed_parameter_t *exposed;
+    size_t exposed_count, exposed_capacity;
     struct nmf_build_source *sources;
     size_t source_count, source_capacity;
     /* The graph itself and, for a graph added to a script, its one pulse
@@ -36,6 +47,8 @@ typedef struct nmf_structure {
      * or as a region whose first ten roles a ledger of the first kind
      * recorded. */
     bool standalone, seeded, legacy_single;
+    bool editor_layout_available;
+    bool activity_time; /* At least one lowered graph samples the engine delta. */
     /* What the structure may grow to; zero for no limit. */
     struct {
         size_t roles, wires, storage;
@@ -64,6 +77,8 @@ size_t nmf_structure_present(const nmf_structure_t *);
  * is best effort and only done when declaration diagnostics are requested. */
 nmf_build_site_t nmf_structure_site(nmf_structure_t *, const nmf_source_t *, nmf_span_t);
 void nmf_structure_locate(const nmf_structure_t *, nmf_diagnostic_t *, nmf_build_site_t);
+/* Explicit geometry must have an editor layout writer on this build path. */
+nmf_status_t nmf_structure_check_layout(const nmf_structure_t *, nmf_diagnostic_t *);
 
 /* Start over with nothing present and no data links. A role is added when
  * its key is new; `out` is -1 on failure. */
@@ -77,14 +92,37 @@ int nmf_structure_named(const nmf_structure_t *, int parent, const char *name);
 int nmf_structure_named_next(const nmf_structure_t *, int role);
 /* A data link, after those there are; false when memory runs out. */
 bool nmf_structure_wire(nmf_structure_t *, int owner, int from, int to, nmf_build_site_t);
+bool nmf_structure_expose(nmf_structure_t *, int graph, int parameter, const char *name,
+                          nmf_build_site_t);
+/* Check lazy reads and output propagation before handing the graph to a host. */
+nmf_status_t nmf_structure_check_data_cycles(const nmf_structure_t *, nmf_diagnostic_t *);
+/* Reject cycles of control paths that can repeatedly run in one frame. */
+nmf_status_t nmf_structure_check_pulse_cycles(nmf_structure_t *, nmf_diagnostic_t *);
+/* If the native schedule model cannot prove a bound, refuse feedback
+ * through authored Counters. Other native blocks may complete immediately. */
+nmf_status_t nmf_structure_check_counter_feedback(const nmf_structure_t *, nmf_diagnostic_t *);
+/* Check supported control paths against a direct host's iteration budget. */
+nmf_status_t nmf_structure_check_control_budget(const nmf_structure_t *, const nmf_objects_t *, int32_t budget,
+                                               nmf_diagnostic_t *);
+/* Inspect a plain scalar input source in the parent graph. With a value
+ * pointer, require read-only storage and keep the supplied native fallback
+ * for a disconnected input. A NULL pointer only checks the storage shape. */
+bool nmf_control_role_input(const nmf_role_t *, const nmf_role_t *pin, int parent,
+                            nmf_guid_t, int32_t *value);
+bool nmf_control_role_elapsed(const nmf_role_t *);
+struct nmf_behavior;
+nmf_status_t nmf_structure_handler_pulses(nmf_structure_t *, int owner, const struct nmf_behavior *,
+                                          nmf_diagnostic_t *);
 
 /* Make the structure from the declarations of a script: the root's own
  * declarations become the graph of the script. */
 nmf_status_t nmf_structure_declare_script(nmf_structure_t *, const nmf_ast_root_t *script,
-                                          nmf_diagnostic_t *);
+                                          const nmf_objects_t *objects, nmf_diagnostic_t *);
 /* Make it from a region: an elaborated overlay that selects a link, removes
  * it and puts one graph in its place. `objects` are the saved objects a
  * message may be addressed to; NULL for none. */
+nmf_status_t nmf_structure_ledger_defaults(nmf_arena_t *, nmf_ast_items_t,
+                                            nmf_ast_items_t *, nmf_diagnostic_t *);
 nmf_status_t nmf_structure_declare_region(nmf_structure_t *, const nmf_objects_t *objects,
                                           const nmf_ast_t *region, nmf_diagnostic_t *);
 
@@ -93,6 +131,10 @@ typedef struct nmf_emitted {
     size_t created;  /* The objects the host made. */
     int host_status; /* What a callback returned, for NMF_HOST_FAILED. */
 } nmf_emitted_t;
+
+/* Check optional builder operations before calling any host callbacks. */
+nmf_status_t nmf_structure_check_builder(const nmf_structure_t *, const nmf_builder_t *,
+                                         nmf_diagnostic_t *);
 
 /* Ask the host for every present role: graphs, nodes, ports and parameters
  * in the order declared, then the pulse links, then the data links. The

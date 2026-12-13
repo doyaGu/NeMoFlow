@@ -42,6 +42,7 @@ typedef struct nmf_bound_anchor {
 
 /* The snapshot preserves raw lane order, holes and duplicate references. */
 nmf_bound_anchor_t nmf_anchor_find_object(nmf_anchor_objects_t, const char *name, uint32_t file_id);
+nmf_bound_anchor_t nmf_anchor_find_occurrence(nmf_anchor_objects_t, const char *name, uint64_t occurrence);
 bool nmf_anchor_has_name(nmf_anchor_objects_t, const char *name);
 nmf_bound_anchor_t nmf_anchor_find_port(nmf_anchor_objects_t, const char *label, bool numbered,
                                        uint64_t index);

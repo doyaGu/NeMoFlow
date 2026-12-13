@@ -2,6 +2,7 @@
 #define NMF_BUILD_ROLES_H
 
 #include "prototypes.h"
+#include "../language/ast.h"
 #include "../model/common.h"
 #include "../model/diagnostic.h"
 
@@ -66,19 +67,34 @@ typedef struct nmf_role {
     uint32_t file_id; /* What the document saved it under. */
     nmf_object_t id;  /* What the host made for it. */
     int parent, from, to;
+    int16_t current_delay, initial_delay; /* Pulse links. */
     size_t order;
     nmf_build_site_t site;
     bool present;
+    bool bound_interface; /* Existing graph or pulse port in a document edit. */
     bool native_rtl;
+    bool internal_pulse; /* A relay selected by its bare name on either side of a link. */
+    bool wire_internal;  /* A private operation or literal of a wire expression. */
+    bool wire_read;      /* The result of a wire, checked for lazy source dependencies. */
     /* A node that lowering made for a behavior, beside which the graph may
      * hold the structure its source wrote (§3.16, U2). */
     bool synthesized;
+    bool pulse_summary;  /* Synchronous handlers have been checked from their trigger inputs. */
+    bool frame_entry;    /* An output reached only by a later frame of a verified native pump. */
     unsigned transition_limit;
     int priority;
+    nmf_layout_rect_t layout;
+    /* Defaults assigned at birth by the file editor. The owner ID also
+     * reserves the position while the role is absent from its graph. */
+    struct {
+        uint32_t owner_file_id;
+        float x, y;
+    } editor_position;
     const nmf_prototype_t *prototype; /* Borrowed from the structure's prototypes. */
     /* An operation's guid and the types of its function. */
     nmf_guid_t operation;
     nmf_operation_function_t function;
+    int wire_quotient; /* A remainder's private quotient result, or -1. */
     bool owned;  /* A parameter its owner, an operation, is made with. */
     bool unused; /* Such an input of None's type, which no link selects. */
     /* A parameter's type and value. */

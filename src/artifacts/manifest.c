@@ -14,6 +14,11 @@ static const char *const region_kinds[] = {
     [NMF_NATIVE_ANY_LEDGER] = "regions.v41",
     [NMF_NATIVE_ORDER_LEDGER] = "regions.v42",
     [NMF_NATIVE_TIMER_SLOTS_LEDGER] = "regions.v44",
+    [NMF_NATIVE_ARRAY_LEDGER] = "regions.v45",
+    [NMF_NATIVE_CALL_LEDGER] = "regions.v46",
+    [NMF_NATIVE_ENTITY_LEDGER] = "regions.v47",
+    [NMF_NATIVE_WALL_LEDGER] = "regions.v48",
+    [NMF_NATIVE_DELTA_LEDGER] = "regions.v49",
 };
 
 const char *nmf_region_kind(unsigned protocol)

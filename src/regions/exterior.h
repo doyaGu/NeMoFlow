@@ -7,8 +7,9 @@ typedef struct nmf_region_exterior nmf_region_exterior_t;
 
 typedef enum nmf_exterior_record {
     NMF_EXTERIOR_KEEP,
-    NMF_EXTERIOR_PROJECT_ROOT,
-    NMF_EXTERIOR_EXCLUDE
+    NMF_EXTERIOR_PROJECT_ROOT = 1,
+    NMF_EXTERIOR_PROJECT_LAYOUT = 2,
+    NMF_EXTERIOR_EXCLUDE = 4
 } nmf_exterior_record_t;
 
 nmf_region_exterior_t *nmf_region_exterior_create(void);

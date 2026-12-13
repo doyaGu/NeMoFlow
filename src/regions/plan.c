@@ -61,7 +61,7 @@ static int edit_bridge(const nmf_bridge_edit_port_t *port, nmf_bridge_runtime_t 
     return status;
 }
 
-static int compare_ids(const void *a, const void *b)
+int nmf_plan_compare_ids(const void *a, const void *b)
 {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
     return (x > y) - (x < y);
@@ -119,8 +119,14 @@ nmf_status_t nmf_region_apply_bridge(const nmf_bridge_edit_port_t *port, nmf_bri
     plan->changed[0] = ids.root;
     memcpy(plan->changed + 1, created, sizeof(created));
     plan->changed_count = created_count + 1;
-    qsort(plan->changed, plan->changed_count, sizeof(*plan->changed), compare_ids);
+    qsort(plan->changed, plan->changed_count, sizeof(*plan->changed), nmf_plan_compare_ids);
     return NMF_OK;
+}
+
+int nmf_value_edit_compare(const void *left, const void *right)
+{
+    const nmf_value_edit_t *a = left, *b = right;
+    return (a->file_id > b->file_id) - (a->file_id < b->file_id);
 }
 
 void nmf_plan_dispose(nmf_plan_t *plan)
@@ -132,5 +138,8 @@ void nmf_plan_dispose(nmf_plan_t *plan)
     free(plan->node_in);
     free(plan->node_out);
     free(plan->order);
+    free(plan->values);
+    free(plan->value_ids);
+    free(plan->object_fields);
     *plan = (nmf_plan_t){0};
 }

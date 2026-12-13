@@ -46,7 +46,7 @@ typedef void (*nmf_link_visit_id_t)(void *, uint32_t);
  * A native preparation failure is returned unchanged. */
 typedef struct nmf_link_reference_snapshot {
     void *user;
-    uint32_t parent, consumed, consumed_file_id, consumed_slot;
+    uint32_t parent, layout_owner, consumed, consumed_file_id, consumed_slot;
     const nmf_link_parent_lane_t *parent_lanes;
     size_t parent_lane_count;
     nmf_link_resolution_t owner, target;

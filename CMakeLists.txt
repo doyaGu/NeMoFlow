@@ -175,6 +175,9 @@ add_library(nmf_build STATIC
     src/build/prototypes.c
     src/build/values.c
     src/build/structure.c
+    src/build/dependency_graph.c
+    src/build/pulse_cycles.c
+    src/build/control_budget.c
     src/build/declare.c
     src/build/region_source.c
     src/build/lower.c
@@ -188,7 +191,7 @@ add_library(nmf_build STATIC
     src/build/library.c
 )
 add_library(nmf::build ALIAS nmf_build)
-target_link_libraries(nmf_build PUBLIC nmf::core)
+target_link_libraries(nmf_build PUBLIC nmf::core PRIVATE nmf::regions)
 target_compile_features(nmf_build PRIVATE c_std_17)
 set_target_properties(nmf_build PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME build)
 

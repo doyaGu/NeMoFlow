@@ -219,16 +219,22 @@ static bool record_bindings(closure_t *c, nmf_ast_items_t items, const nmf_sourc
 nmf_status_t nmf_region_source_write(const nmf_ast_root_t *overlay, char **out, nmf_diagnostic_t *d)
 {
     *out = NULL;
-    nmf_ast_root_t *root = (nmf_ast_root_t *)overlay;
-    nmf_ast_t tree = {.roots = &root, .root_count = 1};
-    nmf_ast_items_t items = overlay->as.overlay.items;
-    if (!nmf_operation_items_call_source(items))
-        return nmf_ast_print_structure(&tree, out, NULL);
-
     closure_t c = {0};
+    nmf_ast_root_t normalized = *overlay;
+    nmf_status_t status = nmf_structure_ledger_defaults(&c.arena, overlay->as.overlay.items,
+                                                         &normalized.as.overlay.items, d);
+    nmf_ast_root_t *root = &normalized;
+    nmf_ast_t tree = {.roots = &root, .root_count = 1};
+    nmf_ast_items_t items = normalized.as.overlay.items;
+    if (status != NMF_OK || !nmf_operation_items_call_source(items)) {
+        if (status == NMF_OK)
+            status = nmf_ast_print_structure(&tree, out, NULL);
+        nmf_arena_release(&c.arena);
+        return status;
+    }
+
     c.definitions = c.calls = (nmf_set_t){.arena = &c.arena, .same = same_key};
     nmf_diagnostics_t diagnostics = {.quiet = !d};
-    nmf_status_t status = NMF_OK;
     if (!record_bindings(&c, items, overlay->origin, &diagnostics))
         status = nmf_diagnostics_report(&diagnostics, overlay->origin, d);
     else {

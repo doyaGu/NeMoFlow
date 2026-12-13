@@ -2,6 +2,7 @@
  * verification over nmf_fs_t. */
 #include "patch.h"
 #include "../model/set.h"
+#include "../regions/layout.h"
 #include "../regions/plan.h"
 
 #include <stdlib.h>
@@ -98,7 +99,10 @@ nmf_status_t nmf_file_patch_open(const nmf_fs_t *fs, const char *path, nmf_file_
         const char *source = str(op, "source");
         if (!nmf_file_digest_valid(key) || (prior && strcmp(prior, key) >= 0) ||
             !((eq(action, "delete") && yyjson_obj_size(op) == 2) ||
-              (eq(action, "upsert") && yyjson_obj_size(op) == 3 && source && *source)))
+              (eq(action, "upsert") && source && *source &&
+               (yyjson_obj_size(op) == 3 ||
+                (p->protocol >= 3 && yyjson_obj_size(op) == 4 &&
+                 eq(str(op, "layout"), NMF_REGION_LAYOUT_DAG))))))
             return invalid(d, "malformed, duplicate or unordered region operation");
         prior = key;
     }
@@ -235,7 +239,8 @@ static bool matches_operations(const nmf_file_patch_t *p, yyjson_val *map)
         if (eq(str(op, "action"), "delete")) {
             if (!eq(state, "deleted"))
                 ok = false;
-        } else if (!eq(state, "active") || !eq(str(op, "source"), str(region, "region_source"))) {
+        } else if (!eq(state, "active") || !eq(str(op, "source"), str(region, "region_source")) ||
+                   !same_nullable(str(op, "layout"), str(region, "layout"))) {
             ok = false;
         }
     }

@@ -16,5 +16,8 @@
 const nmf_prototype_t *nmf_contract_find(nmf_prototypes_t *, nmf_guid_t, const char *name);
 const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_block_t *block,
                                               nmf_ast_items_t bound, nmf_buffer_t *why);
+bool nmf_contract_same_prototype(const nmf_catalog_t *, const nmf_prototype_t *expected,
+                                 const nmf_prototype_t *actual, nmf_ast_items_t bound,
+                                 nmf_buffer_t *why);
 
 #endif

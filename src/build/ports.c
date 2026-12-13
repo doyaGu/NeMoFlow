@@ -1,6 +1,7 @@
 /* The ports of a prototype written as declarations. */
 #include "ports.h"
 
+#include "sdk.h"
 #include "values.h"
 #include "../model/common.h"
 
@@ -238,8 +239,12 @@ static bool native_item(const nmf_ast_item_t *v, void *user)
     if (v->kind == NMF_ITEM_PORT)
         return !v->as.port.pulse ||
                (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
+    if (v->kind == NMF_ITEM_WIRE || v->kind == NMF_ITEM_EXPOSE)
+        return true;
     if (v->kind != NMF_ITEM_NODE)
         return false;
+    if (v->as.node.prototype_guid)
+        return !nmf_guid_equal(v->as.node.guid, NMF_BLOCK_NOP);
     if (!v->as.node.type.count)
         return true;
     nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;

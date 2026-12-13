@@ -20,7 +20,7 @@ static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects
         return (nmf_store_t){.form = NMF_STORE_OBJECT, .object = s->roles[v->from].id};
     if (v->extended) {
         uint32_t saved = v->copy_file_id ? v->copy_file_id : v->reference_file_id;
-        nmf_object_t object = objects && saved ? objects->saved(objects->user, saved) : 0;
+        nmf_object_t object = objects && objects->saved && saved ? objects->saved(objects->user, saved) : 0;
         if (v->copy_file_id)
             return (nmf_store_t){.form = NMF_STORE_COPY, .object = object};
         if (v->storage_mode == NMF_STORAGE_MANAGER)
@@ -100,12 +100,61 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
     }
 }
 
+nmf_status_t nmf_structure_check_layout(const nmf_structure_t *s, nmf_diagnostic_t *d)
+{
+    if (s->editor_layout_available)
+        return NMF_OK;
+    for (size_t i = 0; i < s->count; i++) {
+        const nmf_role_t *role = &s->roles[i];
+        if (role->present && role->layout.fields) {
+            nmf_core_error(d, NMF_UNSUPPORTED,
+                           "E_FLOW_CAPABILITY: layout needs a file target with a writable editor interface");
+            nmf_structure_locate(s, d, role->site);
+            return NMF_UNSUPPORTED;
+        }
+    }
+    return NMF_OK;
+}
+
+nmf_status_t nmf_structure_check_builder(const nmf_structure_t *s, const nmf_builder_t *b,
+                                         nmf_diagnostic_t *d)
+{
+    nmf_status_t layout = nmf_structure_check_layout(s, d);
+    if (layout != NMF_OK)
+        return layout;
+    if (s->exposed_count && !b->expose_parameter) {
+        nmf_core_error(d, NMF_UNSUPPORTED,
+                       "E_FLOW_CAPABILITY: the host cannot expose parameters");
+        nmf_structure_locate(s, d, s->exposed[0].site);
+        return NMF_UNSUPPORTED;
+    }
+    for (size_t i = 0; i < s->count && (!b->operation || !b->link_delayed); i++) {
+        const nmf_role_t *v = &s->roles[i];
+        if (!v->present)
+            continue;
+        const char *missing = NULL;
+        if (v->kind == NMF_ROLE_OPERATION && !b->operation)
+            missing = "parameter operations";
+        if (v->kind == NMF_ROLE_LINK && (v->current_delay || v->initial_delay) && !b->link_delayed)
+            missing = "delayed pulse links";
+        if (missing) {
+            nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot build %s", missing);
+            nmf_structure_locate(s, d, v->site);
+            return NMF_UNSUPPORTED;
+        }
+    }
+    return NMF_OK;
+}
+
 nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
                                 const nmf_objects_t *objects, nmf_object_t parent_id,
                                 nmf_emitted_t *out, nmf_diagnostic_t *d)
 {
     nmf_diagnostic_release(d);
     *out = (nmf_emitted_t){0};
+    nmf_status_t result = nmf_structure_check_builder(s, b, d);
+    if (result != NMF_OK)
+        return result;
     /* The present roles by their order. */
     size_t present = nmf_structure_present(s);
     int *ordered = malloc((present + 1) * sizeof(*ordered));
@@ -117,16 +166,9 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
         if (s->roles[i].present && s->roles[i].order < present)
             ordered[s->roles[i].order] = (int)i;
 
-    nmf_status_t result = NMF_OK;
-    for (size_t n = 0; n < present && result == NMF_OK && !b->operation; n++)
-        if (ordered[n] >= 0 && s->roles[ordered[n]].kind == NMF_ROLE_OPERATION) {
-            result = nmf_core_error(d, NMF_UNSUPPORTED,
-                                    "E_FLOW_CAPABILITY: the host cannot build parameter operations");
-            nmf_structure_locate(s, d, s->roles[ordered[n]].site);
-        }
     for (size_t n = 0; n < present && result == NMF_OK; n++) {
         nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
-        if (!v || v->kind == NMF_ROLE_LINK)
+        if (!v || v->bound_interface || v->kind == NMF_ROLE_LINK)
             continue;
         nmf_object_t parent = v->parent < 0 ? parent_id : s->roles[v->parent].id;
         if (!parent && !(s->standalone && ordered[n] == s->root)) {
@@ -157,12 +199,26 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
         } else
             out->created++;
     }
+    for (size_t i = 0; i < s->exposed_count && result == NMF_OK; i++) {
+        const nmf_exposed_parameter_t *v = &s->exposed[i];
+        out->host_status = b->expose_parameter(b->user, s->roles[v->graph].id,
+                                               s->roles[v->parameter].id);
+        if (out->host_status) {
+            result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot expose parameter %s",
+                                    v->name);
+            nmf_structure_locate(s, d, v->site);
+        }
+    }
     for (size_t n = 0; n < present && result == NMF_OK; n++) {
         nmf_role_t *v = ordered[n] < 0 ? NULL : &s->roles[ordered[n]];
         if (!v || v->kind != NMF_ROLE_LINK || v->parent < 0)
             continue;
-        out->host_status = b->link(b->user, s->roles[v->parent].id, s->roles[v->from].id,
-                                   s->roles[v->to].id, &v->id);
+        nmf_object_t graph = s->roles[v->parent].id;
+        nmf_object_t from = s->roles[v->from].id, to = s->roles[v->to].id;
+        out->host_status = (v->current_delay || v->initial_delay)
+                               ? b->link_delayed(b->user, graph, from, to, v->current_delay,
+                                                 v->initial_delay, &v->id)
+                               : b->link(b->user, graph, from, to, &v->id);
         if (out->host_status) {
             result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot build pulse link %s",
                                     v->key);

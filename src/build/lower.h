@@ -19,11 +19,13 @@ nmf_native_demand_t nmf_native_rtl_demand(const nmf_ast_t *);
  * declarations of an ordinary graph, allocated in the arena. The catalog
  * must have every block the graph is made of, exactly as NeMoFlow expects
  * it. `objects` are the saved objects a message may be addressed to; NULL
- * for none. `transition_limit` is set for a behavior with state machines. */
+ * for none. `transition_limit` is set for a behavior with state machines.
+ * On success the caller owns the checked behavior returned in `model`. */
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *, const nmf_objects_t *objects,
-                                  unsigned protocol, nmf_ast_items_t items, const nmf_source_t *,
+                                  unsigned protocol, nmf_ast_items_t items, const nmf_ast_value_t *slot_gaps,
+                                  const nmf_source_t *,
                                   nmf_arena_t *,
-                                  nmf_ast_items_t *out, unsigned *transition_limit,
+                                  nmf_ast_items_t *out, unsigned *transition_limit, nmf_behavior_t **model,
                                   nmf_diagnostic_t *);
 
 #endif

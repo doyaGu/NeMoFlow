@@ -17,4 +17,8 @@ bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operatio
 bool nmf_contract_operation_function(const nmf_catalog_t *, nmf_guid_t,
                                      const nmf_operation_function_t *, nmf_buffer_t *why);
 
+/* Revalidate a bound source signature after the authoring scope is gone. */
+bool nmf_contract_operation_resolves(const nmf_catalog_t *, nmf_guid_t,
+                                     const nmf_operation_function_t *);
+
 #endif

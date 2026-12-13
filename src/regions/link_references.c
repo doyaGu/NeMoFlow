@@ -60,7 +60,7 @@ int nmf_region_check_link_references(const nmf_link_reference_snapshot_t *s,
         const nmf_link_object_view_t object = s->read_object(s->user, i);
         if (object.identity == s->consumed)
             continue;
-        if (object.identity != s->parent) {
+        if (object.identity != s->parent && object.identity != s->layout_owner) {
             if (object.has_layout) {
                 layout_match_t match = {.identity = s->consumed};
                 if (s->visit_layout_ids(s->user, i, match_layout_id, &match) || match.found)

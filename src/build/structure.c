@@ -1,6 +1,8 @@
 /* The roles of a structure: kept by key, found by key or by parent and name. */
 #include "structure.h"
 
+#include "dependency_graph.h"
+
 #include "../model/common.h"
 
 #include <stdlib.h>
@@ -19,6 +21,13 @@ static void clear_sources(nmf_structure_t *s)
         free(s->sources[i].lines.starts);
     }
     s->source_count = 0;
+}
+
+static void clear_exposed(nmf_structure_t *s)
+{
+    for (size_t i = 0; i < s->exposed_count; i++)
+        free(s->exposed[i].name);
+    s->exposed_count = 0;
 }
 
 nmf_build_site_t nmf_structure_site(nmf_structure_t *s, const nmf_source_t *source,
@@ -83,6 +92,9 @@ void nmf_structure_release(nmf_structure_t *s)
     }
     free(s->roles);
     free(s->wires);
+    nmf_dependency_graph_release(&s->handler_pulses);
+    clear_exposed(s);
+    free(s->exposed);
     clear_sources(s);
     free(s->sources);
     free(s->keys);
@@ -192,11 +204,17 @@ size_t nmf_structure_present(const nmf_structure_t *s)
 void nmf_structure_begin(nmf_structure_t *s)
 {
     clear_sources(s);
+    clear_exposed(s);
     s->wire_count = 0;
+    s->handler_pulses.count = 0;
     s->storage = 0;
+    s->activity_time = false;
     for (size_t i = 0; i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
-        v->present = v->native_rtl = v->synthesized = false;
+        v->present = v->native_rtl = v->synthesized = v->internal_pulse = false;
+        v->pulse_summary = false;
+        v->frame_entry = false;
+        v->wire_internal = v->wire_read = false;
         v->site = (nmf_build_site_t){0};
         v->id = 0;
         v->first_child = v->last_child = v->next_sibling = v->name_next = v->source = -1;
@@ -231,12 +249,15 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->parent = parent;
     v->from = from;
     v->to = to;
+    v->current_delay = v->initial_delay = 0;
     v->order = (*order)++;
     v->present = true;
     v->transition_limit = 0;
     v->id = 0;
     v->prototype = NULL;
     v->priority = 0;
+    v->layout = (nmf_layout_rect_t){0};
+    v->wire_quotient = -1;
     v->type = (nmf_guid_t){0, 0};
     free(v->bytes);
     v->bytes = NULL;
@@ -295,5 +316,96 @@ bool nmf_structure_wire(nmf_structure_t *s, int owner, int from, int to, nmf_bui
     }
     s->wires[s->wire_count++] = (nmf_wire_t){owner, from, to, site};
     s->roles[to].source = from;
+    return true;
+}
+
+typedef struct structure_data_check {
+    const nmf_structure_t *structure;
+    nmf_diagnostic_t *diagnostic;
+    bool propagation;
+} structure_data_check_t;
+
+static nmf_status_t data_cycle(void *user, const size_t *path, size_t count,
+                               const nmf_dependency_edge_t *closing)
+{
+    const structure_data_check_t *check = user;
+    const nmf_structure_t *s = check->structure;
+    nmf_diagnostic_t *d = check->diagnostic;
+    const char *message = check->propagation ? "cyclic parameter output propagation"
+                                             : "cyclic parameter reference";
+    nmf_buffer_t detail = {0};
+    if (d) {
+        for (size_t i = 0; i < count; i++)
+            nmf_printf(&detail, "%s -> ", s->roles[path[i]].key);
+        nmf_printf(&detail, "%s", s->roles[path[0]].key);
+    }
+    const char *description = detail.failed ? NULL : detail.data;
+    nmf_status_t status = nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_STRUCTURE: %s%s%s",
+                                         message, description ? ": " : "",
+                                         description ? description : "");
+    free(detail.data);
+    nmf_structure_locate(s, d, closing->site);
+    return status;
+}
+
+static nmf_status_t check_data_cycles(const nmf_structure_t *s, nmf_diagnostic_t *d,
+                                      bool propagation)
+{
+    nmf_dependency_graph_t graph = {.vertices = s->count};
+    nmf_status_t status = NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < s->wire_count; i++) {
+        const nmf_wire_t *w = &s->wires[i];
+        nmf_role_kind_t from = s->roles[w->from].kind, to = s->roles[w->to].kind;
+        /* A parameter read follows inputs to their sources. A write to an
+         * output can publish again, while a write to a local ends there. */
+        bool follows = propagation ? from == NMF_ROLE_POUT && to == NMF_ROLE_POUT
+                                   : to == NMF_ROLE_PIN || to == NMF_ROLE_TARGET;
+        if (follows && !nmf_dependency_graph_add(&graph, w->from, w->to, w->site))
+            goto done;
+    }
+    if (!propagation) {
+        for (size_t i = 0; i < s->count; i++) {
+            const nmf_role_t *op = &s->roles[i];
+            if (!op->present || op->kind != NMF_ROLE_OPERATION)
+                continue;
+            /* The operation can evaluate its inputs whenever its output is
+             * read. Its result is the last child declared by make_operation. */
+            for (int pin = op->first_child; pin != op->last_child;
+                 pin = s->roles[pin].next_sibling)
+                if (!s->roles[pin].unused &&
+                    !nmf_dependency_graph_add(&graph, pin, op->last_child, op->site))
+                    goto done;
+        }
+    }
+    structure_data_check_t check = {s, d, propagation};
+    status = nmf_dependency_graph_cycles(&graph, data_cycle, &check);
+done:
+    nmf_dependency_graph_release(&graph);
+    return status;
+}
+
+nmf_status_t nmf_structure_check_data_cycles(const nmf_structure_t *s, nmf_diagnostic_t *d)
+{
+    if (!s->wire_count)
+        return NMF_OK;
+    nmf_status_t status = check_data_cycles(s, d, false);
+    return status == NMF_OK ? check_data_cycles(s, d, true) : status;
+}
+
+bool nmf_structure_expose(nmf_structure_t *s, int graph, int parameter, const char *name,
+                          nmf_build_site_t site)
+{
+    if (s->exposed_count == s->exposed_capacity) {
+        size_t capacity = s->exposed_capacity ? s->exposed_capacity * 2 : 8;
+        nmf_exposed_parameter_t *exposed = realloc(s->exposed, capacity * sizeof(*exposed));
+        if (!exposed)
+            return false;
+        s->exposed = exposed;
+        s->exposed_capacity = capacity;
+    }
+    char *alias = strdup(name);
+    if (!alias)
+        return false;
+    s->exposed[s->exposed_count++] = (nmf_exposed_parameter_t){graph, parameter, alias, site};
     return true;
 }

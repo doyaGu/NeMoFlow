@@ -27,12 +27,12 @@ bool nmf_region_choose(const nmf_region_record_t *, size_t count, size_t limit,
 bool nmf_region_bridge_ids(uint32_t *highest, uint32_t consumed, uint32_t out[10]);
 
 typedef struct nmf_role_pool {
-    uint64_t first, extension;
-    size_t stride, extension_stride;
+    uint64_t first;
+    size_t regions, stride;
 } nmf_role_pool_t;
 
 bool nmf_region_role_pool(nmf_role_pool_t *, uint64_t highest, size_t regions, size_t stride,
-                            size_t limit);
+                            size_t records);
 uint32_t nmf_region_role_id(const nmf_role_pool_t *, size_t region, size_t record);
 
 #endif

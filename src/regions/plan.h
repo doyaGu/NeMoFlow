@@ -6,25 +6,36 @@
 #include "nmf/region.h"
 #include "nmf/schedule.h"
 
-typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE, NMF_SCENE_STARTUP } nmf_edit_kind_t;
+typedef enum nmf_edit_kind { NMF_KEEP, NMF_VALUE, NMF_BRIDGE, NMF_OBJECT_FIELD } nmf_edit_kind_t;
 
 static inline bool nmf_plan_uses_retained_chunks(nmf_edit_kind_t kind)
 {
-    return kind == NMF_KEEP || kind == NMF_SCENE_STARTUP;
+    return kind == NMF_KEEP || kind == NMF_OBJECT_FIELD;
 }
 
-typedef struct nmf_scene_startup_edit {
-    uint32_t scene_file_id, member_file_id, old_flags, new_flags;
-    size_t flags_offset; /* DWORD offset in the retained Scene chunk. */
-} nmf_scene_startup_edit_t;
+struct nmf_object_field_edit;
+
+typedef struct nmf_value_edit {
+    uint32_t file_id, owner_file_id;
+    nmf_guid_t type;
+    uint32_t mode;
+    uint8_t before[4], after[4];
+} nmf_value_edit_t;
 
 struct nmf_structure;
 typedef struct nmf_plan {
     struct nmf_structure *structure; /* Borrowed dynamic role manifest. */
     nmf_edit_kind_t kind;
-    uint32_t root_file_id, value_file_id, link_file_id, source_file_id, target_file_id;
-    uint8_t value[4];
-    nmf_scene_startup_edit_t scene_startup;
+    uint32_t root_file_id, link_file_id, source_file_id, target_file_id;
+    int16_t anchor_current_delay, anchor_initial_delay;
+    uint32_t script_file_id; /* The selector's script scope when the edited graph is nested. */
+    uint32_t layout_file_id; /* An enclosing object storing the edited graph's route. */
+    nmf_value_edit_t *values;
+    size_t value_count, value_capacity;
+    uint32_t *value_ids; /* Runtime IDs for the save, independent of bridge limits. */
+    struct nmf_object_field_edit *object_fields;
+    size_t object_field_count;
+    bool scene_lifecycle;
     char *graph_name, *node_name, *graph_in, *graph_out, *node_in, *node_out;
     /* Runtime identities filled in by the edit transaction. */
     uint32_t created[10];
@@ -37,6 +48,21 @@ typedef struct nmf_plan {
     nmf_schedule_report_t schedule;
     nmf_region_report_t region;
 } nmf_plan_t;
+
+static inline bool nmf_plan_has_delayed_anchor(const nmf_plan_t *plan)
+{
+    return plan->anchor_current_delay || plan->anchor_initial_delay;
+}
+
+static inline uint32_t nmf_plan_script_file_id(const nmf_plan_t *plan)
+{
+    return plan->script_file_id ? plan->script_file_id : plan->root_file_id;
+}
+
+static inline uint32_t nmf_plan_layout_file_id(const nmf_plan_t *plan)
+{
+    return plan->layout_file_id ? plan->layout_file_id : plan->root_file_id;
+}
 
 typedef struct nmf_bridge_anchors {
     nmf_bound_anchor_t root, consumed, source, target;
@@ -70,6 +96,8 @@ typedef struct nmf_bridge_edit_port {
  * caller rolls back. Only success replaces the plan's runtime/save records. */
 nmf_status_t nmf_region_apply_bridge(const nmf_bridge_edit_port_t *, nmf_bridge_runtime_t,
                                      nmf_plan_t *, int *host_status);
+int nmf_plan_compare_ids(const void *, const void *);
+int nmf_value_edit_compare(const void *, const void *);
 void nmf_plan_dispose(nmf_plan_t *);
 
 #endif

@@ -33,8 +33,8 @@ bool nmf_region_exterior_mark(nmf_region_exterior_t *exterior, uint32_t file_id,
     uint64_t hash = nmf_hash_u32(file_id);
     selection_t *item = (selection_t *)nmf_set_find(&exterior->selected, hash, &key);
     if (item) {
-        if (record == NMF_EXTERIOR_EXCLUDE)
-            item->record = record;
+        if (item->record != NMF_EXTERIOR_EXCLUDE)
+            item->record = record == NMF_EXTERIOR_EXCLUDE ? record : item->record | record;
         return true;
     }
     item = nmf_arena_alloc(&exterior->arena, sizeof(*item));

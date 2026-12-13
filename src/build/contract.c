@@ -98,9 +98,9 @@ static bool slots_differ(nmf_buffer_t *why, const nmf_catalog_t *c, const char *
 }
 
 /* The first part in which a declared prototype and the host's differ. */
-static bool prototypes_match(const nmf_catalog_t *c, const nmf_prototype_t *a,
-                             const nmf_prototype_t *b, nmf_ast_items_t bound,
-                             nmf_buffer_t *why)
+bool nmf_contract_same_prototype(const nmf_catalog_t *c, const nmf_prototype_t *a,
+                                 const nmf_prototype_t *b, nmf_ast_items_t bound,
+                                 nmf_buffer_t *why)
 {
     if (!nmf_guid_equal(a->guid, b->guid))
         nmf_printf(why, "the host's prototype of this name has guid %08X-%08X", b->guid.d1,
@@ -203,7 +203,7 @@ const nmf_prototype_t *nmf_contract_prototype(nmf_prototypes_t *host, const nmf_
     else if (!theirs)
         nmf_printf(why, "the host has no prototype of guid %08X-%08X", info.guid.d1, info.guid.d2);
     else
-        same = prototypes_match(&host->catalog, mine, theirs, bound, why);
+        same = nmf_contract_same_prototype(&host->catalog, mine, theirs, bound, why);
     nmf_prototypes_release(&declared);
     nmf_build_catalog_destroy(own);
     return same ? theirs : NULL;

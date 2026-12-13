@@ -17,7 +17,9 @@ const char *nmf_schedule_reason_name(nmf_schedule_reason_t s)
     static const char *names[] = {"no_edit",          "finite_nop_entry_v1",  "parameter_effect",
                                   "unknown_block",    "state_or_data_effect", "delay",
                                   "zero_delay_cycle", "analysis_limit",       "invalid_budget",
-                                  "invalid_structure", "scene_lifecycle"};
+                                  "invalid_structure", "scene_lifecycle", "finite_counter", "finite_delay",
+                                  "finite_pulse", "finite_hold", "timed_bound", "timing_dependent",
+                                  "nested_context"};
     return (unsigned)s < sizeof(names) / sizeof(*names) ? names[s] : "invalid_structure";
 }
 
@@ -278,7 +280,7 @@ nmf_status_t nmf_region_schedule_plan(nmf_edit_kind_t kind, const nmf_bridge_sch
     }
     if (kind == NMF_VALUE)
         return NMF_OK;
-    if (kind == NMF_SCENE_STARTUP) {
+    if (kind == NMF_OBJECT_FIELD) {
         result->reason = NMF_SCHEDULE_SCENE_LIFECYCLE;
         return NMF_OK;
     }
@@ -329,7 +331,7 @@ bool nmf_region_schedule_native_budget(const nmf_structure_t *structure,
         /* A shared transition chain may execute again before dispatch ends. */
         dequeues *= 1 + graph->transition_limit;
         if (!budget->budget_known || dequeues > budget->allowed_dequeues) {
-            *violation = (nmf_native_budget_violation_t){graph->name, dequeues};
+            *violation = (nmf_native_budget_violation_t){graph->name, dequeues, g};
             return false;
         }
         budget->private_budget_proven = true;

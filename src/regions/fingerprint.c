@@ -11,7 +11,6 @@ static void init_report(nmf_plan_t *plan)
         .consumed_link_file_id = plan->link_file_id,
         .source_io_file_id = plan->source_file_id,
         .target_io_file_id = plan->target_file_id,
-        .parameter_file_id = plan->value_file_id,
     };
 }
 
@@ -37,21 +36,31 @@ void nmf_region_keep_fingerprint(nmf_plan_t *plan)
     memcpy(plan->region.after_sha256, plan->region.before_sha256, sizeof(plan->region.after_sha256));
 }
 
-nmf_status_t nmf_region_value_fingerprint(const nmf_value_fingerprint_snapshot_t *snapshot,
-                                        nmf_plan_t *plan)
+nmf_status_t nmf_region_value_fingerprint(nmf_plan_t *plan)
 {
+    if (!plan->value_count || !plan->values)
+        return NMF_INVALID_ARGUMENT;
     init_report(plan);
-    plan->region.owner_file_id = snapshot->owner_file_id;
+    plan->region.owner_file_id = plan->values[0].owner_file_id;
+    if (plan->value_count == 1)
+        plan->region.parameter_file_id = plan->values[0].file_id;
 
+    /* Concatenate fixed-width records in file ID order. A single edit
+     * retains the original fingerprint format. */
     nmf_buffer_t before = {0}, after = {0};
-    word(&before, snapshot->file_id);
-    word(&before, snapshot->type.d1);
-    word(&before, snapshot->type.d2);
-    word(&before, snapshot->mode);
-    nmf_append(&after, before.data, before.size);
-    nmf_append(&before, snapshot->bytes, sizeof(snapshot->bytes));
-    nmf_append(&after, plan->value, sizeof(plan->value));
-
+    for (size_t i = 0; i < plan->value_count; ++i) {
+        const nmf_value_edit_t *v = &plan->values[i];
+        if (plan->region.owner_file_id != v->owner_file_id)
+            plan->region.owner_file_id = 0;
+        nmf_buffer_t *buffers[] = {&before, &after};
+        for (size_t side = 0; side < 2; ++side) {
+            word(buffers[side], v->file_id);
+            word(buffers[side], v->type.d1);
+            word(buffers[side], v->type.d2);
+            word(buffers[side], v->mode);
+            nmf_append(buffers[side], side ? v->after : v->before, sizeof(v->before));
+        }
+    }
     const nmf_status_t status = before.failed || after.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
     if (status == NMF_OK) {
         nmf_sha256(before.data, before.size, plan->region.before_sha256);
@@ -101,6 +110,8 @@ nmf_status_t nmf_region_bridge_fingerprint(const nmf_bridge_fingerprint_snapshot
         }
     }
 
+    if (plan->layout_file_id)
+        word(&bytes, plan->layout_file_id);
     const size_t before_size = bytes.size;
     text_field(&bytes, "bridge.roles.v1");
     text_field(&bytes, plan->graph_name);

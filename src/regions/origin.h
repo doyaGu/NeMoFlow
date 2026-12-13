@@ -10,6 +10,7 @@ typedef struct nmf_origin_edit {
     uint32_t root_file_id, consumed_file_id;
     nmf_object_t child, incoming, outgoing;
     size_t added_objects;
+    bool incoming_in_original_slot;
 } nmf_origin_edit_t;
 
 /* The active edits are borrowed in ledger order. */

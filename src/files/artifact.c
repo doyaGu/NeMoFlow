@@ -69,6 +69,8 @@ static nmf_status_t conflict(nmf_diagnostic_t *d, const char *detail)
 /* A mixed ledger may retain a native graph without rebuilding it. */
 #define NATIVE_SCALAR_RULES SOURCE_RULES ";int32-comparison-v1;checked-int32-v1"
 #define TIMER_RULES NATIVE_SCALAR_RULES ";timer-phase-frame-gate-v1;declared-timer-v1"
+#define ARRAY_RULES ";dataarray-saved-id;exact-unique-int-column-and-ordinal;array-conflicts-v1"
+#define CALL_RULES ";isolated-call;named-snapshots-in-source-order;done-on-success;call-conflicts-v1"
 
 void nmf_file_rules_hash_v5(char out[65])
 {
@@ -158,7 +160,51 @@ void nmf_file_profile_hash(char out[65])
 
 void nmf_file_protocol_hashes(unsigned protocol, char rules[65], char profile[65])
 {
-    if (protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER) {
+    if (protocol == NMF_NATIVE_DELTA_LEDGER) {
+        static const char delta_rules[] = "regions.v49/native-sync.activity-time.v2"
+            ";frame-delta-2^-29ms;duration-2^-28ms"
+            ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
+            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
+            CALL_RULES ARRAY_RULES TIMER_RULES;
+        static const char delta_contract[] = "regions.v49/posix-durable+native-exterior"
+            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
+            "+libnmo-sync-call-v1+libnmo-entity-v1+libnmo-wall-v1+activity-time-v2";
+        nmf_sha256(delta_rules, sizeof(delta_rules) - 1, rules);
+        nmf_sha256(delta_contract, sizeof(delta_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_WALL_LEDGER) {
+        static const char wall_rules[] = "regions.v48/native-sync.wall.v1"
+            ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
+            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
+            CALL_RULES ARRAY_RULES TIMER_RULES;
+        static const char wall_contract[] = "regions.v48/posix-durable+native-exterior"
+            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
+            "+libnmo-sync-call-v1+libnmo-entity-v1+libnmo-wall-v1";
+        nmf_sha256(wall_rules, sizeof(wall_rules) - 1, rules);
+        nmf_sha256(wall_contract, sizeof(wall_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_ENTITY_LEDGER) {
+        static const char entity_rules[] = "regions.v47/native-sync.entities.v1"
+            ";saved-entity-weak-handle;world-transform;vec3-native-copy"
+            CALL_RULES ARRAY_RULES TIMER_RULES;
+        static const char entity_contract[] = "regions.v47/posix-durable+native-exterior"
+            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1"
+            "+libnmo-sync-call-v1+libnmo-entity-v1";
+        nmf_sha256(entity_rules, sizeof(entity_rules) - 1, rules);
+        nmf_sha256(entity_contract, sizeof(entity_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_CALL_LEDGER) {
+        static const char call_rules[] = "regions.v46/native-sync.calls.v1"
+            CALL_RULES ARRAY_RULES TIMER_RULES;
+        static const char call_contract[] = "regions.v46/posix-durable+native-exterior"
+            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1+libnmo-sync-call-v1";
+        nmf_sha256(call_rules, sizeof(call_rules) - 1, rules);
+        nmf_sha256(call_contract, sizeof(call_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_ARRAY_LEDGER) {
+        static const char array_rules[] = "regions.v45/native-sync.array-cells.v1"
+            ARRAY_RULES TIMER_RULES;
+        static const char array_contract[] = "regions.v45/posix-durable+native-exterior"
+            "+frozen-events-v1+dispatch-order-v1+timer-slots-v1+libnmo-array-cells-v1";
+        nmf_sha256(array_rules, sizeof(array_rules) - 1, rules);
+        nmf_sha256(array_contract, sizeof(array_contract) - 1, profile);
+    } else if (protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER) {
         static const char rules_text[] = "regions.v44/native-sync.timer-slots.v1" TIMER_RULES;
         static const char contract[] =
             "regions.v44/posix-durable+native-exterior+frozen-events-v1+dispatch-order-v1+timer-slots-v1";
@@ -533,7 +579,7 @@ nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool chec
     const char *generation = str(m, "generation");
     char rules[65], profile[65];
     unsigned protocol = 0;
-    for (unsigned i = 1; i <= NMF_NATIVE_TIMER_SLOTS_LEDGER; ++i) {
+    for (unsigned i = 1; i <= NMF_NATIVE_DELTA_LEDGER; ++i) {
         if (!nmf_region_kind(i))
             continue;
         nmf_file_protocol_hashes(i, rules, profile);

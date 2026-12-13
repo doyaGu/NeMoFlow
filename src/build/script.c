@@ -26,7 +26,11 @@ static const void *find_native(void *user, const char *name)
 }
 static const void *find_declared(void *user, nmf_guid_t guid, const char *name)
 {
-    return nmf_contract_find(&((asking_t *)user)->prototypes, guid, name);
+    nmf_prototypes_t *p = &((asking_t *)user)->prototypes;
+    if (name)
+        return nmf_contract_find(p, guid, name);
+    const nmf_prototype_t *prototype = nmf_prototypes_lookup(p, guid);
+    return prototype && nmf_guid_equal(prototype->guid, guid) ? prototype : NULL;
 }
 
 static const void *declared_native(void *user, const nmf_block_t *block, nmf_ast_items_t bound,
@@ -139,7 +143,8 @@ nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t 
                        .realization = realization,
                        .agreed = {.same = nmf_set_same_pointer}};
     nmf_prototypes_init(&asking.prototypes, host, NULL);
-    const nmf_frontend_catalog_t catalog = {.user = &asking,
+    const nmf_frontend_catalog_t catalog = {.native_catalog = host,
+                                            .user = &asking,
                                             .find = find_native,
                                             .find_declared = find_declared,
                                             .declared = declared_native,
@@ -175,20 +180,21 @@ nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *so
     return nmf_build_expand_ex(host, sources, NMF_REALIZE_INLINE, out, d);
 }
 
-nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
+nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, bool multiple, nmf_diagnostic_t *d)
 {
     size_t scripts = 0;
     for (size_t i = 0; i < ast->root_count; i++) {
         const nmf_ast_root_t *root = ast->roots[i];
         /* Declarations bind nothing of a document. */
-        if (root->kind == NMF_ROOT_CONST || root->kind == NMF_ROOT_IMPORT ||
+        if (root->kind == NMF_ROOT_CONST || root->kind == NMF_ROOT_IMPORT || root->kind == NMF_ROOT_CLASS ||
             root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE ||
             root->kind == NMF_ROOT_OPERATION || root->kind == NMF_ROOT_OPERATION_DEFINITION)
             continue;
         const char *reason = NULL;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             reason = "--new requires a script without base bindings";
-        else if (root->as.script.owner->as.unsigned_integer || root->attribute_count)
+        else if (root->as.script.owner->as.unsigned_integer || root->as.script.owner_symbol.text.size ||
+                 (root->attribute_count && (root->attribute_count != 1 || !nmf_ast_attribute(root, "slot_gaps"))))
             reason = "use an unannotated script on none";
         if (reason) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: %s", reason);
@@ -197,7 +203,9 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, nmf_diagnostic_t *d)
         }
         ++scripts;
     }
-    if (scripts != 1)
+    if (multiple && !scripts)
+        return nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: expected at least one script");
+    if (!multiple && scripts != 1)
         return nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: expected exactly one script");
     return NMF_OK;
 }
@@ -207,8 +215,8 @@ nmf_status_t nmf_structure_seed_messages(nmf_structure_t *s, const nmf_builder_t
 {
     for (size_t i = 0; i < s->count; ++i) {
         nmf_role_t *role = &s->roles[i];
-        if (role->kind != NMF_ROLE_LOCAL || role->parent < 0 || !role->symbol ||
-            !s->roles[role->parent].native_rtl || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
+        if (!role->present || role->kind != NMF_ROLE_LOCAL || !role->symbol ||
+            !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
             continue;
         if (!b->message) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot add message types");
@@ -231,9 +239,30 @@ nmf_status_t nmf_structure_make_script(nmf_structure_t *s, const nmf_ast_root_t 
                                        nmf_emitted_t *made, nmf_diagnostic_t *d)
 {
     *made = (nmf_emitted_t){0};
-    nmf_status_t status = nmf_structure_declare_script(s, script, d);
-    if (status == NMF_OK && s->protocol >= NMF_NATIVE_RECEPTION_LEDGER)
-        status = nmf_structure_seed_messages(s, b, made, d);
+    nmf_status_t status = nmf_structure_declare_script(s, script, objects, d);
+    return status == NMF_OK ? nmf_structure_finish_script(s,b,objects,made,d) : status;
+}
+
+nmf_status_t nmf_structure_finish_script(nmf_structure_t *s, const nmf_builder_t *b,
+                                         const nmf_objects_t *objects, nmf_emitted_t *made,
+                                         nmf_diagnostic_t *d)
+{
+    nmf_status_t status = NMF_OK;
+    if (b->iteration_budget) {
+        int32_t budget;
+        made->host_status = b->iteration_budget(b->user, &budget);
+        if (made->host_status) {
+            status = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot read the iteration budget");
+            nmf_structure_locate(s, d, s->roles[s->root].site);
+        } else {
+            status = nmf_structure_check_control_budget(s, objects, budget, d);
+        }
+    }
+    if (status == NMF_OK) {
+        status = nmf_structure_check_builder(s, b, d);
+        if (status == NMF_OK)
+            status = nmf_structure_seed_messages(s, b, made, d);
+    }
     if (status == NMF_OK)
         status = nmf_structure_emit(s, b, objects, 0, made, d);
     return status;
@@ -291,7 +320,7 @@ nmf_status_t nmf_build_script_ex(const nmf_source_t *sources, size_t count,
     nmf_structure_init(&s, &catalog, libraries);
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &loaded, d);
     if (status == NMF_OK)
-        status = nmf_build_check_new(loaded.units[0].tree, d);
+        status = nmf_build_check_new(loaded.units[0].tree, false, d);
     if (status == NMF_OK)
         status = nmf_build_expand_ex(&catalog, &loaded, opt.realization, &elaborated, d);
     if (status == NMF_OK && !elaborated->root_count)

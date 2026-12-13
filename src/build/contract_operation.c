@@ -123,3 +123,47 @@ bool nmf_contract_operation(const nmf_catalog_t *host, const nmf_extern_operatio
     free(theirs);
     return same;
 }
+
+/* As in nmf_extern_operation_finds, a registered tuple may take a base
+ * type in each position and may take the inputs in the opposite order. */
+static bool accepts_type(const nmf_catalog_t *host, nmf_guid_t actual, nmf_guid_t registered)
+{
+    /* Follow the registered bases without imposing a second inheritance
+     * depth limit. A slow cursor detects a cyclic host type hierarchy. */
+    nmf_guid_t slow = actual;
+    bool advance = false;
+    while (!nmf_guid_equal(actual, registered)) {
+        nmf_type_info_t info;
+        if (!host->type_info || !host->type_info(host->user, actual, &info) ||
+            (!info.derived_from.d1 && !info.derived_from.d2))
+            return false;
+        actual = info.derived_from;
+        if (advance) {
+            if (!host->type_info(host->user, slow, &info))
+                return false;
+            slow = info.derived_from;
+        }
+        advance = !advance;
+        if (nmf_guid_equal(actual, slow))
+            return false;
+    }
+    return true;
+}
+
+bool nmf_contract_operation_resolves(const nmf_catalog_t *host, nmf_guid_t guid,
+                                     const nmf_operation_function_t *f)
+{
+    size_t count = 0;
+    if (!nmf_catalog_operation(host, guid, &count))
+        return false;
+    for (size_t i = 0; i < count; i++) {
+        nmf_operation_function_t r;
+        if (!nmf_catalog_operation_function(host, guid, i, &r) ||
+            !accepts_type(host, f->result, r.result))
+            continue;
+        if ((accepts_type(host, f->input1, r.input1) && accepts_type(host, f->input2, r.input2)) ||
+            (accepts_type(host, f->input2, r.input1) && accepts_type(host, f->input1, r.input2)))
+            return true;
+    }
+    return false;
+}
