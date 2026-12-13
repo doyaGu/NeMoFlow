@@ -3,13 +3,23 @@
  * parameters read written out. */
 #include "view.h"
 #include "src/decompile/view.h"
+#include "src/language/ast.h"
 #include "src/model/arena.h"
+#include "behavior/nmo_behavior_view.h"
 #include "behavior/nmo_script_model.h"
+#include "core/nmo_arena.h"
+#include "object/builtin/nmo_attributemanager_schemas.h"
+#include "type/nmo_param_guids.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { OPERATION_DEPTH = 8 };
+
+/* The library whose enums and flags name integer values. */
+static const char types_library[] = "types";
 
 typedef struct maker {
     nmo_document_t *document;
@@ -23,6 +33,10 @@ typedef struct maker {
     size_t count;
     nmf_arena_t arena;
     bool failed;
+    nmf_ast_t *types; /* The types library, when it reads; NULL otherwise. */
+    nmo_arena_t *attribute_arena;
+    nmo_attributemanager_state_t attributes; /* Loaded on first use. */
+    bool attributes_read;
 } maker_t;
 
 static const char *named(const char *name)
@@ -30,9 +44,65 @@ static const char *named(const char *name)
     return name && *name ? name : "(unnamed)";
 }
 
+/* Whether `text` is UTF-8 throughout. */
+static bool utf8(const unsigned char *text)
+{
+    while (*text) {
+        unsigned char c = *text;
+        size_t more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 && c >= 0xc2 ? 1 : (c & 0xf0) == 0xe0 ? 2
+                      : (c & 0xf8) == 0xf0 && c <= 0xf4 ? 3 : SIZE_MAX;
+        if (more == SIZE_MAX)
+            return false;
+        ++text;
+        for (size_t i = 0; i < more; ++i, ++text)
+            if ((*text & 0xc0) != 0x80)
+                return false;
+    }
+    return true;
+}
+
+/* Windows-1252, which Virtools files keep their text in, for 0x80 to 0x9f;
+ * 0 for the bytes it leaves undefined. */
+static const unsigned short cp1252_high[32] = {
+    0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
+    0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178};
+
+static void append_code_point(nmf_buffer_t *b, unsigned c)
+{
+    unsigned char bytes[3];
+    size_t n = 0;
+    if (c < 0x80)
+        bytes[n++] = (unsigned char)c;
+    else if (c < 0x800) {
+        bytes[n++] = (unsigned char)(0xc0 | c >> 6);
+        bytes[n++] = (unsigned char)(0x80 | (c & 0x3f));
+    } else {
+        bytes[n++] = (unsigned char)(0xe0 | c >> 12);
+        bytes[n++] = (unsigned char)(0x80 | (c >> 6 & 0x3f));
+        bytes[n++] = (unsigned char)(0x80 | (c & 0x3f));
+    }
+    nmf_append(b, bytes, n);
+}
+
+/* Text kept for the view, UTF-8: text that is not UTF-8 is read as
+ * Windows-1252. */
 static const char *keep(maker_t *m, const char *text)
 {
-    nmf_text_t t = nmf_arena_text(&m->arena, text ? text : "", text ? strlen(text) : 0);
+    if (!text)
+        text = "";
+    if (!utf8((const unsigned char *)text)) {
+        nmf_buffer_t b = {0};
+        for (const unsigned char *c = (const unsigned char *)text; *c; ++c) {
+            unsigned code = *c >= 0x80 && *c < 0xa0 ? cp1252_high[*c - 0x80] : *c;
+            append_code_point(&b, code ? code : 0xfffd);
+        }
+        nmf_append(&b, "", 0);
+        nmf_text_t t = b.failed ? (nmf_text_t){0} : nmf_arena_text(&m->arena, b.data, b.size);
+        free(b.data);
+        m->failed |= !t.data;
+        return t.data;
+    }
+    nmf_text_t t = nmf_arena_text(&m->arena, text, strlen(text));
     m->failed |= !t.data;
     return t.data;
 }
@@ -116,8 +186,150 @@ static const char *node_name(const maker_t *m, nmo_object_id_t id)
     return index == NMF_VIEW_NONE ? "?" : m->nodes[index].name;
 }
 
-/* A value saved in a parameter, as a reader writes it. */
-static void literal(maker_t *m, nmo_object_id_t param, nmf_buffer_t *b)
+/* `text` in double quotes, with quotes, backslashes and control
+ * characters escaped. */
+static void quoted(nmf_buffer_t *b, const char *text)
+{
+    nmf_append(b, "\"", 1);
+    for (const unsigned char *c = (const unsigned char *)(text ? text : ""); *c; ++c) {
+        if (*c == '"' || *c == '\\')
+            nmf_printf(b, "\\%c", *c);
+        else if (*c == '\n')
+            nmf_append(b, "\\n", 2);
+        else if (*c == '\t')
+            nmf_append(b, "\\t", 2);
+        else if (*c < 0x20 || *c == 0x7f)
+            nmf_printf(b, "\\x%02x", *c);
+        else
+            nmf_append(b, c, 1);
+    }
+    nmf_append(b, "\"", 1);
+}
+
+/* Whether `root` carries `@[guid: guid"..."]` naming `guid`. */
+static bool declares_guid(const nmf_ast_root_t *root, nmo_guid_t guid)
+{
+    char text[] = "xxxxxxxx-xxxxxxxx";
+    snprintf(text, sizeof(text), "%08" PRIx32 "-%08" PRIx32, guid.d1, guid.d2);
+    for (size_t i = 0; i < root->attribute_count; ++i) {
+        const nmf_ast_attribute_t *a = &root->attributes[i];
+        if (a->name.text.size == 4 && !memcmp(a->name.text.data, "guid", 4) && a->value &&
+            a->value->kind == NMF_VALUE_GUID && a->value->as.text.size == sizeof(text) - 1 &&
+            !memcmp(a->value->as.text.data, text, sizeof(text) - 1))
+            return true;
+    }
+    return false;
+}
+
+/* The enum or flags type of parameter type `guid` the types library declares. */
+static const nmf_ast_root_t *library_type(const maker_t *m, nmo_guid_t guid)
+{
+    if (!m->types)
+        return NULL;
+    for (size_t i = 0; i < m->types->root_count; ++i) {
+        const nmf_ast_root_t *root = m->types->roots[i];
+        if (root->kind == NMF_ROOT_TYPE &&
+            (root->as.type.body == NMF_TYPE_BODY_ENUM || root->as.type.body == NMF_TYPE_BODY_FLAGS) &&
+            declares_guid(root, guid))
+            return root;
+    }
+    return NULL;
+}
+
+static bool member_value(const nmf_ast_member_t *member, int64_t *out)
+{
+    const nmf_ast_value_t *v = member->value;
+    if (v && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT64_MAX)
+        return *out = (int64_t)v->as.unsigned_integer, true;
+    if (v && v->kind == NMF_VALUE_SIGNED)
+        return *out = v->as.signed_integer, true;
+    return false;
+}
+
+/* `value` by the names of `type`'s members: one for an enum, the bits set
+ * for flags. False when the names do not cover it. */
+static bool member_names(nmf_buffer_t *b, const nmf_ast_root_t *type, int64_t value)
+{
+    const nmf_ast_member_t *members = type->as.type.members;
+    size_t count = type->as.type.member_count;
+    int64_t v = 0;
+    if (type->as.type.body == NMF_TYPE_BODY_ENUM || value == 0) {
+        for (size_t i = 0; i < count; ++i)
+            if (member_value(&members[i], &v) && v == value) {
+                nmf_append(b, members[i].name.text.data, members[i].name.text.size);
+                return true;
+            }
+        return false;
+    }
+    uint64_t left = (uint64_t)value;
+    for (size_t i = 0; i < count; ++i)
+        if (member_value(&members[i], &v) && v > 0 && ((uint64_t)v & (uint64_t)value) == (uint64_t)v)
+            left &= ~(uint64_t)v;
+    if (left)
+        return false;
+    bool first = true;
+    for (size_t i = 0; i < count; ++i)
+        if (member_value(&members[i], &v) && v > 0 && ((uint64_t)v & (uint64_t)value) == (uint64_t)v) {
+            if (!first)
+                nmf_append(b, " | ", 3);
+            first = false;
+            nmf_append(b, members[i].name.text.data, members[i].name.text.size);
+        }
+    return true;
+}
+
+/* The name of attribute type `index`; NULL when the file names none. */
+static const char *attribute_name(maker_t *m, int64_t index)
+{
+    if (!m->attributes_read) {
+        m->attributes_read = true;
+        m->attribute_arena = nmo_arena_create(NULL, 0);
+        if (m->attribute_arena &&
+            nmo_document_attribute_types(m->document, m->attribute_arena, &m->attributes) != NMO_OK)
+            m->attributes = (nmo_attributemanager_state_t){0};
+    }
+    if (index < 0 || (uint64_t)index >= m->attributes.attribute_count)
+        return NULL;
+    const nmo_attribute_descriptor_t *a = &m->attributes.attributes[index];
+    return a->name && *a->name ? a->name : NULL;
+}
+
+/* An integer by what the type of `typed` says it is. False to leave it to
+ * libnmo. */
+static bool integer(maker_t *m, const nmo_script_param_t *typed, int64_t value, nmf_buffer_t *b)
+{
+    if (!typed)
+        return false;
+    if (nmo_guid_equals(typed->type_guid, CKPGUID_ATTRIBUTE)) {
+        const char *name = attribute_name(m, value);
+        if (!name)
+            return false;
+        nmf_append(b, "attribute ", 10);
+        quoted(b, keep(m, name));
+        return true;
+    }
+    if (nmo_guid_equals(typed->type_guid, CKPGUID_KEY)) {
+        const char *name = value > 0 && value <= UINT32_MAX ? nmo_behavior_keyboard_key_name((uint32_t)value) : NULL;
+        if (value == 0)
+            nmf_append(b, "none", 4);
+        else if (name) {
+            nmf_append(b, "key ", 4);
+            quoted(b, name);
+        } else
+            return false;
+        return true;
+    }
+    const nmf_ast_root_t *declared = library_type(m, typed->type_guid);
+    size_t mark = b->size;
+    if (declared && member_names(b, declared, value))
+        return true;
+    b->size = mark;
+    return false;
+}
+
+/* A value saved in parameter `param`, read by `reader` (NULL: by itself),
+ * as a reader writes it. */
+static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t *reader, nmf_buffer_t *b)
 {
     nmo_script_datum_t datum = {0};
     char *text = NULL;
@@ -126,24 +338,35 @@ static void literal(maker_t *m, nmo_object_id_t param, nmf_buffer_t *b)
         nmf_printf(b, "none");
         return;
     }
+    const nmo_script_param_t *own = nmo_script_model_find_param(m->model, param);
+    const char *own_type = own ? own->type_name : NULL;
     char *path = NULL;
     switch (datum.kind) {
     case NMO_SCRIPT_DATUM_STRING:
-        nmf_printf(b, "\"%s\"", datum.text ? datum.text : "");
+        quoted(b, keep(m, datum.text));
         break;
     case NMO_SCRIPT_DATUM_MESSAGE:
-        nmf_printf(b, "message \"%s\"", datum.text ? datum.text : "");
+        nmf_printf(b, "message ");
+        quoted(b, keep(m, datum.text));
         break;
     case NMO_SCRIPT_DATUM_OBJECT:
         path = datum.object_id ? nmo_script_model_path(m->model, m->document, datum.object_id) : NULL;
-        nmf_printf(b, "%s", datum.object_id ? (path ? path : "object") : "none");
+        nmf_printf(b, "%s", datum.object_id ? (path ? keep(m, path) : "object") : "none");
         break;
+    case NMO_SCRIPT_DATUM_INTEGER:
+        if (integer(m, reader, datum.integer, b) || integer(m, own, datum.integer, b))
+            break;
+        /* fall through */
     default: {
         char *value = NULL;
-        if (nmo_script_model_param_value_dup(m->model, param, &value) == NMO_OK && value)
-            nmf_printf(b, "%s", value);
-        else
+        if (nmo_script_model_param_value_dup(m->model, param, &value) != NMO_OK || !value)
             nmf_printf(b, "?");
+        else if (!strncmp(value, "<subchunk", 9) || !strcmp(value, "(no value)") || !strcmp(value, "(empty buffer)"))
+            nmf_printf(b, "[%s]", own_type && *own_type ? own_type : "saved data");
+        else if (!strcmp(value, "(none)") || !strcmp(value, "(null)"))
+            nmf_printf(b, "none");
+        else
+            nmf_printf(b, "%s", keep(m, value));
         free(value);
     }
     }
@@ -188,7 +411,7 @@ static void read_into(maker_t *m, const nmo_script_param_t *param, unsigned dept
     if (kind == NMO_SCRIPT_VALUE_NONE)
         nmf_printf(b, "_");
     else if (kind == NMO_SCRIPT_VALUE_SAVED)
-        literal(m, holder, b);
+        literal(m, holder, param, b);
     else if (h && h->role == NMO_SCRIPT_PARAM_OUTPUT)
         nmf_printf(b, "%s.%s", node_name(m, h->owner_id), named(h->name));
     else if (h && h->role == NMO_SCRIPT_PARAM_OPERATION_OUTPUT)
@@ -300,8 +523,21 @@ static nmf_view_link_t *links_of(maker_t *m, size_t *count)
     return out;
 }
 
-nmo_status_t nmf_libnmo_view(nmo_document_t *document, const char *title, char **out, size_t *size,
-                             nmf_report_t *report)
+/* The types library, parsed from a copy that lives as long as the view's
+ * text; none when it does not read or parse. */
+static void read_types(maker_t *m, const nmf_libraries_t *libraries)
+{
+    const char *text = NULL;
+    size_t size = 0;
+    if (!libraries || !libraries->read || libraries->read(libraries->user, types_library, &text, &size) != NMF_OK)
+        return;
+    nmf_text_t copy = nmf_arena_text(&m->arena, text, size);
+    if (!copy.data || nmf_source_parse((nmf_source_t){types_library, copy.data, copy.size}, &m->types, NULL) != NMO_OK)
+        m->types = NULL;
+}
+
+nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *libraries, const char *title,
+                             char **out, size_t *size, nmf_report_t *report)
 {
     *out = NULL;
     *size = 0;
@@ -310,6 +546,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const char *title, char *
     if (status != NMO_OK)
         return nmf_error(report, status, "E_FLOW_STRUCTURE: cannot read the behavior graphs (status %d)", status);
     maker_t m = {.document = document, .model = model};
+    read_types(&m, libraries);
     m.model_nodes = nmo_script_model_nodes(model, &m.model_count);
     size_t child_count = 0, root_count = 0, io_count = 0, param_count = 0;
     m.children = nmo_script_model_children(model, &child_count);
@@ -347,6 +584,9 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const char *title, char *
     free(m.view_of);
     free(m.model_of);
     free(m.nodes);
+    nmf_ast_destroy(m.types);
+    if (m.attribute_arena)
+        nmo_arena_destroy(m.attribute_arena);
     nmf_arena_release(&m.arena);
     nmo_script_model_destroy(model);
     if (status != NMO_OK)

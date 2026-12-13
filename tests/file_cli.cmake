@@ -65,6 +65,41 @@ run_cli(decompile "${graph}" --view)
 if(NOT cli_output STREQUAL view_text)
     message(FATAL_ERROR "decompile --view printed other text than it wrote")
 endif()
+# Values read as a reader writes them: enums by the names the types library
+# gives, keys by name, strings escaped.
+file(WRITE "${SCRATCH}/values.nmf" [=[
+import Logics as L;
+import Controllers as C;
+import types as T;
+script Values on none {
+    in Start; out Same; out Other;
+    local op: T."Comparison Operator" = 2;
+    local key: T."Keyboard Key" = bytes"01000000";
+    local note: str = "say \"hi\"\\";
+    node wait: C."Key Waiter";
+    node compare: L.Test;
+    node scan: L."Scan String";
+    link Start -> wait.in[0];
+    link key -> wait.pin[0];
+    link wait.out[0] -> compare.in[0];
+    link op -> compare.pin[0];
+    link compare.out[0] -> scan.in[0];
+    link note -> scan.pin["Text"];
+    link compare.out[0] -> Same;
+    link compare.out[1] -> Other;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
+run_cli(decompile "${SCRATCH}/values.nms" --view)
+foreach(expected
+        "\n    wait: Key Waiter\\(Key: key \"Esc\"\\)\n"
+        "\n    compare: Test\\(Test: Not Equal, A: 0, B: 0\\)\n"
+        "scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
+    if(NOT cli_output MATCHES "${expected}")
+        message(FATAL_ERROR "The values view lacks ${expected}:\n${cli_output}")
+    endif()
+endforeach()
+
 foreach(misuse "decompile;--view;--lift" "decompile;--view;--import;Logics" "decompile;--view;--no-import"
         "decompile;--view;--objects" "decompile;--view;--records" "decompile;--view;--inline-raw"
         "check;--view")
