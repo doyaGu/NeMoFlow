@@ -1,6 +1,7 @@
 #include "engine_harness.h"
 
 #include "../src/behavior/interpret.h"
+#include "../src/behavior/runtime.h"
 #include "../src/synthesis/native.h"
 #include "behaviors.h"
 #include "script.h"
@@ -8,6 +9,301 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+bool nmf_test_wall_read(void *user, uint64_t *out)
+{
+    nmf_test_wall_clock_t *clock = user;
+    clock->reads++;
+    *out = clock->ns;
+    return clock->available;
+}
+
+void nmf_test_wall_set(nmf_test_wall_clock_t *clock, const char *value)
+{
+    clock->available = strcmp(value, "unavailable") != 0;
+    clock->ns = clock->available ? strtoull(value, NULL, 10) : 0;
+}
+
+const char nmf_test_wire_short_circuit_source[] =
+    "script WireShortCircuit on none {\n"
+    "    in Run;\n"
+    "    local AndArgument: bool;\n"
+    "    local OrArgument: bool;\n"
+    "    local SkippedArgument: bool;\n"
+    "    local IntArgument: int = 0;\n"
+    "    pin AndInput: bool;\n"
+    "    pin OrInput: bool;\n"
+    "    pin MixedInput: bool;\n"
+    "    pin NestedAndInput: bool;\n"
+    "    pin RepeatedInput: bool;\n"
+    "    pin NumberInput: int;\n"
+    "    pin RemainderInput: int;\n"
+    "    pin AndAlias: bool;\n"
+    "    pin AndShared: bool;\n"
+    "    pin OrAlias: bool;\n"
+    "    pout AndResult: bool;\n"
+    "    pout OrResult: bool;\n"
+    "    pout MixedResult: bool;\n"
+    "    pout NestedAndResult: bool;\n"
+    "    pout NumberResult: int;\n"
+    "    pout RemainderResult: int;\n"
+    "    pout RepeatedResult: bool;\n"
+    "    pout LeftArgument: bool;\n"
+    "    pout AndAfterFlip: bool;\n"
+    "    pout OrAfterFlip: bool;\n"
+    "    wire Gate: bool = !LeftArgument;\n"
+    "    wire AndOperand: bool = !AndArgument;\n"
+    "    wire OrOperand: bool = !OrArgument;\n"
+    "    wire SkippedOperand: bool = !SkippedArgument;\n"
+    "    wire Conjunction: bool = (true && Gate) && (AndShared || (false && SkippedOperand));\n"
+    "    wire Disjunction: bool = (false || Gate) || (OrAlias && (true || SkippedOperand));\n"
+    "    wire Mixed: bool = Gate || AndOperand && OrOperand;\n"
+    "    wire NestedAnd: bool = Gate && (AndOperand || OrOperand);\n"
+    "    wire Repeated: bool = (Gate && Gate) || OrAlias;\n"
+    "    wire Half: int = IntArgument / -2;\n"
+    "    wire Bias: int = Half + 1;\n"
+    "    wire Offset: int = Bias - 2;\n"
+    "    wire Flipped: int = -Offset;\n"
+    "    wire Product: int = Flipped * -2;\n"
+    "    wire Remainder: int = Product % -3;\n"
+    "    link AndOperand -> AndAlias;\n"
+    "    link AndAlias -> AndShared;\n"
+    "    link OrOperand -> OrAlias;\n"
+    "    link Conjunction -> AndInput;\n"
+    "    link Disjunction -> OrInput;\n"
+    "    link Mixed -> MixedInput;\n"
+    "    link NestedAnd -> NestedAndInput;\n"
+    "    link Repeated -> RepeatedInput;\n"
+    "    link Product -> NumberInput;\n"
+    "    link Remainder -> RemainderInput;\n"
+    "    on evaluate(Run) {\n"
+    "        AndResult = AndInput;\n"
+    "        OrResult = OrInput;\n"
+    "        MixedResult = MixedInput;\n"
+    "        NestedAndResult = NestedAndInput;\n"
+    "        RepeatedResult = RepeatedInput;\n"
+    "        NumberResult = NumberInput;\n"
+    "        RemainderResult = RemainderInput;\n"
+    "        if LeftArgument { LeftArgument = false; } else { LeftArgument = true; }\n"
+    "        AndAfterFlip = AndInput;\n"
+    "        OrAfterFlip = OrInput;\n"
+    "    }\n"
+    "}\n";
+
+const struct nmf_test_wire_number nmf_test_wire_numbers[8] = {
+    {INT32_MIN, 2147483646},
+    {INT32_MIN + 1, 2147483644},
+    {-16777217, 16777214},
+    {-1, -2},
+    {0, -2},
+    {1, -2},
+    {16777217, -16777218},
+    {INT32_MAX, INT32_MIN},
+};
+
+const char nmf_test_node_priority_source[] =
+    "script NodePriority on none {\n"
+    "    in Run; pout Result: float;\n"
+    "    @[priority: 9] node High: Identity with { pin \"pIn 0\" = 2.0; }\n"
+    "    @[priority: -4] node Low: Identity;\n"
+    "    link Run -> High.in[0]; link Run -> Low.in[0];\n"
+    "    link High.pout[0] -> Low.pin[0]; link Low.pout[0] -> Result;\n"
+    "}\n";
+
+const char nmf_test_fixed_pulse_budget_source[] =
+    "script FixedPulseBudget on none {\n"
+    "    in Start; out Done; local Published: float = 0.0;\n"
+    "    node Tally: Counter with { pin Count = 2; }\n"
+    "    node Gate: \"Binary Switch\" with { pin Condition = false; }\n"
+    "    node Copy: Identity with { pin \"pIn 0\" = 7.25; }\n"
+    "    link Start -> Tally.in[0]; link Tally.out[1] -> Gate.in[0];\n"
+    "    link Gate.out[0] -> Gate.in[0]; link Gate.out[1] -> Copy.in[0];\n"
+    "    link Copy.out[0] -> Tally.in[1]; link Tally.out[0] -> Done;\n"
+    "    link Copy.pout[0] -> Published;\n"
+    "}\n";
+
+const char nmf_test_timed_budget_source[] =
+    "script TimedBudget on none {\n"
+    "    in Start; out Done; local Elapsed: time = 0ms;\n"
+    "    node Wait: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
+    "    node Relay: Nop; node Tally: Counter with { pin Count = 2; }\n"
+    "    link Start -> Wait.in[0]; link Wait.out[0] -> Relay.in[0];\n"
+    "    link Wait.pout[0] -> Elapsed; link Relay.out[0] -> Tally.in[0];\n"
+    "    link Tally.out[1] -> Tally.in[1]; link Tally.out[0] -> Done;\n"
+    "}\n";
+
+const char nmf_test_shared_waits_source[] =
+    "script SharedWaits on none {\n"
+    "    in Start; out Done;\n"
+    "    node Inner: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
+    "    node Relay: Nop;\n"
+    "    node Outer: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
+    "    link Start -> Outer.in[0];\n"
+    "    link Replay = Start -> Outer.in[0] { current_delay: 0, initial_delay: 2 };\n"
+    "    link Outer.out[0] -> Relay.in[0]; link Outer.out[0] -> Inner.in[0];\n"
+    "    link Inner.out[0] -> Done;\n"
+    "}\n";
+
+const char nmf_test_shared_feedback_source[] =
+    "script SharedFrameFeedback on none {\n"
+    "    in Start; out Done;\n"
+    "    node Wait: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
+    "    node Gate: Timer with { pin Duration = 2ms; }\n"
+    "    link Start -> Wait.in[0]; link Wait.out[0] -> Gate.in[0];\n"
+    "    link Gate.out[0] -> Done; link Gate.out[1] -> Wait.in[0];\n"
+    "}\n";
+
+const char nmf_test_message_feedback_source[] =
+    "script MessageFeedback on none {\n"
+    "    in Start; out Seen;\n"
+    "    node Wait: \"Wait Message\" { in In; in Stop; out Out; pin Message: Message = message(\"Feedback pulse\"); }\n"
+    "    node Relay: Nop; node Tail: Nop; node Last: Nop;\n"
+    "    link Start -> Wait.in[0];\n"
+    "    link LaterStop = Start -> Wait.in[1] { current_delay: 0, initial_delay: 2 };\n"
+    "    link Wait.out[0] -> Wait.in[0]; link Wait.out[0] -> Relay.in[0];\n"
+    "    link Relay.out[0] -> Tail.in[0]; link Tail.out[0] -> Last.in[0]; link Last.out[0] -> Seen;\n"
+    "}\n";
+
+bool nmf_test_message_recipients_source(char *out, size_t size, uint32_t resume, uint32_t restart)
+{
+    char target[2][100] = {{0}};
+    const uint32_t receivers[] = {resume, restart};
+    for (size_t i = 0; i < 2; i++) {
+        if (!receivers[i])
+            continue;
+        snprintf(target[i], sizeof(target[i]),
+                 "target Target: \"Behavioral Object\" = object(file_id: %lu); ", (unsigned long)receivers[i]);
+    }
+    const int count = snprintf(out, size,
+        "script MessageRecipients on none {\n"
+        "    in Start; out Done;\n"
+        "    node Resume: \"Wait Message\" { in In; in Stop; out Out; %spin Message: Message = message(\"Shared delivery\"); }\n"
+        "    node Restart: \"Wait Message\" { in In; in Stop; out Out; %spin Message: Message = message(\"Shared delivery\"); }\n"
+        "    node Clock: Timer with { pin Duration = 2ms; pout[0]: time = 2ms; }\n"
+        "    node Gate: Timer with { pin Duration = 1ms; }\n"
+        "    node First: Nop; node Second: Nop; node Third: Nop;\n"
+        "    link Start -> Resume.in[0]; link Start -> Restart.in[0];\n"
+        "    link Resume.out[0] -> Clock.in[1]; link Restart.out[0] -> Clock.in[0];\n"
+        "    link Clock.out[0] -> Gate.in[0]; link Gate.out[1] -> First.in[0];\n"
+        "    link First.out[0] -> Second.in[0]; link Second.out[0] -> Third.in[0]; link Third.out[0] -> Done;\n"
+        "}\n", target[0], target[1]);
+    return count >= 0 && (size_t)count < size;
+}
+
+const char nmf_test_timer_budget_source[] =
+    "script TimerBudget on none {\n"
+    "    in Start; out Done; out Finished;\n"
+    "    node First: Timer with { pin Duration = 1ms; }\n"
+    "    node Second: Timer with { pin Duration = 2ms; }\n"
+    "    node Relay: Nop; node Last: Nop;\n"
+    "    link Start -> First.in[0]; link First.out[0] -> Second.in[0];\n"
+    "    link Second.out[0] -> Finished; link Second.out[1] -> Relay.in[0];\n"
+    "    link Relay.out[0] -> Last.in[0]; link Last.out[0] -> Done;\n"
+    "}\n";
+
+const char nmf_test_timer_resume_source[] =
+    "script TimerResume on none {\n"
+    "    in Start; out Done;\n"
+    "    node Gate: Timer with { pin Duration = 1ms; }\n"
+    "    node Clock: Timer with { pin Duration = 2ms; pout[0]: time = 2ms; }\n"
+    "    node Resume: Nop; node Tail: Nop;\n"
+    "    link Start -> Gate.in[0]; link Gate.out[0] -> Clock.in[0];\n"
+    "    link Gate.out[1] -> Resume.in[0]; link Resume.out[0] -> Clock.in[1];\n"
+    "    link Clock.out[0] -> Tail.in[0]; link Tail.out[0] -> Done;\n"
+    "}\n";
+
+const char nmf_test_legacy_timer_budget_source[] =
+    "script LegacyTimerBudget on none {\n"
+    "    in Start; out Finished;\n"
+    "    node Lower: Timer with { pin Duration = 0.5ms; }\n"
+    "    node Upper: Timer with { pin Duration = 1ms; }\n"
+    "    node Clock: Timer with { pin Duration = 1ms; }\n"
+    "    node Resume: Nop; node Tail: Nop;\n"
+    "    link Start -> Lower.in[0]; link Lower.out[0] -> Upper.in[0];\n"
+    "    link Upper.out[1] -> Resume.in[0]; link Upper.out[1] -> Clock.in[0];\n"
+    "    link Resume.out[0] -> Clock.in[1];\n"
+    "    link Clock.out[1] -> Tail.in[0]; link Clock.out[0] -> Finished;\n"
+    "}\n";
+
+void nmf_test_wire_record_read(nmf_test_wire_reads_t *reads, char operand)
+{
+    if (reads->count < sizeof(reads->order) - 1)
+        reads->order[reads->count] = operand;
+    reads->count++;
+}
+
+bool nmf_test_wire_reads_match(const nmf_test_wire_reads_t *reads, bool left, bool and_right)
+{
+    /* Each literal is one result's reads, in handler order. The final two
+     * results read the original wires again after the handler flips the gate. */
+    const char *expected;
+    if (left)
+        expected = and_right ? "LA" "L" "L" "LA" "LL" "L" "LO" : "LA" "L" "L" "LAO" "LL" "L" "LO";
+    else
+        expected = and_right ? "L" "LO" "LAO" "L" "LO" "LA" "L" : "L" "LO" "LA" "L" "LO" "LA" "L";
+    return reads->count == strlen(expected) && !strcmp(reads->order, expected);
+}
+
+const nmf_test_legacy_counter_case_t nmf_test_legacy_counters[NMF_TEST_LEGACY_COUNTER_CASES] = {
+    {.count = 5, .step = 2, .visits = 4, .published = 11},
+    {.count = 2, .step = -2, .visits = 3, .published = 5},
+    {.count = 2, .step = 0, .visits = 1, .published = 73},
+    {.step = 2, .visits = 6, .published = 15, .count_unconnected = true},
+};
+
+bool nmf_test_legacy_counter_source(char *out, size_t size, const nmf_test_legacy_counter_case_t *probe)
+{
+    char count_value[24] = "";
+    if (!probe->count_unconnected)
+        snprintf(count_value, sizeof(count_value), " = %d", probe->count);
+    int length = snprintf(out, size,
+        "script OldCounter on none {\n"
+        "    in Start; out Done;\n"
+        "    node Tally: Counter {\n"
+        "        in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
+        "        pin Count: int%s; pin \"Start Index\": int = 7; pin Step: int = %d;\n"
+        "        pout Value: int = 73;\n"
+        "    }\n"
+        "    link Start -> Tally.in[0]; link Tally.out[1] -> Tally.in[1];\n"
+        "    link Tally.out[0] -> Done;\n"
+        "}\n", count_value, probe->step);
+    return length >= 0 && (size_t)length < size;
+}
+
+bool nmf_test_reentered_delay_source(char *out, size_t size, bool child_input)
+{
+    int length = snprintf(out, size,
+        "script RecalledDelay on none {\n"
+        "  in Start;\n"
+        "  graph Child {\n"
+        "    in Begin; in Tick; out Wake; out Done;\n"
+        "    link Begin -> Wake;\n"
+        "%s"
+        "  }\n"
+        "  link Start -> Child.in[0]; link Child.out[0] -> Child.in[1];\n"
+        "  link Child.out[1] -> Child.in[0];\n"
+        "}\n", child_input ?
+        "    node Relay: Nop; link Timed = Begin -> Relay.in[0] { current_delay: 0, initial_delay: 2 };\n"
+        "    link Relay.out[0] -> Done;\n" :
+        "    link Timed = Begin -> Done { current_delay: 0, initial_delay: 3 };\n");
+    return length >= 0 && (size_t)length < size;
+}
+
+bool nmf_test_held_budget_source(char *out, size_t size, bool one_at_time)
+{
+    int length = snprintf(out, size,
+        "script HeldBudget on none {\n"
+        "    in Start; out Done; out Cleared;\n"
+        "    node Hold: \"Keep Active\" with { setting \"One at a time ?\" = %s; }\n"
+        "    node Relay: Nop; node Tally: Counter with { pin Count = 2; }\n"
+        "    link Start -> Hold.in[1];\n"
+        "    link Deferred = Hold.out[1] -> Relay.in[0] { current_delay: 0, initial_delay: 1 };\n"
+        "    link Relay.out[0] -> Tally.in[0]; link Tally.out[1] -> Tally.in[1];\n"
+        "    link ResetHold = Tally.out[0] -> Hold.in[0] { current_delay: 0, initial_delay: 1 };\n"
+        "    link Tally.out[0] -> Done; link Hold.out[0] -> Cleared;\n"
+        "}\n", one_at_time ? "true" : "false");
+    return length >= 0 && (size_t)length < size;
+}
 
 typedef struct scenario_storage {
     behavior_set_t set;
@@ -54,42 +350,38 @@ static const nmf_parameter_t *pin_input(const nmf_behavior_t *b, char *const *w,
     return NULL;
 }
 
-static bool starts_access(char *const *w, size_t n)
-{
-    return n && (!strcmp(w[0], "visit") || !strcmp(w[0], "send"));
-}
-
-/* A local of the harness for each pin the scenario gives a value before its
- * first visit, linked to the unit's pin. */
+/* One live source per driven pin. Before the scenario first writes the
+ * source, its value is the pin's saved default. */
 static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *script_text)
 {
-    char *copy = script_text ? malloc(strlen(script_text) + 1) : NULL, *cursor = copy;
-    if (!copy) {
-        out->failed |= script_text != NULL;
+    if (!script_text)
+        return;
+    char *copy = malloc(strlen(script_text) + 1), *cursor = copy;
+    bool *given = calloc(b->parameter_count + 1, sizeof(*given));
+    if (!copy || !given) {
+        free(copy);
+        free(given);
+        out->failed = true;
         return;
     }
     strcpy(copy, script_text);
-    size_t given = 0;
     for (char *line = next_line(&cursor); line; line = next_line(&cursor)) {
         char *w[WORDS] = {0};
         size_t n = split(line, w);
-        if (starts_access(w, n))
-            break;
         const nmf_parameter_t *p = pin_input(b, w, n);
         if (!p)
             continue;
-        double value = strtod(w[2], NULL);
-        nmf_printf(out, " local given_%zu: %s = ", given,
+        const size_t index = (size_t)(p - b->parameters);
+        if (given[index])
+            continue;
+        given[index] = true;
+        nmf_printf(out, " local given_%zu: %s", index,
                    p->type == NMF_TYPE_BOOL ? "bool" : p->type == NMF_TYPE_TIME ? "time" : "int");
-        if (p->type == NMF_TYPE_BOOL)
-            nmf_printf(out, "%s", value != 0 ? "true" : "false");
-        else if (p->type == NMF_TYPE_TIME)
-            nmf_printf(out, "%gms", value);
-        else
-            nmf_printf(out, "%lld", (long long)value);
-        nmf_printf(out, ";\n link given_%zu -> unit.pin[\"%s\"];\n", given, w[1]);
-        given++;
+        if (p->literal)
+            nmf_printf(out, " = %s", p->literal);
+        nmf_printf(out, ";\n link given_%zu -> unit.pin[\"%s\"];\n", index, w[1]);
     }
+    free(given);
     free(copy);
 }
 
@@ -97,7 +389,8 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
  * from the elaborated tree, and a harness script that holds one instance of
  * it, with the pins the scenario gives linked. NULL when memory runs out. */
 static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, const char *script_text,
-                     const nmf_ast_t *written, const nmf_guid_t *identity_guid, uint32_t version)
+                     const nmf_ast_t *written, const nmf_guid_t *identity_guid, uint32_t version,
+                     const nmf_guid_t *bound)
 {
     nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
                                  .name.text = {"FlowUnit", strlen("FlowUnit")},
@@ -107,11 +400,13 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
         return NULL;
     bool operations = false;
     for (size_t i = 0; i < written->root_count; i++)
-        operations |= written->roots[i]->kind == NMF_ROOT_OPERATION_DEFINITION;
+        operations |= written->roots[i]->kind == NMF_ROOT_OPERATION_DEFINITION ||
+                      written->roots[i]->kind == NMF_ROOT_OPERATION;
     size_t count = 0;
     for (size_t i = 0; operations && i < written->root_count; i++) {
         nmf_ast_root_t *v = written->roots[i];
-        if (v->kind == NMF_ROOT_OPERATION_DEFINITION || v->kind == NMF_ROOT_CONST ||
+        if (v->kind == NMF_ROOT_OPERATION_DEFINITION || v->kind == NMF_ROOT_OPERATION ||
+            v->kind == NMF_ROOT_CONST ||
             v->kind == NMF_ROOT_TYPE)
             roots[count++] = v;
     }
@@ -124,7 +419,60 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     if (printed != NMF_OK)
         return NULL;
     nmf_buffer_t out = {0};
-    if (identity_guid) {
+    if (bound) {
+        /* The host block runs the handlers. Leave the actual pulse relays,
+         * private callees, wires and peer nodes in the surrounding graph. */
+        const char *end = strrchr(unit, '}');
+        if (!end) {
+            free(unit);
+            return NULL;
+        }
+        nmf_append(&out, unit, (size_t)(end - unit));
+        /* Match native latching: process external arrivals before a
+         * default-priority sibling can relay them back in the same frame. */
+        nmf_printf(&out, " @[priority: 1] node registered_unit: prototype<guid\"%08X-%08X\">;\n",
+                   (unsigned)bound->d1, (unsigned)bound->d2);
+        for (size_t i = 0; i < b->input_count; ++i) {
+            const nmf_pulse_t *p = b->inputs + i;
+            if (p->node.size && !p->internal)
+                nmf_printf(&out, " link \"%s\".out[%u] -> registered_unit.in[%zu];\n", p->node.data, p->slot, i);
+            else
+                nmf_printf(&out, " link \"%s\" -> registered_unit.in[%zu];\n", p->name.data, i);
+        }
+        for (size_t i = 0; i < b->output_count; ++i) {
+            const nmf_pulse_t *p = b->outputs + i;
+            if (p->node.size && !p->internal)
+                nmf_printf(&out, " link registered_unit.out[%zu] -> \"%s\".in[%u];\n", i, p->node.data, p->slot);
+            else
+                nmf_printf(&out, " link registered_unit.out[%zu] -> \"%s\";\n", i, p->name.data);
+        }
+        /* Isolated calls require distinct, parent-owned argument storage. */
+        for (size_t i = 0; i < b->instance_count; ++i) {
+            const nmf_instance_t *callee = b->instances + i;
+            if (callee->kind == NMF_INSTANCE_NOP)
+                continue;
+            const char *const scalar[] = {"int = 0", "int = 0"};
+            const char *const transform[] = {"vec3 = vec3(0.0, 0.0, 0.0)", "\"3D Entity\" = none",
+                                              "bool = true", "\"3D Entity\" = none"};
+            bool check = callee->kind == NMF_INSTANCE_CHECK_INT;
+            for (unsigned j = 0; j < (check ? 2u : 4u); ++j) {
+                nmf_printf(&out, " local arg_%zu_%u: %s;\n", i, j, check ? scalar[j] : transform[j]);
+                nmf_printf(&out, " link arg_%zu_%u -> \"%s\".%s[%u];\n", i, j, callee->name.data,
+                           j == 3 ? "target" : "pin", j == 3 ? 0 : j);
+            }
+        }
+        nmf_block_slot_t port;
+        for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_IN, i, &port); ++i)
+            nmf_printf(&out, " link \"%s\" -> registered_unit.pin[%zu];\n", port.name, i);
+        size_t output = 0;
+        for (; nmf_behavior_slot(b, NMF_SLOT_OUT, output, &port); ++output)
+            nmf_printf(&out, " link registered_unit.pout[%zu] -> \"%s\";\n", output, port.name);
+        for (size_t i = 0; i < b->register_count; ++i)
+            if (b->registers[i].feeds_peer)
+                nmf_printf(&out, " link registered_unit.pout[%zu] -> \"%s\";\n",
+                           output++, b->registers[i].name.data);
+        nmf_printf(&out, "}\n");
+    } else if (identity_guid) {
         const char *block_kw = strstr(unit, "block FlowUnit");
         if (!block_kw) {
             free(unit);
@@ -164,6 +512,13 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     for (size_t i = 0; i < outputs; i++)
         nmf_printf(&out, " node sink_%zu: Nop;\n link unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                    b->outputs[i].name.data, i);
+    nmf_block_slot_t output;
+    for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_OUT, i, &output); i++) {
+        nmf_printf(&out, " local \"$capture.output.%zu\": %s", i, output.type);
+        if (output.value)
+            nmf_printf(&out, " = %s", output.value);
+        nmf_printf(&out, ";\n link unit.pout[%zu] -> \"$capture.output.%zu\";\n", i, i);
+    }
     nmf_printf(&out, "}\n");
     nmf_append(&out, "", 1);
     if (out.failed) {
@@ -190,7 +545,7 @@ static bool plain(const char *text)
  * often, with durations a native graph can keep and now and then a message
  * one of the behavior's subscriptions waits for. NULL when a name cannot be
  * written as a word of a scenario. */
-static char *invented(const nmf_behavior_t *b, const char *stem, const char *seed, size_t frames)
+static char *invented(const nmf_behavior_t *b, const char *stem, const char *seed, size_t frames, bool resources)
 {
     static const char *const durations[] = {"0", "1", "16", "33.25", "0.5", "250", "1000"};
     uint64_t state = UINT64_C(0x9E3779B97F4A7C15);
@@ -205,10 +560,29 @@ static char *invented(const nmf_behavior_t *b, const char *stem, const char *see
         if (!plain(b->inputs[i].name.data))
             return NULL;
     for (size_t frame = 1; frame <= frames; frame++) {
+        if (resources && b->uses.wall)
+            nmf_printf(&out, "wall %zu\n", frame * (size_t)125000000);
+        /* Exercise both a stored value and a missing row. Leaving the
+         * generated DataArray empty would never test a successful write. */
+        if (resources && b->column_count && (frame == 1 || frame == frames / 2 || frame == frames * 3 / 4)) {
+            bool empty = frame == frames / 2;
+            nmf_printf(&out, "rows \"%s\" %d\n", b->columns[0].array.data, !empty);
+            for (size_t j = 0; !empty && j < b->column_count; ++j)
+                nmf_printf(&out, "cell \"%s\" \"%s\" 0 500\n", b->columns[j].array.data,
+                           b->columns[j].column.data);
+        }
         for (size_t i = 0; i < b->reaction_count; i++) {
             const nmf_reaction_t *r = &b->reactions[i];
-            if (r->trigger == NMF_TRIGGER_MESSAGE && !r->target.size && r->entity < 0 &&
-                plain(r->message.data) && draw(&state) % 5 == 0)
+            if (r->trigger != NMF_TRIGGER_MESSAGE || !plain(r->message.data))
+                continue;
+            if (r->entity >= 0) {
+                const char *object = b->entities[r->entity].object.data;
+                if (plain(object) && draw(&state) % 5 == 0)
+                    nmf_printf(&out, "send \"%s\" to \"%s\"\n", r->message.data, object);
+            } else if (resources && r->target.size) {
+                if (plain(r->target.data) && draw(&state) % 5 == 0)
+                    nmf_printf(&out, "send \"%s\" to \"%s\"\n", r->message.data, r->target.data);
+            } else if (!r->target.size && draw(&state) % 5 == 0)
                 nmf_printf(&out, "send \"%s\"\n", r->message.data);
         }
         nmf_printf(&out, "visit %zu %s", frame,
@@ -237,7 +611,35 @@ static char *dup_text(const char *s)
     return copy;
 }
 
-bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed,
+/* A file may be a library fragment with no script instance. Ask normal
+ * elaboration to instantiate its behavior with the declared defaults.
+ * Preserve the declarations, including identity and lifecycle checks. */
+static bool instantiate_block(scenario_storage_t *storage, size_t size)
+{
+    const nmf_ast_t *tree = storage->set.sources.units[0].tree;
+    for (size_t i = 0; i < tree->root_count; ++i) {
+        const nmf_ast_root_t *root = tree->roots[i];
+        if (root->kind != NMF_ROOT_BLOCK || root->as.block.external ||
+            !nmf_behavior_items(root->as.block.items))
+            continue;
+        nmf_buffer_t input = {0};
+        nmf_append(&input, storage->text, size);
+        nmf_printf(&input, "\nscript CorpusInstance on none = ");
+        nmf_append(&input, storage->text + root->name.span.begin, root->name.span.end - root->name.span.begin);
+        nmf_printf(&input, ";\n");
+        if (input.failed) {
+            free(input.data);
+            return false;
+        }
+        behaviors_close(&storage->set);
+        free(storage->text);
+        storage->text = input.data;
+        return behaviors_open_source(&storage->set, storage->text, input.size, true);
+    }
+    return true;
+}
+
+static bool open_scenario(bool resources, const char *path, const char *stem, const char *seed,
                             size_t invented_frames, nmf_test_scenario_t *out, char **error,
                             bool *skip_as_not_driven)
 {
@@ -283,7 +685,9 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
             wanted = p;
     }
 
-    bool opened = behaviors_open(&storage->set, storage->text, size);
+    bool opened = behaviors_open_source(&storage->set, storage->text, size, resources);
+    if (resources && !written && opened && !storage->set.count)
+        opened = instantiate_block(storage, size);
     const nmf_behavior_t *b = NULL;
     nmf_ast_items_t declarations = {0};
     for (size_t i = 0; opened && !b && i < storage->set.count; i++) {
@@ -298,11 +702,12 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
     char *wrapped = NULL;
     if (!b || b->input_count > 32 || b->output_count > 32 ||
         !(wrapped = harness(declarations, b, written ? script : NULL,
-                            storage->set.sources.units[0].tree, NULL, 0)) ||
-        (!written && !(script = invented(b, stem, seed ? seed : "", invented_frames)))) {
+                            storage->set.sources.units[0].tree, NULL, 0, NULL)) ||
+        (!written && !(script = invented(b, stem, seed ? seed : "", invented_frames, resources)))) {
         if (error) {
             nmf_buffer_t msg = {0};
-            nmf_printf(&msg, "no behavior to wrap: %s", storage->set.error);
+            nmf_printf(&msg, "no behavior to wrap: %s", storage->set.error[0] ? storage->set.error :
+                       opened && !storage->set.count ? "no-model" : "driver failed");
             nmf_append(&msg, "", 1);
             *error = msg.failed ? NULL : msg.data;
             if (msg.failed)
@@ -325,6 +730,9 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
     out->own_outputs = own_ports(b->outputs, b->output_count);
     out->input_count = b->input_count;
     out->output_count = b->output_count;
+    nmf_behavior_info_t info;
+    nmf_behavior_describe(b, &info);
+    out->data_outputs = info.slots[NMF_SLOT_OUT];
     out->register_count = b->register_count;
     out->written = written;
     out->beside = out->own_inputs < b->input_count || out->own_outputs < b->output_count;
@@ -336,13 +744,26 @@ bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed
     return true;
 }
 
+bool nmf_test_scenario_open(const char *path, const char *stem, const char *seed,
+                            size_t frames, nmf_test_scenario_t *out, char **error, bool *skip)
+{
+    return open_scenario(false, path, stem, seed, frames, out, error, skip);
+}
+
+bool nmf_test_scenario_open_libnmo(const char *path, const char *stem, const char *seed,
+                                   size_t frames, nmf_test_scenario_t *out, char **error, bool *skip)
+{
+    return open_scenario(true, path, stem, seed, frames, out, error, skip);
+}
+
 char *nmf_test_scenario_wrap_identity(const nmf_test_scenario_t *scenario, nmf_guid_t guid,
                                       uint32_t version)
 {
     if (!scenario || !scenario->behavior || !scenario->opaque)
         return NULL;
     const nmf_behavior_t *b = scenario->behavior;
-    if (scenario->beside || b->column_count || b->entity_count || b->instance_count)
+    if (scenario->beside || scenario->data_outputs || b->column_count || b->entity_count ||
+        b->instance_count)
         return NULL;
     for (size_t i = 0; i < b->reaction_count; i++) {
         const nmf_reaction_t *r = &b->reactions[i];
@@ -385,8 +806,43 @@ char *nmf_test_scenario_wrap_identity(const nmf_test_scenario_t *scenario, nmf_g
     }
     nmf_ast_items_t clean = {.data = filtered, .count = count};
     char *wrapped = harness(clean, b, scenario->written ? scenario->script : NULL,
-                            storage->set.sources.units[0].tree, &guid, version);
+                            storage->set.sources.units[0].tree, &guid, version, NULL);
     free(filtered);
+    return wrapped;
+}
+
+char *nmf_test_scenario_wrap_bound(const nmf_test_scenario_t *scenario, nmf_guid_t guid)
+{
+    const scenario_storage_t *storage = scenario->opaque;
+    nmf_ast_items_t src = storage->declarations;
+    nmf_ast_items_t shell = {.data = calloc(src.count + 1, sizeof(*shell.data))};
+    const nmf_behavior_t *b = scenario->behavior;
+    nmf_ast_item_t *locals = calloc(b->register_count + 1, sizeof(*locals));
+    if (!shell.data || !locals) {
+        free(locals);
+        free(shell.data);
+        return NULL;
+    }
+    for (size_t i = 0; i < src.count; ++i) {
+        nmf_ast_item_t *item = src.data[i];
+        if (item->kind == NMF_ITEM_REG) {
+            for (size_t j = 0; j < b->register_count; ++j)
+                if (b->registers[j].feeds_peer &&
+                    nmf_text_equal(item->as.variable.name.text, b->registers[j].name)) {
+                    locals[j] = (nmf_ast_item_t){.kind = NMF_ITEM_PORT,
+                        .as.port = {.lane = NMF_PORT_LOCAL, .name = item->as.variable.name,
+                                    .type.name = item->as.variable.type, .value = item->as.variable.value}};
+                    shell.data[shell.count++] = &locals[j];
+                }
+        }
+        if (item->kind == NMF_ITEM_PORT || item->kind == NMF_ITEM_NODE ||
+            item->kind == NMF_ITEM_CONST || nmf_behavior_beside(src, item))
+            shell.data[shell.count++] = item;
+    }
+    char *wrapped = harness(shell, scenario->behavior, scenario->written ? scenario->script : NULL,
+                            storage->set.sources.units[0].tree, NULL, 0, &guid);
+    free(locals);
+    free(shell.data);
     return wrapped;
 }
 
@@ -424,7 +880,7 @@ void nmf_test_scenario_close(nmf_test_scenario_t *scenario)
     memset(scenario, 0, sizeof(*scenario));
 }
 
-const char *nmf_test_surroundings(const nmf_test_scenario_t *scenario)
+const char *nmf_test_surroundings(const nmf_test_scenario_t *scenario, bool wall_clock)
 {
     static const char *const needs[] = {"rows", "cell", "array", "entity", "input", "wall"};
     const char *script_text = scenario->script;
@@ -434,12 +890,12 @@ const char *nmf_test_surroundings(const nmf_test_scenario_t *scenario)
     if (!copy)
         return "memory";
     strcpy(copy, script_text);
-    bool started = false;
     for (char *line = next_line(&cursor); line && !found; line = next_line(&cursor)) {
         char *w[WORDS] = {0};
         size_t n = split(line, w);
-        started |= starts_access(w, n);
-        if (!started && pin_input(b, w, n))
+        if (pin_input(b, w, n))
+            continue;
+        if (wall_clock && n && !strcmp(w[0], "wall"))
             continue;
         for (size_t i = 0; n && i < sizeof(needs) / sizeof(*needs); i++)
             if (!strcmp(w[0], needs[i]))
@@ -449,9 +905,19 @@ const char *nmf_test_surroundings(const nmf_test_scenario_t *scenario)
     return found;
 }
 
-bool nmf_test_is_pin_input(const nmf_behavior_t *behavior, char *const *words, size_t count)
+bool nmf_test_pin_input(const nmf_behavior_t *b, char *const *words, size_t count, nmf_test_input_t *out)
 {
-    return pin_input(behavior, words, count) != NULL;
+    const nmf_parameter_t *pin = pin_input(b, words, count);
+    if (!pin)
+        return false;
+    snprintf(out->local, sizeof(out->local), "given_%zu", (size_t)(pin - b->parameters));
+    out->value = strtod(words[2], NULL);
+    out->word = 0;
+    if (pin->type == NMF_TYPE_TIME)
+        out->word = nmf_float_word((float)out->value);
+    else if (out->value >= INT32_MIN && out->value <= INT32_MAX)
+        out->word = (int32_t)out->value;
+    return true;
 }
 
 uint32_t nmf_test_emitted(const nmf_behavior_t *b, const char *trace, size_t size)
@@ -497,6 +963,19 @@ const char *nmf_test_register_name(const nmf_behavior_t *behavior, size_t index)
 nmf_type_t nmf_test_register_type(const nmf_behavior_t *behavior, size_t index)
 {
     return index < behavior->register_count ? behavior->registers[index].type : NMF_TYPE_INVALID;
+}
+
+bool nmf_test_data_output_matches(const nmf_behavior_t *b, const nmf_interpreter_t *in,
+                                  size_t index, int32_t actual, int32_t *expected)
+{
+    for (size_t i = 0; i < b->parameter_count; i++) {
+        const nmf_parameter_t *p = &b->parameters[i];
+        if (p->lane != NMF_PORT_OUT || index--)
+            continue;
+        *expected = nmf_runtime_parameter(in, (unsigned)i);
+        return p->type == NMF_TYPE_BOOL ? (actual != 0) == (*expected != 0) : actual == *expected;
+    }
+    return false;
 }
 
 bool nmf_test_read_file(const char *path, char **data, size_t *size)

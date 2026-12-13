@@ -1,0 +1,596 @@
+source	stage	result	baseline	category	reason
+accept-attribute-groups	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-behavior-beside-any	run	agreed	agreed	existing	Direct behavior
+accept-behavior-beside-graph	run	agreed	agreed	existing	Direct behavior
+accept-behavior-beside-state	run	agreed	agreed	existing	Direct behavior
+accept-behavior-beside	run	agreed	agreed	existing	Direct behavior
+accept-behavior-kept-slot	run	agreed	agreed	existing	Direct behavior
+accept-behavior-parameter-read	run	agreed	agreed	existing	Direct behavior
+accept-block-active-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
+accept-block-class-by-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
+accept-block-closed	open	E_FLOW_RTL	not-driven	reject	A behavior with frame handlers or timers needs 'lifecycle(start: ..., stop: ...);'
+accept-block-declarations	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	hit and heard access register hits without ordering
+accept-block-identity-declaration-hides-extern	open	E_FLOW_RTL	not-driven	reject	A behavior with registers needs 'lifecycle(start: ..., stop: ...);'
+accept-block-identity-exact-body	run	agreed	agreed	existing	Direct behavior
+accept-block-identity-gate	run	agreed	agreed	existing	Direct behavior
+accept-block-identity-in-place	open	no-model	not-driven	host	External prototype 4E4D4601-00000001 is not registered
+accept-block-identity-instance	open	no-model	not-driven	structure	Empty block consumes its input without producing output
+accept-block-identity-let	open	no-model	not-driven	passive	Nested block declared inside generate, never instantiated
+accept-block-identity-own-constant	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
+accept-block-identity-structural-name	open	no-model	not-driven	passive	Nested block declared inside generate, never instantiated
+accept-block-in-behavior	run	agreed	agreed	existing	Direct behavior
+accept-block-in-place	open	no-model	not-driven	structure	Empty block consumes its input without producing output
+accept-block-instance-body-defaults	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
+accept-block-instance-body	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
+accept-canonical-block-attributes	open	E_FLOW_STATIC	not-driven	reject	A constant cannot have attributes
+accept-canonical-call-after-member	open	E_FLOW_STATIC	not-driven	reject	'lifecycle' is not a constant
+accept-canonical-record-named-name	open	E_FLOW_STATIC	not-driven	reject	'path' is not a static function
+accept-canonical-time-in-record	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-exact-kinds	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-exact-pulse	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-exact-script	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-expressions	open	E_FLOW_STATIC	not-driven	reject	Conditional alternatives must have the same type
+accept-import-libraries	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
+accept-import-library-instance-body	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
+accept-import-library-twin-aliases	open	no-model	not-driven	passive	Declarations only, no connected behavior or pulse path
+accept-import-library	open	no-model	not-driven	reject	Ambiguous Nop. The extra file.Nop variant is checked separately
+accept-items	open	E_FLOW_STATIC	not-driven	reject	A graph slot name cannot be empty
+accept-lexical	open	E_FLOW_STATIC	not-driven	reject	'a' is not a constant
+accept-lifecycle-order	open	E_FLOW_RTL	not-driven	reject	A lifecycle names two different input pulses as start and stop
+accept-node-body	open	no-model	not-driven	reject	The Nop instance body does not match its native ports
+accept-operation-beside-behavior	lower	E_FLOW_STATIC	not-lowered	host	the host has no operation of guid 6DF3B5E2-4EE45A4B
+accept-operation-declarations	open	no-model	not-driven	passive	Declarations only, no connected behavior or pulse path
+accept-operation-items	open	no-model	not-driven	host	Requires the declared custom operation and type GUIDs
+accept-overlay-attributes	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-parameter-type-value	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-pin-link-block-default	run	agreed	agreed	existing	Direct behavior
+accept-pin-link-library-default	open	no-model	not-driven	structure	Linked false switch must suppress both sinks
+accept-script-identity-gate	run	agreed	agreed	existing	Direct behavior
+accept-script-identity-root	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
+accept-script-word	open	no-model	not-driven	passive	Empty program or script
+accept-statements	open	E_FLOW_STATIC	not-driven	reject	'n' is not declared in this graph
+accept-type-components	open	no-model	not-driven	structure	Drive the structural script and observe its output
+accept-type-declarations	open	E_FLOW_STATIC	not-driven	reject	Types 'time' and 'Delay' have the same guid but differ in their names
+accept-type-empty-member	open	no-model	not-driven	host	Unregistered Effect enum GUID
+accept-type-member-twice	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-type-mixed-loop	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-type-struct-value	open	no-model	not-driven	declaration	Type or constant storage only, no event or data consumer
+accept-type-unused-mismatch	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-wire-conditional	open	no-model	not-driven	structure	Pull the conditional through Counter and check the published start index
+any-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from any-pulses
+artifacts-000	open	E_FLOW_SYNTAX	not-driven	reject	A type name cannot contain NUL
+cli-base-000	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
+cli-base-001	open	E_FLOW_STATIC	not-driven	reject	A saved node reference requires an asserted type
+cli-imports-000	open	E_FLOW_IMPORT	not-driven	structure	Drive the routes module with the shared Chain dependency
+cli-imports-001	open	E_FLOW_IMPORT	not-driven	structure	Drive the routes module with the shared Chain dependency
+cli-imports-002	open	no-model	not-driven	structure	Listener with saved object 1 from cli-imports-002 and message table
+cli-imports-003	open	E_FLOW_IMPORT	not-driven	structure	Listener with saved object 1 from cli-imports-002 and message table
+cli-imports-004	open	E_FLOW_SYNTAX	not-driven	reject	Expected a name but found '{'
+cli-imports-005	open	E_FLOW_SYNTAX	not-driven	reject	'self' is a reserved word and cannot name a declaration
+cli-imports-006	open	E_FLOW_IMPORT	not-driven	reject	source unavailable: missing.nmf
+cli-imports-007	open	E_FLOW_IMPORT	not-driven	structure	Load lib.Wrapper through inner.Relay from leaf.nmf
+cli-imports-008	open	E_FLOW_IMPORT	not-driven	structure	Instantiate inner.Relay from leaf.nmf
+cli-imports-009	open	E_FLOW_IMPORT	not-driven	reject	source unavailable: leaf.nmf
+cli-imports-010	open	E_FLOW_IMPORT	not-driven	reject	reserved namespace alias: virtools
+cli-imports-011	open	E_FLOW_IMPORT	not-driven	reject	reserved namespace alias: file
+cli-imports-012	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and reject a symlink to leaf.nmf
+cli-imports-013	open	E_FLOW_IMPORT	not-driven	reject	expected a relative path inside the entry directory: ../escaped.nmf
+cli-imports-014	open	E_FLOW_IMPORT	not-driven	reject	expected a relative path inside the entry directory: /etc/hosts
+cli-imports-015	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and detect a self-import through source.nmf
+cli-imports-016	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and detect recursion inside loop.nmf
+cli-imports-017	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and enforce the 1 MiB library limit
+cli-imports-018	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and reject malformed block syntax in bad.nmf
+cli-imports-019	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and reject an overlay in an imported library
+cli-imports-020	open	E_FLOW_IMPORT	not-driven	structure	Drive lib.Relay; separately reject access to private lib.inner.Relay
+cli-imports-021	open	E_FLOW_IMPORT	not-driven	structure	Drive lib.Relay; separately reject nonexistent lib.Nop
+cli-imports-022	open	E_FLOW_IMPORT	not-driven	structure	Drive lib.Relay; separately reject unqualified Relay
+cli-managed-000	open	no-model	not-driven	structure	Empty overlay on the route from schedule-000
+cli-native-000	open	E_FLOW_SYNTAX	not-driven	structural-fragment	Substitute the exact Counter template; observe latest = 1 and no Done on the first activation
+cli-native-001	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+cli-patch-000	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+cli-patch-001	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+cli-patch-002	run	agreed	agreed	companion	Instantiate with declarations from cli-patch-001
+cli-patch-003	run	agreed	agreed	companion	Instantiate with declarations from scratch-050
+cli-patch-004	open	E_FLOW_IMPORT	not-driven	structure	Load nodes.Listener from cli-imports-002 and deliver Custom Ping to saved object 1
+cli-patch-005	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from scratch-050
+cli-regions-000	open	E_FLOW_SYNTAX	not-driven	reject	A region name cannot be empty or contain NUL
+cli-regions-001	open	E_FLOW_SYNTAX	not-driven	structural-fragment	Overlay prefix completed with schedule-000 and a saved two-branch Script
+cli-storage-000	open	E_FLOW_SYNTAX	not-driven	fragment	Only the Stored header. Body depends on external manager IDs, SeedBuffer, SeedCurve, SeedRefs and an opaque curve payload
+cli-templates-000	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+cli-templates-001	open	no-model	not-driven	structure	Supply Chain from cli-templates-000
+cli-templates-002	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+cli-templates-003	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+cli-templates-004	open	E_FLOW_STATIC	not-driven	reject	'delay' is not declared in this graph
+cli-templates-005	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+cli-templates-006	open	no-model	not-driven	structure	Supply Chain from cli-templates-000
+cli-templates-007	open	E_FLOW_STATIC	not-driven	reject	Parameter 'x' is declared twice
+cli-templates-008	open	E_FLOW_STATIC	not-driven	reject	Block 'Loop' instantiates itself
+cli-templates-009	open	E_FLOW_STATIC	not-driven	reject	Block 'A' instantiates itself through 'B'
+cli-templates-010	open	E_FLOW_STATIC	not-driven	reject	A block parameter is int, bool, str or time, or Entity3D for a block with registers or handlers
+cli-templates-011	open	E_FLOW_SYNTAX	not-driven	reject	Expected '..' or '..=' but found '{'
+design-000	run	agreed	agreed	fixed	Saved DataArray, present and absent rows, checked cell updates
+design-001	run	agreed	agreed	existing	Direct behavior
+design-002	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-003	run	agreed	agreed	companion	Instantiate with declarations from design-002
+design-004	open	E_FLOW_RTL	not-driven	reject	Another handler already takes the event of 'second'
+design-005	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-006	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-007	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-008	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-009	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-010	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-011	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-012	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
+design-013	open	no-model	not-driven	structure	Both routes in the same managed edit
+design-014	open	no-model	not-driven	structure	Remove first route from design-013 and drive both paths
+design-015	open	no-model	not-driven	structure	Both routes in the same managed edit
+design-016	open	no-model	not-driven	structure	Supply RelayChain from design-015
+design-017	open	no-model	not-driven	structure	Observe Counter entry and the unfinished first iteration
+design-018	open	no-model	not-driven	structure	Saved object 1, Energy attribute, curve 99 and directed message
+design-019	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
+design-020	open	E_FLOW_IMPORT	not-driven	structure	Supply lib/relays.nmf from design-019
+design-021	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-022	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-023	run	agreed	agreed	existing	Direct behavior
+design-024	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-025	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-026	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+design-027	run	agreed	agreed	existing	Direct behavior
+design-028	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	hit and pong access register seenMessage without ordering
+design-029	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	advance and pair access register stage without ordering
+design-030	run	agreed	agreed	existing	Direct behavior
+design-031	run	agreed	agreed	existing	Direct behavior
+design-032	run	agreed	agreed	existing	Direct behavior
+design-033	run	agreed	agreed	existing	Direct behavior
+design-034	run	agreed	agreed	existing	Direct behavior
+edge-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from edge-sampling
+frame-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from frame-timer
+frame-cases-001	run	agreed	agreed	existing	Direct behavior
+fsm-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from state-machine
+layout-000	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
+level0-merge-000	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+native-sync-000	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+native-sync-001	run	agreed	agreed	companion	Instantiate with declarations from native-sync-000
+native-sync-002	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+native-sync-003	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from native-sync-004
+native-sync-004	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
+native-sync-005	run	agreed	agreed	companion	Instantiate with declarations from native-sync-004
+native-sync-006	run	agreed	agreed	existing	Direct behavior
+native-sync-007	open	no-model	not-driven	structure	Remove nativeRegion on a matching saved script
+reception-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from message-join
+reject-anchor-hash-digits	open	E_FLOW_SYNTAX	not-driven	reject	base_sha256 must be hexadecimal
+reject-anchor-hash-missing	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+reject-anchor-hash-short	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+reject-anchor-id-missing	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+reject-anchor-id-negative	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+reject-anchor-id-zero	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+reject-arrow-spaced	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '>'
+reject-assign-reserved	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '='
+reject-attribute-duplicate	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate attribute 'file_id'
+reject-attribute-empty	open	E_FLOW_SYNTAX	not-driven	reject	Expected an attribute name but found ']'
+reject-attribute-extern	open	E_FLOW_SYNTAX	not-driven	reject	An extern declaration cannot have attributes
+reject-attribute-import	open	E_FLOW_SYNTAX	not-driven	reject	An import cannot have attributes
+reject-attribute-no-bracket	open	E_FLOW_SYNTAX	not-driven	reject	Expected '[' but found 'script'
+reject-attribute-unknown	open	E_FLOW_SYNTAX	not-driven	reject	Unknown attribute 'color'
+reject-attribute-value	open	E_FLOW_SYNTAX	not-driven	reject	Expected a literal value but found 'x'
+reject-behavior-beside-any-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
+reject-behavior-beside-emit-output	open	E_FLOW_SYNTAX	not-driven	reject	Expected a pulse output after emit
+reject-behavior-beside-emit-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
+reject-behavior-beside-event-input	open	E_FLOW_SYNTAX	not-driven	reject	Expected an event or input pulse
+reject-behavior-beside-node-type	lower	E_FLOW_STRUCTURE	not-lowered	reject	exact native parameter type differs from catalog
+reject-behavior-beside-not-node	open	E_FLOW_RTL	not-driven	reject	A handler waits on an output pulse of a node beside it, written n.out[k]
+reject-behavior-beside-quoted-name	open	E_FLOW_STATIC	not-driven	reject	Unknown quoted pulse 'back.in[0]' (generated paths are written without quotes)
+reject-behavior-beside-register-port	open	E_FLOW_STATIC	not-driven	reject	unbound/ambiguous data endpoint or wrong pulse direction
+reject-behavior-beside-register-written	open	E_FLOW_RTL	not-driven	reject	Only the handlers write register 'lit'
+reject-behavior-beside-taken	open	E_FLOW_RTL	not-driven	reject	Another handler already takes the event of 'two'
+reject-behavior-beside-twice	open	E_FLOW_STATIC	not-driven	reject	'lit' is declared twice in this graph
+reject-behavior-beside-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
+reject-behavior-called-wired	open	E_FLOW_RTL	not-driven	reject	Node 'relay' is called by the behavior and is not wired
+reject-behavior-data-output	open	E_FLOW_RTL	not-driven	reject	'Level' is not a register that can be assigned
+reject-behavior-graph-target	open	E_FLOW_RTL	not-driven	reject	A behavior's graph has no target
+reject-behavior-parameter-default	open	E_FLOW_RTL	not-driven	reject	The default of 'Count' is a literal of its type
+reject-behavior-parameter-write	open	E_FLOW_RTL	not-driven	reject	'Open' is a slot of the graph, which a behavior reads and does not write
+reject-behavior-slot-type-read	open	E_FLOW_RTL	not-driven	reject	'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
+reject-block-active-definition	open	E_FLOW_STATIC	not-driven	reject	A block definition starts when its body is started; 'active' is written only on an extern block
+reject-block-active-false	open	E_FLOW_STATIC	not-driven	reject	The attribute 'active' is written 'active: true'; leaving it out is false
+reject-block-attribute	open	E_FLOW_SYNTAX	not-driven	reject	A block cannot have the attribute 'file_id'
+reject-block-class-by-name-typed	open	E_FLOW_STATIC	not-driven	reject	Type 'Gadget' refers to objects of class 'Widget'; 'compatible_class' names it
+reject-block-class-value-type	open	E_FLOW_STATIC	not-driven	reject	The attribute 'compatible_class' names a type that refers to objects; 'int' is a value type
+reject-block-class-without-identity	open	E_FLOW_STATIC	not-driven	reject	A block without identity is no prototype; 'compatible_class' is written only on a block with identity
+reject-block-closed-delete	open	E_FLOW_STATIC	not-driven	reject	'delete' is not allowed in a block body; edit the base in an overlay
+reject-block-closed-extern-array	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot declare an extern array
+reject-block-closed-extern-name	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot use 'trap', an extern object of its file
+reject-block-closed-extern-object	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot declare an extern object
+reject-block-closed-file-id	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot name a saved object with file_id(...)
+reject-block-closed-module-deep	open	E_FLOW_STATIC	not-driven	reject	Block 'A' is not closed: block 'N', which it instantiates, would name a saved object with saved_value(...) inside it
+reject-block-closed-module	open	E_FLOW_STATIC	not-driven	reject	Block 'A' is not closed: block 'M', which it instantiates, would declare an extern object inside it
+reject-block-closed-object	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot name a saved object with object(...)
+reject-block-closed-ref	open	E_FLOW_STATIC	not-driven	reject	'ref' is not allowed in a block body; edit the base in an overlay
+reject-block-closed-replace	open	E_FLOW_STATIC	not-driven	reject	'replace' is not allowed in a block body; edit the base in an overlay
+reject-block-closed-saved-value	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot name a saved object with saved_value(...)
+reject-block-compatible-class-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '25'
+reject-block-compatible-class-target	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has a target, whose type is its compatible class; 'compatible_class' is not written
+reject-block-default-bool	open	E_FLOW_STATIC	not-driven	reject	A default of type bool is true or false
+reject-block-default-float	open	E_FLOW_STATIC	not-driven	reject	A default of type float is a finite number
+reject-block-default-saved-nested	open	E_FLOW_STATIC	not-driven	reject	A default is a value of its own; it cannot refer to a saved object
+reject-block-default-saved	open	E_FLOW_STATIC	not-driven	reject	A default is a value of its own; it cannot refer to a saved object
+reject-block-default-str	open	E_FLOW_STATIC	not-driven	reject	A default of type str is a string
+reject-block-default-type	open	E_FLOW_STATIC	not-driven	reject	A default of type int is an integer of 32 bits
+reject-block-definition-editor	open	E_FLOW_STATIC	not-driven	reject	A block definition has no dialog of native code; 'editor' is written only on an extern block
+reject-block-definition-messages	open	E_FLOW_STATIC	not-driven	reject	A block definition sends and receives what its body says; 'messages' is written only on an extern block
+reject-block-empty-parameters	open	E_FLOW_SYNTAX	not-driven	reject	A block without parameters is written 'block Name { ... }'
+reject-block-flag-empty	open	E_FLOW_STATIC	not-driven	reject	The attribute 'editor' lists one or more of "settings" and "parameters"
+reject-block-flag-twice	open	E_FLOW_STATIC	not-driven	reject	"out" is listed twice in 'creates'
+reject-block-flag-word	open	E_FLOW_STATIC	not-driven	reject	The attribute 'variable' takes "in", "out", "pin" and "pout"
+reject-block-guid-contract	open	E_FLOW_STATIC	not-driven	reject	Blocks 'A' and 'B' have the same guid but differ in their names
+reject-block-guid-definition	open	E_FLOW_STATIC	not-driven	reject	Blocks 'A' and 'B' have the same guid; a block definition is a prototype of its own
+reject-block-guid-literal	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' is written guid"XXXXXXXX-XXXXXXXX"
+reject-block-guid-zero	open	E_FLOW_STATIC	not-driven	reject	A block's guid cannot be zero
+reject-block-identity-around-before-let	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'i', a compile-time value of the place it is defined in
+reject-block-identity-around-body	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'i', a compile-time value of the place it is defined in
+reject-block-identity-around-declared-name	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'i', a compile-time value of the place it is defined in
+reject-block-identity-around-instance	open	E_FLOW_STATIC	not-driven	reject	Block 'A' depends on where it is defined: block 'L', which it instantiates, uses 'i', a compile-time value around it
+reject-block-identity-around-let	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'i', a compile-time value of the place it is defined in
+reject-block-identity-around	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'i', a compile-time value of the place it is defined in
+reject-block-identity-extern-nested-graph	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot use 'o', an extern object of its file
+reject-block-identity-extern-other-handler	open	E_FLOW_STATIC	not-driven	reject	A block with identity is closed: it cannot use 'o', an extern object of its file
+reject-block-identity-graph-constant	open	E_FLOW_STATIC	not-driven	reject	A block with identity cannot use 'K', a compile-time value of the place it is defined in
+reject-block-identity-parameters	open	E_FLOW_STATIC	not-driven	reject	A block with identity takes no compile-time parameters: its contract cannot depend on them
+reject-block-in-place-hides	open	E_FLOW_STATIC	not-driven	reject	'P' hides the block of that name declared around it
+reject-block-in-place-twice	open	E_FLOW_STATIC	not-driven	reject	'P' is declared twice in this graph
+reject-block-instance-body-missing	open	E_FLOW_STATIC	not-driven	reject	The body of 'r' leaves out slot 'Gain' of block 'Relay'
+reject-block-instance-body-no-argument	open	E_FLOW_STATIC	not-driven	reject	Parameter 'count' of block 'Relay' has no value
+reject-block-instance-body-order	open	E_FLOW_STATIC	not-driven	reject	The body of 'r' lists the slots of block 'Relay' in their order, kinds, names and types
+reject-block-name-not-string	open	E_FLOW_STATIC	not-driven	reject	The attribute 'name' is the host's name for the block, a string
+reject-block-name-same	open	E_FLOW_STATIC	not-driven	reject	The attribute 'name' is written only when the host's name is not 'Renamer'
+reject-block-nesting-depth	open	E_FLOW_SYNTAX	not-driven	reject	Graphs are nested too deeply
+reject-block-no-guid	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
+reject-block-no-version	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has no 'version'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
+reject-block-plain-slot-twice	open	E_FLOW_STATIC	not-driven	reject	'A' is declared twice in this block
+reject-block-plain-target-default	open	E_FLOW_STATIC	not-driven	reject	A block's target has no default; what it targets is set where a node is made
+reject-block-plain-target-value-type	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'int' is a value type
+reject-block-recursion-module	open	E_FLOW_STATIC	not-driven	reject	Block 'M' instantiates itself through 'A'
+reject-block-recursion	open	E_FLOW_STATIC	not-driven	reject	Block 'A' instantiates itself
+reject-block-slot-twice	open	E_FLOW_STATIC	not-driven	reject	'Go' is declared twice in this block
+reject-block-target-default	open	E_FLOW_STATIC	not-driven	reject	A block's target has no default; what it targets is set where a node is made
+reject-block-target-value-type	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'int' is a value type
+reject-block-twice-block	open	E_FLOW_STATIC	not-driven	reject	'A' is declared twice in this file
+reject-block-twice	open	E_FLOW_STATIC	not-driven	reject	'A' is declared twice in this file
+reject-block-two-targets	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has more than one target
+reject-block-version-kind	open	E_FLOW_STATIC	not-driven	reject	The attribute 'version' is an unsigned 32-bit integer
+reject-block-version-range	open	E_FLOW_STATIC	not-driven	reject	The attribute 'version' is an unsigned 32-bit integer
+reject-bytes-digit	open	E_FLOW_SYNTAX	not-driven	reject	A bytes literal is pairs of hexadecimal digits
+reject-bytes-escaped	open	E_FLOW_SYNTAX	not-driven	reject	bytes must be followed directly by a quoted string without escapes
+reject-bytes-odd	open	E_FLOW_SYNTAX	not-driven	reject	A bytes literal is pairs of hexadecimal digits
+reject-bytes-spaced	open	E_FLOW_SYNTAX	not-driven	reject	Expected '}' but found '"00"'
+reject-bytes-word	open	E_FLOW_STATIC	not-driven	reject	'bytes' is not a constant
+reject-call-repeated	open	E_FLOW_SYNTAX	not-driven	reject	A path can contain only one call
+reject-comment-open-first	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
+reject-comment-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
+reject-complete-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'complete'
+reject-const-item-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
+reject-const-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
+reject-delete-region-empty	open	E_FLOW_SYNTAX	not-driven	reject	A region name cannot be empty or contain NUL
+reject-delete-region-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected a quoted string but found 'name'
+reject-depth-expression	open	E_FLOW_SYNTAX	not-driven	reject	Expressions are nested too deeply
+reject-depth-graph	open	E_FLOW_SYNTAX	not-driven	reject	Graphs are nested too deeply
+reject-depth-record	open	E_FLOW_SYNTAX	not-driven	reject	Expressions are nested too deeply
+reject-depth-statement	open	E_FLOW_SYNTAX	not-driven	reject	Statements are nested too deeply
+reject-empty-source	open	no-model	not-driven	declaration	Empty program or script
+reject-expression-conditional	open	E_FLOW_SYNTAX	not-driven	reject	Expected ':' but found ';'
+reject-expression-missing	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found ';'
+reject-expression-open-list	open	E_FLOW_SYNTAX	not-driven	reject	Expected ']' but found ';'
+reject-extern-block-body	open	E_FLOW_SYNTAX	not-driven	reject	An extern block declares only slots: in, out, pin, pout, local, setting and target
+reject-extern-block-in-place-comment	open	E_FLOW_STATIC	not-driven	reject	Block 'Wait' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
+reject-extern-block-no-identity	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
+reject-extern-block-parameters	open	E_FLOW_STATIC	not-driven	reject	An extern block takes no compile-time parameters
+reject-for-range	open	E_FLOW_SYNTAX	not-driven	reject	Expected '..' or '..=' but found '5'
+reject-frame-port	open	E_FLOW_RTL	not-driven	reject	frame is the per-frame event here; rename the input pulse
+reject-fsm-initial	open	E_FLOW_SYNTAX	not-driven	reject	Expected field 'initial'
+reject-guid-dash	open	E_FLOW_SYNTAX	not-driven	reject	A GUID literal is two groups of eight hexadecimal digits
+reject-guid-short	open	E_FLOW_SYNTAX	not-driven	reject	A GUID literal is two groups of eight hexadecimal digits
+reject-hex-upper	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found 'X1F'
+reject-hide-constant-constant	open	E_FLOW_STATIC	not-driven	reject	'K' hides the compile-time value of that name declared around it
+reject-hide-constant-deep	open	E_FLOW_STATIC	not-driven	reject	'K' hides the compile-time value of that name declared around it
+reject-hide-generator-generator	open	E_FLOW_STATIC	not-driven	reject	'i' hides the compile-time value of that name declared around it
+reject-hide-parameter-file-constant	open	E_FLOW_STATIC	not-driven	reject	'count' hides the compile-time value of that name declared around it
+reject-hide-parameter-generator	open	E_FLOW_STATIC	not-driven	reject	'i' hides the compile-time value of that name declared around it
+reject-hide-parameter-parameter	open	E_FLOW_STATIC	not-driven	reject	'n' hides the compile-time value of that name declared around it
+reject-if-let-pattern	open	E_FLOW_SYNTAX	not-driven	reject	Expected Ok or Err but found 'Some'
+reject-import-alias	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' but found 'y'
+reject-import-library-alias	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Percentage' in 'Q'
+reject-import-library-block-guid	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Relay' and 'Nop' have the same guid but differ in their names
+reject-import-library-block	open	E_FLOW_STATIC	not-driven	reject	There is no block 'Missing' in 'L'
+reject-import-library-derives	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
+reject-import-library-instance-body	open	E_FLOW_STATIC	not-driven	reject	The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
+reject-import-library-instance-host	open	E_FLOW_STATIC	not-driven	reject	The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
+reject-import-library-quotes	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
+reject-import-library-renamed	open	E_FLOW_STATIC	not-driven	reject	Types 'Share' and 'Percentage' have the same guid but differ in their names
+reject-import-library-slot	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
+reject-import-library-standard	open	E_FLOW_STATIC	not-driven	reject	There is no type 'int' in 'T'
+reject-import-library-twin-declared	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
+reject-import-library-twin-slot	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
+reject-import-library-type	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
+reject-import-library-unknown	open	E_FLOW_IMPORT	not-driven	reject	no library has this name: things
+reject-import-standard	open	E_FLOW_IMPORT	not-driven	reject	the standard declaration is around every source and is not imported: standard
+reject-import-word	open	E_FLOW_IMPORT	not-driven	reject	no library has this name: x
+reject-instance-empty-arguments	open	E_FLOW_SYNTAX	not-driven	reject	An instance without arguments is written without parentheses
+reject-integer-double-minus	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+reject-integer-far-negative	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
+reject-integer-huge	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
+reject-integer-too-large	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
+reject-integer-too-small	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
+reject-label-nul	open	E_FLOW_SYNTAX	not-driven	reject	A port name cannot contain NUL
+reject-member-empty	open	E_FLOW_SYNTAX	not-driven	reject	A member name cannot be empty or contain NUL
+reject-member-nul	open	E_FLOW_SYNTAX	not-driven	reject	A member name cannot be empty or contain NUL
+reject-member-number	open	E_FLOW_SYNTAX	not-driven	reject	Expected a member name but found '5'
+reject-name-empty	open	E_FLOW_SYNTAX	not-driven	reject	A name cannot be empty or contain NUL
+reject-name-nul	open	E_FLOW_SYNTAX	not-driven	reject	A name cannot be empty or contain NUL
+reject-no-roots	open	no-model	not-driven	declaration	Empty program or script
+reject-node-body-block	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
+reject-node-body-graph	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
+reject-node-tail	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' or a body but found 'in'
+reject-old-attribute	open	E_FLOW_SYNTAX	not-driven	reject	Attributes are written '@[key: value]'
+reject-old-complete	open	E_FLOW_SYNTAX	not-driven	reject	A script is written 'script Name on ...'; 'complete' is no longer written
+reject-old-exact	open	E_FLOW_SYNTAX	not-driven	reject	A node body is written 'node name: Prototype { ... }'; 'exact' is no longer written
+reject-old-extern-array	open	E_FLOW_SYNTAX	not-driven	reject	An array is written 'extern array name = object("Name") { ... }'
+reject-old-get-position	open	E_FLOW_RTL	not-driven	reject	An entity's position is read with 'position(entity)'
+reject-old-in-parameter	open	E_FLOW_SYNTAX	not-driven	reject	A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+reject-old-lifecycle	open	E_FLOW_SYNTAX	not-driven	reject	A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+reject-old-module	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'module'
+reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is written 'in NAME;' without a type
+reject-old-templates	open	E_FLOW_STATIC	not-driven	reject	The declarations of this file are written 'file.M'; 'templates' is no longer a namespace
+reject-operation-attribute	open	E_FLOW_SYNTAX	not-driven	reject	An operation cannot have the attribute 'version'
+reject-operation-function-twice	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' lists this function twice
+reject-operation-guid-differ	open	E_FLOW_STATIC	not-driven	reject	Operations 'Addition' and 'Sum' have the same guid but differ in their names
+reject-operation-item-in-node	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
+reject-operation-item-no-function	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' has no function for (str, float) -> float: none is registered for these types, for the types they derive from, or for its inputs swapped
+reject-operation-item-none-input	open	E_FLOW_STATIC	not-driven	reject	An input of type None is the one a function does not take; leave it out
+reject-operation-item-qualified-unknown	open	E_FLOW_STATIC	not-driven	reject	There is no operation 'Nothing' in 'O'
+reject-operation-item-three-inputs	open	E_FLOW_SYNTAX	not-driven	reject	A function has at most two inputs
+reject-operation-item-twice	open	E_FLOW_STATIC	not-driven	reject	'x' is declared twice in this graph
+reject-operation-item-undeclared-type	open	E_FLOW_STATIC	not-driven	reject	Operation 'Square Root' names 'Mystery', which is not a declared type; an operation's functions name their types by their declarations
+reject-operation-item-unknown	open	E_FLOW_STATIC	not-driven	reject	'Nothing' is not a declared operation
+reject-operation-name-twice	open	E_FLOW_STATIC	not-driven	reject	'Addition' is declared twice in this file
+reject-operation-no-guid	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' has no 'guid'; an operation's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
+reject-operation-none-input	open	E_FLOW_STATIC	not-driven	reject	An input of type None is the one a function does not take; leave it out
+reject-operation-three-inputs	open	E_FLOW_SYNTAX	not-driven	reject	A function has at most two inputs
+reject-operation-undeclared-type	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' names 'Widget', which is not a declared type; an operation's functions name their types by their declarations
+reject-overlay-block	open	E_FLOW_STATIC	not-driven	reject	This declaration is not allowed at the overlay edit level
+reject-overlay-on	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'on' but found 'script'
+reject-owner-anchored-negative	open	E_FLOW_SYNTAX	not-driven	reject	Expected an integer but found '-'
+reject-owner-hex-empty	open	E_FLOW_SYNTAX	not-driven	reject	A hexadecimal integer needs digits
+reject-owner-minus-zero	open	E_FLOW_SYNTAX	not-driven	reject	Expected an integer but found '-'
+reject-owner-negative	open	E_FLOW_SYNTAX	not-driven	reject	Expected an integer but found '-'
+reject-owner-other	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'object' but found 'script'
+reject-owner-too-large	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
+reject-owner-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected an integer but found 'x'
+reject-owner-zero	open	E_FLOW_SYNTAX	not-driven	reject	The owner's file ID must be positive; write 'none' for no owner
+reject-parameter-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-parameter-type-elsewhere	open	E_FLOW_STATIC	not-driven	reject	Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
+reject-parameter-type-number	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Registered Parameter' is a parameter type, written by its name
+reject-parameter-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
+reject-pin-link-given	open	E_FLOW_STATIC	not-driven	reject	parameter has multiple producers or a value plus an explicit source
+reject-prototype-guid	open	E_FLOW_SYNTAX	not-driven	reject	A prototype GUID cannot be zero
+reject-range-expression	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '..'
+reject-range-three-dots	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '.'
+reject-raw-duplicate-self	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate raw record 'self'
+reject-raw-duplicate	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate raw record 'p'
+reject-raw-kind-token	open	E_FLOW_SYNTAX	not-driven	reject	Expected a raw record kind but found '5'
+reject-raw-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected self, behavior, io, parameter, operation or link but found 'widget'
+reject-raw-reserved-symbol	open	E_FLOW_SYNTAX	not-driven	reject	'self' is a reserved word and cannot name a declaration
+reject-real-exponent	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found 'e'
+reject-real-overflow	open	E_FLOW_SYNTAX	not-driven	reject	Invalid finite real literal
+reject-real-trailing-dot	open	E_FLOW_SYNTAX	not-driven	reject	Expected a member name but found ';'
+reject-record-bad-key	open	E_FLOW_SYNTAX	not-driven	reject	Expected a record key but found '5'
+reject-record-dollar-key	open	E_FLOW_SYNTAX	not-driven	reject	A record key cannot be empty, start with '$' or contain NUL
+reject-record-duplicate-key	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate record key
+reject-record-empty-key	open	E_FLOW_SYNTAX	not-driven	reject	A record key cannot be empty, start with '$' or contain NUL
+reject-record-expression	open	E_FLOW_STATIC	not-driven	reject	'b' is not a constant
+reject-record-missing-semicolon	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '}'
+reject-record-negative-word	open	E_FLOW_STATIC	not-driven	reject	'x' is not a constant
+reject-record-not-literal	open	E_FLOW_SYNTAX	not-driven	reject	Expected a record but found '5'
+reject-record-nul-key	open	E_FLOW_SYNTAX	not-driven	reject	A record key cannot be empty, start with '$' or contain NUL
+reject-ref-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected node, graph, link, parameter or object but found 'Nop'
+reject-ref-old-form	open	E_FLOW_SYNTAX	not-driven	reject	A reference is written 'ref name: kind = selector;'
+reject-ref-reserved-name	open	E_FLOW_SYNTAX	not-driven	reject	'self' is a reserved word and cannot name a declaration
+reject-script-block-attribute	open	E_FLOW_SYNTAX	not-driven	reject	A script cannot have the attribute 'guid'
+reject-script-extern-root	open	E_FLOW_STATIC	not-driven	reject	A script is a graph; 'A' is an extern block, which cannot be one
+reject-setting-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-statement-token	open	E_FLOW_SYNTAX	not-driven	reject	Expected a name but found ';'
+reject-storage-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-stray-byte	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found byte 0xC3
+reject-string-bad-escape	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
+reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
+reject-string-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated string
+reject-time-dot	open	E_FLOW_STATIC	not-driven	reject	A constant has no members and cannot be called
+reject-time-overflow	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds
+reject-time-tiny	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds
+reject-time-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found 'sx'
+reject-type-attribute	open	E_FLOW_SYNTAX	not-driven	reject	A type cannot have the attribute 'version'
+reject-type-body-derives	open	E_FLOW_STATIC	not-driven	reject	Type 'X' is a flags type, kept as every flags type is; 'derives' is not written
+reject-type-body-size	open	E_FLOW_STATIC	not-driven	reject	Type 'X' is an enum, kept as every enum is; 'size' is not written
+reject-type-class-zero	open	E_FLOW_STATIC	not-driven	reject	The attribute 'class' cannot be zero; leave it out for none
+reject-type-components-count	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Color' is 4 numbers
+reject-type-components-enum	open	E_FLOW_STATIC	not-driven	reject	Type 'Mode' is an enum, kept as every enum is; 'components' is not written
+reject-type-components-none	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Pointer' is not written 'Pointer(...)': the type declares no 'components' and is no structure
+reject-type-components-not-number	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Color' is made of unnamed finite numbers
+reject-type-components-other-type	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Rectangle' is not one of type 'Color'
+reject-type-components-plain-value	open	E_FLOW_STATIC	not-driven	reject	A value of type 'vec3' is written 'vec3(...)' with its 3 numbers
+reject-type-components-range	open	E_FLOW_STATIC	not-driven	reject	The attribute 'components' is a number from 1 to 16
+reject-type-components-size	open	E_FLOW_STATIC	not-driven	reject	Type 'Quad' of 4 components is 16 bytes, four for each, of fixed size and no class
+reject-type-contract-absent	open	no-model	not-driven	reject	Declared absent does not match host type contract
+reject-type-contract-derives	open	E_FLOW_STATIC	not-driven	reject	integer storage requires an int32 value for 'p'
+reject-type-contract-kept	open	no-model	not-driven	reject	Declared kept does not match host type contract
+reject-type-contract-member	open	no-model	not-driven	reject	Declared member does not match host type contract
+reject-type-contract-saver	open	no-model	not-driven	reject	Declared saver does not match host type contract
+reject-type-contract-size	open	no-model	not-driven	reject	Declared size does not match host type contract
+reject-type-contract-slot	open	no-model	not-driven	reject	Declared slot does not match host type contract
+reject-type-derives-host	open	E_FLOW_STATIC	not-driven	reject	Type 'Percentage' derives from 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
+reject-type-derives-itself	open	E_FLOW_STATIC	not-driven	reject	Type 'X' derives from itself
+reject-type-derives-number	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '3'
+reject-type-empty-enum	open	E_FLOW_STATIC	not-driven	reject	Type 'X' is an enum without members
+reject-type-empty-struct-member	open	E_FLOW_SYNTAX	not-driven	reject	A name cannot be empty or contain NUL
+reject-type-flag-false	open	E_FLOW_STATIC	not-driven	reject	The attribute 'variable_size' is written 'true'; leave it out for false
+reject-type-guid-differs	open	E_FLOW_STATIC	not-driven	reject	Types 'X' and 'Y' have the same guid but differ in their names
+reject-type-guid-size-differs	open	E_FLOW_STATIC	not-driven	reject	Types 'X' and 'X' have the same guid but differ in their sizes
+reject-type-hides-outer	open	E_FLOW_STATIC	not-driven	reject	'X' hides the type of that name declared around it
+reject-type-hides-standard	open	E_FLOW_STATIC	not-driven	reject	'int' is a type of the standard declaration, which no declaration hides
+reject-type-holds-host	open	E_FLOW_STATIC	not-driven	reject	Type 'Pair' holds 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
+reject-type-holds-itself	open	E_FLOW_STATIC	not-driven	reject	Type 'X' holds itself
+reject-type-member-value	open	E_FLOW_STATIC	not-driven	reject	A member's value is an integer of 32 bits
+reject-type-no-guid	open	E_FLOW_STATIC	not-driven	reject	Type 'X' has no 'guid'; a type's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
+reject-type-no-size	open	E_FLOW_STATIC	not-driven	reject	Type 'X' has no 'size'; a type without a body is written '@[guid: guid"XXXXXXXX-XXXXXXXX", size: N] extern type Name;'
+reject-type-qualified-register	open	E_FLOW_SYNTAX	not-driven	reject	A qualified type name is not supported here
+reject-type-quoted-middle	open	E_FLOW_SYNTAX	not-driven	reject	A quoted type name must be the final segment
+reject-type-saver-zero	open	E_FLOW_STATIC	not-driven	reject	The attribute 'saved_by' cannot be zero; leave it out for none
+reject-type-standard-renamed	open	E_FLOW_STATIC	not-driven	reject	Types 'int' and 'Integer' have the same guid but differ in their names
+reject-type-struct-count	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is its 5 members
+reject-type-struct-member-twice	open	E_FLOW_STATIC	not-driven	reject	Member 'A' is declared twice
+reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geometry' of 'Floor' is an unnamed value of type 'Geometry'
+reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
+reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
+reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
+schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
+schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script
+scratch-000	run	agreed	agreed	existing	Direct behavior
+scratch-001	run	agreed	agreed	existing	Direct behavior
+scratch-002	run	agreed	agreed	existing	Direct behavior
+scratch-003	open	no-model	not-driven	structure	Remove nativeRegion on a matching saved script
+scratch-004	run	agreed	agreed	existing	Direct behavior
+scratch-005	run	agreed	agreed	existing	Direct behavior
+scratch-006	run	agreed	agreed	existing	Direct behavior
+scratch-007	run	agreed	agreed	existing	Direct behavior
+scratch-008	run	agreed	agreed	existing	Direct behavior
+scratch-009	run	agreed	agreed	existing	Direct behavior
+scratch-010	run	agreed	agreed	existing	Direct behavior
+scratch-011	open	E_FLOW_STATIC	not-driven	reject	There is no block 'Nop' in 'bb'
+scratch-012	run	agreed	agreed	existing	Direct behavior
+scratch-013	run	agreed	agreed	existing	Direct behavior
+scratch-015	open	no-model	not-driven	structure	Drive the structural script and observe its output
+scratch-016	run	agreed	agreed	existing	Direct behavior
+scratch-017	open	E_FLOW_SYNTAX	not-driven	fragment	Only the Invalid script header; missing body and closing brace
+scratch-018	run	agreed	agreed	existing	Direct behavior
+scratch-019	run	agreed	agreed	existing	Direct behavior
+scratch-022	run	agreed	agreed	existing	Direct behavior
+scratch-023	open	no-model	not-driven	structure	Delete the region created by schedule-000
+scratch-026	open	no-model	not-driven	structure	Drive the structural script and observe its output
+scratch-027	run	agreed	agreed	existing	Direct behavior
+scratch-028	run	agreed	agreed	existing	Direct behavior
+scratch-029	run	agreed	agreed	existing	Direct behavior
+scratch-030	run	agreed	agreed	existing	Direct behavior
+scratch-031	open	no-model	not-driven	structure	Both routes in the same managed edit
+scratch-032	run	agreed	agreed	existing	Direct behavior
+scratch-033	run	agreed	agreed	existing	Direct behavior
+scratch-034	run	agreed	agreed	existing	Direct behavior
+scratch-035	run	agreed	agreed	existing	Direct behavior
+scratch-036	run	agreed	agreed	existing	Direct behavior
+scratch-037	run	agreed	agreed	existing	Direct behavior
+scratch-038	run	agreed	agreed	existing	Direct behavior
+scratch-039	run	agreed	agreed	existing	Direct behavior
+scratch-040	run	agreed	agreed	existing	Direct behavior
+scratch-041	run	agreed	agreed	existing	Direct behavior
+scratch-042	run	agreed	agreed	existing	Direct behavior
+scratch-043	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	toggle and up access register duration without ordering
+scratch-044	run	agreed	agreed	existing	Direct behavior
+scratch-045	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	toggle and down access register flag without ordering
+scratch-046	run	agreed	agreed	existing	Direct behavior
+scratch-047	run	agreed	agreed	existing	Direct behavior
+scratch-048	run	agreed	agreed	existing	Direct behavior
+scratch-049	run	agreed	agreed	existing	Direct behavior
+scratch-050	run	agreed	agreed	fixed	Named object message receiver, separate from the owner
+scratch-051	run	agreed	agreed	existing	Direct behavior
+scratch-052	run	agreed	agreed	existing	Direct behavior
+scratch-054	run	agreed	agreed	existing	Direct behavior
+scratch-056	run	agreed	agreed	existing	Direct behavior
+scratch-057	run	agreed	agreed	existing	Direct behavior
+scratch-058	run	agreed	agreed	existing	Direct behavior
+scratch-060	open	no-model	not-driven	structure	Managed relay on saved Script
+scratch-061	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'raw' but found 'sequence'
+scratch-062	open	no-model	not-driven	structure	Two group members, three rows for the nested case. Check body count and completion
+scratch-063	open	no-model	not-driven	structure	Two group members, three rows for the nested case. Check body count and completion
+scratch-064	run	agreed	agreed	existing	Direct behavior
+scratch-065	run	agreed	agreed	existing	Direct behavior
+scratch-066	run	agreed	agreed	existing	Direct behavior
+scratch-067	run	agreed	agreed	existing	Direct behavior
+scratch-068	run	agreed	agreed	existing	Direct behavior
+scratch-069	run	agreed	agreed	existing	Direct behavior
+scratch-070	run	agreed	agreed	existing	Direct behavior
+scratch-071	run	agreed	agreed	existing	Direct behavior
+scratch-072	run	agreed	agreed	existing	Direct behavior
+scratch-073	run	agreed	agreed	existing	Direct behavior
+scratch-074	run	agreed	agreed	existing	Direct behavior
+scratch-075	open	E_FLOW_RTL	not-driven	reject	A node the behavior calls is a Nop, Translate, "Set Position" or "NeMoFlow Check Int v1" node declared once, without a body or arguments
+scratch-076	run	agreed	agreed	fixed	Saved DataArray, present and absent rows, checked cell updates
+scratch-077	run	agreed	agreed	existing	Direct behavior
+scratch-078	run	agreed	agreed	existing	Direct behavior
+scratch-079	run	agreed	agreed	existing	Direct behavior
+scratch-080	run	agreed	agreed	existing	Direct behavior
+scratch-081	run	agreed	agreed	existing	Direct behavior
+scratch-082	run	agreed	agreed	existing	Direct behavior
+scratch-083	run	agreed	agreed	existing	Direct behavior
+scratch-084	run	agreed	agreed	existing	Direct behavior
+scratch-085	run	agreed	agreed	existing	Direct behavior
+scratch-087	open	no-model	not-driven	structure	Drive the structural script and observe its output
+scratch-088	run	agreed	agreed	existing	Direct behavior
+unit-000	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
+unit-008	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
+unit-009	open	no-model	not-driven	structure	Drive the structural script and observe its output
+unit-010	open	E_FLOW_SYNTAX	not-driven	fragment	Substring assertion from decompiler output, not a script definition
+activity-timer-cancel	run	agreed	agreed	existing	Direct behavior
+activity-timer-carry	run	agreed	agreed	existing	Direct behavior
+activity-timer	run	agreed	agreed	existing	Direct behavior
+any-pulses-state	run	agreed	agreed	existing	Direct behavior
+any-pulses	run	agreed	agreed	existing	Direct behavior
+array-results	run	agreed	agreed	existing	Direct behavior
+beside-structure	run	agreed	agreed	existing	Direct behavior
+case-selection	run	agreed	agreed	existing	Direct behavior
+compound-assignment	run	agreed	agreed	existing	Direct behavior
+data-output	run	agreed	agreed	existing	Direct behavior
+dispatch-plan	run	agreed	agreed	existing	Direct behavior
+early-exits	run	agreed	agreed	existing	Direct behavior
+edge-baseline-fault	run	agreed	agreed	existing	Direct behavior
+edge-batch-transition	run	agreed	agreed	existing	Direct behavior
+edge-sampling-fault	run	agreed	agreed	existing	Direct behavior
+edge-sampling-state	run	agreed	agreed	existing	Direct behavior
+edge-sampling	run	agreed	agreed	existing	Direct behavior
+entity-position	run	agreed	agreed	existing	Direct behavior
+event-batch-self	run	agreed	agreed	existing	Direct behavior
+every-third	run	agreed	agreed	existing	Direct behavior
+fault-keeps-earlier-writes	run	agreed	agreed	existing	Direct behavior
+for-loops	run	agreed	agreed	existing	Direct behavior
+frame-once	run	agreed	agreed	existing	Direct behavior
+frame-timer	run	agreed	agreed	existing	Direct behavior
+int32-arithmetic	run	agreed	agreed	existing	Direct behavior
+int32-comparison	run	agreed	agreed	existing	Direct behavior
+internal-pulses	run	agreed	agreed	existing	Direct behavior
+lazy-wire	run	agreed	agreed	existing	Direct behavior
+leaving-timers	run	agreed	agreed	existing	Direct behavior
+let-shapes	run	agreed	agreed	existing	Direct behavior
+lifecycle-update	run	agreed	agreed	existing	Direct behavior
+linked-pin	run	agreed	agreed	existing	Direct behavior
+machine-shapes	run	agreed	agreed	existing	Direct behavior
+message-join	run	agreed	agreed	existing	Direct behavior
+ordered-dispatch	run	agreed	agreed	existing	Direct behavior
+short-circuit	run	agreed	agreed	existing	Direct behavior
+source-operations	run	agreed	agreed	existing	Direct behavior
+state-machine-self	run	agreed	agreed	existing	Direct behavior
+state-machine	run	agreed	agreed	existing	Direct behavior
+static-behavior-values	run	agreed	agreed	existing	Direct behavior
+step-patterns	run	agreed	agreed	existing	Direct behavior
+sync-calls	run	agreed	agreed	existing	Direct behavior
+time-inputs	run	agreed	agreed	existing	Direct behavior
+timer-captures	run	agreed	agreed	existing	Direct behavior
+timer-phase-state	run	agreed	agreed	existing	Direct behavior
+timer-phase-time	run	agreed	agreed	existing	Direct behavior
+timer-replaced	run	agreed	agreed	existing	Direct behavior
+timer-slots-cycle	run	agreed	agreed	existing	Direct behavior
+timer-slots-restart	run	agreed	agreed	existing	Direct behavior
+timer-zero-frames	run	agreed	agreed	existing	Direct behavior
+update-order	run	agreed	agreed	existing	Direct behavior
+update-repeats	run	agreed	agreed	existing	Direct behavior
+update-shapes	run	agreed	agreed	existing	Direct behavior
+wall-timer-resolution	run	agreed	agreed	existing	Direct behavior
+wall-timer	run	agreed	agreed	existing	Direct behavior
+wide	run	agreed	agreed	existing	Direct behavior

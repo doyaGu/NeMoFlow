@@ -294,11 +294,14 @@ endif()
 
 # Scenarios that native graphs can express are compiled, run in the libnmo
 # engine and compared with the reference interpreter.
-if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
-    add_executable(test_nmf_engine engine_test.c engine_harness.c)
-    target_link_libraries(test_nmf_engine PRIVATE nmf::libnmo nmo::bb_virtools)
+if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
+    include(libnmo_corpus.cmake)
+    include(libnmo_structure.cmake)
+    add_executable(test_nmf_engine engine_test.c libnmo_scenario.c engine_harness.c)
+    target_link_libraries(test_nmf_engine PRIVATE nmf::libnmo_engine nmo::bb_virtools)
     target_include_directories(test_nmf_engine PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_engine PRIVATE c_std_17)
+    include(libnmo_controls.cmake)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine")
     add_test(NAME nmf_file_engine
         COMMAND test_nmf_engine "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/engine"
@@ -311,15 +314,16 @@ if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
         add_test(NAME nmf_file_engine_corpus_${seed}
             COMMAND test_nmf_engine "${libnmo_DATA_DIR}"
                 "${CMAKE_CURRENT_BINARY_DIR}/engine-corpus"
-                "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list"
-                "${CMAKE_CURRENT_SOURCE_DIR}/corpus/engine.required" ${seed})
+                "${hosts}/all.list"
+                "${CMAKE_CURRENT_SOURCE_DIR}/corpus/engine.required" ${seed}
+                "${CMAKE_CURRENT_SOURCE_DIR}/libnmo-corpus.tsv")
     endforeach()
     # Both write the harness of a source under the source's name.
     set_tests_properties(nmf_file_engine_corpus_first nmf_file_engine_corpus_second
         PROPERTIES RESOURCE_LOCK nmf_engine_corpus)
 
     if(TARGET nmf::libnmo_engine)
-        add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c engine_harness.c)
+        add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c libnmo_scenario.c engine_harness.c)
         target_link_libraries(test_nmf_libnmo_runtime PRIVATE nmf::libnmo_engine nmo::bb_virtools)
         target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_YYJSON_DIR}/src")
         target_compile_features(test_nmf_libnmo_runtime PRIVATE c_std_17)
@@ -328,8 +332,48 @@ if(TARGET nmf_libnmo AND TARGET nmo::bb_virtools)
             COMMAND test_nmf_libnmo_runtime "${libnmo_DATA_DIR}"
                 "${CMAKE_CURRENT_BINARY_DIR}/engine-registered"
                 "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
-                "${CMAKE_CURRENT_BINARY_DIR}/corpus-tracked.list")
+                "${hosts}/runs.list" "${hosts}/variants.list")
+        if(TARGET nmf_cli)
+            set_tests_properties(nmf_file_managed_messages PROPERTIES FIXTURES_SETUP message_regions)
+            add_test(NAME nmf_file_message_lift
+                COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:nmf_cli>"
+                    "-DSEMANTICS=$<TARGET_FILE:test_nmf_semantics>"
+                    "-DRUNTIME=$<TARGET_FILE:test_nmf_libnmo_runtime>"
+                    "-DDATA_DIR=${libnmo_DATA_DIR}"
+                    "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/message-lift"
+                    "-DMANAGED=${CMAKE_CURRENT_BINARY_DIR}/managed-messages"
+                    "-DMESSAGE_LIST=${message_list}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/file_message_lift.cmake")
+            set_tests_properties(nmf_file_message_lift PROPERTIES FIXTURES_REQUIRED message_regions)
+            set_tests_properties(nmf_file_managed_scenarios PROPERTIES FIXTURES_SETUP scenario_regions)
+            add_test(NAME nmf_file_protocol_lift
+                COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:nmf_cli>"
+                    "-DSEMANTICS=$<TARGET_FILE:test_nmf_semantics>"
+                    "-DRUNTIME=$<TARGET_FILE:test_nmf_libnmo_runtime>"
+                    "-DDATA_DIR=${libnmo_DATA_DIR}"
+                    "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/protocol-lift"
+                    "-DMANAGED=${CMAKE_CURRENT_BINARY_DIR}/managed-scenarios"
+                    "-DSCENARIOS=${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/file_protocol_lift.cmake")
+            set_tests_properties(nmf_file_protocol_lift PROPERTIES FIXTURES_REQUIRED scenario_regions)
+        endif()
     endif()
+endif()
+
+if(NMF_INSTALL AND TARGET nmf::libnmo_engine AND libnmo_DIR AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME nmf_libnmo_engine_install
+        COMMAND "${CMAKE_COMMAND}"
+            "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/libnmo-engine-install"
+            "-DGENERATOR=${CMAKE_GENERATOR}"
+            "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DCONFIG=$<CONFIG>"
+            "-DCOMPILER=${CMAKE_C_COMPILER}"
+            "-DLAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}"
+            "-DC_FLAGS=${CMAKE_C_FLAGS}"
+            "-DLIBNMO_DIR=${libnmo_DIR}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/libnmo_engine_install.cmake")
 endif()
 
 # The same comparison against a live NeMo2 CKContext built through nmf::ck2.
