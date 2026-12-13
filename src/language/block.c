@@ -815,12 +815,6 @@ const nmf_block_t *nmf_blocks_resolve(const nmf_blocks_t *b, size_t scope, nmf_a
     return number == NMF_NO_BLOCK ? NULL : &b->items[number];
 }
 
-const nmf_block_t *nmf_blocks_find(const nmf_blocks_t *b, const nmf_ast_root_t *root)
-{
-    size_t number = nmf_scopes_find_block(&b->scopes, root);
-    return number == NMF_NO_BLOCK ? NULL : &b->items[number];
-}
-
 bool nmf_block_is_pure_behavior(const nmf_block_t *block)
 {
     if (!block || !block->info.identity || block->info.external || !block->behavior)

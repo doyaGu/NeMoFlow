@@ -47,8 +47,6 @@ bool nmf_block_identity_read(const char *text, nmf_guid_t *guid, uint32_t *versi
 /* The block a node's type names from `scope` (nmf_scopes_resolve); NULL for
  * none. */
 const nmf_block_t *nmf_blocks_resolve(const nmf_blocks_t *, size_t scope, nmf_ast_type_name_t type);
-/* The block a declaration declares. */
-const nmf_block_t *nmf_blocks_find(const nmf_blocks_t *, const nmf_ast_root_t *root);
 /* Whether a block is a defined identity block whose body is a pure behavior
  * (no child nodes, graphs, connections, operations, or targets),
  * eligible for registered realization via nmf::runtime (§3.10.6). */

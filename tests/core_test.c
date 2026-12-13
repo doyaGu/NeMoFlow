@@ -154,6 +154,34 @@ static void expands_behavior_instances(void)
     nmf_free(expanded);
 }
 
+/* Each sibling uses the same constant name. Early bodies must still resolve
+ * to their own declarations after the scope array has grown several times. */
+static void expands_sibling_scopes(void)
+{
+    enum { siblings = 96 };
+    char text[siblings * 80] = "script S on none {";
+    size_t size = strlen(text);
+    for (int i = 0; i < siblings; ++i) {
+        int n = snprintf(text + size, sizeof(text) - size,
+                         "graph G%d { const K = %d; local value%d: int = K; }", i, i, i);
+        REQUIRE(n > 0 && (size_t)n < sizeof(text) - size);
+        size += (size_t)n;
+    }
+    text[size++] = '}';
+    nmf_source_t input = {"siblings.nmf", text, size};
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&input, 1, test_libraries(), &program, NULL) == NMF_OK);
+    char *expanded = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
+    for (int i = 0; i < siblings; ++i) {
+        char expected[64];
+        snprintf(expected, sizeof(expected), "local value%d: int = %d;", i, i);
+        REQUIRE(strstr(expanded, expected));
+    }
+    nmf_free(expanded);
+    nmf_program_destroy(program);
+}
+
 static void expands_imported_templates(void)
 {
     char entry[] =
@@ -1116,6 +1144,7 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "syntax"))
         parses_and_formats();
     else if (!strcmp(argv[1], "expansion")) {
+        expands_sibling_scopes();
         expands_imported_templates();
         expands_behavior_instances();
         behaves_beside_structure();

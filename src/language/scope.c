@@ -27,13 +27,6 @@ typedef struct name {
     const nmf_ast_item_t *item; /* NAME_EXTERN or NAME_DECLARATION */
 } name_t;
 
-/* What something is numbered: a list of items by its scope, a block
- * declaration by its place among the blocks. */
-typedef struct numbered {
-    const void *at;
-    size_t number;
-} numbered_t;
-
 static bool same_name(const void *a, const void *b)
 {
     const name_t *x = a, *y = b;
@@ -45,9 +38,9 @@ static uint64_t hash_name(size_t scope, name_kind_t kind, nmf_text_t text)
     h = nmf_hash_bytes(h, &kind, sizeof(kind));
     return nmf_hash_done(nmf_hash_bytes(h, text.data, text.size));
 }
-static bool same_number(const void *a, const void *b)
+static bool same_body(const void *a, const void *b)
 {
-    return ((const numbered_t *)a)->at == ((const numbered_t *)b)->at;
+    return ((const nmf_scope_t *)a)->items.data == ((const nmf_scope_t *)b)->items.data;
 }
 
 static const name_t *find(const nmf_scopes_t *s, size_t scope, name_kind_t kind, nmf_text_t text)
@@ -67,13 +60,6 @@ static const name_t *nearest(const nmf_scopes_t *s, size_t scope, name_kind_t ki
     }
     return NULL;
 }
-static size_t number_of(const nmf_scopes_t *s, const void *at, size_t none)
-{
-    const numbered_t key = {.at = at};
-    const numbered_t *found = nmf_set_find(&s->numbers, nmf_hash_pointer(at), &key);
-    return found ? found->number : none;
-}
-
 /* ---- Lookups ------------------------------------------------------------- */
 
 size_t nmf_scopes_top_of(const nmf_scopes_t *s, size_t unit)
@@ -88,22 +74,11 @@ bool nmf_scopes_is_top(const nmf_scopes_t *s, size_t scope)
 
 size_t nmf_scopes_locate(const nmf_scopes_t *s, nmf_ast_items_t items)
 {
-    return items.count ? number_of(s, items.data, NMF_NO_SCOPE) : NMF_NO_SCOPE;
-}
-
-size_t nmf_scopes_find_block(const nmf_scopes_t *s, const nmf_ast_root_t *root)
-{
-    return number_of(s, root, NMF_NO_BLOCK);
-}
-
-size_t nmf_scopes_find_type(const nmf_scopes_t *s, const nmf_ast_root_t *root)
-{
-    return number_of(s, root, NMF_NO_TYPE);
-}
-
-size_t nmf_scopes_find_operation(const nmf_scopes_t *s, const nmf_ast_root_t *root)
-{
-    return number_of(s, root, NMF_NO_OPERATION);
+    if (!items.count)
+        return NMF_NO_SCOPE;
+    const nmf_scope_t key = {.items = items};
+    const nmf_scope_t *scope = nmf_set_find(&s->by_body, nmf_hash_pointer(items.data), &key);
+    return scope ? (size_t)(scope - s->items) : NMF_NO_SCOPE;
 }
 
 /* The top level a qualifier names from `scope`: `file`, its own source's;
@@ -254,15 +229,6 @@ static name_t *add(building_t *b, size_t scope, name_kind_t kind, nmf_text_t tex
         nmf_static_out_of_memory(b->st);
     return there;
 }
-static void number(building_t *b, const void *at, size_t value)
-{
-    numbered_t *n = nmf_static_alloc(b->st, sizeof(*n));
-    if (n) {
-        *n = (numbered_t){.at = at, .number = value};
-        if (!nmf_set_add(&b->s->numbers, nmf_hash_pointer(at), n))
-            nmf_static_out_of_memory(b->st);
-    }
-}
 /* A compile-time name, to be checked once every scope is known. */
 static void compile_time(building_t *b, size_t scope, name_kind_t kind, nmf_ast_name_t name)
 {
@@ -307,8 +273,6 @@ static size_t add_scope(building_t *b, nmf_scope_t scope)
         return NMF_NO_SCOPE;
     scope.depth = scope.parent == NMF_NO_SCOPE ? 0 : s->items[scope.parent].depth + 1;
     s->items[s->count] = scope;
-    if (scope.items.count)
-        number(b, scope.items.data, s->count);
     return s->count++;
 }
 /* The scope of a list of items declared in `outer`, at the place `name`. */
@@ -343,7 +307,6 @@ static void declare(building_t *b, const nmf_ast_root_t *root, size_t scope)
         return;
     s->blocks[block] =
         (nmf_scope_block_t){.root = root, .unit = unit, .scope = scope, .body = body};
-    number(b, root, block);
     named(b, scope, NAME_BLOCK, root, block);
     for (size_t i = 0; i < root->as.block.parameter_count; i++)
         value(b, body, root->as.block.parameters[i].name);
@@ -374,7 +337,6 @@ static void declare_type(building_t *b, const nmf_ast_root_t *root, size_t scope
         return;
     s->type_count++;
     s->types[type] = (nmf_scope_type_t){root, s->items[scope].unit, scope};
-    number(b, root, type);
     named(b, scope, NAME_TYPE, root, type);
 }
 
@@ -390,7 +352,6 @@ static void declare_operation(building_t *b, const nmf_ast_root_t *root, size_t 
     size_t index = root->kind == NMF_ROOT_OPERATION ? s->extern_operation_count++
                                                    : s->source_operation_count++;
     s->operations[operation] = (nmf_scope_operation_t){root, s->items[scope].unit, scope, index};
-    number(b, root, operation);
     named(b, scope, NAME_OPERATION, root, operation);
 }
 
@@ -487,7 +448,7 @@ static void top_level(building_t *b, const nmf_ast_t *tree, size_t top)
 bool nmf_scopes_build(nmf_scopes_t *s, nmf_static_t *st, const nmf_sources_t *sources)
 {
     *s = (nmf_scopes_t){.names = {.arena = st->arena, .same = same_name},
-                        .numbers = {.arena = st->arena, .same = same_number}};
+                        .by_body = {.arena = st->arena, .same = same_body}};
     building_t b = {.s = s, .st = st, .sources = sources};
     for (size_t unit = 0; unit < sources->count; unit++)
         add_scope(&b, (nmf_scope_t){.parent = NMF_NO_SCOPE, .unit = unit, .block = NMF_NO_BLOCK,
@@ -516,5 +477,13 @@ bool nmf_scopes_build(nmf_scopes_t *s, nmf_static_t *st, const nmf_sources_t *so
     if (!st->failed)
         unhidden(&b);
     free(b.nested);
+
+    /* Index bodies only after the scope array has stopped growing. */
+    for (size_t i = 0; i < s->count && !st->failed; ++i) {
+        const nmf_scope_t *scope = &s->items[i];
+        if (scope->items.count &&
+            !nmf_set_add(&s->by_body, nmf_hash_pointer(scope->items.data), scope))
+            nmf_static_out_of_memory(st);
+    }
     return !st->failed;
 }
