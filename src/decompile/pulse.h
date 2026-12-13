@@ -5,13 +5,17 @@
 #include "../model/set.h"
 #include "../regions/anchors.h"
 
+nmf_ast_value_t *nmf_pulse_delays(nmf_arena_t *arena, int16_t current, int16_t initial);
+
 typedef struct nmf_pulse_graph_snapshot nmf_pulse_graph_snapshot_t;
 
 typedef struct nmf_pulse_node_snapshot {
     nmf_anchor_object_t object;
     const char *qualifier, *prototype;
+    int32_t priority;
     nmf_anchor_objects_t inputs, outputs;
-    const nmf_pulse_graph_snapshot_t *graph; /* Nested graph, otherwise a leaf. */
+    const nmf_pulse_graph_snapshot_t *graph; /* Nested graph or retained native interface. */
+    bool retained_native; /* Write the exact node and members in the parent's body. */
 } nmf_pulse_node_snapshot_t;
 
 typedef struct nmf_data_slot_snapshot {
@@ -21,8 +25,10 @@ typedef struct nmf_data_slot_snapshot {
     const void *bytes; /* Saved literal buffer, if any. */
     size_t size;
     size_t local_index; /* Saved ordinal in the lane shared by locals, settings and pin default holders. */
+    size_t exposed_child, exposed_ordinal; /* One-based child index, zero-based slot in the same lane. */
     uint32_t source; /* Immediate source of an input, after excluding a verified default. */
     bool source_is_shared;
+    bool disabled; /* The saved flag on a parameter input or target. */
     bool setting; /* A setting in the local lane. */
     bool null_object; /* An explicit null object value. */
     const uint32_t *destinations; /* An output's saved target sequence. */

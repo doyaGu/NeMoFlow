@@ -24,6 +24,7 @@ typedef struct data_endpoint {
     nmf_ast_name_t name;
     nmf_port_kind_t lane;
     size_t ordinal;
+    bool qualified;
 } data_endpoint_t;
 
 typedef struct data_write {
@@ -78,9 +79,17 @@ static bool reserve_names(name_scope_t *scope, const nmf_pulse_graph_snapshot_t 
         for (size_t i = 0; i < snapshot->data[lane].count; ++i)
             if (!reserve_name(scope, snapshot->data[lane].items[i].object.name))
                 return false;
-    for (size_t i = 0; i < snapshot->node_count; ++i)
-        if (!reserve_name(scope, snapshot->nodes[i].object.name))
+    for (size_t i = 0; i < snapshot->node_count; ++i) {
+        const nmf_pulse_node_snapshot_t *node = &snapshot->nodes[i];
+        if (!reserve_name(scope, node->object.name))
             return false;
+        if (!node->retained_native)
+            continue;
+        const nmf_retained_graph_t *native = node->graph->retained;
+        for (size_t j = 1; j < native->count; ++j)
+            if (!reserve_name(scope, native->records[j].symbol.text.data))
+                return false;
+    }
     return true;
 }
 
@@ -112,6 +121,8 @@ static nmf_status_t saved_name(nmf_arena_t *arena, name_scope_t *scope, const ch
     }
     if (!unique_symbol(arena, scope ? &scope->occupied : NULL, prefix, file_id, symbol))
         return NMF_OUT_OF_MEMORY;
+    if (!assertion)
+        return NMF_OK;
     nmf_ast_value_t *value = nmf_arena_alloc(arena, sizeof(*value));
     if (!value)
         return NMF_OUT_OF_MEMORY;
@@ -303,6 +314,7 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
     record->file_id = record->raw_name ? slot->object.file_id : 0;
     record->object = word(kind);
     record->item = item;
+    record->saved_disabled = slot->disabled;
     item->kind = NMF_ITEM_PORT;
     item->as.port.lane = port;
     item->as.port.name = record->symbol;
@@ -320,8 +332,62 @@ static nmf_status_t data_slot(nmf_arena_t *arena, name_scope_t *names, const nmf
     return slot->bytes ? nmf_decompile_slot_value(arena, slot, &item->as.port.value) : NMF_OK;
 }
 
+static nmf_status_t expose_slot(nmf_arena_t *arena, name_scope_t *names, const nmf_data_slot_snapshot_t *slot,
+                                 nmf_port_kind_t lane, nmf_ast_name_t child, nmf_ast_record_t *record)
+{
+    const bool output = lane == NMF_PORT_OUT;
+    const char *kind = output ? "pout" : "pin";
+    nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
+    if (!item)
+        return NMF_OUT_OF_MEMORY;
+    nmf_status_t status = saved_name(arena, names, kind, slot->object.file_id, slot->object.name,
+                                     &record->symbol, NULL);
+    if (status != NMF_OK)
+        return status;
+    item->kind = NMF_ITEM_EXPOSE;
+    item->as.expose.output = output;
+    item->as.expose.name = record->symbol;
+    item->as.expose.parameter = nmf_decompile_selector(arena, child, kind, slot->exposed_ordinal);
+    if (!item->as.expose.parameter)
+        return NMF_OUT_OF_MEMORY;
+    record->object = word("expose");
+    record->item = item;
+    return NMF_OK;
+}
+
+static const nmf_data_slots_snapshot_t *data_lanes(const nmf_pulse_graph_snapshot_t *graph)
+{
+    return graph->retained ? graph->retained->data : graph->data;
+}
+
+/* The alias supplies its spelling and immediate child selector. Reads and
+ * writes belong to the same saved parameter, possibly in a retained body. */
+static const nmf_data_slot_snapshot_t *exposure_origin(const nmf_pulse_graph_snapshot_t *graph,
+                                                       const nmf_data_slot_snapshot_t *slot,
+                                                       nmf_port_kind_t lane)
+{
+    for (unsigned depth = 0; slot->exposed_child; ++depth) {
+        if (depth >= NMF_GRAPH_DEPTH_MAX || slot->exposed_child > graph->node_count ||
+            (lane != NMF_PORT_IN && lane != NMF_PORT_OUT))
+            return NULL;
+        graph = graph->nodes[slot->exposed_child - 1].graph;
+        if (!graph)
+            return NULL;
+        const nmf_data_slots_snapshot_t slots = data_lanes(graph)[lane];
+        if (slot->exposed_ordinal >= slots.count)
+            return NULL;
+        const nmf_data_slot_snapshot_t *child = &slots.items[slot->exposed_ordinal];
+        if (!child->object.identity || child->object.identity != slot->object.identity ||
+            child->object.file_id != slot->object.file_id)
+            return NULL;
+        slot = child;
+    }
+    return slot;
+}
+
 static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
-                                const nmf_pulse_graph_snapshot_t *graph, nmf_ast_record_t *record)
+                                const nmf_pulse_graph_snapshot_t *graph, const nmf_ast_record_t *children,
+                                nmf_ast_record_t *record)
 {
     const nmf_data_slots_snapshot_t locals = graph->data[NMF_PORT_LOCAL];
     size_t local = 0;
@@ -329,6 +395,18 @@ static nmf_status_t data_slots(nmf_arena_t *arena, name_scope_t *names,
         const nmf_data_slots_snapshot_t slots = graph->data[lane];
         for (size_t i = lane == NMF_PORT_LOCAL ? local : 0; i < slots.count; ++i) {
             const nmf_data_slot_snapshot_t *slot = &slots.items[i];
+            if (slot->exposed_child) {
+                const nmf_data_slot_snapshot_t *origin = exposure_origin(graph, slot, lane);
+                if (!origin)
+                    return NMF_UNSUPPORTED;
+                nmf_status_t status = expose_slot(arena, names, slot, lane,
+                                                  children[slot->exposed_child - 1].symbol, record);
+                if (status != NMF_OK)
+                    return status;
+                record->saved_disabled = origin->disabled;
+                ++record;
+                continue;
+            }
             /* A pin declaration with a default also occupies a local slot.
              * Emit the locals that preceded that holder before the pin. */
             while (lane == NMF_PORT_IN && slot->bytes && local < locals.count &&
@@ -416,21 +494,28 @@ static nmf_ast_value_t delay_value(int16_t ticks)
     return (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = (uint16_t)ticks};
 }
 
+nmf_ast_value_t *nmf_pulse_delays(nmf_arena_t *arena, int16_t current, int16_t initial)
+{
+    nmf_ast_value_t *values = nmf_arena_alloc(arena, 3 * sizeof(*values));
+    nmf_ast_field_t *fields = nmf_arena_alloc(arena, 2 * sizeof(*fields));
+    if (!values || !fields)
+        return NULL;
+    values[0] = (nmf_ast_value_t){.kind = NMF_VALUE_RECORD, .as.record = {fields, 2}};
+    values[1] = delay_value(current);
+    values[2] = delay_value(initial);
+    fields[0] = (nmf_ast_field_t){word("current_delay").text, &values[1]};
+    fields[1] = (nmf_ast_field_t){word("initial_delay").text, &values[2]};
+    return values;
+}
+
 static nmf_status_t named_link(nmf_arena_t *arena, nmf_set_t *names,
                                const nmf_anchor_edge_t *edge, nmf_ast_record_t *record)
 {
     if (!unique_symbol(arena, names, "edge", edge->file_id, &record->symbol))
         return NMF_OUT_OF_MEMORY;
-
-    nmf_ast_value_t *values = nmf_arena_alloc(arena, 3 * sizeof(*values));
-    nmf_ast_field_t *fields = nmf_arena_alloc(arena, 2 * sizeof(*fields));
-    if (!values || !fields)
+    nmf_ast_value_t *values = nmf_pulse_delays(arena, edge->current_delay, edge->initial_delay);
+    if (!values)
         return NMF_OUT_OF_MEMORY;
-    values[0] = (nmf_ast_value_t){.kind = NMF_VALUE_RECORD, .as.record = {fields, 2}};
-    values[1] = delay_value(edge->current_delay);
-    values[2] = delay_value(edge->initial_delay);
-    fields[0] = (nmf_ast_field_t){word("current_delay").text, &values[1]};
-    fields[1] = (nmf_ast_field_t){word("initial_delay").text, &values[2]};
     record->item->as.connect.name = record->symbol;
     record->item->as.connect.file_id = edge->file_id;
     record->item->as.connect.delays = values;
@@ -477,11 +562,6 @@ static nmf_status_t links(nmf_arena_t *arena, nmf_set_t *names, const nmf_set_t 
     return NMF_OK;
 }
 
-static const nmf_data_slots_snapshot_t *data_lanes(const nmf_pulse_graph_snapshot_t *graph)
-{
-    return graph->retained ? graph->retained->data : graph->data;
-}
-
 static size_t data_slot_count(const nmf_pulse_graph_snapshot_t *graph)
 {
     const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
@@ -489,14 +569,17 @@ static size_t data_slot_count(const nmf_pulse_graph_snapshot_t *graph)
            lanes[NMF_PORT_TARGET].count;
 }
 
-static size_t data_reference_count(const nmf_pulse_graph_snapshot_t *graph)
+static size_t data_reference_count(const nmf_pulse_graph_snapshot_t *graph, bool include_exposed)
 {
     size_t count = 0;
     const nmf_data_slots_snapshot_t *lanes = data_lanes(graph);
     for (size_t lane = NMF_PORT_IN; lane <= NMF_PORT_TARGET; ++lane)
         for (size_t i = 0; i < lanes[lane].count; ++i) {
             const nmf_data_slot_snapshot_t *slot = &lanes[lane].items[i];
-            count += (slot->source != 0) + slot->destination_count;
+            if (slot->exposed_child)
+                slot = include_exposed ? exposure_origin(graph, slot, (nmf_port_kind_t)lane) : NULL;
+            if (slot)
+                count += (slot->source != 0) + slot->destination_count;
         }
     return count;
 }
@@ -526,12 +609,12 @@ static const data_endpoint_t *find_data_endpoint(const nmf_set_t *names, uint32_
 static nmf_status_t data_endpoint(nmf_set_t *seen, data_endpoint_t *out,
                                    const nmf_data_slot_snapshot_t *slot,
                                    const nmf_pulse_node_snapshot_t *child, nmf_ast_name_t name,
-                                   nmf_port_kind_t lane, size_t ordinal)
+                                   nmf_port_kind_t lane, size_t ordinal, bool qualified)
 {
     if (!slot->object.identity)
         return NMF_UNSUPPORTED;
     *out = (data_endpoint_t){.id = slot->object.identity, .slot = slot, .child = child, .name = name,
-                             .lane = lane, .ordinal = ordinal};
+                             .lane = lane, .ordinal = ordinal, .qualified = qualified};
     const void *found = nmf_set_add(seen, nmf_hash_u32(out->id), out);
     return found == out ? NMF_OK : found ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
 }
@@ -563,13 +646,16 @@ static nmf_status_t write_data_link(nmf_arena_t *arena, data_links_t *links, con
     if (!item)
         return NMF_OUT_OF_MEMORY;
     item->kind = NMF_ITEM_CONNECT;
-    item->as.connect.from = nmf_decompile_selector(arena, from->name, from->child ? lane[from->lane] : NULL,
+    item->as.connect.from = nmf_decompile_selector(arena, from->name, from->qualified ? lane[from->lane] : NULL,
                                                    from->ordinal);
-    item->as.connect.to = nmf_decompile_selector(arena, to->name, to->child ? lane[to->lane] : NULL,
+    item->as.connect.to = nmf_decompile_selector(arena, to->name, to->qualified ? lane[to->lane] : NULL,
                                                  to->ordinal);
     if (!item->as.connect.from || !item->as.connect.to)
         return NMF_OUT_OF_MEMORY;
-    *record = (nmf_ast_record_t){.object = word("link"), .item = item};
+    /* A qualified input in a retained body has no readable pin declaration. */
+    *record = (nmf_ast_record_t){.object = word("link"), .item = item,
+                                .saved_disabled = to->slot->disabled && to->qualified &&
+                                                  to->child->graph->retained};
     ++links->emitted;
     return NMF_OK;
 }
@@ -592,11 +678,18 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
     size_t count = 0;
     size_t ordinal[NMF_PORT_TARGET + 1] = {0};
     for (size_t i = 0; i < own; ++i) {
-        const nmf_port_kind_t port = slots[i].item->as.port.lane;
+        const nmf_ast_item_t *item = slots[i].item;
+        const nmf_port_kind_t port = item->kind == NMF_ITEM_EXPOSE
+            ? (item->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN) : item->as.port.lane;
         const nmf_port_kind_t lane = port == NMF_PORT_SETTING ? NMF_PORT_LOCAL : port;
         const size_t at = ordinal[lane]++;
-        nmf_status_t status = data_endpoint(&seen, &ends[count++], &graph->data[lane].items[at],
-                                             NULL, slots[i].symbol, lane, at);
+        const nmf_data_slot_snapshot_t *slot = &graph->data[lane].items[at];
+        const nmf_data_slot_snapshot_t *origin = exposure_origin(graph, slot, lane);
+        if (!origin)
+            return NMF_UNSUPPORTED;
+        const nmf_pulse_node_snapshot_t *child = slot->exposed_child
+            ? &graph->nodes[slot->exposed_child - 1] : NULL;
+        nmf_status_t status = data_endpoint(&seen, &ends[count++], origin, child, slots[i].symbol, lane, at, false);
         if (status != NMF_OK)
             return status;
     }
@@ -616,9 +709,17 @@ static nmf_status_t data_connections(nmf_arena_t *arena, nmf_arena_t *scratch,
                     ++settings;
                     continue;
                 }
+                /* An exposure is a second spelling for the same object. Keep
+                 * the local alias but use the child for scope in both cases. */
+                const data_endpoint_t *alias = find_data_endpoint(&seen, slot->object.identity);
+                if (alias && !alias->qualified && alias->child == child)
+                    continue;
                 const size_t index = lane == NMF_PORT_LOCAL ? slot->local_index - settings : j;
-                nmf_status_t status = data_endpoint(&seen, &ends[count++], slot,
-                                                     child, children[i].symbol, lane, index);
+                const nmf_data_slot_snapshot_t *origin = exposure_origin(child->graph, slot, lane);
+                if (!origin)
+                    return NMF_UNSUPPORTED;
+                nmf_status_t status = data_endpoint(&seen, &ends[count++], origin,
+                                                     child, children[i].symbol, lane, index, true);
                 if (status != NMF_OK)
                     return status;
             }
@@ -706,25 +807,36 @@ static nmf_status_t prototype_record(nmf_arena_t *arena, const nmf_pulse_node_sn
         !copy_name(arena, node->prototype, &type[count - 1]))
         return arena->failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
     record->type = (nmf_ast_type_name_t){type, count};
+    if (node->priority)
+        record->priority = (nmf_ast_priority_t){.present = true, .value = node->priority};
     return NMF_OK;
 }
 
 static nmf_status_t children(nmf_arena_t *arena, data_links_t *data, name_scope_t *names, nmf_set_t *ports,
                              const nmf_pulse_graph_snapshot_t *snapshot, unsigned depth,
-                             nmf_ast_record_t *records)
+                             nmf_ast_record_t *records, nmf_ast_record_t *native_members)
 {
     for (size_t i = 0; i < snapshot->node_count; ++i) {
         const nmf_pulse_node_snapshot_t *node = &snapshot->nodes[i];
         nmf_ast_record_t *record = &records[i];
         const nmf_pulse_graph_snapshot_t *graph = node->graph;
-        const char *kind = graph ? "graph" : "node";
+        const char *kind = graph && !node->retained_native ? "graph" : "node";
         nmf_status_t status = saved_name(arena, names, kind, node->object.file_id, node->object.name,
-                                         &record->symbol, &record->raw_name);
+                                         &record->symbol, node->retained_native ? NULL : &record->raw_name);
         if (status != NMF_OK)
             return status;
         record->file_id = record->raw_name ? node->object.file_id : 0;
+        record->behavior_file_id = node->object.file_id;
         record->object = word(kind);
-        if (graph) {
+        if (node->retained_native) {
+            const nmf_retained_graph_t *native = graph->retained;
+            const nmf_ast_name_t symbol = record->symbol;
+            *record = native->records[0];
+            record->symbol = symbol;
+            const size_t extras = native->count - 1;
+            memcpy(native_members, native->records + 1, extras * sizeof(*native_members));
+            native_members += extras;
+        } else if (graph) {
             nmf_ast_item_t *item = nmf_arena_alloc(arena, sizeof(*item));
             if (!item)
                 return NMF_OUT_OF_MEMORY;
@@ -760,19 +872,31 @@ static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const 
     const size_t inputs = graph->inputs.count, outputs = graph->outputs.count;
     const size_t slots = data_slot_count(graph);
     const size_t children_at = inputs + outputs + slots;
-    const size_t count = children_at + graph->node_count + graph->edges.count;
-    const size_t own_references = data_reference_count(graph);
-    data->expected += own_references;
-    size_t potential = own_references;
+    const size_t native_at = children_at + graph->node_count;
+    size_t links_at = native_at;
+    data->expected += data_reference_count(graph, false);
+    size_t potential = data_reference_count(graph, true);
     for (size_t i = 0; i < graph->node_count; ++i) {
-        const nmf_pulse_graph_snapshot_t *child = graph->nodes[i].graph;
+        const nmf_pulse_node_snapshot_t *node = &graph->nodes[i];
+        const nmf_pulse_graph_snapshot_t *child = node->graph;
+        if (node->retained_native) {
+            const nmf_retained_graph_t *native = child ? child->retained : NULL;
+            if (!native || !native->count || !native->records)
+                return NMF_UNSUPPORTED;
+            if (native->count - 1 > SIZE_MAX - links_at)
+                return NMF_OUT_OF_MEMORY;
+            links_at += native->count - 1;
+        }
         if (!child)
             continue;
-        const size_t references = data_reference_count(child);
+        const size_t references = data_reference_count(child, true);
         potential += references;
         if (child->retained)
             data->expected += references;
     }
+    if (graph->edges.count > SIZE_MAX - links_at)
+        return NMF_OUT_OF_MEMORY;
+    const size_t count = links_at + graph->edges.count;
     nmf_ast_record_t *records = potential <= SIZE_MAX - count && count + potential <= SIZE_MAX / sizeof(*records)
                                     ? nmf_arena_alloc(arena, (count + potential) * sizeof(*records)) : NULL;
     if (!records)
@@ -789,12 +913,12 @@ static nmf_status_t graph_records(nmf_arena_t *arena, data_links_t *data, const 
     if (status == NMF_OK)
         status = graph_ports(arena, &names, &ports, graph->outputs, false, anchored, records + inputs);
     if (status == NMF_OK)
-        status = data_slots(arena, &names, graph, records + inputs + outputs);
+        status = children(arena, data, &names, &ports, graph, depth,
+                          records + children_at, records + native_at);
     if (status == NMF_OK)
-        status = children(arena, data, &names, &ports, graph, depth, records + children_at);
+        status = data_slots(arena, &names, graph, records + children_at, records + inputs + outputs);
     if (status == NMF_OK)
-        status = links(arena, &names.occupied, &ports, graph->edges,
-                       records + children_at + graph->node_count);
+        status = links(arena, &names.occupied, &ports, graph->edges, records + links_at);
     const size_t before = data->emitted;
     if (status == NMF_OK && potential)
         status = data_connections(arena, &scratch, graph, records + inputs + outputs,
