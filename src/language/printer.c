@@ -1099,7 +1099,13 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
             indent(b, depth);
             text(b, "ref ");
             name(b, named->name);
-            nmf_printf(b->text, ": parameter = parameter(file_id: %u);\n", named->file_id);
+            text(b, ": parameter");
+            if (named->type.text.size) {
+                text(b, "<");
+                name(b, named->type);
+                text(b, ">");
+            }
+            nmf_printf(b->text, " = parameter(file_id: %u);\n", named->file_id);
         }
     for (size_t i = 0; i < count; i++) {
         const nmf_ast_record_t *record = &list[i];

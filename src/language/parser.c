@@ -2547,11 +2547,23 @@ static void resolve_parameter_names(parser_t *p, const nmf_ast_root_t *script, n
     }
 }
 
-/* ref Name: parameter = parameter(file_id: N); */
+/* ref Name: parameter = parameter(file_id: N);
+ * ref Name: parameter<Type> = parameter(file_id: N); */
 static bool parameter_name(parser_t *p, nmf_ast_parameter_name_t *out)
 {
     if (!need_word(p, "ref") || !structural_name(p, &out->name) || !need(p, ':') ||
-        !need_word(p, "parameter") || !need(p, '=') || !need_word(p, "parameter") || !need(p, '(') ||
+        !need_word(p, "parameter"))
+        return false;
+    bool assigned = false;
+    if (take(p, '<')) {
+        if (!structural_name(p, &out->type))
+            return false;
+        /* 'parameter<int>=' lexes its closing angle and '=' as one '>='. */
+        assigned = take(p, NMF_TOKEN_GREATER_EQUAL);
+        if (!assigned && !need(p, '>'))
+            return false;
+    }
+    if ((!assigned && !need(p, '=')) || !need_word(p, "parameter") || !need(p, '(') ||
         !need_word(p, "file_id") || !need(p, ':'))
         return false;
     nmf_span_t digits = p->lex.span;

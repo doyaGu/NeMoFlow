@@ -12,6 +12,7 @@
 #include "src/build/literal.h"
 #include "src/decompile/parameter_names.h"
 #include "constant_pins.h"
+#include "type_names.h"
 #include "src/language/literal.h"
 #include "src/language/objects.h"
 #include "src/language/readable.h"
@@ -1871,24 +1872,92 @@ static nmo_status_t decompile_tree(nmo_document_t *workspace, const char *sha,
     return status;
 }
 
+typedef struct saved_parameters {
+    const nmo_object_repository_t *repo;
+    nmf_type_names_t *types;
+} saved_parameters_t;
+
 static const char *saved_parameter_name(void *user, uint32_t file_id)
 {
-    const nmo_object_t *object = nmo_object_repository_find_by_file_id(user, file_id);
+    const saved_parameters_t *saved = user;
+    const nmo_object_t *object = nmo_object_repository_find_by_file_id(saved->repo, file_id);
     return object ? object->name : NULL;
+}
+
+/* The type of the parameter with this file ID, as the engine reads it. */
+static bool saved_parameter_guid(const nmo_object_repository_t *repo, uint32_t file_id, nmo_guid_t *guid)
+{
+    const nmo_object_t *object = nmo_object_repository_find_by_file_id(repo, file_id);
+    if (!object || !object->state)
+        return false;
+    if (object->class_id == NMO_CID_PARAMETERLOCAL)
+        *guid = nmo_parameter_effective_type_guid(&((const nmo_parameterlocal_state_t *)object->state)->base);
+    else if (object->class_id == NMO_CID_PARAMETEROUT)
+        *guid = nmo_parameter_effective_type_guid(&((const nmo_parameterout_state_t *)object->state)->base);
+    else if (object->class_id == NMO_CID_PARAMETERIN)
+        *guid = ((const nmo_parameterin_state_t *)object->state)->type_guid;
+    else
+        return false;
+    return true;
+}
+
+static const char *saved_parameter_type(void *user, uint32_t file_id)
+{
+    const saved_parameters_t *saved = user;
+    nmo_guid_t guid;
+    return saved_parameter_guid(saved->repo, file_id, &guid) ? nmf_type_name(saved->types, guid) : NULL;
+}
+
+/* Each typed ref in the source must name its parameter's saved type, in
+ * any spelling that leads to that type's GUID. */
+static nmo_status_t check_ref_types(nmo_document_t *workspace, const nmf_ast_t *input,
+                                    const nmf_libraries_t *libraries, nmf_report_t *report)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(workspace);
+    nmf_type_names_t types;
+    nmf_type_names_open(&types, libraries,
+                        nmo_context_get_type_registry(nmo_document_get_context(workspace)));
+    nmo_status_t status = NMO_OK;
+    for (size_t r = 0; r < input->root_count && status == NMO_OK; r++) {
+        const nmf_ast_root_t *root = input->roots[r];
+        if (root->kind != NMF_ROOT_EXACT_SCRIPT)
+            continue;
+        for (size_t i = 0; i < root->as.script.parameter_name_count; i++) {
+            const nmf_ast_parameter_name_t *named = &root->as.script.parameter_names[i];
+            nmo_guid_t saved, written;
+            if (!named->type.text.size ||
+                (saved_parameter_guid(repo, named->file_id, &saved) &&
+                 nmf_type_guid(&types, named->type.text, &written) && nmo_guid_equals(saved, written)))
+                continue;
+            const char *type = saved_parameter_guid(repo, named->file_id, &saved) ? nmf_type_name(&types, saved)
+                                                                                 : NULL;
+            status = nmf_error(report, NMO_ERR_INVALID_STATE,
+                               "E_FLOW_PRECONDITION: ref %.*s gives parameter %u the type %.*s, but %s%s",
+                               (int)named->name.text.size, named->name.text.data, named->file_id,
+                               (int)named->type.text.size, named->type.text.data,
+                               type ? "it is saved as " : "its saved type has no name", type ? type : "");
+            break;
+        }
+    }
+    nmf_type_names_close(&types);
+    return status;
 }
 
 /* The tree as decompile writes it: regions projected, and saved
  * parameters its links reach by file ID named. */
 static nmo_status_t written_tree(nmo_document_t *workspace, const char *sha, nmf_ast_t *tree,
-                                 const nmf_region_views_t *views, nmf_report_t *report)
+                                 const nmf_libraries_t *libraries, const nmf_region_views_t *views,
+                                 nmf_report_t *report)
 {
     project_regions(tree, sha, NULL, views);
     NMO_RETURN_IF_ERROR(nmf_libnmo_fold_constants(tree, nmo_document_get_repository(workspace), NULL, 0));
-    return nmf_core_status(report,
-                           nmf_decompile_parameter_names(
-                               tree, saved_parameter_name,
-                               (void *)nmo_document_get_repository(workspace)),
-                           NULL);
+    nmf_type_names_t types;
+    nmf_type_names_open(&types, libraries, nmo_context_get_type_registry(nmo_document_get_context(workspace)));
+    saved_parameters_t saved = {nmo_document_get_repository(workspace), &types};
+    const nmo_status_t status = nmf_core_status(
+        report, nmf_decompile_parameter_names(tree, saved_parameter_name, saved_parameter_type, &saved), NULL);
+    nmf_type_names_close(&types);
+    return status;
 }
 
 static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
@@ -1905,7 +1974,7 @@ static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
     nmf_ast_t *tree = NULL;
     nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, lift, &tree, report);
     if (status == NMO_OK)
-        status = written_tree(workspace, sha, tree, views, report);
+        status = written_tree(workspace, sha, tree, libraries, views, report);
     if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
     nmf_ast_destroy(tree);
@@ -1935,7 +2004,7 @@ static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, 
     size_t size = 0;
     nmf_buffer_t raw = {0};
     if (status == NMO_OK)
-        status = written_tree(workspace, sha, tree, views, report);
+        status = written_tree(workspace, sha, tree, libraries, views, report);
     if (status == NMO_OK)
         status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
     if (status == NMO_OK)
@@ -2468,6 +2537,7 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
+    NMO_RETURN_IF_ERROR(check_ref_types(workspace, input, instances ? instances->libraries : NULL, report));
     nmf_ast_t *expected = NULL;
     NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, nmf_source_wire_lift(input),
                                      &expected, report));

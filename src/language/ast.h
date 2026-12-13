@@ -635,6 +635,7 @@ typedef struct nmf_ast_item_attributes {
  * parser writes each use back as file_id(N); the printer writes the name. */
 typedef struct nmf_ast_parameter_name {
     nmf_ast_name_t name;
+    nmf_ast_name_t type; /* The saved type's name; empty when unwritten. */
     uint32_t file_id;
 } nmf_ast_parameter_name_t;
 

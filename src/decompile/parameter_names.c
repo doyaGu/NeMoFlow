@@ -60,7 +60,8 @@ static bool same_id(const void *a, const void *b)
     return *(const uint32_t *)a == *(const uint32_t *)b;
 }
 
-static nmf_status_t name_one(naming_t *n, uint32_t id, nmf_saved_name_fn saved_name, void *user)
+static nmf_status_t name_one(naming_t *n, uint32_t id, nmf_saved_name_fn saved_name, nmf_saved_name_fn saved_type,
+                             void *user)
 {
     const uint32_t *seen = nmf_set_find(&n->ids, nmf_hash_u32(id), &id);
     if (seen)
@@ -103,25 +104,33 @@ static nmf_status_t name_one(naming_t *n, uint32_t id, nmf_saved_name_fn saved_n
         n->names.items = grown;
         n->names.capacity = capacity;
     }
-    n->names.items[n->names.count++] = (nmf_ast_parameter_name_t){.name = {.text = text}, .file_id = id};
+    const char *type = saved_type(user, id);
+    nmf_text_t type_text = {0};
+    if (type) {
+        type_text = nmf_arena_text(n->arena, type, strlen(type));
+        if (!type_text.data)
+            return NMF_OUT_OF_MEMORY;
+    }
+    n->names.items[n->names.count++] =
+        (nmf_ast_parameter_name_t){.name = {.text = text}, .type = {.text = type_text}, .file_id = id};
     return NMF_OK;
 }
 
 static nmf_status_t uses(naming_t *n, const nmf_ast_record_t *list, size_t count, nmf_saved_name_fn saved_name,
-                         void *user)
+                         nmf_saved_name_fn saved_type, void *user)
 {
     for (size_t i = 0; i < count; i++) {
         const nmf_ast_item_t *v = list[i].item;
         nmf_status_t status = NMF_OK;
         if (v && v->kind == NMF_ITEM_GRAPH)
-            status = uses(n, v->as.graph.records, v->as.graph.record_count, saved_name, user);
+            status = uses(n, v->as.graph.records, v->as.graph.record_count, saved_name, saved_type, user);
         else if (v && v->kind == NMF_ITEM_CONNECT) {
             const uint32_t from = nmf_ast_file_selector(v->as.connect.from);
             const uint32_t to = nmf_ast_file_selector(v->as.connect.to);
             if (from)
-                status = name_one(n, from, saved_name, user);
+                status = name_one(n, from, saved_name, saved_type, user);
             if (status == NMF_OK && to)
-                status = name_one(n, to, saved_name, user);
+                status = name_one(n, to, saved_name, saved_type, user);
         }
         if (status != NMF_OK)
             return status;
@@ -129,7 +138,8 @@ static nmf_status_t uses(naming_t *n, const nmf_ast_record_t *list, size_t count
     return NMF_OK;
 }
 
-nmf_status_t nmf_decompile_parameter_names(nmf_ast_t *tree, nmf_saved_name_fn saved_name, void *user)
+nmf_status_t nmf_decompile_parameter_names(nmf_ast_t *tree, nmf_saved_name_fn saved_name,
+                                           nmf_saved_name_fn saved_type, void *user)
 {
     nmf_status_t status = NMF_OK;
     for (size_t r = 0; r < tree->root_count && status == NMF_OK; r++) {
@@ -143,7 +153,7 @@ nmf_status_t nmf_decompile_parameter_names(nmf_ast_t *tree, nmf_saved_name_fn sa
         if (!declarations(&n, root->as.script.records, root->as.script.record_count))
             status = NMF_OUT_OF_MEMORY;
         if (status == NMF_OK)
-            status = uses(&n, root->as.script.records, root->as.script.record_count, saved_name, user);
+            status = uses(&n, root->as.script.records, root->as.script.record_count, saved_name, saved_type, user);
         if (status == NMF_OK) {
             root->as.script.parameter_names = n.names.items;
             root->as.script.parameter_name_count = n.names.count;

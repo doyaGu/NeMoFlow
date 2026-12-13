@@ -1,6 +1,7 @@
 #include "raw_topology.h"
 #include "anchor_snapshot.h"
 #include "pulse_snapshot.h"
+#include "type_names.h"
 #include "src/decompile/pulse.h"
 #include "src/language/literal.h"
 #include "src/model/parameter_types.h"
@@ -51,6 +52,7 @@ typedef struct topology {
     const nmf_instances_t *instances;
     bool native;
     const nmo_type_registry_t *types;
+    nmf_type_names_t type_names;
     nmf_arena_t *arena;
     nmf_set_t records, behaviors;
 } topology_t;
@@ -564,6 +566,78 @@ static void protect_operation_endpoints(const topology_t *topology)
     }
 }
 
+static nmf_ast_expr_t *value_expr(nmf_arena_t *arena, nmf_ast_value_t value)
+{
+    nmf_ast_value_t *literal = nmf_arena_alloc(arena, sizeof(*literal));
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    if (!literal || !expr)
+        return NULL;
+    *literal = value;
+    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = literal};
+    return expr;
+}
+
+/* object("Name") for a name no other object in the file has, otherwise
+ * object(file_id: N). */
+static nmf_ast_expr_t *object_selector(topology_t *topology, const nmo_object_t *target)
+{
+    const char *name = target->name;
+    bool unique = name && *name && nmf_literal_valid_utf8((nmf_text_t){name, strlen(name)});
+    for (size_t i = 0; unique && i < nmo_object_repository_get_count(topology->repo); ++i) {
+        const nmo_object_t *other = nmo_object_repository_get_by_index(topology->repo, i);
+        unique = other == target || !other->name || strcmp(other->name, name);
+    }
+    nmf_ast_expr_t *expr = nmf_arena_alloc(topology->arena, sizeof(*expr));
+    nmf_ast_postfix_t *call = nmf_arena_alloc(topology->arena, sizeof(*call));
+    nmf_ast_argument_t *arg = nmf_arena_alloc(topology->arena, sizeof(*arg));
+    if (!expr || !call || !arg)
+        return NULL;
+    if (unique) {
+        nmf_text_t text = nmf_arena_text(topology->arena, name, strlen(name));
+        arg->value = text.data ? value_expr(topology->arena, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
+                                                                               .as.text = text})
+                               : NULL;
+    } else {
+        nmf_ast_expr_t *key = nmf_arena_alloc(topology->arena, sizeof(*key));
+        if (!key)
+            return NULL;
+        *key = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .as.path = {.name = word("file_id")}};
+        arg->key = key;
+        arg->value = value_expr(topology->arena, (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED,
+                                                                   .as.unsigned_integer = target->file_id});
+    }
+    if (!arg->value)
+        return NULL;
+    *call = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {arg, 1}};
+    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .as.path = {.name = word("object"), .postfix = call, .count = 1}};
+    return expr;
+}
+
+/* The value of a Local of an object type: none, or the object it holds when
+ * that object is saved in the file. NULL with NMO_OK when the Local holds
+ * anything else. */
+static nmo_status_t object_value(topology_t *topology, const nmo_parameter_state_t *value, nmf_ast_expr_t **out)
+{
+    *out = NULL;
+    const nmo_type_descriptor_t *type = topology->types
+                                            ? nmo_type_registry_find_by_guid(topology->types, value->type_guid)
+                                            : NULL;
+    if (!type || !type->object_class_id || !value->has_state || value->buffer_data.count || value->subchunk ||
+        !nmo_guid_is_null(value->manager_guid) || value->manager_value)
+        return NMO_OK;
+    const nmo_ref_t ref = value->object_ref;
+    if (ref.state == NMO_REF_NONE && (!ref.id || ref.id == NMO_OBJECT_ID_INVALID) &&
+        (!ref.raw_id || ref.raw_id == NMO_OBJECT_ID_INVALID)) {
+        *out = value_expr(topology->arena, (nmf_ast_value_t){.kind = NMF_VALUE_NONE});
+        return *out ? NMO_OK : NMO_ERR_NOMEM;
+    }
+    const nmo_object_t *target = nmo_object_repository_find_by_id(topology->repo, nmo_ref_runtime_id(&ref));
+    if (!target || !target->file_id)
+        return NMO_OK;
+    *out = object_selector(topology, target);
+    return *out ? NMO_OK : NMO_ERR_NOMEM;
+}
+
 static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
 {
     const nmo_script_node_t *graph = scope->node;
@@ -583,23 +657,32 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
             (object->name && !strncmp(object->name, "$flow.", sizeof("$flow.") - 1)))
             continue;
         const nmf_guid_t type = {local->base.type_guid.d1, local->base.type_guid.d2};
-        if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
-            !nmf_guid_equal(type, NMF_GUID_STRING) && !nmf_guid_equal(type, NMF_GUID_FLOAT) &&
-            !nmf_guid_equal(type, NMF_GUID_TIME))
-            continue;
-        nmf_data_slot_snapshot_t slot = {0};
-        nmo_status_t status = nmf_libnmo_slot_buffer(topology->arena, &local->base, &slot);
-        if (status == NMO_ERR_NOT_SUPPORTED)
-            continue;
-        NMO_RETURN_IF_ERROR(status);
         nmf_ast_expr_t *value = NULL;
-        nmf_status_t decoded = nmf_decompile_slot_value(topology->arena, &slot, &value);
-        if (decoded == NMF_UNSUPPORTED)
-            continue;
-        NMO_RETURN_IF_ERROR(nmf_core_status(NULL, decoded, NULL));
-        if (value->kind == NMF_EXPR_VALUE &&
-            (value->as.value->kind == NMF_VALUE_REAL || value->as.value->kind == NMF_VALUE_TIME))
-            value->as.value->single = true;
+        const char *type_name = NULL;
+        if (local->base.mode == CKPARAM_MODE_OBJECT) {
+            NMO_RETURN_IF_ERROR(object_value(topology, &local->base, &value));
+            type_name = value ? nmf_type_name(&topology->type_names, local->base.type_guid) : NULL;
+            if (!type_name)
+                continue;
+        } else {
+            if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
+                !nmf_guid_equal(type, NMF_GUID_STRING) && !nmf_guid_equal(type, NMF_GUID_FLOAT) &&
+                !nmf_guid_equal(type, NMF_GUID_TIME))
+                continue;
+            nmf_data_slot_snapshot_t slot = {0};
+            nmo_status_t status = nmf_libnmo_slot_buffer(topology->arena, &local->base, &slot);
+            if (status == NMO_ERR_NOT_SUPPORTED)
+                continue;
+            NMO_RETURN_IF_ERROR(status);
+            nmf_status_t decoded = nmf_decompile_slot_value(topology->arena, &slot, &value);
+            if (decoded == NMF_UNSUPPORTED)
+                continue;
+            NMO_RETURN_IF_ERROR(nmf_core_status(NULL, decoded, NULL));
+            if (value->kind == NMF_EXPR_VALUE &&
+                (value->as.value->kind == NMF_VALUE_REAL || value->as.value->kind == NMF_VALUE_TIME))
+                value->as.value->single = true;
+            type_name = nmf_word_of_guid(type)->word;
+        }
 
         nmf_ast_item_t *item = nmf_arena_alloc(topology->arena, sizeof(*item));
         if (!item)
@@ -613,7 +696,9 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
         item->kind = NMF_ITEM_PORT;
         item->as.port.lane = local->is_setting ? NMF_PORT_SETTING : NMF_PORT_LOCAL;
         item->as.port.name = record.symbol;
-        item->as.port.type.name = word(nmf_word_of_guid(type)->word);
+        item->as.port.type.name = copy_name(topology->arena, type_name);
+        if (!item->as.port.type.name.text.data)
+            return NMO_ERR_NOMEM;
         item->as.port.value = value;
         NMO_RETURN_IF_ERROR(append(topology, scope, record));
         entry->moved = true;
@@ -792,7 +877,9 @@ nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, nmo_docume
                            .types = nmo_context_get_type_registry(nmo_document_get_context(document)), .arena = arena,
                            .records = {.arena = &scratch, .same = same_record_id},
                            .behaviors = {.arena = &scratch, .same = same_behavior_id}};
+    nmf_type_names_open(&topology.type_names, instances ? instances->libraries : NULL, topology.types);
     const nmo_status_t status = arrange(&topology, roots, count, carrier);
+    nmf_type_names_close(&topology.type_names);
     nmf_arena_release(&scratch);
     return status;
 }

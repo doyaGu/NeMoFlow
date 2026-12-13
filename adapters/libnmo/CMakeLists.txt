@@ -24,6 +24,7 @@ add_library(nmf_libnmo STATIC
     pulse_snapshot.c
     raw_topology.c
     constant_pins.c
+    type_names.c
     instances.c
     native_nodes.c
     operations.c

@@ -787,10 +787,14 @@ static void parameter_refs(void)
     const char source[] = ANCHORED
         "script S on none { ref Ball: parameter = parameter(file_id: 91); "
         "graph g { link Ball -> o_7.pin[0]; } link o_8.pout[0] -> \"Target (Array)\"; "
-        "ref \"Target (Array)\": parameter = parameter(file_id: 153); }";
+        "ref \"Target (Array)\": parameter<Array> = parameter(file_id: 153); "
+        "ref Box: parameter<\"3D Entity\">= parameter(file_id: 160); }";
     nmf_ast_t *tree = parsed(source);
     const nmf_ast_root_t *root = tree->roots[0];
-    REQUIRE(root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.parameter_name_count == 2);
+    REQUIRE(root->kind == NMF_ROOT_EXACT_SCRIPT && root->as.script.parameter_name_count == 3);
+    REQUIRE(!root->as.script.parameter_names[0].type.text.size);
+    REQUIRE(nmf_text_is(root->as.script.parameter_names[1].type.text, "Array"));
+    REQUIRE(nmf_text_is(root->as.script.parameter_names[2].type.text, "3D Entity"));
     const nmf_ast_item_t *graph = root->as.script.records[0].item;
     REQUIRE(nmf_ast_file_selector(graph->as.graph.records[0].item->as.connect.from) == 91);
     REQUIRE(nmf_ast_file_selector(root->as.script.records[1].item->as.connect.to) == 153);
@@ -799,7 +803,8 @@ static void parameter_refs(void)
     REQUIRE(nmf_ast_print(tree, &text, &size) == NMF_OK);
     nmf_ast_destroy(tree);
     REQUIRE(strstr(text, "{\n    ref Ball: parameter = parameter(file_id: 91);\n"
-                         "    ref \"Target (Array)\": parameter = parameter(file_id: 153);\n"));
+                         "    ref \"Target (Array)\": parameter<Array> = parameter(file_id: 153);\n"
+                         "    ref Box: parameter<\"3D Entity\"> = parameter(file_id: 160);\n"));
     REQUIRE(strstr(text, "link Ball -> o_7.pin[0];") && strstr(text, "link o_8.pout[0] -> \"Target (Array)\";"));
     REQUIRE(nmf_ast_format(text, size, &again, NULL, NULL) == NMF_OK);
     REQUIRE(!strcmp(text, again));
@@ -813,6 +818,8 @@ static void parameter_refs(void)
         ANCHORED "script S on none { graph g { ref A: parameter = parameter(file_id: 1); } }",
         ANCHORED "script S on none { ref A: parameter = parameter(file_id: 0); }",
         ANCHORED "script S on none { ref A: node = parameter(file_id: 1); }",
+        ANCHORED "script S on none { ref A: parameter<> = parameter(file_id: 1); }",
+        ANCHORED "script S on none { ref A: parameter<int = parameter(file_id: 1); }",
     };
 #undef ANCHORED
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
