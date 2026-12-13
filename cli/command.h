@@ -23,6 +23,9 @@ typedef struct nmf_cli_request {
      * identity from, as nodes. */
     const char *const *imports;
     size_t import_count;
+    /* The imports are the bundled libraries, chosen for want of any named:
+     * if importing them fails, decompile without. */
+    bool bundled_imports;
     bool json, create_new, inline_raw, lift, objects, records, compact;
 } nmf_cli_request_t;
 

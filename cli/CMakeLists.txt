@@ -5,8 +5,21 @@ set_target_properties(nmf_cli PROPERTIES
 )
 target_link_libraries(nmf_cli PRIVATE nmf::libnmo)
 target_compile_features(nmf_cli PRIVATE c_std_17)
+# The libraries NeMoFlow comes with, which decompile imports when it is told
+# of none. The standard declaration is around every source already.
+file(GLOB nmf_bundled_files CONFIGURE_DEPENDS "${NMF_LIBRARY_DIR}/*.nmf")
+set(nmf_bundled_libraries "")
+foreach(file IN LISTS nmf_bundled_files)
+    get_filename_component(name "${file}" NAME_WE)
+    if(NOT name STREQUAL "standard")
+        list(APPEND nmf_bundled_libraries "${name}")
+    endif()
+endforeach()
+list(SORT nmf_bundled_libraries)
+string(REPLACE ";" "," nmf_bundled_libraries "${nmf_bundled_libraries}")
 target_compile_definitions(nmf_cli PRIVATE NMF_DEFAULT_DATA_DIR="${libnmo_DATA_DIR}"
-    NMF_DEFAULT_LIBRARY_DIR="${NMF_DEFAULT_LIBRARY_DIR}" NMF_SOURCE_LIBRARY_DIR="${NMF_LIBRARY_DIR}")
+    NMF_DEFAULT_LIBRARY_DIR="${NMF_DEFAULT_LIBRARY_DIR}" NMF_SOURCE_LIBRARY_DIR="${NMF_LIBRARY_DIR}"
+    NMF_BUNDLED_LIBRARIES="${nmf_bundled_libraries}")
 if(NMF_INSTALL)
     install(TARGETS nmf_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()

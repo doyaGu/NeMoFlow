@@ -7,6 +7,42 @@
 
 static const char *const actions[] = {"decompile", "compile", "check", "compare", "recover", "apply-patch"};
 
+/* The libraries NeMoFlow comes with, comma-separated. */
+static const char bundled_libraries[] = NMF_BUNDLED_LIBRARIES;
+
+/* The bundled libraries' names, pointing into *names; none if there are
+ * none. False if out of memory. */
+static bool split_bundled(const char ***out, char **names, size_t *count)
+{
+    *out = NULL;
+    *names = NULL;
+    size_t length = strlen(bundled_libraries), n = 1;
+    if (!length)
+        return true;
+    for (size_t i = 0; i < length; ++i)
+        n += bundled_libraries[i] == ',';
+    const char **list = malloc(n * sizeof(*list));
+    char *text = malloc(length + 1);
+    if (!list || !text) {
+        free(list);
+        free(text);
+        return false;
+    }
+    memcpy(text, bundled_libraries, length + 1);
+    n = 0;
+    for (char *name = text; name;) {
+        char *comma = strchr(name, ',');
+        if (comma)
+            *comma = '\0';
+        list[n++] = name;
+        name = comma ? comma + 1 : NULL;
+    }
+    *out = list;
+    *names = text;
+    *count = n;
+    return true;
+}
+
 static void usage(FILE *out)
 {
     fputs("Usage: nemoflow [--format text|json] [--data-dir DIR] [--library DIR]... COMMAND\n"
@@ -14,7 +50,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY]... [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -27,6 +63,8 @@ static void usage(FILE *out)
           "Use --target nmo-ext --profile libnmo-wall-v1 for monotonic wall timers.\n"
           "Use --target nmo-ext --profile libnmo-wire-v1 for lazy wire conditionals.\n"
           "Use --target nmo-ext --profile libnmo-message-v1 for message arrival ordering.\n"
+          "decompile imports the libraries NeMoFlow comes with unless --import or --no-import\n"
+          "is given, or --objects or --records.\n"
           "decompile -o keeps raw records and their anchors in a companion file.\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
@@ -47,7 +85,7 @@ int main(int argc, char **argv)
         {"--map-out", NULL, &request.options.map_output_path},
         {"--emit-patch", NULL, &request.options.emit_patch_path},
     };
-    bool all = false;
+    bool all = false, no_import = false;
     struct { const char *name; bool *value; } flags[] = {
         {"--dry-run", &request.options.dry_run},
         {"--managed", &request.options.managed},
@@ -59,6 +97,7 @@ int main(int argc, char **argv)
         {"--objects", &request.objects},
         {"--compact", &request.compact},
         {"--records", &request.records},
+        {"--no-import", &no_import},
     };
     const char *pos[3];
     size_t count = 0;
@@ -165,6 +204,7 @@ int main(int argc, char **argv)
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
         (request.compact && !request.objects) ||
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
+        (no_import && (!decompile || import_count)) ||
         ((import_count || request.inline_raw || request.lift || request.objects) && !decompile) ||
         (request.json && decompile && !request.output) ||
         (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
@@ -196,11 +236,29 @@ int main(int argc, char **argv)
     request.options.libraries = nmf_library_path_libraries(path);
     request.imports = imports;
     request.import_count = import_count;
+    /* Told of no library, decompile imports those NeMoFlow comes with, so
+     * that the blocks they declare read as nodes. */
+    const char **bundled = NULL;
+    char *bundled_names = NULL;
+    if (decompile && !import_count && !no_import && !request.objects && !request.records) {
+        if (!split_bundled(&bundled, &bundled_names, &request.import_count)) {
+            fprintf(stderr, "Error: out of memory\n");
+            nmf_library_path_destroy(path);
+            free(imports);
+            return NMF_CLI_INTERNAL;
+        }
+        if (bundled) {
+            request.imports = bundled;
+            request.bundled_imports = true;
+        }
+    }
     nmo_context_t *ctx = lazy_wires ? nmf_libnmo_create_wire_context(data_dir)
                                    : nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
     if (!ctx) {
         fprintf(stderr, "Error: could not initialize %s\n", extension ? profile : "libnmo");
         nmf_library_path_destroy(path);
+        free(bundled);
+        free(bundled_names);
         free(imports);
         return NMF_CLI_INTERNAL;
     }
@@ -216,6 +274,8 @@ int main(int argc, char **argv)
         result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
     nmf_library_path_destroy(path);
+    free(bundled);
+    free(bundled_names);
     free(imports);
     return result;
 

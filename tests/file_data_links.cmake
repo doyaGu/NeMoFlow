@@ -19,7 +19,7 @@ function(check_roundtrip base exported rebuilt reexported)
     if(NOT result EQUAL 0)
         message(FATAL_ERROR "${base} changed on a roundtrip")
     endif()
-    run_cli(0 "" decompile "${rebuilt}" -o "${reexported}" ${ARGN})
+    run_cli(0 "" decompile --no-import "${rebuilt}" -o "${reexported}" ${ARGN})
     file(READ "${exported}" before)
     file(READ "${reexported}" after)
     if(NOT after STREQUAL before)
@@ -43,7 +43,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
 if(different)
     message(FATAL_ERROR "An incoming data link left a redundant default source")
 endif()
-run_cli(0 "" decompile "${stem}.nms" -o "${stem}.back.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" -o "${stem}.back.nmf")
 check_roundtrip("${stem}.nms" "${stem}.back.nmf" "${stem}.again.nms" "${stem}.again.nmf")
 
 set(source "${SCRATCH}/wires.nmf")
@@ -94,7 +94,7 @@ script "Saved wires" on none {
 ]=])
 file(WRITE "${source}" "${ordinary}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" actual)
 file(SHA256 "${base}" base_sha)
 set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${ordinary}\n")
@@ -157,7 +157,7 @@ script SharedPins on none {
 ]=])
 file(WRITE "${SCRATCH}/shared.nmf" "${shared}")
 run_cli(0 "" compile --new "${SCRATCH}/shared.nmf" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" actual)
 file(SHA256 "${base}" base_sha)
 set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${shared}\n")
@@ -199,7 +199,7 @@ script StoredFeedback on none {
 ]=])
 file(WRITE "${source}" "${feedback}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/stored-feedback.again.nmf")
 file(SHA256 "${base}" base_sha)
 
@@ -272,7 +272,7 @@ script SavedCycles on none {
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${acyclic}")
-run_cli(0 "" decompile "${acyclic}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${acyclic}" -o "${exported}")
 execute_process(COMMAND "${CLI}" --format json check "${exported}" "${acyclic}"
     RESULT_VARIABLE result OUTPUT_VARIABLE report ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
@@ -288,7 +288,7 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "Could not create cyclic baseline graph")
 endif()
 
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 run_cli(0 "W_FLOW_DATA_CYCLE: baseline lazy read.*W_FLOW_DATA_CYCLE: baseline output propagation"
     check "${exported}" "${base}")
 execute_process(COMMAND "${CLI}" --format json check "${exported}" "${base}"
@@ -396,7 +396,7 @@ endfunction()
 file(WRITE "${source}" "${exposing}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
 check_exposure("${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" retained_exposure)
 foreach(assertion IN ITEMS "expose Stage.pin[1] as pin Count;" "expose Stage.pout[0] as pout Value;"
                            "link Bus -> Count;" "link Value -> Sink;")
@@ -461,7 +461,7 @@ script ExposedGraphs on none {
 ]=])
 file(READ "${source}" structured_source)
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" exposed_source)
 foreach(assertion IN ITEMS "expose Stage.pin[1] as pin Value;" "expose Stage.pout[0] as pout Result;"
                            "expose Leaf.pin[0] as pin Value;" "expose Leaf.pout[0] as pout Result;"
@@ -496,7 +496,7 @@ foreach(mode IN ITEMS linked unconnected)
     endif()
     file(WRITE "${source}" "${retained_source}")
     run_cli(0 "" compile --new "${source}" -o "${base}")
-    run_cli(0 "" decompile "${base}" -o "${exported}")
+    run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
     file(READ "${exported}" exposed_source)
     foreach(assertion IN ITEMS "expose Stage.pin[1] as pin Value;" "expose Stage.pout[0] as pout Result;"
                                "expose Leaf.pin[0] as pin Value;" "expose Leaf.pout[0] as pout Result;"
@@ -514,7 +514,7 @@ foreach(mode IN ITEMS linked unconnected)
     check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/expose-retained-${mode}.again.nmf")
     if(mode STREQUAL linked)
         set(inlined "${SCRATCH}/expose-retained.inline.nmf")
-        run_cli(0 "" decompile --inline-raw "${base}" -o "${inlined}")
+        run_cli(0 "" decompile --no-import --inline-raw "${base}" -o "${inlined}")
         file(READ "${inlined}" exact_source)
         string(REPLACE "expose Leaf.pin[0]" "expose Leaf.pin[1]" wrong_parameter "${exact_source}")
         if(wrong_parameter STREQUAL exact_source)
@@ -554,11 +554,11 @@ script NativeExposure on none {
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/expose-native.again.nmf")
 
 set(inlined "${SCRATCH}/expose-native.inline.nmf")
-run_cli(0 "" decompile --inline-raw "${base}" -o "${inlined}")
+run_cli(0 "" decompile --no-import --inline-raw "${base}" -o "${inlined}")
 file(READ "${inlined}" native_source)
 foreach(assertion IN ITEMS "raw behavior \"Native counter\" = {" "raw behavior Copy = {"
                            "expose \"Native counter\".pin[0] as pin Count;"
@@ -611,7 +611,7 @@ script Publish on none {
 ]=])
 file(WRITE "${source}" "${publishing}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/published.again.nmf")
 
 string(REPLACE "    order write < clear;\n" "" unordered "${publishing}")
@@ -669,9 +669,9 @@ script Lazy on none {
 ]=])
 file(WRITE "${source}" "${lazy}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/lazy.again.nmf")
-run_cli(0 "" decompile --inline-raw "${base}" -o "${SCRATCH}/lazy.inline.nmf")
+run_cli(0 "" decompile --no-import --inline-raw "${base}" -o "${SCRATCH}/lazy.inline.nmf")
 file(READ "${SCRATCH}/lazy.inline.nmf" raw)
 string(REGEX REPLACE "raw operation ([A-Za-z0-9_]+) =" "raw operation \"\\1\" =" quoted "${raw}")
 if(quoted STREQUAL raw)
@@ -777,12 +777,12 @@ script ShortCircuit on none {
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
-run_cli(0 "" decompile "${base}" -o "${exported}")
+run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/short-circuit.again.nmf")
 
 set(lifted "${SCRATCH}/short-circuit.lift.nmf")
 set(lifted_rebuilt "${SCRATCH}/short-circuit.lift.nms")
-run_cli(0 "" decompile "${base}" --lift -o "${lifted}")
+run_cli(0 "" decompile --no-import "${base}" --lift -o "${lifted}")
 check_roundtrip("${base}" "${lifted}" "${lifted_rebuilt}" "${SCRATCH}/short-circuit.lift.again.nmf" --lift)
 file(READ "${lifted}" wire_view)
 if(NOT wire_view MATCHES "wire o_[0-9]+: bool = o_[0-9]+ && o_[0-9]+;" OR
@@ -790,7 +790,7 @@ if(NOT wire_view MATCHES "wire o_[0-9]+: bool = o_[0-9]+ && o_[0-9]+;" OR
    wire_view MATCHES "operation o_")
     message(FATAL_ERROR "Expected the Boolean dependency tree to be lifted:\n${wire_view}")
 endif()
-run_cli(0 "" decompile "${base}" --lift --inline-raw -o "${SCRATCH}/short-circuit.lift.inline.nmf")
+run_cli(0 "" decompile --no-import "${base}" --lift --inline-raw -o "${SCRATCH}/short-circuit.lift.inline.nmf")
 file(READ "${SCRATCH}/short-circuit.lift.inline.nmf" inline_view)
 if(NOT inline_view MATCHES "lift: \"wire\\.v5\"" OR
    NOT inline_view MATCHES "@\\[file_id: [0-9]+\\] wire o_")
@@ -872,7 +872,7 @@ script SharedInputs on none {
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
-run_cli(0 "" decompile "${stem}.nms" --lift --inline-raw -o "${stem}.lift.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" --lift --inline-raw -o "${stem}.lift.nmf")
 check_roundtrip("${stem}.nms" "${stem}.lift.nmf" "${stem}.again.nms" "${stem}.again.nmf" --lift --inline-raw)
 file(READ "${stem}.lift.nmf" alias_view)
 set(input_names Alias Divisor Argument Denominator)
@@ -924,7 +924,7 @@ script LiftEffects on none {
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
-run_cli(0 "" decompile "${stem}.nms" --lift -o "${stem}.back.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" --lift -o "${stem}.back.nmf")
 file(READ "${stem}.back.nmf" effect_view)
 foreach(operation IN ITEMS Not Random And Division Equal)
     if(NOT effect_view MATCHES "operation o_[0-9]+: operations\\.${operation}\\(")
@@ -979,7 +979,7 @@ script Arithmetic on none {
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
-run_cli(0 "" decompile "${stem}.nms" --lift -o "${stem}.back.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" --lift -o "${stem}.back.nmf")
 file(READ "${stem}.back.nmf" arithmetic_view)
 foreach(expression IN ITEMS "o_[0-9]+ / -\\(2\\)" "o_[0-9]+ \\+ 1" "o_[0-9]+ - 2"
                             "-o_[0-9]+" "o_[0-9]+ \\* -\\(2\\)" "-\\(2147483648\\) \\+ 0")
@@ -1002,7 +1002,7 @@ string(REPLACE "    wire Half: int" "    wire Nested: int = (Value % 3) % -2;\n 
        nested_remainder "${lazy}")
 file(WRITE "${stem}.nmf" "${nested_remainder}")
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
-run_cli(0 "" decompile "${stem}.nms" --lift -o "${stem}.back.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" --lift -o "${stem}.back.nmf")
 file(READ "${stem}.back.nmf" remainder_view)
 foreach(rhs IN ITEMS "3" "o_[0-9]+" "-\\(1\\)" "-\\(2\\)")
     if(NOT remainder_view MATCHES "wire o_[0-9]+: int = o_[0-9]+ % ${rhs};")
@@ -1070,7 +1070,7 @@ script Remainder on none {
     set(stem "${SCRATCH}/lift-remainder-${case}")
     file(WRITE "${stem}.nmf" "${fixture}")
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
-    run_cli(0 "" decompile "${stem}.nms" --lift -o "${stem}.back.nmf")
+    run_cli(0 "" decompile --no-import "${stem}.nms" --lift -o "${stem}.back.nmf")
     file(READ "${stem}.back.nmf" remainder_view)
     if(case MATCHES "^share_(quotient|product|input)$")
         if(NOT remainder_view MATCHES "wire o_[0-9]+: int = o_[0-9]+ % -\\(3\\);")
@@ -1103,5 +1103,5 @@ endforeach()
 
 set(stem "${SCRATCH}/time-inputs")
 run_cli(0 "" compile --new "${CMAKE_CURRENT_LIST_DIR}/scenarios/time-inputs.nmf" -o "${stem}.nms")
-run_cli(0 "" decompile "${stem}.nms" -o "${stem}.back.nmf")
+run_cli(0 "" decompile --no-import "${stem}.nms" -o "${stem}.back.nmf")
 check_roundtrip("${stem}.nms" "${stem}.back.nmf" "${stem}.again.nms" "${stem}.again.nmf")

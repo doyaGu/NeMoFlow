@@ -308,6 +308,24 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
         status = nmf_libnmo_decompile_path(ctx, input, output, &decompile,
                                            output ? NULL : &source,
                                            output ? NULL : &source_size, &report);
+        /* Bundled libraries were nobody's choice: one that cannot be
+         * imported must not keep the graph from being read. */
+        if (status != NMO_OK && request->bundled_imports) {
+            nmf_report_t failed = report;
+            report = (nmf_report_t){0};
+            nmf_free(source);
+            source = NULL;
+            decompile.imports = NULL;
+            decompile.import_count = 0;
+            status = nmf_libnmo_decompile_path(ctx, input, output, &decompile,
+                                               output ? NULL : &source,
+                                               output ? NULL : &source_size, &report);
+            if (status == NMO_OK)
+                fprintf(stderr, "Note: decompiled without libraries, which could not be imported: %s%s%s%s\n",
+                        failed.detail ? failed.detail : "unknown error", failed.path ? " (in " : "",
+                        failed.path ? failed.path : "", failed.path ? ")" : "");
+            nmf_report_release(&failed);
+        }
         if (status == NMO_ERR_INVALID_ARGUMENT && report.detail &&
             !strcmp(report.detail, "decompile output must not overwrite base")) {
             fprintf(stderr, "Error: %s\n", report.detail);
