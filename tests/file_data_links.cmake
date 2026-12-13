@@ -792,16 +792,11 @@ if(NOT wire_view MATCHES "wire o_[0-9]+: bool = o_[0-9]+ && o_[0-9]+;" OR
 endif()
 run_cli(0 "" decompile "${base}" --lift --inline-raw -o "${SCRATCH}/short-circuit.lift.inline.nmf")
 file(READ "${SCRATCH}/short-circuit.lift.inline.nmf" inline_view)
-if(NOT inline_view MATCHES "lift: \"wire\\.v4\"" OR
+if(NOT inline_view MATCHES "lift: \"wire\\.v5\"" OR
    NOT inline_view MATCHES "@\\[file_id: [0-9]+\\] wire o_")
     message(FATAL_ERROR "Lifted wires are missing their saved provenance")
 endif()
 run_cli(0 "" check "${SCRATCH}/short-circuit.lift.inline.nmf" "${base}")
-foreach(version IN ITEMS v1 v2 v3)
-    string(REPLACE "lift: \"wire.v4\"" "lift: \"wire.${version}\"" legacy_view "${inline_view}")
-    file(WRITE "${SCRATCH}/short-circuit.lift.${version}.nmf" "${legacy_view}")
-    run_cli(0 "" check "${SCRATCH}/short-circuit.lift.${version}.nmf" "${base}")
-endforeach()
 string(REPLACE " && " " || " edited_lift "${inline_view}")
 file(WRITE "${SCRATCH}/short-circuit.lift.edited.nmf" "${edited_lift}")
 file(SHA256 "${lifted_rebuilt}" lifted_sha)

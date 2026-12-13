@@ -620,7 +620,7 @@ static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth
     b = &anchor;
     nmf_printf(b->text, "@[file_id: %u", record->file_id);
     if (record->region_lift)
-        text(b, ", region_lift: \"events.v1\"");
+        text(b, ", region_lift: \"" NMF_EVENTS_LIFT "\"");
     if (record->raw_name) {
         text(b, ", raw_name: ");
         value(b, record->raw_name, depth);
@@ -1081,21 +1081,9 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
 {
     if (!root->attribute_count)
         return;
-    /* The layout belongs to the visible program. Only base assertions
-     * go to the sidecar. The exporter places slot_gaps last. */
-    size_t count = root->attribute_count;
-    bool layout = b->detached && nmf_text_is(root->attributes[count - 1].name.text, "slot_gaps");
-    if (layout)
-        --count;
-    if (count) {
-        out_t anchor = before_source(b);
-        attribute_group(&anchor, root->attributes, count, root->attribute_joins, 1);
-        text(&anchor, "\n");
-    }
-    if (layout) {
-        attribute_group(b, root->attributes + count, 1, NULL, 1);
-        text(b, "\n");
-    }
+    out_t anchor = before_source(b);
+    attribute_group(&anchor, root->attributes, root->attribute_count, root->attribute_joins, 1);
+    text(&anchor, "\n");
 }
 
 /* A block declaration, at the indentation of `depth`. */

@@ -3,7 +3,7 @@
 #define SHA "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\""
 #define SAVED "@[file_id: 1, base_sha256: " SHA "] "
 #define SCRIPT SAVED "script Saved on none {\n"
-#define EVENTS(v) SAVED "@[control_lift: \"events.v" #v "\"] script Saved on none {\n"
+#define EVENTS SAVED "@[control_lift: \"events.v15\"] script Saved on none {\n"
 #define GUID "guid\"12345678-87654321\""
 #define BODY "script Test on none {\n"
 #define EDIT "overlay Edit on script(\"Host\") {\n"
@@ -153,10 +153,10 @@ static int grammar_cases(const char *suite)
          "@[file_id:4,layout:{x:1},priority:-7,behavior_state:{flags:1}] node N:lib.Nop;\n"
          "@[file_id:5] graph Child {raw self={};} @[file_id:6] link e=A->N.in[0] {current_delay:0,initial_delay:2};}"},
         {"anchored", SAVED "object \"a.b\": Entity3D {x:1}\n@[base_sha256:" SHA "] document {raw object id={y:2};}"},
-        {"anchored", EVENTS(15) "in A; out B; pulse p; reg r:int=0; wire ok:bool=r>0;\n"
+        {"anchored", EVENTS "in A; out B; pulse p; reg r:int=0; wire ok:bool=r>0;\n"
          "timer t:frames {emit p;} on start(A){after t(1);} on done(p){emit B;}\n"
          "fsm M(initial:S){state S{enter {r=1;} exit {} }} order start < done;}"},
-        {"anchored", SCRIPT "@[file_id:2,region_lift:\"events.v1\"] graph Region {"
+        {"anchored", SCRIPT "@[file_id:2,region_lift:\"events.v15\"] graph Region {"
          "in A; out B; pulse p; link A->p; on work(p){emit B;} } }"},
         {"anchored", SAVED "@[lift:\"wire.v5\"] script W on object(file_id: 2) {"
          "@[file_id:3] wire w:int = c ? a : b; }"},
@@ -179,7 +179,7 @@ static int grammar_cases(const char *suite)
         {BODY "on run(frame) {emit \vn.out[0];}}", "pulse output"},
         {BODY "on run(any(A /* end */\v,)) {}}", "trailing comma"},
         {EDIT "graph G {on run(all(A,(B)\v,)) {}}}", "trailing comma"},
-        {EVENTS(9) "on run(fall((x > 1)\v,)) {}}", "trailing comma"},
+        {EVENTS "on run(fall((x > 1)\v,)) {}}", "trailing comma"},
         {BODY "on run(change(x\v,)) {}}", "trailing comma"},
         {BODY "on run(rise(x\v,)) {}}", "trailing comma"},
         {BODY "on run(frame) {after t(1,\v2);}}", "parameter name"},
@@ -188,52 +188,36 @@ static int grammar_cases(const char *suite)
         {BODY "wire x:int=1?\v;", "expression"},
         {BODY "node a:Nop;\n /* comment */\v", "end of the source"},
         {SCRIPT "node a:\v\"\";}", "empty"},
-        {SAVED "@[lift:\v\"wire.v6\"] script S on none {}", "wire lift format"},
-        {SAVED "@[control_lift:\v\"events.v16\"] script S on none {}", "control lift format"},
-        {SAVED "@[control_lift:\v\"events.v01\"] script S on none {}", "control lift format"},
+        {SAVED "@[lift:\v\"unknown\"] script S on none {}", "wire lift format"},
+        {SAVED "@[control_lift:\v\"unknown\"] script S on none {}", "control lift format"},
+        {SAVED "@[control_lift:\v\"\"] script S on none {}", "control lift format"},
         {SCRIPT "@[file_id:7] \vwire x:int=0;}", "wire lift format"},
         {SCRIPT "\von go(frame) {}}", "control_lift"},
-        {EVENTS(1) "\vreg r:int;}", "events.v2"},
+        {SCRIPT "\vreg r:int;}", "control_lift"},
         {BODY "on h(\vself) {}}", "input pulse"},
         {BODY "on h(frame) {emit \v_;}}", "pulse output"},
         {"script S on none = \vin;", "reserved"},
         {"overlay O on object(\"X\") {set x[\v-0]=0;}", "field index"},
         {"overlay O on object(\"X\") {set x[\v(0)]=0;}", "field index"},
-        {EVENTS(8) "fsm M(initial:S){state S{\vtimer t:frames {}}}}", "events.v9"},
-        {EVENTS(7) "\vfsm M(initial:S) {}}", "events.v8"},
-        {EVENTS(8) "\vtimer t:time {}}", "events.v9"},
-        {EVENTS(9) "\vpulse p;}", "events.v10"},
-        {EVENTS(10) "\vwire w:int=0;}", "lift"},
-        {EVENTS(15) "graph G {\von go(frame){}}}", "control_lift"},
+        {SCRIPT "\vfsm M(initial:S) {}}", "control_lift"},
+        {SCRIPT "\vtimer t:time {}}", "control_lift"},
+        {SCRIPT "\vpulse p;}", "control_lift"},
+        {SCRIPT "\vwire w:int=0;}", "lift"},
+        {EVENTS "graph G {\von go(frame){}}}", "control_lift"},
         {SCRIPT "raw io x={};raw link \vx={};}", "Duplicate raw"},
         {SCRIPT "@[file_id:3] @[\vfile_id:4] in A;}", "Duplicate"},
         {SCRIPT "raw self={a:1,\va:2};}", "Duplicate record"},
     };
     size_t count = 0, failures = 0;
     if (!strcmp(suite, "versions")) {
-        static const struct { unsigned first; const char *item; } features[] = {
-            {1, "lifecycle(start:A,stop:B);"}, {1, "order a < b;"}, {1, "on a(frame) {}"},
-            {2, "reg r:int;"}, {8, "fsm M(initial:A) {state A {}}"},
-            {9, "timer t:time {}"}, {10, "pulse p;"}, {11, "wire w:int=1;"},
-        };
-        for (unsigned v = 1; v <= 15; ++v)
-            for (size_t j = 0; j < sizeof(features) / sizeof(*features); ++j) {
-                char source[512];
-                bool allowed = v >= features[j].first;
-                int n = snprintf(source, sizeof(source), SAVED "@[control_lift:\"events.v%u\"] "
-                                 "script Saved on none {\n%s%s}", v, allowed ? "" : "\v", features[j].item);
-                ++count;
-                failures += n < 0 || (size_t)n >= sizeof(source) ||
-                            !(allowed ? roundtrip_source(source) : diagnosis(source, "control_lift"));
-            }
-        for (unsigned v = 1; v <= 5; ++v) {
-            char source[512];
-            int n = snprintf(source, sizeof(source), SAVED "@[lift:\"wire.v%u\"] "
-                             "script Saved on none {@[file_id:2] wire w:int=a+b;}", v);
-            ++count;
-            failures += n < 0 || (size_t)n >= sizeof(source) || !roundtrip_source(source);
-        }
-        static const char *const control[] = {"identity.v1", "identity.v2", "branch.v1", "branch.v2"};
+        ++count;
+        failures += !roundtrip_source(EVENTS "lifecycle(start:A,stop:B); order a < b; "
+                                     "on a(frame) {} reg r:int; fsm M(initial:A) {state A {timer t:time {}}} "
+                                     "pulse p; wire w:int=1;}");
+        ++count;
+        failures += !roundtrip_source(SAVED "@[lift:\"wire.v5\"] "
+                                      "script Saved on none {@[file_id:2] wire w:int=a+b;}");
+        static const char *const control[] = {"identity.v2", "branch.v2"};
         for (size_t i = 0; i < sizeof(control) / sizeof(*control); ++i) {
             char source[512];
             int n = snprintf(source, sizeof(source), SAVED "@[control_lift:\"%s\"] "

@@ -22,7 +22,7 @@ nmf_native_demand_t nmf_native_rtl_demand(const nmf_ast_t *);
  * for none. `transition_limit` is set for a behavior with state machines.
  * On success the caller owns the checked behavior returned in `model`. */
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *, const nmf_objects_t *objects,
-                                  unsigned protocol, nmf_ast_items_t items, const nmf_ast_value_t *slot_gaps,
+                                  unsigned protocol, nmf_ast_items_t items,
                                   const nmf_source_t *,
                                   nmf_arena_t *,
                                   nmf_ast_items_t *out, unsigned *transition_limit, nmf_behavior_t **model,

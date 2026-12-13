@@ -36,7 +36,6 @@ typedef struct declaring {
     nmf_status_t role_status;      /* Status of the last attempted role. */
     nmf_diagnostic_t *d;
     written_t at;
-    const nmf_ast_value_t *slot_gaps; /* Root script only. */
 } declaring_t;
 
 static bool eq(const char *a, const char *b)
@@ -1306,8 +1305,7 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
     unsigned transition_limit = 0;
     const nmf_source_t *source = nmf_ast_items_origin(items, c->at.source);
     nmf_status_t status = located(c, nmf_native_rtl_lower(&s->prototypes, c->objects, s->protocol,
-                                                         items, owner == s->root ? c->slot_gaps : NULL,
-                                                         source, &arena, &lowered,
+                                                         items, source, &arena, &lowered,
                                                          &transition_limit, &model, c->d));
     if (status == NMF_OK) {
         if (transition_limit)
@@ -1567,12 +1565,6 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     declaring_t c = begun(s, objects, d);
     s->standalone = true;
     c.at = (written_t){script->origin, script->span};
-    const nmf_ast_attribute_t *layout = nmf_ast_attribute(script, "slot_gaps");
-    if (layout) {
-        if (!nmf_behavior_items(root_items(script)))
-            return fail(&c, "slot_gaps requires a behavior in the script body");
-        c.slot_gaps = layout->value;
-    }
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
     if (s->root < 0)
         return c.role_status;

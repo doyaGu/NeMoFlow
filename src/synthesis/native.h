@@ -23,16 +23,7 @@
  * says whether it registers timers or handles frames. */
 nmf_native_level_t nmf_native_level(const nmf_behavior_t *, bool *timed);
 
-/* A change in the numbering of saved private names. The actual cells
- * and the operands that refer to them always use compact indices. */
-typedef struct nmf_native_gap {
-    unsigned cell, offset;
-    bool used, overflow; /* Validated against materialized cells after folding. */
-} nmf_native_gap_t;
-
 typedef struct nmf_native_bindings {
-    nmf_native_gap_t *gaps;
-    size_t gap_count;
     const nmf_bound_column_t *columns;
     const uint32_t *entities; /* Saved file ID per declared entity. */
     bool calls, entity_profile, wall_clock, inbox;

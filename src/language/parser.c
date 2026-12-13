@@ -30,7 +30,7 @@ typedef struct parser {
     nmf_arena_t *arena;
     nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
-    unsigned field_depth, anchored_events;
+    unsigned field_depth;
     bool failed;
 } parser_t;
 
@@ -1838,10 +1838,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             fail(p, "An enter or exit block belongs inside a state");
             break;
         }
-        if (p->anchored_events && p->anchored_events < 9 && at_word(p, "timer")) {
-            fail(p, "Anchored 'timer' requires control_lift events.v9 or later");
-            break;
-        }
         if (word(p, "fsm")) {
             machine_fields(p, &item, depth);
         } else if (word(p, "state")) {
@@ -2043,7 +2039,7 @@ static const struct {
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
     {"raw_name", ON_SCRIPT | ON_OBJECT, false}, {"lift", ON_SCRIPT, false},
-    {"control_lift", ON_SCRIPT, false}, {"slot_gaps", ON_SCRIPT, false},
+    {"control_lift", ON_SCRIPT, false},
     {"behavior_state", ON_SCRIPT, false},
     {"priority", ON_NODE, false},
     {"layout", ON_NODE | ON_GRAPH, false},
@@ -2336,7 +2332,7 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
         } else if (nmf_text_is(key.text, "region_lift") && !record->region_lift) {
             const nmf_ast_value_t *format = literal;
             if (!format || format->kind != NMF_VALUE_STRING ||
-                !nmf_text_is(format->as.text, "events.v1")) {
+                !nmf_text_is(format->as.text, NMF_EVENTS_LIFT)) {
                 fail_at(p, key.span, "Unknown region lift format");
                 return false;
             }
@@ -2464,23 +2460,6 @@ static bool raw_record_head(parser_t *p, nmf_ast_record_t *record, bool document
  * `operation o_7: Alias.Op(Type, Type) -> Type;`, and what their inputs
  * read, `link o_5 -> o_7.pin[0];`. Simple pulse graphs can also assert
  * their interface, children and control links with ordinary items or named links. */
-/* Keep the accepted spellings and the per-item gates in sync. Ordinary
- * anchored child graphs receive no control lift from the containing script. */
-static unsigned event_version(const nmf_ast_value_t *lift)
-{
-    static const char *const versions[] = {
-        NMF_EVENTS_LIFT_V1,  NMF_EVENTS_LIFT_V2,  NMF_EVENTS_LIFT_V3,  NMF_EVENTS_LIFT_V4,
-        NMF_EVENTS_LIFT_V5,  NMF_EVENTS_LIFT_V6,  NMF_EVENTS_LIFT_V7,  NMF_EVENTS_LIFT_V8,
-        NMF_EVENTS_LIFT_V9,  NMF_EVENTS_LIFT_V10, NMF_EVENTS_LIFT_V11, NMF_EVENTS_LIFT_V12,
-        NMF_EVENTS_LIFT_V13, NMF_EVENTS_LIFT_V14, NMF_EVENTS_LIFT_V15,
-    };
-    if (lift && lift->kind == NMF_VALUE_STRING)
-        for (unsigned i = 0; i < sizeof(versions) / sizeof(*versions); ++i)
-            if (nmf_text_is(lift->as.text, versions[i]))
-                return i + 1;
-    return 0;
-}
-
 static bool records(parser_t *p, unsigned depth, bool document, bool lifted, const nmf_ast_value_t *control_lift,
                     nmf_ast_record_t **out, size_t *count)
 {
@@ -2494,7 +2473,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
     }
     if (!need(p, '{'))
         return false;
-    const unsigned events = event_version(control_lift);
+    const bool events = control_lift && nmf_text_is(control_lift->as.text, NMF_EVENTS_LIFT);
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_record_t record = {0};
         const size_t begin = p->lex.span.begin;
@@ -2533,10 +2512,9 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
             fail(p, "An anchored handler requires control_lift on this script");
             return false;
         }
-        unsigned required = internal ? 10 : timer ? 9 : machine ? 8 : reg ? 2 : (lifecycle || order) ? 1 : 0;
-        if (events < required) {
-            fail(p, "Anchored '%.*s' requires control_lift events.v%u or later",
-                 (int)token_size(p), token_text(p), required);
+        if (!events && (internal || timer || machine || reg || lifecycle || order)) {
+            fail(p, "Anchored '%.*s' requires control_lift " NMF_EVENTS_LIFT,
+                 (int)token_size(p), token_text(p));
             return false;
         }
         if (port || graph || expose || wire || handler || internal || timer || machine || lifecycle || order || reg ||
@@ -2578,10 +2556,10 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                     need(p, ';');
                     record.symbol = record.item->as.operation.name;
                 } else if (wire) {
-                    if (record.file_id ? !lifted : events < 11) {
+                    if (record.file_id ? !lifted : !events) {
                         fail_at(p, record.object.span, record.file_id
                                 ? "An anchored wire with file_id requires a wire lift format"
-                                : "A wire without file_id requires control_lift events.v11 or later");
+                                : "A wire without file_id requires control_lift " NMF_EVENTS_LIFT);
                         return false;
                     }
                     wire_item(p, record.item);
@@ -2595,10 +2573,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                     timer_fields(p, record.item);
                     record.symbol = record.item->as.timer.name;
                 } else if (machine) {
-                    unsigned outer = p->anchored_events;
-                    p->anchored_events = events;
                     machine_fields(p, record.item, depth);
-                    p->anchored_events = outer;
                     record.symbol = record.item->as.fsm.name;
                 } else if (handler) {
                     handler_item(p, record.item);
@@ -2644,7 +2619,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
         record.type = type_name(p);
         /* The event proof already covers a relay's complete object and
          * connections. It is a declaration in the reconstructed program. */
-        if (events >= 9 && !record.file_id) {
+        if (events && !record.file_id) {
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
                 return false;
@@ -2739,37 +2714,6 @@ static bool document_declaration(parser_t *p, nmf_ast_root_t *root)
     return records(p, 0, true, false, NULL, &root->as.document.records, &root->as.document.record_count);
 }
 
-/* A pair [before, count] skips count private name numbers starting
- * with compact cell before. Never use the expanded number as an index. */
-static bool slot_gaps(parser_t *p, const nmf_ast_value_t *gaps)
-{
-    if (gaps->kind != NMF_VALUE_ARRAY || !gaps->as.array.count || gaps->as.array.count > NMF_SLOT_GAPS_MAX) {
-        fail_at(p, gaps->span, "slot_gaps requires a nonempty list of at most %d pairs", NMF_SLOT_GAPS_MAX);
-        return false;
-    }
-    uint64_t previous = 0, offset = 0;
-    for (size_t i = 0; i < gaps->as.array.count; ++i) {
-        const nmf_ast_value_t *pair = gaps->as.array.items[i];
-        if (pair->kind != NMF_VALUE_ARRAY || pair->as.array.count != 2 ||
-            pair->as.array.items[0]->kind != NMF_VALUE_UNSIGNED ||
-            pair->as.array.items[1]->kind != NMF_VALUE_UNSIGNED) {
-            fail_at(p, pair->span, "slot_gaps expects [cell, count] pairs of unsigned integers");
-            return false;
-        }
-        uint64_t cell = pair->as.array.items[0]->as.unsigned_integer;
-        uint64_t count = pair->as.array.items[1]->as.unsigned_integer;
-        if ((i && cell <= previous) || !count || cell > NMF_SLOT_NUMBER_MAX ||
-            count > NMF_SLOT_NUMBER_MAX || cell + offset + count > NMF_SLOT_NUMBER_MAX) {
-            fail_at(p, pair->span, "slot_gaps needs increasing cells, positive counts and numbers at most %d",
-                    NMF_SLOT_NUMBER_MAX);
-            return false;
-        }
-        offset += count;
-        previous = cell;
-    }
-    return true;
-}
-
 static bool script(parser_t *p, nmf_ast_root_t *root)
 {
     const nmf_ast_attribute_t *other = foreign(root, ON_SCRIPT);
@@ -2789,20 +2733,14 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     if (behavior_state && !saved_behavior_state(p, behavior_state))
         return false;
     if (lift && (lift->kind != NMF_VALUE_STRING ||
-                 (!nmf_text_is(lift->as.text, NMF_WIRE_LIFT_V1) &&
-                  !nmf_text_is(lift->as.text, NMF_WIRE_LIFT_V2) &&
-                  !nmf_text_is(lift->as.text, NMF_WIRE_LIFT_V3) &&
-                  !nmf_text_is(lift->as.text, NMF_WIRE_LIFT_V4) &&
-                  !nmf_text_is(lift->as.text, NMF_WIRE_LIFT_V5)))) {
+                 !nmf_text_is(lift->as.text, NMF_WIRE_LIFT))) {
         fail_at(p, lift->span, "Unknown wire lift format");
         return false;
     }
     if (control_lift && (control_lift->kind != NMF_VALUE_STRING ||
-                         (!nmf_text_is(control_lift->as.text, NMF_IDENTITY_LIFT_V1) &&
-                          !nmf_text_is(control_lift->as.text, NMF_IDENTITY_LIFT_V2) &&
-                          !nmf_text_is(control_lift->as.text, NMF_BRANCH_LIFT_V1) &&
-                          !nmf_text_is(control_lift->as.text, NMF_BRANCH_LIFT_V2) &&
-                          !event_version(control_lift)))) {
+                         (!nmf_text_is(control_lift->as.text, NMF_IDENTITY_LIFT) &&
+                          !nmf_text_is(control_lift->as.text, NMF_BRANCH_LIFT) &&
+                          !nmf_text_is(control_lift->as.text, NMF_EVENTS_LIFT)))) {
         fail_at(p, control_lift->span, "Unknown control lift format");
         return false;
     }
@@ -2831,16 +2769,6 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         return false;
     file_id->as.unsigned_integer = owner;
     root->as.script.owner = file_id;
-    const nmf_ast_value_t *gaps = attribute(root, "slot_gaps");
-    if (gaps) {
-        if (owner || root->as.script.owner_symbol.text.size || p->lex.kind == '=' ||
-            (anchored && (!control_lift || !nmf_text_is(control_lift->as.text, NMF_EVENTS_LIFT_V12)))) {
-            fail_at(p, gaps->span, "slot_gaps requires a standalone script body or events.v12");
-            return false;
-        }
-        if (!slot_gaps(p, gaps))
-            return false;
-    }
     if (anchored) {
         root->kind = NMF_ROOT_EXACT_SCRIPT;
         return records(p, 0, false, lift != NULL, control_lift,

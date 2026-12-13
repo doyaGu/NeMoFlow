@@ -63,8 +63,6 @@ typedef struct nmf_native {
 
     const char **registers;         /* Per register. */
     const char **instances;         /* Private synchronous siblings, per instance. */
-    const nmf_native_gap_t *gaps;
-    size_t gap_count;
     const unsigned *cell_numbers; /* Optional native labels, indexed by actual step cell. */
     const char **cells;             /* Per cell of the step form; NULL until it is used. */
     nmf_type_t *cell_types;

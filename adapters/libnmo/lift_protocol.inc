@@ -1,6 +1,6 @@
 /* Inverse of the dispatcher in synthesis/protocol.c. This part shares the
  * scalar and flow readers of lift_events.c. All guesses, including order,
- * have to pass the same whole-document reconstruction as earlier versions. */
+ * must reproduce every record of the original document. */
 typedef struct {
     nmf_ast_item_t *item;
     size_t owner;
@@ -12,7 +12,7 @@ typedef struct protocol {
     lifted_timer_t timers[EVENT_PORTS];
     size_t timer_count, owner, serial;
     nmf_ast_item_t *instances[EVENT_PORTS];
-    bool has_calls, folded_guard;
+    bool has_calls;
     unsigned case_arms;
     nmf_ast_root_t *operations[EVENT_PORTS];
     size_t operation_count;
@@ -365,9 +365,9 @@ static bool lazy_time_test(const events_t *e, nmf_arena_t *a, nmo_object_id_t at
 static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,
                           nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
-    if (e->version >= NMF_EVENTS_V11 && handler_step(e, a, port, exit, stmt, next))
+    if (e->inline_tests && handler_step(e, a, port, exit, stmt, next))
         return true;
-    if (e->version >= NMF_EVENTS_V11 && role_name(node_at(e, port), "$flow.capture.")) {
+    if (e->inline_tests && role_name(node_at(e, port), "$flow.capture.")) {
         bool orient = false;
         nmf_ast_expr_t *condition = compound_test(e, a, port, next, &orient);
         if (condition && !orient) {
@@ -377,7 +377,7 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     }
     if (e->protocol->has_calls && call_step(e, a, port, stmt, next))
         return true;
-    if (e->version >= NMF_EVENTS_V10 && case_step(e, a, port, exit, stmt, next))
+    if (case_step(e, a, port, exit, stmt, next))
         return true;
     if (!e->protocol->in_loop && range_step(e, a, port, stmt, next))
         return true;
@@ -402,8 +402,8 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
          protocol_binding(p, nmo_parameterin_source_id(protocol_pin(e, n, 0)))) &&
         (role_name(node_at(e, route(e, n, 0)), "$flow.test.") ||
          role_name(node_at(e, route(e, n, 0)), "$flow.capture."))) {
-        bool compound = false, orient = false;
-        if (capture_branch(e, a, port, stmt, next, &compound, &orient) && !orient)
+        bool orient = false;
+        if (capture_branch(e, a, port, stmt, next, &orient) && !orient)
             return true;
     }
     size_t saved = p->binding_count;
@@ -414,12 +414,11 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     /* Folding a known left operand can leave its capture and a direct
      * switch on the right operand, without an intermediate guard. */
     int32_t left;
-    if (e->version >= NMF_EVENTS_V10 && nmf_scalar_literal(first.value, &left) == NMF_TYPE_BOOL &&
+    if (nmf_scalar_literal(first.value, &left) == NMF_TYPE_BOOL &&
         (role_name(node_at(e, after), "$flow.test.") ||
-         (e->version >= NMF_EVENTS_V11 && role_name(node_at(e, after), "$flow.capture.")))) {
-        bool compound = false, orient = false;
-        if (capture_branch(e, a, after, stmt, next, &compound, &orient) && !orient) {
-            p->folded_guard = e->version == NMF_EVENTS_V10;
+         (e->inline_tests && role_name(node_at(e, after), "$flow.capture.")))) {
+        bool orient = false;
+        if (capture_branch(e, a, after, stmt, next, &orient) && !orient) {
             stmt->as.branch.condition = combine(a, left ? "&&" : "||", first.value, stmt->as.branch.condition);
             return stmt->as.branch.condition != NULL;
         }
@@ -439,7 +438,7 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
         }
         n = node_at(e, at);
         if (role_name(n, "$flow.store.") &&
-            ((e->version >= NMF_EVENTS_V10 && role_name(node_at(e, port), "$flow.time_math.")) ||
+            (role_name(node_at(e, port), "$flow.time_math.") ||
              !role_name(node_at(e, route(e, n, 0)), "$flow.time_math.")) &&
             capture_assignment(e, a, n, false, stmt) && stmt->as.assign.value == first.value) {
             *next = route(e, n, 0);
@@ -937,7 +936,7 @@ static bool capture_dispatch(events_t *e, nmf_arena_t *a, const nmo_object_t *n)
                 const nmo_object_t *child = event_child(e, j);
                 nmo_object_id_t cell;
                 unsigned index;
-                bool time_math = e->version >= NMF_EVENTS_V10 && role_name(child, "$flow.time_math.");
+                bool time_math = role_name(child, "$flow.time_math.");
                 if (time_math)
                     cell = computed_cell(e, child);
                 else if (!copy_source(e, child, &cell))
@@ -1116,7 +1115,7 @@ static bool capture_protocol(nmo_document_t *doc, events_t *e, nmo_arena_t *scra
         active |= role_name(n, "$flow.active.");
         latch |= role_name(n, "$flow.latch.");
         int instance = role_slot(n, "$flow.call_instance.");
-        if (instance >= 0 && e->version >= NMF_EVENTS_V10) {
+        if (instance >= 0) {
             bool check = prototype(n, (nmf_guid_t){NMF_CALL_GUID_HI, NMF_CHECK_INT_GUID_LO}, NMF_CALL_VERSION);
             if ((!check && !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION)) || p->instances[instance])
                 return false;
@@ -1140,7 +1139,7 @@ static bool capture_protocol(nmo_document_t *doc, events_t *e, nmo_arena_t *scra
         }
     }
     if (!active) {
-        if (e->version < NMF_EVENTS_V10 || !latch)
+        if (!latch)
             return false;
         e->no_lifecycle = true;
         e->start = e->stop = SIZE_MAX;

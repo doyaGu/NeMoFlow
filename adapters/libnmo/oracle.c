@@ -374,7 +374,7 @@ static void file_state(nmf_buffer_t *b, nmo_document_t *document, bool derive, b
 }
 static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
                             const nmo_object_id_t *order, size_t count, bool native,
-                            bool projection, const char *const *slot_names, nmf_libnmo_snapshot_t **out)
+                            bool projection, nmf_libnmo_snapshot_t **out)
 {
     if (!document || !out)
         return NMO_ERR_INVALID_ARGUMENT;
@@ -430,8 +430,6 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
         u32(&record, o->save_flags);
         guid(&record, o->type_guid);
         const char *name = native && !o->file_id && o->name && !o->name[0] ? NULL : o->name;
-        if (slot_names && slot_names[i])
-            name = slot_names[i];
         u32(&record, name != NULL);
         blob(&record, name, name ? strlen(name) : 0);
         if (!native)
@@ -472,25 +470,19 @@ done:
 }
 nmo_status_t nmf_libnmo_snapshot_capture(nmo_document_t *document, nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, NULL, NULL, 0, false, false, NULL, out);
+    return capture(document, NULL, NULL, 0, false, false, out);
 }
 nmo_status_t nmf_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,
                                   const nmo_object_id_t *order, size_t count,
                                   nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, map, order, count, true, false, NULL, out);
-}
-nmo_status_t nmf_snapshot_lift(nmo_document_t *document, const nmo_id_remap_t *map,
-                               const nmo_object_id_t *order, size_t count,
-                               const char *const *slot_names, nmf_libnmo_snapshot_t **out)
-{
-    return capture(document, map, order, count, true, false, slot_names, out);
+    return capture(document, map, order, count, true, false, out);
 }
 nmo_status_t nmf_snapshot_projection(nmo_document_t *document, const nmo_id_remap_t *map,
                                       const nmo_object_id_t *order, size_t count,
                                       nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, map, order, count, true, true, NULL, out);
+    return capture(document, map, order, count, true, true, out);
 }
 nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
                                   nmf_report_t *r)

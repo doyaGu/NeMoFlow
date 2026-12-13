@@ -42,7 +42,7 @@ typedef struct lifted_control {
     size_t count;
     nmo_object_id_t members[MAX_MEMBERS];
     size_t member_count;
-    bool update, extended;
+    bool update, requires_stored_outputs;
     lift_node_t nodes[MAX_CONTROL_NODES];
     nmf_lift_flow_node_t flow[MAX_CONTROL_NODES];
     size_t entry, node_count, splits;
@@ -161,7 +161,7 @@ static bool capture_copy(const nmo_object_repository_t *repo, nmo_object_id_t ow
 }
 
 static bool capture_identity(const nmo_object_repository_t *repo, const nmo_object_t *block,
-                              bool allow_extended, lifted_control_t *chain)
+                              lifted_control_t *chain)
 {
     const nmo_behavior_state_t *b = block->state;
     const uint32_t extra_flags = CKBEHAVIOR_VARIABLEINPUTS | CKBEHAVIOR_VARIABLEOUTPUTS |
@@ -170,15 +170,14 @@ static bool capture_identity(const nmo_object_repository_t *repo, const nmo_obje
         b->block_version != NMF_BLOCK_IDENTITY_VERSION || !native_shape(b, extra_flags))
         return false;
     const size_t pairs = b->in_parameters.count;
-    if (!pairs || pairs != b->out_parameters.count || pairs > MAX_COPIES - chain->count ||
-        (!allow_extended && pairs != 1))
+    if (!pairs || pairs != b->out_parameters.count || pairs > MAX_COPIES - chain->count)
         return false;
     /* Stock Identity copies its pairs in ordinal order. A pair can publish
      * before the next pair samples, even inside the same block. */
     for (size_t i = 0; i < pairs; i++)
         if (!capture_copy(repo, block->id, &b->in_parameters, &b->out_parameters, i, chain))
             return false;
-    chain->extended |= pairs > 1;
+    chain->requires_stored_outputs |= pairs > 1;
     return true;
 }
 
@@ -235,7 +234,7 @@ static bool snapshot_copies(const nmo_script_model_t *model, const nmo_object_t 
     for (size_t i = 0; i < captures; i++)
         chain->copies[i].to = chain->copies[captures + i].to;
     chain->count = captures;
-    chain->update = chain->extended = true;
+    chain->update = chain->requires_stored_outputs = true;
     return true;
 }
 
@@ -330,7 +329,7 @@ static bool closed_control(const nmo_object_repository_t *repo, nmo_ref_graph_t 
     }
     for (size_t i = 0; i < graph->out_parameters.count; i++) {
         const nmo_object_id_t output = nmo_behavior_ref_array_get_id(&graph->out_parameters, i);
-        if (chain->extended && !stored_output(repo, refs, output))
+        if (chain->requires_stored_outputs && !stored_output(repo, refs, output))
             return false;
         for (size_t j = 1; j < size; j++)
             if (output == scope[j])
@@ -340,7 +339,7 @@ static bool closed_control(const nmo_object_repository_t *repo, nmo_ref_graph_t 
 }
 
 static bool capture_chain(const nmo_object_repository_t *repo, const nmo_script_model_t *model,
-                          nmo_ref_graph_t *refs, const nmo_object_t *root, bool allow_extended,
+                          nmo_ref_graph_t *refs, const nmo_object_t *root,
                           lifted_control_t *chain)
 {
     control_graph_t graph;
@@ -365,7 +364,7 @@ static bool capture_chain(const nmo_object_repository_t *repo, const nmo_script_
             return false;
         const nmo_behavior_state_t *b = block->state;
         const nmo_object_t *in = pulse_port(repo, &b->inputs, false), *out = pulse_port(repo, &b->outputs, true);
-        if (!in || in->id != io->id || !out || !capture_identity(repo, block, allow_extended, chain))
+        if (!in || in->id != io->id || !out || !capture_identity(repo, block, chain))
             return false;
         chain->members[chain->member_count++] = block->id;
         chain->members[chain->member_count++] = in->id;
@@ -374,7 +373,7 @@ static bool capture_chain(const nmo_object_repository_t *repo, const nmo_script_
     }
     const nmo_behavior_state_t *state = root->state;
     if ((state->local_parameters.count || !ordinary_copies(model, root->id, chain)) &&
-        (!allow_extended || !snapshot_copies(model, root, chain)))
+        !snapshot_copies(model, root, chain))
         return false;
     return closed_control(repo, refs, state, chain);
 }
@@ -449,7 +448,7 @@ static bool capture_node(const control_graph_t *graph, const nmo_object_t *block
         if (b->block_version != NMF_BLOCK_NOP_VERSION || !native_shape(b, flags) ||
             b->in_parameters.count || b->out_parameters.count)
             return false;
-    } else if (!capture_identity(graph->repo, block, true, chain))
+    } else if (!capture_identity(graph->repo, block, chain))
         return false;
     node->copy_count = chain->count - node->first_copy;
     chain->members[chain->member_count++] = block->id;
@@ -496,7 +495,7 @@ static bool connect_node(const control_graph_t *graph, lifted_control_t *chain,
 }
 
 static bool capture_branches(const nmo_object_repository_t *repo, const nmo_script_model_t *model,
-                              nmo_ref_graph_t *refs, const nmo_object_t *root, bool single,
+                              nmo_ref_graph_t *refs, const nmo_object_t *root,
                               lifted_control_t *chain)
 {
     control_graph_t graph;
@@ -525,7 +524,7 @@ static bool capture_branches(const nmo_object_repository_t *repo, const nmo_scri
             modes++;
         }
     }
-    if (!chain->splits || (single && chain->splits != 1) ||
+    if (!chain->splits ||
         state->local_parameters.count != modes ||
         graph.root->link_count != 1 + chain->node_count + chain->splits ||
         !ordinary_copies(model, root->id, chain) ||
@@ -539,7 +538,7 @@ static bool capture_branches(const nmo_object_repository_t *repo, const nmo_scri
             if (!connect_node(&graph, chain, node->outputs[slot], &flow->next[slot]))
                 return false;
     }
-    chain->extended = true;
+    chain->requires_stored_outputs = true;
     return nmf_lift_flow_prove(chain->flow, chain->node_count, chain->entry) &&
            closed_control(repo, refs, state, chain);
 }
@@ -739,8 +738,7 @@ static nmo_status_t project(const nmo_object_repository_t *repo, const nmo_objec
     if (arena->failed)
         return NMO_ERR_NOMEM;
     memcpy(attrs, root->attributes, root->attribute_count * sizeof(*attrs));
-    const char *format = chain->splits > 1 ? NMF_BRANCH_LIFT_V2 : chain->splits ? NMF_BRANCH_LIFT_V1 :
-                         chain->extended ? NMF_IDENTITY_LIFT_V2 : NMF_IDENTITY_LIFT_V1;
+    const char *format = chain->splits ? NMF_BRANCH_LIFT : NMF_IDENTITY_LIFT;
     *marker = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = name(arena, format).text};
     attrs[root->attribute_count++] = (nmf_ast_attribute_t){name(arena, "control_lift"), marker};
     root->attributes = attrs;
@@ -751,7 +749,7 @@ static nmo_status_t project(const nmo_object_repository_t *repo, const nmo_objec
 }
 
 nmo_status_t nmf_lift_control(nmf_ast_root_t *root, const nmo_object_repository_t *repo,
-                              const nmo_script_model_t *model, nmo_ref_graph_t *refs, nmf_control_lift_t version,
+                              const nmo_script_model_t *model, nmo_ref_graph_t *refs,
                               nmf_arena_t *arena)
 {
     const nmf_ast_attribute_t *file_id = nmf_ast_attribute(root, "file_id");
@@ -759,13 +757,10 @@ nmo_status_t nmf_lift_control(nmf_ast_root_t *root, const nmo_object_repository_
     lifted_control_t chain = {0};
     if (!saved || !saved->state || !refs)
         return NMO_OK;
-    if ((version <= NMF_CONTROL_IDENTITY_V2 || version == NMF_CONTROL_LATEST) &&
-        capture_chain(repo, model, refs, saved, version != NMF_CONTROL_IDENTITY_V1, &chain))
+    if (capture_chain(repo, model, refs, saved, &chain))
         return project(repo, saved, &chain, root, arena);
-    if (version >= NMF_CONTROL_BRANCH_V1) {
-        chain = (lifted_control_t){0};
-        if (capture_branches(repo, model, refs, saved, version == NMF_CONTROL_BRANCH_V1, &chain))
-            return project(repo, saved, &chain, root, arena);
-    }
+    chain = (lifted_control_t){0};
+    if (capture_branches(repo, model, refs, saved, &chain))
+        return project(repo, saved, &chain, root, arena);
     return NMO_OK;
 }

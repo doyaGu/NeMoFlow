@@ -18,14 +18,6 @@ typedef enum proof {
 
 enum { PULL_DEPTH = 128 };
 
-static const char *const formats[] = {
-    [NMF_LIFT_WIRE_V1] = NMF_WIRE_LIFT_V1,
-    [NMF_LIFT_WIRE_V2] = NMF_WIRE_LIFT_V2,
-    [NMF_LIFT_WIRE_V3] = NMF_WIRE_LIFT_V3,
-    [NMF_LIFT_WIRE_V4] = NMF_WIRE_LIFT_V4,
-    [NMF_LIFT_WIRE_V5] = NMF_WIRE_LIFT_V5,
-};
-
 typedef enum selection_role { NO_SELECTION, CHOICES, SELECT } selection_role_t;
 
 typedef struct raw_member {
@@ -61,24 +53,18 @@ typedef struct projection {
     nmf_set_t raw_members;
     size_t first_selection;
     candidate_t *candidates;
-    nmf_wire_lift_t version;
 } projection_t;
 
-nmf_wire_lift_t nmf_source_wire_lift(const nmf_ast_t *source)
+bool nmf_source_wire_lift(const nmf_ast_t *source)
 {
-    nmf_wire_lift_t version = NMF_LIFT_NONE;
     for (size_t i = 0; source && i < source->root_count; i++) {
         const nmf_ast_root_t *root = source->roots[i];
         const nmf_ast_attribute_t *lift =
             root->kind == NMF_ROOT_EXACT_SCRIPT ? nmf_ast_attribute(root, "lift") : NULL;
-        if (lift && lift->value->kind == NMF_VALUE_STRING)
-            for (nmf_wire_lift_t v = NMF_LIFT_WIRE_V5; v > version; v--)
-                if (nmf_text_is(lift->value->as.text, formats[v])) {
-                    version = v;
-                    break;
-                }
+        if (lift)
+            return true;
     }
-    return version;
+    return false;
 }
 
 static uint32_t operation_symbol(nmf_text_t name)
@@ -274,7 +260,7 @@ static nmo_status_t index_selections(projection_t *p, const nmf_ast_t *tree, nmf
 
 /* Match only exact signatures from the wire lowerer. Arithmetic candidates
  * must also pass the integer range proof before their results can be lifted. */
-static const nmf_wire_operator_t *verified(nmf_wire_lift_t version, nmf_guid_t operation,
+static const nmf_wire_operator_t *verified(nmf_guid_t operation,
                                            const nmf_operation_instance_t *op, nmf_guid_t *argument,
                                            nmf_guid_t *result)
 {
@@ -288,7 +274,7 @@ static const nmf_wire_operator_t *verified(nmf_wire_lift_t version, nmf_guid_t o
         return NULL;
     *argument = boolean ? NMF_GUID_BOOL : NMF_GUID_INT;
     const nmf_wire_operator_t *ops = nmf_wire_operators;
-    if (version >= NMF_LIFT_WIRE_V2 && integer && !strcmp(op->types[0].name, "int")) {
+    if (integer && !strcmp(op->types[0].name, "int")) {
         *result = NMF_GUID_INT;
         if (op->input_count == 1)
             return nmf_guid_equal(operation, ops[NMF_OP_NEGATE].guid) ? &ops[NMF_OP_NEGATE] : NULL;
@@ -383,12 +369,12 @@ static void classify(const projection_t *p, const nmf_operation_instance_t *op)
                 c->selection = selection_role(guid(model->operation_guid));
             c->argument = c->selection == SELECT ? NMF_GUID_BOOL : c->result;
         } else if (!raw)
-            c->operator = verified(p->version, guid(model->operation_guid), op, &c->argument, &c->result);
+            c->operator = verified(guid(model->operation_guid), op, &c->argument, &c->result);
     }
     if ((!c->operator && !c->selection) || !result || !c->owner || !pull_only(p, object, result, c)) {
         c->operator = NULL;
         c->proof = RETAIN;
-    } else if (p->version >= NMF_LIFT_WIRE_V3) {
+    } else {
         c->keep_ports = !owned_operation_ports(p, op);
     }
 }
@@ -426,7 +412,7 @@ static bool private_literal(const projection_t *p, const nmo_object_t *source,
         if (selection && selection_role(guid(op->operation_guid)) != NO_SELECTION &&
             (param->id == op->input1_id || param->id == op->input2_id))
             continue;
-        if (!verified(p->version, guid(op->operation_guid), instance, &argument, &result))
+        if (!verified(guid(op->operation_guid), instance, &argument, &result))
             return false;
     }
     if (nmf_guid_equal(type, NMF_GUID_BOOL)) {
@@ -458,7 +444,7 @@ static bool scalar_storage(const nmo_parameter_state_t *storage, nmf_guid_t type
 static bool stored_output(const projection_t *p, const nmo_object_t *source,
                            nmo_object_id_t owner, nmf_guid_t type)
 {
-    if (p->version < NMF_LIFT_WIRE_V2 || source->class_id != NMO_CID_PARAMETEROUT)
+    if (source->class_id != NMO_CID_PARAMETEROUT)
         return false;
     const nmo_script_param_t *param = nmo_script_model_find_param(p->model, source->id);
     const nmo_parameterout_state_t *out = source->state;
@@ -475,11 +461,9 @@ static bool stored_output(const projection_t *p, const nmo_object_t *source,
             continue;
         if (nmo_script_model_find_operation(p->model, edges[i].from))
             return false;
-        if (p->version >= NMF_LIFT_WIRE_V4) {
-            const nmo_object_t *operation = nmo_object_repository_find_by_id(p->repo, edges[i].from);
-            if (operation && operation->class_id == NMO_CID_PARAMETEROPERATION)
-                return false;
-        }
+        const nmo_object_t *operation = nmo_object_repository_find_by_id(p->repo, edges[i].from);
+        if (operation && operation->class_id == NMO_CID_PARAMETEROPERATION)
+            return false;
     }
     return true;
 }
@@ -494,8 +478,7 @@ static const nmo_object_t *input_source(const projection_t *p, const nmo_object_
     if (input->is_disabled || !nmf_guid_equal(type, guid(input->type_guid)))
         return NULL;
     const nmo_object_t *source = nmo_object_repository_find_by_id(p->repo, nmo_parameterin_source_id(input));
-    if (!source || !source->state || (input->is_shared != 0) != (source->class_id == NMO_CID_PARAMETERIN) ||
-        (input->is_shared && p->version < NMF_LIFT_WIRE_V4))
+    if (!source || !source->state || (input->is_shared != 0) != (source->class_id == NMO_CID_PARAMETERIN))
         return NULL;
     return source;
 }
@@ -665,7 +648,7 @@ static bool prove(projection_t *p, const nmf_operation_instance_t *op, unsigned 
         c->proof = prove_selection(p, op, depth) ? LIFT : RETAIN;
         return c->proof == LIFT;
     }
-    if (p->version >= NMF_LIFT_WIRE_V3 && !c->keep_ports && c->operator == &nmf_wire_operators[NMF_OP_SUB] &&
+    if (!c->keep_ports && c->operator == &nmf_wire_operators[NMF_OP_SUB] &&
         prove_remainder(p, op, depth)) {
         c->proof = LIFT;
         return true;
@@ -863,7 +846,7 @@ static bool project_wire(projection_t *p, nmf_ast_record_t *record, const nmf_op
     return true;
 }
 
-static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *count, nmf_wire_lift_t *used)
+static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *count, bool *used)
 {
     size_t out = 0;
     for (size_t i = 0; i < *count; i++) {
@@ -884,10 +867,9 @@ static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *cou
                 if (!project_wire(p, &record, op, c))
                     return;
                 i += op->input_count;
-                if (*used == NMF_LIFT_NONE)
-                    *used = p->version > NMF_LIFT_WIRE_V4 ? NMF_LIFT_WIRE_V4 : p->version;
+                *used = true;
             }
-        } else if (!item && record.data && p->version >= NMF_LIFT_WIRE_V5) {
+        } else if (!item && record.data) {
             size_t member;
             const nmf_operation_instance_t *op = nmf_instances_operation(
                 p->instances, operation_symbol(record.symbol.text), &member);
@@ -897,7 +879,7 @@ static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *cou
                     continue;
                 if (!project_wire(p, &record, op, c))
                     return;
-                *used = NMF_LIFT_WIRE_V5;
+                *used = true;
             }
         }
         records[out++] = record;
@@ -907,16 +889,16 @@ static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *cou
 
 nmo_status_t nmf_lift_wires(nmf_ast_t *tree, const nmo_object_repository_t *repo,
                             const nmo_script_model_t *model, nmo_ref_graph_t *refs,
-                            const nmf_instances_t *instances, nmf_wire_lift_t version, nmf_arena_t *arena)
+                            const nmf_instances_t *instances, nmf_arena_t *arena)
 {
     if (!refs || !instances)
         return NMO_OK;
     nmf_arena_t scratch = {0};
     nmf_instances_t view = {0};
     projection_t p = {.repo = repo, .model = model, .references = refs, .instances = instances,
-                      .arena = arena, .version = version, .first_selection = instances->operation_count,
+                      .arena = arena, .first_selection = instances->operation_count,
                       .raw_members = {.arena = &scratch, .same = same_raw_member}};
-    nmo_status_t status = version >= NMF_LIFT_WIRE_V5 ? index_selections(&p, tree, &view) : NMO_OK;
+    nmo_status_t status = index_selections(&p, tree, &view);
     if (status != NMO_OK || !p.instances->operation_count)
         goto done;
     p.candidates = calloc(p.instances->operation_count, sizeof(*p.candidates));
@@ -933,13 +915,12 @@ nmo_status_t nmf_lift_wires(nmf_ast_t *tree, const nmo_object_repository_t *repo
         classify(&p, &p.instances->operations[i]);
     for (size_t i = 0; i < p.instances->operation_count; i++)
         prove(&p, &p.instances->operations[i], 0);
-    if (version >= NMF_LIFT_WIRE_V3)
-        hide_remainder_helpers(&p);
+    hide_remainder_helpers(&p);
     for (size_t i = 0; i < tree->root_count && !arena->failed; i++) {
         nmf_ast_root_t *root = tree->roots[i];
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
-        nmf_wire_lift_t used = NMF_LIFT_NONE;
+        bool used = false;
         project_body(&p, root->as.script.records, &root->as.script.record_count, &used);
         if (used) {
             nmf_ast_value_t *marker = nmf_arena_alloc(arena, sizeof(*marker));
@@ -947,7 +928,7 @@ nmo_status_t nmf_lift_wires(nmf_ast_t *tree, const nmo_object_repository_t *repo
                 nmf_arena_alloc(arena, (root->attribute_count + 1) * sizeof(*attributes));
             if (!marker || !attributes)
                 break;
-            *marker = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = name(formats[used]).text};
+            *marker = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = name(NMF_WIRE_LIFT).text};
             memcpy(attributes, root->attributes, root->attribute_count * sizeof(*attributes));
             attributes[root->attribute_count++] = (nmf_ast_attribute_t){name("lift"), marker};
             root->attributes = attributes;

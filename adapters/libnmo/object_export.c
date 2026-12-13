@@ -528,8 +528,8 @@ static bool hosted(projection_t *p, nmo_document_t *doc, const nmf_libraries_t *
             ok = false;
         else
             ((nmo_behavior_state_t *)root->state)->compatible_class_id = NMF_DOC_BE;
-        ok = ok && nmf_lift_events(standalone, model, libraries, NMF_EVENTS_V15, NULL, map, &arena, &event) == NMO_OK &&
-             event.count && !event.slot_gaps;
+        ok = ok && nmf_lift_events(standalone, model, libraries, map, &arena, &event) == NMO_OK &&
+             event.count;
     }
     nmo_arena_destroy(mapping);
     if (ok) {

@@ -561,7 +561,7 @@ message re-arming, frame gating, and lifecycle cancellation. The export includes
 an explicit `order` when needed to preserve dispatch or to validate shared
 reads and writes.
 The export keeps the original graph as raw provenance and leaves one-shot
-`Wait Message` blocks in their native form. The `events.v8` projection also
+`Wait Message` blocks in their native form. The same pass also
 recognizes multiple subscriptions and message-driven state machines, as
 described below.
 
@@ -648,14 +648,14 @@ handler name, the reader chooses a free name such as `received_1`. An explicit
 order can be a linearization of the original constraints. The arrival-ordered
 inbox keeps its implicit ordering.
 
-The `events.v9` projection follows lifecycle and pulse gates, edge samples,
+The `events.v15` projection follows lifecycle and pulse gates, edge samples,
 state entry and exit, and timer registration, cancellation and firing. It
 recovers `frames`, `time` and `wall` callbacks with their captured arguments.
 It also recognizes bounded `for` loops from repeated tests and progressions
 of folded index values. Every candidate goes through printing, parsing,
 binding and compilation in a fresh document before the object comparison.
 
-The `events.v10` projection also recognizes `case` over an integer or boolean,
+It also recognizes `case` over an integer or boolean,
 grouped labels, shared continuations and early `return` paths. It follows
 private `Nop` and `NeMoFlow Check Int v1` instances back to synchronous
 `call` statements, preserving the order of argument reads. It can recover
@@ -663,7 +663,7 @@ internal `pulse` declarations, links and their delays, and `emit` and `on`
 endpoints. A relay and a user-declared Nop can have the same native form.
 Unused pulses can disappear entirely.
 
-The `events.v11` projection also follows lazy wire dependencies from
+The reader follows lazy wire dependencies from
 connected inputs, preserves block identities and string output defaults,
 and reconstructs checked expressions and staged updates. When inlining
 left argument captures that must run even if the result is unused, the
@@ -680,7 +680,7 @@ attributes, imports or base file. Both the inline and registered engines
 run every recovered program against the original interpreter trace.
 See the [scenario breakdown](tests/libnmo-corpus.md).
 
-The `events.v15` reader keeps folded stores literal. For example, a saved
+The reader keeps folded stores literal. For example, a saved
 integer `4` comes back as `n = 4;` and an inversion uses `!b`. A local
 can supply a common Boolean constant to both a short-circuit expression
 and an `update` assignment. Loop bounds and operation arguments can also
@@ -691,24 +691,12 @@ A local such as `let condition = true && b;` can be renamed along with
 its uses without changing the file. For short-circuit results used directly
 by a branch or assignment, the native compiler derives private labels from
 the pre-fold control flow and the order of definitions and stores. Labels
-do not change runtime storage or evaluation order. Even `flow_cell_6` is
-an ordinary identifier. Only the checker for an existing `events.v14`
-assertion still expects the historical spelling.
+do not change runtime storage or evaluation order.
 
 The protocol regression builds a second copy of every detached program
 after renaming its local bindings, loop indices and generated timer and
 operation parameters. Both copies must reproduce the original file on
 the first build and agree with the original interpreter in both runtimes.
-
-Older anchored projections remain checkable. For a graph where the reader
-cannot reproduce private numbering using ordinary expressions,
-`events.v12` can preserve the numbering with an explicit `slot_gaps`
-attribute. None of the 84 standalone tests needs it. A pair `[i, n]`
-adds `n` to the saved private numbers from zero-based cell `i` onward.
-Offsets accumulate and affect only `$flow.cell`, `$flow.capture` and
-`$flow.value` names. Up to 128 pairs are allowed, with strictly increasing
-surviving cells, positive offsets and results in 0–4095. Keep the attribute
-for a byte-exact rebuild of an export that uses it.
 
 A compiler can erase a local name, an empty loop, or the cause of a constant
 fault. The recovered program can therefore use generated names, equivalent

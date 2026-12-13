@@ -37,32 +37,6 @@
 
 enum { EVENT_OBJECTS = 4096, EVENT_PORTS = 128 };
 
-static const char *const event_formats[] = {
-    [NMF_EVENTS_V1] = NMF_EVENTS_LIFT_V1,
-    [NMF_EVENTS_V2] = NMF_EVENTS_LIFT_V2,
-    [NMF_EVENTS_V3] = NMF_EVENTS_LIFT_V3,
-    [NMF_EVENTS_V4] = NMF_EVENTS_LIFT_V4,
-    [NMF_EVENTS_V5] = NMF_EVENTS_LIFT_V5,
-    [NMF_EVENTS_V6] = NMF_EVENTS_LIFT_V6,
-    [NMF_EVENTS_V7] = NMF_EVENTS_LIFT_V7,
-    [NMF_EVENTS_V8] = NMF_EVENTS_LIFT_V8,
-    [NMF_EVENTS_V9] = NMF_EVENTS_LIFT_V9,
-    [NMF_EVENTS_V10] = NMF_EVENTS_LIFT_V10,
-    [NMF_EVENTS_V11] = NMF_EVENTS_LIFT_V11,
-    [NMF_EVENTS_V12] = NMF_EVENTS_LIFT_V12,
-    [NMF_EVENTS_V13] = NMF_EVENTS_LIFT_V13,
-    [NMF_EVENTS_V14] = NMF_EVENTS_LIFT_V14,
-    [NMF_EVENTS_V15] = NMF_EVENTS_LIFT_V15,
-};
-
-nmf_events_lift_t nmf_events_lift_version(nmf_text_t tag)
-{
-    for (nmf_events_lift_t version = NMF_EVENTS_V1; version <= NMF_EVENTS_V15; version++)
-        if (nmf_text_is(tag, event_formats[version]))
-            return version;
-    return NMF_EVENTS_NONE;
-}
-
 typedef struct event_scalar {
     nmf_type_t type;
     int32_t value;
@@ -80,7 +54,6 @@ typedef struct saved_event {
     const nmo_object_t *gate;
     const char *message;
     nmf_ast_block_t body;
-    bool branched, compound, update, folded;
 } saved_event_t;
 
 typedef struct events {
@@ -92,18 +65,14 @@ typedef struct events {
     saved_event_t message, frame;
     event_storage_t storage[EVENT_PORTS];
     size_t storage_count;
-    nmf_events_lift_t version;
     bool frame_first;
     bool trailing_literals;
-    nmf_events_lift_t requested;
-    const nmf_ast_root_t *assertion;
-    nmf_event_projection_t *fallback;
     nmf_ast_item_t **states;
     size_t state_count;
     nmf_ast_items_t declarations, orders;
     struct protocol *protocol;
     size_t start, stop;
-    bool internal_relays, prefer_if, recover_returns;
+    bool internal_relays, prefer_if, inline_tests;
     unsigned arm_depth;
     nmo_object_id_t routine_exit;
     bool no_lifecycle;
@@ -185,7 +154,7 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
             return false;
         /* Synthesis gives only source registers identifier names in this
          * lane. The rebuild checks their Start initialization as well. */
-        bool marker = e->version >= NMF_EVENTS_V11 && lane == NMF_PORT_LOCAL && slot->name &&
+        bool marker = lane == NMF_PORT_LOCAL && slot->name &&
                       !strcmp(slot->name, NMF_BLOCK_IDENTITY_LOCAL);
         if (!marker && lane == NMF_PORT_LOCAL && !identifier(slot->name))
             continue;
@@ -207,8 +176,7 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
             }
             const nmo_object_id_t source = nmo_parameterin_source_id(pin);
             const nmo_object_t *fallback = event_object(e, source, NMO_CID_PARAMETERLOCAL);
-            if (e->version >= NMF_EVENTS_V11 &&
-                (event_object(e, source, NMO_CID_PARAMETEROUT) || role_name(fallback, NMF_WIRE_LITERAL_NAME))) {
+            if (event_object(e, source, NMO_CID_PARAMETEROUT) || role_name(fallback, NMF_WIRE_LITERAL_NAME)) {
                 storage.initial.type = scalar_type(pin->type_guid);
                 storage.unbound = storage.wired = true;
                 e->storage[e->storage_count++] = storage;
@@ -222,7 +190,7 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
             value = &((const nmo_parameterout_state_t *)slot->state)->base;
         else
             value = local_storage(slot);
-        if (e->version >= NMF_EVENTS_V11 && (marker || lane == NMF_PORT_OUT) && value &&
+        if ((marker || lane == NMF_PORT_OUT) && value &&
             nmo_guid_equals(value->type_guid, CKPGUID_STRING)) {
             size_t n = value->buffer_data.count;
             const char *text = value->buffer_data.data;
@@ -634,7 +602,7 @@ static bool arithmetic_predicate(const events_t *, nmf_arena_t *, nmo_object_id_
 
 static bool bool_atom(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port, bool_value_t *out)
 {
-    if (e->version >= NMF_EVENTS_V7 && arithmetic_predicate(e, arena, port, out, NULL))
+    if (arithmetic_predicate(e, arena, port, out, NULL))
         return true;
     test_sample_t samples[2];
     size_t count = 0;
@@ -742,7 +710,7 @@ static nmf_ast_expr_t *compound_test(const events_t *e, nmf_arena_t *arena, nmo_
     unsigned budget = 4 * NMF_LIFT_FLOW_NODES;
     bool_value_t value = {0};
     saved_switch_t test;
-    if (e->version >= NMF_EVENTS_V7 && arithmetic_predicate(e, arena, start, &value, next)) {
+    if (arithmetic_predicate(e, arena, start, &value, next)) {
         *orient_comparison = false;
         return value.expr;
     }
@@ -1005,7 +973,7 @@ static bool commit_update(const events_t *e, nmo_object_id_t port, update_commit
         commit->cell = cell;
         return true;
     }
-    return e->version >= NMF_EVENTS_V6 && literal_pin(e, pin, slot->initial.type, &commit->literal);
+    return literal_pin(e, pin, slot->initial.type, &commit->literal);
 }
 
 static nmf_ast_stmt_t update_assignment(nmf_arena_t *arena, const update_sample_t *sample)
@@ -1088,7 +1056,7 @@ static bool folded_destination(const update_sample_t *samples, size_t count, con
 }
 
 static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
-    nmf_ast_stmt_t *stmt, nmo_object_id_t *next, bool *folded_proof)
+    nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
     update_sample_t samples[NMF_LIFT_FLOW_NODES];
     size_t count = 0;
@@ -1143,10 +1111,9 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
         port = literals[--folded].port;
     }
     const size_t total = count + folded;
-    if (total == 1 && e->version >= NMF_EVENTS_V7) {
+    if (total == 1) {
         *stmt = update_assignment(arena, &samples[0]);
         *next = port;
-        *folded_proof = false;
         return true;
     }
     nmf_ast_stmt_t **items = nmf_arena_alloc(arena, total * sizeof(*items));
@@ -1167,7 +1134,6 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
         items[i] = &assignments[i];
     *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_UPDATE, .as.update = {.items = items, .count = total}};
     *next = port;
-    *folded_proof = folded != 0;
     return true;
 }
 
@@ -1300,11 +1266,11 @@ static bool project_body(const events_t *e, nmf_arena_t *arena, const event_flow
     }
     /* A transfer cuts the edge to its continuation. If that continuation
      * was synthesized first, it followed the if in the source. */
-    if ((e->protocol || e->recover_returns) && count && steps[count-1]->kind == NMF_STMT_IF) {
+    if (count && steps[count-1]->kind == NMF_STMT_IF) {
         nmf_ast_stmt_t *tail = steps[count-1];
         nmf_ast_block_t yes = tail->as.branch.then, no = tail->as.branch.otherwise;
         bool transfer = yes.count && yes.items[yes.count-1]->kind == NMF_STMT_GOTO;
-        bool early = e->recover_returns && routine && continuation_first && !transfer;
+        bool early = routine && continuation_first && !transfer;
         if (no.count && (early || (transfer && no.items[no.count-1]->kind != NMF_STMT_GOTO))) {
             if (early && !append_return(arena, &tail->as.branch.then))
                 return false;
@@ -1324,17 +1290,15 @@ static bool project_body(const events_t *e, nmf_arena_t *arena, const event_flow
 }
 
 static bool capture_branch(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
-    nmf_ast_stmt_t *stmt, nmo_object_id_t *next, bool *compound, bool *orient_comparison)
+    nmf_ast_stmt_t *stmt, nmo_object_id_t *next, bool *orient_comparison)
 {
     const nmo_object_t *object = node_at(e, port);
-    if (e->version >= NMF_EVENTS_V4 &&
-        (role_name(object, "$flow.capture.") || role_name(object, "$flow.test.") ||
-         role_name(object, "$flow.not.") || role_name(object, "$flow.value.") ||
-         (e->version >= NMF_EVENTS_V7 && role_name(object, "$flow.int_guard.")))) {
+    if (role_name(object, "$flow.capture.") || role_name(object, "$flow.test.") ||
+        role_name(object, "$flow.not.") || role_name(object, "$flow.value.") ||
+        role_name(object, "$flow.int_guard.")) {
         nmf_ast_expr_t *test = compound_test(e, arena, port, next, orient_comparison);
         if (test) {
             *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_IF, .as.branch.condition = test};
-            *compound = true;
             return true;
         }
     }
@@ -1342,7 +1306,7 @@ static bool capture_branch(const events_t *e, nmf_arena_t *arena, nmo_object_id_
     size_t sample_count = 0;
     /* A comparison snapshots its operands before the switch. Keep that
      * read order by rebuilding these copies as part of its condition. */
-    while (e->version >= NMF_EVENTS_V3 && role_name(object, "$flow.capture.")) {
+    while (role_name(object, "$flow.capture.")) {
         const nmo_behavior_state_t *sample = object->state;
         if (sample_count == 2 || sample->inputs.count != 1 ||
             nmo_behavior_ref_array_get_id(&sample->inputs, 0) != port ||
@@ -1356,7 +1320,7 @@ static bool capture_branch(const events_t *e, nmf_arena_t *arena, nmo_object_id_
     if (body->inputs.count != 1 || nmo_behavior_ref_array_get_id(&body->inputs, 0) != port)
         return false;
     const bool negated = role_name(object, "$flow.not.");
-    return e->version >= NMF_EVENTS_V3 && (negated || role_name(object, "$flow.test.")) &&
+    return (negated || role_name(object, "$flow.test.")) &&
            capture_test(e, arena, object, negated, samples, sample_count, stmt, next);
 }
 
@@ -1456,7 +1420,7 @@ static update_commit_t *assignment_position(const events_t *e, nmo_object_id_t p
 static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
     update_commit_t *commits, size_t writes, nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
-    if (e->version >= NMF_EVENTS_V6) {
+    {
         update_commit_t *direct = assignment_position(e, port, commits, writes, next);
         if (direct && !direct->cell) {
             const update_sample_t sample = {.dest = direct->dest, .value = scalar_value(arena, direct->literal)};
@@ -1483,7 +1447,7 @@ static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_ob
 }
 
 static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
-                                nmf_ast_stmt_t *stmt, nmo_object_id_t *next, bool *folded_proof)
+                                nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
     nmo_object_id_t clears[NMF_LIFT_FLOW_NODES], after[NMF_LIFT_FLOW_NODES];
     size_t cleared = 0;
@@ -1522,14 +1486,14 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
     size_t entry;
     if (!slots || !index_port(&flow, after[slots - 1], &entry))
         return false;
-    bool branched = false, compound = false;
+    bool branched = false;
     for (size_t i = 0; i < flow.count; i++) {
         nmf_ast_stmt_t *step = nmf_arena_alloc(arena, sizeof(*step));
         nmo_object_id_t targets[2] = {0};
         if (!step)
             return false;
         if (!conditional_assignment(e, arena, flow.ports[i], commits, writes, step, targets)) {
-            if (!capture_branch(e, arena, flow.ports[i], step, targets, &compound, &flow.orient_comparison[i]))
+            if (!capture_branch(e, arena, flow.ports[i], step, targets, &flow.orient_comparison[i]))
                 return false;
             if (!index_port(&flow, targets[1], &flow.nodes[i].next[1]))
                 return false;
@@ -1539,37 +1503,29 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
         if (!index_port(&flow, targets[0], &flow.nodes[i].next[0]))
             return false;
     }
-    bool folded = false;
     for (size_t i = 0; i < writes; i++) {
         if (!commits[i].claimed)
             return false;
-        folded |= !commits[i].cell;
     }
     nmf_ast_block_t body = {0};
     if (!branched || !finish_flow(e, arena, &flow, entry, &body))
         return false;
     *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_UPDATE, .as.update = body};
     *next = resume;
-    *folded_proof = folded;
     return true;
 }
 
 static bool protocol_step(const events_t *, nmf_arena_t *, nmo_object_id_t, nmo_object_id_t,
                           nmf_ast_stmt_t *, nmo_object_id_t *);
 static bool capture_step(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port, nmo_object_id_t exit,
-                          nmf_ast_stmt_t *stmt, nmo_object_id_t *next, saved_event_t *event, bool *orient_comparison)
+                          nmf_ast_stmt_t *stmt, nmo_object_id_t *next, bool *orient_comparison)
 {
-    bool folded = false;
-    if (e->version >= NMF_EVENTS_V5 &&
-        (conditional_update(e, arena, port, stmt, next, &folded) ||
-         straight_update(e, arena, port, stmt, next, &folded))) {
-        event->update |= stmt->kind == NMF_STMT_UPDATE;
-        event->folded |= folded;
+    if (conditional_update(e, arena, port, stmt, next) ||
+        straight_update(e, arena, port, stmt, next))
         return true;
-    }
     if (e->protocol && protocol_step(e, arena, port, exit, stmt, next))
         return true;
-    if (capture_branch(e, arena, port, stmt, next, &event->compound, orient_comparison))
+    if (capture_branch(e, arena, port, stmt, next, orient_comparison))
         return true;
     const nmo_object_t *object = node_at(e, port);
     if (!object)
@@ -1613,7 +1569,7 @@ static bool capture_until(const events_t *e, nmf_arena_t *arena, nmo_object_id_t
             stmt->kind = NMF_STMT_GOTO;
             stmt->as.target = e->states[state - 1]->as.graph.name;
             next[0] = exit;
-        } else if (!stmt || !capture_step(e, arena, flow.ports[i], exit, stmt, next, event,
+        } else if (!stmt || !capture_step(e, arena, flow.ports[i], exit, stmt, next,
                                           &flow.orient_comparison[i])) {
             return false;
         }
@@ -1621,7 +1577,7 @@ static bool capture_until(const events_t *e, nmf_arena_t *arena, nmo_object_id_t
         /* A direct return in a nested guard bypasses all enclosing joins.
          * Represent the guard as one statement before proving the remaining
          * flow. A case arm's local join is not a routine exit. */
-        if (e->recover_returns && stmt->kind == NMF_STMT_IF &&
+        if (stmt->kind == NMF_STMT_IF &&
             next[0] == (e->arm_depth ? e->routine_exit : exit) && next[1] != next[0] &&
             !flow.orient_comparison[i]) {
             if (!append_return(arena, &stmt->as.branch.then) ||
@@ -1632,7 +1588,7 @@ static bool capture_until(const events_t *e, nmf_arena_t *arena, nmo_object_id_t
         if (stmt->kind == NMF_STMT_IF) {
             if (!index_port(&flow, next[1], &flow.nodes[i].next[1]))
                 return false;
-            flow.nodes[i].branch = event->branched = true;
+            flow.nodes[i].branch = true;
         }
         if (!index_port(&flow, next[0], &flow.nodes[i].next[0]))
             return false;
@@ -1661,8 +1617,8 @@ static const char *saved_message(nmo_document_t *doc, const events_t *e, const n
     if (!local || local->base.mode != CKPARAM_MODE_MANAGER ||
         !nmo_guid_equals(local->base.manager_guid, NMO_MANAGER_GUID_MESSAGE))
         return NULL;
-    const char **names = NULL;
     uint32_t count = 0;
+    const char **names = NULL;
     const uint32_t index = local->base.manager_value;
     if (nmo_document_message_names(doc, scratch, &names, &count) != NMO_OK ||
         index >= count || !names[index] || !*names[index])
@@ -1780,7 +1736,7 @@ static nmf_ast_item_t *handler(nmf_arena_t *arena, const saved_event_t *event, c
     return item;
 }
 
-/* v8. Generated names identify possible scopes, but never authorize a lift.
+/* Generated names identify possible scopes, but never authorize a lift.
  * Match the actual ready input and re-arm edge, follow the false exits in
  * dispatch order and subject the complete candidate to the record proof. */
 typedef struct event_scope {
@@ -2171,16 +2127,13 @@ static bool capture_batch(nmo_document_t *doc, events_t *e, nmo_arena_t *scratch
 
 #include "lift_protocol.inc"
 #include "lift_slots.inc"
-#include "lift_legacy_slots.inc"
 #include "lift_constants.inc"
-#include "lift_legacy_constants.inc"
 
 static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
                             const nmf_libraries_t *libraries, const events_t *e, nmf_arena_t *arena,
-                            slot_plan_t *layout, nmf_libnmo_snapshot_t **out)
+                            nmf_libnmo_snapshot_t **out)
 {
     const protocol_t *p = e->protocol;
-    const nmf_events_lift_t requested = arena ? e->requested : NMF_EVENTS_NONE;
     nmf_ast_root_t *roots[EVENT_PORTS + 1] = {candidate};
     if (p)
         memcpy(roots + 1, p->operations, p->operation_count * sizeof(*roots));
@@ -2192,7 +2145,6 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
     nmo_save_id_remap_plan_t *map = NULL;
     nmo_object_id_t *order = NULL;
     nmo_object_t **objects = NULL;
-    const char **names = NULL;
     bool matched = false;
     nmf_sources_t loaded = {0};
     nmf_ast_t *expanded = NULL;
@@ -2231,36 +2183,19 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
         order[role->order] = role->id;
         objects[role->order] = nmo_object_repository_find_by_id(repo, role->id);
     }
-    if (p && requested >= NMF_EVENTS_V9) {
-        /* A new layout is a hypothesis until ordinary synthesis reproduces
-         * every record with no name overrides. Only v10 allowed renaming. */
+    if (p && arena) {
         slot_plan_t slots = {0};
-        if (requested == NMF_EVENTS_V10 && p->folded_guard) {
-            names = calloc(count, sizeof(*names));
-            if (!names)
-                goto done;
-        }
-        if (!folded_slots(nmo_document_get_repository(doc), objects, count, names, names ? NULL : &slots))
+        if (!folded_slots(nmo_document_get_repository(doc), objects, count, &slots))
             goto done;
         if (slots.count) {
-            if (requested >= NMF_EVENTS_V12) {
-                *layout = slots;
-                nmf_ast_items_t recovered;
-                nmf_ast_items_t input = roots[0]->as.script.items, printed = candidate->as.script.items;
-                if (((requested >= NMF_EVENTS_V15 || (requested == NMF_EVENTS_V14 && e->assertion)) &&
-                     recover_bindings(arena, text, input, printed, &slots, requested == NMF_EVENTS_V14, &recovered)) ||
-                    (requested == NMF_EVENTS_V13 && e->assertion &&
-                     legacy_constants(arena, text, input, printed, &slots, &recovered)))
-                    roots[0]->as.script.items = recovered;
-                matched = true;
-            } else
-                matched = legacy_slot_statements(arena, e->assertion, roots[0]->as.script.items,
-                                                 candidate->as.script.items, &slots, &roots[0]->as.script.items);
+            /* Rebuild the recovered source before accepting any binding. */
+            matched = recover_bindings(arena, text, roots[0]->as.script.items, candidate->as.script.items,
+                                       &slots, &roots[0]->as.script.items);
             goto done;
         }
     }
     map = nmo_save_id_remap_plan_create(repo, objects, count);
-    matched = map && nmf_snapshot_lift(scratch, nmo_save_id_remap_plan_get_table(map), order, count, names, out) == NMO_OK;
+    matched = map && nmf_snapshot_native(scratch, nmo_save_id_remap_plan_get_table(map), order, count, out) == NMO_OK;
 done:
     nmo_save_id_remap_plan_destroy(map);
     nmf_structure_destroy(plan.structure);
@@ -2269,7 +2204,6 @@ done:
     nmo_document_release(scratch);
     free(order);
     free(objects);
-    free(names);
     nmf_ast_destroy(expanded);
     nmf_sources_dispose(&loaded);
     free(text);
@@ -2296,20 +2230,10 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
     for (size_t i = 0; i < 2; i++) {
         nmf_libnmo_snapshot_t *fresh = NULL;
         nmf_ast_root_t trial = *candidate;
-        slot_plan_t layout = {0};
-        bool built = build_candidate(doc, &trial, libraries, e, arena, &layout, &fresh);
-        /* A rewritten handler must reproduce every record through ordinary
-         * compilation. A layout is a separate, lower-priority projection. */
-        if (built && trial.as.script.items.data != candidate->as.script.items.data)
-            built = build_candidate(doc, &trial, libraries, e, NULL, NULL, &fresh);
+        bool built = build_candidate(doc, &trial, libraries, e, arena, &fresh);
+        if (built && !fresh)
+            built = build_candidate(doc, &trial, libraries, e, NULL, &fresh);
         bool matched = built && records_match(original, fresh, count);
-        if (!matched && layout.count) {
-            trial = *candidate;
-            fresh = NULL;
-            if (set_slot_layout(arena, &trial, &layout) &&
-                build_candidate(doc, &trial, libraries, e, NULL, NULL, &fresh))
-                matched = records_match(original, fresh, count);
-        }
         if (matched)
             *candidate = trial;
         if (matched || !lifecycle)
@@ -2319,12 +2243,6 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
         lifecycle->as.lifecycle.stop = start;
     }
     return false;
-}
-
-static bool is_return(const nmf_ast_stmt_t *stmt, void *user)
-{
-    (void)user;
-    return stmt->kind == NMF_STMT_RETURN;
 }
 
 static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const nmf_libraries_t *libraries,
@@ -2404,8 +2322,6 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
     if (!valid)
         return status == NMO_ERR_NOMEM ? status : NMO_OK;
 
-    const bool restored = items != candidate.as.script.items.data;
-    const nmf_ast_attribute_t *layout = nmf_ast_attribute(&candidate, "slot_gaps");
     items = candidate.as.script.items.data;
     const size_t total = candidate.as.script.items.count;
     nmf_ast_record_t *records = nmf_arena_alloc(arena, total * sizeof(*records));
@@ -2452,43 +2368,18 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
                 return NMO_OK;
         records[i] = record;
     }
-    /* A frame or message handler may otherwise match a legacy format.
-     * Keep that format only when it can reproduce the same statements. */
-    const nmf_ast_search_t search = {.statement = is_return};
-    bool returns = e->recover_returns && nmf_ast_search_items(&search, candidate.as.script.items);
-    const nmf_events_lift_t version = layout ? NMF_EVENTS_V12 :
-                                      restored ? e->requested : e->version >= NMF_EVENTS_V11 ? NMF_EVENTS_V11 :
-                                      returns ? NMF_EVENTS_V10 :
-                                      e->protocol ? e->version : e->declarations.count ? NMF_EVENTS_V8 :
-                                      e->version >= NMF_EVENTS_V7 ? NMF_EVENTS_V7 :
-                                      e->message.folded || e->frame.folded ? NMF_EVENTS_V6 :
-                                      e->message.update || e->frame.update ? NMF_EVENTS_V5 :
-                                      e->message.compound || e->frame.compound ? NMF_EVENTS_V4 :
-                                      e->message.branched || e->frame.branched ? NMF_EVENTS_V3 :
-                                      e->storage_count ? NMF_EVENTS_V2 : NMF_EVENTS_V1;
-    /* For example, folding may make the final literal store of an update
-     * look like a separate assignment. Prefer a complete projection that
-     * already has the right numbering, even if a layout also verifies. */
-    if (layout) {
-        if (e->fallback->format)
-            return NMO_OK;
-        out = e->fallback;
-    }
     *out = (nmf_event_projection_t){.name = name, .records = records, .count = total,
-        .slot_gaps = layout ? layout->value : NULL,
-        .format = event_formats[version], .operations = e->protocol ? e->protocol->operations : NULL,
+        .operations = e->protocol ? e->protocol->operations : NULL,
         .operation_count = e->protocol ? e->protocol->operation_count : 0};
     return arena->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
-static nmo_status_t lift_version(nmo_document_t *doc, const nmo_script_model_t *model,
-                                 const nmf_libraries_t *libraries, nmf_events_lift_t version,
-                                 nmf_events_lift_t requested, const nmf_ast_root_t *assertion,
-                                 const nmo_id_remap_t *detached_ids, nmf_arena_t *arena, nmf_event_projection_t *out, nmf_event_projection_t *fallback)
+nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *model, const nmf_libraries_t *libraries,
+                             const nmo_id_remap_t *detached_ids, nmf_arena_t *arena, nmf_event_projection_t *out)
 {
     size_t roots;
     const nmo_object_id_t *ids = nmo_script_model_roots(model, &roots);
-    if (!libraries || roots != 1 || version == NMF_EVENTS_NONE)
+    if (!libraries || roots != 1)
         return NMO_OK;
     const nmo_script_node_t *node = nmo_script_model_find_node(model, ids[0]);
     if (!node || node->owner_object_id)
@@ -2498,96 +2389,58 @@ static nmo_status_t lift_version(nmo_document_t *doc, const nmo_script_model_t *
         return NMO_OK;
     const nmo_object_t *saved = nmo_object_repository_find_by_id(repo, ids[0]);
     const nmo_behavior_state_t *graph = saved && saved->class_id == NMO_CID_BEHAVIOR ? saved->state : NULL;
-    const bool allow_storage = version >= NMF_EVENTS_V2;
     if (!graph || !saved->name || !nmf_literal_valid_utf8((nmf_text_t){saved->name, strlen(saved->name)}) ||
-        (!graph->inputs.count || (graph->inputs.count < 2 && version < NMF_EVENTS_V10)) ||
-        graph->inputs.count > EVENT_PORTS || graph->outputs.count > EVENT_PORTS ||
-        (graph->inputs.count != 2 && version < NMF_EVENTS_V9) ||
-        (!allow_storage && (graph->in_parameters.count || graph->out_parameters.count)) ||
-        (version < NMF_EVENTS_V3 && graph->operations.count))
+        !graph->inputs.count || graph->inputs.count > EVENT_PORTS || graph->outputs.count > EVENT_PORTS)
         return NMO_OK;
-    events_t e = {.detached_ids = detached_ids, .repo = repo, .model = model, .root = saved, .graph = graph, .version = version,
-                  .requested = requested,
-                  .assertion = assertion, .fallback = fallback,
-                  .stop = 1, .recover_returns = version >= NMF_EVENTS_V10};
-    if (allow_storage && (!capture_storage(&e, &graph->in_parameters, NMF_PORT_IN) ||
-                          !capture_storage(&e, &graph->out_parameters, NMF_PORT_OUT) ||
-                          !capture_storage(&e, &graph->local_parameters, NMF_PORT_LOCAL)))
+    events_t e = {.detached_ids = detached_ids, .repo = repo, .model = model, .root = saved, .graph = graph, .stop = 1};
+    if (!capture_storage(&e, &graph->in_parameters, NMF_PORT_IN) ||
+        !capture_storage(&e, &graph->out_parameters, NMF_PORT_OUT) ||
+        !capture_storage(&e, &graph->local_parameters, NMF_PORT_LOCAL))
         return NMO_OK;
     nmo_arena_t *scratch = nmo_arena_create(NULL, 4096);
     if (!scratch)
         return NMO_ERR_NOMEM;
-    /* Check the established projection first. Trailing literal writes can
-     * also be ordinary assignments after an update. Only try merging them
-     * if the preceding candidates fail to reconstruct the graph. */
-    const bool legacy = graph->inputs.count == 2 && version < NMF_EVENTS_V11;
-    const size_t attempts = !legacy ? 0 : version >= NMF_EVENTS_V7 ? 5 : version >= NMF_EVENTS_V6 ? 3 : 1;
     nmo_status_t status = NMO_OK;
-    for (size_t i = 0; i < attempts && !out->format && status == NMO_OK && !arena->failed; i++) {
-        events_t candidate = e;
-        if (attempts > 1)
-            candidate.version = !i ? NMF_EVENTS_V5 : i < 3 ? NMF_EVENTS_V6 : NMF_EVENTS_V7;
-        candidate.trailing_literals = i == 2 || i == 4;
-        if (capture_events(doc, &candidate, scratch, arena))
-            status = project_events(doc, &candidate, libraries, arena, out);
-    }
-    if (legacy && version >= NMF_EVENTS_V8 && !out->format && status == NMO_OK && !arena->failed) {
-        events_t candidate = e;
-        if (capture_batch(doc, &candidate, scratch, arena, &candidate.declarations, &candidate.orders))
-            status = project_events(doc, &candidate, libraries, arena, out);
-    }
-    if (version >= NMF_EVENTS_V9 && !out->format && status == NMO_OK && !arena->failed) {
-        bool relays = false, machine = false;
-        for (size_t i = 0; i < graph->sub_behaviors.count; ++i) {
-            const nmo_object_t *n = event_child(&e, i);
-            if (!n)
-                continue;
-            relays |= identifier(n->name) && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION);
-            machine |= role_name(n, "$flow.timer_due.") || role_name(n, "$flow.state_pulse.");
-        }
-        /* A single relay may be indistinguishable from a user's Nop.
-         * Preserve the older spelling for timer/state projections. */
-        for (unsigned i = 0; i < 4 && !out->format && status == NMO_OK && !arena->failed; ++i) {
-            if (version >= NMF_EVENTS_V11) {
-                events_t candidate = e;
-                candidate.prefer_if = !(i & 1);
-                candidate.trailing_literals = i >= 2;
-                candidate.internal_relays = relays;
-                if (capture_protocol(doc, &candidate, scratch, arena))
-                    status = project_events(doc, &candidate, libraries, arena, out);
-                continue;
-            }
-            if (i == 1 && !relays)
-                continue;
-            if (i && version < NMF_EVENTS_V10)
-                break;
+    if (graph->inputs.count == 2) {
+        /* Literal writes after an update can also belong to the update. */
+        for (unsigned i = 0; i < 2 && !out->count && status == NMO_OK && !arena->failed; ++i) {
             events_t candidate = e;
-            candidate.internal_relays = relays && version >= NMF_EVENTS_V10 && i == (machine ? 1u : 0u);
-            candidate.prefer_if = i == 2;
-            if (i == 3) {
-                candidate.version = NMF_EVENTS_V9;
-                candidate.recover_returns = false;
-            }
+            candidate.trailing_literals = i != 0;
+            if (capture_events(doc, &candidate, scratch, arena))
+                status = project_events(doc, &candidate, libraries, arena, out);
+        }
+        if (!out->count && status == NMO_OK && !arena->failed) {
+            events_t candidate = e;
+            if (capture_batch(doc, &candidate, scratch, arena, &candidate.declarations, &candidate.orders))
+                status = project_events(doc, &candidate, libraries, arena, out);
+        }
+    }
+    if (!out->count && status == NMO_OK && !arena->failed) {
+        bool relays = false, scheduled = false;
+        for (size_t i = 0; i < graph->sub_behaviors.count; ++i) {
+            const nmo_object_t *child = event_child(&e, i);
+            if (!child)
+                continue;
+            relays |= identifier(child->name) && prototype(child, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION);
+            scheduled |= role_name(child, "$flow.timer_due.") || role_name(child, "$flow.state_pulse.");
+        }
+        /* A captured value can start a case or loop, or be part of an
+         * inline condition. A named Nop may instead be an internal pulse.
+         * Accept a choice only after rebuilding the complete graph. */
+        enum { PREFER_IF = 1, INLINE_TESTS = 2, TRAILING_LITERALS = 4, ALTERNATE_RELAYS = 8 };
+        const unsigned choices = relays ? 2 * ALTERNATE_RELAYS : ALTERNATE_RELAYS;
+        for (unsigned flags = 0; flags < choices && !out->count && status == NMO_OK && !arena->failed; ++flags) {
+            events_t candidate = e;
+            candidate.prefer_if = (flags & PREFER_IF) != 0;
+            candidate.inline_tests = (flags & INLINE_TESTS) != 0;
+            candidate.trailing_literals = (flags & TRAILING_LITERALS) != 0;
+            /* Across timer or state boundaries prefer explicit relay ports. */
+            const bool as_pulses = (flags & ALTERNATE_RELAYS) ? scheduled : !scheduled;
+            candidate.internal_relays = relays && as_pulses;
             if (capture_protocol(doc, &candidate, scratch, arena))
                 status = project_events(doc, &candidate, libraries, arena, out);
         }
     }
     nmo_arena_destroy(scratch);
     return arena->failed ? NMO_ERR_NOMEM : status;
-}
-
-nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *model, const nmf_libraries_t *libraries,
-                            nmf_events_lift_t version, const nmf_ast_root_t *assertion,
-                            const nmo_id_remap_t *detached_ids, nmf_arena_t *arena, nmf_event_projection_t *out)
-{
-    /* Retain existing formats when they reproduce the complete graph. */
-    nmf_event_projection_t fallback = {0};
-    nmo_status_t status = NMO_OK;
-    if (version >= NMF_EVENTS_V11)
-        status = lift_version(doc, model, libraries, NMF_EVENTS_V10, version, assertion, detached_ids, arena, out, &fallback);
-    if (status == NMO_OK && !out->format)
-        status = lift_version(doc, model, libraries, version, version, assertion, detached_ids, arena, out, &fallback);
-    if (status == NMO_OK && !out->format)
-        *out = fallback;
-    return status;
 }

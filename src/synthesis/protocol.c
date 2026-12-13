@@ -1011,8 +1011,6 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
         return false;
     }
     nmf_native_t n = {.graph.arena = arena, .b = b, .steps = steps,
-                      .gaps = bindings ? bindings->gaps : NULL,
-                      .gap_count = bindings ? bindings->gap_count : 0,
                       .legacy_delta = bindings && bindings->legacy_delta,
                       .columns = bindings ? bindings->columns : NULL};
     nmf_graph_t *g = &n.graph;
@@ -1054,19 +1052,6 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
                 dispatch(&n, &needs);
         }
         ok = !n.failed && !g->failed;
-    }
-    if (ok && n.gap_count) {
-        for (size_t i = 0; i < n.gap_count; ++i) {
-            nmf_native_gap_t *gap = &bindings->gaps[i];
-            gap->used = gap->cell < steps->cell_count && n.cells[gap->cell];
-        }
-        /* A valid last gap may still push a later surviving name out of range. */
-        nmf_native_gap_t *last = &bindings->gaps[n.gap_count - 1];
-        for (size_t i = steps->cell_count; i-- > 0;)
-            if (n.cells[i]) {
-                last->overflow = i > NMF_SLOT_NUMBER_MAX - last->offset;
-                break;
-            }
     }
     nmf_arena_release(&n.arena);
     nmf_steps_destroy(steps);

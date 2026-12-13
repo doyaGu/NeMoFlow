@@ -83,9 +83,6 @@ nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *,
                                               nmf_report_t *);
 nmo_status_t nmf_snapshot_projection(nmo_document_t *, const nmo_id_remap_t *,
                                       const nmo_object_id_t *, size_t, nmf_libnmo_snapshot_t **);
-nmo_status_t nmf_snapshot_lift(nmo_document_t *document, const nmo_id_remap_t *map,
-                               const nmo_object_id_t *order, size_t count,
-                               const char *const *slot_names, nmf_libnmo_snapshot_t **out);
 nmo_status_t nmf_retain_envelope(nmo_context_t *, const char *, const char *, nmf_buffer_t *,
                                  const nmf_libnmo_snapshot_t *, nmf_report_t *);
 nmo_status_t nmf_records_update(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,

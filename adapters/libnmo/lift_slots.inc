@@ -18,17 +18,19 @@ static bool private_number(const char *name, const char *prefix, unsigned *numbe
 }
 
 typedef struct {
-    unsigned cell, count, saved;
+    unsigned cell, count;
     unsigned lower; /* One past the preceding surviving slot, or zero. */
 } slot_gap_t;
 
+enum { MAX_FOLDED_BINDINGS = 128 };
+
 typedef struct {
-    slot_gap_t gaps[NMF_SLOT_GAPS_MAX];
+    slot_gap_t gaps[MAX_FOLDED_BINDINGS];
     size_t count;
 } slot_plan_t;
 
 static bool folded_slots(const nmo_object_repository_t *repo, nmo_object_t **fresh,
-                         size_t count, const char **names, slot_plan_t *plan)
+                         size_t count, slot_plan_t *plan)
 {
     unsigned slots[EVENT_OBJECTS] = {0};
     for (size_t pass = 0; pass < 2; ++pass) {
@@ -49,8 +51,6 @@ static bool folded_slots(const nmo_object_repository_t *repo, nmo_object_t **fre
                 slots[from] = to + 1;
             if (slots[from] != to + 1)
                 return false;
-            if (names && from != to)
-                names[i] = original->name;
         }
     }
     unsigned gap = 0, lower = 0;
@@ -60,52 +60,15 @@ static bool folded_slots(const nmo_object_repository_t *repo, nmo_object_t **fre
         if (slots[i] <= i + gap)
             return false;
         unsigned offset = slots[i] - i - 1;
-        if (plan && offset > gap) {
-            if (plan->count == NMF_SLOT_GAPS_MAX)
+        if (offset > gap) {
+            if (plan->count == MAX_FOLDED_BINDINGS)
                 return false;
-            plan->gaps[plan->count++] = (slot_gap_t){i, offset - gap, slots[i] - 1, lower};
+            plan->gaps[plan->count++] = (slot_gap_t){i, offset - gap, lower};
         }
         gap = offset;
         lower = i + 1;
     }
     return true;
-}
-
-static nmf_ast_value_t *slot_array(nmf_arena_t *a, size_t count)
-{
-    nmf_ast_value_t *list = nmf_arena_alloc(a, sizeof(*list));
-    if (!list)
-        return NULL;
-    list->kind = NMF_VALUE_ARRAY;
-    list->as.array.items = nmf_arena_alloc(a, count * sizeof(*list->as.array.items));
-    list->as.array.count = count;
-    return list->as.array.items ? list : NULL;
-}
-
-static bool set_slot_layout(nmf_arena_t *a, nmf_ast_root_t *script, const slot_plan_t *plan)
-{
-    nmf_ast_attribute_t *attr = nmf_arena_alloc(a, sizeof(*attr));
-    nmf_ast_value_t *list = slot_array(a, plan->count);
-    if (!attr || !list)
-        return false;
-    for (size_t i = 0; i < plan->count; ++i) {
-        nmf_ast_value_t *pair = slot_array(a, 2);
-        if (!pair)
-            return false;
-        list->as.array.items[i] = pair;
-        const unsigned values[] = {plan->gaps[i].cell, plan->gaps[i].count};
-        for (size_t j = 0; j < 2; ++j) {
-            nmf_ast_value_t *v = nmf_arena_alloc(a, sizeof(*v));
-            if (!v)
-                return false;
-            *v = (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = values[j]};
-            pair->as.array.items[j] = v;
-        }
-    }
-    *attr = (nmf_ast_attribute_t){.name = event_name(a, "slot_gaps"), .value = list};
-    script->attributes = attr;
-    script->attribute_count = 1;
-    return !a->failed;
 }
 
 /* Locals are allocated in source order before lowering. Temporaries
@@ -163,8 +126,6 @@ static bool slot_sites(nmf_ast_items_t input, nmf_ast_items_t printed, const slo
         /* A gap before the first live temporary can be the last lexical
          * binding. Temporary allocations run backwards within each body. */
         s->local = plan->gaps[i].lower <= b->local_slots;
-        if (!s->local)
-            ++s->at;
     }
     nmf_steps_destroy(steps);
     nmf_behavior_destroy(b);

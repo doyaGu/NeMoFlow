@@ -392,7 +392,7 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
 /* `why` is where the first difference of a block the host does not have as
  * the synthesis libraries declare it goes. */
 static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                            unsigned protocol, const nmf_behavior_t *b, const nmf_ast_value_t *slot_gaps,
+                            unsigned protocol, const nmf_behavior_t *b,
                             uint32_t *targets, nmf_arena_t *arena, nmf_ast_items_t *out,
                             unsigned *transition_limit, nmf_buffer_t *why, nmf_diagnostic_t *report)
 {
@@ -566,40 +566,18 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                           "Keep Active signature%s",
                           said(why));
 
-    if (slot_gaps) {
-        bindings.gap_count = slot_gaps->as.array.count;
-        bindings.gaps = nmf_arena_alloc(arena, bindings.gap_count * sizeof(*bindings.gaps));
-        if (!bindings.gaps)
-            return NMF_OUT_OF_MEMORY;
-        unsigned offset = 0;
-        for (size_t i = 0; i < bindings.gap_count; ++i) {
-            const nmf_ast_value_t *pair = slot_gaps->as.array.items[i];
-            offset += (unsigned)pair->as.array.items[1]->as.unsigned_integer;
-            bindings.gaps[i] = (nmf_native_gap_t){.cell = (unsigned)pair->as.array.items[0]->as.unsigned_integer,
-                                                  .offset = offset};
-        }
-    }
     if (!nmf_native_scalar_graph(b, targets, &bindings, arena, out))
         return NMF_OUT_OF_MEMORY;
-    for (size_t i = 0; i < bindings.gap_count; ++i) {
-        if (!bindings.gaps[i].used)
-            return nmf_core_error(report, NMF_INVALID_SOURCE,
-                                  "E_FLOW_STRUCTURE: slot_gaps refers to unmaterialized cell %u",
-                                  bindings.gaps[i].cell);
-        if (bindings.gaps[i].overflow)
-            return nmf_core_error(report, NMF_INVALID_SOURCE,
-                                  "E_FLOW_STRUCTURE: slot_gaps exceeds private slot number %d", NMF_SLOT_NUMBER_MAX);
-    }
     return bind(prototypes, *out, report);
 }
 
 static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                          unsigned protocol, const nmf_behavior_t *b, const nmf_ast_value_t *slot_gaps,
+                          unsigned protocol, const nmf_behavior_t *b,
                           uint32_t *targets, nmf_arena_t *arena, nmf_ast_items_t *out,
                           unsigned *transition_limit, nmf_diagnostic_t *report)
 {
     nmf_buffer_t why = {0};
-    nmf_status_t status = lowered(prototypes, objects, protocol, b, slot_gaps, targets, arena, out,
+    nmf_status_t status = lowered(prototypes, objects, protocol, b, targets, arena, out,
                                   transition_limit, report ? &why : NULL, report);
     free(why.data);
     return status;
@@ -633,7 +611,7 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                                   unsigned protocol, nmf_ast_items_t items, const nmf_ast_value_t *slot_gaps,
+                                   unsigned protocol, nmf_ast_items_t items,
                                    const nmf_source_t *source, nmf_arena_t *arena,
                                    nmf_ast_items_t *out, unsigned *transition_limit, nmf_behavior_t **model,
                                    nmf_diagnostic_t *report)
@@ -650,7 +628,7 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
         return status;
     }
     uint32_t *targets = calloc(b->dispatch.subscription_count + 1, sizeof(*targets));
-    nmf_status_t lowered = targets ? lower(prototypes, objects, protocol, b, slot_gaps, targets, arena, out,
+    nmf_status_t lowered = targets ? lower(prototypes, objects, protocol, b, targets, arena, out,
                                            transition_limit, report)
                                    : NMF_OUT_OF_MEMORY;
     if (lowered == NMF_OK)

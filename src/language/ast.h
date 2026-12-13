@@ -717,33 +717,11 @@ nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size
 /* Legacy sources mark raw ranges inline. Mapped sources keep their saved
  * records and anchors in the companion, indexed by visible source tokens. */
 #define NMF_RAW_HEADER "// nmf raw sidecar sha256: "
-#define NMF_WIRE_LIFT_V1 "wire.v1"
-#define NMF_WIRE_LIFT_V2 "wire.v2"
-#define NMF_WIRE_LIFT_V3 "wire.v3"
-#define NMF_WIRE_LIFT_V4 "wire.v4"
-#define NMF_WIRE_LIFT_V5 "wire.v5"
-#define NMF_IDENTITY_LIFT_V1 "identity.v1"
-#define NMF_IDENTITY_LIFT_V2 "identity.v2"
-#define NMF_BRANCH_LIFT_V1 "branch.v1"
-#define NMF_BRANCH_LIFT_V2 "branch.v2"
-#define NMF_EVENTS_LIFT_V1 "events.v1"
-#define NMF_EVENTS_LIFT_V2 "events.v2"
-#define NMF_EVENTS_LIFT_V3 "events.v3"
-#define NMF_EVENTS_LIFT_V4 "events.v4"
-#define NMF_EVENTS_LIFT_V5 "events.v5"
-#define NMF_EVENTS_LIFT_V6 "events.v6"
-#define NMF_EVENTS_LIFT_V7 "events.v7"
-#define NMF_EVENTS_LIFT_V8 "events.v8"
-#define NMF_EVENTS_LIFT_V9 "events.v9"
-#define NMF_EVENTS_LIFT_V10 "events.v10"
-#define NMF_EVENTS_LIFT_V11 "events.v11"
-#define NMF_EVENTS_LIFT_V12 "events.v12"
-#define NMF_EVENTS_LIFT_V13 "events.v13"
-#define NMF_EVENTS_LIFT_V14 "events.v14"
-#define NMF_EVENTS_LIFT_V15 "events.v15"
-
-/* Private names in native graphs, including the older explicit slot layout. */
-enum { NMF_SLOT_GAPS_MAX = 128, NMF_SLOT_NUMBER_MAX = 4095 };
+#define NMF_WIRE_LIFT "wire.v5"
+#define NMF_IDENTITY_LIFT "identity.v2"
+#define NMF_BRANCH_LIFT "branch.v2"
+#define NMF_EVENTS_LIFT "events.v15"
+enum { NMF_SLOT_NUMBER_MAX = 4095 };
 #define NMF_RAW_REFERENCE "// nmf raw bytes: "
 #define NMF_RAW_MAP_HEADER "// nmf raw map v2\n"
 #define NMF_RAW_MAP_RANGE "// nmf raw range: "

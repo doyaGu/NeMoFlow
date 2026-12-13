@@ -40,8 +40,8 @@ static bool integer_choice(const events_t *e, nmf_arena_t *a, nmo_object_id_t po
 {
     nmf_ast_stmt_t test = {0};
     nmo_object_id_t branches[2];
-    bool compound = false, orient = false;
-    if (!capture_branch(e, a, port, &test, branches, &compound, &orient) || orient)
+    bool orient = false;
+    if (!capture_branch(e, a, port, &test, branches, &orient) || orient)
         return false;
     update_sample_t arms[2];
     nmo_object_id_t end[2];

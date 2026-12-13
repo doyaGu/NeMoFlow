@@ -204,7 +204,7 @@ static void use(nmf_native_t *n, const nmf_operand_t *o)
 static void name_bindings(nmf_native_t *n)
 {
     const nmf_steps_t *steps = n->steps;
-    if (!steps->bindings || n->gap_count || steps->cell_count > NMF_SLOT_NUMBER_MAX + 1u)
+    if (!steps->bindings || steps->cell_count > NMF_SLOT_NUMBER_MAX + 1u)
         return;
     unsigned *numbers = nmf_arena_alloc(&n->arena, steps->cell_count * sizeof(*numbers));
     if (!numbers)
@@ -275,12 +275,7 @@ void nmf_native_cells(nmf_native_t *n)
 
 static unsigned saved_slot(const nmf_native_t *n, unsigned index)
 {
-    if (n->cell_numbers)
-        return n->cell_numbers[index];
-    for (size_t i = n->gap_count; i-- > 0;)
-        if (index >= n->gaps[i].cell)
-            return index + n->gaps[i].offset;
-    return index;
+    return n->cell_numbers ? n->cell_numbers[index] : index;
 }
 
 const char *nmf_native_cell(nmf_native_t *n, unsigned index)

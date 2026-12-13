@@ -13,7 +13,7 @@
 #define EDIT "overlay E on script(\"Main\") {\n"
 #define BASE "@[base_sha256: " HASH "] "
 #define EVENTS SAVED "@[control_lift:\"events.v15\"] " SCRIPT
-#define REGION SAVED SCRIPT "@[file_id:2,region_lift:\"events.v1\"] graph G {\n"
+#define REGION SAVED SCRIPT "@[file_id:2,region_lift:\"events.v15\"] graph G {\n"
 #define REFS "ref a:graph=path(\"A\"); ref b:node<Nop>=path(\"B\");\n"
 #define OP "@[guid:guid\"6df3b5e2-4ee45a4b\"] extern operation Not { (bool)->bool; }\n"
 #define INV "operation inv:Not(bool)->bool; "

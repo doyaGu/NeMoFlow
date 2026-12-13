@@ -1615,7 +1615,7 @@ static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *i
 }
 
 static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
-                                  const nmf_instances_t *instances, const nmf_ast_t *input, nmf_wire_lift_t lift,
+                                  const nmf_instances_t *instances, const nmf_ast_t *input, bool lift,
                                   nmf_ast_t **out,
                                   nmf_report_t *report)
 {
@@ -1660,13 +1660,12 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     const nmf_ast_root_t *assertion = input && input_first_script < input->root_count
         ? input->roots[input_first_script] : NULL;
     const nmf_ast_attribute_t *saved_control = assertion ? nmf_ast_attribute(assertion, "control_lift") : NULL;
-    const nmf_events_lift_t event_version = saved_control ? nmf_events_lift_version(saved_control->value->as.text) :
-                                           !input && lift ? NMF_EVENTS_V15 : NMF_EVENTS_NONE;
     nmf_event_projection_t event = {0};
-    status = nmf_lift_events(document, model, instances ? instances->libraries : NULL,
-                             event_version, assertion, NULL, &tree, &event);
-    if (status != NMO_OK)
-        goto fail;
+    if ((!input && lift) || (saved_control && nmf_text_is(saved_control->value->as.text, NMF_EVENTS_LIFT))) {
+        status = nmf_lift_events(document, model, instances ? instances->libraries : NULL, NULL, &tree, &event);
+        if (status != NMO_OK)
+            goto fail;
+    }
     for (size_t i = 0; i < event.count; i++) {
         const char *name = event.records[i].symbol.text.data;
         if (name && reserved_raw_symbol(name))
@@ -1755,7 +1754,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             goto fail;
         }
         nmf_ast_root_t *root = nmf_arena_alloc(&tree, sizeof(*root));
-        nmf_ast_attribute_t *attributes = nmf_arena_alloc(&tree, (event.count ? 4 : 2) * sizeof(*attributes));
+        nmf_ast_attribute_t *attributes = nmf_arena_alloc(&tree, (event.count ? 3 : 2) * sizeof(*attributes));
         nmf_ast_value_t *digest = make(&b, NMF_VALUE_STRING);
         if (!root || !attributes || !digest) {
             status = NMO_ERR_NOMEM;
@@ -1914,11 +1913,8 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             status = NMO_ERR_NOMEM;
             goto fail;
         }
-        format->as.text = nmf_arena_text(&tree, event.format, strlen(event.format));
+        format->as.text = nmf_arena_text(&tree, NMF_EVENTS_LIFT, sizeof(NMF_EVENTS_LIFT) - 1);
         root->attributes[root->attribute_count++] = (nmf_ast_attribute_t){word(&b, "control_lift"), format};
-        if (event.slot_gaps)
-            root->attributes[root->attribute_count++] =
-                (nmf_ast_attribute_t){word(&b, "slot_gaps"), event.slot_gaps};
         if (b.failed || !format->as.text.data) {
             status = NMO_ERR_NOMEM;
             goto fail;
@@ -1951,7 +1947,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         }
     }
     if (lift) {
-        status = nmf_lift_wires(ast, repo, model, reference_graph(&exact), instances, lift, &tree);
+        status = nmf_lift_wires(ast, repo, model, reference_graph(&exact), instances, &tree);
         if (status != NMO_OK)
             goto fail;
     }
@@ -1960,18 +1956,11 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         const nmf_ast_root_t *other = input && previous < input->root_count ? input->roots[previous] : NULL;
         const nmf_ast_attribute_t *control = other && other->kind == NMF_ROOT_EXACT_SCRIPT
             ? nmf_ast_attribute(other, "control_lift") : NULL;
-        if (input ? !control : lift == NMF_LIFT_NONE)
+        if (input ? !control : !lift)
             continue;
-        if (control && nmf_events_lift_version(control->value->as.text) != NMF_EVENTS_NONE)
+        if (control && nmf_text_is(control->value->as.text, NMF_EVENTS_LIFT))
             continue;
-        nmf_control_lift_t version = NMF_CONTROL_LATEST;
-        if (input) {
-            const nmf_text_t tag = control->value->as.text;
-            version = nmf_text_is(tag, NMF_IDENTITY_LIFT_V1) ? NMF_CONTROL_IDENTITY_V1 :
-                      nmf_text_is(tag, NMF_IDENTITY_LIFT_V2) ? NMF_CONTROL_IDENTITY_V2 :
-                      nmf_text_is(tag, NMF_BRANCH_LIFT_V1) ? NMF_CONTROL_BRANCH_V1 : NMF_CONTROL_BRANCH_V2;
-        }
-        status = nmf_lift_control(roots[i].source, repo, model, reference_graph(&exact), version, &tree);
+        status = nmf_lift_control(roots[i].source, repo, model, reference_graph(&exact), &tree);
         if (status != NMO_OK)
             goto fail;
     }
@@ -2029,7 +2018,7 @@ static nmo_status_t decompile_tree(nmo_document_t *workspace, const char *sha,
     if (found != NMO_OK)
         return found;
     nmo_status_t status = source_build(workspace, sha, &instances, NULL,
-                                       lift ? NMF_LIFT_WIRE_V5 : NMF_LIFT_NONE, tree, report);
+                                       lift, tree, report);
     nmf_instances_dispose(&instances);
     return status;
 }

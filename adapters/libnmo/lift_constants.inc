@@ -128,7 +128,7 @@ static nmf_ast_expr_t **result_field(nmf_ast_stmt_t *s)
 }
 
 static bool bind_result(nmf_arena_t *a, const char *text, nmf_ast_items_t *items,
-                        size_t owner, nmf_ast_stmt_t *original, const char *legacy_name)
+                        size_t owner, nmf_ast_stmt_t *original)
 {
     nmf_ast_block_t body = items->data[owner]->as.handler.body;
     size_t at = 0;
@@ -150,7 +150,7 @@ static bool bind_result(nmf_arena_t *a, const char *text, nmf_ast_items_t *items
     nmf_ast_block_t *block = copy_handler(a, *items, owner, at, 1, items);
     if (!block)
         return false;
-    *field = bind_literal(a, text, legacy_name ? legacy_name : name, *field, &block->items[at]);
+    *field = bind_literal(a, text, name, *field, &block->items[at]);
     block->items[at + 1] = s;
     return !a->failed;
 }
@@ -200,9 +200,9 @@ static bool share_flag(nmf_arena_t *a, const char *text, nmf_ast_items_t *items,
 }
 
 static bool recover_bindings(nmf_arena_t *a, const char *text, nmf_ast_items_t input, nmf_ast_items_t printed,
-                             const slot_plan_t *plan, bool legacy, nmf_ast_items_t *out)
+                             const slot_plan_t *plan, nmf_ast_items_t *out)
 {
-    slot_site_t sites[NMF_SLOT_GAPS_MAX];
+    slot_site_t sites[MAX_FOLDED_BINDINGS];
     if (!plan->count || !slot_sites(input, printed, plan, sites))
         return false;
     if (plan->count == 1 && sites[0].local) {
@@ -215,12 +215,10 @@ static bool recover_bindings(nmf_arena_t *a, const char *text, nmf_ast_items_t i
     bool shared = false;
     for (size_t i = 0; i < plan->count; ++i) {
         slot_site_t site = sites[i];
-        size_t at = site.local ? site.at : site.at - 1;
-        nmf_ast_stmt_t *s = input.data[site.owner]->as.handler.body.items[at];
+        nmf_ast_stmt_t *s = input.data[site.owner]->as.handler.body.items[site.at];
         if (i == 0 && site.local && plan->gaps[i].count == 1 && s->kind == NMF_STMT_UPDATE)
             shared = true;
-        else if (!bind_result(a, text, &items, site.owner, s,
-                              legacy ? legacy_result_name(a, &plan->gaps[i]) : NULL))
+        else if (!bind_result(a, text, &items, site.owner, s))
             return false;
     }
     if (shared) {
