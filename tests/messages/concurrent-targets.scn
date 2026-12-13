@@ -1,0 +1,27 @@
+visit 1 0 Start
+expect sinks
+send Ping to Other
+send Ping to Other
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks Named Echo
+send Ping to Another
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks Third
+send Ping
+visit 6 0
+expect sinks
+visit 7 0
+expect sinks Owner
+send Ping to Another
+send Ping
+send Ping to Other
+visit 8 0
+expect sinks
+visit 9 0
+expect sinks Owner Named Third Echo
+visit 10 0 Stop
+expect sinks

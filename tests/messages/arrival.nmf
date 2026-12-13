@@ -1,0 +1,19 @@
+script Arrival on none {
+    in Start; in Stop; out Heard; out Echo; out Knocked; out Left; out Right;
+    out Sleeping; out Awake;
+    lifecycle(start: Start, stop: Stop);
+    on heard(message("Ping")) { emit Heard; }
+    on knock(message("Knock")) { emit Knocked; }
+    on echo(message("Ping", target: self)) { emit Echo; }
+    fsm Mode(initial: Idle) {
+        state Idle {
+            on first(message("Ping")) { emit Left; goto Next; }
+            on second(message("Knock")) { emit Right; goto Next; }
+        }
+        state Next { on restart(message("Ping")) { goto Idle; } }
+    }
+    fsm Peer(initial: AwakeState) {
+        state AwakeState { on sleep(message("Knock")) { emit Sleeping; goto Asleep; } }
+        state Asleep { on wake(message("Ping")) { emit Awake; goto AwakeState; } }
+    }
+}

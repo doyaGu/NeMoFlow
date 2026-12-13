@@ -1,0 +1,16 @@
+visit 1 0 Start
+expect sinks
+send Knock
+send Ping
+send Ping
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks received_1 B C
+send Ping
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks received_1 C
+visit 6 0 Stop
+expect sinks

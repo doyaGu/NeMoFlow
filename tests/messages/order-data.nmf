@@ -1,0 +1,11 @@
+script OrderData on none {
+    in Start; in Stop; out Heard; out Echo;
+    pin Enabled: bool = true;
+    reg Count: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on a(message("Ping")) { if Enabled { Count = 2; emit Heard; } }
+    on b(message("Knock")) { Count = 1; emit Echo; }
+    on each(frame) { if Count == 2 { Count = 0; } }
+    order b < a;
+    order a < each;
+}

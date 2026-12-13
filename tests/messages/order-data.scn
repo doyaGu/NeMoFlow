@@ -1,0 +1,15 @@
+visit 1 0 Start
+expect sinks
+send Ping
+send Knock
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks Heard Echo
+send Knock
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks Echo
+visit 6 0 Stop
+expect sinks

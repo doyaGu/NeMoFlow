@@ -1,0 +1,21 @@
+extern object trap: Entity3D = object("Trap_01");
+script MixedBatch on none {
+    in Start; in Stop;
+    out SelfPing; out SelfKnock; out SelfAudit;
+    out FirstPing; out FirstKnock; out FirstAudit;
+    out SecondPing; out SecondKnock; out SecondAudit;
+    out TrapPing; out TrapKnock; out TrapAudit;
+    lifecycle(start: Start, stop: Stop);
+    on onSelfPing(message("Ping")) { emit SelfPing; }
+    on onSelfKnock(message("Knock")) { emit SelfKnock; }
+    on onSelfAudit(message("Audit")) { emit SelfAudit; }
+    on onFirstPing(message("Ping", target: object("Other"))) { emit FirstPing; }
+    on onFirstKnock(message("Knock", target: object("Other"))) { emit FirstKnock; }
+    on onFirstAudit(message("Audit", target: object("Other"))) { emit FirstAudit; }
+    on onSecondPing(message("Ping", target: object("Another"))) { emit SecondPing; }
+    on onSecondKnock(message("Knock", target: object("Another"))) { emit SecondKnock; }
+    on onSecondAudit(message("Audit", target: object("Another"))) { emit SecondAudit; }
+    on onTrapPing(message("Ping", target: trap)) { emit TrapPing; }
+    on onTrapKnock(message("Knock", target: trap)) { emit TrapKnock; }
+    on onTrapAudit(message("Audit", target: trap)) { emit TrapAudit; }
+}

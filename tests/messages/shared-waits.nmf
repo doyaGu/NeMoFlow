@@ -1,0 +1,9 @@
+script SharedWaits on none {
+    in Start; in Stop; out Owner; out Left; out Right;
+    lifecycle(start: Start, stop: Stop);
+    on heard(message("Ping")) { emit Owner; }
+    fsm Mode(initial: Idle) {
+        state Idle { on first(message("Ping")) { emit Left; goto Next; } }
+        state Next { on second(message("Ping")) { emit Right; goto Idle; } }
+    }
+}

@@ -1,0 +1,7 @@
+script Multiple on none {
+    in Start; in Stop; out received_1; out B; out C;
+    lifecycle(start: Start, stop: Stop);
+    on a(message("Ping")) { emit received_1; }
+    on received_2(message("Knock")) { emit B; }
+    on c(message("Ping")) { emit C; }
+}

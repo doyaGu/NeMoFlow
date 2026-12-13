@@ -1,0 +1,24 @@
+visit 1 0 Start
+expect sinks
+send Ping
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks Owner Left
+send Ping
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks Owner Right
+visit 6 0 Stop
+expect sinks
+send Ping
+visit 7 0
+expect sinks
+visit 8 0 Start
+expect sinks
+send Ping
+visit 9 0
+expect sinks
+visit 10 0
+expect sinks Owner Left

@@ -1,0 +1,26 @@
+# Fill twelve distinct waits in reverse order. Only one gets a second delivery.
+visit 1 0 Start
+expect sinks
+send Audit to Trap_01
+send Knock to Trap_01
+send Ping to Trap_01
+send Audit to Another
+send Knock to Another
+send Ping to Another
+send Audit to Other
+send Knock to Other
+send Ping to Other
+send Audit
+send Knock
+send Ping
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks SelfPing SelfKnock SelfAudit FirstPing FirstKnock FirstAudit SecondPing SecondKnock SecondAudit TrapPing TrapKnock TrapAudit
+send Knock to Trap_01
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks TrapKnock
+visit 6 0 Stop
+expect sinks

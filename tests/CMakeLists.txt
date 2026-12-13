@@ -251,12 +251,36 @@ target_link_libraries(test_nmf_region_bridge_apply PRIVATE nmf::regions)
 add_test(NAME nmf_regions_bridge_apply COMMAND test_nmf_region_bridge_apply)
 
 if(TARGET nmf_libnmo)
+    add_executable(test_nmf_data_cycles data_cycles_test.c)
+    target_link_libraries(test_nmf_data_cycles PRIVATE nmf::libnmo)
+    target_include_directories(test_nmf_data_cycles PRIVATE "${NMF_YYJSON_DIR}/src")
+    target_compile_features(test_nmf_data_cycles PRIVATE c_std_17)
+    add_test(NAME nmf_file_data_cycles COMMAND test_nmf_data_cycles "${libnmo_DATA_DIR}")
+
     add_executable(test_nmf_save_layout save_layout_test.c)
     target_link_libraries(test_nmf_save_layout PRIVATE nmf::libnmo)
     target_include_directories(test_nmf_save_layout PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_save_layout PRIVATE c_std_17)
     add_test(NAME nmf_file_save_layout
         COMMAND test_nmf_save_layout "${CMAKE_CURRENT_BINARY_DIR}/save-layout.nms")
+
+    add_executable(test_nmf_managed_scenarios managed_scenarios_test.c)
+    target_link_libraries(test_nmf_managed_scenarios PRIVATE nmf::libnmo)
+    target_compile_features(test_nmf_managed_scenarios PRIVATE c_std_17)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/managed-scenarios")
+    add_test(NAME nmf_file_managed_scenarios
+        COMMAND test_nmf_managed_scenarios "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/managed-scenarios")
+
+    set(message_list "${CMAKE_CURRENT_BINARY_DIR}/messages.list")
+    file(WRITE "${message_list}" "")
+    foreach(case IN ITEMS arrival ordered-waits shared-waits concurrent-targets mixed-batch module-waits order-data)
+        file(APPEND "${message_list}" "${CMAKE_CURRENT_SOURCE_DIR}/messages/${case}.scn\n")
+    endforeach()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/managed-messages")
+    add_test(NAME nmf_file_managed_messages
+        COMMAND test_nmf_managed_scenarios "${libnmo_DATA_DIR}" "${message_list}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/managed-messages")
 
     add_executable(test_nmf_instance_oracle instance_oracle_test.c)
     target_link_libraries(test_nmf_instance_oracle PRIVATE nmf::libnmo)

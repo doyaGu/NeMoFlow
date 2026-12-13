@@ -1,0 +1,54 @@
+# Knock wins the first transition. Duplicate Ping wakes the module only once.
+visit 1 0 Start
+expect sinks
+send Knock
+send Ping
+send Ping
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks Heard Echo Knocked Right Sleeping
+# Return to Idle. The reversed delivery order now selects Left.
+send Ping
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks Heard Echo Awake
+send Ping
+send Knock
+visit 6 0
+expect sinks
+visit 7 0
+expect sinks Heard Echo Knocked Left Sleeping
+# A pending manager wake runs before the harness sends Stop in the same frame.
+# The state changes back to Idle before the later access closes the module.
+send Ping
+send Knock
+visit 8 0
+expect sinks
+visit 9 0 Stop
+expect sinks Heard Echo Knocked Awake
+send Knock
+visit 10 0
+expect sinks
+visit 11 0 Start
+expect sinks
+send Knock
+visit 12 0
+expect sinks
+visit 13 0
+expect sinks Knocked Right Sleeping
+# Stop before the manager ends the waits. Neither delivery survives restart.
+send Ping
+send Knock
+visit 14 0 Stop
+expect sinks
+visit 15 0 Start
+expect sinks
+visit 16 0
+expect sinks
+send Ping
+visit 17 0
+expect sinks
+visit 18 0
+expect sinks Heard Echo Left

@@ -1,0 +1,19 @@
+# Explicit order selects Right even though Ping arrived first.
+visit 1 0 Start
+expect sinks
+send Ping
+send Knock
+visit 2 0
+expect sinks
+visit 3 0
+expect sinks Right Echo
+send Knock
+visit 4 0
+expect sinks
+visit 5 0
+expect sinks
+send Ping
+visit 6 0
+expect sinks
+visit 7 0
+expect sinks Left Echo

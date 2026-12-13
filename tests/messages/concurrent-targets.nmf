@@ -1,0 +1,8 @@
+script ConcurrentTargets on none {
+    in Start; in Stop; out Owner; out Named; out Third; out Echo;
+    lifecycle(start: Start, stop: Stop);
+    on here(message("Ping")) { emit Owner; }
+    on there(message("Ping", target: object("Other"))) { emit Named; }
+    on last(message("Ping", target: object("Another"))) { emit Third; }
+    on again(message("Ping", target: object("Other"))) { emit Echo; }
+}
