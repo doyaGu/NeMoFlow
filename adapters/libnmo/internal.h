@@ -15,7 +15,6 @@
 #include "../../src/language/frontend.h"
 #include "nmf/workflow.h"
 #include "../../src/regions/plan.h"
-#include "../../src/regions/schedule.h"
 /* Translate the return status and consume the optional diagnostic. */
 nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);
@@ -161,8 +160,6 @@ nmo_status_t nmf_document_check_control_cycle_delta(nmo_document_t *base, nmo_do
                                                    const nmo_id_remap_t *,
                                                    const struct nmf_structure *const *, size_t,
                                                    nmf_report_t *);
-nmo_status_t nmf_schedule_case(nmo_document_t *document, const nmf_plan_t *plan, bool after,
-                                const uint8_t *pending, size_t count, nmf_schedule_trace_t *out);
 nmo_status_t nmf_layout_without_link(const nmo_behavior_state_t *state, uint32_t graph, uint32_t id,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);
 nmo_status_t nmf_layout_apply(nmo_behavior_execution_t *execution, const nmf_plan_t *plan,

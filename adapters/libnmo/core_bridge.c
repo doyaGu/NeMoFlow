@@ -1,4 +1,4 @@
-/* Legacy edit entry points use the standalone language core. */
+/* Translate between the standalone language core and the libnmo edit API. */
 #include "expand.h"
 #include "structure.h"
 #include "../../src/build/script.h"

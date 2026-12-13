@@ -1,5 +1,5 @@
 /* Offline control model. It never constructs an engine or calls a block.
- * The scope/entry contract is public in nmo_flow.h; unsupported semantics
+ * The scope and entry contract is in nmf/schedule.h. Unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
 #include "../../src/regions/control.h"
@@ -610,21 +610,6 @@ static void read_budget(nmo_document_t *doc, nmf_schedule_report_t *report)
     };
     nmf_region_schedule_read_budget(document.arena ? &snapshot : NULL, report);
     nmo_arena_destroy(document.arena);
-}
-nmo_status_t nmf_schedule_case(nmo_document_t *w, const nmf_plan_t *p, bool after,
-                                const uint8_t *pending, size_t count, nmf_schedule_trace_t *out)
-{
-    memset(out, 0, sizeof(*out));
-    nmf_control_model_t model = {0};
-    nmf_status_t status = read_control_model(w, p, after, NULL, &model);
-    nmf_schedule_report_t s = {0};
-    read_budget(w, &s);
-    if (status == NMF_OK && s.budget_known)
-        status = run_control_model(&model, NULL, pending, count, s.allowed_dequeues, true, out);
-    else if (status == NMF_OK)
-        status = NMF_UNSUPPORTED;
-    nmf_region_control_dispose(&model);
-    return nmf_core_status(NULL, status, NULL);
 }
 
 typedef struct bridge_fingerprint_document {
