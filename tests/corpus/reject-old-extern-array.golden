@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: An array is written 'extern array name = object("Name") { ... }'
+status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: Expected '=' but found '{'
 [format]
-status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: An array is written 'extern array name = object("Name") { ... }'
+status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: Expected '=' but found '{'
 [analyze]
-status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: An array is written 'extern array name = object("Name") { ... }'
+status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: Expected '=' but found '{'
 [damage]
-cases=130 diagnostics sha256=980f88ad34e251bc6af66c3986efd130d876fb627a7ceadb7e301d9ad0c30eaf size=15088
+cases=130 diagnostics sha256=16800ba8ae00dffbf6ddaacad7534093c4973236917e206825331d4b22498f2d size=11478

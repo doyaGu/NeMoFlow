@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A pulse port is written 'in NAME;' without a type
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [format]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A pulse port is written 'in NAME;' without a type
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [analyze]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A pulse port is written 'in NAME;' without a type
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [damage]
-cases=68 diagnostics sha256=61bed7cea0fe164b41ef57b9ea50dc484033b2aa7d0461d4ce9fdba43a4ed156 size=7064
+cases=68 diagnostics sha256=c981b04d8fbf1c025d12870ac06b4daa8553ffdd340f63960a71d5ccb9f828e2 size=6323

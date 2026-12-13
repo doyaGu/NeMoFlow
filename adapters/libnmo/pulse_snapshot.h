@@ -12,7 +12,7 @@ nmo_status_t nmf_libnmo_slot_buffer(nmf_arena_t *, const nmo_parameter_state_t *
  * Retain any child graph already written as a raw body in the source. */
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *, const nmo_object_t *root,
                                        const nmo_type_registry_t *,
-                                       const nmf_instances_t *, const nmf_set_t *retained_bodies, nmf_arena_t *,
+                                       const nmf_instances_t *, nmf_arena_t *,
                                        nmf_pulse_snapshot_t *, nmf_set_t *covered);
 
 /* Read an active script's boundary without requiring a representable body. */

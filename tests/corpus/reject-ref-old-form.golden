@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
 [format]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
 [analyze]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
+status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
 [damage]
-cases=118 diagnostics sha256=8b27ebac45f8c3b77fd5733b174c680691380142dd91e30ba6d7dd8e808ed189 size=12225
+cases=118 diagnostics sha256=b9f0ccc5289ba851c2ebfd9c6d30b28187cce8edbf31e24df1cc9c8d5e6d14ac size=12449

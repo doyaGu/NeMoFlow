@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: The body of 'r' leaves out slot 'Gain' of block 'Relay'
 [damage]
-cases=232 diagnostics sha256=2fdb975ee1123e563a5b68fcb8a37ac2bda27cb64b07e6e87130bbee829a2e3b size=22019
+cases=232 diagnostics sha256=97414952c23d12fad074d5c38aa06f8009a9624f79a5fcd2b9e4ecc01133d949 size=21983

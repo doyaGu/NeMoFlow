@@ -330,17 +330,17 @@ reject-no-roots	open	no-model	not-driven	declaration	Empty program or script
 reject-node-body-block	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
 reject-node-body-graph	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
 reject-node-tail	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' or a body but found 'in'
-reject-old-attribute	open	E_FLOW_SYNTAX	not-driven	reject	Attributes are written '@[key: value]'
-reject-old-complete	open	E_FLOW_SYNTAX	not-driven	reject	A script is written 'script Name on ...'; 'complete' is no longer written
-reject-old-exact	open	E_FLOW_SYNTAX	not-driven	reject	A node body is written 'node name: Prototype { ... }'; 'exact' is no longer written
-reject-old-extern-array	open	E_FLOW_SYNTAX	not-driven	reject	An array is written 'extern array name = object("Name") { ... }'
-reject-old-get-position	open	E_FLOW_RTL	not-driven	reject	An entity's position is read with 'position(entity)'
-reject-old-in-parameter	open	E_FLOW_SYNTAX	not-driven	reject	A parameter is written 'pin NAME: Type'; 'in' declares a pulse
-reject-old-lifecycle	open	E_FLOW_SYNTAX	not-driven	reject	A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+reject-old-attribute	open	E_FLOW_SYNTAX	not-driven	reject	Expected ':' but found '='
+reject-old-complete	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'complete'
+reject-old-exact	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' or a body but found 'exact'
+reject-old-extern-array	open	E_FLOW_SYNTAX	not-driven	reject	Expected '=' but found '{'
+reject-old-get-position	open	E_FLOW_RTL	not-driven	reject	Unknown operation 'GetPosition'
+reject-old-in-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
+reject-old-lifecycle	open	E_FLOW_SYNTAX	not-driven	reject	Expected '(' but found '{'
 reject-old-module	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'module'
-reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	A parameter is written 'pout NAME: Type'; 'out' declares a pulse
-reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is written 'in NAME;' without a type
-reject-old-templates	open	E_FLOW_STATIC	not-driven	reject	The declarations of this file are written 'file.M'; 'templates' is no longer a namespace
+reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
+reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
+reject-old-templates	open	E_FLOW_STATIC	not-driven	reject	There is no block 'M' in 'templates'
 reject-operation-attribute	open	E_FLOW_SYNTAX	not-driven	reject	An operation cannot have the attribute 'version'
 reject-operation-function-twice	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' lists this function twice
 reject-operation-guid-differ	open	E_FLOW_STATIC	not-driven	reject	Operations 'Addition' and 'Sum' have the same guid but differ in their names
@@ -367,7 +367,7 @@ reject-owner-other	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'object' but fo
 reject-owner-too-large	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
 reject-owner-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected an integer but found 'x'
 reject-owner-zero	open	E_FLOW_SYNTAX	not-driven	reject	The owner's file ID must be positive; write 'none' for no owner
-reject-parameter-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-parameter-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A reserved word must be quoted in a type name
 reject-parameter-type-elsewhere	open	E_FLOW_STATIC	not-driven	reject	Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
 reject-parameter-type-number	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Registered Parameter' is a parameter type, written by its name
 reject-parameter-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
@@ -393,13 +393,13 @@ reject-record-negative-word	open	E_FLOW_STATIC	not-driven	reject	'x' is not a co
 reject-record-not-literal	open	E_FLOW_SYNTAX	not-driven	reject	Expected a record but found '5'
 reject-record-nul-key	open	E_FLOW_SYNTAX	not-driven	reject	A record key cannot be empty, start with '$' or contain NUL
 reject-ref-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected node, graph, link, parameter or object but found 'Nop'
-reject-ref-old-form	open	E_FLOW_SYNTAX	not-driven	reject	A reference is written 'ref name: kind = selector;'
+reject-ref-old-form	open	E_FLOW_SYNTAX	not-driven	reject	'node' is a reserved word and cannot name a declaration
 reject-ref-reserved-name	open	E_FLOW_SYNTAX	not-driven	reject	'self' is a reserved word and cannot name a declaration
 reject-script-block-attribute	open	E_FLOW_SYNTAX	not-driven	reject	A script cannot have the attribute 'guid'
 reject-script-extern-root	open	E_FLOW_STATIC	not-driven	reject	A script is a graph; 'A' is an extern block, which cannot be one
-reject-setting-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-setting-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A reserved word must be quoted in a type name
 reject-statement-token	open	E_FLOW_SYNTAX	not-driven	reject	Expected a name but found ';'
-reject-storage-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A pulse port is declared with 'in' or 'out' and no type
+reject-storage-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A reserved word must be quoted in a type name
 reject-stray-byte	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found byte 0xC3
 reject-string-bad-escape	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding

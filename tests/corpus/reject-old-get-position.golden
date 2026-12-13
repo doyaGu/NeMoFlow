@@ -7,6 +7,6 @@ text sha256=5aeba1852b55b27b13476bd0cd8dd5f47bf30cf29b2220f58d91f0637184a31d siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=37 detail=E_FLOW_RTL 6:37: An entity's position is read with 'position(entity)'
+status=3 line=6 column=37 detail=E_FLOW_RTL 6:37: Unknown operation 'GetPosition'
 [damage]
 cases=454 diagnostics sha256=3cabd62452e09cf4d00f5a7c0de45c0a9907940b8f320f43cfef256aad3c0913 size=42320

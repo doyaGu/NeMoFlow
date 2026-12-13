@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [format]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [analyze]
-status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A parameter is written 'pin NAME: Type'; 'in' declares a pulse
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' but found ':'
 [damage]
-cases=72 diagnostics sha256=8fd419b3c070cf06abfeebd8ed6ed47fdbea8863414ff13f241be28214acada2 size=7743
+cases=72 diagnostics sha256=d6f7e398c236dae817242391057cd4d74ac30fc1deee275ac78a4eeae2a05daf size=6663

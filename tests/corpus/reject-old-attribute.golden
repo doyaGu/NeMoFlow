@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected ':' but found '='
 [format]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected ':' but found '='
 [analyze]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Attributes are written '@[key: value]'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected ':' but found '='
 [damage]
-cases=236 diagnostics sha256=c604ef405f6b3baa3cc5d0153c2dea409c77300286af243341ed373a428d036b size=22825
+cases=236 diagnostics sha256=38fde8835ff3aec308f5016636cdf01ff1b4a101d9740bbe9c965bf64b75db90 size=20245

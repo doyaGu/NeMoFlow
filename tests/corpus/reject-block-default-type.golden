@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=87 detail=E_FLOW_STATIC 1:87: A default of type int is an integer of 32 bits
 [damage]
-cases=188 diagnostics sha256=a18abe6ea4b1ba811efc7a84b9281bfbeb51b252c69b02182702354523567b5e size=17831
+cases=188 diagnostics sha256=8fa333d08b8143655dda2405a30231d05369c3485b39aba5451c54e70b09b676 size=17795

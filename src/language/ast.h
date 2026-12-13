@@ -784,9 +784,6 @@ bool nmf_ast_search_expr(const nmf_ast_search_t *, const nmf_ast_expr_t *);
 /* What a source uses, asked before it is elaborated; see features.c. */
 bool nmf_ast_has_imports(const nmf_ast_t *);
 bool nmf_ast_has_behavior(const nmf_ast_t *);
-/* Whether the source is more than plain structure: anything that elaboration
- * has to expand, evaluate or lower. */
-bool nmf_ast_needs_elaboration(const nmf_ast_t *);
 
 /* Words that cannot name a declaration. */
 bool nmf_reserved_word(const char *text, size_t size);

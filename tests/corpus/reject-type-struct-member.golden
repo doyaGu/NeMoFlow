@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=64 detail=E_FLOW_STATIC 4:64: Member 'Floor Geometry' of 'Floor' is an unnamed value of type 'Geometry'
 [damage]
-cases=412 diagnostics sha256=9636457e6d94a9738b057e9f4b42f451fcc044e8a46f40a87f1148d06f1e1b19 size=37742
+cases=412 diagnostics sha256=4e2dc9ce9ba16acde567a5d747544dd33cbb32cecda4a90aa3ac9af43cbc5bd8 size=37706

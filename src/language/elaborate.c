@@ -689,12 +689,6 @@ static bool same_endpoint(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 
 static nmf_text_t qualifier(elaboration_t *e, nmf_ast_type_name_t type)
 {
-    if (type.count > 1 && nmf_text_is(type.segments[0].text, "templates")) {
-        fail(e, type.segments[0].span,
-             "The declarations of this file are written 'file.%s'; 'templates' is no longer a "
-             "namespace", type.segments[type.count - 1].text.data);
-        return (nmf_text_t){0};
-    }
     nmf_buffer_t b = {0};
     for (size_t i = 0; i + 1 < type.count; i++)
         nmf_printf(&b, "%s%s", i ? "." : "", type.segments[i].text.data);

@@ -17,4 +17,4 @@ behavior Demand graph sha256=f6d5499e7fd9eae665ebd010f3073388bc0e82b29a001361543
 [build]
 behavior Demand roles=344 wires=103 objects=344 calls sha256=9429bfab9e2c4f3c46bb3c0242680db784c489aa7e1ad4063fe426eaec835acf size=16315
 [damage]
-cases=470 diagnostics sha256=9430c89c646eb3d4ce54bae31bd7cc9fe93044ff8b495e64dd49f8e2894e5706 size=44457
+cases=470 diagnostics sha256=8d8778b8adcb8cb43c48b0beb108087bb02de09740515a3cdfb96cc4c318001b size=44349

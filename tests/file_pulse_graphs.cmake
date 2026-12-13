@@ -10,6 +10,38 @@ function(run_cli expected diagnostic)
     endif()
 endfunction()
 
+# Disconnected nodes and bare pulse interfaces have a complete structural
+# projection even without a control link. Check both export modes.
+foreach(shape IN ITEMS ports node)
+    set(body "    in Start;\n    out Done;\n")
+    if(shape STREQUAL node)
+        string(APPEND body "    node spare: Nop;\n")
+    endif()
+    set(stem "${SCRATCH}/idle-${shape}")
+    set(text "script Idle on none {\n${body}}\n")
+    file(WRITE "${stem}.nmf" "${text}")
+    run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
+    file(SHA256 "${stem}.nms" digest)
+    foreach(mode IN ITEMS plain lift)
+        set(options "")
+        if(mode STREQUAL lift)
+            set(options --lift)
+        endif()
+        set(back "${stem}.${mode}")
+        run_cli(0 "" decompile ${options} "${stem}.nms" -o "${back}.nmf")
+        file(READ "${back}.nmf" exported)
+        without_editor_rectangles(projection "${exported}")
+        if(NOT projection STREQUAL "@[file_id: 1, base_sha256: \"${digest}\"]\n${text}\n")
+            message(FATAL_ERROR "Incomplete ${mode} projection for ${shape}:\n${exported}")
+        endif()
+        run_cli(0 "" compile "${back}.nmf" "${stem}.nms" -o "${back}.nms")
+        file(SHA256 "${back}.nms" rebuilt_digest)
+        if(NOT rebuilt_digest STREQUAL digest)
+            message(FATAL_ERROR "Recompiled ${shape} differs after ${mode} export")
+        endif()
+    endforeach()
+endforeach()
+
 set(source "${SCRATCH}/nested.nmf")
 set(base "${SCRATCH}/nested.nms")
 set(exported "${SCRATCH}/nested.back.nmf")
@@ -90,6 +122,13 @@ refuse_change(cross-scope "link Start -> relay.in[0];" "link Start -> Spare.in[0
 refuse_change(edge-order "            link Start -> relay.in[0];\n            link relay.out[0] -> Done;"
     "            link relay.out[0] -> Done;\n            link Start -> relay.in[0];")
 
+# A raw assertion cannot force a readable child back to an opaque body.
+execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${base}" Idle
+    RESULT_VARIABLE found OUTPUT_VARIABLE idle_id OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT found EQUAL 0 OR NOT idle_id MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "Could not locate the nested Idle graph")
+endif()
+refuse_change(raw_child "graph Idle {\n" "graph Idle {\n            raw self = {file_id: ${idle_id}};\n")
 refuse_change(missing_priority "@[priority: -2147483648] " "")
 
 # Keep the child's direct data connection in its own graph.

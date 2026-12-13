@@ -813,7 +813,8 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
     case NMF_EXPR_PATH: {
         nmf_ast_type_ref_t callee;
         nmf_ast_arguments_t arguments;
-        if (c->operations && nmf_operation_call_name(e, &callee, &arguments)) {
+        bool call = nmf_operation_call_name(e, &callee, &arguments);
+        if (call && c->operations) {
             if (c->definition) {
                 const nmf_source_overload_t *bound =
                     nmf_operation_bound_call(&c->operations->definitions, e);
@@ -840,6 +841,10 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
             if (v)
                 memcpy(v->words, words, sizeof(words));
             return finish(v);
+        }
+        if (call) {
+            fail(c, callee.name.span, "Unknown operation '%s'", callee.name.text.data);
+            return NULL;
         }
         if (bare(e)) {
             nmf_text_t name = e->as.path.name.text;
@@ -1471,10 +1476,6 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             }
             a->kind = NMF_ACTION_LET;
             nmf_value_t *value;
-            if (!source_call && calls(s->as.let.value, "GetPosition")) {
-                fail(c, s->as.let.value->span, "An entity's position is read with 'position(entity)'");
-                break;
-            }
             if (!source_call && calls(s->as.let.value, "position")) {
                 const nmf_ast_expr_t *call = s->as.let.value;
                 int entity = call_of(call, "position") && arguments_of(call).count == 1 &&

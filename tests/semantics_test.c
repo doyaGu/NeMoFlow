@@ -26,6 +26,9 @@ typedef struct {
 } sample_t;
 
 static const sample_t standalone[] = {
+    OK("operation GetPosition {(x:int)->int=x;} "
+       SCRIPT "in A; pout v:int; on go(A){v=GetPosition(3);}}"),
+    RTL(SCRIPT "in A; on go(A){let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
     OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
               "generate bank for i in 0..2 {in I; out O; reg r:int=i; timer t:frames{emit O;}"
               "on h(I){r += i; if r>0 {after t(1);} else {cancel t;}} order h < t;} }"),
@@ -117,6 +120,7 @@ static const sample_t standalone[] = {
 };
 
 static const sample_t managed[] = {
+    RTL(EDIT "graph G {in A; on go(A){let p=\vGetPosition(3);}}}", "Unknown operation 'GetPosition'"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(\"file_id\":2); graph G {local v:int=p;}}"),
     OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,delay:32767);"
                  "delete old; graph G {in A; out B; link A->B;} link a.out[0]->G.in[0];"
@@ -143,6 +147,7 @@ static const sample_t managed[] = {
 };
 
 static const sample_t anchored[] = {
+    RTL(EVENTS "in A; on go(A){let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
     OK(SAVED SCRIPT "in A; out B; @[file_id:2] link L=A->B {current_delay:-2, initial_delay:5};}"),
     OK(SAVED SCRIPT "pin a:int; pin b:int; link a->b; link b->a;}"),
     OK(SAVED SCRIPT "raw self={}; raw behavior n={};}"),

@@ -69,26 +69,25 @@ static void parses_and_formats(void)
     nmf_free(first);
 
     rejects_syntax("overlay Probe on script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
-                   "ref name: kind = selector;");
+                   "'node' is a reserved word");
     rejects_syntax("overlay Probe on script(\"Script\") { ref src: Nop = path(\"Source\"); }",
                    "Expected node, graph, link, parameter or object but found 'Nop'");
-    /* Every form the language had before R1 is refused with the new one. */
     rejects_syntax("overlay Probe on script(\"Script\") {"
                    " graph bridge { node relay: Nop exact { in Activate; } } }",
-                   "'exact' is no longer written");
-    rejects_syntax("complete script Plain on none { }", "'complete' is no longer written");
+                   "Expected ';' or a body but found 'exact'");
+    rejects_syntax("complete script Plain on none { }", "Expected a declaration but found 'complete'");
     rejects_syntax("module M() { in In; }", "Expected a declaration but found 'module'");
     rejects_syntax("script S on none { generate bank for i in 0..3 step }",
                    "Expected an expression");
-    rejects_syntax("script Plain on none { in Run: pulse; }", "written 'in NAME;' without a type");
-    rejects_syntax("script Plain on none { in Count: int = 3; }", "written 'pin NAME: Type'");
-    rejects_syntax("script Plain on none { out Value: int; }", "written 'pout NAME: Type'");
-    rejects_syntax("@[file_id = 1] script Plain on none { }", "written '@[key: value]'");
+    rejects_syntax("script Plain on none { in Run: pulse; }", "Expected ';' but found ':'");
+    rejects_syntax("script Plain on none { in Count: int = 3; }", "Expected ';' but found ':'");
+    rejects_syntax("script Plain on none { out Value: int; }", "Expected ';' but found ':'");
+    rejects_syntax("@[file_id = 1] script Plain on none { }", "Expected ':' but found '='");
     rejects_syntax("script Plain on none { in A; in B; lifecycle { start: A; stop: B; } }",
-                   "lifecycle(start: Start, stop: Stop);");
+                   "Expected '(' but found '{'");
     rejects_syntax("extern array Energy { column Points: int; }",
-                   "extern array name = object(\"Name\")");
-    rejects_syntax("script Plain on none { pin P: pulse; }", "declared with 'in' or 'out'");
+                   "Expected '=' but found '{'");
+    rejects_syntax("script Plain on none { pin P: pulse; }", "A reserved word must be quoted in a type name");
     rejects_syntax("script Plain on none { node n: Nop(a.b: 1); }", "a name or a quoted name");
     rejects_syntax("extern block X { in A; reg r: int = 0; }", "declares only slots");
     rejects_syntax("script S on none { node n: P with { in Start; } }",
@@ -185,8 +184,8 @@ static void expands_sibling_scopes(void)
 static void expands_imported_templates(void)
 {
     char entry[] =
-        "import \"lib/wrapper.nmf\" as modules;\n"
-        "script Example on none = modules.Wrap;\n";
+        "import \"lib/wrapper.nmf\" as templates;\n"
+        "script Example on none = templates.Wrap;\n";
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
         "const Count: int = 2;\n" /* Seen where Wrap is declared, not where it is used. */
@@ -880,7 +879,7 @@ static void checks_order(void)
 
 static void checks_timer_slots(void)
 {
-    rejects_syntax(SCRIPT("in A; on go(A) { after later(0) {} }"), "Declare the callback with 'timer'");
+    rejects_syntax(SCRIPT("in A; on go(A) { after later(0) {} }"), "Expected ';' but found '{'");
     accepts(SCRIPT("in A; on go(A) { let timer = true; after late(0 + 2, flag: timer); } "
                    "timer late(flag: bool): frames { if flag { after late(0, flag: false); } }"));
     accepts(SCRIPT("in A; fsm Mode(initial: Idle) { "

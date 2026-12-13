@@ -29,7 +29,6 @@ typedef struct captured_ids {
     nmf_arena_t *arena;
     nmf_set_t seen;
     captured_id_t *last;
-    const nmf_set_t *retained_bodies;
     const nmo_type_registry_t *types;
 } captured_ids_t;
 
@@ -564,14 +563,11 @@ static nmo_status_t capture_node(const nmo_object_repository_t *repo, nmf_anchor
             return NMO_ERR_NOMEM;
         node->graph = graph;
         captured_id_t *before = covered->last;
-        nmo_status_t status = NMO_ERR_NOT_SUPPORTED;
-        if (!nmf_set_find(covered->retained_bodies, nmf_hash_u32(child.file_id), &child.file_id)) {
-            nmf_buffer_t key = {0};
-            nmf_named_role_key(&key, owner_key, "graph", child.name ? child.name : "");
-            status = key.failed ? NMO_ERR_NOMEM
-                                : capture_graph(repo, object, instances, covered, key.data, depth, graph);
-            free(key.data);
-        }
+        nmf_buffer_t key = {0};
+        nmf_named_role_key(&key, owner_key, "graph", child.name ? child.name : "");
+        nmo_status_t status = key.failed ? NMO_ERR_NOMEM
+            : capture_graph(repo, object, instances, covered, key.data, depth, graph);
+        free(key.data);
         if (status == NMO_ERR_NOT_SUPPORTED) {
             while (covered->last != before) {
                 covered->last->active = false;
@@ -697,26 +693,13 @@ nmo_status_t nmf_libnmo_pulse_boundary(const nmo_object_repository_t *repo, cons
 
 nmo_status_t nmf_libnmo_pulse_snapshot(const nmo_object_repository_t *repo, const nmo_object_t *root,
                                        const nmo_type_registry_t *types,
-                                       const nmf_instances_t *instances, const nmf_set_t *retained_bodies,
-                                       nmf_arena_t *arena,
+                                       const nmf_instances_t *instances, nmf_arena_t *arena,
                                        nmf_pulse_snapshot_t *snapshot, nmf_set_t *covered)
 {
-    const nmo_behavior_state_t *state = root->state;
-    if (!state || (!state->sub_behavior_links.count && !state->sub_behaviors.count && !has_data_slots(state)))
-        return NMO_ERR_NOT_SUPPORTED;
     NMO_RETURN_IF_ERROR(capture_script_name(root, arena, snapshot));
     captured_ids_t ids = {.arena = arena, .seen = {.arena = arena, .same = same_capture},
-                          .retained_bodies = retained_bodies, .types = types};
+                          .types = types};
     NMO_RETURN_IF_ERROR(capture_graph(repo, root, instances, &ids, "graph", 0, &snapshot->graph));
-    /* Keep the old raw form for pulse-only roots with neither control links
-     * nor nested graphs. Roots with supported data slots can stand on their own. */
-    if (!snapshot->graph.edges.count && !has_data_slots(state)) {
-        size_t i = 0;
-        while (i < snapshot->graph.node_count && !snapshot->graph.nodes[i].graph)
-            ++i;
-        if (i == snapshot->graph.node_count)
-            return NMO_ERR_NOT_SUPPORTED;
-    }
     *covered = (nmf_set_t){.arena = arena, .same = same_id};
     for (const captured_id_t *entry = ids.last; entry; entry = entry->previous) {
         if (!nmf_set_add(covered, nmf_hash_u32(entry->file_id), &entry->file_id))

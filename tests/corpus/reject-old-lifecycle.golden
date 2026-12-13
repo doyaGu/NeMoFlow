@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
 [format]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
 [analyze]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
+status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
 [damage]
-cases=132 diagnostics sha256=d6423b4e94f84900f32556dfb95a1532560c094967cf409c6072a6b0bf20f65d size=14313
+cases=132 diagnostics sha256=55c0d8d143e7fdf163e2f2d52eec5adf4e18a2adb7d1a97fab1001692e96a4ad size=12318

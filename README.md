@@ -85,10 +85,16 @@ Constant expressions check names and types on both sides of `&&`, `||`
 and `?:`. A skipped branch can contain `1 / 0`, but an unknown name or a
 type mismatch still fails analysis.
 
-Managed edits check saved value types and edge selectors before binding.
+Every managed overlay goes through expansion and static checking before
+binding to a document. This includes a simple relay with only pulse ports.
+The analyzer checks boundary directions, saved value types and edge selectors.
+
 For anchored input the analyzer checks declaration IDs, visible connections
 and lifted handlers. The file workflow compares saved assertions with the
-original document and reports the field that differs. Native prototypes
+original document and reports the field that differs. The decompiler derives
+each graph body from that document, including disconnected nodes and bare
+pulse interfaces. A `raw self` record in the input cannot override a
+structural projection of a readable child graph. Native prototypes
 without a source signature still need the host catalog.
 
 The [lift tests](tests/lift_helpers.cmake) also analyze inline exports without

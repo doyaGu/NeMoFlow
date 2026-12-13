@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=87 detail=E_FLOW_STATIC 1:87: A default of type str is a string
 [damage]
-cases=182 diagnostics sha256=7bad1208edfbfa1efc1580f824ed3c670ee2fa86344088121fef6796db7df738 size=17287
+cases=182 diagnostics sha256=2da1d74dba8e97ffefc1d9a87b30a7c785d1449caa96fac3ba621129bf501534 size=17251

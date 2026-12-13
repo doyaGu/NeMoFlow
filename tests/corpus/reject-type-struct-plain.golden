@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=56 detail=E_FLOW_STATIC 4:56: A value of type 'Floor' is written 'Floor(...)' with its 5 members
 [damage]
-cases=400 diagnostics sha256=de8bb074a840722ba9a5afa49053518ff601de44d487a957ec3e6bf13b0260ee size=35618
+cases=400 diagnostics sha256=65c1828735f48128f17d4de285ddb7d12eda5606df5e39fc9e1ed330800e268d size=35582

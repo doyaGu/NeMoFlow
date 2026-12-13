@@ -654,47 +654,11 @@ typedef struct exact_export {
     nmo_document_t *document;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
-    nmf_set_t retained_bodies;
     nmo_arena_t *chunks, *references;
     const nmo_id_remap_t *remap;
     nmo_ref_graph_t *ref_graph;
     bool scanned_refs;
 } exact_export_t;
-
-static bool same_raw_id(const void *a, const void *b)
-{
-    return *(const uint32_t *)a == *(const uint32_t *)b;
-}
-
-/* Index retained graph bodies by the saved identity of their self record. */
-static nmo_status_t index_retained_bodies(exact_export_t *export, const nmf_ast_record_t *records, size_t count)
-{
-    for (size_t i = 0; i < count; ++i) {
-        const nmf_ast_record_t *record = &records[i];
-        const nmf_ast_item_t *item = record->item;
-        if (!item || item->kind != NMF_ITEM_GRAPH)
-            continue;
-        /* A bare graph ID belongs to the separate control projection. */
-        if (record->file_id && !record->raw_name)
-            continue;
-        const nmf_ast_record_t *body = item->as.graph.records;
-        const size_t length = item->as.graph.record_count;
-        if (length && names(body[0].object, "self")) {
-            const nmf_ast_value_t *id = nmf_ast_record_field(body[0].data, "file_id");
-            if (id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX) {
-                uint32_t *file_id = nmf_arena_alloc(export->retained_bodies.arena, sizeof(*file_id));
-                if (!file_id)
-                    return NMO_ERR_NOMEM;
-                *file_id = (uint32_t)id->as.unsigned_integer;
-                const uint64_t hash = nmf_hash_u32(*file_id);
-                if (!nmf_set_add(&export->retained_bodies, hash, file_id))
-                    return NMO_ERR_NOMEM;
-            }
-        }
-        NMO_RETURN_IF_ERROR(index_retained_bodies(export, body, length));
-    }
-    return NMO_OK;
-}
 
 static nmo_ref_graph_t *reference_graph(exact_export_t *export)
 {
@@ -1149,7 +1113,7 @@ static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
     const nmo_context_t *context = nmo_document_get_context(export->document);
     nmo_status_t status = nmf_libnmo_pulse_snapshot(b->repo, root->object,
                                                   nmo_context_get_type_registry(context), export->instances,
-                                                  &export->retained_bodies, &arena, &snapshot, &covered);
+                                                  &arena, &snapshot, &covered);
     if (status == NMO_OK)
         status = retained_graphs(export, &snapshot.graph, root->object->id, NULL, &covered, &root->opaque);
     if (status == NMO_OK && expected_count && covered.count != expected_count)
@@ -1599,17 +1563,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         instances = NULL;
 
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
-                            .retained_bodies = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
-    for (size_t i = 0; input && i < input->root_count; ++i) {
-        const nmf_ast_root_t *root = input->roots[i];
-        if (root->kind != NMF_ROOT_EXACT_SCRIPT)
-            continue;
-        status = index_retained_bodies(&exact, root->as.script.records,
-                                   root->as.script.record_count);
-        if (status != NMO_OK)
-            goto fail;
-    }
     size_t count = nmo_object_repository_get_count(repo);
     size_t relevant = 0;
     for (size_t i = 0; i < count; ++i) {

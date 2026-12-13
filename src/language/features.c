@@ -1,7 +1,6 @@
 /* Walking a syntax tree, and what a source uses before it is elaborated. */
 #include "ast.h"
 #include "../behavior/model.h"
-#include "../build/sdk.h"
 
 #include <string.h>
 
@@ -394,113 +393,5 @@ bool nmf_ast_has_behavior(const nmf_ast_t *ast)
     for (size_t i = 0; i < ast->root_count; i++)
         if (nmf_ast_root_children(ast->roots[i], &items) && behavior_within(items))
             return true;
-    return false;
-}
-
-static bool named(nmf_ast_name_t name, const char *text)
-{
-    size_t size = strlen(text);
-    return name.text.size == size && !memcmp(name.text.data, text, size);
-}
-
-/* Anything in a selector or value that has to be computed. */
-static bool computed(const nmf_ast_expr_t *e, void *user)
-{
-    (void)user;
-    if (e->kind == NMF_EXPR_UNARY || e->kind == NMF_EXPR_BINARY ||
-        e->kind == NMF_EXPR_CONDITIONAL)
-        return true;
-    if (e->kind != NMF_EXPR_PATH)
-        return false;
-    if (named(e->as.path.name, "str"))
-        return true;
-    for (size_t i = 0; i < e->as.path.count; i++)
-        if (e->as.path.postfix[i].kind == NMF_POSTFIX_INDEX ||
-            e->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER)
-            return true;
-    return false;
-}
-
-/* A declaration that is not one of the plain structural forms. */
-static bool elaborated(const nmf_ast_item_t *v, void *user)
-{
-    (void)user;
-    if (v->annotations)
-        return true;
-    switch (v->kind) {
-    case NMF_ITEM_GENERATE:
-    case NMF_ITEM_CONST:
-    case NMF_ITEM_REPLACE:
-    case NMF_ITEM_EXTERN_ARRAY:
-    case NMF_ITEM_DECLARATION:
-    case NMF_ITEM_OPERATION: /* It names its declaration. */
-    case NMF_ITEM_EXPOSE:
-    case NMF_ITEM_PULSE:
-    case NMF_ITEM_WIRE:
-        return true;
-    case NMF_ITEM_REF:
-        return named(v->as.ref.object, "parameter") || named(v->as.ref.object, "object");
-    case NMF_ITEM_CONNECT:
-        return v->as.connect.delays != NULL;
-    case NMF_ITEM_PORT:
-        /* Only pulse inputs and outputs are plain. */
-        return !v->as.port.pulse ||
-               (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
-    case NMF_ITEM_NODE: {
-        nmf_ast_type_name_t type = v->as.node.type;
-        bool nop = v->as.node.prototype_guid
-            ? nmf_guid_equal(v->as.node.guid, NMF_BLOCK_NOP)
-            : type.count && named(type.segments[type.count - 1], "Nop");
-        return v->as.node.priority.present || !v->as.node.exact || v->as.node.has_arguments || !nop;
-    }
-    default:
-        return false;
-    }
-}
-
-bool nmf_ast_needs_elaboration(const nmf_ast_t *ast)
-{
-    if (nmf_ast_has_behavior(ast))
-        return true;
-    /* Statements are written only inside behaviors and replacements, so the
-     * search below never needs to look at one. */
-    const nmf_ast_search_t search = {.item = elaborated, .expression = computed};
-    for (size_t i = 0; i < ast->root_count; i++) {
-        const nmf_ast_root_t *root = ast->roots[i];
-        nmf_ast_items_t items;
-        switch (root->kind) {
-        case NMF_ROOT_IMPORT:
-        case NMF_ROOT_CONST:
-        case NMF_ROOT_BLOCK:
-        case NMF_ROOT_TYPE:
-        case NMF_ROOT_OPERATION:
-        case NMF_ROOT_OPERATION_DEFINITION:
-            return true;
-        case NMF_ROOT_EXTERN:
-            if (root->as.item->kind == NMF_ITEM_EXTERN_ARRAY ||
-                nmf_ast_search_expr(&search, root->as.item->as.extern_object.value))
-                return true;
-            break;
-        case NMF_ROOT_OVERLAY:
-            if (nmf_ast_search_expr(&search, root->as.overlay.selector))
-                return true;
-            /* A name written like the scope of a generated region is refused
-             * by elaboration. */
-            for (size_t j = 0; j < root->as.overlay.items.count; j++) {
-                const nmf_ast_item_t *v = root->as.overlay.items.data[j];
-                const nmf_ast_name_t *name = v->kind == NMF_ITEM_GRAPH     ? &v->as.graph.name
-                                             : v->kind == NMF_ITEM_REF     ? &v->as.ref.name
-                                             : v->kind == NMF_ITEM_REPLACE ? &v->as.replace.name
-                                                                           : NULL;
-                if (name && name->text.data && strpbrk(name->text.data, ".[]"))
-                    return true;
-            }
-            break;
-        default:
-            break;
-        }
-        if (nmf_ast_root_children(root, &items) && nmf_ast_search_items(&search, items))
-            return true;
-    }
     return false;
 }

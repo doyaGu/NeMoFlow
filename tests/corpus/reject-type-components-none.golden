@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: A value of type 'Pointer' is not written 'Pointer(...)': the type declares no 'components' and is no structure
 [damage]
-cases=418 diagnostics sha256=5062947b633c68e400572f7f314aa9eb52da049826412fb0811daccbf376f659 size=37278
+cases=418 diagnostics sha256=3d3bf3aeaef78856d9e9f54266d88e957ec50c462d854ec52678996a17797ffd size=37242

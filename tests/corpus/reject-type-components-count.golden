@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=51 detail=E_FLOW_STATIC 4:51: A value of type 'Color' is 4 numbers
 [damage]
-cases=382 diagnostics sha256=d201e9302d0008ac6507475a00dd43da053877dd11d0d83b82ffd87d1eb3d504 size=34714
+cases=382 diagnostics sha256=f08a57d62382d77c14eb40373d20da0bec37cccdf6dd27293f3cb1be52b6e2c2 size=34678

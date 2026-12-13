@@ -17,4 +17,4 @@ behavior Gauge graph sha256=7ec1e325bd143e7dd8a0e234cfbd8700f5679d943c5f34888222
 [build]
 behavior Gauge roles=190 wires=44 objects=190 calls sha256=89b9d34a631c9f2b619347ad9566fc61851c207b9510f86032229bf4c48c2e85 size=9437
 [damage]
-cases=482 diagnostics sha256=5175b56db0a43b0e1e82449854f387355c0acdce0c85a7707bc91e653f869781 size=42978
+cases=482 diagnostics sha256=1546c6197e679cf9cc27b2fb1150d2746d2d6144decb7cda8fdfe39fd34a5af6 size=42942

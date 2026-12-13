@@ -17,4 +17,4 @@ behavior WallWitness has no native graph
 [build]
 behavior WallWitness is not built: status=4 detail=E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native monotonic clock that advances during pause and is readable by the graph
 [damage]
-cases=382 diagnostics sha256=251551838377fed1f803f95ed1f30a3729470fce12f3dc0e802da1f78f9e7ece size=36385
+cases=382 diagnostics sha256=119920a5af255387c70fbc79443b789d768314ed6b3fa316e93b4287d25b9a45 size=36313

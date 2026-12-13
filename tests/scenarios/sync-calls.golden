@@ -17,4 +17,4 @@ behavior SyncCalls has no native graph
 [build]
 behavior SyncCalls is not built: status=4 detail=E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3
 [damage]
-cases=350 diagnostics sha256=980e37995d5896577a1aeee09ae1c492052b13702d7fe2f5c762a58f0aa45adf size=32552
+cases=350 diagnostics sha256=91603f783b70fd12f43c83faf325afe4e92e8cbbd0d1c8ddac4f9d09e48e7b0a size=32516

@@ -7,6 +7,6 @@ text sha256=6a65cb0236f446157dbac8c882abd3b5d68f1a77b94af0a5f04cf1b38d59a6a3 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=28 detail=E_FLOW_STATIC 2:28: The declarations of this file are written 'file.M'; 'templates' is no longer a namespace
+status=3 line=2 column=38 detail=E_FLOW_STATIC 2:38: There is no block 'M' in 'templates'
 [damage]
 cases=120 diagnostics sha256=b40c9e1fb41b0326e6b9fa9e1547889dfb4bd0ab0cc2ad0c4659d8576af8bea9 size=11387

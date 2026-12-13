@@ -1025,10 +1025,6 @@ static const nmf_ast_value_t *prototype_selector(parser_t *p, nmf_ast_type_name_
 static bool qualified_type(parser_t *p, nmf_ast_type_ref_t *out)
 {
     size_t begin = p->lex.span.begin;
-    if (at_word(p, "pulse")) {
-        fail(p, "A pulse port is declared with 'in' or 'out' and no type");
-        return false;
-    }
     nmf_ast_type_name_t type = type_name(p);
     if (p->failed)
         return false;
@@ -1275,8 +1271,6 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
                 fail_at(p, s.as.after.arguments.items[i].value->span,
                         "A timer argument needs a parameter name");
         need(p, ')');
-        if (p->lex.kind == '{')
-            fail(p, "Declare the callback with 'timer'; an 'after' registration ends with ';'");
         need(p, ';');
     } else if (at_word(p, "goto") || at_word(p, "cancel")) {
         s.kind = at_word(p, "goto") ? NMF_STMT_GOTO : NMF_STMT_CANCEL;
@@ -1354,10 +1348,6 @@ static void external(parser_t *p, nmf_ast_item_t *item)
     item->kind = NMF_ITEM_EXTERN_ARRAY;
     need_word(p, "array");
     identifier(p, &item->as.extern_array.name);
-    if (!p->failed && p->lex.kind == '{') {
-        fail(p, "An array is written 'extern array name = object(\"Name\") { ... }'");
-        return;
-    }
     need(p, '=');
     item->as.extern_array.object = selector(p, 0);
     struct {
@@ -1633,7 +1623,6 @@ static void slots_only(parser_t *p, nmf_ast_items_t items, const char *what)
 /* A slot declaration, or just the value of a data slot in a with body. */
 static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool pulse, bool with_values)
 {
-    const char *word_text = lane == NMF_PORT_IN ? "in" : "out";
     advance(p);
     item->kind = NMF_ITEM_PORT;
     item->as.port.lane = lane;
@@ -1648,16 +1637,7 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
         if (have && has_nul(item->as.port.name.text))
             fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
     }
-    if (pulse) {
-        if (take(p, ':')) {
-            if (at_word(p, "pulse"))
-                fail(p, "A pulse port is written '%s NAME;' without a type", word_text);
-            else
-                fail(p, "A parameter is written 'p%s NAME: Type'; '%s' declares a pulse",
-                     word_text, word_text);
-            return false;
-        }
-    } else {
+    if (!pulse) {
         if (with_values ? take(p, ':') : need(p, ':'))
             qualified_type(p, &item->as.port.type);
         if (with_values ? need(p, '=') : take(p, '='))
@@ -1869,10 +1849,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             register_fields(p, &item);
         } else if (word(p, "lifecycle")) {
             item.kind = NMF_ITEM_LIFECYCLE;
-            if (p->lex.kind == '{') {
-                fail(p, "A lifecycle is written 'lifecycle(start: Start, stop: Stop);'");
-                break;
-            }
             lifecycle_fields(p, &item);
         } else if (word(p, "timer")) {
             timer_fields(p, &item);
@@ -1898,10 +1874,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             item.as.generate.items = items(p, depth + 1, BODY_GRAPH);
         } else if (word(p, "ref")) {
             item.kind = NMF_ITEM_REF;
-            if (ref_object(p)) {
-                fail(p, "A reference is written 'ref name: kind = selector;'");
-                break;
-            }
             structural_name(p, &item.as.ref.name);
             need(p, ':');
             if (p->failed)
@@ -1967,11 +1939,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 item.as.node.with_values = true;
                 item.as.node.body = node_overrides(p);
             } else if (!take(p, ';')) {
-                if (at_word(p, "exact")) {
-                    fail(p, "A node body is written 'node name: Prototype { ... }'; 'exact' is "
-                            "no longer written");
-                    break;
-                }
                 if (p->lex.kind != '{') {
                     fail_found(p, "Expected ';' or a body but found %s");
                     break;
@@ -2101,10 +2068,6 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root, bool anchor)
                 return false;
             }
             seen[known] = true;
-            if (!p->failed && p->lex.kind == '=') {
-                fail(p, "Attributes are written '@[key: value]'");
-                return false;
-            }
             if (!need(p, ':'))
                 return false;
             if (anchor && nmf_text_is(a.name.text, "file_id") && p->lex.kind != NMF_TOKEN_INTEGER) {
@@ -3063,10 +3026,6 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return block_declaration(p, out, false, 0);
     if (word(p, "operation"))
         return operation_definition(p, out);
-    if (at_word(p, "complete") && next_word(p, "script")) {
-        fail(p, "A script is written 'script Name on ...'; 'complete' is no longer written");
-        return false;
-    }
     fail_found(p, "Expected a declaration but found %s");
     return false;
 }

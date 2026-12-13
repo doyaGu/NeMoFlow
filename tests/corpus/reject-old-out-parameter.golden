@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
 [format]
-status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
 [analyze]
-status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A parameter is written 'pout NAME: Type'; 'out' declares a pulse
+status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
 [damage]
-cases=66 diagnostics sha256=bf24b1091aecb68cdad501efe97189077ab5b0eff572c3ea8e6fec9f83e3cff9 size=7012
+cases=66 diagnostics sha256=8005804db030b049a592226f37703e19e73068653f51022d1208b1284b922f47 size=6176

@@ -125,11 +125,10 @@ static void compares_values(void)
     "  node relay: Nop { in Activate; out Done; }\n"                          \
     "  link Activate -> relay.in[0];\n  link relay.out[0] -> Done;\n"
 
-static void uses(const char *text, bool imports, bool behavior, bool elaboration)
+static void uses(const char *text, bool imports, bool behavior)
 {
     nmf_ast_t *tree = parsed(text);
-    bool ok = nmf_ast_has_imports(tree) == imports && nmf_ast_has_behavior(tree) == behavior &&
-              nmf_ast_needs_elaboration(tree) == elaboration;
+    bool ok = nmf_ast_has_imports(tree) == imports && nmf_ast_has_behavior(tree) == behavior;
     if (!ok)
         fprintf(stderr, "%s\n", text);
     REQUIRE(ok);
@@ -138,30 +137,30 @@ static void uses(const char *text, bool imports, bool behavior, bool elaboration
 
 static void finds_features(void)
 {
-    uses(BRIDGE("", RELAY, ""), false, false, false);
-    uses("overlay Empty on script(\"Script\") {\n}\n", false, false, false);
+    uses(BRIDGE("", RELAY, ""), false, false);
+    uses("overlay Empty on script(\"Script\") {\n}\n", false, false);
     /* Top-level declarations other than overlays and scripts. */
-    uses(BRIDGE("import \"lib.nmf\" as lib;\n", RELAY, ""), true, false, true);
-    uses(BRIDGE("const N = 2;\n", RELAY, ""), false, false, true);
-    uses(BRIDGE("block M {\n}\n", RELAY, ""), false, false, true);
+    uses(BRIDGE("import \"lib.nmf\" as lib;\n", RELAY, ""), true, false);
+    uses(BRIDGE("const N = 2;\n", RELAY, ""), false, false);
+    uses(BRIDGE("block M {\n}\n", RELAY, ""), false, false);
     /* Parameters, native nodes and nodes without their exact structure. */
-    uses(BRIDGE("", RELAY "  local Count: Integer = 1;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  pin Amount: Integer;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  node test: Test;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  node other: Nop;\n", ""), false, false, true);
-    uses(BRIDGE("", RELAY "  node test: Test { in In; }\n", ""), false, false, true);
+    uses(BRIDGE("", RELAY "  local Count: Integer = 1;\n", ""), false, false);
+    uses(BRIDGE("", RELAY "  pin Amount: Integer;\n", ""), false, false);
+    uses(BRIDGE("", RELAY "  node test: Test;\n", ""), false, false);
+    uses(BRIDGE("", RELAY "  node other: Nop;\n", ""), false, false);
+    uses(BRIDGE("", RELAY "  node test: Test { in In; }\n", ""), false, false);
     /* Anything that has to be computed or expanded. */
-    uses(BRIDGE("", RELAY, " link src.out[1 + 0] -> bridge.in[0];\n"), false, false, true);
-    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(str(\"S\", 1));\n"), false, false, true);
-    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(names[0]);\n"), false, false, true);
-    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(lib.name);\n"), false, false, true);
-    uses(BRIDGE("", RELAY, " generate g for i in 0 .. 2 {\n }\n"), false, false, true);
+    uses(BRIDGE("", RELAY, " link src.out[1 + 0] -> bridge.in[0];\n"), false, false);
+    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(str(\"S\", 1));\n"), false, false);
+    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(names[0]);\n"), false, false);
+    uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(lib.name);\n"), false, false);
+    uses(BRIDGE("", RELAY, " generate g for i in 0 .. 2 {\n }\n"), false, false);
     /* A behavior, at any depth. */
-    uses(BRIDGE("", "  in Start;\n  reg n: int = 0;\n", ""), false, true, true);
+    uses(BRIDGE("", "  in Start;\n  reg n: int = 0;\n", ""), false, true);
     uses(BRIDGE("", RELAY "  graph inner {\n   in Go;\n   out Done;\n"
                           "   on go(Go) { emit Done; }\n  }\n",
                 ""),
-         false, true, true);
+         false, true);
 }
 
 static bool time_literal(const nmf_ast_value_t *v, void *user)
@@ -699,6 +698,8 @@ static void contextual_names(void)
         "block module { in \"this\"; out \"step\"; }\n"
         "script this on none {\n"
         "    generate bank for i in step - 2..=step /* stride */ step step { node n: module; }\n"
+        "    node exact: file.module;\n"
+        "    node complete: templates.Worker;\n"
         "    in Run; out Done;\n"
         "    on run(Run) { for this in step..step { emit Done; } }\n"
         "}\n";
@@ -707,6 +708,8 @@ static void contextual_names(void)
     REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &once, &size, NULL) == NMF_OK);
     REQUIRE(strstr(once, "block module {\n    in this;\n    out step;"));
     REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
+    REQUIRE(strstr(once, "node exact: file.module;"));
+    REQUIRE(strstr(once, "node complete: templates.Worker;"));
     REQUIRE(strstr(once, "for this in step .. step {"));
     nmf_ast_t *a = parsed(source), *b = parsed(once);
     const nmf_ast_range_t original = a->roots[2]->as.script.items.data[0]->as.generate.range;

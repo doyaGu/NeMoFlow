@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A pulse port is declared with 'in' or 'out' and no type
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A reserved word must be quoted in a type name
 [format]
-status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A pulse port is declared with 'in' or 'out' and no type
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A reserved word must be quoted in a type name
 [analyze]
-status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A pulse port is declared with 'in' or 'out' and no type
+status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A reserved word must be quoted in a type name
 [damage]
-cases=76 diagnostics sha256=c420df6c7bcce4f1b1de3e2b1fee231048e21819b3aa49876273079da2bb0622 size=7616
+cases=76 diagnostics sha256=ea40b4b91b1eeb508e97cd037219210ca7f7e1d1d0613336d39125bf3130c5b1 size=7456

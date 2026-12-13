@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=51 detail=E_FLOW_STATIC 3:51: A value of type 'vec3' is written 'vec3(...)' with its 3 numbers
 [damage]
-cases=346 diagnostics sha256=0d48672b189396a11eb42ece2e118b352dc373712a757e329c44b9847c1452b0 size=29853
+cases=346 diagnostics sha256=223dd2757114616ef9a8958339e7eae72ad9bccd1e5a3cb92165df41c6b390cc size=29817

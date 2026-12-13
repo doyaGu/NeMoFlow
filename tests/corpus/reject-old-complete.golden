@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [format]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [analyze]
-status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
+status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [damage]
-cases=60 diagnostics sha256=ce9cf1d1e74b0a8450b4e6d73e9ec51a1e82a24e1bf53dff3888e71c47f90261 size=6814
+cases=60 diagnostics sha256=00e96016dff2598ab8278ac91af1a3221dcc1154297f134540163a9653c28ab9 size=5944

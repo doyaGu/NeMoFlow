@@ -159,12 +159,8 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
                                   nmf_report_t *r)
 {
     nmo_context_t *ctx = nmo_document_get_context(w);
-    const nmf_ast_t *d = sources->units[0].tree;
-    nmf_ast_t *elaborated = NULL;
-    if (nmf_ast_needs_elaboration(d)) {
-        NMO_RETURN_IF_ERROR(nmf_source_elaborate(ctx, sources, &elaborated, r));
-        d = elaborated;
-    }
+    nmf_ast_t *d = NULL;
+    NMO_RETURN_IF_ERROR(nmf_source_elaborate(ctx, sources, &d, r));
     nmo_status_t status = NMO_OK;
     bool complete = false, overlay = false;
     for (size_t ri = 0; ri < d->root_count; ri++) {
@@ -348,7 +344,7 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
     if (complete && nmf_sources_has_file_imports(sources) && status == NMO_OK)
         status = fail(r, "imports require managed structural overlays");
     q->complete = complete;
-    nmf_ast_destroy(elaborated);
+    nmf_ast_destroy(d);
     return status;
 }
 static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation,
