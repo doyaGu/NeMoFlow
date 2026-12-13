@@ -519,7 +519,7 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
             goto done;
         }
 
-        const char *missing = nmf_test_surroundings(&scenario);
+        const char *missing = nmf_test_surroundings(&scenario, false);
         if (missing) {
             tx.rollback();
             const int after_rollback = live_object_count(*ctx);
@@ -601,6 +601,12 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
             if (!registers[i])
                 found = false;
         }
+        std::vector<CKParameterLocal *> data_outputs(scenario.data_outputs, nullptr);
+        for (size_t i = 0; found && i < scenario.data_outputs; ++i) {
+            const std::string name = "$capture.output." + std::to_string(i);
+            data_outputs[i] = unique_local(name.c_str());
+            found = data_outputs[i] != nullptr;
+        }
         CKParameterLocal *fault_param = unique_local("$flow.fault");
 
         std::vector<CKBehavior *> wait_nodes;
@@ -609,7 +615,7 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
             collect_unit_nodes(unit, scenario, run, wait_nodes, batch_hooks);
 
         if (!found || batch_hooks == 0) {
-            summary += entry.stem + ": the compiled graph lacks a node, batch entry or register\n";
+            summary += entry.stem + ": the compiled graph lacks a node, batch entry or parameter\n";
             goto done;
         }
 
@@ -663,10 +669,13 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
                 }
                 continue;
             }
-            if (nmf_test_is_pin_input(b, w, n)) {
-                if (nmf_world_parameter(world, w[1], std::strtod(w[2], nullptr)) != NMF_OK) {
+            nmf_test_input_t input{};
+            if (nmf_test_pin_input(b, w, n, &input)) {
+                CKParameterLocal *slot = unique_local(input.local);
+                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK || !slot ||
+                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK) {
                     summary += entry.stem + ":" + std::to_string(line_number) +
-                               ": the interpreter refused the input\n";
+                               ": cannot set pin input in both engines\n";
                     agreed = false;
                 }
                 continue;
@@ -837,11 +846,6 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
                 bool same = read_word(registers[i], &actual) && model != nullptr;
                 if (same && reg_type == NMF_TYPE_BOOL) {
                     same = (actual != 0) == (model[0] != 0);
-                } else if (same && reg_type == NMF_TYPE_TIME) {
-                    float x = 0.0f, y = 0.0f;
-                    std::memcpy(&x, &actual, sizeof(x));
-                    std::memcpy(&y, model, sizeof(y));
-                    same = (x == y);
                 } else if (same) {
                     same = (actual == model[0]);
                 }
@@ -849,6 +853,18 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
                     summary += entry.stem + ":" + std::to_string(line_number) + ": " + echo +
                                "\n  register " + reg_name + ": engine " + std::to_string(actual) +
                                ", interpreter " + std::to_string(model ? model[0] : 0) + "\n";
+                    agreed = false;
+                }
+            }
+
+            for (size_t i = 0; i < scenario.data_outputs; ++i) {
+                int32_t actual = 0, expected = 0;
+                bool present = read_word(data_outputs[i], &actual);
+                if (!nmf_test_data_output_matches(b, in, i, actual, &expected) || !present) {
+                    summary += entry.stem + ":" + std::to_string(line_number) + ": " + echo +
+                               "\n  output destination " + std::to_string(i) + ": engine " +
+                               std::to_string(actual) + ", interpreter " +
+                               std::to_string(expected) + "\n";
                     agreed = false;
                 }
             }
@@ -899,6 +915,689 @@ bool classify_needs_frame(const Entry &entry)
     const bool ok = nmf_native_assess(scenario.behavior, &needs) == NMF_OK;
     nmf_test_scenario_close(&scenario);
     return ok && needs.frame;
+}
+
+struct WireProbe {
+    CK_PARAMETEROPERATION original = nullptr;
+    nmf_test_wire_reads_t reads{};
+};
+
+WireProbe *active_wire_probe = nullptr;
+
+void count_wire_not(CKContext *ctx, CKParameterOut *result, CKParameterIn *first,
+                    CKParameterIn *second)
+{
+    WireProbe &probe = *active_wire_probe;
+    CKParameter *source = first ? first->GetRealSource() : nullptr;
+    const char *name = source ? source->GetName() : nullptr;
+    if (name && std::strcmp(name, "LeftArgument") == 0)
+        nmf_test_wire_record_read(&probe.reads, 'L');
+    else if (name && std::strcmp(name, "AndArgument") == 0)
+        nmf_test_wire_record_read(&probe.reads, 'A');
+    else if (name && std::strcmp(name, "OrArgument") == 0)
+        nmf_test_wire_record_read(&probe.reads, 'O');
+    else if (name && std::strcmp(name, "SkippedArgument") == 0)
+        nmf_test_wire_record_read(&probe.reads, 'S');
+    probe.original(ctx, result, first, second);
+}
+
+CKParameterLocal *named_local(CKBehavior *script, const char *name)
+{
+    for (int i = 0; i < script->GetLocalParameterCount(); ++i) {
+        CKParameterLocal *local = script->GetLocalParameter(i);
+        if (local && local->GetName() && std::strcmp(local->GetName(), name) == 0)
+            return local;
+    }
+    return nullptr;
+}
+
+bool read_wire_truth_table(CKBehavior *script, WireProbe &probe)
+{
+    if (!script || script->GetOutputParameterCount() != 10)
+        return false;
+    CKParameterOut *left_slot = script->GetOutputParameter(7);
+    CKParameterLocal *and_slot = named_local(script, "AndArgument");
+    CKParameterLocal *or_slot = named_local(script, "OrArgument");
+    CKParameterLocal *int_slot = named_local(script, "IntArgument");
+    if (!left_slot || !and_slot || !or_slot || !int_slot)
+        return false;
+    for (unsigned inputs = 0; inputs < 8; ++inputs) {
+        const bool left = (inputs & 4u) != 0, and_right = (inputs & 2u) != 0, or_right = (inputs & 1u) != 0;
+        int32_t left_argument = !left, and_argument = !and_right, or_argument = !or_right;
+        int32_t and_value = -1, or_value = -1, mixed_value = -1, nested_and_value = -1;
+        int32_t repeated_value = -1;
+        int32_t flipped_and_value = -1, flipped_or_value = -1;
+        int32_t number = nmf_test_wire_numbers[inputs].input, int_value = 0, remainder_value = 0;
+        const int32_t expected_remainder = nmf_test_wire_numbers[inputs].expected % -3;
+        probe.reads = {};
+        if (left_slot->SetValue(&left_argument, sizeof(left_argument)) != CK_OK ||
+            and_slot->SetValue(&and_argument, sizeof(and_argument)) != CK_OK ||
+            or_slot->SetValue(&or_argument, sizeof(or_argument)) != CK_OK ||
+            int_slot->SetValue(&number, sizeof(number)) != CK_OK)
+            return false;
+        script->ActivateInput(0, TRUE);
+        script->Execute(0.0f);
+        if (script->GetOutputParameter(0)->GetValue(&and_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(1)->GetValue(&or_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(2)->GetValue(&mixed_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(3)->GetValue(&nested_and_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(4)->GetValue(&int_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(5)->GetValue(&remainder_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(6)->GetValue(&repeated_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(8)->GetValue(&flipped_and_value, FALSE) != CK_OK ||
+            script->GetOutputParameter(9)->GetValue(&flipped_or_value, FALSE) != CK_OK ||
+            and_value != (left && and_right) || or_value != (left || or_right) ||
+            mixed_value != (left || (and_right && or_right)) ||
+            nested_and_value != (left && (and_right || or_right)) ||
+            repeated_value != (left || or_right) ||
+            flipped_and_value != (!left && and_right) || flipped_or_value != (!left || or_right) ||
+            int_value != nmf_test_wire_numbers[inputs].expected ||
+            remainder_value != expected_remainder ||
+            !nmf_test_wire_reads_match(&probe.reads, left, and_right)) {
+            std::fprintf(stderr, "wire short-circuit on CK2 with left = %d, && right = %d, || right = %d: "
+                                 "&& = %d, || = %d, nested || = %d, nested && = %d, repeated = %d, "
+                                 "after gate flip && = %d, || = %d, "
+                                 "read order %s (%zu reads), "
+                                 "arithmetic(%d) = %d (expected %d), remainder = %d (expected %d)\n",
+                         left, and_right, or_right, and_value, or_value, mixed_value, nested_and_value, repeated_value,
+                         flipped_and_value, flipped_or_value,
+                         probe.reads.order, probe.reads.count, number, int_value,
+                         nmf_test_wire_numbers[inputs].expected, remainder_value, expected_remainder);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool check_wire_short_circuit()
+{
+    CKContext *ctx = nullptr;
+    if (CKCreateContext(&ctx, nullptr, 0, 0) != CK_OK || !ctx)
+        return false;
+    const CKGUID not_guid(0x0e5c02e8, 0x3aad7bb8);
+    CKParameterManager *pm = ctx->GetParameterManager();
+    WireProbe probe;
+    if (pm)
+        probe.original = pm->GetOperationFunction(not_guid, CKPGUID_BOOL, CKPGUID_BOOL, CKPGUID_NONE);
+    bool ok = probe.original && pm->RegisterOperationFunction(not_guid, CKPGUID_BOOL, CKPGUID_BOOL,
+                                                              CKPGUID_NONE, count_wire_not) == CK_OK;
+    if (ok) {
+        active_wire_probe = &probe;
+        nmf_ck2_builder_t tx(*ctx);
+        nmf_catalog_t cat = tx.catalog();
+        nmf_objects_t objs = tx.objects();
+        nmf_builder_t builder = tx.builder();
+        nmf_host_t host{sizeof(host), &cat, &objs, &builder};
+        nmf_source_t src{"wire-short-circuit.nmf", nmf_test_wire_short_circuit_source,
+                         std::strlen(nmf_test_wire_short_circuit_source)};
+        nmf_diagnostic_t diagnostic{};
+        nmf_script_t built{};
+        ok = nmf_build_script(&src, 1, nmf_test_libraries(), &host, nullptr, &built, &diagnostic) == NMF_OK;
+        if (ok) {
+            tx.commit();
+            if (probe.reads.count) {
+                std::fprintf(stderr, "wire evaluated before its first consumer on CK2: %s (%zu reads)\n",
+                             probe.reads.order, probe.reads.count);
+                ok = false;
+            } else {
+                ok = read_wire_truth_table(CKBehavior::Cast(ctx->GetObject(static_cast<CK_ID>(built.graph))),
+                                           probe);
+            }
+        } else if (diagnostic.detail) {
+            std::fprintf(stderr, "%s\n", diagnostic.detail);
+        }
+        nmf_diagnostic_release(&diagnostic);
+    }
+    CKCloseContext(ctx);
+    active_wire_probe = nullptr;
+    if (ok)
+        std::puts("wires on CK2: eight input combinations matched shared-input short-circuit reads and int32 results");
+    else
+        std::fprintf(stderr, "wire short-circuit on CK2 failed\n");
+    return ok;
+}
+
+bool run_legacy_counter(const nmf_test_legacy_counter_case_t &probe, int budget, bool completes)
+{
+    char source[512];
+    CKContext *ctx = nullptr;
+    if (!nmf_test_legacy_counter_source(source, sizeof(source), &probe) ||
+        CKCreateContext(&ctx, nullptr, 0, 0) != CK_OK || !ctx)
+        return false;
+    bool ok = false;
+    {
+        nmf_ck2_builder_t tx(*ctx);
+        nmf_catalog_t cat = tx.catalog();
+        nmf_objects_t objs = tx.objects();
+        nmf_builder_t builder = tx.builder();
+        nmf_host_t host{sizeof(host), &cat, &objs, &builder};
+        nmf_source_t src{"legacy-counter.nmf", source, std::strlen(source)};
+        nmf_diagnostic_t diagnostic{};
+        nmf_script_t built{};
+        if (nmf_build_script(&src, 1, nmf_test_libraries(), &host, nullptr, &built, &diagnostic) == NMF_OK) {
+            tx.commit();
+            CKBehavior *script = CKBehavior::Cast(ctx->GetObject(static_cast<CK_ID>(built.graph)));
+            CKBehavior *counter = find_direct_sub(script, "Tally");
+            if (counter) {
+                counter->SetVersion(0x00010000);
+                counter->CallCallbackFunction(CKM_BEHAVIORLOAD);
+                ctx->GetBehaviorManager()->SetBehaviorMaxIteration(budget);
+                script->ActivateInput(0, TRUE);
+                const int result = script->Execute(0.0f);
+                if (completes) {
+                    int32_t value = -1;
+                    CKParameterOut *out = counter->GetOutputParameter(0);
+                    ok = result == CKBR_OK && script->IsOutputActive(0) && out &&
+                         out->GetValue(&value, FALSE) == CK_OK && value == probe.published;
+                } else {
+                    ok = result == CKBR_INFINITELOOP && !script->IsOutputActive(0);
+                }
+            }
+        } else if (diagnostic.detail) {
+            std::fprintf(stderr, "%s\n", diagnostic.detail);
+        }
+        nmf_diagnostic_release(&diagnostic);
+    }
+    CKCloseContext(ctx);
+    if (!ok)
+        std::fprintf(stderr, "Legacy Counter on CK2 failed for step %d and budget %d\n", probe.step, budget);
+    return ok;
+}
+
+bool check_legacy_counter()
+{
+    for (const auto &probe : nmf_test_legacy_counters) {
+        if (!run_legacy_counter(probe, probe.visits - 1, true) ||
+            (probe.visits > 1 && !run_legacy_counter(probe, probe.visits - 2, false)))
+            return false;
+        std::printf("Legacy Counter on CK2: step %d, %d dequeues, Value %d\n",
+                    probe.step, probe.visits, static_cast<int>(probe.published));
+    }
+    return true;
+}
+
+bool run_reentered_delay(bool child_input, bool shorter, int later_budget)
+{
+    char source[768];
+    CKContext *ctx = nullptr;
+    if (!nmf_test_reentered_delay_source(source, sizeof(source), child_input) ||
+        CKCreateContext(&ctx, nullptr, 0, 0) != CK_OK || !ctx)
+        return false;
+    bool ok = false;
+    {
+        nmf_ck2_builder_t tx(*ctx);
+        nmf_catalog_t cat = tx.catalog();
+        nmf_objects_t objs = tx.objects();
+        nmf_builder_t builder = tx.builder();
+        nmf_host_t host{sizeof(host), &cat, &objs, &builder};
+        nmf_source_t src{"nested-delay.nmf", source, std::strlen(source)};
+        nmf_diagnostic_t diagnostic{};
+        nmf_script_t built{};
+        if (nmf_build_script(&src, 1, nmf_test_libraries(), &host, nullptr, &built, &diagnostic) == NMF_OK) {
+            tx.commit();
+            CKBehavior *script = CKBehavior::Cast(ctx->GetObject(static_cast<CK_ID>(built.graph)));
+            CKBehavior *child = find_direct_sub(script, "Child");
+            CKBehaviorLink *timed = nullptr;
+            const int delay = child_input ? 2 : 3;
+            for (int i = 0; child && i < child->GetSubBehaviorLinkCount(); i++) {
+                CKBehaviorLink *link = child->GetSubBehaviorLink(i);
+                if (link && link->GetInitialActivationDelay() == delay)
+                    timed = link;
+            }
+            if (timed && shorter) {
+                timed->SetInitialActivationDelay(delay - 1);
+                ctx->GetBehaviorManager()->SetBehaviorMaxIteration(4);
+                script->ActivateInput(0, TRUE);
+                ok = script->Execute(0.0f) == CKBR_INFINITELOOP;
+            } else if (timed) {
+                ctx->GetBehaviorManager()->SetBehaviorMaxIteration(1);
+                script->ActivateInput(0, TRUE);
+                if (script->Execute(0.0f) == CKBR_OK && child->IsActive()) {
+                    ctx->GetBehaviorManager()->SetBehaviorMaxIteration(later_budget);
+                    if (child_input)
+                        script->ActivateInput(0, TRUE);
+                    const int cost = child_input ? 5 : 3;
+                    const int expected = later_budget + 1 < cost ? CKBR_INFINITELOOP : CKBR_OK;
+                    ok = script->Execute(0.0f) == expected;
+                }
+            }
+        } else if (diagnostic.detail) {
+            std::fprintf(stderr, "%s\n", diagnostic.detail);
+        }
+        nmf_diagnostic_release(&diagnostic);
+    }
+    CKCloseContext(ctx);
+    if (!ok)
+        std::fprintf(stderr, "Nested delay on CK2 failed: child input %d, shortened %d, later budget %d\n",
+                     child_input, shorter, later_budget);
+    return ok;
+}
+
+bool check_reentered_delay()
+{
+    for (bool child_input : {false, true}) {
+        const int cost = child_input ? 5 : 3;
+        if (!run_reentered_delay(child_input, false, cost - 1) ||
+            !run_reentered_delay(child_input, false, cost - 2) || !run_reentered_delay(child_input, true, 0))
+            return false;
+        std::printf("Nested delay on CK2: %s needs %d later dequeues; shortening exhausts the first frame\n",
+                    child_input ? "child input with another Start pulse" : "graph return", cost);
+    }
+    return true;
+}
+
+bool build_at_budget(CKContext &ctx, const char *text, int limit, const char *fault, const char *cost,
+                     size_t line, bool (*run)(CKBehavior &) = nullptr)
+{
+    ctx.GetBehaviorManager()->SetBehaviorMaxIteration(limit);
+    const int objects_before = ctx.GetObjectCount();
+    const int messages_before = ctx.GetMessageManager()->GetMessageTypeCount();
+    nmf_ck2_builder_t tx(ctx);
+    nmf_catalog_t catalog = tx.catalog();
+    nmf_objects_t objects = tx.objects();
+    nmf_builder_t builder = tx.builder();
+    nmf_host_t host{sizeof(host), &catalog, &objects, &builder};
+    nmf_source_t source{"budget-preflight.nmf", text, std::strlen(text)};
+    nmf_diagnostic_t diagnostic{};
+    nmf_script_t built{};
+    const nmf_status_t status = nmf_build_script(&source, 1, nmf_test_libraries(), &host, nullptr,
+                                                   &built, &diagnostic);
+    bool ok = fault
+        ? status == NMF_INVALID_SOURCE && !built.graph && !built.objects && !built.host_status &&
+          tx.created_count() == 0 && ctx.GetObjectCount() == objects_before &&
+          ctx.GetMessageManager()->GetMessageTypeCount() == messages_before &&
+          diagnostic.path && std::strcmp(diagnostic.path, source.path) == 0 && diagnostic.line == line &&
+          diagnostic.detail && std::strstr(diagnostic.detail, "E_FLOW_BUDGET") &&
+          std::strstr(diagnostic.detail, fault) && (!cost || std::strstr(diagnostic.detail, cost))
+        : status == NMF_OK && built.graph && built.objects && tx.created_count() > 0;
+    if (ok && run) {
+        CKBehavior *script = CKBehavior::Cast(ctx.GetObject(static_cast<CK_ID>(built.graph)));
+        ok = script && run(*script);
+    }
+    if (!ok)
+        std::fprintf(stderr, "CK2 direct build with budget %d, expected %s: status %d, line %zu, %s\n",
+                     limit, fault ? fault : "success", status, diagnostic.line,
+                     diagnostic.detail ? diagnostic.detail : "no diagnostic");
+    nmf_diagnostic_release(&diagnostic);
+    return ok;
+}
+
+bool run_fixed_pulse_budget(CKBehavior &script)
+{
+    script.ActivateInput(0, TRUE);
+    return script.Execute(0.0f) == CKBR_OK && script.IsOutputActive(0);
+}
+
+bool run_node_priority(CKBehavior &script)
+{
+    CKBehavior *high = find_direct_sub(&script, "High");
+    CKBehavior *low = find_direct_sub(&script, "Low");
+    CKParameterOut *published = script.GetOutputParameter(0);
+    float result = 0.0f;
+    script.ActivateInput(0, TRUE);
+    return high && low && high->GetPriority() == 9 && low->GetPriority() == -4 && published &&
+           script.Execute(0.0f) == CKBR_OK && published->GetValue(&result, FALSE) == CK_OK &&
+           result == 2.0f;
+}
+
+bool run_held_budget(CKBehavior &script)
+{
+    script.ActivateInput(0, TRUE);
+    constexpr struct { bool done, cleared; } frames[] = {
+        {false, false}, {true, false}, {true, true}, {false, true}, {false, false},
+    };
+    for (size_t frame = 0; frame < sizeof(frames) / sizeof(frames[0]); frame++) {
+        script.ActivateOutput(0, FALSE);
+        script.ActivateOutput(1, FALSE);
+        const int status = script.Execute(0.0f);
+        if (status != CKBR_OK || static_cast<bool>(script.IsOutputActive(0)) != frames[frame].done ||
+            static_cast<bool>(script.IsOutputActive(1)) != frames[frame].cleared) {
+            std::fprintf(stderr, "CK2 Keep Active frame %zu: status %d, Done %d, Cleared %d\n",
+                         frame + 1, status, script.IsOutputActive(0), script.IsOutputActive(1));
+            return false;
+        }
+    }
+    return true;
+}
+
+bool run_timed_budget(CKBehavior &script)
+{
+    CKBehaviorManager *manager = script.GetCKContext()->GetBehaviorManager();
+    CKParameterLocal *elapsed = named_local(&script, "Elapsed");
+    float value = -1.0f;
+    if (!elapsed)
+        return false;
+    script.ActivateInput(0, TRUE);
+    if (manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_OK || script.IsOutputActive(0) ||
+        !script.IsActive() || elapsed->GetValue(&value, FALSE) != CK_OK || value != 1.0f)
+        return false;
+    if (manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_OK || !script.IsOutputActive(0))
+        return false;
+    script.ActivateOutput(0, FALSE);
+    script.ActivateInput(0, TRUE);
+    return manager->Execute(2.0f) == CK_OK && script.Execute(2.0f) == CKBR_OK && script.IsOutputActive(0) &&
+           elapsed->GetValue(&value, FALSE) == CK_OK && value == 2.0f;
+}
+
+bool replay_shared_waits(CKBehavior &script, int limit)
+{
+    CKContext *ctx = script.GetCKContext();
+    CKBehaviorManager *manager = ctx->GetBehaviorManager();
+    manager->SetBehaviorMaxIteration(limit);
+    script.Reset();
+    if (manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_OK || script.IsOutputActive(0) ||
+        manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_OK || script.IsOutputActive(0))
+        return false;
+
+    if (manager->Execute(2.0f) != CK_OK)
+        return false;
+    const int status = script.Execute(2.0f);
+    return script.IsOutputActive(0) && status == (limit == 3 ? CKBR_OK : CKBR_INFINITELOOP);
+}
+
+bool run_shared_waits(CKBehavior &script)
+{
+    const bool ok = replay_shared_waits(script, 3) && replay_shared_waits(script, 2);
+    if (ok)
+        std::puts("CK2 shared Delayer steps: 1, 1, 2 ms with the deferred Start needs four dequeues");
+    return ok;
+}
+
+bool run_shared_feedback(CKBehavior &script)
+{
+    CKBehaviorManager *manager = script.GetCKContext()->GetBehaviorManager();
+    script.Reset();
+    for (float step : {1.0f, 1.0f, 2.0f}) {
+        if (manager->Execute(step) != CK_OK || script.Execute(step) != CKBR_OK ||
+            static_cast<bool>(script.IsOutputActive(0)) != (step == 2.0f))
+            return false;
+    }
+    manager->SetBehaviorMaxIteration(1);
+    script.Reset();
+    if (manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_OK ||
+        manager->Execute(1.0f) != CK_OK || script.Execute(1.0f) != CKBR_INFINITELOOP)
+        return false;
+    CKBehavior *gate = find_direct_sub(&script, "Gate");
+    CKParameter *duration = gate ? gate->GetInputParameter(0)->GetRealSource() : nullptr;
+    const float widened = std::nextafter(2.0f, 3.0f);
+    if (!duration || duration->SetValue(&widened, sizeof(widened)) != CK_OK)
+        return false;
+    manager->SetBehaviorMaxIteration(2);
+    script.Reset();
+    const bool ok = manager->Execute(2.0f) == CK_OK && script.Execute(2.0f) == CKBR_INFINITELOOP;
+    if (ok)
+        std::puts("CK2 Delayer and Timer share a frame step: feedback yields after at most three dequeues");
+    return ok;
+}
+
+bool run_message_feedback(CKBehavior &script)
+{
+    CKContext *ctx = script.GetCKContext();
+    CKMessageManager *mm = ctx->GetMessageManager();
+    auto *owner = static_cast<CKBeObject *>(ctx->CreateObject(CKCID_BEOBJECT, const_cast<char *>("Feedback owner")));
+    CKBehavior *wait = find_direct_sub(&script, "Wait");
+    const int message = find_message_type(mm, "Feedback pulse");
+    if (!owner || !wait || message < 0 || owner->AddScript(&script) != CK_OK)
+        return false;
+    script.Reset();
+    for (unsigned frame = 0; frame < 3; frame++) {
+        script.ActivateOutput(0, FALSE);
+        if (!mm->SendMessageSingle(message, owner) || script.Execute(0.0f) != CKBR_OK ||
+            static_cast<bool>(script.IsOutputActive(0)) != (frame != 0))
+            return false;
+        ctx->ExecuteManagersPostProcess();
+        if (static_cast<bool>(wait->IsOutputActive(0)) != (frame < 2))
+            return false;
+    }
+    std::puts("CK2 Wait Message: end-of-frame delivery, re-registration, then Stop with an already active Out");
+    return true;
+}
+
+bool run_message_recipients(CKBehavior &script)
+{
+    CKContext *ctx = script.GetCKContext();
+    CKMessageManager *messages = ctx->GetMessageManager();
+    CKBehavior *resume = find_direct_sub(&script, "Resume");
+    CKBehavior *restart = find_direct_sub(&script, "Restart");
+    CKBeObject *recipient = resume ? resume->GetTarget() : nullptr;
+    CKBeObject *other = restart ? restart->GetTarget() : nullptr;
+    const int message = find_message_type(messages, "Shared delivery");
+    if (!recipient || !other || message < 0 || ctx->GetBehaviorManager()->Execute(0.0f) != CK_OK ||
+        recipient->AddScript(&script) != CK_OK)
+        return false;
+    const bool shared = recipient == other;
+    script.Reset();
+    if (script.Execute(0.0f) != CKBR_OK || !messages->SendMessageSingle(message, recipient))
+        return false;
+    ctx->ExecuteManagersPostProcess();
+    const bool resumed = resume->IsOutputActive(0) != FALSE;
+    const bool restarted = restart->IsOutputActive(0) != FALSE;
+    const int status = script.Execute(0.0f);
+    const bool done = script.IsOutputActive(0) != FALSE;
+    const bool ok = resumed && restarted == shared && status == CKBR_OK && done == !shared;
+    if (!ok)
+        std::fprintf(stderr, "Directed CK2 Wait Message (shared=%d): Resume=%d Restart=%d Done=%d status=%d\n",
+                     shared, resumed, restarted, done, status);
+    return ok;
+}
+
+bool check_message_recipients(CKContext &ctx)
+{
+    CKObject *first = ctx.CreateObject(CKCID_BEOBJECT, const_cast<char *>("First recipient"));
+    CKObject *second = ctx.CreateObject(CKCID_BEOBJECT, const_cast<char *>("Second recipient"));
+    if (!first || !second)
+        return false;
+    char source[1200];
+    bool ok = nmf_test_message_recipients_source(source, sizeof(source), first->GetID(), first->GetID()) &&
+              build_at_budget(ctx, source, 3, nullptr, nullptr, 0, run_message_recipients) &&
+              nmf_test_message_recipients_source(source, sizeof(source), first->GetID(), second->GetID()) &&
+              build_at_budget(ctx, source, 3, "graph 'MessageRecipients'", "5 dequeues", 1) &&
+              build_at_budget(ctx, source, 10, nullptr, nullptr, 0, run_message_recipients);
+    if (ok)
+        std::puts("CK2 Wait Message: fixed targets share deliveries by recipient, and a separate receiver can exceed four dequeues");
+    return ok;
+}
+
+bool run_timer_budget(CKBehavior &script)
+{
+    CKBehaviorManager *manager = script.GetCKContext()->GetBehaviorManager();
+    constexpr struct { float delta; bool done, finished; } cases[] = {
+        {0.0f, false, false}, {1.0f, true, false}, {2.0f, false, true},
+    };
+    for (int limit : {3, 2}) {
+        manager->SetBehaviorMaxIteration(limit);
+        for (const auto &test : cases) {
+            script.Reset();
+            if (manager->Execute(test.delta) != CK_OK)
+                return false;
+            const bool exhausted = limit == 2 && test.done;
+            const int status = script.Execute(test.delta);
+            if (status != (exhausted ? CKBR_INFINITELOOP : CKBR_OK) ||
+                static_cast<bool>(script.IsOutputActive(0)) != (test.done && !exhausted) ||
+                static_cast<bool>(script.IsOutputActive(1)) != test.finished)
+                return false;
+        }
+    }
+    std::puts("CK2 Timer window: 1 ms takes four dequeues, 0 and 2 ms stay within three");
+    return true;
+}
+
+bool run_timer_resume(CKBehavior &script)
+{
+    CKBehaviorManager *manager = script.GetCKContext()->GetBehaviorManager();
+    constexpr struct { float delta; bool done; } frames[] = {
+        {0.0f, true}, {1.0f, false}, {0.0f, false}, {2.0f, true}, {0.0f, true},
+    };
+    for (const auto &frame : frames) {
+        script.Reset();
+        if (manager->Execute(frame.delta) != CK_OK || script.Execute(frame.delta) != CKBR_OK ||
+            static_cast<bool>(script.IsOutputActive(0)) != frame.done)
+            return false;
+    }
+    std::puts("CK2 Timer Loop In reads the saved or previously accumulated elapsed time after reset");
+    return true;
+}
+
+bool run_legacy_timer_budget(CKBehavior &script)
+{
+    CKBehaviorManager *manager = script.GetCKContext()->GetBehaviorManager();
+    CKBehavior *clock = find_direct_sub(&script, "Clock");
+    if (!clock)
+        return false;
+    manager->SetBehaviorMaxIteration(5);
+    script.Reset();
+    if (manager->Execute(0.5f) != CK_OK || script.Execute(0.5f) != CKBR_OK || !script.IsOutputActive(0))
+        return false;
+
+    CKParameterIn *input = clock->GetInputParameter(0);
+    CKParameter *source = input->GetRealSource();
+    if (!source)
+        return false;
+    input->SetGUID(CKPGUID_INT, TRUE);
+    clock->GetOutputParameter(0)->SetGUID(CKPGUID_INT);
+    clock->GetOutputParameter(1)->SetGUID(CKPGUID_INT);
+    const int32_t duration = 1;
+    if (source->SetValue(&duration, sizeof(duration)) != CK_OK)
+        return false;
+    clock->SetVersion(0x00010004);
+    clock->CallCallbackFunction(CKM_BEHAVIORLOAD);
+    for (int limit : {5, 6}) {
+        manager->SetBehaviorMaxIteration(limit);
+        script.Reset();
+        if (manager->Execute(0.5f) != CK_OK)
+            return false;
+        const int status = script.Execute(0.5f);
+        int32_t elapsed = -1;
+        if (status != (limit == 5 ? CKBR_INFINITELOOP : CKBR_OK) || script.IsOutputActive(0) ||
+            clock->GetOutputParameter(0)->GetValue(&elapsed, FALSE) != CK_OK || elapsed != 0)
+            return false;
+    }
+    std::puts("CK2 legacy Timer truncates both half-millisecond steps and takes seven dequeues instead of six");
+    return true;
+}
+
+bool check_direct_budget()
+{
+    static constexpr char chain[] = R"nmf(script Outer on none {
+    in Start;
+    graph Inner {
+        in Start;
+        node First: Nop; node Second: Nop; node Third: Nop;
+        link Start -> First.in[0]; link First.out[0] -> Second.in[0]; link Second.out[0] -> Third.in[0];
+    }
+    link Start -> Inner.in[0];
+}
+)nmf";
+    static constexpr char reception[] = R"nmf(script Reception on none {
+    in Start; in Stop; out Heard;
+    lifecycle(start: Start, stop: Stop);
+    on hear(message("Budget preflight probe")) { emit Heard; }
+}
+)nmf";
+    static constexpr char for_loop[] = R"nmf(script LoopBudget on none {
+    in Run; out Step;
+    on run(Run) { for i in 0..4 { emit Step; } }
+}
+)nmf";
+    CKContext *ctx = nullptr;
+    if (CKCreateContext(&ctx, nullptr, 0, 0) != CK_OK || !ctx)
+        return false;
+    bool ok = build_at_budget(*ctx, nmf_test_node_priority_source, 100, nullptr, nullptr, 0,
+                              run_node_priority) &&
+              build_at_budget(*ctx, chain, 2, nullptr, nullptr, 0) &&
+              build_at_budget(*ctx, chain, 1, "graph 'Inner'", "3 dequeues", 3) &&
+              build_at_budget(*ctx, chain, -1, "graph 'Outer'", "budget -1 permits 0", 1) &&
+              build_at_budget(*ctx, reception, 0, "native graph 'Reception'", "budget 0 permits 1", 1) &&
+              build_at_budget(*ctx, for_loop, 3, "native graph 'LoopBudget'", "budget 3 permits 4", 1) &&
+              build_at_budget(*ctx, for_loop, 100, nullptr, nullptr, 0);
+
+    char source[768];
+    for (bool child_input : {false, true}) {
+        const int cost = child_input ? 5 : 3;
+        ok = ok && nmf_test_reentered_delay_source(source, sizeof(source), child_input) &&
+             build_at_budget(*ctx, source, cost - 1, nullptr, nullptr, 0) &&
+             build_at_budget(*ctx, source, cost - 2, "graph 'RecalledDelay'", "requires at least", 1);
+        if (ok) {
+            char *delay = std::strstr(source, child_input ? "initial_delay: 2" : "initial_delay: 3");
+            if (delay)
+                --delay[sizeof("initial_delay: ") - 1];
+            ok = delay && build_at_budget(*ctx, source, 4, "graph 'RecalledDelay'", "6 dequeues", 1);
+        }
+    }
+    ok = ok && nmf_test_legacy_counter_source(source, sizeof(source), &nmf_test_legacy_counters[0]) &&
+         build_at_budget(*ctx, source, 5, nullptr, nullptr, 0) &&
+         build_at_budget(*ctx, source, 4, "graph 'OldCounter'", "6 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_fixed_pulse_budget_source, 6, nullptr, nullptr, 0, run_fixed_pulse_budget) &&
+         build_at_budget(*ctx, nmf_test_fixed_pulse_budget_source, 5, "graph 'FixedPulseBudget'", "7 dequeues", 1);
+    for (bool one_at_time : {false, true}) {
+        ok = ok && nmf_test_held_budget_source(source, sizeof(source), one_at_time) &&
+             build_at_budget(*ctx, source, 4, nullptr, nullptr, 0, run_held_budget) &&
+             build_at_budget(*ctx, source, 3, "graph 'HeldBudget'", "5 dequeues", 1);
+    }
+    ok = ok && build_at_budget(*ctx, nmf_test_timed_budget_source, 4, nullptr, nullptr, 0, run_timed_budget) &&
+         build_at_budget(*ctx, nmf_test_timed_budget_source, 3, "graph 'TimedBudget'", "5 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_shared_waits_source, 3, nullptr, nullptr, 0, run_shared_waits) &&
+         build_at_budget(*ctx, nmf_test_shared_waits_source, 2, "graph 'SharedWaits'", "4 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_shared_feedback_source, 2, nullptr, nullptr, 0, run_shared_feedback) &&
+         build_at_budget(*ctx, nmf_test_shared_feedback_source, 1, "graph 'SharedFrameFeedback'", "3 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_message_feedback_source, 2, "graph 'MessageFeedback'", "4 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_message_feedback_source, 3, nullptr, nullptr, 0, run_message_feedback) &&
+         check_message_recipients(*ctx) &&
+         build_at_budget(*ctx, nmf_test_timer_budget_source, 3, nullptr, nullptr, 0, run_timer_budget) &&
+         build_at_budget(*ctx, nmf_test_timer_budget_source, 2, "graph 'TimerBudget'", "4 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_timer_resume_source, 3, nullptr, nullptr, 0, run_timer_resume) &&
+         build_at_budget(*ctx, nmf_test_timer_resume_source, 2, "graph 'TimerResume'", "4 dequeues", 1) &&
+         build_at_budget(*ctx, nmf_test_legacy_timer_budget_source, 6, nullptr, nullptr, 0, run_legacy_timer_budget);
+    CKCloseContext(ctx);
+    if (ok)
+        std::puts("CK2 direct budget: nested paths, delayed reentry, Counter, Keep Active, Delayer, and reception checked before emission");
+    return ok;
+}
+
+bool check_switch_fallback()
+{
+    static constexpr char input[] = R"nmf(
+script SwitchFallback on none {
+    in Start;
+    out Done;
+    node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
+    link Start -> Gate.in[0];
+    link Gate.out["True"] -> Done;
+    link Gate.out["False"] -> Gate.in[0];
+}
+)nmf";
+    CKContext *ctx = nullptr;
+    if (CKCreateContext(&ctx, nullptr, 0, 0) != CK_OK || !ctx)
+        return false;
+    bool ok = false;
+    {
+        nmf_ck2_builder_t tx(*ctx);
+        nmf_catalog_t cat = tx.catalog();
+        nmf_objects_t objs = tx.objects();
+        nmf_builder_t builder = tx.builder();
+        nmf_host_t host{sizeof(host), &cat, &objs, &builder};
+        nmf_source_t src{"switch-fallback.nmf", input, sizeof(input) - 1};
+        nmf_diagnostic_t diagnostic{};
+        nmf_script_t built{};
+        if (nmf_build_script(&src, 1, nmf_test_libraries(), &host, nullptr, &built, &diagnostic) == NMF_OK) {
+            tx.commit();
+            CKBehavior *script = CKBehavior::Cast(ctx->GetObject(static_cast<CK_ID>(built.graph)));
+            if (script) {
+                script->ActivateInput(0, TRUE);
+                script->Execute(0.0f);
+                ok = script->IsOutputActive(0) != FALSE;
+            }
+        } else if (diagnostic.detail) {
+            std::fprintf(stderr, "%s\n", diagnostic.detail);
+        }
+        nmf_diagnostic_release(&diagnostic);
+    }
+    CKCloseContext(ctx);
+    if (ok)
+        std::puts("Binary Switch on CK2: disconnected condition selects True");
+    else
+        std::fprintf(stderr, "Binary Switch fallback on CK2 failed\n");
+    return ok;
 }
 
 } // namespace
@@ -952,6 +1651,11 @@ int main(int argc, char **argv)
         std::free(required_text);
         return EXIT_FAILURE;
     }
+    const bool wire_ok = !seed.empty() || check_wire_short_circuit();
+    const bool switch_ok = !seed.empty() || check_switch_fallback();
+    const bool counter_ok = !seed.empty() || check_legacy_counter();
+    const bool delayed_ok = !seed.empty() || check_reentered_delay();
+    const bool budget_ok = !seed.empty() || check_direct_budget();
 
     std::vector<Entry> stock_entries;
     std::vector<Entry> frame_entries;
@@ -1036,5 +1740,6 @@ int main(int argc, char **argv)
     CKShutdown();
     std::free(list_text);
     std::free(required_text);
-    return (total_failed || missing) ? EXIT_FAILURE : EXIT_SUCCESS;
+    return (total_failed || missing || !wire_ok || !switch_ok || !counter_ok || !delayed_ok || !budget_ok)
+               ? EXIT_FAILURE : EXIT_SUCCESS;
 }

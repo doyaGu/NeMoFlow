@@ -28,6 +28,10 @@ struct nmf_ck2_builder_state {
     struct target_undo {
         CK_ID behavior_id;
     };
+    struct exposure_undo {
+        CK_ID graph_id;
+        CK_ID parameter_id;
+    };
 
     CKContext *context = nullptr;
     bool committed = false;
@@ -38,6 +42,7 @@ struct nmf_ck2_builder_state {
     std::vector<dest_undo> dest_undos;
     std::vector<unlink_undo> unlink_undos;
     std::vector<target_undo> target_undos;
+    std::vector<exposure_undo> exposure_undos;
 
     bool is_created(CK_ID id) const { return created_set.find(id) != created_set.end(); }
 
@@ -74,6 +79,7 @@ struct nmf_ck2_builder_state {
         dest_undos.clear();
         unlink_undos.clear();
         target_undos.clear();
+        exposure_undos.clear();
     }
 };
 
@@ -84,6 +90,15 @@ using nmf_ck2::ck_guid;
 nmf_ck2_builder_state &state_of(void *user)
 {
     return *static_cast<nmf_ck2_builder_state *>(user);
+}
+
+int iteration_budget(void *user, int32_t *out)
+{
+    CKBehaviorManager *manager = state_of(user).context->GetBehaviorManager();
+    if (!manager)
+        return CKERR_INVALIDPARAMETER;
+    *out = manager->GetBehaviorMaxIteration();
+    return CK_OK;
 }
 
 bool exclude_created(void *user, CK_ID id)
@@ -541,8 +556,8 @@ bool valid_link_endpoints(CKBehavior *graph, CKBehaviorIO *from, CKBehaviorIO *t
     return from_ok && to_ok;
 }
 
-int build_link(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t to,
-               nmf_object_t *out)
+int build_delayed_link(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t to,
+                       int16_t current, int16_t initial, nmf_object_t *out)
 {
     auto &st = state_of(user);
     if (!out || !from || !to || from > UINT32_MAX || to > UINT32_MAX || st.committed)
@@ -561,8 +576,8 @@ int build_link(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t t
     if (!lnk)
         return CKERR_OUTOFMEMORY;
 
-    lnk->SetActivationDelay(0);
-    lnk->SetInitialActivationDelay(0);
+    lnk->SetActivationDelay(current);
+    lnk->SetInitialActivationDelay(initial);
     CKERROR err = lnk->SetInBehaviorIO(in_io);
     if (err == CK_OK)
         err = lnk->SetOutBehaviorIO(out_io);
@@ -576,6 +591,12 @@ int build_link(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t t
     st.track_created(lnk->GetID());
     *out = lnk->GetID();
     return CK_OK;
+}
+
+int build_link(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t to,
+               nmf_object_t *out)
+{
+    return build_delayed_link(user, graph, from, to, 0, 0, out);
 }
 
 int build_unlink(void *user, nmf_object_t graph, nmf_object_t link_id)
@@ -598,6 +619,35 @@ int build_unlink(void *user, nmf_object_t graph, nmf_object_t link_id)
     } else {
         st.unlink_undos.push_back({parent_beh->GetID(), id});
     }
+    return CK_OK;
+}
+
+int build_expose_parameter(void *user, nmf_object_t graph, nmf_object_t parameter)
+{
+    auto &st = state_of(user);
+    if (!parameter || parameter > UINT32_MAX || st.committed)
+        return CKERR_INVALIDPARAMETER;
+    CKBehavior *parent = graph_behavior(*st.context, graph);
+    CKObject *object = st.context->GetObject(static_cast<CK_ID>(parameter));
+    if (!parent || !object)
+        return CKERR_INVALIDOBJECT;
+
+    if (auto *pin = CKParameterIn::Cast(object)) {
+        if (parent->GetInputParameterPosition(pin) >= 0)
+            return CKERR_ALREADYPRESENT;
+        CKObject *owner = pin->GetOwner();
+        parent->AddInputParameter(pin);
+        pin->SetOwner(owner);
+    } else if (auto *pout = CKParameterOut::Cast(object)) {
+        if (parent->GetOutputParameterPosition(pout) >= 0)
+            return CKERR_ALREADYPRESENT;
+        CKObject *owner = pout->GetOwner();
+        parent->AddOutputParameter(pout);
+        pout->SetOwner(owner);
+    } else {
+        return CKERR_INVALIDPARAMETERTYPE;
+    }
+    st.exposure_undos.push_back({parent->GetID(), object->GetID()});
     return CK_OK;
 }
 
@@ -792,6 +842,9 @@ nmf_builder_t nmf_ck2_builder_t::builder()
     table.object = build_object;
     table.message = build_message;
     table.operation = build_operation;
+    table.link_delayed = build_delayed_link;
+    table.expose_parameter = build_expose_parameter;
+    table.iteration_budget = iteration_budget;
     return table;
 }
 
@@ -856,6 +909,22 @@ void nmf_ck2_builder_t::rollback()
         CKBehavior *beh = any_behavior(ctx, it->behavior_id);
         if (beh && beh->IsUsingTarget())
             beh->UseTarget(FALSE);
+    }
+
+    for (auto it = state_->exposure_undos.rbegin(); it != state_->exposure_undos.rend(); ++it) {
+        CKBehavior *graph = graph_behavior(ctx, it->graph_id);
+        CKObject *object = ctx.GetObject(it->parameter_id);
+        if (!graph || !object)
+            continue;
+        if (auto *pin = CKParameterIn::Cast(object)) {
+            const int index = graph->GetInputParameterPosition(pin);
+            if (index >= 0)
+                graph->RemoveInputParameter(index);
+        } else if (auto *pout = CKParameterOut::Cast(object)) {
+            const int index = graph->GetOutputParameterPosition(pout);
+            if (index >= 0)
+                graph->RemoveOutputParameter(index);
+        }
     }
 
     if (!state_->created.empty()) {

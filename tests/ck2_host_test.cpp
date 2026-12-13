@@ -510,6 +510,8 @@ void check_direct_builder_and_stores(CKContext &ctx)
     // Commit, then verify mutation + rollback against the committed objects.
     tx.commit();
     const int committed_objects = live_object_count(ctx);
+    const int committed_pins = script->GetInputParameterCount();
+    const int committed_pouts = script->GetOutputParameterCount();
     require(committed_objects > baseline_objects, "committed objects remain alive");
 
     nmf_object_t leaked_node = 0, leaked_dest = 0;
@@ -530,6 +532,11 @@ void check_direct_builder_and_stores(CKContext &ctx)
                 "re-point pre-existing pin");
         require(b2.unlink(b2.user, script_id, l2) == CK_OK,
                 "unlink pre-existing link");
+        require(b2.expose_parameter(b2.user, script_id, p_pin) == CK_OK &&
+                    b2.expose_parameter(b2.user, script_id, p_pout) == CK_OK &&
+                    script->GetInputParameter(committed_pins) == probe->GetInputParameter(0) &&
+                    script->GetOutputParameter(committed_pouts) == p_pout_obj,
+                "expose pre-existing parameters");
         require(script->GetSubBehaviorLinkCount() == 2 && p_pout_obj->GetDestinationCount() == 3,
                 "pre-existing mutations visible before rollback");
         // Destroy tx2 without commit() -> automatic RAII rollback.
@@ -543,6 +550,10 @@ void check_direct_builder_and_stores(CKContext &ctx)
                 CKParameterIn::Cast(ctx.GetObject(static_cast<CK_ID>(s_pin)))->GetDirectSource()->GetID() ==
                     p_loc0,
             "RAII rollback restores pre-existing links, destinations, and sources");
+    require(script->GetInputParameterCount() == committed_pins &&
+                script->GetOutputParameterCount() == committed_pouts &&
+                probe->GetInputParameter(0)->GetOwner() == probe && p_pout_obj->GetOwner() == probe,
+            "RAII rollback removes exposures and preserves the original owners");
 
     // Clean up committed script objects.
     ctx.DestroyObject(static_cast<CK_ID>(script_id), CK_DESTROY_NONOTIFY);
@@ -561,11 +572,22 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
         "script Pipe on none {\n"
         "    in Start;\n"
         "    out Done;\n"
+        "    in Sample;\n"
+        "    out Late;\n"
+        "    pin Recipient: Group;\n"
         "    node a: L.Nop;\n"
         "    node b: L.Nop;\n"
+        "    node targeted: prototype<guid\"e13248d1-76913219\">;\n"
+        "    pulse Hop;\n"
+        "    pulse Unused;\n"
+        "    expose targeted.pin[0] as pin AmountAlias;\n"
+        "    expose targeted.pout[0] as pout TotalAlias;\n"
         "    link Start -> a.in[0];\n"
-        "    link a.out[0] -> b.in[0];\n"
+        "    link a.out[0] -> Hop;\n"
+        "    link Hop -> b.in[0];\n"
         "    link b.out[0] -> Done;\n"
+        "    link Recipient -> targeted.target[0];\n"
+        "    link queued = Sample -> Late { current_delay: 2, initial_delay: 7 };\n"
         "}\n";
     nmf_source_t src{"pipe.nmf", valid_src.data(), valid_src.size()};
 
@@ -584,12 +606,29 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
     }
     tx.commit();
     auto *pipe = CKBehavior::Cast(ctx.GetObject(static_cast<CK_ID>(out.graph)));
-    require(pipe && text(pipe->GetName(), "Pipe") && pipe->GetSubBehaviorCount() == 2 &&
-                pipe->GetSubBehaviorLinkCount() == 3,
+    require(pipe && text(pipe->GetName(), "Pipe") && pipe->GetSubBehaviorCount() == 4 &&
+                pipe->GetSubBehaviorLinkCount() == 5,
             "nmf_build_script constructed Pipe graph");
+    auto *hop = pipe->GetSubBehavior(3);
+    require(hop && text(hop->GetName(), "Hop"), "only the linked pulse creates a relay");
+    auto *queued = pipe->GetSubBehaviorLink(4);
+    require(queued && queued->GetActivationDelay() == 2 && queued->GetInitialActivationDelay() == 7,
+            "nmf_build_script created the delayed link with distinct current and initial delays");
+    auto *targeted = pipe->GetSubBehavior(2);
+    auto *target = targeted ? targeted->GetTargetParameter() : nullptr;
+    require(targeted && targeted->GetPrototypeGuid() == TargetBlockGuid && target && target->GetGUID() == CKPGUID_GROUP &&
+                target->GetSharedSource() == pipe->GetInputParameter(0),
+            "nmf_build_script bound the exact prototype GUID and connected its target");
+    auto *amount = pipe->GetInputParameter(1);
+    auto *total = pipe->GetOutputParameter(0);
+    require(amount && amount == targeted->GetInputParameter(0) &&
+                amount->GetOwner() == targeted && text(amount->GetName(), "Amount") &&
+                total && total == targeted->GetOutputParameter(0) &&
+                total->GetOwner() == targeted && text(total->GetName(), "Total"),
+            "exposed parameters retain their native identity, owner and name");
     pipe->ActivateInput(0, TRUE);
     pipe->Execute(16.0f);
-    require(pipe->IsOutputActive(0) != FALSE, "built Pipe executes in CK2 and activates Done");
+    require(pipe->IsOutputActive(0) != FALSE, "the internal pulse relays activation to Done");
 
     // 2. Mid-build failure (dangling object(file_id: 999999)) must leave zero leaked objects after rollback.
     const int before_fail = live_object_count(ctx);

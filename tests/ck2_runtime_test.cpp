@@ -152,16 +152,6 @@ struct Trajectory {
     std::vector<std::array<int32_t, 3>> final_regs;
 };
 
-struct WallClockState {
-    uint64_t now_ns = 0;
-};
-
-bool synthetic_wall_clock(void *user, uint64_t *out_ns)
-{
-    *out_ns = static_cast<WallClockState *>(user)->now_ns;
-    return true;
-}
-
 bool run_mode_ck2(CKContext &ctx, const char *stem, const nmf_test_scenario_t &scenario,
                   const char *wrapped_source, bool registered, nmf_ck2_runtime_t *ck2_rt,
                   Trajectory &out_traj, std::string &err)
@@ -255,15 +245,16 @@ bool run_mode_ck2(CKContext &ctx, const char *stem, const nmf_test_scenario_t &s
 
     nmf_world_t *world = nullptr;
     nmf_interpreter_t *in = nullptr;
-    WallClockState wall{};
+    nmf_test_wall_clock_t wall{};
+    wall.available = true;
     if (ck2_rt)
-        ck2_rt->set_wall_clock(synthetic_wall_clock, &wall);
+        ck2_rt->set_wall_clock(nmf_test_wall_read, &wall);
 
     if (ok) {
         if (nmf_world_create(b, &world) != NMF_OK || nmf_interpreter_create(b, world, &in) != NMF_OK)
             ok = false;
         else
-            nmf_world_wall_clock(world, true, 0);
+            nmf_world_wall_clock(world, wall.available, wall.ns);
     }
 
     if (ok) {
@@ -291,9 +282,8 @@ bool run_mode_ck2(CKContext &ctx, const char *stem, const nmf_test_scenario_t &s
             if (!n)
                 continue;
             if (std::strcmp(w[0], "wall") == 0 && n == 2) {
-                const uint64_t ns = std::strtoull(w[1], nullptr, 10);
-                wall.now_ns = ns;
-                nmf_world_wall_clock(world, true, ns);
+                nmf_test_wall_set(&wall, w[1]);
+                nmf_world_wall_clock(world, wall.available, wall.ns);
                 continue;
             }
             if (std::strcmp(w[0], "send") == 0 && (n == 2 || (n == 4 && std::strcmp(w[2], "to") == 0))) {
@@ -305,8 +295,11 @@ bool run_mode_ck2(CKContext &ctx, const char *stem, const nmf_test_scenario_t &s
                 }
                 continue;
             }
-            if (nmf_test_is_pin_input(b, w, n)) {
-                if (nmf_world_parameter(world, w[1], std::strtod(w[2], nullptr)) != NMF_OK) {
+            nmf_test_input_t input{};
+            if (nmf_test_pin_input(b, w, n, &input)) {
+                CKParameterLocal *slot = find_local_recursive(harness, input.local);
+                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK || !slot ||
+                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK) {
                     err = std::string(stem) + " (" + tag + "): pin input failed";
                     ok = false;
                 }
@@ -533,8 +526,7 @@ bool run_list_ck2(CKContext &ctx, const char *list_path, const char *seed, uint3
             std::free(open_err);
             continue;
         }
-        const char *missing = nmf_test_surroundings(&scenario);
-        /* Allow `wall` scenarios too on CK2 thanks to injectable wall clock! */
+        const char *missing = nmf_test_surroundings(&scenario, false);
         if (missing && std::strcmp(missing, "wall") != 0) {
             nmf_test_scenario_close(&scenario);
             continue;
