@@ -48,7 +48,7 @@ static bool declare(made_t *m, const char *source)
         m->status = NMF_INVALID_ARGUMENT;
         return false;
     }
-    m->status = nmf_structure_declare_script(&m->s, m->set.tree->roots[0], &m->d);
+    m->status = nmf_structure_declare_script(&m->s, m->set.tree->roots[0], NULL, &m->d);
     return m->status == NMF_OK;
 }
 static void made_close(made_t *m)
@@ -83,7 +83,7 @@ static bool refused_unchecked(const char *source, const char *reason)
     nmf_ast_t *tree = NULL;
     nmf_ast_parse(source, strlen(source), &tree, &m.d);
     bool ok = tree &&
-              nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_INVALID_SOURCE &&
+              nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_INVALID_SOURCE &&
               strstr(detail(&m.d), reason);
     if (!ok)
         fprintf(stderr, "  %s\n  %s\n", source, detail(&m.d));
@@ -359,28 +359,29 @@ static void test_refusals(void)
                   "targetable catalog signature"));
     CHECK(refused("script S on none { local a: Unknown = 0; }",
                   "unknown exact parameter type name"));
-    CHECK(refused("script S on none { local a: int = true; }", "int32"));
-    CHECK(refused("script S on none { target t: \"Behavioral Object\"; }",
-                  "a graph's target is not built yet"));
-    CHECK(refused("script S on none { in a; out b; link b -> a; }",
+    CHECK(refused_unchecked("script S on none { local a: int = true; }", "int32"));
+    CHECK(refused_unchecked("script S on none { target t: int; }", "requires an object reference type"));
+    CHECK(refused_unchecked("script S on none { target t: \"Behavioral Object\";"
+                  " target u: \"Behavioral Object\"; }", "only one target"));
+    CHECK(refused_unchecked("script S on none { in a; out b; link b -> a; }",
                   "unbound/ambiguous data endpoint"));
-    CHECK(refused("script S on none { local a: int = 0; pin c: bool; link a -> c; }",
+    CHECK(refused_unchecked("script S on none { local a: int = 0; pin c: bool; link a -> c; }",
                   "identical type GUIDs"));
-    CHECK(refused("script S on none { local a: int = 0; pin b: int = 1;"
-                  " link a -> b; }",
+    CHECK(refused_unchecked("script S on none { local a: int = 0; pin b: int = 1;"
+                  " link a -> b; link a -> b; }",
                   "multiple producers"));
-    CHECK(refused("script S on none { pin a: int; pin b: int;"
+    CHECK(refused_unchecked("script S on none { pin a: int; pin b: int;"
                   " link a -> b; link b -> a; }",
                   "cyclic parameter reference"));
-    CHECK(refused("script S on none { local a: int = 0; local b: int = 0;"
+    CHECK(refused_unchecked("script S on none { local a: int = 0; local b: int = 0;"
                   " link a -> b; }",
                   "unsupported data source/destination direction"));
-    CHECK(refused("script S on none {"
+    CHECK(refused_unchecked("script S on none {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
                   " link a.out[0] -> b.in[0]; link a.out[0] -> b.in[0]; }",
                   "duplicate role path"));
-    CHECK(refused("script S on none {"
+    CHECK(refused_unchecked("script S on none {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
                   " link a.out[1] -> b.in[0]; }",
@@ -464,6 +465,27 @@ static void test_behaviors(void)
           !strstr(m.host.log.data, " #0 ->") && !strstr(m.host.log.data, "-> #0\n"));
     for (size_t i = 0; i < m.s.count; i++)
         CHECK(!m.s.roles[i].present || m.s.roles[i].id);
+    /* An acknowledgement that can run after an arm cannot certify a
+     * frame boundary. Rechecking must discard the earlier proof. */
+    nmf_role_t *acknowledge = NULL;
+    size_t frame_entries = 0;
+    const char ack_prefix[] = "$flow.visit_ack.";
+    for (size_t i = 0; i < m.s.count; i++) {
+        nmf_role_t *r = &m.s.roles[i];
+        frame_entries += r->frame_entry;
+        if (r->synthesized && r->name && !strncmp(r->name, ack_prefix, sizeof(ack_prefix) - 1))
+            acknowledge = r;
+    }
+    CHECK(frame_entries == 1 && acknowledge);
+    if (acknowledge) {
+        const int priority = acknowledge->priority;
+        acknowledge->priority = 0;
+        CHECK(nmf_structure_check_pulse_cycles(&m.s, &m.d) == NMF_INVALID_SOURCE &&
+              strstr(detail(&m.d), "E_FLOW_ZERO_DELAY"));
+        nmf_diagnostic_release(&m.d);
+        acknowledge->priority = priority;
+        CHECK(nmf_structure_check_pulse_cycles(&m.s, &m.d) == NMF_OK);
+    }
     m.s.protocol = NMF_NATIVE_RTL_LEDGER;
     CHECK(!declare(&m, clock) && m.status == NMF_UNSUPPORTED &&
           !strncmp(detail(&m.d), "E_FLOW_CAPABILITY:", 18));
@@ -568,6 +590,18 @@ static void test_regions(void)
               strstr(detail(&m.d), "role parent was not allocated"));
         nmf_ast_destroy(region);
     }
+    static const char cyclic[] =
+        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "dst:graph=path(\"Target\");ref old:link="
+        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "Activate;out Done;pin First: int;pin Second: int;link First -> Second; "
+        "link Second -> First;link Activate -> Done;}link src.out[0] -> bridge.in[0];link "
+        "bridge.out[0] -> dst.in[0];}";
+    nmf_ast_parse(cyclic, strlen(cyclic), &region, &m.d);
+    CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
+                        NMF_INVALID_SOURCE &&
+          m.d.line == 1 && strstr(detail(&m.d), "cyclic parameter reference"));
+    nmf_ast_destroy(region);
     /* A message is addressed to the one saved object of the name written. */
     static const char listening[] =
         "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
@@ -599,7 +633,7 @@ static void test_regions(void)
     nmf_ast_parse(loose, strlen(loose), &region, &m.d);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
-          strstr(detail(&m.d), "anchored graph unit"));
+          strstr(detail(&m.d), "anchored graph or native node"));
     nmf_ast_destroy(region);
     made_close(&m);
 }
@@ -627,12 +661,12 @@ static void test_scale(void)
     CHECK(tree != NULL);
     if (tree) {
         const size_t roles = 3 + 3 * (size_t)CHAIN + CHAIN + 1;
-        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_OK);
+        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_OK);
         CHECK(m.s.count == roles);
         CHECK(emit(&m, 0, &out) == NMF_OK && out.created == roles &&
               calls(&m.host, "link") == (size_t)CHAIN + 1);
         /* And again: every role is found where it was. */
-        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_OK &&
+        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_OK &&
               m.s.count == roles && nmf_structure_present(&m.s) == roles);
         nmf_ast_destroy(tree);
     }
@@ -660,7 +694,7 @@ static void test_scale(void)
         nmf_ast_parse(source.data, source.size, &tree, &m.d);
     CHECK(tree != NULL);
     if (tree) {
-        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], &m.d) == NMF_OK);
+        CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_OK);
         CHECK(m.s.count == 3 + 8 * (size_t)GRAPHS + GRAPHS + 1);
         CHECK(emit(&m, 0, &out) == NMF_OK && calls(&m.host, "link") == 3 * (size_t)GRAPHS + 1);
         nmf_ast_destroy(tree);
@@ -747,24 +781,9 @@ static void test_native_overrides(void)
         "script S on none { node n: \"Wait Message\" with { pin Message = message(0); "
         "target Receiver: T.\"Behavioral Object\" = none; } }";
     const nmf_source_t target = {"native-values.nmf", with_target, sizeof(with_target) - 1};
-    /* Targets require the target-capable structure profile, not the default
-     * protocol of a plain --new script. */
-    made_t targeted;
-    made_open(&targeted);
-    nmf_sources_t sources = {0};
-    nmf_ast_t *expanded = NULL;
-    CHECK(nmf_sources_load(&target, 1, test_libraries(), &sources, &d) == NMF_OK);
-    if (sources.units[0].tree)
-        CHECK(nmf_build_expand(&catalog, &sources, &expanded, &d) == NMF_OK);
-    if (expanded) {
-        CHECK(nmf_structure_declare_script(&targeted.s, expanded->roots[0], &d) == NMF_OK);
-        nmf_emitted_t emitted = {0};
-        CHECK(emit(&targeted, 0, &emitted) == NMF_OK);
-        CHECK(calls(&targeted.host, "connect") == 2);
-    }
-    made_close(&targeted);
-    nmf_ast_destroy(expanded);
-    nmf_sources_dispose(&sources);
+    CHECK(nmf_build_script(&target, 1, test_libraries(), &whole, NULL, &out, &d) == NMF_OK);
+    CHECK(calls(&host, "connect") == 2);
+    fake_host_release(&host);
 
     static const struct { const char *text, *error; } rejected[] = {
         {"script S on none { node e: Counter with { pin Count = 42; } }",
@@ -790,9 +809,47 @@ static void test_native_overrides(void)
     nmf_diagnostic_release(&d);
 }
 
+static int read_test_budget(void *user, int32_t *out)
+{
+    const fake_host_t *host = user;
+    *out = 0;
+    return host->fail_with;
+}
+
+static void test_script_budget(void)
+{
+    static const char source[] =
+        "script Budget on none {\n"
+        " in Start; node First: Nop; node Second: Nop;\n"
+        " link Start -> First.in[0]; link First.out[0] -> Second.in[0];\n"
+        "}\n";
+    const nmf_source_t input = {"budget.nmf", source, sizeof(source) - 1};
+    fake_host_t host = {0};
+    nmf_builder_t builder = fake_builder(&host);
+    builder.iteration_budget = read_test_budget;
+    nmf_script_t out;
+    nmf_diagnostic_t d = {0};
+
+    CHECK(script(&host, &input, 1, &builder, NULL, &out, &d) == NMF_INVALID_SOURCE);
+    CHECK(!host.calls && !out.graph && !out.objects && !out.host_status);
+    CHECK(d.line == 1 && strstr(detail(&d), "2 dequeues") && strstr(detail(&d), "budget 0 permits 1"));
+
+    host.fail_with = 34;
+    CHECK(script(&host, &input, 1, &builder, NULL, &out, &d) == NMF_HOST_FAILED);
+    CHECK(!host.calls && !out.graph && !out.objects && out.host_status == 34);
+    CHECK(d.line == 1 && strstr(detail(&d), "cannot read the iteration budget"));
+
+    builder.size = offsetof(nmf_builder_t, iteration_budget);
+    CHECK(script(&host, &input, 1, &builder, NULL, &out, &d) == NMF_OK);
+    CHECK(out.graph && out.objects && !out.host_status);
+    fake_host_release(&host);
+    nmf_diagnostic_release(&d);
+}
+
 static void test_script(void)
 {
     test_native_overrides();
+    test_script_budget();
     fake_host_t host = {0};
     nmf_script_t out;
     nmf_diagnostic_t d = {0};
@@ -805,12 +862,35 @@ static void test_script(void)
           !out.timed && !out.host_status);
     fake_host_release(&host);
 
+    const char layout[] = "script S on none { @[layout: {x: 2}] graph Inner {} }";
+    const nmf_source_t positioned = {"main.nmf", layout, sizeof(layout) - 1};
+    CHECK(script(&host, &positioned, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(detail(&d), "writable editor interface") && !host.log.size && !out.graph);
+    nmf_diagnostic_release(&d);
+
     /* A behavior that waits for a message: its type first, then the graph. */
     const nmf_source_t listen[] = {{"main.nmf", receiving, sizeof(receiving) - 1}};
     CHECK(script(&host, listen, 1, NULL, NULL, &out, &d) == NMF_OK);
     CHECK(out.level == NMF_NATIVE_RECEPTION_LEDGER && !out.timed && out.graph);
     CHECK(host.log.data && !strncmp(host.log.data, "message \"Ping\" index 0 added\n", 29));
     CHECK(calls(&host, "message") == 1 && calls(&host, "graph #") >= 1);
+    fake_host_release(&host);
+
+    /* Binding uses the same origin as emission, before any builder call. */
+    static const char targeted[] =
+        "script Listener on none { in Start; in Stop; out Heard;\n"
+        " lifecycle(start: Start, stop: Stop);\n"
+        " on ping(message(\"Ping\", target: object(\"Door\"))) { emit Heard; }\n"
+        "}\n";
+    const nmf_source_t addressed = {"targeted.nmf", targeted, sizeof(targeted) - 1};
+    CHECK(script(&host, &addressed, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(detail(&d), "message target must be one saved") && !host.log.size);
+    host.saved[1] = host.saved[3] = "Door";
+    CHECK(script(&host, &addressed, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(detail(&d), "message target must be one saved") && !host.log.size);
+    host.saved[3] = NULL;
+    CHECK(script(&host, &addressed, 1, NULL, NULL, &out, &d) == NMF_OK &&
+          host.log.data && strstr(host.log.data, " object #1000002\n"));
     fake_host_release(&host);
 
     /* A host that fails to add the message type. */
@@ -838,6 +918,32 @@ static void test_script(void)
     older.size = offsetof(nmf_builder_t, message);
     CHECK(script(&host, listen, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "cannot add message types") && !host.log.size);
+    fake_host_release(&host);
+
+    static const char delayed[] =
+        "script S on none { in Start; out Done;"
+        " link queued = Start -> Done { current_delay: 0, initial_delay: 2 }; }";
+    static const char delayed_with_message[] =
+        "script S on none { in Start; in Stop; in Kick; out Done; out Heard;"
+        " lifecycle(start: Start, stop: Stop);"
+        " on heard(message(\"Ping\")) { emit Heard; }"
+        " link queued = Kick -> Done { current_delay: 0, initial_delay: 2 }; }";
+    const nmf_source_t delay[] = {{"main.nmf", delayed, sizeof(delayed) - 1},
+                                  {"main.nmf", delayed_with_message,
+                                   sizeof(delayed_with_message) - 1}};
+    older.size = offsetof(nmf_builder_t, link_delayed);
+    for (size_t i = 0; i < sizeof(delay) / sizeof(*delay); i++) {
+        CHECK(script(&host, &delay[i], 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
+              strstr(detail(&d), "cannot build delayed pulse links") && !host.log.size);
+        fake_host_release(&host);
+    }
+
+    static const char exposed[] =
+        "script S on none { graph Child { pin Value: int; } expose Child.pin[0] as pin Input; }";
+    const nmf_source_t exposure = {"main.nmf", exposed, sizeof(exposed) - 1};
+    older.size = offsetof(nmf_builder_t, expose_parameter);
+    CHECK(script(&host, &exposure, 1, &older, NULL, &out, &d) == NMF_UNSUPPORTED &&
+          strstr(detail(&d), "cannot expose parameters") && !host.log.size);
     fake_host_release(&host);
 
     /* Imports are found among the sources. */

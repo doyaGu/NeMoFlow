@@ -434,6 +434,7 @@ if(TARGET nmf_cli)
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DFIXTURE=$<TARGET_FILE:make_nmf_pulse_links>"
+            "-DFIXTURE_IDS=$<TARGET_FILE:find_nmf_fixture_ids>"
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-links"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_links.cmake")
@@ -450,6 +451,8 @@ if(TARGET nmf_cli)
     add_test(NAME nmf_file_pulse_graphs
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DFIXTURE_IDS=$<TARGET_FILE:find_nmf_fixture_ids>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-graphs"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_graphs.cmake")
     add_executable(make_nmf_retained_data retained_data_fixture.c)
@@ -468,9 +471,15 @@ if(TARGET nmf_cli)
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-data-slots"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_data_slots.cmake")
+    add_executable(check_nmf_exposure expose_fixture.c)
+    target_link_libraries(check_nmf_exposure PRIVATE nmo::edit)
+    target_compile_features(check_nmf_exposure PRIVATE c_std_17)
     add_test(NAME nmf_file_data_links
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DEXPOSURE_FIXTURE=$<TARGET_FILE:check_nmf_exposure>"
+            "-DDATA_FIXTURE=$<TARGET_FILE:make_nmf_retained_data>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-data-links"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_data_links.cmake")
     add_executable(make_nmf_target_slots target_slot_fixture.c)

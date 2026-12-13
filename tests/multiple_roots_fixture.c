@@ -546,7 +546,7 @@ int main(int argc, char **argv)
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, argv[2], NULL, NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const bool opaque_ready = topology || native || op || cells || message || activation || execution ||
                               identity || iterator || wait || test_block || sequencer || selector || text_display ||

@@ -1,5 +1,6 @@
 file(MAKE_DIRECTORY "${SCRATCH}")
 unset(ENV{NMO_DATA_DIR})
+include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
 function(run_cli expected diagnostic)
     execute_process(COMMAND "${CLI}" ${ARGN}
@@ -44,7 +45,8 @@ function(roundtrip name body)
     file(READ "${exported}" actual)
     file(SHA256 "${base}" base_sha)
     set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${body}\n")
-    if(NOT actual STREQUAL expected)
+    without_editor_rectangles(topology "${actual}")
+    if(NOT topology STREQUAL expected)
         message(FATAL_ERROR "Expected the saved names, slot order, types and values. Got\n${actual}")
     endif()
     run_cli(0 "" check "${exported}" "${base}")

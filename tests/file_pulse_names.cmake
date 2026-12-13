@@ -1,5 +1,6 @@
 file(MAKE_DIRECTORY "${SCRATCH}/lib")
 unset(ENV{NMO_DATA_DIR})
+include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 file(WRITE "${SCRATCH}/lib/names.nmf" [=[
 @[guid: guid"4E4D4601-00000007", version: 1]
 block Relay {
@@ -86,7 +87,8 @@ string(CONCAT expected
     "    link node_${native}.out[0] -> out_${main};\n"
     "    link node_${inline}.out[0] -> out_${main};\n"
     "    link node_${blank}.out[0] -> out_${empty};\n}\n\n")
-if(NOT actual STREQUAL expected)
+without_editor_rectangles(topology "${actual}")
+if(NOT topology STREQUAL expected)
     message(FATAL_ERROR "Expected stable symbols and exact original names. Got\n${actual}")
 endif()
 

@@ -147,6 +147,25 @@ run(0 check bridge.nmf base.nms --managed)
 run(0 compile bridge.nmf base.nms -o plain.nms MATCHES "1 changed, 10 created, 1 deleted")
 same_file(one.nms plain.nms)
 
+set(nop_selector [=[prototype<guid"302561c4-0d282980">]=])
+string(REPLACE "node<Nop>" "node<${nop_selector}>" first_guid "${first}")
+string(REPLACE "relay: Nop" "relay: ${nop_selector}" relay_guid "${relay}")
+overlay(bridge-guid.nmf "${first_guid}${relay_guid}${first_wires}")
+run(0 check bridge-guid.nmf base.nms)
+run(0 compile bridge-guid.nmf base.nms -o bridge-guid.nms)
+same_file(plain.nms bridge-guid.nms)
+managed(0 bridge-guid.nmf base.nms bridge-guid-managed.nms MATCHES "region created")
+ledger(bridge-guid-managed.nms bridge.v1)
+same_file(one.nms bridge-guid-managed.nms)
+managed(0 bridge-guid.nmf bridge-guid-managed.nms bridge-guid-again.nms MATCHES "region reused")
+same_file(bridge-guid-managed.nms bridge-guid-again.nms)
+overlay(ref-guid.nmf [=[ref src: node<prototype<guid"302561c4-0d282980">> = path("Source");]=])
+run(0 check ref-guid.nmf base.nms)
+string(REPLACE "302561c4-0d282980" "15151652-aeefffd5" wrong_guid "${first_guid}")
+overlay(bridge-wrong-guid.nmf "${wrong_guid}${relay_guid}${first_wires}")
+run(2 compile bridge-wrong-guid.nmf base.nms -o bridge-guid.nms MATCHES "prototype/version/port catalog mismatch")
+same_file(plain.nms bridge-guid.nms)
+
 # Roundtrip the origin with the anchor split over two attribute groups.
 run(0 decompile base.nms -o base-exact.nmf)
 file(READ "${SCRATCH}/base-exact.nmf" exact)
@@ -197,13 +216,252 @@ overlay(unanchored-id.nmf "${bridge_ids}")
 run(2 compile unanchored-id.nmf base.nms -o no.nms MATCHES "requires the origin base_sha256")
 set(HEAD "@[base_sha256: \"${origin}\\u0000suffix\"]\n")
 overlay(truncated-digest.nmf "${bridge_ids}")
-run(2 compile truncated-digest.nmf base.nms -o no.nms MATCHES "E_FLOW_PRECONDITION")
-unset(HEAD)
-foreach(path IN ITEMS "path([\"Target\", \"inner\"])" "path({ name: \"Source\", occurrence: 0 })")
-    string(REPLACE "path(\"Source\")" "${path}" unsupported "${first}")
-    overlay(unsupported-path.nmf "${unsupported}${relay}${first_wires}")
-    run(2 compile unsupported-path.nmf base.nms -o no.nms MATCHES "path segments and occurrence are not supported")
+run(2 compile truncated-digest.nmf base.nms -o no.nms MATCHES "E_FLOW_SYNTAX")
+foreach(attr IN ITEMS "base_sha256: 3" "base_sha256: none" "base_sha256: \"xyz\""
+                      "priority: 1" "guid: guid\"12345678-11111111\"")
+    set(HEAD "@[${attr}]\n")
+    overlay(wrong-attr.nmf "${first}${relay}${first_wires}")
+    run(2 check wrong-attr.nmf base.nms --managed MATCHES "E_FLOW_SYNTAX")
+    managed(2 wrong-attr.nmf base.nms rejected.nms --emit-patch rejected.patch.json MATCHES "E_FLOW_SYNTAX")
+    if(EXISTS "${SCRATCH}/rejected.nms" OR EXISTS "${SCRATCH}/rejected.patch.json")
+        message(FATAL_ERROR "Invalid overlay attribute published output")
+    endif()
 endforeach()
+unset(HEAD)
+string(REPLACE "path(\"Source\")" "path([\"Target\", \"inner\"])" nested_source "${first}")
+overlay(nested-endpoint.nmf "${nested_source}${relay}${first_wires}")
+run(2 compile nested-endpoint.nmf base.nms -o no.nms MATCHES "region endpoints must belong to the same saved parent graph")
+
+file(WRITE "${SCRATCH}/paths-source.nmf" [=[
+script Main on none {
+    in Start;
+    node Source: Nop;
+    node Source2: Nop;
+    graph Target2 { in In; out Out; link In -> Out; }
+    graph "Locator/Group" {
+        node FirstWait: Nop;
+        node SecondWait: Identity;
+        graph "Forward/Test" { node Raw: Nop; }
+    }
+    link Start -> Source.in[0];
+    link Start -> Source2.in[0];
+    link Source2.out[0] -> Target2.in[0];
+}
+]=])
+run(0 compile --new paths-source.nmf -o paths-source.nms)
+fixture_ids(paths_ids paths-source.nms Source2)
+string(ASCII 255 129 raw_label)
+execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/paths-source.nms" --rename-behaviors
+    "${SCRATCH}/paths-base.nms" Source2 Source FirstWait Wait SecondWait Wait Raw "${raw_label}"
+    RESULT_VARIABLE paths_status)
+if(NOT paths_status EQUAL 0)
+    message(FATAL_ERROR "Could not save the nested and duplicate-name path fixture")
+endif()
+
+set(path_refs [=[
+    ref firstWait: node<Nop> = path(["Locator/Group", { name: "Wait", occurrence: 0 }]);
+    ref secondWait: node<Identity> = path(["Locator/Group", { name: "Wait", occurrence: 1 }]);
+    ref rawNode: node<Nop> = path(["Locator/Group", "Forward/Test", { raw_name: bytes"ff81" }]);
+]=])
+overlay(paths-assert.nmf "${path_refs}")
+run(0 check paths-assert.nmf paths-base.nms)
+run(0 compile paths-assert.nmf paths-base.nms -o paths-asserted.nms --require-schedule-preserved)
+same_file(paths-base.nms paths-asserted.nms)
+
+string(REPLACE "path(\"Source\")" "path({ name: \"Source\", occurrence: 1 })" paths_edge "${first}")
+string(REPLACE "path(\"Target\")" "path([\"Target2\"])" paths_edge "${paths_edge}")
+overlay(paths-edge.nmf "${paths_edge}${relay}${first_wires}")
+run(0 compile paths-edge.nmf paths-base.nms -o paths-edited.nms)
+file(SHA256 "${SCRATCH}/paths-base.nms" paths_origin)
+set(HEAD "@[base_sha256: \"${paths_origin}\"]\n")
+string(REPLACE "path({ name: \"Source\", occurrence: 1 })" "path(file_id: ${paths_ids})" paths_id_edge "${paths_edge}")
+overlay(paths-by-id.nmf "${paths_id_edge}${relay}${first_wires}")
+unset(HEAD)
+run(0 compile paths-by-id.nmf paths-base.nms -o paths-id-edited.nms)
+same_file(paths-id-edited.nms paths-edited.nms)
+
+string(REPLACE "\"Locator/Group\"" "Locator" managed_path_refs "${path_refs}")
+set(HEAD "const Locator = \"Locator/Group\";\n")
+overlay(paths-managed.nmf "${paths_edge}${relay}${first_wires}${managed_path_refs}")
+unset(HEAD)
+managed(0 paths-managed.nmf paths-base.nms paths-managed.nms --emit-patch paths.patch.json MATCHES "region created")
+run(0 apply-patch paths.patch.json paths-base.nms -o paths-replayed.nms MATCHES "patch replay matched")
+same_file(paths-managed.nms paths-replayed.nms)
+managed(0 paths-managed.nmf paths-managed.nms paths-again.nms MATCHES "region reused")
+same_file(paths-managed.nms paths-again.nms)
+
+string(REPLACE "{ name: \"Wait\", occurrence: 1 }" "\"Wait\"" ambiguous_paths "${path_refs}")
+overlay(paths-ambiguous.nmf "${ambiguous_paths}")
+run(2 check paths-ambiguous.nmf paths-base.nms MATCHES "path segment 2 does not select one saved child")
+string(REPLACE "occurrence: 1" "occurrence: 2" missing_paths "${path_refs}")
+overlay(paths-missing.nmf "${missing_paths}")
+run(2 check paths-missing.nmf paths-base.nms MATCHES "path segment 2 does not select one saved child")
+run(2 compile paths-missing.nmf paths-base.nms -o paths-asserted.nms MATCHES "E_FLOW_BINDING")
+same_file(paths-base.nms paths-asserted.nms)
+string(REPLACE "occurrence: 1" "occurrence: 0" wrong_type "${path_refs}")
+overlay(paths-wrong-type.nmf "${wrong_type}")
+run(2 check paths-wrong-type.nmf paths-base.nms MATCHES "ref type/catalog mismatch")
+string(REPLACE "bytes\"ff81\"" "bytes\"ff0081\"" nul_paths "${path_refs}")
+overlay(paths-nul.nmf "${nul_paths}")
+run(2 check paths-nul.nmf paths-base.nms MATCHES "malformed path selector")
+
+# The layout of a nested graph is saved on the script. The same overlay
+# can also edit a file that has no saved route for the nested graph.
+file(WRITE "${SCRATCH}/nested-source.nmf" [=[
+script Main on none {
+    in Start; out Done;
+    graph Outer {
+        in In; out Out;
+        node Source: Nop;
+        graph Target { in In; out Out; link In -> Out; }
+        link In -> Source.in[0];
+        link Source.out[0] -> Target.in[0];
+        link Target.out[0] -> Out;
+    }
+    graph Unchanged { node Idle: Nop; }
+    link Start -> Outer.in[0];
+    link Outer.out[0] -> Done;
+}
+]=])
+run(0 compile --new nested-source.nmf -o nested-routed.nms)
+string(REPLACE "path(\"Source\")" "path([\"Outer\", \"Source\"])" nested_refs "${first}")
+string(REPLACE "path(\"Target\")" "path([\"Outer\", \"Target\"])" nested_refs "${nested_refs}")
+overlay(nested-bridge.nmf "${nested_refs}${relay}${first_wires}")
+run(0 check nested-bridge.nmf nested-routed.nms MATCHES "2 changed, 10 created, 1 deleted.*Layout: one routed edge split")
+managed(0 nested-bridge.nmf nested-routed.nms nested-routed-edit.nms --emit-patch nested-routed.patch.json)
+run(0 apply-patch nested-routed.patch.json nested-routed.nms -o nested-routed-replayed.nms
+    MATCHES "patch replay matched")
+same_file(nested-routed-edit.nms nested-routed-replayed.nms)
+execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/nested-routed.nms" --without-layout
+    Main "${SCRATCH}/nested-base.nms" RESULT_VARIABLE nested_status)
+if(NOT nested_status EQUAL 0)
+    message(FATAL_ERROR "Could not save the unrouted nested fixture")
+endif()
+run(0 check nested-bridge.nmf nested-base.nms MATCHES "unknown [(]nested_context[)]")
+run(0 compile nested-bridge.nmf nested-base.nms -o nested-plain.nms MATCHES "1 changed, 10 created, 1 deleted")
+run(2 compile nested-bridge.nmf nested-base.nms -o nested-plain.nms --require-schedule-preserved
+    MATCHES "E_SCHEDULE_INTERFERENCE.*nested_context")
+managed(0 nested-bridge.nmf nested-base.nms nested-edit.nms --emit-patch nested.patch.json MATCHES "region created")
+same_file(nested-plain.nms nested-edit.nms)
+ledger(nested-edit.nms regions.v2 bridge=active)
+fixture_ids(nested_ids nested-base.nms Main Outer)
+list(GET nested_ids 0 nested_script)
+list(GET nested_ids 1 nested_owner)
+file(READ "${SCRATCH}/nested-edit.nms.flow-map.json" nested_map)
+string(JSON script_id GET "${nested_map}" regions 0 script_file_id)
+string(JSON owner_id GET "${nested_map}" regions 0 owner_file_id)
+if(NOT script_id EQUAL nested_script OR NOT owner_id EQUAL nested_owner)
+    message(FATAL_ERROR "The nested region must retain separate script and parent identities")
+endif()
+run(0 apply-patch nested.patch.json nested-base.nms -o nested-replayed.nms MATCHES "patch replay matched")
+same_file(nested-edit.nms nested-replayed.nms)
+managed(0 nested-bridge.nmf nested-edit.nms nested-again.nms MATCHES "region reused")
+same_file(nested-edit.nms nested-again.nms)
+overlay(nested-drop.nmf "    delete region \"bridge\";\n")
+managed(0 nested-drop.nmf nested-routed-edit.nms nested-routed-restored.nms)
+same_file(nested-routed.nms nested-routed-restored.nms)
+managed(0 nested-drop.nmf nested-edit.nms nested-restored.nms)
+same_file(nested-base.nms nested-restored.nms)
+ledger(nested-restored.nms regions.v2 bridge=deleted)
+
+string(REPLACE "node relay: Nop { in In; out Out; }"
+               "node relay: Nop { in In; out Out; } @[priority: -7] node hop: Nop;" nested_structure "${relay}")
+string(REPLACE "link relay.out[0] -> Done;"
+               "link relay.out[0] -> hop.in[0]; link hop.out[0] -> Done;" nested_structure "${nested_structure}")
+overlay(nested-structure.nmf "${nested_refs}${nested_structure}${first_wires}")
+managed(0 nested-structure.nmf nested-base.nms nested-structure.nms --emit-patch nested-structure.patch.json
+    MATCHES "region created")
+ledger(nested-structure.nms regions.v3 bridge=active)
+run(0 apply-patch nested-structure.patch.json nested-base.nms -o nested-structure-replayed.nms
+    MATCHES "patch replay matched")
+same_file(nested-structure.nms nested-structure-replayed.nms)
+managed(0 nested-structure.nmf nested-routed.nms nested-routed-structure.nms
+    --emit-patch nested-routed-structure.patch.json MATCHES "region created")
+ledger(nested-routed-structure.nms regions.v3 bridge=active)
+run(0 apply-patch nested-routed-structure.patch.json nested-routed.nms -o nested-routed-structure-replayed.nms
+    MATCHES "patch replay matched")
+same_file(nested-routed-structure.nms nested-routed-structure-replayed.nms)
+fixture_ids(relay_rect nested-routed-structure-replayed.nms --rectangle Main relay)
+fixture_ids(hop_default_rect nested-routed-structure-replayed.nms --rectangle Main hop)
+if(NOT relay_rect STREQUAL "80;40;60;32;60;32" OR
+   NOT hop_default_rect STREQUAL "240;40;60;32;60;32")
+    message(FATAL_ERROR "Expected the new region to be laid out along its pulse links")
+endif()
+
+# Insert a node in the first column of that graph. Existing automatic
+# positions and identities survive the edit, patch replay and a tombstone.
+string(REPLACE "link Activate -> relay.in[0];"
+    "node Before: Nop; link Activate -> Before.in[0]; link Before.out[0] -> relay.in[0];"
+    nested_grow "${nested_structure}")
+overlay(nested-grow.nmf "${nested_refs}${nested_grow}${first_wires}")
+managed(0 nested-grow.nmf nested-routed-structure.nms nested-grow.nms --emit-patch nested-grow.patch.json)
+run(0 apply-patch nested-grow.patch.json nested-routed-structure.nms -o nested-grow-replayed.nms)
+same_file(nested-grow.nms nested-grow-replayed.nms)
+fixture_ids(old_role_ids nested-routed-structure.nms relay hop Unchanged)
+fixture_ids(new_role_ids nested-grow-replayed.nms relay hop Unchanged)
+fixture_ids(relay_after nested-grow-replayed.nms --rectangle Main relay)
+fixture_ids(hop_after nested-grow-replayed.nms --rectangle Main hop)
+fixture_ids(before_after nested-grow-replayed.nms --rectangle Main Before)
+if(NOT old_role_ids STREQUAL new_role_ids OR NOT relay_after STREQUAL relay_rect OR
+   NOT hop_after STREQUAL hop_default_rect OR NOT before_after STREQUAL "80;104;60;32;60;32")
+    message(FATAL_ERROR "Growing the DAG layout must use a free row and preserve the old positions")
+endif()
+managed(0 nested-structure.nmf nested-grow.nms nested-shrink.nms)
+same_file(nested-routed-structure.nms nested-shrink.nms)
+managed(0 nested-grow.nmf nested-shrink.nms nested-regrow.nms)
+same_file(nested-grow.nms nested-regrow.nms)
+file(READ "${SCRATCH}/nested-grow.patch.json" dag_patch)
+string(REPLACE "dag.v1" "unknown-layout" bad_layout_patch "${dag_patch}")
+file(WRITE "${SCRATCH}/nested-grow-bad.patch.json" "${bad_layout_patch}")
+run(2 apply-patch nested-grow-bad.patch.json nested-routed-structure.nms -o nested-grow-replayed.nms
+    MATCHES "malformed, duplicate or unordered region operation")
+same_file(nested-grow.nms nested-grow-replayed.nms)
+
+run(0 decompile nested-routed-structure-replayed.nms --inline-raw -o nested-priority.nmf)
+file(READ "${SCRATCH}/nested-priority.nmf" nested_priority)
+if(NOT nested_priority MATCHES "priority: -7")
+    message(FATAL_ERROR "The replay lost the priority of the added node")
+endif()
+managed(0 nested-drop.nmf nested-routed-structure.nms nested-routed-structure-restored.nms)
+same_file(nested-routed.nms nested-routed-structure-restored.nms)
+
+string(REPLACE "graph bridge {" "@[layout: {x: -18.25, y: 173, expanded_width: 320}] graph bridge {"
+    nested_layout "${nested_structure}")
+string(REPLACE "node hop: Nop;" "@[layout: {x: 16, y: -0.0, width: 72, height: 35}] node hop: Nop;"
+    nested_layout "${nested_layout}")
+overlay(nested-layout.nmf "${nested_refs}${nested_layout}${first_wires}")
+managed(2 nested-layout.nmf nested-base.nms nested-layout-rejected.nms MATCHES "layout needs a file target")
+if(EXISTS "${SCRATCH}/nested-layout-rejected.nms")
+    message(FATAL_ERROR "A layout without a saved route wrote an output")
+endif()
+managed(0 nested-layout.nmf nested-routed.nms nested-layout.nms --emit-patch nested-layout.patch.json
+    MATCHES "region created")
+run(0 apply-patch nested-layout.patch.json nested-routed.nms -o nested-layout-replayed.nms
+    MATCHES "patch replay matched")
+same_file(nested-layout.nms nested-layout-replayed.nms)
+fixture_ids(bridge_rect nested-layout-replayed.nms --rectangle Main bridge)
+fixture_ids(hop_rect nested-layout-replayed.nms --rectangle Main hop)
+fixture_ids(before_rect nested-routed.nms --rectangle Main Unchanged)
+fixture_ids(after_rect nested-layout-replayed.nms --rectangle Main Unchanged)
+if(NOT bridge_rect STREQUAL "-18.25;173;60;40;320;120" OR
+   NOT hop_rect STREQUAL "16;-0;72;35;60;32" OR NOT before_rect STREQUAL after_rect)
+    message(FATAL_ERROR "The replay changed a rectangle outside its declared layout: ${bridge_rect}, ${hop_rect}")
+endif()
+string(REPLACE "x: -18.25" "x: 71.5" moved_layout "${nested_layout}")
+overlay(nested-layout-moved.nmf "${nested_refs}${moved_layout}${first_wires}")
+managed(0 nested-layout-moved.nmf nested-layout.nms nested-layout-moved.nms
+    --emit-patch nested-layout-moved.patch.json)
+run(0 apply-patch nested-layout-moved.patch.json nested-layout.nms -o nested-layout-moved-replayed.nms
+    MATCHES "patch replay matched")
+same_file(nested-layout-moved.nms nested-layout-moved-replayed.nms)
+fixture_ids(ids_before_move nested-layout.nms bridge hop Unchanged)
+fixture_ids(ids_after_move nested-layout-moved.nms bridge hop Unchanged)
+fixture_ids(rect_after_move nested-layout-moved.nms --rectangle Main bridge)
+if(NOT ids_before_move STREQUAL ids_after_move OR NOT rect_after_move STREQUAL "71.5;173;60;40;320;120")
+    message(FATAL_ERROR "Moving a managed rectangle must preserve the saved object identities")
+endif()
+managed(0 nested-drop.nmf nested-layout-moved.nms nested-layout-restored.nms)
+same_file(nested-routed.nms nested-layout-restored.nms)
 
 managed(0 bridge.nmf one.nms again.nms MATCHES "region reused")
 same_file(one.nms again.nms)
@@ -238,6 +496,75 @@ malformed(delayed.nmf "delay: 0, current_delay: 0" "delay: 1, current_delay: 0")
 run(2 compile delayed.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(lingering.nmf "delay: 0, current_delay: 0" "delay: 0, current_delay: 1")
 run(2 compile lingering.nmf base.nms -o no.nms MATCHES "${shape}")
+
+# Both saved delay fields select the precise edge even with shared endpoints.
+# Give that edge a highlighted, bent route to exercise layout inversion.
+file(READ "${SCRATCH}/base.nmf" delayed_origin)
+string(REPLACE "link Source.out[0] -> Target.in[0];" [=[
+    link Timed = Source.out[0] -> Target.in[0] { current_delay: -2, initial_delay: 5 };
+    link Other = Source.out[0] -> Target.in[0] { current_delay: 6, initial_delay: 5 };]=]
+    delayed_origin "${delayed_origin}")
+file(WRITE "${SCRATCH}/delayed-origin.nmf" "${delayed_origin}")
+run(0 compile --new delayed-origin.nmf -o delayed-straight.nms)
+run(0 decompile delayed-straight.nms -o delayed-straight.back.nmf)
+file(READ "${SCRATCH}/delayed-straight.back.nmf" delayed_export)
+string(REGEX MATCH "link edge_([0-9]+) = Source.out\\[0\\] -> Target.in\\[0\\] [{] current_delay: -2, initial_delay: 5" timed "${delayed_export}")
+set(timed_id "${CMAKE_MATCH_1}")
+if(NOT timed)
+    message(FATAL_ERROR "Could not find the delayed origin edge")
+endif()
+execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/delayed-straight.nms"
+    --bend-route Main "${timed_id}" "${SCRATCH}/delayed-origin.nms" RESULT_VARIABLE bend_status)
+if(NOT bend_status EQUAL 0)
+    message(FATAL_ERROR "Could not bend the delayed origin route")
+endif()
+string(REPLACE "delay: 0, current_delay: 0" "delay: 5, current_delay: -2" timed_ref "${first}")
+overlay(delayed-bridge.nmf "${timed_ref}${relay}${first_wires}")
+managed(0 delayed-bridge.nmf delayed-origin.nms delayed-bridge.nms --emit-patch delayed-bridge.patch.json
+    MATCHES "Layout: one routed edge split")
+ledger(delayed-bridge.nms regions.v3 bridge=active)
+file(READ "${SCRATCH}/delayed-bridge.nms.flow-map.json" timed_map)
+string(JSON consumed GET "${timed_map}" regions 0 consumed file_id)
+string(JSON initial GET "${timed_map}" regions 0 consumed initial_delay)
+string(JSON current GET "${timed_map}" regions 0 consumed current_delay)
+if(NOT consumed EQUAL timed_id OR NOT initial EQUAL 5 OR NOT current EQUAL -2)
+    message(FATAL_ERROR "The ledger records the wrong delayed edge or overwrote one of its delays")
+endif()
+run(0 decompile delayed-bridge.nms -o delayed-bridge.back.nmf)
+file(READ "${SCRATCH}/delayed-bridge.back.nmf" delayed_export)
+if(NOT delayed_export MATCHES "link edge_${timed_id} = Source.out\\[0\\] -> bridge.in\\[0\\] [{] current_delay: -2, initial_delay: 5" OR
+   NOT delayed_export MATCHES "link bridge.out\\[0\\] -> Target.in\\[0\\];" OR
+   NOT delayed_export MATCHES "link edge_[0-9]+ = Source.out\\[0\\] -> Target.in\\[0\\] [{] current_delay: 6, initial_delay: 5")
+    message(FATAL_ERROR "The delayed incoming link, immediate outgoing link, or parallel edge changed")
+endif()
+managed(0 delayed-bridge.nmf delayed-bridge.nms delayed-again.nms MATCHES "region reused")
+same_file(delayed-bridge.nms delayed-again.nms)
+run(0 apply-patch delayed-bridge.patch.json delayed-origin.nms -o delayed-replayed.nms MATCHES "patch replay matched")
+same_file(delayed-bridge.nms delayed-replayed.nms)
+same_region_state(delayed-bridge.nms delayed-replayed.nms)
+
+string(REPLACE "current_delay: -2" "current_delay: 3" missing_delay "${timed_ref}")
+overlay(delayed-missing.nmf "${missing_delay}${relay}${first_wires}")
+managed(2 delayed-missing.nmf delayed-origin.nms delayed-bridge.nms MATCHES "no edge matches the endpoints and delays")
+string(REPLACE "current_delay: -2" "current_delay: 32768" invalid_delay "${timed_ref}")
+overlay(delayed-invalid.nmf "${invalid_delay}${relay}${first_wires}")
+managed(2 delayed-invalid.nmf delayed-origin.nms delayed-bridge.nms MATCHES "signed 16-bit integers")
+string(REPLACE "current_delay: -2" "current_delay: 6" other_delay "${timed_ref}")
+overlay(delayed-retarget.nmf "${other_delay}${relay}${first_wires}")
+managed(2 delayed-retarget.nmf delayed-bridge.nms delayed-bridge.nms MATCHES "reserved region birth slot")
+managed(2 delayed-bridge.nmf delayed-origin.nms delayed-bridge.nms --require-schedule-preserved
+    MATCHES "E_SCHEDULE_INTERFERENCE.*unknown")
+same_file(delayed-bridge.nms delayed-replayed.nms)
+same_region_state(delayed-bridge.nms delayed-replayed.nms)
+
+overlay(delayed-drop.nmf [=[delete region "bridge";]=])
+managed(0 delayed-drop.nmf delayed-bridge.nms delayed-restored.nms --emit-patch delayed-drop.patch.json)
+same_file(delayed-origin.nms delayed-restored.nms)
+ledger(delayed-restored.nms regions.v3 bridge=deleted)
+run(0 apply-patch delayed-drop.patch.json delayed-bridge.nms -o delayed-drop-replayed.nms MATCHES "patch replay matched")
+same_file(delayed-restored.nms delayed-drop-replayed.nms)
+same_region_state(delayed-restored.nms delayed-drop-replayed.nms)
+
 malformed(second-input.nmf "bridge.in[0]" "bridge.in[1]")
 run(2 compile second-input.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(other-source.nmf "link src.out[0] -> bridge" "link src.in[0] -> bridge")
@@ -277,6 +604,180 @@ overlay(drop.nmf "    delete region \"bridge2\";\n")
 overlay(stray.nmf "    delete region \"nothing\";\n")
 managed(0 two.nmf base.nms two.nms MATCHES "region created")
 ledger(two.nms regions.v3 bridge=active bridge2=active)
+
+# An early return ends just one handler. It cannot order two co-delivered pulses.
+set(unordered [=[
+    graph Worker {
+        in Start; in Stop; in Scan; in Pick; reg n: int = 0;
+        lifecycle(start: Start, stop: Stop);
+        on scan(Scan) { for i in 0..5 { n += 1; if i == 2 { return; } } }
+        on pick(Pick) { if n == 3 { n = 7; return; } }
+    }
+]=])
+string(REPLACE "node relay:" "${unordered} node relay:" conflict "${relay}")
+overlay(unordered-exits.nmf "${first}${conflict}${first_wires}")
+run(2 check unordered-exits.nmf base.nms --managed MATCHES "E_FLOW_RTL_CONFLICT.*scan and pick access register n")
+
+# A generated pair of Nops takes six roles. 700 pairs fit in one native
+# region but two such regions exceed the shared 8192-role budget.
+set(rows "generate rows for i in 0..700 { node a: Nop; node b: Nop; }")
+string(REPLACE "node relay:" "${rows} node relay:" legacy_bank "${relay}")
+overlay(legacy-bank.nmf "${first}${legacy_bank}${first_wires}")
+run(2 check legacy-bank.nmf base.nms --managed MATCHES "cumulative region role limit exceeded")
+set(bank "graph Counter { in Go; out Done; on count(Go) { emit Done; } } ${rows}")
+string(REPLACE "node relay:" "${bank} node relay:" large_first "${relay}")
+string(REPLACE "node a:" "${bank} node a:" large_second "${second}")
+overlay(large-bank.nmf "${first}${large_first}${first_wires}")
+run(0 check large-bank.nmf base.nms --managed)
+overlay(too-many-roles.nmf "${first}${large_first}${first_wires}${large_second}")
+managed(2 too-many-roles.nmf base.nms over-budget.nms --emit-patch over-budget.patch.json
+    MATCHES "total cumulative role limit exceeded")
+if(EXISTS "${SCRATCH}/over-budget.nms" OR EXISTS "${SCRATCH}/over-budget.patch.json")
+    message(FATAL_ERROR "An over-budget ledger published a graph or patch")
+endif()
+
+string(REPLACE "link Activate -> relay.in[0]; link relay.out[0] -> Done;"
+    "link Activate -> relay.in[0]; link relay.out[0] -> Done;\n        link relay.out[0] -> relay.in[0];"
+    cyclic_relay "${relay}")
+overlay(control-cycle.nmf "${first}${cyclic_relay}${first_wires}${second}")
+run(2 check control-cycle.nmf base.nms --managed MATCHES "E_FLOW_ZERO_DELAY.*relay")
+managed(2 control-cycle.nmf base.nms control-cycle.nms MATCHES "E_FLOW_ZERO_DELAY.*relay")
+if(EXISTS "${SCRATCH}/control-cycle.nms" OR EXISTS "${SCRATCH}/control-cycle.nms.flow-map.json")
+    message(FATAL_ERROR "A rejected control cycle published a managed artifact")
+endif()
+set(timed [=[
+    graph bridge {
+        in Activate; out Done;
+        node DelayStep: Delayer with { pin "Time to Wait" = 2ms; }
+        link Activate -> DelayStep.in[0];
+        link DelayStep.out[0] -> Done;
+    }
+]=])
+overlay(delayer.nmf "${first}${timed}${first_wires}${second}")
+run(0 check delayer.nmf base.nms --managed)
+string(REPLACE "link DelayStep.out[0] -> Done;"
+    "link DelayStep.out[0] -> Done; link DelayStep.out[0] -> DelayStep.in[0];" feedback "${timed}")
+overlay(delayer-cycle.nmf "${first}${feedback}${first_wires}${second}")
+managed(2 delayer-cycle.nmf base.nms delayer-cycle.nms MATCHES "E_FLOW_ZERO_DELAY.*DelayStep")
+if(EXISTS "${SCRATCH}/delayer-cycle.nms" OR EXISTS "${SCRATCH}/delayer-cycle.nms.flow-map.json")
+    message(FATAL_ERROR "A Delayer cycle published a managed artifact")
+endif()
+set(switch [=[
+    graph bridge {
+        in Activate; out Done;
+        node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
+        link Activate -> Gate.in[0];
+        link Gate.out["True"] -> Done;
+        link Gate.out["False"] -> Gate.in[0];
+    }
+]=])
+overlay(switch-disconnected.nmf "${first}${switch}${first_wires}${second}")
+run(0 check switch-disconnected.nmf base.nms --managed)
+string(REPLACE "pin Condition: bool;" "pin Condition: bool = false;" switch_connected "${switch}")
+overlay(switch-feedback.nmf "${first}${switch_connected}${first_wires}${second}")
+managed(2 switch-feedback.nmf base.nms switch-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Gate")
+if(EXISTS "${SCRATCH}/switch-rejected.nms" OR EXISTS "${SCRATCH}/switch-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "Binary Switch feedback published a managed artifact")
+endif()
+set(identity [=[
+    graph bridge {
+        in Activate; out Done;
+        node Copy: Identity with { pin "pIn 0" = 7.25; }
+        link Activate -> Copy.in[0];
+        link Copy.out[0] -> Done;
+    }
+]=])
+overlay(identity.nmf "${first}${identity}${first_wires}${second}")
+run(0 check identity.nmf base.nms --managed)
+string(REPLACE "link Copy.out[0] -> Done;" "link Copy.out[0] -> Done; link Copy.out[0] -> Copy.in[0];"
+    identity_feedback "${identity}")
+overlay(identity-feedback.nmf "${first}${identity_feedback}${first_wires}${second}")
+managed(2 identity-feedback.nmf base.nms identity-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Copy")
+if(EXISTS "${SCRATCH}/identity-rejected.nms" OR EXISTS "${SCRATCH}/identity-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "Identity feedback published a managed artifact")
+endif()
+set(kept [=[
+    graph bridge {
+        in Activate; out Done;
+        node Hold: "Keep Active";
+        link Activate -> Hold.in[0];
+        link Hold.out[0] -> Done;
+    }
+]=])
+overlay(keep-active.nmf "${first}${kept}${first_wires}${second}")
+run(0 check keep-active.nmf base.nms --managed)
+string(REPLACE "link Hold.out[0] -> Done;" "link Hold.out[0] -> Done; link Hold.out[0] -> Hold.in[0];"
+    kept_feedback "${kept}")
+overlay(keep-active-feedback.nmf "${first}${kept_feedback}${first_wires}${second}")
+managed(2 keep-active-feedback.nmf base.nms keep-active-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Hold")
+if(EXISTS "${SCRATCH}/keep-active-rejected.nms" OR EXISTS "${SCRATCH}/keep-active-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "Keep Active feedback published a managed artifact")
+endif()
+
+set(timer [=[
+    graph bridge {
+        in Activate; out Done;
+        node Clock: Timer with { pin Duration = 2ms; }
+        link Activate -> Clock.in[0];
+        link Clock.out[0] -> Done;
+    }
+]=])
+overlay(timer.nmf "${first}${timer}${first_wires}${second}")
+run(0 check timer.nmf base.nms --managed)
+string(REPLACE "link Clock.out[0] -> Done;" "link Clock.out[0] -> Done;
+        link Clock.out[\"Loop Out\"] -> Clock.in[\"Loop In\"];" timer_feedback "${timer}")
+overlay(timer-feedback.nmf "${first}${timer_feedback}${first_wires}${second}")
+managed(2 timer-feedback.nmf base.nms timer-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Clock")
+if(EXISTS "${SCRATCH}/timer-rejected.nms" OR EXISTS "${SCRATCH}/timer-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "Timer feedback published a managed artifact")
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/control_budget_source.cmake")
+relay_budget_body(body 4 Activate Done)
+set(costly "    graph bridge {\n    in Activate; out Done;\n${body}    }\n")
+overlay(relay-budget.nmf "${first}${costly}${first_wires}${second}")
+foreach(budget IN ITEMS 59 60)
+    execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/base.nms"
+        --with-budget ${budget} "${SCRATCH}/budget-${budget}.nms" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not save the Behavior Manager budget ${budget}")
+    endif()
+endforeach()
+managed(0 relay-budget.nmf budget-60.nms budget-fit.nms MATCHES "region created")
+managed(2 relay-budget.nmf budget-59.nms budget-rejected.nms
+    MATCHES "E_FLOW_BUDGET.*bridge.*61 dequeues.*budget 59 permits 60")
+if(EXISTS "${SCRATCH}/budget-rejected.nms" OR EXISTS "${SCRATCH}/budget-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "An over-budget region published a managed artifact")
+endif()
+
+set(counted [=[
+    graph bridge {
+        in Activate; out Done;
+        node Tally: Counter with { pin Count = 2; }
+        node Return: Nop;
+        link Activate -> Tally.in[0];
+        link Tally.out["Loop Out"] -> Tally.in["Loop In"];
+        link Tally.out[0] -> Return.in[0];
+        link Return.out[0] -> Done;
+    }
+]=])
+overlay(counter-budget.nmf "${first}${counted}${first_wires}${second}")
+foreach(budget IN ITEMS 2 3)
+    execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/base.nms"
+        --with-budget ${budget} "${SCRATCH}/counter-base-${budget}.nms" RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "Could not save the Counter fixture with budget ${budget}")
+    endif()
+endforeach()
+managed(0 counter-budget.nmf counter-base-3.nms counter-fit.nms MATCHES "region created")
+managed(0 counter-budget.nmf counter-fit.nms counter-fit-again.nms MATCHES "region reused")
+same_file(counter-fit.nms counter-fit-again.nms)
+managed(2 counter-budget.nmf counter-base-2.nms counter-rejected.nms
+    MATCHES "E_FLOW_BUDGET.*bridge.*4 dequeues.*budget 2 permits 3")
+if(EXISTS "${SCRATCH}/counter-rejected.nms" OR EXISTS "${SCRATCH}/counter-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "An over-budget Counter published a managed artifact")
+endif()
+
 set(HEAD "@[base_sha256: \"${origin}\"]\n")
 file(WRITE "${SCRATCH}/two-ids.nmf" "${HEAD}overlay Edit on script(file_id: ${root_id}) {\n${bridge_ids}${second}}\n")
 unset(HEAD)
@@ -390,6 +891,29 @@ string(REPLACE "saved_value(file_id: ${seed_id} + 0)" "saved_value(${seed_id})" 
 overlay(saved-legacy.nmf "${first}${legacy}${first_wires}")
 managed(2 saved-legacy.nmf storage-base.nms no.nms MATCHES "saved_value")
 
+file(SHA256 "${SCRATCH}/storage-base.nms" storage_sha)
+set(HEAD "@[base_sha256: \"${storage_sha}\"]\n")
+set(saved_refs "    ref seed: parameter<int> = parameter(file_id: ${seed_id} + 0);\n    ref receiver: object<Behavior> = object(file_id: ${storage_src_id});\n")
+string(REPLACE "saved_value(file_id: ${seed_id} + 0)" "seed" aliased "${saved}")
+string(REPLACE "object(file_id: ${storage_src_id})" "receiver" aliased "${aliased}")
+overlay(saved-refs.nmf "${saved_refs}${first}${aliased}${first_wires}")
+managed(0 saved-refs.nmf storage-base.nms saved-refs.nms --emit-patch saved-refs.patch.json)
+same_file(saved-ids.nms saved-refs.nms)
+run(0 apply-patch saved-refs.patch.json storage-base.nms -o saved-refs-replayed.nms MATCHES "patch replay matched")
+same_file(saved-refs.nms saved-refs-replayed.nms)
+same_region_state(saved-refs.nms saved-refs-replayed.nms)
+string(REPLACE "parameter<int>" "parameter<bool>" bad_ref "${saved_refs}")
+overlay(saved-ref-bad-type.nmf "${bad_ref}${first}${aliased}${first_wires}")
+managed(2 saved-ref-bad-type.nmf storage-base.nms no.nms MATCHES "exact type")
+string(REPLACE "object<Behavior>" "object<\"3D Entity\">" bad_ref "${saved_refs}")
+overlay(saved-ref-bad-object.nmf "${bad_ref}${first}${aliased}${first_wires}")
+managed(2 saved-ref-bad-object.nmf storage-base.nms no.nms MATCHES "saved object class mismatch")
+overlay(saved-ref-delete.nmf "${saved_refs}    delete seed;\n")
+managed(2 saved-ref-delete.nmf storage-base.nms no.nms MATCHES "reference is read-only")
+unset(HEAD)
+overlay(saved-ref-unanchored.nmf "${saved_refs}${first}${aliased}${first_wires}")
+managed(2 saved-ref-unanchored.nmf storage-base.nms no.nms MATCHES "requires the origin base_sha256")
+
 # ---- A behavior inside a region --------------------------------------------
 set(HEAD [=[
 block Toggle {
@@ -418,6 +942,396 @@ ledger(toggle.nms regions.v28 bridge=active)
 managed(0 toggle.nmf toggle.nms toggle-again.nms MATCHES "region reused")
 same_file(toggle.nms toggle-again.nms)
 
+# A managed wire owns its literal and operation roles and closes over the
+# expanded region. A connected native pin drops the catalog default.
+set(wire_graph [=[
+    graph bridge {
+        in Activate; out Done;
+        local Gate: bool = true;
+        local Value: int = 17;
+        wire Rest: int = +Value % 3;
+        wire Permit: bool = Gate && Rest == 2;
+        node Select: "Binary Switch";
+        link Activate -> Select.in[0];
+        link Permit -> Select.pin["Condition"];
+        link Select.out[0] -> Done;
+    }
+]=])
+overlay(wire.nmf "${first}${wire_graph}${first_wires}")
+managed(0 wire.nmf base.nms wire.nms --emit-patch wire.patch.json)
+ledger(wire.nms regions.v4 bridge=active)
+if(NOT region_bridge MATCHES "wire Rest: int = [+]Value % 3;" OR
+   NOT region_bridge MATCHES "pin Condition: (bool|Boolean);" OR region_bridge MATCHES "Condition: .*=")
+    message(FATAL_ERROR "The wire ledger did not close its source with the connected pin: ${region_bridge}")
+endif()
+managed(0 wire.nmf wire.nms wire-again.nms MATCHES "region reused")
+same_file(wire.nms wire-again.nms)
+same_region_state(wire.nms wire-again.nms)
+file(REMOVE "${SCRATCH}/wire.nmf")
+run(0 apply-patch wire.patch.json base.nms -o wire-replayed.nms MATCHES "patch replay matched")
+same_file(wire.nms wire-replayed.nms)
+same_region_state(wire.nms wire-replayed.nms)
+
+string(REPLACE "&&" "||" changed_wire "${wire_graph}")
+overlay(wire-changed.nmf "${first}${changed_wire}${first_wires}")
+managed(0 wire-changed.nmf wire.nms wire-changed.nms --emit-patch wire-changed.patch.json)
+ledger(wire-changed.nms regions.v4 bridge=active)
+run(0 apply-patch wire-changed.patch.json wire.nms -o wire-changed-replayed.nms MATCHES "patch replay matched")
+same_file(wire-changed.nms wire-changed-replayed.nms)
+same_region_state(wire-changed.nms wire-changed-replayed.nms)
+
+string(REPLACE "+Value % 3" "+Value % 0" invalid_wire "${wire_graph}")
+overlay(wire-invalid.nmf "${first}${invalid_wire}${first_wires}")
+managed(2 wire-invalid.nmf wire.nms wire-changed.nms MATCHES "wire remainder divisor can be zero")
+same_file(wire-changed.nms wire-changed-replayed.nms)
+same_region_state(wire-changed.nms wire-changed-replayed.nms)
+
+set(HEAD "block Decision { in In; out True; out False; pin Condition: bool = false; }\n")
+string(REPLACE "node Select: \"Binary Switch\";" "node Select: Decision with { pin Condition = false; }" locked_wire "${wire_graph}")
+overlay(wire-locked.nmf "${first}${locked_wire}${first_wires}")
+unset(HEAD)
+managed(2 wire-locked.nmf base.nms wire-changed.nms MATCHES "a pin with an explicit instance value cannot have a data source")
+same_file(wire-changed.nms wire-changed-replayed.nms)
+same_region_state(wire-changed.nms wire-changed-replayed.nms)
+
+string(REPLACE "node Select: \"Binary Switch\";" "node Select: \"Binary Switch\" with { pin Condition = false; }" locked_native "${wire_graph}")
+overlay(wire-locked-native.nmf "${first}${locked_native}${first_wires}")
+managed(2 wire-locked-native.nmf base.nms wire-changed.nms MATCHES "parameter has multiple producers or a value plus an explicit source")
+same_file(wire-changed.nms wire-changed-replayed.nms)
+same_region_state(wire-changed.nms wire-changed-replayed.nms)
+
+# Both exposed lanes append the same descendant slot to each graph.
+set(exposed_graph [=[
+    graph bridge {
+        in Activate; out Done;
+        local Bus: int = 7; local Sink: int = 0;
+        graph Stage {
+            in Go; out Done;
+            pin Own: int; pout Other: int = 99;
+            node Tally: Counter with { pin Count = 10; }
+            expose Tally.pin[1] as pin Initial;
+            expose Tally.pout["Value"] as pout Current;
+            link Go -> Tally.in[0]; link Tally.out[1] -> Done;
+        }
+        expose Stage.pin["Initial"] as pin PublicBegin;
+        expose Stage.pout[1] as pout PublicValue;
+        link Bus -> PublicBegin; link PublicValue -> Sink;
+        link Activate -> Stage.in[0]; link Stage.out[0] -> Done;
+    }
+]=])
+overlay(expose.nmf "${first}${exposed_graph}${first_wires}")
+managed(0 expose.nmf base.nms expose.nms --emit-patch expose.patch.json)
+ledger(expose.nms regions.v4 bridge=active)
+if(NOT region_bridge MATCHES "expose Stage[.]pin\\[\"Initial\"\\] as pin PublicBegin;" OR
+   NOT region_bridge MATCHES "expose Stage[.]pout\\[1\\] as pout PublicValue;" OR
+   NOT region_bridge MATCHES "pin \"Start Index\": int;")
+    message(FATAL_ERROR "The region did not keep its exposed lanes or replace the linked catalog default")
+endif()
+managed(0 expose.nmf expose.nms expose-again.nms MATCHES "region reused")
+same_file(expose.nms expose-again.nms)
+same_region_state(expose.nms expose-again.nms)
+file(REMOVE "${SCRATCH}/expose.nmf")
+run(0 apply-patch expose.patch.json base.nms -o expose-replayed.nms MATCHES "patch replay matched")
+same_file(expose.nms expose-replayed.nms)
+same_region_state(expose.nms expose-replayed.nms)
+
+run(0 decompile expose-replayed.nms -o expose-back.nmf)
+file(READ "${SCRATCH}/expose-back.nmf" exposed_source)
+foreach(assertion IN ITEMS "expose Stage.pin[1] as pin \"Start Index\";"
+                           "expose Stage.pout[1] as pout Value;"
+                           "expose Tally.pin[1] as pin \"Start Index\";"
+                           "expose Tally.pout[0] as pout Value;")
+    string(FIND "${exposed_source}" "${assertion}" position)
+    if(position LESS 0)
+        message(FATAL_ERROR "Expected '${assertion}' in the replayed graph's source")
+    endif()
+endforeach()
+run(0 check expose-back.nmf expose-replayed.nms)
+run(0 compile expose-back.nmf expose-replayed.nms -o expose-roundtrip.nms)
+same_file(expose-replayed.nms expose-roundtrip.nms)
+
+string(REPLACE "Stage.pout[1] as pout" "Stage.pin[1] as pout" crossed "${exposed_graph}")
+overlay(expose-crossed.nmf "${first}${crossed}${first_wires}")
+managed(2 expose-crossed.nmf base.nms expose.nms MATCHES "child slot of the same lane")
+string(REPLACE "expose Stage.pout[1] as pout PublicValue;"
+    "expose Stage.pout[1] as pout PublicValue; expose Stage.pout[1] as pout Again;" repeated "${exposed_graph}")
+overlay(expose-repeated.nmf "${first}${repeated}${first_wires}")
+managed(2 expose-repeated.nmf base.nms expose.nms MATCHES "expose a parameter only once")
+string(REPLACE "pin Count = 10;" "pin Count = 10; pin \"Start Index\" = 4;" locked "${exposed_graph}")
+overlay(expose-locked.nmf "${first}${locked}${first_wires}")
+managed(2 expose-locked.nmf base.nms expose.nms MATCHES "parameter has multiple producers or a value plus an explicit source")
+same_file(expose.nms expose-replayed.nms)
+same_region_state(expose.nms expose-replayed.nms)
+
+# Handler stores use the region's own output roles, including an output
+# exposed to a consumer in the bridge graph.
+set(publish_block [=[
+block Publisher {
+    in Write; out Complete;
+    pin Divisor: int = 2;
+    pout Amount: int = 5;
+    pout Valid: bool = false;
+    on publish(Write) {
+        Amount += 1;
+        update { Amount = Amount / Divisor; Valid = Amount == 6; }
+        emit Complete;
+    }
+}
+]=])
+set(publish_graph [=[
+    graph bridge {
+        in Activate; out Done;
+        local Sink: int = 0;
+        node PublisherNode: Publisher;
+        expose PublisherNode.pout["Amount"] as pout Amount;
+        link Amount -> Sink;
+        link Activate -> PublisherNode.in[0];
+        link PublisherNode.out[0] -> Done;
+    }
+]=])
+set(HEAD "${publish_block}")
+overlay(pout.nmf "${first}${publish_graph}${first_wires}")
+managed(0 pout.nmf base.nms pout.nms --emit-patch pout.patch.json)
+ledger(pout.nms regions.v28 bridge=active)
+if(NOT region_bridge MATCHES "pout Amount: int = 5;" OR NOT region_bridge MATCHES "update [{]")
+    message(FATAL_ERROR "The managed ledger lost the output or its update body")
+endif()
+managed(0 pout.nmf pout.nms pout-again.nms MATCHES "region reused")
+same_file(pout.nms pout-again.nms)
+same_region_state(pout.nms pout-again.nms)
+file(REMOVE "${SCRATCH}/pout.nmf")
+run(0 apply-patch pout.patch.json base.nms -o pout-replayed.nms MATCHES "patch replay matched")
+same_file(pout.nms pout-replayed.nms)
+same_region_state(pout.nms pout-replayed.nms)
+run(0 recover pout-replayed.nms --dry-run)
+
+string(REPLACE "link Amount -> Sink;" "link Amount -> Sink; graph External { pout Value: int = 0; }
+        link External.pout[0] -> PublisherNode.pout[0];" foreign_writer "${publish_graph}")
+overlay(pout-foreign-writer.nmf "${first}${foreign_writer}${first_wires}")
+unset(HEAD)
+managed(2 pout-foreign-writer.nmf base.nms pout.nms MATCHES "only the handlers write a behavior's data outputs")
+same_file(pout.nms pout-replayed.nms)
+same_region_state(pout.nms pout-replayed.nms)
+
+# Internal pulses use ordinary relay roles in a structure-only region.
+set(pulse_graph [=[
+    graph bridge {
+        in Activate; out Done;
+        pulse "First leg"; pulse "Last leg"; pulse Unused;
+        link Activate -> "First leg";
+        link "First leg" -> "Last leg";
+        link "Last leg" -> Done;
+    }
+]=])
+overlay(pulse.nmf "${first}${pulse_graph}${first_wires}")
+managed(0 pulse.nmf base.nms pulse.nms --emit-patch pulse.patch.json)
+ledger(pulse.nms regions.v3 bridge=active)
+if(NOT region_bridge MATCHES "pulse \"First leg\";" OR
+   NOT region_bridge MATCHES "link \"First leg\" -> \"Last leg\";")
+    message(FATAL_ERROR "The structural ledger lost the internal pulse or its link")
+endif()
+fixture_ids(relay_ids pulse.nms "First leg" "Last leg")
+if(NOT relay_ids MATCHES "^[1-9][0-9]*;[1-9][0-9]*$")
+    message(FATAL_ERROR "The linked pulses need saved relay identities")
+endif()
+file(READ "${SCRATCH}/pulse.nms.flow-map.json" pulse_map)
+string(JSON pulse_roles GET "${pulse_map}" regions 0 roles)
+if(pulse_roles MATCHES "Unused")
+    message(FATAL_ERROR "An unused pulse allocated a role")
+endif()
+managed(0 pulse.nmf pulse.nms pulse-again.nms MATCHES "region reused")
+same_file(pulse.nms pulse-again.nms)
+same_region_state(pulse.nms pulse-again.nms)
+file(REMOVE "${SCRATCH}/pulse.nmf")
+run(0 apply-patch pulse.patch.json base.nms -o pulse-replayed.nms MATCHES "patch replay matched")
+same_file(pulse.nms pulse-replayed.nms)
+same_region_state(pulse.nms pulse-replayed.nms)
+
+string(REPLACE "link \"Last leg\" -> Done;"
+    "link \"Last leg\" -> Done; link \"Last leg\" -> \"First leg\";" pulse_cycle "${pulse_graph}")
+overlay(pulse-cycle.nmf "${first}${pulse_cycle}${first_wires}")
+managed(2 pulse-cycle.nmf base.nms pulse.nms MATCHES "E_FLOW_ZERO_DELAY.*First leg")
+same_file(pulse.nms pulse-replayed.nms)
+same_region_state(pulse.nms pulse-replayed.nms)
+
+# The five-item legacy bridge shape still needs the structural ledger when
+# one of its links is named. Editing a delay doesn't change that role's ID.
+overlay(direct.nmf "${first}graph bridge { in Activate; out Done; link Activate -> Done; }\n${first_wires}")
+managed(0 direct.nmf base.nms direct.nms --emit-patch direct.patch.json)
+ledger(direct.nms regions.v3 bridge=active)
+run(0 apply-patch direct.patch.json base.nms -o direct-replayed.nms MATCHES "patch replay matched")
+same_file(direct.nms direct-replayed.nms)
+
+# A single replacement edge may enter and leave non-first graph terminals.
+set(multi_graph [=[
+    graph bridge {
+        in Stop; in Start; out Spare; out Done;
+        lifecycle(start: Start, stop: Stop);
+        on begin(lifecycle.start) { emit Done; }
+    }
+    link src.out[0] -> bridge.in["Start"]; link bridge.out[1] -> dst.in[0];
+]=])
+overlay(multi-port.nmf "${first}${multi_graph}")
+managed(0 multi-port.nmf base.nms multi-port.nms --emit-patch multi-port.patch.json)
+run(0 apply-patch multi-port.patch.json base.nms -o multi-replay.nms MATCHES "patch replay matched")
+same_file(multi-port.nms multi-replay.nms)
+same_region_state(multi-port.nms multi-replay.nms)
+run(0 decompile --inline-raw multi-port.nms -o multi-port-back.nmf)
+run(0 compile multi-port-back.nmf multi-port.nms -o multi-port-again.nms)
+same_file(multi-port.nms multi-port-again.nms)
+file(READ "${SCRATCH}/multi-port-back.nmf" multi_back)
+if(NOT multi_back MATCHES "link Source.out\\[0\\] -> bridge.in\\[1\\];" OR
+   NOT multi_back MATCHES "link bridge.out\\[1\\] -> Target.in\\[0\\];")
+    message(FATAL_ERROR "Managed graph did not retain the selected boundary ports")
+endif()
+string(REPLACE "bridge.in[\"Start\"]" "bridge.in[0]" redirected "${multi_graph}")
+string(REPLACE "bridge.out[1]" "bridge.out[\"Spare\"]" redirected "${redirected}")
+overlay(redirect.nmf "${first}${redirected}")
+managed(0 redirect.nmf multi-port.nms redirected.nms --emit-patch redirect.patch.json
+    MATCHES "0 created, 0 deleted")
+run(0 apply-patch redirect.patch.json multi-port.nms -o redirected-replay.nms MATCHES "patch replay matched")
+same_file(redirected.nms redirected-replay.nms)
+same_region_state(redirected.nms redirected-replay.nms)
+run(0 decompile --inline-raw redirected-replay.nms -o redirected-back.nmf)
+file(READ "${SCRATCH}/redirected-back.nmf" redirected_back)
+if(NOT redirected_back MATCHES "link Source.out\\[0\\] -> bridge.in\\[0\\];" OR
+   NOT redirected_back MATCHES "link bridge.out\\[0\\] -> Target.in\\[0\\];")
+    message(FATAL_ERROR "Replaying the new boundary selected stale ports")
+endif()
+overlay(remove-multi.nmf "delete region \"bridge\";")
+managed(0 remove-multi.nmf redirected-replay.nms removed-multi.nms)
+same_file(base.nms removed-multi.nms)
+string(REPLACE "bridge.out[1]" "bridge.out[2]" bad_multi "${multi_graph}")
+overlay(bad-multi.nmf "${first}${bad_multi}")
+managed(2 bad-multi.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*region pulse output.*out of range")
+string(REPLACE "bridge.in[\"Start\"]" "bridge.in[\"Unknown\"]" bad_multi "${multi_graph}")
+overlay(bad-entry.nmf "${first}${bad_multi}")
+managed(2 bad-entry.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*region pulse input.*out of range")
+
+# The new object is a native block, including on a route with nonzero port ordinal.
+set(native_boundary "    link src.out[0] -> bridge.in[0]; link bridge.out[1] -> dst.in[0];\n")
+set(native_bridge [=[    node bridge: Counter with { pin Count = 3; pin "Start Index" = 7; }
+]=])
+overlay(native-direct.nmf "${nested_refs}${native_bridge}${native_boundary}")
+managed(0 native-direct.nmf nested-routed.nms native-direct.nms --emit-patch native-direct.patch.json)
+ledger(native-direct.nms regions.v4 bridge=active)
+if(NOT region_bridge MATCHES "node bridge: Counter" OR region_bridge MATCHES "graph bridge")
+    message(SEND_ERROR "Expected a direct Counter in the region ledger:\n${region_bridge}")
+endif()
+run(0 apply-patch native-direct.patch.json nested-routed.nms -o native-direct-replayed.nms MATCHES "patch replay matched")
+same_file(native-direct.nms native-direct-replayed.nms)
+same_region_state(native-direct.nms native-direct-replayed.nms)
+string(REPLACE "Count = 3" "Count = 4" updated_native "${native_bridge}")
+overlay(native-direct-updated.nmf "${nested_refs}${updated_native}${native_boundary}")
+managed(0 native-direct-updated.nmf native-direct.nms native-direct-updated.nms)
+fixture_ids(native_before native-direct.nms bridge)
+fixture_ids(native_after native-direct-updated.nms bridge)
+if(NOT native_before STREQUAL native_after)
+    message(SEND_ERROR "Changing a native slot default changed the Counter's file ID")
+endif()
+managed(0 nested-drop.nmf native-direct-updated.nms native-direct-restored.nms)
+same_file(nested-routed.nms native-direct-restored.nms)
+
+string(REPLACE "link Activate -> relay.in[0];" [=[
+        link fast = Activate -> relay.in[0] { current_delay: 1, initial_delay: 2 };]=]
+    named "${relay}")
+overlay(named.nmf "${first}${named}${first_wires}")
+managed(0 named.nmf base.nms named.nms)
+ledger(named.nms regions.v3 bridge=active)
+
+managed(0 named.nmf one.nms named-migrated.nms --emit-patch named-migrated.patch.json)
+ledger(named-migrated.nms regions.v3 bridge=active)
+fixture_ids(seed_relay one.nms relay)
+fixture_ids(migrated_relay named-migrated.nms relay)
+if(NOT seed_relay STREQUAL migrated_relay)
+    message(FATAL_ERROR "Adding a named link to a legacy bridge changed its existing relay identity")
+endif()
+run(0 apply-patch named-migrated.patch.json one.nms -o named-migrated-replayed.nms MATCHES "patch replay matched")
+same_file(named-migrated.nms named-migrated-replayed.nms)
+same_region_state(named-migrated.nms named-migrated-replayed.nms)
+
+string(REPLACE "link relay.out[0] -> Done;" [=[
+        link slow = Activate -> relay.in[0] { current_delay: 3, initial_delay: 4 };
+        link relay.out[0] -> Done;]=] parallel "${named}")
+overlay(parallel.nmf "${first}${parallel}${first_wires}")
+managed(0 parallel.nmf named.nms parallel.nms --emit-patch parallel.patch.json)
+ledger(parallel.nms regions.v3 bridge=active)
+if(NOT region_bridge MATCHES "link fast = .*current_delay: 1, initial_delay: 2" OR
+   NOT region_bridge MATCHES "link slow = .*current_delay: 3, initial_delay: 4")
+    message(FATAL_ERROR "The ledger lost a named link or changed its delay fields")
+endif()
+run(0 decompile parallel.nms -o parallel.back.nmf)
+file(READ "${SCRATCH}/parallel.back.nmf" saved)
+string(REGEX MATCH "link (edge_[0-9]+) = Activate -> relay.in\\[0\\] [{] current_delay: 1, initial_delay: 2" fast "${saved}")
+set(fast_id "${CMAKE_MATCH_1}")
+string(REGEX MATCH "link (edge_[0-9]+) = Activate -> relay.in\\[0\\] [{] current_delay: 3, initial_delay: 4" slow "${saved}")
+set(slow_id "${CMAKE_MATCH_1}")
+if(NOT fast OR NOT slow OR fast_id STREQUAL slow_id)
+    message(FATAL_ERROR "The two links must retain separate file IDs and delay pairs after reload")
+endif()
+run(0 apply-patch parallel.patch.json named.nms -o parallel-replayed.nms MATCHES "patch replay matched")
+same_file(parallel.nms parallel-replayed.nms)
+same_region_state(parallel.nms parallel-replayed.nms)
+
+string(REPLACE "current_delay: 1, initial_delay: 2" "current_delay: 2, initial_delay: 6" updated "${parallel}")
+overlay(parallel-updated.nmf "${first}${updated}${first_wires}")
+managed(0 parallel-updated.nmf parallel.nms parallel-updated.nms --emit-patch parallel-updated.patch.json)
+run(0 decompile parallel-updated.nms -o parallel-updated.back.nmf)
+file(READ "${SCRATCH}/parallel-updated.back.nmf" saved)
+if(NOT saved MATCHES "link ${fast_id} = Activate -> relay.in\\[0\\] [{] current_delay: 2, initial_delay: 6" OR
+   NOT saved MATCHES "link ${slow_id} = Activate -> relay.in\\[0\\] [{] current_delay: 3, initial_delay: 4")
+    message(FATAL_ERROR "Changing one delay pair changed link identities or the other pair")
+endif()
+file(REMOVE "${SCRATCH}/parallel-updated.nmf")
+run(0 apply-patch parallel-updated.patch.json parallel.nms -o parallel-updated-replayed.nms MATCHES "patch replay matched")
+same_file(parallel-updated.nms parallel-updated-replayed.nms)
+same_region_state(parallel-updated.nms parallel-updated-replayed.nms)
+
+string(REPLACE "link slow =" "link fast =" duplicate "${parallel}")
+overlay(parallel-duplicate.nmf "${first}${duplicate}${first_wires}")
+managed(2 parallel-duplicate.nmf base.nms parallel.nms MATCHES "duplicate role path")
+same_file(parallel.nms parallel-replayed.nms)
+same_region_state(parallel.nms parallel-replayed.nms)
+
+# Both ends of a managed anchor can be typed nodes or graphs. A batch with
+# opposite anchor kinds must survive replay and restore its original edges.
+file(WRITE "${SCRATCH}/anchor-kinds-base.nmf" [=[
+script Main on none {
+    node A: Nop; node B: Nop;
+    graph C { in In; out Out; link In -> Out; }
+    graph D { in In; out Out; link In -> Out; }
+    link A.out[0] -> B.in[0]; link C.out[0] -> D.in[0];
+    link D.out[0] -> A.in[0];
+}
+]=])
+run(0 compile --new anchor-kinds-base.nmf -o anchor-kinds-base.nms)
+set(kinds [=[
+    ref a: node<Nop> = path("A"); ref b: node<Nop> = path("B");
+    ref c: graph = path("C"); ref d: graph = path("D");
+    ref ab: link = edge(a.out[0], b.in[0], delay: 0, current_delay: 0); delete ab;
+    ref cd: link = edge(c.out[0], d.in[0], delay: 0, current_delay: 0); delete cd;
+    ref da: link = edge(d.out[0], a.in[0], delay: 0, current_delay: 0); delete da;
+    graph Nodes { in In; out Out; link In -> Out; }
+    graph Graphs { in In; out Out; link In -> Out; }
+    graph Mixed { in In; out Out; link In -> Out; }
+    link a.out[0] -> Nodes.in[0]; link Nodes.out[0] -> b.in[0];
+    link c.out[0] -> Graphs.in[0]; link Graphs.out[0] -> d.in[0];
+    link d.out[0] -> Mixed.in[0]; link Mixed.out[0] -> a.in[0];
+]=])
+overlay(anchor-kinds.nmf "${kinds}")
+managed(0 anchor-kinds.nmf anchor-kinds-base.nms anchor-kinds.nms --emit-patch anchor-kinds.patch.json)
+ledger(anchor-kinds.nms regions.v3 Nodes=active Graphs=active Mixed=active)
+run(0 apply-patch anchor-kinds.patch.json anchor-kinds-base.nms -o anchor-kinds-replayed.nms MATCHES "patch replay matched")
+same_file(anchor-kinds.nms anchor-kinds-replayed.nms)
+same_region_state(anchor-kinds.nms anchor-kinds-replayed.nms)
+string(REPLACE "ref d: graph" "ref d: node<Nop>" bad_kinds "${kinds}")
+overlay(anchor-kinds-bad.nmf "${bad_kinds}")
+managed(2 anchor-kinds-bad.nmf anchor-kinds-base.nms anchor-kinds.nms MATCHES "prototype/version/port catalog mismatch")
+same_file(anchor-kinds.nms anchor-kinds-replayed.nms)
+overlay(anchor-kinds-delete.nmf [=[delete region "Nodes"; delete region "Graphs"; delete region "Mixed";]=])
+managed(0 anchor-kinds-delete.nmf anchor-kinds.nms anchor-kinds-restored.nms)
+run(0 compare anchor-kinds-base.nms anchor-kinds-restored.nms)
+
 # The same scalar ledger can contain a lazy parameter operation. Its inputs,
 # result and operation object must all survive the region's role replay.
 string(REPLACE "reg seen: bool = false;" "reg seen: bool = false; reg n: int = 16777217;" compare "${module}")
@@ -436,6 +1350,49 @@ managed(0 arithmetic.nmf base.nms arithmetic.nms --emit-patch arithmetic.patch.j
 ledger(arithmetic.nms regions.v28 bridge=active)
 run(0 apply-patch arithmetic.patch.json base.nms -o arithmetic-replayed.nms MATCHES "patch replay matched")
 same_file(arithmetic.nms arithmetic-replayed.nms)
+
+string(REPLACE "BODY" "for i in 0..=3 { if i == 2 { emit Done; return; } }" HEAD "${module}")
+overlay(bounded-for.nmf "${first}${instance}${first_wires}")
+unset(HEAD)
+managed(0 bounded-for.nmf base.nms bounded-for.nms --emit-patch bounded-for.patch.json)
+ledger(bounded-for.nms regions.v28 bridge=active)
+run(0 apply-patch bounded-for.patch.json base.nms -o bounded-for-replayed.nms MATCHES "patch replay matched")
+same_file(bounded-for.nms bounded-for-replayed.nms)
+fixture_ids(unused base.nms --with-budget 20 "${SCRATCH}/bounded-for-fit.nms")
+managed(0 bounded-for.nmf bounded-for-fit.nms bounded-for-budget.nms)
+fixture_ids(unused base.nms --with-budget 19 "${SCRATCH}/bounded-for-low.nms")
+managed(2 bounded-for.nmf bounded-for-low.nms bounded-for-rejected.nms
+    MATCHES "E_FLOW_BUDGET.*toggle.*saved allowance of at least 21 dequeues")
+if(EXISTS "${SCRATCH}/bounded-for-rejected.nms" OR EXISTS "${SCRATCH}/bounded-for-rejected.nms.flow-map.json")
+    message(FATAL_ERROR "An over-budget for loop published a managed artifact")
+endif()
+
+# A source block's static parameters are folded before behavior lowering and
+# saved as resolved values in a managed patch, without the source library.
+file(WRITE "${SCRATCH}/static-values-library.nmf" [=[
+const Offset: int = 2;
+block Gate(amount: int, open: bool = amount > Offset, label: str = "Gate") {
+    in Run; out Done;
+    pin Threshold: int = Expected + Offset;
+    pout Label: str = label;
+    const Expected: int = amount + 1;
+    on run(Run) { if open && Threshold == Expected + Offset { emit Done; } }
+}
+]=])
+set(HEAD "import \"static-values-library.nmf\" as Lib;\n")
+overlay(static-values.nmf "${first}    node bridge: Lib.Gate(\"amount\": 4);\n${first_wires}")
+unset(HEAD)
+managed(0 static-values.nmf base.nms static-values.nms --emit-patch static-values.patch.json)
+ledger(static-values.nms regions.v28 bridge=active)
+if(NOT region_bridge MATCHES "pin Threshold: int = 7" OR
+   NOT region_bridge MATCHES "pout Label: str = \"Gate\"" OR
+   NOT region_bridge MATCHES "const Expected: int = 5")
+    message(FATAL_ERROR "The saved region did not resolve its block arguments and dependencies")
+endif()
+file(REMOVE "${SCRATCH}/static-values.nmf" "${SCRATCH}/static-values-library.nmf")
+run(0 apply-patch static-values.patch.json base.nms -o static-values-replayed.nms MATCHES "patch replay matched")
+same_file(static-values.nms static-values-replayed.nms)
+same_region_state(static-values.nms static-values-replayed.nms)
 
 # Save only the selected overloads and their definition-site constants.
 file(WRITE "${SCRATCH}/region-ops.nmf" [=[
@@ -512,6 +1469,28 @@ ledger(timed.nms regions.v44 bridge=active)
 managed(0 timed.nmf base.nms timed-fresh.nms --emit-patch timed.patch.json)
 run(0 apply-patch timed.patch.json base.nms -o timed-replayed.nms MATCHES "patch replay matched")
 same_file(timed-fresh.nms timed-replayed.nms)
+
+string(REPLACE "out Done;" "out Done; pin Delay: time = 6ms;" time_pin "${module}")
+string(REPLACE "BODY }" "after wait(Delay); }\n    timer wait: time { emit Done; }" HEAD "${time_pin}")
+string(REPLACE "node toggle: Toggle;" [=[local supplied: time = 7ms;
+        node toggle: Toggle;
+        link supplied -> toggle.pin["Delay"];]=] timed_input "${instance}")
+overlay(timed-input.nmf "${first}${timed_input}${first_wires}")
+unset(HEAD)
+managed(0 timed-input.nmf base.nms timed-input.nms --emit-patch timed-input.patch.json)
+ledger(timed-input.nms regions.v49 bridge=active)
+run(0 apply-patch timed-input.patch.json base.nms -o timed-input-replayed.nms MATCHES "patch replay matched")
+same_file(timed-input.nms timed-input-replayed.nms)
+# The v44 patch contains the original graph and state digests. Replay must
+# still use the old delta grid. A source edit upgrades the grid to v49.
+run(0 apply-patch "${CMAKE_CURRENT_LIST_DIR}/activity-v44.json" base.nms
+    -o timed-legacy.nms MATCHES "patch replay matched")
+ledger(timed-legacy.nms regions.v44 bridge=active)
+managed(0 timed-input.nmf timed-legacy.nms timed-upgraded.nms --emit-patch upgrade.patch.json)
+ledger(timed-upgraded.nms regions.v49 bridge=active)
+run(0 apply-patch upgrade.patch.json timed-legacy.nms -o upgraded-replayed.nms MATCHES "patch replay matched")
+same_file(timed-upgraded.nms upgraded-replayed.nms)
+same_file(timed-input.nms timed-upgraded.nms)
 
 # The reception ledger freezes completed joins before dispatch.
 string(REPLACE "in Run;" "in Run; in Extra;" join "${module}")
@@ -617,6 +1596,45 @@ string(REPLACE "graph bridge" "graph \"routes[0].bridge\"" text "${text}")
 file(WRITE "${SCRATCH}/scoped.nmf" "${text}")
 managed(2 scoped.nmf base.nms no.nms MATCHES "A declared name cannot contain")
 
+# ---- A timed bridge can move from active time to a wall clock -------------
+set(timer_bridge [=[
+    graph bridge {
+        in Activate; out Done;
+        node timer: TimerProbe;
+        link Activate -> timer.in["Start"]; link timer.out["Done"] -> Done;
+    }
+]=])
+set(HEAD [=[
+block TimerProbe {
+    in Start; in Stop; out Done;
+    lifecycle(start: Start, stop: Stop);
+    on start(lifecycle.start) { after work(2ms); }
+    timer work: wall { emit Done; }
+}
+]=])
+overlay(wall-timer.nmf "${first}${timer_bridge}${first_wires}")
+string(REPLACE "work: wall" "work: time" HEAD "${HEAD}")
+overlay(activity-timer.nmf "${first}${timer_bridge}${first_wires}")
+unset(HEAD)
+set(wall_profile --target nmo-ext --profile libnmo-wall-v1)
+managed(0 activity-timer.nmf base.nms activity-timer.nms)
+ledger(activity-timer.nms regions.v49 bridge=active)
+managed(0 wall-timer.nmf activity-timer.nms wall-timer.nms ${wall_profile}
+    --emit-patch wall-timer.patch.json)
+# Changing from time to wall must not downgrade an existing ledger.
+ledger(wall-timer.nms regions.v49 bridge=active)
+managed(0 wall-timer.nmf base.nms wall-fresh.nms ${wall_profile})
+ledger(wall-fresh.nms regions.v48 bridge=active)
+run(0 apply-patch wall-timer.patch.json activity-timer.nms -o wall-timer-replayed.nms
+    ${wall_profile} MATCHES "patch replay matched")
+same_file(wall-timer.nms wall-timer-replayed.nms)
+managed(0 wall-timer.nmf wall-timer.nms wall-timer-again.nms ${wall_profile} MATCHES "region reused")
+same_file(wall-timer.nms wall-timer-again.nms)
+overlay(wall-drop.nmf "    delete region \"bridge\";\n")
+managed(0 wall-drop.nmf wall-timer.nms wall-timer-removed.nms ${wall_profile})
+ledger(wall-timer-removed.nms regions.v49 bridge=deleted)
+run(0 compare base.nms wall-timer-removed.nms ${wall_profile})
+
 # ---- A raw source edits one stored value -----------------------------------
 # The noncanonical bool keeps this fixture on the raw export path.
 file(WRITE "${SCRATCH}/valued.nmf" [=[
@@ -632,6 +1650,17 @@ run(0 compile --new valued.nmf -o valued.nms)
 run(0 decompile --inline-raw valued.nms -o valued-back.nmf)
 run(0 check valued-back.nmf valued.nms MATCHES "base assertions matched")
 file(READ "${SCRATCH}/valued-back.nmf" exported)
+string(REGEX REPLACE "raw (io|parameter|behavior|operation|link) ([A-Za-z0-9_]+) ="
+    "raw \\1 \"\\2\" =" quoted "${exported}")
+foreach(kind IN ITEMS io parameter behavior link)
+    if(NOT quoted MATCHES "raw ${kind} \"")
+        message(FATAL_ERROR "No quoted raw ${kind} in the roundtrip")
+    endif()
+endforeach()
+file(WRITE "${SCRATCH}/quoted-raw.nmf" "${quoted}")
+run(0 check quoted-raw.nmf valued.nms)
+run(0 compile quoted-raw.nmf valued.nms -o quoted-raw.nms)
+same_file(valued.nms quoted-raw.nms)
 function(edited file from to)
     string(FIND "${exported}" "${from}" at)
     if(at EQUAL -1)
@@ -643,6 +1672,12 @@ function(edited file from to)
     string(SUBSTRING "${exported}" ${rest} -1 after)
     file(WRITE "${SCRATCH}/${file}" "${before}${to}${after}")
 endfunction()
+edited(computed.nmf "\"schema\": 1" "\"schema\": 2 - 1")
+run(0 check computed.nmf valued.nms MATCHES "base assertions matched")
+run(0 compile computed.nmf valued.nms -o computed.nms)
+same_file(valued.nms computed.nms)
+edited(unresolved.nmf "\"schema\": 1" "\"schema\": Unknown")
+run(2 check unresolved.nmf valued.nms MATCHES "not a constant")
 edited(seven.nmf "bytes\"01000000\"" "bytes\"07000000\"")
 run(0 check seven.nmf valued.nms MATCHES "1 changed, 0 created, 0 deleted")
 run(0 compile seven.nmf valued.nms -o seven.nms)
@@ -651,9 +1686,55 @@ file(READ "${SCRATCH}/seven-back.nmf" after)
 if(NOT after MATCHES "bytes\"07000000\"" OR after STREQUAL exported)
     message(SEND_ERROR "The edited value was not written")
 endif()
+# Two Local deltas share the preimage. The Boolean is checked independently
+# of the preceding Integer, and no other assertions become writable.
+file(READ "${SCRATCH}/seven.nmf" seven_source)
+string(REPLACE "bytes\"01000000\"" "bytes\"00000000\"" both "${seven_source}")
+file(WRITE "${SCRATCH}/both.nmf" "${both}")
+run(0 check both.nmf valued.nms MATCHES "2 changed, 0 created, 0 deleted")
+run(0 compile both.nmf valued.nms -o both.nms)
+run(0 decompile --inline-raw both.nms -o both-back.nmf)
+file(READ "${SCRATCH}/both-back.nmf" both_back)
+if(NOT both_back MATCHES "bytes\"07000000\"" OR NOT both_back MATCHES "bytes\"00000000\"" OR
+   both_back MATCHES "bytes\"01000000\"")
+    message(FATAL_ERROR "Expected both edited Local buffers after reload")
+endif()
+run(0 compile both-back.nmf both.nms -o both-again.nms)
+same_file(both.nms both-again.nms)
+string(REPLACE "bytes\"01000000\"" "bytes\"03000000\"" bad_bool "${seven_source}")
+file(WRITE "${SCRATCH}/bad-bool.nmf" "${bad_bool}")
+run(2 compile bad-bool.nmf valued.nms -o both.nms MATCHES "E_FLOW_VALUE: Boolean must be 0 or 1")
+string(REPLACE "\"priority\": 0" "\"priority\": 1" bad_assert "${both}")
+file(WRITE "${SCRATCH}/bad-assert.nmf" "${bad_assert}")
+run(2 compile bad-assert.nmf valued.nms -o both.nms MATCHES "mismatch at .*priority")
+same_file(both.nms both-again.nms)
+
+# Exceed the fixed bridge edit vector and span two script roots.
+set(many "")
+foreach(root IN ITEMS First Second)
+    string(APPEND many "script ${root} on none { local Raw: bool = bytes\"02000000\";")
+    foreach(idx RANGE 1 8)
+        string(APPEND many " local Count${idx}: int = 123;")
+    endforeach()
+    string(APPEND many " }\n")
+endforeach()
+file(WRITE "${SCRATCH}/many.nmf" "${many}")
+run(0 compile --new many.nmf -o many.nms)
+run(0 decompile --inline-raw many.nms -o many-back.nmf)
+file(READ "${SCRATCH}/many-back.nmf" many_back)
+string(REPLACE "bytes\"7b000000\"" "bytes\"7c000000\"" many_edit "${many_back}")
+file(WRITE "${SCRATCH}/many-edit.nmf" "${many_edit}")
+run(0 compile many-edit.nmf many.nms -o changed.nms MATCHES "16 changed, 0 created, 0 deleted")
+run(0 decompile --inline-raw changed.nms -o changed-back.nmf)
+file(READ "${SCRATCH}/changed-back.nmf" changed)
+string(REGEX MATCHALL "bytes\"7c000000\"" values "${changed}")
+list(LENGTH values value_count)
+if(NOT value_count EQUAL 16)
+    message(FATAL_ERROR "Only ${value_count} updated Local buffers survived")
+endif()
 # Everything else a complete source says asserts the base.
 edited(wide.nmf "bytes\"01000000\"" "bytes\"0100000000\"")
-run(2 check wide.nmf valued.nms MATCHES "one fixed int/bool Local buffer edit")
+run(2 check wide.nmf valued.nms MATCHES "fixed int/bool Local buffer edit")
 edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
 run(2 check priority.nmf valued.nms
     MATCHES "mismatch at source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
@@ -667,3 +1748,78 @@ run(2 check other-field.nmf valued.nms
 edited(missing-field.nmf "\"has_flags\": 1," "")
 run(2 check missing-field.nmf valued.nms
     MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+
+# The ledger must be self-contained even when a native operation came through
+# an import alias and the source has disappeared before replay.
+file(WRITE "${SCRATCH}/bound-lib.nmf" [=[
+import operations as Math;
+block Calc {
+    local N: int = 6; pin Output: int;
+    operation Sub: Math.Subtraction(int, int) -> int;
+    link N -> Sub.pin[0]; link N -> Sub.pin[1]; link Sub.pout[0] -> Output;
+}
+]=])
+set(HEAD "import operations as O;\nimport \"bound-lib.nmf\" as Lib;\n")
+set(bound [=[
+    graph bridge {
+        in Go; out Done; target Actor: CKBeObject;
+        local Value: int = 7; pin Sum: int;
+        operation Add: O.Addition(int, int) -> int;
+        link Value -> Add.pin[0]; link Value -> Add.pin[1]; link Add.pout[0] -> Sum;
+        graph Inner {
+            target Child: CKBeObject;
+            operation Spare: O.Addition(int, int) -> int;
+            node Nested: Lib.Calc;
+        }
+        local Receiver: CKBeObject = none;
+        link Receiver -> Actor; link Receiver -> Inner.target[0];
+        node Relay: Nop { in ""; out ""; }
+        link Go -> Relay.in[0]; link Relay.out[0] -> Done;
+    }
+]=])
+overlay(bound.nmf "${first}${bound}${first_wires}")
+unset(HEAD)
+run(0 check bound.nmf base.nms --managed)
+managed(0 bound.nmf base.nms bound.nms --emit-patch bound.patch.json)
+managed(0 bound.nmf bound.nms bound-again.nms)
+same_file(bound.nms bound-again.nms)
+file(READ "${SCRATCH}/bound.nms.flow-map.json" saved)
+string(JSON canonical GET "${saved}" regions 0 region_source)
+set(int_guid "5a5716fd-44e276d7")
+foreach(pair IN ITEMS "Add:33cc6b49-3589282b" "Spare:33cc6b49-3589282b" "Sub:67641171-6499077a")
+    string(REPLACE ":" ";" parts "${pair}")
+    list(GET parts 0 name)
+    list(GET parts 1 guid)
+    string(FIND "${canonical}"
+        "operation ${name}: \"${guid}\"(\"${int_guid}\", \"${int_guid}\") -> \"${int_guid}\";" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Incomplete saved signature for ${name}\n${canonical}")
+    endif()
+endforeach()
+file(REMOVE "${SCRATCH}/bound.nmf" "${SCRATCH}/bound-lib.nmf")
+run(0 apply-patch bound.patch.json base.nms -o bound-replay.nms)
+same_file(bound.nms bound-replay.nms)
+same_region_state(bound.nms bound-replay.nms)
+run(0 decompile bound.nms --lift -o bound-back.nmf)
+run(0 compile bound-back.nmf bound.nms -o bound-roundtrip.nms)
+same_file(bound.nms bound-roundtrip.nms)
+
+file(READ "${SCRATCH}/bound-back.nmf" lifted)
+if(NOT lifted MATCHES "operations.Addition\\(int, int\\) -> int" OR
+   NOT lifted MATCHES "operations.Subtraction\\(int, int\\) -> int")
+    message(FATAL_ERROR "Lost an imported operation on reload\n${lifted}")
+endif()
+
+# A read-only query or an empty generator must honor the edit schema.
+foreach(bad IN ITEMS "ref g: graph<Missing> = path(\"Target\");" "ref n: node = path(\"Source\");"
+                     "generate empty for i in 0..0 { in Run; }")
+    overlay(bad-edit.nmf "${bad}")
+    run(2 check bad-edit.nmf base.nms --managed MATCHES "E_FLOW_STATIC")
+    managed(2 bad-edit.nmf base.nms bad-edit.nms --emit-patch bad-edit.patch.json MATCHES "E_FLOW_STATIC")
+    if(EXISTS "${SCRATCH}/bad-edit.nms" OR EXISTS "${SCRATCH}/bad-edit.nms.flow-map.json" OR
+       EXISTS "${SCRATCH}/bad-edit.patch.json")
+        message(FATAL_ERROR "Rejected edit published output")
+    endif()
+endforeach()
+overlay(folded-path.nmf [=[ref g: graph = path({name: "Tar" + "get", occurrence: 1 - 1});]=])
+run(0 check folded-path.nmf base.nms --managed)

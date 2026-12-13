@@ -78,3 +78,105 @@ file(SHA256 "${base}" base_after)
 if(NOT after STREQUAL edited_sha OR NOT base_after STREQUAL base_sha)
     message(FATAL_ERROR "Checking or rejecting a Scene edit overwrote a saved file")
 endif()
+
+# Both descriptors refer to the same stored entity. The edited Scene itself
+# carries an unknown trailing section. A detached projection cannot encode it.
+run_cli(2 "E_FLOW_OBJECT" decompile --objects "${base}" -o "${SCRATCH}/opaque.nmf")
+set(batch "${SCRATCH}/batch.nmf")
+set(result "${SCRATCH}/batch.cmo")
+set(reference "${SCRATCH}/direct.cmo")
+seed("${reference}" batch)
+file(WRITE "${batch}" "${assertion}" [=[
+overlay Play on object("Gameplay") {
+    set member(file_id: 1).active = true;
+    set member("Moving Platform").reset = false;
+    set member("Moving Platform").initial_position = vec3(9, 0, 0);
+}
+overlay Start on object("Gameplay") { set member("Moving Platform").startup = deactivate; }
+overlay Other on object("Preview") { set member("Moving Platform").initial_position = vec3(-10, 0, 0); }
+]=])
+run_cli(0 "Delta: 2 changed" check "${batch}" "${base}")
+run_cli(0 "Delta: 2 changed" compile "${batch}" "${base}" -o "${result}")
+run_cli(0 "native structures matched" compare "${reference}" "${result}")
+file(SHA256 "${reference}" reference_sha)
+file(SHA256 "${result}" result_sha)
+if(NOT result_sha STREQUAL reference_sha)
+    message(FATAL_ERROR "Batch changed bytes outside the two scene descriptors")
+endif()
+run_cli(2 "E_SCHEDULE_INTERFERENCE.*scene_lifecycle" compile "${batch}" "${base}" -o "${edited}" --require-schedule-preserved)
+file(READ "${batch}" operations)
+string(REPLACE "${base_sha}" "${result_sha}" again "${operations}")
+file(WRITE "${batch}" "${again}")
+run_cli(0 "roundtrip matched" compile "${batch}" "${result}" -o "${restored}" --require-schedule-preserved)
+file(SHA256 "${restored}" replay_sha)
+if(NOT replay_sha STREQUAL result_sha)
+    message(FATAL_ERROR "Idempotent scene batch rewrote saved bytes")
+endif()
+file(WRITE "${inverse}" [=[
+overlay Restore on object("Gameplay") {
+    set member("Moving Platform").startup = activate;
+    set member("Moving Platform").reset = true;
+    set member("Moving Platform").active = false;
+    set member("Moving Platform").initial_position = vec3(2,0,0);
+}
+overlay Other on object("Preview") {set member("Moving Platform").initial_position = vec3(4,0,0);}
+]=])
+run_cli(0 "Delta: 2 changed" compile "${inverse}" "${result}" -o "${restored}")
+file(SHA256 "${restored}" restored_sha)
+if(NOT restored_sha STREQUAL base_sha)
+    message(FATAL_ERROR "Undo lost the opaque scene section or modified its sibling scene")
+endif()
+refuse("${operations}${assertion}${body}" "overlapping")
+refuse("${operations}overlay Bad on object(\"Preview\") { set member(\"Moving Platform\").active = 1; }" "E_FLOW_OBJECT")
+refuse([=[overlay Init on object("Gameplay") {set member(file_id: 1).reset = false;}]=] "E_FLOW_PRECONDITION")
+refuse([=[overlay Bad on object("Gameplay") {set member("Moving Platform").initial_position = [1,2];}]=] "E_FLOW_OBJECT")
+
+# Table-only changes are also independent of the unknown scene section.
+file(WRITE "${batch}" "${assertion}" [=[
+overlay Files on document() {
+    set files = [{name:"note.bin", data:bytes"abc123"}];
+    set plugins = [{category:3,guids:[guid"99770000-12345678"]}];
+}
+overlay Rename on object("Gameplay") {set name = "New Scene";}
+]=])
+run_cli(0 "Delta: 1 changed" compile "${batch}" "${base}" -o "${result}")
+run_cli(0 "" decompile --records "${result}" -o "${SCRATCH}/table.nmf")
+file(READ "${SCRATCH}/table.nmf" table)
+foreach(token IN ITEMS "4e6577205363656e65" "6e6f74652e62696e" "abc123" "99770000-12345678" "78563412dcfe2301")
+    if(NOT table MATCHES "${token}")
+        message(FATAL_ERROR "Missing table or opaque payload: ${token}")
+    endif()
+endforeach()
+file(SHA256 "${result}" result_sha)
+file(WRITE "${inverse}" "@[base_sha256: \"${result_sha}\"]" [=[
+overlay Files on document() {set files = []; set plugins = [];}
+overlay Original on object("New Scene") {set name = "Gameplay";}
+]=])
+run_cli(0 "Delta: 1 changed" compile "${inverse}" "${result}" -o "${restored}")
+file(SHA256 "${restored}" restored_sha)
+file(SHA256 "${edited}" after)
+if(NOT restored_sha STREQUAL base_sha OR NOT after STREQUAL edited_sha)
+    message(FATAL_ERROR "Table edits failed to restore the original, or a refused edit published output")
+endif()
+
+# Deliberately leave a gap above the highest stored ID. A native save alone
+# normalizes this header field, so compare the entire container after editing.
+run_cli(0 "" decompile --records "${base}" -o "${SCRATCH}/source.records.nmf")
+file(READ "${SCRATCH}/source.records.nmf" raw)
+string(REPLACE "max_id: 7;" "max_id: 93;" raw "${raw}")
+file(WRITE "${SCRATCH}/gap.records.nmf" "${raw}")
+run_cli(0 "" compile --new "${SCRATCH}/gap.records.nmf" -o "${SCRATCH}/gap.cmo")
+file(SHA256 "${SCRATCH}/gap.cmo" gap_sha)
+string(REPLACE "${base_sha}" "${gap_sha}" gap_ops "${operations}")
+file(WRITE "${batch}" "${gap_ops}")
+run_cli(0 "Delta: 2 changed" compile "${batch}" "${SCRATCH}/gap.cmo" -o "${result}")
+run_cli(0 "" decompile --records "${reference}" -o "${SCRATCH}/expected.records.nmf")
+file(READ "${SCRATCH}/expected.records.nmf" raw)
+string(REPLACE "max_id: 7;" "max_id: 93;" raw "${raw}")
+file(WRITE "${SCRATCH}/expected.records.nmf" "${raw}")
+run_cli(0 "" compile --new "${SCRATCH}/expected.records.nmf" -o "${reference}")
+file(SHA256 "${reference}" reference_sha)
+file(SHA256 "${result}" result_sha)
+if(NOT reference_sha STREQUAL result_sha OR gap_sha STREQUAL base_sha)
+    message(FATAL_ERROR "Batch did not preserve the saved maximum ID")
+endif()

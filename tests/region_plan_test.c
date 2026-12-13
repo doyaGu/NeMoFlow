@@ -1,4 +1,5 @@
 #include "../src/regions/plan.h"
+#include "../src/regions/ledger.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,24 @@
 
 int main(void)
 {
+    /* Extending one region cannot renumber either of the two existing ID ranges. */
+    nmf_role_pool_t small, large;
+    const uint32_t first = 100 + 64 * 9;
+    CHECK(nmf_region_role_pool(&small, 100, 64, 1024, 2048));
+    CHECK(nmf_region_role_pool(&large, 100, 64, 1024, 8192));
+    for (size_t region = 0; region < 64; ++region) {
+        for (size_t slot = 0; slot < 2048; ++slot)
+            CHECK(nmf_region_role_id(&small, region, slot) == nmf_region_role_id(&large, region, slot));
+        CHECK(nmf_region_role_id(&large, region, 1024) == first + (64 + region) * 1024 + 1);
+        CHECK(nmf_region_role_id(&large, region, 2048) == first + (128 + region) * 1024 + 1);
+    }
+    CHECK(nmf_region_role_id(&large, 63, 8191) == first + 64 * 8192);
+    /* Reserve further ranges only when needed, and never allocate UINT32_MAX. */
+    const uint32_t high = UINT32_MAX - 64 * (9 + 2048) - 1;
+    CHECK(nmf_region_role_pool(&small, high, 64, 1024, 2048));
+    CHECK(!nmf_region_role_pool(&large, high, 64, 1024, 2049));
+    CHECK(!nmf_region_role_pool(&large, high + 1, 64, 1024, 2048));
+
     const nmf_bridge_anchors_t anchors = {
         .root = {101, 1}, .consumed = {209, 9}, .source = {204, 4}, .target = {305, 5},
     };

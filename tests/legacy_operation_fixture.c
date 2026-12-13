@@ -29,7 +29,7 @@ int main(int argc, char **argv)
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(ctx);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(ctx, argv[2], NULL, NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(ctx, argv[2], NULL, &doc) == NMO_OK);
 
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const nmo_parameteroperation_state_t *legacy = NULL;

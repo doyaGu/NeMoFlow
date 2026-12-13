@@ -1,0 +1,21 @@
+{
+    "schema": 2,
+    "kind": "nemoflow.regions",
+    "region_protocol": 44,
+    "rules_sha256": "a2551d137cb85c431d945a280412d25aa4f9ce91479e38711c8c64ce96375bf4",
+    "structure_profile_sha256": "9790ebb00ad316705225a6be6a5db114a15c21f07c0b8f822a7d0789386e489c",
+    "base_graph_sha256": "3a12d80e0633c0a54a5e4093bc1e3580ec1cd339d35e96942ff8da33c6e32257",
+    "base_map_sha256": null,
+    "origin_sha256": "3a12d80e0633c0a54a5e4093bc1e3580ec1cd339d35e96942ff8da33c6e32257",
+    "target_state_sha256": "002e1e477526b6f90c75b58dd675f7b6fe02d4c0aa34079d46d2a0e2772906e3",
+    "target_graph_sha256": "acf40d6eefbbcd61d1245d9704aeff4fed12b7f704fc68a26773ff427235d310",
+    "require_schedule_preserved": false,
+    "operations": [
+        {
+            "region_key": "414f7351c581b5403cc2adc690b25773ebe6dab1e2ad5d90f674bffefac872ee",
+            "action": "upsert",
+            "source": "overlay Edit on script(\"Main\") {\n    ref src: node<Nop> = path(\"Source\");\n    ref dst: graph = path(\"Target\");\n    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);\n    delete old;\n    graph bridge {\n        in Activate;\n        out Done;\n        local supplied: time = 7ms;\n        graph toggle {\n            in Start;\n            in Stop;\n            in Run;\n            out Done;\n            pin Delay: time = 6ms;\n            reg seen: bool = false;\n            lifecycle(start: Start, stop: Stop);\n            on run(Run) {\n                seen = !seen;\n                after wait(Delay);\n            }\n            timer wait: time {\n                emit Done;\n            }\n        }\n        link supplied -> toggle.pin[\"Delay\"];\n        link Activate -> toggle.in[\"Start\"];\n        link Activate -> toggle.in[\"Run\"];\n        link toggle.out[\"Done\"] -> Done;\n    }\n    link src.out[0] -> bridge.in[0];\n    link bridge.out[0] -> dst.in[0];\n}\n",
+            "layout": "dag.v1"
+        }
+    ]
+}

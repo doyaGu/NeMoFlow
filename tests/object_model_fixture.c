@@ -63,7 +63,7 @@ static nmo_status_t initial_condition(const nmo_object_repository_t *repo, nmo_a
 static int add_opaque_scene_section(nmo_context_t *context, const char *path)
 {
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(context, path, NULL, NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(context, path, NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *scene = nmo_object_repository_find_by_file_id(repo, 2);
     CHECK(scene && scene->class_id == NMO_CID_SCENE && scene->chunk);
@@ -93,7 +93,8 @@ static int add_opaque_scene_section(nmo_context_t *context, const char *path)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 3 || (argc == 4 && (!strcmp(argv[3], "activate") || !strcmp(argv[3], "deactivate"))));
+    bool batch = argc == 4 && !strcmp(argv[3],"batch");
+    CHECK(argc == 3 || batch || (argc == 4 && (!strcmp(argv[3], "activate") || !strcmp(argv[3], "deactivate"))));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *document = nmo_document_create(context, NULL);
@@ -123,13 +124,15 @@ int main(int argc, char **argv)
     const nmo_3dentity_state_t *current = nmo_object_repository_find_by_id(repo, entity)->state;
     nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
     CHECK(arena);
-    CHECK(initial_condition(repo, arena, current, gameplay, 2.0f) == NMO_OK);
-    CHECK(initial_condition(repo, arena, current, preview, 4.0f) == NMO_OK);
-    if (argc == 4 && !strcmp(argv[3], "deactivate")) {
+    CHECK(initial_condition(repo, arena, current, gameplay, batch ? 9.0f : 2.0f) == NMO_OK);
+    CHECK(initial_condition(repo, arena, current, preview, batch ? -10.0f : 4.0f) == NMO_OK);
+    if (batch || (argc == 4 && !strcmp(argv[3], "deactivate"))) {
         nmo_scene_state_t *scene = nmo_object_repository_find_by_id(repo, gameplay)->state;
         nmo_scene_object_desc_t *member = scene->object_descs.data;
         member->flags = (member->flags & ~CK_SCENEOBJECT_START_ACTIVATE) |
                         CK_SCENEOBJECT_START_DEACTIVATE;
+        if (batch)
+            member->flags = (member->flags & ~CK_SCENEOBJECT_START_RESET) | CK_SCENEOBJECT_ACTIVE;
     }
     CHECK(nmo_document_save_file(document, argv[2], NULL) == NMO_OK);
     nmo_document_release(document);

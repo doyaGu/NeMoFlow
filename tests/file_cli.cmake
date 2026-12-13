@@ -30,6 +30,50 @@ endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")
 
+# An explicit GUID bypasses the source block named Nop. All three node forms
+# build the same graph as their catalog-qualified equivalents.
+set(guid_source [=[
+block Nop { in Stub; out Exit; link Stub -> Exit; }
+script Selected on none {
+    in Run; out Done;
+    node relay: RELAY;
+    node exact: RELAY { in "In 0"; out "Out 0"; }
+    node copy: COPY with { pin "pIn 0" = 3.5; }
+    link Run -> relay.in[0]; link relay.out[0] -> exact.in[0];
+    link exact.out[0] -> copy.in[0]; link copy.out[0] -> Done;
+}
+]=])
+string(REPLACE "RELAY" "virtools.Nop" named_source "${guid_source}")
+string(REPLACE "COPY" "virtools.Identity" named_source "${named_source}")
+file(WRITE "${SCRATCH}/prototype-named.nmf" "${named_source}")
+string(REPLACE "RELAY" "prototype<guid\"302561C4-0D282980\">" guided_source "${guid_source}")
+string(REPLACE "COPY" "prototype<guid\"15151652-AEEFFFD5\">" guided_source "${guided_source}")
+file(WRITE "${SCRATCH}/prototype-guid.nmf" "${guided_source}")
+foreach(kind IN ITEMS named guid)
+    run_cli(compile --new "${SCRATCH}/prototype-${kind}.nmf" -o "${SCRATCH}/prototype-${kind}.nms")
+    file(SHA256 "${SCRATCH}/prototype-${kind}.nms" ${kind}_sha)
+endforeach()
+if(NOT named_sha STREQUAL guid_sha)
+    message(FATAL_ERROR "Selecting prototypes by GUID changed the saved graph")
+endif()
+run_cli(decompile "${SCRATCH}/prototype-guid.nms" -o "${SCRATCH}/prototype-guid.back.nmf")
+run_cli(check "${SCRATCH}/prototype-guid.back.nmf" "${SCRATCH}/prototype-guid.nms")
+run_cli(compile "${SCRATCH}/prototype-guid.back.nmf" "${SCRATCH}/prototype-guid.nms"
+    -o "${SCRATCH}/prototype-guid.again.nms")
+file(SHA256 "${SCRATCH}/prototype-guid.again.nms" replayed_sha)
+if(NOT replayed_sha STREQUAL guid_sha)
+    message(FATAL_ERROR "The graph selected by GUID changed on roundtrip")
+endif()
+string(REPLACE "302561C4-0D282980" "01234567-89abcdef" unknown_guid "${guided_source}")
+file(WRITE "${SCRATCH}/prototype-guid-missing.nmf" "${unknown_guid}")
+execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new "${SCRATCH}/prototype-guid-missing.nmf"
+    -o "${SCRATCH}/prototype-guid.nms" RESULT_VARIABLE result ERROR_VARIABLE error)
+file(SHA256 "${SCRATCH}/prototype-guid.nms" refused_sha)
+if(NOT result EQUAL 2 OR NOT error MATCHES "no native prototype with GUID 01234567-89abcdef"
+   OR NOT refused_sha STREQUAL guid_sha)
+    message(FATAL_ERROR "Expected unknown prototype GUID to fail before writing: ${result} ${error}")
+endif()
+
 # Source operation declarations are checked but are not graph objects.
 set(native_operation [=[
 import operations as ops;
@@ -235,4 +279,17 @@ execute_process(COMMAND "${CLI}" --library "${LIBRARY}" --data-dir "${DATA_DIR}"
 file(SHA256 "${graph}" after)
 if(NOT result EQUAL 2 OR NOT error MATCHES "behavior\\.native-wall\\.v1" OR NOT before STREQUAL after)
     message(FATAL_ERROR "Expected wall-clock preflight to fail without writing: ${result} ${error}")
+endif()
+set(wall_profile --target nmo-ext --profile libnmo-wall-v1)
+run_cli(-f json compile --new "${unsupported}" -o "${SCRATCH}/wall.nms" ${wall_profile})
+if(NOT cli_output MATCHES "native-sync\\.wall\\.v1")
+    message(FATAL_ERROR "Expected monotonic wall lowering: ${cli_output}")
+endif()
+run_cli(decompile "${SCRATCH}/wall.nms" -o "${SCRATCH}/wall-back.nmf" ${wall_profile})
+run_cli(compile "${SCRATCH}/wall-back.nmf" "${SCRATCH}/wall.nms"
+    -o "${SCRATCH}/wall-again.nms" ${wall_profile})
+file(SHA256 "${SCRATCH}/wall.nms" wall_sha)
+file(SHA256 "${SCRATCH}/wall-again.nms" wall_again_sha)
+if(NOT wall_sha STREQUAL wall_again_sha)
+    message(FATAL_ERROR "Wall timer graph changed on roundtrip")
 endif()

@@ -46,6 +46,24 @@ foreach(mode IN ITEMS raw mixed legacy)
         message(FATAL_ERROR "Expected the saved parameter value in the document companion")
     endif()
 
+    # The mixed legacy document has no script owner for its Parameter.
+    # Its group and table must be sufficient to rebuild it in isolation.
+    if(mode STREQUAL mixed)
+        set(detached "${SCRATCH}/detached.nmf")
+        run_cli(0 "" decompile --objects "${base}" -o "${detached}")
+        file(READ "${detached}" standalone)
+        if(standalone MATCHES "base_sha256|records:|chunk:|sidecar" OR
+           NOT standalone MATCHES "members: .*&savedData, &visible" OR
+           NOT standalone MATCHES "unowned: Parameter" OR NOT standalone MATCHES "value: 7")
+            message(FATAL_ERROR "Expected typed mixed declarations")
+        endif()
+        run_cli(0 "" compile --new "${detached}" -o "${SCRATCH}/standalone.cmo")
+        file(SHA256 "${SCRATCH}/standalone.cmo" rebuilt_sha)
+        if(NOT rebuilt_sha STREQUAL base_sha)
+            message(FATAL_ERROR "Detached mixed document changed bytes")
+        endif()
+    endif()
+
     run_cli(0 "" check "${source}" "${base}")
     run_cli(0 "" compile "${source}" "${base}" -o "${rebuilt}")
     run_cli(0 "" compare "${base}" "${rebuilt}")

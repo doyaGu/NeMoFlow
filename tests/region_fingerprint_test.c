@@ -28,23 +28,34 @@ static nmf_fingerprint_edge_t edge_at(const void *data, size_t index)
 
 static int check_value_and_keep(void)
 {
-    const nmf_value_fingerprint_snapshot_t snapshot = {
+    nmf_value_edit_t edits[2] = {{
         .file_id = 0x01020304, .owner_file_id = 91, .type = {0xaabbccdd, 0x01234567},
-        .mode = 2, .bytes = {0x00, 0xff, 0x80, 0x7f},
-    };
+        .mode = 2, .before = {0x00, 0xff, 0x80, 0x7f},
+        .after = {0xfe, 0x01, 0x00, 0x82},
+    }};
     nmf_plan_t plan = {
-        .kind = NMF_VALUE, .root_file_id = 11, .value_file_id = snapshot.file_id,
-        .value = {0xfe, 0x01, 0x00, 0x82},
+        .kind = NMF_VALUE, .root_file_id = 11, .values = edits, .value_count = 1,
         .region = {.created_file_ids = {99}, .identities_planned = true},
     };
-    CHECK(nmf_region_value_fingerprint(&snapshot, &plan) == NMF_OK);
-    CHECK(plan.region.owner_file_id == 91 && plan.region.parameter_file_id == snapshot.file_id);
+    CHECK(nmf_region_value_fingerprint(&plan) == NMF_OK);
+    CHECK(plan.region.owner_file_id == 91 && plan.region.parameter_file_id == edits[0].file_id);
     CHECK(!plan.region.identities_planned && !plan.region.created_file_ids[0]);
     CHECK(!strcmp(plan.region.before_sha256, "150c9207194b4d3e75a10f51a83dfb02fe236f5cf2a3506ac22b6ad062272e21"));
     CHECK(!strcmp(plan.region.after_sha256, "18ed0495c811e611441932d143165bb2f539b96d6c9032af1903855370d68025"));
 
+    edits[1] = edits[0];
+    edits[1].file_id++;
+    edits[1].owner_file_id++;
+    plan.value_count++;
+    CHECK(nmf_region_value_fingerprint(&plan) == NMF_OK);
+    CHECK(!plan.region.owner_file_id && !plan.region.parameter_file_id);
+    nmf_region_report_t both = plan.region;
+    edits[1].after[3]++;
+    CHECK(nmf_region_value_fingerprint(&plan) == NMF_OK);
+    CHECK(!strcmp(both.before_sha256, plan.region.before_sha256));
+    CHECK(strcmp(both.after_sha256, plan.region.after_sha256));
+
     plan.kind = NMF_KEEP;
-    plan.value_file_id = 0;
     nmf_region_keep_fingerprint(&plan);
     CHECK(plan.region.owner_file_id == 11 && !plan.region.parameter_file_id);
     CHECK(!strcmp(plan.region.before_sha256, "a6b4548d83109dd973f36eec3d430bed1e923a66a3bf5ef066366288b821d79e"));

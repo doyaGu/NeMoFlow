@@ -1,5 +1,6 @@
 file(MAKE_DIRECTORY "${SCRATCH}")
 unset(ENV{NMO_DATA_DIR})
+include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
 function(run_cli expected diagnostic)
     execute_process(COMMAND "${CLI}" ${ARGN}
@@ -45,6 +46,7 @@ script Mixed on none {
             pout Result: int = 9;
             setting Options: int = 3;
             local "$flow.retained": int = 0;
+            local Writable: int = 123;
             graph "Private relay" {
                 in Start;
                 out Done;
@@ -162,6 +164,7 @@ foreach(mode IN ITEMS closed control through delayed data-read data-write shared
     endif()
     run_cli(0 "" decompile --inline-raw "${base}" -o "${exported}")
     file(READ "${exported}" actual)
+    without_editor_rectangles(topology "${actual}")
     if(mode MATCHES "^data-")
         set(links "${parent_links}${projected_data}")
     endif()
@@ -183,7 +186,7 @@ script Mixed on none {
             raw self = {
 ]=])
         string(REPLACE "        local Feed: int = 8;" "${extra_slots}        local Feed: int = 8;" expected "${expected}")
-        string(FIND "${actual}" "${expected}" prefix)
+        string(FIND "${topology}" "${expected}" prefix)
         set(tail [=[
         graph Last {
             in Start;
@@ -197,7 +200,7 @@ script Mixed on none {
     link Pipeline.out[0] -> Done;
 }
 ]=])
-        string(FIND "${actual}" "${tail}" suffix)
+        string(FIND "${topology}" "${tail}" suffix)
         string(REGEX MATCHALL "raw self" selves "${actual}")
         list(LENGTH selves raw_count)
         if(prefix LESS 0 OR suffix LESS 0 OR NOT raw_count EQUAL 1
@@ -205,7 +208,7 @@ script Mixed on none {
             message(FATAL_ERROR "${mode}: expected nested raw records and the saved parent links")
         endif()
     elseif(NOT actual MATCHES "script Mixed on none"
-           OR NOT actual MATCHES "    @\\[file_id: [0-9]+\\] graph Pipeline [{]\n        raw self"
+           OR NOT topology MATCHES "    @\\[file_id: [0-9]+\\] graph Pipeline [{]\n        raw self"
            OR NOT actual MATCHES "    link Start -> Pipeline.in\\[0\\]"
            OR NOT actual MATCHES "raw parameter " OR actual MATCHES "link \"Saved options\".pout")
         message(FATAL_ERROR "${mode}: expected named control structure with the data references retained")
@@ -224,6 +227,15 @@ script Mixed on none {
         message(FATAL_ERROR "${mode}: export changed after reload")
     endif()
     if(mode STREQUAL closed)
+        string(REPLACE "bytes\"7b000000\"" "bytes\"7c000000\"" edited "${actual}")
+        file(WRITE "${SCRATCH}/nested-edit.nmf" "${edited}")
+        run_cli(0 "" compile "${SCRATCH}/nested-edit.nmf" "${base}" -o "${SCRATCH}/nested-edit.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/nested-edit.nms" -o "${SCRATCH}/nested-back.nmf")
+        file(READ "${SCRATCH}/nested-back.nmf" nested)
+        if(NOT nested MATCHES "bytes\"7c000000\"" OR nested MATCHES "bytes\"7b000000\"")
+            message(FATAL_ERROR "Nested Local edit did not survive reload")
+        endif()
+        refuse_change(setting_buffer E_FLOW_CAPABILITY "bytes\"03000000\"" "bytes\"04000000\"")
         refuse_change(setting "E_FLOW_PRECONDITION.*records.*is_setting" "\"is_setting\": 1" "\"is_setting\": 0")
     elseif(mode STREQUAL through)
         refuse_change(port E_FLOW_PRECONDITION "link First.out[0] -> \"Saved options\".in[1];"
@@ -263,7 +275,8 @@ run_cli(0 "" decompile "${base}" -o "${split}")
 file(READ "${split}" readable)
 string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${readable}")
 set(digest "${CMAKE_MATCH_1}")
-if(NOT header OR readable MATCHES "raw (self|behavior|parameter|io|link) |@\\[|// nmf raw bytes:"
+without_editor_rectangles(readable_topology "${readable}")
+if(NOT header OR readable_topology MATCHES "raw (self|behavior|parameter|io|link) |@\\[|// nmf raw bytes:"
    OR NOT readable MATCHES "graph Pipeline" OR NOT readable MATCHES "link Start -> Pipeline.in")
     message(FATAL_ERROR "Expected a readable source containing references to detached records")
 endif()

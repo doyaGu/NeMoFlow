@@ -7,6 +7,7 @@
 file(REMOVE_RECURSE "${SCRATCH}")
 file(MAKE_DIRECTORY "${SCRATCH}/lib" "${SCRATCH}/changed")
 unset(ENV{NMO_DATA_DIR})
+include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
 set(gate [=[
 @[guid: guid"4E4D4601-00000002", version: 1]
@@ -103,7 +104,9 @@ endfunction()
 set(node_lines "^(import |    node )")
 set(operation_lines "^(import |    operation |    link |    raw operation )")
 function(exported path pattern out)
+    string(REPLACE "node " "(${EDITOR_RECTANGLE_PREFIX})?node " pattern "${pattern}")
     file(STRINGS "${path}" lines REGEX "${pattern}")
+    without_editor_rectangles(lines "${lines}")
     # A line's own semicolons are escaped in the list; the others part lines.
     string(REPLACE "\\;" "@semicolon@" lines "${lines}")
     string(REPLACE ";" "\n" lines "${lines}")
@@ -160,7 +163,8 @@ script Demo on none {
 }
 
 ]=])
-if(NOT demo_export STREQUAL demo_expected OR NOT demo_again_sha STREQUAL demo_sha)
+without_editor_rectangles(demo_topology "${demo_export}")
+if(NOT demo_topology STREQUAL demo_expected OR NOT demo_again_sha STREQUAL demo_sha)
     message(FATAL_ERROR "Expected a compact anchored graph and an exact roundtrip:\n${demo_export}")
 endif()
 run_cli(0 "${lib}" decompile "${SCRATCH}/demo.again.nms" --import gates -o "${SCRATCH}/demo-again.nmf")
@@ -212,7 +216,8 @@ run_cli(0 "${lib}" decompile "${SCRATCH}/native-pulse.nms" -o "${SCRATCH}/native
 file(READ "${SCRATCH}/native-pulse.back.nmf" native_export)
 file(SHA256 "${SCRATCH}/native-pulse.nms" native_sha)
 set(native_expected "@[file_id: 1, base_sha256: \"${native_sha}\"]\n${native_pulse}\n")
-if(NOT native_export STREQUAL native_expected)
+without_editor_rectangles(native_topology "${native_export}")
+if(NOT native_topology STREQUAL native_expected)
     message(FATAL_ERROR "Expected the anchored native pulse graph:\n${native_export}")
 endif()
 run_cli(0 "${lib}" check "${SCRATCH}/native-pulse.back.nmf" "${SCRATCH}/native-pulse.nms")
@@ -235,7 +240,8 @@ if(NOT found STREQUAL "import gates as gates;\n        node x: gates.Gate;")
     message(FATAL_ERROR "Expected the inner instance:\n${found}")
 endif()
 file(READ "${SCRATCH}/inner.nmf" inner)
-string(FIND "${inner}" "    graph p {\n        raw self = {" graph)
+without_editor_rectangles(inner_topology "${inner}")
+string(FIND "${inner_topology}" "    graph p {\n        raw self = {" graph)
 string(FIND "${inner}" "    link Go -> p.in[2];" parent_link)
 if(graph LESS 0 OR parent_link LESS 0)
     message(FATAL_ERROR "The inner instance lost its owner scope or the parent's link")
@@ -269,7 +275,8 @@ run_cli(0 "${lib}" compile --new "${SCRATCH}/closed.nmf" -o "${SCRATCH}/closed.n
 run_cli(0 "${lib}" decompile "${SCRATCH}/closed.nms" --import gates -o "${SCRATCH}/closed.back.nmf")
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/closed.nms" --import gates -o "${SCRATCH}/closed.exact.nmf")
 file(READ "${SCRATCH}/closed.exact.nmf" closed)
-if(NOT closed MATCHES "@\\[file_id: [1-9][0-9]*, raw_name: \"self\"\\] node o_[1-9][0-9]*: gates\\.Gate;")
+without_editor_rectangles(closed_topology "${closed}")
+if(NOT closed_topology MATCHES "@\\[file_id: [1-9][0-9]*, raw_name: \"self\"\\] node o_[1-9][0-9]*: gates\\.Gate;")
     message(FATAL_ERROR "Expected an anchored symbol for the nested block named self")
 endif()
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/closed.nms" -o "${SCRATCH}/closed.raw.nmf")
@@ -299,7 +306,8 @@ run_cli(0 "${lib}" compile "${SCRATCH}/wired.back.nmf" "${SCRATCH}/wired.nms"
     -o "${SCRATCH}/wired.again.nms")
 run_cli(0 "${lib}" compare "${SCRATCH}/wired.nms" "${SCRATCH}/wired.again.nms")
 file(READ "${SCRATCH}/wired.back.nmf" back)
-string(FIND "${back}" "    graph wired {\n        raw self = {" wired_graph)
+without_editor_rectangles(back_topology "${back}")
+string(FIND "${back_topology}" "    graph wired {\n        raw self = {" wired_graph)
 string(FIND "${back}" "    link lit -> wired.pin[0];" wired_link)
 if(wired_graph LESS 0 OR wired_link LESS 0)
     message(FATAL_ERROR "Expected the wired Lamp's raw body and its parent link")
@@ -492,6 +500,7 @@ run_cli(0 "${lib}" compile --new "${SCRATCH}/retained-ops.nmf" -o "${SCRATCH}/re
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops.nms" --import gates --import operations
     -o "${SCRATCH}/retained-ops.back.nmf")
 file(READ "${SCRATCH}/retained-ops.back.nmf" back)
+without_editor_rectangles(back_topology "${back}")
 foreach(line IN ITEMS
         "    graph Compute {\n        raw self = {"
         "        node dormant: gates.Gate;"
@@ -499,7 +508,7 @@ foreach(line IN ITEMS
         "    link Compute.out[0] -> Done;"
         "    link base -> Compute.pin[0];"
         "    link Compute.pout[0] -> result;")
-    string(FIND "${back}" "${line}" found)
+    string(FIND "${back_topology}" "${line}" found)
     if(found LESS 0)
         message(FATAL_ERROR "Missing ${line} in the operation graph export")
     endif()

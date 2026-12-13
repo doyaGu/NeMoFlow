@@ -1,5 +1,6 @@
 file(MAKE_DIRECTORY "${SCRATCH}")
 unset(ENV{NMO_DATA_DIR})
+include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
 function(run_cli expected diagnostic)
     execute_process(COMMAND "${CLI}" ${ARGN}
@@ -21,6 +22,48 @@ script Ready on none {
 ]=])
 file(WRITE "${SCRATCH}/first.nmf" "${simple}")
 run_cli(0 "" compile --new "${SCRATCH}/first.nmf" -o "${SCRATCH}/first.nms")
+
+# Ownerless roots use one transaction and one saved ID map, even when a
+# later instance needs behavior synthesis and the first script does not.
+set(batch [=[
+block Timer {
+    in Start; in Stop; out Done;
+    lifecycle(start: Start, stop: Stop);
+    on begin(lifecycle.start) { after report(2.5ms); }
+    timer report: time { emit Done; }
+}
+script Timed on none = file.Timer;
+]=])
+file(WRITE "${SCRATCH}/batch.nmf" "${simple}${batch}")
+run_cli(0 "" compile --new "${SCRATCH}/batch.nmf" -o "${SCRATCH}/batch.nms")
+foreach(mode IN ITEMS plain lift)
+    set(options "")
+    if(mode STREQUAL "lift")
+        set(options --lift)
+    endif()
+    run_cli(0 "" decompile --inline-raw ${options} "${SCRATCH}/batch.nms" -o "${SCRATCH}/batch-${mode}.nmf")
+    file(READ "${SCRATCH}/batch-${mode}.nmf" back)
+    string(REGEX MATCHALL "script [^\n]+ on " roots "${back}")
+    list(LENGTH roots count)
+    if(NOT count EQUAL 2)
+        message(FATAL_ERROR "Expected both saved roots in ${mode}")
+    endif()
+    run_cli(0 "" compile "${SCRATCH}/batch-${mode}.nmf" "${SCRATCH}/batch.nms" -o "${SCRATCH}/batch-${mode}.nms")
+    file(SHA256 "${SCRATCH}/batch.nms" original)
+    file(SHA256 "${SCRATCH}/batch-${mode}.nms" built)
+    if(NOT original STREQUAL built)
+        message(FATAL_ERROR "Multiple root round trip differs in ${mode}")
+    endif()
+endforeach()
+string(REPLACE "file.Timer" "Timer" ambiguous "${batch}")
+file(WRITE "${SCRATCH}/ambiguous.nmf" "${simple}${ambiguous}")
+run_cli(2 "Ambiguous script block.*file.Timer" compile --new "${SCRATCH}/ambiguous.nmf" -o "${SCRATCH}/batch.nms")
+file(WRITE "${SCRATCH}/broken.nmf" "${simple}script Later on none { local x: int = 2; pin p: int; wire w: int = -x; link w -> p; }")
+run_cli(2 "overflow" compile --new "${SCRATCH}/broken.nmf" -o "${SCRATCH}/batch.nms")
+file(SHA256 "${SCRATCH}/batch.nms" unchanged)
+if(NOT original STREQUAL unchanged)
+    message(FATAL_ERROR "Failed batch replaced a valid document")
+endif()
 
 file(WRITE "${SCRATCH}/topology-input.nmf" [=[
 script Ready on none {
@@ -593,7 +636,7 @@ make_row_condition_seed(remove-row Remove "Remove by flag" bool true "Number Rem
 make_row_condition_seed(row-search Search "Search by key" "T.\"Keyboard Key\"" "bytes\"1e000000\"" "First Row Found")
 
 function(expect_count pattern count)
-    string(REGEX MATCHALL "${pattern}" matches "${actual}")
+    string(REGEX MATCHALL "${pattern}" matches "${topology_view}")
     list(LENGTH matches found)
     if(NOT found EQUAL count)
         message(FATAL_ERROR "${mode}: expected ${count} occurrences of ${pattern}, found ${found}")
@@ -638,7 +681,8 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     if(NOT export_format)
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
-        if(NOT header OR actual MATCHES "raw (self|behavior|parameter) |// nmf raw bytes:|@\\[")
+        without_editor_rectangles(readable_topology "${actual}")
+        if(NOT header OR readable_topology MATCHES "raw (self|behavior|parameter) |// nmf raw bytes:|@\\[")
             message(FATAL_ERROR "Expected the ${mode} export to detach raw records and anchors")
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)
@@ -646,6 +690,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         run_cli(0 "" decompile --inline-raw "${base}" ${imports} -o "${exact}")
         file(READ "${exact}" actual)
     endif()
+    without_editor_rectangles(topology_view "${actual}")
     if(mode MATCHES "^(remove-row|row-search)$")
         if(mode STREQUAL row-search)
             set(plain Search)
@@ -790,7 +835,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link file_id\\(${CMAKE_MATCH_1}\\) -> Explicit.pin\\[0\\]" 1)
     elseif(mode STREQUAL identity-alias)
         string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Count\"\\] local Count_[0-9]+_2: bool = true"
-            alias_decl "${actual}")
+            alias_decl "${topology_view}")
         set(toggle_id "${CMAKE_MATCH_1}")
         if(NOT alias_decl)
             message(FATAL_ERROR "Expected the renamed Local to avoid the original Count_<id> spelling")
@@ -873,7 +918,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("import Logics as Logics" 1)
         expect_count("@\\[file_id: [0-9]+\\] node \"Pulse delay\": Logics.Delayer" 1)
         string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Pulse delay\"\\] node Pulse_delay_[0-9]+: Logics.Delayer"
-            alias_decl "${actual}")
+            alias_decl "${topology_view}")
         set(copy_id "${CMAKE_MATCH_1}")
         set(copy_name "Pulse_delay_${copy_id}")
         expect_count("node ${copy_name}: Logics.Delayer" 1)
@@ -907,7 +952,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("script Second on none" 1)
         expect_count("\"raw_name\": bytes\"556e6f776e6564\"" 1)
     else()
-        string(FIND "${actual}" "@[file_id: 1, base_sha256: \"${sha}\"]\n${simple}" first)
+        string(FIND "${topology_view}" "@[file_id: 1, base_sha256: \"${sha}\"]\n${simple}" first)
         if(NOT first EQUAL 0)
             message(FATAL_ERROR "${mode}: first root should retain its ordinary NMF")
         endif()

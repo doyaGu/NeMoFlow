@@ -79,7 +79,7 @@ int main(int argc, char **argv)
     const nmf_compile_options_t options = {.libraries = libraries};
     CHECK(nmf_libnmo_compile_new(ctx, "instance.nmf", "instance.nms", &options, NULL) == NMO_OK);
     nmo_document_t *doc = NULL;
-    CHECK(nmo_document_load_file(ctx, "instance.nms", NULL, NULL, &doc) == NMO_OK);
+    CHECK(nmo_document_load_file(ctx, "instance.nms", NULL, &doc) == NMO_OK);
     CHECK(check_export(doc, libraries, true) == EXIT_SUCCESS);
 
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
