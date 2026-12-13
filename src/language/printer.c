@@ -1017,6 +1017,31 @@ static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
     text(b, "}\n");
 }
 
+/* An anchored node's with: one value on the node's line, several a line each. */
+static void pin_values(out_t *b, const nmf_ast_record_t *record, unsigned depth)
+{
+    const bool block = record->pin_value_count > 1;
+    text(b, block ? " with {\n" : " with { ");
+    for (size_t i = 0; i < record->pin_value_count; i++) {
+        const nmf_ast_pin_value_t *v = &record->pin_values[i];
+        if (block)
+            indent(b, depth + 1);
+        out_t anchor = before_source(b);
+        nmf_printf(anchor.text, "@[file_id: %u] ", v->file_id);
+        text(b, "pin ");
+        if (v->pin.text.size)
+            name(b, v->pin);
+        else
+            nmf_printf(b->text, "[%u]", v->index);
+        text(b, " = ");
+        expression(b, v->value);
+        text(b, block ? ";\n" : "; ");
+    }
+    if (block)
+        indent(b, depth);
+    text(b, "}\n");
+}
+
 static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned depth)
 {
     indent(b, depth);
@@ -1030,6 +1055,10 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
         name(b, record->symbol);
         text(b, ": ");
         type_name(b, record->type);
+        if (record->pin_value_count) {
+            pin_values(b, record, depth);
+            return;
+        }
     } else {
         text(b, "raw ");
         raw(b, record->object);

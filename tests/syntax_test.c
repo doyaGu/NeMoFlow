@@ -821,6 +821,57 @@ static void parameter_refs(void)
     }
 }
 
+static void pin_values(void)
+{
+#define ANCHORED "@[file_id: 1, base_sha256: " \
+                 "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
+    const char source[] = ANCHORED
+        "script S on none { @[file_id: 4] node Hide: V.Hide with { @[file_id: 5] pin Hierarchy = true; } "
+        "graph g { @[file_id: 6] node \"Set Cell\": L.\"Set Cell\" with { @[file_id: 7] pin \"Row Index\" = -2; "
+        "@[file_id: 8] pin [3] = \"x\"; } } }";
+    nmf_ast_t *tree = parsed(source);
+    const nmf_ast_root_t *root = tree->roots[0];
+    const nmf_ast_record_t *hide = &root->as.script.records[0];
+    REQUIRE(hide->pin_value_count == 1 && hide->pin_values[0].file_id == 5 &&
+            nmf_text_is(hide->pin_values[0].pin.text, "Hierarchy"));
+    const nmf_ast_record_t *cell = &root->as.script.records[1].item->as.graph.records[0];
+    REQUIRE(cell->pin_value_count == 2 && nmf_text_is(cell->pin_values[0].pin.text, "Row Index") &&
+            !cell->pin_values[1].pin.text.size && cell->pin_values[1].index == 3);
+    char *text = NULL, *again = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_ast_print(tree, &text, &size) == NMF_OK);
+    nmf_ast_destroy(tree);
+    /* One value stays on the node's line; several take a line each. */
+    REQUIRE(strstr(text, "@[file_id: 4] node Hide: V.Hide with { @[file_id: 5] pin Hierarchy = true; }\n"));
+    REQUIRE(strstr(text, "node \"Set Cell\": L.\"Set Cell\" with {\n"
+                         "            @[file_id: 7] pin \"Row Index\" = -2;\n"
+                         "            @[file_id: 8] pin [3] = \"x\";\n        }\n"));
+    REQUIRE(nmf_ast_format(text, size, &again, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(text, again));
+    nmf_free(again);
+    nmf_free(text);
+
+    const char *const rejected[] = {
+        /* Each value names its local; nothing else goes in the anchor. */
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { pin A = true; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5, raw_name: \"A\"] pin A = 1; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 0] pin A = 1; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
+                 "@[file_id: 5] pin B = 1; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
+                 "@[file_id: 6] pin A = 1; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pout A = 1; } }",
+        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { } }",
+        /* A node with values is one the file holds. */
+        ANCHORED "script S on none { node H: V.H with { @[file_id: 5] pin A = 1; } }",
+    };
+#undef ANCHORED
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
+        nmf_ast_t *bad = NULL;
+        REQUIRE(nmf_ast_parse(rejected[i], strlen(rejected[i]), &bad, NULL) == NMF_INVALID_SOURCE && !bad);
+    }
+}
+
 static void script_owners(void)
 {
 #define ANCHOR "@[file_id: 9, base_sha256: \"" \
@@ -965,6 +1016,7 @@ int main(int argc, char **argv)
         contextual_names();
         link_spelling();
     parameter_refs();
+    pin_values();
     } else if (!strcmp(argv[1], "objects"))
         object_syntax();
     else if (!strcmp(argv[1], "owners"))

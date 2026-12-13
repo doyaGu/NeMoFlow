@@ -385,6 +385,36 @@ static int give_locals_conflicting_names(const nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+/* Name the locals that give pin values after their pins, as the editor
+ * saves them, except Mixed's Count, which keeps another name; then let
+ * Mixed's Step read the local of its Start Index too. */
+static int name_pin_values(const nmo_object_repository_t *repo)
+{
+    for (const char **name = (const char *[]){"Switch", "Again", "Mixed", NULL}; *name; ++name) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, *name);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        const nmo_behavior_state_t *node = object->state;
+        for (size_t i = 0; i < node->in_parameters.count; ++i) {
+            const nmo_object_t *pin = lane_object(repo, &node->in_parameters, i);
+            CHECK(pin && pin->class_id == NMO_CID_PARAMETERIN && pin->state && pin->name);
+            const nmo_parameterin_state_t *in = pin->state;
+            const nmo_object_t *local = nmo_object_repository_find_by_id(repo, nmo_ref_runtime_id(&in->source));
+            CHECK(local && local->class_id == NMO_CID_PARAMETERLOCAL);
+            const bool other = !strcmp(*name, "Mixed") && !strcmp(pin->name, "Count");
+            CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, local->id,
+                                               other ? "Other" : pin->name) == NMO_OK);
+        }
+        if (!strcmp(*name, "Mixed")) {
+            const nmo_object_t *start = lane_object(repo, &node->in_parameters, 1);
+            nmo_object_t *step = lane_object(repo, &node->in_parameters, 2);
+            CHECK(start && step && step->class_id == NMO_CID_PARAMETERIN);
+            nmo_parameterin_set_source_id(step->state,
+                                          nmo_ref_runtime_id(&((const nmo_parameterin_state_t *)start->state)->source));
+        }
+    }
+    return EXIT_SUCCESS;
+}
+
 static int save_test_nodes(const nmo_object_repository_t *repo)
 {
     const char *const names[] = {"Compare", "Classify", "Wrong operands", "Wrong operator", "Wrong ports"};
@@ -539,12 +569,13 @@ int main(int argc, char **argv)
     const bool test_block = !strcmp(argv[3], "test-block");
     const bool sequencer = !strcmp(argv[3], "sequencer");
     const bool selector = !strcmp(argv[3], "selector");
+    const bool pins = !strcmp(argv[3], "pins");
     const bool text_display = !strcmp(argv[3], "text-display");
     const bool row_search = !strcmp(argv[3], "row-search");
     const bool row_condition = row_search || !strcmp(argv[3], "remove-row");
     CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
           execution || iterator || identity || wait || test_block || sequencer || selector || text_display ||
-          row_condition || !strcmp(argv[3], "compact"));
+          row_condition || pins || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -552,7 +583,7 @@ int main(int argc, char **argv)
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const bool opaque_ready = topology || native || op || cells || message || activation || execution ||
                               identity || iterator || wait || test_block || sequencer || selector || text_display ||
-                              row_condition;
+                              row_condition || pins;
     const nmo_object_t *object = opaque_ready ? nmo_object_repository_find_by_name(repo, "Ready") : NULL;
     const nmo_object_id_t ready = object ? object->id : 0;
 
@@ -639,6 +670,8 @@ int main(int argc, char **argv)
         CHECK(save_text_display_nodes(repo) == EXIT_SUCCESS);
     if (row_condition)
         CHECK(save_row_condition_nodes(repo, row_search) == EXIT_SUCCESS);
+    if (pins)
+        CHECK(name_pin_values(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);

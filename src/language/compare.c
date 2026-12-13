@@ -348,6 +348,25 @@ static bool same_declarations(nmf_ast_items_t a, nmf_ast_items_t b)
     return equal;
 }
 
+static bool same_pin_values(comparison_t *c, const nmf_ast_record_t *expected,
+                            const nmf_ast_record_t *actual)
+{
+    for (size_t i = 0; i < expected->pin_value_count; i++) {
+        const nmf_ast_pin_value_t *a = &expected->pin_values[i];
+        const nmf_ast_pin_value_t *b = i < actual->pin_value_count ? &actual->pin_values[i] : NULL;
+        if (!b || a->file_id != b->file_id ||
+            !nmf_text_equal(a->pin.text, b->pin.text) || (!a->pin.text.size && a->index != b->index) ||
+            !nmf_ast_expr_equal(a->value, b->value)) {
+            nmf_printf(&c->path, ".with[%zu]", i);
+            return false;
+        }
+    }
+    if (expected->pin_value_count == actual->pin_value_count)
+        return true;
+    nmf_printf(&c->path, ".with");
+    return false;
+}
+
 static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const nmf_ast_record_t *actual)
 {
     if (!same_name(expected->object, actual->object))
@@ -376,7 +395,9 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".operation");
         if (expected->operation && actual->operation)
             locate(c, expected->operation, actual->operation);
-    } else if (expected->saved_active != actual->saved_active)
+    } else if (!same_pin_values(c, expected, actual))
+        return false;
+    else if (expected->saved_active != actual->saved_active)
         nmf_printf(&c->path, ".saved_active");
     else if (expected->saved_disabled != actual->saved_disabled)
         nmf_printf(&c->path, ".disabled");

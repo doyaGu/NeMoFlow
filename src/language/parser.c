@@ -2266,6 +2266,81 @@ static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state)
 
 /* An anchor can be split across groups and the metadata may precede
  * the identity. Validate the merged set against the saved item kind. */
+/* `with { @[file_id: N] pin Name = value; ... }` after an anchored native
+ * node: its pins whose sources are the constant locals N. */
+static bool pin_values(parser_t *p, nmf_ast_record_t *record)
+{
+    struct {
+        nmf_ast_pin_value_t *items;
+        size_t count, capacity;
+    } list = {0};
+    if (!need(p, '{'))
+        return false;
+    while (!p->failed && p->lex.kind != '}') {
+        nmf_ast_pin_value_t entry = {0};
+        nmf_ast_root_t annotation = {0};
+        const nmf_span_t at = p->lex.span;
+        if (p->lex.kind != '@') {
+            fail_found(p, "Expected @[file_id: N] before a with value of an anchored node but found %s");
+            return false;
+        }
+        if (!attributes(p, &annotation, true))
+            return false;
+        const nmf_ast_value_t *id = annotation.attribute_count == 1 &&
+                                            nmf_text_is(annotation.attributes[0].name.text, "file_id")
+                                        ? annotation.attributes[0].value
+                                        : NULL;
+        if (!id || id->kind != NMF_VALUE_UNSIGNED || !id->as.unsigned_integer ||
+            id->as.unsigned_integer > UINT32_MAX) {
+            fail_at(p, at, "A with value of an anchored node takes only a positive 32-bit file_id");
+            return false;
+        }
+        entry.file_id = (uint32_t)id->as.unsigned_integer;
+        if (!need_word(p, "pin"))
+            return false;
+        if (take(p, '[')) {
+            uint64_t index = 0;
+            if (!integer(p, &index) || !need(p, ']'))
+                return false;
+            entry.index = (uint32_t)index;
+        } else {
+            bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &entry.pin)
+                                                         : structural_name(p, &entry.pin);
+            if (!have)
+                return false;
+            if (!entry.pin.text.size || has_nul(entry.pin.text)) {
+                fail_at(p, entry.pin.span, "A pin written by name needs a name without NUL");
+                return false;
+            }
+        }
+        if (!need(p, '='))
+            return false;
+        entry.value = selector(p, 0);
+        if (p->failed || !need(p, ';'))
+            return false;
+        for (size_t i = 0; i < list.count; i++) {
+            const nmf_ast_pin_value_t *other = &list.items[i];
+            if (other->file_id == entry.file_id) {
+                fail_at(p, at, "Local %u is written twice", entry.file_id);
+                return false;
+            }
+            if (entry.pin.text.size ? nmf_text_equal(other->pin.text, entry.pin.text)
+                                    : !other->pin.text.size && other->index == entry.index) {
+                fail_at(p, at, "A pin is given two values");
+                return false;
+            }
+        }
+        PUSH(p, list, entry);
+    }
+    if (!list.count) {
+        fail(p, "An empty with gives no values");
+        return false;
+    }
+    record->pin_values = list.items;
+    record->pin_value_count = list.count;
+    return need(p, '}');
+}
+
 static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
 {
     nmf_ast_root_t annotation = {0};
@@ -2673,7 +2748,12 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
             record.item->as.node.type = record.type;
             record.type = (nmf_ast_type_name_t){0};
         }
-        if (p->failed || !need(p, ';'))
+        if (p->failed)
+            return false;
+        if (record.file_id && !record.item && word(p, "with")) {
+            if (!pin_values(p, &record))
+                return false;
+        } else if (!need(p, ';'))
             return false;
         for (size_t i = 0; i < list.count; i++)
             if (nmf_text_equal(list.items[i].symbol.text, record.symbol.text))

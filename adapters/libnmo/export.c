@@ -11,6 +11,7 @@
 #include "view.h"
 #include "src/build/literal.h"
 #include "src/decompile/parameter_names.h"
+#include "constant_pins.h"
 #include "src/language/literal.h"
 #include "src/language/objects.h"
 #include "src/language/readable.h"
@@ -1879,6 +1880,7 @@ static nmo_status_t written_tree(nmo_document_t *workspace, const char *sha, nmf
                                  const nmf_region_views_t *views, nmf_report_t *report)
 {
     project_regions(tree, sha, NULL, views);
+    NMO_RETURN_IF_ERROR(nmf_libnmo_fold_constants(tree, nmo_document_get_repository(workspace), NULL, 0));
     return nmf_core_status(report,
                            nmf_decompile_parameter_names(
                                tree, saved_parameter_name,
@@ -2177,36 +2179,36 @@ static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instance
     return false;
 }
 
-/* The edit a source makes to one stored buffer, if it is one the plan can
- * carry: four bytes of a plain int or bool Local. */
-static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_ast_value_t *original,
-                                 const nmf_ast_value_t *edited, const nmf_ast_t *expected,
-                                 const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report)
+static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository_t *repo, uint32_t id,
+                                                     bool *is_int, bool *is_bool)
 {
-    const nmf_ast_value_t *file_id = nmf_ast_record_field(original, "file_id");
-    uint32_t id = file_id && file_id->kind == NMF_VALUE_UNSIGNED
-                      ? (uint32_t)file_id->as.unsigned_integer
-                      : 0;
+    const nmo_object_t *obj = nmo_object_repository_find_by_file_id(repo, id);
+    const nmo_parameterlocal_state_t *s =
+        obj && obj->class_id == NMO_CID_PARAMETERLOCAL && !obj->fidelity_canonical ? obj->state : NULL;
+    *is_int = s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
+    *is_bool = s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
+    return s;
+}
+
+/* The edit a source makes to the four stored bytes of a plain int or bool
+ * Local, if it is one the plan can carry; `after` is NULL for any other. */
+static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id, const uint8_t *after,
+                                const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
+                                nmf_report_t *report)
+{
     if (asserted_operation_local(expected, instances, id))
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: Local %u stores an asserted Op operation GUID", id);
-    const nmo_object_t *obj = nmo_object_repository_find_by_file_id(repo, id);
-    nmo_parameterlocal_state_t *s =
-        obj && obj->class_id == NMO_CID_PARAMETERLOCAL ? obj->state : NULL;
-    bool is_int = s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
-    bool is_bool = s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
-    const char *bytes = edited->kind == NMF_VALUE_BYTES ? edited->as.text.data : NULL;
+    bool is_int, is_bool;
+    const nmo_parameterlocal_state_t *s = plain_local(repo, id, &is_int, &is_bool);
     if ((plan->kind != NMF_KEEP && plan->kind != NMF_VALUE) || !s || (!is_int && !is_bool) ||
         s->is_setting || s->is_myself || !s->base.buffer_data.data ||
         !s->base.has_state || s->base.mode != CKPARAM_MODE_BUFFER ||
-        s->base.buffer_data.count != 4 || !bytes || strlen(bytes) != 8 || obj->fidelity_canonical)
+        s->base.buffer_data.count != 4 || !after)
         return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool Local buffer edit "
                           "of four bytes; all other fields assert the base", id);
-    unsigned x[4];
-    if (sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) != 4)
-        return NMO_ERR_INVALID_ARGUMENT;
-    if (is_bool && (x[0] > 1 || x[1] || x[2] || x[3]))
+    if (is_bool && (after[0] > 1 || after[1] || after[2] || after[3]))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1 (Local %u)", id);
     if (plan->value_count == plan->value_capacity) {
         size_t cap = plan->value_capacity ? plan->value_capacity * 2 : 4;
@@ -2226,11 +2228,62 @@ static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_a
         .mode = s->base.mode,
     };
     memcpy(edit->before, s->base.buffer_data.data, sizeof(edit->before));
-    for (size_t k = 0; k < 4; ++k)
-        edit->after[k] = (uint8_t)x[k];
+    memcpy(edit->after, after, sizeof(edit->after));
     plan->kind = NMF_VALUE;
     return NMO_OK;
 }
+
+/* The edit a source makes to one raw record's stored buffer. */
+static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_ast_value_t *original,
+                                 const nmf_ast_value_t *edited, const nmf_ast_t *expected,
+                                 const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report)
+{
+    const nmf_ast_value_t *file_id = nmf_ast_record_field(original, "file_id");
+    uint32_t id = file_id && file_id->kind == NMF_VALUE_UNSIGNED
+                      ? (uint32_t)file_id->as.unsigned_integer
+                      : 0;
+    const char *bytes = edited->kind == NMF_VALUE_BYTES ? edited->as.text.data : NULL;
+    unsigned x[4];
+    uint8_t after[4];
+    const bool four = bytes && strlen(bytes) == 8 &&
+                      sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) == 4;
+    for (size_t k = 0; four && k < 4; ++k)
+        after[k] = (uint8_t)x[k];
+    return local_edit(repo, id, four ? after : NULL, expected, instances, plan, report);
+}
+
+/* The edit a source makes to a structured value: an int literal for an int
+ * Local, true or false for a bool one. */
+static nmo_status_t value_edit(const nmo_object_repository_t *repo, uint32_t id, const nmf_ast_expr_t *edited,
+                                const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
+                                nmf_report_t *report)
+{
+    const nmf_ast_value_t *v = edited && edited->kind == NMF_EXPR_VALUE ? edited->as.value : NULL;
+    bool is_int, is_bool;
+    plain_local(repo, id, &is_int, &is_bool);
+    int64_t number = 0;
+    bool fits = false;
+    if (v && is_bool && v->kind == NMF_VALUE_BOOL) {
+        number = v->as.boolean;
+        fits = true;
+    } else if (v && is_int && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
+        number = (int64_t)v->as.unsigned_integer;
+        fits = true;
+    } else if (v && is_int && v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN &&
+               v->as.signed_integer <= INT32_MAX) {
+        number = v->as.signed_integer;
+        fits = true;
+    } else if (is_int || is_bool)
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
+                         "E_FLOW_VALUE: Local %u takes %s", id,
+                         is_bool ? "true or false" : "a 32-bit integer literal");
+    uint8_t after[4];
+    const uint32_t bits = (uint32_t)(int32_t)number;
+    for (size_t k = 0; k < 4; ++k)
+        after[k] = (uint8_t)(bits >> (8 * k));
+    return local_edit(repo, id, fits ? after : NULL, expected, instances, plan, report);
+}
+
 static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_instances_t *instances,
                                     const nmf_buffer_t *path, nmf_report_t *report)
 {
@@ -2345,6 +2398,24 @@ static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const n
                                                 b->as.graph.records, b->as.graph.record_count));
             continue;
         }
+        /* A with value or a structured local the source changed. */
+        if (records[i].pin_value_count && records[i].pin_value_count == actual[i].pin_value_count)
+            for (size_t k = 0; k < records[i].pin_value_count; ++k) {
+                nmf_ast_pin_value_t *was = &records[i].pin_values[k];
+                const nmf_ast_pin_value_t *now = &actual[i].pin_values[k];
+                if (was->file_id != now->file_id || nmf_ast_expr_equal(was->value, now->value))
+                    continue;
+                NMO_RETURN_IF_ERROR(value_edit(repo, was->file_id, now->value, expected, instances, plan, report));
+                was->value = now->value;
+            }
+        if (a && b && a->kind == NMF_ITEM_PORT && b->kind == NMF_ITEM_PORT && !a->as.port.pulse &&
+            a->as.port.lane == NMF_PORT_LOCAL && b->as.port.lane == NMF_PORT_LOCAL && records[i].file_id &&
+            records[i].file_id == actual[i].file_id && a->as.port.value && b->as.port.value &&
+            !nmf_ast_expr_equal(a->as.port.value, b->as.port.value)) {
+            NMO_RETURN_IF_ERROR(value_edit(repo, records[i].file_id, b->as.port.value, expected, instances,
+                                           plan, report));
+            ((nmf_ast_item_t *)a)->as.port.value = b->as.port.value;
+        }
         const nmf_ast_value_t *original = records[i].data;
         if (!original || original->kind != NMF_VALUE_RECORD || !actual[i].data)
             continue;
@@ -2373,7 +2444,15 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
     project_regions(expected, sha, input, instances ? instances->regions : NULL);
     const nmo_object_repository_t *repo =
         nmo_document_get_repository(workspace);
-    nmo_status_t status = NMO_OK;
+    /* Constant locals the source writes in a node's with are compared the
+     * way the base writes them there; the rest as the base's records. */
+    uint32_t *folded = NULL;
+    size_t folded_count = 0;
+    nmo_status_t status = nmf_libnmo_folded_locals(input, &folded, &folded_count);
+    if (status == NMO_OK && folded_count)
+        status = nmf_libnmo_fold_constants(expected, nmo_document_get_repository(workspace), folded,
+                                           folded_count);
+    free(folded);
     /* A changed buffer is the declared delta; it is settled before anything
      * else is compared. */
     for (size_t i = 0; i < expected->root_count && status == NMO_OK; i++) {

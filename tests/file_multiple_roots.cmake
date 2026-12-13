@@ -205,6 +205,23 @@ string(APPEND message_seed [=[
 file(WRITE "${SCRATCH}/message-input.nmf" "${message_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/message-input.nmf" -o "${SCRATCH}/message-input.nms")
 
+# Constant pin values, saved under their pins' names as the editor does.
+file(WRITE "${SCRATCH}/pins-input.nmf" [=[
+import Logics as L;
+script Ready on none {
+    in Start;
+    out Done;
+    node Switch: L."Binary Switch" with { pin Condition = false; }
+    node Again: L.Counter with { pin Count = 3; pin "Start Index" = 5; pin Step = 2; }
+    node Mixed: L.Counter with { pin Count = 4; pin "Start Index" = 2; pin Step = 1; }
+    link Start -> Switch.in[0];
+    link Switch.out[0] -> Again.in[0];
+    link Again.out[0] -> Mixed.in[0];
+    link Mixed.out[0] -> Done;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
+
 set(wait_seed [=[
 import types as T;
 script Ready on none {
@@ -665,19 +682,19 @@ endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
                       activation execute iterator identity identity-alias test-block sequencer selector text-display
-                      remove-row row-search)
+                      remove-row row-search pins)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports --no-import)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row|row-search)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row|row-search|pins)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row|row-search)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row|row-search|pins)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row|row-search)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row|row-search|pins)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -764,6 +781,59 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
                 message(FATAL_ERROR "Expected ${name} to retain its raw Text Display interface")
             endif()
         endforeach()
+    elseif(mode STREQUAL pins)
+        # A local that only gives one pin its value, under that pin's name,
+        # is written in its node's with; one that does more stays a local.
+        set(anchor "@\\[file_id: [0-9]+\\] ")
+        foreach(pattern IN ITEMS
+                "node Switch: Logics.\"Binary Switch\" with { ${anchor}pin Condition = false\\; }\n"
+                "node Again: Logics.Counter with {\n +${anchor}pin Count = 3\\;\n +${anchor}pin \"Start Index\" = 5\\;\n +${anchor}pin Step = 2\\;\n +}\n")
+            if(NOT topology_view MATCHES "${pattern}")
+                message(FATAL_ERROR "pins: expected ${pattern}")
+            endif()
+        endforeach()
+        expect_count("node Mixed: Logics.Counter" 1)
+        expect_count("node Mixed: Logics.Counter with" 0)
+        expect_count("raw_name: \"Start Index\"\\] local Start_Index_[0-9]+: int = 2" 1)
+        expect_count("local Other: int = 4" 1)
+        expect_count("link Other -> Mixed.pin\\[0\\]" 1)
+        expect_count("link Start_Index_[0-9]+ -> Mixed.pin\\[[12]\\]" 2)
+        expect_count(" with {" 2)
+        expect_count("local (Condition|Count|Step)" 0)
+        # The main text names no file IDs; the with anchors go to the sidecar.
+        if(NOT main_source MATCHES "node Switch: Logics.\"Binary Switch\" with { pin Condition = false; }\n")
+            message(FATAL_ERROR "Expected the detached export to write the with value without its anchor")
+        endif()
+        # A with value is edited in place; a local of another type refuses it.
+        string(REPLACE "pin Condition = false;" "pin Condition = true;" edited "${actual}")
+        string(REPLACE "pin Step = 2;" "pin Step = -7;" edited "${edited}")
+        string(REGEX REPLACE "(local Start_Index_[0-9]+: int = )2" "\\16" edited "${edited}")
+        file(WRITE "${SCRATCH}/pins.edited.nmf" "${edited}")
+        run_cli(0 "" compile "${SCRATCH}/pins.edited.nmf" "${base}" -o "${SCRATCH}/pins.edited.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/pins.edited.nms" ${imports} -o "${SCRATCH}/pins.back.nmf")
+        file(READ "${SCRATCH}/pins.back.nmf" back)
+        foreach(written IN ITEMS "pin Condition = true" "pin Step = -7" ": int = 6")
+            string(FIND "${back}" "${written}" found)
+            if(found EQUAL -1)
+                message(FATAL_ERROR "The edited value ${written} did not reach the file")
+            endif()
+        endforeach()
+        string(REPLACE "pin Condition = false;" "pin Condition = 2;" refused "${actual}")
+        file(WRITE "${SCRATCH}/pins.refused.nmf" "${refused}")
+        run_cli(2 "E_FLOW_VALUE: Local [0-9]+ takes true or false" check "${SCRATCH}/pins.refused.nmf" "${base}")
+        # The same value written as a local and a link, where the export
+        # writes locals and data links, still asserts the base.
+        string(REGEX MATCH "with { @\\[file_id: ([0-9]+)\\] pin Condition = false; }" folded "${actual}")
+        set(condition "${CMAKE_MATCH_1}")
+        string(REPLACE "${folded}" "" unfolded "${actual}")
+        string(REGEX REPLACE "\n( +)(@\\[file_id: [0-9]+\\] local Other: int = 4;)"
+            "\n\\1@[file_id: ${condition}] local Condition: bool = false;\n\\1\\2" unfolded "${unfolded}")
+        string(REGEX REPLACE "\n( +)link Other -> Mixed.pin\\[0\\];"
+            "\n\\1link Condition -> Switch.pin[0];\n\\1link Other -> Mixed.pin[0];" unfolded "${unfolded}")
+        string(REPLACE "node Switch: Logics.\"Binary Switch\" \n" "node Switch: Logics.\"Binary Switch\";\n"
+            unfolded "${unfolded}")
+        file(WRITE "${SCRATCH}/pins.unfolded.nmf" "${unfolded}")
+        run_cli(0 "" check "${SCRATCH}/pins.unfolded.nmf" "${base}")
     elseif(mode STREQUAL selector)
         expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)
         expect_count("link ChooseText -> Pair.in\\[1\\]" 1)
@@ -1154,16 +1224,27 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endforeach()
     endif()
     if(mode STREQUAL identity)
+        # A readable Local's value is edited in place; a value its type
+        # cannot hold is refused and leaves the result alone.
         string(REPLACE "local Toggle: bool = true" "local Toggle: bool = false" edited_value "${actual}")
         if(edited_value STREQUAL actual)
-            message(FATAL_ERROR "Did not exercise the readable Local assertion")
+            message(FATAL_ERROR "Did not exercise the readable Local value")
         endif()
         set(edited "${SCRATCH}/identity-edited.nmf")
         file(WRITE "${edited}" "${edited_value}")
-        run_cli(2 "E_FLOW_PRECONDITION" compile "${edited}" "${base}" -o "${rebuilt}")
+        run_cli(0 "" compile "${edited}" "${base}" -o "${SCRATCH}/identity-edited.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/identity-edited.nms" ${imports}
+            -o "${SCRATCH}/identity-edited.back.nmf")
+        file(READ "${SCRATCH}/identity-edited.back.nmf" back)
+        if(NOT back MATCHES "local Toggle: bool = false")
+            message(FATAL_ERROR "The edited Local value did not reach the file")
+        endif()
+        string(REPLACE "local Toggle: bool = true" "local Toggle: bool = 2" refused "${actual}")
+        file(WRITE "${edited}" "${refused}")
+        run_cli(2 "E_FLOW_VALUE" compile "${edited}" "${base}" -o "${rebuilt}")
         file(SHA256 "${rebuilt}" after)
         if(NOT after STREQUAL sha)
-            message(FATAL_ERROR "A changed Local value overwrote the result")
+            message(FATAL_ERROR "A refused Local value overwrote the result")
         endif()
     endif()
     if(mode STREQUAL op)

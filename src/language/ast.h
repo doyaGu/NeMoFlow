@@ -540,6 +540,16 @@ typedef struct nmf_ast_behavior_state {
  * parameter operation and its three parameters (§3.10.18), named by the
  * record its object's file id would have; or a connection asserting a
  * control edge or an operation's parameter source. */
+/* A pin of an anchored native node whose source is a constant local, written
+ * in the node's `with`: the local's file ID, the pin, by its name or, where
+ * the node's pin names repeat, by its index, and the local's value. */
+typedef struct nmf_ast_pin_value {
+    uint32_t file_id;
+    nmf_ast_name_t pin; /* Empty when written by index. */
+    uint32_t index;     /* The pin's index, when `pin` is empty. */
+    nmf_ast_expr_t *value;
+} nmf_ast_pin_value_t;
+
 typedef struct nmf_ast_record {
     const struct nmf_ast_item_attributes *annotations; /* Original order and group joins. */
     /* raw: self, behavior, io, parameter, operation or link.
@@ -562,6 +572,9 @@ typedef struct nmf_ast_record {
     bool saved_disabled; /* The disabled bit on a saved data input. */
     /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;
+    /* A node's: the constant locals it reads, written in its `with`. */
+    nmf_ast_pin_value_t *pin_values;
+    size_t pin_value_count;
 } nmf_ast_record_t;
 
 /* A member of a type: of an enum or flags, a name and its integer; of a
