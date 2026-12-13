@@ -13,8 +13,8 @@
 #include "../model/parameter_types.h"
 #include "../../include/nmf/native.h"
 #include "../synthesis/native.h"
-#include "../synthesis/call.h"
-#include "../synthesis/entity.h"
+#include "../model/call_blocks.h"
+#include "../model/entity_blocks.h"
 #include "../synthesis/inbox.h"
 #include "../synthesis/wall.h"
 
@@ -520,7 +520,7 @@ static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *obj
  * synthesized nodes read by name. */
 static bool kept(nmf_ast_items_t items, const nmf_ast_item_t *v)
 {
-    return nmf_behavior_beside(items, v) || (v->kind == NMF_ITEM_PORT && !v->as.port.pulse);
+    return nmf_ast_behavior_beside(items, v) || (v->kind == NMF_ITEM_PORT && !v->as.port.pulse);
 }
 
 /* The lowered behavior with what it keeps: one graph. */

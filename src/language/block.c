@@ -7,7 +7,6 @@
 #include "block.h"
 
 #include "block_graph.h"
-#include "../behavior/model.h"
 #include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
 
@@ -679,7 +678,7 @@ static bool describe(declaring_t *d, nmf_block_t *block)
     block->info.place = d->blocks->scopes.items[where->scope].path;
     block->info.external = root->as.block.external;
     block->info.parameters = root->as.block.parameter_count;
-    block->behavior = !block->info.external && nmf_behavior_items(root->as.block.items);
+    block->behavior = !block->info.external && nmf_ast_behavior_items(root->as.block.items);
     if (!slot_shape(d, block) || !identity(d, block) || !parameters(d, block) ||
         !slot_rules(d, block))
         return false;

@@ -6,8 +6,7 @@
  *
  * The result shares unchanged subtrees with the trees it was made from, so
  * those must stay alive for as long as it is used. */
-#include "../behavior/model.h"
-#include "../behavior/expression.h"
+#include "expression.h"
 #include "block.h"
 #include "frontend.h"
 #include "literal.h"
@@ -52,6 +51,7 @@ typedef struct elaboration {
     nmf_static_t st;
     const nmf_sources_t *sources;
     const nmf_frontend_catalog_t *catalog;
+    nmf_behavior_check_fn check_behavior; /* Set by nmf_elaborate. */
     nmf_static_scope_t *globals; /* One scope per source unit. */
     nmf_blocks_t blocks;         /* Of every source unit. */
     const nmf_operation_context_t *operations;
@@ -2102,7 +2102,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
-    bool behavior = nmf_behavior_items(input);
+    bool behavior = nmf_ast_behavior_items(input);
     symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL};
     if (behavior) {
         if (overlay) {
@@ -2160,7 +2160,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         if (!nmf_static_charge(&e->st, v->span))
             return;
         nmf_ast_item_t *o;
-        if (behavior && v->kind != NMF_ITEM_DECLARATION && !nmf_behavior_beside(input, v)) {
+        if (behavior && v->kind != NMF_ITEM_DECLARATION && !nmf_ast_behavior_beside(input, v)) {
             append_behavior_item(e, env, &syms, v, output);
             continue;
         }
@@ -2496,7 +2496,7 @@ static void check_handlers(elaboration_t *e, nmf_ast_items_t body)
     nmf_static_t *st = &e->st;
     if (st->failed)
         return;
-    if (nmf_behavior_items(body)) {
+    if (nmf_ast_behavior_items(body)) {
         /* Source operations may be declared after the anchored script.
          * Use the same call environment for handlers, timers and state hooks
          * as in an ordinary script. Keep the assertion tree unchanged. */
@@ -2511,10 +2511,8 @@ static void check_handlers(elaboration_t *e, nmf_ast_items_t body)
         if (st->failed)
             return;
         nmf_ast_items_t view = {items, body.count};
-        nmf_behavior_t *model = nmf_behavior_check(view, st->source, st->diagnostics);
-        if (!model || !nmf_behavior_check_conflicts(model, st->source, st->diagnostics))
+        if (!e->check_behavior(view, st->source, st->diagnostics))
             st->failed = true;
-        nmf_behavior_destroy(model);
     }
     for (size_t i = 0; i < body.count && !st->failed; ++i)
         if (body.data[i]->kind == NMF_ITEM_GRAPH)
@@ -2581,7 +2579,7 @@ static void saved_script(assertions_t *s, const nmf_ast_root_t *root)
         return;
     /* The raw side of a lift can include every private temporary. Only
      * the public declarations participate in the handler namespace. */
-    bool handlers = nmf_behavior_items(visible);
+    bool handlers = nmf_ast_behavior_items(visible);
     if (handlers && complete)
         nmf_static_connections(&s->e->st, visible, false);
     else
@@ -2607,8 +2605,9 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
     }
 }
 
-nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
-                           nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_check_fn check_behavior,
+                         const nmf_sources_t *sources, nmf_blocks_t *blocks,
+                         nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     const nmf_ast_t *entry = sources->units[0].tree;
@@ -2617,7 +2616,9 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     nmf_ast_root_t **roots = NULL;
     size_t count = 0;
     const bool indexed = nmf_has_indexed_document(entry);
-    if (prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast)) {
+    bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
+    e.check_behavior = check_behavior;
+    if (prepared) {
         roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
         if (!roots)
             nmf_static_out_of_memory(&e.st);

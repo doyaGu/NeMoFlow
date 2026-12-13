@@ -7,7 +7,7 @@
 #include "../../src/build/region_source.h"
 #include "../../src/build/script.h"
 #include "../../src/synthesis/array.h"
-#include "../../src/synthesis/entity.h"
+#include "../../src/model/entity_blocks.h"
 #include "storage.h"
 #include "behavior/nmo_script_model.h"
 #include "type/nmo_object_guids.h"

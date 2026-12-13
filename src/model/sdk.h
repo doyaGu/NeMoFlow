@@ -1,10 +1,10 @@
-#ifndef NMF_BUILD_SDK_H
-#define NMF_BUILD_SDK_H
+#ifndef NMF_MODEL_SDK_H
+#define NMF_MODEL_SDK_H
 
 #include "nmf/host.h"
-#include "../model/behavior_flags.h"
-#include "../model/common.h"
-#include "../model/parameter_types.h"
+#include "behavior_flags.h"
+#include "common.h"
+#include "parameter_types.h"
 
 /* What NeMoFlow knows of the Virtools SDK by number: the identifiers and
  * flags it reads from a catalog or writes into a graph. They are the SDK's

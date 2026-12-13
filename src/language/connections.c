@@ -1,8 +1,7 @@
 /* Facts available before a host has selected its native prototypes. The
  * builder still checks actual slot identities, producers and value ranges. */
 #include "static.h"
-#include "../behavior/expression.h"
-#include "../behavior/model.h"
+#include "expression.h"
 #include "../model/set.h"
 #include "../model/parameter_types.h"
 #include "type.h"
@@ -486,7 +485,7 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
     if (!items.count)
         return g;
     g->bindings = nmf_static_alloc(st, items.count * sizeof(*g->bindings));
-    bool target = false, behavior = !native && nmf_behavior_items(items);
+    bool target = false, behavior = !native && nmf_ast_behavior_items(items);
     for (size_t i = 0; i < items.count && !st->failed; ++i) {
         const nmf_ast_item_t *v = items.data[i];
         st->source = v->origin;
@@ -527,7 +526,7 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
             }
         }
         if (v->kind == NMF_ITEM_PORT && v->as.port.value &&
-            (!behavior || nmf_behavior_beside(items, v))) {
+            (!behavior || nmf_ast_behavior_beside(items, v))) {
             const char *why = nmf_invalid_port_literal(v);
             if (why)
                 nmf_static_fail(st, v->as.port.value->span, "%s for '%s'", why,

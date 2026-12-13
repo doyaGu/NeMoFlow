@@ -2,7 +2,7 @@
 #define NMF_REGIONS_CONTROL_H
 
 #include "schedule.h"
-#include "../build/sdk.h"
+#include "../model/sdk.h"
 #include "../model/arena.h"
 
 static inline bool nmf_control_has_fixed_pulse(nmf_guid_t guid, uint32_t version)

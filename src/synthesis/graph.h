@@ -2,7 +2,7 @@
 #define NMF_SYNTHESIS_GRAPH_H
 
 #include "blocks.h"
-#include "entity.h"
+#include "../model/entity_blocks.h"
 #include "native.h"
 #include "wall.h"
 #include "../behavior/steps.h"

@@ -3,7 +3,7 @@
 
 #include "../../src/build/dependency_graph.h"
 #include "../../src/build/pulse_timing.h"
-#include "../../src/build/sdk.h"
+#include "../../src/model/sdk.h"
 #include "../../src/build/structure.h"
 #include "../../src/model/parameter_types.h"
 #include "../../src/model/set.h"

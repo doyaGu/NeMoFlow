@@ -59,17 +59,6 @@ typedef struct nmf_bridge_schedule_reader {
 nmf_status_t nmf_region_schedule_plan(nmf_edit_kind_t, const nmf_bridge_schedule_reader_t *,
                                       nmf_schedule_report_t *);
 
-typedef struct nmf_native_budget_violation {
-    const char *graph_name;
-    size_t required_dequeues;
-    size_t graph_role;
-} nmf_native_budget_violation_t;
-
-/* Check the declared roles in manifest order. A failed check records the
- * first graph that exceeds the saved allowance or has no known allowance. */
-bool nmf_region_schedule_native_budget(const struct nmf_structure *, nmf_schedule_report_t *,
-                                       nmf_native_budget_violation_t *);
-
 typedef struct nmf_schedule_entry {
     uint32_t root_file_id, source_file_id;
 } nmf_schedule_entry_t;

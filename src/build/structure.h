@@ -5,6 +5,7 @@
 #include "dependency_graph.h"
 #include "roles.h"
 #include "nmf/native.h"
+#include "nmf/schedule.h"
 
 /* A structure is what one script, or one graph added to a script, consists
  * of: its roles and the data links between them. It is made from
@@ -98,6 +99,16 @@ nmf_status_t nmf_structure_check_pulse_cycles(nmf_structure_t *, nmf_diagnostic_
 /* If the native schedule model cannot prove a bound, refuse feedback
  * through authored Counters. Other native blocks may complete immediately. */
 nmf_status_t nmf_structure_check_counter_feedback(const nmf_structure_t *, nmf_diagnostic_t *);
+/* The first graph found over its allowance by nmf_structure_native_budget. */
+typedef struct nmf_native_budget_violation {
+    const char *graph_name;
+    size_t required_dequeues;
+    size_t graph_role;
+} nmf_native_budget_violation_t;
+/* Check the declared roles in manifest order. A failed check records the
+ * first graph that exceeds the saved allowance or has no known allowance. */
+bool nmf_structure_native_budget(const nmf_structure_t *, nmf_schedule_report_t *,
+                                 nmf_native_budget_violation_t *);
 /* Check supported control paths against a direct host's iteration budget. */
 nmf_status_t nmf_structure_check_control_budget(const nmf_structure_t *, const nmf_objects_t *, int32_t budget,
                                                nmf_diagnostic_t *);

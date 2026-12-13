@@ -4,7 +4,7 @@
 #include "structure.h"
 #include "../../src/regions/control.h"
 #include "../../src/regions/fingerprint.h"
-#include "../../src/build/sdk.h"
+#include "../../src/model/sdk.h"
 #include "../../src/model/parameter_types.h"
 #include "nmf/native.h"
 #include "behavior/nmo_behavior_query.h"
@@ -770,7 +770,7 @@ static nmo_status_t check_native_budget(const nmf_structure_t *structure,
                                         nmf_schedule_report_t *budget, nmf_report_t *r)
 {
     nmf_native_budget_violation_t violation;
-    if (nmf_region_schedule_native_budget(structure, budget, &violation))
+    if (nmf_structure_native_budget(structure, budget, &violation))
         return NMO_OK;
     return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
                       "E_FLOW_BUDGET: native graph %s needs a saved allowance of at least %zu dequeues",

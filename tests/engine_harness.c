@@ -620,7 +620,7 @@ static bool instantiate_block(scenario_storage_t *storage, size_t size)
     for (size_t i = 0; i < tree->root_count; ++i) {
         const nmf_ast_root_t *root = tree->roots[i];
         if (root->kind != NMF_ROOT_BLOCK || root->as.block.external ||
-            !nmf_behavior_items(root->as.block.items))
+            !nmf_ast_behavior_items(root->as.block.items))
             continue;
         nmf_buffer_t input = {0};
         nmf_append(&input, storage->text, size);
@@ -836,7 +836,7 @@ char *nmf_test_scenario_wrap_bound(const nmf_test_scenario_t *scenario, nmf_guid
                 }
         }
         if (item->kind == NMF_ITEM_PORT || item->kind == NMF_ITEM_NODE ||
-            item->kind == NMF_ITEM_CONST || nmf_behavior_beside(src, item))
+            item->kind == NMF_ITEM_CONST || nmf_ast_behavior_beside(src, item))
             shell.data[shell.count++] = item;
     }
     char *wrapped = harness(shell, scenario->behavior, scenario->written ? scenario->script : NULL,

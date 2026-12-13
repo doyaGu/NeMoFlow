@@ -333,6 +333,43 @@ static nmf_status_t budget_error(const nmf_structure_t *s, int graph, uint64_t r
     return status;
 }
 
+bool nmf_structure_native_budget(const nmf_structure_t *structure, nmf_schedule_report_t *budget,
+                                 nmf_native_budget_violation_t *violation)
+{
+    const nmf_role_t *roles = structure->roles;
+    for (size_t g = 0; g < structure->count; ++g) {
+        const nmf_role_t *graph = &roles[g];
+        if (!graph->present || !graph->native_rtl)
+            continue;
+        budget->private_budget_checked = true;
+
+        /* Ordinary nodes run at most once per batch. Operations are pulled
+         * by consumers. A pump may fire and receive Reset, and a message
+         * wait can receive Stop followed by In on restart. */
+        size_t dequeues = 0;
+        for (int i = graph->first_child; i >= 0; i = roles[i].next_sibling) {
+            const nmf_role_t *child = &roles[i];
+            if (child->kind != NMF_ROLE_NATIVE && child->kind != NMF_ROLE_NOP)
+                continue;
+            ++dequeues;
+            if (child->prototype &&
+                (nmf_guid_equal(child->prototype->guid, NMF_BLOCK_KEEP_ACTIVE) ||
+                 nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE)))
+                ++dequeues;
+        }
+        /* A shared transition chain may execute again before dispatch ends. */
+        dequeues *= 1 + graph->transition_limit;
+        if (!budget->budget_known || dequeues > budget->allowed_dequeues) {
+            *violation = (nmf_native_budget_violation_t){graph->name, dequeues, g};
+            return false;
+        }
+        budget->private_budget_proven = true;
+        if (dequeues > budget->private_max_dequeues)
+            budget->private_max_dequeues = dequeues;
+    }
+    return true;
+}
+
 nmf_status_t nmf_structure_check_control_budget(const nmf_structure_t *s, const nmf_objects_t *objects,
                                                  int32_t limit, nmf_diagnostic_t *d)
 {
@@ -340,7 +377,7 @@ nmf_status_t nmf_structure_check_control_budget(const nmf_structure_t *s, const 
         .budget_known = true, .budget = limit, .allowed_dequeues = limit >= 0 ? (uint64_t)limit + 1 : 0,
     };
     nmf_native_budget_violation_t violation;
-    if (!nmf_region_schedule_native_budget(s, &budget, &violation)) {
+    if (!nmf_structure_native_budget(s, &budget, &violation)) {
         nmf_status_t status = nmf_core_error(d, NMF_INVALID_SOURCE,
             "E_FLOW_BUDGET: native graph '%s' has a bound of %zu dequeues. The configured budget %d permits %llu",
             violation.graph_name, violation.required_dequeues, limit, (unsigned long long)budget.allowed_dequeues);

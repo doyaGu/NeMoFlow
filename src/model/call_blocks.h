@@ -1,5 +1,5 @@
-#ifndef NMF_SYNTHESIS_CALL_H
-#define NMF_SYNTHESIS_CALL_H
+#ifndef NMF_MODEL_CALL_BLOCKS_H
+#define NMF_MODEL_CALL_BLOCKS_H
 
 #define NMF_CHECK_INT_NAME "NeMoFlow Check Int v1"
 #define NMF_CALL_NOP_NAME "NeMoFlow Call Nop v1"

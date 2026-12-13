@@ -1,5 +1,5 @@
-#ifndef NMF_SYNTHESIS_ENTITY_H
-#define NMF_SYNTHESIS_ENTITY_H
+#ifndef NMF_MODEL_ENTITY_BLOCKS_H
+#define NMF_MODEL_ENTITY_BLOCKS_H
 
 #define NMF_ENTITY_BIND_NAME "NeMoFlow Bind Entity v1"
 #define NMF_ENTITY_POSITION_NAME "NeMoFlow Read Position v1"

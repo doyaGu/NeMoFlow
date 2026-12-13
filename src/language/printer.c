@@ -5,7 +5,6 @@
 #include "literal.h"
 #include "readable.h"
 #include "trivia.h"
-#include "../behavior/model.h"
 #include "../model/number.h"
 
 #include <math.h>
@@ -956,7 +955,7 @@ static bool needs_identifier(nmf_ast_items_t list, const nmf_ast_item_t *v)
 {
     if (v->kind == NMF_ITEM_NODE)
         return !nmf_literal_plain_name(v->as.node.name.text) &&
-               nmf_behavior_calls(list, v->as.node.name.text);
+               nmf_ast_behavior_calls(list, v->as.node.name.text);
     return v->kind == NMF_ITEM_CONST && !nmf_literal_plain_name(v->as.variable.name.text);
 }
 

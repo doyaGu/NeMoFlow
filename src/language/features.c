@@ -1,6 +1,5 @@
 /* Walking a syntax tree, and what a source uses before it is elaborated. */
 #include "ast.h"
-#include "../behavior/model.h"
 
 #include <string.h>
 
@@ -378,7 +377,7 @@ bool nmf_ast_has_imports(const nmf_ast_t *ast)
 
 static bool behavior_within(nmf_ast_items_t items)
 {
-    if (nmf_behavior_items(items))
+    if (nmf_ast_behavior_items(items))
         return true;
     nmf_ast_items_t children;
     for (size_t i = 0; i < items.count; i++)
@@ -393,5 +392,60 @@ bool nmf_ast_has_behavior(const nmf_ast_t *ast)
     for (size_t i = 0; i < ast->root_count; i++)
         if (nmf_ast_root_children(ast->roots[i], &items) && behavior_within(items))
             return true;
+    return false;
+}
+
+static bool calls_named(const nmf_ast_stmt_t *s, void *user)
+{
+    return s->kind == NMF_STMT_CALL && nmf_text_equal(nmf_ast_callee(s->as.call), *(nmf_text_t *)user);
+}
+bool nmf_ast_behavior_calls(nmf_ast_items_t items, nmf_text_t name)
+{
+    /* The handlers of the graph and of its states, not those of graphs
+     * nested in it. */
+    const nmf_ast_search_t search = {.statement = calls_named, .user = &name, .shallow = true};
+    if (nmf_ast_search_items(&search, items))
+        return true;
+    for (size_t i = 0; i < items.count; i++) {
+        nmf_ast_items_t states;
+        if ((items.data[i]->kind == NMF_ITEM_FSM || items.data[i]->kind == NMF_ITEM_STATE) &&
+            nmf_ast_item_children(items.data[i], &states) && nmf_ast_behavior_calls(states, name))
+            return true;
+    }
+    return false;
+}
+
+bool nmf_ast_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
+{
+    switch (v->kind) {
+    case NMF_ITEM_NODE:
+        return !nmf_ast_behavior_calls(items, v->as.node.name.text);
+    case NMF_ITEM_GRAPH:
+    case NMF_ITEM_GENERATE:
+    case NMF_ITEM_CONNECT:
+    case NMF_ITEM_OPERATION:
+    case NMF_ITEM_EXPOSE:
+    case NMF_ITEM_PULSE:
+    case NMF_ITEM_WIRE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool nmf_ast_behavior_items(nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; i++)
+        switch (items.data[i]->kind) {
+        case NMF_ITEM_REG:
+        case NMF_ITEM_HANDLER:
+        case NMF_ITEM_LIFECYCLE:
+        case NMF_ITEM_ORDER:
+        case NMF_ITEM_TIMER:
+        case NMF_ITEM_FSM:
+            return true;
+        default:
+            break;
+        }
     return false;
 }

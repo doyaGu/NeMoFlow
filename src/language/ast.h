@@ -781,6 +781,17 @@ bool nmf_ast_search_items(const nmf_ast_search_t *, nmf_ast_items_t);
 bool nmf_ast_search_block(const nmf_ast_search_t *, nmf_ast_block_t);
 bool nmf_ast_search_expr(const nmf_ast_search_t *, const nmf_ast_expr_t *);
 
+/* Whether a graph's items make it a behavior: it declares a register, a
+ * handler, a lifecycle or a state machine. The other declarations of such a
+ * graph are its structure, beside the behavior (§3.16, U2), except for the
+ * nodes the behavior calls, which are its own. */
+bool nmf_ast_behavior_items(nmf_ast_items_t items);
+/* Whether a behavior's handlers call the node of that name. */
+bool nmf_ast_behavior_calls(nmf_ast_items_t items, nmf_text_t name);
+/* Whether an item of a behavior's graph is structure beside the behavior: a
+ * node it does not call, a graph, a generator or a connection. */
+bool nmf_ast_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *);
+
 /* What a source uses, asked before it is elaborated; see features.c. */
 bool nmf_ast_has_imports(const nmf_ast_t *);
 bool nmf_ast_has_behavior(const nmf_ast_t *);

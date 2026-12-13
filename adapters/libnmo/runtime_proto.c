@@ -3,8 +3,8 @@
  * resolve them by GUID like any Virtools building block prototype. */
 #include "nmf/libnmo.h"
 #include "../../src/synthesis/array.h"
-#include "../../src/synthesis/call.h"
-#include "../../src/synthesis/entity.h"
+#include "../../src/model/call_blocks.h"
+#include "../../src/model/entity_blocks.h"
 #include "../../src/synthesis/inbox.h"
 #include "../../src/synthesis/wall.h"
 

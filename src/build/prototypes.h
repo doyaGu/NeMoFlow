@@ -3,7 +3,7 @@
 
 #include "../language/ast.h"
 #include "../model/arena.h"
-#include "sdk.h"
+#include "../model/sdk.h"
 
 /* The prototypes of a host's catalog as NeMoFlow holds them. A prototype is
  * read from the host once, through the catalog of the host interface, and

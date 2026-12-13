@@ -239,27 +239,27 @@ static int check_native_budget(void)
     };
     nmf_native_budget_violation_t violation;
     nmf_schedule_report_t budget = {.budget_known = true, .allowed_dequeues = 9};
-    CHECK(nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(nmf_structure_native_budget(&structure, &budget, &violation));
     CHECK(budget.private_budget_checked && budget.private_budget_proven && budget.private_max_dequeues == 9);
 
     budget = (nmf_schedule_report_t){.budget_known = true, .allowed_dequeues = 8};
-    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!nmf_structure_native_budget(&structure, &budget, &violation));
     CHECK(!strcmp(violation.graph_name, "Second") && violation.required_dequeues == 9);
     CHECK(budget.private_budget_checked && budget.private_budget_proven && budget.private_max_dequeues == 8);
 
     /* The wait can be stopped and restarted in the same batch. */
     roles[WAIT].prototype = &wait;
     budget = (nmf_schedule_report_t){.budget_known = true, .allowed_dequeues = 9};
-    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!nmf_structure_native_budget(&structure, &budget, &violation));
     CHECK(!strcmp(violation.graph_name, "First") && violation.required_dequeues == 10);
     CHECK(budget.private_budget_checked && !budget.private_budget_proven && !budget.private_max_dequeues);
 
     budget.allowed_dequeues = 10;
-    CHECK(nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(nmf_structure_native_budget(&structure, &budget, &violation));
     CHECK(budget.private_budget_proven && budget.private_max_dequeues == 10);
 
     budget = (nmf_schedule_report_t){0};
-    CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
+    CHECK(!nmf_structure_native_budget(&structure, &budget, &violation));
     CHECK(!strcmp(violation.graph_name, "First") && violation.required_dequeues == 10);
     CHECK(budget.private_budget_checked && !budget.private_budget_proven);
     return EXIT_SUCCESS;

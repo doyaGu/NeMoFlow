@@ -1,5 +1,5 @@
 #include "control.h"
-#include "../build/sdk.h"
+#include "../model/sdk.h"
 #include "../model/set.h"
 
 #include <stdlib.h>

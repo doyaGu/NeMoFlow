@@ -1,7 +1,7 @@
 #include "pulse_snapshot.h"
 #include "anchor_snapshot.h"
 #include "../../src/build/roles.h"
-#include "../../src/build/sdk.h"
+#include "../../src/model/sdk.h"
 #include "../../src/language/literal.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"

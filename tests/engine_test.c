@@ -2,8 +2,8 @@
  * for the per-frame driver shared with the registered runtime tests. */
 #include "libnmo_scenario.h"
 #include "../src/model/common.h"
-#include "../src/build/sdk.h"
-#include "../src/synthesis/call.h"
+#include "../src/model/sdk.h"
+#include "../src/model/call_blocks.h"
 #include "../adapters/libnmo/internal.h"
 #include "engine_harness.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"

@@ -60,7 +60,7 @@ add_library(nmf_core_objects OBJECT
     src/language/block.c
     src/language/block_graph.c
     src/behavior/check.c
-    src/behavior/expression.c
+    src/language/expression.c
     src/behavior/bounds.c
     src/behavior/world.c
     src/behavior/interpret.c

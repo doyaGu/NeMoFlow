@@ -2,7 +2,7 @@
  * checked in its own file, and its call edges name specific signatures. */
 #include "operation.h"
 
-#include "../behavior/expression.h"
+#include "expression.h"
 
 #include <float.h>
 #include <math.h>

@@ -7,10 +7,10 @@
 #include "wire_operators.h"
 #include "values.h"
 
-#include "../behavior/expression.h"
+#include "../language/expression.h"
 #include "../behavior/model.h"
 #include "../model/common.h"
-#include "../synthesis/entity.h"
+#include "../model/entity_blocks.h"
 #include "../synthesis/native.h"
 #include "../synthesis/inbox.h"
 #include "../../include/nmf/block.h"
@@ -1498,7 +1498,7 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
 {
     if (depth > 32)
         return fail(c, "graph nesting limit exceeded");
-    if (nmf_behavior_items(items))
+    if (nmf_ast_behavior_items(items))
         return behavior(c, owner, items, depth, reached);
     linked_pins_t inner;
     if (!linked_pins(items, reached, &inner))

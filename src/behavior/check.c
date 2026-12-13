@@ -1,13 +1,14 @@
 /* From the items of one behavior graph to its checked model: declarations
  * are collected, names resolved, expressions typed and the rules of
  * handlers, timers and state machines enforced. */
-#include "expression.h"
-#include "../build/sdk.h"
+#include "model.h"
+#include "../language/expression.h"
 #include "../language/operation.h"
+#include "../model/sdk.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
-#include "../synthesis/call.h"
-#include "../synthesis/entity.h"
+#include "../model/call_blocks.h"
+#include "../model/entity_blocks.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -167,61 +168,6 @@ static const char *type_text(nmf_type_t type)
     return names[type];
 }
 
-static bool calls_named(const nmf_ast_stmt_t *s, void *user)
-{
-    return s->kind == NMF_STMT_CALL && nmf_text_equal(nmf_ast_callee(s->as.call), *(nmf_text_t *)user);
-}
-bool nmf_behavior_calls(nmf_ast_items_t items, nmf_text_t name)
-{
-    /* The handlers of the graph and of its states, not those of graphs
-     * nested in it. */
-    const nmf_ast_search_t search = {.statement = calls_named, .user = &name, .shallow = true};
-    if (nmf_ast_search_items(&search, items))
-        return true;
-    for (size_t i = 0; i < items.count; i++) {
-        nmf_ast_items_t states;
-        if ((items.data[i]->kind == NMF_ITEM_FSM || items.data[i]->kind == NMF_ITEM_STATE) &&
-            nmf_ast_item_children(items.data[i], &states) && nmf_behavior_calls(states, name))
-            return true;
-    }
-    return false;
-}
-
-bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
-{
-    switch (v->kind) {
-    case NMF_ITEM_NODE:
-        return !nmf_behavior_calls(items, v->as.node.name.text);
-    case NMF_ITEM_GRAPH:
-    case NMF_ITEM_GENERATE:
-    case NMF_ITEM_CONNECT:
-    case NMF_ITEM_OPERATION:
-    case NMF_ITEM_EXPOSE:
-    case NMF_ITEM_PULSE:
-    case NMF_ITEM_WIRE:
-        return true;
-    default:
-        return false;
-    }
-}
-
-bool nmf_behavior_items(nmf_ast_items_t items)
-{
-    for (size_t i = 0; i < items.count; i++)
-        switch (items.data[i]->kind) {
-        case NMF_ITEM_REG:
-        case NMF_ITEM_HANDLER:
-        case NMF_ITEM_LIFECYCLE:
-        case NMF_ITEM_ORDER:
-        case NMF_ITEM_TIMER:
-        case NMF_ITEM_FSM:
-            return true;
-        default:
-            break;
-        }
-    return false;
-}
-
 /* ---- What the behavior uses -------------------------------------------- */
 
 typedef struct usage {
@@ -367,7 +313,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             scan_expr(u, v->as.variable.value);
             break;
         case NMF_ITEM_NODE:
-            if (nmf_behavior_calls(u->behavior, v->as.node.name.text)) {
+            if (nmf_ast_behavior_calls(u->behavior, v->as.node.name.text)) {
                 nmf_ast_type_name_t type = v->as.node.type;
                 if (v->as.node.prototype_guid)
                     u->entity |= nmf_guid_equal(v->as.node.guid, NMF_BLOCK_TRANSLATE) ||
@@ -2198,7 +2144,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
     case NMF_ITEM_CONNECT:
         return; /* Checked once every name is known. */
     case NMF_ITEM_NODE: {
-        if (!nmf_behavior_calls(c->items, v->as.node.name.text)) {
+        if (!nmf_ast_behavior_calls(c->items, v->as.node.name.text)) {
             sibling(c, v);
             return;
         }
@@ -2496,6 +2442,15 @@ nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *so
                                     nmf_diagnostics_t *diagnostics)
 {
     return nmf_behavior_check_bindings(items, source, NULL, diagnostics);
+}
+
+bool nmf_behavior_check_items(nmf_ast_items_t items, const nmf_source_t *source,
+                              nmf_diagnostics_t *diagnostics)
+{
+    nmf_behavior_t *model = nmf_behavior_check(items, source, diagnostics);
+    bool ok = model && nmf_behavior_check_conflicts(model, source, diagnostics);
+    nmf_behavior_destroy(model);
+    return ok;
 }
 
 void nmf_behavior_destroy(nmf_behavior_t *b)

@@ -93,7 +93,7 @@ static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
         const nmf_source_t *written = item->origin ? item->origin : source;
         nmf_ast_items_t body = item->as.graph.items;
         nmf_status_t status =
-            nmf_behavior_items(body)
+            nmf_ast_behavior_items(body)
                 ? check_behavior(program, item->as.graph.name.text.data, body,
                                  nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
@@ -115,7 +115,7 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
         nmf_ast_items_t body = root->kind == NMF_ROOT_OVERLAY ? root->as.overlay.items
                                                                 : root->as.script.items;
         nmf_status_t status =
-            nmf_behavior_items(body)
+            nmf_ast_behavior_items(body)
                 ? check_behavior(program, root->name.text.data, body,
                                  nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
@@ -144,7 +144,7 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &program->sources, diagnostic);
     if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
-        program->tree = nmf_elaborate(NULL, &program->sources, &program->blocks, &diagnostics);
+        program->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &program->sources, &program->blocks, &diagnostics);
         if (!program->tree)
             status = nmf_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
                                             diagnostic);

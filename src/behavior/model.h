@@ -3,24 +3,12 @@
 
 #include "../../include/nmf/behavior.h"
 #include "../language/ast.h"
+#include "../language/expression.h"
 
 /* A checked behavior: one graph that declares registers, handlers or state
  * machines, with every name resolved and every expression typed. This is the
  * meaning of the source, independent of how it is built from native blocks.
  * Everything belongs to the behavior's arena. */
-
-/* What is known about an int or bool value before the behavior runs. */
-typedef struct nmf_interval {
-    int32_t low, high;
-    bool constant; /* Evaluates to `low` without reading any state. */
-} nmf_interval_t;
-
-typedef enum nmf_operator {
-    NMF_OP_ADD, NMF_OP_SUB, NMF_OP_MUL, NMF_OP_DIV, NMF_OP_MOD,
-    NMF_OP_EQ, NMF_OP_NE, NMF_OP_LT, NMF_OP_LE, NMF_OP_GT, NMF_OP_GE,
-    NMF_OP_AND, NMF_OP_OR,
-    NMF_OP_NOT, NMF_OP_POSITIVE, NMF_OP_NEGATE
-} nmf_operator_t;
 
 typedef enum nmf_value_form {
     NMF_FORM_LITERAL,    /* `words` */
@@ -339,17 +327,6 @@ static inline size_t nmf_update_slot(const nmf_behavior_t *b, const nmf_action_t
     return assignment->as.assign.index + (assignment->as.assign.output ? b->register_count : 0);
 }
 
-/* Whether a graph's items make it a behavior: it declares a register, a
- * handler, a lifecycle or a state machine. The other declarations of such a
- * graph are its structure, beside the behavior (§3.16, U2), except for the
- * nodes the behavior calls, which are its own. */
-bool nmf_behavior_items(nmf_ast_items_t items);
-/* Whether a behavior's handlers call the node of that name. */
-bool nmf_behavior_calls(nmf_ast_items_t items, nmf_text_t name);
-/* Whether an item of a behavior's graph is structure beside the behavior: a
- * node it does not call, a graph, a generator or a connection. */
-bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *);
-
 /* Check the items of one behavior graph. On failure the result is NULL and
  * `diagnostics` holds the reason, located in `source`. */
 nmf_behavior_t *nmf_behavior_check(nmf_ast_items_t items, const nmf_source_t *source,
@@ -365,6 +342,12 @@ typedef struct nmf_behavior_bindings {
 nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t, const nmf_source_t *,
                                             const nmf_behavior_bindings_t *, nmf_diagnostics_t *);
 void nmf_behavior_destroy(nmf_behavior_t *);
+/* Check one behavior graph and the conflicts between its handlers, then
+ * release the model: what elaboration asks of a saved script's handlers
+ * (nmf_behavior_check_fn). False, with the reason in `diagnostics`, when
+ * either check fails. */
+bool nmf_behavior_check_items(nmf_ast_items_t items, const nmf_source_t *source,
+                              nmf_diagnostics_t *diagnostics);
 
 /* Handlers that can meet in one frame must not use the same register, array
  * column or entity with a write unless something orders them; see
@@ -383,10 +366,6 @@ void nmf_dispatch_related(const nmf_dispatch_plan_t *, size_t id, size_t *marks,
 
 /* Interval analysis; see bounds.c. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *);
-/* The widened extrema of arithmetic on two int32 intervals. False if a
- * divisor can be zero or the operator has no widened bounds here. */
-bool nmf_integer_bounds(nmf_operator_t, nmf_interval_t, nmf_interval_t,
-                        int64_t *low, int64_t *high);
 typedef enum nmf_remainder_status {
     NMF_REMAINDER_SAFE, NMF_REMAINDER_ZERO, NMF_REMAINDER_OVERFLOW
 } nmf_remainder_status_t;

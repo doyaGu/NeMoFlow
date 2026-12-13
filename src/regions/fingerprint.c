@@ -1,5 +1,5 @@
 #include "fingerprint.h"
-#include "../build/sdk.h"
+#include "../model/sdk.h"
 
 #include <stdlib.h>
 #include <string.h>

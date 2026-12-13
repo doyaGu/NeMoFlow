@@ -1,7 +1,7 @@
 /* The ports of a prototype written as declarations. */
 #include "ports.h"
 
-#include "sdk.h"
+#include "../model/sdk.h"
 #include "values.h"
 #include "../model/common.h"
 

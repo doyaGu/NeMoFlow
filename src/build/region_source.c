@@ -3,7 +3,7 @@
  * overloads here, before the original files and their scopes go away. */
 #include "region_source.h"
 
-#include "../behavior/expression.h"
+#include "../language/expression.h"
 #include "../behavior/model.h"
 #include "../language/operation.h"
 
@@ -200,7 +200,7 @@ static bool record_bindings(closure_t *c, nmf_ast_items_t items, const nmf_sourc
                             nmf_diagnostics_t *diagnostics)
 {
     const nmf_source_t *source = nmf_ast_items_origin(items, origin);
-    if (nmf_behavior_items(items)) {
+    if (nmf_ast_behavior_items(items)) {
         const nmf_behavior_bindings_t bindings = {c, record_call};
         nmf_behavior_t *behavior = nmf_behavior_check_bindings(items, source, &bindings, diagnostics);
         if (!behavior)

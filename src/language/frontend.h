@@ -89,9 +89,14 @@ nmf_status_t nmf_core_parse_entry(nmf_sources_t *, nmf_source_t, const nmf_libra
 /* Elaborate the entry of a loaded source set; see elaborate.c. The result
  * borrows from the units' trees. The blocks every unit declares go to
  * `blocks` (block.h), which may be NULL; they live in the result's arena. */
+/* `check_behavior` checks the handlers of a saved script's anchored body:
+ * the behavior checker sits above the language, so its caller supplies it
+ * (nmf_behavior_check_items). False fails elaboration, with the reason in
+ * the diagnostics. */
+typedef bool (*nmf_behavior_check_fn)(nmf_ast_items_t, const nmf_source_t *, nmf_diagnostics_t *);
 struct nmf_blocks;
-nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, const nmf_sources_t *,
-                         struct nmf_blocks *blocks, nmf_diagnostics_t *);
+nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, nmf_behavior_check_fn check_behavior,
+                         const nmf_sources_t *, struct nmf_blocks *blocks, nmf_diagnostics_t *);
 /* Elaborate every pure-behavior defined identity block declared in `sources`
  * (entry or imported, top-level or in-place). The returned AST owns the arena
  * backing `blocks` and `bodies` (parallel arrays: `bodies[i]` is the elaborated

@@ -3,7 +3,7 @@
 #include "internal.h"
 #include "pulse_snapshot.h"
 #include "structure.h"
-#include "../../src/build/sdk.h"
+#include "../../src/model/sdk.h"
 #include "../../src/language/literal.h"
 #include "../../src/model/ascii.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"

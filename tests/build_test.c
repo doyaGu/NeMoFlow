@@ -1,7 +1,7 @@
 /* The build layer against a host that exists only here.
  *
  *   build_test prototypes|values */
-#include "../src/build/sdk.h"
+#include "../src/model/sdk.h"
 #include "../src/build/contract_operation.h"
 #include "../src/build/values.h"
 #include "../src/language/frontend.h"

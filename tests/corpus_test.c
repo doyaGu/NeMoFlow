@@ -189,7 +189,7 @@ static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalo
         nmf_ast_type_name_t type = v->as.node.type;
         const nmf_prototype_t *found =
             v->kind == NMF_ITEM_NODE && !v->as.node.exact && type.count &&
-                    !(behavior && nmf_behavior_calls(items, v->as.node.name.text))
+                    !(behavior && nmf_ast_behavior_calls(items, v->as.node.name.text))
                 ? nmf_prototypes_find(prototypes, type.segments[type.count - 1].text.data)
                 : NULL;
         if (found && nmf_native_slots(catalog, found, arena, &item->as.node.body, NULL) == NMF_OK &&
@@ -197,7 +197,7 @@ static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalo
             item->as.node.exact = true;
         else if (v->kind == NMF_ITEM_GRAPH)
             item->as.graph.items = with_ports(prototypes, catalog, arena, v->as.graph.items,
-                                              nmf_behavior_items(v->as.graph.items));
+                                              nmf_ast_behavior_items(v->as.graph.items));
     }
     return copy ? (nmf_ast_items_t){copy, items.count} : (nmf_ast_items_t){0};
 }
