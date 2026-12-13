@@ -1,0 +1,15 @@
+script AuditCounter on none {
+    in Start;
+    in Stop;
+    out Done;
+    reg ticks: int = 0;
+
+    lifecycle(start: Start, stop: Stop);
+
+    on count(frame) {
+        ticks += 1;
+        if ticks == 2 {
+            emit Done;
+        }
+    }
+}

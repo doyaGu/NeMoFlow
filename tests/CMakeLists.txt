@@ -505,6 +505,31 @@ if(TARGET nmf_cli)
     add_executable(make_nmf_object_model object_model_fixture.c)
     target_link_libraries(make_nmf_object_model PRIVATE nmo::edit)
     target_compile_features(make_nmf_object_model PRIVATE c_std_17)
+    if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
+        add_executable(test_nmf_document_dispatch document_dispatch_test.c document_original.c document_route_host.c engine_harness.c)
+        target_link_libraries(test_nmf_document_dispatch PRIVATE nmf::libnmo_engine nmo::bb_virtools)
+        foreach(pack IN ITEMS terratools physics)
+            if(TARGET nmo::bb_${pack})
+                target_link_libraries(test_nmf_document_dispatch PRIVATE nmo::bb_${pack})
+                string(TOUPPER "${pack}" pack_upper)
+                target_compile_definitions(test_nmf_document_dispatch PRIVATE NMF_TEST_${pack_upper})
+            endif()
+        endforeach()
+        target_compile_features(test_nmf_document_dispatch PRIVATE c_std_17)
+        set(dispatch_test "-DDISPATCH_TEST=$<TARGET_FILE:test_nmf_document_dispatch>")
+        find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME nmf_document_replay_diagnostics
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_inventory.py")
+        endif()
+    endif()
+    add_test(NAME nmf_file_document_model
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
+            ${dispatch_test}
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-document-model"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_document_model.cmake")
     add_test(NAME nmf_file_object_model
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

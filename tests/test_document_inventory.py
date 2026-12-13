@@ -1,0 +1,499 @@
+"""Regression checks for the retail level audit without any game assets."""
+
+import csv
+import struct
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from document_handlers import (Handler, entry_edge, handler_report, handler_sources, probe_report,
+                               read_probes, trigger_edges)
+from document_project import missing_condition, project_report, unwired_inputs
+from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
+                             PROJECT_CASES, PROJECT_LINKS, SCORE_WAIT, SOUND_EVENTS)
+from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
+from document_inventory import COPY_PATH, LEVEL_STEPS, level_returns
+from document_replay import (ADVANCE, CAMERA, CLOUDS, DEBUG, EXIT, EXTENDED, FALL, FINISH, GAMEPLAY, PAUSED,
+                             HOST_CASES, HOST_LINKS, LEGACY, PARTIAL, READONLY, RELOAD, SETTINGS, TRIAL,
+                             WOOD, ZONE, check_database, check_links, check_profile, database_tables,
+                             initial_database, level_positions, paired_saves)
+
+
+def lookup(group):
+    return (f'argument 0 1463 99 {group}\n'
+            f'argument 1 1463 99 {group}\n'
+            'failure 1 1464 1463 99 40968 6050252f-3aa82d40\n')
+
+
+class LevelAudit(unittest.TestCase):
+    def audit(self, trace, steps=LEVEL_STEPS):
+        return level_returns(3, trace, [Path('base.cmo'), Path('Levelinit.nmo')],
+                             {'P_Modul_18'}, {'P_Modul_18', 'P_Box', 'P_Dome'}, steps)
+
+    def test_loop_preserves_each_name(self):
+        counts = self.audit(lookup('P_Box') + lookup('P_Dome'))
+        self.assertEqual({key[-1] for key in counts}, {'P_Box', 'P_Dome'})
+
+    def test_reject_incorrect_lookup(self):
+        event = lookup('P_Box')
+        for bad in (lookup('P_Modul_18'), lookup('P_Bogus'), event + event,
+                    event.replace('P_Box', 'P_Dome', 1),
+                    event.replace('1463', '1464', 2),
+                    event.replace('40968', '40964'),
+                    event.replace('6050252f', '6050252e'),
+                    event.splitlines()[-1]):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.audit(bad)
+
+    def test_copy_requires_known_script_and_empty_sound(self):
+        trace = ('argument 0 1480 42 empty-sound\nargument 1 1480 42 empty-sound\n'
+                 f'copy_failure 1480 42 40968 {COPY_PATH}\n')
+        self.assertEqual(sum(self.audit(trace).values()), 1)
+        for bad in (trace.replace('PlaySound', 'Other'), trace.replace('empty-sound', 'other'), trace * 3):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.audit(bad)
+
+    def test_idle_or_unfinished_run_fails(self):
+        for steps in ((), LEVEL_STEPS[:-1], LEVEL_STEPS[::-1]):
+            with self.subTest(steps=steps), self.assertRaises(ValueError):
+                self.audit('', steps)
+
+
+class SkyLifecycle(unittest.TestCase):
+    startup = 'sky_lookup 0 717 0\nsky_lookup 1 717 0\n'
+    cloud = ('argument 0 1571 9 SkyLayer\nargument 1 1571 9 SkyLayer\n'
+             'failure 3 12015 1571 9 40964 31d97d82-78d54d98\n')
+    sky = ('argument 0 4604 7 inactive-script\nargument 1 4604 7 inactive-script\n'
+           'failure 2 3728 4604 7 40968 36691920-3b261630\n')
+    hide = ('argument 0 4610 8 unbound-SkyLayer\nargument 1 4610 8 unbound-SkyLayer\n'
+            'failure 0 2741 4610 8 40964 31d97d82-78d54d98\n')
+
+    def audit(self, case, trace):
+        docs = [Path(name) for name in ('base.cmo', 'Levelinit.nmo', 'Gameplay.nmo', 'Menu.nmo')]
+        return level_returns(0 if case == CLOUDS else 2, trace, docs, {'P_Box'}, {'P_Box'},
+                             LEVEL_STEPS, case, set())
+
+    def test_debug_requires_font_and_both_info_panels(self):
+        fired = {'base.cmo': {1369, 6123, 5584, 5592, 5625}, 'Gameplay.nmo': {4813, 4814, 4816, 4809}}
+        check_links(DEBUG, fired)
+        for name, links in fired.items():
+            for link in links:
+                with self.assertRaisesRegex(ValueError, 'missing'):
+                    check_links(DEBUG, {**fired, name: links - {link}})
+        delayed = self.startup.replace('717', '718')
+        self.assertFalse(self.audit(DEBUG, delayed))
+        for case, trace in ((DEBUG, self.startup), (ADVANCE, delayed), (DEBUG, delayed.replace('0 718', '0 717'))):
+            with self.assertRaisesRegex(ValueError, 'SkyLayer'):
+                self.audit(case, trace)
+
+    def test_menu_without_level(self):
+        trace = self.startup + self.cloud
+        self.assertEqual(sum(self.audit(CLOUDS, trace).values()), 1)
+        for bad in (self.startup, self.cloud, trace + self.cloud, trace.replace('717 0', '717 1'),
+                    trace.replace('SkyLayer', 'Other'), trace.replace('1571', '1572'),
+                    trace.replace('failure 3', 'failure 2'), trace + lookup('P_Box')):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.audit(CLOUDS, bad)
+
+    def test_exit_requires_both_returns_in_order(self):
+        trace = self.startup + self.sky + self.hide
+        self.assertEqual(sum(self.audit(EXIT, trace).values()), 2)
+        for bad in (self.startup + self.sky, self.startup + self.hide + self.sky,
+                    trace.replace('inactive-script', 'inactive-owner'), trace.replace('2741', '3325'),
+                    trace.replace('unbound-SkyLayer', 'SkyLayer'), trace.replace('40964', '40968'),
+                    trace.replace('31d97d82', '00000000'), trace + self.hide):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.audit(EXIT, bad)
+
+    def test_cross_level_queries_belong_to_the_loaded_level(self):
+        trace = self.startup + self.sky + self.hide
+        later = lookup('P_Box').replace('1463', '4629')
+        self.assertEqual(sum(self.audit(ADVANCE, trace + later).values()), 3)
+        for bad in (trace + later + later, trace + later.replace('4629', '4623'), lookup('P_Box') + trace):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                self.audit(ADVANCE, bad)
+
+
+class HandlerLedger(unittest.TestCase):
+    def test_binding_order_and_fanout(self):
+        source = """script game {
+    graph rotate {
+        node turn: virtools."Key Event" { out pressed; out released; }
+        on afterTurn(any(
+            turn.out[pressed], turn.out[released]
+        )) { emit output; }
+    }
+    on whenStart(start) { emit rotate.in[start]; }
+}
+    script_bindings: [
+            instance: &game,
+            routes: [{id: 91}, {id: 11}]
+            instance: &rotate,
+            routes: [{id: 12}, {id: 13}]
+"""
+        first, second = handler_sources(source, [{11}, {12, 13}])
+        self.assertEqual((first.path, first.line, first.trigger), ('game', 8, 'start'))
+        self.assertEqual((second.path, second.line, second.producers), ('game/rotate', 4, 'Key Event'))
+        self.assertIn('turn.out[released]', second.trigger)
+        for invalid in (source.replace('&rotate', '&missing'), source.replace('on afterTurn', 'missing')):
+            with self.assertRaises(ValueError):
+                handler_sources(invalid, [{11}, {12, 13}])
+
+    def test_distinct_saved_links_and_negative_evidence(self):
+        path = Path('demo/Game.nmo')
+        handlers = [Handler(graph, i, f'on{i}', 'start', 'input') for i, graph in enumerate(
+            ('game', 'game/sub', 'game/sub', 'game/other', 'unseen'), 1)]
+        scripts = {path: dict(sources=handlers, handlers=[{1}, {2, 3}, {4}, {5}, {6}],
+                              isolated={1}, project={2, 3})}
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / 'test.tsv'
+            args = (path.parent, scripts, {path: {1}})
+            with self.assertRaisesRegex(ValueError, 'missing replay'):
+                handler_report(*args, {(path, 2): {'A'}}, ledger)
+            handler_report(*args, {(path, 2): {'A'}, (path, 3): {'A', 'B'}}, ledger)
+            with ledger.open(encoding='utf-8') as stream:
+                rows = list(csv.DictReader(stream, delimiter='\t'))
+        self.assertEqual([row['执行观察'] for row in rows], [
+            '新增命中', '同图仅命中其他处理器', '同脚本仅命中其他图', '整个脚本未命中'])
+        self.assertEqual(rows[0]['本轮触发ID'], '2,3')
+        self.assertEqual(rows[0]['命中场景'], 'A；B')
+
+    def test_trigger_uses_source_binding_and_skips_nested_arm(self):
+        typed = """object pin: BehaviorIO { id: 39; }
+object link: BehaviorLink { id: 87; from: &pin; }
+"""
+        lifted = """    script_bindings: [
+            instance: &key,
+            outputs: [{symbol: &BehaviorIO_39, index: 1, id: 39}]
+"""
+        owners = trigger_edges(typed, lifted)
+        self.assertEqual(owners, {87: 'key'})
+        owners[2] = 'nested'
+        handler = Handler('game/sub', 5, 'released', 'key.out[release]', 'Key Event')
+        self.assertEqual(entry_edge(handler, {2, 87}, owners), 87)
+        with self.assertRaisesRegex(ValueError, 'disagrees'):
+            entry_edge(handler, {2}, owners)
+        with self.assertRaisesRegex(ValueError, 'only nested'):
+            entry_edge(handler, {2, 87}, owners, [2])
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            trigger_edges(typed, lifted + lifted)
+
+    def test_probe_requires_real_observation_and_rejects_output_injection(self):
+        line = ('executed 87 24 0\nexecuted 87 24 1\nexecuted 87 25 0\n'
+                'observed 87 release 203 2 3 0\n')
+        results, calls = read_probes(line, [87], 'demo')
+        self.assertEqual(results[87], ('release', 203, 2, 3, 0))
+        self.assertEqual(calls[87], [(24, 0), (24, 1), (25, 0)])
+        for bad in ('', line * 2, line.replace('87', '88'), line.replace('203', '0'),
+                    line.replace('203', '256'), line.replace('release', 'missing'),
+                    line.replace('2 3', '0 3'), line.replace('2 3', '2 0'), line.replace('2 3', '2 4'),
+                    line.replace('25 0', '25 40968'), line.replace('2 3 0', '2 3 1'), 'junk'):
+            with self.assertRaises(ValueError):
+                read_probes(bad, [87], 'demo')
+        boundary = 'observed 905 boundary 0 1 1 0'
+        with self.assertRaisesRegex(ValueError, 'invalid graph observation'):
+            read_probes(boundary, [905], 'base.cmo')
+
+    @patch('document_handlers.subprocess.run')
+    def test_probe_report_separates_replays_and_calls_only_pending_graphs(self, run):
+        root = Path('assets')
+        path = root / 'demo.nmo'
+        sources = [Handler('main', line, f'on{line}', 'start', 'graph') for line in (1, 2, 3)]
+        scripts = {path: dict(sources=sources, handlers=[{10}, {20, 21}, {30}],
+                              owners={20: 'main', 21: 'main', 30: 'main'}, project={10, 21})}
+        result = run.return_value
+        result.returncode = 0
+        result.stdout = 'executed 30 31 0\nobserved 30 input 0 4 1 0\n'
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / 'coverage.tsv'
+            args = (root, scripts, {path: {10}}, {(path, 21): {'A'}}, ledger, ['dispatch'], {path: 'new.nmo'})
+            probe_report(*args)
+            self.assertEqual(run.call_args.args[0], ['dispatch', path, 'routes', 'new.nmo'])
+            self.assertEqual(run.call_args.kwargs['input'], '30\n')
+            with (Path(tmp) / 'coverage-probes.tsv').open(encoding='utf-8') as stream:
+                rows = list(csv.DictReader(stream, delimiter='\t'))
+            self.assertEqual([(r['验证方式'], r['实测连线ID'], r['配对异常数']) for r in rows],
+                             [('工程回放', '21', ''), ('独立图', '30', '0')])
+            result.stdout = 'executed 30 31 40964\nobserved 30 input 0 4 1 1\n'
+            with self.assertRaisesRegex(ValueError, 'expected'):
+                probe_report(*args)
+            result.stdout = ''
+            with self.assertRaisesRegex(ValueError, 'trace mismatch'):
+                probe_report(*args)
+            result.returncode = 1
+            result.stderr = 'events differ'
+            with self.assertRaisesRegex(ValueError, 'events differ'):
+                probe_report(*args)
+
+
+class RouteReturns(unittest.TestCase):
+    def test_original_and_repaired_returns(self):
+        cases = calls = negative = 0
+        for document, expected in CASES.items():
+            for edge, (profile, *nodes) in expected.items():
+                cases += 1
+                calls += len(nodes)
+                original = [(node, SITES[node][1]) for node in nodes]
+                verify_returns(document, edge, original, cold=True)
+                if profile == 'absent':
+                    negative += 1
+                    verify_returns(document, edge, original, cold=False)
+                    with self.assertRaises(ValueError):
+                        verify_returns(document, edge, [(851, 0)], cold=False)
+                else:
+                    restored = [(node, 0) for node in nodes]
+                    if edge in (7420, 711):
+                        with self.assertRaisesRegex(ValueError, 'expected replay'):
+                            verify_returns(document, edge, restored, cold=False)
+                        restored[0] = (nodes[0], 1)
+                    verify_returns(document, edge, restored, cold=False)
+                    with self.assertRaises(ValueError):
+                        verify_returns(document, edge, original, cold=False)
+        self.assertEqual((cases, calls, negative, len(CONTROLS)), (53, 73, 1, 5))
+
+    def test_reject_reordered_missing_and_wrong_site(self):
+        document = '3D Entities/PH/P_Extra_Point.nmo'
+        errors = [(414, 40964), (388, 40964), (388, 40964)]
+        for bad in (errors[:-1], errors[::-1], [(441, 40964), *errors[1:]],
+                    [(414, 40968), *errors[1:]], errors + errors):
+            with self.assertRaises(ValueError):
+                verify_returns(document, 516, bad, cold=True)
+        with self.assertRaisesRegex(ValueError, 'expected replay'):
+            verify_returns(document, 516, [(388, 0), (414, 0), (388, 0)], cold=False)
+        with self.assertRaisesRegex(ValueError, 'skipped'):
+            verify_returns(document, 516, [(414, 0), (388, 0), (441, 0)], cold=False)
+        with self.assertRaises(ValueError):
+            verify_returns('other.nmo', 516, errors, cold=True)
+
+    @patch('document_handlers.dispatch_routes')
+    def test_control_must_reach_the_same_producer(self, dispatch):
+        from document_handlers import check_routes
+        root = Path('demo')
+        path = root / 'base.cmo'
+        cases = CASES['base.cmo']
+        results = {edge: ('producer', 0, 1, 1, 0) for edge in cases}
+        initial = {edge: [(node, SITES[node][1]) for node in nodes] for edge, (_, *nodes) in cases.items()}
+        repaired = {edge: [(node, 0) for node, _ in rows] for edge, rows in initial.items() if edge != 904}
+        for node in (851, 852):
+            dispatch.side_effect = [(dict(results), initial),
+                                    ({edge: results[edge] for edge in repaired}, repaired),
+                                    ({902: ('producer', 0, 1, 1, 0)}, {902: [(node, 0)]})]
+            audit = {}
+            if node == 851:
+                check_routes(root, path, {}, [], list(cases), audit)
+                self.assertEqual(audit[904][0][-2:], (40968, 902))
+                self.assertEqual(len(audit[146]), 2)
+            else:
+                with self.assertRaisesRegex(ValueError, 'positive control'):
+                    check_routes(root, path, {}, [], list(cases), audit)
+
+
+class HostProfiles(unittest.TestCase):
+    @staticmethod
+    def table(name, value=b'v'):
+        plain = name.encode() + b'\0' + len(value).to_bytes(4, 'little') + value
+        encoded = [(-v & 255) ^ 0xaf for v in plain]
+        return bytes((v >> 3) | ((v & 7) << 5) for v in encoded)
+
+    def test_custom_player_profiles_edit_only_the_intended_fields(self):
+        settings = b'CloudLayer?\0\x01\0\0\0' + struct.pack('<f', 1.) + b'other options'
+        scores = b'Points\0\x01\0\0\0' + bytes(40)
+        original = self.table('DB_Options', settings) + self.table('DB_Highscore_Lv02', scores)
+        changed = settings[:16] + struct.pack('<f', .53) + settings[20:]
+        self.assertEqual(initial_database(ODD_VOLUME, original),
+                         self.table('DB_Options', changed) + self.table('DB_Highscore_Lv02', scores))
+        ranked = scores[:-40] + struct.pack('<10i', *range(6000, 5000, -100))
+        self.assertEqual(initial_database(LOCKED_SCORE, original),
+                         self.table('DB_Options', settings) + self.table('DB_Highscore_Lv02', ranked))
+        with self.assertRaisesRegex(ValueError, 'volume'):
+            initial_database(ODD_VOLUME, self.table('DB_Options', changed))
+
+    def test_upgrade_and_partial_database(self):
+        original = self.table('Settings') + b''.join(self.table(f'DB_Highscore_Lv{i:02}') for i in range(1, 21))
+        legacy = initial_database(LEGACY, original)
+        self.assertEqual(legacy, initial_database(READONLY, original))
+        self.assertEqual(legacy + self.table('DB_Highscore_Lv13'), initial_database(PARTIAL, original))
+        check_profile(LEGACY, '', legacy, original)
+        for bad in (original[:-1], original + self.table('Settings'), original + self.table('other'),
+                    self.table('Settings', b'x') + original[len(self.table('Settings')):], legacy):
+            with self.assertRaises(ValueError):
+                check_profile(LEGACY, '', legacy, bad)
+        with self.assertRaises(ValueError):
+            initial_database(LEGACY, legacy)
+        with self.assertRaises(ValueError):
+            database_tables(original[:2])
+
+    def test_expected_failures_are_paired_and_profile_specific(self):
+        denied = 'denied 0 580 4730\ndenied 1 580 4730\n'
+        sky = ''.join(rf'absent {side} Textures\sky\Sky_C_{face}.jpg' + '\n'
+                      for side in (0, 1) for face in ('Back', 'Right', 'Front', 'Left', 'Down'))
+        for case, trace in ((READONLY, denied), (TRIAL, sky), (NO_WRITE, denied.replace('580', '1571')),
+                            (LOCKED_SCORE, denied.replace('580', '4263'))):
+            check_profile(case, trace, b'', b'')
+            for bad in ('', trace.split('\n', 1)[1], trace + trace):
+                with self.assertRaises(ValueError):
+                    check_profile(case, bad, b'', b'')
+            with self.assertRaises(ValueError):
+                check_profile(PARTIAL, trace, b'', b'')
+
+    def test_each_host_schedule_requires_specific_links(self):
+        self.assertEqual(set(HOST_LINKS), {case for cases in HOST_CASES.values() for case in cases})
+        for case, required in HOST_LINKS.items():
+            check_links(case, required)
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                check_links(case, {})
+        schedule = WOOD.schedule({})
+        for event in ('touch', 'hit', 'separate'):
+            self.assertIn(f'{event} Ball_Wood,A01_Floor_01', schedule)
+
+
+class ProjectEvidence(unittest.TestCase):
+    def test_delayed_destination_also_connects_an_input(self):
+        typed = 'object a: BehaviorIO {\n    id: 5003;\n}\n'
+        lifted = ('    script_bindings: [\n            instance: &timerSubpoints,\n'
+                  '            layout: [{outward_inputs: [], inward_inputs: []}],\n'
+                  '            inputs: [{symbol: &BehaviorIO_10,\n'
+                  '                     index: 9,\n                     id: 5003, name: "In 0"}]\n')
+        source = Handler('gameplayEnergy/timerSubpoints', 42, 'start', 'input', 'input')
+        self.assertEqual(missing_condition('Gameplay', source, 4992, unwired_inputs(typed, lifted))[0],
+                         '缺少原始连线')
+        typed += ('object link: BehaviorLink {\n    id: 88;\n    connection: {current_delay: 1, '
+                  'initial_delay: 1, from: &other, to: &a};\n}\n')
+        with self.assertRaisesRegex(ValueError, 'expected disconnected'):
+            missing_condition('Gameplay', source, 4992, unwired_inputs(typed, lifted))
+
+    def test_only_entry_pulses_count_with_a_frame_and_a_checked_scenario(self):
+        path = Path('root/base.cmo')
+        source = Handler('defaultLevel/playerActive', 7, 'active', 'player.out[off]', 'TT Player Active')
+        info = dict(sources=[source], handlers=[{905, 900}], owners={905: 'player', 900: 'nested'},
+                    project={900, 905})
+        first = {(path, 900): (EDITOR.title, 1), (path, 905): (INSTALLED.title, 8)}
+        with TemporaryDirectory() as directory:
+            ledger = Path(directory) / 'sample.tsv'
+
+            def report(pulses, previous=()):
+                project_report(path.parent, {path: info}, {path: set(previous)}, pulses, ledger)
+                with (Path(directory) / 'sample-project.tsv').open() as stream:
+                    return list(csv.DictReader(stream, delimiter='\t'))
+
+            row, = report(first)
+            self.assertEqual((row['实测入口ID'], row['首次帧'], row['验证方式']), ('905', '8', '工程回放'))
+            self.assertEqual(report(first, [905]), [])
+            with self.assertRaisesRegex(ValueError, 'no saved entry'):
+                report({(path, 900): (EDITOR.title, 1)})
+            with self.assertRaisesRegex(ValueError, 'unchecked pulse'):
+                report({(path, 905): (SCORE_WAIT.title, 8)})
+            info['project'] = {900}
+            with self.assertRaisesRegex(ValueError, 'no saved entry'):
+                report(first)
+
+    def test_replay_inputs_and_expected_entries_are_complete(self):
+        cases = [case for batch in PROJECT_CASES.values() for case in batch]
+        self.assertEqual(len(cases), len({case.title for case in cases}))
+        self.assertEqual(set(cases), set(PROJECT_LINKS))
+        for case, required in PROJECT_LINKS.items():
+            check_links(case, required)
+            for name, links in required.items():
+                with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
+                    check_links(case, {**required, name: links - {min(links)}})
+        entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
+        self.assertEqual(len(entries), 109)
+        positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
+        self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
+        self.assertEqual(len(CHAPTER_KEYS.returns), 3)
+
+
+class ProjectReplay(unittest.TestCase):
+    def test_held_keys_and_actual_chapter_transitions(self):
+        schedule = CAMERA.schedule({'Tut_KeyEnd': (1, 2, 3)})
+        self.assertIn('2830 down 42\n2850 key 203\n2930 key 205\n3000 up 42\n', schedule)
+        trace = ('active 1301 8 4158 1\nactive 2052 8 5084 1\n'
+                 'chapter 570 0\nchapter 2402 1\nchapter 2552 2\nchapter 2702 3\nchapter 3347 4\n'
+                 'message 2370 Tutorial Ready\nmessage 2371 Ball_Lightning\nmessage 2559 BallNav activate\n')
+        CAMERA.check(trace, 8)
+        for bad in (trace.replace('3347 4', '3347 3'), trace.replace('2552', '2553'),
+                    trace.replace('chapter 2702 3\n', ''), trace.replace('Tutorial Ready', 'Other')):
+            with self.assertRaises(ValueError):
+                CAMERA.check(bad, 8)
+
+    def test_zone_messages_before_level_start(self):
+        trace = ('active 1301 8 4158 1\nactive 1421 8 16200 1\nactive 1657 8 929 1\nactive 1981 8 5448 1\n'
+                 'message 1421 EnterZone\nmessage 1656 ExitZone\n')
+        ZONE.check(trace, 8)
+        with self.assertRaises(ValueError):
+            ZONE.check(trace.replace('1656', '1657'), 8)
+
+    def test_input_uses_exported_translation_and_height(self):
+        source = ('object other: Object3D {\n    name: "other";\n}\n'
+                  'object point: Object3D {\n    name: "PC_TwoFlames_01";\n'
+                  '    transform: {matrix: [1,0,0,0,1,0,0,0,1,3,-4,5]};\n}\n')
+        self.assertEqual(level_positions(source), {'PC_TwoFlames_01': (3, -4, 5)})
+        with self.assertRaises(KeyError):
+            FINISH.schedule(level_positions(source))
+        positions = {value[0]: (3, -4, 5) for _, value in FINISH.inputs if isinstance(value, tuple)}
+        self.assertIn('2480 ball 3,-2,5\n', FINISH.schedule(positions))
+        self.assertEqual(level_positions(source.replace('Object3D', 'Entity3D')), level_positions(source))
+        extra = [case for suite in (EXTENDED, HOST_CASES, PROJECT_CASES) for cases in suite.values() for case in cases]
+        positions.update({value[0]: (3, -4, 5) for case in extra for _, value in case.inputs
+                          if isinstance(value, tuple)})
+        for case in (*GAMEPLAY, SETTINGS, CLOUDS, RELOAD, *extra):
+            lines = case.schedule(dict(positions, Quader01=(0, 0, 0))).splitlines()
+            frames = [int(row.split()[0]) for row in lines[1:]]
+            self.assertEqual(frames, sorted(set(frames)))
+            self.assertLessEqual(frames[-1], int(lines[0]))
+
+    def test_require_actual_menu_and_game_events(self):
+        trace = ('active 1301 8 4158 1\nactive 2052 8 5084 1\nactive 3493 8 5719 1\n'
+                 'message 2341 Ball Off\nmessage 2341 Ball Off\nmessage 2412 Ball_Lightning\n'
+                 'message 2600 BallNav activate\nmessage 2680 Ball Off\nmessage 2751 Ball_Lightning\n'
+                 'message 2939 BallNav activate\nmessage 3023 Ball Off\nmessage 3094 Ball_Lightning\n'
+                 'message 3282 BallNav activate\nmessage 3362 Ball Off\nmessage 3364 Game Over\n'
+                 'message 3491 Dead\n')
+        FALL.check(trace, 8)
+        for bad in (trace.replace('8 5719', '9 5719'), trace.replace('5084 1', '5084 0'),
+                    trace.replace('message 3023 Ball Off\n', ''), trace.replace('3094', '3200'),
+                    trace + 'message 3520 Checkpoint reached\n', trace + 'save 3560 1\n'):
+            with self.subTest(trace=bad), self.assertRaises(ValueError):
+                FALL.check(bad, 8)
+
+    def test_compare_each_intermediate_save(self):
+        with TemporaryDirectory() as cwd:
+            directory = Path(cwd)
+            for side in (0, 1):
+                for serial in (1, 2):
+                    (directory / f'save-{side}-{serial}.tdb').write_bytes(bytes([serial]))
+            self.assertEqual(paired_saves(directory, 2, b'old'), b'\x02')
+            with self.assertRaises(ValueError):
+                paired_saves(directory, 2, b'\x01')
+            (directory / 'save-1-1.tdb').write_bytes(b'different')
+            with self.assertRaises(ValueError):
+                paired_saves(directory, 2, b'old')
+            with self.assertRaises(ValueError):
+                paired_saves(directory, 3, b'old')
+
+    def test_scores_settings_and_restart(self):
+        options = '1065353216 0 68 69 70 71 39 53 0 1'
+        scores = '5167 4000 3600 3200 2800 2400 2000 1600 1200 800'
+        new_scores = '5167 4000 3600 3200 2800 2400 2057 2000 1600 1200'
+
+        def snapshot(frame, opts, values):
+            return f'options {frame} {opts}\nscores {frame} {values}\n'
+
+        original = snapshot(1200, options, scores)
+        for case, opts, values in ((FINISH, options, new_scores), (PAUSED, options[:-1] + '0', scores),
+                                   (CLOUDS, '1061997772 1 15 69 70 71 39 53 1 0', scores),
+                                   (SETTINGS, '1061997772 1 15 69 70 71 39 53 1 1', scores)):
+            state = check_database(case, original + snapshot(case.frames, opts, values))
+            restored = snapshot(1200, opts, values) + snapshot(1370, opts, values)
+            check_database(RELOAD, restored, state)
+            with self.assertRaises(ValueError):
+                check_database(RELOAD, original + snapshot(1370, options, scores), state)
+            with self.assertRaises(ValueError):
+                check_database(case, original + snapshot(case.frames, options, scores))
+        with self.assertRaises(ValueError):
+            check_database(FINISH, original + snapshot(4670, options, new_scores.replace('2057', '2058')))
+
+
+if __name__ == '__main__':
+    unittest.main()
