@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Type 'X' holds itself
 [damage]
-cases=322 diagnostics sha256=7b3273a589c957664ad590b46bcfca4cf861898c084e29434efcaefaed40eec7 size=32840
+cases=322 diagnostics sha256=3075d09b0d97955ee0ef191d80ebd697caa357e366b241651df84683703dab61 size=32818

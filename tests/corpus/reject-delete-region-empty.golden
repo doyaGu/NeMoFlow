@@ -5,4 +5,4 @@ status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A region name cannot be emp
 [analyze]
 status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A region name cannot be empty or contain NUL
 [damage]
-cases=92 diagnostics sha256=8322e43db29bdac1ba1a78ba3c029f9c65a399f061874c4175eeae381b52e53b size=9075
+cases=92 diagnostics sha256=1509393b8bf31e4f710a8049ba0cc76caf71678526ce335be4c5bc7ea92cf02b size=9061

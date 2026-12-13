@@ -5,4 +5,4 @@ status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'object' but found
 [analyze]
 status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'object' but found 'script'
 [damage]
-cases=54 diagnostics sha256=4f363147c50eda087b50227d78ef7181ace6f8004efee3188085d41c7c75d597 size=5157
+cases=54 diagnostics sha256=d81cc59d1338256ee1fe3a6cc273c15b11f1ca6558bc67972aec564de453752d size=5144

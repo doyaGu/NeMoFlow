@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=43 detail=E_FLOW_STATIC 4:43: An input of type None is the one a function does not take; leave it out
 [damage]
-cases=244 diagnostics sha256=10b857a7f97a2d7cfd303a281907125b74284e9b22079eeee3746bd10a96c5d7 size=24434
+cases=244 diagnostics sha256=16106b6b9b0446c56c39ff23245db9f9f5b1cc9d9fb6168eea9ed41e2f9d8b2c size=24380

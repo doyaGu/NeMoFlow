@@ -10,4 +10,4 @@ faithful=1
 status=0
 expanded sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 size=0
 [damage]
-cases=316 diagnostics sha256=a1d19a5c64adbf7bba09cb412da42e05be8e76efc822c7643c7f2682b9598868 size=28321
+cases=316 diagnostics sha256=1fcbc0bca811fa1a3a30f11e279ce467cdc1cfafcdbf6e4b67fa949d01a47e73 size=27155

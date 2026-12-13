@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: The attribute 'guid' cannot be zero
 [damage]
-cases=156 diagnostics sha256=084376a1fcdf5956827230d9e283fe588cb6c0a7c07acc126ea18a5826542b38 size=14864
+cases=156 diagnostics sha256=1a61d0521030542d09153755063dbb914b93e79003bf5b71e16faaf2a8ccb666 size=14810

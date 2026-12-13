@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=80 detail=E_FLOW_STATIC 1:80: A target refers to an object; 'str' is a value type
 [damage]
-cases=214 diagnostics sha256=a727a00c3fc93b5cfb04bbd3ae0effc0f2167e2f8f94a4f4f87fccab5224f935 size=20429
+cases=214 diagnostics sha256=4012649c5312d448cc0ed3eaa970064b46dc0e37d70bddd11df6ac02b2b433ca size=20375

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: no library has this name: things
 [damage]
-cases=82 diagnostics sha256=ae3d4597524e9c7080f1aacfb355cb6186c1d770a8e3cfac712be11924a62e1f size=8555
+cases=82 diagnostics sha256=cf370c80ddc41dc94966880c3c49aec38e1cc7cf4ba839a16bd134787c3c55c7 size=8501

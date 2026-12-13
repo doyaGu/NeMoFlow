@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=31 detail=E_FLOW_STATIC 2:31: There is no type 'Missing' in 'T'
 [damage]
-cases=132 diagnostics sha256=891396467922eb8dca31cf61a2838392deeb9920a2c3c07f7e423e1e9b153d70 size=13202
+cases=132 diagnostics sha256=fb461099fe6c5c9895db411934c2431cc24d27ad5ab43a6e655b904a77bcea14 size=13186

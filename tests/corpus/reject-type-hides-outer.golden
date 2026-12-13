@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=84 detail=E_FLOW_STATIC 2:84: 'X' hides the type of that name declared around it
 [damage]
-cases=294 diagnostics sha256=6a41e8b92a7d71c09174505c73ccc49af4e9c85c70e9f19d150e046d1c7a90fc size=29795
+cases=294 diagnostics sha256=b595e55b58660df78a67d7b25060bf93ec43a465b4174d51260a16df1742dc5c size=29741

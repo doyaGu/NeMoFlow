@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: The attribute 'name' is written only when the host's name is not 'Renamer'
 [damage]
-cases=326 diagnostics sha256=4f0bba12eac373b3bf6025f20c063334a9a37daf339f9b017a1883f74cc48342 size=28951
+cases=326 diagnostics sha256=10adc6f919a039079722d02dc0543b2b15f608bc757de7362f035007cc95b0d9 size=27865

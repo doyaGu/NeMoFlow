@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=31 detail=E_FLOW_STATIC 1:31: There is no type 'Percentage' in 'Q'
 [damage]
-cases=100 diagnostics sha256=882bf8afd8ede8deb42bf9b891ab3430259f82591f215ac65ff5973b4db495e9 size=9396
+cases=100 diagnostics sha256=d4851faf5efa4aa7c56b784d304b84ee7b59a0d60a24abdc8d7356ff0f023487 size=9380

@@ -5,4 +5,4 @@ status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected 'as' but found 'y'
 [analyze]
 status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected 'as' but found 'y'
 [damage]
-cases=34 diagnostics sha256=46f08c482d04962f81ad6297ed98c83d61d358917f5da89ce2c0ebdbf6478d31 size=3125
+cases=34 diagnostics sha256=e32691ae0c8cf6498e754d22dbb6268d188393577857c13f7e8c8f40f952cc4a size=3111

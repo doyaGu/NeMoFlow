@@ -5,4 +5,4 @@ status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: Expected an integer but fou
 [analyze]
 status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: Expected an integer but found '-'
 [damage]
-cases=70 diagnostics sha256=acc30890d6d40d4ee40fee0a9b10af79da3b58e628c843d0090e4940fec260cb size=6679
+cases=70 diagnostics sha256=f2bcebca5ad1332253cb153069465a4f181022ec4418c4479884dcfee95c13a9 size=6649

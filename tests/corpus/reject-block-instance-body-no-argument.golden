@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: Parameter 'count' of block 'Relay' has no value
 [damage]
-cases=218 diagnostics sha256=01bc035066aacc3fb47961c276e0cdf2906b072585c4b47c9fd35f8cb3165956 size=20607
+cases=218 diagnostics sha256=589a5868c175a3f354e6b707d218d31efa4d30d3a386e522fa05043ace547cdf size=20585

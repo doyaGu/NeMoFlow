@@ -5,4 +5,4 @@ status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A node body is written 'nod
 [analyze]
 status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A node body is written 'node name: Prototype { ... }'; 'exact' is no longer written
 [damage]
-cases=86 diagnostics sha256=0fcb4557a217840ef685a85339bcada27ab33d628d36fdf7a6385aec2f2fb565 size=9324
+cases=86 diagnostics sha256=17419b4995db9dd9e8f270971317cf470dc3b8ad0e3d36002a801e3dd25f6f57 size=9546

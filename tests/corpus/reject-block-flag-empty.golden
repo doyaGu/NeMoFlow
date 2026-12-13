@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=54 detail=E_FLOW_STATIC 1:54: The attribute 'editor' lists one or more of "settings" and "parameters"
 [damage]
-cases=166 diagnostics sha256=fc3d5d104a996d4f38334004cd2507e754b4c0c82f633a084faf3938db9e6ede size=15748
+cases=166 diagnostics sha256=26403a70790e97c99b3b416ef9e9f895fd94e6157c9cb804a8fb61cb5d21bfa2 size=15734

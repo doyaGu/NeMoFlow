@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: There is no block 'Missing' in 'L'
 [damage]
-cases=120 diagnostics sha256=f71d96850328af8d62905e4faa311fdc7fc332b7746405d9d0b4c2a130075daf size=12221
+cases=120 diagnostics sha256=3db171178ed031b1d6da7461fb1b1864b97cb3854f18a656ded80a5f4cef6e27 size=12167

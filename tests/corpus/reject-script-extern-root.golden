@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=20 detail=E_FLOW_STATIC 2:20: A script is a graph; 'A' is an extern block, which cannot be one
 [damage]
-cases=186 diagnostics sha256=91c70ff0e45e7ea7cddbf356d1d43a78d41f9d61dd306241ef77cbf686c8c8f4 size=17693
+cases=186 diagnostics sha256=198badefe00a02144531a8d4b745531cc760f54659adbed813d4b3e4c0f087a7 size=17639

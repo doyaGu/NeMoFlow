@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Types 'Share' and 'Percentage' have the same guid but differ in their names
 [damage]
-cases=234 diagnostics sha256=06478fad5ca8a93eed7e214cde015fb6fc350f2344fc1bc6f0b9e5b3ad11ec98 size=22812
+cases=234 diagnostics sha256=f5ebbd2a683b70fab953b78cb2d0d2f2e74fe521c3380c69ffcda84a5b27bf87 size=22758

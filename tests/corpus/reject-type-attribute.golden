@@ -5,4 +5,4 @@ status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: A type cannot have the attr
 [analyze]
 status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: A type cannot have the attribute 'version'
 [damage]
-cases=180 diagnostics sha256=14f24568f78cb70811e7d3132d429709748138a7740af21ee771676973c5d9b6 size=17567
+cases=180 diagnostics sha256=92d90672805b53e97cd6df0791562ab835931fcbc9d6d704527cd6cce4b5b367 size=17553

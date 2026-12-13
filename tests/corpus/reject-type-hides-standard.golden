@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=55 detail=E_FLOW_STATIC 1:55: 'int' is a type of the standard declaration, which no declaration hides
 [damage]
-cases=160 diagnostics sha256=9677fd7ecdbb0f5f4f804929f1fd5bd0fec91076da0906e036e39591457c90fa size=15251
+cases=160 diagnostics sha256=fc128e903807941131b46db337eaa75147772e927155f94ba2a1719e459ef235 size=15197

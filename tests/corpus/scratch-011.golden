@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=11 column=24 detail=E_FLOW_STATIC 11:24: There is no block 'Nop' in 'bb'
 [damage]
-cases=382 diagnostics sha256=cbde56b3fd586b4e74ebb83a5b9988ed2ce7fa4b29e45852cbc7aa930cff01a0 size=36068
+cases=382 diagnostics sha256=ac760e6fcba886cba8423f43a8bb2d81397dc8e51868272d0c6b00d15a1aef8f size=36054

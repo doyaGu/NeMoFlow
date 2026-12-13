@@ -17,4 +17,4 @@ behavior S graph sha256=79ea891ef436ef316e37c32ea5444cc5a09616b9f7780b583d82afcb
 [build]
 behavior S is not built: status=3 detail=E_FLOW_STRUCTURE: exact native parameter type differs from catalog
 [damage]
-cases=282 diagnostics sha256=13919980340b1ef792e6bab55d907681116209709dfb3f84a035af4a047f7539 size=26608
+cases=282 diagnostics sha256=50bb43a96f9a8a17ca40e4c11800130260b44bba1723a18e7cec7aff3ce66c50 size=26470

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: 'path' is not a static function
 [damage]
-cases=164 diagnostics sha256=c3914f9b2a1c2cc7b3f55e32b51a6865cfbd3cef15ababb50baace5879f25f6c size=15038
+cases=164 diagnostics sha256=5760937faba1747cee1077ee0ba5a73404ec930588043f7cf7830d51b8a220fa size=14952

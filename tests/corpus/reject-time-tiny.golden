@@ -5,4 +5,4 @@ status=3 line=2 column=18 detail=E_FLOW_SYNTAX 2:18: Time literal must fit finit
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_SYNTAX 2:18: Time literal must fit finite binary32 milliseconds
 [damage]
-cases=94 diagnostics sha256=18d50ee10566d0a31befba2a4c7d3c6fc46bcdb08fc3cd9f72bb30e7c8363092 size=9322
+cases=94 diagnostics sha256=c5ffa862f1bf01a05369bc47a9f8b54da1a8417e66fb9840b0481b94f8b647c8 size=9412

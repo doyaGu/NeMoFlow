@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=50 detail=E_FLOW_STATIC 1:50: The attribute 'class' cannot be zero; leave it out for none
 [damage]
-cases=176 diagnostics sha256=032d73651438e9d1257ea912eb774e88a469654a01d44c79f155386e8e0b1ee7 size=16702
+cases=176 diagnostics sha256=bed1484b2f8918bedd59d52ff281852a715d80ea89486d011dfa641dd3ea7ad5 size=16648

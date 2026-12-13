@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=36 detail=E_FLOW_STATIC 2:36: 'replace' is not allowed in a block body; edit the base in an overlay
 [damage]
-cases=206 diagnostics sha256=5973efc30b0418a9db87f54582aed2684dab68b312c4a120355d8ca23822798d size=19730
+cases=206 diagnostics sha256=2594f3697ee88c763680a29aea979f730e40e992cf0f989d683dd73f6d3c3cf9 size=19716

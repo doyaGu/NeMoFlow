@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=34 detail=E_FLOW_STATIC 2:34: Type 'Mode' is an enum, kept as every enum is; 'components' is not written
 [damage]
-cases=312 diagnostics sha256=d4712cad865e8c1f1b1bb68ae9e28869ea0804a8258495f1a724eaa3afa98408 size=28642
+cases=312 diagnostics sha256=fd4d76a56463c53be99c3356ef11a3d70daf17a05730dab83b7a09b21df02d33 size=27656

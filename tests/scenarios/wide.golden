@@ -17,4 +17,4 @@ behavior Wide graph sha256=ba1739fda82cfc3efe58d50c0133964a36e3ac434baac88592d2f
 [build]
 behavior Wide roles=664 wires=155 objects=664 calls sha256=2a9f313b22e77b3d6de03d5457fadbc1c24c15a35a5da8d232f46ba26832f2e4 size=35361
 [damage]
-cases=504 diagnostics sha256=c6296006ecc460ea32b4e8a90000bb155dbe1cb13e853379ac01e82398c9c17e size=48574
+cases=504 diagnostics sha256=089a76284703b7565920e06a77fff98f1665b310e1403e9c18ffd884e2498167 size=48665

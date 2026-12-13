@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=7 detail=E_FLOW_STATIC 1:7: Block 'Loop' instantiates itself
 [damage]
-cases=60 diagnostics sha256=9ff5af7c73236553f5e8484fd2278b9d4b4c2956b09d3152d29a8ec5f7875cd9 size=5618
+cases=60 diagnostics sha256=13396f8e9644b6749b3e478e9916c7442ceafc474f4224a6b3f36eec5bc05b30 size=5604

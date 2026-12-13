@@ -5,4 +5,4 @@ status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected ';' or a body but 
 [analyze]
 status=3 line=2 column=14 detail=E_FLOW_SYNTAX 2:14: Expected ';' or a body but found 'in'
 [damage]
-cases=74 diagnostics sha256=83ad2665d6258bee4a2c1848bdec15d8ba53b6438a51309af9706fdbe819341f size=7234
+cases=74 diagnostics sha256=20da48a274515cbed7da7d4e754134e9d94619c31e89ed38c5c296c8296de617 size=7272

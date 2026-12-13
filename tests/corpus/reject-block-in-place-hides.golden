@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: 'P' hides the block of that name declared around it
 [damage]
-cases=170 diagnostics sha256=07f212934203ca6bec812ee2f4964098598d99645b6137beb3fca940b063e5dd size=16348
+cases=170 diagnostics sha256=b1ff658008ae627518991ff30ff189aaa4ab2816f84ce69f47ca62a3a241450a size=16294

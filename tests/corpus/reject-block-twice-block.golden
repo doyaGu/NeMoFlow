@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: 'A' is declared twice in this file
 [damage]
-cases=284 diagnostics sha256=a7cbc924cd695730a65b931a215c03fb1ff0acbd78173f188dd2937079a0a466 size=27214
+cases=284 diagnostics sha256=bdb72abb508fb41f8edcea8319b49899dc3493f6bbc2395ae48f8c9857e908d4 size=27200

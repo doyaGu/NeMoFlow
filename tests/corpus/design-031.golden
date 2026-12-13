@@ -17,4 +17,4 @@ behavior AnyScript graph sha256=8e4e4c4e446b502862588c1103cff0876903a2384a80e50f
 [build]
 behavior AnyScript roles=159 wires=36 objects=159 calls sha256=686ce9b1ca97429e7962a84d4fe67c9123b58335398e5ebb42e8c600292cb89e size=7760
 [damage]
-cases=298 diagnostics sha256=37e1c48edcac6372b5f437ad8461e6b84d22ebd371b55bdabb3e1330d002c97d size=28174
+cases=298 diagnostics sha256=61d6345d764cc669271b5b4067a7585492607080722ac4a4bbce61bf99be32e3 size=28018

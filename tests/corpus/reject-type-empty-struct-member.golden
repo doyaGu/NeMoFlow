@@ -5,4 +5,4 @@ status=3 line=2 column=62 detail=E_FLOW_SYNTAX 2:62: A name cannot be empty or c
 [analyze]
 status=3 line=2 column=62 detail=E_FLOW_SYNTAX 2:62: A name cannot be empty or contain NUL
 [damage]
-cases=350 diagnostics sha256=6495f9a4d409e10adae139e6c8b73f01218a0d31eb293cac3ed516876a461e9a size=34524
+cases=350 diagnostics sha256=e3bfc08c867bc521a6828a10476740ab57d6b620a69b187494d1652e1ffcdfe2 size=33470

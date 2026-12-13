@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=23 detail=E_FLOW_STATIC 4:23: Types 'X' and 'X' have the same guid but differ in their sizes
 [damage]
-cases=270 diagnostics sha256=5337dee881b13552b364bc105478ea67a8e5b472840df9bffb9101f1a77ddd14 size=26090
+cases=270 diagnostics sha256=ae042dee123b6fb2cf3b3cc078d6af88111986f7c60fa4aef24b214e9c1b7486 size=25242

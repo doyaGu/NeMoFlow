@@ -5,4 +5,4 @@ status=3 line=4 column=6 detail=E_FLOW_SYNTAX 4:6: Duplicate raw record 'self'
 [analyze]
 status=3 line=4 column=6 detail=E_FLOW_SYNTAX 4:6: Duplicate raw record 'self'
 [damage]
-cases=320 diagnostics sha256=acd6cf7071744f42ba4c444bfa6270fc2f0892555827ae5db66df59dbf3840c0 size=31942
+cases=320 diagnostics sha256=27d697db72110982c7a9d29bf575d9ad51485537f1ee05f01269e2224cddcc88 size=31922

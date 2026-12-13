@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=67 detail=E_FLOW_STATIC 2:67: Member 'A' is declared twice
 [damage]
-cases=334 diagnostics sha256=b6920b508e5d4f23db84d2bc2f8b74d6a7b5f92c802447e4a0f4604612c332c0 size=31041
+cases=334 diagnostics sha256=da17984d4a3ceba4d6aada1625e2d56948ed8b9aee77ddf3e2494cbf240e5dfe size=29947

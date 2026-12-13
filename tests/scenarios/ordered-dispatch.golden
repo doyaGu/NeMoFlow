@@ -17,4 +17,4 @@ behavior OrderedDispatch graph sha256=e88945e9ab70b10f64cc4e0d78dc47b63991a41509
 [build]
 behavior OrderedDispatch roles=1070 wires=252 objects=1070 calls sha256=0cc9c460d971efe4d3fbef66857db24023bc6fc8e1cf08153e56ceba04e6b6ec size=55632
 [damage]
-cases=500 diagnostics sha256=72033b219a3dc1d6634b95519365359b51e839ebfefc413fcef56aee037ff0b3 size=47732
+cases=500 diagnostics sha256=8490016405f159a0257b787c2adbe1b4dd6326086876eba96dab053fb72d24b0 size=47649

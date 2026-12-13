@@ -17,4 +17,4 @@ behavior EveryThird graph sha256=35c7c5c43123e3144f5375da948aa8dc8b7236410eedc50
 [build]
 behavior EveryThird roles=224 wires=57 objects=224 calls sha256=1a46ebbbe05d7dc6dc6f77ffa65574b8cc653914cf1a08342f5e07505310e49d size=10996
 [damage]
-cases=308 diagnostics sha256=ae0fa31bb0b030e91668c8b502ebd2421efe98ea409d996cbc4cba6848bcae4a size=28731
+cases=308 diagnostics sha256=fadfb798b7006385d57f9a72e391b856ce80742cf5a7146a120674e1dafe5699 size=28485

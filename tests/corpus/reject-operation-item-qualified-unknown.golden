@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=20 detail=E_FLOW_STATIC 3:20: There is no operation 'Nothing' in 'O'
 [damage]
-cases=178 diagnostics sha256=fa3503b44136226a1207dc94ced8ec2c55013e697499fe7037616acdfc879377 size=17748
+cases=178 diagnostics sha256=7df38b22926e690a997d73378f0ac70cb8463bdd2799397590f4eb9372b29e07 size=17694

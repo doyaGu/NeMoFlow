@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=13 detail=E_FLOW_STATIC 1:13: Type 'X' has no 'guid'; a type's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
 [damage]
-cases=72 diagnostics sha256=67f4dff2c4450a957d55449dfdd72f70822ceeb0484ac3a2936e8d3c8f002f20 size=6779
+cases=72 diagnostics sha256=53de3385b336da83e5baccff78a240cc76989c0e18ec78f328e361b528e6ad9f size=6725

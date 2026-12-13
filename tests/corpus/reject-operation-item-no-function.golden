@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=28 detail=E_FLOW_STATIC 4:28: Operation 'Addition' has no function for (str, float) -> float: none is registered for these types, for the types they derive from, or for its inputs swapped
 [damage]
-cases=336 diagnostics sha256=52710e0d4000e43192064258a29274e36dbd58c523f4d85f4e6f6599c93c132b size=30974
+cases=336 diagnostics sha256=53c60cfbf0d9b40e8ddf55d4d8ff7c05d21a994cb43c208ae51f059cf029929b size=29784

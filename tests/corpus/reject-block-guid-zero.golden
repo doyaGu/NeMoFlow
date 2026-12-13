@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: A block's guid cannot be zero
 [damage]
-cases=142 diagnostics sha256=5491ef8e9cf1123d5f2e239ada5582a22d65ee2254f1aaafdc989e23acf39061 size=13529
+cases=142 diagnostics sha256=fb5fb45202427864f8c65dfb6ed483c67f76f6249bcc00103d6df73cb16c2ce7 size=13515

@@ -5,4 +5,4 @@ status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected '{' but found the 
 [analyze]
 status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected '{' but found the end of the source
 [damage]
-cases=46 diagnostics sha256=cb3683b35ad8c3d4f96680f5343ad523c54dcd1d34fd2a3819c7ce169d161970 size=4515
+cases=46 diagnostics sha256=b6de277368384f9bdaab39744ca4fbd23897b0688300719fa7ad279b65c8d912 size=4581

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=83 detail=E_FLOW_STATIC 1:83: A default is a value of its own; it cannot refer to a saved object
 [damage]
-cases=198 diagnostics sha256=7d63fbca96dc918ed5d4200dcffc4ae29ca306feb912197eddae73281e3b9190 size=18773
+cases=198 diagnostics sha256=3b2cd0c447d6ddcc52e37e7cc62392439e24003212060380b1dee92f1e888b60 size=18759

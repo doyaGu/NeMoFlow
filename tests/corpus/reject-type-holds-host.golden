@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=65 detail=E_FLOW_STATIC 1:65: Type 'Pair' holds 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
 [damage]
-cases=188 diagnostics sha256=4987c9ef8f385cf36d3e2359f656935d941e64330d8280015f94f89a0c9aee1d size=18779
+cases=188 diagnostics sha256=8cd62ac568f1990650f4eace8f91b1006c20485902c78f991ad6dd52792f15cf size=18725

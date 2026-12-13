@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: Block 'A' is not closed: block 'M', which it instantiates, would declare an extern object inside it
 [damage]
-cases=268 diagnostics sha256=33204d4302ac149e90d1cf25202b0fa20086646702bfa7190866d1a740a9b060 size=25477
+cases=268 diagnostics sha256=e7cf852cb502b015a16ba2ae95f794a0c1f79403ad71eadb828fd38c7a7f542c size=25463

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=37 detail=E_FLOW_RTL 6:37: An entity's position is read with 'position(entity)'
 [damage]
-cases=454 diagnostics sha256=d524c26f5e50070f68ce41dcb1092ab683ed1f87929830721f3c8f2ea6d2f9f5 size=42570
+cases=454 diagnostics sha256=3cabd62452e09cf4d00f5a7c0de45c0a9907940b8f320f43cfef256aad3c0913 size=42320

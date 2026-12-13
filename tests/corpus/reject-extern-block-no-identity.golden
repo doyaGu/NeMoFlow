@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=14 detail=E_FLOW_STATIC 1:14: Block 'A' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
 [damage]
-cases=52 diagnostics sha256=c3f13a742fa86a140e742cebd3d1d6b148462848d3354ef9d93971567a576972 size=4902
+cases=52 diagnostics sha256=d7ad527d5cf16ded702cdebdfa7908ff4d840eb94b7415c05772a0e3479e2b0d size=4888

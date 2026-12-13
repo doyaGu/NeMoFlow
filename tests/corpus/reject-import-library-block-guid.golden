@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=9 detail=E_FLOW_STATIC 4:9: Blocks 'Relay' and 'Nop' have the same guid but differ in their names
 [damage]
-cases=458 diagnostics sha256=04b07f339bf237008e5b53295ea6c930c29ca5ab966f3b985f14a36aa4a936b0 size=42033
+cases=458 diagnostics sha256=234b2f95edd568e0ba22ba7d6788d63af109062c56de442b04a257b2dbe180e3 size=40571

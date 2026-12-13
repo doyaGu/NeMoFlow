@@ -5,4 +5,4 @@ status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: The owner's file ID must be
 [analyze]
 status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: The owner's file ID must be positive; write 'none' for no owner
 [damage]
-cases=68 diagnostics sha256=edbdd5f26aa1e57459c895b859e6864a7aeb79a5905df7fbd7704a1703f8f526 size=6787
+cases=68 diagnostics sha256=7aa937e9d9ee61e3b03b1f528072d7c6b5af8708a66a5c984c3481f59687b918 size=6757

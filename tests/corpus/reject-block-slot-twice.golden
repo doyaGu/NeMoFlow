@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=67 detail=E_FLOW_STATIC 1:67: 'Go' is declared twice in this block
 [damage]
-cases=144 diagnostics sha256=541cb6418bee0326d65ad780f4eb7a2bc7d024513652954fbf758cb9a0d7ead7 size=13637
+cases=144 diagnostics sha256=7334ee998ed8c71f8dcb5da16b422fa960a9c90ce185f7bf6388331a977c8f69 size=13623

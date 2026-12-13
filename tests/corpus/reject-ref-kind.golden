@@ -5,4 +5,4 @@ status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: Expected node, graph, link,
 [analyze]
 status=3 line=1 column=37 detail=E_FLOW_SYNTAX 1:37: Expected node, graph, link, parameter or object but found 'Nop'
 [damage]
-cases=108 diagnostics sha256=395d73dfe4164d5a4033c7ab9f6da9d3fdfd9d3a65ee0725baafa065f5e1f7e9 size=11856
+cases=108 diagnostics sha256=7b2da3e45007d3a895f54526bdaeedb06ff30d075e5a5719fe0f1109ec62a7b2 size=11842

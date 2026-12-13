@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=38 detail=E_FLOW_STATIC 1:38: 'n' hides the compile-time value of that name declared around it
 [damage]
-cases=298 diagnostics sha256=907e76638cc211750374b8177c43fc34933ae61fe3156c44cbadafde703cc40d size=28620
+cases=298 diagnostics sha256=3c403683e7ca697769b2c9e0b6755e13007000812d5a066defa675ff4ea45852 size=28686

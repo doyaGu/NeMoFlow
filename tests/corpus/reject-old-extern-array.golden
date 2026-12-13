@@ -5,4 +5,4 @@ status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: An array is written 'extern
 [analyze]
 status=3 line=1 column=21 detail=E_FLOW_SYNTAX 1:21: An array is written 'extern array name = object("Name") { ... }'
 [damage]
-cases=130 diagnostics sha256=68f7f7224dd6f754c5777b44303e413b369a305a4026bcbb046bce6dadee489c size=15102
+cases=130 diagnostics sha256=980f88ad34e251bc6af66c3986efd130d876fb627a7ceadb7e301d9ad0c30eaf size=15088

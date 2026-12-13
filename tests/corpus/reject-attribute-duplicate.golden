@@ -5,4 +5,4 @@ status=3 line=1 column=15 detail=E_FLOW_SYNTAX 1:15: Duplicate attribute 'file_i
 [analyze]
 status=3 line=1 column=15 detail=E_FLOW_SYNTAX 1:15: Duplicate attribute 'file_id'
 [damage]
-cases=92 diagnostics sha256=1f38c439b1bae0d5c7bc0bb9337193aeea0b0348ae38e552b04f551a3802d130 size=8175
+cases=92 diagnostics sha256=b09454f4041efdc889f77d87d3a9a6d7146a1dbfb5e691e9b305a41d1d1acd0c size=8161

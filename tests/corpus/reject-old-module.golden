@@ -5,4 +5,4 @@ status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but fo
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'module'
 [damage]
-cases=44 diagnostics sha256=4335cfd980b40113ca5ff20a427343380840374b42714e0731ec0384d7bab7e7 size=4274
+cases=44 diagnostics sha256=623a1a38833025e0b613fa09b19bfd345ec9419c845a70218a02e7c88c42b682 size=4260

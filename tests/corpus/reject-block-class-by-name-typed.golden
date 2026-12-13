@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=64 detail=E_FLOW_STATIC 4:64: Type 'Gadget' refers to objects of class 'Widget'; 'compatible_class' names it
 [damage]
-cases=320 diagnostics sha256=43547d3eea6995d8e05287c291cd717d8d8eda543e5d702ea58c50e2502a069e size=29713
+cases=320 diagnostics sha256=f1b87b50697c770550b0c757cb201a1fdd82bbd32cc5cb8dd542b51c0685a924 size=29275

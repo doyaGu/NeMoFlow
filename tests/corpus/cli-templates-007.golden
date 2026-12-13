@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=19 detail=E_FLOW_STATIC 1:19: Parameter 'x' is declared twice
 [damage]
-cases=58 diagnostics sha256=a3fc0c47f29a34668d35cd01bf8cc6b2660a582593ffbb74f1e5a1311a9a92f3 size=5359
+cases=58 diagnostics sha256=d21077e6ba8118af65c7f6895f6bf850a7a1864b40d3888cf258e397e50b8914 size=5409

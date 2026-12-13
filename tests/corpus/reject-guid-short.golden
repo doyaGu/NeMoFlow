@@ -5,4 +5,4 @@ status=3 line=3 column=22 detail=E_FLOW_SYNTAX 3:22: A GUID literal is two group
 [analyze]
 status=3 line=3 column=22 detail=E_FLOW_SYNTAX 3:22: A GUID literal is two groups of eight hexadecimal digits
 [damage]
-cases=294 diagnostics sha256=ba1443ac627df25cba81a1cf79e8fef0efb4527c077e108d1982162f8ffbcd0a size=30117
+cases=294 diagnostics sha256=19745691db87c13b3ddb0dbe54e960cc3a52600bfc08a8cc6afd6955d44e060d size=30031

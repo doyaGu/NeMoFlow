@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: missing.nmf
 [damage]
-cases=56 diagnostics sha256=5010c9876d7b6f4b498db1afdbcca363d641355a7610231dff1ff605bd074471 size=4874
+cases=56 diagnostics sha256=84a7f2c1668676248939f4b513486dbf93a0b6e5e6c67ce2173172ff4eec538e size=4860

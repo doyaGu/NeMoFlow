@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=403 detail=E_FLOW_RTL_CONFLICT 1:403: toggle and down access register flag without ordering
 [damage]
-cases=378 diagnostics sha256=fc3080f78e6588027e90c2e4e6055ac5813870af9f07fc771579bd859ebb005a size=36332
+cases=378 diagnostics sha256=af1b2ec9fcb8c239c832a76a1bca7140df2b5c3efba2123952dc834720af9539 size=36131

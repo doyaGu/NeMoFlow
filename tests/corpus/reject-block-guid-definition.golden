@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Blocks 'A' and 'B' have the same guid; a block definition is a prototype of its own
 [damage]
-cases=270 diagnostics sha256=b0956eebd956b0888988d9129fed8b63107c9afa334caaf62e98f51550e76ef1 size=25765
+cases=270 diagnostics sha256=71c434645eb163772701649307c6b1216f41f8a6dc8ef0596f09d7e85d144943 size=25751

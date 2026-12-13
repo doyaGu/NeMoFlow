@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=60 detail=E_FLOW_STATIC 1:60: A member's value is an integer of 32 bits
 [damage]
-cases=188 diagnostics sha256=f333a76b7ab7dc9a0aa42735d6ecafff55e10ce7df088946d64ea23a32aef280 size=18469
+cases=188 diagnostics sha256=9ad57650822887c1fe2e7137a69281f55533e4a1476eade1cb18b62f714d07fb size=18411

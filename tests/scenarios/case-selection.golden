@@ -17,4 +17,4 @@ behavior Pick graph sha256=67bbbafda786fdab471b29558f683aea1fdba4fc97d0d743a6a3e
 [build]
 behavior Pick roles=297 wires=70 objects=297 calls sha256=b049b8e09c411f7a74e1a7a68c83310458ed45d16a04aad892e1fb5584518a9c size=14068
 [damage]
-cases=298 diagnostics sha256=5fd94417269941b51e6e052334cef7a7ddf58dfdf2973dad3ff5a9c3fed8c77f size=28373
+cases=298 diagnostics sha256=f8f0ff9724d2384b277a2c7b9bd61df9227d7ceb4123ca3ed18b05ad3b911028 size=28175

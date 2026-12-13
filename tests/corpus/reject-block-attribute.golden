@@ -5,4 +5,4 @@ status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A block cannot have the attri
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A block cannot have the attribute 'file_id'
 [damage]
-cases=64 diagnostics sha256=cb7253d18977454014f8ea38701df9e89aa11dc60e880c289d1261088a569d4d size=6161
+cases=64 diagnostics sha256=721a29b7acd60cdad8efe74e07f63801ce00efa7eb14c7b3334a9c90ab1a5a84 size=6147

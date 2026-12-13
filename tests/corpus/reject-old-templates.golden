@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=28 detail=E_FLOW_STATIC 2:28: The declarations of this file are written 'file.M'; 'templates' is no longer a namespace
 [damage]
-cases=120 diagnostics sha256=afc59cd886465cb67794491f774fa1ca972dca3193bf22018577d0783cc66b03 size=11441
+cases=120 diagnostics sha256=b40c9e1fb41b0326e6b9fa9e1547889dfb4bd0ab0cc2ad0c4659d8576af8bea9 size=11387

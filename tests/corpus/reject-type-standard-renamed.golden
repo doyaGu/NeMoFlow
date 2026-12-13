@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: Types 'int' and 'Integer' have the same guid but differ in their names
 [damage]
-cases=168 diagnostics sha256=c4da777d0408b393e62805380811d37590f8cb4c5dc1caa25af7e18cb2c3f2ff size=15911
+cases=168 diagnostics sha256=b620f8abc7b80ea845dc9dbdc342487343d30afcf9a7dd73e0660c7e4a79dd46 size=15857

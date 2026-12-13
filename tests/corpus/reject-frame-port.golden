@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=8 detail=E_FLOW_RTL 4:8: frame is the per-frame event here; rename the input pulse
 [damage]
-cases=256 diagnostics sha256=0c5b73984867c016d8b1c630e82cbd06dd506f43cd9882c832473716a6671f0a size=24493
+cases=256 diagnostics sha256=d35a6eda1aca3aea7d0fe56e3bc3fe35994ada9458405dd3444e237dafbe0f75 size=24051

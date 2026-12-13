@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Type 'X' has no 'size'; a type without a body is written '@[guid: guid"XXXXXXXX-XXXXXXXX", size: N] extern type Name;'
 [damage]
-cases=138 diagnostics sha256=2000f9c357c9f42989febd5b0086cfa8475f03e25380c78945f81dc95dfc559f size=13198
+cases=138 diagnostics sha256=e20b294146cf5aaf3195e08db81922ef8414666c68e1e17a48f501a1608683e0 size=13144

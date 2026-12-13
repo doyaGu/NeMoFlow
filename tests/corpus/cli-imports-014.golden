@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: /etc/hosts
 [damage]
-cases=54 diagnostics sha256=093b7814dca8bce312df489f9f95dd8d19b9f11fabaa1843f9f46eaea49fcc7b size=4650
+cases=54 diagnostics sha256=c5aa307362c7486cdb14b797706d506ef6ba24ec280b1f64a682ff09de5ab050 size=4636

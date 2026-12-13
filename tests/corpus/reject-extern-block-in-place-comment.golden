@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=49 detail=E_FLOW_STATIC 2:49: Block 'Wait' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
 [damage]
-cases=194 diagnostics sha256=ae6001f98d65bdd9324d65fb44ef816cba813189301f2808439d16b2a40c7d04 size=17978
+cases=194 diagnostics sha256=a46de433852b7c3d7d9486460146a22c61f31e6c13014c60d8e0a7cc902131e1 size=17924

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: Block 'A' depends on where it is defined: block 'L', which it instantiates, uses 'i', a compile-time value around it
 [damage]
-cases=358 diagnostics sha256=2d29d22cc34f89bf2141c602c236deab3e228302b10943e3c64caa8de336efee size=35229
+cases=358 diagnostics sha256=ae3d556bbdc1c8ba64b10b644ab9728403eebfe320c53cfe7dc6444a9214b20a size=35225

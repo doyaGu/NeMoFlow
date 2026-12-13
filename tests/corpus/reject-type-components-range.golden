@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=55 detail=E_FLOW_STATIC 2:55: The attribute 'components' is a number from 1 to 16
 [damage]
-cases=246 diagnostics sha256=44131158a70657246f91b3a514d34ba5c161d0ed344b959b977e51f5622db674 size=22083
+cases=246 diagnostics sha256=8aff7fbcf08da8ad3047a10796e0bb48bd607ab5fa07d40a4065b67e24c32654 size=21381

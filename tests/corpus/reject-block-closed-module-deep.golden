@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=52 detail=E_FLOW_STATIC 3:52: Block 'A' is not closed: block 'N', which it instantiates, would name a saved object with saved_value(...) inside it
 [damage]
-cases=382 diagnostics sha256=1179762234e0e78326a7412db7d72943f54f9d9fbeca637d010642c7ce25928c size=36088
+cases=382 diagnostics sha256=81bf0614cfb6950c1fd3e7e5a12901575ded8e718f4eb6a82e46bf1951794c9b size=36074

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=26 detail=E_FLOW_RTL 6:26: Only the handlers write register 'lit'
 [damage]
-cases=438 diagnostics sha256=98223ba2cfb0ab2a5016d15f5cc8e7592d115ca47ba3f909df4d23ed4c78c4e2 size=41677
+cases=438 diagnostics sha256=68730a1a020e8216a44c1384f42c30438765ad3c17a8550966d4bbc6b99e50b7 size=41235

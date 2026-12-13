@@ -5,4 +5,4 @@ status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A pulse port is declared wi
 [analyze]
 status=3 line=1 column=27 detail=E_FLOW_SYNTAX 1:27: A pulse port is declared with 'in' or 'out' and no type
 [damage]
-cases=70 diagnostics sha256=83b6e5a340277239fcdc6217f0fe081a9ae195c4546d6e1f9e1090b9d076e251 size=6921
+cases=70 diagnostics sha256=3f52e5950d0d5d7d78cd58a32851e5f06d2274ca29b32fbb89854a5aa3cbb0f3 size=7031

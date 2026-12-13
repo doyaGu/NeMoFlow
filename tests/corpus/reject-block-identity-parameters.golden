@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=54 detail=E_FLOW_STATIC 1:54: A block with identity takes no compile-time parameters: its contract cannot depend on them
 [damage]
-cases=152 diagnostics sha256=4ec672177a62769fda84c9ce177dcec0994b9be89c88ac3cbf92d51de9bbc6bc size=14282
+cases=152 diagnostics sha256=f8b47061548b2e5f9105ed70313a54fc8537eb1d06693d078dca6be22c1d8d07 size=14300

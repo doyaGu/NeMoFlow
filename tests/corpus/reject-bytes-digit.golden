@@ -5,4 +5,4 @@ status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: A bytes literal is pairs of
 [analyze]
 status=3 line=3 column=23 detail=E_FLOW_SYNTAX 3:23: A bytes literal is pairs of hexadecimal digits
 [damage]
-cases=292 diagnostics sha256=27c7bee8aedc01e603cc5f937e16b1ed1401f0dc897efa3b914cb81ac84d97f2 size=29682
+cases=292 diagnostics sha256=f50e9dde7c3116bef8bf36b70d3c778dd3a21fd2338d82e04185256de61ea2a9 size=29575

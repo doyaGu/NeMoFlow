@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: 'Nothing' is not a declared operation
 [damage]
-cases=126 diagnostics sha256=f09ab03d1fd4278823f9de25c438779fda80031842db65e205bdefed5f9164cd size=11823
+cases=126 diagnostics sha256=bb3d1068d83c12e82770f5c28e38ae8cbb2a7aeb711700199d215b084c3ea17c size=11769

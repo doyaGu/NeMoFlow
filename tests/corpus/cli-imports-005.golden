@@ -5,4 +5,4 @@ status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: 'self' is a reserved word a
 [analyze]
 status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: 'self' is a reserved word and cannot name a declaration
 [damage]
-cases=58 diagnostics sha256=145bed7b77225c4de19a6367b92507bb7f2766ef1006258e3098825fa4bebda6 size=5571
+cases=58 diagnostics sha256=4de8ef38d4439011373939b4bf88c75410824b00ebeefbf173a96a56e75640c8 size=5557

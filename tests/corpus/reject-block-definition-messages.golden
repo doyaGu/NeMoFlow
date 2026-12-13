@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: A block definition sends and receives what its body says; 'messages' is written only on an extern block
 [damage]
-cases=174 diagnostics sha256=390badeeb8dc28fa4b7ceccdbdf572a061e7faed06b38d293250a65d84bc5a4f size=16141
+cases=174 diagnostics sha256=c39a42fffbc1b3a55cf1ca819cc9375734ed050a1ebb6cb045aadf1f1fe11ca8 size=16127

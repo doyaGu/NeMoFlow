@@ -17,4 +17,4 @@ behavior Compare graph sha256=5c7a12d18662efde2e070af62750b8a9c9d0d63cbbcb57934c
 [build]
 behavior Compare roles=588 wires=141 objects=588 calls sha256=d1f1621151023f9ee9ac75ba7de030a5a4b6898687dfc2535a02577f16170300 size=29739
 [damage]
-cases=470 diagnostics sha256=4ab56ff8dd0f91b0a749d1a9cb928f089d62c0e4fd0c5638558e557a79cf5e97 size=44637
+cases=470 diagnostics sha256=6e2e8c832d538eca4dd106d85280ac38fce7d774ec0f1b67b85ab1966d643e34 size=44560

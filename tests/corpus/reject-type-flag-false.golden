@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=58 detail=E_FLOW_STATIC 1:58: The attribute 'variable_size' is written 'true'; leave it out for false
 [damage]
-cases=200 diagnostics sha256=f265aa466dc19f0945d9981b3a57363997aefa087c11cd911e6a7bb4e755babd size=19008
+cases=200 diagnostics sha256=423b22a3f79d8d12c386a993b5e834664221c83e6b70fc71c3fdb0e0cbf4ce01 size=18954

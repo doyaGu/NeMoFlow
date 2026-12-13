@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=31 detail=E_FLOW_STATIC 1:31: 'WorkUnit' is not a block that a script can instantiate
 [damage]
-cases=80 diagnostics sha256=a1e426b5db3288980d40efb4838c0baa2395075d9d8afa8a2089d0ba5ee70d41 size=7315
+cases=80 diagnostics sha256=0b1d81967af71369cdd710b8210bd2de05efdecc9a84a77887d068b530491520 size=7261

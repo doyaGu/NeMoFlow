@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block with identity is closed: it cannot declare an extern array
 [damage]
-cases=224 diagnostics sha256=60d61d6010d8e853f443e00c91c08bf2ab25d096d0175dc1db55cf2abefa0c1f size=21157
+cases=224 diagnostics sha256=85be0c35ee928b449330b4c2fb4c6f2e6aa3a49cb88cf46a0533a4c409bf4852 size=21175

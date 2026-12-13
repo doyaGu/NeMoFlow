@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_STATIC 1:3: A block without identity is no prototype; 'compatible_class' is written only on a block with identity
 [damage]
-cases=104 diagnostics sha256=e8799d895d4c79046d1eee1bc313760a87210ab6d8e7e4c5c2a1bf6fe73ed8e3 size=9384
+cases=104 diagnostics sha256=1d057bf0ab25406ed374f08a17a6f562fd89ca3021845a83d1fbc30b38dd418d size=9370

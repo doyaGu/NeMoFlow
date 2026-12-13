@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=75 detail=E_FLOW_STATIC 2:75: 'K' hides the compile-time value of that name declared around it
 [damage]
-cases=246 diagnostics sha256=9681e1748b7f8f7518d17167ab8f3450cb9f89849df93eb690338ffd1226ab85 size=23788
+cases=246 diagnostics sha256=4327733c55568a4ef4ddbbf6ff4e0fb9959953b1fa7d151b18b82c1bb1462250 size=23798

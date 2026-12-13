@@ -5,4 +5,4 @@ status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A pulse port is written 'in
 [analyze]
 status=3 line=1 column=26 detail=E_FLOW_SYNTAX 1:26: A pulse port is written 'in NAME;' without a type
 [damage]
-cases=68 diagnostics sha256=a69884091e03753c274c8dfb853446d1cc0a6b0ed66859e7600a7110290b57b7 size=6978
+cases=68 diagnostics sha256=61bed7cea0fe164b41ef57b9ea50dc484033b2aa7d0461d4ce9fdba43a4ed156 size=7064

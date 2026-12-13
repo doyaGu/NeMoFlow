@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=88 detail=E_FLOW_STATIC 1:88: A default of type float is a finite number
 [damage]
-cases=194 diagnostics sha256=8c3525e5f81e5cd24c0f0efd7b447522303a55709a8cb48b5e47c700c205895b size=18269
+cases=194 diagnostics sha256=38b4935ab626275d3befe8c494339b3c5560a50c2eebd8f3e31c34c697efced0 size=18255

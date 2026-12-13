@@ -5,4 +5,4 @@ status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: Expected a record key but f
 [analyze]
 status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: Expected a record key but found '5'
 [damage]
-cases=276 diagnostics sha256=e88aeb0f7e7e026db16ea37309a44bdf6f41c1660701f157619dc51167edbc7a size=27787
+cases=276 diagnostics sha256=0700d5172794fe01871cd3fe6b344ab429c4b74dd1c0f21d0f53b72a205af9c8 size=27773

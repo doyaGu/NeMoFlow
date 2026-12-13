@@ -5,4 +5,4 @@ status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: A hexadecimal integer needs
 [analyze]
 status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: A hexadecimal integer needs digits
 [damage]
-cases=70 diagnostics sha256=3b3435780377641d174ca8ebb20e30cc0506b06913506194df4c6942f815d925 size=6751
+cases=70 diagnostics sha256=e013bc38071a2bd5352dedc027e5cc32cf4c9322495dfb5de192744136831781 size=6721

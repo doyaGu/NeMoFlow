@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=52 detail=E_FLOW_STATIC 1:52: Type 'Percentage' derives from 'Float', which is not a declared type; a type declaration names the types it is made of by their declarations
 [damage]
-cases=210 diagnostics sha256=7001e800986ac4c375472ee9d7c98acc9a05fb92316a80149ec571aa1ab9a737 size=19582
+cases=210 diagnostics sha256=45c6898fd709a5aff8c47a74245dd3c3dba1d3227084b554f3c1319c549e2843 size=19528

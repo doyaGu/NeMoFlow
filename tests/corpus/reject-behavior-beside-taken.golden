@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=7 column=12 detail=E_FLOW_RTL 7:12: Another handler already takes the event of 'two'
 [damage]
-cases=466 diagnostics sha256=25e3b0ed0c88de99af6d3c9ca5281a27b9c522ffd3f72c0d52daabe291de5b42 size=44268
+cases=466 diagnostics sha256=24b500c828dc5cce02a6c05f53e87d12d7fd28a5ecd00f743887c7d67ae4572a size=43910

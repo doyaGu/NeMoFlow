@@ -17,4 +17,4 @@ behavior Receive graph sha256=f186f8653a0caee5471cac35415cb6a72eee9c86c7a38baa18
 [build]
 behavior Receive roles=341 wires=82 objects=341 calls sha256=480ac2673e2fafbce5b851d634d4ded126d1f6bf4b11d87cc6e9cc3734bc7673 size=17142
 [damage]
-cases=464 diagnostics sha256=f5d3aad95300f46f1ada07dcb7547cf2698e15e3780843195e2c229ffc50c783 size=44259
+cases=464 diagnostics sha256=26517eb3100511c94beab66b64f2a1b181c32de9a2ebd74e06d40e7c29305177 size=44007

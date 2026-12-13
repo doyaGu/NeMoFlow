@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: Operation 'Addition' has no 'guid'; an operation's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
 [damage]
-cases=178 diagnostics sha256=d9200df5411d70a3664308eaea3bf6ab94d080640808b8ad0fd0cf63f1cf464a size=15585
+cases=178 diagnostics sha256=148d0b7880ee20e8d1a4d1bcfda30bbbb09e50bc454181567b36e30c15515103 size=15045

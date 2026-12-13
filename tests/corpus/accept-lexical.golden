@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=12 detail=E_FLOW_STATIC 4:12: 'a' is not a constant
 [damage]
-cases=398 diagnostics sha256=5f1e1eb727bf21404f5f328f239b710a649b174cc91d433ed5582ff6e817551a size=37830
+cases=398 diagnostics sha256=8ce3ccce5cff55ff7b1a01a300fa12fd34d6b76a38820d5ee9e261dbf3afc787 size=37604

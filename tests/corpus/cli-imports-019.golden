@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: overlay.nmf
 [damage]
-cases=56 diagnostics sha256=e27c125d62ddec282a96d409c9697ca97f147bacb84be2348564549d2402c5b0 size=4820
+cases=56 diagnostics sha256=05d16f2d699a6f11e9cb18779e8386f1521de19f65c706a7b60067b7519c719a size=4806

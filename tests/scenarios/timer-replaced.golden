@@ -17,4 +17,4 @@ behavior TimerReplaced graph sha256=40673a243fe691ff4fb40c8c1fbb2925cebc11541908
 [build]
 behavior TimerReplaced roles=645 wires=163 objects=645 calls sha256=0c4015cc5ad52cda88baa4ac707e80a2236f3e96250a7d8378cc1e5a5191a834 size=34428
 [damage]
-cases=288 diagnostics sha256=6437741025b5ff33186e48449ba89e19b45f5cedf0f5a548cd1fab61a1965edc size=27327
+cases=288 diagnostics sha256=ea41d84c2728e4332d1a1c247c61b490e01f1009b36ae48a2603defaea41cb21 size=27267

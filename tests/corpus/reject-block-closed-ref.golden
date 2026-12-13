@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: 'ref' is not allowed in a block body; edit the base in an overlay
 [damage]
-cases=276 diagnostics sha256=f18469fb0f3defd2ebca2f78f6c821b333e976c942b0fa52f2eb4ff3ace8a565 size=26340
+cases=276 diagnostics sha256=f3b78ec1e5c4c11b8aaf4d959ac230e1f62b9f5af5554c24cb1e87763b89da35 size=26326

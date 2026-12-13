@@ -17,4 +17,4 @@ behavior Calc graph sha256=d453adfa2d65bdbf4b40feb2223f4259248958b315adfc3cb2292
 [build]
 behavior Calc roles=546 wires=151 objects=546 calls sha256=31e2a8cb9a4bad179b3d2b44d40e0ce2252adff7dfb1b5d3153480e497e1da25 size=26538
 [damage]
-cases=296 diagnostics sha256=2f587c08c3c3382800d26fc7f12490ebda695ae07b4a500cce0a4aeadcc8f9d6 size=28035
+cases=296 diagnostics sha256=1c2b7749c2ac2219918c587ca136b2c68b2bab04b0968b7b4d93a36eb7e14aad size=27865

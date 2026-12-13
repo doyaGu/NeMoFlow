@@ -5,4 +5,4 @@ status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script N
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: A script is written 'script Name on ...'; 'complete' is no longer written
 [damage]
-cases=60 diagnostics sha256=bae9c0e324fa433b99d0532e08e673c90b0eee1d2e2f309dddff9f15ff6432d8 size=6828
+cases=60 diagnostics sha256=ce9cf1d1e74b0a8450b4e6d73e9ec51a1e82a24e1bf53dff3888e71c47f90261 size=6814

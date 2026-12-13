@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=34 detail=E_FLOW_STATIC 1:34: Type 'X' is a flags type, kept as every flags type is; 'derives' is not written
 [damage]
-cases=204 diagnostics sha256=45893e5d59e64835e2f17fa56e8e53ed32fac2e2fbbdaae44bda048d0704a16a size=20062
+cases=204 diagnostics sha256=5fb83dd792923509553a9e6b02edd1f045e3e041817d234952093a7620e62103 size=20002

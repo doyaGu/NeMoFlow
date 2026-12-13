@@ -5,4 +5,4 @@ status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: base_sha256 must be hexadec
 [analyze]
 status=3 line=1 column=28 detail=E_FLOW_SYNTAX 1:28: base_sha256 must be hexadecimal
 [damage]
-cases=230 diagnostics sha256=19f2207f5d5774e59076989deaf980f7c9362d910ccaf0a975c18c3ac523b822 size=22888
+cases=230 diagnostics sha256=b1ccf1cf7854fe6df9dbf48596c20d486e8dea219d9a226200a0311f00b2fadc size=22874

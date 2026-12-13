@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=53 detail=E_FLOW_STATIC 2:53: A block with identity is closed: it cannot name a saved object with file_id(...)
 [damage]
-cases=252 diagnostics sha256=629c3440d83bf5f28e7cebad989c872acc0dfe97b658a48cdc769416444dee4a size=23661
+cases=252 diagnostics sha256=a170baf890a726b8af4870ad3b584096564c74c9194ad15fd34a6b978b9a53d6 size=23773

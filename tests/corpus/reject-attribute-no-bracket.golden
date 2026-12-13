@@ -5,4 +5,4 @@ status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected '[' but found 'scrip
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected '[' but found 'script'
 [damage]
-cases=44 diagnostics sha256=149739649517ffb542f0a62acbfde80f27ba3bf59bbf7a0d8dbe24c3d370889a size=3855
+cases=44 diagnostics sha256=f237ce3a3b8c5d7e20606d6b7157a5396f9f2fde68e1af29ee8c6040298a7bf8 size=3841

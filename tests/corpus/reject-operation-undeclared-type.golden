@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=68 detail=E_FLOW_STATIC 2:68: Operation 'Addition' names 'Widget', which is not a declared type; an operation's functions name their types by their declarations
 [damage]
-cases=242 diagnostics sha256=eef81babf0afe21fcff150ed3646326de4e5e46fb10bc63c7070c80d05f5d111 size=21998
+cases=242 diagnostics sha256=7c593ec55d1ffae42e4756698b05b23c60be188c07673b8d3a8bb6080769684c size=21490

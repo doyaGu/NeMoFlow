@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=69 detail=E_FLOW_STATIC 1:69: Type 'X' derives from itself
 [damage]
-cases=326 diagnostics sha256=9db77409edf902edcaf932c87470b7dd1e9714720d0a347deddb7edc9e0fe8fd size=31043
+cases=326 diagnostics sha256=62ddea5cbdd4af2513d4b05a534715f9ef136dd45764cf490e604eada7de485e size=30989

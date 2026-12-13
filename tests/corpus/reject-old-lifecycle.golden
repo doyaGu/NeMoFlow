@@ -5,4 +5,4 @@ status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lif
 [analyze]
 status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: A lifecycle is written 'lifecycle(start: Start, stop: Stop);'
 [damage]
-cases=132 diagnostics sha256=df393ec9787a59e8863d63925a1ab109fa460efcda7bdbc3df56f3747d41e0ff size=14179
+cases=132 diagnostics sha256=d6423b4e94f84900f32556dfb95a1532560c094967cf409c6072a6b0bf20f65d size=14313

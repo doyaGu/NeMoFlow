@@ -5,4 +5,4 @@ status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Unterminated comment
 [analyze]
 status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Unterminated comment
 [damage]
-cases=68 diagnostics sha256=c4fbfa3424bd0be7c4a80f8ef897c9f285de165ea2735820a261b04af875bdd8 size=6075
+cases=68 diagnostics sha256=aa27eb493cf352a5275a4c98035b1b4279bd93c3a4a382b25c30d6b3875e0711 size=6045

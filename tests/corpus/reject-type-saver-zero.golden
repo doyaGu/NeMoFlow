@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=53 detail=E_FLOW_STATIC 1:53: The attribute 'saved_by' cannot be zero; leave it out for none
 [damage]
-cases=226 diagnostics sha256=aa38e085fec1b94d71feb4ec4280ea57dc7526a1856b4098a7117f87efa1a920 size=21600
+cases=226 diagnostics sha256=fb73a89a0e954fa8d597cf961a0cfd82b36aed36069d58c4dd76328a6fd6ee5f size=21546

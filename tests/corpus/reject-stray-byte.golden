@@ -5,4 +5,4 @@ status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but 
 [analyze]
 status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found byte 0xC3
 [damage]
-cases=50 diagnostics sha256=149fb2afd09529b0357bdfff84095cb45017c6dd6de3978c75c7a070c63ff8d3 size=4894
+cases=50 diagnostics sha256=a08b4bbd3f5861c60be2b402757ae70b89c9b17d4f4bf98866ff0be4f65a0ac3 size=4952

@@ -17,4 +17,4 @@ behavior UpdateRepeats graph sha256=1b214a8e1fc81fde34ddfcd6482d9c44416c22cc8e39
 [build]
 behavior UpdateRepeats roles=216 wires=56 objects=216 calls sha256=8861652ace9ac4a74e2e1faf45fd775a0f6d5316bd94da03b6e0ff2fe25c259b size=11207
 [damage]
-cases=352 diagnostics sha256=51611dab3e3805211133ff1f132104f09b7963ee1a2c4b165cfe84af422ef45f size=33108
+cases=352 diagnostics sha256=59afd29c13aea11f0ecaea0dd10be05bd419b5ad56bd3eb2dc06bbed6501f2ab size=32946

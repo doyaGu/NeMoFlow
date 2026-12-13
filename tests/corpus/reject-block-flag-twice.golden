@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=63 detail=E_FLOW_STATIC 1:63: "out" is listed twice in 'creates'
 [damage]
-cases=192 diagnostics sha256=c37182ce7a461c3f802e4ee08cf1c6eff9245402d921f731ad79b1a7d620d39f size=18004
+cases=192 diagnostics sha256=f0d932a3b6b23b78135bd8cacf02dfb4ce730d9ca68277429eafde28a22d5eec size=17990

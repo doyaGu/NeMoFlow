@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Type 'X' is an enum without members
 [damage]
-cases=160 diagnostics sha256=70a8763c5ef7183f3683da0105babedb76e51fedd6f76c3c83e6aa9e86fcc377 size=15934
+cases=160 diagnostics sha256=40f9d2ece8cd7d980b15fab1108d53637f96783e6ef25a9920ed12e63a1d761d size=15880

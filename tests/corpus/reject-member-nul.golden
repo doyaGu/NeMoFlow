@@ -5,4 +5,4 @@ status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: A member name cannot be empty
 [analyze]
 status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: A member name cannot be empty or contain NUL
 [damage]
-cases=92 diagnostics sha256=27c171b46edd4e5520e4b5610fba764e6f80ef0cf947107331fd702370e83389 size=8777
+cases=92 diagnostics sha256=bd37fbde46e65ecbb4ce7ddfb465e17f659c327585fa45b8fa981725ccdac5aa size=8835

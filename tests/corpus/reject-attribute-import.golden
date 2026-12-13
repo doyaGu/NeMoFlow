@@ -5,4 +5,4 @@ status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An import cannot have attribu
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: An import cannot have attributes
 [damage]
-cases=68 diagnostics sha256=c4a6305ae79efe0a8fd5748d95b22ac1e58dec44d5ae7a0e85252b61cbc64303 size=6160
+cases=68 diagnostics sha256=67421be87526745ecbbc0a7e902c3969b173564bf5bdd1180432037e63d9698d size=6146

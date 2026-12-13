@@ -5,4 +5,4 @@ status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: A qualified type name is no
 [analyze]
 status=3 line=2 column=34 detail=E_FLOW_SYNTAX 2:34: A qualified type name is not supported here
 [damage]
-cases=186 diagnostics sha256=7e746b3eb4b28228a405e3c40c6f5d2d635e7035e4645c12f843942c719e1d20 size=19383
+cases=186 diagnostics sha256=388c8fed5b7d3c9ebed820b900880d91691c467b1c7961c15af3992bda33e772 size=19445

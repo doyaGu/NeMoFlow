@@ -5,4 +5,4 @@ status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected an attribute name bu
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Expected an attribute name but found ']'
 [damage]
-cases=48 diagnostics sha256=fc64a2fd5c09360290973b1a3c340786469f964248bc2fddc43995f150033eef size=4631
+cases=48 diagnostics sha256=fb265da28b8cb4172487e33cc4c9d75bc0fa0df996bbbe70e1140e60e44898df size=4617

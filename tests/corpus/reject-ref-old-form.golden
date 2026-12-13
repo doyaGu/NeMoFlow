@@ -5,4 +5,4 @@ status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref
 [analyze]
 status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: A reference is written 'ref name: kind = selector;'
 [damage]
-cases=118 diagnostics sha256=4a9c939fe383cb84fe253ce260ecf3972b80d672b237dcb0f035b9069147a735 size=12239
+cases=118 diagnostics sha256=8b27ebac45f8c3b77fd5733b174c680691380142dd91e30ba6d7dd8e808ed189 size=12225

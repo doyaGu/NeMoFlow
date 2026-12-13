@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=56 detail=E_FLOW_STATIC 2:56: Type 'Quad' of 4 components is 16 bytes, four for each, of fixed size and no class
 [damage]
-cases=230 diagnostics sha256=6b2608709bbae2c74a85ad24af9ed4716008fb262c693d122fc00d7f180be825 size=20704
+cases=230 diagnostics sha256=da50a8158897a8a4bc4ef90bc45d14ac82067bf3b547206d2bffa12acbadf31f size=20098

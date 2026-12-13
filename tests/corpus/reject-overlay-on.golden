@@ -5,4 +5,4 @@ status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'on' but found 'sc
 [analyze]
 status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'on' but found 'script'
 [damage]
-cases=50 diagnostics sha256=ccc67a804a679f7cc93d9c74f609ac0f038db856760f0275d5d1e0e72b7033c5 size=4678
+cases=50 diagnostics sha256=3201a2ba41994950deb34d6d1b324bd51c3f01930eb9ca8e80565446b690be2b size=4664

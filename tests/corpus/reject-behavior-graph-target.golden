@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A behavior's graph has no target
 [damage]
-cases=406 diagnostics sha256=43fb2acb3237ac664883603406f8170ff3e733a2ed873176561dc4f106b048e6 size=37439
+cases=406 diagnostics sha256=4cb33df1d2ddaa94fdb1efeb883d7b1e0fa171d6c53bf3437cc5cd1c868fff4b size=36437

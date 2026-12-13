@@ -5,4 +5,4 @@ status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Unknown attribute 'color'
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: Unknown attribute 'color'
 [damage]
-cases=64 diagnostics sha256=4783c8078f94d10c3879076452a2eaffa6d09d798c985b7b7c2f3bc7b029974a size=5309
+cases=64 diagnostics sha256=714eed4ab5c984e82e390732c7d1a7902f39b2e9bfa1ae4206976e1eb7ea8bb9 size=5295

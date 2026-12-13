@@ -5,4 +5,4 @@ status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: An anchored script needs a 
 [analyze]
 status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: An anchored script needs a positive file_id and a 64-digit base_sha256
 [damage]
-cases=232 diagnostics sha256=c2ef584d1eff70142523d0b487935cafe12e4b705f87cc2014faca6ae1075549 size=24279
+cases=232 diagnostics sha256=26122346e56728cd57e53ad2225bcd63b7ab60e5dbf75c66ffae6709d0bb7fd2 size=24265

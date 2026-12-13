@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=53 detail=E_FLOW_STATIC 2:53: The body of 'r' lists the slots of block 'Relay' in their order, kinds, names and types
 [damage]
-cases=270 diagnostics sha256=a37d0743b3e7d8c2085591a7aa127ef2d7dec98c39089bd989f6d09cb161fda5 size=25692
+cases=270 diagnostics sha256=cff637293f3be0a64964832d12d643895cc9c0c4adae21f5d1f832e7e37b154a size=25702

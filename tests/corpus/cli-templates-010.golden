@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=14 detail=E_FLOW_STATIC 1:14: A block parameter is int, bool, str or time, or Entity3D for a block with registers or handlers
 [damage]
-cases=52 diagnostics sha256=542cf272d24a36e15989769f5ec8e8df9622e235f23230e5df3629dd598b24c3 size=4770
+cases=52 diagnostics sha256=bf19534a7ef4677bb9e4ad97284d35d521f470f1029cd70094abfec72ae65908 size=4756

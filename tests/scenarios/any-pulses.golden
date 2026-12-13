@@ -17,4 +17,4 @@ behavior AnyWitness graph sha256=2da40d558420d90ff8811ca244dcdf421930da7cfceb840
 [build]
 behavior AnyWitness roles=319 wires=63 objects=319 calls sha256=2871a7120e7b2218ae5821c20706488c19d07ff882cc75ea3287ab22fdee78e5 size=15326
 [damage]
-cases=408 diagnostics sha256=d8d1a65e0fbfd966a3d86d20481d10e44200aebbd30e6ba5c97e5fa6f5dd5381 size=38796
+cases=408 diagnostics sha256=5cbbf73ea5c85216dceddf802a6b13488218329e643973b2b247f2158698613b size=38784

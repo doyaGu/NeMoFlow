@@ -5,4 +5,4 @@ status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected a quoted string bu
 [analyze]
 status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected a quoted string but found 'name'
 [damage]
-cases=96 diagnostics sha256=0967284af225146bb7274eefe95b4555683c48e7e7c294a687770b74818a446d size=9444
+cases=96 diagnostics sha256=91147f0611de5cf3e90f63a736495e73f587f3c6952a3a104b702215406b00d8 size=9430

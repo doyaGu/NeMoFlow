@@ -17,4 +17,4 @@ behavior UpdateShapes graph sha256=907bd25ba1b9b1f411d0ea0de456629deba3e0332fd08
 [build]
 behavior UpdateShapes roles=439 wires=111 objects=439 calls sha256=52cab41f085711923d44d40ea9844b77df9160b9c8d2695eb0bb62b623f8f47a size=22609
 [damage]
-cases=476 diagnostics sha256=ee14923a24293725ec56701e71910041441796558dd4afbcfc0763e8b5e30785 size=45187
+cases=476 diagnostics sha256=fddd160eb57e2f4f0f490eed64be3704871deea0e4ad066ffa9d647205fc4a49 size=45040

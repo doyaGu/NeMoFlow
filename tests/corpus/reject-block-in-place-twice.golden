@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=54 detail=E_FLOW_STATIC 1:54: 'P' is declared twice in this graph
 [damage]
-cases=134 diagnostics sha256=61b950ebcd348af126e4cd1f9426ab5284cd0827dd9cf267d15baef771b5a8dc size=12925
+cases=134 diagnostics sha256=07e426390eee30801acf845c455a66e65db6a1f61f299ed15918270ac84e3c42 size=12871

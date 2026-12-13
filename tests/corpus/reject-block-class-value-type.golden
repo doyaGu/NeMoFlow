@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=64 detail=E_FLOW_STATIC 1:64: The attribute 'compatible_class' names a type that refers to objects; 'int' is a value type
 [damage]
-cases=192 diagnostics sha256=85d73378b6f080e270cebcf0872fcd86185980fb681d39acb72b97d4a9f15bc9 size=18084
+cases=192 diagnostics sha256=49307f1cebefa674de5da63bea92a161f20411db82eb978b9e742cb931fc13b2 size=18070

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A lifecycle names two different input pulses as start and stop
 [damage]
-cases=104 diagnostics sha256=b1327a3feb9841638980fe881102fa5d8b7a860f57dae0e98e2bc5a397d2eec6 size=10288
+cases=104 diagnostics sha256=b6e9302f59445c03ceb53c45305b2ba284602f29cfb4bdc5e0217bac67a16050 size=9846

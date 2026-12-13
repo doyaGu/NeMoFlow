@@ -17,4 +17,4 @@ behavior EventBatch graph sha256=a59283f8e0ca48851c3458673cad6a5305c50e015fd1183
 [build]
 behavior EventBatch roles=824 wires=174 objects=824 calls sha256=d25df02b68e5052116b4f34dc317840baf5e7295c940e8c8237e7a25796b466b size=41962
 [damage]
-cases=440 diagnostics sha256=37049f3940ae549ef2f4be56cf47e67e6923856dc2e0ed9bd56120f95ab76763 size=41992
+cases=440 diagnostics sha256=92c8a9dc177513f6f2c7ff6d1815de010fbb12946ff164870ad4965fdfee434e size=41805

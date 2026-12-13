@@ -17,4 +17,4 @@ behavior Swap graph sha256=33161cd8c086e39d4f11ed6fe7eff0b8aa51b4fcbcddc3e9fe152
 [build]
 behavior Swap roles=196 wires=48 objects=196 calls sha256=a894fe6b6ba8ff3bf11266a06e5ccdb7d30a2c76326b09a0dd1c3a7a910f2458 size=9961
 [damage]
-cases=424 diagnostics sha256=d7f85f37ad960b655ddcd7b5385d8af33821076d52fa19fbf149a873a7baa035 size=40171
+cases=424 diagnostics sha256=b726f7e89fd488a43ed129965bd85f8e9f7bc132405a3e9b32f5b228288b91ef size=39957

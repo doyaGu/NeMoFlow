@@ -17,4 +17,4 @@ behavior gate graph sha256=e43d20967a3ca7a87a3e7cebb731dcfc9533a856d0be803d6eaa2
 [build]
 behavior gate roles=191 wires=44 objects=191 calls sha256=cc6f0cdda2ac9f587e46af771bf35c2c527ef72713a6689215c38e97915e08ca size=9563
 [damage]
-cases=436 diagnostics sha256=6fd910db9d8e0af16217f342e3f9a57391d2595675d7071e30a28287ab5351bc size=40667
+cases=436 diagnostics sha256=43b4615f052b177781d145b7ed3b25fe623270b04591c84090115cb367f1a509 size=39994
