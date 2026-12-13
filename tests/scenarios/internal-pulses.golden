@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=c44bce7eaef27682d4ccba2c511b2ff290084a56770c19aec5c19e2097cf4b5e size=1002
+[format]
+status=0
+text sha256=d095b10bd39605287c40fb350e1ed9d0f9b5557cc823047ba37d9f522a81585b size=478
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior LocalPulseChain inputs=7 outputs=3 registers=1 handlers=3 statements=4
+expanded sha256=d095b10bd39605287c40fb350e1ed9d0f9b5557cc823047ba37d9f522a81585b size=478
+[run]
+behavior LocalPulseChain visits=15 faults=0 pulses=13 trace sha256=629e4a0b33adab481df2c3ebb5fcd986b2e6174480633e4f461866fe89ed2510 size=563
+[lower]
+behavior LocalPulseChain graph sha256=2d76d540ea6ba6f4086b596f2fbea99fc4a357e3e7fa5ea0d4b100d329a0baf9 size=31511
+[build]
+behavior LocalPulseChain roles=339 wires=77 objects=339 calls sha256=8f7e6acf5972960a10baf8f2882d0ace8d70ea04a3b354b7630c9bda8745d33a size=16853
+[damage]
+cases=434 diagnostics sha256=65e7c0ffdde4db96a3167e8bf5cb039044628d2b87ab907d9a3b288fc452be4a size=41063

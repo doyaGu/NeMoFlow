@@ -1,11 +1,12 @@
 script WallWitness on none {
  in Start; in Stop; in Run; in Abort;
  out Done; out Stale; out Stopped; out Deferred;
+ pin Delay: time = 1ms;
+ pin Payload: bool = true;
  lifecycle(start: Start, stop: Stop);
  on arm(Run) {
-   let captured = true;
-   after task(1ms, captured: captured);
-   after backup(1ms);
+   after task(Delay, captured: Payload);
+   after backup(Delay);
  }
  on abort(Abort) { cancel task; cancel backup; }
  on stop(lifecycle.stop) { emit Stopped; }

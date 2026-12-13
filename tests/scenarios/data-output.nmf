@@ -1,0 +1,40 @@
+script Publish on none {
+    in Start;
+    in Stop;
+    in Go;
+    out Done;
+    out Retained;
+    pin Increment: int = 1;
+    pout Result: int = 5;
+    pout Valid: bool = false;
+    reg count: int = 0;
+    reg saved: int = 10;
+    lifecycle(start: Start, stop: Stop);
+    on run(Go) {
+        count += 1;
+        if count == 1 {
+            update {
+                Result = saved;
+                saved = Result;
+            }
+            Result += Increment;
+            update {
+                Result = 99;
+                Valid = Result == 11;
+                if !Valid { Result = Result + 1; }
+            }
+        } else if count == 2 {
+            update {
+                Result = 0;
+                Valid = false;
+                saved = 2147483647 + count;
+            }
+        } else {
+            Result /= count - 3;
+        }
+        if Valid && Result == 12 && saved == 5 { emit Done; }
+    }
+    on stopped(lifecycle.stop) {
+        if Valid && Result == 12 && saved == 5 { emit Retained; }
+    }
+}

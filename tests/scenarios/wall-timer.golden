@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=4155b9afc2a837eb056fa0eddd40769d4799a3e564be1f3490c744a08205f3b6 size=1394
+tree sha256=fd6ea3c0db7d686f24b04bd9b118bccd4c940febf2c9b06af5d9524bbcff447b size=1476
 [format]
 status=0
-text sha256=a0c923b5eae45421599aea1600959f36fd1799a15ede70126f9114a262ddc565 size=703
+text sha256=e3a3783bb7299036389e338812ff7204a4aaa0a2dcb0011eb805fc82929f8c26 size=734
 stable=1
 faithful=1
 [analyze]
 status=0
-behavior WallWitness inputs=4 outputs=4 registers=0 handlers=3 statements=12
-expanded sha256=a0c923b5eae45421599aea1600959f36fd1799a15ede70126f9114a262ddc565 size=703
+behavior WallWitness inputs=4 outputs=4 registers=0 handlers=3 statements=11
+expanded sha256=e3a3783bb7299036389e338812ff7204a4aaa0a2dcb0011eb805fc82929f8c26 size=734
 [run]
 behavior WallWitness visits=12 faults=0 pulses=1 trace sha256=3e1cdec234b66973ec24339b6a7a261d38113fcf54e70953dbfc5739ffd89784 size=426
 [lower]
@@ -17,4 +17,4 @@ behavior WallWitness has no native graph
 [build]
 behavior WallWitness is not built: status=4 detail=E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native monotonic clock that advances during pause and is readable by the graph
 [damage]
-cases=362 diagnostics sha256=22a9ca3a55063889523c3a4c3c79e8e31aa864c3b69ce4df324164c32318adb1 size=34396
+cases=382 diagnostics sha256=251551838377fed1f803f95ed1f30a3729470fce12f3dc0e802da1f78f9e7ece size=36385

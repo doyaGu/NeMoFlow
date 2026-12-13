@@ -1,0 +1,20 @@
+[parse]
+status=0
+tree sha256=3d6a50a1c199f3be06dcf08e749769ba8c2e6e36589d780282cd8cf99f143ecd size=3651
+[format]
+status=0
+text sha256=9abcc80937eccd30d34c6ffe892a3ef92c48e5622656609def02f0874ddf1287 size=1427
+stable=1
+faithful=1
+[analyze]
+status=0
+behavior Demand inputs=3 outputs=2 registers=0 handlers=2 statements=6
+expanded sha256=79c54289ebeb0754b42e8fe885bc8c955c2461de7b322a65c5ba8672bbd3464c size=1435
+[run]
+behavior Demand visits=11 faults=0 pulses=6 trace sha256=2b7894038debf8133e663ecf1d7b32c75a1c63bb0b3e37627bab53ce2ae0f2c4 size=447
+[lower]
+behavior Demand graph sha256=f6d5499e7fd9eae665ebd010f3073388bc0e82b29a00136154309d3f3eb057c9 size=19565
+[build]
+behavior Demand roles=344 wires=103 objects=344 calls sha256=9429bfab9e2c4f3c46bb3c0242680db784c489aa7e1ad4063fe426eaec835acf size=16315
+[damage]
+cases=470 diagnostics sha256=9430c89c646eb3d4ce54bae31bd7cc9fe93044ff8b495e64dd49f8e2894e5706 size=44457

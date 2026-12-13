@@ -1,0 +1,18 @@
+# The reference sees each local pulse at the boundary of its own access.
+visit 1 0 Start
+expect emits
+visit 2 0 Go Delivery
+expect emits Reply
+expect reg lit 0
+visit 3 0 Reply
+expect emits Done
+expect reg lit 1
+visit 4 0 Extra
+expect emits Done
+expect reg lit 0
+visit 5 0 Ready
+expect emits Joined
+visit 6 0 Ready
+expect emits
+visit 7 0 Stop
+expect emits

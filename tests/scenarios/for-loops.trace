@@ -1,7 +1,13 @@
+# input Divisor 0
 # visit 0 0 Start
 write m = 0
 write lim = 7
 write fuel = 6
+write attempt = 0
+write top = 0
+write bottom = 0
+write total = 0
+write mark = 0
 # visit 0 0 Loop
 write m = 0
 write m = 0
@@ -42,3 +48,30 @@ emit Step
 write fuel = -2
 emit Step
 # visit 3 0 Drain
+# visit 4 0 Bounds
+write top = 2147483646
+emit Step
+write top = 2147483647
+emit Step
+write bottom = -2147483647
+emit Step
+write bottom = -2147483648
+emit Step
+write attempt = 1
+# visit 5 0 Bounds
+write top = 2147483646
+emit Step
+write bottom = -2147483647
+emit Step
+write attempt = 2
+# visit 6 0 Nested
+write total = 0
+write total = 0
+write total = 1
+write total = 2
+write total = 4
+emit Step
+emit Step
+# visit 7 0 Empty
+write mark = 1
+fault

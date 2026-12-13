@@ -3,7 +3,7 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  local saved: int = -1; setting "One at a time ?": bool = false; target T: "Behavioral Object";
  reg hits: int = 0; reg pos: vec3; const K: int = 2; const U = "x";
  lifecycle(start: Start, stop: Stop);
- node plain: Nop; node q: virtools."Wait Message"; node w: lib.sub.Worker(a: 1, 2);
+ node plain: Nop; node q: virtools."Wait Message"; node w: lib.sub.Worker(a: 1, b: 2);
  node "my node": "Stop & Go" { in In; out "Out 1"; }
  node empty: Nop { }
  graph "my graph" { in A; graph inner { } }

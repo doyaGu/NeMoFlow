@@ -1,0 +1,59 @@
+# visit 1 0 Start
+write frozen = 0ms
+write negated = 0ms
+write used = 0ms
+# visit 2 1 Arm
+arm fire
+emit Armed
+# input Delay 0
+# input Value nan
+# visit 3 1 Arm
+fault
+# visit 4 1 Sample
+fault
+# input Value inf
+# visit 5 1 Sample
+fault
+# input Value -inf
+# visit 6 1 Sample
+fault
+# input Value 4
+# visit 7 1 Sample
+write frozen = 4ms
+write negated = -4ms
+emit Sampled
+fire fire
+write used = 2ms
+emit Old
+# input Delay -1
+# visit 8 1 Arm
+fault
+# input Delay nan
+# visit 9 1 Arm
+fault
+# input Delay 2
+# input Value -0
+# visit 10 1 Sample
+write frozen = -0ms
+write negated = 0ms
+emit Sampled
+# visit 11 1 Arm
+arm fire
+emit Armed
+# input Delay 32
+# input Value 4
+# visit 12 1
+fire fire
+write used = -0ms
+emit New
+# input Value 0
+# visit 13 0 Sample
+write frozen = 0ms
+write negated = -0ms
+emit Sampled
+# input Value nan
+# visit 14 0 Guard
+emit Sampled
+# input Enabled 1
+# visit 15 0 Guard
+fault

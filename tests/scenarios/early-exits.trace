@@ -65,3 +65,24 @@ emit Rose
 # visit 15 0 Stop
 exit Gate.Shut
 write exits = 3
+# visit 16 0 Start
+write n = 0
+write quiet = false
+write level = false
+write exits = 0
+enter Gate.Shut
+emit In
+emit Armed
+# visit 17 0 Pick Scan
+write n = 1
+emit Seen
+write n = 2
+emit Seen
+write n = 3
+read Energy.Points[0] -> Err(NotFound)
+emit Late
+emit Seen
+arm soon
+# visit 18 0
+fire soon
+emit Due

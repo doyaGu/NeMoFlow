@@ -1,0 +1,17 @@
+visit 1 0 Start
+expect emits
+visit 2 0 Go
+expect emits Done
+expect fault no
+expect reg saved 5
+visit 3 0 Go
+expect emits
+expect fault yes
+expect reg saved 5
+visit 4 0 Go
+expect emits
+expect fault yes
+expect reg saved 5
+visit 5 0 Stop
+expect emits Retained
+expect fault no

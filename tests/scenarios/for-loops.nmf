@@ -1,6 +1,10 @@
 script Loops on none {
- in Start; in Stop; in Loop; in Span; in Drain; out Done; out Step;
+ in Start; in Stop; in Loop; in Span; in Drain; in Bounds; in Nested; in Empty;
+ out Done; out Step;
+ pin Divisor: int;
  reg m: int = 0; reg lim: int = 7; reg fuel: int = 6;
+ reg attempt: int = 0; reg top: int = 0; reg bottom: int = 0;
+ reg total: int = 0; reg mark: int = 0;
  lifecycle(start: Start, stop: Stop);
  on loop(Loop) {
    m = 0;
@@ -17,5 +21,24 @@ script Loops on none {
  }
  on drain(Drain) {
    for i in 0..(fuel % 4 + 2) { fuel -= 1; emit Step; }
+ }
+ on boundaries(Bounds) {
+   let unit = attempt % 2 == 0;
+   let up = unit ? 1 : 2;
+   let down = unit ? -1 : -2;
+   for i in 2147483646..=2147483647 step up { top = i; emit Step; }
+   for j in -2147483647..=-2147483648 step down { bottom = j; emit Step; }
+   attempt += 1;
+ }
+ on nested(Nested) {
+   total = 0;
+   for row in 0..2 { for item in row..=(row + 1) { total += item; } }
+   for i in 0..4 { if i == 2 { return; } emit Step; }
+   emit Done;
+ }
+ on empty(Empty) {
+   mark = 1;
+   for i in 5..0 step (1 / Divisor == 0 ? 1 : 2) { emit Step; }
+   mark = 2;
  }
 }

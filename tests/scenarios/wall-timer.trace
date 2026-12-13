@@ -43,8 +43,17 @@ arm backup
 # visit 2 16
 fault
 # wall unavailable
+# input Payload 0
 # visit 2 16 Run
 fault
+fault
+# wall 6500000
+# input Delay -1
+# visit 2 16 Run
+fault
+# wall 6750000
+# input Delay 20000000000000
+# visit 2 16 Run
 fault
 # wall 7000000
 # visit 2 16

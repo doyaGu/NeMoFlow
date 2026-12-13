@@ -1,12 +1,20 @@
 [parse]
 status=0
-tree sha256=ca81fe478e0a9996fd7dc1b9e6d8a7dc7659329df99f63a5fba34bf91a8910c4 size=2000
+tree sha256=92a7cb987fd3e19ce89f1db565f2bbe91edafcffd8a3fb3cb2582ac982a4347b size=2209
 [format]
 status=0
-text sha256=9c0f68c4996a9e61f26d63db02618947b03e6fc15e471cb490d6565f87da13af size=913
+text sha256=b1ca81ef33022eeb9fc96e184b1bd96356979ea5378a03bbc3fd86c50d37a1b1 size=1006
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=38 detail=E_FLOW_RTL_CONFLICT 6:38: swap and guard access register a without ordering
+status=0
+behavior Order inputs=7 outputs=0 registers=4 handlers=5 statements=23
+expanded sha256=b1ca81ef33022eeb9fc96e184b1bd96356979ea5378a03bbc3fd86c50d37a1b1 size=1006
+[run]
+behavior Order visits=15 faults=4 pulses=0 trace sha256=6d2aed839e40e54b6e37320590ab04a463ba468d4a14c9cc9f238fb02b18e474 size=891
+[lower]
+behavior Order graph sha256=417522e80caabcc61b8ad8f7eed2b1e1bac3ca249acb9dd3f658efa23a341340 size=71394
+[build]
+behavior Order roles=766 wires=207 objects=766 calls sha256=bf10501f48063446bc0e31ba0a0bae2c188f92c13de8b9147b20eabcd569ab17 size=39546
 [damage]
-cases=502 diagnostics sha256=50bb22aad532101edb1f1be801ddeb11af27f594bca39827442a0f52221b62b9 size=47868
+cases=388 diagnostics sha256=2f54f20dab4ff0e55a8cb424e5cca1a093470a681cec934a85af2f201c4b5365 size=37117

@@ -1,0 +1,15 @@
+trace inputs
+input Expected 9
+input Actual 18
+input Divisor 2
+visit 0 0 Run
+expect emits Done
+expect fault no
+input Actual 16
+visit 1 0 Run
+expect emits
+expect fault yes
+input Divisor 0
+visit 2 0 Run
+expect emits
+expect fault yes

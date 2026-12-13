@@ -1,4 +1,5 @@
 # Bounds are read once; half-open, inclusive, descending and empty ranges keep their direction.
+input Divisor 0
 visit 0 0 Start
 visit 0 0 Loop
 expect reg m 3321
@@ -25,3 +26,21 @@ expect reg fuel -2
 visit 3 0 Drain
 expect emits
 expect reg fuel -2
+visit 4 0 Bounds
+expect emits Step Step Step Step
+expect reg top 2147483647
+expect reg bottom -2147483648
+expect fault no
+visit 5 0 Bounds
+expect emits Step Step
+expect reg top 2147483646
+expect reg bottom -2147483647
+expect fault no
+visit 6 0 Nested
+expect emits Step Step
+expect reg total 4
+expect fault no
+visit 7 0 Empty
+expect emits
+expect reg mark 1
+expect fault yes

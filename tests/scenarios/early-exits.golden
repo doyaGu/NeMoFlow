@@ -1,12 +1,20 @@
 [parse]
 status=0
-tree sha256=2b2c504c50d1564e10ffe3973878bc4f08ebf3bbd7aa9394fd1ef57a87bda368 size=3021
+tree sha256=d3d60e95371b7a9d99e137e31c7f39b4684a594378a2a7d857756c2388418549 size=3073
 [format]
 status=0
-text sha256=d448642c6c0f4c034de3b47cdbaf8c5192288172c351b8d39420e2f783e80726 size=1911
+text sha256=180cecda21a2f09b39243c2c49465b04af0f06776dc3739ca7f31642d1adcbad size=1934
 stable=1
 faithful=1
 [analyze]
-status=3 line=17 column=67 detail=E_FLOW_RTL_CONFLICT 17:67: scan and pick access register n without ordering
+status=0
+behavior Exits inputs=6 outputs=7 registers=4 handlers=6 statements=34
+expanded sha256=ee4f06429d747c11b1d8d28a484c996bc84ac3f573b24b082d86282f3f624787 size=1946
+[run]
+behavior Exits visits=14 faults=0 pulses=23 trace sha256=9d1551006e283f0bf478e1b6f2a660dcff19e08ea661b17faca8ff3809392ec8 size=1344
+[lower]
+behavior Exits has no native graph
+[build]
+behavior Exits is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3 and the native array ledger
 [damage]
-cases=438 diagnostics sha256=113c3061e943e69a251a661045dc9cffdcb8077fd410902760d347cce2014e79 size=41673
+cases=446 diagnostics sha256=1ab942ff261f31bf29a77642ccf3df06d854ddeeaeb2e9e051597a292dd9c04f size=42396

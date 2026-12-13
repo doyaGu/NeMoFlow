@@ -44,3 +44,11 @@ expect emits Rose
 visit 15 0 Stop
 expect emits
 expect reg exits 3
+# Simultaneous delivery: pick must see the incremented register even with Pick listed first.
+visit 16 0 Start
+expect emits In Armed
+visit 17 0 Pick Scan
+expect emits Seen Seen Late Seen
+expect reg n 3
+visit 18 0
+expect emits Due

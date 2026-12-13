@@ -5,6 +5,7 @@ script Exits on none {
  out In; out Due;
  reg n:int = 0; reg quiet:bool = false; reg level:bool = false; reg exits:int = 0;
  lifecycle(start: Start, stop: Stop);
+ order scan < pick;
  on scan(Scan) {
    for i in 0..5 {
      n += 1;

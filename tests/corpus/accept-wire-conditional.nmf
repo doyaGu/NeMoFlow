@@ -1,0 +1,3 @@
+script S on none {
+ wire w: int = true ? 1 : 0;
+}

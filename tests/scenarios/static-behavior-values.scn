@@ -1,0 +1,25 @@
+visit 1 0 Start
+expect emits
+expect reg total 14
+expect reg hits 0
+visit 2 0 Go
+expect emits Done
+expect fault no
+expect reg total 29
+expect reg hits 1
+send "Audit"
+visit 3 0
+expect emits Reported
+visit 4 0 Go
+expect emits
+expect reg total 44
+expect reg hits 2
+visit 5 0 Stop
+expect emits
+visit 6 0 Start
+expect emits
+expect reg total 14
+expect reg hits 0
+visit 7 0 Go
+expect emits Done
+expect reg total 29

@@ -1,0 +1,25 @@
+# visit 1 0 Start
+write total = 14
+write hits = 0
+# visit 2 0 Go
+write total = 29
+write hits = 1
+publish Published = 29
+emit Done
+# send "Audit"
+# visit 3 0
+message Audit
+emit Reported
+# visit 4 0 Go
+write total = 44
+write hits = 2
+publish Published = 44
+# visit 5 0 Stop
+# visit 6 0 Start
+write total = 14
+write hits = 0
+# visit 7 0 Go
+write total = 29
+write hits = 1
+publish Published = 29
+emit Done

@@ -1,20 +1,20 @@
 [parse]
 status=0
-tree sha256=af3a1d39da84f95cf3468793dffb2291c9746bd69b1236676005f73b80aa1357 size=1771
+tree sha256=fa140b6978cb8efb3727097610d2ecda45835a9432c36a95e64e91a7dc2b1cb5 size=4094
 [format]
 status=0
-text sha256=dbbbd8f6e7317347df624fa707a829850d66a9ffbac9f82646214d56f51aab28 size=754
+text sha256=c4ae940915741ef070388358f3925e23c5410c1fa22caeb51b5e2f3d30354222 size=1787
 stable=1
 faithful=1
 [analyze]
 status=0
-behavior Loops inputs=5 outputs=2 registers=3 handlers=3 statements=16
-expanded sha256=dbbbd8f6e7317347df624fa707a829850d66a9ffbac9f82646214d56f51aab28 size=754
+behavior Loops inputs=8 outputs=2 registers=8 handlers=6 statements=39
+expanded sha256=c4ae940915741ef070388358f3925e23c5410c1fa22caeb51b5e2f3d30354222 size=1787
 [run]
-behavior Loops visits=13 faults=0 pulses=23 trace sha256=7883de5b424277b378372dfdf2ecf80cd6174b3bf01b57750fea5d42c38292ea size=1165
+behavior Loops visits=16 faults=4 pulses=45 trace sha256=4bdbcff9fff7c619ea4bf4b31ec944d6805768e7b87b6539fadd9e392b3462ec size=2436
 [lower]
-behavior Loops has no native graph
+behavior Loops graph sha256=ead52a83a1d039d9e3837b856ab09f99c57fa38451d1c9686370c1ca9ea57fae size=247785
 [build]
-behavior Loops is not built: status=4 detail=E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, checked integer arithmetic, exact integer comparisons and synchronous scalar actions
+behavior Loops roles=2599 wires=731 objects=2599 calls sha256=2db293858e229a10f977e450e5043e91b7273892a61d4a42a57f50c934ed27f8 size=128671
 [damage]
-cases=350 diagnostics sha256=a336597bc3f4da75be2c7e82471fec12287893ea10ed0617e3f15ba4dbee6666 size=33652
+cases=498 diagnostics sha256=2e038e4a215ad7f5a44f08b59ba37b8d7be0b4c75283f5afd61dc2bca58cecfe size=47792

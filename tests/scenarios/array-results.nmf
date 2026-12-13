@@ -1,6 +1,11 @@
 extern array Energy = object("Energy") { column Points: int; column "Bonus Points": int; }
 script Penalty on none {
- in Hit; in Probe; out Done; out Missing;
+ in Hit; in Probe; in Save; in BadRow; out Done; out Missing;
+ pin Row: int;
+ pin Points: int;
+ pin Divisor: int;
+ order hit < save;
+ order save < badrow;
  on hit(Hit) {
    if let Ok(points) = read(Energy[0].Points) { let _ = write(Energy[0].Points, points - 200); }
    emit Done;
@@ -8,5 +13,14 @@ script Penalty on none {
  on probe(Probe) {
    let found = read(Energy[3]."Bonus Points");
    if let Err(reason) = found { if reason == NotFound { emit Missing; } } else { emit Done; }
+ }
+ on save(Save) {
+   let saved = write(Energy[Row].Points, Points / Divisor);
+   if let Err(reason) = saved { if reason == NotFound { emit Missing; } } else { emit Done; }
+ }
+ on badrow(BadRow) {
+   let _ = write(Energy[0].Points, 55);
+   let _ = write(Energy[Row + 1 / Divisor].Points, Points);
+   emit Done;
  }
 }

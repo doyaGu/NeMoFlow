@@ -1,0 +1,16 @@
+script TimeInputs on none {
+    in Start; in Stop; in Sample; in Arm; in Guard;
+    pin Delay: time = 6ms; pin Value: time = 2ms;
+    pin Enabled: bool = false;
+    out Sampled; out Armed; out Old; out New;
+    reg frozen: time = 0ms; reg negated: time = 0ms; reg used: time = 0ms;
+    lifecycle(start: Start, stop: Stop);
+
+    on sample(Sample) { let snapshot = Value; frozen = snapshot; negated = -snapshot; emit Sampled; }
+    on arm(Arm) { after fire(Delay, captured: Value); emit Armed; }
+    on guard(Guard) { if Enabled && (Value > 0ms) { emit Old; } else { emit Sampled; } }
+    timer fire(captured: time): time {
+        used = captured;
+        if captured == 2ms { emit Old; } else { emit New; }
+    }
+}

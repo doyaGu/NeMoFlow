@@ -1,0 +1,27 @@
+# trace inputs
+# input Expected 9
+# input Actual 18
+# input Divisor 2
+# visit 0 0 Run
+call ready
+sample Expected
+sample Actual
+sample Divisor
+call check(actual: 9, expected: 9) -> Done
+call check(actual: 0, expected: 0) -> Done
+emit Done
+# input Actual 16
+# visit 1 0 Run
+call ready
+sample Expected
+sample Actual
+sample Divisor
+call check(actual: 8, expected: 9) -> Fault
+fault
+# input Divisor 0
+# visit 2 0 Run
+call ready
+sample Expected
+sample Actual
+sample Divisor
+fault

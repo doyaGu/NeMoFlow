@@ -2,6 +2,10 @@ script Order on none {
  in Start; in Stop; in Swap; in Guard; in Twice; in Bad; in Dup;
  reg a:int = 1; reg b:int = 2; reg c:int = 3; reg on_:bool = false;
  lifecycle(start: Start, stop: Stop);
+ order swap < guard;
+ order guard < twice;
+ order twice < bad;
+ order bad < dup;
  on swap(Swap) { update { a = b; b = c; c = a; } }
  on guard(Guard) { update { if on_ { a = 100; } } on_ = !on_; }
  on twice(Twice) { update { c = a; a = b; c = a + b; if on_ { b = c; a = c; } } }

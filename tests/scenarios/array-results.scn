@@ -24,3 +24,27 @@ visit 0 0 Hit
 expect saw lost Energy
 expect fault yes
 expect emits
+array Energy back
+trace inputs
+input Row 0
+input Points 42
+input Divisor 2
+visit 0 0 Save
+expect saw store Energy.Points[0] = 21 -> Ok
+expect emits Done
+input Row -1
+visit 0 0 Save
+expect saw store Energy.Points[-1] = 21 -> Err(NotFound)
+expect emits Missing
+expect fault no
+input Divisor 0
+visit 0 0 Save
+expect fault yes
+expect emits
+visit 0 0 BadRow
+expect saw store Energy.Points[0] = 55 -> Ok
+expect fault yes
+expect emits
+visit 0 0 Hit
+expect saw read Energy.Points[0] -> Ok(55)
+expect emits Done

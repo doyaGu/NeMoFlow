@@ -1,7 +1,7 @@
-// A behavior writes no data outputs.
+// Handlers can assign only int and bool data outputs.
 script S on none {
     in Start; in Stop; in Go; out Done;
-    pout Level: int;
+    pout Level: time;
     lifecycle(start: Start, stop: Stop);
-    on go(Go) { emit Done; }
+    on go(Go) { Level = 1ms; emit Done; }
 }

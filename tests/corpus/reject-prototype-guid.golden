@@ -1,8 +1,8 @@
 [parse]
-status=4 line=2 column=19 detail=E_FLOW_CAPABILITY 2:19: explicit GUID prototype selection is not enabled
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: A prototype GUID cannot be zero
 [format]
-status=4 line=2 column=19 detail=E_FLOW_CAPABILITY 2:19: explicit GUID prototype selection is not enabled
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: A prototype GUID cannot be zero
 [analyze]
-status=4 line=2 column=19 detail=E_FLOW_CAPABILITY 2:19: explicit GUID prototype selection is not enabled
+status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: A prototype GUID cannot be zero
 [damage]
-cases=132 diagnostics sha256=8b04cd2958ac6020c472873540345e4a62136bcc7d46042f3560c99e08813e87 size=13836
+cases=132 diagnostics sha256=93ed781955341b04751f5f28f8e4f06aeea17e827d4603e60eb050342a62bddf size=12915

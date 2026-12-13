@@ -1,0 +1,13 @@
+# visit 1 0 Start
+publish Sample = 16777216
+emit Initially
+# visit 2 0 Go
+publish Sample = 16777217
+emit Changed
+# visit 3 0 Stop
+# visit 4 0 Start
+publish Sample = 16777216
+emit Initially
+# visit 5 0 Go
+publish Sample = 16777217
+emit Changed

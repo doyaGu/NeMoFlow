@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=3b6f13a9b7174d109b02aaaab13d30ba64a8f3b9781e7464146d5a2463c48d6d size=2576
+tree sha256=cfaf16871dbe0c9ff3b8f6ac70f7ee6d1d3fe7b5bd9d5d0bcbec9c33fd75c7c9 size=2587
 [format]
 status=0
-text sha256=71b2e5e1c7beb53cac783604e94328e1cdf4937d8cf49f849981a7eb9603a8c1 size=1197
+text sha256=c39d07de9562aa83b15023c16baf3dd5c347ceba305affb1bbcd9dd75cb149f9 size=1199
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=2 detail=E_FLOW_RTL 2:2: A behavior with a state machine needs 'lifecycle(start: ..., stop: ...);'
+status=3 line=17 column=8 detail=E_FLOW_STATIC 17:8: 'n' is not declared in this graph
 [damage]
-cases=460 diagnostics sha256=b78b70daef9c9a846428db547b79c4b548a8b5d19764839598a94363ec252c77 size=43869
+cases=462 diagnostics sha256=59194d0055b724b96908286a05921bea1e965ddefda8c82434a425b2c457bf3a size=44237

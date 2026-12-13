@@ -16,7 +16,7 @@ script S on none {
   for j in a..=b step 2 { }
   emit n.in[0];
   emit "quoted";
-  emit out;
+  emit "out";
   call shake(target: self, "Translate Vector": vec3(0.0, -0.1, 0.0));
   after t(2);
   after u(1.5s);

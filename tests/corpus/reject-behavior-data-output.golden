@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=02b5c6bbd62506ee90e4d71c68158300b67d9e577c35cc1243eba76064cfbf81 size=356
+tree sha256=f0fadee23c6bdb3982fdf1605ffea455a5847525fd1e43d9b9ccc19029b0c53a size=412
 [format]
 status=0
-text sha256=3cc22186f3d4158a188e4ad20871357916364eae71bfeac0f2b154b4a540ec7a size=214
+text sha256=c8d50eac39ee7cdc2433c51559604a550815183fadb552d8c1ce9c47925f2fa9 size=253
 stable=1
 faithful=1
 [analyze]
-status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A behavior writes no data outputs
+status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: 'Level' is not a register that can be assigned
 [damage]
-cases=380 diagnostics sha256=4815766d5c15449b31f813fc021c12a43b3c55c245ae1f8e7cd64ea4a189356a size=35465
+cases=442 diagnostics sha256=5f03f0f8b9daa0c891609e4cf4bbee47e5c2e351bfc08923d19430397a3cd15e size=39568

@@ -53,6 +53,18 @@ visit 2 16
 expect emits
 expect fault yes
 wall unavailable
+input Payload 0
+visit 2 16 Run
+expect emits
+expect fault yes
+# Bad durations also leave the older registration and its true payload intact.
+wall 6500000
+input Delay -1
+visit 2 16 Run
+expect emits
+expect fault yes
+wall 6750000
+input Delay 20000000000000
 visit 2 16 Run
 expect emits
 expect fault yes

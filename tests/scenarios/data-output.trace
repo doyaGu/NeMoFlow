@@ -1,0 +1,19 @@
+# visit 1 0 Start
+write count = 0
+write saved = 10
+# visit 2 0 Go
+write count = 1
+publish Result = 10
+write saved = 5
+publish Result = 11
+publish Valid = true
+publish Result = 12
+emit Done
+# visit 3 0 Go
+write count = 2
+fault
+# visit 4 0 Go
+write count = 3
+fault
+# visit 5 0 Stop
+emit Retained

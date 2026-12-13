@@ -1,0 +1,69 @@
+# Both pins start at their defaults. A failed capture cannot replace the first timer.
+visit 1 0 Start
+visit 2 1 Arm
+expect emits Armed
+input Delay 0
+input Value nan
+visit 3 1 Arm
+expect emits
+expect fault yes
+visit 4 1 Sample
+expect emits
+expect fault yes
+expect reg frozen 0
+input Value inf
+visit 5 1 Sample
+expect emits
+expect fault yes
+expect reg frozen 0
+input Value -inf
+visit 6 1 Sample
+expect emits
+expect fault yes
+expect reg frozen 0
+input Value 4
+visit 7 1 Sample
+expect emits Sampled Old
+expect fault no
+expect reg frozen 0x40800000
+expect reg used 0x40000000
+
+# Negative or non-finite durations fail before registration. Signed zero survives the capture.
+input Delay -1
+visit 8 1 Arm
+expect emits
+expect fault yes
+input Delay nan
+visit 9 1 Arm
+expect emits
+expect fault yes
+input Delay 2
+input Value -0
+visit 10 1 Sample
+expect emits Sampled
+expect fault no
+expect reg frozen -2147483648
+expect reg negated 0
+visit 11 1 Arm
+expect emits Armed
+input Delay 32
+input Value 4
+visit 12 1
+expect emits New
+expect fault no
+expect reg used -2147483648
+input Value 0
+visit 13 0 Sample
+expect emits Sampled
+expect reg frozen 0
+expect reg negated -2147483648
+
+# A skipped right operand never samples its pin.
+input Value nan
+visit 14 0 Guard
+expect emits Sampled
+expect fault no
+input Enabled 1
+visit 15 0 Guard
+expect emits
+expect fault yes

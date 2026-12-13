@@ -4,6 +4,7 @@ activity-timer-carry
 any-pulses
 any-pulses-state
 beside-structure
+data-output
 dispatch-plan
 edge-baseline-fault
 edge-batch-transition
@@ -12,10 +13,13 @@ edge-sampling-fault
 edge-sampling-state
 event-batch-self
 every-third
+for-loops
 frame-once
 frame-timer
 int32-arithmetic
 int32-comparison
+internal-pulses
+lazy-wire
 leaving-timers
 let-shapes
 lifecycle-update
@@ -26,7 +30,9 @@ ordered-dispatch
 source-operations
 state-machine
 state-machine-self
+static-behavior-values
 step-patterns
+time-inputs
 timer-captures
 timer-phase-state
 timer-phase-time
@@ -34,6 +40,7 @@ timer-replaced
 timer-slots-cycle
 timer-slots-restart
 timer-zero-frames
+update-order
 update-repeats
 update-shapes
 wide

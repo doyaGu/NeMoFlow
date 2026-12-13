@@ -1,0 +1,44 @@
+script Demand on none {
+    in Start;
+    in Stop;
+    in Go;
+    out Initially;
+    out Changed;
+    pin Before: bool = false;
+    pin After: bool = true;
+    pin Arithmetic: bool = true;
+    pin NegativeDividend: bool = true;
+    pin NegativeDivisor: bool = true;
+    pin BothNegative: bool = true;
+    pin MinDivisor: bool = true;
+    pout Sample: int = 16777216;
+    const Goal: int = 16777217;
+    wire Ready: bool = Exact;
+    wire Exact: bool = !(Sample != Goal);
+    wire Half: int = Sample / -2;
+    wire Scaled: int = (Half - 1) * 2;
+    wire Check: bool = -(Scaled + 1) == Goal;
+    wire Negative: int = Scaled + 1;
+    wire CheckDividend: bool = Negative % 3 == -2;
+    wire CheckDivisor: bool = Sample % -3 == 2;
+    wire CheckBoth: bool = Negative % -3 == -2;
+    wire CheckMin: bool = -2147483648 % -2147483648 == 0;
+    link Ready -> Before;
+    link Ready -> After;
+    link Check -> Arithmetic;
+    link CheckDividend -> NegativeDividend;
+    link CheckDivisor -> NegativeDivisor;
+    link CheckBoth -> BothNegative;
+    link CheckMin -> MinDivisor;
+    lifecycle(start: Start, stop: Stop);
+    on start(lifecycle.start) {
+        Sample = 16777216;
+        if !Before { emit Initially; }
+    }
+    on changeValue(Go) {
+        Sample = Goal;
+        if After && Arithmetic && NegativeDividend && NegativeDivisor && BothNegative && MinDivisor {
+            emit Changed;
+        }
+    }
+}

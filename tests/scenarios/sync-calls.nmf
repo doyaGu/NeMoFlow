@@ -1,0 +1,16 @@
+script SyncCalls on none {
+    in Run;
+    out Done;
+    pin Expected: int;
+    pin Actual: int;
+    pin Divisor: int;
+    node ready: Nop;
+    node check: "NeMoFlow Check Int v1";
+
+    on verify(Run) {
+        call ready();
+        call check(expected: Expected, actual: Actual / Divisor);
+        call check(actual: 0);
+        emit Done;
+    }
+}

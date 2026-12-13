@@ -1,0 +1,14 @@
+# visit 1 0 Start
+write lit = false
+# visit 2 0 Go Delivery
+emit Reply
+# visit 3 0 Reply
+write lit = true
+emit Done
+# visit 4 0 Extra
+write lit = false
+emit Done
+# visit 5 0 Ready
+emit Joined
+# visit 6 0 Ready
+# visit 7 0 Stop
