@@ -1,5 +1,5 @@
 #include "lift.h"
-#include "lift_flow.h"
+#include "src/decompile/flow.h"
 #include "internal.h"
 #include "pulse_snapshot.h"
 #include "structure.h"
@@ -18,7 +18,7 @@
 #include <string.h>
 
 enum {
-    MAX_COPIES = 128, MAX_CONTROL_NODES = NMF_LIFT_FLOW_NODES,
+    MAX_COPIES = 128, MAX_CONTROL_NODES = NMF_FLOW_NODES,
     MAX_MEMBERS = 2 + 10 * MAX_CONTROL_NODES + 2 * MAX_COPIES
 };
 
@@ -46,7 +46,7 @@ typedef struct lifted_control {
     size_t member_count;
     bool update, requires_stored_outputs;
     lift_node_t nodes[MAX_CONTROL_NODES];
-    nmf_lift_flow_node_t flow[MAX_CONTROL_NODES];
+    nmf_flow_node_t flow[MAX_CONTROL_NODES];
     size_t entry, node_count, splits;
 } lifted_control_t;
 
@@ -534,14 +534,14 @@ static bool capture_branches(const nmo_object_repository_t *repo, const nmo_scri
         return false;
     for (size_t i = 0; i < chain->node_count; i++) {
         lift_node_t *node = &chain->nodes[i];
-        nmf_lift_flow_node_t *flow = &chain->flow[i];
+        nmf_flow_node_t *flow = &chain->flow[i];
         flow->branch = node->condition.left != NULL;
         for (size_t slot = 0; slot < node->output_count; slot++)
             if (!connect_node(&graph, chain, node->outputs[slot], &flow->next[slot]))
                 return false;
     }
     chain->requires_stored_outputs = true;
-    return nmf_lift_flow_prove(chain->flow, chain->node_count, chain->entry) &&
+    return nmf_flow_prove(chain->flow, chain->node_count, chain->entry) &&
            closed_control(repo, refs, state, chain);
 }
 
@@ -589,7 +589,7 @@ static bool project_sequence(nmf_arena_t *arena, const lifted_control_t *chain, 
     size_t count = emit ? 1 : 0;
     for (size_t i = at; i != stop;) {
         const lift_node_t *node = &chain->nodes[i];
-        const nmf_lift_flow_node_t *flow = &chain->flow[i];
+        const nmf_flow_node_t *flow = &chain->flow[i];
         count += flow->branch ? 1 : node->copy_count;
         i = flow->branch ? flow->join : flow->next[0];
     }
@@ -601,7 +601,7 @@ static bool project_sequence(nmf_arena_t *arena, const lifted_control_t *chain, 
     size_t used = 0;
     while (at != stop) {
         const lift_node_t *node = &chain->nodes[at];
-        const nmf_lift_flow_node_t *flow = &chain->flow[at];
+        const nmf_flow_node_t *flow = &chain->flow[at];
         if (!flow->branch) {
             memcpy(steps + used, assignments + node->first_copy, node->copy_count * sizeof(*steps));
             used += node->copy_count;

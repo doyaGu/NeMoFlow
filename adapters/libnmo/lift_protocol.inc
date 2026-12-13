@@ -721,9 +721,9 @@ static nmf_ast_expr_t *pulse_expr(const events_t *e, nmf_arena_t *a, int index)
 static nmf_ast_expr_t *sample_arithmetic(const events_t *e, nmf_arena_t *a, nmo_object_id_t at,
                                          const nmo_object_t *end, nmo_object_id_t destination)
 {
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES && node_at(e, at) != end; ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES && node_at(e, at) != end; ++i) {
         update_sample_t sample = { 0 };
         if (!integer_sample(e, a, at, samples, &count, &sample, &at))
             return NULL;

@@ -4,6 +4,7 @@
 #include "layout_view.h"
 #include "src/regions/ledger.h"
 #include "src/build/region_source.h"
+#include "src/build/layout.h"
 #include "src/build/script.h"
 #include "nmf/block_ids.h"
 #include "storage.h"
@@ -50,6 +51,13 @@ static nmo_object_t *file(const nmo_object_repository_t *r, uint32_t id)
 {
     return nmo_object_repository_find_by_file_id(r, id);
 }
+/* The libnmo status of a layout result: a saved position that belongs to
+ * another graph leaves the structure inconsistent with the document. */
+static nmo_status_t layout_status(nmf_status_t status)
+{
+    return status == NMF_OK ? NMO_OK : status == NMF_OUT_OF_MEMORY ? NMO_ERR_NOMEM : NMO_ERR_INVALID_STATE;
+}
+
 nmf_structure_t *nmf_structure_create(void)
 {
     nmf_libnmo_structure_t *bound = calloc(1, sizeof(*bound));
@@ -491,7 +499,7 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
             p->file_id = expected;
         }
         if (status == NMO_OK && v->plan.routed_layout)
-            status = nmf_layout_remember_positions(s);
+            status = layout_status(nmf_layout_remember_positions(s));
         if (status != NMO_OK)
             break;
         memset(v->plan.region.created_file_ids, 0, sizeof(v->plan.region.created_file_ids));
@@ -1192,7 +1200,7 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
         allocated(arena, s->count, sizeof(*positions), _Alignof(nmf_layout_position_t));
     if (!d->subs || !positions)
         return NMO_ERR_NOMEM;
-    NMO_RETURN_IF_ERROR(nmf_layout_positions(s, positions));
+    NMO_RETURN_IF_ERROR(layout_status(nmf_layout_positions(s, positions)));
     for (size_t i = 0; i < s->count; ++i) {
         const nmf_role_t *v = &s->roles[i];
         if ((int)i == s->root || !v->present || !behavior_kind(v->kind))

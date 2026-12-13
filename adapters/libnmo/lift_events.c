@@ -2,7 +2,7 @@
  * source candidate; a fresh build must reproduce every native object record
  * before any of that candidate is used as an assertion. */
 #include "lift.h"
-#include "lift_flow.h"
+#include "src/decompile/flow.h"
 #include "internal.h"
 #include "structure.h"
 #include "expand.h"
@@ -706,7 +706,7 @@ static bool recover_bool(const events_t *e, nmf_arena_t *arena, nmo_object_id_t 
 static nmf_ast_expr_t *compound_test(const events_t *e, nmf_arena_t *arena, nmo_object_id_t start,
                                      nmo_object_id_t *next, bool *orient_comparison)
 {
-    unsigned budget = 4 * NMF_LIFT_FLOW_NODES;
+    unsigned budget = 4 * NMF_FLOW_NODES;
     bool_value_t value = {0};
     saved_switch_t test;
     if (arithmetic_predicate(e, arena, start, &value, next)) {
@@ -772,7 +772,7 @@ static nmo_object_id_t math_value_port(const events_t *e, nmo_object_id_t entry)
 {
     if (!role_name(node_at(e, entry), "$flow.int_guard."))
         return 0;
-    nmo_object_id_t ports[NMF_LIFT_FLOW_NODES] = {entry}, result = 0, fault = 0;
+    nmo_object_id_t ports[NMF_FLOW_NODES] = {entry}, result = 0, fault = 0;
     size_t count = 1;
     for (size_t i = 0; i < count; i++) {
         const nmo_object_t *node = node_at(e, ports[i]);
@@ -793,7 +793,7 @@ static nmo_object_id_t math_value_port(const events_t *e, nmo_object_id_t entry)
                 while (k < count && ports[k] != guard.target[lane])
                     k++;
                 if (k == count) {
-                    if (count == NMF_LIFT_FLOW_NODES || !guard.target[lane])
+                    if (count == NMF_FLOW_NODES || !guard.target[lane])
                         return 0;
                     ports[count++] = guard.target[lane];
                 }
@@ -864,10 +864,10 @@ static bool integer_sample(const events_t *e, nmf_arena_t *arena, nmo_object_id_
 static bool arithmetic_predicate(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
                                   bool_value_t *out, nmo_object_id_t *targets)
 {
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
     bool checked = false;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES && count < NMF_LIFT_FLOW_NODES; i++) {
+    for (size_t i = 0; i < NMF_FLOW_NODES && count < NMF_FLOW_NODES; i++) {
         size_t remaining = count;
         update_sample_t sample = {0};
         nmo_object_id_t next;
@@ -921,11 +921,11 @@ static bool arithmetic_predicate(const events_t *e, nmf_arena_t *arena, nmo_obje
 static bool sample_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
     update_sample_t *samples, size_t *count, nmo_object_id_t *next, unsigned *first_temporary)
 {
-    if (!node_at(e, port) || *count == NMF_LIFT_FLOW_NODES)
+    if (!node_at(e, port) || *count == NMF_FLOW_NODES)
         return false;
     size_t remaining = *count;
     update_sample_t value = {0};
-    unsigned budget = 4 * NMF_LIFT_FLOW_NODES;
+    unsigned budget = 4 * NMF_FLOW_NODES;
     bool_value_t boolean = {0};
     if (recover_bool(e, arena, port, 0, 0, &budget, &boolean)) {
         value.cell = boolean.cell;
@@ -994,7 +994,7 @@ typedef struct folded_sample {
 static bool place_literals(const events_t *e, const update_sample_t *samples, size_t count,
                            folded_sample_t *literals, size_t folded, unsigned first_temporary)
 {
-    size_t first[NMF_LIFT_FLOW_NODES], missing[NMF_LIFT_FLOW_NODES], distinct = 0;
+    size_t first[NMF_FLOW_NODES], missing[NMF_FLOW_NODES], distinct = 0;
     unsigned base = 0, previous = 0;
     for (size_t i = 0; i < count; i++) {
         size_t k = 0;
@@ -1057,16 +1057,16 @@ static bool folded_destination(const update_sample_t *samples, size_t count, con
 static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
     nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
     nmo_object_id_t following;
     unsigned first_temporary = UINT_MAX;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES &&
+    for (size_t i = 0; i < NMF_FLOW_NODES &&
          sample_update(e, arena, port, samples, &count, &following, &first_temporary); i++)
         port = following;
     if (!count)
         return false;
-    folded_sample_t literals[NMF_LIFT_FLOW_NODES];
+    folded_sample_t literals[NMF_FLOW_NODES];
     size_t folded = 0, after_previous = 0;
     /* Match the writes in the order of each cell's last sample. Every
      * earlier sample remains in the source since it may read or fault. */
@@ -1079,7 +1079,7 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
         update_commit_t commit;
         bool matched;
         while ((matched = commit_update(e, port, &commit, &following)) && !commit.cell) {
-            if (count + folded == NMF_LIFT_FLOW_NODES)
+            if (count + folded == NMF_FLOW_NODES)
                 return false;
             literals[folded++] = (folded_sample_t){.write = commit, .first = after_previous, .last = i};
             port = following;
@@ -1098,7 +1098,7 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
     const size_t required = folded;
     if (e->trailing_literals) {
         update_commit_t commit;
-        while (count + folded < NMF_LIFT_FLOW_NODES && commit_update(e, port, &commit, &following) &&
+        while (count + folded < NMF_FLOW_NODES && commit_update(e, port, &commit, &following) &&
                !commit.cell && !folded_destination(samples, count, literals, folded, commit.dest)) {
             literals[folded++] = (folded_sample_t){.write = commit, .first = count, .last = count, .port = port};
             port = following;
@@ -1176,10 +1176,10 @@ static bool capture_emit(const events_t *e, nmf_arena_t *arena, const nmo_object
 }
 
 typedef struct event_flow {
-    nmo_object_id_t ports[NMF_LIFT_FLOW_NODES];
-    nmf_ast_stmt_t *steps[NMF_LIFT_FLOW_NODES];
-    nmf_lift_flow_node_t nodes[NMF_LIFT_FLOW_NODES];
-    bool orient_comparison[NMF_LIFT_FLOW_NODES];
+    nmo_object_id_t ports[NMF_FLOW_NODES];
+    nmf_ast_stmt_t *steps[NMF_FLOW_NODES];
+    nmf_flow_node_t nodes[NMF_FLOW_NODES];
+    bool orient_comparison[NMF_FLOW_NODES];
     size_t count;
     nmo_object_id_t exit;
 } event_flow_t;
@@ -1187,7 +1187,7 @@ typedef struct event_flow {
 static bool index_port(event_flow_t *flow, nmo_object_id_t port, size_t *index)
 {
     if (port == flow->exit) {
-        *index = NMF_LIFT_FLOW_NODES;
+        *index = NMF_FLOW_NODES;
         return true;
     }
     if (!port)
@@ -1196,7 +1196,7 @@ static bool index_port(event_flow_t *flow, nmo_object_id_t port, size_t *index)
     while (i < flow->count && flow->ports[i] != port)
         i++;
     if (i == flow->count) {
-        if (flow->count == NMF_LIFT_FLOW_NODES)
+        if (flow->count == NMF_FLOW_NODES)
             return false;
         flow->ports[flow->count++] = port;
     }
@@ -1206,7 +1206,7 @@ static bool index_port(event_flow_t *flow, nmo_object_id_t port, size_t *index)
 
 /* Equal and unequal are fixed truth-table exits. Synthesis saves the
  * authored then arm before the else arm, after building their join. */
-static bool different_first(const events_t *e, const event_flow_t *flow, const nmf_lift_flow_node_t *node)
+static bool different_first(const events_t *e, const event_flow_t *flow, const nmf_flow_node_t *node)
 {
     if (node->next[0] == node->join || node->next[1] == node->join)
         return node->next[0] == node->join && node->next[1] != node->join;
@@ -1236,7 +1236,7 @@ static bool project_body(const events_t *e, nmf_arena_t *arena, const event_flow
     bool continuation_first = false;
     size_t count = 0;
     for (size_t i = at; i != stop; count++) {
-        const nmf_lift_flow_node_t *node = &flow->nodes[i];
+        const nmf_flow_node_t *node = &flow->nodes[i];
         i = node->branch ? node->join : node->next[0];
     }
     if (!count)
@@ -1245,7 +1245,7 @@ static bool project_body(const events_t *e, nmf_arena_t *arena, const event_flow
     if (!steps)
         return false;
     for (size_t i = 0; at != stop; i++) {
-        const nmf_lift_flow_node_t *node = &flow->nodes[at];
+        const nmf_flow_node_t *node = &flow->nodes[at];
         nmf_ast_stmt_t *stmt = flow->steps[at];
         steps[i] = stmt;
         if (!node->branch) {
@@ -1328,11 +1328,11 @@ static bool finish_flow(const events_t *e, nmf_arena_t *arena, event_flow_t *flo
 {
     for (size_t i = 0; i < flow->count; i++)
         for (size_t lane = 0; lane < 2; lane++)
-            if (flow->nodes[i].next[lane] == NMF_LIFT_FLOW_NODES)
+            if (flow->nodes[i].next[lane] == NMF_FLOW_NODES)
                 flow->nodes[i].next[lane] = flow->count;
-    if (entry == NMF_LIFT_FLOW_NODES)
+    if (entry == NMF_FLOW_NODES)
         entry = flow->count;
-    return nmf_lift_flow_prove(flow->nodes, flow->count, entry) &&
+    return nmf_flow_prove(flow->nodes, flow->count, entry) &&
            project_body(e, arena, flow, entry, flow->count, body);
 }
 
@@ -1428,9 +1428,9 @@ static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_ob
             return sample.value != NULL;
         }
     }
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES && sample_update(e, arena, port, samples, &count, next, NULL); i++) {
+    for (size_t i = 0; i < NMF_FLOW_NODES && sample_update(e, arena, port, samples, &count, next, NULL); i++) {
         port = *next;
         nmo_object_id_t continuation;
         update_commit_t *commit = count == 1 ? assignment_position(e, port, commits, writes, &continuation) : NULL;
@@ -1448,9 +1448,9 @@ static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_ob
 static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
                                 nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
-    nmo_object_id_t clears[NMF_LIFT_FLOW_NODES], after[NMF_LIFT_FLOW_NODES];
+    nmo_object_id_t clears[NMF_FLOW_NODES], after[NMF_FLOW_NODES];
     size_t cleared = 0;
-    for (; cleared < NMF_LIFT_FLOW_NODES; cleared++) {
+    for (; cleared < NMF_FLOW_NODES; cleared++) {
         int32_t position;
         if (!capture_position(e, port, &clears[cleared], &position, &after[cleared]) || position != 0 ||
             order_slot(clears, cleared, clears[cleared]) != cleared)
@@ -1460,11 +1460,11 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
     const nmo_object_id_t commit_start = cleared ? find_commit_start(e, clears, cleared) : 0;
     if (!commit_start)
         return false;
-    update_commit_t commits[NMF_LIFT_FLOW_NODES];
-    bool used[NMF_LIFT_FLOW_NODES] = {0};
+    update_commit_t commits[NMF_FLOW_NODES];
+    bool used[NMF_FLOW_NODES] = {0};
     size_t writes = 0, slots = 0;
     nmo_object_id_t resume = commit_start;
-    for (; writes < NMF_LIFT_FLOW_NODES; writes++) {
+    for (; writes < NMF_FLOW_NODES; writes++) {
         nmo_object_id_t following;
         if (!guarded_commit(e, resume, (int32_t)writes + 1, &commits[writes], &following))
             break;

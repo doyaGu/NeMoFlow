@@ -52,7 +52,7 @@ static bool guarded_range(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     if (!range_constant(test->as.binary.left, &first))
         return false;
     nmo_object_id_t at = edges[0];
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES && at && at != edges[1]; ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES && at && at != edges[1]; ++i) {
         const nmo_object_t *n = node_at(e, at);
         if (role_name(n, "$flow.test.")) {
             nmf_ast_expr_t *again;
@@ -154,11 +154,11 @@ static bool range_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, 
     protocol_t *p = e->protocol;
     if (guarded_range(e, a, port, stmt, next) || stepped_range(e, a, port, stmt, next))
         return true;
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
     bool math = false;
     nmo_object_id_t at = port;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES; ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES; ++i) {
         update_sample_t sample = { 0 };
         size_t left = count;
         nmo_object_id_t following;

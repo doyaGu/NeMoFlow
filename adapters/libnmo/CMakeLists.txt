@@ -13,7 +13,6 @@ add_library(nmf_libnmo STATIC
     export.c
     lift.c
     lift_control.c
-    lift_flow.c
     lift_events.c
     object_snapshot.c
     object_build.c
@@ -37,7 +36,6 @@ add_library(nmf_libnmo STATIC
     plan.c
     delta.c
     layout.c
-    layout_arrange.c
     layout_projection.c
     layout_oracle.c
     schedule.c

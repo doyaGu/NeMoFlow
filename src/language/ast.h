@@ -740,6 +740,11 @@ void nmf_ast_write_root(nmf_buffer_t *out, const nmf_ast_root_t *root);
 bool nmf_ast_value_equal(const nmf_ast_value_t *, const nmf_ast_value_t *);
 bool nmf_ast_type_name_equal(nmf_ast_type_name_t, nmf_ast_type_name_t);
 bool nmf_ast_expr_equal(const nmf_ast_expr_t *, const nmf_ast_expr_t *);
+/* Whether `source` asserts what `base` decompiles to: the same roots in the
+ * same order, each saying what the base's does (compare.c). `path` receives
+ * a buffer the caller frees; when false it names the first place the source
+ * departs, as "source[i]..." (`failed` when memory ran out). */
+bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path);
 /* The value of a record's field, or NULL. */
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);
 

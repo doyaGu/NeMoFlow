@@ -1,16 +1,16 @@
-#include "lift_flow.h"
-#include "src/language/ast.h"
+#include "flow.h"
+#include "../language/ast.h"
 
 #include <stdint.h>
 #include <string.h>
 
-enum { POSTDOM_WORDS = (NMF_LIFT_FLOW_NODES + 64) / 64 };
+enum { POSTDOM_WORDS = (NMF_FLOW_NODES + 64) / 64 };
 
 typedef struct control_proof {
-    uint64_t postdom[NMF_LIFT_FLOW_NODES + 1][POSTDOM_WORDS];
+    uint64_t postdom[NMF_FLOW_NODES + 1][POSTDOM_WORDS];
     /* Zero before visiting, one while on a path, then a reverse topological rank. */
-    unsigned order[NMF_LIFT_FLOW_NODES + 1], next_order;
-    bool emitted[NMF_LIFT_FLOW_NODES];
+    unsigned order[NMF_FLOW_NODES + 1], next_order;
+    bool emitted[NMF_FLOW_NODES];
     size_t emitted_count;
 } control_proof_t;
 
@@ -21,7 +21,7 @@ static bool postdominates(const control_proof_t *proof, size_t postdom, size_t n
 
 /* The nodes every route must pass through are the intersection of the
  * successor sets, plus the current node. A back edge has no such proof. */
-static bool postdominators(nmf_lift_flow_node_t *nodes, size_t count, control_proof_t *proof, size_t at)
+static bool postdominators(nmf_flow_node_t *nodes, size_t count, control_proof_t *proof, size_t at)
 {
     if (at > count)
         return false;
@@ -30,7 +30,7 @@ static bool postdominators(nmf_lift_flow_node_t *nodes, size_t count, control_pr
     proof->order[at] = 1;
     uint64_t *set = proof->postdom[at];
     if (at < count) {
-        nmf_lift_flow_node_t *node = &nodes[at];
+        nmf_flow_node_t *node = &nodes[at];
         const size_t first = node->next[0], second = node->next[1];
         if (!postdominators(nodes, count, proof, first))
             return false;
@@ -54,7 +54,7 @@ static bool postdominators(nmf_lift_flow_node_t *nodes, size_t count, control_pr
 
 /* Entering the same node from two arms before their join would duplicate
  * work or move it across a test in the structured form. */
-static bool structured_sequence(const nmf_lift_flow_node_t *nodes, size_t count, control_proof_t *proof,
+static bool structured_sequence(const nmf_flow_node_t *nodes, size_t count, control_proof_t *proof,
                                  size_t at, size_t stop, unsigned depth)
 {
     if (depth > NMF_GRAPH_DEPTH_MAX || !postdominates(proof, stop, at))
@@ -64,7 +64,7 @@ static bool structured_sequence(const nmf_lift_flow_node_t *nodes, size_t count,
             return false;
         proof->emitted[at] = true;
         proof->emitted_count++;
-        const nmf_lift_flow_node_t *node = &nodes[at];
+        const nmf_flow_node_t *node = &nodes[at];
         if (!node->branch) {
             at = node->next[0];
             continue;
@@ -78,9 +78,9 @@ static bool structured_sequence(const nmf_lift_flow_node_t *nodes, size_t count,
     return true;
 }
 
-bool nmf_lift_flow_prove(nmf_lift_flow_node_t *nodes, size_t count, size_t entry)
+bool nmf_flow_prove(nmf_flow_node_t *nodes, size_t count, size_t entry)
 {
-    if (count > NMF_LIFT_FLOW_NODES)
+    if (count > NMF_FLOW_NODES)
         return false;
     control_proof_t proof = {.next_order = 1};
     return postdominators(nodes, count, &proof, entry) &&

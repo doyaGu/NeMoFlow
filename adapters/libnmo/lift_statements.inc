@@ -3,10 +3,10 @@
 static bool call_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmf_ast_stmt_t *stmt,
                       nmo_object_id_t *next)
 {
-    update_sample_t samples[NMF_LIFT_FLOW_NODES];
+    update_sample_t samples[NMF_FLOW_NODES];
     size_t count = 0;
     const nmo_object_t *node = node_at(e, port);
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES && !role_name(node, "$flow.call."); ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES && !role_name(node, "$flow.call."); ++i) {
         update_sample_t sample = {0};
         if (!integer_sample(e, a, port, samples, &count, &sample, &port))
             return false;
@@ -84,7 +84,7 @@ static nmo_object_id_t case_join(const events_t *e, const nmo_object_id_t *start
     struct {
         nmo_object_id_t port;
         size_t last_arm, visits;
-    } paths[NMF_LIFT_FLOW_NODES] = {0};
+    } paths[NMF_FLOW_NODES] = {0};
     size_t length = 0;
     for (size_t i = 0; i < count; ++i) {
         nmo_object_id_t port = starts[i];
@@ -93,7 +93,7 @@ static nmo_object_id_t case_join(const events_t *e, const nmo_object_id_t *start
             while (k < length && paths[k].port != port)
                 ++k;
             if (k == length) {
-                if (length == NMF_LIFT_FLOW_NODES)
+                if (length == NMF_FLOW_NODES)
                     break;
                 paths[length++].port = port;
             }
@@ -127,9 +127,9 @@ static bool case_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, n
         (!role_name(entry, "$flow.capture.") && !role_name(entry, "$flow.not.") &&
          !role_name(entry, "$flow.test.")))
         return false;
-    update_sample_t values[NMF_LIFT_FLOW_NODES];
+    update_sample_t values[NMF_FLOW_NODES];
     size_t count = 0;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES; ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES; ++i) {
         if (!sample_update(e, a, port, values, &count, &port, NULL))
             return false;
         if (role_name(node_at(e, port), "$flow.test."))

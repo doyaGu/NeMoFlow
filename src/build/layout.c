@@ -1,5 +1,4 @@
-#include "layout_view.h"
-#include "src/build/structure.h"
+#include "layout.h"
 
 #include <float.h>
 #include <stdlib.h>
@@ -51,12 +50,12 @@ static float coordinate(double x)
     return x <= FLT_MAX ? (float)x : FLT_MAX;
 }
 
-nmo_status_t nmf_layout_positions(const nmf_structure_t *s, nmf_layout_position_t *positions)
+nmf_status_t nmf_layout_positions(const nmf_structure_t *s, nmf_layout_position_t *positions)
 {
     nmf_dependency_graph_t dag = {.vertices = s->count};
     size_t *rank = calloc(s->count, sizeof(*rank));
     column_t *columns = calloc(s->count, sizeof(*columns));
-    nmo_status_t status = NMO_ERR_NOMEM;
+    nmf_status_t status = NMF_OUT_OF_MEMORY;
     if (!rank || !columns)
         goto done;
     for (size_t i = 0; i < s->count; i++) {
@@ -106,7 +105,7 @@ nmo_status_t nmf_layout_positions(const nmf_structure_t *s, nmf_layout_position_
         }
         memset(columns, 0, count * sizeof(*columns));
     }
-    status = NMO_OK;
+    status = NMF_OK;
 done:
     nmf_dependency_graph_release(&dag);
     free(columns);
@@ -174,20 +173,20 @@ static float free_y(const nmf_structure_t *s, const nmf_role_t *role, uint32_t o
     return coordinate(y);
 }
 
-nmo_status_t nmf_layout_remember_positions(nmf_structure_t *s)
+nmf_status_t nmf_layout_remember_positions(nmf_structure_t *s)
 {
     size_t count = s->count;
     nmf_layout_position_t *defaults = calloc(count, sizeof(*defaults));
     vertical_span_t *occupied = calloc(count, sizeof(*occupied));
-    nmo_status_t status = !defaults || !occupied ? NMO_ERR_NOMEM : nmf_layout_positions(s, defaults);
-    for (size_t i = 0; status == NMO_OK && i < count; i++) {
+    nmf_status_t status = !defaults || !occupied ? NMF_OUT_OF_MEMORY : nmf_layout_positions(s, defaults);
+    for (size_t i = 0; status == NMF_OK && i < count; i++) {
         nmf_role_t *role = &s->roles[i];
         if (!visible(role) || role->parent < 0)
             continue;
         uint32_t owner = s->roles[role->parent].file_id;
         if (role->editor_position.owner_file_id) {
             if (role->editor_position.owner_file_id != owner)
-                status = NMO_ERR_INVALID_STATE;
+                status = NMF_INVALID_ARGUMENT;
             continue;
         }
         nmf_layout_position_t pos = defaults[i];

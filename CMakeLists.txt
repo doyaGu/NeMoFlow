@@ -117,6 +117,7 @@ if(UNIX)
 endif()
 
 add_library(nmf_regions STATIC
+    src/decompile/flow.c
     src/decompile/pulse.c
     src/regions/anchors.c
     src/regions/control.c
@@ -180,6 +181,7 @@ add_library(nmf_build STATIC
     src/build/control_budget.c
     src/build/declare.c
     src/build/region_source.c
+    src/build/layout.c
     src/build/lower.c
     src/build/ports.c
     src/build/emit.c

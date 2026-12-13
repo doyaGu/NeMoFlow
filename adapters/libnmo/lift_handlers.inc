@@ -4,10 +4,10 @@
 static bool handler_integer(const events_t *e, nmf_arena_t *a, nmo_object_id_t at,
                             update_sample_t *result, nmo_object_id_t *after)
 {
-    update_sample_t stack[NMF_LIFT_FLOW_NODES];
+    update_sample_t stack[NMF_FLOW_NODES];
     size_t count = 0;
     bool math = false;
-    for (size_t i = 0; i < NMF_LIFT_FLOW_NODES; ++i) {
+    for (size_t i = 0; i < NMF_FLOW_NODES; ++i) {
         update_sample_t sample = {0};
         const nmo_object_t *n = node_at(e, at);
         if (!integer_sample(e, a, at, stack, &count, &sample, &at))
@@ -149,7 +149,7 @@ static bool handler_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
         return true;
     }
     bool_value_t value = {0};
-    unsigned budget = 4 * NMF_LIFT_FLOW_NODES;
+    unsigned budget = 4 * NMF_FLOW_NODES;
     saved_switch_t branch;
     if (recover_bool(e, a, port, 0, 0, &budget, &value) &&
         read_switch(e, value.next, "$flow.test.", &branch) && tests_cell(&branch, value.cell) &&
