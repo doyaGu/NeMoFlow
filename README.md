@@ -231,14 +231,15 @@ The compiler validates the whole edit before publishing the file.
 "$cli" decompile "$scratch/merge.nms" --view -o "$scratch/merge.view.txt"
 ```
 
-`decompile --view` writes a document's behavior graphs as text to read. It
-is not NMF source and does not compile, it writes one file with no companion,
-and it takes none of the source forms' options. Each script and graph lists
-its inputs and outputs, then follows each input along its links. A node with
-one link out goes on at the same depth; the branches of the others go below
-their outputs. `after N frames:` marks a delayed link, `emit` a link to an
-output of the graph and `goto` a node written earlier. Nodes that no input
-reaches come next, then the graphs a graph holds.
+`decompile --view` writes a document's behavior graphs as text to read. It is
+not NMF source and does not compile, it writes one file with no companion, and
+it takes none of the source forms' options. Each script and graph lists its
+inputs and outputs, then follows each input along its links. A node with one
+output goes on at the same depth; the branches of the others go below their
+outputs. The links of one output all start at once, so several of them go under
+`together:`. `after N frames:` marks a delayed link, `emit` a link to an output
+of the graph and `goto` a node written earlier. Nodes that no input reaches
+come next, then the graphs a graph holds.
 
 Common building blocks read as the statement they act as:
 

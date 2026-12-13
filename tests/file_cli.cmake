@@ -67,7 +67,8 @@ if(NOT cli_output STREQUAL view_text)
     message(FATAL_ERROR "decompile --view printed other text than it wrote")
 endif()
 # Values read as a reader writes them: enums by the names the types library
-# gives (a comparison by its operator), keys by name, strings escaped.
+# gives (a comparison by its operator), keys by name, strings escaped. The
+# two links of one output start together.
 file(WRITE "${SCRATCH}/values.nmf" [=[
 import Logics as L;
 import Controllers as C;
@@ -94,8 +95,8 @@ run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
 run_cli(decompile "${SCRATCH}/values.nms" --view)
 foreach(expected
         "\n    wait: Key Waiter\\(Key: key \"Esc\"\\)\n"
-        "\n    if 0 != 0:\n      scan: "
-        "      scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
+        "\n    if 0 != 0:\n      together:\n        scan: "
+        "        scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
     if(NOT cli_output MATCHES "${expected}")
         message(FATAL_ERROR "The values view lacks ${expected}:\n${cli_output}")
     endif()

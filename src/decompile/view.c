@@ -140,9 +140,15 @@ static size_t count_leaving(const printer_t *p, size_t graph, size_t from, uint3
 static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, unsigned depth, int32_t carried);
 
 /* What output `output` of `from` activates (any output when UINT32_MAX),
- * each at `depth`. */
+ * each at `depth`; under `together:` when its links are several, since
+ * they all start at once. */
 static void branch(printer_t *p, size_t graph, size_t from, uint32_t output, unsigned depth, int32_t carried)
 {
+    if (count_leaving(p, graph, from, output) > 1) {
+        indent(p, depth);
+        nmf_append(p->out, "together:\n", 10);
+        ++depth;
+    }
     for (size_t k = p->starts[from]; k < p->starts[from + 1]; ++k) {
         const nmf_view_link_t *l = &p->view->links[p->leaving[k]];
         if (l->graph == graph && (output == UINT32_MAX || l->output == output))
@@ -150,29 +156,21 @@ static void branch(printer_t *p, size_t graph, size_t from, uint32_t output, uns
     }
 }
 
-/* What a node written at `depth` activates. A node with one link out goes
- * on at the same depth; branches go below, under their outputs. */
+/* What a node written at `depth` activates. A node with one output goes on
+ * at the same depth; the outputs of the others go below, under their names. */
 static void follow(printer_t *p, size_t graph, size_t index, unsigned depth)
 {
     const nmf_view_node_t *n = &p->view->nodes[index];
-    size_t total = count_leaving(p, graph, index, UINT32_MAX);
-    if (!total)
-        return;
-    if (total == 1 && n->output_count <= 1) {
+    if (n->output_count <= 1) {
         branch(p, graph, index, UINT32_MAX, depth, 0);
         return;
     }
-    for (uint32_t o = 0; o < n->output_count || (!n->output_count && o == 0); ++o) {
-        uint32_t output = n->output_count ? o : UINT32_MAX;
-        if (!count_leaving(p, graph, index, output))
+    for (uint32_t o = 0; o < n->output_count; ++o) {
+        if (!count_leaving(p, graph, index, o))
             continue;
-        unsigned at = depth + 1;
-        if (n->output_count > 1) {
-            indent(p, depth + 1);
-            nmf_printf(p->out, "%s:\n", port(n->outputs, n->output_count, o));
-            ++at;
-        }
-        branch(p, graph, index, output, at, 0);
+        indent(p, depth + 1);
+        nmf_printf(p->out, "%s:\n", port(n->outputs, n->output_count, o));
+        branch(p, graph, index, o, depth + 2, 0);
     }
 }
 
@@ -239,7 +237,7 @@ static void loop_statement(printer_t *p, size_t graph, size_t index, uint32_t in
             ++after;
             only = o;
         }
-    if (after == 1 && count_leaving(p, graph, index, only) == 1) {
+    if (after == 1) {
         branch(p, graph, index, only, depth, 0);
         return;
     }
@@ -379,11 +377,7 @@ static void graph_body(printer_t *p, size_t graph, unsigned depth)
             continue;
         indent(p, depth + 1);
         nmf_printf(p->out, "on %s:\n", port(g->inputs, g->input_count, in));
-        for (size_t k = p->starts[graph]; k < p->starts[graph + 1]; ++k) {
-            const nmf_view_link_t *l = &v->links[p->leaving[k]];
-            if (l->graph == graph && l->output == in)
-                activate(p, graph, l, depth + 2, 0);
-        }
+        branch(p, graph, graph, in, depth + 2, 0);
     }
     /* What no input of the graph reaches: started some other way. */
     bool header = false;
