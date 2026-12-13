@@ -1,5 +1,5 @@
 #include "internal.h"
-#include "../../src/model/set.h"
+#include "src/model/set.h"
 #include "behavior/nmo_script_model.h"
 #include "object/nmo_class_ids.h"
 #include <math.h>

@@ -2,10 +2,9 @@
  * selectors to the original repository before changing any field values. */
 #include "internal.h"
 #include "scene_overlay.h"
-#include "../../src/language/literal.h"
-#include "../../src/language/objects.h"
-#include "../../src/language/selector.h"
-#include "../../src/verification/snapshot.h"
+#include "src/language/literal.h"
+#include "src/language/objects.h"
+#include "src/verification/snapshot.h"
 #include "document/nmo_document_load.h"
 #include "object/nmo_object_enum_defs.h"
 #include <stdlib.h>

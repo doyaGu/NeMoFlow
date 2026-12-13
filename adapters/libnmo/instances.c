@@ -1,9 +1,9 @@
 /* Inline instances of blocks with identity in a document (instances.h). */
 #include "instances.h"
 #include "structure.h"
-#include "../../src/build/script.h"
-#include "../../src/language/block.h"
-#include "../../src/language/literal.h"
+#include "src/build/script.h"
+#include "src/language/block.h"
+#include "src/language/literal.h"
 #include "edit/nmo_script_edit.h"
 #include "format/nmo_chunk_context.h"
 #include "format/nmo_id_remap.h"

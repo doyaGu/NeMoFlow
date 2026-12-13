@@ -7,6 +7,7 @@
 #include "lower.h"
 #include "ports.h"
 #include "../model/set.h"
+#include "../model/parameter_types.h"
 
 #include <stdlib.h>
 #include <string.h>

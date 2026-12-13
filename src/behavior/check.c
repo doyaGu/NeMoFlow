@@ -4,11 +4,11 @@
 #include "model.h"
 #include "../language/expression.h"
 #include "../language/operation.h"
-#include "../model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../model/common.h"
+#include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
-#include "../model/call_blocks.h"
-#include "../model/entity_blocks.h"
 
 #include <limits.h>
 #include <stdarg.h>

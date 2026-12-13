@@ -1,5 +1,5 @@
 #include "layout_view.h"
-#include "../../src/build/structure.h"
+#include "src/build/structure.h"
 
 #include <float.h>
 #include <stdlib.h>

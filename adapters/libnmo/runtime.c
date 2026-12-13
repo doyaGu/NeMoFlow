@@ -1,12 +1,8 @@
 /* libnmo engine execution bridge for nmf::runtime (nmf::libnmo_engine). */
 #include "nmf/libnmo_engine.h"
-#include "../../src/behavior/clock.h"
-#include "../../src/model/sdk.h"
-#include "../../src/synthesis/array.h"
-#include "../../src/model/call_blocks.h"
-#include "../../src/model/entity_blocks.h"
-#include "../../src/synthesis/inbox.h"
-#include "../../src/synthesis/wall.h"
+#include "src/behavior/clock.h"
+#include "nmf/block_ids.h"
+#include "src/model/common.h"
 
 #include "engine/sdk/nmo_engine_block.h"
 #include "object/nmo_object_enum_defs.h"

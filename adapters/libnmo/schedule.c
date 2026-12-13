@@ -2,10 +2,11 @@
  * The scope and entry contract is in nmf/schedule.h. Unsupported semantics
  * produce unknown rather than a weaker preservation certificate. */
 #include "structure.h"
-#include "../../src/regions/control.h"
-#include "../../src/regions/fingerprint.h"
-#include "../../src/model/sdk.h"
-#include "../../src/model/parameter_types.h"
+#include "src/regions/control.h"
+#include "src/regions/fingerprint.h"
+#include "nmf/block_ids.h"
+#include "src/model/common.h"
+#include "src/model/parameter_types.h"
 #include "nmf/native.h"
 #include "behavior/nmo_behavior_query.h"
 #include "document/nmo_document_edit.h"

@@ -2,9 +2,9 @@
  * Remove only changed ownership closures and their root list/layout entries.
  * All other native fields, identities, relative order and layout bytes compare. */
 #include "structure.h"
-#include "../../src/regions/exterior.h"
-#include "../../src/regions/origin.h"
-#include "../../src/verification/snapshot.h"
+#include "src/regions/exterior.h"
+#include "src/regions/origin.h"
+#include "src/verification/snapshot.h"
 #include "core/nmo_arena.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_statesave_ids.h"

@@ -1,7 +1,10 @@
 /* The build layer against a host that exists only here.
  *
  *   build_test prototypes|values */
-#include "../src/model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../src/model/common.h"
+#include "../src/model/parameter_types.h"
+#include "../src/model/behavior_flags.h"
 #include "../src/build/contract_operation.h"
 #include "../src/build/values.h"
 #include "../src/language/frontend.h"

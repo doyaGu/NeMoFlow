@@ -1,7 +1,9 @@
 /* The ports of a prototype written as declarations. */
 #include "ports.h"
 
-#include "../model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../model/parameter_types.h"
+#include "../model/behavior_flags.h"
 #include "values.h"
 #include "../model/common.h"
 

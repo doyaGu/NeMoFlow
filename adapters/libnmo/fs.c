@@ -1,8 +1,8 @@
 /* libnmo implementation of nmf_fs_t backed by nmo_artifact_fs, nmo_io_file,
  * and nmo_txn. All portable file-layer logic lives in nmf::files. */
 #include "fs.h"
-#include "../../src/files/artifact.h"
-#include "../../src/files/raw_source.h"
+#include "src/files/artifact.h"
+#include "src/files/raw_source.h"
 #include "io/nmo_artifact_fs.h"
 #include "io/nmo_io_file.h"
 #include "io/nmo_txn.h"

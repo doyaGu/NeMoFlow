@@ -1,5 +1,6 @@
 #include "control.h"
-#include "../model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../model/common.h"
 #include "../model/set.h"
 
 #include <stdlib.h>

@@ -4,7 +4,7 @@
 #ifndef NMF_TEST_FAKE_HOST_H
 #define NMF_TEST_FAKE_HOST_H
 
-#include "../src/model/sdk.h"
+#include "nmf/block_ids.h"
 #include "../src/model/arena.h"
 #include "../src/model/common.h"
 #include "../src/model/original_values.h"

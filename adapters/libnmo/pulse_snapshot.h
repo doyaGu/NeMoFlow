@@ -2,8 +2,8 @@
 #define NMF_LIBNMO_PULSE_SNAPSHOT_H
 
 #include "instances.h"
-#include "../../src/decompile/pulse.h"
-#include "../../src/model/set.h"
+#include "src/decompile/pulse.h"
+#include "src/model/set.h"
 #include "object/builtin/nmo_parameter_schemas.h"
 
 nmo_status_t nmf_libnmo_slot_buffer(nmf_arena_t *, const nmo_parameter_state_t *, nmf_data_slot_snapshot_t *);

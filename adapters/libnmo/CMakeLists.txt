@@ -47,7 +47,9 @@ add_library(nmf_libnmo STATIC
 )
 add_library(nmf::libnmo ALIAS nmf_libnmo)
 target_link_libraries(nmf_libnmo PUBLIC nmf::files nmf::build nmf::runtime nmo::edit PRIVATE ZLIB::ZLIB)
-target_include_directories(nmf_libnmo PRIVATE "${NMF_YYJSON_DIR}/src")
+# The adapter reaches the libraries' internal headers as "src/<area>/<file>.h"
+# (tests/verify_adapter_includes.cmake lists the areas it may use).
+target_include_directories(nmf_libnmo PRIVATE "${NMF_SOURCE_ROOT}" "${NMF_YYJSON_DIR}/src")
 target_compile_features(nmf_libnmo PRIVATE c_std_17)
 if(UNIX)
     target_compile_definitions(nmf_libnmo PRIVATE _POSIX_C_SOURCE=200809L)
@@ -58,6 +60,7 @@ if(TARGET nmo::engine)
     add_library(nmf_libnmo_engine STATIC runtime.c)
     add_library(nmf::libnmo_engine ALIAS nmf_libnmo_engine)
     target_link_libraries(nmf_libnmo_engine PUBLIC nmf::libnmo nmf::runtime nmo::engine)
+    target_include_directories(nmf_libnmo_engine PRIVATE "${NMF_SOURCE_ROOT}")
     target_compile_features(nmf_libnmo_engine PRIVATE c_std_17)
     set_target_properties(nmf_libnmo_engine PROPERTIES POSITION_INDEPENDENT_CODE ON
                                                        EXPORT_NAME libnmo_engine)

@@ -10,11 +10,12 @@
 #include "../language/expression.h"
 #include "../behavior/model.h"
 #include "../model/common.h"
-#include "../model/entity_blocks.h"
+#include "nmf/block_ids.h"
 #include "../synthesis/native.h"
-#include "../synthesis/inbox.h"
 #include "../../include/nmf/block.h"
 #include "../../include/nmf/native.h"
+#include "../model/behavior_flags.h"
+#include "../model/parameter_types.h"
 
 #include <stdlib.h>
 #include <string.h>

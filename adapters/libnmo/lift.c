@@ -1,8 +1,8 @@
 #include "lift.h"
 
-#include "../../src/build/wire_operators.h"
-#include "../../src/model/parameter_types.h"
-#include "../../src/model/set.h"
+#include "src/build/wire_operators.h"
+#include "src/model/parameter_types.h"
+#include "src/model/set.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"

@@ -4,6 +4,7 @@
 
 #include "../model/common.h"
 #include "../model/original_values.h"
+#include "../model/parameter_types.h"
 
 #include <stdlib.h>
 

@@ -7,6 +7,7 @@
 #include "../language/selector.h"
 #include "../model/number.h"
 #include "../model/original_values.h"
+#include "../model/parameter_types.h"
 
 #include <errno.h>
 #include <limits.h>

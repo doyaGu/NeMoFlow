@@ -125,6 +125,10 @@ add_test(NAME nmf_core_dependency_audit
         "-DYYJSON_ROOT=${NMF_YYJSON_DIR}/src"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_dependencies.cmake"
 )
+add_test(NAME nmf_adapter_include_audit
+    COMMAND "${CMAKE_COMMAND}" "-DCORE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/.."
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/verify_adapter_includes.cmake"
+)
 
 add_test(NAME nmf_cli_thin_audit
     COMMAND "${CMAKE_COMMAND}"
@@ -252,12 +256,14 @@ add_test(NAME nmf_regions_bridge_apply COMMAND test_nmf_region_bridge_apply)
 
 if(TARGET nmf_libnmo)
     add_executable(test_nmf_data_cycles data_cycles_test.c)
+    target_include_directories(test_nmf_data_cycles PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_data_cycles PRIVATE nmf::libnmo)
     target_include_directories(test_nmf_data_cycles PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_data_cycles PRIVATE c_std_17)
     add_test(NAME nmf_file_data_cycles COMMAND test_nmf_data_cycles "${libnmo_DATA_DIR}")
 
     add_executable(test_nmf_save_layout save_layout_test.c)
+    target_include_directories(test_nmf_save_layout PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_save_layout PRIVATE nmf::libnmo)
     target_include_directories(test_nmf_save_layout PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_save_layout PRIVATE c_std_17)
@@ -283,6 +289,7 @@ if(TARGET nmf_libnmo)
         WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/managed-messages")
 
     add_executable(test_nmf_instance_oracle instance_oracle_test.c)
+    target_include_directories(test_nmf_instance_oracle PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_instance_oracle PRIVATE nmf::libnmo)
     target_include_directories(test_nmf_instance_oracle PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_instance_oracle PRIVATE c_std_17)
@@ -298,6 +305,7 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
     include(libnmo_corpus.cmake)
     include(libnmo_structure.cmake)
     add_executable(test_nmf_engine engine_test.c libnmo_scenario.c engine_harness.c)
+    target_include_directories(test_nmf_engine PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_engine PRIVATE nmf::libnmo_engine nmo::bb_virtools)
     target_include_directories(test_nmf_engine PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_engine PRIVATE c_std_17)

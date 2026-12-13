@@ -1,5 +1,5 @@
 #include "fs.h"
-#include "../../src/artifacts/publication.h"
+#include "src/artifacts/publication.h"
 #include "region_ledger.h"
 #include <string.h>
 

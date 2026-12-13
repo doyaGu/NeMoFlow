@@ -2,8 +2,8 @@
  * type registries, objects are those of a document's repository, and every
  * callback of the builder is one step of a script edit transaction. */
 #include "storage.h"
-#include "../../src/model/original_values.h"
-#include "../../src/build/wire_operators.h"
+#include "src/model/original_values.h"
+#include "src/build/wire_operators.h"
 #include "document/nmo_document_file_state.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_data.h"

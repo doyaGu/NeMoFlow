@@ -3,6 +3,7 @@
 #include "structure.h"
 #include "../model/parameter_types.h"
 #include "../synthesis/graph.h"
+#include "../model/behavior_flags.h"
 
 #include <math.h>
 #include <stdlib.h>

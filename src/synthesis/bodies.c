@@ -5,7 +5,7 @@
  * so a routine is built in ascending order and every pattern finds what it
  * leads to already there. */
 #include "graph.h"
-#include "../model/call_blocks.h"
+#include "nmf/block_ids.h"
 
 #include <float.h>
 #include <string.h>

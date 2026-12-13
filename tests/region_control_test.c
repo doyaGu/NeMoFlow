@@ -1,5 +1,6 @@
 #include "../src/regions/control.h"
-#include "../src/model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../src/model/common.h"
 
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,7 @@
 #ifndef NMF_LIBNMO_LAYOUT_VIEW_H
 #define NMF_LIBNMO_LAYOUT_VIEW_H
 
-#include "../../src/regions/layout.h"
+#include "src/regions/layout.h"
 #include "format/nmo_interface_chunk.h"
 
 typedef struct nmf_layout_scope {

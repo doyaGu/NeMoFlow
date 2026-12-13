@@ -2,8 +2,7 @@
  * preimage. Identity allocation is independent of current active membership. */
 #include "structure.h"
 #include "file_stage.h"
-#include "../../src/regions/ledger.h"
-#include "../../src/verification/managed.h"
+#include "src/verification/managed.h"
 #include "document/nmo_document_load.h"
 #include "document/nmo_document_edit.h"
 #include "document/nmo_save_options.h"

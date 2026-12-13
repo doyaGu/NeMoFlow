@@ -2,8 +2,8 @@
  * counts, compression sizes and checksum are always derived. */
 #include "internal.h"
 #include "structure.h"
-#include "../../src/language/literal.h"
-#include "../../src/language/objects.h"
+#include "src/language/literal.h"
+#include "src/language/objects.h"
 #include "document/nmo_document_load.h"
 #include "format/nmo_header.h"
 #include <stdlib.h>

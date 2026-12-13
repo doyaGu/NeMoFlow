@@ -1,7 +1,7 @@
 /* Saved parameter storage: parse pure constructors, bind immutable origin,
  * then use Tier 1 writes. Manager tables are read-only dependencies. */
 #include "storage.h"
-#include "../../src/build/values.h"
+#include "src/build/values.h"
 #include "object/nmo_context.h"
 #include "document/nmo_document_edit.h"
 #include "document/nmo_document_load.h"

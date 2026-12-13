@@ -1,7 +1,7 @@
 /* Thin libnmo replay dispatcher over portable Flow patches (nmf::files). */
 #include "fs.h"
 #include "region_ledger.h"
-#include "../../src/files/patch.h"
+#include "src/files/patch.h"
 
 nmo_status_t nmf_managed_replay(nmo_context_t *ctx, const char *path, const char *base,
                                 const char *output, const nmf_compile_options_t *options,

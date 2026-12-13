@@ -2,11 +2,7 @@
  * registry (nmo_behavior_registry_t) so nmf::build and document save/load
  * resolve them by GUID like any Virtools building block prototype. */
 #include "nmf/libnmo.h"
-#include "../../src/synthesis/array.h"
-#include "../../src/model/call_blocks.h"
-#include "../../src/model/entity_blocks.h"
-#include "../../src/synthesis/inbox.h"
-#include "../../src/synthesis/wall.h"
+#include "nmf/block_ids.h"
 
 #include "extension/nmo_behavior_registry.h"
 #include "object/nmo_class_ids.h"

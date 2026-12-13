@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../src/verification/snapshot.h"
+#include "src/verification/snapshot.h"
 
 struct nmf_libnmo_snapshot {
     nmf_snapshot_t *snapshot;

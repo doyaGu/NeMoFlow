@@ -3,8 +3,8 @@
  * display name, and no runtime ID is serialized as a file ID. */
 #include "internal.h"
 #include "structure.h"
-#include "../../src/language/objects.h"
-#include "../../src/model/number.h"
+#include "src/language/objects.h"
+#include "src/model/number.h"
 #include "object/nmo_object_edit.h"
 #include "object/builtin/nmo_parameter_schemas.h"
 #include "object/nmo_scene_edit.h"

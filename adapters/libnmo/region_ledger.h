@@ -1,8 +1,8 @@
 #ifndef NMF_REGION_LEDGER_H
 #define NMF_REGION_LEDGER_H
 #include "internal.h"
-#include "../../src/regions/ledger.h"
-#include "../../src/files/artifact.h"
+#include "src/regions/ledger.h"
+#include "src/files/artifact.h"
 struct nmf_file_patch;
 /* Append-only identity ledger. Deleted records reserve their role identities. */
 typedef struct nmf_region_item {

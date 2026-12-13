@@ -2,10 +2,10 @@
  * decompiler preserves as raw records. */
 #include "internal.h"
 
-#include "../../src/build/dependency_graph.h"
-#include "../../src/build/structure.h"
-#include "../../src/model/parameter_types.h"
-#include "../../src/model/set.h"
+#include "src/build/dependency_graph.h"
+#include "src/build/structure.h"
+#include "src/model/parameter_types.h"
+#include "src/model/set.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"

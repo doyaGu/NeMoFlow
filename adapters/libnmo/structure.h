@@ -2,8 +2,7 @@
 #define NMF_STRUCTURE_H
 #include "region_ledger.h"
 #include "extension/nmo_behavior_registry.h"
-#include "../../src/build/structure.h"
-#include "../../src/build/values.h"
+#include "src/build/structure.h"
 #include "object/nmo_object_enum_defs.h"
 enum { NMF_ROLE_STRIDE = 1024, NMF_STRUCT_TOTAL_LIMIT = 8192 };
 /* A role's storage mode is the number libnmo keeps for a saved parameter. */

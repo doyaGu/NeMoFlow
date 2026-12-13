@@ -238,7 +238,7 @@ install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/runtime.h
               include/nmf/workflow.h include/nmf/files.h include/nmf/library.h include/nmf/export.h
-              include/nmf/region.h include/nmf/schedule.h
+              include/nmf/region.h include/nmf/schedule.h include/nmf/block_ids.h
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(DIRECTORY library/ DESTINATION "${NMF_LIBRARY_INSTALL_DIR}" FILES_MATCHING PATTERN "*.nmf")
 install(FILES LICENSE README.md DESTINATION "${CMAKE_INSTALL_DOCDIR}")

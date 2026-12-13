@@ -1,5 +1,6 @@
 #include "fingerprint.h"
-#include "../model/sdk.h"
+#include "nmf/block_ids.h"
+#include "../model/common.h"
 
 #include <stdlib.h>
 #include <string.h>

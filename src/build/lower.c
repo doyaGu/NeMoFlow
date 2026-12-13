@@ -13,10 +13,7 @@
 #include "../model/parameter_types.h"
 #include "../../include/nmf/native.h"
 #include "../synthesis/native.h"
-#include "../model/call_blocks.h"
-#include "../model/entity_blocks.h"
-#include "../synthesis/inbox.h"
-#include "../synthesis/wall.h"
+#include "nmf/block_ids.h"
 
 #include <stdarg.h>
 #include <stdlib.h>

@@ -1,5 +1,5 @@
 #include "lift_flow.h"
-#include "../../src/language/ast.h"
+#include "src/language/ast.h"
 
 #include <stdint.h>
 #include <string.h>

@@ -1,12 +1,12 @@
 #include "scene_overlay.h"
-#include "../../src/language/objects.h"
+#include "src/language/objects.h"
 #include "object/builtin/nmo_camera_schemas.h"
 #include "object/builtin/nmo_light_schemas.h"
 #include "object/builtin/nmo_material_schemas.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../src/language/selector.h"
+#include "src/language/selector.h"
 #include "format/nmo_chunk_api.h"
 #include "object/builtin/nmo_scene_schemas.h"
 #include "object/nmo_class_ids.h"

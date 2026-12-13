@@ -1,7 +1,7 @@
 #ifndef NMF_LIBNMO_OBJECT_SNAPSHOT_H
 #define NMF_LIBNMO_OBJECT_SNAPSHOT_H
 
-#include "../../src/model/arena.h"
+#include "src/model/arena.h"
 #include "format/nmo_chunk.h"
 #include "object/nmo_object_repository.h"
 

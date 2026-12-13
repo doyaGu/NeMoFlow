@@ -2,8 +2,8 @@
 #define NMF_LIBNMO_ANCHOR_SNAPSHOT_H
 
 #include "internal.h"
-#include "../../src/model/arena.h"
-#include "../../src/regions/anchors.h"
+#include "src/model/arena.h"
+#include "src/regions/anchors.h"
 
 typedef enum nmf_anchor_lane {
     NMF_ANCHOR_CHILDREN,

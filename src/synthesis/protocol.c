@@ -10,7 +10,7 @@
  * unions, messages, frames and edges, then run the timer phase. At its end
  * the batch releases the input latches and keeps the pump as needed. */
 #include "graph.h"
-#include "inbox.h"
+#include "nmf/block_ids.h"
 
 #include <stdlib.h>
 #include <string.h>

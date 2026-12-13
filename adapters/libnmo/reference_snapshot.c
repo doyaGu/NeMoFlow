@@ -1,5 +1,5 @@
 #include "internal.h"
-#include "../../src/regions/link_references.h"
+#include "src/regions/link_references.h"
 #include "core/nmo_arena.h"
 #include "document/nmo_document_file_state.h"
 #include "format/nmo_chunk_api.h"

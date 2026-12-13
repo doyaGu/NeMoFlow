@@ -6,15 +6,14 @@
 #include "format/nmo_id_remap.h"
 #include "object/nmo_object_repository.h"
 #include "document/nmo_document.h"
-#include "../../src/model/json.h"
 #include "edit/nmo_behavior_execute.h"
 #include "document/nmo_save_options.h"
 #include "format/nmo_interface_chunk.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include <stdint.h>
-#include "../../src/language/frontend.h"
+#include "src/language/frontend.h"
 #include "nmf/workflow.h"
-#include "../../src/regions/plan.h"
+#include "src/regions/plan.h"
 /* Translate the return status and consume the optional diagnostic. */
 nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);

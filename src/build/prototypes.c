@@ -4,6 +4,7 @@
 #include "library.h"
 
 #include "nmf/behavior.h"
+#include "../model/parameter_types.h"
 
 #include <stddef.h>
 #include <string.h>
