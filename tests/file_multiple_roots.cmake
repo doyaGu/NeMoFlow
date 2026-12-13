@@ -762,6 +762,17 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
                 message(FATAL_ERROR "Expected ${name} to retain its raw Parameter Selector interface")
             endif()
         endforeach()
+        # The view writes a selector as the choice for the input it is
+        # entered on: In 1 sets what pIn 1 reads.
+        execute_process(COMMAND "${CLI}" decompile "${base}" --view
+            RESULT_VARIABLE result OUTPUT_VARIABLE view ERROR_VARIABLE error)
+        foreach(expected
+                "\n  on ChooseText:\n    TextSink = \"second\"\n    emit TextReady\n"
+                "\n  on ChooseArray:\n    ArraySink = none\n    emit ArrayReady\n")
+            if(NOT result EQUAL 0 OR NOT view MATCHES "${expected}")
+                message(FATAL_ERROR "The selector view lacks ${expected}: ${result}\n${view}${error}")
+            endif()
+        endforeach()
     elseif(mode STREQUAL sequencer)
         expect_count("@\\[file_id: [0-9]+\\] node Sequence: Logics.Sequencer" 1)
         expect_count("link Restart -> Sequence.in\\[0\\]" 1)

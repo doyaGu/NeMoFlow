@@ -165,6 +165,25 @@ if(at EQUAL -1 OR cli_output MATCHES "skip|Nop")
     message(FATAL_ERROR "The forms view does not read as statements:\n${cli_output}")
 endif()
 
+# A Switch On Parameter reads as a switch on what Test reads, a case for
+# each output labeled by its pin, and default for None.
+file(WRITE "${SCRATCH}/switch.nmf" [=[
+import Logics as L;
+script Pick on none {
+    in Start; out One; out Other;
+    node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
+    link Start -> choose.in[0];
+    link choose.out[1] -> One;
+    link choose.out[0] -> Other;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/switch.nmf" -o "${SCRATCH}/switch.nms")
+run_cli(decompile "${SCRATCH}/switch.nms" --view)
+string(FIND "${cli_output}" "  on Start:\n    switch 3:\n      case 2:\n        emit One\n      default:\n        emit Other\n" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "The switch view does not read as a switch:\n${cli_output}")
+endif()
+
 # A named encoding reads text that is not UTF-8; one the system cannot
 # convert is refused, and the option belongs to the view alone.
 run_cli(decompile "${graph}" --view --encoding GBK)
