@@ -75,7 +75,7 @@ typedef struct nmf_case {
 
 typedef enum nmf_action_kind {
     NMF_ACTION_LET,    /* capture a value into a local */
-    NMF_ACTION_ASSIGN, /* store into a register */
+    NMF_ACTION_ASSIGN, /* store into a register or publish a data output */
     NMF_ACTION_IF,
     NMF_ACTION_UPDATE, /* sample every right-hand side, then store */
     NMF_ACTION_CASE,
@@ -100,10 +100,10 @@ struct nmf_action {
             unsigned slot; /* First local slot of the capture. */
         } let;
         struct {
-            unsigned reg;
+            unsigned index;
             nmf_value_t *value;
-            /* Written as reg <op>= e; `value` is then (reg <op> e), with the
-             * register read after e. */
+            bool output; /* Indexes parameters instead of registers. */
+            /* Written as x <op>= e; `value` is then (x <op> e). */
             bool compound;
         } assign;
         struct {
@@ -141,6 +141,11 @@ struct nmf_action {
             unsigned instance;
             nmf_value_t *vector; /* For a transform; NULL for Nop. */
             unsigned entity;
+            struct {
+                nmf_value_t *value;
+                unsigned parameter; /* Check Int pin: actual (0) or expected (1). */
+            } arguments[2];          /* In source order. */
+            size_t argument_count;
         } call;
         unsigned output; /* EMIT */
         struct {
@@ -154,13 +159,14 @@ struct nmf_action {
     } as;
 };
 
-/* A pulse the behavior's accesses receive or send: a pulse port of its own
- * graph, or (§3.16, U2) a pulse port of a node beside it in that graph. */
+/* A pulse the behavior's accesses receive or send: a port of its own graph,
+ * a port of a sibling, or an internal pulse within the graph. */
 typedef struct nmf_pulse {
     nmf_text_t name; /* The port's name; for a sibling's port, as written: "n.out[0]". */
     nmf_span_t span;
-    nmf_text_t node; /* The sibling; empty for a port of the graph. */
+    nmf_text_t node; /* The sibling or relay; empty for a port of the graph. */
     unsigned slot;   /* Which of the sibling's ports. */
+    bool internal;
 } nmf_pulse_t;
 
 typedef struct nmf_register {
@@ -168,16 +174,16 @@ typedef struct nmf_register {
     nmf_span_t span;
     nmf_type_t type;
     int32_t initial[3];
+    bool feeds_peer; /* A structural link reads this register at a sibling pin. */
 } nmf_register_t;
 
-/* A slot of the behavior's graph that its handlers read and never write
- * (§3.10.5): an input parameter, a local or a setting of type int, bool or
- * time. The graph's other data slots are kept as they are written. */
+/* A typed data slot of the behavior's graph. Outputs are writable by the
+ * behavior, as distinct from its input parameters, locals and settings. */
 typedef struct nmf_parameter {
     nmf_text_t name;
     nmf_span_t span;
     nmf_type_t type;
-    nmf_port_kind_t lane; /* NMF_PORT_IN, NMF_PORT_LOCAL or NMF_PORT_SETTING */
+    nmf_port_kind_t lane;
     int32_t initial;
     const char *literal; /* Its default as a NeMoFlow literal; NULL for none. */
 } nmf_parameter_t;
@@ -190,7 +196,8 @@ typedef struct nmf_column {
 typedef enum nmf_instance_kind {
     NMF_INSTANCE_NOP,
     NMF_INSTANCE_TRANSLATE,
-    NMF_INSTANCE_SET_POSITION
+    NMF_INSTANCE_SET_POSITION,
+    NMF_INSTANCE_CHECK_INT,
 } nmf_instance_kind_t;
 
 typedef struct nmf_instance {
@@ -243,6 +250,7 @@ typedef struct nmf_reaction {
     nmf_text_t message;  /* MESSAGE */
     nmf_text_t target;   /* MESSAGE: an object's exact name, or empty for the owner */
     int entity;           /* MESSAGE: a declared entity, or -1 */
+    size_t subscription;  /* MESSAGE: index in dispatch.subscriptions. */
     nmf_actions_t body;
 } nmf_reaction_t;
 
@@ -260,7 +268,7 @@ typedef struct nmf_state {
 typedef struct nmf_event_dispatch {
     size_t reaction;
     unsigned input; /* The latched input for a single-pulse reaction. */
-    bool rearm;     /* First message handler of the scope in an ordered plan. */
+    bool rearm;     /* First handler of this subscription in an ordered plan. */
 } nmf_event_dispatch_t;
 
 typedef struct nmf_dispatch_node nmf_dispatch_node_t;
@@ -273,6 +281,9 @@ typedef struct nmf_dispatch_plan {
     const nmf_event_dispatch_t *events; /* In dispatch order, not sampling order. */
     const size_t *timers;              /* Timer slot indices in callback order. */
     size_t event_count, message_first, message_count;
+    const size_t *subscriptions; /* First reaction for each scope, message and receiver. */
+    size_t subscription_count;
+    bool needs_inbox; /* Concurrent, distinct deliveries without an explicit event order. */
     bool explicit_order, ordered_events;
     const nmf_dispatch_node_t *nodes;
     const nmf_dispatch_edge_t *edges;
@@ -313,9 +324,20 @@ struct nmf_behavior {
         bool effects;  /* array access, calls and Result handling */
         bool timers;   /* anything driven by frames or time */
         bool timer_rearm; /* A timer phase can register another generation. */
-        bool frame_handler, time, subscriptions, edges, any, wall, entities;
+        bool frame_handler, time, subscriptions, edges, any, wall, entities, data_outputs;
     } uses;
 };
+
+/* Pending writes index registers first, followed by data outputs in their
+ * parameter slots. Input parameters, locals and settings have no pending writes. */
+static inline size_t nmf_update_slot_count(const nmf_behavior_t *b)
+{
+    return b->register_count + (b->uses.data_outputs ? b->parameter_count : 0);
+}
+static inline size_t nmf_update_slot(const nmf_behavior_t *b, const nmf_action_t *assignment)
+{
+    return assignment->as.assign.index + (assignment->as.assign.output ? b->register_count : 0);
+}
 
 /* Whether a graph's items make it a behavior: it declares a register, a
  * handler, a lifecycle or a state machine. The other declarations of such a
@@ -361,6 +383,15 @@ void nmf_dispatch_related(const nmf_dispatch_plan_t *, size_t id, size_t *marks,
 
 /* Interval analysis; see bounds.c. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *);
+/* The widened extrema of arithmetic on two int32 intervals. False if a
+ * divisor can be zero or the operator has no widened bounds here. */
+bool nmf_integer_bounds(nmf_operator_t, nmf_interval_t, nmf_interval_t,
+                        int64_t *low, int64_t *high);
+typedef enum nmf_remainder_status {
+    NMF_REMAINDER_SAFE, NMF_REMAINDER_ZERO, NMF_REMAINDER_OVERFLOW
+} nmf_remainder_status_t;
+/* Prove a truncating quotient and its corresponding int32 remainder. */
+nmf_remainder_status_t nmf_remainder_bounds(nmf_interval_t, nmf_interval_t, nmf_interval_t *);
 /* Prove a loop's trip count and the range of its index. NULL on success,
  * otherwise the reason it cannot be proven. */
 const char *nmf_loop_bounds(const nmf_value_t *start, const nmf_value_t *end,

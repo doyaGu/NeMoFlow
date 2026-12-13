@@ -22,7 +22,7 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
         memcpy(out, in->cells + v->index, nmf_type_width(v->type) * sizeof(*out));
         return true;
     case NMF_FORM_PARAMETER:
-        out[0] = nmf_world_parameter_word(in->world, v->index);
+        out[0] = nmf_runtime_parameter(in, v->index);
         return v->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     case NMF_FORM_POSITION:
         return nmf_runtime_position(in, v->index, out);
@@ -142,11 +142,13 @@ static bool arm(nmf_interpreter_t *in, const nmf_action_t *a)
 
 static bool call(nmf_interpreter_t *in, const nmf_action_t *a)
 {
-    int32_t vector[3] = {0};
-    if (in->b->instances[a->as.call.instance].kind != NMF_INSTANCE_NOP &&
-        !evaluate(in, a->as.call.vector, vector))
+    int32_t pins[2][3] = {{0}};
+    if (a->as.call.vector && !evaluate(in, a->as.call.vector, pins[0]))
         return false;
-    return nmf_runtime_call(in, a->as.call.instance, a->as.call.entity, vector);
+    for (size_t i = 0; i < a->as.call.argument_count; i++)
+        if (!evaluate(in, a->as.call.arguments[i].value, pins[a->as.call.arguments[i].parameter]))
+            return false;
+    return nmf_runtime_call(in, a->as.call.instance, a->as.call.entity, pins[0], pins[1]);
 }
 
 static bool loop(nmf_interpreter_t *in, const nmf_action_t *a)
@@ -193,12 +195,16 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
                 return false;
             if (update) {
                 size_t order = 0;
-                for (size_t r = 0; r < in->b->register_count; r++)
-                    if (in->update[r].order > order)
-                        order = in->update[r].order;
-                in->update[a->as.assign.reg] = (nmf_pending_update_t){words[0], order + 1};
+                size_t slots = nmf_update_slot_count(in->b);
+                for (size_t slot = 0; slot < slots; slot++)
+                    if (in->update[slot].order > order)
+                        order = in->update[slot].order;
+                size_t target = nmf_update_slot(in->b, a);
+                in->update[target] = (nmf_pending_update_t){words[0], order + 1};
+            } else if (a->as.assign.output) {
+                nmf_runtime_publish(in, a->as.assign.index, words[0]);
             } else
-                nmf_runtime_store(in, a->as.assign.reg, words);
+                nmf_runtime_store(in, a->as.assign.index, words);
             break;
         case NMF_ACTION_IF:
             if (!evaluate(in, a->as.branch.condition, words) ||
@@ -206,19 +212,26 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
                 return false;
             break;
         case NMF_ACTION_UPDATE: {
-            /* Every right-hand side sees the registers as they were. Stores
-             * follow in the order of each register's last assignment. */
-            memset(in->update, 0, in->b->register_count * sizeof(*in->update));
+            /* Sample the old values before writing any destination. Only
+             * its last assignment is committed, in order of execution. */
+            size_t slots = nmf_update_slot_count(in->b), registers = in->b->register_count;
+            memset(in->update, 0, slots * sizeof(*in->update));
             if (!run(in, a->as.update, true))
                 return false;
             size_t last = 0;
-            for (size_t r = 0; r < in->b->register_count; r++)
-                if (in->update[r].order > last)
-                    last = in->update[r].order;
+            for (size_t slot = 0; slot < slots; slot++)
+                if (in->update[slot].order > last)
+                    last = in->update[slot].order;
             for (size_t order = 1; order <= last; order++)
-                for (size_t r = 0; r < in->b->register_count; r++)
-                    if (in->update[r].order == order)
-                        nmf_runtime_store(in, (unsigned)r, &in->update[r].value);
+                for (size_t slot = 0; slot < slots; slot++) {
+                    const nmf_pending_update_t *write = &in->update[slot];
+                    if (write->order != order)
+                        continue;
+                    if (slot < registers)
+                        nmf_runtime_store(in, (unsigned)slot, &write->value);
+                    else
+                        nmf_runtime_publish(in, (unsigned)(slot - registers), write->value);
+                }
             break;
         }
         case NMF_ACTION_CASE: {

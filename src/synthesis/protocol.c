@@ -10,9 +10,9 @@
  * unions, messages, frames and edges, then run the timer phase. At its end
  * the batch releases the input latches and keeps the pump as needed. */
 #include "graph.h"
+#include "inbox.h"
 
 #include <stdlib.h>
-
 #include <string.h>
 
 /* ---- Small blocks ------------------------------------------------------ */
@@ -76,39 +76,79 @@ static void declare_scopes(nmf_native_t *n)
     }
 }
 
-/* The wait of a scope and the latch its message sets. Every message handler
- * of a scope waits for the same message at the same object. */
-static void declare_wait(nmf_native_t *n, const nmf_reaction_t *r, uint32_t target)
+/* The usual case uses stock Wait Message. When independent deliveries
+ * can race, a single host inbox freezes their arrival ranks together. */
+static void declare_wait(nmf_native_t *n, const nmf_reaction_t *r, uint32_t target,
+                         nmf_ast_items_t **inbox)
 {
     nmf_graph_t *g = &n->graph;
-    nmf_scope_storage_t *scope = &n->scopes[r->owner];
+    const nmf_behavior_t *b = n->b;
+    const bool ranked = b->dispatch.needs_inbox;
+    const unsigned slot = (unsigned)r->subscription;
+    nmf_wait_storage_t *wait = &n->waits[slot];
     const char *owner = scope_name(n, r->owner);
-    scope->subscription = r;
-    scope->message_pending = nmf_graph_local(
-        g, nmf_graph_qualified(g, "$flow.message.", owner, "pending"), NMF_TYPE_BOOL, 0);
-    scope->message_ready = nmf_graph_local(
-        g, nmf_graph_qualified(g, "$flow.message.", owner, "ready"), NMF_TYPE_BOOL, 0);
-    scope->wait = nmf_graph_qualified(g, "$flow.message.", owner, "wait");
-    nmf_ast_items_t *ports = nmf_graph_node(g, scope->wait, "Wait Message", "In", true);
-    if (target) {
-        const char *binding = nmf_graph_qualified(g, "$flow.message.", owner, "target");
-        nmf_node_field(g, &g->items, NMF_PORT_LOCAL, binding, "Behavioral Object")->as.port.value =
-            nmf_graph_object(g, target);
-        nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Behavioral Object");
-        nmf_graph_link(g, nmf_named(binding), nmf_pin(scope->wait, "target", 0));
+    for (unsigned i = 0; i < slot; ++i)
+        if (b->reactions[b->dispatch.subscriptions[i]].owner == r->owner) {
+            owner = nmf_graph_qualified(g, "$flow.subscription.", owner, r->name.data);
+            break;
+        }
+    nmf_type_t type = ranked ? NMF_TYPE_INT : NMF_TYPE_BOOL;
+    wait->pending = nmf_graph_local(
+        g, nmf_graph_qualified(g, "$flow.message.", owner, "pending"), type, 0);
+    wait->ready = nmf_graph_local(
+        g, nmf_graph_qualified(g, "$flow.message.", owner, "ready"), type, 0);
+    wait->node = ranked ? NMF_INBOX_NODE : nmf_graph_qualified(g, "$flow.message.", owner, "wait");
+    wait->arm = ranked ? 2 * slot : 0;
+    nmf_ast_items_t *ports = *inbox;
+    if (!ports) {
+        ports = nmf_graph_node(g, wait->node, ranked ? NMF_INBOX_NAME : "Wait Message", "In", true);
+        if (ranked)
+            *inbox = ports;
+    } else
+        nmf_node_pulse(g, ports, NMF_PORT_IN, nmf_graph_name(g, "arm", slot));
+    if (target || r->entity >= 0) {
+        const char *binding;
+        if (r->entity >= 0)
+            binding = n->entities[b->entities[r->entity].storage].object;
+        else {
+            binding = nmf_graph_qualified(g, "$flow.message.", owner, "target");
+            nmf_node_field(g, &g->items, NMF_PORT_LOCAL, binding, "Behavioral Object")->as.port.value =
+                nmf_graph_object(g, target);
+        }
+        if (!ranked)
+            nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Behavioral Object");
+        nmf_graph_link(g, nmf_named(binding), ranked ? nmf_pin(wait->node, "pin", 3 * slot + 1)
+                                                     : nmf_pin(wait->node, "target", 0));
     }
-    nmf_node_pulse(g, ports, NMF_PORT_IN, "Stop");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_pulse(g, ports, NMF_PORT_IN, ranked && slot ? nmf_graph_name(g, "stop", slot) : "Stop");
+    if (!ranked || !slot)
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    if (ranked && !slot) {
+        n->deliveries = nmf_graph_local(g, "$flow.message.count", NMF_TYPE_INT, 0);
+        nmf_node_field(g, ports, NMF_PORT_OUT, "Count", "int");
+        nmf_graph_link(g, nmf_pin(wait->node, "pout", 0), nmf_named(n->deliveries));
+    }
     nmf_text_t message = nmf_arena_text(g->arena, r->message.data, r->message.size);
     g->failed |= !message.data;
-    nmf_node_field(g, ports, NMF_PORT_IN, "Message", "Message")->as.port.value =
+    const char *name = ranked ? nmf_graph_name(g, "message", slot) : "Message";
+    nmf_node_field(g, ports, NMF_PORT_IN, name, "Message")->as.port.value =
         nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = message});
+    if (ranked) {
+        nmf_node_field(g, ports, NMF_PORT_IN, nmf_graph_name(g, "receiver", slot),
+                       r->entity >= 0 ? "3D Entity" : "Behavioral Object");
+        nmf_node_field(g, ports, NMF_PORT_IN, nmf_graph_name(g, "self", slot), "bool");
+        nmf_graph_link(g, nmf_named(target || r->entity >= 0 ? g->no : g->yes),
+                       nmf_pin(wait->node, "pin", 3 * slot + 2));
+        nmf_node_field(g, ports, NMF_PORT_OUT, nmf_graph_name(g, "rank", slot), "int");
+        nmf_graph_link(g, nmf_pin(wait->node, "pout", slot + 1), nmf_named(wait->pending));
+    }
 }
 
 static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
 {
     nmf_graph_t *g = &n->graph;
     const nmf_behavior_t *b = n->b;
+    nmf_ast_items_t *inbox = NULL;
     g->origin = b->source;
     for (size_t i = 0; i < b->reaction_count && !g->failed; i++) {
         const nmf_reaction_t *r = &b->reactions[i];
@@ -143,8 +183,9 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
                 g, nmf_graph_qualified(g, "$flow.frame.", owner, "last"), NMF_TYPE_INT, 0);
             scope->frame_ready = nmf_graph_local(
                 g, nmf_graph_qualified(g, "$flow.frame.", owner, "ready"), NMF_TYPE_BOOL, 0);
-        } else if (r->trigger == NMF_TRIGGER_MESSAGE && !scope->wait) {
-            declare_wait(n, r, targets[r->owner]);
+        } else if (r->trigger == NMF_TRIGGER_MESSAGE &&
+                   b->dispatch.subscriptions[r->subscription] == i) {
+            declare_wait(n, r, targets[r->subscription], &inbox);
         }
     }
     g->origin = NULL;
@@ -152,15 +193,28 @@ static void declare_reactions(nmf_native_t *n, const uint32_t *targets)
 
 /* ---- Registrations of a scope ------------------------------------------ */
 
-nmf_pin_t nmf_native_wait(nmf_native_t *n, unsigned owner, bool arm, nmf_pin_t next)
+static const nmf_reaction_t *subscription(const nmf_native_t *n, size_t slot)
 {
-    const char *wait = n->scopes[owner].wait;
-    if (!wait)
-        return next;
+    return &n->b->reactions[n->b->dispatch.subscriptions[slot]];
+}
+
+nmf_pin_t nmf_native_clear_message(nmf_native_t *n, size_t slot, nmf_pin_t next)
+{
+    const char *flag = n->waits[slot].pending;
+    return n->b->dispatch.needs_inbox
+        ? move(n, NMF_TYPE_INT, nmf_named(number(n, 0)), flag, "message_clear", (unsigned)slot, next)
+        : set(n, flag, false, "message_clear", 0, next);
+}
+
+nmf_pin_t nmf_native_wait(nmf_native_t *n, size_t slot, bool arm, nmf_pin_t next, nmf_pin_t fail)
+{
+    const nmf_wait_storage_t *wait = &n->waits[slot];
     /* The control inputs of Wait Message lead nowhere, so a Nop sends the
      * pulse both ways. The wait runs first and what follows runs after it. */
-    return nmf_block_fork(&n->graph, arm ? "message_arm" : "message_stop", 0, next,
-                           nmf_pin(wait, "in", arm ? 0 : 1));
+    nmf_pin_t entry = nmf_block_fork(&n->graph, arm ? "message_arm" : "message_stop", 0, next,
+                                    nmf_pin(wait->node, "in", wait->arm + (arm ? 0 : 1)));
+    int entity = subscription(n, slot)->entity;
+    return arm && entity >= 0 ? nmf_native_entity_guard(n, (unsigned)entity, entry, fail) : entry;
 }
 
 nmf_pin_t nmf_native_clear_join(nmf_native_t *n, unsigned reaction, nmf_pin_t next)
@@ -189,19 +243,24 @@ static nmf_pin_t retire(nmf_native_t *n, unsigned owner, nmf_pin_t next)
 /* Drop everything a scope registered except its timers. */
 static nmf_pin_t forget(nmf_native_t *n, unsigned owner, nmf_pin_t next)
 {
-    const nmf_scope_storage_t *scope = &n->scopes[owner];
     next = retire(n, owner, next);
-    if (scope->wait)
-        next = set(n, scope->message_pending, false, "message_clear", 0, next);
+    for (size_t i = n->b->dispatch.subscription_count; i-- > 0;)
+        if (subscription(n, i)->owner == owner)
+            next = nmf_native_clear_message(n, i, next);
     for (size_t i = n->b->reaction_count; i-- > 0;)
         if (n->b->reactions[i].trigger == NMF_TRIGGER_ALL && n->b->reactions[i].owner == owner)
             next = nmf_native_clear_join(n, (unsigned)i, next);
-    return nmf_native_wait(n, owner, false, next);
+    for (size_t i = n->b->dispatch.subscription_count; i-- > 0;)
+        if (subscription(n, i)->owner == owner)
+            next = nmf_native_wait(n, i, false, next, (nmf_pin_t){0});
+    return next;
 }
 
 /* Stopping and starting drop every registration of the behavior at once. */
 static nmf_pin_t close_activation(nmf_native_t *n, nmf_pin_t next)
 {
+    if (n->deliveries)
+        next = move(n, NMF_TYPE_INT, nmf_named(number(n, 0)), n->deliveries, "discard_batch", 0, next);
     next = nmf_native_disarm_all(n, -1, next);
     for (size_t i = n->b->state_count + 1; i-- > 0;)
         next = forget(n, (unsigned)i, next);
@@ -248,11 +307,11 @@ static nmf_pin_t admitted(nmf_native_t *n, unsigned owner, nmf_pin_t yes, nmf_pi
 
 /* A scope becomes current: its enter block runs, its edges take their first
  * samples and its subscriptions begin to wait. An error closes the behavior. */
-static nmf_pin_t arrive(nmf_native_t *n, unsigned owner, nmf_pin_t next)
+static nmf_pin_t arrive(nmf_native_t *n, unsigned owner, nmf_pin_t next, nmf_pin_t fail)
 {
     const nmf_scope_storage_t *scope = &n->scopes[owner];
     next = nmf_native_routine(n, n->steps->arrive[owner],
-                               (nmf_exits_t){.end = next, .failed = n->fsm.fail});
+                               (nmf_exits_t){.end = next, .failed = fail});
     /* Edges that were just sampled are not sampled again in this frame. */
     if (scope->edge_tick)
         next = move(n, NMF_TYPE_INT, frame_tick(n), scope->edge_tick, "edge_baseline_tick", owner,
@@ -292,7 +351,7 @@ static void connect_transitions(nmf_native_t *n, nmf_pin_t done)
     nmf_pin_t enter = n->fsm.fail;
     for (size_t i = b->state_count; i > 0; i--)
         enter = nmf_block_match(g, nmf_named(n->fsm.new_state), number(n, i),
-                                 arrive(n, (unsigned)i, resume), enter);
+                                 arrive(n, (unsigned)i, resume, n->fsm.fail), enter);
     nmf_pin_t exit = n->fsm.fail;
     for (size_t i = b->state_count; i > 0; i--) {
         nmf_pin_t selected = leave(n, (unsigned)i, false, enter);
@@ -362,22 +421,55 @@ static nmf_pin_t join_handler(nmf_native_t *n, size_t index, nmf_pin_t next)
     return branch(n, n->join_ready[index], "join_dispatch", run, next);
 }
 
-/* The message a scope's wait latched: the wait begins again, then the
- * scope's message handlers run in the order written. */
-static nmf_pin_t message_handlers(nmf_native_t *n, size_t *end, nmf_pin_t next)
+static nmf_pin_t rearm_wait(nmf_native_t *n, size_t slot, nmf_pin_t run, nmf_pin_t next)
+{
+    nmf_pin_t fail = {0};
+    const nmf_reaction_t *r = subscription(n, slot);
+    if (r->entity >= 0)
+        fail = set(n, n->fault, true, "entity_wait_error", r->owner, next);
+    return nmf_native_wait(n, slot, true, run, fail);
+}
+
+/* Walk one delivery in declaration order. Only the first handler of each
+ * subscription re-arms it. A goto invalidates later handlers in that state,
+ * even when another ticket was already frozen in the same batch. */
+static nmf_pin_t message_handlers(nmf_native_t *n, nmf_pin_t next)
 {
     const nmf_behavior_t *b = n->b;
     const nmf_dispatch_plan_t *plan = &b->dispatch;
-    size_t i = *end;
-    unsigned owner = b->reactions[plan->events[i - 1].reaction].owner;
-    nmf_pin_t run = next;
-    do {
-        run = admitted(n, owner, react(n, plan->events[--i].reaction, run), run);
-    } while (i > plan->message_first && b->reactions[plan->events[i - 1].reaction].owner == owner);
-    *end = i;
-    run = nmf_native_wait(n, owner, true, run);
-    run = admitted(n, owner, run, next);
-    return branch(n, n->scopes[owner].message_ready, "message_received", run, next);
+    nmf_graph_t *g = &n->graph;
+    const char *counter = NULL;
+    if (plan->needs_inbox) {
+        /* Reuse one copy of each body. The manager supplies a dense range
+         * 1..Count, bounded by the number of one-shot subscriptions. */
+        counter = nmf_graph_name(g, "message_rank", 0);
+        nmf_block_counter(g, counter, n->deliveries);
+        nmf_pin_t done = move(n, NMF_TYPE_INT, nmf_named(number(n, 0)), n->deliveries,
+                              "consume_batch", 0, next);
+        nmf_graph_link(g, nmf_pin(counter, "out", 0), done);
+        next = nmf_pin(counter, "in", 1);
+    }
+    size_t i = plan->message_first + plan->message_count;
+    while (i > plan->message_first) {
+        const nmf_reaction_t *r = &b->reactions[plan->events[i - 1].reaction];
+        size_t slot = r->subscription;
+        nmf_pin_t run = next;
+        do {
+            run = admitted(n, r->owner, react(n, plan->events[--i].reaction, run), run);
+        } while (i > plan->message_first &&
+                 b->reactions[plan->events[i - 1].reaction].subscription == slot);
+        if (plan->subscriptions[slot] == plan->events[i].reaction)
+            run = rearm_wait(n, slot, run, next);
+        run = admitted(n, r->owner, run, next);
+        const char *ready = n->waits[slot].ready;
+        next = counter ? nmf_block_match(g, nmf_pin(counter, "pout", 0), ready, run, next)
+                       : branch(n, ready, "message_received", run, next);
+    }
+    if (counter) {
+        nmf_graph_link(g, nmf_pin(counter, "out", 1), next);
+        return nmf_pin(counter, "in", 0);
+    }
+    return next;
 }
 
 /* Freeze each admitted state's first visit in the frame. */
@@ -447,9 +539,7 @@ static nmf_pin_t sample_edge(nmf_native_t *n, size_t index, nmf_pin_t next)
     return nmf_native_routine(n, sample->entry, (nmf_exits_t){.end = detect, .failed = next});
 }
 
-/* Build the ordinary dispatch chain backwards from its continuation.
- * Native message bindings guarantee at most one waiting scope at a time;
- * a scope's handlers for that delivery share one wait and re-arm. */
+/* Build the ordinary dispatch chain backwards from its continuation. */
 static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], const char *fresh,
                                  nmf_pin_t next)
 {
@@ -460,7 +550,8 @@ static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], c
         size_t i = event.reaction;
         const nmf_reaction_t *r = &b->reactions[i];
         if (r->trigger == NMF_TRIGGER_MESSAGE && !plan->ordered_events) {
-            next = message_handlers(n, &end, next);
+            next = message_handlers(n, next);
+            end = plan->message_first;
             continue;
         }
         end--;
@@ -477,9 +568,9 @@ static nmf_pin_t dispatch_events(nmf_native_t *n, const char *const pending[], c
         case NMF_TRIGGER_MESSAGE: {
             nmf_pin_t run = react(n, i, next);
             if (event.rearm)
-                run = nmf_native_wait(n, r->owner, true, run);
+                run = rearm_wait(n, r->subscription, run, next);
             run = admitted(n, r->owner, run, next);
-            next = branch(n, n->scopes[r->owner].message_ready, "message_received", run, next);
+            next = branch(n, n->waits[r->subscription].ready, "message_received", run, next);
             break;
         }
         case NMF_TRIGGER_FRAME:
@@ -536,13 +627,14 @@ static nmf_pin_t freeze_events(nmf_native_t *n, const char *const pending[], boo
     for (size_t i = b->reaction_count; i-- > 0;)
         if (n->join_ready[i])
             next = freeze_join(n, i, pending, next);
-    for (size_t i = b->state_count + 1; i-- > 0;) {
-        const nmf_scope_storage_t *scope = &n->scopes[i];
-        if (!scope->wait)
-            continue;
-        next = set(n, scope->message_pending, false, "message_consume", (unsigned)i, next);
-        next = move(n, NMF_TYPE_BOOL, nmf_named(scope->message_pending), scope->message_ready,
-                    "message_freeze", (unsigned)i, next);
+    for (size_t i = b->dispatch.subscription_count; i-- > 0;) {
+        const nmf_wait_storage_t *wait = &n->waits[i];
+        bool ranked = b->dispatch.needs_inbox;
+        unsigned owner = subscription(n, i)->owner;
+        next = ranked ? nmf_native_clear_message(n, i, next)
+                      : set(n, wait->pending, false, "message_consume", owner, next);
+        next = move(n, ranked ? NMF_TYPE_INT : NMF_TYPE_BOOL, nmf_named(wait->pending),
+                    wait->ready, "message_freeze", owner, next);
     }
     return next;
 }
@@ -670,11 +762,12 @@ static nmf_pin_t machine_lifecycle(nmf_native_t *n, const char *const pending[],
 {
     const nmf_behavior_t *b = n->b;
     nmf_pin_t start = set(n, active, true, "active", 0, work);
-    start = arrive(n, 0, start);
+    start = arrive(n, 0, start, n->fsm.fail);
     for (size_t i = b->machine_count; i-- > 0;)
-        start = arrive(n, b->machines[i].initial, start);
+        start = arrive(n, b->machines[i].initial, start, n->fsm.fail);
     start = nmf_native_routine(n, n->steps->start,
                                 (nmf_exits_t){.end = start, .failed = n->fsm.fail});
+    start = nmf_native_bind_entities(n, start, n->fsm.fail);
     nmf_pin_t stop =
         nmf_native_routine(n, n->steps->stop, (nmf_exits_t){.end = done, .failed = done});
 
@@ -696,12 +789,17 @@ static nmf_pin_t plain_start(nmf_native_t *n, const char *const pending[], nmf_p
 {
     const nmf_behavior_t *b = n->b;
     work = branch(n, active, "gate", work, done);
-    nmf_pin_t start = set(n, active, true, "active", 0, arrive(n, 0, work));
+    nmf_pin_t arrive_fail = n->fsm.fail;
+    for (size_t i = 0; !arrive_fail.name && i < b->dispatch.subscription_count; ++i)
+        if (subscription(n, i)->entity >= 0)
+            arrive_fail = close_activation(n, done);
+    nmf_pin_t start = set(n, active, true, "active", 0, arrive(n, 0, work, arrive_fail));
     /* A start handler that fails leaves the behavior inactive. */
     nmf_pin_t failed = b->uses.edges    ? n->fsm.fail
                         : b->timer_count ? nmf_native_disarm_all(n, -1, done)
                                          : done;
     start = nmf_native_routine(n, n->steps->start, (nmf_exits_t){.end = start, .failed = failed});
+    start = nmf_native_bind_entities(n, start, failed);
     start = nmf_native_disarm_all(n, -1, start);
     start = forget(n, 0, start);
     start = set(n, active, false, "active", 0, start);
@@ -808,11 +906,13 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
 
     /* The beginning of the batch, and the latches that lead to it. */
     nmf_pin_t batch = set(n, n->fault, false, "batch", 0, work);
-    for (size_t i = 0; i <= b->state_count; i++)
-        if (n->scopes[i].wait)
-            nmf_graph_link(g, nmf_pin(n->scopes[i].wait, "out", 0),
+    if (b->dispatch.needs_inbox)
+        nmf_graph_link(g, nmf_pin(NMF_INBOX_NODE, "out", 0), batch);
+    else
+        for (size_t i = 0; i < b->dispatch.subscription_count; i++)
+            nmf_graph_link(g, nmf_pin(n->waits[i].node, "out", 0),
                             nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes),
-                                            nmf_named(n->scopes[i].message_pending),
+                                            nmf_named(n->waits[i].pending),
                                             "message_latch", 0, batch, true));
     if (pumped) {
         /* Keep Active sends a pulse at once when it is armed. That pulse is
@@ -836,8 +936,9 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
 
 nmf_pin_t nmf_native_pulse(const nmf_pulse_t *p, bool input)
 {
-    return p->node.size ? nmf_pin(p->node.data, input ? "out" : "in", p->slot)
-                        : nmf_named(p->name.data);
+    if (p->node.size && !p->internal)
+        return nmf_pin(p->node.data, input ? "out" : "in", p->slot);
+    return nmf_named(p->name.data);
 }
 
 static bool prepare(nmf_native_t *n)
@@ -856,6 +957,7 @@ static bool prepare(nmf_native_t *n)
     TABLE(stack, steps->count);
     TABLE(timers, b->timer_count);
     TABLE(scopes, b->state_count + 1);
+    TABLE(waits, b->dispatch.subscription_count);
     TABLE(edges, b->reaction_count);
     TABLE(join_bits, b->reaction_count * b->input_count);
     TABLE(join_ready, b->reaction_count);
@@ -870,7 +972,7 @@ static bool prepare(nmf_native_t *n)
     if (!nmf_native_reach(steps, n->reachable, n->stack))
         return false;
     nmf_native_cells(n);
-    return true;
+    return !arena->failed;
 }
 
 static void declare_clock(nmf_native_t *n)
@@ -897,17 +999,22 @@ static void declare_clock(nmf_native_t *n)
 }
 
 bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_targets,
+                              const nmf_native_bindings_t *bindings,
                               nmf_arena_t *arena, nmf_ast_items_t *out)
 {
     nmf_native_needs_t needs;
     nmf_steps_t *steps = NULL;
     *out = (nmf_ast_items_t){0};
-    if (nmf_steps_build(b, &steps) != NMF_OK || nmf_steps_fold(steps) != NMF_OK ||
-        nmf_native_assess(b, &needs) != NMF_OK) {
+    if (nmf_steps_build_native(b, &steps) != NMF_OK || nmf_steps_fold(steps) != NMF_OK ||
+        nmf_native_assess_bound(b, bindings, &needs) != NMF_OK || !needs.supported) {
         nmf_steps_destroy(steps);
         return false;
     }
-    nmf_native_t n = {.graph.arena = arena, .b = b, .steps = steps};
+    nmf_native_t n = {.graph.arena = arena, .b = b, .steps = steps,
+                      .gaps = bindings ? bindings->gaps : NULL,
+                      .gap_count = bindings ? bindings->gap_count : 0,
+                      .legacy_delta = bindings && bindings->legacy_delta,
+                      .columns = bindings ? bindings->columns : NULL};
     nmf_graph_t *g = &n.graph;
     bool ok = prepare(&n);
     if (ok) {
@@ -929,17 +1036,37 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
         g->origin = b->source;
         for (size_t i = 0; i < b->register_count; i++) {
             g->span = b->registers[i].span;
-            n.registers[i] = nmf_graph_local(g, b->registers[i].name.data, b->registers[i].type,
-                                              b->registers[i].initial[0]);
+            const nmf_register_t *reg = &b->registers[i];
+            n.registers[i] = reg->type == NMF_TYPE_VEC3
+                                 ? nmf_graph_vector(g, reg->name.data, reg->initial)
+                                 : nmf_graph_local(g, reg->name.data, reg->type, reg->initial[0]);
         }
         g->origin = NULL;
         n.fault = nmf_graph_local(g, "$flow.fault", NMF_TYPE_BOOL, 0);
         declare_clock(&n);
         nmf_native_timer_storage(&n);
         declare_scopes(&n);
-        declare_reactions(&n, message_targets);
-        dispatch(&n, &needs);
+        nmf_native_entities(&n, bindings ? bindings->entities : NULL);
+        if (!n.failed && !g->failed) {
+            declare_reactions(&n, message_targets);
+            nmf_native_call_instances(&n);
+            if (!n.failed && !g->failed)
+                dispatch(&n, &needs);
+        }
         ok = !n.failed && !g->failed;
+    }
+    if (ok && n.gap_count) {
+        for (size_t i = 0; i < n.gap_count; ++i) {
+            nmf_native_gap_t *gap = &bindings->gaps[i];
+            gap->used = gap->cell < steps->cell_count && n.cells[gap->cell];
+        }
+        /* A valid last gap may still push a later surviving name out of range. */
+        nmf_native_gap_t *last = &bindings->gaps[n.gap_count - 1];
+        for (size_t i = steps->cell_count; i-- > 0;)
+            if (n.cells[i]) {
+                last->overflow = i > NMF_SLOT_NUMBER_MAX - last->offset;
+                break;
+            }
     }
     nmf_arena_release(&n.arena);
     nmf_steps_destroy(steps);
@@ -965,12 +1092,18 @@ nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_t
         return nmf_core_error(diagnostic, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: behavior %s has no native graph",
                               b->name ? b->name : "");
-    uint32_t *owners = message_targets ? NULL : calloc(b->state_count + 1, sizeof(*owners));
+    /* The public text API takes one owner override per scope. The build
+     * layer resolves the exact declared recipient for each subscription. */
+    uint32_t *owners = calloc(b->dispatch.subscription_count + 1, sizeof(*owners));
+    if (owners && message_targets)
+        for (size_t i = 0; i < b->dispatch.subscription_count; ++i)
+            owners[i] = message_targets[b->reactions[b->dispatch.subscriptions[i]].owner];
     nmf_ast_t tree = {0};
     nmf_ast_items_t items;
     nmf_status_t status = NMF_OUT_OF_MEMORY;
-    if ((message_targets || owners) &&
-        nmf_native_scalar_graph(b, message_targets ? message_targets : owners, &tree.arena, &items)) {
+    if (owners &&
+        nmf_native_scalar_graph(b, owners, NULL,
+                                &tree.arena, &items)) {
         /* Printed as a script of its own on no owner. */
         const char *name = b->name ? b->name : "behavior";
         nmf_ast_value_t none = {.kind = NMF_VALUE_UNSIGNED};

@@ -84,7 +84,10 @@ static void step(const nmf_steps_t *steps, int index, nmf_buffer_t *out)
         }
         break;
     case NMF_STEP_STORE:
-        nmf_printf(out, "store %s = ", b->registers[s->as.store.reg].name.data);
+        if (s->as.store.output)
+            nmf_printf(out, "publish %s = ", b->parameters[s->as.store.index].name.data);
+        else
+            nmf_printf(out, "store %s = ", b->registers[s->as.store.index].name.data);
         operand(steps, &s->as.store.value, out);
         break;
     case NMF_STEP_TEST:
@@ -101,8 +104,15 @@ static void step(const nmf_steps_t *steps, int index, nmf_buffer_t *out)
             nmf_printf(out, "c%u = position %s", s->as.invoke.dst,
                         b->entities[s->as.invoke.target].name.data);
         } else if (s->as.invoke.kind == NMF_INVOKE_CALL) {
-            nmf_printf(out, "call %s", b->instances[s->as.invoke.target].name.data);
-            if (s->as.invoke.a.kind != NMF_OPERAND_NONE) {
+            const nmf_instance_t *instance = &b->instances[s->as.invoke.target];
+            nmf_printf(out, "call %s", instance->name.data);
+            if (instance->kind == NMF_INSTANCE_CHECK_INT) {
+                nmf_printf(out, "(actual: ");
+                operand(steps, &s->as.invoke.a, out);
+                nmf_printf(out, ", expected: ");
+                operand(steps, &s->as.invoke.b, out);
+                nmf_printf(out, ")");
+            } else if (s->as.invoke.a.kind != NMF_OPERAND_NONE) {
                 nmf_printf(out, "(%s, ", b->entities[s->as.invoke.entity].name.data);
                 operand(steps, &s->as.invoke.a, out);
                 nmf_printf(out, ")");

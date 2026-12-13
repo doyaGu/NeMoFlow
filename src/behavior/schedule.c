@@ -247,6 +247,48 @@ static const nmf_ast_item_t *sort(const scheduler_t *s, size_t *degree, size_t *
     return NULL;
 }
 
+static bool same_delivery(const nmf_behavior_t *b, const nmf_reaction_t *a, const nmf_reaction_t *c)
+{
+    if (!nmf_text_equal(a->message, c->message))
+        return false;
+    if (a->entity < 0 && c->entity < 0)
+        return nmf_text_equal(a->target, c->target);
+    return a->entity >= 0 && c->entity >= 0 &&
+           b->entities[a->entity].storage == b->entities[c->entity].storage;
+}
+
+/* A scope can share a wait only for the same delivery. Distinct states of
+ * a single FSM cannot wait together. Concurrent scopes receiving the same
+ * message use independent waits, with dispatch order breaking the tie. */
+static bool subscriptions(nmf_behavior_t *b, nmf_arena_t *arena)
+{
+    nmf_dispatch_plan_t *p = &b->dispatch;
+    if (!p->message_count)
+        return true;
+    size_t *keys = nmf_arena_alloc(arena, p->message_count * sizeof(*keys));
+    if (!keys)
+        return false;
+    p->subscriptions = keys;
+    for (size_t i = 0; i < p->message_count; ++i) {
+        size_t index = p->events[p->message_first + i].reaction;
+        nmf_reaction_t *r = &b->reactions[index];
+        size_t k = 0;
+        for (; k < p->subscription_count; ++k) {
+            const nmf_reaction_t *other = &b->reactions[keys[k]];
+            if (same_delivery(b, r, other)) {
+                if (r->owner == other->owner)
+                    break;
+            } else if (!r->owner || !other->owner || r->owner == other->owner ||
+                       b->states[r->owner - 1].machine != b->states[other->owner - 1].machine)
+                p->needs_inbox = true;
+        }
+        r->subscription = k;
+        if (k == p->subscription_count)
+            keys[p->subscription_count++] = index;
+    }
+    return true;
+}
+
 bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_items_t items,
                              nmf_diagnostics_t *diagnostics)
 {
@@ -275,6 +317,8 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
     for (size_t i = 0; i < b->timer_count; i++)
         timers[i] = i;
 
+    if (!subscriptions(b, arena))
+        goto memory;
     size_t clauses = 0;
     unsigned states = 0;
     collect(NULL, items, 0, &states, &clauses);
@@ -305,14 +349,15 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
     b->dispatch.nodes = s.nodes;
     b->dispatch.edges = s.edges;
     if (b->dispatch.ordered_events && b->dispatch.message_count) {
-        bool *armed = calloc(b->state_count + 1, sizeof(*armed));
+        b->dispatch.needs_inbox = false;
+        bool *armed = calloc(b->dispatch.subscription_count, sizeof(*armed));
         if (!armed)
             goto memory;
         for (size_t i = 0; i < count; i++) {
             const nmf_reaction_t *r = &b->reactions[events[i].reaction];
-            if (r->trigger == NMF_TRIGGER_MESSAGE && !armed[r->owner]) {
+            if (r->trigger == NMF_TRIGGER_MESSAGE && !armed[r->subscription]) {
                 events[i].rearm = true;
-                armed[r->owner] = true;
+                armed[r->subscription] = true;
             }
         }
         free(armed);

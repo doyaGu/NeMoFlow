@@ -34,6 +34,7 @@ static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_
             out->integer_arithmetic = true;
             break;
         case NMF_CAPTURE_TIME_COMPARE:
+        case NMF_CAPTURE_TIME_INPUT:
             out->time_comparison = true;
             break;
         case NMF_CAPTURE_TIME_MATH:
@@ -69,7 +70,14 @@ nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
         pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
     if (timed)
         *timed = pumped;
-    return b->timer_count             ? NMF_NATIVE_TIMER_SLOTS_LEDGER
+    for (size_t i = 0; i < b->timer_count; i++)
+        if (b->timers[i].clock == NMF_CLOCK_ACTIVITY)
+            return NMF_NATIVE_DELTA_LEDGER;
+    return b->uses.wall              ? NMF_NATIVE_WALL_LEDGER
+           : b->uses.entities        ? NMF_NATIVE_ENTITY_LEDGER
+           : b->instance_count       ? NMF_NATIVE_CALL_LEDGER
+           : b->column_count          ? NMF_NATIVE_ARRAY_LEDGER
+           : b->timer_count           ? NMF_NATIVE_TIMER_SLOTS_LEDGER
            : b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
            : b->uses.any              ? NMF_NATIVE_ANY_LEDGER
            : b->uses.edges            ? NMF_NATIVE_EDGE_LEDGER
@@ -82,27 +90,36 @@ nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
 
 nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
 {
+    return nmf_native_assess_bound(b, NULL, out);
+}
+
+nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *b, const nmf_native_bindings_t *bindings,
+                                     nmf_native_needs_t *out)
+{
     if (!out)
         return NMF_INVALID_ARGUMENT;
     *out = (nmf_native_needs_t){0};
     if (!b)
         return NMF_INVALID_ARGUMENT;
+    const bool entities = bindings && bindings->entity_profile;
     *out = (nmf_native_needs_t){.frame = b->uses.frame_handler || b->uses.edges ||
                                        b->uses.timer_rearm};
     out->level = nmf_native_level(b, &out->timed);
     nmf_steps_t *steps = NULL;
-    bool ok = nmf_steps_build(b, &steps) == NMF_OK;
+    nmf_status_t status = nmf_steps_build_native(b, &steps);
+    if (status == NMF_UNSUPPORTED)
+        return NMF_OK;
+    bool ok = status == NMF_OK;
     bool *reachable = ok ? malloc((steps->count + 1) * sizeof(*reachable)) : NULL;
     int *stack = ok ? malloc((steps->count + 1) * sizeof(*stack)) : NULL;
     ok = reachable && stack && nmf_steps_fold(steps) == NMF_OK;
     if (ok) {
-        /* What a graph has no place for: values that are not scalars, arrays,
-         * entities, private instances, time parameters and the wall clock. */
-        bool timed_parameter = false;
-        for (size_t i = 0; i < b->parameter_count; i++)
-            timed_parameter |= b->parameters[i].type == NMF_TYPE_TIME;
-        out->supported = nmf_native_reach(steps, reachable, stack) && !timed_parameter &&
-                         !b->column_count && !b->instance_count && !b->entity_count;
+        out->supported = nmf_native_reach(steps, reachable, stack) &&
+                         (!b->column_count || (bindings && bindings->columns)) &&
+                         (!b->instance_count || (bindings && bindings->calls)) &&
+                         (!b->uses.entities || entities) &&
+                         (!b->uses.wall || (bindings && bindings->wall_clock)) &&
+                         (!b->dispatch.needs_inbox || (bindings && bindings->inbox));
         for (size_t i = 0; i < steps->count; i++)
             if (reachable[i])
                 step_needs(b, &steps->items[i], out);
@@ -122,10 +139,7 @@ nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
     }
     for (size_t i = 0; i < b->timer_count; i++) {
         const nmf_timer_slot_t *timer = &b->timers[i];
-        out->supported = out->supported && timer->clock != NMF_CLOCK_WALL;
         out->activity_time |= timer->clock == NMF_CLOCK_ACTIVITY;
-        for (size_t k = 0; k < timer->parameter_count; k++)
-            out->supported = out->supported && timer->parameters[k].type != NMF_TYPE_VEC3;
         out->frame_counter |= timer->counts_frames;
         out->frame |= timer->clock == NMF_CLOCK_ACTIVITY || timer->counts_frames;
     }

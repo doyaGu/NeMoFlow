@@ -5,6 +5,7 @@
  * so a routine is built in ascending order and every pattern finds what it
  * leads to already there. */
 #include "graph.h"
+#include "call.h"
 
 #include <float.h>
 #include <string.h>
@@ -13,12 +14,23 @@
 
 static bool scalar(nmf_type_t type)
 {
-    return type == NMF_TYPE_INT || type == NMF_TYPE_BOOL || type == NMF_TYPE_TIME;
+    /* ArrayError uses the int representation of the captured result tag. */
+    return type == NMF_TYPE_INT || type == NMF_TYPE_BOOL || type == NMF_TYPE_TIME ||
+           type == NMF_TYPE_VEC3 || type == NMF_TYPE_ARRAY_ERROR;
 }
+static nmf_type_t store_type(const nmf_behavior_t *b, const nmf_step_t *s)
+{
+    unsigned index = s->as.store.index;
+    return s->as.store.output ? b->parameters[index].type : b->registers[index].type;
+}
+static bool time_parameter(const nmf_operand_t *o)
+{
+    return o->kind == NMF_OPERAND_PARAMETER && o->type == NMF_TYPE_TIME;
+}
+
 static bool held(const nmf_operand_t *o)
 {
-    return o->kind == NMF_OPERAND_NONE ||
-           ((o->kind != NMF_OPERAND_PARAMETER || o->type != NMF_TYPE_TIME) && scalar(o->type));
+    return o->kind == NMF_OPERAND_NONE || (scalar(o->type) && !time_parameter(o));
 }
 static bool comparison(nmf_compute_t compute)
 {
@@ -29,6 +41,8 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
 {
     nmf_compute_t compute = s->as.capture.compute;
     const nmf_operand_t *a = &s->as.capture.a, *b = &s->as.capture.b, *c = &s->as.capture.c;
+    if (compute == NMF_COMPUTE_COPY && time_parameter(a))
+        return NMF_CAPTURE_TIME_INPUT;
     if (!held(a) || !held(b) || !held(c))
         return NMF_CAPTURE_UNSUPPORTED;
     if (compute == NMF_COMPUTE_COPY)
@@ -49,6 +63,8 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
             compute == NMF_COMPUTE_NEGATE)
             return NMF_CAPTURE_INT_MATH;
     }
+    if (a->type == NMF_TYPE_ARRAY_ERROR && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
+        return NMF_CAPTURE_INT_COMPARE;
     if (a->type == NMF_TYPE_BOOL && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
         return NMF_CAPTURE_BOOL_EQUAL;
     if (a->type != NMF_TYPE_TIME)
@@ -66,20 +82,24 @@ bool nmf_native_step(const nmf_behavior_t *b, const nmf_step_t *s)
     case NMF_STEP_CAPTURE:
         return nmf_native_capture(s) != NMF_CAPTURE_UNSUPPORTED;
     case NMF_STEP_STORE:
-        return scalar(b->registers[s->as.store.reg].type) && held(&s->as.store.value);
+        return scalar(store_type(b, s)) && held(&s->as.store.value);
     case NMF_STEP_TEST:
         return held(&s->as.test);
     case NMF_STEP_SUBSCRIBE:
         return held(&s->as.subscribe.sample);
     case NMF_STEP_SCHEDULE:
-        return b->timers[s->as.schedule.timer].clock != NMF_CLOCK_WALL &&
-               held(&s->as.schedule.duration);
+        return held(&s->as.schedule.duration);
     case NMF_STEP_EMIT:
     case NMF_STEP_CANCEL:
     case NMF_STEP_TRANSITION:
         return true;
     case NMF_STEP_INVOKE:
-        return false;
+        if (s->as.invoke.kind == NMF_INVOKE_CALL) {
+            nmf_instance_kind_t kind = b->instances[s->as.invoke.target].kind;
+            return kind == NMF_INSTANCE_NOP || kind == NMF_INSTANCE_CHECK_INT ||
+                   kind == NMF_INSTANCE_TRANSLATE || kind == NMF_INSTANCE_SET_POSITION;
+        }
+        return true;
     }
     return false;
 }
@@ -105,6 +125,10 @@ static size_t operands(const nmf_step_t *s, const nmf_operand_t *out[3])
     case NMF_STEP_SCHEDULE:
         out[0] = &s->as.schedule.duration;
         return 1;
+    case NMF_STEP_INVOKE:
+        out[0] = &s->as.invoke.a;
+        out[1] = &s->as.invoke.b;
+        return 2;
     default:
         return 0;
     }
@@ -145,6 +169,8 @@ bool nmf_native_reach(const nmf_steps_t *steps, bool *reachable, int *stack)
     while (depth) {
         int index = stack[--depth];
         const nmf_step_t *s = &steps->items[index];
+        supported = supported && s->fail < index;
+        ENTER(s->fail);
         if (always_faults(s))
             continue;
         supported = supported && nmf_native_step(b, s);
@@ -170,6 +196,49 @@ static void use(nmf_native_t *n, const nmf_operand_t *o)
     n->cell_readers[o->index]++;
 }
 
+/* Give a materialized Boolean join a stable position in its block.
+ * Keep ordinary lexical definitions first. Each path writing a join
+ * contributes a definition before later locals. Trailing joins have no
+ * later locals to displace and are numbered with the temporaries.
+ * The table is strictly for printing names; actual cells remain dense. */
+static void name_bindings(nmf_native_t *n)
+{
+    const nmf_steps_t *steps = n->steps;
+    if (!steps->bindings || n->gap_count || steps->cell_count > NMF_SLOT_NUMBER_MAX + 1u)
+        return;
+    unsigned *numbers = nmf_arena_alloc(&n->arena, steps->cell_count * sizeof(*numbers));
+    if (!numbers)
+        return;
+    for (const nmf_step_binding_t *b = steps->bindings; b; b = b->next) {
+        if (!n->cell_readers[b->slot] || !b->definitions || numbers[b->slot])
+            return;
+        numbers[b->slot] = (unsigned)b->definitions;
+    }
+    size_t first = n->b->local_slots, next = 0, lexical = 0;
+    for (size_t i = 0; i < first; ++i) {
+        if (numbers[i])
+            lexical += numbers[i];
+        else {
+            numbers[i] = (unsigned)lexical++;
+            next = lexical;
+        }
+    }
+    const nmf_step_binding_t *b = steps->bindings;
+    for (size_t i = first; i <= steps->cell_count; ++i) {
+        for (; b && b->before == i; b = b->next) {
+            /* Anonymous temporaries already occupy positions in this run. */
+            size_t allocated = i - b->start;
+            if (b->points > allocated)
+                next += b->points - allocated;
+            numbers[b->slot] = (unsigned)next++;
+        }
+        if (i < steps->cell_count)
+            numbers[i] = (unsigned)next++;
+    }
+    if (!b && next <= NMF_SLOT_NUMBER_MAX + 1u)
+        n->cell_numbers = numbers;
+}
+
 void nmf_native_cells(nmf_native_t *n)
 {
     const nmf_steps_t *steps = n->steps;
@@ -181,6 +250,12 @@ void nmf_native_cells(nmf_native_t *n)
             continue;
         if (s->op == NMF_STEP_CAPTURE)
             n->cell_types[s->as.capture.dst] = nmf_capture_type(s);
+        if (s->op == NMF_STEP_INVOKE && s->as.invoke.kind != NMF_INVOKE_CALL) {
+            n->cell_types[s->as.invoke.dst] =
+                s->as.invoke.kind == NMF_INVOKE_POSITION ? NMF_TYPE_VEC3 : NMF_TYPE_INT;
+            if (s->as.invoke.kind == NMF_INVOKE_READ)
+                n->cell_types[s->as.invoke.dst + 1] = NMF_TYPE_INT;
+        }
         for (size_t k = 0, count = operands(s, read); k < count; k++)
             use(n, read[k]);
     }
@@ -195,12 +270,23 @@ void nmf_native_cells(nmf_native_t *n)
             n->cell_types[timer->bindings + p->offset] = p->type;
         }
     }
+    name_bindings(n);
+}
+
+static unsigned saved_slot(const nmf_native_t *n, unsigned index)
+{
+    if (n->cell_numbers)
+        return n->cell_numbers[index];
+    for (size_t i = n->gap_count; i-- > 0;)
+        if (index >= n->gaps[i].cell)
+            return index + n->gaps[i].offset;
+    return index;
 }
 
 const char *nmf_native_cell(nmf_native_t *n, unsigned index)
 {
     if (!n->cells[index])
-        n->cells[index] = nmf_graph_local(&n->graph, nmf_graph_name(&n->graph, "cell", index),
+        n->cells[index] = nmf_graph_local(&n->graph, nmf_graph_name(&n->graph, "cell", saved_slot(n, index)),
                                            n->cell_types[index], 0);
     return n->cells[index];
 }
@@ -209,6 +295,8 @@ const char *nmf_native_operand(nmf_native_t *n, const nmf_operand_t *o)
 {
     switch (o->kind) {
     case NMF_OPERAND_LITERAL:
+        if (o->type == NMF_TYPE_VEC3)
+            return nmf_graph_vector(&n->graph, nmf_graph_name(&n->graph, "vector", 0), o->words);
         return nmf_graph_literal(&n->graph, o->type, o->words[0]);
     case NMF_OPERAND_CELL:
         return nmf_native_cell(n, o->index);
@@ -274,6 +362,16 @@ static const char *time_bound(nmf_native_t *n, const char **slot, const char *ki
     return *slot;
 }
 
+static nmf_pin_t finite_time(routine_t *r, const char *sample, nmf_pin_t next, int failure)
+{
+    nmf_native_t *n = r->n;
+    const char *most = time_bound(n, &n->clock.most, "time_max", FLT_MAX);
+    const char *least = time_bound(n, &n->clock.least, "time_min", -FLT_MAX);
+    const nmf_pin_t failed = at(r, failure);
+    next = nmf_block_time_test(&n->graph, NMF_TIME_AT_MOST, least, sample, next, failed);
+    return nmf_block_time_test(&n->graph, NMF_TIME_AT_MOST, sample, most, next, failed);
+}
+
 static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
 {
     nmf_native_t *n = r->n;
@@ -282,7 +380,7 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
     nmf_capture_pattern_t pattern = nmf_native_capture(s);
     unsigned dst = s->as.capture.dst;
     if (pattern == NMF_CAPTURE_FAILS)
-        return fault(r);
+        return at(r, s->fail);
 
     bool decided = decides(n, s);
     if (pattern == NMF_CAPTURE_INT_COMPARE) {
@@ -296,14 +394,14 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         }
         nmf_pin_t next = at(r, s->next);
         return nmf_block_copy(g, NMF_TYPE_BOOL, value, nmf_named(nmf_native_cell(n, dst)),
-                               "value", dst, next, false);
+                               "value", saved_slot(n, dst), next, false);
     }
     if (pattern == NMF_CAPTURE_INT_MATH) {
         nmf_pin_t a = nmf_named(nmf_native_operand(n, &s->as.capture.a)), b = {0};
         if (compute != NMF_COMPUTE_NEGATE)
             b = nmf_named(nmf_native_operand(n, &s->as.capture.b));
         nmf_pin_t result = nmf_named(nmf_native_cell(n, dst));
-        nmf_pin_t next = at(r, s->next), failed = fault(r);
+        nmf_pin_t next = at(r, s->next), failed = at(r, s->fail);
         return nmf_native_int_math(g, compute, a, b, result, next, failed);
     }
 
@@ -318,20 +416,27 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         next = at(r, s->next);
         if (pattern != NMF_CAPTURE_COPY && nmf_capture_type(s) == NMF_TYPE_BOOL) {
             nmf_pin_t cell = nmf_named(nmf_native_cell(n, dst));
-            yes = nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes), cell, "value", dst, next,
+            yes = nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes), cell, "value", saved_slot(n, dst), next,
                                   false);
-            no = nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->no), cell, "value", dst, next,
+            no = nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->no), cell, "value", saved_slot(n, dst), next,
                                  false);
         }
     }
 
     const char *a = nmf_native_operand(n, &s->as.capture.a);
     switch (pattern) {
+    case NMF_CAPTURE_TIME_INPUT: {
+        /* Only this copy pulls the pin. The two tests read the private
+         * snapshot, so a lazy source cannot change between them. */
+        const char *sample = nmf_native_cell(n, dst);
+        next = finite_time(r, sample, next, s->fail);
+        return nmf_block_copy(g, NMF_TYPE_TIME, nmf_named(a), nmf_named(sample), "capture", saved_slot(n, dst), next, false);
+    }
     case NMF_CAPTURE_COPY:
         if (decided)
             return nmf_block_branch(g, nmf_graph_name(g, "test", 0), a, yes, no, false);
         return nmf_block_copy(g, s->as.capture.a.type, nmf_named(a),
-                               nmf_named(nmf_native_cell(n, dst)), "capture", dst, next, false);
+                               nmf_named(nmf_native_cell(n, dst)), "capture", saved_slot(n, dst), next, false);
     case NMF_CAPTURE_NOT:
         return nmf_block_branch(g, nmf_graph_name(g, "not", 0), a, no, yes, false);
     case NMF_CAPTURE_BOOL_EQUAL: {
@@ -353,22 +458,136 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         /* A sum that is not finite is an error. */
         const char *b = nmf_native_operand(n, &s->as.capture.b);
         const char *cell = nmf_native_cell(n, dst);
-        const char *most = time_bound(n, &n->clock.most, "time_max", FLT_MAX);
-        const char *least = time_bound(n, &n->clock.least, "time_min", -FLT_MAX);
-        nmf_pin_t failed = fault(r);
-        next = nmf_block_time_test(g, NMF_TIME_AT_MOST, least, cell, next, failed);
-        next = nmf_block_time_test(g, NMF_TIME_AT_MOST, cell, most, next, failed);
+        next = finite_time(r, cell, next, s->fail);
         return nmf_block_time_math(g, compute == NMF_COMPUTE_ADD ? NMF_TIME_ADD : NMF_TIME_SUBTRACT,
                                     a, b, cell, next);
     }
     case NMF_CAPTURE_TIME_NEGATE:
-        return nmf_block_time_math(g, NMF_TIME_SUBTRACT,
-                                    time_bound(n, &n->clock.zero, "time_zero", 0), a,
+        /* Multiplication reverses the sign even for +0. */
+        return nmf_block_time_math(g, NMF_TIME_MULTIPLY,
+                                    time_bound(n, &n->clock.minus_one, "time_minus_one", -1), a,
                                     nmf_native_cell(n, dst), next);
     default:
         n->failed = true; /* Checked before building. */
         return next;
     }
+}
+
+void nmf_native_call_instances(nmf_native_t *n)
+{
+    if (!n->b->instance_count)
+        return;
+    n->instances = nmf_arena_alloc(&n->arena, n->b->instance_count * sizeof(*n->instances));
+    if (!n->instances) {
+        n->failed = true;
+        return;
+    }
+    nmf_graph_t *g = &n->graph;
+    for (size_t i = 0; i < n->b->instance_count && !g->failed; i++) {
+        nmf_instance_kind_t kind = n->b->instances[i].kind;
+        bool check = kind == NMF_INSTANCE_CHECK_INT;
+        bool transform = kind == NMF_INSTANCE_TRANSLATE || kind == NMF_INSTANCE_SET_POSITION;
+        const char *prototype = check ? NMF_CHECK_INT_NAME :
+                                kind == NMF_INSTANCE_TRANSLATE ? "Translate" :
+                                kind == NMF_INSTANCE_SET_POSITION ? "Set Position" : "Nop";
+        const char *name = nmf_graph_name(g, "call_instance", (unsigned)i);
+        n->instances[i] = name;
+        nmf_ast_items_t *ports = nmf_graph_node(g, name, prototype,
+                                               kind == NMF_INSTANCE_NOP ? "In 0" : "In", false);
+        nmf_node_pulse(g, ports, NMF_PORT_OUT,
+                       check ? "Done" : kind == NMF_INSTANCE_NOP ? "Out 0" : "Out");
+        if (check) {
+            nmf_node_integer(g, ports, NMF_PORT_IN, "actual", "int", 0);
+            nmf_node_integer(g, ports, NMF_PORT_IN, "expected", "int", 0);
+        } else if (transform) {
+            const nmf_ast_value_t none = {.kind = NMF_VALUE_NONE};
+            const char *vector = kind == NMF_INSTANCE_TRANSLATE ? "Translate Vector" : "Position";
+            nmf_node_field(g, ports, NMF_PORT_IN, vector, "vec3")->as.port.value =
+                nmf_graph_vector_value(g, NULL);
+            nmf_node_field(g, ports, NMF_PORT_IN, "Referential", "3D Entity")->as.port.value =
+                nmf_graph_value(g, none);
+            nmf_node_field(g, ports, NMF_PORT_IN, "Hierarchy", "bool")->as.port.value =
+                nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_BOOL, .as.boolean = true});
+            nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "3D Entity")->as.port.value =
+                nmf_graph_value(g, none);
+        }
+    }
+}
+
+static nmf_pin_t call_instance(routine_t *r, const nmf_step_t *s)
+{
+    nmf_native_t *n = r->n;
+    nmf_graph_t *g = &n->graph;
+    unsigned index = s->as.invoke.target;
+    nmf_instance_kind_t kind = n->b->instances[index].kind;
+    if (kind == NMF_INSTANCE_TRANSLATE || kind == NMF_INSTANCE_SET_POSITION)
+        return nmf_native_transform(n, s, at(r, s->next), at(r, s->fail));
+    bool check = kind == NMF_INSTANCE_CHECK_INT;
+    const char *instance = n->instances[index];
+    const char *node = nmf_graph_name(g, "call", index);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, check ? NMF_CALL_CHECK_INT_NAME : NMF_CALL_NOP_NAME,
+                                           "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+    nmf_node_field(g, ports, NMF_PORT_IN, "Instance", "str")->as.port.value =
+        nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
+                                            .as.text = {instance, strlen(instance)}});
+    if (check) {
+        nmf_node_field(g, ports, NMF_PORT_IN, "actual", "int");
+        nmf_node_field(g, ports, NMF_PORT_IN, "expected", "int");
+        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.a)), nmf_pin(node, "pin", 1));
+        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.b)), nmf_pin(node, "pin", 2));
+    }
+    nmf_graph_link(g, nmf_pin(node, "out", 0), at(r, s->next));
+    nmf_graph_link(g, nmf_pin(node, "out", 1), at(r, s->fail));
+    return nmf_pin(node, "in", 0);
+}
+
+static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
+{
+    nmf_native_t *n = r->n;
+    nmf_graph_t *g = &n->graph;
+    unsigned column = s->as.invoke.target, result = s->as.invoke.dst;
+    bool write = s->as.invoke.kind == NMF_INVOKE_WRITE;
+    nmf_bound_column_t binding = n->columns[column];
+    const char *node = nmf_graph_name(g, write ? "array_write" : "array_read", column);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ,
+                                           "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Found");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Not Found");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+    nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Array")->as.port.value =
+        nmf_graph_object(g, binding.file_id);
+    nmf_node_field(g, ports, NMF_PORT_IN, "Row Index", "int");
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Column Index", "int", binding.ordinal);
+    nmf_text_t name = n->b->columns[column].column;
+    nmf_text_t saved_name = nmf_arena_text(g->arena, name.data, name.size);
+    g->failed |= !saved_name.data;
+    nmf_node_field(g, ports, NMF_PORT_IN, "Column Name", "str")->as.port.value =
+        nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = saved_name});
+    if (write)
+        nmf_node_field(g, ports, NMF_PORT_IN, "Value", "int");
+    else
+        nmf_node_field(g, ports, NMF_PORT_OUT, "Value", "int");
+
+    nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.a)), nmf_pin(node, "pin", 0));
+    if (write)
+        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.b)), nmf_pin(node, "pin", 3));
+    else if (n->cell_readers[result + 1])
+        nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named(nmf_native_cell(n, result + 1)));
+
+    nmf_pin_t next = at(r, s->next);
+    for (unsigned missing = 0; missing < 2; missing++) {
+        nmf_pin_t resume = next;
+        if (n->cell_readers[result]) {
+            nmf_pin_t value = nmf_named(nmf_graph_literal(g, NMF_TYPE_INT, (int32_t)missing));
+            resume = nmf_block_copy(g, NMF_TYPE_INT, value, nmf_named(nmf_native_cell(n, result)),
+                                    "array_result", result, next, false);
+        }
+        nmf_graph_link(g, nmf_pin(node, "out", missing), resume);
+    }
+    nmf_graph_link(g, nmf_pin(node, "out", 2), at(r, s->fail));
+    return nmf_pin(node, "in", 0);
 }
 
 static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
@@ -380,10 +599,12 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
     case NMF_STEP_CAPTURE:
         return capture(r, s);
     case NMF_STEP_STORE: {
-        unsigned reg = s->as.store.reg;
-        return nmf_block_copy(g, b->registers[reg].type,
+        unsigned index = s->as.store.index;
+        const char *target = s->as.store.output ? b->parameters[index].name.data : n->registers[index];
+        return nmf_block_copy(g, store_type(b, s),
                                nmf_named(nmf_native_operand(n, &s->as.store.value)),
-                               nmf_named(n->registers[reg]), "store", reg, at(r, s->next), false);
+                               nmf_named(target), s->as.store.output ? "publish" : "store", index,
+                               at(r, s->next), false);
     }
     case NMF_STEP_TEST:
         if (s->as.test.kind == NMF_OPERAND_LITERAL)
@@ -402,10 +623,11 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
                                    nmf_named(nmf_native_operand(n, &s->as.subscribe.sample)),
                                    nmf_named(n->edges[reaction].previous), "edge_baseline_value",
                                    reaction, at(r, s->next), false);
-        /* The handlers of a scope share one wait. */
-        if (n->scopes[subscriber->owner].subscription != subscriber)
+        /* Duplicate handlers share one subscription, including its cancellation. */
+        if (b->dispatch.subscriptions[subscriber->subscription] != reaction)
             return at(r, s->next);
-        return nmf_native_wait(n, subscriber->owner, true, at(r, s->next));
+        nmf_pin_t fail = subscriber->entity >= 0 ? at(r, s->fail) : (nmf_pin_t){0};
+        return nmf_native_wait(n, subscriber->subscription, true, at(r, s->next), fail);
     }
     case NMF_STEP_SCHEDULE: {
         unsigned timer = s->as.schedule.timer;
@@ -423,12 +645,11 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
         const nmf_reaction_t *reaction = &b->reactions[s->as.cancel.index];
         if (reaction->trigger == NMF_TRIGGER_ALL)
             return nmf_native_clear_join(n, s->as.cancel.index, next);
-        if (n->scopes[reaction->owner].subscription != reaction)
+        if (reaction->trigger != NMF_TRIGGER_MESSAGE ||
+            b->dispatch.subscriptions[reaction->subscription] != s->as.cancel.index)
             return next;
-        next = nmf_native_wait(n, reaction->owner, false, next);
-        return nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->no),
-                               nmf_named(n->scopes[reaction->owner].message_pending),
-                               "message_clear", 0, next, false);
+        next = nmf_native_wait(n, reaction->subscription, false, next, (nmf_pin_t){0});
+        return nmf_native_clear_message(n, reaction->subscription, next);
     }
     case NMF_STEP_TRANSITION: {
         /* A state is known to the graph by its index plus one. */
@@ -439,7 +660,10 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
                                r->exits.transfer, false);
     }
     case NMF_STEP_INVOKE:
-        break;
+        if (s->as.invoke.kind == NMF_INVOKE_POSITION)
+            return nmf_native_position(n, s->as.invoke.target, s->as.invoke.dst,
+                                       at(r, s->next), at(r, s->fail));
+        return s->as.invoke.kind == NMF_INVOKE_CALL ? call_instance(r, s) : array_cell(r, s);
     }
     n->failed = true; /* Checked before building. */
     return at(r, s->next);
@@ -464,6 +688,7 @@ static size_t members(nmf_native_t *n, int entry)
     ENTER(entry);
     while (depth) {
         const nmf_step_t *s = &steps->items[n->stack[--depth]];
+        ENTER(s->fail);
         if (always_faults(s))
             continue;
         if (decides(n, s))

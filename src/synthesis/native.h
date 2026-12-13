@@ -4,6 +4,7 @@
 #include "../../include/nmf/native.h"
 #include "../behavior/model.h"
 #include "../model/common.h"
+#include "array.h"
 
 /* A behavior as a graph of ordinary catalog blocks (nmf/native.h).
  *
@@ -22,13 +23,33 @@
  * says whether it registers timers or handles frames. */
 nmf_native_level_t nmf_native_level(const nmf_behavior_t *, bool *timed);
 
+/* A change in the numbering of saved private names. The actual cells
+ * and the operands that refer to them always use compact indices. */
+typedef struct nmf_native_gap {
+    unsigned cell, offset;
+    bool used, overflow; /* Validated against materialized cells after folding. */
+} nmf_native_gap_t;
+
+typedef struct nmf_native_bindings {
+    nmf_native_gap_t *gaps;
+    size_t gap_count;
+    const nmf_bound_column_t *columns;
+    const uint32_t *entities; /* Saved file ID per declared entity. */
+    bool calls, entity_profile, wall_clock, inbox;
+    bool legacy_delta; /* Reproduce the frame validation wiring of ledgers up to v48. */
+} nmf_native_bindings_t;
+
+nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *, const nmf_native_bindings_t *,
+                                     nmf_native_needs_t *);
+
 /* The graph of a supported behavior as the declarations of a graph body: its
  * ports, then locals, nodes of catalog prototypes written with their exact
- * ports, and connections. `message_targets` gives, per scope and the module
- * first, the file ID of the object a scope's messages are addressed to, or 0
+ * ports, and connections. `message_targets` gives, per subscription,
+ * the saved object its messages are addressed to, or 0
  * for the owner. The declarations are allocated in `arena`; false when memory
  * runs out. */
 bool nmf_native_scalar_graph(const nmf_behavior_t *, const uint32_t *message_targets,
+                              const nmf_native_bindings_t *,
                               nmf_arena_t *arena, nmf_ast_items_t *out);
 
 #endif

@@ -49,6 +49,7 @@ void nmf_graph_port(nmf_graph_t *, nmf_port_kind_t lane, const char *name);
 /* A local parameter with its initial value; returns `name`. A bool is true
  * for any nonzero `initial`, a time takes the bits of a binary32. */
 const char *nmf_graph_local(nmf_graph_t *, const char *name, nmf_type_t, int32_t initial);
+const char *nmf_graph_vector(nmf_graph_t *, const char *name, const int32_t words[3]);
 const char *nmf_graph_time(nmf_graph_t *, const char *name, float initial);
 /* A local that holds a literal and is never written. */
 const char *nmf_graph_literal(nmf_graph_t *, nmf_type_t, int32_t value);
@@ -75,6 +76,7 @@ nmf_ast_item_t *nmf_node_field(nmf_graph_t *, nmf_ast_items_t *ports, nmf_port_k
 void nmf_node_integer(nmf_graph_t *, nmf_ast_items_t *ports, nmf_port_kind_t lane,
                        const char *name, const char *type, int32_t value);
 nmf_ast_expr_t *nmf_graph_value(nmf_graph_t *, nmf_ast_value_t value);
+nmf_ast_expr_t *nmf_graph_vector_value(nmf_graph_t *, const int32_t words[3]);
 /* object(file id): a saved object. */
 nmf_ast_expr_t *nmf_graph_object(nmf_graph_t *, uint32_t file_id);
 
@@ -98,7 +100,10 @@ nmf_pin_t nmf_block_relay(nmf_graph_t *, const char *node);
 nmf_pin_t nmf_block_match(nmf_graph_t *, nmf_pin_t value, const char *key, nmf_pin_t yes,
                             nmf_pin_t no);
 
-typedef enum nmf_time_math { NMF_TIME_ADD = 1, NMF_TIME_SUBTRACT = 2 } nmf_time_math_t;
+/* Counter v2, from one to count inclusive. */
+void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count);
+
+typedef enum nmf_time_math { NMF_TIME_ADD = 1, NMF_TIME_SUBTRACT = 2, NMF_TIME_MULTIPLY = 3 } nmf_time_math_t;
 typedef enum nmf_time_test {
     NMF_TIME_EQUAL = 1,
     NMF_TIME_NOT_EQUAL = 2,
@@ -107,7 +112,7 @@ typedef enum nmf_time_test {
     NMF_TIME_GREATER = 5,
     NMF_TIME_AT_LEAST = 6
 } nmf_time_test_t;
-/* Mini Calculator: result = a (+|-) b on times. */
+/* Mini Calculator on binary32 Time parameters. */
 nmf_pin_t nmf_block_time_math(nmf_graph_t *, nmf_time_math_t, const char *a, const char *b,
                                 const char *result, nmf_pin_t next);
 /* Test: compare two times. */

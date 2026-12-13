@@ -6,6 +6,7 @@
 #include "../language/block.h"
 #include "../language/frontend.h"
 #include "../model/number.h"
+#include "../model/behavior_flags.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
@@ -17,7 +18,7 @@
 #include <string.h>
 
 typedef struct runtime_message {
-    const char *name;
+    const char *name, *entity, *target;
     size_t *reactions;
     size_t reaction_count;
 } runtime_message_t;
@@ -25,12 +26,14 @@ typedef struct runtime_message {
 struct nmf_runtime_block {
     nmf_block_info_t info;
     nmf_runtime_slot_t *slots[NMF_SLOT_KINDS];
-    nmf_behavior_t *behavior;
+    const nmf_behavior_t *behavior;
+    nmf_behavior_t *owned;
     nmf_steps_t *steps;
     nmf_runtime_parameter_t *parameters;
     size_t parameter_count;
     runtime_message_t *messages;
     size_t message_count;
+    size_t peer_output_count;
 };
 
 struct nmf_runtime_library {
@@ -45,6 +48,8 @@ struct nmf_runtime_library {
 struct nmf_runtime_instance {
     const nmf_runtime_block_t *block;
     nmf_interpreter_t *in;
+    uint32_t inputs, outputs;
+    bool visited, fault;
 };
 
 /* ---- Formatting host catalog default text ------------------------------ */
@@ -208,9 +213,13 @@ static bool same_block_guid(const void *a, const void *b)
                           ((const nmf_runtime_block_t *)b)->info.guid);
 }
 
-static bool same_message_name(const void *a, const void *b)
+static bool same_subscription(const void *a, const void *b)
 {
-    return strcmp(((const runtime_message_t *)a)->name, ((const runtime_message_t *)b)->name) == 0;
+    const runtime_message_t *x = a, *y = b;
+    const char *a_name = x->entity ? x->entity : x->target;
+    const char *b_name = y->entity ? y->entity : y->target;
+    return !strcmp(x->name, y->name) && (x->entity != NULL) == (y->entity != NULL) &&
+           (a_name == b_name || (a_name && b_name && !strcmp(a_name, b_name)));
 }
 
 static bool build_slots(nmf_arena_t *arena, const nmf_block_t *src, nmf_runtime_block_t *dst)
@@ -275,7 +284,8 @@ static bool build_parameters(nmf_arena_t *arena, const nmf_behavior_t *b, nmf_ru
         return false;
     for (size_t i = 0; i < b->parameter_count; i++) {
         const nmf_parameter_t *p = &b->parameters[i];
-        nmf_slot_kind_t lane = p->lane == NMF_PORT_IN ? NMF_SLOT_IN : NMF_SLOT_LOCAL;
+        nmf_slot_kind_t lane = p->lane == NMF_PORT_IN ? NMF_SLOT_IN
+                               : p->lane == NMF_PORT_OUT ? NMF_SLOT_OUT : NMF_SLOT_LOCAL;
         size_t slot_index = 0;
         if (!find_slot_index(dst, lane, p->name, &slot_index))
             return false;
@@ -308,7 +318,7 @@ static bool build_messages(nmf_arena_t *arena, const nmf_behavior_t *b, nmf_runt
         return false;
     }
 
-    nmf_set_t unique = {.same = same_message_name};
+    nmf_set_t unique = {.same = same_subscription};
     size_t unique_count = 0;
     bool ok = true;
     for (size_t i = 0; ok && i < b->reaction_count; i++) {
@@ -316,7 +326,10 @@ static bool build_messages(nmf_arena_t *arena, const nmf_behavior_t *b, nmf_runt
         const nmf_reaction_t *r = &b->reactions[i];
         if (r->trigger != NMF_TRIGGER_MESSAGE)
             continue;
-        messages[unique_count] = (runtime_message_t){.name = r->message.data};
+        messages[unique_count] = (runtime_message_t){
+            .name = r->message.data,
+            .entity = r->entity >= 0 ? b->entities[r->entity].object.data : NULL,
+            .target = r->target.size ? r->target.data : NULL};
         const runtime_message_t *slot =
             nmf_set_add(&unique, nmf_hash_string(r->message.data), &messages[unique_count]);
         if (!slot) {
@@ -394,6 +407,7 @@ static nmf_status_t compile_one(nmf_runtime_library_t *lib, const nmf_block_t *b
 
     out->info = block->info;
     out->behavior = model;
+    out->owned = model;
     out->steps = steps;
     if (!build_slots(&lib->arena, block, out) || !build_parameters(&lib->arena, model, out) ||
         !build_messages(&lib->arena, model, out)) {
@@ -452,7 +466,7 @@ nmf_status_t nmf_runtime_compile(const nmf_source_t *sources, size_t count,
             if (!nmf_set_add(&lib->by_guid, nmf_hash_guid(block->info.guid),
                              &lib->blocks[lib->count])) {
                 nmf_steps_destroy(lib->blocks[lib->count].steps);
-                nmf_behavior_destroy(lib->blocks[lib->count].behavior);
+                nmf_behavior_destroy(lib->blocks[lib->count].owned);
                 status = nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY,
                                         "E_FLOW_RUNTIME: allocation failed");
                 break;
@@ -469,6 +483,127 @@ nmf_status_t nmf_runtime_compile(const nmf_source_t *sources, size_t count,
             diagnostic->status = status;
         }
         return status;
+    }
+    *out = lib;
+    return NMF_OK;
+}
+
+/* An already checked behavior can be the implementation of a host prototype
+ * without making its document references part of a closed source block. */
+static bool behavior_slots(nmf_arena_t *arena, nmf_runtime_block_t *block)
+{
+    const nmf_behavior_t *b = block->behavior;
+    nmf_behavior_info_t info;
+    nmf_behavior_describe(b, &info);
+    memcpy(block->info.slots, info.slots, sizeof(info.slots));
+    block->info.slots[NMF_SLOT_PULSE_IN] = b->input_count;
+    block->info.slots[NMF_SLOT_PULSE_OUT] = b->output_count;
+    for (size_t i = 0; i < b->register_count; ++i)
+        block->peer_output_count += b->registers[i].feeds_peer;
+    block->info.slots[NMF_SLOT_OUT] += block->peer_output_count;
+    for (size_t k = 0; k < NMF_SLOT_KINDS; ++k) {
+        size_t count = block->info.slots[k];
+        if (!count)
+            continue;
+        nmf_runtime_slot_t *slots = nmf_arena_alloc(arena, count * sizeof(*slots));
+        if (!slots)
+            return false;
+        block->slots[k] = slots;
+        if (k == NMF_SLOT_OUT) {
+            static const char *const types[] = {[NMF_TYPE_BOOL] = "bool", [NMF_TYPE_INT] = "int",
+                                                 [NMF_TYPE_TIME] = "time", [NMF_TYPE_VEC3] = "vec3"};
+            count -= block->peer_output_count;
+            size_t next = count;
+            for (size_t i = 0; i < b->register_count; ++i) {
+                const nmf_register_t *reg = &b->registers[i];
+                if (reg->feeds_peer) {
+                    const char *type = types[reg->type];
+                    slots[next++] = (nmf_runtime_slot_t){.name = reg->name.data, .type = type,
+                                                         .type_guid = nmf_word_of_name(type)->guid};
+                }
+            }
+        }
+        for (size_t i = 0; i < count; ++i) {
+            if (k == NMF_SLOT_PULSE_IN || k == NMF_SLOT_PULSE_OUT) {
+                const nmf_pulse_t *pulse = k == NMF_SLOT_PULSE_IN ? b->inputs + i : b->outputs + i;
+                slots[i] = (nmf_runtime_slot_t){.name = pulse->name.data};
+            } else {
+                nmf_block_slot_t slot;
+                if (!nmf_behavior_slot(b, (nmf_slot_kind_t)k, i, &slot))
+                    return false;
+                const nmf_word_t *word = nmf_word_of_name(slot.type);
+                if (!word)
+                    return false;
+                slots[i] = (nmf_runtime_slot_t){.name = slot.name, .type = slot.type,
+                    .type_guid = word->guid, .setting = slot.setting};
+            }
+        }
+    }
+    if (!build_parameters(arena, b, block))
+        return false;
+    for (size_t i = 0; i < b->parameter_count; ++i) {
+        const nmf_runtime_parameter_t *p = block->parameters + i;
+        if (!b->parameters[i].literal)
+            continue;
+        nmf_runtime_slot_t *slot = &block->slots[p->lane][p->slot_index];
+        nmf_ast_value_t v = {0};
+        if (p->type == NMF_TYPE_BOOL) {
+            v.kind = NMF_VALUE_BOOL;
+            v.as.boolean = p->default_word != 0;
+        } else if (p->type == NMF_TYPE_TIME) {
+            v.kind = NMF_VALUE_TIME;
+            v.as.real = nmf_word_float(p->default_word);
+        } else {
+            v.kind = NMF_VALUE_SIGNED;
+            v.as.signed_integer = p->default_word;
+        }
+        nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = &v};
+        bool oom = false;
+        slot->default_text = format_host_default(arena, slot->type_guid, &e, NULL, &oom);
+        if (oom)
+            return false;
+    }
+    return true;
+}
+
+nmf_status_t nmf_runtime_compile_behavior(const nmf_behavior_t *b, const char *name,
+                                          nmf_guid_t guid, uint32_t version,
+                                          nmf_runtime_library_t **out, nmf_diagnostic_t *diagnostic)
+{
+    nmf_diagnostic_release(diagnostic);
+    if (out)
+        *out = NULL;
+    if (!b || !name || !*name || (!guid.d1 && !guid.d2) || !out)
+        return NMF_INVALID_ARGUMENT;
+    if (b->input_count > 32 || b->output_count > 32)
+        return nmf_core_error(diagnostic, NMF_UNSUPPORTED, "E_FLOW_RUNTIME: pulse masks exceed 32 bits");
+    nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
+    bool ok = nmf_behavior_check_conflicts(b, b->source, &diagnostics);
+    nmf_status_t status = ok ? NMF_OK : nmf_diagnostics_report(&diagnostics, b->source, diagnostic);
+    nmf_diagnostics_release(&diagnostics);
+    if (!ok)
+        return status;
+    nmf_runtime_library_t *lib = calloc(1, sizeof(*lib));
+    if (!lib || !(lib->blocks = calloc(1, sizeof(*lib->blocks)))) {
+        free(lib);
+        return NMF_OUT_OF_MEMORY;
+    }
+    lib->by_guid = (nmf_set_t){.same = same_block_guid};
+    lib->count = 1;
+    nmf_runtime_block_t *block = lib->blocks;
+    block->behavior = b;
+    block->info = (nmf_block_info_t){.name = copy_string(&lib->arena, name, strlen(name)),
+        .identity = true, .guid = guid, .version = version,
+        .flags = b->uses.subscriptions ? NMF_BEHAVIOR_MESSAGE_RECEIVER : 0};
+    status = nmf_steps_build(b, &block->steps);
+    if (status == NMF_OK)
+        status = nmf_steps_fold(block->steps);
+    if (status == NMF_OK && (!block->info.name || !behavior_slots(&lib->arena, block) ||
+        !build_messages(&lib->arena, b, block) || !nmf_set_add(&lib->by_guid, nmf_hash_guid(guid), block)))
+        status = NMF_OUT_OF_MEMORY;
+    if (status != NMF_OK) {
+        nmf_runtime_library_destroy(lib);
+        return nmf_core_error(diagnostic, status, "E_FLOW_RUNTIME: cannot build host behavior '%s'", name);
     }
     *out = lib;
     return NMF_OK;
@@ -500,7 +635,7 @@ void nmf_runtime_library_destroy(nmf_runtime_library_t *library)
         return;
     for (size_t i = 0; i < library->count; i++) {
         nmf_steps_destroy(library->blocks[i].steps);
-        nmf_behavior_destroy(library->blocks[i].behavior);
+        nmf_behavior_destroy(library->blocks[i].owned);
     }
     nmf_set_release(&library->by_guid);
     free(library->blocks);
@@ -552,6 +687,16 @@ const char *nmf_runtime_block_message(const nmf_runtime_block_t *block, size_t i
     return block && index < block->message_count ? block->messages[index].name : NULL;
 }
 
+const char *nmf_runtime_block_message_entity(const nmf_runtime_block_t *block, size_t index)
+{
+    return block && index < block->message_count ? block->messages[index].entity : NULL;
+}
+
+const char *nmf_runtime_block_message_target(const nmf_runtime_block_t *block, size_t index)
+{
+    return block && index < block->message_count ? block->messages[index].target : NULL;
+}
+
 size_t nmf_runtime_block_scope_count(const nmf_runtime_block_t *block)
 {
     return block && block->behavior ? block->behavior->state_count + 1 : 0;
@@ -572,6 +717,7 @@ const nmf_steps_t *nmf_runtime_block_steps(const nmf_runtime_block_t *block)
 typedef struct visit_bridge {
     const nmf_runtime_block_t *block;
     const nmf_runtime_env_t *env;
+    uint32_t outputs;
 } visit_bridge_t;
 
 static bool bridge_read_parameter(void *user, unsigned index, int32_t *out_word)
@@ -584,7 +730,9 @@ static bool bridge_read_parameter(void *user, unsigned index, int32_t *out_word)
 
 static void bridge_emit_output(void *user, unsigned output)
 {
-    const visit_bridge_t *b = user;
+    visit_bridge_t *b = user;
+    if (output < 32)
+        b->outputs |= UINT32_C(1) << output;
     if (b->env && b->env->emit_output)
         b->env->emit_output(b->env->user, output);
 }
@@ -595,7 +743,56 @@ static bool bridge_wall_clock(void *user, uint64_t *out_ns)
     return b->env && b->env->wall_clock_ns && b->env->wall_clock_ns(b->env->user, out_ns);
 }
 
+static void bridge_publish(void *user, unsigned index, int32_t word)
+{
+    const visit_bridge_t *b = user;
+    if (b->env && b->env->publish_parameter)
+        b->env->publish_parameter(b->env->user, b->block->parameters + index, word);
+}
+
+static bool bridge_cell(void *user, unsigned column, int32_t row, const int32_t *write,
+                        int32_t *read, bool *found)
+{
+    const visit_bridge_t *b = user;
+    if (!b->env || !b->env->cell)
+        return false;
+    const nmf_column_t *c = b->block->behavior->columns + column;
+    nmf_runtime_cell_status_t status =
+        b->env->cell(b->env->user, c->object.data, c->column.data, row, write, read);
+    *found = status == NMF_RUNTIME_CELL_OK;
+    return *found || status == NMF_RUNTIME_CELL_MISSING_ROW;
+}
+
+static bool bridge_position(void *user, unsigned entity, float xyz[3])
+{
+    const visit_bridge_t *b = user;
+    return b->env && b->env->position &&
+        b->env->position(b->env->user, b->block->behavior->entities[entity].object.data, xyz);
+}
+
+static bool bridge_call(void *user, unsigned index, unsigned entity, const int32_t *a, const int32_t *c)
+{
+    const visit_bridge_t *b = user;
+    if (!b->env || !b->env->call)
+        return false;
+    const nmf_instance_t *callee = b->block->behavior->instances + index;
+    const char *name = callee->name.data;
+    if (callee->kind == NMF_INSTANCE_NOP)
+        return b->env->call(b->env->user, name, NMF_RUNTIME_NOP, NULL, NULL, NULL);
+    if (callee->kind == NMF_INSTANCE_CHECK_INT)
+        return b->env->call(b->env->user, name, NMF_RUNTIME_CHECK_INT, NULL, NULL,
+                            (const int32_t[]){a[0], c[0]});
+    float v[3] = {nmf_word_float(a[0]), nmf_word_float(a[1]), nmf_word_float(a[2])};
+    return b->env->call(b->env->user, name, callee->kind == NMF_INSTANCE_TRANSLATE
+        ? NMF_RUNTIME_TRANSLATE : NMF_RUNTIME_SET_POSITION,
+        b->block->behavior->entities[entity].object.data, v, NULL);
+}
+
 static const nmf_runtime_hooks_t bridge_hooks = {
+    .publish_parameter = bridge_publish,
+    .cell = bridge_cell,
+    .position = bridge_position,
+    .call = bridge_call,
     .read_parameter = bridge_read_parameter,
     .emit_output = bridge_emit_output,
     .wall_clock_ns = bridge_wall_clock,
@@ -624,8 +821,10 @@ nmf_status_t nmf_runtime_instance_create(const nmf_runtime_block_t *block,
 
 void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance)
 {
-    if (instance && instance->in)
+    if (instance && instance->in) {
+        instance->visited = false;
         nmf_interpreter_reset(instance->in);
+    }
 }
 
 void nmf_runtime_instance_destroy(nmf_runtime_instance_t *instance)
@@ -676,6 +875,19 @@ nmf_status_t nmf_runtime_visit(nmf_runtime_instance_t *instance, uint32_t pulses
     nmf_visit_result_t inner = {0};
     nmf_status_t status = nmf_interpreter_visit(instance->in, pulses, frame, delta_ms, &inner);
     nmf_interpreter_set_hooks(instance->in, NULL, NULL);
+    const nmf_runtime_block_t *block = instance->block;
+    if (status == NMF_OK && block->peer_output_count && env && env->publish_register) {
+        size_t slot = block->info.slots[NMF_SLOT_OUT] - block->peer_output_count;
+        for (size_t i = 0; i < block->behavior->register_count; ++i) {
+            const nmf_register_t *reg = &block->behavior->registers[i];
+            if (reg->feeds_peer)
+                env->publish_register(env->user, slot++, instance->in->registers[i], nmf_type_width(reg->type));
+        }
+    }
+    instance->visited = status == NMF_OK;
+    instance->inputs = pulses;
+    instance->outputs = bridge.outputs;
+    instance->fault = inner.fault;
     if (result) {
         result->fault = inner.fault;
         result->pulses = inner.pulses;
@@ -683,6 +895,20 @@ nmf_status_t nmf_runtime_visit(nmf_runtime_instance_t *instance, uint32_t pulses
         result->waiting = nmf_interpreter_waiting(instance->in);
     }
     return status;
+}
+
+bool nmf_runtime_last_visit(const nmf_runtime_instance_t *instance, uint32_t *inputs,
+                            uint32_t *outputs, bool *fault)
+{
+    if (!instance || !instance->visited)
+        return false;
+    if (inputs)
+        *inputs = instance->inputs;
+    if (outputs)
+        *outputs = instance->outputs;
+    if (fault)
+        *fault = instance->fault;
+    return true;
 }
 
 bool nmf_runtime_active(const nmf_runtime_instance_t *instance)

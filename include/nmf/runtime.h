@@ -38,11 +38,24 @@ typedef struct nmf_runtime_slot {
 /* One scalar parameter the block's behavior handlers read during execution. */
 typedef struct nmf_runtime_parameter {
     const char *name;
-    nmf_slot_kind_t lane; /* NMF_SLOT_IN or NMF_SLOT_LOCAL (includes settings). */
+    nmf_slot_kind_t lane; /* NMF_SLOT_IN, NMF_SLOT_OUT or NMF_SLOT_LOCAL (includes settings). */
     size_t slot_index;    /* Index within that lane on the host block instance. */
     nmf_type_t type;      /* NMF_TYPE_INT, NMF_TYPE_BOOL or NMF_TYPE_TIME. */
     int32_t default_word; /* Fallback scalar word when the host has no value. */
 } nmf_runtime_parameter_t;
+
+typedef enum nmf_runtime_cell_status {
+    NMF_RUNTIME_CELL_OK,
+    NMF_RUNTIME_CELL_MISSING_ROW,
+    NMF_RUNTIME_CELL_FAULT
+} nmf_runtime_cell_status_t;
+
+typedef enum nmf_runtime_action {
+    NMF_RUNTIME_NOP,
+    NMF_RUNTIME_CHECK_INT,
+    NMF_RUNTIME_TRANSLATE,
+    NMF_RUNTIME_SET_POSITION
+} nmf_runtime_action_t;
 
 /* Host callbacks supplied for one access of an instance. Any callback may be
  * NULL when unused by the block or caller. */
@@ -55,8 +68,21 @@ typedef struct nmf_runtime_env {
                            int32_t *out_word);
     /* Activate output pulse `output_index` on the host block instance. */
     void (*emit_output)(void *user, unsigned output_index);
-    /* Sample a monotonic wall clock in nanoseconds (used by wall timers). */
+    /* Sample the same monotonic nanosecond clock over this instance's lifetime.
+     * Return false if unavailable. The instance rejects a regressing sample. */
     bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
+    /* Publish immediately so a later pin read in this access observes the write. */
+    void (*publish_parameter)(void *user, const nmf_runtime_parameter_t *, int32_t word);
+    /* A read has a NULL write argument. Only an absent row is recoverable. */
+    nmf_runtime_cell_status_t (*cell)(void *user, const char *object, const char *column,
+                                      int32_t row, const int32_t *write, int32_t *read);
+    bool (*position)(void *user, const char *object, float xyz[3]);
+    /* Scalar arguments are actual, expected. Only transforms have an object and vector. */
+    bool (*call)(void *user, const char *instance, nmf_runtime_action_t action,
+                 const char *object, const float *vector, const int32_t *arguments);
+    /* At the end of an access, copy registers read by sibling pins to their
+     * output slots. Values have one word, or three for a vector. */
+    void (*publish_register)(void *user, size_t slot, const int32_t *words, size_t count);
 } nmf_runtime_env_t;
 
 typedef struct nmf_runtime_visit_result {
@@ -75,6 +101,15 @@ nmf_status_t nmf_runtime_compile(const nmf_source_t *sources, size_t count,
                                  const nmf_libraries_t *libraries,
                                  nmf_runtime_library_t **out, nmf_diagnostic_t *diagnostic);
 
+/* Compile one checked behavior for a host-supplied prototype. The host
+ * owns the surrounding graph, including its synchronous callees and wires.
+ * Sibling pulses follow the graph's own pulses in member order. Registers
+ * that feed sibling pins follow the declared outputs in register order. The model
+ * and its source storage must outlive the returned library. */
+nmf_status_t nmf_runtime_compile_behavior(const nmf_behavior_t *behavior, const char *name,
+                                          nmf_guid_t guid, uint32_t version,
+                                          nmf_runtime_library_t **out, nmf_diagnostic_t *diagnostic);
+
 size_t nmf_runtime_library_count(const nmf_runtime_library_t *library);
 const nmf_runtime_block_t *nmf_runtime_library_block(const nmf_runtime_library_t *library,
                                                      size_t index);
@@ -91,6 +126,11 @@ bool nmf_runtime_block_parameter(const nmf_runtime_block_t *block, size_t index,
                                  nmf_runtime_parameter_t *out);
 size_t nmf_runtime_block_message_count(const nmf_runtime_block_t *block);
 const char *nmf_runtime_block_message(const nmf_runtime_block_t *block, size_t index);
+/* Message slots are unique by name and recipient. A bound Entity3D uses
+ * a generation handle, an explicit object uses its behavioral object name.
+ * When both queries return NULL the receiver is the owner. */
+const char *nmf_runtime_block_message_entity(const nmf_runtime_block_t *block, size_t index);
+const char *nmf_runtime_block_message_target(const nmf_runtime_block_t *block, size_t index);
 /* Number of scopes (module scope 0 plus each declared state). */
 size_t nmf_runtime_block_scope_count(const nmf_runtime_block_t *block);
 const nmf_behavior_t *nmf_runtime_block_behavior(const nmf_runtime_block_t *block);
@@ -119,6 +159,9 @@ nmf_status_t nmf_runtime_visit(nmf_runtime_instance_t *instance, uint32_t pulses
                                nmf_runtime_visit_result_t *result);
 
 /* Inspection helpers (mirrors nmf_interpreter_* queries). */
+/* Pulse masks and fault of the last completed access, false before the first visit. */
+bool nmf_runtime_last_visit(const nmf_runtime_instance_t *, uint32_t *inputs,
+                            uint32_t *outputs, bool *fault);
 bool nmf_runtime_active(const nmf_runtime_instance_t *instance);
 bool nmf_runtime_pending(const nmf_runtime_instance_t *instance);
 size_t nmf_runtime_waiting(const nmf_runtime_instance_t *instance);

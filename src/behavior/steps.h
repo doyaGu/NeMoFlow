@@ -4,6 +4,9 @@
 #include "../../include/nmf/steps.h"
 #include "model.h"
 
+/* For hosts that synthesize acyclic bodies, expand the proven for ranges. */
+nmf_status_t nmf_steps_build_native(const nmf_behavior_t *, nmf_steps_t **);
+
 /* The step form of a behavior (nmf/steps.h): its bodies as flat steps of nine operations
  * with explicit successors. Expressions become one computation per step,
  * short-circuit operators and conditionals become tests, update blocks
@@ -49,7 +52,7 @@ typedef enum nmf_compute {
 
 typedef enum nmf_step_op {
     NMF_STEP_CAPTURE,    /* compute into a cell */
-    NMF_STEP_STORE,      /* write a register */
+    NMF_STEP_STORE,      /* write a register or publish a data output */
     NMF_STEP_TEST,       /* branch on a bool */
     NMF_STEP_INVOKE,     /* use something outside the behavior */
     NMF_STEP_EMIT,       /* send an output pulse */
@@ -88,15 +91,16 @@ typedef struct nmf_step {
             unsigned limit; /* TRIPS */
         } capture;
         struct {
-            unsigned reg;
+            unsigned index;
             nmf_operand_t value;
+            bool output;
         } store;
         nmf_operand_t test;
         struct {
             nmf_invoke_kind_t kind;
             unsigned target; /* A column, an instance or an entity. */
             unsigned entity; /* CALL: the entity a transform moves. */
-            nmf_operand_t a, b; /* READ, WRITE: row and value. CALL: the vector. */
+            nmf_operand_t a, b; /* READ/WRITE: row and value. CALL: vector or actual and expected. */
             unsigned dst;
         } invoke;
         unsigned output;
@@ -124,11 +128,20 @@ typedef struct nmf_sample {
     nmf_operand_t value;
 } nmf_sample_t;
 
+/* Pre-fold positions of short-circuit results used directly by a branch
+ * or store. These describe existing steps, never additional storage. */
+typedef struct nmf_step_binding {
+    unsigned slot;
+    size_t before, start, points, definitions;
+    struct nmf_step_binding *next;
+} nmf_step_binding_t;
+
 struct nmf_steps {
     nmf_arena_t arena;
     const nmf_behavior_t *model;
     nmf_step_t *items;
     size_t count, cell_count;
+    nmf_step_binding_t *bindings;
     /* The entry of each routine; NMF_STEP_END for one with nothing to do.
      * Per reaction: its body. Unused for the lifecycle's handlers and for
      * enter and exit blocks, which are part of the routines further down. */

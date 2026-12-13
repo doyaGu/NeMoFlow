@@ -155,7 +155,38 @@ static nmf_ast_item_t *port(nmf_graph_t *g, nmf_ast_items_t *list, nmf_port_kind
 }
 static const char *type_name(nmf_type_t t)
 {
-    return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" : "int";
+    return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" :
+           t == NMF_TYPE_VEC3 ? "vec3" : "int";
+}
+
+nmf_ast_expr_t *nmf_graph_vector_value(nmf_graph_t *g, const int32_t words[3])
+{
+    nmf_ast_expr_t *expr = make(g, sizeof(*expr));
+    nmf_ast_postfix_t *call = make(g, sizeof(*call));
+    nmf_ast_argument_t *arguments = make(g, 3 * sizeof(*arguments));
+    if (!expr || !call || !arguments)
+        return NULL;
+    for (unsigned i = 0; i < 3; i++) {
+        float value = 0;
+        if (words)
+            memcpy(&value, &words[i], sizeof(value));
+        arguments[i].value =
+            nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = value});
+    }
+    call->kind = NMF_POSTFIX_CALL;
+    call->as.call = (nmf_ast_arguments_t){.items = arguments, .count = 3};
+    expr->kind = NMF_EXPR_PATH;
+    expr->as.path.name = label(g, "vec3");
+    expr->as.path.postfix = call;
+    expr->as.path.count = 1;
+    return expr;
+}
+
+const char *nmf_graph_vector(nmf_graph_t *g, const char *name, const int32_t words[3])
+{
+    nmf_node_field(g, &g->items, NMF_PORT_LOCAL, name, "vec3")->as.port.value =
+        nmf_graph_vector_value(g, words);
+    return name;
 }
 
 void nmf_graph_port(nmf_graph_t *g, nmf_port_kind_t lane, const char *name)
@@ -165,6 +196,8 @@ void nmf_graph_port(nmf_graph_t *g, nmf_port_kind_t lane, const char *name)
 
 const char *nmf_graph_local(nmf_graph_t *g, const char *name, nmf_type_t t, int32_t initial)
 {
+    if (t == NMF_TYPE_VEC3)
+        return nmf_graph_vector(g, name, NULL);
     nmf_ast_item_t *item = nmf_node_field(g, &g->items, NMF_PORT_LOCAL, name, type_name(t));
     if (t == NMF_TYPE_TIME) {
         float number;
@@ -226,8 +259,9 @@ nmf_ast_items_t *nmf_graph_node(nmf_graph_t *g, const char *name, const char *pr
         item->as.node.type = (nmf_ast_type_name_t){segment, 1};
     }
     item->as.node.exact = true;
-    item->as.node.prioritized = true;
-    item->as.node.priority = ++g->serial + (first ? (unsigned)NMF_NODE_FIRST : 0u);
+    item->as.node.synthesized = true;
+    item->as.node.priority = (nmf_ast_priority_t){
+        .present = true, .value = (int32_t)++g->serial + (first ? NMF_NODE_FIRST : 0)};
     port(g, &item->as.node.body, NMF_PORT_IN, input);
     return &item->as.node.body;
 }
@@ -336,6 +370,19 @@ nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
 {
     nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
     return nmf_pin(node, "in", 0);
+}
+
+void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count)
+{
+    nmf_ast_items_t *ports = nmf_graph_node(g, counter, "Counter", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_IN, "Loop In");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Count", "int", 0);
+    nmf_graph_link(g, nmf_named(count), nmf_pin(counter, "pin", 0));
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
+    nmf_node_integer(g, ports, NMF_PORT_OUT, "Value", "int", 0);
 }
 
 nmf_pin_t nmf_block_match(nmf_graph_t *g, nmf_pin_t value, const char *key, nmf_pin_t yes,

@@ -76,7 +76,7 @@ nmf_status_t nmf_world_parameter(nmf_world_t *w, const char *name, double value)
 {
     for (size_t i = 0; i < w->b->parameter_count; i++) {
         const nmf_parameter_t *p = &w->b->parameters[i];
-        if (!is(p->name, name))
+        if (p->lane == NMF_PORT_OUT || !is(p->name, name))
             continue;
         if (p->type == NMF_TYPE_TIME) {
             float milliseconds = (float)value;

@@ -60,6 +60,71 @@ static nmf_interval_t fold(nmf_operator_t op, int64_t a, int64_t b)
     return interval(INT32_MIN, INT32_MAX);
 }
 
+bool nmf_integer_bounds(nmf_operator_t op, nmf_interval_t a, nmf_interval_t b,
+                        int64_t *low, int64_t *high)
+{
+    switch (op) {
+    case NMF_OP_NEGATE:
+        *low = -(int64_t)a.high;
+        *high = -(int64_t)a.low;
+        return true;
+    case NMF_OP_ADD:
+        *low = (int64_t)a.low + b.low;
+        *high = (int64_t)a.high + b.high;
+        return true;
+    case NMF_OP_SUB:
+        *low = (int64_t)a.low - b.high;
+        *high = (int64_t)a.high - b.low;
+        return true;
+    case NMF_OP_MUL:
+        break;
+    case NMF_OP_DIV:
+        if (b.low <= 0 && b.high >= 0)
+            return false;
+        break;
+    default:
+        return false;
+    }
+
+    /* Multiplication and division by a fixed-sign interval take their
+     * extrema at the endpoints. All int32 products fit in int64. */
+    int64_t left[] = {a.low, a.high}, right[] = {b.low, b.high};
+    *low = INT64_MAX;
+    *high = INT64_MIN;
+    for (size_t i = 0; i < 2; i++)
+        for (size_t j = 0; j < 2; j++) {
+            int64_t value = op == NMF_OP_MUL ? left[i] * right[j] : left[i] / right[j];
+            if (value < *low)
+                *low = value;
+            if (value > *high)
+                *high = value;
+        }
+    return true;
+}
+
+nmf_remainder_status_t nmf_remainder_bounds(nmf_interval_t a, nmf_interval_t b,
+                                            nmf_interval_t *out)
+{
+    int64_t low, high;
+    if (!nmf_integer_bounds(NMF_OP_DIV, a, b, &low, &high))
+        return NMF_REMAINDER_ZERO;
+    if (low < INT32_MIN || high > INT32_MAX)
+        return NMF_REMAINDER_OVERFLOW;
+
+    /* With the quotient in range, (a / b) * b lies between a and zero.
+     * Neither the product nor subtracting it from a can overflow. */
+    if (a.low == a.high && b.low == b.high) {
+        low = high = (int64_t)a.low % b.low;
+    } else {
+        int64_t magnitude = b.high > -(int64_t)b.low ? b.high : -(int64_t)b.low;
+        int64_t limit = magnitude - 1;
+        low = a.low < 0 ? (a.low > -limit ? a.low : -limit) : 0;
+        high = a.high > 0 ? (a.high < limit ? a.high : limit) : 0;
+    }
+    *out = (nmf_interval_t){(int32_t)low, (int32_t)high, low == high};
+    return NMF_REMAINDER_SAFE;
+}
+
 /* The interval of a value whose operands already carry theirs. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
 {
@@ -114,30 +179,10 @@ nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
         return fold(x->op, a.low, b.low);
     if (x->type == NMF_TYPE_BOOL)
         return any_bool;
-    if (x->op == NMF_OP_ADD)
-        return interval((int64_t)a.low + b.low, (int64_t)a.high + b.high);
-    if (x->op == NMF_OP_SUB)
-        return interval((int64_t)a.low - b.high, (int64_t)a.high - b.low);
-    if (x->op == NMF_OP_MUL || (x->op == NMF_OP_DIV && b.low == b.high && b.low != 0)) {
-        int64_t corners[4];
-        if (x->op == NMF_OP_MUL) {
-            corners[0] = (int64_t)a.low * b.low;
-            corners[1] = (int64_t)a.low * b.high;
-            corners[2] = (int64_t)a.high * b.low;
-            corners[3] = (int64_t)a.high * b.high;
-        } else {
-            corners[0] = corners[1] = (int64_t)a.low / b.low;
-            corners[2] = corners[3] = (int64_t)a.high / b.low;
-        }
-        int64_t low = corners[0], high = corners[0];
-        for (size_t i = 1; i < 4; i++) {
-            if (corners[i] < low)
-                low = corners[i];
-            if (corners[i] > high)
-                high = corners[i];
-        }
+    int64_t low, high;
+    if ((x->op != NMF_OP_DIV || b.low == b.high) &&
+        nmf_integer_bounds(x->op, a, b, &low, &high))
         return interval(low, high);
-    }
     if (x->op == NMF_OP_MOD && (b.low || b.high)) {
         int64_t magnitude = b.high > -(int64_t)b.low ? b.high : -(int64_t)b.low;
         return interval(a.low < 0 ? 1 - magnitude : 0, a.high > 0 ? magnitude - 1 : 0);

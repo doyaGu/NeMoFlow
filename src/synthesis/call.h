@@ -1,0 +1,13 @@
+#ifndef NMF_SYNTHESIS_CALL_H
+#define NMF_SYNTHESIS_CALL_H
+
+#define NMF_CHECK_INT_NAME "NeMoFlow Check Int v1"
+#define NMF_CALL_NOP_NAME "NeMoFlow Call Nop v1"
+#define NMF_CALL_CHECK_INT_NAME "NeMoFlow Call Check Int v1"
+#define NMF_CALL_GUID_HI 0x4e4d4603u
+#define NMF_CHECK_INT_GUID_LO 0x43414c01u
+#define NMF_CALL_NOP_GUID_LO 0x43414c02u
+#define NMF_CALL_CHECK_INT_GUID_LO 0x43414c03u
+#define NMF_CALL_VERSION 0x00010000u
+
+#endif

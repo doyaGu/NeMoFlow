@@ -168,10 +168,15 @@ static bool pure(const nmf_step_t *s)
 {
     if (s->as.capture.required)
         return false;
+    /* A live input can pull a host operation even if a later step faults
+     * before the captured value is used. */
+    if (s->as.capture.a.kind == NMF_OPERAND_PARAMETER ||
+        s->as.capture.b.kind == NMF_OPERAND_PARAMETER ||
+        s->as.capture.c.kind == NMF_OPERAND_PARAMETER)
+        return false;
     switch (s->as.capture.compute) {
     case NMF_COMPUTE_COPY:
-        return s->as.capture.a.kind != NMF_OPERAND_PARAMETER ||
-               s->as.capture.a.type != NMF_TYPE_TIME;
+        return true;
     case NMF_COMPUTE_NEGATE:
         return s->as.capture.a.type == NMF_TYPE_TIME;
     case NMF_COMPUTE_EQ:
@@ -229,6 +234,7 @@ static void round(fold_t *f)
             s->as.capture.compute = NMF_COMPUTE_COPY;
             s->as.capture.a = value;
             s->as.capture.b = s->as.capture.c = (nmf_operand_t){0};
+            s->fail = NMF_STEP_FAULT;
             f->changed = true;
         }
         /* A literal that is tested right away decides the test here. */

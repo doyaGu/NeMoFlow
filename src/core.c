@@ -228,6 +228,13 @@ void nmf_program_destroy(nmf_program_t *program)
 
 /* ---- Behaviors --------------------------------------------------------- */
 
+static nmf_slot_kind_t data_lane(const nmf_parameter_t *p)
+{
+    return p->lane == NMF_PORT_IN ? NMF_SLOT_IN
+           : p->lane == NMF_PORT_OUT ? NMF_SLOT_OUT
+                                     : NMF_SLOT_LOCAL;
+}
+
 void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
 {
     if (!out)
@@ -251,7 +258,7 @@ void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
     for (size_t i = 0; i < b->output_count; i++)
         out->slots[NMF_SLOT_PULSE_OUT] += !b->outputs[i].node.size;
     for (size_t i = 0; i < b->parameter_count; i++)
-        out->slots[b->parameters[i].lane == NMF_PORT_IN ? NMF_SLOT_IN : NMF_SLOT_LOCAL]++;
+        out->slots[data_lane(&b->parameters[i])]++;
     for (size_t i = 0; i < b->timer_count; i++)
         out->statements += statements(b->timers[i].body);
     for (size_t i = 0; i < b->reaction_count; i++) {
@@ -267,13 +274,13 @@ bool nmf_behavior_slot(const nmf_behavior_t *b, nmf_slot_kind_t kind, size_t ind
     if (!b || !out)
         return false;
     *out = (nmf_block_slot_t){0};
-    if (kind == NMF_SLOT_IN || kind == NMF_SLOT_LOCAL) {
+    if (kind == NMF_SLOT_IN || kind == NMF_SLOT_OUT || kind == NMF_SLOT_LOCAL) {
         /* The parameters of that kind, in the order they are declared. */
         static const char *const words[] = {[NMF_TYPE_INT] = "int", [NMF_TYPE_BOOL] = "bool",
                                             [NMF_TYPE_TIME] = "time"};
         for (size_t i = 0; i < b->parameter_count; i++) {
             const nmf_parameter_t *p = &b->parameters[i];
-            if ((p->lane == NMF_PORT_IN) != (kind == NMF_SLOT_IN) || index--)
+            if (data_lane(p) != kind || index--)
                 continue;
             *out = (nmf_block_slot_t){.name = p->name.data,
                                       .type = words[p->type],

@@ -2,9 +2,12 @@
  * are collected, names resolved, expressions typed and the rules of
  * handlers, timers and state machines enforced. */
 #include "expression.h"
+#include "../build/sdk.h"
 #include "../language/operation.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
+#include "../synthesis/call.h"
+#include "../synthesis/entity.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -193,6 +196,9 @@ bool nmf_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
     case NMF_ITEM_GENERATE:
     case NMF_ITEM_CONNECT:
     case NMF_ITEM_OPERATION:
+    case NMF_ITEM_EXPOSE:
+    case NMF_ITEM_PULSE:
+    case NMF_ITEM_WIRE:
         return true;
     default:
         return false;
@@ -350,7 +356,7 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
                 nmf_text_is(v->as.port.type.name.text, "time")) {
                 if (!u->time_pin)
                     u->time_pin = v;
-                u->entity = true;
+                u->time = true;
             }
             u->entity |= nmf_text_is(v->as.port.type.name.text, "vec3");
             scan_expr(u, v->as.port.value);
@@ -361,9 +367,15 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
             scan_expr(u, v->as.variable.value);
             break;
         case NMF_ITEM_NODE:
-            if (v->as.node.type.count && nmf_behavior_calls(u->behavior, v->as.node.name.text)) {
-                nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
-                u->entity |= nmf_text_is(leaf, "Translate") || nmf_text_is(leaf, "Set Position");
+            if (nmf_behavior_calls(u->behavior, v->as.node.name.text)) {
+                nmf_ast_type_name_t type = v->as.node.type;
+                if (v->as.node.prototype_guid)
+                    u->entity |= nmf_guid_equal(v->as.node.guid, NMF_BLOCK_TRANSLATE) ||
+                                 nmf_guid_equal(v->as.node.guid, NMF_BLOCK_SET_POSITION);
+                else if (type.count) {
+                    nmf_text_t leaf = type.segments[type.count - 1].text;
+                    u->entity |= nmf_text_is(leaf, "Translate") || nmf_text_is(leaf, "Set Position");
+                }
             }
             break;
         case NMF_ITEM_EXTERN_OBJECT:
@@ -412,12 +424,11 @@ static void scan_items(usage_t *u, nmf_ast_items_t items, bool module)
 
 /* ---- Names ------------------------------------------------------------- */
 
-/* A pulse by name. A name written alone is a port of the graph: a sibling's
- * port is named with brackets, which no name written alone has. */
+/* A pulse port of the graph by name. */
 static int find_pulse(const nmf_pulse_t *items, size_t count, nmf_text_t name)
 {
     for (size_t i = 0; i < count; i++)
-        if (nmf_text_equal(items[i].name, name))
+        if (!items[i].node.size && nmf_text_equal(items[i].name, name))
             return (int)i;
     return -1;
 }
@@ -439,6 +450,7 @@ static const nmf_ast_postfix_t *port_of(const nmf_ast_expr_t *e)
                : NULL;
 }
 static int sibling_pulse(checker_t *, const nmf_ast_expr_t *, bool input);
+static int internal_pulse(checker_t *, const nmf_ast_expr_t *, bool input);
 static int find_register(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->registers.count; i++)
@@ -701,6 +713,30 @@ static nmf_value_t *inline_call(checker_t *c, const nmf_ast_expr_t *e, nmf_ast_n
     return finish(v);
 }
 
+/* In a runtime value expression a quoted storage name can designate
+ * only a register or a readable data slot. Static strings, message names
+ * and object selectors are handled in their own contexts. */
+static nmf_value_t *storage_read(checker_t *c, nmf_text_t name, nmf_span_t span)
+{
+    int i = find_register(c, name);
+    nmf_value_t *v;
+    if (i >= 0)
+        v = new_value(c, NMF_FORM_REGISTER, c->registers.items[i].type, span);
+    else {
+        i = find_parameter(c, name);
+        if (i < 0)
+            return NULL;
+        if (c->sampling) {
+            fail(c, span, "rise, fall and change sample registers and constants only");
+            return NULL;
+        }
+        v = new_value(c, NMF_FORM_PARAMETER, c->parameters.items[i].type, span);
+    }
+    if (v)
+        v->index = (unsigned)i;
+    return finish(v);
+}
+
 static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, unsigned depth,
                                          nmf_guid_t expected)
 {
@@ -830,22 +866,14 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
                 fail(c, e->span, "'%s' is not a parameter or definition-site constant", name.data);
                 return NULL;
             }
-            if ((i = find_register(c, name)) >= 0) {
-                v = new_value(c, NMF_FORM_REGISTER, c->registers.items[i].type, e->span);
-                if (v)
-                    v->index = (unsigned)i;
-                return finish(v);
+            if (!e->as.path.name.quoted && nmf_reserved_word(name.data, name.size) &&
+                (find_register(c, name) >= 0 || find_parameter(c, name) >= 0)) {
+                fail(c, e->span, "A reserved word must be quoted in a storage reference");
+                return NULL;
             }
-            if ((i = find_parameter(c, name)) >= 0) {
-                if (c->sampling) {
-                    fail(c, e->span, "rise, fall and change sample registers and constants only");
-                    return NULL;
-                }
-                v = new_value(c, NMF_FORM_PARAMETER, c->parameters.items[i].type, e->span);
-                if (v)
-                    v->index = (unsigned)i;
-                return finish(v);
-            }
+            v = storage_read(c, name, e->span);
+            if (v || c->failed)
+                return v;
             for (size_t j = 0; j < c->constants.count; j++)
                 if (nmf_text_equal(c->constants.items[j].name, name)) {
                     v = new_value(c, NMF_FORM_LITERAL, c->constants.items[j].type, e->span);
@@ -874,6 +902,12 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
         break;
     }
     case NMF_EXPR_VALUE: {
+        nmf_text_t name;
+        if (!c->definition && exact_string(e, &name)) {
+            v = storage_read(c, name, e->span);
+            if (v || c->failed)
+                return v;
+        }
         nmf_type_t type = nmf_scalar_literal(e, words);
         if (type == NMF_TYPE_INVALID)
             break;
@@ -913,12 +947,14 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
 {
     nmf_text_t name = s->as.assign.name.text;
     int reg = find_register(c, name);
-    if (reg < 0 && find_local(c, name) < 0 && find_parameter(c, name) >= 0) {
+    int local = find_local(c, name), parameter = find_parameter(c, name);
+    bool output = parameter >= 0 && c->parameters.items[parameter].lane == NMF_PORT_OUT;
+    if (reg < 0 && local < 0 && parameter >= 0 && !output) {
         fail(c, s->as.assign.name.span,
              "'%s' is a slot of the graph, which a behavior reads and does not write", name.data);
         return;
     }
-    if (reg < 0 || find_local(c, name) >= 0) {
+    if ((reg < 0 && !output) || local >= 0) {
         fail(c, s->as.assign.name.span, "'%s' is not a register that can be assigned", name.data);
         return;
     }
@@ -926,7 +962,7 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
         fail(c, s->span, "An update block takes plain assignments");
         return;
     }
-    nmf_type_t type = c->registers.items[reg].type;
+    nmf_type_t type = output ? c->parameters.items[parameter].type : c->registers.items[reg].type;
     nmf_value_t *value = expression_expected(c, s->as.assign.value, 0, nmf_expression_type_guid(type));
     if (!value)
         return;
@@ -935,24 +971,27 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
         return;
     }
     if (value->type != type) {
-        fail(c, s->as.assign.value->span, "Register '%s' is %s but the value is %s", name.data,
-             type_text(type), type_text(value->type));
+        fail(c, s->as.assign.value->span, "%s '%s' is %s but the value is %s",
+             output ? "Output" : "Register", name.data, type_text(type), type_text(value->type));
         return;
     }
-    a->as.assign.reg = (unsigned)reg;
+    a->as.assign.index = (unsigned)(output ? parameter : reg);
+    a->as.assign.output = output;
     a->as.assign.value = value;
     if (s->as.assign.compound) {
         static const char operators[] = "+-*/%";
         if (type != NMF_TYPE_INT) {
-            fail(c, s->span, "'%c=' needs an int register", s->as.assign.compound);
+            fail(c, s->span, "'%c=' needs an int %s", s->as.assign.compound,
+                 output ? "data output" : "register");
             return;
         }
-        /* x += e stores (x + e): the register is read once, after e. */
-        nmf_value_t *prior = new_value(c, NMF_FORM_REGISTER, NMF_TYPE_INT, s->as.assign.name.span);
+        /* x += e stores (x + e), sampling its destination and right side once. */
+        nmf_value_t *prior = new_value(c, output ? NMF_FORM_PARAMETER : NMF_FORM_REGISTER,
+                                       NMF_TYPE_INT, s->as.assign.name.span);
         nmf_value_t *combined = new_value(c, NMF_FORM_BINARY, NMF_TYPE_INT, s->span);
         if (!prior || !combined)
             return;
-        prior->index = (unsigned)reg;
+        prior->index = a->as.assign.index;
         finish(prior);
         combined->op = (nmf_operator_t)(strchr(operators, s->as.assign.compound) - operators);
         combined->a = prior;
@@ -1140,6 +1179,38 @@ static void match_result(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         a->as.match.otherwise = block(c, s->as.if_let.otherwise, false);
 }
 
+static void check_int_arguments(checker_t *c, nmf_action_t *a, nmf_ast_arguments_t args,
+                                 nmf_span_t span)
+{
+    unsigned supplied = 0;
+    for (size_t i = 0; i < args.count && !c->failed; i++) {
+        const nmf_ast_expr_t *key = args.items[i].key;
+        nmf_text_t name = {0};
+        if (bare(key))
+            name = key->as.path.name.text;
+        else
+            exact_string(key, &name);
+        unsigned pin = nmf_text_is(name, "actual") ? 0u : nmf_text_is(name, "expected") ? 1u : 2u;
+        if (pin >= 2 || (supplied & (1u << pin))) {
+            fail(c, args.items[i].value->span, "Check Int takes named 'actual' and optional 'expected', once each");
+            return;
+        }
+        nmf_value_t *value = expression_expected(c, args.items[i].value, 0, NMF_GUID_INT);
+        if (!value)
+            return;
+        if (value->type != NMF_TYPE_INT) {
+            fail(c, value->span, "Check Int arguments must be int");
+            return;
+        }
+        supplied |= 1u << pin;
+        a->as.call.arguments[i].parameter = pin;
+        a->as.call.arguments[i].value = value;
+        a->as.call.argument_count++;
+    }
+    if (!(supplied & 1u))
+        fail(c, span, "Check Int requires an 'actual' argument");
+}
+
 static void call_statement(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *value)
 {
     int instance = value && value->kind == NMF_EXPR_PATH && value->as.path.count == 1 &&
@@ -1156,6 +1227,10 @@ static void call_statement(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *
     if (kind == NMF_INSTANCE_NOP) {
         if (args.count)
             fail(c, value->span, "A Nop takes no arguments");
+        return;
+    }
+    if (kind == NMF_INSTANCE_CHECK_INT) {
+        check_int_arguments(c, a, args, value->span);
         return;
     }
     const char *parameter = kind == NMF_INSTANCE_TRANSLATE ? "Translate Vector" : "Position";
@@ -1456,13 +1531,20 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             break;
         case NMF_STMT_EMIT: {
             a->kind = NMF_ACTION_EMIT;
-            int output = bare(s->as.emit) ? find_pulse(c->outputs.items, c->outputs.count,
-                                                       s->as.emit->as.path.name.text)
-                         : port_of(s->as.emit) && !c->exiting ? sibling_pulse(c, s->as.emit, false)
-                                                              : -1;
-            if (c->exiting)
+            if (c->exiting) {
                 fail(c, s->span, "An exit block cannot emit");
-            else if (output < 0)
+                break;
+            }
+            const nmf_ast_expr_t *target = s->as.emit;
+            nmf_text_t name;
+            int output = -1;
+            if (bare(target) || exact_string(target, &name))
+                output = find_pulse(c->outputs.items, c->outputs.count,
+                                    bare(target) ? target->as.path.name.text : name);
+            if (output < 0)
+                output = port_of(target) ? sibling_pulse(c, target, false)
+                                         : internal_pulse(c, target, false);
+            if (output < 0)
                 fail(c, s->as.emit->span,
                      "emit takes an output pulse of this behavior or n.in[k] of a node beside it");
             else
@@ -1490,8 +1572,8 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
 /* ---- Events ------------------------------------------------------------ */
 
 /* Named pulse slots are numbered within their direction, excluding data slots. */
-static int named_sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port_kind_t lane,
-                              nmf_text_t name, nmf_span_t span)
+static int sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port_kind_t lane,
+                        nmf_text_t name, int index, nmf_span_t span)
 {
     const nmf_ast_items_t *ports = NULL;
     if (item->kind == NMF_ITEM_GRAPH)
@@ -1499,6 +1581,8 @@ static int named_sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port
     else if (item->kind == NMF_ITEM_NODE)
         ports = item->as.node.exact ? &item->as.node.body : item->as.node.declared_ports;
     if (!ports) {
+        if (index >= 0)
+            return index; /* An undeclared native signature needs the host. */
         fail(c, span, "Cannot resolve a named pulse of '%s' without a port declaration",
              nmf_ast_item_name(item)->text.data);
         return -1;
@@ -1508,7 +1592,9 @@ static int named_sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port
         const nmf_ast_item_t *p = ports->data[i];
         if (p->kind != NMF_ITEM_PORT || !p->as.port.pulse || p->as.port.lane != lane)
             continue;
-        if (nmf_text_equal(p->as.port.name.text, name)) {
+        if (index == ordinal)
+            return index;
+        if (index < 0 && nmf_text_equal(p->as.port.name.text, name)) {
             if (slot >= 0) {
                 fail(c, span, "Pulse name '%s' is ambiguous on '%s'; use a numeric index",
                      name.data, nmf_ast_item_name(item)->text.data);
@@ -1518,22 +1604,62 @@ static int named_sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port
         }
         ordinal++;
     }
-    if (slot < 0)
+    if (index >= 0)
+        fail(c, span, "Invalid %s pulse index %d on '%s' (%d declared)",
+             lane == NMF_PORT_OUT ? "output" : "input", index, nmf_ast_item_name(item)->text.data, ordinal);
+    else if (slot < 0)
         fail(c, span, "'%s' has no %s pulse named '%s'", nmf_ast_item_name(item)->text.data,
              lane == NMF_PORT_OUT ? "output" : "input", name.data);
     return slot;
 }
 
-/* Normalize a sibling pulse to (node, direction, slot) before adding it
- * to the behavior boundary, in order of first use. */
+/* Sibling and internal pulses follow the graph's own ports in order of first use. */
+static int boundary_pulse(checker_t *c, nmf_span_t span, nmf_text_t node, unsigned slot,
+                          bool input, bool internal)
+{
+    const nmf_pulse_t *pulses = input ? c->inputs.items : c->outputs.items;
+    size_t count = input ? c->inputs.count : c->outputs.count;
+    for (size_t i = 0; i < count; i++)
+        if (pulses[i].node.size && nmf_text_equal(pulses[i].node, node) && pulses[i].slot == slot)
+            return (int)i;
+    if (input && count == NMF_BEHAVIOR_INPUT_LIMIT) {
+        fail(c, span, "A behavior has at most %d input pulses", NMF_BEHAVIOR_INPUT_LIMIT);
+        return -1;
+    }
+    nmf_text_t name = node;
+    if (!internal) {
+        nmf_buffer_t text = {0};
+        nmf_printf(&text, "%s.%s[%u]", node.data, input ? "out" : "in", slot);
+        name = text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
+        free(text.data);
+        if (!name.data) {
+            out_of_memory(c);
+            return -1;
+        }
+    }
+    for (size_t i = 0; i < count; i++)
+        if (nmf_text_equal(pulses[i].name, name)) {
+            fail(c, span, "Pulse name '%s' is ambiguous in this behavior", name.data);
+            return -1;
+        }
+    nmf_pulse_t pulse = {.name = name, .span = span, .node = node, .slot = slot, .internal = internal};
+    if (input)
+        PUSH(c, c->inputs, pulse);
+    else
+        PUSH(c, c->outputs, pulse);
+    return c->failed ? -1 : (int)count;
+}
+
 static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
 {
     const nmf_ast_postfix_t *port = port_of(e);
     const nmf_ast_item_t *item = sibling_named(c, e->as.path.name.text);
     const char *lane = input ? "out" : "in";
     int32_t slot = -1;
-    nmf_text_t selected;
-    if (!port || !item || !nmf_text_is(port->as.port.lane.text, lane) ||
+    nmf_text_t selected = {0};
+    if (!port || !item || item->kind == NMF_ITEM_EXPOSE || item->kind == NMF_ITEM_PULSE ||
+        item->kind == NMF_ITEM_WIRE ||
+        !nmf_text_is(port->as.port.lane.text, lane) ||
         (!exact_string(port->as.port.index, &selected) &&
          (nmf_scalar_literal(port->as.port.index, &slot) != NMF_TYPE_INT || slot < 0))) {
         fail(c, e->span,
@@ -1541,46 +1667,37 @@ static int sibling_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
                    : "emit sends to an input pulse of a node beside it, written n.in[k]");
         return -1;
     }
-    if (slot < 0) {
-        slot = named_sibling_slot(c, item, input ? NMF_PORT_OUT : NMF_PORT_IN, selected,
-                                  port->as.port.index->span);
-        if (slot < 0)
-            return -1;
-    }
-    nmf_text_t node = e->as.path.name.text;
-    const nmf_pulse_t *pulses = input ? c->inputs.items : c->outputs.items;
-    size_t count = input ? c->inputs.count : c->outputs.count;
-    for (size_t i = 0; i < count; i++)
-        if (pulses[i].node.size && nmf_text_equal(pulses[i].node, node) &&
-            pulses[i].slot == (unsigned)slot)
-            return (int)i;
-    if (input && count == NMF_BEHAVIOR_INPUT_LIMIT) {
-        fail(c, e->span, "A behavior has at most %d input pulses", NMF_BEHAVIOR_INPUT_LIMIT);
+    slot = sibling_slot(c, item, input ? NMF_PORT_OUT : NMF_PORT_IN, selected, slot,
+                        port->as.port.index->span);
+    if (slot < 0)
         return -1;
-    }
-    nmf_buffer_t text = {0};
-    nmf_printf(&text, "%s.%s[%d]", node.data, lane, (int)slot);
-    nmf_text_t name = text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
-    free(text.data);
-    if (!name.data) {
-        out_of_memory(c);
-        return -1;
-    }
-    nmf_pulse_t pulse = {name, e->span, node, (unsigned)slot};
-    if (input)
-        PUSH(c, c->inputs, pulse);
-    else
-        PUSH(c, c->outputs, pulse);
-    return c->failed ? -1 : (int)count;
+    return boundary_pulse(c, e->span, e->as.path.name.text, (unsigned)slot, input, false);
 }
-/* A bare event word never falls back to an input of the same name. A
- * qualified sibling selector has no such ambiguity. */
+
+static int internal_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
+{
+    nmf_text_t name;
+    if (bare(e))
+        name = e->as.path.name.text;
+    else if (!exact_string(e, &name))
+        return -1;
+    const nmf_ast_item_t *item = sibling_named(c, name);
+    return item && item->kind == NMF_ITEM_PULSE
+               ? boundary_pulse(c, e->span, name, 0, input, true)
+               : -1;
+}
+/* An event keyword takes precedence over a bare pulse of the same name. */
 static int event_input(checker_t *c, const nmf_ast_expr_t *e)
 {
-    nmf_text_t name = e->as.path.name.text;
+    nmf_text_t name;
+    bool quoted = exact_string(e, &name);
+    if (!quoted)
+        name = e->as.path.name.text;
     int input = find_pulse(c->inputs.items, c->inputs.count, name);
     if (input < 0)
-        return -1;
+        input = internal_pulse(c, e, true);
+    if (input < 0 || quoted)
+        return input;
     if (nmf_text_is(name, "frame"))
         fail(c, e->span, "frame is the per-frame event here; rename the input pulse");
     else if (nmf_text_is(name, "any") || nmf_text_is(name, "all") ||
@@ -1591,12 +1708,13 @@ static int event_input(checker_t *c, const nmf_ast_expr_t *e)
     return c->failed ? -1 : input;
 }
 
-/* An input pulse: a port of the graph by name, or a sibling's output. */
+/* An event may receive a graph input, a sibling output or an internal pulse. */
 static int input_pulse(checker_t *c, const nmf_ast_expr_t *e)
 {
-    if (bare(e))
+    nmf_text_t name;
+    if (bare(e) || exact_string(e, &name))
         return event_input(c, e);
-    return port_of(e) ? sibling_pulse(c, e, true) : -1;
+    return port_of(e) ? sibling_pulse(c, e, true) : internal_pulse(c, e, true);
 }
 
 static nmf_trigger_t edge_trigger(const nmf_ast_expr_t *event)
@@ -1695,7 +1813,8 @@ static bool object_selector(const nmf_ast_expr_t *e, nmf_text_t *text)
 /* A plain event: an input pulse, frame, lifecycle.start or lifecycle.stop. */
 static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_t *out)
 {
-    if (bare(event)) {
+    nmf_text_t name;
+    if (bare(event) || exact_string(event, &name)) {
         int input = event_input(c, event);
         if (c->failed)
             return true;
@@ -1709,15 +1828,15 @@ static bool plain_event(checker_t *c, const nmf_ast_expr_t *event, nmf_reaction_
             const char *phase = input == c->b->start ? "start" : "stop";
             fail(c, event->span,
                  "Input pulse '%s' is reserved by lifecycle; use 'lifecycle.%s' as the event",
-                 event->as.path.name.text.data, phase);
+                 c->inputs.items[input].name.data, phase);
             return true;
         }
         out->trigger = NMF_TRIGGER_PULSE;
         out->inputs = UINT32_C(1) << input;
         return true;
     }
-    if (port_of(event)) {
-        int input = sibling_pulse(c, event, true);
+    int input = input_pulse(c, event);
+    if (input >= 0 || c->failed) {
         out->trigger = NMF_TRIGGER_PULSE;
         out->inputs = input < 0 ? 0 : UINT32_C(1) << input;
         return true;
@@ -1923,14 +2042,13 @@ static void sibling(checker_t *c, const nmf_ast_item_t *v)
 /* A data slot of the behavior's graph (§3.10.5). An input parameter, local or
  * setting of type int, bool or time is a parameter its handlers read, from
  * its default or, for a time, a time literal; any other is kept as written
- * and not read. A behavior writes no data outputs and has no target. */
+ * and not read. Its outputs are int or bool slots that handlers can write. */
 static void data_slot(checker_t *c, const nmf_ast_item_t *v)
 {
     nmf_ast_name_t name = v->as.port.name;
     nmf_port_kind_t lane = v->as.port.lane;
-    if (lane == NMF_PORT_OUT || lane == NMF_PORT_TARGET) {
-        fail(c, v->span, lane == NMF_PORT_OUT ? "A behavior writes no data outputs"
-                                              : "A behavior's graph has no target");
+    if (lane == NMF_PORT_TARGET) {
+        fail(c, v->span, "A behavior's graph has no target");
         return;
     }
     if (declared(c, name.text)) {
@@ -1943,7 +2061,7 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
                       : nmf_text_is(type, "bool") ? NMF_TYPE_BOOL
                       : nmf_text_is(type, "time") ? NMF_TYPE_TIME
                                                   : NMF_TYPE_INVALID;
-    if (read == NMF_TYPE_INVALID) {
+    if (read == NMF_TYPE_INVALID || (lane == NMF_PORT_OUT && read == NMF_TYPE_TIME)) {
         PUSH(c, c->slots, name.text);
         return;
     }
@@ -1970,6 +2088,7 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
     }
     nmf_parameter_t entry = {name.text, name.span, read, lane, initial, written};
     PUSH(c, c->parameters, entry);
+    c->b->uses.data_outputs |= lane == NMF_PORT_OUT;
 }
 
 static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t **lifecycle)
@@ -2017,14 +2136,14 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         nmf_ast_name_t name = v->as.variable.name;
         nmf_type_t type = type_named(v->as.variable.type.text);
         const nmf_ast_expr_t *value = v->as.variable.value;
-        bool valid = type == NMF_TYPE_VEC3 ? !value || nmf_vector_literal(value, words)
-                                           : nmf_scalar_literal(value, words) == type;
+        bool valid = !value || (type == NMF_TYPE_VEC3 ? nmf_vector_literal(value, words)
+                                                     : nmf_scalar_literal(value, words) == type);
         if (declared(c, name.text) || type == NMF_TYPE_INVALID || !valid) {
             fail(c, v->span, "A register has a unique name, a type of int, bool, time or vec3 and "
                              "a literal of that type as its initial value");
             return;
         }
-        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}};
+        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}, false};
         PUSH(c, c->registers, entry);
         return;
     }
@@ -2070,6 +2189,9 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
     }
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_OPERATION:
+    case NMF_ITEM_EXPOSE:
+    case NMF_ITEM_PULSE:
+    case NMF_ITEM_WIRE:
         sibling(c, v);
         return;
     case NMF_ITEM_CONNECT:
@@ -2079,6 +2201,14 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
             sibling(c, v);
             return;
         }
+        if (v->as.node.priority.present) {
+            fail(c, v->as.node.priority.span, "priority applies to scheduled nodes; this node is called synchronously");
+            return;
+        }
+        if (v->annotations && v->annotations->layout.fields) {
+            fail(c, v->span, "layout applies to graph entries; this node is called synchronously");
+            return;
+        }
         nmf_ast_type_name_t type = v->as.node.type;
         nmf_text_t leaf = type.count ? type.segments[type.count - 1].text : (nmf_text_t){0};
         bool native = type.count == 1 ||
@@ -2086,12 +2216,35 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         nmf_instance_t instance = {v->as.node.name.text,
                                     nmf_text_is(leaf, "Translate")      ? NMF_INSTANCE_TRANSLATE
                                     : nmf_text_is(leaf, "Set Position") ? NMF_INSTANCE_SET_POSITION
+                                    : nmf_text_is(leaf, NMF_CHECK_INT_NAME) ? NMF_INSTANCE_CHECK_INT
                                                                   : NMF_INSTANCE_NOP};
+        const nmf_guid_t expected[] = {
+            [NMF_INSTANCE_NOP] = NMF_BLOCK_NOP,
+            [NMF_INSTANCE_TRANSLATE] = NMF_BLOCK_TRANSLATE,
+            [NMF_INSTANCE_SET_POSITION] = NMF_BLOCK_SET_POSITION,
+            [NMF_INSTANCE_CHECK_INT] = {NMF_CALL_GUID_HI, NMF_CHECK_INT_GUID_LO},
+        };
+        bool allowed = native && (instance.kind != NMF_INSTANCE_NOP || nmf_text_is(leaf, "Nop"));
+        nmf_guid_t guid = v->as.node.guid;
+        if (v->as.node.prototype_guid) {
+            for (size_t i = 0; i < sizeof(expected) / sizeof(*expected); i++) {
+                if (nmf_guid_equal(guid, expected[i])) {
+                    instance.kind = (nmf_instance_kind_t)i;
+                    allowed = true;
+                    break;
+                }
+            }
+        }
         /* Only these prototypes have a verified synchronous protocol. */
-        if (!native || (instance.kind == NMF_INSTANCE_NOP && !nmf_text_is(leaf, "Nop")) ||
-            v->as.node.exact || v->as.node.has_arguments || declared(c, instance.name)) {
-            fail(c, v->span, "A node the behavior calls is a Nop, Translate or \"Set Position\" "
+        if (!allowed || v->as.node.exact || v->as.node.with_values || v->as.node.has_arguments ||
+            declared(c, instance.name)) {
+            fail(c, v->span, "A node the behavior calls is a Nop, Translate, \"Set Position\" or "
+                             "\"NeMoFlow Check Int v1\" "
                              "node declared once, without a body or arguments");
+            return;
+        }
+        if ((guid.d1 || guid.d2) && !nmf_guid_equal(guid, expected[instance.kind])) {
+            fail(c, v->span, "The called node must use the verified prototype GUID");
             return;
         }
         PUSH(c, c->instances, instance);
@@ -2134,13 +2287,23 @@ static void connection(checker_t *c, const nmf_ast_item_t *v)
         fail(c, to->span, "Only the handlers write register '%s'", to->as.path.name.text.data);
         return;
     }
+    if (bare(to)) {
+        int parameter = find_parameter(c, to->as.path.name.text);
+        if (parameter >= 0 && c->parameters.items[parameter].lane == NMF_PORT_OUT) {
+            fail(c, to->span, "Only the handlers write data output '%s'", to->as.path.name.text.data);
+            return;
+        }
+    }
     const nmf_ast_postfix_t *port = port_of(to);
-    if (bare(from) && find_register(c, from->as.path.name.text) >= 0 &&
-        !(port && nmf_text_is(port->as.port.lane.text, "pin") &&
-          sibling_named(c, to->as.path.name.text)))
-        fail(c, to ? to->span : v->span,
-             "Register '%s' feeds a parameter of a node beside the behavior, written n.pin[k]",
-             from->as.path.name.text.data);
+    int reg = bare(from) ? find_register(c, from->as.path.name.text) : -1;
+    if (reg >= 0) {
+        if (port && nmf_text_is(port->as.port.lane.text, "pin") && sibling_named(c, to->as.path.name.text))
+            c->registers.items[reg].feeds_peer = true;
+        else
+            fail(c, to ? to->span : v->span,
+                 "Register '%s' feeds a parameter of a node beside the behavior, written n.pin[k]",
+                 from->as.path.name.text.data);
+    }
 }
 
 static void module_handler(checker_t *c, const nmf_ast_item_t *v)

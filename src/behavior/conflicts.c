@@ -7,8 +7,8 @@
  * own dispatch; arming a timer reads its duration and arguments, and a local the
  * callback captured was read where the local was bound.
  *
- * A resource is a register, a column of an array, or the position of a saved
- * object. Reading is shared. Two dispatches conflict when both may use a
+ * A resource is a register, an array column, an entity position, a data
+ * output or a private call instance. Two dispatches conflict when both may use a
  * resource and at least one may write it, except that handlers of different
  * states of one machine never meet: getting from one state to the other
  * takes a transition. Each phase is indexed separately: lifecycle hooks
@@ -29,8 +29,8 @@ typedef struct use {
 
 typedef struct analysis {
     const nmf_behavior_t *b;
-    /* Resources are numbered registers first, then columns, then entities. */
-    size_t columns, entities, resources;
+    /* The first resource of each kind after registers, and the total. */
+    size_t columns, entities, outputs, instances, resources;
     use_t *uses;   /* Scratch for the dispatch being collected. */
     size_t *touched;
     size_t touched_count;
@@ -57,7 +57,10 @@ static void value(analysis_t *a, const nmf_value_t *v)
     switch (v->form) {
     case NMF_FORM_LITERAL:
     case NMF_FORM_LOCAL:
+        break;
     case NMF_FORM_PARAMETER:
+        if (a->b->parameters[v->index].lane == NMF_PORT_OUT)
+            touch(a, a->outputs + v->index, false, v->span);
         break;
     case NMF_FORM_REGISTER:
         if (!a->sampling)
@@ -135,7 +138,8 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
             break;
         case NMF_ACTION_ASSIGN:
             value(a, action->as.assign.value);
-            touch(a, action->as.assign.reg, true, action->span);
+            touch(a, action->as.assign.index + (action->as.assign.output ? a->outputs : 0),
+                  true, action->span);
             break;
         case NMF_ACTION_IF: {
             nmf_interval_t condition = action->as.branch.condition->bounds;
@@ -185,13 +189,19 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
             block(a, action->as.match.then, owner);
             block(a, action->as.match.otherwise, owner);
             break;
-        case NMF_ACTION_CALL:
-            if (b->instances[action->as.call.instance].kind != NMF_INSTANCE_NOP) {
+        case NMF_ACTION_CALL: {
+            unsigned instance = action->as.call.instance;
+            if (b->instances[instance].kind == NMF_INSTANCE_CHECK_INT) {
+                for (size_t j = 0; j < action->as.call.argument_count; j++)
+                    value(a, action->as.call.arguments[j].value);
+                touch(a, a->instances + instance, true, action->span);
+            } else if (action->as.call.vector) {
                 value(a, action->as.call.vector);
                 touch(a, a->entities + b->entities[action->as.call.entity].storage,
                       true, action->span);
             }
             break;
+        }
         case NMF_ACTION_ARM:
             value(a, action->as.arm.duration);
             for (size_t j = 0; j < a->b->timers[action->as.arm.timer].parameter_count; j++)
@@ -323,10 +333,18 @@ static bool scan(analysis_t *a, index_t *idx, size_t id, const nmf_source_t *sou
                                 "%s and %s access array column %s.%s without ordering",
                                 other.name.data, current.name.data, column->array.data,
                                 column->column.data);
-        } else
+        } else if (resource < a->outputs)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
                                 "%s and %s access entity %s without ordering", other.name.data,
                                 current.name.data, b->entities[resource - a->entities].object.data);
+        else if (resource < a->instances)
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
+                                "%s and %s access data output %s without ordering", other.name.data,
+                                current.name.data, b->parameters[resource - a->outputs].name.data);
+        else
+            nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
+                                "%s and %s call instance %s without ordering", other.name.data,
+                                current.name.data, b->instances[resource - a->instances].name.data);
         return false;
     }
     for (size_t k = 0; k < a->touched_count; k++) {
@@ -347,7 +365,9 @@ bool nmf_behavior_check_conflicts(const nmf_behavior_t *b, const nmf_source_t *s
 {
     analysis_t a = {.b = b, .columns = b->register_count};
     a.entities = a.columns + b->column_count;
-    a.resources = a.entities + b->entity_count;
+    a.outputs = a.entities + b->entity_count;
+    a.instances = a.outputs + (b->uses.data_outputs ? b->parameter_count : 0);
+    a.resources = a.instances + b->instance_count;
     if (!a.resources)
         return true;
     size_t total = b->reaction_count + b->timer_count;

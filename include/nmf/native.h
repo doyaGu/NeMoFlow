@@ -24,7 +24,12 @@ typedef enum nmf_native_level {
     NMF_NATIVE_EDGE_LEDGER = 40,      /* edges sampled with the rest of the batch */
     NMF_NATIVE_ANY_LEDGER = 41,       /* unions of pulses, with the same event semantics */
     NMF_NATIVE_ORDER_LEDGER = 42,     /* explicit event and callback precedence */
-    NMF_NATIVE_TIMER_SLOTS_LEDGER = 44 /* declared timers with start-site payloads */
+    NMF_NATIVE_TIMER_SLOTS_LEDGER = 44, /* declared timers with start-site payloads */
+    NMF_NATIVE_ARRAY_LEDGER = 45,       /* fixed DataArray bindings and checked int cell effects */
+    NMF_NATIVE_CALL_LEDGER = 46,        /* isolated synchronous building-block calls */
+    NMF_NATIVE_ENTITY_LEDGER = 47,      /* saved entity binding, weak identities and world transforms */
+    NMF_NATIVE_WALL_LEDGER = 48,        /* wall timers driven by a monotonic engine clock */
+    NMF_NATIVE_DELTA_LEDGER = 49        /* activity frame steps on the 2^-29 ms grid */
 } nmf_native_level_t;
 
 /* Which blocks and protocols the graph of a behavior needs. */

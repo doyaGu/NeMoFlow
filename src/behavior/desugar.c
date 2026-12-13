@@ -7,16 +7,28 @@
 #include <limits.h>
 #include <string.h>
 
+/* Nested ranges can otherwise expand exponentially before graph budgeting. */
+enum { MAX_NATIVE_LOOP_STEPS = 65536 };
+
+typedef struct loop_index {
+    const struct loop_index *outer;
+    unsigned slot;
+    nmf_operand_t operand;
+} loop_index_t;
+
 typedef struct builder {
     nmf_arena_t *arena;
     const nmf_behavior_t *b;
     nmf_step_t *steps;
+    nmf_step_binding_t **bindings;
     size_t count, capacity, cells;
     unsigned required_cell; /* An argument's destination plus one, or zero. */
+    const loop_index_t *index;
+    bool native, expansion_limit;
     /* Where `return` goes: the end of the routine, or what follows an enter
      * block. */
     int exit;
-    /* Inside an update block: per register, the cell holding the value to
+    /* Inside an update block: per destination, the cell holding the value to
      * store and the cell holding the position of its last assignment. */
     const unsigned *pending, *order;
     const nmf_action_t *const *assignments;
@@ -27,6 +39,10 @@ typedef struct builder {
 
 static int add(builder_t *d, nmf_step_t step)
 {
+    if (d->expansion_limit || (d->index && d->count >= MAX_NATIVE_LOOP_STEPS)) {
+        d->expansion_limit = true;
+        return NMF_STEP_FAULT;
+    }
     if (d->count == d->capacity) {
         size_t capacity = d->capacity ? d->capacity * 2 : 64;
         nmf_step_t *steps = nmf_arena_alloc(d->arena, capacity * sizeof(*steps));
@@ -70,8 +86,12 @@ static bool atom(const nmf_value_t *v)
            (v->form == NMF_FORM_PARAMETER && v->type != NMF_TYPE_TIME);
 }
 /* The operand that reads a leaf where it lives. */
-static nmf_operand_t leaf(const nmf_value_t *v)
+static nmf_operand_t leaf(const builder_t *d, const nmf_value_t *v)
 {
+    if (v->form == NMF_FORM_LOCAL)
+        for (const loop_index_t *i = d->index; i; i = i->outer)
+            if (i->slot == v->index)
+                return i->operand;
     nmf_operand_t o = {.type = v->type, .index = v->index};
     if (v->form == NMF_FORM_LITERAL) {
         o.kind = NMF_OPERAND_LITERAL;
@@ -85,7 +105,7 @@ static nmf_operand_t leaf(const nmf_value_t *v)
 /* Where a value will be found once it is evaluated. */
 static nmf_operand_t place(builder_t *d, const nmf_value_t *v)
 {
-    return atom(v) ? leaf(v) : cell(new_cells(d, v->type), v->type);
+    return atom(v) ? leaf(d, v) : cell(new_cells(d, v->type), v->type);
 }
 
 static int capture(builder_t *d, nmf_span_t span, nmf_compute_t compute, unsigned dst,
@@ -151,10 +171,10 @@ static int integer_into(builder_t *d, const nmf_value_t *v, unsigned dst, int ne
 {
     bool take_a = v->a->form != NMF_FORM_LITERAL;
     bool take_b = v->b && v->b->form != NMF_FORM_LITERAL;
-    nmf_operand_t a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->a);
+    nmf_operand_t a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(d, v->a);
     nmf_operand_t b = {0};
     if (v->b)
-        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->b);
+        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(d, v->b);
     int step = capture(d, v->span, computation(v->op), dst, a, b, next);
     if (take_b)
         step = into(d, v->b, b.index, step);
@@ -172,7 +192,7 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_REGISTER:
     case NMF_FORM_LOCAL:
     case NMF_FORM_PARAMETER:
-        return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(v), none, next);
+        return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(d, v), none, next);
     case NMF_FORM_INLINE: {
         const nmf_inline_t *call = v->inlined;
         int entry = into(d, call->body, dst, next);
@@ -225,28 +245,6 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
 
 static int block(builder_t *d, nmf_actions_t actions, int next);
 
-static int invoke(builder_t *d, const nmf_action_t *a, nmf_invoke_kind_t kind, int next)
-{
-    nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = a->span};
-    nmf_operand_t row = place(d, a->as.array.row), value = {0};
-    if (a->as.array.value)
-        value = place(d, a->as.array.value);
-    s.as.invoke.kind = kind;
-    s.as.invoke.target = a->as.array.column;
-    s.as.invoke.a = row;
-    s.as.invoke.b = value;
-    s.as.invoke.dst = a->as.array.slot;
-    s.next = next;
-    int step = add(d, s);
-    if (a->as.array.value)
-        step = evaluate(d, a->as.array.value, value, step);
-    return evaluate(d, a->as.array.row, row, step);
-}
-static int array(builder_t *d, const nmf_action_t *a, int next)
-{
-    return invoke(d, a, a->as.array.value ? NMF_INVOKE_WRITE : NMF_INVOKE_READ, next);
-}
-
 /* The assignments of an update block, in the order they are written. */
 static size_t assignments(nmf_actions_t actions, const nmf_action_t **out, size_t count)
 {
@@ -264,53 +262,55 @@ static size_t assignments(nmf_actions_t actions, const nmf_action_t **out, size_
     return count;
 }
 
-/* Every right-hand side is captured while the registers still hold their
- * old values. The stores follow in the order of each register's last
+/* Every right-hand side is captured while the destinations still hold their
+ * old values. The stores follow in the order of each destination's last
  * assignment that ran. Without an if that order is known here; otherwise
  * each capture also records the position of its assignment. */
 static int update(builder_t *d, const nmf_action_t *a, int next)
 {
-    size_t count = assignments(a->as.update, NULL, 0), registers = d->b->register_count;
+    size_t count = assignments(a->as.update, NULL, 0), slots = nmf_update_slot_count(d->b);
     const nmf_action_t **list = nmf_arena_alloc(d->arena, (count + 1) * sizeof(*list));
-    unsigned *pending = nmf_arena_alloc(d->arena, (registers + 1) * sizeof(*pending));
-    unsigned *order = nmf_arena_alloc(d->arena, (registers + 1) * sizeof(*order));
+    unsigned *pending = nmf_arena_alloc(d->arena, (slots + 1) * sizeof(*pending));
+    unsigned *order = nmf_arena_alloc(d->arena, (slots + 1) * sizeof(*order));
     if (!list || !pending || !order)
         return NMF_STEP_FAULT;
     assignments(a->as.update, list, 0);
-    bool *used = nmf_arena_alloc(d->arena, registers + 1);
+    bool *used = nmf_arena_alloc(d->arena, slots + 1);
     if (!used)
         return NMF_STEP_FAULT;
     bool straight = true;
     for (size_t i = 0; i < a->as.update.count; i++)
         straight = straight && a->as.update.items[i]->kind == NMF_ACTION_ASSIGN;
     for (size_t i = 0; i < count; i++) {
-        unsigned reg = list[i]->as.assign.reg;
-        if (used[reg])
+        size_t slot = nmf_update_slot(d->b, list[i]);
+        if (used[slot])
             continue;
-        used[reg] = true;
-        pending[reg] = new_cells(d, d->b->registers[reg].type);
+        used[slot] = true;
+        pending[slot] = new_cells(d, list[i]->as.assign.value->type);
         if (!straight)
-            order[reg] = new_cells(d, NMF_TYPE_INT);
+            order[slot] = new_cells(d, NMF_TYPE_INT);
     }
     int entry = next;
-    memset(used, 0, registers + 1);
+    memset(used, 0, slots + 1);
     for (size_t k = count; k; k--) {
-        unsigned reg = list[k - 1]->as.assign.reg;
-        if (straight && used[reg])
+        const nmf_action_t *assignment = list[k - 1];
+        size_t slot = nmf_update_slot(d->b, assignment);
+        if (straight && used[slot])
             continue; /* A later assignment replaces this one. */
-        used[reg] = true;
-        nmf_step_t s = {.op = NMF_STEP_STORE, .span = list[k - 1]->span, .next = entry};
-        s.as.store.reg = reg;
-        s.as.store.value = cell(pending[reg], d->b->registers[reg].type);
+        used[slot] = true;
+        nmf_step_t s = {.op = NMF_STEP_STORE, .span = assignment->span, .next = entry};
+        s.as.store.index = assignment->as.assign.index;
+        s.as.store.output = assignment->as.assign.output;
+        s.as.store.value = cell(pending[slot], assignment->as.assign.value->type);
         entry = add(d, s);
         if (!straight)
-            entry = compare(d, a->span, NMF_COMPUTE_EQ, cell(order[reg], NMF_TYPE_INT),
+            entry = compare(d, a->span, NMF_COMPUTE_EQ, cell(order[slot], NMF_TYPE_INT),
                             number((int32_t)k), entry, s.next);
     }
     if (straight) {
         for (size_t k = count; k; k--)
-            entry = into(d, list[k - 1]->as.assign.value, pending[list[k - 1]->as.assign.reg],
-                         entry);
+            entry = into(d, list[k - 1]->as.assign.value,
+                         pending[nmf_update_slot(d->b, list[k - 1])], entry);
         return entry;
     }
     builder_t inner = *d;
@@ -323,28 +323,31 @@ static int update(builder_t *d, const nmf_action_t *a, int next)
     d->count = inner.count;
     d->capacity = inner.capacity;
     d->cells = inner.cells;
-    for (size_t reg = registers; reg; reg--)
-        if (used[reg - 1])
-            entry = capture(d, a->span, NMF_COMPUTE_COPY, order[reg - 1], number(0),
+    d->expansion_limit = inner.expansion_limit;
+    for (size_t slot = slots; slot; slot--)
+        if (used[slot - 1])
+            entry = capture(d, a->span, NMF_COMPUTE_COPY, order[slot - 1], number(0),
                             (nmf_operand_t){0}, entry);
     return entry;
 }
 
 static int assign(builder_t *d, const nmf_action_t *a, int next)
 {
-    unsigned reg = a->as.assign.reg;
+    unsigned index = a->as.assign.index;
     if (d->pending) {
+        size_t slot = nmf_update_slot(d->b, a);
         int32_t position = 0;
         for (size_t i = 0; i < d->assignment_count; i++)
             if (d->assignments[i] == a)
                 position = (int32_t)i + 1;
-        return into(d, a->as.assign.value, d->pending[reg],
-                    capture(d, a->span, NMF_COMPUTE_COPY, d->order[reg], number(position),
+        return into(d, a->as.assign.value, d->pending[slot],
+                    capture(d, a->span, NMF_COMPUTE_COPY, d->order[slot], number(position),
                             (nmf_operand_t){0}, next));
     }
     nmf_operand_t value = place(d, a->as.assign.value);
     nmf_step_t s = {.op = NMF_STEP_STORE, .span = a->span, .next = next};
-    s.as.store.reg = reg;
+    s.as.store.index = index;
+    s.as.store.output = a->as.assign.output;
     s.as.store.value = value;
     return evaluate(d, a->as.assign.value, value, add(d, s));
 }
@@ -357,11 +360,100 @@ static bool fixed(const nmf_value_t *v)
 }
 static nmf_operand_t bound(builder_t *d, const nmf_value_t *v)
 {
-    return fixed(v) ? leaf(v) : cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+    return fixed(v) ? leaf(d, v) : cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
 }
 static int fix(builder_t *d, const nmf_value_t *v, nmf_operand_t where, int next)
 {
     return fixed(v) ? next : into(d, v, where.index, next);
+}
+
+static int array(builder_t *d, const nmf_action_t *a, int next)
+{
+    const nmf_value_t *row = a->as.array.row, *value = a->as.array.value;
+    nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
+    s.as.invoke.kind = value ? NMF_INVOKE_WRITE : NMF_INVOKE_READ;
+    s.as.invoke.target = a->as.array.column;
+    s.as.invoke.dst = a->as.array.slot;
+    s.as.invoke.a = bound(d, row);
+    if (value)
+        s.as.invoke.b = bound(d, value);
+    int entry = add(d, s);
+    if (value)
+        entry = fix(d, value, s.as.invoke.b, entry);
+    /* Sample the row before evaluating the write value, even if it faults. */
+    return fix(d, row, s.as.invoke.a, entry);
+}
+
+static int sample_bound(builder_t *d, const nmf_value_t *v, nmf_operand_t where, int next)
+{
+    if (fixed(v))
+        return next;
+    unsigned prior = d->required_cell;
+    d->required_cell = where.index + 1;
+    int entry = into(d, v, where.index, next);
+    d->required_cell = prior;
+    return entry;
+}
+
+static int call(builder_t *d, const nmf_action_t *a, int next)
+{
+    nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
+    step.as.invoke.kind = NMF_INVOKE_CALL;
+    step.as.invoke.target = a->as.call.instance;
+    if (a->as.call.vector) {
+        step.as.invoke.a = place(d, a->as.call.vector);
+        step.as.invoke.entity = a->as.call.entity;
+        return evaluate(d, a->as.call.vector, step.as.invoke.a, add(d, step));
+    }
+    if (!a->as.call.argument_count)
+        return add(d, step);
+
+    nmf_operand_t pins[] = {{0}, number(0)};
+    for (size_t i = 0; i < a->as.call.argument_count; i++)
+        pins[a->as.call.arguments[i].parameter] = bound(d, a->as.call.arguments[i].value);
+    step.as.invoke.a = pins[0];
+    step.as.invoke.b = pins[1];
+    int entry = add(d, step);
+    for (size_t i = a->as.call.argument_count; i-- > 0;)
+        entry = sample_bound(d, a->as.call.arguments[i].value,
+                             pins[a->as.call.arguments[i].parameter], entry);
+    return entry;
+}
+
+/* Each possible trip has its own index cell, so later trips cannot overwrite
+ * an earlier index and literal indices can be folded into their bodies. */
+static int native_loop(builder_t *d, const nmf_action_t *a, int next)
+{
+    const unsigned count = a->as.loop.iterations;
+    const nmf_operand_t start = bound(d, a->as.loop.start);
+    const nmf_operand_t end = bound(d, a->as.loop.end);
+    const nmf_operand_t step = bound(d, a->as.loop.step);
+    const bool ascending = a->as.loop.step->bounds.low > 0;
+    const nmf_compute_t within = ascending ? (a->as.loop.inclusive ? NMF_COMPUTE_LE : NMF_COMPUTE_LT)
+                                           : (a->as.loop.inclusive ? NMF_COMPUTE_GE : NMF_COMPUTE_GT);
+    nmf_operand_t index[NMF_LOOP_ITERATIONS] = {start};
+    for (unsigned i = 1; i < count; i++)
+        index[i] = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+
+    loop_index_t binding = {.outer = d->index, .slot = a->as.loop.slot};
+    d->index = &binding;
+    int entry = next;
+    for (unsigned i = count; i && !d->expansion_limit && !d->arena->failed; i--) {
+        binding.operand = index[i - 1];
+        const int body = block(d, a->as.loop.body, entry);
+        entry = compare(d, a->span, within, binding.operand, end, body, next);
+        if (i > 1) {
+            entry = capture(d, a->span, NMF_COMPUTE_ADD, binding.operand.index, index[i - 2], step, entry);
+            /* A monotone step past int32 also passes every representable
+             * endpoint. Finish the range without evaluating an overflowing add. */
+            if (entry >= 0)
+                d->steps[entry].fail = next;
+        }
+    }
+    d->index = binding.outer;
+    entry = sample_bound(d, a->as.loop.step, step, entry);
+    entry = sample_bound(d, a->as.loop.end, end, entry);
+    return sample_bound(d, a->as.loop.start, start, entry);
 }
 
 /* The bounds are evaluated once, in the order written, and decide how many
@@ -433,7 +525,7 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
         return into(d, a->as.select.selector, a->as.select.slot, entry);
     }
     case NMF_ACTION_FOR:
-        return loop(d, a, next);
+        return d->native ? native_loop(d, a, next) : loop(d, a, next);
     case NMF_ACTION_ARRAY:
         return array(d, a, next);
     case NMF_ACTION_MATCH: {
@@ -446,15 +538,7 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
         return a->as.match.action ? array(d, a->as.match.action, entry) : entry;
     }
     case NMF_ACTION_CALL:
-        s.op = NMF_STEP_INVOKE;
-        s.as.invoke.kind = NMF_INVOKE_CALL;
-        s.as.invoke.target = a->as.call.instance;
-        if (!a->as.call.vector)
-            return add(d, s);
-        value = place(d, a->as.call.vector);
-        s.as.invoke.a = value;
-        s.as.invoke.entity = a->as.call.entity;
-        return evaluate(d, a->as.call.vector, value, add(d, s));
+        return call(d, a, next);
     case NMF_ACTION_EMIT:
         s.op = NMF_STEP_EMIT;
         s.as.output = a->as.output;
@@ -496,10 +580,62 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
     return next;
 }
 
+/* An immediate use of a short-circuit binding exposes a join in the
+ * value flow. Identify it by resolved operands, independently of spelling.
+ * Only flat expressions have no intervening temporary of their own. */
+static bool joined_value(const nmf_action_t *let, const nmf_action_t *use)
+{
+    if (let->kind != NMF_ACTION_LET)
+        return false;
+    const nmf_value_t *v = let->as.let.value;
+    const nmf_value_t *read = use->kind == NMF_ACTION_IF ? use->as.branch.condition :
+                              use->kind == NMF_ACTION_ASSIGN ? use->as.assign.value : NULL;
+    return read && read->form == NMF_FORM_LOCAL && read->index == let->as.let.slot &&
+           v->form == NMF_FORM_BINARY && (v->op == NMF_OP_AND || v->op == NMF_OP_OR) &&
+           atom(v->a) && atom(v->b);
+}
+
 static int block(builder_t *d, nmf_actions_t actions, int next)
 {
-    for (size_t i = actions.count; i; i--)
-        next = action(d, actions.items[i - 1], next);
+    /* In reverse lowering order, number the points in each uninterrupted
+     * run of stores and bindings. Each definition of a local and each
+     * outgoing step edge contributes one point. A branch ends the run;
+     * its arms belong to their own blocks. */
+    size_t start = d->cells, points = 0;
+    const bool track = d->native && !d->index && !d->pending;
+    for (size_t i = actions.count; i && !d->expansion_limit && !d->arena->failed; i--) {
+        const nmf_action_t *s = actions.items[i - 1];
+        size_t first = d->count;
+        next = action(d, s, next);
+        if (!track || d->expansion_limit || d->arena->failed)
+            continue;
+        const bool writes = s->kind == NMF_ACTION_ASSIGN || s->kind == NMF_ACTION_LET;
+        if (writes) {
+            if (s->kind == NMF_ACTION_LET)
+                ++points;
+            for (size_t j = first; j < d->count; ++j)
+                points += d->steps[j].op == NMF_STEP_TEST ? 2 : 1;
+        }
+        if (i > 1 && joined_value(actions.items[i - 2], s)) {
+            const nmf_action_t *let = actions.items[i - 2];
+            --i; /* Lower the binding immediately after its consumer. */
+            nmf_step_binding_t *binding = nmf_arena_alloc(d->arena, sizeof(*binding));
+            if (!binding)
+                return NMF_STEP_FAULT;
+            *binding = (nmf_step_binding_t){.slot = let->as.let.slot, .before = d->cells,
+                                            .start = start, .points = points};
+            *d->bindings = binding;
+            d->bindings = &binding->next;
+            first = d->count;
+            next = action(d, let, next);
+            for (size_t j = first; j < d->count; ++j)
+                if (d->steps[j].op == NMF_STEP_CAPTURE)
+                    ++binding->definitions;
+        } else if (writes)
+            continue;
+        start = d->cells;
+        points = 0;
+    }
     return next;
 }
 
@@ -587,7 +723,7 @@ static int leave(builder_t *d, unsigned owner)
     return entry;
 }
 
-nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
+static nmf_status_t build_steps(const nmf_behavior_t *b, nmf_steps_t **out, bool native)
 {
     if (!out)
         return NMF_INVALID_ARGUMENT;
@@ -596,9 +732,10 @@ nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
         return NMF_INVALID_ARGUMENT;
     nmf_arena_t arena = {0};
     nmf_steps_t *steps = nmf_arena_alloc(&arena, sizeof(*steps));
-    builder_t d = {.arena = &arena, .b = b, .cells = b->local_slots, .exit = NMF_STEP_END};
+    builder_t d = {.arena = &arena, .b = b, .cells = b->local_slots, .exit = NMF_STEP_END, .native = native};
     if (!steps)
         return NMF_OUT_OF_MEMORY;
+    d.bindings = &steps->bindings;
     steps->model = b;
     steps->reactions = nmf_arena_alloc(&arena, (b->reaction_count + 1) * sizeof(*steps->reactions));
     steps->samples = nmf_arena_alloc(&arena, (b->reaction_count + 1) * sizeof(*steps->samples));
@@ -631,15 +768,16 @@ nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
         for (size_t i = b->register_count; i; i--) {
             const nmf_register_t *reg = &b->registers[i - 1];
             nmf_step_t s = {.op = NMF_STEP_STORE, .span = reg->span, .next = steps->start};
-            s.as.store.reg = (unsigned)i - 1;
+            s.as.store.index = (unsigned)i - 1;
             s.as.store.value = (nmf_operand_t){.kind = NMF_OPERAND_LITERAL, .type = reg->type};
             memcpy(s.as.store.value.words, reg->initial, sizeof(reg->initial));
             steps->start = add(&d, s);
         }
     }
-    if (arena.failed) {
+    if (arena.failed || d.expansion_limit) {
+        const nmf_status_t status = arena.failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
         nmf_arena_release(&arena);
-        return NMF_OUT_OF_MEMORY;
+        return status;
     }
     steps->items = d.steps;
     steps->count = d.count;
@@ -647,6 +785,16 @@ nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
     steps->arena = arena;
     *out = steps;
     return NMF_OK;
+}
+
+nmf_status_t nmf_steps_build(const nmf_behavior_t *b, nmf_steps_t **out)
+{
+    return build_steps(b, out, false);
+}
+
+nmf_status_t nmf_steps_build_native(const nmf_behavior_t *b, nmf_steps_t **out)
+{
+    return build_steps(b, out, true);
 }
 
 void nmf_steps_destroy(nmf_steps_t *steps)

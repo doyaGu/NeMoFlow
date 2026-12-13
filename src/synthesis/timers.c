@@ -1,13 +1,18 @@
 /* The ledger of timers in a native graph: registering and dropping them,
  * counting frames and engine time, and firing those that are due.
  *
- * Engine time is kept on a lattice of 2^-28 ms as two binary32 limbs. The
+ * Deadlines use 2^-28 ms units and frame deltas allow 2^-29 ms. The
  * high limb is a multiple of the coarse unit 2^-5 ms; the low limb stays
  * within half a coarse unit, so its sums and the comparison with a deadline
  * are exact in 24 bits. */
 #include "graph.h"
 
 #include <float.h>
+
+#define FIELD(name) name,
+static const char *const wall_sample_fields[] = {NMF_WALL_SAMPLE_FIELDS(FIELD)};
+static const char *const wall_ticket_fields[] = {NMF_WALL_TICKET_FIELDS(FIELD)};
+#undef FIELD
 
 static nmf_pin_t set(nmf_native_t *n, const char *flag, bool value, const char *kind,
                       unsigned slot, nmf_pin_t next)
@@ -57,6 +62,10 @@ void nmf_native_timer_storage(nmf_native_t *n)
             storage->elapsed_high = TIME("timer_elapsed_high");
             storage->elapsed_low = TIME("timer_elapsed_low");
         }
+        if (timer->clock == NMF_CLOCK_WALL)
+            for (size_t k = 0; k < NMF_WALL_TICKET_WORDS; k++)
+                storage->wall_ticket[k] =
+                    nmf_graph_local(g, nmf_graph_name(g, "wall_ticket", slot), NMF_TYPE_INT, 0);
 #undef FLAG
 #undef TIME
         for (size_t k = 0; k < timer->parameter_count; k++)
@@ -83,17 +92,18 @@ static nmf_pin_t time_due(nmf_native_t *n, unsigned slot, nmf_pin_t next)
 }
 
 /* Whether a time is a multiple of the lattice unit. */
-static nmf_pin_t time_on_grid(nmf_native_t *n, const char *value, nmf_pin_t yes, nmf_pin_t no)
+static nmf_pin_t time_on_grid(nmf_native_t *n, const char *value, const char *bias,
+                              nmf_pin_t yes, nmf_pin_t no)
 {
-    /* Adding the coarse unit rounds a smaller value to the lattice. Larger
+    /* Adding the bias rounds a smaller value to the lattice. Larger
      * binary32 values are on it already. */
     nmf_graph_t *g = &n->graph;
     const char *rounded =
         nmf_graph_local(g, nmf_graph_name(g, "time_grid_check", 0), NMF_TYPE_TIME, 0);
     nmf_pin_t exact = nmf_block_time_test(g, NMF_TIME_EQUAL, value, rounded, yes, no);
-    exact = nmf_block_time_math(g, NMF_TIME_SUBTRACT, rounded, n->clock.quantizer, rounded, exact);
-    exact = nmf_block_time_math(g, NMF_TIME_ADD, value, n->clock.quantizer, rounded, exact);
-    return nmf_block_time_test(g, NMF_TIME_LESS, value, n->clock.quantizer, exact, yes);
+    exact = nmf_block_time_math(g, NMF_TIME_SUBTRACT, rounded, bias, rounded, exact);
+    exact = nmf_block_time_math(g, NMF_TIME_ADD, value, bias, rounded, exact);
+    return nmf_block_time_test(g, NMF_TIME_LESS, value, bias, exact, yes);
 }
 
 /* Split a time into its two limbs. */
@@ -125,7 +135,10 @@ nmf_pin_t nmf_native_sample_delta(nmf_native_t *n, nmf_pin_t next)
     nmf_pin_t saturated = move(n, NMF_TYPE_TIME, n->clock.limit, n->clock.high,
                                 "time_delta_clamp", 0, next);
     nmf_pin_t split = time_split(n, raw, n->clock.high, n->clock.low, next);
-    split = time_on_grid(n, raw, split, invalid);
+    /* Both low limbs are bounded by 2^-6. Their sum fits 24 significant
+     * bits even with 2^-29 resolution (at 2^-5 the sum is exact). */
+    const char *bias = n->legacy_delta ? n->clock.quantizer : n->clock.half;
+    split = time_on_grid(n, raw, bias, split, invalid);
     split = nmf_block_time_test(g, NMF_TIME_LESS, raw, n->clock.limit, split, saturated);
     split = nmf_block_time_test(g, NMF_TIME_AT_MOST, raw, most, split, invalid);
     split = nmf_block_time_test(g, NMF_TIME_AT_MOST, zero, raw, split, invalid);
@@ -134,6 +147,28 @@ nmf_pin_t nmf_native_sample_delta(nmf_native_t *n, nmf_pin_t next)
 }
 
 /* ---- Registering and dropping ------------------------------------------ */
+
+static nmf_pin_t arm_wall(nmf_native_t *n, const nmf_timer_storage_t *storage, unsigned slot,
+                          const char *duration, nmf_pin_t next, nmf_pin_t fail)
+{
+    nmf_graph_t *g = &n->graph;
+    const char *node = nmf_graph_name(g, "wall_arm", slot);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, NMF_WALL_ARM_NAME, "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+    nmf_node_field(g, ports, NMF_PORT_IN, NMF_WALL_DURATION, "time");
+    nmf_graph_link(g, nmf_named(duration), nmf_pin(node, "pin", 0));
+    for (unsigned k = 0; k < NMF_WALL_TICKET_WORDS; k++)
+        nmf_node_field(g, ports, NMF_PORT_OUT, wall_ticket_fields[k], "int");
+    /* Keep the old ticket's storage isolated from a failed clock read or a
+     * block that could only write part of its output. */
+    for (unsigned k = NMF_WALL_TICKET_WORDS; k-- > 0;)
+        next = nmf_block_copy(g, NMF_TYPE_INT, nmf_pin(node, "pout", k),
+                              nmf_named(storage->wall_ticket[k]), "wall_commit", slot, next, false);
+    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+    nmf_graph_link(g, nmf_pin(node, "out", 1), fail);
+    return nmf_pin(node, "in", 0);
+}
 
 nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, int32_t frames, const char *duration,
                          nmf_pin_t next, nmf_pin_t fail)
@@ -163,6 +198,8 @@ nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, int32_t frames, const c
     next = set(n, storage->eligible, false, "timer_invalidate", slot, next);
     if (storage->deferred)
         next = move(n, NMF_TYPE_BOOL, n->timer_phase, storage->deferred, "timer_defer", slot, next);
+    if (timer->clock == NMF_CLOCK_WALL)
+        return arm_wall(n, storage, slot, duration, next, fail);
     if (!timed)
         return next;
     /* Everything above happens only once the duration is known to be one
@@ -172,7 +209,7 @@ nmf_pin_t nmf_native_arm(nmf_native_t *n, unsigned slot, int32_t frames, const c
     next = move(n, NMF_TYPE_TIME, n->clock.high, storage->elapsed_high, "timer_elapsed_high", slot,
                 next);
     next = time_split(n, duration, storage->deadline_high, storage->deadline_low, next);
-    next = time_on_grid(n, duration, next, fail);
+    next = time_on_grid(n, duration, n->clock.quantizer, next, fail);
     next = nmf_block_time_test(g, NMF_TIME_AT_MOST, duration, n->clock.limit, next, fail);
     return nmf_block_time_test(g, NMF_TIME_AT_MOST, n->clock.zero, duration, next, fail);
 }
@@ -195,6 +232,65 @@ nmf_pin_t nmf_native_disarm_all(nmf_native_t *n, int owner, nmf_pin_t next)
 }
 
 /* ---- Firing ------------------------------------------------------------ */
+
+static nmf_pin_t wall_due(nmf_native_t *n, const char *sample, unsigned slot, nmf_pin_t next)
+{
+    nmf_graph_t *g = &n->graph;
+    const nmf_timer_storage_t *storage = &n->timers[slot];
+    const char *node = nmf_graph_name(g, "wall_due", slot);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, NMF_WALL_DUE_NAME, "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Due");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Pending");
+    for (unsigned k = 0; k < NMF_WALL_WORDS; k++) {
+        nmf_node_field(g, ports, NMF_PORT_IN, wall_sample_fields[k], "int");
+        nmf_graph_link(g, nmf_pin(sample, "pout", k), nmf_pin(node, "pin", k));
+    }
+    for (unsigned k = 0; k < NMF_WALL_TICKET_WORDS; k++) {
+        nmf_node_field(g, ports, NMF_PORT_IN, wall_ticket_fields[k], "int");
+        nmf_graph_link(g, nmf_named(storage->wall_ticket[k]), nmf_pin(node, "pin", NMF_WALL_WORDS + k));
+    }
+    nmf_graph_link(g, nmf_pin(node, "out", 0),
+                   set(n, storage->eligible, true, "wall_eligible", slot, next));
+    nmf_graph_link(g, nmf_pin(node, "out", 1), next);
+    nmf_pin_t check = nmf_pin(node, "in", 0);
+    if (storage->deferred)
+        check = branch(n, storage->deferred, "wall_frame_gate", next, check);
+    return branch(n, storage->pending, "wall_pending", check, next);
+}
+
+static nmf_pin_t freeze_wall(nmf_native_t *n, nmf_pin_t next)
+{
+    nmf_graph_t *g = &n->graph;
+    const nmf_behavior_t *b = n->b;
+    g->span = (nmf_span_t){0};
+    const char *sample = nmf_graph_name(g, "wall_sample", 0);
+    nmf_ast_items_t *ports = nmf_graph_node(g, sample, NMF_WALL_SAMPLE_NAME, "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+    for (size_t k = 0; k < NMF_WALL_WORDS; k++)
+        nmf_node_field(g, ports, NMF_PORT_OUT, wall_sample_fields[k], "int");
+
+    /* Run one sample for the remaining pending wall timers. A failed
+     * sample raises the graph fault and leaves their tickets pending. */
+    nmf_pin_t check = next, needed = next;
+    nmf_pin_t read = nmf_pin(sample, "in", 0);
+    for (size_t i = b->timer_count; i-- > 0;) {
+        if (b->timers[i].clock != NMF_CLOCK_WALL)
+            continue;
+        g->span = b->timers[i].span;
+        check = wall_due(n, sample, (unsigned)i, check);
+        needed = branch(n, n->timers[i].pending, "wall_needs_sample", read, needed);
+    }
+    nmf_graph_link(g, nmf_pin(sample, "out", 0), check);
+    nmf_graph_link(g, nmf_pin(sample, "out", 1), set(n, n->fault, true, "wall_fault", 0, next));
+    for (size_t i = b->timer_count; i-- > 0;) {
+        if (b->timers[i].clock != NMF_CLOCK_WALL)
+            continue;
+        g->span = b->timers[i].span;
+        needed = set(n, n->timers[i].eligible, false, "wall_clear_eligible", (unsigned)i, needed);
+    }
+    return needed;
+}
 
 nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
                                    nmf_pin_t (*run)(nmf_native_t *, unsigned owner, int entry,
@@ -225,6 +321,8 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
     /* Freeze after ordinary dispatch. The defer bit filters eligibility,
      * not elapsed time, and stays latched over every same-frame visit. */
     for (size_t i = b->timer_count; i-- > 0;) {
+        if (b->timers[i].clock == NMF_CLOCK_WALL)
+            continue;
         const nmf_timer_storage_t *storage = &n->timers[i];
         n->graph.span = b->timers[i].span;
         nmf_pin_t freeze = move(n, NMF_TYPE_BOOL, storage->ready ? storage->ready : storage->pending,
@@ -235,6 +333,8 @@ nmf_pin_t nmf_native_fire_timers(nmf_native_t *n,
         }
         next = freeze;
     }
+    if (b->uses.wall)
+        next = freeze_wall(n, next);
     n->graph.origin = NULL;
     return next;
 }
@@ -265,17 +365,9 @@ static nmf_pin_t advance_frames(nmf_native_t *n, unsigned slot, nmf_pin_t next)
     nmf_graph_t *g = &n->graph;
     const nmf_timer_storage_t *timer = &n->timers[slot];
     const char *counter = nmf_graph_name(g, "timer_count", slot);
-    nmf_ast_items_t *ports = nmf_graph_node(g, counter, "Counter", "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_IN, "Loop In");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
     /* Resetting the counter counts the first frame after the registration.
      * From 1 to the count less one, it never passes INT32_MAX. */
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Count", "int", 0);
-    nmf_graph_link(g, nmf_named(timer->count), nmf_pin(counter, "pin", 0));
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
-    nmf_node_integer(g, ports, NMF_PORT_OUT, "Value", "int", 0);
+    nmf_block_counter(g, counter, timer->count);
     nmf_pin_t due = set(n, timer->ready, true, "timer_due_set", slot, next);
     nmf_graph_link(g, nmf_pin(counter, "out", 0), due);
     nmf_graph_link(g, nmf_pin(counter, "out", 1), next);

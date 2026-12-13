@@ -21,13 +21,7 @@ static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t ou
         memcpy(out, in->registers[o->index], size);
         return true;
     case NMF_OPERAND_PARAMETER:
-        if (in->hooks && in->hooks->read_parameter) {
-            if (!in->hooks->read_parameter(in->hook_user, o->index, &out[0]))
-                out[0] = in->b->parameters[o->index].initial;
-        } else if (in->world)
-            out[0] = nmf_world_parameter_word(in->world, o->index);
-        else
-            out[0] = in->b->parameters[o->index].initial;
+        out[0] = nmf_runtime_parameter(in, o->index);
         return o->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
     }
     return false;
@@ -52,7 +46,7 @@ static bool invoke(nmf_interpreter_t *in, const nmf_step_t *s)
     case NMF_INVOKE_WRITE:
         return nmf_runtime_cell(in, s->as.invoke.target, a[0], b, s->as.invoke.dst);
     case NMF_INVOKE_CALL:
-        return nmf_runtime_call(in, s->as.invoke.target, s->as.invoke.entity, a);
+        return nmf_runtime_call(in, s->as.invoke.target, s->as.invoke.entity, a, b);
     case NMF_INVOKE_POSITION:
         return nmf_runtime_position(in, s->as.invoke.target, in->cells + s->as.invoke.dst);
     }
@@ -72,8 +66,10 @@ static bool run(nmf_interpreter_t *in, int step)
             break;
         case NMF_STEP_STORE:
             ok = read(in, &s->as.store.value, words);
-            if (ok)
-                nmf_runtime_store(in, s->as.store.reg, words);
+            if (ok && s->as.store.output)
+                nmf_runtime_publish(in, s->as.store.index, words[0]);
+            else if (ok)
+                nmf_runtime_store(in, s->as.store.index, words);
             break;
         case NMF_STEP_TEST:
             ok = read(in, &s->as.test, words);

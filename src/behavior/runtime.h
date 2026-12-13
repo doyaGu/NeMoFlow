@@ -73,6 +73,10 @@ typedef struct nmf_runtime_hooks {
     bool (*read_parameter)(void *user, unsigned index, int32_t *out_word);
     void (*emit_output)(void *user, unsigned output);
     bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
+    void (*publish_parameter)(void *, unsigned, int32_t);
+    bool (*cell)(void *, unsigned, int32_t, const int32_t *, int32_t *, bool *);
+    bool (*position)(void *, unsigned, float[3]);
+    bool (*call)(void *, unsigned, unsigned, const int32_t *, const int32_t *);
 } nmf_runtime_hooks_t;
 
 struct nmf_interpreter {
@@ -84,6 +88,7 @@ struct nmf_interpreter {
     void *hook_user;
     bool quiet_trace;
     int32_t (*registers)[3];
+    int32_t *data_outputs; /* Per-instance values, indexed by parameter. */
     int32_t *cells; /* The model's local slots, then the step form's temporaries. */
     nmf_timer_state_t *timers;
     nmf_reaction_state_t *reactions;
@@ -91,6 +96,8 @@ struct nmf_interpreter {
     unsigned *current; /* Per machine: the current state's index plus one, or 0. */
     bool active, saw_frame, memory_failed;
     uint64_t generation, activation, deliveries, last_frame, visit_frame;
+    uint64_t last_hook_wall;
+    bool saw_hook_wall;
     double delta;
     /* During an access. */
     bool fault, dispatching_timers;
@@ -127,6 +134,8 @@ __attribute__((format(printf, 2, 3)))
 void nmf_runtime_note(nmf_interpreter_t *, const char *format, ...);
 
 void nmf_runtime_store(nmf_interpreter_t *, unsigned reg, const int32_t *words);
+int32_t nmf_runtime_parameter(const nmf_interpreter_t *, unsigned index);
+void nmf_runtime_publish(nmf_interpreter_t *, unsigned output, int32_t word);
 void nmf_runtime_emit(nmf_interpreter_t *, unsigned output);
 /* False when the entity is gone. */
 bool nmf_runtime_position(nmf_interpreter_t *, unsigned entity, int32_t words[3]);
@@ -135,9 +144,9 @@ bool nmf_runtime_position(nmf_interpreter_t *, unsigned entity, int32_t words[3]
  * missing row is a Result; false when the array itself is gone. */
 bool nmf_runtime_cell(nmf_interpreter_t *, unsigned column, int32_t row, const int32_t *value,
                        unsigned slot);
-/* `vector` is unused for an instance that takes no arguments. */
+/* Transform reads the vector from `a`. Check Int compares `a[0]` and `b[0]`. */
 bool nmf_runtime_call(nmf_interpreter_t *, unsigned instance, unsigned entity,
-                       const int32_t *vector);
+                       const int32_t *a, const int32_t *b);
 /* Register a timer, replacing its registration; `duration` is the bits of a
  * time and unused for a frame count. The old registration stays when this
  * fails. */
