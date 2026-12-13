@@ -100,7 +100,7 @@ nmo_status_t nmf_document_change(nmo_document_t *, const char *, const char *, c
 nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *, unsigned,
                                            const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, nmf_buffer_t *, nmf_report_t *);
-nmo_status_t nmf_v8_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
+nmo_status_t nmf_indexed_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
                             char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_prove_objects(nmo_document_t *, const nmf_libraries_t *, const nmf_buffer_t *, const char *, nmf_report_t *);
 nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *);

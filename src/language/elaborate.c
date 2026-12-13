@@ -2622,7 +2622,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     nmf_ast_t *ast = NULL;
     nmf_ast_root_t **roots = NULL;
     size_t count = 0;
-    bool native_scripts = nmf_v8_script_document(entry);
+    const bool indexed = nmf_has_indexed_document(entry);
     if (prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast)) {
         roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
         if (!roots)
@@ -2635,8 +2635,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         check_anchors(&e, entry);
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
-        /* A v8 binding supplies the native interface, even without a host catalog. */
-        if (native_scripts && root->kind == NMF_ROOT_SCRIPT) {
+        /* An indexed script binding supplies the native interface, even without a host catalog. */
+        if (indexed && root->kind == NMF_ROOT_SCRIPT) {
             roots[count++] = (nmf_ast_root_t *)root;
             continue;
         }
@@ -2674,8 +2674,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         ast->roots = roots;
         ast->root_count = count;
         nmf_doc_check(&e.st, sources, ast);
-        /* Re-enter ordinary expansion for authored portions of a v8 graph. */
-        if (native_scripts && !e.st.failed && !arena.failed && ast->root_count &&
+        /* Re-enter ordinary expansion for authored portions of an indexed graph. */
+        if (indexed && !e.st.failed && !arena.failed && ast->root_count &&
             ast->roots[0]->kind == NMF_ROOT_DOCUMENT)
             for (size_t i = 1; i < ast->root_count && !e.st.failed; ++i)
                 ast->roots[i] = elaborate_root(&e, ast->roots[i]);

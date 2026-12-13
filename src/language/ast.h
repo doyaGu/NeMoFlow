@@ -643,7 +643,7 @@ typedef struct nmf_ast_root {
         } object_overlay;
         struct {
             nmf_ast_name_t owner_symbol; /* Resolved in the new document. */
-            /* Elaborated v8 documents only. Bind to an existing graph or create
+            /* Elaborated indexed documents only. Bind to an existing graph or create
              * a new script on the object with this persistent ID. */
             const nmf_ast_value_t *native_binding;
             uint32_t native_host;

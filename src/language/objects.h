@@ -33,18 +33,10 @@ size_t nmf_doc_index(const nmf_ast_t *, nmf_text_t);
 bool nmf_records_valid(const nmf_ast_value_t *);
 bool nmf_doc_authored(const nmf_ast_t *);
 void nmf_doc_check(nmf_static_t *, const nmf_sources_t *sources, nmf_ast_t *expanded);
-/* Supported versions share the indexed object table and section codec.
- * A version number alone says nothing about individual class layouts. */
-static inline bool nmf_indexed_document(const nmf_ast_value_t *body)
-{
-    const nmf_ast_value_t *v = nmf_ast_record_field(body, "format");
-    return v && v->kind == NMF_VALUE_UNSIGNED &&
-           (v->as.unsigned_integer == 8 || v->as.unsigned_integer == 9) &&
-           !nmf_ast_record_field(body, "records");
-}
-bool nmf_v8_lower(nmf_static_t *, nmf_ast_t *);
-bool nmf_v8_project(const nmf_ast_value_t *, nmf_buffer_t *, char *, size_t);
-bool nmf_v8_script_document(const nmf_ast_t *);
-bool nmf_v8_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, nmf_buffer_t *, size_t *);
-bool nmf_v8_restore_scripts(nmf_static_t *, nmf_ast_t *, nmf_ast_root_t *, nmf_ast_root_t ***, size_t *);
+
+bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *);
+bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, char *, size_t);
+bool nmf_has_indexed_document(const nmf_ast_t *);
+bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, nmf_buffer_t *, size_t *);
+bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, nmf_ast_root_t *, nmf_ast_root_t ***, size_t *);
 #endif

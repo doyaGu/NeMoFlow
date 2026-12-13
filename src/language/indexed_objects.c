@@ -2088,7 +2088,7 @@ static uint32_t indexed_id(const void *context, nmf_text_t target)
     return s ? c->ids[s->index] : 0;
 }
 
-bool nmf_v8_project(const value *doc, nmf_buffer_t *text, char *why, size_t capacity)
+bool nmf_indexed_project(const value *doc, nmf_buffer_t *text, char *why, size_t capacity)
 {
     const value *rs = field(doc, "records");
     codec state = {.text = text}, *c = &state;
@@ -2554,41 +2554,60 @@ static void lower(nmf_static_t *st, nmf_ast_t *a, root *doc)
     cleanup(c);
 }
 
-bool nmf_v8_lower(nmf_static_t *st, nmf_ast_t *a)
+/* Detached record tables also carry a format, but bypass typed lowering. */
+static const value *indexed_format(const root *r)
+{
+    if (r->kind != NMF_ROOT_DOCUMENT || field(r->as.object.fields, "records"))
+        return NULL;
+    return field(r->as.object.fields, "format");
+}
+
+static bool supported_format(const value *format)
+{
+    return format && format->kind == NMF_VALUE_UNSIGNED &&
+           (format->as.unsigned_integer == 8 || format->as.unsigned_integer == 9);
+}
+
+bool nmf_has_indexed_document(const nmf_ast_t *a)
+{
+    for (size_t i = 0; i < a->root_count; ++i)
+        if (supported_format(indexed_format(a->roots[i])))
+            return true;
+    return false;
+}
+
+/* Return whether this codec handled the document, including diagnostics. */
+bool nmf_indexed_lower(nmf_static_t *st, nmf_ast_t *a)
 {
     for (size_t i = 0; i < a->root_count; ++i) {
         root *r = a->roots[i];
-        if (r->kind != NMF_ROOT_DOCUMENT)
+        const value *format = indexed_format(r);
+        if (!format)
             continue;
-        value *body = r->as.object.fields;
-        const value *format = field(body, "format");
-        if (format && !field(body,"records") && !nmf_indexed_document(body)) {
+        if (!supported_format(format)) {
             nmf_static_fail(st, format->span, "Expected indexed document format 8 or 9");
             return true;
         }
-        if (nmf_indexed_document(body)) {
-            bool has_scripts = field(body, "script_bindings") != NULL;
-            for (size_t j = 0; !has_scripts && j < a->root_count; ++j)
-                has_scripts = a->roots[j]->kind == NMF_ROOT_SCRIPT;
-            if (!has_scripts) {
-                lower(st, a, r);
-                return true;
-            }
-            root **scripts = NULL;
-            size_t count = 0;
-            if (nmf_v8_restore_scripts(st, a, r, &scripts, &count)) {
-                lower(st, a, r);
-                if (count && !st->failed && !st->arena->failed) {
-                    root **roots = nmf_static_alloc(st, (count+1)*sizeof(root *));
-                    if (!roots) return true;
-                    roots[0] = r;
-                    memcpy(roots+1, scripts, count*sizeof(root *));
-                    a->roots = roots;
-                    a->root_count = count+1;
-                }
-            }
+
+        bool has_scripts = field(r->as.object.fields, "script_bindings") != NULL;
+        for (size_t j = 0; !has_scripts && j < a->root_count; ++j)
+            has_scripts = a->roots[j]->kind == NMF_ROOT_SCRIPT;
+        root **scripts = NULL;
+        size_t count = 0;
+        if (has_scripts && !nmf_indexed_restore_scripts(st, a, r, &scripts, &count))
             return true;
-        }
+
+        lower(st, a, r);
+        if (!count || st->failed || st->arena->failed)
+            return true;
+        root **roots = nmf_static_alloc(st, (count + 1) * sizeof(*roots));
+        if (!roots)
+            return true;
+        roots[0] = r;
+        memcpy(roots + 1, scripts, count * sizeof(*roots));
+        a->roots = roots;
+        a->root_count = count + 1;
+        return true;
     }
     return false;
 }

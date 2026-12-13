@@ -1,4 +1,4 @@
-/* Native v8 scripts. The script is the only description of containment,
+/* Native scripts in indexed documents. The script is the only description of containment,
  * prototypes and control flow. Bindings hold the persistent identities and
  * editor/parameter state which have no counterpart in executable syntax. */
 #include "objects.h"
@@ -1185,7 +1185,7 @@ static const val *visibility_target(projection *p, const val *target)
 
 /* The projection owns its parsed, temporary tree. Keep ordinary resource
  * declarations verbatim, in particular the original float spellings. */
-bool nmf_v8_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *catalog,
+bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *catalog,
                          nmf_buffer_t *out, size_t *roots)
 {
     *roots = 0;
@@ -1318,7 +1318,7 @@ bool nmf_v8_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *cat
     return !out->failed;
 }
 
-/* Reconstruct typed declarations before running the shared v8 checker and
+/* Reconstruct typed declarations before running the indexed document checker and
  * writer. Never interpret an identifier's spelling as a file index. */
 typedef struct {
     const val *data;
@@ -2242,18 +2242,8 @@ mismatch:
     reject(l, id->span, "invalid identity, port count or route count");
     return NULL;
 }
-bool nmf_v8_script_document(const nmf_ast_t *a)
-{
-    for (size_t i = 0; i < a->root_count; i++) {
-        const root *r = a->roots[i];
-        if (r->kind != NMF_ROOT_DOCUMENT)
-            continue;
-        if (nmf_indexed_document(r->as.object.fields))
-            return true;
-    }
-    return false;
-}
-bool nmf_v8_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
+
+bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
 {
     const val *ids = get(doc->as.object.fields, "script_bindings");
     lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena, .size = length(ids)}, *l = &state;

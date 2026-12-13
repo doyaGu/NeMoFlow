@@ -393,7 +393,7 @@ static bool replace_section(nmf_arena_t *a, const value_t *old, value_t *updated
             i = next;
             continue;
         }
-        /* The typed v8 codec writes a single child or manager relocation
+        /* The indexed object codec writes a single child or manager relocation
          * per lane, preceded by its count (and an optional -1 marker). */
         if (i >= x.end && value != UINT32_MAX && value >= x.next - 2)
             value = (uint32_t)(value + delta);
@@ -446,7 +446,7 @@ nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const v
     if (st != NMO_OK) goto done;
     value_t *v = tree->roots[0]->as.object.fields;
     if (field(settings,"records")) {
-        stage = "cannot merge v8 graph sections";
+        stage = "cannot merge indexed graph sections";
         if (!merge_scripts(tree,v,settings)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
     } else if (manager) {
         stage = "missing or ambiguous manager GUID";
@@ -500,7 +500,7 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, nmf
         st = nmf_source_parse((nmf_source_t){path, table.data, table.size}, &tree, report);
     if (st == NMO_OK) {
         const value_t *fields = tree->roots[0]->as.object.fields;
-        if (!nmf_records_valid(fields) || !nmf_v8_project(fields, source, why, sizeof(why)))
+        if (!nmf_records_valid(fields) || !nmf_indexed_project(fields, source, why, sizeof(why)))
             st = nmf_error(report, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: %s", why);
     }
     nmf_ast_destroy(tree);
@@ -508,7 +508,7 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, nmf
     return st;
 }
 
-nmo_status_t nmf_v8_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
+nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
                             const char *sha, bool lift, bool compact, char **out, size_t *size, nmf_report_t *report)
 {
     nmf_buffer_t input = {0}, source = {0};
@@ -522,7 +522,7 @@ nmo_status_t nmf_v8_export(nmo_document_t *doc, const char *path, const nmf_libr
         tree = NULL;
         st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
         nmf_catalog_t catalog = nmf_libnmo_catalog(nmo_document_get_context(doc));
-        if (st == NMO_OK && !nmf_v8_lift_scripts(tree, !compact, &catalog, &lifted, &roots))
+        if (st == NMO_OK && !nmf_indexed_lift_scripts(tree, !compact, &catalog, &lifted, &roots))
             st = nmf_error(report, NMO_ERR_NOT_SUPPORTED, "E_FLOW_OBJECT: cannot lift indexed behavior graph");
         nmf_ast_destroy(tree);
         if (st == NMO_OK && lifted.size) {

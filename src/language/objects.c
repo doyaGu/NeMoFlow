@@ -639,7 +639,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
         if (schema && nmf_ast_attribute(schema, "section") && !lower_private(s,a,r,schema,format))
             return;
     }
-    if (nmf_v8_lower(s,a)) return;
+    if (nmf_indexed_lower(s,a)) return;
     bool document = false;
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];

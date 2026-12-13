@@ -43,7 +43,7 @@ add_library(nmf_core_objects OBJECT
     src/language/features.c
     src/language/source.c
     src/language/objects.c
-    src/language/object_v8.c
+    src/language/indexed_objects.c
     src/language/document_scripts.c
     src/language/readable.c
     src/language/selector.c
