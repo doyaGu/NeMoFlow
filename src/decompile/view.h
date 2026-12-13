@@ -28,7 +28,8 @@ typedef enum nmf_view_form {
     NMF_VIEW_PASS,   /* Nothing to read; it goes on to what it activates. */
     NMF_VIEW_ASSIGN, /* `target = expression`, or the expression alone with no target. */
     NMF_VIEW_SELECT, /* `target = labels[the input it is entered on]` */
-    NMF_VIEW_IF,     /* `if expression:` output 0, `else:` output 1 */
+    NMF_VIEW_IF,     /* `if expression:` output 0, `else:` output 1; the expression alone
+                      * when neither runs anything. */
     NMF_VIEW_SWITCH, /* `switch expression:` a `case labels[o]:` per output; `default:` where NULL */
     NMF_VIEW_WAIT,   /* `wait expression` */
     NMF_VIEW_LOOP,   /* `for expression:` what output `body` runs, back on input `again`; then

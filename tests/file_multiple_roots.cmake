@@ -122,9 +122,12 @@ script Ready on none {
     node Lookup: Logics.Op;
     node "Wrong signature": Logics.Op;
     node "Unknown operation": Logics.Op;
+    node Use: Logics.Identity;
     link Start -> Sum.in[0];
     link Sum.out[0] -> Lookup.in[0];
-    link Lookup.out[0] -> Done;
+    link Lookup.out[0] -> Use.in[0];
+    link Lookup.pout[0] -> Use.pin[0];
+    link Use.out[0] -> Done;
     link Left -> Sum.pin[0];
     link Right -> Sum.pin[1];
     link Sum.pout[0] -> Sink;
@@ -914,6 +917,14 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link Right -> Sum.pin\\[1\\]" 1)
         expect_count("link Sum.pout\\[0\\] -> Sink" 1)
         expect_count("link Key -> Lookup.pin\\[0\\]" 1)
+        # The view writes an Op whose result one node reads right after it
+        # where that node reads it; one that writes a parameter assigns it.
+        execute_process(COMMAND "${CLI}" decompile "${base}" --view
+            RESULT_VARIABLE result OUTPUT_VARIABLE view ERROR_VARIABLE error)
+        set(expected_view "\n    Sink = [^\n]+ \\+ [^\n]+\n    Use.pOut 0 = Get Object By Name\\(\"example\"\\)\n    emit Done\n")
+        if(NOT result EQUAL 0 OR NOT view MATCHES "${expected_view}" OR view MATCHES "Lookup")
+            message(FATAL_ERROR "The op view does not write operations where they are read: ${result}\n${view}${error}")
+        endif()
     elseif(mode STREQUAL native)
         expect_count("import Logics as Logics" 1)
         expect_count("@\\[file_id: [0-9]+\\] node \"Pulse delay\": Logics.Delayer" 1)
