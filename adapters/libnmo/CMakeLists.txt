@@ -1,4 +1,8 @@
+find_package(ZLIB REQUIRED)
 add_library(nmf_libnmo STATIC
+    document_records.c
+    document_edit.c
+    document_compile.c
     fs.c
     file_stage.c
     support.c
@@ -7,7 +11,14 @@ add_library(nmf_libnmo STATIC
     structure.c
     host.c
     export.c
+    lift.c
+    lift_control.c
+    lift_flow.c
+    lift_events.c
     object_snapshot.c
+    object_build.c
+    object_export.c
+    object_overlay.c
     scene_overlay.c
     pulse_snapshot.c
     raw_topology.c
@@ -26,12 +37,16 @@ add_library(nmf_libnmo STATIC
     plan.c
     delta.c
     layout.c
+    layout_arrange.c
+    layout_projection.c
     layout_oracle.c
     schedule.c
+    data_cycles.c
+    control_cycles.c
     runtime_proto.c
 )
 add_library(nmf::libnmo ALIAS nmf_libnmo)
-target_link_libraries(nmf_libnmo PUBLIC nmf::files nmf::build nmf::runtime nmo::edit)
+target_link_libraries(nmf_libnmo PUBLIC nmf::files nmf::build nmf::runtime nmo::edit PRIVATE ZLIB::ZLIB)
 target_include_directories(nmf_libnmo PRIVATE "${NMF_YYJSON_DIR}/src")
 target_compile_features(nmf_libnmo PRIVATE c_std_17)
 if(UNIX)
@@ -53,6 +68,8 @@ if(NMF_INSTALL)
     install(FILES "${NMF_SOURCE_ROOT}/include/nmf/libnmo.h"
         DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
     if(TARGET nmf_libnmo_engine)
+        install(TARGETS nmf_libnmo_engine EXPORT NeMoFlowLibnmoEngineTargets
+            ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
         install(FILES "${NMF_SOURCE_ROOT}/include/nmf/libnmo_engine.h"
             DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
     endif()

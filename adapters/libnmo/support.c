@@ -38,9 +38,9 @@ const nmf_capability_t *nmf_capability(const char *key)
          "Requires a graph-readable native monotonic time source that advances during pause",
          "original CK2 Logics pause probe; wall_reference_contract and wall_capability_preflight"},
         {"behavior.native-message.v1", NMF_CAPABILITY_VERIFIED,
-         "One saved message type and target per module with one-shot native Wait Message "
-         "and lifecycle cleanup. Handlers for that subscription run in declaration order",
-         "test_flow_native_sync; test_flow_reception_runtime; historical CK2 saved graph replay"},
+         "One-shot waits per scope, type and receiver with lifecycle cleanup. Concurrent "
+         "delivery keys use explicit event order or the libnmo-message-v1 inbox.",
+         "nmf_file_registered, nmf_file_targets and nmf_file_managed_messages"},
         {"behavior.native-all.v1", NMF_CAPABILITY_VERIFIED,
          "Independent lifecycle-scoped pulse joins with clear-before-dispatch semantics",
          "test_flow_native_sync; test_flow_reception_runtime; historical CK2 saved graph replay"},
@@ -59,6 +59,18 @@ const nmf_capability_t *nmf_capability(const char *key)
          "baselines and capture before callback dispatch",
          "test_flow_native_sync, test_flow_edge_runtime, test_cli_flow_patch, "
          "historical CK2 saved graph replay"},
+        {"behavior.nmo-ext.sync.v3", NMF_CAPABILITY_VERIFIED,
+         "Checked saved int DataArray cell effects and private synchronous Nop and Check Int "
+         "calls with named scalar snapshots on libnmo",
+         "nmf_core_scenarios and nmf_file_engine including reloaded graph traces"},
+        {"behavior.nmo-ext.wall.v1", NMF_CAPABILITY_VERIFIED,
+         "Native wall timers using libnmo's monotonic clock with nanosecond deadlines "
+         "and one sample per access after ordinary handlers",
+         "nmf_file_engine pause, reloaded graph traces and reference comparison; nmf_file_regions patch replay"},
+        {"behavior.nmo-ext.entity.v1", NMF_CAPABILITY_VERIFIED,
+         "Saved Entity3D bindings, weak identity checks, world-space Translate and Set Position, "
+         "vec3 storage and timer captures, and directed waits on libnmo",
+         "nmf_file_engine reloaded entity, timer and message traces"},
         {"structure.raw.v1", NMF_CAPABILITY_VERIFIED,
          "Exact schema-1 base assertions; original file IDs and object membership",
          "test_flow; test_cli_flow"},
@@ -123,7 +135,7 @@ const nmf_capability_t *nmf_capability(const char *key)
         {"structure.region.graph.v3", NMF_CAPABILITY_VERIFIED,
          "Dynamic role tombstones and reserved per-region identity slots; legacy seed proof, "
          "native role manifests, saved afterimage and CURRENT-to-target exterior/layout oracle; "
-         "1024 cumulative roles per region, 8192 total, 64 region records, POSIX artifacts",
+         "1024 roles per pre-v28 region, 8192 cumulative roles total, 64 region records, POSIX artifacts",
          "test_cli_flow_templates; test_flow_artifacts outside probes"},
         {"structure.native.parameters.v4", NMF_CAPABILITY_VERIFIED,
          "Frozen non-targetable native catalog signatures, typed input/output parameters, "
@@ -169,10 +181,30 @@ void nmf_report_clear_diagnostic(nmf_report_t *r)
     reset_diagnostic(r);
 }
 
+void nmf_report_clear_data_cycles(nmf_report_t *r)
+{
+    for (size_t i = 0; i < r->data_cycle_count; i++)
+        free(r->data_cycles[i].file_ids);
+    free(r->data_cycles);
+    r->data_cycles = NULL;
+    r->data_cycle_count = 0;
+}
+
+void nmf_report_clear_control_cycles(nmf_report_t *r)
+{
+    for (size_t i = 0; i < r->control_cycle_count; i++)
+        free(r->control_cycles[i].file_ids);
+    free(r->control_cycles);
+    r->control_cycles = NULL;
+    r->control_cycle_count = 0;
+}
+
 void nmf_report_release(nmf_report_t *r)
 {
     if (r) {
         nmf_report_clear_diagnostic(r);
+        nmf_report_clear_data_cycles(r);
+        nmf_report_clear_control_cycles(r);
         *r = (nmf_report_t){0};
     }
 }
@@ -201,6 +233,10 @@ void nmf_report_take(nmf_report_t *to, nmf_report_t *from)
     nmf_report_release(to);
     *to = *from;
     reset_diagnostic(from);
+    from->data_cycles = NULL;
+    from->data_cycle_count = 0;
+    from->control_cycles = NULL;
+    from->control_cycle_count = 0;
 }
 
 nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...)

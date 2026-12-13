@@ -13,10 +13,9 @@
 typedef struct reference_document {
     nmo_document_t *doc;
     const nmo_object_repository_t *repo;
-    const nmo_object_t *parent, *consumed;
+    const nmo_object_t *parent, *consumed, *layout;
     const nmo_file_state_t *file_state;
     const nmo_included_file_t *included;
-    bool routed;
     nmo_arena_t *arena, *scratch;
     nmo_id_remap_t *file_ids, *probe;
 } reference_document_t;
@@ -110,27 +109,32 @@ static int probe_state(void *user, size_t index, bool *unchanged)
     nmo_object_t *object = nmo_object_repository_get_by_index(s->repo, index);
     nmo_object_t parent_copy;
     nmo_behavior_state_t parent_state;
-    if (object == s->parent) {
+    if (object == s->parent || object == s->layout) {
         /* Exclude the authorized lane entry and route in a temporary copy.
          * Other references in the parent are still probed. */
-        parent_copy = *s->parent;
-        parent_state = *(const nmo_behavior_state_t *)s->parent->state;
-        nmo_array_t *lane = &parent_state.sub_behavior_links;
-        const nmo_behavior_ref_t *entries = lane->data;
-        nmo_behavior_ref_t *kept = nmo_arena_alloc(s->scratch, lane->count * sizeof(*kept),
-                                                    _Alignof(nmo_behavior_ref_t));
-        if (!kept)
-            return NMO_ERR_NOMEM;
-        size_t count = 0;
-        for (size_t j = 0; j < lane->count; ++j)
-            if (nmo_behavior_ref_runtime_id(&entries[j]) != s->consumed->id)
-                kept[count++] = entries[j];
-        lane->data = kept;
-        lane->count = count;
-        if (s->routed)
+        parent_copy = *object;
+        parent_state = *(const nmo_behavior_state_t *)object->state;
+        if (object == s->parent) {
+            nmo_array_t *lane = &parent_state.sub_behavior_links;
+            const nmo_behavior_ref_t *entries = lane->data;
+            nmo_behavior_ref_t *kept = nmo_arena_alloc(s->scratch, lane->count * sizeof(*kept),
+                                                        _Alignof(nmo_behavior_ref_t));
+            if (!kept)
+                return NMO_ERR_NOMEM;
+            size_t count = 0;
+            for (size_t j = 0; j < lane->count; ++j)
+                if (nmo_behavior_ref_runtime_id(&entries[j]) != s->consumed->id)
+                    kept[count++] = entries[j];
+            lane->data = kept;
+            lane->count = count;
+        }
+        if (object == s->layout) {
             NMO_RETURN_IF_ERROR(nmf_layout_without_link(
-                &parent_state, parent_state.interface_ids_are_runtime ? s->consumed->id : s->consumed->file_id,
+                &parent_state, parent_state.interface_ids_are_runtime ? s->parent->id : s->parent->file_id,
+                parent_state.interface_ids_are_runtime ? s->consumed->id : s->consumed->file_id,
                 s->scratch, &parent_state.interface_data));
+            parent_state.interface_chunk = NULL;
+        }
         parent_copy.state = &parent_state;
         object = &parent_copy;
     }
@@ -190,12 +194,13 @@ static nmf_link_owner_view_t read_included_owners(void *user, size_t index)
 }
 
 nmo_status_t nmf_check_external_link_refs(nmo_document_t *doc, const nmo_object_t *parent,
-                                          const nmo_object_t *consumed, bool routed, nmf_report_t *report)
+                                          const nmo_object_t *consumed, const nmo_object_t *layout,
+                                          nmf_report_t *report)
 {
     uint32_t included_count = 0;
     reference_document_t s = {
         .doc = doc, .repo = nmo_document_get_repository(doc), .parent = parent, .consumed = consumed,
-        .file_state = nmo_document_get_file_state(doc), .routed = routed,
+        .file_state = nmo_document_get_file_state(doc), .layout = layout,
         .included = nmo_document_get_included_files(doc, &included_count),
     };
     const nmo_behavior_state_t *root = parent->state;
@@ -211,6 +216,7 @@ nmo_status_t nmf_check_external_link_refs(nmo_document_t *doc, const nmo_object_
     };
     const nmf_link_reference_snapshot_t snapshot = {
         .user = &s, .parent = parent->id, .consumed = consumed->id,
+        .layout_owner = layout ? layout->id : 0,
         .consumed_file_id = consumed->file_id, .consumed_slot = consumed->fidelity_load_index,
         .parent_lanes = lanes, .parent_lane_count = sizeof(lanes) / sizeof(*lanes),
         .owner = resolution(&root->owner), .target = resolution(&root->target_parameter),

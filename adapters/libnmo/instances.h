@@ -80,6 +80,8 @@ typedef struct nmf_operation_instance {
 } nmf_operation_instance_t;
 
 typedef struct nmf_instances {
+    const struct nmf_region_views *regions; /* Borrowed during managed assertion replay. */
+    const nmf_libraries_t *libraries; /* Borrowed provider for replaying lifted assertions. */
     nmf_block_instance_t *blocks;
     size_t block_count;
     nmf_operation_instance_t *operations; /* In the order of their objects. */

@@ -95,11 +95,11 @@ nmo_status_t nmf_ledger_prepare(nmo_document_t *w, const char *sha, nmf_ledger_t
         free(canonical);
         nmf_report_t one = {0};
         if (status == NMO_OK)
-            status = nmf_plan_structure(w, sha, ast, &item->plan, &one);
+            status = nmf_plan_structure(w, sha, ast, &item->plan, &one, false);
         const char *overlay = ast->root_count ? ast->roots[0]->name.text.data : NULL;
         if (status == NMO_OK && item->plan.kind == NMF_BRIDGE && overlay) {
             char actual[65];
-            if (!nmf_region_key(item->plan.root_file_id, overlay, item->plan.graph_name, actual))
+            if (!nmf_region_key(nmf_plan_script_file_id(&item->plan), overlay, item->plan.graph_name, actual))
                 status = NMO_ERR_NOMEM;
             else if (item->key[0] && strcmp(item->key, actual))
                 status = fail(r, "region key disagrees with its declaration");
@@ -159,7 +159,7 @@ static bool active_consumes(const nmf_ledger_t *c, uint32_t id, size_t *index)
 static bool root_changed(const nmf_ledger_t *c, uint32_t id)
 {
     for (size_t i = 0; i < c->count; ++i)
-        if (c->items[i].active && c->items[i].plan.root_file_id == id)
+        if (c->items[i].active && (c->items[i].plan.root_file_id == id || c->items[i].plan.layout_file_id == id))
             return true;
     return false;
 }
@@ -224,7 +224,7 @@ static int plan_save(void *user)
             total += nmf_structure_count(&s->catalog->items[i]);
     s->order_count = candidate->original + total - candidate->active;
     s->order = calloc(s->order_count, sizeof(*s->order));
-    s->changed = calloc(total + candidate->active + 1, sizeof(*s->changed));
+    s->changed = calloc(total + 2 * candidate->active + 1, sizeof(*s->changed));
     nmo_object_t **objects = calloc(s->order_count, sizeof(*objects));
     if (!s->order || !s->changed || !objects) {
         free(objects);
@@ -244,6 +244,8 @@ static int plan_save(void *user)
             nmf_region_item_t *item = &s->catalog->items[i];
             nmf_plan_t *p = &item->plan;
             s->changed[s->changed_count++] = file(repo, p->root_file_id)->id;
+            if (p->layout_file_id)
+                s->changed[s->changed_count++] = file(repo, p->layout_file_id)->id;
             if (item->structure) {
                 nmf_structure_t *net = item->structure;
                 for (size_t j = 0; j < net->count && status == NMO_OK; ++j)
@@ -270,9 +272,22 @@ static int plan_save(void *user)
     if (status == NMO_OK)
         candidate->remap = nmo_save_id_remap_plan_create_fixed(repo, objects, s->order_count, fixed);
     free(objects);
-    if (status == NMO_OK && !candidate->remap)
+    if (status != NMO_OK)
+        return status;
+    if (!candidate->remap)
         return NMO_ERR_INVALID_STATE;
-    return status;
+    const nmf_structure_t *structures[NMF_REGION_LIMIT];
+    size_t count = 0;
+    for (size_t i = 0; i < s->catalog->count; i++) {
+        const nmf_region_item_t *item = &s->catalog->items[i];
+        if (item->active && item->structure)
+            structures[count++] = item->structure;
+    }
+    const nmo_id_remap_t *ids = nmo_save_id_remap_plan_get_table(candidate->remap);
+    NMO_RETURN_IF_ERROR(nmf_document_check_data_cycle_delta(s->before, candidate->document, ids,
+                                                           structures, count, s->report));
+    return nmf_document_check_control_cycle_delta(s->before, candidate->document, ids,
+                                                  structures, count, s->report);
 }
 
 static int audit_exterior(void *user)
@@ -417,9 +432,9 @@ nmo_status_t nmf_ledger_produce(nmo_context_t *ctx, const char *origin, const ch
                            .strict = strict,
                            .compare_exterior = before != NULL,
                            .save = nmo_save_options_default()};
-    nmo_status_t status = nmo_document_load_file(ctx, origin, NULL, NULL, &state.origin);
+    nmo_status_t status = nmo_document_load_file(ctx, origin, NULL, &state.origin);
     if (status == NMO_OK)
-        status = nmo_document_load_file(ctx, before ? before : origin, NULL, NULL, &state.before);
+        status = nmo_document_load_file(ctx, before ? before : origin, NULL, &state.before);
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     opts.dry_run = dry;
     nmf_file_stage_t stage = {

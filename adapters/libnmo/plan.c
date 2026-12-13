@@ -4,6 +4,7 @@
 #include "../../src/build/literal.h"
 #include "../../src/build/lower.h"
 #include "../../src/language/selector.h"
+#include "../../src/language/objects.h"
 #include "instances.h"
 #include "structure.h"
 #include "document/nmo_document_edit.h"
@@ -12,6 +13,9 @@
 #include "object/nmo_object_enum_defs.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_behaviorlink_schemas.h"
+#include "object/builtin/nmo_parameter_schemas.h"
+#include "type/nmo_type_system.h"
+#include "type/nmo_type_query.h"
 #include "extension/nmo_behavior_registry.h"
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +49,8 @@ static bool endpoint(const nmf_ast_expr_t *e, const char *name, const char *port
 static bool connection(const nmf_ast_item_t *v, const char *from, const char *fp, const char *fl,
                        const char *to, const char *tp, const char *tl)
 {
-    return v->kind == NMF_ITEM_CONNECT && endpoint(v->as.connect.from, from, fp, fl) &&
+    return v->kind == NMF_ITEM_CONNECT && !v->as.connect.delays &&
+           endpoint(v->as.connect.from, from, fp, fl) &&
            endpoint(v->as.connect.to, to, tp, tl);
 }
 nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *overlay, const char *sha,
@@ -82,25 +87,61 @@ nmo_status_t nmf_bind_script_root(nmo_document_t *w, const nmf_ast_root_t *overl
     return NMO_OK;
 }
 
-/* Both name and ID lookup are restricted to this parent's direct children. */
-static nmo_status_t bind_path(const nmo_object_repository_t *repo, nmf_anchor_objects_t children,
+typedef struct path_ancestors {
+    nmo_object_t *items[NMF_GRAPH_DEPTH_MAX];
+    size_t count;
+} path_ancestors_t;
+
+/* Each segment is resolved against the saved lane of the selected parent. */
+static nmo_status_t bind_path(const nmo_object_repository_t *repo, nmo_object_t *parent,
                                const nmf_ast_expr_t *v, const char *sha,
-                               const nmf_ast_root_t *overlay, nmo_object_t **out, nmf_report_t *r)
+                               const nmf_ast_root_t *overlay, nmo_object_t **out, nmo_object_t **owner,
+                               path_ancestors_t *ancestors, nmf_report_t *r)
 {
     *out = NULL;
-    const nmf_ast_argument_t *arg = nmf_selector_argument(v, "path");
-    const char *name = nmf_selector_name(arg);
-    uint32_t id = nmf_selector_file_id(arg);
-    if (!name && !id)
-        return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
-                         "E_FLOW_CAPABILITY: direct-child refs require path(\"name\") or path(file_id: N);"
-                         " path segments and occurrence are not supported");
-    if (id)
+    nmf_path_selector_t path;
+    if (!nmf_selector_path(nmf_selector_argument(v, "path"), &path))
+        return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                         "E_FLOW_BINDING: malformed path selector; expected name/raw_name segments or file_id");
+    if (path.file_id)
         NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(overlay, sha, r));
-    const nmf_bound_anchor_t anchor = nmf_anchor_find_object(children, name, id);
-    if (!anchor.identity)
-        return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: unique direct-child ref required");
-    *out = nmo_object_repository_find_by_id(repo, anchor.identity);
+    const size_t depth = path.file_id ? 1 : path.count;
+    for (size_t i = 0; i < depth; i++) {
+        const nmo_behavior_state_t *state = parent && parent->class_id == NMO_CID_BEHAVIOR ? parent->state : NULL;
+        if (!state || (state->flags & CKBEHAVIOR_BUILDINGBLOCK))
+            return nmf_error(r, NMO_ERR_INVALID_STATE,
+                             "E_FLOW_BINDING: path segment %zu requires a parent graph", i + 1);
+        nmf_arena_t arena = {0};
+        nmf_anchor_objects_t children;
+        nmo_status_t status = nmf_snapshot_anchor_lane(repo, state, NMF_ANCHOR_CHILDREN, &arena, &children);
+        nmf_bound_anchor_t anchor = {0};
+        if (status == NMO_OK) {
+            if (path.file_id) {
+                anchor = nmf_anchor_find_object(children, NULL, path.file_id);
+            } else {
+                const nmf_path_segment_t *segment = &path.segments[i];
+                const char *name = nmf_selector_segment_name(&arena, segment);
+                if (name)
+                    anchor = segment->indexed ? nmf_anchor_find_occurrence(children, name, segment->occurrence)
+                                              : nmf_anchor_find_object(children, name, 0);
+                else
+                    status = NMO_ERR_NOMEM;
+            }
+        }
+        nmf_arena_release(&arena);
+        NMO_RETURN_IF_ERROR(status);
+        if (!anchor.identity)
+            return depth == 1 && !path.segments[0].indexed
+                ? nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: unique direct-child ref required")
+                : nmf_error(r, NMO_ERR_INVALID_STATE,
+                             "E_FLOW_BINDING: path segment %zu does not select one saved child", i + 1);
+        *out = nmo_object_repository_find_by_id(repo, anchor.identity);
+        if (owner)
+            *owner = parent;
+        if (ancestors)
+            ancestors->items[ancestors->count++] = parent;
+        parent = *out;
+    }
     return NMO_OK;
 }
 /* Only the virtools namespace qualifies a catalog name in this profile. */
@@ -120,30 +161,91 @@ static nmo_status_t check_namespace(nmf_ast_type_name_t type, nmf_report_t *r)
     free(qualifier.data);
     return status;
 }
+
+static bool matches_prototype(const nmf_ast_item_t *ref, const nmo_behavior_state_t *state,
+                              const nmo_behavior_proto_t *prototype)
+{
+    if (!(state->flags & CKBEHAVIOR_BUILDINGBLOCK) || !prototype ||
+        prototype->version != state->block_version)
+        return false;
+    if (ref->as.ref.prototype_guid) {
+        nmf_guid_t guid;
+        return nmf_ast_guid(ref->as.ref.prototype_guid, &guid) &&
+               nmo_guid_equals(state->block_guid, nmf_libnmo_guid(guid));
+    }
+    return eq(prototype->name, nmf_type_leaf(ref->as.ref.type));
+}
+
+static bool matches_behavior_ref(const nmf_ast_item_t *ref, const nmo_behavior_state_t *state,
+                                 const nmo_behavior_registry_t *registry)
+{
+    if (nmf_name_is(ref->as.ref.object, "graph"))
+        return !(state->flags & CKBEHAVIOR_BUILDINGBLOCK);
+    return nmf_name_is(ref->as.ref.object, "node") && matches_prototype(
+        ref, state, nmo_behavior_registry_find(registry, state->block_guid));
+}
+
+static bool graph_has_parameter(const nmo_object_repository_t *repo, const nmo_object_t *node,
+                                nmo_object_id_t parameter, bool local, unsigned depth, size_t *remaining)
+{
+    const nmo_behavior_state_t *state = node && node->class_id == NMO_CID_BEHAVIOR ? node->state : NULL;
+    if (!state || depth > NMF_GRAPH_DEPTH_MAX || !*remaining)
+        return false;
+    --*remaining;
+    if (nmo_behavior_ref_array_find(local ? &state->local_parameters : &state->out_parameters,
+                                    parameter, NULL))
+        return true;
+    for (size_t i = 0; i < state->sub_behaviors.count && *remaining; i++) {
+        nmo_object_id_t id = nmo_behavior_ref_array_get_id(&state->sub_behaviors, i);
+        if (graph_has_parameter(repo, nmo_object_repository_find_by_id(repo, id), parameter, local,
+                                depth + 1, remaining))
+            return true;
+    }
+    return false;
+}
+
 nmo_status_t nmf_validate_read_ref(nmo_document_t *w, uint32_t owner, const char *sha,
                                     const nmf_ast_root_t *declaration, const nmf_ast_item_t *v,
                                     nmf_report_t *r)
 {
+    const bool parameter = nmf_name_is(v->as.ref.object, "parameter");
+    const bool document_object = nmf_name_is(v->as.ref.object, "object");
+    if (parameter || document_object) {
+        NMO_RETURN_IF_ERROR(nmf_overlay_check_file_id(declaration, sha, r));
+        const char *kind = parameter ? "parameter" : "object";
+        const nmo_object_repository_t *repo = nmo_document_get_repository(w);
+        uint32_t id = nmf_selector_stored_id(nmf_selector_argument(v->as.ref.selector, kind));
+        nmo_object_t *o = id ? by_file(repo, id) : NULL;
+        const nmo_guid_t guid = {v->as.ref.value_type.d1, v->as.ref.value_type.d2};
+        if (!o || !o->state)
+            return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: no saved %s for file_id %u", kind, id);
+        if (document_object) {
+            const nmo_type_registry_t *types = nmo_context_get_type_registry(nmo_document_get_context(w));
+            const nmo_type_descriptor_t *type = nmo_type_registry_find_by_guid(types, guid);
+            if (type && (type->category & NMO_TYPE_CATEGORY_OBJECT_REF) && type->object_class_id &&
+                nmo_type_query_class_is_derived_from(types, o->class_id, type->object_class_id))
+                return NMO_OK;
+            return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_BINDING: saved object class mismatch");
+        }
+        bool local = o->class_id == NMO_CID_PARAMETERLOCAL;
+        bool output = o->class_id == NMO_CID_PARAMETEROUT;
+        nmo_parameter_state_t *value = local || output ? nmo_parameter_get_mutable_state(o) : NULL;
+        if (!value || !value->has_state || !nmo_guid_equals(value->type_guid, guid))
+            return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
+                             "E_FLOW_BINDING: ref parameter requires a saved Local or Output of the exact type");
+        size_t remaining = nmo_object_repository_get_count(repo);
+        if (graph_has_parameter(repo, by_file(repo, owner), o->id, local, 0, &remaining))
+            return NMO_OK;
+        return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_BINDING: parameter is outside the selected script");
+    }
     NMO_RETURN_IF_ERROR(check_namespace(v->as.ref.type, r));
     nmo_document_t *doc = w;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_t *root = by_file(repo, owner);
     nmo_object_t *o = NULL;
-    nmf_arena_t arena = {0};
-    nmf_anchor_objects_t children;
-    nmo_status_t status = nmf_snapshot_anchor_lane(repo, root ? root->state : NULL,
-                                                   NMF_ANCHOR_CHILDREN, &arena, &children);
-    if (status == NMO_OK)
-        status = bind_path(repo, children, v->as.ref.selector, sha, declaration, &o, r);
-    nmf_arena_release(&arena);
-    NMO_RETURN_IF_ERROR(status);
-    nmo_behavior_state_t *state = o->state;
-    if (nmf_name_is(v->as.ref.object, "graph") && !(state->flags & CKBEHAVIOR_BUILDINGBLOCK))
-        return NMO_OK;
-    const nmo_behavior_proto_t *p = nmo_behavior_registry_find(
-        nmo_context_get_bb_registry(nmo_document_get_context(doc)), state->block_guid);
-    if (nmf_name_is(v->as.ref.object, "node") && (state->flags & CKBEHAVIOR_BUILDINGBLOCK) && p &&
-        eq(p->name, nmf_type_leaf(v->as.ref.type)) && p->version == state->block_version)
+    NMO_RETURN_IF_ERROR(bind_path(repo, root, v->as.ref.selector, sha, declaration, &o, NULL, NULL, r));
+    if (matches_behavior_ref(v, o->state,
+                             nmo_context_get_bb_registry(nmo_document_get_context(doc))))
         return NMO_OK;
     return nmf_error(r, NMO_ERR_VALIDATION_FAILED, "E_FLOW_CAPABILITY: ref type/catalog mismatch");
 }
@@ -174,21 +276,23 @@ static nmo_status_t bind_port(const nmo_object_repository_t *repo, const nmo_obj
 }
 
 static nmo_status_t bind_edge(const nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
-                               uint32_t source, uint32_t target, nmf_bound_anchor_t *out, nmf_report_t *r)
+                               uint32_t source, uint32_t target, int16_t initial, int16_t current,
+                               nmf_bound_anchor_t *out, nmf_report_t *r)
 {
     *out = (nmf_bound_anchor_t){0};
     nmf_arena_t arena = {0};
     nmf_anchor_edges_t edges;
     nmo_status_t status = nmf_snapshot_anchor_edges(repo, root, &arena, &edges);
     nmf_anchor_match_t match = status == NMO_OK
-        ? nmf_anchor_find_edge(edges, source, target, 0, 0, out) : NMF_ANCHOR_MISSING;
+        ? nmf_anchor_find_edge(edges, source, target, initial, current, out) : NMF_ANCHOR_MISSING;
     nmf_arena_release(&arena);
     NMO_RETURN_IF_ERROR(status);
     if (match == NMF_ANCHOR_AMBIGUOUS)
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: ambiguous edge");
     if (match == NMF_ANCHOR_MISSING)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
-                          "E_FLOW_PRECONDITION: exact zero-delay edge is missing");
+                         "E_FLOW_PRECONDITION: no edge matches the endpoints and delays "
+                         "(delay: %d, current_delay: %d)", initial, current);
     return NMO_OK;
 }
 static nmo_status_t check_type_names(nmf_ast_items_t items, nmf_report_t *r)
@@ -209,17 +313,73 @@ static bool ref_of(const nmf_ast_item_t *v, const char *object)
 {
     return v->kind == NMF_ITEM_REF && nmf_name_is(v->as.ref.object, object);
 }
+static bool behavior_ref(const nmf_ast_item_t *v)
+{
+    if (ref_of(v, "node"))
+        return v->as.ref.type.count || v->as.ref.prototype_guid;
+    return ref_of(v, "graph") && !v->as.ref.type.count && !v->as.ref.prototype_guid;
+}
+static bool read_only_overlay(nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; i++)
+        if (!ref_of(items.data[i], "node") && !ref_of(items.data[i], "graph"))
+            return false;
+    return true;
+}
 static bool port_of(const nmf_ast_item_t *v, nmf_port_kind_t lane)
 {
     return v->kind == NMF_ITEM_PORT && v->as.port.lane == lane;
 }
-/* delay: 0 */
-static bool zero(const nmf_ast_argument_t *argument, const char *key)
+bool nmf_legacy_bridge_body(const nmf_ast_item_t *graph, nmf_bridge_labels_t *labels)
 {
-    uint64_t value;
-    return argument->key && argument->key->kind == NMF_EXPR_PATH &&
-           nmf_name_is(argument->key->as.path.name, key) &&
-           nmf_literal_unsigned(argument->value, &value) && !value;
+    if (graph->kind != NMF_ITEM_GRAPH || graph->annotations)
+        return false;
+    nmf_ast_items_t gi = graph->as.graph.items;
+    if (gi.count != 5 || !port_of(gi.data[0], NMF_PORT_IN) || !port_of(gi.data[1], NMF_PORT_OUT) ||
+        gi.data[2]->kind != NMF_ITEM_NODE || !gi.data[2]->as.node.exact ||
+        gi.data[2]->as.node.priority.present || gi.data[2]->annotations ||
+        !(gi.data[2]->as.node.prototype_guid ? nmo_guid_equals(nmf_libnmo_guid(gi.data[2]->as.node.guid), nop)
+                                           : eq(nmf_type_leaf(gi.data[2]->as.node.type), "Nop")))
+        return false;
+    nmf_ast_items_t ni = gi.data[2]->as.node.body;
+    if (ni.count != 2 || !port_of(ni.data[0], NMF_PORT_IN) || !port_of(ni.data[1], NMF_PORT_OUT))
+        return false;
+    const char *gin = gi.data[0]->as.port.name.text.data, *gout = gi.data[1]->as.port.name.text.data,
+               *nn = gi.data[2]->as.node.name.text.data;
+    const char *nin = ni.data[0]->as.port.name.text.data, *nout = ni.data[1]->as.port.name.text.data;
+    if (!gin || !gout || !nn || !nin || !nout || eq(gin, gout) || eq(gin, nn) || eq(gout, nn) ||
+        eq(nin, nout) || !connection(gi.data[3], gin, NULL, NULL, nn, "in", NULL) ||
+        !connection(gi.data[4], nn, "out", NULL, gout, NULL, NULL))
+        return false;
+    if (labels)
+        *labels = (nmf_bridge_labels_t){.graph_name = graph->as.graph.name.text.data, .node_name = nn,
+                                       .graph_in = gin, .graph_out = gout, .node_in = nin, .node_out = nout};
+    return true;
+}
+
+/* Both saved fields identify the edge, including parallel links. */
+bool nmf_region_edge_delays(const nmf_ast_arguments_t *edge, int16_t *initial, int16_t *current)
+{
+    if (!edge || edge->count != 4 || edge->items[0].key || edge->items[1].key)
+        return false;
+    bool has_initial = false, has_current = false;
+    for (size_t i = 2; i < 4; i++) {
+        const nmf_ast_argument_t *arg = &edge->items[i];
+        const char *name = arg->key && arg->key->kind == NMF_EXPR_PATH
+                               ? arg->key->as.path.name.text.data : NULL;
+        int64_t delay;
+        if (!nmf_static_int(arg->value, &delay) || delay < INT16_MIN || delay > INT16_MAX)
+            return false;
+        if (!has_initial && eq(name, "delay")) {
+            *initial = (int16_t)delay;
+            has_initial = true;
+        } else if (!has_current && eq(name, "current_delay")) {
+            *current = (int16_t)delay;
+            has_current = true;
+        } else
+            return false;
+    }
+    return has_initial && has_current;
 }
 /* Whether a source is anchored: exact objects, documents or scripts, after the libraries it
  * imports by name for the instances it writes as nodes. */
@@ -235,16 +395,20 @@ static bool anchored(const nmf_ast_t *ast)
 }
 static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const nmf_ast_t *ast,
                                const nmf_instances_t *instances, nmf_plan_t *plan,
-                               nmf_report_t *r, bool analyze)
+                               nmf_report_t *r, bool analyze, bool structural)
 {
+    if (nmf_doc_authored(ast))
+        return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                         "E_FLOW_PRECONDITION: An anchored document needs a 64-digit base_sha256. "
+                         "Use compile --new for object creation and symbolic script owners");
     if (anchored(ast)) {
         NMO_RETURN_IF_ERROR(nmf_complete_plan(workspace, sha, ast, instances, plan, r));
         return analyze ? nmf_schedule_analyze(workspace, plan, r)
                        : nmf_region_fingerprint(workspace, plan);
     }
     const nmf_ast_root_t *overlay = ast->roots[0];
-    if (ast->root_count == 1 && overlay->kind == NMF_ROOT_OBJECT_OVERLAY) {
-        NMO_RETURN_IF_ERROR(nmf_scene_overlay_plan(workspace, sha, overlay, plan, r));
+    if (overlay->kind == NMF_ROOT_OBJECT_OVERLAY) {
+        NMO_RETURN_IF_ERROR(nmf_scene_overlay_plan(workspace, sha, ast, plan, r));
         return analyze ? nmf_schedule_analyze(workspace, plan, r) : NMO_OK;
     }
     nmf_ast_items_t items = {0};
@@ -257,51 +421,62 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
         nmf_root_attribute(overlay, "file_id"))
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_PRECONDITION: overlay base digest/root attributes mismatch");
-    nmf_bridge_anchors_t anchors = {0};
-    NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &anchors.root, r));
+    nmf_bound_anchor_t script = {0};
+    NMO_RETURN_IF_ERROR(nmf_bind_script_root(workspace, overlay, sha, &script, r));
     nmo_document_t *doc = workspace;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_object_t *root = nmo_object_repository_find_by_id(repo, anchors.root.identity);
+    nmo_object_t *root = nmo_object_repository_find_by_id(repo, script.identity);
+    if (read_only_overlay(items)) {
+        for (size_t i = 0; i < items.count; i++) {
+            const nmf_ast_item_t *ref = items.data[i];
+            for (size_t j = 0; j < i; j++)
+                if (nmf_text_equal(ref->as.ref.name.text, items.data[j]->as.ref.name.text))
+                    return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                                     "E_FLOW_BINDING: duplicate declaration name in overlay");
+            NMO_RETURN_IF_ERROR(nmf_validate_read_ref(doc, script.file_id, sha, overlay, ref, r));
+        }
+        plan->kind = NMF_KEEP;
+        if (r) {
+            r->roots = 1;
+            r->objects = nmo_object_repository_get_count(repo);
+        }
+        return analyze ? nmf_schedule_analyze(workspace, plan, r)
+                       : nmf_region_fingerprint(workspace, plan);
+    }
     NMO_RETURN_IF_ERROR(nmf_prepare_interfaces(repo));
-    nmo_behavior_state_t *rs = root->state;
     /* Two bound endpoints, the edge between them, its removal, the graph that
      * takes its place and the two connections through that graph. */
     if (items.count != 7)
         goto shape;
     const nmf_ast_item_t *sr = items.data[0], *tr = items.data[1], *lr = items.data[2],
                           *del = items.data[3], *graph = items.data[4];
-    if (!ref_of(sr, "node") || !sr->as.ref.type.count || !ref_of(tr, "graph") ||
-        tr->as.ref.type.count || !ref_of(lr, "link") || lr->as.ref.type.count ||
-        del->kind != NMF_ITEM_DELETE || graph->kind != NMF_ITEM_GRAPH)
+    if (!behavior_ref(sr) || !behavior_ref(tr) ||
+        (!structural && (!ref_of(sr, "node") || !ref_of(tr, "graph"))) ||
+        !ref_of(lr, "link") || lr->as.ref.type.count ||
+        del->kind != NMF_ITEM_DELETE)
+        goto shape;
+    nmf_bridge_labels_t labels;
+    if (!nmf_legacy_bridge_body(graph, &labels))
         goto shape;
     const char *sn = sr->as.ref.name.text.data, *tn = tr->as.ref.name.text.data,
-               *ln = lr->as.ref.name.text.data, *gn = graph->as.graph.name.text.data;
+               *ln = lr->as.ref.name.text.data, *gn = labels.graph_name;
     if (!nmf_name_is(del->as.remove, ln) || !sn || !tn || !ln || !gn || eq(sn, tn) || eq(sn, ln) ||
         eq(sn, gn) || eq(tn, ln) || eq(tn, gn) || eq(ln, gn))
         goto shape;
-    nmf_ast_items_t gi = graph->as.graph.items;
-    if (gi.count != 5 || !port_of(gi.data[0], NMF_PORT_IN) || !port_of(gi.data[1], NMF_PORT_OUT) ||
-        gi.data[2]->kind != NMF_ITEM_NODE || !gi.data[2]->as.node.exact ||
-        !eq(nmf_type_leaf(gi.data[2]->as.node.type), "Nop"))
-        goto shape;
-    nmf_ast_items_t ni = gi.data[2]->as.node.body;
-    if (ni.count != 2 || !port_of(ni.data[0], NMF_PORT_IN) || !port_of(ni.data[1], NMF_PORT_OUT))
-        goto shape;
-    const char *gin = gi.data[0]->as.port.name.text.data, *gout = gi.data[1]->as.port.name.text.data,
-               *nn = gi.data[2]->as.node.name.text.data;
-    const char *nin = ni.data[0]->as.port.name.text.data, *nout = ni.data[1]->as.port.name.text.data;
-    if (!gin || !gout || !nn || !nin || !nout || eq(gin, gout) || eq(gin, nn) || eq(gout, nn) ||
-        eq(nin, nout) || !connection(gi.data[3], gin, NULL, NULL, nn, "in", NULL) ||
-        !connection(gi.data[4], nn, "out", NULL, gout, NULL, NULL))
-        goto shape;
     const nmf_ast_arguments_t *edge = nmf_literal_called(lr->as.ref.selector, "edge", 4);
-    if (!edge || edge->items[0].key || edge->items[1].key)
+    int16_t initial, current;
+    if (!nmf_region_edge_delays(edge, &initial, &current)) {
+        if (structural)
+            return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                             "E_FLOW_BINDING: edge requires delay and current_delay as signed 16-bit integers");
+        goto shape;
+    }
+    if (!structural && (initial || current))
         goto shape;
     const nmf_ast_expr_t *se = edge->items[0].value, *te = edge->items[1].value;
     const nmf_ast_item_t *enter = items.data[5], *leave = items.data[6];
     if (se->kind != NMF_EXPR_PATH || !nmf_name_is(se->as.path.name, sn) ||
         te->kind != NMF_EXPR_PATH || !nmf_name_is(te->as.path.name, tn) ||
-        !zero(&edge->items[2], "delay") || !zero(&edge->items[3], "current_delay") ||
         enter->kind != NMF_ITEM_CONNECT || !nmf_ast_expr_equal(enter->as.connect.from, se) ||
         !endpoint(enter->as.connect.to, gn, "in", NULL) || leave->kind != NMF_ITEM_CONNECT ||
         !endpoint(leave->as.connect.from, gn, "out", NULL) ||
@@ -309,13 +484,18 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
         goto shape;
     nmf_arena_t anchor_arena = {0};
     nmf_anchor_objects_t children;
+    nmo_object_t *source = NULL, *target = NULL, *from_graph = NULL, *to_graph = NULL;
+    path_ancestors_t ancestors = {0};
+    NMO_RETURN_IF_ERROR(bind_path(repo, root, sr->as.ref.selector, sha, overlay, &source, &from_graph, &ancestors, r));
+    NMO_RETURN_IF_ERROR(bind_path(repo, root, tr->as.ref.selector, sha, overlay, &target, &to_graph, NULL, r));
+    if (from_graph != to_graph || !from_graph || !from_graph->file_id)
+        return nmf_error(r, NMO_ERR_INVALID_STATE,
+                         "E_FLOW_BINDING: region endpoints must belong to the same saved parent graph");
+    root = from_graph;
+    nmo_behavior_state_t *rs = root->state;
+    nmf_bridge_anchors_t anchors = {.root = {root->id, root->file_id}};
     nmo_status_t status = nmf_snapshot_anchor_lane(repo, rs, NMF_ANCHOR_CHILDREN, &anchor_arena,
                                                    &children);
-    nmo_object_t *source = NULL, *target = NULL;
-    if (status == NMO_OK)
-        status = bind_path(repo, children, sr->as.ref.selector, sha, overlay, &source, r);
-    if (status == NMO_OK)
-        status = bind_path(repo, children, tr->as.ref.selector, sha, overlay, &target, r);
     bool graph_exists = status == NMO_OK && nmf_anchor_has_name(children, gn);
     nmf_arena_release(&anchor_arena);
     NMO_RETURN_IF_ERROR(status);
@@ -324,10 +504,8 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     nmo_behavior_state_t *ss = source->state, *ts = target->state;
     const nmo_behavior_registry_t *registry =
         nmo_context_get_bb_registry(nmo_document_get_context(doc));
-    const nmo_behavior_proto_t *sp = nmo_behavior_registry_find(registry, ss->block_guid),
-                               *np = nmo_behavior_registry_find(registry, nop);
-    if (!sp || !eq(sp->name, nmf_type_leaf(sr->as.ref.type)) || ss->block_version != sp->version ||
-        !(ss->flags & CKBEHAVIOR_BUILDINGBLOCK) || (ts->flags & CKBEHAVIOR_BUILDINGBLOCK) || !np ||
+    const nmo_behavior_proto_t *np = nmo_behavior_registry_find(registry, nop);
+    if (!matches_behavior_ref(sr, ss, registry) || !matches_behavior_ref(tr, ts, registry) || !np ||
         np->version != 65536 || np->compatible_class_id != 19 || np->behavior_flags != 384 ||
         np->input_count != 1 || np->output_count != 1 || np->input_param_count ||
         np->output_param_count || np->local_param_count || np->setting_count)
@@ -341,7 +519,7 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     if (graph_exists)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: graph name already exists; Phase 1C replay is unavailable");
-    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, anchors.source.identity, anchors.target.identity,
+    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, anchors.source.identity, anchors.target.identity, initial, current,
                                   &anchors.consumed, r));
     if (root->fidelity_canonical || root->fidelity_unserializable || rs->use_legacy_identifiers ||
         (rs->interface_chunk && !rs->interface_data))
@@ -354,16 +532,26 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     nmo_object_t *old = nmo_object_repository_find_by_id(repo, anchors.consumed.identity);
     nmo_object_t *from = nmo_object_repository_find_by_id(repo, anchors.source.identity);
     nmo_object_t *to = nmo_object_repository_find_by_id(repo, anchors.target.identity);
-    bool routed = false;
-    NMO_RETURN_IF_ERROR(nmf_layout_preflight(doc, root, old, from, to, &routed, r));
-    NMO_RETURN_IF_ERROR(nmf_check_external_link_refs(doc, root, old, routed, r));
-    const nmf_bridge_labels_t labels = {.graph_name = gn, .node_name = nn, .graph_in = gin,
-                                        .graph_out = gout, .node_in = nin, .node_out = nout};
-    NMO_RETURN_IF_ERROR(nmf_core_status(NULL, nmf_region_plan_bridge(&anchors, &labels, routed, plan), NULL));
+    const nmo_object_t *layout = NULL;
+    for (size_t i = ancestors.count; i && !layout; i--) {
+        const nmo_object_t *holder = ancestors.items[i - 1];
+        bool routed;
+        NMO_RETURN_IF_ERROR(nmf_layout_preflight(doc, holder, root, old, from, to, &routed, r));
+        if (routed)
+            layout = holder;
+    }
+    NMO_RETURN_IF_ERROR(nmf_check_external_link_refs(doc, root, old, layout, r));
+    NMO_RETURN_IF_ERROR(nmf_core_status(NULL, nmf_region_plan_bridge(&anchors, &labels, layout != NULL, plan), NULL));
+    plan->anchor_initial_delay = initial;
+    plan->anchor_current_delay = current;
+    if (script.file_id != root->file_id)
+        plan->script_file_id = script.file_id;
+    if (layout && layout != root)
+        plan->layout_file_id = layout->file_id;
     if (r) {
         r->roots = 1;
         r->objects = nmo_object_repository_get_count(repo);
-        r->changed_objects = 1;
+        r->changed_objects = 1 + (plan->layout_file_id != 0);
         r->created_objects = 10;
         r->deleted_objects = 1;
         r->schedule_warnings = 1;
@@ -408,12 +596,12 @@ nmo_status_t nmf_plan_build(nmo_document_t *w, const char *sha, const nmf_ast_t 
     if (nmf_ast_has_imports(ast) && !anchored(ast))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,
                           "E_FLOW_CAPABILITY: imports require managed file compilation");
-    return plan_build(w, sha, ast, instances, p, r, true);
+    return plan_build(w, sha, ast, instances, p, r, true, false);
 }
 nmo_status_t nmf_plan_structure(nmo_document_t *w, const char *sha, const nmf_ast_t *ast,
-                                 nmf_plan_t *p, nmf_report_t *r)
+                                 nmf_plan_t *p, nmf_report_t *r, bool structural)
 {
-    return plan_build(w, sha, ast, NULL, p, r, false);
+    return plan_build(w, sha, ast, NULL, p, r, false, structural);
 }
 
 typedef struct bridge_transaction {
@@ -461,15 +649,25 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
     nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
     if (p->kind == NMF_KEEP)
         return NMO_OK;
-    if (p->kind == NMF_SCENE_STARTUP)
-        return nmf_scene_overlay_apply(repo, tx, &p->scene_startup, r);
+    if (p->kind == NMF_OBJECT_FIELD)
+        return nmf_scene_overlay_apply(repo, tx, p, r);
     if (p->kind == NMF_VALUE) {
-        nmo_object_t *o = by_file(repo, p->value_file_id);
-        if (!o)
-            return NMO_ERR_NOT_FOUND;
-        p->changed[0] = o->id;
-        p->changed_count = 1;
-        return nmo_script_edit_set_parameter_bytes(tx, o->id, p->value, 4);
+        p->value_ids = calloc(p->value_count, sizeof(*p->value_ids));
+        if (!p->value_ids)
+            return NMO_ERR_NOMEM;
+        for (size_t i = 0; i < p->value_count; ++i) {
+            const nmf_value_edit_t *edit = &p->values[i];
+            nmo_object_t *o = by_file(repo, edit->file_id);
+            if (!o)
+                return NMO_ERR_NOT_FOUND;
+            NMO_RETURN_IF_ERROR(nmo_script_edit_set_parameter_bytes(tx, o->id, edit->after, sizeof(edit->after)));
+            p->value_ids[i] = o->id;
+        }
+        /* The serializer requires increasing runtime IDs. Loaded IDs
+         * need not follow the file ID order used by the fingerprint. */
+        qsort(p->value_ids, p->value_count, sizeof(*p->value_ids), nmf_plan_compare_ids);
+        p->changed_count = p->value_count;
+        return NMO_OK;
     }
     nmo_object_t *root = by_file(repo, p->root_file_id), *old = by_file(repo, p->link_file_id);
     nmo_object_t *from = by_file(repo, p->source_file_id), *to = by_file(repo, p->target_file_id);
@@ -491,5 +689,16 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                           "E_FLOW_DELTA: bridge must create exactly ten objects");
     NMO_RETURN_IF_ERROR(nmf_core_status(NULL, status, NULL));
+    if (p->layout_file_id) {
+        const nmo_object_t *layout = by_file(repo, p->layout_file_id);
+        if (!layout)
+            return NMO_ERR_NOT_FOUND;
+        size_t i = p->changed_count++;
+        while (i && p->changed[i - 1] > layout->id) {
+            p->changed[i] = p->changed[i - 1];
+            i--;
+        }
+        p->changed[i] = layout->id;
+    }
     return nmf_layout_apply(e, p, r);
 }

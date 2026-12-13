@@ -8,6 +8,7 @@
 #include "../../src/build/lower.h"
 #include "../../src/build/ports.h"
 #include "storage.h"
+#include "layout_view.h"
 #include "../../src/regions/ledger.h"
 #include "structure.h"
 #include "document/nmo_document_load.h"
@@ -30,7 +31,7 @@ static nmo_status_t fail(nmf_report_t *r, const char *s)
 typedef struct request {
     char *source;
     char key[65];
-    bool remove;
+    bool remove, dag_layout;
 } request_t;
 typedef struct generator_scope {
     uint32_t owner;
@@ -39,7 +40,7 @@ typedef struct generator_scope {
 typedef struct requests {
     request_t items[NMF_REGION_LIMIT];
     size_t count;
-    bool complete, structural, native, storage;
+    bool complete, structural, native, storage, replay;
     unsigned rtl_protocol;
     generator_scope_t scopes[128];
     size_t scope_count;
@@ -83,8 +84,10 @@ static nmo_status_t patch_requests(const nmf_file_patch_t *patch, requests_t *q,
         if (decl && !source)
             return NMO_ERR_NOMEM;
         NMO_RETURN_IF_ERROR(add_request(q, key, source, !decl, r));
+        q->items[q->count - 1].dag_layout = yyjson_obj_get(op, "layout") != NULL;
     }
     q->structural = patch->protocol >= 3;
+    q->replay = true;
     return NMO_OK;
 }
 static yyjson_mut_doc *request_operations(const requests_t *q)
@@ -101,6 +104,7 @@ static yyjson_mut_doc *request_operations(const requests_t *q)
         ok = o && yyjson_mut_obj_add_strcpy(d, o, "region_key", v->key) &&
              yyjson_mut_obj_add_str(d, o, "action", v->remove ? "delete" : "upsert") &&
              (v->remove || yyjson_mut_obj_add_strcpy(d, o, "source", v->source)) &&
+             (!v->dag_layout || yyjson_mut_obj_add_str(d, o, "layout", NMF_REGION_LAYOUT_DAG)) &&
              yyjson_mut_arr_append(ops, o);
     }
     if (ok)
@@ -137,11 +141,18 @@ static const char *declared(const nmf_ast_item_t *v)
 {
     return v->kind == NMF_ITEM_REF     ? v->as.ref.name.text.data
            : v->kind == NMF_ITEM_GRAPH ? v->as.graph.name.text.data
+           : v->kind == NMF_ITEM_NODE  ? v->as.node.name.text.data
                                         : NULL;
 }
 static bool ref_of(const nmf_ast_item_t *v, const char *object)
 {
     return v->kind == NMF_ITEM_REF && nmf_name_is(v->as.ref.object, object);
+}
+static bool legacy_anchor(const nmf_ast_item_t *ref)
+{
+    int16_t initial, current;
+    return ref_of(ref, "link") && nmf_region_edge_delays(
+        nmf_literal_called(ref->as.ref.selector, "edge", 4), &initial, &current) && !initial && !current;
 }
 /* Whether an endpoint is a port of `lane` on the declaration `name`. */
 static bool boundary(const nmf_ast_expr_t *e, const char *name, const char *lane)
@@ -252,13 +263,13 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
                 used[i] = true;
                 continue;
             }
-            if (v->kind != NMF_ITEM_GRAPH)
+            if (v->kind != NMF_ITEM_GRAPH && v->kind != NMF_ITEM_NODE)
                 continue;
-            /* Anything but one relay between two pulses is structure. */
-            nmf_ast_items_t body = v->as.graph.items;
-            if (body.count != 5 || body.data[2]->kind != NMF_ITEM_NODE)
+            if (v->kind == NMF_ITEM_NODE)
+                q->native = true;
+            if (!nmf_legacy_bridge_body(v, NULL))
                 q->structural = true;
-            const char *name = v->as.graph.name.text.data;
+            const char *name = declared(v);
             size_t incoming = SIZE_MAX, outgoing = SIZE_MAX;
             for (size_t j = 0; j < count; ++j) {
                 const nmf_ast_item_t *edge = items[j];
@@ -290,12 +301,12 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
             size_t src = SIZE_MAX, dst = SIZE_MAX, anchor = SIZE_MAX, del = SIZE_MAX;
             for (size_t j = 0; j < count; ++j) {
                 const nmf_ast_item_t *ref = items[j];
-                if (ref->kind != NMF_ITEM_REF)
-                    continue;
-                if (ref_of(ref, "node") && eq(ref->as.ref.name.text.data, endpoint_name(from)))
-                    src = j;
-                if (ref_of(ref, "graph") && eq(ref->as.ref.name.text.data, endpoint_name(to)))
-                    dst = j;
+                if (ref_of(ref, "node") || ref_of(ref, "graph")) {
+                    if (eq(ref->as.ref.name.text.data, endpoint_name(from)))
+                        src = j;
+                    if (eq(ref->as.ref.name.text.data, endpoint_name(to)))
+                        dst = j;
+                }
                 if (!ref_of(ref, "link"))
                     continue;
                 const nmf_ast_arguments_t *arguments;
@@ -322,6 +333,8 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
                 status = fail(r, "unbound region endpoint or consumed anchor");
                 break;
             }
+            q->structural |= !ref_of(items[src], "node") || !ref_of(items[dst], "graph") ||
+                             !legacy_anchor(items[anchor]);
             size_t exclusive[] = {i, anchor, del, incoming, outgoing};
             for (size_t j = 0; j < 5; ++j)
                 if (used[exclusive[j]])
@@ -343,7 +356,8 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
         }
         for (size_t i = 0; i < count && status == NMO_OK; ++i)
             if (!used[i]) {
-                if (ref_of(items[i], "graph") || ref_of(items[i], "node"))
+                if (ref_of(items[i], "graph") || ref_of(items[i], "node") ||
+                    ref_of(items[i], "parameter") || ref_of(items[i], "object"))
                     status = nmf_validate_read_ref(w, owner, origin_sha, root, items[i], r);
                 else
                     status = fail(r, "unclaimed statement or unsupported cross-region dependency");
@@ -391,6 +405,8 @@ static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation
         ok = v && old && roles && yyjson_mut_arr_append(regions, v) &&
              yyjson_mut_obj_add_strcpy(d, v, "key", item->key) &&
              yyjson_mut_obj_add_uint(d, v, "owner_file_id", p->root_file_id) &&
+             (!p->script_file_id || yyjson_mut_obj_add_uint(d, v, "script_file_id", p->script_file_id)) &&
+             (!p->layout_file_id || yyjson_mut_obj_add_uint(d, v, "layout_file_id", p->layout_file_id)) &&
              yyjson_mut_obj_add_strcpy(d, v, "name", p->graph_name) &&
              yyjson_mut_obj_add_str(d, v, "state", item->active ? "active" : "deleted") &&
              yyjson_mut_obj_add_str(
@@ -399,14 +415,15 @@ static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation
                      ? "legacy-v1"
                      : (c->protocol >= 3 && !item->seed_source ? "structure-v3" : "append-v2")) &&
              yyjson_mut_obj_add_strcpy(d, v, "region_source", item->source) &&
+             (!item->dag_layout || yyjson_mut_obj_add_str(d, v, "layout", NMF_REGION_LAYOUT_DAG)) &&
              yyjson_mut_obj_add_strcpy(d, v, "before_sha256", p->region.before_sha256) &&
              yyjson_mut_obj_add_strcpy(d, v, "after_sha256", p->region.after_sha256) &&
              yyjson_mut_obj_add_val(d, v, "consumed", old) &&
              yyjson_mut_obj_add_uint(d, old, "file_id", p->link_file_id) &&
              yyjson_mut_obj_add_uint(d, old, "source_io_file_id", p->source_file_id) &&
              yyjson_mut_obj_add_uint(d, old, "target_io_file_id", p->target_file_id) &&
-             yyjson_mut_obj_add_uint(d, old, "initial_delay", 0) &&
-             yyjson_mut_obj_add_uint(d, old, "current_delay", 0) &&
+             yyjson_mut_obj_add_sint(d, old, "initial_delay", p->anchor_initial_delay) &&
+             yyjson_mut_obj_add_sint(d, old, "current_delay", p->anchor_current_delay) &&
              yyjson_mut_obj_add_val(d, v, "roles", roles);
         if (c->protocol >= 3 && ok) {
             yyjson_mut_val *seed = yyjson_mut_arr(d);
@@ -445,7 +462,7 @@ static yyjson_mut_doc *catalog_map(const nmf_ledger_t *c, const char *generation
 }
 static nmo_status_t open_origin(nmo_context_t *ctx, const char *path, nmo_document_t **doc)
 {
-    return nmo_document_load_file(ctx, path, NULL, NULL, doc);
+    return nmo_document_load_file(ctx, path, NULL, doc);
 }
 static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, nmf_ledger_t *c,
                                  nmf_report_t *r)
@@ -465,7 +482,7 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, 
     } else if (nmf_region_protocol(type) >= 2) {
         c->protocol = nmf_region_protocol(type);
         yyjson_val *regions = yyjson_obj_get(map, "regions");
-        size_t count = yyjson_arr_size(regions);
+        size_t count = yyjson_arr_size(regions), remaining_roles = NMF_STRUCT_TOTAL_LIMIT;
         if (!yyjson_is_arr(regions) || count > NMF_REGION_LIMIT)
             return fail(r, "invalid region ledger");
         for (size_t i = 0; i < count; ++i) {
@@ -486,6 +503,10 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, 
             memcpy(item->key, key, 65);
             item->active = eq(state, "active");
             item->legacy = eq(allocation, "legacy-v1");
+            yyjson_val *layout = yyjson_obj_get(v, "layout");
+            if (layout && (c->protocol < 3 || !eq(yyjson_get_str(layout), NMF_REGION_LAYOUT_DAG)))
+                return fail(r, "unknown layout in ownership record");
+            item->dag_layout = layout != NULL;
             if (c->protocol >= 3) {
                 yyjson_val *seed = yyjson_obj_get(v, "seed_source"),
                            *ids = yyjson_obj_get(v, "seed_file_ids");
@@ -505,8 +526,11 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, 
                         return fail(r, "invalid seed file ID");
                     item->ids[j] = (uint32_t)yyjson_get_uint(id);
                 }
-                NMO_RETURN_IF_ERROR(nmf_structure_roles_read(yyjson_obj_get(v, "roles"), item,
-                                                            c->protocol, r));
+                yyjson_val *roles = yyjson_obj_get(v, "roles");
+                if (yyjson_arr_size(roles) > remaining_roles)
+                    return fail(r, "total cumulative role limit exceeded");
+                remaining_roles -= yyjson_arr_size(roles);
+                NMO_RETURN_IF_ERROR(nmf_structure_roles_read(roles, item, c->protocol, r));
                 continue;
             }
             yyjson_val *roles = yyjson_obj_get(v, "roles");
@@ -555,6 +579,11 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     r->native_any = c->protocol == NMF_NATIVE_ANY_LEDGER;
     r->native_order = c->protocol == NMF_NATIVE_ORDER_LEDGER;
     r->native_timer_slots = c->protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER;
+    r->native_arrays = c->protocol == NMF_NATIVE_ARRAY_LEDGER;
+    r->native_calls = c->protocol == NMF_NATIVE_CALL_LEDGER;
+    r->native_entities = c->protocol == NMF_NATIVE_ENTITY_LEDGER;
+    r->native_wall = c->protocol == NMF_NATIVE_WALL_LEDGER;
+    r->native_delta = c->protocol == NMF_NATIVE_DELTA_LEDGER;
     r->reserved_roles = r->live_roles = 0;
     r->tracked_regions = c->count;
     r->active_regions = 0;
@@ -577,8 +606,82 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     if (c->count)
         r->region = c->items[0].plan.region;
 }
+static bool lifted_statement(const nmf_ast_stmt_t *stmt, void *user)
+{
+    (void)user;
+    return stmt->kind == NMF_STMT_FOR || stmt->kind == NMF_STMT_CASE ||
+           stmt->kind == NMF_STMT_IF_LET || stmt->kind == NMF_STMT_CALL ||
+           stmt->kind == NMF_STMT_RETURN;
+}
+
+static bool lifted_protocol(const nmf_ast_item_t *v, void *user)
+{
+    (void)user;
+    if (v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_PULSE)
+        return true;
+    if (v->kind != NMF_ITEM_HANDLER)
+        return false;
+    const nmf_ast_expr_t *trigger = v->as.handler.event;
+    return trigger && trigger->kind == NMF_EXPR_PATH && !trigger->as.path.base &&
+           (nmf_text_is(trigger->as.path.name.text, "message") ||
+            nmf_text_is(trigger->as.path.name.text, "rise") ||
+            nmf_text_is(trigger->as.path.name.text, "fall") ||
+            nmf_text_is(trigger->as.path.name.text, "change"));
+}
+
+void nmf_region_views_dispose(nmf_region_views_t *views)
+{
+    for (size_t i = 0; i < views->count; ++i)
+        nmf_ast_destroy(views->entries[i].source);
+    *views = (nmf_region_views_t){0};
+}
+
+/* A region source is evidence only after replay against the immutable
+ * origin. Pair it with the identities of both the owner and its child. */
+static nmo_status_t region_views(const nmf_ledger_t *catalog, const char *sha,
+                                 nmf_region_views_t *views)
+{
+    const nmf_ast_search_t search = {.item = lifted_protocol, .statement = lifted_statement};
+    memcpy(views->sha, sha, sizeof(views->sha));
+    for (size_t i = 0; i < catalog->count; ++i) {
+        const nmf_region_item_t *v = &catalog->items[i];
+        const nmf_structure_t *s = v->structure;
+        if (!v->active || !s || !v->source || !v->plan.graph_name || s->root < 0 ||
+            (size_t)s->root >= s->count || !s->roles[s->root].file_id)
+            continue;
+        nmf_ast_t *source = NULL;
+        nmf_status_t parsed = nmf_ast_parse(v->source, strlen(v->source), &source, NULL);
+        if (parsed == NMF_OUT_OF_MEMORY)
+            return NMO_ERR_NOMEM;
+        if (parsed != NMF_OK)
+            continue;
+        nmf_ast_item_t *graph = NULL;
+        if (source->root_count == 1 && source->roots[0]->kind == NMF_ROOT_OVERLAY) {
+            const nmf_ast_items_t items = source->roots[0]->as.overlay.items;
+            for (size_t j = 0; j < items.count; ++j) {
+                nmf_ast_item_t *item = items.data[j];
+                if (item->kind == NMF_ITEM_GRAPH &&
+                    nmf_text_is(item->as.graph.name.text, v->plan.graph_name) &&
+                    nmf_ast_search_items(&search, item->as.graph.items))
+                    graph = item;
+            }
+        }
+        if (!graph) {
+            nmf_ast_destroy(source);
+            continue;
+        }
+        const size_t at = views->count++;
+        views->entries[at].owner = v->plan.root_file_id;
+        views->entries[at].graph = s->roles[s->root].file_id;
+        views->entries[at].body = graph;
+        views->entries[at].source = source;
+    }
+    return NMO_OK;
+}
+
 nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_file_group_t *g,
-                                 const nmf_libraries_t *libraries, nmf_report_t *r)
+                                 const nmf_libraries_t *libraries, nmf_report_t *r,
+                                 nmf_region_views_t *views)
 {
     nmf_ledger_t c = {.libraries = libraries};
     nmo_status_t status = read_catalog(ctx, g, &c, r);
@@ -587,7 +690,7 @@ nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_file_group_t *g,
         status = nmf_ledger_produce(ctx, g->paths[2], NULL, &c, NULL, true, false, r, &expected);
     nmo_document_t *doc = NULL;
     if (status == NMO_OK)
-        status = nmo_document_load_file(ctx, g->paths[0], NULL, NULL, &doc);
+        status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
     if (status == NMO_OK)
         status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
     if (status == NMO_OK)
@@ -595,6 +698,8 @@ nmo_status_t nmf_ledger_validate(nmo_context_t *ctx, const nmf_file_group_t *g,
     if (status == NMO_OK) {
         r->objects = nmo_object_repository_get_count(nmo_document_get_repository(doc));
         keep_report(&c, r);
+        if (views)
+            status = region_views(&c, g->hashes[NMF_GRAPH], views);
     }
     nmo_document_release(doc);
     nmf_libnmo_snapshot_destroy(expected);
@@ -665,10 +770,21 @@ static nmo_status_t merge(nmo_document_t *w, const char *origin_sha, nmf_ledger_
         if (request->remove) {
             item->active = false;
         } else {
+            const bool birth = choice.index == c->count;
+            /* A legacy region enters the new layout policy only on an edit.
+             * Record its old defaults before rebuilding the role manifest. */
+            bool dag_layout = q->replay ? request->dag_layout :
+                item->dag_layout || (c->protocol >= 3 &&
+                    (birth || (choice.action && item->plan.routed_layout)));
+            if (item->dag_layout && !dag_layout)
+                return fail(r, "patch cannot downgrade the region layout");
+            if (dag_layout && !item->dag_layout && !birth && item->plan.routed_layout)
+                NMO_RETURN_IF_ERROR(nmf_layout_remember_positions(item->structure, true));
+            item->dag_layout = request->dag_layout = dag_layout;
             char *source = strdup(request->source);
             if (!source)
                 return NMO_ERR_NOMEM;
-            if (choice.index == c->count) {
+            if (birth) {
                 memcpy(item->key, request->key, sizeof(item->key));
                 c->count++;
             }
@@ -722,7 +838,9 @@ bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const c
             yes = true;
         else if (!overlay || !items.count)
             yes = !base.present;
-        else if (items.count != 7 || items.data[4]->kind != NMF_ITEM_GRAPH)
+        else if (items.count != 7 || !nmf_legacy_bridge_body(items.data[4], NULL) ||
+                 !ref_of(items.data[0], "node") || !ref_of(items.data[1], "graph") ||
+                 !legacy_anchor(items.data[2]))
             yes = true;
         else if (base.present) {
             const char *old =
@@ -744,6 +862,16 @@ bool nmf_ledger_dispatch(const char *source_path, const char *base_path, const c
                 !nmf_ast_expr_equal(root->as.overlay.selector, previous->as.overlay.selector))
                 yes = true;
             nmf_ast_destroy(prior);
+        }
+        /* A nested region has a separate script scope and edited owner.
+         * Its original anchor and both identities belong to the ledger. */
+        for (size_t i = 0; !yes && i < items.count; i++) {
+            const nmf_ast_item_t *item = items.data[i];
+            if (!ref_of(item, "node") && !ref_of(item, "graph"))
+                continue;
+            nmf_path_selector_t path;
+            if (nmf_selector_path(nmf_selector_argument(item->as.ref.selector, "path"), &path) && path.count > 1)
+                yes = true;
         }
     }
     nmf_ast_destroy(ast);
@@ -831,7 +959,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     memcpy(base_sha, input.exports[0], 65);
     memcpy(origin_sha, input.present ? input.hashes[2] : base_sha, 65);
     if (input.present) {
-        status = map2(&input) ? nmf_ledger_validate(ctx, &input, libraries, r)
+        status = map2(&input) ? nmf_ledger_validate(ctx, &input, libraries, r, NULL)
                               : nmf_libnmo_verify_artifacts(ctx, input.logical, libraries, r);
         if (status == NMO_OK)
             status = read_catalog(ctx, &input, &catalog, r);
@@ -839,6 +967,16 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
             goto done;
     }
     status = open_origin(ctx, input.present ? input.paths[2] : input.logical, &doc);
+    if (status != NMO_OK)
+        goto done;
+    nmo_document_t *current = NULL;
+    if (input.present)
+        status = nmo_document_load_file(ctx, input.paths[NMF_GRAPH], NULL, &current);
+    if (status == NMO_OK)
+        status = nmf_document_report_data_cycles(current ? current : doc, r);
+    if (status == NMO_OK)
+        status = nmf_document_report_control_cycles(current ? current : doc, r);
+    nmo_document_release(current);
     if (status != NMO_OK)
         goto done;
     yyjson_mut_doc *old_map = catalog_map(&catalog, "", "", origin_sha, old_state);
@@ -885,9 +1023,14 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     if (request.complete) {
         nmf_compile_options_t check = {.libraries = libraries, .dry_run = true};
         nmf_report_t raw = {0};
-        status = nmf_compile_single(ctx, NULL, source.data, source.size,
-                                     input.present ? input.paths[0] : input.logical, NULL, &check,
-                                     &raw, NULL);
+        nmf_region_views_t views = {0};
+        if (input.present && map2(&input))
+            status = region_views(&catalog, base_sha, &views);
+        if (status == NMO_OK)
+            status = nmf_compile_with_views(ctx, NULL, source.data, source.size,
+                                            input.present ? input.paths[0] : input.logical,
+                                            NULL, &check, &raw, NULL, &views);
+        nmf_region_views_dispose(&views);
         if (status != NMO_OK) {
             nmf_report_take(r, &raw);
             goto done;
@@ -915,13 +1058,23 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
             status = fail(r, "a region cannot retarget its consumed original anchor");
             goto done;
         }
+    /* Upgrading the frame grid rewires three parameter sources even for
+     * byte-identical region text. Keep every unaffected region in the
+     * exterior comparison, including timers that only count frames. */
+    if (input_protocol < NMF_NATIVE_DELTA_LEDGER && catalog.protocol >= NMF_NATIVE_DELTA_LEDGER)
+        for (size_t i = 0; i < old_count; ++i) {
+            nmf_region_item_t *v = &catalog.items[i];
+            if (v->active && v->action == NMF_REGION_RETAIN && v->structure->activity_time)
+                v->action = NMF_REGION_UPDATE;
+        }
     yyjson_mut_doc *planned = catalog_map(&catalog, "", "", origin_sha, new_state);
     if (!planned) {
         status = NMO_ERR_NOMEM;
         goto done;
     }
     yyjson_mut_doc_free(planned);
-    bool reuse = input.present && !strcmp(old_state, new_state);
+    /* The state hash covers the region array, not the synthesis protocol. */
+    bool reuse = input.present && input_protocol == catalog.protocol && !strcmp(old_state, new_state);
     unsigned protocol = catalog.protocol >= 3 ? catalog.protocol : 2;
     status = nmf_core_status(
         r, nmf_file_patch_check_target(patch, protocol, new_state,
@@ -954,7 +1107,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     r->changed_objects = r->created_objects = r->deleted_objects = 0;
     r->created_regions = r->updated_regions = r->deleted_regions = r->retained_regions = 0;
     r->replaced_layout_routes = 0;
-    uint32_t changed_roots[NMF_REGION_LIMIT];
+    uint32_t changed_roots[2 * NMF_REGION_LIMIT];
     size_t changed_root_count = 0;
     for (size_t i = 0; i < catalog.count; ++i) {
         nmf_region_item_t *v = &catalog.items[i];
@@ -969,12 +1122,15 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
                 r->deleted_objects += nmf_structure_count(v);
                 r->deleted_regions++;
             }
-            bool seen = false;
-            for (size_t j = 0; j < changed_root_count; ++j)
-                if (changed_roots[j] == v->plan.root_file_id)
-                    seen = true;
-            if (!seen)
-                changed_roots[changed_root_count++] = v->plan.root_file_id;
+            const uint32_t owners[] = {v->plan.root_file_id, v->plan.layout_file_id};
+            for (size_t k = 0; k < sizeof(owners) / sizeof(*owners); k++) {
+                bool seen = owners[k] == 0;
+                for (size_t j = 0; j < changed_root_count; ++j)
+                    if (changed_roots[j] == owners[k])
+                        seen = true;
+                if (!seen)
+                    changed_roots[changed_root_count++] = owners[k];
+            }
         } else if (old && v->action == 2) {
             r->updated_regions++;
             r->changed_objects += catalog.items[i].label_changes;
@@ -1124,7 +1280,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
     }
     nmf_report_t verification = {0};
     if (status == NMO_OK)
-        status = nmf_ledger_validate(ctx, &prepared, libraries, &verification);
+        status = nmf_ledger_validate(ctx, &prepared, libraries, &verification, NULL);
     yyjson_doc_free(prepared.map);
     if (status != NMO_OK)
         nmf_report_forward(r, &verification);

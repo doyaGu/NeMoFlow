@@ -1,18 +1,24 @@
 #include "internal.h"
+#include "document/nmo_document_file_state.h"
+#include "format/nmo_file_state.h"
 #include "fs.h"
 #include "instances.h"
+#include "lift.h"
 #include "object_snapshot.h"
 #include "pulse_snapshot.h"
 #include "raw_topology.h"
 #include "structure.h"
 #include "../../src/build/literal.h"
 #include "../../src/language/literal.h"
+#include "../../src/language/objects.h"
+#include "../../src/language/readable.h"
 #include "../../src/model/ascii.h"
 #include "behavior/nmo_script_model.h"
 #include "document/nmo_document_edit.h"
 #include "document/nmo_document_load.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
+#include "object/nmo_object_enum_defs.h"
 #include "object/nmo_ref.h"
 #include "object/nmo_ref_graph.h"
 #include "object/builtin/nmo_behavior_schemas.h"
@@ -142,6 +148,42 @@ static void put(records_t *b, record_t *r, const char *key, nmf_ast_value_t *val
     r->value->as.record.fields[count] = (nmf_ast_field_t){name, value};
     r->value->as.record.count = count + 1;
 }
+
+static void behavior_fields(records_t *b, record_t *v, const nmo_behavior_state_t *s)
+{
+    put(b, v, "flags", number(b, s->flags));
+    put(b, v, "runtime_flags", number(b, s->runtime_flags));
+    put(b, v, "priority", integer(b, s->priority));
+    put(b, v, "compatible_class", integer(b, s->compatible_class_id));
+}
+
+static nmf_ast_behavior_state_t saved_behavior(records_t *b, const nmo_object_t *object)
+{
+    if (!object || object->class_id != NMO_CID_BEHAVIOR || !object->state)
+        return (nmf_ast_behavior_state_t){0};
+    const nmo_behavior_state_t *s = object->state;
+    record_t state = record(b);
+    behavior_fields(b, &state, s);
+    put(b, &state, "version", number(b, s->block_version));
+    bool visible = s->runtime_flags || (s->flags & (CKBEHAVIOR_ACTIVE | CKBEHAVIOR_LOCKED)) ||
+                   (s->priority && !(s->flags & CKBEHAVIOR_USEFUNCTION));
+    return (nmf_ast_behavior_state_t){state.value, visible};
+}
+
+static void project_behavior_records(records_t *b, nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count && !b->failed; i++) {
+        nmf_ast_record_t *record = &records[i];
+        if (record->behavior_file_id && !record->data) {
+            const nmo_object_t *object = nmo_object_repository_find_by_file_id(b->repo, record->behavior_file_id);
+            record->behavior_state = saved_behavior(b, object);
+        }
+        const nmf_ast_item_t *item = record->item;
+        if (item && item->kind == NMF_ITEM_GRAPH)
+            project_behavior_records(b, item->as.graph.records, item->as.graph.record_count);
+    }
+}
+
 static nmf_ast_value_t *list(records_t *b, size_t count)
 {
     nmf_ast_value_t *v = make(b, NMF_VALUE_ARRAY);
@@ -247,10 +289,7 @@ static nmf_ast_value_t *object_record(records_t *b, nmo_document_t *document, nm
     switch (o->class_id) {
     case NMO_CID_BEHAVIOR: {
         nmo_behavior_state_t *s = state;
-        PUT_U("flags", s->flags);
-        PUT_U("runtime_flags", s->runtime_flags);
-        PUT_I("priority", s->priority);
-        PUT_I("compatible_class", s->compatible_class_id);
+        behavior_fields(b, &v, s);
         PUT_R("owner", s->owner);
         PUT_U("behavior_type", s->behavior_type);
         PUT_U("behavior_save_flags", s->save_flags);
@@ -384,6 +423,7 @@ static bool instance_record(records_t *b, const nmf_block_instance_t *instance,
     segments[0] = word(b, instance->alias);
     segments[1] = word(b, instance->block);
     *out = (nmf_ast_record_t){.object = word(b, "node"), .symbol = word(b, instance->name),
+                              .behavior_file_id = instance->graph,
                               .type = {segments, 2}};
     return !b->failed;
 }
@@ -690,7 +730,8 @@ static nmo_status_t legacy_raw_bodies(exact_export_t *export, const nmf_ast_reco
             bool has_node = false, has_operation = false;
             for (size_t j = 1; j < length; ++j) {
                 has_node |= body[j].type.count != 0;
-                has_operation |= body[j].item && body[j].item->kind == NMF_ITEM_OPERATION;
+                has_operation |= body[j].item && (body[j].item->kind == NMF_ITEM_OPERATION ||
+                                                  body[j].item->kind == NMF_ITEM_WIRE);
             }
             const nmf_ast_value_t *id = nmf_ast_record_field(body[0].data, "file_id");
             if (id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer <= UINT32_MAX) {
@@ -722,14 +763,15 @@ static nmo_ref_graph_t *reference_graph(exact_export_t *export)
     return export->ref_graph;
 }
 
-static nmo_status_t retain_member(const nmo_object_repository_t *repo, nmf_set_t *subtree, nmo_object_id_t id)
+static nmo_status_t retain_member(const nmo_object_repository_t *repo, nmf_set_t *subtree,
+                                   nmo_object_id_t id, bool allow_shared)
 {
     const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
     if (!object || !object->file_id || !raw_kind(object->class_id))
         return NMO_ERR_NOT_SUPPORTED;
     const uint64_t hash = nmf_hash_pointer(object);
     if (nmf_set_find(subtree, hash, object))
-        return NMO_ERR_NOT_SUPPORTED;
+        return allow_shared ? NMO_OK : NMO_ERR_NOT_SUPPORTED;
     return nmf_set_add(subtree, hash, object) ? NMO_OK : NMO_ERR_NOMEM;
 }
 
@@ -741,23 +783,28 @@ static nmo_status_t retain_subtree(const exact_export_t *export, nmo_object_id_t
     if (!node || depth > NMF_GRAPH_DEPTH_MAX)
         return NMO_ERR_NOT_SUPPORTED;
     const nmo_object_repository_t *repo = export->output->repo;
-    NMO_RETURN_IF_ERROR(retain_member(repo, subtree, id));
+    NMO_RETURN_IF_ERROR(retain_member(repo, subtree, id, false));
     const nmo_script_io_t *ios = nmo_script_model_ios(model, NULL);
     for (size_t i = 0; i < node->input_count + node->output_count; ++i)
-        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, ios[node->first_io + i].id));
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, ios[node->first_io + i].id, false));
     const nmo_script_param_t *params = nmo_script_model_params(model, NULL);
-    for (size_t i = 0; i < node->param_count; ++i)
-        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, params[node->first_param + i].id));
+    for (size_t i = 0; i < node->param_count; ++i) {
+        const nmo_script_param_t *param = &params[node->first_param + i];
+        /* The exact behavior records retain every ordered lane occurrence.
+         * Store the parameter record itself only once in this subtree. */
+        const bool shared = param->role == NMO_SCRIPT_PARAM_INPUT || param->role == NMO_SCRIPT_PARAM_OUTPUT;
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, param->id, shared));
+    }
     const nmo_script_operation_t *ops = nmo_script_model_operations(model, NULL);
     for (size_t i = 0; i < node->operation_count; ++i) {
         const nmo_script_operation_t *op = &ops[node->first_operation + i];
-        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, op->id));
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, op->id, false));
         for (size_t j = 0; j < op->param_count; ++j)
-            NMO_RETURN_IF_ERROR(retain_member(repo, subtree, params[op->first_param + j].id));
+            NMO_RETURN_IF_ERROR(retain_member(repo, subtree, params[op->first_param + j].id, false));
     }
     const nmo_script_link_t *links = nmo_script_model_links(model, NULL);
     for (size_t i = 0; i < node->link_count; ++i)
-        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, links[node->first_link + i].id));
+        NMO_RETURN_IF_ERROR(retain_member(repo, subtree, links[node->first_link + i].id, false));
     const nmo_object_id_t *children = nmo_script_model_children(model, NULL);
     for (size_t i = 0; i < node->child_count; ++i)
         NMO_RETURN_IF_ERROR(retain_subtree(export, children[node->first_child + i], depth + 1, subtree));
@@ -817,11 +864,44 @@ static bool parent_data_ref(const nmo_ref_edge_t *edge, const nmo_object_t *memb
     return false;
 }
 
+typedef struct projected_graph {
+    nmo_object_id_t owner;
+    const nmf_pulse_graph_snapshot_t *graph;
+    const struct projected_graph *parent;
+} projected_graph_t;
+
+static bool ancestor_exposes(const projected_graph_t *ancestor, nmo_object_id_t child,
+                             const nmo_ref_edge_t *edge, const nmo_object_t *param)
+{
+    if (edge->to != param->id || !edge->field_path)
+        return false;
+    nmf_port_kind_t lane;
+    if (param->class_id == NMO_CID_PARAMETERIN && !strcmp(edge->field_path, "in_parameters"))
+        lane = NMF_PORT_IN;
+    else if (param->class_id == NMO_CID_PARAMETEROUT && !strcmp(edge->field_path, "out_parameters"))
+        lane = NMF_PORT_OUT;
+    else
+        return false;
+    for (; ancestor; child = ancestor->owner, ancestor = ancestor->parent) {
+        if (ancestor->owner != edge->from)
+            continue;
+        const nmf_pulse_graph_snapshot_t *graph = ancestor->graph;
+        const nmf_data_slots_snapshot_t slots = graph->data[lane];
+        if (edge->index >= slots.count)
+            return false;
+        const nmf_data_slot_snapshot_t *slot = &slots.items[edge->index];
+        return slot->object.identity == param->id && slot->exposed_child &&
+               slot->exposed_child <= graph->node_count &&
+               graph->nodes[slot->exposed_child - 1].object.identity == child;
+    }
+    return false;
+}
+
 /* Keep structural ownership and the links the parent can assert. */
 static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *subtree,
-                                       nmo_object_id_t child, nmo_object_id_t parent,
+                                       nmo_object_id_t child, const projected_graph_t *parent,
                                        const nmf_set_t *parent_links, nmf_retained_graph_t *retained,
-                                       bool *crosses_control)
+                                       bool *crosses_control, bool *exposes_parameter)
 {
     nmo_ref_graph_t *graph = reference_graph(export);
     if (!graph)
@@ -841,10 +921,14 @@ static nmo_status_t retained_boundary(exact_export_t *export, const nmf_set_t *s
                 const nmo_object_t *peer = nmo_object_repository_find_by_id(export->output->repo, other);
                 if (peer && nmf_set_find(subtree, nmf_hash_pointer(peer), peer))
                     continue;
-                if (object->id == child && other == parent && edge->field_path &&
-                    ((edge->from == parent && !strcmp(edge->field_path, "sub_behaviors")) ||
+                if (object->id == child && other == parent->owner && edge->field_path &&
+                    ((edge->from == parent->owner && !strcmp(edge->field_path, "sub_behaviors")) ||
                      (edge->from == child && !strcmp(edge->field_path, "owner_id"))))
                     continue;
+                if (ancestor_exposes(parent, child, edge, object)) {
+                    *exposes_parameter = true;
+                    continue;
+                }
                 if (parent_control_ref(parent_links, edge, object)) {
                     *crosses_control = true;
                     continue;
@@ -1010,27 +1094,31 @@ static bool retained_node_record(records_t *b, const nmf_block_instance_t *insta
 }
 
 static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_snapshot_t *node,
-                                   nmo_object_id_t parent, const nmf_set_t *parent_links,
+                                   const projected_graph_t *parent, const nmf_set_t *parent_links,
                                    nmf_set_t *covered, size_t *opaque)
 {
     const nmo_object_id_t child = node->object.identity;
     nmf_set_t subtree = {.arena = covered->arena, .same = nmf_set_same_pointer};
     NMO_RETURN_IF_ERROR(retain_subtree(export, child, 0, &subtree));
     nmf_retained_graph_t *retained = node->graph->retained;
-    bool crosses_control = false;
+    bool crosses_control = false, exposes_parameter = false;
     NMO_RETURN_IF_ERROR(retained_boundary(export, &subtree, child, parent, parent_links, retained,
-                                          &crosses_control));
-    const bool connected = crosses_control || retained->boundary_links;
+                                          &crosses_control, &exposes_parameter));
+    const bool connected = crosses_control || retained->boundary_links || exposes_parameter;
     size_t record_capacity = subtree.count;
     retained_operation_t *operations = NULL;
-    NMO_RETURN_IF_ERROR(retained_operations(export, &subtree, node, connected, &operations,
-                                             &record_capacity));
     retained_node_t *nodes = NULL;
     nmf_set_t repeated = {.arena = subtree.arena, .same = nmf_set_same_text};
-    NMO_RETURN_IF_ERROR(retained_nodes(export, &subtree, node, connected, &nodes, &repeated));
-    if (retained->boundary_links) {
+    if (!node->retained_native) {
+        NMO_RETURN_IF_ERROR(retained_operations(export, &subtree, node, connected, &operations,
+                                                 &record_capacity));
+        NMO_RETURN_IF_ERROR(retained_nodes(export, &subtree, node, connected, &nodes, &repeated));
+    }
+    if (retained->boundary_links || exposes_parameter) {
         const nmo_object_t *object = nmo_object_repository_find_by_id(export->output->repo, child);
-        NMO_RETURN_IF_ERROR(nmf_libnmo_retained_data(export->output->repo, object, &subtree, retained));
+        const nmo_type_registry_t *types =
+            nmo_context_get_type_registry(nmo_document_get_context(export->document));
+        NMO_RETURN_IF_ERROR(nmf_libnmo_retained_data(export->output->repo, types, object, &subtree, retained));
     }
     for (size_t i = 0; i < subtree.capacity; ++i) {
         const nmo_object_t *object = subtree.keys[i];
@@ -1080,7 +1168,8 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
             }
         }
         nmo_status_t status = NMO_OK;
-        if (!describe(b, &records[self ? 0 : next++], self ? "self" : raw_kind(object->class_id),
+        const char *kind = self && !node->retained_native ? "self" : raw_kind(object->class_id);
+        if (!describe(b, &records[self ? 0 : next++], kind,
                       export->document, object, i, export->chunks, export->remap, &status))
             return status == NMO_OK ? NMO_ERR_NOMEM : status;
         *opaque += !object->state;
@@ -1092,8 +1181,10 @@ static nmo_status_t retained_graph(exact_export_t *export, const nmf_pulse_node_
 }
 
 static nmo_status_t retained_graphs(exact_export_t *export, const nmf_pulse_graph_snapshot_t *graph,
-                                    nmo_object_id_t owner, nmf_set_t *covered, size_t *opaque)
+                                    nmo_object_id_t owner, const projected_graph_t *parent,
+                                    nmf_set_t *covered, size_t *opaque)
 {
+    const projected_graph_t scope = {.owner = owner, .graph = graph, .parent = parent};
     nmf_set_t parent_links = {.arena = covered->arena, .same = same_control_link};
     for (size_t i = 0; i < graph->node_count; ++i) {
         const nmf_pulse_node_snapshot_t *node = &graph->nodes[i];
@@ -1102,9 +1193,10 @@ static nmo_status_t retained_graphs(exact_export_t *export, const nmf_pulse_grap
         if (node->graph->retained) {
             if (!parent_links.capacity)
                 NMO_RETURN_IF_ERROR(index_control_links(&parent_links, graph->edges));
-            NMO_RETURN_IF_ERROR(retained_graph(export, node, owner, &parent_links, covered, opaque));
+            NMO_RETURN_IF_ERROR(retained_graph(export, node, &scope, &parent_links, covered, opaque));
         } else
-            NMO_RETURN_IF_ERROR(retained_graphs(export, node->graph, node->object.identity, covered, opaque));
+            NMO_RETURN_IF_ERROR(retained_graphs(export, node->graph, node->object.identity, &scope,
+                                                covered, opaque));
     }
     return NMO_OK;
 }
@@ -1121,7 +1213,7 @@ static nmo_status_t pulse_root(exact_export_t *export, root_projection_t *root,
                                                   nmo_context_get_type_registry(context), export->instances,
                                                   &export->retained_bodies, &arena, &snapshot, &covered);
     if (status == NMO_OK)
-        status = retained_graphs(export, &snapshot.graph, root->object->id, &covered, &root->opaque);
+        status = retained_graphs(export, &snapshot.graph, root->object->id, NULL, &covered, &root->opaque);
     if (status == NMO_OK && expected_count && covered.count != expected_count)
         status = NMO_ERR_NOT_SUPPORTED;
     if (status == NMO_OK)
@@ -1484,8 +1576,47 @@ static nmo_status_t document_root(records_t *b, nmo_document_t *document, const 
     return b->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
+/* Preserve every raw record and external link. Only the body of a verified
+ * managed graph is projected. Older exact sources request the old body. */
+static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *input,
+                            const nmf_region_views_t *views)
+{
+    if (!views || !views->count || !sha || strcmp(views->sha, sha))
+        return;
+    for (size_t i = 0; i < tree->root_count; ++i) {
+        nmf_ast_root_t *root = tree->roots[i];
+        if (root->kind != NMF_ROOT_EXACT_SCRIPT)
+            continue;
+        const nmf_ast_attribute_t *owner = nmf_ast_attribute(root, "file_id");
+        if (!owner || owner->value->kind != NMF_VALUE_UNSIGNED)
+            continue;
+        for (size_t j = 0; j < root->as.script.record_count; ++j) {
+            nmf_ast_record_t *record = &root->as.script.records[j];
+            if (!record->item || record->item->kind != NMF_ITEM_GRAPH || !record->file_id)
+                continue;
+            if (input && (i >= input->root_count || input->roots[i]->kind != NMF_ROOT_EXACT_SCRIPT ||
+                j >= input->roots[i]->as.script.record_count ||
+                !input->roots[i]->as.script.records[j].region_lift))
+                continue;
+            for (size_t k = 0; k < views->count; ++k) {
+                const nmf_ast_item_t *graph = views->entries[k].body;
+                if (views->entries[k].owner == owner->value->as.unsigned_integer &&
+                    views->entries[k].graph == record->file_id &&
+                    nmf_text_equal(record->symbol.text, graph->as.graph.name.text)) {
+                    record->item->as.graph.items = graph->as.graph.items;
+                    record->item->as.graph.records = NULL;
+                    record->item->as.graph.record_count = 0;
+                    record->region_lift = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
-                                  const nmf_instances_t *instances, const nmf_ast_t *input, nmf_ast_t **out,
+                                  const nmf_instances_t *instances, const nmf_ast_t *input, nmf_wire_lift_t lift,
+                                  nmf_ast_t **out,
                                   nmf_report_t *report)
 {
     *out = NULL;
@@ -1521,6 +1652,31 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     status = nmf_file_remap(document, map_arena, &remap);
     if (status != NMO_OK)
         goto fail;
+
+    size_t input_first_script = 0;
+    while (input && input_first_script < input->root_count &&
+           input->roots[input_first_script]->kind != NMF_ROOT_EXACT_SCRIPT)
+        ++input_first_script;
+    const nmf_ast_root_t *assertion = input && input_first_script < input->root_count
+        ? input->roots[input_first_script] : NULL;
+    const nmf_ast_attribute_t *saved_control = assertion ? nmf_ast_attribute(assertion, "control_lift") : NULL;
+    const nmf_events_lift_t event_version = saved_control ? nmf_events_lift_version(saved_control->value->as.text) :
+                                           !input && lift ? NMF_EVENTS_V15 : NMF_EVENTS_NONE;
+    nmf_event_projection_t event = {0};
+    status = nmf_lift_events(document, model, instances ? instances->libraries : NULL,
+                             event_version, assertion, NULL, &tree, &event);
+    if (status != NMO_OK)
+        goto fail;
+    for (size_t i = 0; i < event.count; i++) {
+        const char *name = event.records[i].symbol.text.data;
+        if (name && reserved_raw_symbol(name))
+            event = (nmf_event_projection_t){0};
+    }
+    /* The event proof covers the whole standalone graph. Keep its operations
+     * and their operands in the raw sidecar with the other native objects. */
+    if (event.count)
+        instances = NULL;
+
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
                             .retained_bodies = {.arena = &projection_arena, .same = same_raw_id},
                             .legacy_raw_nodes = {.arena = &projection_arena, .same = same_raw_id},
@@ -1574,7 +1730,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     /* At most one import per node and four per operation. */
     ast->roots = nmf_arena_alloc(&tree,
         (objects.count + root_count + retain_document + instance_count + native_count +
-         4 * operation_count) * sizeof(*ast->roots));
+         4 * operation_count + event.operation_count) * sizeof(*ast->roots));
     written = calloc(instance_count + operation_count + 1, sizeof(*written));
     root_projection_t *roots = nmf_arena_alloc(&projection_arena, root_count * sizeof(*roots));
     if (!ast->roots || !written || !roots || (instance_imports(&b, instances, ast), b.failed)) {
@@ -1591,10 +1747,6 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             goto fail;
     }
     const size_t first_script = ast->root_count;
-    size_t input_first_script = 0;
-    while (input && input_first_script < input->root_count &&
-           input->roots[input_first_script]->kind != NMF_ROOT_EXACT_SCRIPT)
-        ++input_first_script;
     for (size_t r = 0; r < root_count; r++) {
         nmo_object_t *o = nmo_object_repository_find_by_id(repo, root_ids[r]);
         const nmo_script_node_t *root_node = nmo_script_model_find_node(model, root_ids[r]);
@@ -1603,7 +1755,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             goto fail;
         }
         nmf_ast_root_t *root = nmf_arena_alloc(&tree, sizeof(*root));
-        nmf_ast_attribute_t *attributes = nmf_arena_alloc(&tree, 2 * sizeof(*attributes));
+        nmf_ast_attribute_t *attributes = nmf_arena_alloc(&tree, (event.count ? 4 : 2) * sizeof(*attributes));
         nmf_ast_value_t *digest = make(&b, NMF_VALUE_STRING);
         if (!root || !attributes || !digest) {
             status = NMO_ERR_NOMEM;
@@ -1628,7 +1780,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             goto fail;
     }
     bool projected = false;
-    for (size_t r = 0; r < root_count; r++) {
+    for (size_t r = 0; !event.count && r < root_count; r++) {
         const size_t index = input_first_script + r;
         if (input && index < input->root_count && input->roots[index]->kind == NMF_ROOT_EXACT_SCRIPT &&
             raw_script_body(input->roots[index]) < input->roots[index]->as.script.record_count)
@@ -1675,7 +1827,7 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         for (size_t i = 0; r == raw_root && i < operation_count; i++)
             writes += instances->operations[i].destination_count;
         nmf_ast_record_t *records =
-            nmf_arena_alloc(&tree, (r == raw_root ? count + 1 + writes : 1) * sizeof(*records));
+            nmf_arena_alloc(&tree, (r == raw_root ? count + 1 + writes + event.count : 1) * sizeof(*records));
         nmf_buffer_t name = {0};
         nmf_printf(&name, "script_%u", o->file_id);
         if (!records || name.failed) {
@@ -1755,7 +1907,29 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
             nmo_arena_reset(arena);
         }
     }
-    if (raw_root < root_count) {
+    if (event.count) {
+        nmf_ast_root_t *root = roots[0].source;
+        nmf_ast_value_t *format = make(&b, NMF_VALUE_STRING);
+        if (!format) {
+            status = NMO_ERR_NOMEM;
+            goto fail;
+        }
+        format->as.text = nmf_arena_text(&tree, event.format, strlen(event.format));
+        root->attributes[root->attribute_count++] = (nmf_ast_attribute_t){word(&b, "control_lift"), format};
+        if (event.slot_gaps)
+            root->attributes[root->attribute_count++] =
+                (nmf_ast_attribute_t){word(&b, "slot_gaps"), event.slot_gaps};
+        if (b.failed || !format->as.text.data) {
+            status = NMO_ERR_NOMEM;
+            goto fail;
+        }
+        root->name = event.name;
+        memcpy(root->as.script.records + root->as.script.record_count, event.records,
+               event.count * sizeof(*event.records));
+        root->as.script.record_count += event.count;
+        for (size_t i = 0; i < event.operation_count; ++i)
+            ast->roots[ast->root_count++] = event.operations[i];
+    } else if (raw_root < root_count) {
         status = project_raw_boundaries(&b, roots, root_count, raw_root, input, input_first_script,
                                          &projection_arena);
         if (status != NMO_OK)
@@ -1776,6 +1950,42 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
                 goto fail;
         }
     }
+    if (lift) {
+        status = nmf_lift_wires(ast, repo, model, reference_graph(&exact), instances, lift, &tree);
+        if (status != NMO_OK)
+            goto fail;
+    }
+    for (size_t i = 0; !event.count && i < root_count; i++) {
+        const size_t previous = input_first_script + i;
+        const nmf_ast_root_t *other = input && previous < input->root_count ? input->roots[previous] : NULL;
+        const nmf_ast_attribute_t *control = other && other->kind == NMF_ROOT_EXACT_SCRIPT
+            ? nmf_ast_attribute(other, "control_lift") : NULL;
+        if (input ? !control : lift == NMF_LIFT_NONE)
+            continue;
+        if (control && nmf_events_lift_version(control->value->as.text) != NMF_EVENTS_NONE)
+            continue;
+        nmf_control_lift_t version = NMF_CONTROL_LATEST;
+        if (input) {
+            const nmf_text_t tag = control->value->as.text;
+            version = nmf_text_is(tag, NMF_IDENTITY_LIFT_V1) ? NMF_CONTROL_IDENTITY_V1 :
+                      nmf_text_is(tag, NMF_IDENTITY_LIFT_V2) ? NMF_CONTROL_IDENTITY_V2 :
+                      nmf_text_is(tag, NMF_BRANCH_LIFT_V1) ? NMF_CONTROL_BRANCH_V1 : NMF_CONTROL_BRANCH_V2;
+        }
+        status = nmf_lift_control(roots[i].source, repo, model, reference_graph(&exact), version, &tree);
+        if (status != NMO_OK)
+            goto fail;
+    }
+    status = nmf_project_editor_rectangles(repo, model, ast->roots, ast->root_count,
+                                           &projection_arena);
+    if (status != NMO_OK)
+        goto fail;
+    for (size_t i = 0; i < root_count && !b.failed; i++) {
+        nmf_ast_root_t *root = roots[i].source;
+        root->as.script.behavior_state = saved_behavior(&b, roots[i].object);
+        project_behavior_records(&b, root->as.script.records, root->as.script.record_count);
+    }
+    if (b.failed)
+        goto fail;
     free(written);
     nmf_arena_release(&projection_arena);
     nmo_arena_destroy(arena);
@@ -1799,28 +2009,35 @@ fail:
 }
 static nmo_status_t decompile_tree(nmo_document_t *workspace, const char *sha,
                                    const nmf_libraries_t *libraries, const char *const *imports,
-                                   size_t import_count, nmf_ast_t **tree, nmf_report_t *report)
+                                   size_t import_count, bool lift, nmf_ast_t **tree, nmf_report_t *report)
 {
     /* The libraries named here, each imported under its name. */
     nmf_library_import_t *named = calloc(import_count + 1, sizeof(*named));
     if (!named)
         return NMO_ERR_NOMEM;
-    for (size_t i = 0; i < import_count; i++)
+    bool has_operations = false;
+    for (size_t i = 0; i < import_count; i++) {
         named[i] = (nmf_library_import_t){imports[i], imports[i]};
+        has_operations |= !strcmp(imports[i], "operations");
+    }
+    if (lift && !has_operations)
+        named[import_count++] = (nmf_library_import_t){"operations", "operations"};
     nmf_instances_t instances = {0};
     nmo_status_t found =
         nmf_instances_find(workspace, libraries, named, import_count, &instances, report);
     free(named);
     if (found != NMO_OK)
         return found;
-    nmo_status_t status = source_build(workspace, sha, &instances, NULL, tree, report);
+    nmo_status_t status = source_build(workspace, sha, &instances, NULL,
+                                       lift ? NMF_LIFT_WIRE_V5 : NMF_LIFT_NONE, tree, report);
     nmf_instances_dispose(&instances);
     return status;
 }
 
-nmo_status_t nmf_libnmo_decompile(nmo_document_t *workspace, const char *sha,
+static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
-                                  size_t import_count, char **out, size_t *size, nmf_report_t *report)
+                                  size_t import_count, bool lift, char **out, size_t *size,
+                                  nmf_report_t *report, const nmf_region_views_t *views)
 {
     nmf_report_release(report);
     if (!out)
@@ -1829,16 +2046,26 @@ nmo_status_t nmf_libnmo_decompile(nmo_document_t *workspace, const char *sha,
     if (size)
         *size = 0;
     nmf_ast_t *tree = NULL;
-    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, &tree, report);
-    if (status == NMO_OK)
+    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, lift, &tree, report);
+    if (status == NMO_OK) {
+        project_regions(tree, sha, NULL, views);
         status = nmf_source_print(tree, out, size);
+    }
     nmf_ast_destroy(tree);
     return status;
 }
 
-nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *base, const char *path,
-                                       const nmf_libraries_t *libraries, const char *const *imports,
-                                       size_t import_count, nmf_report_t *report)
+nmo_status_t nmf_libnmo_decompile(nmo_document_t *workspace, const char *sha,
+                                  const nmf_libraries_t *libraries, const char *const *imports,
+                                  size_t import_count, char **out, size_t *size, nmf_report_t *report)
+{
+    return decompile_text(workspace, sha, libraries, imports, import_count, false, out, size, report, NULL);
+}
+
+static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, const char *path,
+                                   const nmf_libraries_t *libraries, const char *const *imports,
+                                   size_t import_count, bool lift, nmf_report_t *report,
+                                   const nmf_region_views_t *views)
 {
     nmf_report_release(report);
     if (!base || !path)
@@ -1846,12 +2073,14 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *ba
     char sha[65];
     NMO_RETURN_IF_ERROR(nmf_file_sha256(base, sha));
     nmf_ast_t *tree = NULL;
-    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, &tree, report);
+    nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, lift, &tree, report);
     char *source = NULL;
     size_t size = 0;
     nmf_buffer_t raw = {0};
-    if (status == NMO_OK)
+    if (status == NMO_OK) {
+        project_regions(tree, sha, NULL, views);
         status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
+    }
     if (status == NMO_OK)
         status = nmf_write_source(path, base, source, size, &raw, report);
     if (status == NMO_OK && report)
@@ -1860,6 +2089,67 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *ba
     free(raw.data);
     nmf_ast_destroy(tree);
     return status;
+}
+
+nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *base, const char *path,
+                                       const nmf_libraries_t *libraries, const char *const *imports,
+                                       size_t import_count, nmf_report_t *report)
+{
+    return decompile_file(workspace, base, path, libraries, imports, import_count, false, report, NULL);
+}
+
+/* Importing a plugin contract is explicit. Embed the matched declaration
+ * and prove the named source independently, with no dependency on its file. */
+static nmo_status_t project_private(nmo_document_t *doc, const nmf_libraries_t *libraries,
+                                    const char *const *imports, size_t count, const char *sha,
+                                    char **source, size_t *size, nmf_report_t *report)
+{
+    nmf_ast_t **schemas = calloc(count,sizeof(*schemas)), *tree = NULL;
+    if (!schemas) return NMO_ERR_NOMEM;
+    nmo_status_t st = NMO_OK;
+    bool changed = false;
+    for (size_t i = 0; st == NMO_OK && i < count; ++i) {
+        const char *input = NULL;
+        size_t length = 0;
+        if (!libraries || !libraries->read ||
+            libraries->read(libraries->user,imports[i],&input,&length) != NMF_OK) {
+            st = nmf_error(report,NMO_ERR_NOT_FOUND,"E_FLOW_OBJECT: missing library '%s'",imports[i]);
+            break;
+        }
+        st = nmf_source_parse((nmf_source_t){imports[i],input,length},schemas+i,report);
+        for (size_t j = 0; st == NMO_OK && j < schemas[i]->root_count; ++j) {
+            nmf_ast_root_t *r = schemas[i]->roots[j];
+            if (r->kind != NMF_ROOT_CLASS || !nmf_ast_attribute(r,"section")) continue;
+            if (!tree)
+                st = nmf_source_parse((nmf_source_t){"objects.nmf",*source,*size},&tree,report);
+            if (st == NMO_OK && !nmf_plugin_lift_class(tree,r,&changed))
+                st = nmf_error(report,NMO_ERR_INVALID_FORMAT,"E_FLOW_OBJECT: incompatible plugin contract '%s'",
+                               r->name.text.data);
+        }
+    }
+    if (st == NMO_OK && changed) {
+        nmf_buffer_t named = {0};
+        for (size_t i = 0; i < tree->root_count; ++i) {
+            const nmf_ast_root_t *root = tree->roots[i];
+            /* Private field projection rewrites class and object records only.
+             * Preserve the pulse order and layout of already lifted scripts. */
+            if (root->kind == NMF_ROOT_SCRIPT) {
+                nmf_append(&named, *source + root->span.begin, root->span.end - root->span.begin);
+                nmf_append(&named, "\n", 1);
+            } else
+                nmf_ast_write_root(&named, root);
+        }
+        st = named.failed ? NMO_ERR_NOMEM : nmf_prove_objects(doc,libraries,&named,sha,report);
+        if (st == NMO_OK) {
+            nmf_free(*source);
+            *source = named.data;
+            *size = named.size;
+        } else free(named.data);
+    }
+    nmf_ast_destroy(tree);
+    for (size_t i = 0; i < count; ++i) nmf_ast_destroy(schemas[i]);
+    free(schemas);
+    return st;
 }
 
 nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_path,
@@ -1883,24 +2173,75 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
     const char *const *imports = options ? options->imports : NULL;
     size_t import_count = options ? options->import_count : 0;
     bool inline_raw = options && options->inline_raw;
+    bool lift = options && options->lift;
     nmo_document_t *document = NULL;
-    nmo_status_t status = nmf_libnmo_verify_artifacts(ctx, graph_path, libraries, report);
+    nmf_region_views_t views = {0};
+    nmo_status_t status = nmf_verify_region_views(ctx, graph_path, libraries, report, lift ? &views : NULL);
     if (status == NMO_OK) {
         nmf_report_release(report);
-        status = nmo_document_load_file(ctx, graph_path, NULL, NULL, &document);
+        status = nmo_document_load_file(ctx, graph_path, NULL, &document);
     }
     if (status == NMO_OK) {
-        if (output_path && !inline_raw) {
-            status = nmf_libnmo_decompile_file(document, graph_path, output_path, libraries,
-                                               imports, import_count, report);
+        if (output_path && !inline_raw && !(options && (options->objects || options->records))) {
+            status = decompile_file(document, graph_path, output_path, libraries,
+                                     imports, import_count, lift, report, &views);
         } else {
             char sha[65];
             char *source = NULL;
             size_t size = 0;
             status = nmf_file_sha256(graph_path, sha);
-            if (status == NMO_OK)
-                status = nmf_libnmo_decompile(document, sha, libraries, imports, import_count,
-                                              &source, &size, report);
+            if (status == NMO_OK && options && options->records)
+                status = nmf_records_export(graph_path, &source, &size, report);
+            else if (status == NMO_OK && options && options->objects &&
+                     nmo_document_get_file_state(document) &&
+                     nmo_document_get_file_state(document)->info.file_version == 8)
+                status = nmf_v8_export(document, graph_path, libraries, sha, lift, options->compact, &source, &size, report);
+            else if (status == NMO_OK && options && options->objects) {
+                nmf_ast_t *tree = NULL;
+                status = decompile_tree(document, sha, libraries, imports, import_count, lift, &tree, report);
+                if (status == NMO_OK)
+                    status = nmf_export_objects(document, tree, libraries, sha, &source, &size, report);
+                nmf_ast_destroy(tree);
+                /* Prefer the editable creation view for ordinary v9 files.
+                 * Preserved file IDs and legacy section layouts may require
+                 * the indexed view. Both paths must prove byte identity. */
+                if ((status == NMO_ERR_INVALID_FORMAT || status == NMO_ERR_NOT_SUPPORTED) &&
+                    nmo_document_get_file_state(document) &&
+                    nmo_document_get_file_state(document)->info.file_version == 9) {
+                    nmf_report_t trial = {0};
+                    nmo_status_t projected = nmf_v8_export(document, graph_path, libraries, sha, lift, options->compact,
+                                                           &source, &size, &trial);
+                    if (projected == NMO_OK) {
+                        status = projected;
+                        if (report) {
+                            nmf_report_release(report);
+                            *report = trial;
+                            trial = (nmf_report_t){0};
+                        }
+                    }
+                    nmf_report_release(&trial);
+                }
+            } else if (status == NMO_OK)
+                status = decompile_text(document, sha, libraries, imports, import_count,
+                                        lift, &source, &size, report, &views);
+            if (status == NMO_OK && options && options->objects && import_count)
+                status = project_private(document,libraries,imports,import_count,sha,&source,&size,report);
+            if (status == NMO_OK && options && options->objects && !options->compact) {
+                nmf_ast_t *tree = NULL;
+                nmf_buffer_t pretty = {0};
+                status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
+                if (status == NMO_OK && !nmf_readable_document(tree, &pretty))
+                    status = NMO_ERR_NOMEM;
+                nmf_ast_destroy(tree);
+                if (status == NMO_OK)
+                    status = nmf_prove_objects(document, libraries, &pretty, sha, report);
+                if (status == NMO_OK) {
+                    nmf_free(source);
+                    source = pretty.data;
+                    size = pretty.size;
+                } else
+                    free(pretty.data);
+            }
             if (status == NMO_OK && output_path) {
                 status = nmf_write(output_path, source, size);
                 if (report)
@@ -1915,6 +2256,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             }
         }
     }
+    nmf_region_views_dispose(&views);
     nmo_document_release(document);
     return status;
 }
@@ -1931,7 +2273,7 @@ nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_p
     nmo_status_t status = nmf_libnmo_verify_artifacts(ctx, expected_path, libraries, report);
     if (status == NMO_OK) {
         nmf_report_release(report);
-        status = nmo_document_load_file(ctx, expected_path, NULL, NULL, &first);
+        status = nmo_document_load_file(ctx, expected_path, NULL, &first);
     }
     if (status == NMO_OK)
         status = nmf_libnmo_snapshot_capture(first, &before);
@@ -1939,7 +2281,7 @@ nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_p
         status = nmf_libnmo_verify_artifacts(ctx, actual_path, libraries, report);
     if (status == NMO_OK) {
         nmf_report_release(report);
-        status = nmo_document_load_file(ctx, actual_path, NULL, NULL, &second);
+        status = nmo_document_load_file(ctx, actual_path, NULL, &second);
     }
     if (status == NMO_OK)
         status = nmf_libnmo_snapshot_capture(second, &after);
@@ -1955,9 +2297,8 @@ nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_p
 /* ---- Comparing a source with the base ---------------------------------- */
 
 /* A complete source asserts the base: it must say what the base decompiles
- * to, except for the one value it is allowed to change. */
+ * to, except for validated Local buffers. */
 typedef struct comparison {
-    const nmf_ast_value_t *accepted; /* The base's value that the source replaces. */
     nmf_buffer_t path;               /* Where the source first departs. */
 } comparison_t;
 
@@ -1965,32 +2306,6 @@ static bool same_name(nmf_ast_name_t a, nmf_ast_name_t b)
 {
     return a.text.size == b.text.size &&
            (!a.text.size || !memcmp(a.text.data, b.text.data, a.text.size));
-}
-static bool same(const comparison_t *c, const nmf_ast_value_t *expected,
-                 const nmf_ast_value_t *actual)
-{
-    if (expected == c->accepted)
-        return true;
-    if (expected->kind == NMF_VALUE_RECORD && actual->kind == NMF_VALUE_RECORD) {
-        if (expected->as.record.count != actual->as.record.count)
-            return false;
-        for (size_t i = 0; i < expected->as.record.count; i++) {
-            const nmf_ast_field_t *field = &expected->as.record.fields[i];
-            const nmf_ast_value_t *other = nmf_ast_record_field(actual, field->key.data);
-            if (!other || !same(c, field->value, other))
-                return false;
-        }
-        return true;
-    }
-    if (expected->kind == NMF_VALUE_ARRAY && actual->kind == NMF_VALUE_ARRAY) {
-        if (expected->as.array.count != actual->as.array.count)
-            return false;
-        for (size_t i = 0; i < expected->as.array.count; i++)
-            if (!same(c, expected->as.array.items[i], actual->as.array.items[i]))
-                return false;
-        return true;
-    }
-    return nmf_ast_value_equal(expected, actual);
 }
 static bool whole(const nmf_ast_value_t *v, long long *out)
 {
@@ -2009,7 +2324,7 @@ static void locate(comparison_t *c, const nmf_ast_value_t *expected,
         for (size_t i = 0; i < expected->as.record.count; i++) {
             const nmf_ast_field_t *field = &expected->as.record.fields[i];
             const nmf_ast_value_t *other = nmf_ast_record_field(actual, field->key.data);
-            if (other && same(c, field->value, other))
+            if (other && nmf_ast_value_equal(field->value, other))
                 continue;
             nmf_printf(&c->path, ".%s", field->key.data);
             if (other)
@@ -2020,7 +2335,7 @@ static void locate(comparison_t *c, const nmf_ast_value_t *expected,
         for (size_t i = 0; i < expected->as.array.count; i++) {
             const nmf_ast_value_t *other =
                 i < actual->as.array.count ? actual->as.array.items[i] : NULL;
-            if (other && same(c, expected->as.array.items[i], other))
+            if (other && nmf_ast_value_equal(expected->as.array.items[i], other))
                 continue;
             nmf_printf(&c->path, "[%zu]", i);
             if (other)
@@ -2037,6 +2352,8 @@ static bool same_type_ref(nmf_ast_type_ref_t a, nmf_ast_type_ref_t b)
 
 static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size_t expected_count,
                          const nmf_ast_record_t *actual, size_t actual_count);
+
+static bool same_declarations(nmf_ast_items_t a, nmf_ast_items_t b);
 
 /* Whether the structured assertions in two anchored scripts agree. */
 static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_item_t *b)
@@ -2057,6 +2374,34 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
                same_name(a->as.port.name, b->as.port.name) &&
                same_type_ref(a->as.port.type, b->as.port.type) &&
                nmf_ast_expr_equal(a->as.port.value, b->as.port.value);
+    if (a->kind == NMF_ITEM_EXPOSE)
+        return a->as.expose.output == b->as.expose.output &&
+               same_name(a->as.expose.name, b->as.expose.name) &&
+               nmf_ast_expr_equal(a->as.expose.parameter, b->as.expose.parameter);
+    if (a->kind == NMF_ITEM_WIRE)
+        return same_name(a->as.wire.name, b->as.wire.name) &&
+               same_type_ref(a->as.wire.type, b->as.wire.type) &&
+               nmf_ast_expr_equal(a->as.wire.value, b->as.wire.value);
+    /* Compare complete routines, including nested loops, timer captures
+     * and state hooks, with the same canonical writer as verified regions. */
+    if (a->kind == NMF_ITEM_PULSE)
+        return same_name(a->as.pulse, b->as.pulse);
+    if (a->kind == NMF_ITEM_NODE)
+        return same_name(a->as.node.name, b->as.node.name) && nmf_ast_type_name_equal(a->as.node.type, b->as.node.type);
+    if (a->kind == NMF_ITEM_FSM || a->kind == NMF_ITEM_HANDLER || a->kind == NMF_ITEM_TIMER) {
+        nmf_ast_item_t *x = (nmf_ast_item_t *)a, *y = (nmf_ast_item_t *)b;
+        return same_declarations((nmf_ast_items_t){&x, 1}, (nmf_ast_items_t){&y, 1});
+    }
+    if (a->kind == NMF_ITEM_LIFECYCLE)
+        return same_name(a->as.lifecycle.start, b->as.lifecycle.start) &&
+               same_name(a->as.lifecycle.stop, b->as.lifecycle.stop);
+    if (a->kind == NMF_ITEM_REG)
+        return same_name(a->as.variable.name, b->as.variable.name) &&
+               same_name(a->as.variable.type, b->as.variable.type) &&
+               nmf_ast_expr_equal(a->as.variable.value, b->as.variable.value);
+    if (a->kind == NMF_ITEM_ORDER)
+        return nmf_ast_type_name_equal(a->as.order.before, b->as.order.before) &&
+               nmf_ast_type_name_equal(a->as.order.after, b->as.order.after);
     const nmf_ast_function_t *f = &a->as.operation.function, *g = &b->as.operation.function;
     bool same = a->kind == NMF_ITEM_OPERATION && same_name(a->as.operation.name, b->as.operation.name) &&
                 same_type_ref(a->as.operation.operation, b->as.operation.operation) &&
@@ -2064,6 +2409,57 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     for (size_t k = 0; same && k < f->input_count; k++)
         same = same_type_ref(f->inputs[k], g->inputs[k]);
     return same;
+}
+
+static bool same_layout(comparison_t *c, const nmf_layout_rect_t *saved, const nmf_layout_rect_t *assertion)
+{
+    if (assertion->fields & ~saved->fields) {
+        nmf_printf(&c->path, ".layout");
+        return false;
+    }
+    for (size_t i = 0; i < NMF_LAYOUT_FIELD_COUNT; i++)
+        if ((assertion->fields & (1u << i)) &&
+            memcmp(&saved->values[i], &assertion->values[i], sizeof(float))) {
+            nmf_printf(&c->path, ".layout.%s", nmf_layout_field_name(i));
+            return false;
+        }
+    return true;
+}
+
+static bool same_behavior_state(comparison_t *c, const nmf_ast_value_t *saved,
+                                const nmf_ast_value_t *assertion)
+{
+    if (!assertion)
+        return true;
+    for (size_t i = 0; i < assertion->as.record.count; i++) {
+        const nmf_ast_field_t *field = &assertion->as.record.fields[i];
+        const nmf_ast_value_t *expected = nmf_ast_record_field(saved, field->key.data);
+        if (!expected || !nmf_ast_value_equal(expected, field->value)) {
+            nmf_printf(&c->path, ".behavior_state.%s", field->key.data);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Region syntax includes items outside the standalone event subset, such
+ * as extern bindings. Compare their complete canonical forms. */
+static bool same_declarations(nmf_ast_items_t a, nmf_ast_items_t b)
+{
+    nmf_ast_value_t none = {.kind = NMF_VALUE_UNSIGNED};
+    nmf_ast_root_t script = {.kind = NMF_ROOT_SCRIPT, .name.text = {"Lift", 4},
+                              .as.script = {.owner = &none, .items = a}};
+    nmf_ast_root_t *root = &script;
+    nmf_ast_t tree = {.roots = &root, .root_count = 1};
+    char *first = NULL, *second = NULL;
+    size_t left = 0, right = 0;
+    nmf_status_t status = nmf_ast_print_structure(&tree, &first, &left);
+    script.as.script.items = b;
+    bool equal = status == NMF_OK && nmf_ast_print_structure(&tree, &second, &right) == NMF_OK &&
+                 left == right && !memcmp(first, second, left);
+    free(first);
+    free(second);
+    return equal;
 }
 
 static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const nmf_ast_record_t *actual)
@@ -2074,16 +2470,30 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".symbol");
     else if (expected->file_id != actual->file_id)
         nmf_printf(&c->path, ".file_id");
+    else if (expected->region_lift != actual->region_lift ||
+             (expected->region_lift && (!expected->item || !actual->item ||
+              expected->item->kind != NMF_ITEM_GRAPH || actual->item->kind != NMF_ITEM_GRAPH ||
+              !same_declarations(expected->item->as.graph.items, actual->item->as.graph.items))))
+        nmf_printf(&c->path, ".region_lift");
     else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
         nmf_printf(&c->path, ".raw_name");
     else if (!nmf_ast_value_equal(expected->cell_type, actual->cell_type))
         nmf_printf(&c->path, ".cell_type");
+    /* Older exports left priority implicit. Both forms bind the same base. */
+    else if (actual->priority.present && expected->priority.value != actual->priority.value)
+        nmf_printf(&c->path, ".priority");
+    else if (!same_layout(c, &expected->layout, &actual->layout))
+        return false;
+    else if (!same_behavior_state(c, expected->behavior_state.fields, actual->behavior_state.fields))
+        return false;
     else if (!nmf_ast_value_equal(expected->operation, actual->operation)) {
         nmf_printf(&c->path, ".operation");
         if (expected->operation && actual->operation)
             locate(c, expected->operation, actual->operation);
     } else if (expected->saved_active != actual->saved_active)
         nmf_printf(&c->path, ".saved_active");
+    else if (expected->saved_disabled != actual->saved_disabled)
+        nmf_printf(&c->path, ".disabled");
     else if (expected->item || actual->item) {
         nmf_printf(&c->path, ".item");
         return expected->item && actual->item && !expected->data && !actual->data &&
@@ -2095,7 +2505,7 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
     } else if (!expected->data || !actual->data)
         nmf_printf(&c->path, ".type");
     else {
-        if (same(c, expected->data, actual->data))
+        if (nmf_ast_value_equal(expected->data, actual->data))
             return true;
         nmf_printf(&c->path, ".data");
         locate(c, expected->data, actual->data);
@@ -2135,17 +2545,30 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
     }
     if (actual->kind != expected->kind)
         return false;
+    if (expected->kind == NMF_ROOT_OPERATION_DEFINITION) {
+        nmf_buffer_t a = {0}, b = {0};
+        nmf_ast_write_root(&a, expected);
+        nmf_ast_write_root(&b, actual);
+        bool equal = !a.failed && !b.failed && a.size && a.size == b.size && !memcmp(a.data, b.data, a.size);
+        free(a.data);
+        free(b.data);
+        if (!equal)
+            nmf_printf(&c->path, ".operation_definition");
+        return equal;
+    }
     for (size_t i = 0; i < expected->attribute_count; i++) {
         const nmf_ast_attribute_t *attribute = &expected->attributes[i];
         const nmf_ast_value_t *other = nmf_root_attribute(actual, attribute->name.text.data);
-        if (other && same(c, attribute->value, other))
+        if (other && nmf_ast_value_equal(attribute->value, other))
             continue;
         nmf_printf(&c->path, ".attrs.%s", attribute->name.text.data);
         if (other)
             locate(c, attribute->value, other);
         return false;
     }
-    if (expected->attribute_count != actual->attribute_count) {
+    const nmf_ast_value_t *behavior_state = actual->kind == NMF_ROOT_EXACT_SCRIPT
+        ? nmf_root_attribute(actual, "behavior_state") : NULL;
+    if (expected->attribute_count + (behavior_state != NULL) != actual->attribute_count) {
         nmf_printf(&c->path, ".attrs");
         return false;
     }
@@ -2160,7 +2583,7 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         }
         const nmf_ast_value_t *fields = expected->as.object.fields;
         const nmf_ast_value_t *other = actual->as.object.fields;
-        if (same(c, fields, other))
+        if (nmf_ast_value_equal(fields, other))
             return true;
         nmf_printf(&c->path, ".fields");
         locate(c, fields, other);
@@ -2169,11 +2592,13 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
     if (expected->kind == NMF_ROOT_EXACT_DOCUMENT)
         return same_records(c, expected->as.document.records, expected->as.document.record_count,
                             actual->as.document.records, actual->as.document.record_count);
-    if (!same(c, expected->as.script.owner, actual->as.script.owner)) {
+    if (!nmf_ast_value_equal(expected->as.script.owner, actual->as.script.owner)) {
         nmf_printf(&c->path, ".owner");
         locate(c, expected->as.script.owner, actual->as.script.owner);
         return false;
     }
+    if (!same_behavior_state(c, expected->as.script.behavior_state.fields, behavior_state))
+        return false;
     return same_records(c, expected->as.script.records, expected->as.script.record_count,
                         actual->as.script.records, actual->as.script.record_count);
 }
@@ -2218,34 +2643,45 @@ static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_a
     if (asserted_operation_local(expected, instances, id))
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: Local %u stores an asserted Op operation GUID", id);
-    nmo_object_t *obj = NULL;
-    for (size_t k = 0; k < nmo_object_repository_get_count(repo); ++k) {
-        nmo_object_t *o = nmo_object_repository_get_by_index(repo, k);
-        if (o->file_id == id) {
-            obj = o;
-            break;
-        }
-    }
+    const nmo_object_t *obj = nmo_object_repository_find_by_file_id(repo, id);
     nmo_parameterlocal_state_t *s =
         obj && obj->class_id == NMO_CID_PARAMETERLOCAL ? obj->state : NULL;
     bool is_int = s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
     bool is_bool = s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
     const char *bytes = edited->kind == NMF_VALUE_BYTES ? edited->as.text.data : NULL;
-    if (plan->kind != NMF_KEEP || !s || (!is_int && !is_bool) || s->is_setting || s->is_myself ||
+    if ((plan->kind != NMF_KEEP && plan->kind != NMF_VALUE) || !s || (!is_int && !is_bool) ||
+        s->is_setting || s->is_myself || !s->base.buffer_data.data ||
         !s->base.has_state || s->base.mode != CKPARAM_MODE_BUFFER ||
         s->base.buffer_data.count != 4 || !bytes || strlen(bytes) != 8 || obj->fidelity_canonical)
         return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: one fixed int/bool Local buffer edit is "
-                          "supported; all other fields assert the base");
+                          "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool Local buffer edit "
+                          "of four bytes; all other fields assert the base", id);
     unsigned x[4];
     if (sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) != 4)
         return NMO_ERR_INVALID_ARGUMENT;
-    for (size_t k = 0; k < 4; ++k)
-        plan->value[k] = (uint8_t)x[k];
     if (is_bool && (x[0] > 1 || x[1] || x[2] || x[3]))
-        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1");
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1 (Local %u)", id);
+    if (plan->value_count == plan->value_capacity) {
+        size_t cap = plan->value_capacity ? plan->value_capacity * 2 : 4;
+        if (cap <= plan->value_count || cap > SIZE_MAX / sizeof(*plan->values))
+            return NMO_ERR_NOMEM;
+        nmf_value_edit_t *values = realloc(plan->values, cap * sizeof(*values));
+        if (!values)
+            return NMO_ERR_NOMEM;
+        plan->values = values;
+        plan->value_capacity = cap;
+    }
+    nmf_value_edit_t *edit = &plan->values[plan->value_count++];
+    *edit = (nmf_value_edit_t){
+        .file_id = id,
+        .owner_file_id = nmf_file_id(repo, nmo_ref_runtime_id(&s->owner)),
+        .type = {s->base.type_guid.d1, s->base.type_guid.d2},
+        .mode = s->base.mode,
+    };
+    memcpy(edit->before, s->base.buffer_data.data, sizeof(edit->before));
+    for (size_t k = 0; k < 4; ++k)
+        edit->after[k] = (uint8_t)x[k];
     plan->kind = NMF_VALUE;
-    plan->value_file_id = id;
     return NMO_OK;
 }
 static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_instances_t *instances,
@@ -2345,13 +2781,49 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
     free(path.data);
     return status;
 }
+
+/* Follow the same record hierarchy as same_records. A shape mismatch is
+ * diagnosed there, including its source path. Only adjust the private
+ * projection, leaving every other assertion and both documents intact. */
+static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const nmf_ast_t *expected,
+                                    const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report,
+                                    const nmf_ast_record_t *records, size_t count,
+                                    const nmf_ast_record_t *actual, size_t actual_count)
+{
+    for (size_t i = 0; i < count && i < actual_count; ++i) {
+        const nmf_ast_item_t *a = records[i].item, *b = actual[i].item;
+        if (a && b && a->kind == NMF_ITEM_GRAPH && b->kind == NMF_ITEM_GRAPH) {
+            NMO_RETURN_IF_ERROR(collect_buffers(repo, expected, instances, plan, report,
+                                                a->as.graph.records, a->as.graph.record_count,
+                                                b->as.graph.records, b->as.graph.record_count));
+            continue;
+        }
+        const nmf_ast_value_t *original = records[i].data;
+        if (!original || original->kind != NMF_VALUE_RECORD || !actual[i].data)
+            continue;
+        const nmf_ast_value_t *edited = nmf_ast_record_field(actual[i].data, "buffer");
+        if (!edited)
+            continue;
+        for (size_t k = 0; k < original->as.record.count; ++k) {
+            const nmf_ast_field_t *field = &original->as.record.fields[k];
+            if (!nmf_text_is(field->key, "buffer") || nmf_ast_value_equal(field->value, edited))
+                continue;
+            NMO_RETURN_IF_ERROR(buffer_edit(repo, original, edited, expected, instances, plan, report));
+            *field->value = *edited;
+        }
+    }
+    return NMO_OK;
+}
+
 nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
                                const nmf_ast_t *input, const nmf_instances_t *instances,
                                nmf_plan_t *plan, nmf_report_t *report)
 {
     NMO_RETURN_IF_ERROR(missing_instance(input, instances, report));
     nmf_ast_t *expected = NULL;
-    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, &expected, report));
+    NMO_RETURN_IF_ERROR(source_build(workspace, sha, instances, input, nmf_source_wire_lift(input),
+                                     &expected, report));
+    project_regions(expected, sha, input, instances ? instances->regions : NULL);
     const nmo_object_repository_t *repo =
         nmo_document_get_repository(workspace);
     comparison_t c = {0};
@@ -2366,18 +2838,19 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
             i < input->root_count && input->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT
                 ? input->roots[i]
                 : NULL;
-        for (size_t j = 0; j < root->as.script.record_count && status == NMO_OK; j++) {
-            const nmf_ast_value_t *original = root->as.script.records[j].data;
-            const nmf_ast_value_t *a = nmf_ast_record_field(original, "buffer");
-            const nmf_ast_value_t *b =
-                other && j < other->as.script.record_count
-                    ? nmf_ast_record_field(other->as.script.records[j].data, "buffer")
-                    : NULL;
-            if (!a || !b || nmf_ast_value_equal(a, b))
-                continue;
-            status = buffer_edit(repo, original, b, expected, instances, plan, report);
-            c.accepted = a;
-        }
+        if (other)
+            status = collect_buffers(repo, expected, instances, plan, report,
+                                     root->as.script.records, root->as.script.record_count,
+                                     other->as.script.records, other->as.script.record_count);
+    }
+    if (status == NMO_OK && plan->value_count > 1) {
+        qsort(plan->values, plan->value_count, sizeof(*plan->values), nmf_value_edit_compare);
+        for (size_t i = 1; i < plan->value_count; ++i)
+            if (plan->values[i].file_id == plan->values[i - 1].file_id) {
+                status = nmf_error(report, NMO_ERR_INVALID_STATE,
+                                   "E_FLOW_VALUE: duplicate Local edit for file_id %u", plan->values[i].file_id);
+                break;
+            }
     }
     if (status != NMO_OK) {
         nmf_ast_destroy(expected);
@@ -2405,7 +2878,7 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
     if (status != NMO_OK)
         return status;
     if (report && plan->kind == NMF_VALUE) {
-        report->changed_objects = 1;
+        report->changed_objects = plan->value_count;
         report->schedule_preserved = false;
         report->schedule_warnings = 1;
         report->schedule_budget_unknown = true;

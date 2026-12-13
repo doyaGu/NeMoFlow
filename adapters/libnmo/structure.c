@@ -1,10 +1,13 @@
 /* General static pulse graphs. The role ledger is independent of live membership
  * and native runtime IDs; every declaration path keeps its file identity. */
 #include "structure.h"
+#include "layout_view.h"
 #include "../../src/regions/ledger.h"
 #include "../../src/build/ports.h"
 #include "../../src/build/region_source.h"
 #include "../../src/build/script.h"
+#include "../../src/synthesis/array.h"
+#include "../../src/synthesis/entity.h"
 #include "storage.h"
 #include "../../src/artifacts/manifest.h"
 #include "behavior/nmo_script_model.h"
@@ -27,6 +30,8 @@
 #include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "format/nmo_interface_edit.h"
 #include "core/nmo_arena.h"
+#include <float.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -102,8 +107,9 @@ nmo_status_t nmf_structure_upgrade(nmf_ledger_t *c, nmf_report_t *r)
 
 static size_t region_role_limit(unsigned protocol)
 {
-    /* Stateful lowering includes the full native BB, parameter and link records. */
-    return protocol >= NMF_NATIVE_TIME_LEDGER ? 2048u : NMF_ROLE_LIMIT;
+    /* Native lowering can use several ID banks for one behavior. Older structural
+     * ledgers retain their single bank per region. */
+    return protocol >= NMF_NATIVE_RTL_LEDGER ? NMF_STRUCT_TOTAL_LIMIT : NMF_ROLE_STRIDE;
 }
 
 static bool behavior_kind(nmf_role_kind_t k)
@@ -154,6 +160,72 @@ static void limit(nmf_structure_t *s)
     s->limits.wires = NMF_STRUCT_TOTAL_LIMIT;
     s->limits.storage = 16u * 1024u * 1024u;
 }
+
+static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
+{
+    nmf_libnmo_structure_t *bound = nmf_libnmo_structure(s);
+    size_t count = 0;
+    const nmf_guid_t write = {NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_WRITE_LO};
+    const nmf_guid_t read = {NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO};
+    for (size_t i = 0; i < s->count; i++) {
+        const nmf_role_t *v = &s->roles[i];
+        if (!v->present || !v->prototype)
+            continue;
+        nmf_guid_t guid = v->prototype->guid;
+        bool array = nmf_guid_equal(guid, write) || nmf_guid_equal(guid, read);
+        bool moves = guid.d1 == NMF_ENTITY_GUID_HI &&
+                     (guid.d2 == NMF_ENTITY_TRANSLATE_LO || guid.d2 == NMF_ENTITY_SET_POSITION_LO);
+        bool position = guid.d1 == NMF_ENTITY_GUID_HI && guid.d2 == NMF_ENTITY_POSITION_LO;
+        if (!array && !moves && !position)
+            continue;
+        const nmf_role_t *target = NULL, *ordinal = NULL;
+        for (int slot = v->first_child; slot >= 0; slot = s->roles[slot].next_sibling) {
+            const nmf_role_t *port = &s->roles[slot];
+            if (port->source < 0)
+                continue;
+            if ((array && port->kind == NMF_ROLE_TARGET) ||
+                (!array && port->kind == NMF_ROLE_PIN && eq(port->name, NMF_ENTITY_OBJECT_SLOT)))
+                target = &s->roles[port->source];
+            else if (port->kind == NMF_ROLE_PIN && eq(port->name, "Column Index"))
+                ordinal = &s->roles[port->source];
+        }
+        int32_t column = -1;
+        if (!target || !target->object_value || !target->reference_file_id)
+            return fail(r, "checked resource effects require a fixed saved target");
+        if (array) {
+            if (!ordinal || !ordinal->bytes || ordinal->byte_count != sizeof(column))
+                return fail(r, "checked array cells require a fixed column");
+            memcpy(&column, ordinal->bytes, sizeof(column));
+            if (column < 0)
+                return fail(r, "checked array cells require a nonnegative column");
+        }
+        if (!count) {
+            nmf_resource_effect_t *effects = realloc(bound->resource_effects,
+                                                      s->count * sizeof(*effects));
+            if (!effects)
+                return NMO_ERR_NOMEM;
+            bound->resource_effects = effects;
+        }
+        nmf_resource_effect_t effect = {
+            .file_id = target->reference_file_id, .column = column,
+            .write = moves || nmf_guid_equal(guid, write),
+            .controller = v->parent,
+        };
+        for (size_t j = 0; j < count; j++) {
+            const nmf_resource_effect_t *other = &bound->resource_effects[j];
+            if (effect.controller != other->controller && effect.file_id == other->file_id &&
+                effect.column == other->column && (effect.write || other->write))
+                return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
+                                 array ? "E_FLOW_RTL_ARRAY: conflicting accesses in separate controllers (file_id=%u)"
+                                       : "E_FLOW_RTL_CONFLICT: separate controllers share entity file_id=%u",
+                                 effect.file_id);
+        }
+        bound->resource_effects[count++] = effect;
+    }
+    bound->resource_effect_count = count;
+    return NMO_OK;
+}
+
 /* Make the structure from a region. Messages may be addressed to the saved
  * objects of `origin`; NULL for none. */
 static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *origin,
@@ -164,7 +236,8 @@ static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *ori
     nmf_diagnostic_t d = {0};
     limit(s);
     nmf_status_t status = nmf_region_source_declare(s, &objects, ast, r ? &d : NULL);
-    return nmf_core_status(r, status, &d);
+    nmo_status_t declared = nmf_core_status(r, status, &d);
+    return declared == NMO_OK ? record_resource_effects(s, r) : declared;
 }
 /* Build from the text of a region. */
 static nmo_status_t build_source(nmf_structure_t *s, const char *source, nmf_report_t *r)
@@ -188,7 +261,8 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
         "bridge.in[0];link bridge.out[0] -> dst.in[0];}";
     const nmf_ast_root_t *root = ast->root_count ? ast->roots[0] : NULL;
     if (!root || root->kind != NMF_ROOT_OVERLAY || root->as.overlay.items.count < 7 ||
-        root->as.overlay.items.data[4]->kind != NMF_ITEM_GRAPH ||
+        (root->as.overlay.items.data[4]->kind != NMF_ITEM_GRAPH &&
+         root->as.overlay.items.data[4]->kind != NMF_ITEM_NODE) ||
         root->as.overlay.items.data[5]->kind != NMF_ITEM_CONNECT ||
         root->as.overlay.items.data[6]->kind != NMF_ITEM_CONNECT)
         return NULL;
@@ -204,7 +278,7 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
     probe->attribute_count = root->attribute_count;
     for (size_t i = 0; i < 4; ++i)
         list[i] = orig[i];
-    list[4]->as.graph.name = orig[4]->as.graph.name;
+    list[4]->as.graph.name = *nmf_ast_item_name(orig[4]);
     /* The boundary may name its port by label; the probe's has only one. */
     nmf_ast_expr_t *first = list[5]->as.connect.to->as.path.postfix[0].as.port.index;
     for (size_t i = 5; i < 7; ++i) {
@@ -234,7 +308,8 @@ static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
     }
     return d;
 }
-static uint32_t fixed_array_target(const nmo_object_repository_t *repo, nmo_object_id_t id)
+static uint32_t fixed_target(const nmo_object_repository_t *repo, nmo_object_id_t id,
+                             nmo_guid_t type)
 {
     for (unsigned depth = 0; id && depth < 32; ++depth) {
         const nmo_object_t *o = object(repo, id);
@@ -246,41 +321,48 @@ static uint32_t fixed_array_target(const nmo_object_repository_t *repo, nmo_obje
         }
         if (o->class_id == NMO_CID_PARAMETERLOCAL || o->class_id == NMO_CID_PARAMETER) {
             const nmo_parameter_state_t *p = o->state;
-            if (nmo_guid_equals(p->type_guid, CKPGUID_DATAARRAY))
+            if (nmo_guid_equals(p->type_guid, type))
                 return nmf_file_id(repo, nmo_parameter_object_id(p));
         }
         break;
     }
     return 0; /* No statically known target. */
 }
-static bool native_peer_conflict(const nmo_script_model_t *model, const nmo_object_repository_t *repo,
-                                 const nmo_script_node_t *node,
-                                 const nmf_libnmo_structure_t *s, unsigned depth)
+static const nmf_resource_effect_t *native_peer_conflict(const nmo_script_model_t *model,
+    const nmo_object_repository_t *repo, const nmo_script_node_t *node,
+    const nmf_libnmo_structure_t *s, unsigned depth)
 {
     if (!node || depth > 32)
-        return true;
-    if ((node->flags & CKBEHAVIOR_USEFUNCTION) && node->compatible_class_id == NMO_CID_DATAARRAY) {
+        return &s->resource_effects[0];
+    bool array = node->compatible_class_id == NMO_CID_DATAARRAY;
+    bool moves = nmo_guid_equals(node->prototype_guid, nmf_libnmo_guid(NMF_BLOCK_TRANSLATE)) ||
+                 nmo_guid_equals(node->prototype_guid, nmf_libnmo_guid(NMF_BLOCK_SET_POSITION));
+    if ((node->flags & CKBEHAVIOR_USEFUNCTION) && (array || moves)) {
         const nmo_object_t *o = object(repo, node->id);
         uint32_t target = o && o->state
-                              ? fixed_array_target(repo, nmo_behavior_target_parameter_id(o->state))
+                              ? fixed_target(repo, nmo_behavior_target_parameter_id(o->state),
+                                             array ? CKPGUID_DATAARRAY : CKPGUID_3DENTITY)
                               : 0;
-        bool reads_only = nmo_guid_equals(node->prototype_guid, NMO_GUID(0x33b99f51u, 0x07d95c45u));
+        bool reads_only = nmo_guid_equals(node->prototype_guid, NMO_GUID(0x33b99f51u, 0x07d95c45u)) ||
+                          nmo_guid_equals(node->prototype_guid,
+                                          NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO));
         for (size_t i = 0; i < s->resource_effect_count; ++i)
-            if (s->resource_effects[i].column >= 0 &&
+            if ((s->resource_effects[i].column >= 0) == array &&
                 (!target || target == s->resource_effects[i].file_id) &&
                 (!reads_only || s->resource_effects[i].write))
-                return true;
+                return &s->resource_effects[i];
     }
     size_t count;
     const nmo_object_id_t *children = nmo_script_model_children(model, &count);
-    for (size_t i = 0; i < node->child_count; ++i)
-        if (native_peer_conflict(model, repo,
-                                 nmo_script_model_find_node(model, children[node->first_child + i]),
-                                 s, depth + 1))
-            return true;
-    return false;
+    for (size_t i = 0; i < node->child_count; ++i) {
+        const nmf_resource_effect_t *conflict = native_peer_conflict(
+            model, repo, nmo_script_model_find_node(model, children[node->first_child + i]), s, depth + 1);
+        if (conflict)
+            return conflict;
+    }
+    return NULL;
 }
-static nmo_status_t check_native_array_peers(nmo_document_t *w, const nmf_plan_t *plan,
+static nmo_status_t check_native_resource_peers(nmo_document_t *w, const nmf_plan_t *plan,
                                              const nmf_libnmo_structure_t *s, nmf_report_t *r)
 {
     if (!s->resource_effect_count)
@@ -300,10 +382,13 @@ static nmo_status_t check_native_array_peers(nmo_document_t *w, const nmf_plan_t
         if (nmf_file_id(repo, link->id) == plan->link_file_id)
             continue;
         const nmo_script_node_t *peer = nmo_script_model_find_node(model, link->target_node_id);
-        if (native_peer_conflict(model, repo, peer, s, 0)) {
+        const nmf_resource_effect_t *conflict = native_peer_conflict(model, repo, peer, s, 0);
+        if (conflict) {
             status =
                 nmf_error(r, NMO_ERR_VALIDATION_FAILED,
-                           "E_FLOW_RTL_ARRAY: unordered native array effect on a sibling branch");
+                           conflict->column >= 0
+                               ? "E_FLOW_RTL_ARRAY: unordered native array effect on a sibling branch"
+                               : "E_FLOW_RTL_CONFLICT: unordered native entity effect on a sibling branch");
             break;
         }
     }
@@ -351,16 +436,23 @@ static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *
     nmf_report_t bound = {0};
     if (status == NMO_OK)
         status =
-            probe ? nmf_plan_structure(w, sha, probe, &v->plan, &bound) : NMO_ERR_INVALID_ARGUMENT;
+            probe ? nmf_plan_structure(w, sha, probe, &v->plan, &bound, true) : NMO_ERR_INVALID_ARGUMENT;
     if (status != NMO_OK)
         nmf_report_forward(r, &bound);
     nmf_report_release(&bound);
+    if (status == NMO_OK) {
+        nmf_diagnostic_t d = {0};
+        v->structure->editor_layout_available = v->plan.routed_layout;
+        status = nmf_core_status(r, nmf_structure_check_layout(v->structure, r ? &d : NULL), &d);
+    }
     if (status == NMO_OK && v->active)
-        status = check_native_array_peers(w, &v->plan, nmf_libnmo_structure(v->structure), r);
+        status = check_native_resource_peers(w, &v->plan, nmf_libnmo_structure(v->structure), r);
     if (status == NMO_OK)
         status = nmf_storage_bind(w, v->structure, v->plan.link_file_id, r);
     if (status == NMO_OK) {
         nmf_structure_t *s = v->structure;
+        s->roles[s->incoming].current_delay = v->plan.anchor_current_delay;
+        s->roles[s->incoming].initial_delay = v->plan.anchor_initial_delay;
         free(v->plan.graph_in);
         v->plan.graph_in = strdup(s->roles[s->in].name);
         free(v->plan.graph_out);
@@ -368,7 +460,7 @@ static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *
         v->plan.structure = s;
         nmf_buffer_t key = {0};
         const char *overlay = ast->roots[0]->name.text.data, *name = v->plan.graph_name;
-        nmf_printf(&key, "script:%u/overlay:%zu:%s/graph:%zu:%s", v->plan.root_file_id,
+        nmf_printf(&key, "script:%u/overlay:%zu:%s/graph:%zu:%s", nmf_plan_script_file_id(&v->plan),
                     strlen(overlay), overlay, strlen(name), name);
         char actual[65];
         nmf_sha256(key.data, key.size, actual);
@@ -456,11 +548,7 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
         status = seed_roles(nmo_document_get_context(w), v,
                             c->libraries, r);
     }
-    nmf_role_pool_t pool;
     size_t total = 0, storage_total = 0;
-    if (c->count && !nmf_region_role_pool(&pool, highest, NMF_REGION_LIMIT,
-                                          NMF_ROLE_LIMIT, region_role_limit(c->protocol)))
-        status = fail(r, "persistent structure role identity space exhausted");
     for (size_t i = 0; i < c->count && status == NMO_OK; ++i) {
         nmf_region_item_t *v = &c->items[i];
         if (c->protocol == 3) {
@@ -518,9 +606,13 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
             status = fail(r, "total cumulative role limit exceeded");
             break;
         }
+        nmf_role_pool_t pool;
+        if (!nmf_region_role_pool(&pool, highest, NMF_REGION_LIMIT, NMF_ROLE_STRIDE, s->count)) {
+            status = fail(r, "persistent structure role identity space exhausted");
+            break;
+        }
         for (size_t j = 0; j < s->count && status == NMO_OK; ++j) {
             nmf_role_t *p = &s->roles[j];
-            /* Allocate additional entries after every legacy region stride. */
             uint32_t expected = v->seed_source && j < 10 ? v->ids[j]
                                 : eq(p->key, "link.incoming")
                                     ? v->plan.link_file_id
@@ -529,6 +621,10 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
                 status = fail(r, "role ID disagrees with its reserved region birth slot");
             p->file_id = expected;
         }
+        if (status == NMO_OK && v->dag_layout && v->plan.routed_layout)
+            status = nmf_layout_remember_positions(s, false);
+        if (status != NMO_OK)
+            break;
         memset(v->plan.region.created_file_ids, 0, sizeof(v->plan.region.created_file_ids));
         for (size_t j = 0; j < s->count && j < 10; ++j)
             v->plan.region.created_file_ids[j] = s->roles[j].file_id;
@@ -581,6 +677,13 @@ yyjson_mut_val *nmf_structure_roles_write(yyjson_mut_doc *doc, const nmf_region_
                   yyjson_mut_obj_add_uint(doc, o, "file_id", p->file_id) &&
                   yyjson_mut_obj_add_bool(doc, o, "present", p->present) &&
                   yyjson_mut_arr_append(roles, o);
+        if (ok && p->editor_position.owner_file_id) {
+            yyjson_mut_val *position = yyjson_mut_arr(doc);
+            ok = position && yyjson_mut_arr_add_uint(doc, position, p->editor_position.owner_file_id) &&
+                 yyjson_mut_arr_add_real(doc, position, p->editor_position.x) &&
+                 yyjson_mut_arr_add_real(doc, position, p->editor_position.y) &&
+                 yyjson_mut_obj_add_val(doc, o, "editor_position", position);
+        }
         if (!ok)
             return NULL;
     }
@@ -616,6 +719,22 @@ nmo_status_t nmf_structure_roles_read(yyjson_val *value, nmf_region_item_t *v, u
         if (!nmf_structure_record(s, key, (nmf_role_kind_t)k, (uint32_t)id))
             return nmf_structure_find(s, key) >= 0 ? fail(r, "duplicate persistent role key")
                                                    : NMO_ERR_NOMEM;
+        yyjson_val *position = yyjson_obj_get(o, "editor_position");
+        if (position) {
+            yyjson_val *owner = yyjson_arr_get(position, 0);
+            yyjson_val *x = yyjson_arr_get(position, 1), *y = yyjson_arr_get(position, 2);
+            uint64_t owner_id = yyjson_get_uint(owner);
+            double px = yyjson_get_real(x), py = yyjson_get_real(y);
+            if (!v->dag_layout || !behavior_kind((nmf_role_kind_t)k) || yyjson_arr_size(position) != 3 ||
+                !yyjson_is_uint(owner) || !owner_id || owner_id >= UINT32_MAX ||
+                !yyjson_is_real(x) || !yyjson_is_real(y) || !isfinite(px) || !isfinite(py) ||
+                px < 0 || px > FLT_MAX || py < 0 || py > FLT_MAX)
+                return fail(r, "invalid recorded editor position");
+            nmf_role_t *role = &s->roles[s->count - 1];
+            role->editor_position.owner_file_id = (uint32_t)owner_id;
+            role->editor_position.x = (float)px;
+            role->editor_position.y = (float)py;
+        }
     }
     return NMO_OK;
 }
@@ -635,7 +754,9 @@ static nmo_status_t boundary_link(const nmf_builder_t *b, nmf_structure_t *s, nm
                                   nmf_object_t from, nmf_object_t to, int at, nmf_report_t *r)
 {
     nmf_role_t *link = &s->roles[at];
-    nmo_status_t status = (nmo_status_t)b->link(b->user, root, from, to, &link->id);
+    nmo_status_t status = (nmo_status_t)((link->current_delay || link->initial_delay)
+        ? b->link_delayed(b->user, root, from, to, link->current_delay, link->initial_delay, &link->id)
+        : b->link(b->user, root, from, to, &link->id));
     if (status != NMO_OK && r) {
         nmf_diagnostic_t d = {0};
         nmf_core_error(&d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot build pulse link %s", link->key);
@@ -654,6 +775,23 @@ static nmo_status_t apply_roles(const nmf_builder_t *b, const nmf_objects_t *obj
                                              r ? &d : NULL);
     return emitted(p, status, &made, &d, r);
 }
+
+/* The transaction has already snapshotted this lane when removing the old
+ * link. Keep the inherited delay in its original queue order among siblings. */
+static nmo_status_t keep_incoming_position(nmo_array_t *links, size_t position, nmf_object_t incoming)
+{
+    if (position >= links->count)
+        return NMO_ERR_INVALID_STATE;
+    size_t last = links->count - 1;
+    nmo_behavior_ref_t *refs = links->data;
+    if (nmo_behavior_ref_array_get_id(links, last) != incoming)
+        return NMO_ERR_INVALID_STATE;
+    nmo_behavior_ref_t entry = refs[last];
+    memmove(refs + position + 1, refs + position, (last - position) * sizeof(*refs));
+    refs[position] = entry;
+    return NMO_OK;
+}
+
 nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
     nmf_structure_t *s = p->structure;
@@ -673,8 +811,19 @@ nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf
     p->removed = (uint32_t)old;
     NMO_RETURN_IF_ERROR(apply_roles(&b, &objects, root, p, r));
     /* The region takes the place of the link it was anchored to. */
+    nmo_array_t *links = NULL;
+    size_t position = 0;
+    if (nmf_plan_has_delayed_anchor(p)) {
+        const nmo_object_t *owner = object(origin.repository, root);
+        nmo_behavior_state_t *parent = owner ? owner->state : NULL;
+        if (!parent || !nmo_behavior_ref_array_find(&parent->sub_behavior_links, old, &position))
+            return fail(r, "original anchor position disappeared");
+        links = &parent->sub_behavior_links;
+    }
     NMO_RETURN_IF_ERROR((nmo_status_t)b.unlink(b.user, root, old));
     NMO_RETURN_IF_ERROR(boundary_link(&b, s, root, from, s->roles[s->in].id, s->incoming, r));
+    if (links)
+        NMO_RETURN_IF_ERROR(keep_incoming_position(links, position, s->roles[s->incoming].id));
     p->created_count++;
     NMO_RETURN_IF_ERROR(boundary_link(&b, s, root, s->roles[s->out].id, to, s->outgoing, r));
     p->created_count++;
@@ -685,6 +834,14 @@ nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf
     p->created[9] = (uint32_t)s->roles[s->outgoing].id;
     return nmf_structure_layout_apply(e, p, r);
 }
+static bool lane_entry(const nmo_array_t *lane, size_t position, nmf_object_t id)
+{
+    if (position >= lane->count)
+        return false;
+    const nmo_behavior_ref_t *ref = (const nmo_behavior_ref_t *)lane->data + position;
+    return ref->ref.state == NMO_REF_RESOLVED && ref->ref.id == id && !ref->chunk;
+}
+
 static bool lane_manifest(const nmo_array_t *a, const nmf_structure_t *s, int parent, int kind)
 {
     static const unsigned kinds[] = {
@@ -701,14 +858,16 @@ static bool lane_manifest(const nmo_array_t *a, const nmf_structure_t *s, int pa
     size_t count;
     if (!members(s, parent, kinds[kind], &list, &count))
         return false;
-    bool same = count == a->count;
-    for (size_t n = 0; same && n < count; n++) {
-        const nmo_behavior_ref_t *ref = (const nmo_behavior_ref_t *)a->data + n;
-        same = ref->ref.state == NMO_REF_RESOLVED && ref->ref.id == s->roles[list[n].index].id &&
-               !ref->chunk;
-    }
+    bool same = true;
+    for (size_t n = 0; same && n < count; n++)
+        same = lane_entry(a, n, s->roles[list[n].index].id);
     free(list);
-    return same;
+    for (size_t i = 0; same && i < s->exposed_count; i++) {
+        const nmf_exposed_parameter_t *v = &s->exposed[i];
+        if (v->graph == parent && (kinds[kind] >> s->roles[v->parameter].kind & 1u))
+            same = lane_entry(a, count++, s->roles[v->parameter].id);
+    }
+    return same && count == a->count;
 }
 /* An operation the host made: of its guid, in its graph, with the
  * parameters of its roles. The editor names it after its declaration, so
@@ -784,9 +943,16 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
                 !lane_manifest(&b->operations, s, (int)i, 7) || b->has_interface || b->interface_chunk ||
                 b->interface_data || b->has_single_activity || b->single_activity_flags)
                 return false;
+            int target = -1;
+            for (int j = v->first_child; j >= 0; j = s->roles[j].next_sibling)
+                if (s->roles[j].present && s->roles[j].kind == NMF_ROLE_TARGET)
+                    target = j;
+            uint32_t graph_flags = root ? CKBEHAVIOR_SCRIPT | CKBEHAVIOR_TOPMOST : 0;
+            if (target >= 0)
+                graph_flags |= CKBEHAVIOR_TARGETABLE;
             if (b->flags != (nop ? (CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_USEFUNCTION |
                                     v->prototype->flags)
-                                 : root ? CKBEHAVIOR_SCRIPT | CKBEHAVIOR_TOPMOST : 0) ||
+                                 : graph_flags) ||
                 b->block_guid.d1 != (nop ? v->prototype->guid.d1 : 0) ||
                 b->block_guid.d2 != (nop ? v->prototype->guid.d2 : 0) ||
                 b->block_version !=
@@ -796,11 +962,6 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
                     (v->parent < 0 ? (root ? 0 : owner->id) : s->roles[v->parent].id) ||
                 !b->has_save_flags)
                 return false;
-            int target = -1;
-            for (size_t j = 0; j < s->count; j++)
-                if (s->roles[j].present && s->roles[j].parent == (int)i &&
-                    s->roles[j].kind == NMF_ROLE_TARGET)
-                    target = (int)j;
             if (nmo_behavior_target_parameter_id(b) != (target < 0 ? 0 : s->roles[target].id))
                 return false;
             uint32_t flags = 0;
@@ -919,7 +1080,8 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
             uint32_t a = v->from < 0 ? from->id : s->roles[v->from].id,
                      b = v->to < 0 ? to->id : s->roles[v->to].id;
             if (nmo_behaviorlink_in_io_id(l) != a || nmo_behaviorlink_out_io_id(l) != b ||
-                l->activation_delay || l->initial_activation_delay || !l->has_format ||
+                l->activation_delay != v->current_delay ||
+                l->initial_activation_delay != v->initial_delay || !l->has_format ||
                 !l->use_new_format || l->has_legacy_curdelay || l->has_legacy_ios ||
                 l->has_legacy_delay)
                 return false;
@@ -981,6 +1143,20 @@ static void *allocated(nmo_arena_t *a, size_t count, size_t size, size_t alignme
         memset(p, 0, (count ? count : 1) * size);
     return p;
 }
+
+static void apply_rectangle(nmo_interface_behavior_t *sub, const nmf_layout_rect_t *layout)
+{
+    float *fields[] = {
+        [NMF_LAYOUT_X] = &sub->h_pos, [NMF_LAYOUT_Y] = &sub->v_pos,
+        [NMF_LAYOUT_WIDTH] = &sub->h_size, [NMF_LAYOUT_HEIGHT] = &sub->v_size,
+        [NMF_LAYOUT_EXPANDED_WIDTH] = &sub->h_expand_size,
+        [NMF_LAYOUT_EXPANDED_HEIGHT] = &sub->v_expand_size,
+    };
+    for (size_t i = 0; i < NMF_LAYOUT_FIELD_COUNT; i++)
+        if (layout->fields & (1u << i))
+            *fields[i] = layout->values[i];
+}
+
 static nmo_status_t graph_body(nmo_arena_t *arena, const nmf_structure_t *s, int owner,
                                nmo_interface_body_t *b)
 {
@@ -1054,9 +1230,50 @@ static nmo_status_t graph_body(nmo_arena_t *arena, const nmf_structure_t *s, int
         }
     return NMO_OK;
 }
+/* The ordinary compiler still declares and checks the entire behavior.
+ * Reuse only the graph and its ordered pulse lanes from the saved document. */
+static bool bind_interface(nmf_structure_t *s, const nmo_object_repository_t *repo,
+                           const nmf_ast_root_t *decl)
+{
+    const nmf_ast_value_t *binding = decl->as.script.native_binding;
+    size_t ordinal[2] = {0};
+    for (size_t i = 0; i < s->count; ++i) {
+        nmf_role_t *role = &s->roles[i];
+        const nmf_ast_value_t *identity = binding;
+        if ((int)i != s->root) {
+            if (role->parent != s->root || (role->kind != NMF_ROLE_IN && role->kind != NMF_ROLE_OUT))
+                continue;
+            unsigned k = role->kind == NMF_ROLE_OUT;
+            const nmf_ast_value_t *ports = nmf_ast_record_field(binding, k ? "outputs" : "inputs");
+            identity = NULL;
+            nmf_ast_items_t items = decl->as.script.items;
+            for (size_t j = 0; j < items.count; j++) {
+                const nmf_ast_item_t *item = items.data[j];
+                if (item->kind == NMF_ITEM_PORT && item->as.port.native_identity &&
+                    nmf_text_is(item->as.port.name.text, role->name))
+                    identity = item->as.port.native_identity;
+            }
+            if (!identity) {
+                if (!ports || ports->kind != NMF_VALUE_ARRAY || ordinal[k] >= ports->as.array.count)
+                    return false;
+                identity = ports->as.array.items[ordinal[k]++];
+            }
+        }
+        const nmf_ast_value_t *id = nmf_ast_record_field(identity, "id");
+        if (!id || id->kind != NMF_VALUE_UNSIGNED || id->as.unsigned_integer > UINT32_MAX)
+            return false;
+        nmo_object_t *o = file(repo, (uint32_t)id->as.unsigned_integer);
+        if (!o || o->class_id != ((int)i == s->root ? NMO_CID_BEHAVIOR : NMO_CID_BEHAVIORIO))
+            return false;
+        role->id = o->id;
+        role->bound_interface = true;
+    }
+    return true;
+}
+
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast_root_t *decl,
-                                          unsigned protocol, const nmf_libraries_t *libraries,
-                                          nmf_plan_t *p, nmf_report_t *r)
+                                         unsigned protocol, const nmf_libraries_t *libraries, nmf_plan_t *p,
+                                         nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_script_edit_document(tx);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
@@ -1066,6 +1283,7 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     nmf_libnmo_structure_t *bound = nmf_libnmo_structure(s);
     p->structure = s;
     s->protocol = protocol;
+    s->editor_layout_available = true;
     attach(s, nmo_document_get_context(doc), libraries);
     bound->value_arena = nmo_arena_create(NULL, 4096);
     if (!bound->value_arena)
@@ -1075,13 +1293,23 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     nmf_builder_t builder = nmf_libnmo_builder(tx);
     nmf_objects_t objects = nmf_libnmo_objects(&origin);
     nmf_diagnostic_t declared = {0};
-    nmf_emitted_t made;
-    nmf_status_t made_status =
-        nmf_structure_make_script(s, decl, &builder, &objects, &made, r ? &declared : NULL);
+    nmf_emitted_t made = {0};
+    const nmf_ast_value_t *binding = decl->as.script.native_binding;
+    nmf_status_t made_status = nmf_structure_declare_script(s, decl, &objects, r ? &declared : NULL);
+    if (made_status == NMF_OK && binding && !bind_interface(s, repo, decl))
+        return nmf_error(r, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: cannot bind saved graph interface");
+    if (made_status == NMF_OK)
+        made_status = nmf_structure_finish_script(s, &builder, &objects, &made, r ? &declared : NULL);
     NMO_RETURN_IF_ERROR(emitted(p, made_status, &made, &declared, r));
+    if (binding)
+        return NMO_OK; /* Preserve the saved interface and its geometry. */
     if (!nmf_structure_valid(repo, p))
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_ORACLE: new script violates role manifest");
 
+    /* A fresh v8 script has no saved editor layout. Do not introduce
+     * sectioned v9 interface chunks into a legacy document. */
+    if (decl->as.script.native_host)
+        return NMO_OK;
     nmo_object_t *root = object(repo, s->roles[s->root].id);
     nmo_behavior_state_t *b = root->state;
     nmo_arena_t *arena = nmo_object_get_storage_arena(root);
@@ -1095,8 +1323,11 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     NMO_RETURN_IF_ERROR(graph_body(arena, s, s->root, &d->script.body));
     size_t count = nmf_structure_layout_count(p) - 1;
     d->subs = allocated(arena, count, sizeof(*d->subs), _Alignof(nmo_interface_behavior_t));
-    if (!d->subs)
+    nmf_layout_position_t *positions =
+        allocated(arena, s->count, sizeof(*positions), _Alignof(nmf_layout_position_t));
+    if (!d->subs || !positions)
         return NMO_ERR_NOMEM;
+    NMO_RETURN_IF_ERROR(nmf_layout_positions(s, positions));
     for (size_t i = 0; i < s->count; ++i) {
         const nmf_role_t *v = &s->roles[i];
         if ((int)i == s->root || !v->present || !behavior_kind(v->kind))
@@ -1106,12 +1337,13 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
         *sub = (nmo_interface_behavior_t){.behavior_id = v->id,
                                           .depth = (int32_t)(nesting(s, (int)i) - 1),
                                           .flags = native ? NMO_INTERFACE_FLAG_HEADER_ONLY : 0,
-                                          .h_pos = 80.f + 160.f * (float)(i % 8),
-                                          .v_pos = 40.f + 96.f * (float)(i / 8),
+                                          .h_pos = positions[i].x,
+                                          .v_pos = positions[i].y,
                                           .h_size = 60,
                                           .v_size = native ? 32 : 40,
                                           .h_expand_size = native ? 60 : 240,
                                           .v_expand_size = native ? 32 : 120};
+        apply_rectangle(sub, &v->layout);
         if (!native)
             NMO_RETURN_IF_ERROR(graph_body(arena, s, (int)i, &sub->body));
     }
@@ -1127,21 +1359,29 @@ nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *e, nmf_plan_t 
         return NMO_OK;
     nmo_document_t *doc = nmo_behavior_execution_document(e);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_object_t *root = file(repo, p->root_file_id);
+    nmo_object_t *root = file(repo, nmf_plan_layout_file_id(p));
+    const nmo_object_t *parent = file(repo, p->root_file_id);
+    if (!root || !parent)
+        return NMO_ERR_NOT_FOUND;
     nmo_behavior_state_t *b = root->state;
-    nmo_arena_t *arena = nmo_object_get_storage_arena(root);
+    nmo_script_edit_tx_t *tx = nmo_behavior_execution_transaction(e);
+    nmo_interface_data_t *opened = NULL;
+    nmo_arena_t *arena = NULL;
+    NMO_RETURN_IF_ERROR(nmo_script_edit_open_interface(tx, root->id, &opened, &arena));
     nmo_interface_data_t *d = NULL;
     nmo_status_t copied = nmf_layout_copy_runtime(doc, b, arena, &d);
     if (copied != NMO_OK)
         return nmf_error(r, copied, "E_FLOW_NATIVE: cannot copy routed interface");
-    if (!d)
+    nmf_layout_scope_t scope;
+    if (!d || !nmf_layout_scope(d, parent->id, &scope))
         return fail(r, "original routed interface is missing");
+    nmo_interface_body_t *body = scope.body;
     size_t index = 0;
-    while (index < d->script.body.link_count && d->script.body.links[index].link_id != p->removed)
+    while (index < body->link_count && body->links[index].link_id != p->removed)
         index++;
-    if (index == d->script.body.link_count)
+    if (index == body->link_count)
         return fail(r, "consumed route disappeared");
-    nmo_interface_link_t old = d->script.body.links[index];
+    nmo_interface_link_t old = body->links[index];
     size_t middle = old.point_count / 2;
     nmo_interface_behavior_t *from = nmo_interface_find_sub(d, old.start.id),
                              *to = nmo_interface_find_sub(d, old.end.id);
@@ -1149,58 +1389,67 @@ nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *e, nmf_plan_t 
         return fail(r, "route endpoint layout disappeared");
     float x = old.point_count ? old.points[middle * 2] : from->h_pos / 2 + to->h_pos / 2;
     float y = old.point_count ? old.points[middle * 2 + 1] : from->v_pos / 2 + to->v_pos / 2;
-    nmo_interface_link_t *links = allocated(arena, d->script.body.link_count + 1, sizeof(*links),
+    nmo_interface_link_t *links = allocated(arena, body->link_count + 1, sizeof(*links),
                                             _Alignof(nmo_interface_link_t));
     size_t count = nmf_structure_layout_count(p);
     nmo_interface_behavior_t *subs =
         allocated(arena, d->sub_count + count, sizeof(*subs), _Alignof(nmo_interface_behavior_t));
     if (!links || !subs)
         return NMO_ERR_NOMEM;
-    memcpy(links, d->script.body.links, index * sizeof(*links));
+    memcpy(links, body->links, index * sizeof(*links));
     links[index] = links[index + 1] = old;
     links[index].link_id = p->created[8];
-    links[index].end = (nmo_interface_endpoint_t){p->created[0], 0, NMO_INTERFACE_ENDPOINT_BIN};
+    nmf_structure_t *s = p->structure;
+    links[index].end = layout_endpoint(s, s->in);
     links[index].point_count = old.point_count ? middle + 1 : 0;
     links[index + 1].link_id = p->created[9];
-    links[index + 1].start =
-        (nmo_interface_endpoint_t){p->created[0], 0, NMO_INTERFACE_ENDPOINT_BOUT};
+    links[index + 1].start = layout_endpoint(s, s->out);
     links[index + 1].point_count = old.point_count ? old.point_count - middle : 0;
     links[index + 1].points = old.point_count ? old.points + middle * 2 : NULL;
-    memcpy(links + index + 2, d->script.body.links + index + 1,
-           (d->script.body.link_count - index - 1) * sizeof(*links));
-    memcpy(subs, d->subs, d->sub_count * sizeof(*subs));
-    nmf_structure_t *s = p->structure;
-    size_t out = d->sub_count;
+    memcpy(links + index + 2, body->links + index + 1,
+           (body->link_count - index - 1) * sizeof(*links));
+    /* A nested body is part of d->subs. Replace its route before copying it. */
+    body->links = links;
+    body->link_count++;
+    memcpy(subs, d->subs, scope.end * sizeof(*subs));
+    memcpy(subs + scope.end + count, d->subs + scope.end, (d->sub_count - scope.end) * sizeof(*subs));
+    size_t out = scope.end;
     for (size_t order = 0; order < s->count; ++order)
         for (size_t i = 0; i < s->count; ++i) {
             const nmf_role_t *v = &s->roles[i];
             if (!v->present || v->order != order || !behavior_kind(v->kind))
                 continue;
             bool top = (int)i == s->root, nop = native_kind(v->kind);
+            nmf_layout_position_t position = top ? (nmf_layout_position_t){x, y}
+                                                  : nmf_layout_region_position(s, i);
             nmo_interface_behavior_t *sub = &subs[out++];
             *sub = (nmo_interface_behavior_t){
                 .behavior_id = v->id,
-                .depth = (int32_t)nesting(s, (int)i),
+                .depth = scope.depth + nesting(s, (int)i),
                 .flags = nop ? NMO_INTERFACE_FLAG_HEADER_ONLY : 0,
-                .h_pos = top ? x : (s->seeded && i == 3 ? 80.f : 80.f + 160.f * (float)(i % 8)),
-                .v_pos = top ? y : (s->seeded && i == 3 ? 40.f : 40.f + 96.f * (float)(i / 8)),
+                .h_pos = position.x,
+                .v_pos = position.y,
                 .h_size = 60,
                 .v_size = nop ? 32 : 40,
                 .h_expand_size = nop ? 60 : 240,
                 .v_expand_size = nop ? 32 : 120};
+            apply_rectangle(sub, &v->layout);
             if (!nop)
                 NMO_RETURN_IF_ERROR(graph_body(arena, s, (int)i, &sub->body));
         }
-    d->script.body.links = links;
-    d->script.body.link_count++;
     d->subs = subs;
     d->sub_count += count;
     b->interface_data = d;
     b->interface_chunk = NULL;
     b->interface_ids_are_runtime = true;
-    return nmo_script_edit_interface_changed(nmo_behavior_execution_transaction(e), root->id);
+    return nmo_script_edit_interface_changed(tx, root->id);
 }
 /* Independent rule manifest: this never calls graph_body or the mutator. */
+static float expected_dimension(const nmf_layout_rect_t *layout, nmf_layout_field_t field, float fallback)
+{
+    return layout->fields & (1u << field) ? layout->values[field] : fallback;
+}
+
 nmo_status_t nmf_structure_layout_audit(nmo_arena_t *arena, const nmo_interface_data_t *original,
                                          const nmo_interface_behavior_t *actual, size_t count,
                                          const nmf_plan_t *p, float x, float y)
@@ -1223,16 +1472,19 @@ nmo_status_t nmf_structure_layout_audit(nmo_arena_t *arena, const nmo_interface_
             for (int parent = v->parent; parent >= 0; parent = s->roles[parent].parent)
                 depth++;
             nmo_interface_behavior_t *b = expected + next++;
+            const nmf_layout_rect_t *rect = &v->layout;
+            nmf_layout_position_t position = top ? (nmf_layout_position_t){x, y}
+                                                  : nmf_layout_region_position(s, i);
             *b = (nmo_interface_behavior_t){
                 .behavior_id = v->id,
                 .depth = (int32_t)depth,
                 .flags = nop ? 0x8000 : 0,
-                .h_pos = top ? x : (s->seeded && i == 3 ? 80.f : 80.f + 160.f * (float)(i % 8)),
-                .v_pos = top ? y : (s->seeded && i == 3 ? 40.f : 40.f + 96.f * (float)(i / 8)),
-                .h_size = 60,
-                .v_size = nop ? 32 : 40,
-                .h_expand_size = nop ? 60 : 240,
-                .v_expand_size = nop ? 32 : 120};
+                .h_pos = expected_dimension(rect, NMF_LAYOUT_X, position.x),
+                .v_pos = expected_dimension(rect, NMF_LAYOUT_Y, position.y),
+                .h_size = expected_dimension(rect, NMF_LAYOUT_WIDTH, 60),
+                .v_size = expected_dimension(rect, NMF_LAYOUT_HEIGHT, nop ? 32 : 40),
+                .h_expand_size = expected_dimension(rect, NMF_LAYOUT_EXPANDED_WIDTH, nop ? 60 : 240),
+                .v_expand_size = expected_dimension(rect, NMF_LAYOUT_EXPANDED_HEIGHT, nop ? 32 : 120)};
             if (nop)
                 continue;
             b->body = (nmo_interface_body_t){.has_body = true,

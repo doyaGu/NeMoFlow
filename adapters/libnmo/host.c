@@ -3,6 +3,7 @@
  * callback of the builder is one step of a script edit transaction. */
 #include "storage.h"
 #include "../../src/model/original_values.h"
+#include "../../src/build/wire_operators.h"
 #include "document/nmo_document_file_state.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_data.h"
@@ -10,9 +11,12 @@
 #include "object/nmo_context.h"
 #include "object/nmo_manager_guids.h"
 #include "object/nmo_object_edit.h"
+#include "object/builtin/nmo_behaviorlink_schemas.h"
+#include "object/builtin/nmo_dataarray_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "document/nmo_document_edit.h"
 #include "type/nmo_type_query.h"
+#include "type/nmo_operations.h"
 #include "type/nmo_type_system.h"
 #include <stdio.h>
 #include <string.h>
@@ -193,8 +197,53 @@ static const nmo_type_descriptor_t *operation_of(void *user, nmf_guid_t guid)
     const nmo_type_descriptor_t *t = descriptor(user, guid);
     return t && (t->category & NMO_TYPE_CATEGORY_OPERATION) ? t : NULL;
 }
+
+static const nmo_operation_family_t *wire_operation_family(nmo_context_t *ctx, nmf_guid_t operation)
+{
+    nmo_guid_t key = guid(operation);
+    if (!nmf_guid_equal(operation, NMF_WIRE_CHOICES) && !nmf_guid_equal(operation, NMF_WIRE_SELECT))
+        return NULL;
+    return nmo_operation_registry_get_family(nmo_context_get_operation_registry(ctx), &key);
+}
+
+nmo_context_t *nmf_libnmo_create_wire_context(const char *data_dir)
+{
+#ifdef NMO_OP_GUID_LAZY_SELECT
+    return nmo_context_create_with_lazy_selection(&(nmo_context_desc_t){.data_dir = data_dir});
+#else
+    (void)data_dir;
+    return NULL;
+#endif
+}
+
+typedef struct operation_signature {
+    size_t index, count;
+    nmf_operation_function_t *out;
+} operation_signature_t;
+
+static nmo_status_t read_operation_signature(const nmo_operation_tree_cell_t *cell, void *data)
+{
+    operation_signature_t *query = data;
+    if (query->count++ == query->index && query->out) {
+        const nmo_operation_desc_t *d = &cell->desc;
+        *query->out = (nmf_operation_function_t){
+            {d->result_type_guid.d1, d->result_type_guid.d2},
+            {d->p1_type_guid.d1, d->p1_type_guid.d2},
+            {d->p2_type_guid.d1, d->p2_type_guid.d2},
+        };
+    }
+    return NMO_OK;
+}
+
 static const char *operation(void *user, nmf_guid_t guid, size_t *functions)
 {
+    const nmo_operation_family_t *extension = wire_operation_family(user, guid);
+    if (extension) {
+        operation_signature_t query = {0};
+        (void)nmo_operation_family_enumerate(extension, read_operation_signature, &query);
+        *functions = query.count;
+        return nmf_guid_equal(guid, NMF_WIRE_SELECT) ? "Lazy Select" : "Lazy Choices";
+    }
     const nmo_type_descriptor_t *t = operation_of(user, guid);
     *functions = t ? t->engine.function_count : 0;
     return t ? (t->name ? t->name : "") : NULL;
@@ -202,6 +251,12 @@ static const char *operation(void *user, nmf_guid_t guid, size_t *functions)
 static bool operation_function(void *user, nmf_guid_t guid, size_t index,
                                nmf_operation_function_t *out)
 {
+    const nmo_operation_family_t *extension = wire_operation_family(user, guid);
+    if (extension) {
+        operation_signature_t query = {.index = index, .out = out};
+        return nmo_operation_family_enumerate(extension, read_operation_signature, &query) == NMO_OK &&
+               index < query.count;
+    }
     const nmo_type_descriptor_t *t = operation_of(user, guid);
     if (!t || index >= t->engine.function_count)
         return false;
@@ -263,10 +318,36 @@ static nmf_object_t saved(void *user, uint32_t file_id)
     return o ? o->id : 0;
 }
 
+static bool array_int_column(void *user, uint32_t file_id, const char *name, int32_t *ordinal)
+{
+    const nmf_libnmo_origin_t *origin = user;
+    const nmo_object_t *object = origin->repository
+        ? nmo_object_repository_find_by_file_id(origin->repository, file_id) : NULL;
+    if (!object || object->class_id != NMO_CID_DATAARRAY || !object->state)
+        return false;
+    const nmo_dataarray_state_t *array = object->state;
+    if (!array->column_formats || array->column_count > INT32_MAX)
+        return false;
+    int32_t found = -1;
+    for (uint32_t i = 0; i < array->column_count; i++) {
+        const nmo_dataarray_column_format_t *column = &array->column_formats[i];
+        if (!column->name || strcmp(column->name, name))
+            continue;
+        if (found >= 0 || column->type != CKARRAYTYPE_INT)
+            return false;
+        found = (int32_t)i;
+    }
+    if (found < 0)
+        return false;
+    *ordinal = found;
+    return true;
+}
+
 nmf_objects_t nmf_libnmo_objects(const nmf_libnmo_origin_t *origin)
 {
     return (nmf_objects_t){
-        .size = sizeof(nmf_objects_t), .user = (void *)origin, .named = named, .saved = saved};
+        .size = sizeof(nmf_objects_t), .user = (void *)origin, .named = named, .saved = saved,
+        .array_int_column = array_int_column};
 }
 
 /* ---- The builder ------------------------------------------------------- */
@@ -303,8 +384,12 @@ static int pulse(void *user, nmf_object_t owner, bool output, const char *name, 
 {
     uint32_t id = 0;
     nmo_status_t status = nmo_script_edit_add_io(
-        user, (uint32_t)owner, output ? NMO_SCRIPT_EDIT_IO_OUTPUT : NMO_SCRIPT_EDIT_IO_INPUT, name,
-        &id);
+        user, (uint32_t)owner, output ? NMO_SCRIPT_EDIT_IO_OUTPUT : NMO_SCRIPT_EDIT_IO_INPUT,
+        *name ? name : (output ? "Out" : "In"), &id);
+    /* add_io needs a nonempty creation name. The saved native label can
+     * be empty. Keep both changes in the same document transaction. */
+    if (status == NMO_OK && !*name)
+        status = nmo_object_edit_rename(nmo_script_edit_document_edit(user), id, name);
     *out = id;
     return status;
 }
@@ -320,6 +405,15 @@ static int parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t kind, 
         [NMF_PARAMETER_TARGET] = NMO_SCRIPT_EDIT_PARAM_TARGET,
     };
     uint32_t id = 0;
+    if (kind == NMF_PARAMETER_TARGET) {
+        nmo_script_edit_attributes_t attributes;
+        NMO_RETURN_IF_ERROR(nmo_script_edit_get_attributes(nmo_script_edit_document(user),
+                                                           (uint32_t)owner, &attributes));
+        if (!(attributes.flags & CKBEHAVIOR_TARGETABLE)) {
+            attributes.flags |= CKBEHAVIOR_TARGETABLE;
+            NMO_RETURN_IF_ERROR(nmo_script_edit_set_attributes(user, (uint32_t)owner, &attributes));
+        }
+    }
     nmo_status_t status =
         nmo_script_edit_add_parameter(user, (uint32_t)owner, kinds[kind], guid(type), name, &id);
     *out = id;
@@ -401,14 +495,38 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
     return NMO_ERR_INVALID_ARGUMENT;
 }
 
+static int link_delayed(void *user, nmf_object_t owner, nmf_object_t from, nmf_object_t to,
+                        int16_t current, int16_t initial, nmf_object_t *out)
+{
+    nmo_script_edit_tx_t *tx = user;
+    uint32_t id = 0;
+    nmo_status_t status = nmo_script_edit_add_behavior_link(tx, (uint32_t)owner, (uint32_t)from,
+                                                            (uint32_t)to, 0, &id);
+    *out = id;
+    if (status != NMO_OK || (!current && !initial))
+        return status;
+    /* The script transaction already owns and marks this new link. Its
+     * delay setter sets both fields to the same value. */
+    const nmo_object_repository_t *repo =
+        nmo_document_get_repository(nmo_script_edit_document(tx));
+    nmo_object_t *o = nmo_object_repository_find_by_id(repo, id);
+    nmo_behaviorlink_state_t *state = o && o->class_id == NMO_CID_BEHAVIORLINK ? o->state : NULL;
+    if (!state)
+        return NMO_ERR_INVALID_STATE;
+    state->activation_delay = current;
+    state->initial_activation_delay = initial;
+    return NMO_OK;
+}
+
 static int link(void *user, nmf_object_t owner, nmf_object_t from, nmf_object_t to,
                 nmf_object_t *out)
 {
-    uint32_t id = 0;
-    nmo_status_t status = nmo_script_edit_add_behavior_link(user, (uint32_t)owner, (uint32_t)from,
-                                                            (uint32_t)to, 0, &id);
-    *out = id;
-    return status;
+    return link_delayed(user, owner, from, to, 0, 0, out);
+}
+
+static int expose_parameter(void *user, nmf_object_t graph, nmf_object_t parameter)
+{
+    return nmo_script_edit_list_parameter(user, (uint32_t)graph, (uint32_t)parameter);
 }
 
 static int unlink_(void *user, nmf_object_t owner, nmf_object_t link)
@@ -491,5 +609,7 @@ nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
                            .connect = connect,
                            .object = object,
                            .message = message,
-                           .operation = make_operation};
+                           .operation = make_operation,
+                           .link_delayed = link_delayed,
+                           .expose_parameter = expose_parameter};
 }

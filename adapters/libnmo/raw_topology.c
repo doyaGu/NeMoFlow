@@ -256,7 +256,7 @@ static nmo_status_t assert_saved_name(nmf_arena_t *arena, nmf_text_t name, nmf_a
 }
 
 static nmo_status_t native_record(nmf_arena_t *arena, const nmf_native_node_t *native,
-                                   nmf_text_t name, nmf_ast_record_t *record)
+                                   nmf_text_t name, int32_t priority, nmf_ast_record_t *record)
 {
     nmf_ast_name_t *type = nmf_arena_alloc(arena, 2 * sizeof(*type));
     if (!type)
@@ -266,6 +266,8 @@ static nmo_status_t native_record(nmf_arena_t *arena, const nmf_native_node_t *n
     NMO_RETURN_IF_ERROR(assert_saved_name(arena, name, record));
     record->object = word("node");
     record->file_id = native->file_id;
+    if (priority)
+        record->priority = (nmf_ast_priority_t){.present = true, .value = priority};
     record->data = NULL;
     record->type = (nmf_ast_type_name_t){type, 2};
     return arena->failed ? NMO_ERR_NOMEM : NMO_OK;
@@ -284,7 +286,7 @@ static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry
     entry->parent = parent;
     entry->symbol = record.symbol;
     if (projected) {
-        NMO_RETURN_IF_ERROR(native_record(topology->arena, native, name, &record));
+        NMO_RETURN_IF_ERROR(native_record(topology->arena, native, name, body->node->priority, &record));
         entry->native = true;
     } else if (!(body->node->flags & CKBEHAVIOR_USEFUNCTION) && body->node->depth <= NMF_GRAPH_DEPTH_MAX) {
         nmf_ast_item_t *graph = nmf_arena_alloc(topology->arena, sizeof(*graph));
@@ -301,6 +303,8 @@ static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry
         record.item = graph;
         entry->scope = body;
     }
+    if (projected || record.item)
+        record.behavior_file_id = original->file_id;
     NMO_RETURN_IF_ERROR(append(topology, parent, record));
     original->moved = true;
     return NMO_OK;

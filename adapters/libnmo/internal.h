@@ -21,6 +21,8 @@ nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...);
 void nmf_report_clear_diagnostic(nmf_report_t *);
+void nmf_report_clear_data_cycles(nmf_report_t *);
+void nmf_report_clear_control_cycles(nmf_report_t *);
 bool nmf_report_has_diagnostic(const nmf_report_t *);
 /* Transfer a nested diagnostic if it has anything to say. Keep other fields. */
 void nmf_report_forward(nmf_report_t *to, nmf_report_t *from);
@@ -45,6 +47,9 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *object, nmo
 nmo_status_t nmf_file_remap(nmo_document_t *document, nmo_arena_t *arena,
                              nmo_id_remap_t **out_remap);
 nmo_status_t nmf_prepare_interfaces(const nmo_object_repository_t *repo);
+struct nmo_script_model;
+nmo_status_t nmf_project_editor_rectangles(const nmo_object_repository_t *, const struct nmo_script_model *,
+                                            nmf_ast_root_t **, size_t, nmf_arena_t *);
 /* The syntax tree of a source text; NULL with the reason reported. */
 nmo_status_t nmf_source_parse(nmf_source_t, nmf_ast_t **, nmf_report_t *);
 /* The syntax tree of a region's text as a ledger records it: the canonical
@@ -53,11 +58,13 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **, nmf_report_t *);
 /* The canonical text of a tree. */
 nmo_status_t nmf_source_print(const nmf_ast_t *, char **out, size_t *size);
 struct nmf_instances;
+bool nmf_legacy_bridge_body(const nmf_ast_item_t *, nmf_bridge_labels_t *);
+bool nmf_region_edge_delays(const nmf_ast_arguments_t *, int16_t *initial, int16_t *current);
 nmo_status_t nmf_plan_build(nmo_document_t *document, const char *sha, const nmf_ast_t *ast,
                             const struct nmf_instances *instances, nmf_plan_t *plan,
                             nmf_report_t *report);
 nmo_status_t nmf_plan_structure(nmo_document_t *, const char *, const nmf_ast_t *, nmf_plan_t *,
-                                 nmf_report_t *);
+                                 nmf_report_t *, bool structural);
 /* Bind selectors against the unedited origin, never against the result of a region. */
 nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *, const char *origin_sha,
                                         nmf_report_t *);
@@ -77,28 +84,86 @@ nmo_status_t nmf_snapshot_verify_save_layout(const nmf_libnmo_snapshot_t *,
                                               nmf_report_t *);
 nmo_status_t nmf_snapshot_projection(nmo_document_t *, const nmo_id_remap_t *,
                                       const nmo_object_id_t *, size_t, nmf_libnmo_snapshot_t **);
+nmo_status_t nmf_snapshot_lift(nmo_document_t *document, const nmo_id_remap_t *map,
+                               const nmo_object_id_t *order, size_t count,
+                               const char *const *slot_names, nmf_libnmo_snapshot_t **out);
+nmo_status_t nmf_retain_envelope(nmo_context_t *, const char *, const char *, nmf_buffer_t *,
+                                 const nmf_libnmo_snapshot_t *, nmf_report_t *);
+nmo_status_t nmf_records_update(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
+                                 const nmf_ast_value_t *, const nmf_ast_value_t *, nmf_report_t *);
+bool nmf_object_batch(nmo_document_t *, const char *, const nmf_ast_t *);
+nmo_status_t nmf_edit_projection(nmo_document_t *, const char *, const char *, const nmf_ast_t *,
+                                 const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_compile_projection(nmo_document_t *, const nmf_libraries_t *, const nmf_buffer_t *,
+                                    nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_document_change(nmo_document_t *, const char *, const char *, const nmf_ast_t *, const nmf_libraries_t *,
+                                  nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *, unsigned,
+                                           const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_v8_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
+                            char **, size_t *, nmf_report_t *);
+nmo_status_t nmf_prove_objects(nmo_document_t *, const nmf_libraries_t *, const nmf_buffer_t *, const char *, nmf_report_t *);
+nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *);
+nmo_status_t nmf_records_build(nmo_context_t *, const nmf_ast_value_t *, nmf_buffer_t *, nmf_report_t *);
+nmo_status_t nmf_export_objects(nmo_document_t *, const nmf_ast_t *, const nmf_libraries_t *,
+                                const char *, char **, size_t *, nmf_report_t *);
+nmo_status_t nmf_create_objects(nmo_behavior_execution_t *, const nmf_ast_t *, unsigned,
+                                 const nmf_libraries_t *, nmo_save_options_t *, nmo_object_id_t **,
+                                 nmf_libnmo_snapshot_t **, nmo_arena_t *, nmf_report_t *);
 nmo_status_t nmf_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,
                                   const nmo_object_id_t *order, size_t count,
                                   nmf_libnmo_snapshot_t **out);
 nmo_status_t nmf_plan_audit(nmo_document_t *base, nmo_document_t *edited, const nmf_plan_t *plan,
                              nmf_report_t *report);
-nmo_status_t nmf_plan_expected(nmo_document_t *edited, nmf_plan_t *plan,
-                                nmf_libnmo_snapshot_t **out);
+nmo_status_t nmf_plan_expected(nmo_document_t *base, nmo_document_t *edited, nmf_plan_t *,
+                                nmf_libnmo_snapshot_t **out, nmf_report_t *);
 nmo_status_t nmf_plan_preserved_chunks(nmo_document_t *base, nmo_document_t *saved,
                                         const nmf_plan_t *plan, nmf_report_t *report);
 bool nmf_chunks_equal(const nmo_chunk_t *a, const nmo_chunk_t *b, unsigned depth);
 nmo_status_t nmf_layout_copy_runtime(nmo_document_t *doc, const nmo_behavior_state_t *state,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);
 nmo_status_t nmf_check_external_link_refs(nmo_document_t *, const nmo_object_t *parent,
-                                          const nmo_object_t *consumed, bool routed, nmf_report_t *);
-nmo_status_t nmf_layout_preflight(nmo_document_t *doc, nmo_object_t *root, nmo_object_t *old,
+                                          const nmo_object_t *consumed, const nmo_object_t *layout,
+                                          nmf_report_t *);
+nmo_status_t nmf_layout_preflight(nmo_document_t *doc, const nmo_object_t *holder,
+                                   const nmo_object_t *root, nmo_object_t *old,
                                    nmo_object_t *from, nmo_object_t *to, bool *routed,
                                    nmf_report_t *report);
 nmo_status_t nmf_schedule_analyze(nmo_document_t *document, nmf_plan_t *plan,
                                    nmf_report_t *report);
+/* Replace baseline witnesses with those read from the unedited file. */
+nmo_status_t nmf_document_report_data_cycles(nmo_document_t *, nmf_report_t *);
+nmo_status_t nmf_document_report_control_cycles(nmo_document_t *, nmf_report_t *);
+struct nmf_structure;
+nmo_status_t nmf_schedule_script_budget(nmo_document_t *, const nmo_id_remap_t *,
+                                        const struct nmf_structure *, nmf_report_t *);
+/* Evaluate an actual graph, including its saved delay and parameter sources. */
+nmf_status_t nmf_schedule_graph_budget(nmo_document_t *, const nmo_id_remap_t *,
+                                          uint32_t graph, nmf_schedule_report_t *, uint32_t *fault_graph);
+/* A child listed more than once has an ambiguous parent, recorded as zero. */
+nmo_status_t nmf_saved_control_parents(const nmo_object_repository_t *, nmo_id_remap_t *parents);
+/* Collect destinations and native Locals. If requested, also record
+ * destinations and Locals that more than one native slot owns. */
+nmo_status_t nmf_saved_control_writes(const nmo_object_repository_t *, nmo_id_remap_t *writes,
+                                     nmo_id_remap_t *shared);
+int nmf_saved_control_switch_lane(const nmo_object_repository_t *, const nmo_id_remap_t *writes,
+                                  const nmo_object_t *node, uint32_t graph);
+bool nmf_saved_control_duration(const nmo_object_repository_t *, const nmo_id_remap_t *writes,
+                                 const nmo_object_t *node, uint32_t graph, float *);
+/* Check the complete candidate before save, using its planned file IDs.
+ * A NULL base describes construction of a new script. */
+nmo_status_t nmf_document_check_data_cycle_delta(nmo_document_t *base, nmo_document_t *candidate,
+                                                 const nmo_id_remap_t *,
+                                                 const struct nmf_structure *const *, size_t,
+                                                 nmf_report_t *);
+nmo_status_t nmf_document_check_control_cycle_delta(nmo_document_t *base, nmo_document_t *candidate,
+                                                   const nmo_id_remap_t *,
+                                                   const struct nmf_structure *const *, size_t,
+                                                   nmf_report_t *);
 nmo_status_t nmf_schedule_case(nmo_document_t *document, const nmf_plan_t *plan, bool after,
                                 const uint8_t *pending, size_t count, nmf_schedule_trace_t *out);
-nmo_status_t nmf_layout_without_link(const nmo_behavior_state_t *state, uint32_t id,
+nmo_status_t nmf_layout_without_link(const nmo_behavior_state_t *state, uint32_t graph, uint32_t id,
                                       nmo_arena_t *arena, nmo_interface_data_t **out);
 nmo_status_t nmf_layout_apply(nmo_behavior_execution_t *execution, const nmf_plan_t *plan,
                                nmf_report_t *report);

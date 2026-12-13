@@ -1,10 +1,412 @@
 /* libnmo engine execution bridge for nmf::runtime (nmf::libnmo_engine). */
 #include "runtime.h"
+#include "../../src/behavior/clock.h"
+#include "../../src/build/sdk.h"
+#include "../../src/synthesis/array.h"
+#include "../../src/synthesis/call.h"
+#include "../../src/synthesis/entity.h"
+#include "../../src/synthesis/inbox.h"
+#include "../../src/synthesis/wall.h"
 
-#include "engine/nmo_engine_block.h"
+#include "engine/sdk/nmo_engine_block.h"
+#include "object/nmo_object_enum_defs.h"
+#include "object/nmo_class_ids.h"
 
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+static bool input_word(nmo_engine_block_t *block, int slot, int32_t *word)
+{
+    size_t size = 0;
+    const void *data = nmo_engine_block_input_data(block, slot, &size);
+    if (!data || size != sizeof(*word))
+        return false;
+    memcpy(word, data, size);
+    return true;
+}
+
+/* A missing or ambiguous saved column is a fault, unlike a missing row. */
+static int32_t int_column(nmo_engine_t *engine, nmo_object_id_t array, const char *expected)
+{
+    int32_t columns = nmo_engine_array_column_count(engine, array), match = -1;
+    for (int32_t i = 0; i < columns; ++i) {
+        const char *name = nmo_engine_array_column_name(engine, array, i);
+        if (name && !strcmp(name, expected)) {
+            if (match >= 0 || nmo_engine_array_column_type(engine, array, i) != CKARRAYTYPE_INT)
+                return -1;
+            match = i;
+        }
+    }
+    return match;
+}
+
+static nmf_runtime_cell_status_t access_cell(nmo_engine_t *engine, nmo_object_id_t array,
+                                              int32_t column, int32_t row, const int32_t *write,
+                                              int32_t *read)
+{
+    int32_t rows = nmo_engine_array_row_count(engine, array);
+    if (column < 0 || rows < 0)
+        return NMF_RUNTIME_CELL_FAULT;
+    if (row < 0 || row >= rows)
+        return NMF_RUNTIME_CELL_MISSING_ROW;
+    nmo_engine_cell_t cell;
+    if (write) {
+        cell = (nmo_engine_cell_t){.type = CKARRAYTYPE_INT, .value = (uint32_t)*write};
+        if (nmo_engine_array_set_cell(engine, array, row, column, &cell) != NMO_OK)
+            return NMF_RUNTIME_CELL_FAULT;
+    } else {
+        if (nmo_engine_array_get_cell(engine, array, row, column, &cell) != NMO_OK)
+            return NMF_RUNTIME_CELL_FAULT;
+        memcpy(read, &cell.value, sizeof(*read));
+    }
+    return NMF_RUNTIME_CELL_OK;
+}
+
+static unsigned array_cell(nmo_engine_block_t *block, bool write)
+{
+    int32_t row, ordinal, value;
+    size_t size = 0;
+    if (!input_word(block, 0, &row) || (write && !input_word(block, 3, &value)) ||
+        !input_word(block, 1, &ordinal))
+        return 2; /* Fault */
+    const char *expected = nmo_engine_block_input_data(block, 2, &size);
+    if (!expected || !memchr(expected, '\0', size))
+        return 2;
+
+    nmo_engine_t *engine = nmo_engine_block_engine(block);
+    nmo_object_id_t array = nmo_engine_block_target(block);
+    if (ordinal < 0 || int_column(engine, array, expected) != ordinal)
+        return 2;
+    nmf_runtime_cell_status_t status =
+        access_cell(engine, array, ordinal, row, write ? &value : NULL, &value);
+    if (status != NMF_RUNTIME_CELL_OK)
+        return status == NMF_RUNTIME_CELL_MISSING_ROW ? 1 : 2;
+    if (!write && nmo_engine_block_set_output_value(block, 0, &value, sizeof(value)) != NMO_OK)
+        return 2;
+    return 0; /* Found */
+}
+
+static int execute_array_cell(nmo_engine_block_t *block)
+{
+    bool write = nmo_engine_block_user_data(block) != NULL;
+    nmo_engine_block_activate_input(block, 0, false);
+    nmo_engine_block_activate_output(block, (int)array_cell(block, write), true);
+    return NMO_ENGINE_BR_OK;
+}
+
+static nmo_status_t register_fixed_blocks(nmo_engine_t *engine,
+                                          const nmo_engine_block_desc_t *blocks, size_t count)
+{
+    if (!engine)
+        return NMO_ERR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; i++) {
+        nmo_status_t status = nmo_engine_register_block_ex(engine, &blocks[i],
+                                                           NMO_ENGINE_BLOCK_CHECKPOINT_SAFE);
+        if (status != NMO_OK)
+            return status;
+    }
+    return NMO_OK;
+}
+
+typedef struct {
+    int32_t type;
+    nmo_object_id_t receiver;
+    int32_t rank;
+} inbox_slot_t;
+
+static bool inbox_key(nmo_engine_block_t *block, int i, inbox_slot_t *slot)
+{
+    int32_t self;
+    if (!input_word(block, 3 * i, &slot->type) || !input_word(block, 3 * i + 2, &self))
+        return false;
+    slot->receiver = self ? nmo_engine_block_owner(block)
+                          : nmo_engine_block_get_input_object(block, 3 * i + 1);
+    return slot->receiver != 0;
+}
+
+/* The engine owns armed and ready tickets, including rollback. Commands
+ * never emit a pulse. A manager wake publishes the whole batch exactly once. */
+static int execute_message_inbox(nmo_engine_block_t *block)
+{
+    int count = nmo_engine_block_output_parameter_count(block) - 1;
+    if (count <= 0 || count > INT_MAX / 3 || nmo_engine_block_input_count(block) != count * 2 ||
+        nmo_engine_block_input_parameter_count(block) != count * 3 ||
+        nmo_engine_block_output_count(block) != 1)
+        return NMO_ENGINE_BR_PARAMETERERROR;
+    for (int i = 0; i < count; ++i) {
+        bool arm = nmo_engine_block_is_input_active(block, 2 * i);
+        bool stop = nmo_engine_block_is_input_active(block, 2 * i + 1);
+        if (!arm && !stop)
+            continue;
+        nmo_engine_block_activate_input(block, 2 * i, false);
+        nmo_engine_block_activate_input(block, 2 * i + 1, false);
+        uint64_t ticket = (uint64_t)i + 1;
+        nmo_engine_block_cancel_message(block, ticket);
+        inbox_slot_t key;
+        if (!stop && (!inbox_key(block, i, &key) ||
+                      nmo_engine_block_arm_message(block, key.type, key.receiver, ticket) != NMO_OK))
+            return NMO_ENGINE_BR_PARAMETERERROR;
+    }
+    uint64_t ticket = nmo_engine_block_take_message(block);
+    if (!ticket)
+        return NMO_ENGINE_BR_OK;
+    inbox_slot_t *slots = calloc((size_t)count, sizeof(*slots));
+    if (!slots)
+        return NMO_ENGINE_BR_PARAMETERERROR;
+    int result = NMO_ENGINE_BR_PARAMETERERROR;
+    int32_t rank = 0;
+    do {
+        if (ticket > (uint64_t)count)
+            goto done;
+        int i = (int)ticket - 1;
+        if (slots[i].rank || !inbox_key(block, i, &slots[i]))
+            goto done;
+        /* A single delivery can wake several active scopes. Tied slots run
+         * in source order even when the scopes were armed in another order. */
+        for (int j = 0; j < count; ++j)
+            if (slots[j].rank && slots[j].type == slots[i].type &&
+                slots[j].receiver == slots[i].receiver) {
+                slots[i].rank = slots[j].rank;
+                break;
+            }
+        if (!slots[i].rank)
+            slots[i].rank = ++rank;
+    } while ((ticket = nmo_engine_block_take_message(block)) != 0);
+    if (nmo_engine_block_set_output_value(block, 0, &rank, sizeof(rank)) != NMO_OK)
+        goto done;
+    for (int i = 0; i < count; ++i)
+        if (nmo_engine_block_set_output_value(block, i + 1, &slots[i].rank, sizeof(int32_t)) != NMO_OK)
+            goto done;
+    nmo_engine_block_activate_output(block, 0, true);
+    result = NMO_ENGINE_BR_OK;
+done:
+    free(slots);
+    return result;
+}
+
+nmo_status_t nmf_libnmo_engine_register_message_inbox(nmo_engine_t *engine)
+{
+    const nmo_engine_block_desc_t desc = {
+        .guid = NMO_GUID(NMF_INBOX_GUID_HI, NMF_INBOX_GUID_LO),
+        .name = NMF_INBOX_NAME, .function = execute_message_inbox,
+    };
+    return register_fixed_blocks(engine, &desc, 1);
+}
+
+nmo_status_t nmf_libnmo_engine_register_array_cells(nmo_engine_t *engine)
+{
+    static bool write_cell = true;
+    const nmo_engine_block_desc_t blocks[] = {
+        {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO),
+         .name = NMF_ARRAY_CELL_READ, .function = execute_array_cell},
+        {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_WRITE_LO),
+         .name = NMF_ARRAY_CELL_WRITE, .function = execute_array_cell, .user_data = &write_cell},
+    };
+    return register_fixed_blocks(engine, blocks, sizeof(blocks) / sizeof(*blocks));
+}
+
+static int execute_check_int(nmo_engine_block_t *block)
+{
+    nmo_engine_block_activate_input(block, 0, false);
+    int32_t actual, expected;
+    if (!input_word(block, 0, &actual) || !input_word(block, 1, &expected) || actual != expected)
+        return NMO_ENGINE_BR_PARAMETERERROR;
+    nmo_engine_block_activate_output(block, 0, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+static int execute_sync_call(nmo_engine_block_t *block)
+{
+    nmo_engine_block_activate_input(block, 0, false);
+    const bool check = nmo_guid_equals(nmo_engine_block_prototype(block),
+                                      NMO_GUID(NMF_CALL_GUID_HI, NMF_CALL_CHECK_INT_GUID_LO));
+    const nmf_guid_t nop = NMF_BLOCK_NOP;
+    const nmo_guid_t callee = check ? NMO_GUID(NMF_CALL_GUID_HI, NMF_CHECK_INT_GUID_LO)
+                                   : NMO_GUID(nop.d1, nop.d2);
+    const uint32_t version = check ? NMF_CALL_VERSION : NMF_BLOCK_NOP_VERSION;
+    int32_t args[2];
+    size_t size = 0;
+    const char *instance = nmo_engine_block_input_data(block, 0, &size);
+    bool completed = instance && memchr(instance, '\0', size) &&
+                     (!check || (input_word(block, 1, &args[0]) && input_word(block, 2, &args[1]))) &&
+                     nmo_engine_block_call_isolated(block, instance, callee, version,
+                                                    check ? args : NULL, check ? 2 : 0) == NMO_OK;
+    nmo_engine_block_activate_output(block, completed ? 0 : 1, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+nmo_status_t nmf_libnmo_engine_register_sync_calls(nmo_engine_t *engine)
+{
+    const nmo_engine_block_desc_t blocks[] = {
+        {.guid = NMO_GUID(NMF_CALL_GUID_HI, NMF_CHECK_INT_GUID_LO),
+         .name = NMF_CHECK_INT_NAME, .function = execute_check_int},
+        {.guid = NMO_GUID(NMF_CALL_GUID_HI, NMF_CALL_NOP_GUID_LO),
+         .name = NMF_CALL_NOP_NAME, .function = execute_sync_call},
+        {.guid = NMO_GUID(NMF_CALL_GUID_HI, NMF_CALL_CHECK_INT_GUID_LO),
+         .name = NMF_CALL_CHECK_INT_NAME, .function = execute_sync_call},
+    };
+    return register_fixed_blocks(engine, blocks, sizeof(blocks) / sizeof(*blocks));
+}
+
+static bool read_entity_handle(nmo_engine_block_t *block, nmo_engine_entity_handle_t *out)
+{
+    int32_t words[NMF_ENTITY_HANDLE_WORDS];
+    for (unsigned i = 0; i < NMF_ENTITY_HANDLE_WORDS; i++)
+        if (!input_word(block, (int)i + 1, &words[i]))
+            return false;
+    uint64_t instance = (uint32_t)words[NMF_ENTITY_INSTANCE_LOW] |
+                        ((uint64_t)(uint32_t)words[NMF_ENTITY_INSTANCE_HIGH] << 32);
+    if ((uint64_t)(size_t)instance != instance)
+        return false;
+    *out = (nmo_engine_entity_handle_t){(uint32_t)words[NMF_ENTITY_ID], (size_t)instance};
+    return true;
+}
+
+static bool bind_entity(nmo_engine_block_t *block, nmo_engine_t *engine, nmo_object_id_t id,
+                        nmo_engine_entity_handle_t handle)
+{
+    if (handle.id)
+        return handle.id == id && nmo_engine_entity_resolve(engine, handle) == id;
+    if (!id || !nmo_engine_entity_handle(engine, id, &handle))
+        return false;
+    const uint64_t instance = handle.instance;
+    const uint32_t low = (uint32_t)instance, high = (uint32_t)(instance >> 32);
+    /* Publish the nonzero ID last, after the two words of the generation. */
+    return nmo_engine_block_set_output_value(block, NMF_ENTITY_INSTANCE_LOW, &low, sizeof(low)) == NMO_OK &&
+           nmo_engine_block_set_output_value(block, NMF_ENTITY_INSTANCE_HIGH, &high, sizeof(high)) == NMO_OK &&
+           nmo_engine_block_set_output_value(block, NMF_ENTITY_ID, &id, sizeof(id)) == NMO_OK;
+}
+
+static bool entity_action(nmo_engine_block_t *block)
+{
+    uint32_t method = nmo_engine_block_prototype(block).d2;
+    const char *callee = NULL;
+    float vector[3];
+    const bool transform = method == NMF_ENTITY_TRANSLATE_LO || method == NMF_ENTITY_SET_POSITION_LO;
+    if (transform) {
+        size_t size = 0;
+        const void *value = nmo_engine_block_input_data(block, 5, &size);
+        if (!value || size != sizeof(vector))
+            return false;
+        memcpy(vector, value, sizeof(vector));
+        callee = nmo_engine_block_input_data(block, 4, &size);
+        if (!callee || !memchr(callee, '\0', size))
+            return false;
+    }
+    nmo_engine_entity_handle_t handle;
+    if (!read_entity_handle(block, &handle))
+        return false;
+    nmo_engine_t *engine = nmo_engine_block_engine(block);
+    nmo_object_id_t id = nmo_engine_block_get_input_object(block, 0);
+    if (method == NMF_ENTITY_BIND_LO)
+        return bind_entity(block, engine, id, handle);
+    if (!id || nmo_engine_entity_resolve(engine, handle) != id)
+        return false;
+    if (method == NMF_ENTITY_GUARD_LO)
+        return true;
+    if (method == NMF_ENTITY_POSITION_LO)
+        return nmo_engine_block_entity_position(block, id, 0, vector) == NMO_OK &&
+               isfinite(vector[0]) && isfinite(vector[1]) && isfinite(vector[2]) &&
+               nmo_engine_block_set_output_value(block, 0, vector, sizeof(vector)) == NMO_OK;
+
+    return transform &&
+           nmo_engine_block_call_transform(block, callee, method == NMF_ENTITY_TRANSLATE_LO,
+                                            handle, vector) == NMO_OK;
+}
+
+static int execute_entity(nmo_engine_block_t *block)
+{
+    nmo_engine_block_activate_input(block, 0, false);
+    nmo_engine_block_activate_output(block, entity_action(block) ? 0 : 1, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+nmo_status_t nmf_libnmo_engine_register_entities(nmo_engine_t *engine)
+{
+    const nmo_engine_block_desc_t blocks[] = {
+        {.guid = NMO_GUID(NMF_ENTITY_GUID_HI, NMF_ENTITY_BIND_LO),
+         .name = NMF_ENTITY_BIND_NAME, .function = execute_entity},
+        {.guid = NMO_GUID(NMF_ENTITY_GUID_HI, NMF_ENTITY_POSITION_LO),
+         .name = NMF_ENTITY_POSITION_NAME, .function = execute_entity},
+        {.guid = NMO_GUID(NMF_ENTITY_GUID_HI, NMF_ENTITY_TRANSLATE_LO),
+         .name = NMF_ENTITY_TRANSLATE_NAME, .function = execute_entity},
+        {.guid = NMO_GUID(NMF_ENTITY_GUID_HI, NMF_ENTITY_SET_POSITION_LO),
+         .name = NMF_ENTITY_SET_POSITION_NAME, .function = execute_entity},
+        {.guid = NMO_GUID(NMF_ENTITY_GUID_HI, NMF_ENTITY_GUARD_LO),
+         .name = NMF_ENTITY_GUARD_NAME, .function = execute_entity},
+    };
+    return register_fixed_blocks(engine, blocks, sizeof(blocks) / sizeof(*blocks));
+}
+
+static bool wall_input(nmo_engine_block_t *block, int slot, uint64_t *out)
+{
+    int32_t low, high;
+    if (!input_word(block, slot, &low) || !input_word(block, slot + 1, &high))
+        return false;
+    *out = (uint32_t)low | ((uint64_t)(uint32_t)high << 32);
+    return true;
+}
+
+static bool wall_output(nmo_engine_block_t *block, int slot, uint64_t value)
+{
+    uint32_t low = (uint32_t)value, high = (uint32_t)(value >> 32);
+    return nmo_engine_block_set_output_value(block, slot, &low, sizeof(low)) == NMO_OK &&
+           nmo_engine_block_set_output_value(block, slot + 1, &high, sizeof(high)) == NMO_OK;
+}
+
+static int wall_result(nmo_engine_block_t *block, bool first)
+{
+    nmo_engine_block_activate_input(block, 0, false);
+    nmo_engine_block_activate_output(block, first ? 0 : 1, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+static int execute_arm_wall(nmo_engine_block_t *block)
+{
+    int32_t word;
+    if (!input_word(block, 0, &word))
+        return wall_result(block, false);
+    float duration;
+    memcpy(&duration, &word, sizeof(duration));
+    uint64_t now, delay;
+    return wall_result(block, nmf_wall_duration_ns(duration, &delay) &&
+                                  nmo_engine_block_monotonic_ns(block, &now) &&
+                                  wall_output(block, 0, now) &&
+                                  wall_output(block, NMF_WALL_WORDS, delay));
+}
+
+static int execute_sample_wall(nmo_engine_block_t *block)
+{
+    uint64_t now;
+    return wall_result(block, nmo_engine_block_monotonic_ns(block, &now) &&
+                                  wall_output(block, 0, now));
+}
+
+static int execute_wall_due(nmo_engine_block_t *block)
+{
+    uint64_t now, start, delay;
+    /* Difference avoids an overflowing absolute deadline. A delay beyond
+     * the representable clock horizon simply stays pending. */
+    return wall_result(block, wall_input(block, 0, &now) &&
+                                  wall_input(block, NMF_WALL_WORDS, &start) &&
+                                  wall_input(block, 2 * NMF_WALL_WORDS, &delay) &&
+                                  now >= start && now - start >= delay);
+}
+
+nmo_status_t nmf_libnmo_engine_register_wall_timers(nmo_engine_t *engine)
+{
+    const nmo_engine_block_desc_t blocks[] = {
+        {.guid = NMO_GUID(NMF_WALL_GUID_HI, NMF_WALL_ARM_LO),
+         .name = NMF_WALL_ARM_NAME, .function = execute_arm_wall},
+        {.guid = NMO_GUID(NMF_WALL_GUID_HI, NMF_WALL_SAMPLE_LO),
+         .name = NMF_WALL_SAMPLE_NAME, .function = execute_sample_wall},
+        {.guid = NMO_GUID(NMF_WALL_GUID_HI, NMF_WALL_DUE_LO),
+         .name = NMF_WALL_DUE_NAME, .function = execute_wall_due},
+    };
+    return register_fixed_blocks(engine, blocks, sizeof(blocks) / sizeof(*blocks));
+}
 
 typedef struct block_binding {
     nmf_libnmo_runtime_t *runtime;
@@ -18,10 +420,18 @@ typedef struct instance_key {
     nmo_object_id_t behavior_id;
 } instance_key_t;
 
+typedef struct bound_entity {
+    const char *name;
+    nmo_engine_entity_handle_t handle;
+} bound_entity_t;
+
 typedef struct instance_entry {
     instance_key_t key;
     const nmf_runtime_block_t *block;
     nmf_runtime_instance_t *inst;
+    bound_entity_t *entities;
+    size_t entity_count;
+    bool publish_failed;
     uint64_t reset_generation;
     uint64_t next_ticket;
     size_t scope_count;
@@ -74,6 +484,7 @@ static void entry_destroy(instance_entry_t *e)
     nmf_runtime_instance_destroy(e->inst);
     free(e->armed_tickets);
     free(e->message_types);
+    free(e->entities);
     free(e);
 }
 
@@ -200,6 +611,7 @@ static instance_entry_t *get_or_create_instance(const block_binding_t *binding,
 static void reset_entry(instance_entry_t *e, uint64_t reset_generation)
 {
     nmf_runtime_instance_reset(e->inst);
+    e->entity_count = 0;
     e->reset_generation = reset_generation;
     size_t ticket_slots = e->scope_count * e->message_count;
     if (ticket_slots)
@@ -220,6 +632,82 @@ static bool libnmo_read_parameter(void *user, const nmf_runtime_parameter_t *par
         return false;
     *out_word = param->type == NMF_TYPE_BOOL ? (raw != 0 ? 1 : 0) : raw;
     return true;
+}
+
+static instance_entry_t *executing(nmo_engine_block_t *block)
+{
+    const block_binding_t *binding = nmo_engine_block_user_data(block);
+    return map_find(binding->runtime, (instance_key_t){nmo_engine_block_engine(block),
+                                                       nmo_engine_block_id(block)});
+}
+
+static void libnmo_publish(void *user, const nmf_runtime_parameter_t *param, int32_t word)
+{
+    if (nmo_engine_block_set_output_value(user, (int)param->slot_index, &word, sizeof(word)) != NMO_OK)
+        executing(user)->publish_failed = true;
+}
+
+static void libnmo_publish_register(void *user, size_t slot, const int32_t *words, size_t count)
+{
+    if (nmo_engine_block_set_output_value(user, (int)slot, words, count * sizeof(*words)) != NMO_OK)
+        executing(user)->publish_failed = true;
+}
+
+static nmf_runtime_cell_status_t libnmo_cell(void *user, const char *object, const char *column,
+                                             int32_t row, const int32_t *write, int32_t *read)
+{
+    nmo_engine_t *engine = nmo_engine_block_engine(user);
+    nmo_object_id_t array = nmo_engine_object_named(engine, object, NMO_CID_DATAARRAY);
+    if (!array)
+        return NMF_RUNTIME_CELL_FAULT;
+    return access_cell(engine, array, int_column(engine, array, column), row, write, read);
+}
+
+/* Pin the first live generation for this instance. Never follow a replacement
+ * with the same name when a delayed transform resumes. */
+static bool runtime_entity(nmo_engine_block_t *block, const char *name, nmo_engine_entity_handle_t *out)
+{
+    instance_entry_t *entry = executing(block);
+    nmo_engine_t *engine = nmo_engine_block_engine(block);
+    for (size_t i = 0; i < entry->entity_count; ++i)
+        if (!strcmp(entry->entities[i].name, name)) {
+            *out = entry->entities[i].handle;
+            return nmo_engine_entity_resolve(engine, *out) == out->id;
+        }
+    nmo_object_id_t id = nmo_engine_object_named(engine, name, NMO_CID_3DENTITY);
+    if (!id || !nmo_engine_entity_handle(engine, id, out))
+        return false;
+    bound_entity_t *entries = realloc(entry->entities, (entry->entity_count + 1) * sizeof(*entries));
+    if (!entries)
+        return false;
+    entry->entities = entries;
+    entries[entry->entity_count++] = (bound_entity_t){name, *out};
+    return true;
+}
+
+static bool libnmo_position(void *user, const char *object, float xyz[3])
+{
+    nmo_engine_entity_handle_t target;
+    return runtime_entity(user, object, &target) &&
+           nmo_engine_block_entity_position(user, target.id, 0, xyz) == NMO_OK &&
+           isfinite(xyz[0]) && isfinite(xyz[1]) && isfinite(xyz[2]);
+}
+
+static bool libnmo_call(void *user, const char *name, nmf_runtime_action_t action,
+                         const char *object, const float *vector, const int32_t *arguments)
+{
+    if (action == NMF_RUNTIME_TRANSLATE || action == NMF_RUNTIME_SET_POSITION) {
+        nmo_engine_entity_handle_t target;
+        return runtime_entity(user, object, &target) &&
+               nmo_engine_block_call_transform(user, name, action == NMF_RUNTIME_TRANSLATE,
+                                               target, vector) == NMO_OK;
+    }
+    const bool check = action == NMF_RUNTIME_CHECK_INT;
+    const nmf_guid_t nop = NMF_BLOCK_NOP;
+    nmo_guid_t guid = check ? NMO_GUID(NMF_CALL_GUID_HI, NMF_CHECK_INT_GUID_LO)
+                            : NMO_GUID(nop.d1, nop.d2);
+    return nmo_engine_block_call_isolated(user, name, guid, check ? NMF_CALL_VERSION : NMF_BLOCK_NOP_VERSION,
+                                          arguments, check ? 2 : 0) == NMO_OK;
 }
 
 static void libnmo_emit_output(void *user, unsigned output_index)
@@ -282,9 +770,9 @@ static void sync_messages(nmo_engine_block_t *block, instance_entry_t *e)
     if (!e->message_count)
         return;
     nmo_engine_t *engine = nmo_engine_block_engine(block);
-    nmo_object_id_t target = nmo_engine_block_target(block);
-    if (!target)
-        target = nmo_engine_block_owner(block);
+    nmo_object_id_t owner = nmo_engine_block_target(block);
+    if (!owner)
+        owner = nmo_engine_block_owner(block);
     for (size_t scope = 0; scope < e->scope_count; scope++) {
         for (size_t m = 0; m < e->message_count; m++) {
             size_t slot = scope * e->message_count + m;
@@ -292,6 +780,14 @@ static void sync_messages(nmo_engine_block_t *block, instance_entry_t *e)
             uint64_t current = e->armed_tickets[slot];
             if (want && !current) {
                 int32_t type = resolve_message_type(engine, e, m);
+                nmo_object_id_t target = owner;
+                const char *entity = nmf_runtime_block_message_entity(e->block, m);
+                const char *object = nmf_runtime_block_message_target(e->block, m);
+                if (entity) {
+                    nmo_engine_entity_handle_t handle;
+                    target = runtime_entity(block, entity, &handle) ? handle.id : 0;
+                } else if (object)
+                    target = nmo_engine_object_named(engine, object, NMO_CID_BEOBJECT);
                 if (type >= 0 && target != 0) {
                     uint64_t ticket = ++e->next_ticket;
                     if (!ticket)
@@ -343,11 +839,17 @@ static int libnmo_block_execute(nmo_engine_block_t *block)
     const nmf_runtime_env_t env = {
         .user = block,
         .read_parameter = libnmo_read_parameter,
+        .publish_parameter = libnmo_publish,
+        .publish_register = libnmo_publish_register,
+        .cell = libnmo_cell,
+        .call = libnmo_call,
+        .position = libnmo_position,
         .emit_output = libnmo_emit_output,
         .wall_clock_ns = libnmo_wall_clock,
     };
     nmf_runtime_visit_result_t result = {0};
-    if (nmf_runtime_visit(e->inst, pulses, frame, delta_ms, &env, &result) != NMF_OK)
+    e->publish_failed = false;
+    if (nmf_runtime_visit(e->inst, pulses, frame, delta_ms, &env, &result) != NMF_OK || e->publish_failed)
         return NMO_ENGINE_BR_GENERICERROR;
 
     sync_messages(block, e);

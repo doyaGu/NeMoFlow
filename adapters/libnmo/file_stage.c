@@ -12,6 +12,11 @@ static int stage_document(void *user, bool dry, const nmf_snapshot_t **expected)
 {
     nmf_file_stage_t *stage = user;
     nmo_behavior_execute_options_t options = stage->options;
+    /* Anchored edits report pre-existing cycles and reject new ones. */
+#ifdef NMO_BEHAVIOR_EXECUTE_PRESERVE_SHARED_CYCLES
+    if (stage->base)
+        options.validation_flags |= NMO_BEHAVIOR_EXECUTE_PRESERVE_SHARED_CYCLES;
+#endif
     options.dry_run = dry;
     options.save_options = stage->save;
     if (!dry) {
@@ -35,8 +40,8 @@ static int stage_document(void *user, bool dry, const nmf_snapshot_t **expected)
 static int observe_document(void *user, const nmf_snapshot_t **observed)
 {
     nmf_file_stage_t *stage = user;
-    NMO_RETURN_IF_ERROR(nmo_document_load_file(stage->context, stage->path, NULL, NULL,
-                                                &stage->observed_document));
+    NMO_RETURN_IF_ERROR(
+        nmo_document_load_file(stage->context, stage->path, NULL, &stage->observed_document));
     nmo_status_t status = stage->kind && nmf_plan_uses_retained_chunks(*stage->kind)
         ? nmf_libnmo_snapshot_capture(stage->observed_document, &stage->observed)
         : nmf_snapshot_native(stage->observed_document, NULL, NULL, 0, &stage->observed);

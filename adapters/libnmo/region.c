@@ -171,7 +171,7 @@ static nmo_status_t validate(nmo_context_t *ctx, const nmf_file_group_t *g, decl
     }
     nmo_document_t *doc = NULL;
     if (status == NMO_OK) {
-        status = nmo_document_load_file(ctx, g->paths[0], NULL, NULL, &doc);
+        status = nmo_document_load_file(ctx, g->paths[0], NULL, &doc);
         if (status == NMO_OK)
             status = nmf_snapshot_native(doc, NULL, NULL, 0, &actual);
         if (status == NMO_OK)
@@ -207,7 +207,7 @@ static nmo_status_t omitted_owner(nmo_context_t *ctx, const nmf_file_group_t *g,
         return NMO_OK; /* Validation already proved the same selector unique. */
     nmo_document_t *doc = NULL;
     nmf_bound_anchor_t root;
-    nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, NULL, &doc);
+    nmo_status_t status = nmo_document_load_file(ctx, g->paths[2], NULL, &doc);
     if (status == NMO_OK)
         status = nmf_bind_script_root(doc, current->root, g->hashes[2], &root, r);
     if (status == NMO_OK && root.file_id != owner)
@@ -690,6 +690,13 @@ done:
 nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
                                          const nmf_libraries_t *libraries, nmf_report_t *report)
 {
+    return nmf_verify_region_views(ctx, path, libraries, report, NULL);
+}
+
+nmo_status_t nmf_verify_region_views(nmo_context_t *ctx, const char *path,
+                                     const nmf_libraries_t *libraries, nmf_report_t *report,
+                                     nmf_region_views_t *views)
+{
     const nmf_fs_t *fs = nmf_libnmo_fs();
     nmf_report_t local = {0};
     nmf_report_t *r = report ? report : &local;
@@ -708,7 +715,7 @@ nmo_status_t nmf_libnmo_verify_artifacts(nmo_context_t *ctx, const char *path,
     nmo_status_t status =
         nmf_core_status(r, nmf_file_group_open(fs, path, true, &g, &diag), &diag);
     if (status == NMO_OK)
-        status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, r)
+        status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, r, views)
                                : validate(ctx, &g, &d, r);
     decl_dispose(&d);
     nmf_file_group_dispose(&g);
@@ -782,7 +789,7 @@ nmo_status_t nmf_managed_recover(nmo_context_t *ctx, const char *path, bool dry,
         status = map_error(r, "no committed generation to recover");
         goto done;
     }
-    status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, &evidence)
+    status = map_is_v2(&g) ? nmf_ledger_validate(ctx, &g, libraries, &evidence, NULL)
                            : validate(ctx, &g, &d, &evidence);
     if (status != NMO_OK) {
         nmf_report_take(r, &evidence);

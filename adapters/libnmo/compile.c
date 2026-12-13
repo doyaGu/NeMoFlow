@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "../../src/language/objects.h"
 #include "fs.h"
 #include "file_stage.h"
 #include "../../src/build/lower.h"
@@ -62,8 +63,11 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
     nmf_plan_dispose(&s->plan);
     nmf_ast_t *ast = NULL;
     NMO_RETURN_IF_ERROR(nmf_source_parse(s->source, &ast, s->report));
-    nmo_status_t status =
-        nmf_plan_build(workspace, s->sha, ast, &s->instances, &s->plan, s->report);
+    nmo_status_t status = nmf_document_report_data_cycles(workspace, s->report);
+    if (status == NMO_OK)
+        status = nmf_document_report_control_cycles(workspace, s->report);
+    if (status == NMO_OK)
+        status = nmf_plan_build(workspace, s->sha, ast, &s->instances, &s->plan, s->report);
     nmf_ast_destroy(ast);
     if (status != NMO_OK)
         return status;
@@ -77,14 +81,14 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
     if (status == NMO_OK)
         status = nmf_plan_audit(s->base, document, &s->plan, s->report);
     if (status == NMO_OK)
-        status = nmf_plan_expected(document, &s->plan, &s->before);
+        status = nmf_plan_expected(s->base, document, &s->plan, &s->before, s->report);
     if (status == NMO_OK && s->report)
         s->report->region = s->plan.region;
     if (status == NMO_OK) {
         s->save->flags =
             (s->save->flags & ~(NMO_SAVE_CHANGED_OBJECTS_ONLY | NMO_SAVE_EDIT_DELTA)) |
             (s->plan.kind == NMF_BRIDGE ? NMO_SAVE_EDIT_DELTA : NMO_SAVE_CHANGED_OBJECTS_ONLY);
-        s->save->changed_object_ids = s->plan.changed;
+        s->save->changed_object_ids = s->plan.kind == NMF_VALUE ? s->plan.value_ids : s->plan.changed;
         s->save->changed_object_count = s->plan.changed_count;
         s->save->include_ids = s->plan.order;
         s->save->include_count = s->plan.order_count;
@@ -114,58 +118,24 @@ nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path, 
                                NULL);
 }
 typedef struct new_script {
-    const nmf_ast_root_t *declaration;
+    const nmf_ast_t *document;
     unsigned protocol;
     const nmf_libraries_t *libraries;
     nmf_report_t *report;
     nmf_libnmo_snapshot_t *expected;
     nmo_save_options_t *save;
     nmo_object_id_t *order;
+    nmo_arena_t *storage; /* Owned chunks live through the native save. */
 } new_script_t;
 
 static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *data)
 {
     new_script_t *s = data;
-    nmf_plan_t plan = {0};
-    nmo_status_t status =
-        nmf_structure_create_script(nmo_behavior_execution_transaction(execution), s->declaration,
-                                    s->protocol, s->libraries, &plan, s->report);
-    if (status == NMO_OK) {
-        nmo_document_t *doc = nmo_behavior_execution_document(execution);
-        const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-        const nmf_structure_t *graph = plan.structure;
-        nmo_object_t **objects = calloc(graph->count, sizeof(*objects));
-        s->order = calloc(graph->count, sizeof(*s->order));
-        if (!objects || !s->order) {
-            free(objects);
-            nmf_structure_destroy(plan.structure);
-            return NMO_ERR_NOMEM;
-        }
-        for (size_t i = 0; i < graph->count; ++i) {
-            const nmf_role_t *role = &graph->roles[i];
-            s->order[role->order] = role->id;
-            objects[role->order] = nmo_object_repository_find_by_id(repo, role->id);
-        }
-        nmo_save_id_remap_plan_t *map = nmo_save_id_remap_plan_create(repo, objects, graph->count);
-        free(objects);
-        if (!map)
-            status = NMO_ERR_NOMEM;
-        else {
-            status = nmf_snapshot_native(doc, nmo_save_id_remap_plan_get_table(map), s->order,
-                                          graph->count, &s->expected);
-            nmo_save_id_remap_plan_destroy(map);
-        }
-        if (status == NMO_OK) {
-            s->save->include_ids = s->order;
-            s->save->include_count = graph->count;
-            if (s->report) {
-                s->report->roots = 1;
-                s->report->objects = s->report->created_objects = graph->count;
-            }
-        }
-    }
-    nmf_structure_destroy(plan.structure);
-    return status;
+    s->storage = nmo_arena_create(NULL, 4096);
+    if (!s->storage)
+        return NMO_ERR_NOMEM;
+    return nmf_create_objects(execution, s->document, s->protocol, s->libraries, s->save,
+                              &s->order, &s->expected, s->storage, s->report);
 }
 
 nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
@@ -210,8 +180,8 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
             r, nmf_file_sources_open(fs, &sources, source_path, &source, &input_group,
                                      &output_group, libraries, r ? &diag : NULL),
             &diag);
-    if (status == NMO_OK)
-        status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, r ? &checked : NULL),
+    if (status == NMO_OK && !nmf_doc_authored(sources.units[0].tree))
+        status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, true, r ? &checked : NULL),
                                  &checked);
     if (status == NMO_OK)
         status = nmf_source_elaborate_ex(
@@ -222,6 +192,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     bool rtl = nmf_ast_has_behavior(elaborated);
     if (r) {
         r->standalone = true;
+        r->authored_document = nmf_doc_authored(elaborated);
         r->synchronous_rtl = rtl;
     }
     if (rtl) {
@@ -236,26 +207,47 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
             r->native_any = script.protocol == NMF_NATIVE_ANY_LEDGER;
             r->native_order = script.protocol == NMF_NATIVE_ORDER_LEDGER;
             r->native_timer_slots = script.protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER;
+            r->native_arrays = script.protocol == NMF_NATIVE_ARRAY_LEDGER;
+            r->native_calls = script.protocol == NMF_NATIVE_CALL_LEDGER;
+            r->native_entities = script.protocol == NMF_NATIVE_ENTITY_LEDGER;
+            r->native_wall = script.protocol == NMF_NATIVE_WALL_LEDGER;
+            r->native_delta = script.protocol == NMF_NATIVE_DELTA_LEDGER;
         }
     }
     if (!elaborated->root_count) {
         status = NMO_ERR_INVALID_ARGUMENT;
         goto done;
     }
-    script.declaration = elaborated->roots[0];
+    if (elaborated->roots[0]->kind == NMF_ROOT_DOCUMENT &&
+        nmf_ast_record_field(elaborated->roots[0]->as.object.fields, "records")) {
+        status = nmf_records_build(ctx, elaborated->roots[0]->as.object.fields, &output, r);
+        if (status == NMO_OK && elaborated->root_count > 1)
+            status = nmf_document_compile_scripts(ctx, elaborated, script.protocol, libraries, &output, r);
+        if (dry || status != NMO_OK) goto done;
+        goto publish;
+    }
+    script.document = elaborated;
     saved = (nmf_file_stage_t){
         .context = ctx, .options = opts, .save = &save, .action = create_script,
         .user = &script, .report = r, .expected = &script.expected,
     };
+    const nmf_ast_value_t *settings = NULL;
+    for (size_t i = 0; i < elaborated->root_count; ++i) {
+        if (elaborated->roots[i]->kind != NMF_ROOT_DOCUMENT) continue;
+        const nmf_ast_value_t *v = elaborated->roots[i]->as.object.fields;
+        if (nmf_ast_record_field(v,"managers") || nmf_ast_record_field(v,"plugins")) settings = v;
+    }
     saved.options.dry_run = true;
     status = nmf_file_stage_verify(&saved);
-    if (status != NMO_OK || dry)
+    if (status != NMO_OK || (dry && !settings))
         goto done;
 
     nmf_libnmo_snapshot_destroy(script.expected);
     script.expected = NULL;
     free(script.order);
     script.order = NULL;
+    nmo_arena_destroy(script.storage);
+    script.storage = NULL;
     save = nmo_save_options_default();
     directory = fs->make_temp_directory(fs->user, "nmo-flow-new-");
     if (!directory) {
@@ -274,6 +266,10 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
     status = nmf_file_stage_verify(&saved);
     if (status == NMO_OK)
         status = nmf_read(stage, &output);
+    if (status == NMO_OK && settings)
+        status = nmf_records_update(ctx,&output,settings,NULL,NULL,r);
+    if (dry) goto done;
+publish:
     if (status == NMO_OK)
         status = nmf_core_status(
             r, nmf_file_sources_recheck(fs, &sources, source_path, r ? &diag : NULL), &diag);
@@ -288,6 +284,7 @@ done:
     nmf_libnmo_snapshot_destroy(script.expected);
     free(script.order);
     nmf_file_stage_dispose(&saved);
+    nmo_arena_destroy(script.storage);
     nmf_ast_destroy(elaborated);
     nmf_sources_dispose(&sources);
     if (stage)
@@ -305,6 +302,16 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
                                  const char *base_path, const char *output_path,
                                  const nmf_compile_options_t *options,
                                  nmf_report_t *report, nmf_libnmo_snapshot_t **out_expected)
+{
+    return nmf_compile_with_views(ctx, source_path, inline_source, inline_size, base_path, output_path,
+                                  options, report, out_expected, NULL);
+}
+
+nmo_status_t nmf_compile_with_views(nmo_context_t *ctx, const char *source_path,
+                                    const char *inline_source, size_t inline_size,
+                                    const char *base_path, const char *output_path,
+                                    const nmf_compile_options_t *options, nmf_report_t *report,
+                                    nmf_libnmo_snapshot_t **out_expected, const nmf_region_views_t *views)
 {
     nmf_report_release(report);
     bool dry_run = options && options->dry_run;
@@ -340,15 +347,27 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
     nmo_behavior_execute_options_t opts = nmo_behavior_execute_options_default();
     nmo_save_options_t save = nmo_save_options_default();
     state.save = &save;
-    status = nmo_document_load_file(ctx, base_path, NULL, NULL, &state.base);
+    status = nmo_document_load_file(ctx, base_path, NULL, &state.base);
     if (status != NMO_OK)
         goto done;
     /* The items an anchored source may write, found in a load of the base of
      * their own. A source that does not parse is reported by the action. */
     nmf_ast_t *anchored = NULL;
     (void)nmf_source_parse(state.source, &anchored, NULL);
+    if (nmf_object_batch(state.base, sha, anchored)) {
+        if (state.require_schedule_preserved || out_expected || views)
+            status = nmf_error(report,NMO_ERR_NOT_SUPPORTED,
+                               "E_FLOW_CAPABILITY: document edit requires standalone base compilation");
+        else
+            status = nmf_document_change(state.base,base_path,sha,anchored,
+                                         options ? options->libraries : NULL,&output,report);
+        nmf_ast_destroy(anchored);
+        if (status != NMO_OK || dry_run) goto done;
+        goto verify_base;
+    }
     status = nmf_instances_of_file(ctx, base_path, options ? options->libraries : NULL,
                                    anchored, &state.instances, report);
+    state.instances.regions = views;
     nmf_ast_destroy(anchored);
     if (status != NMO_OK)
         goto done;
@@ -385,6 +404,7 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
         status = nmf_plan_preserved_chunks(state.base, saved.observed_document, &state.plan, report);
     if (status != NMO_OK)
         goto done;
+verify_base:
     status = nmf_file_sha256(base_path, after_sha);
     if (status != NMO_OK)
         goto done;
@@ -393,7 +413,22 @@ nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
                             "E_FLOW_PRECONDITION: base changed during compilation");
         goto done;
     }
-    status = nmf_read(stage, &output);
+    /* The verified no-op save may canonicalize container metadata such as
+     * max_id or compression. Retain the input encoding only after the normal
+     * save/reload, full snapshot and retained chunk checks have succeeded. */
+    if (stage && state.plan.kind == NMF_KEEP) {
+        status = nmf_read(base_path, &output);
+        if (status == NMO_OK) {
+            nmf_sha256(output.data, output.size, after_sha);
+            if (strcmp(sha, after_sha))
+                status = nmf_error(report, NMO_ERR_INVALID_STATE,
+                                   "E_FLOW_PRECONDITION: base changed during compilation");
+        }
+    } else if (stage) {
+        status = nmf_read(stage, &output);
+        if (status == NMO_OK && state.plan.kind == NMF_OBJECT_FIELD)
+            status = nmf_retain_envelope(ctx, base_path, sha, &output, state.before, report);
+    }
     if (status != NMO_OK)
         goto done;
     status = nmf_write(output_path, output.data, output.size);

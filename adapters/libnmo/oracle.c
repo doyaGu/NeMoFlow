@@ -109,7 +109,7 @@ static void guid(nmf_buffer_t *b, nmo_guid_t g)
     u32(b, g.d1);
     u32(b, g.d2);
 }
-static void chunk(nmf_buffer_t *b, const nmo_chunk_t *c, unsigned depth)
+static void chunk(nmf_buffer_t *b, const nmo_chunk_t *c, unsigned depth, bool level_scene)
 {
     u32(b, c != NULL);
     if (!c)
@@ -134,13 +134,18 @@ static void chunk(nmf_buffer_t *b, const nmo_chunk_t *c, unsigned depth)
         for (size_t i = 0; i < a->count; i++)
             u32(b, ((const uint32_t *)a->data)[i]);
     }
+    /* A Level's embedded scene writes the full initial states inline. Editing
+       populates the scene's child cache, whereas loading leaves it lazy. Its
+       serialized words and every relocation have already been compared. */
+    if (level_scene && depth == 1 && c->class_id == NMO_CID_SCENE)
+        return;
     if (c->chunks.count > UINT32_MAX || (c->chunks.count && !c->chunks.data)) {
         b->failed = true;
         return;
     }
     u32(b, (uint32_t)c->chunks.count);
     for (size_t i = 0; i < c->chunks.count; i++)
-        chunk(b, ((nmo_chunk_t **)c->chunks.data)[i], depth + 1);
+        chunk(b, ((nmo_chunk_t **)c->chunks.data)[i], depth + 1, level_scene);
 }
 static uint32_t mapped_id(const nmo_object_repository_t *repo, const nmo_id_remap_t *map, uint32_t id)
 {
@@ -175,7 +180,7 @@ static void supplemental(nmf_buffer_t *b, const nmo_object_repository_t *repo, c
         u32(b, s->has_single_activity);
         u32(b, s->single_activity_flags);
         if (!native)
-            chunk(b, s->interface_chunk, 0);
+            chunk(b, s->interface_chunk, 0, false);
         break;
     }
     case NMO_CID_PARAMETERIN: {
@@ -252,8 +257,16 @@ static void file_state(nmf_buffer_t *b, nmo_document_t *document, bool derive, b
     u32(b, f->info.product_build);
     u32(b, f->manager_data_count);
     for (uint32_t i = 0; i < f->manager_data_count; i++) {
-        guid(b, f->manager_data[i].guid);
-        chunk(b, f->manager_data[i].chunk, 0);
+        const nmo_manager_data_t *manager = &f->manager_data[i];
+        const nmo_chunk_t *payload = manager->chunk;
+        guid(b, manager->guid);
+        nmo_chunk_t saved;
+        if (payload && (manager->flags & NMO_MANAGER_DATA_FLAG_ORIGINAL_NO_FILE)) {
+            saved = *payload;
+            saved.chunk_options &= ~NMO_CHUNK_OPTION_FILE;
+            payload = &saved;
+        }
+        chunk(b, payload, 0, false);
     }
     /* The exterior projection excludes the dependency envelope. Full afterimage
        comparison independently derives and checks its exact ordered contents. */
@@ -326,10 +339,22 @@ static void file_state(nmf_buffer_t *b, nmo_document_t *document, bool derive, b
                     all[n++] = (nmo_plugin_dep_t){g, NMO_PLUGIN_BEHAVIOR_DLL, 0};
             }
         u32(b, (uint32_t)n);
+        /* Header 1 groups dependencies by first category occurrence. A
+         * newly needed prototype goes in its category, ahead of later
+         * categories even though it was discovered last. */
         for (size_t i = 0; i < n; i++) {
-            guid(b, all[i].guid);
-            u32(b, all[i].category);
-            u32(b, all[i].version);
+            size_t first = 0;
+            while (first < i && all[first].category != all[i].category)
+                first++;
+            if (first != i)
+                continue;
+            for (size_t j = i; j < n; j++) {
+                if (all[j].category != all[i].category)
+                    continue;
+                guid(b, all[j].guid);
+                u32(b, all[j].category);
+                u32(b, all[j].version);
+            }
         }
         free(protos);
         free(plugins);
@@ -349,7 +374,7 @@ static void file_state(nmf_buffer_t *b, nmo_document_t *document, bool derive, b
 }
 static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
                             const nmo_object_id_t *order, size_t count, bool native,
-                            bool projection, nmf_libnmo_snapshot_t **out)
+                            bool projection, const char *const *slot_names, nmf_libnmo_snapshot_t **out)
 {
     if (!document || !out)
         return NMO_ERR_INVALID_ARGUMENT;
@@ -405,10 +430,12 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
         u32(&record, o->save_flags);
         guid(&record, o->type_guid);
         const char *name = native && !o->file_id && o->name && !o->name[0] ? NULL : o->name;
+        if (slot_names && slot_names[i])
+            name = slot_names[i];
         u32(&record, name != NULL);
         blob(&record, name, name ? strlen(name) : 0);
         if (!native)
-            chunk(&record, o->chunk, 0);
+            chunk(&record, o->chunk, 0, false);
         u32(&record, o->state != NULL);
         nmo_chunk_t *current = NULL;
         status = nmf_state_chunk(document, o, arena, remap, &current);
@@ -425,7 +452,7 @@ static nmo_status_t capture(nmo_document_t *document, const nmo_id_remap_t *map,
             current->data_version = 0;
         }
 
-        chunk(&record, current, 0);
+        chunk(&record, current, 0, native && o->class_id == NMO_CID_LEVEL);
         supplemental(&record, repo, remap, o, native);
         if (!nmf_snapshot_take_record(s->snapshot, file_id, &record)) {
             status = NMO_ERR_INVALID_STATE;
@@ -445,19 +472,25 @@ done:
 }
 nmo_status_t nmf_libnmo_snapshot_capture(nmo_document_t *document, nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, NULL, NULL, 0, false, false, out);
+    return capture(document, NULL, NULL, 0, false, false, NULL, out);
 }
 nmo_status_t nmf_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,
                                   const nmo_object_id_t *order, size_t count,
                                   nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, map, order, count, true, false, out);
+    return capture(document, map, order, count, true, false, NULL, out);
+}
+nmo_status_t nmf_snapshot_lift(nmo_document_t *document, const nmo_id_remap_t *map,
+                               const nmo_object_id_t *order, size_t count,
+                               const char *const *slot_names, nmf_libnmo_snapshot_t **out)
+{
+    return capture(document, map, order, count, true, false, slot_names, out);
 }
 nmo_status_t nmf_snapshot_projection(nmo_document_t *document, const nmo_id_remap_t *map,
                                       const nmo_object_id_t *order, size_t count,
                                       nmf_libnmo_snapshot_t **out)
 {
-    return capture(document, map, order, count, true, true, out);
+    return capture(document, map, order, count, true, true, NULL, out);
 }
 nmo_status_t nmf_snapshot_compare(const nmf_libnmo_snapshot_t *a, const nmf_libnmo_snapshot_t *b,
                                   nmf_report_t *r)

@@ -30,10 +30,24 @@ typedef struct nmf_capability {
 /** Built-in offline capability records; NULL for an unknown capability.
  * Verified applies only to the stated domain and entry assumptions. */
 const nmf_capability_t *nmf_capability(const char *key);
+/* Witness in the saved base. The first file ID is repeated at the end. */
+typedef struct nmf_data_cycle_warning {
+    uint32_t *file_ids;
+    size_t path_count;
+    bool output_propagation;
+} nmf_data_cycle_warning_t;
+
+/* Possible same-frame cycle in the base. File IDs identify the pulse ports. */
+typedef struct nmf_control_cycle_warning {
+    uint32_t *file_ids;
+    size_t path_count;
+    bool uses_delayer;
+} nmf_control_cycle_warning_t;
+
 /* Optional output. Zero-initialize before first use. Calls replace the
- * report, which owns its diagnostic strings: do not shallow-copy it or
- * free them separately. Allocation failure may omit either string without
- * changing the return status or the operation's summary. */
+ * report, which owns its diagnostics: do not shallow-copy it or free its
+ * members separately. Allocation failure may omit either diagnostic string
+ * without changing the return status or the operation's summary. */
 typedef struct nmf_report {
     size_t roots;
     size_t objects;
@@ -50,7 +64,8 @@ typedef struct nmf_report {
     nmf_schedule_report_t schedule;
     nmf_region_report_t region;
     bool artifact_written;     /* Completed publication/repair wrote public output(s). */
-    bool standalone;           /* A new, independently loadable script. */
+    bool standalone;           /* A new, independently loadable file. */
+    bool authored_document;    /* A new document of objects and optional scripts. */
     bool multi_region;         /* regions.v2 ledger; region above describes its first record. */
     bool structural_templates; /* regions.v3: static modules and indexed generate. */
     bool synchronous_rtl;     /* Generated scalar native behavior graph. */
@@ -69,14 +84,23 @@ typedef struct nmf_report {
     bool native_any;           /* Native any pulse-union graph ledger. */
     bool native_order;         /* Native dispatch order graph ledger. */
     bool native_timer_slots;   /* Native declared timer slots ledger. */
+    bool native_arrays;        /* Checked libnmo DataArray cell ledger. */
+    bool native_calls;         /* Isolated synchronous libnmo call ledger. */
+    bool native_entities;      /* Bound Entity3D and checked world transform ledger. */
     uint32_t file_id;
     /* Half-open range: one-based line and byte column, all zero if unknown. */
     size_t line, column, end_line, end_column;
     char *detail; /* Optional message. */
     char *path;   /* Optional source path or library name. */
+    nmf_data_cycle_warning_t *data_cycles;
+    size_t data_cycle_count;
+    nmf_control_cycle_warning_t *control_cycles;
+    size_t control_cycle_count;
+    bool native_wall;          /* Native monotonic wall timer ledger. */
+    bool native_delta;         /* Activity-time ledger with finer frame precision. */
 } nmf_report_t;
 
-/* Free diagnostic strings and clear the entire report; accepts NULL. */
+/* Free diagnostics and clear the entire report; accepts NULL. */
 void nmf_report_release(nmf_report_t *report);
 
 typedef struct nmf_compile_options {
@@ -106,6 +130,10 @@ typedef struct nmf_decompile_options {
     const char *const *imports;
     size_t import_count;
     bool inline_raw; /* Embed raw records inline instead of writing a .raw.nmf companion. */
+    bool lift; /* Show verified pure scalar operation dependencies as anchored wires. */
+    bool objects; /* Verified detached document source, including hosted scripts. */
+    bool records; /* Detached v8/v9 native records, verified by reassembly. */
+    bool compact; /* Keep indexed names and compact fields for --objects. */
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A
@@ -136,7 +164,7 @@ nmo_status_t nmf_libnmo_compare_files(nmo_context_t *ctx, const char *expected_p
                                       const char *actual_path, const nmf_libraries_t *libraries,
                                       nmf_report_t *report);
 /** Check exact assertions or the bounded Phase 1B edit subset. No writes.
- * For one known four-byte int/bool Local, only `buffer` may change in an
+ * For known four-byte int/bool Locals, only `buffer` may change in an
  * exported raw record; original/saved_state and all other fields assert
  * the preimage. Overlays accept the one-graph/one-Nop bridge shape only.
  * One unique owning-root control route may be split at the median stored
@@ -163,6 +191,10 @@ nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path,
  * Omitted records retain their state; deletion restores the original edge/route
  * and keeps a tombstone reserving role IDs. Only original preimage anchors are
  * supported. Full provenance and exterior native/layout checks precede publish.
+ * Structural regions replace an original edge between two siblings bound as
+ * typed nodes or graphs. The incoming link inherits the original edge's two
+ * saved delays and file ID. Their new graphs can contain named pulse
+ * links with independent current and initial delays and persistent role IDs.
  * For a managed dry run, omitted output defaults to base. Use this entry for
  * managed checks; nmf_libnmo_check has no artifact/provenance path context.
  * Static module parameters accept int32/bool/str; lexical constants may also
@@ -172,7 +204,8 @@ nmo_status_t nmf_libnmo_compile(nmo_context_t *ctx, const char *source_path,
  * Managed generations store expanded regions, so recovery needs no source files.
  * Explicit generators reconcile their indexed regions; omitting a generator
  * retains them. regions.v3 preserves removed role records and reserves their
- * identities. Limits: 32 nesting levels, 1024 roles per region, 8192 total roles.
+ * identities. Limits: 32 nesting levels and 8192 cumulative roles across the
+ * ledger, including tombstones. Before v28 each region is limited to 1024 roles.
  * v3 delta counters compare native records by file ID: replacing an original
  * link using that same file ID counts as a changed record. */
 nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path,
@@ -180,7 +213,8 @@ nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path,
                                          const nmf_compile_options_t *options,
                                          nmf_report_t *report);
 
-/** Create an ownerless complete script from source in a fresh document. */
+/* Build and reload a fresh document containing native objects, shared
+ * resources and owned scripts, or one or more standalone scripts on none. */
 nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                                           const char *output_path,
                                           const nmf_compile_options_t *options,
@@ -222,6 +256,28 @@ nmo_status_t nmf_libnmo_register_runtime_library(nmo_context_t *ctx,
                                                  const nmf_runtime_library_t *library);
 void nmf_libnmo_unregister_runtime_library(nmo_context_t *ctx,
                                            const nmf_runtime_library_t *library);
+
+/** Enable checked extern-array lowering in this context by registering its
+ * fixed native signatures. Register the engine functions separately with
+ * nmf_libnmo_engine_register_array_cells before running a generated graph. */
+nmo_status_t nmf_libnmo_register_array_cells(nmo_context_t *ctx);
+/** Enable the fixed synchronous Nop and Check Int call signatures.
+ * Use nmf_libnmo_engine_register_sync_calls to install the executors. */
+nmo_status_t nmf_libnmo_register_sync_calls(nmo_context_t *ctx);
+/** Register the checked Entity3D contracts. For Translate and Set Position
+ * calls also register the sync-call prototypes. */
+nmo_status_t nmf_libnmo_register_entities(nmo_context_t *ctx);
+
+/** Add the native wall timer prototypes to the file and compiler catalog. */
+nmo_status_t nmf_libnmo_register_wall_timers(nmo_context_t *ctx);
+
+/** Enable delivery-ordered multi-message graphs. Install the corresponding
+ * engine block with nmf_libnmo_engine_register_message_inbox. */
+nmo_status_t nmf_libnmo_register_message_inbox(nmo_context_t *ctx);
+
+/** Create a libnmo context with the lazy wire selection operations enabled. */
+nmo_context_t *nmf_libnmo_create_wire_context(const char *data_dir);
+
 #ifdef __cplusplus
 }
 #endif

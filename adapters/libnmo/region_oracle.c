@@ -22,6 +22,9 @@ static bool select_exterior(const nmf_ledger_t *catalog, nmf_region_exterior_t *
         if (!item->action)
             continue;
         if (!nmf_region_exterior_mark(exterior, item->plan.root_file_id, NMF_EXTERIOR_PROJECT_ROOT) ||
+            (item->plan.routed_layout &&
+             !nmf_region_exterior_mark(exterior, nmf_plan_layout_file_id(&item->plan),
+                                       NMF_EXTERIOR_PROJECT_LAYOUT)) ||
             !nmf_region_exterior_mark(exterior, item->plan.link_file_id, NMF_EXTERIOR_EXCLUDE))
             return false;
         const nmf_structure_t *structure = item->structure;
@@ -60,11 +63,22 @@ static nmo_status_t filter_lane(const nmo_object_repository_t *repo, const nmo_i
 }
 typedef struct projection {
     nmo_arena_t *arena;
-    nmo_behavior_state_t *parents[NMF_REGION_LIMIT], saved[NMF_REGION_LIMIT];
+    nmo_behavior_state_t *parents[2 * NMF_REGION_LIMIT], saved[2 * NMF_REGION_LIMIT];
     size_t count;
     nmo_object_id_t *order;
     size_t objects;
 } projection_t;
+
+static void filter_layout_body(const nmo_object_repository_t *repo, const nmo_id_remap_t *map,
+                                const nmf_region_exterior_t *exterior, nmo_interface_body_t *body)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < body->link_count; i++)
+        if (!excluded(exterior, repo, map, body->links[i].link_id))
+            body->links[count++] = body->links[i];
+    body->link_count = count;
+}
+
 static void restore(projection_t *p)
 {
     for (size_t i = 0; i < p->count; ++i)
@@ -93,44 +107,44 @@ static nmo_status_t project(nmo_document_t *doc, const nmo_id_remap_t *map,
         if (record == NMF_EXTERIOR_EXCLUDE)
             continue;
         p->order[p->objects++] = o->id;
-        if (record != NMF_EXTERIOR_PROJECT_ROOT)
+        if (record == NMF_EXTERIOR_KEEP)
             continue;
-        if (p->count >= NMF_REGION_LIMIT)
+        if (p->count >= 2 * NMF_REGION_LIMIT)
             return NMO_ERR_NOT_SUPPORTED;
         if (o->class_id != NMO_CID_BEHAVIOR || !o->state)
             return NMO_ERR_INVALID_STATE;
         nmo_behavior_state_t *s = o->state;
         p->parents[p->count] = s;
         p->saved[p->count++] = *s;
-        nmo_array_t children = {0}, links = {0};
-        NMO_RETURN_IF_ERROR(filter_lane(repo, map, exterior, &s->sub_behaviors, p->arena, &children));
-        NMO_RETURN_IF_ERROR(filter_lane(repo, map, exterior, &s->sub_behavior_links, p->arena, &links));
-        s->sub_behaviors = children;
-        s->sub_behavior_links = links;
-        if (s->interface_data) {
+        if (record & NMF_EXTERIOR_PROJECT_ROOT) {
+            nmo_array_t children = {0}, links = {0};
+            NMO_RETURN_IF_ERROR(filter_lane(repo, map, exterior, &s->sub_behaviors, p->arena, &children));
+            NMO_RETURN_IF_ERROR(filter_lane(repo, map, exterior, &s->sub_behavior_links, p->arena, &links));
+            s->sub_behaviors = children;
+            s->sub_behavior_links = links;
+            /* The origin audit checks the flags derived from authorized
+             * graph membership. Keep all flags on layout-only owners. */
+            const nmo_object_t *old = before ? nmo_object_repository_find_by_file_id(before, fid) : NULL;
+            if (old) {
+                const nmo_behavior_state_t *original = old->state;
+                s->save_flags = original->save_flags;
+                s->has_save_flags = original->has_save_flags;
+            }
+        }
+        if ((record & NMF_EXTERIOR_PROJECT_LAYOUT) && s->interface_data) {
             nmo_interface_data_t *layout = NULL;
             NMO_RETURN_IF_ERROR(nmf_layout_copy_runtime(doc, s, p->arena, &layout));
+            filter_layout_body(repo, map, exterior, &layout->script.body);
             size_t n = 0;
-            for (size_t j = 0; j < layout->script.body.link_count; ++j)
-                if (!excluded(exterior, repo, map, layout->script.body.links[j].link_id))
-                    layout->script.body.links[n++] = layout->script.body.links[j];
-            layout->script.body.link_count = n;
-            n = 0;
             for (size_t j = 0; j < layout->sub_count; ++j)
-                if (!excluded(exterior, repo, map, layout->subs[j].behavior_id))
+                if (!excluded(exterior, repo, map, layout->subs[j].behavior_id)) {
+                    filter_layout_body(repo, map, exterior, &layout->subs[j].body);
                     layout->subs[n++] = layout->subs[j];
+                }
             layout->sub_count = n;
             s->interface_data = layout;
             s->interface_chunk = NULL;
             s->interface_ids_are_runtime = true;
-        }
-        /* The origin audit checks the save flags derived from authorized
-         * child/link membership. Compare the projected root's prior flags. */
-        const nmo_object_t *old = before ? nmo_object_repository_find_by_file_id(before, fid) : NULL;
-        if (old) {
-            const nmo_behavior_state_t *original = old->state;
-            s->save_flags = original->save_flags;
-            s->has_save_flags = original->has_save_flags;
         }
     }
     return NMO_OK;
@@ -234,11 +248,12 @@ static nmf_origin_ref_t origin_ref(void *user, const void *data, size_t index, b
     return (nmf_origin_ref_t){.id = id, .file_id = nmf_file_id(user, id)};
 }
 
-static nmo_status_t project_origin_root(nmo_document_t *origin, nmo_document_t *edited,
-                                        const nmf_region_origin_t *rules,
-                                        const nmf_plan_t *const *plans, size_t active,
-                                        const nmo_object_t *old, nmo_object_t *object,
-                                        projection_t *p, nmf_report_t *report)
+static nmo_status_t project_origin_owner(nmo_document_t *origin, nmo_document_t *edited,
+                                         const nmf_region_origin_t *rules,
+                                         const nmf_plan_t *const *plans, size_t active,
+                                         const nmo_object_t *old, nmo_object_t *object,
+                                         bool graph_owner, bool layout_owner,
+                                         projection_t *p, nmf_report_t *report)
 {
     const nmo_behavior_state_t *a = old->state;
     nmo_behavior_state_t *b = object->state;
@@ -247,36 +262,43 @@ static nmo_status_t project_origin_root(nmo_document_t *origin, nmo_document_t *
     const nmo_object_repository_t *br = nmo_document_get_repository(origin),
                             *er = nmo_document_get_repository(edited);
     nmo_array_t children = {0}, links = {0};
-    NMO_RETURN_IF_ERROR(map_lane(br, er, &a->sub_behaviors, p->arena, &children));
-    NMO_RETURN_IF_ERROR(map_lane(br, er, &a->sub_behavior_links, p->arena, &links));
-    const nmf_origin_parent_t before = {.children = {&children, children.count},
-                                        .links = {&links, links.count},
-                                        .save_flags = a->save_flags};
-    const nmf_origin_parent_t after = {.children = {&b->sub_behaviors, b->sub_behaviors.count},
-                                       .links = {&b->sub_behavior_links, b->sub_behavior_links.count},
-                                       .save_flags = b->save_flags,
-                                       .has_save_flags = b->has_save_flags};
-    const nmf_origin_mismatch_t mismatch = nmf_region_origin_check_root(
-        rules, old->file_id, &before, &after, CK_STATESAVE_BEHAVIORSUBBEHAV | CK_STATESAVE_BEHAVIORSUBLINKS,
-        origin_ref, (void *)er);
-    if (mismatch != NMF_ORIGIN_MATCH) {
-        static const char *const details[] = {
-            [NMF_ORIGIN_PARENT_SHAPE] = "unexpected parent array/save flags",
-            [NMF_ORIGIN_CHILD_ORDER] = "outside child order changed",
-            [NMF_ORIGIN_LINK_ORDER] = "outside link order changed",
-            [NMF_ORIGIN_ROLE_ORDER] = "new parent roles out of order",
-        };
-        return origin_failure(report, details[mismatch]);
+    if (graph_owner) {
+        NMO_RETURN_IF_ERROR(map_lane(br, er, &a->sub_behaviors, p->arena, &children));
+        NMO_RETURN_IF_ERROR(map_lane(br, er, &a->sub_behavior_links, p->arena, &links));
+        const nmf_origin_parent_t before = {.children = {&children, children.count},
+                                            .links = {&links, links.count},
+                                            .save_flags = a->save_flags};
+        const nmf_origin_parent_t after = {.children = {&b->sub_behaviors, b->sub_behaviors.count},
+                                           .links = {&b->sub_behavior_links, b->sub_behavior_links.count},
+                                           .save_flags = b->save_flags,
+                                           .has_save_flags = b->has_save_flags};
+        const nmf_origin_mismatch_t mismatch = nmf_region_origin_check_root(
+            rules, old->file_id, &before, &after, CK_STATESAVE_BEHAVIORSUBBEHAV | CK_STATESAVE_BEHAVIORSUBLINKS,
+            origin_ref, (void *)er);
+        if (mismatch != NMF_ORIGIN_MATCH) {
+            static const char *const details[] = {
+                [NMF_ORIGIN_PARENT_SHAPE] = "unexpected parent array/save flags",
+                [NMF_ORIGIN_CHILD_ORDER] = "outside child order changed",
+                [NMF_ORIGIN_LINK_ORDER] = "outside link order changed",
+                [NMF_ORIGIN_ROLE_ORDER] = "new parent roles out of order",
+            };
+            return origin_failure(report, details[mismatch]);
+        }
     }
     nmo_interface_data_t *layout = NULL;
-    NMO_RETURN_IF_ERROR(nmf_layout_audit_many(origin, edited, plans, active, old->file_id,
-                                              p->arena, &layout, report));
+    if (layout_owner)
+        NMO_RETURN_IF_ERROR(nmf_layout_audit_many(origin, edited, plans, active, old->file_id,
+                                                  p->arena, &layout, report));
+    if (p->count >= 2 * NMF_REGION_LIMIT)
+        return NMO_ERR_NOT_SUPPORTED;
     p->parents[p->count] = b;
     p->saved[p->count++] = *b;
-    b->sub_behaviors = children;
-    b->sub_behavior_links = links;
-    b->save_flags = a->save_flags;
-    b->has_save_flags = a->has_save_flags;
+    if (graph_owner) {
+        b->sub_behaviors = children;
+        b->sub_behavior_links = links;
+        b->save_flags = a->save_flags;
+        b->has_save_flags = a->has_save_flags;
+    }
     if (layout) {
         b->interface_data = layout;
         b->interface_chunk = NULL;
@@ -306,7 +328,8 @@ nmo_status_t nmf_ledger_audit_origin(nmo_document_t *origin, nmo_document_t *edi
                                               .child = plan->created[0],
                                               .incoming = plan->created[8],
                                               .outgoing = plan->created[9],
-                                              .added_objects = nmf_structure_count(item)};
+                                              .added_objects = nmf_structure_count(item),
+                                              .incoming_in_original_slot = nmf_plan_has_delayed_anchor(plan)};
     }
     nmf_region_origin_t *rules = nmf_region_origin_create(edits, active);
     if (!rules)
@@ -333,8 +356,13 @@ nmo_status_t nmf_ledger_audit_origin(nmo_document_t *origin, nmo_document_t *edi
             break;
         }
         p->order[i] = object->id;
-        if (nmf_region_origin_has_root(rules, old->file_id))
-            status = project_origin_root(origin, edited, rules, plans, active, old, object, p, report);
+        const bool graph_owner = nmf_region_origin_has_root(rules, old->file_id);
+        bool layout_owner = false;
+        for (size_t j = 0; j < active && !layout_owner; j++)
+            layout_owner = plans[j]->routed_layout && nmf_plan_layout_file_id(plans[j]) == old->file_id;
+        if (graph_owner || layout_owner)
+            status = project_origin_owner(origin, edited, rules, plans, active, old, object, graph_owner,
+                                          layout_owner, p, report);
     }
     if (status == NMO_OK) {
         nmf_snapshot_difference_t difference;

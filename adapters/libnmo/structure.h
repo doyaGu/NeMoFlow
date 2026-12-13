@@ -5,7 +5,7 @@
 #include "../../src/build/structure.h"
 #include "../../src/build/values.h"
 #include "object/nmo_object_enum_defs.h"
-enum { NMF_ROLE_LIMIT = 1024, NMF_STRUCT_TOTAL_LIMIT = 8192 };
+enum { NMF_ROLE_STRIDE = 1024, NMF_STRUCT_TOTAL_LIMIT = 8192 };
 /* A role's storage mode is the number libnmo keeps for a saved parameter. */
 _Static_assert(NMF_STORAGE_SUBCHUNK == (int)CKPARAM_MODE_SUBCHUNK &&
                    NMF_STORAGE_BUFFER == (int)CKPARAM_MODE_BUFFER &&
@@ -18,6 +18,7 @@ typedef struct nmf_resource_effect {
     uint32_t file_id;
     int32_t column;
     bool write;
+    int controller; /* The role of the graph containing the effect. */
 } nmf_resource_effect_t;
 
 /* What this binding keeps with a structure. Every structure here is made by

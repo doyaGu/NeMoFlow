@@ -674,6 +674,8 @@ nmo_status_t nmf_instances_find(nmo_document_t *w, const nmf_libraries_t *librar
     library_baseline_t base = {.source = libraries};
     const nmf_libraries_t fixed = {&base, baseline_read};
     nmo_status_t status = find_instances(w, &fixed, imports, import_count, out, r);
+    if (status == NMO_OK)
+        out->libraries = libraries;
     nmf_arena_release(&base.arena);
     return status;
 }
@@ -682,7 +684,7 @@ nmo_status_t nmf_instances_of_source(nmo_document_t *w, const nmf_libraries_t *l
                                      const nmf_ast_t *source, nmf_instances_t *out,
                                      nmf_report_t *r)
 {
-    *out = (nmf_instances_t){0};
+    *out = (nmf_instances_t){.libraries = libraries};
     size_t count = 0;
     for (size_t i = 0; source && i < source->root_count; i++)
         count += source->roots[i]->kind == NMF_ROOT_IMPORT && source->roots[i]->as.import.library;
@@ -707,14 +709,14 @@ nmo_status_t nmf_instances_of_file(nmo_context_t *ctx, const char *path,
                                    const nmf_libraries_t *libraries, const nmf_ast_t *source,
                                    nmf_instances_t *out, nmf_report_t *r)
 {
-    *out = (nmf_instances_t){0};
+    *out = (nmf_instances_t){.libraries = libraries};
     bool imports = false;
     for (size_t i = 0; source && i < source->root_count; i++)
         imports |= source->roots[i]->kind == NMF_ROOT_IMPORT && source->roots[i]->as.import.library;
     if (!imports)
         return NMO_OK;
     nmo_document_t *doc = NULL;
-    nmo_status_t status = nmo_document_load_file(ctx, path, NULL, NULL, &doc);
+    nmo_status_t status = nmo_document_load_file(ctx, path, NULL, &doc);
     if (status == NMO_OK)
         status = nmf_instances_of_source(doc, libraries, source, out, r);
     nmo_document_release(doc);

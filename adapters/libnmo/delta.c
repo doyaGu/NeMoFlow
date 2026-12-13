@@ -153,8 +153,8 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
 {
     if (p->kind == NMF_KEEP)
         return NMO_OK;
-    if (p->kind == NMF_SCENE_STARTUP)
-        return nmf_scene_overlay_audit(base_doc, edited_doc, &p->scene_startup, r);
+    if (p->kind == NMF_OBJECT_FIELD)
+        return nmf_scene_overlay_audit(base_doc, edited_doc, p, r);
     const nmf_plan_t unchanged_raw = {0};
     NMO_RETURN_IF_ERROR(nmf_plan_preserved_chunks(base_doc, edited_doc, &unchanged_raw, r));
     const nmo_object_repository_t *base = nmo_document_get_repository(base_doc),
@@ -182,29 +182,41 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
         }
         order[i] = other->id;
     }
-    nmo_array_t old_value = {0}, old_children = {0}, old_links = {0}, children = {0}, links = {0};
+    nmo_array_t old_children = {0}, old_links = {0}, children = {0}, links = {0};
     uint32_t save_flags = 0;
     bool has_save_flags = false, masked = false;
-    nmo_parameterlocal_state_t *value = NULL;
+    struct masked_local {
+        nmo_parameterlocal_state_t *state;
+        nmo_array_t saved;
+    } *locals = NULL;
+    size_t local_count = 0;
     nmo_behavior_state_t *parent = NULL;
+    nmo_behavior_state_t *layout_owner = NULL;
     nmo_interface_data_t *old_layout = NULL;
     bool old_runtime_ids = false;
     if (p->kind == NMF_VALUE) {
-        nmo_object_t *a = file(base, p->value_file_id), *b = file(edited, p->value_file_id);
-        if (!a || !b || a->class_id != NMO_CID_PARAMETERLOCAL || b->class_id != a->class_id ||
-            !a->state || !b->state) {
-            status = NMO_ERR_INVALID_STATE;
+        locals = calloc(p->value_count, sizeof(*locals));
+        if (!locals) {
+            status = NMO_ERR_NOMEM;
             goto done;
         }
-        value = b->state;
-        if (value->base.buffer_data.count != 4 || !value->base.buffer_data.data ||
-            memcmp(value->base.buffer_data.data, p->value, 4)) {
-            status = NMO_ERR_INVALID_STATE;
-            goto done;
+        for (size_t i = 0; i < p->value_count; ++i) {
+            const nmf_value_edit_t *v = &p->values[i];
+            nmo_object_t *a = file(base, v->file_id), *b = file(edited, v->file_id);
+            if (!a || !b || a->class_id != NMO_CID_PARAMETERLOCAL || b->class_id != a->class_id ||
+                !a->state || !b->state) {
+                status = NMO_ERR_INVALID_STATE;
+                goto restore;
+            }
+            nmo_parameterlocal_state_t *value = b->state;
+            nmo_array_t data = value->base.buffer_data;
+            if (data.count != sizeof(v->after) || !data.data || memcmp(data.data, v->after, sizeof(v->after))) {
+                status = NMO_ERR_INVALID_STATE;
+                goto restore;
+            }
+            locals[local_count++] = (struct masked_local){value, data};
+            value->base.buffer_data = ((nmo_parameterlocal_state_t *)a->state)->base.buffer_data;
         }
-        old_value = value->base.buffer_data;
-        value->base.buffer_data = ((nmo_parameterlocal_state_t *)a->state)->base.buffer_data;
-        masked = true;
     } else {
         nmo_object_t *a = file(base, p->root_file_id), *b = file(edited, p->root_file_id);
         nmo_behavior_state_t *pre = a->state;
@@ -253,10 +265,11 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
             status = nmf_layout_audit(base_doc, edited_doc, p, layout_arena, &restored, r);
             if (status != NMO_OK)
                 goto restore;
-            old_layout = parent->interface_data;
-            old_runtime_ids = parent->interface_ids_are_runtime;
-            parent->interface_data = restored;
-            parent->interface_ids_are_runtime = true;
+            layout_owner = file(edited, nmf_plan_layout_file_id(p))->state;
+            old_layout = layout_owner->interface_data;
+            old_runtime_ids = layout_owner->interface_ids_are_runtime;
+            layout_owner->interface_data = restored;
+            layout_owner->interface_ids_are_runtime = true;
         }
         old_children = parent->sub_behaviors;
         old_links = parent->sub_behavior_links;
@@ -277,12 +290,13 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
     nmf_libnmo_snapshot_destroy(a);
     nmf_libnmo_snapshot_destroy(b);
 restore:
-    if (old_layout) {
-        parent->interface_data = old_layout;
-        parent->interface_ids_are_runtime = old_runtime_ids;
+    if (layout_owner) {
+        layout_owner->interface_data = old_layout;
+        layout_owner->interface_ids_are_runtime = old_runtime_ids;
     }
-    if (masked && value)
-        value->base.buffer_data = old_value;
+    for (size_t i = 0; i < local_count; ++i)
+        locals[i].state->base.buffer_data = locals[i].saved;
+    free(locals);
     if (masked && parent) {
         parent->sub_behaviors = old_children;
         parent->sub_behavior_links = old_links;
@@ -298,8 +312,11 @@ done:
         nmf_error(r, status, "E_FLOW_DELTA: native state differs outside the allowed fields");
     return status;
 }
-nmo_status_t nmf_plan_expected(nmo_document_t *doc, nmf_plan_t *p, nmf_libnmo_snapshot_t **out)
+nmo_status_t nmf_plan_expected(nmo_document_t *base, nmo_document_t *doc, nmf_plan_t *p,
+                                nmf_libnmo_snapshot_t **out, nmf_report_t *r)
 {
+    if (p->kind != NMF_KEEP && p->kind != NMF_BRIDGE)
+        NMO_RETURN_IF_ERROR(nmf_document_check_data_cycle_delta(base, doc, NULL, NULL, 0, r));
     if (nmf_plan_uses_retained_chunks(p->kind))
         return nmf_libnmo_snapshot_capture(doc, out);
     if (p->kind == NMF_VALUE)
@@ -315,6 +332,12 @@ nmo_status_t nmf_plan_expected(nmo_document_t *doc, nmf_plan_t *p, nmf_libnmo_sn
     for (size_t i = 0; status == NMO_OK && i < p->created_count; ++i)
         status = nmo_id_remap_lookup_id(nmo_save_id_remap_plan_get_table(map), p->created[i],
                                         &p->region.created_file_ids[i]);
+    if (status == NMO_OK)
+        status = nmf_document_check_data_cycle_delta(base, doc, nmo_save_id_remap_plan_get_table(map),
+                                                    NULL, 0, r);
+    if (status == NMO_OK)
+        status = nmf_document_check_control_cycle_delta(base, doc, nmo_save_id_remap_plan_get_table(map),
+                                                       NULL, 0, r);
     if (status == NMO_OK) {
         p->region.identities_planned = true;
         status = nmf_snapshot_native(doc, nmo_save_id_remap_plan_get_table(map), p->order,
@@ -332,10 +355,12 @@ nmo_status_t nmf_plan_preserved_chunks(nmo_document_t *base_doc, nmo_document_t 
     nmo_status_t status = NMO_OK;
     for (size_t i = 0; i < nmo_object_repository_get_count(base); ++i) {
         nmo_object_t *o = nmo_object_repository_get_by_index(base, i);
-        if ((p->kind == NMF_VALUE && o->file_id == p->value_file_id) ||
-            (p->kind == NMF_SCENE_STARTUP && o->file_id == p->scene_startup.scene_file_id) ||
+        const nmf_value_edit_t key = {.file_id = o->file_id};
+        if ((p->kind == NMF_VALUE && bsearch(&key, p->values, p->value_count, sizeof(key), nmf_value_edit_compare)) ||
+            (p->kind == NMF_OBJECT_FIELD && nmf_scene_overlay_changed(p, o->file_id)) ||
             (p->kind == NMF_BRIDGE &&
-             (o->file_id == p->root_file_id || o->file_id == p->link_file_id)))
+             (o->file_id == p->root_file_id || o->file_id == p->link_file_id ||
+              o->file_id == p->layout_file_id)))
             continue;
         nmo_object_t *other = file(saved, o->file_id);
         if (!other || other->fidelity_load_index != o->fidelity_load_index ||
