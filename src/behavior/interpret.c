@@ -838,31 +838,30 @@ void nmf_interpreter_deliver_reactions(nmf_interpreter_t *in, const size_t *reac
     }
 }
 
-bool nmf_interpreter_awaits_reactions(const nmf_interpreter_t *in, const size_t *reactions,
-                                      size_t count)
+static bool awaits_reactions(const nmf_interpreter_t *in, const unsigned *owner,
+                             const size_t *reactions, size_t count)
 {
     if (!in || !reactions)
         return false;
     for (size_t k = 0; k < count; k++) {
         size_t i = reactions[k];
-        if (i < in->b->reaction_count && in->reactions[i].waiting)
+        if (i < in->b->reaction_count && in->reactions[i].waiting &&
+            (!owner || in->b->reactions[i].owner == *owner))
             return true;
     }
     return false;
 }
 
+bool nmf_interpreter_awaits_reactions(const nmf_interpreter_t *in, const size_t *reactions,
+                                      size_t count)
+{
+    return awaits_reactions(in, NULL, reactions, count);
+}
+
 bool nmf_interpreter_scope_awaits_reactions(const nmf_interpreter_t *in, unsigned owner,
                                             const size_t *reactions, size_t count)
 {
-    if (!in || !reactions)
-        return false;
-    for (size_t k = 0; k < count; k++) {
-        size_t i = reactions[k];
-        if (i < in->b->reaction_count && in->b->reactions[i].owner == owner &&
-            in->reactions[i].waiting)
-            return true;
-    }
-    return false;
+    return awaits_reactions(in, &owner, reactions, count);
 }
 
 void nmf_interpreter_destroy(nmf_interpreter_t *in)

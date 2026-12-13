@@ -321,7 +321,7 @@ static bool signature_of(const nmf_catalog_t *c, const val *key, const val *left
                          const val *result, signature *out)
 {
     nmf_guid_t guid, x, y, z;
-    if (!c || c->size < sizeof(*c) || !c->operation || !c->operation_function || !c->type_name ||
+    if (!c || c->size != sizeof(*c) || !c->operation || !c->operation_function || !c->type_name ||
         !nmf_ast_guid(key, &guid) || !parameter_type(left, &x) || !parameter_type(right, &y) ||
         !parameter_type(result, &z))
         return false;

@@ -1,5 +1,5 @@
 /* libnmo engine execution bridge for nmf::runtime (nmf::libnmo_engine). */
-#include "runtime.h"
+#include "nmf/libnmo_engine.h"
 #include "../../src/behavior/clock.h"
 #include "../../src/build/sdk.h"
 #include "../../src/synthesis/array.h"
@@ -455,8 +455,6 @@ struct nmf_libnmo_runtime {
     size_t capacity;
     size_t count;
     size_t used; /* occupied + tombstones */
-    nmf_libnmo_wall_clock_fn wall_clock;
-    void *wall_user;
 };
 
 /* ---- Open-addressed instance map (O(1) by (engine, behavior_id)) -------- */
@@ -717,11 +715,7 @@ static void libnmo_emit_output(void *user, unsigned output_index)
 
 static bool libnmo_wall_clock(void *user, uint64_t *out_ns)
 {
-    nmo_engine_block_t *block = user;
-    const block_binding_t *binding = nmo_engine_block_user_data(block);
-    if (binding && binding->runtime && binding->runtime->wall_clock)
-        return binding->runtime->wall_clock(binding->runtime->wall_user, out_ns);
-    return nmo_engine_block_monotonic_ns(block, out_ns);
+    return nmo_engine_block_monotonic_ns(user, out_ns);
 }
 
 static int32_t resolve_message_type(nmo_engine_t *engine, instance_entry_t *e, size_t msg_idx)
@@ -743,9 +737,6 @@ static void drain_messages(nmo_engine_block_t *block, instance_entry_t *e)
     if (!e->message_count)
         return;
     size_t ticket_slots = e->scope_count * e->message_count;
-    bool *delivered = calloc(e->message_count, sizeof(*delivered));
-    if (!delivered)
-        return;
     for (;;) {
         uint64_t ticket = nmo_engine_block_take_message(block);
         if (!ticket)
@@ -754,15 +745,12 @@ static void drain_messages(nmo_engine_block_t *block, instance_entry_t *e)
             if (e->armed_tickets[slot] != ticket)
                 continue;
             e->armed_tickets[slot] = 0;
-            size_t msg_idx = slot % e->message_count;
-            if (!delivered[msg_idx]) {
-                delivered[msg_idx] = true;
-                nmf_runtime_deliver_message(e->inst, msg_idx);
-            }
+            /* The interpreter consumes all waiting scopes on the first
+             * ticket. No scope can rearm until the following visit. */
+            nmf_runtime_deliver_message(e->inst, slot % e->message_count);
             break;
         }
     }
-    free(delivered);
 }
 
 static void sync_messages(nmo_engine_block_t *block, instance_entry_t *e)
@@ -908,15 +896,6 @@ nmo_status_t nmf_libnmo_runtime_create(const nmf_runtime_library_t *library,
     }
     *out = rt;
     return NMO_OK;
-}
-
-void nmf_libnmo_runtime_set_wall_clock(nmf_libnmo_runtime_t *runtime,
-                                       nmf_libnmo_wall_clock_fn fn, void *user)
-{
-    if (!runtime)
-        return;
-    runtime->wall_clock = fn;
-    runtime->wall_user = user;
 }
 
 nmo_status_t nmf_libnmo_runtime_bind(nmf_libnmo_runtime_t *runtime, nmo_engine_t *engine)

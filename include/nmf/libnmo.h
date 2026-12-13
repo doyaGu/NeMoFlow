@@ -5,6 +5,7 @@
 #include "common.h"
 #include "region.h"
 #include "runtime.h"
+#include "native.h"
 #include "schedule.h"
 #include "nmo_types.h"
 #include "core/nmo_error.h"
@@ -66,10 +67,7 @@ typedef struct nmf_report {
     bool artifact_written;     /* Completed publication/repair wrote public output(s). */
     bool standalone;           /* A new, independently loadable file. */
     bool authored_document;    /* A new document of objects and optional scripts. */
-    bool synchronous_rtl;     /* Generated scalar native behavior graph. */
-    bool queued_timers;       /* Native timed graph ledger. */
-    bool activity_time;       /* Native activity-time graph ledger. */
-    bool native_reception;    /* Native message and all graph ledger. */
+    nmf_native_features_t native_features;
     size_t reserved_roles, live_roles;
     size_t tracked_regions, active_regions;
     size_t created_regions, updated_regions, deleted_regions, retained_regions;
@@ -77,14 +75,6 @@ typedef struct nmf_report {
     bool artifact_committed;       /* A verified authoritative generation exists. */
     bool committed_export_pending; /* Logical commit succeeded; exports still need repair. */
     char generation[65];
-    bool native_fsm;           /* Native state machine graph ledger. */
-    bool native_edges;         /* Native edge-sampling graph ledger. */
-    bool native_any;           /* Native any pulse-union graph ledger. */
-    bool native_order;         /* Native dispatch order graph ledger. */
-    bool native_timer_slots;   /* Native declared timer slots ledger. */
-    bool native_arrays;        /* Checked libnmo DataArray cell ledger. */
-    bool native_calls;         /* Isolated synchronous libnmo call ledger. */
-    bool native_entities;      /* Bound Entity3D and checked world transform ledger. */
     uint32_t file_id;
     /* Half-open range: one-based line and byte column, all zero if unknown. */
     size_t line, column, end_line, end_column;
@@ -94,8 +84,6 @@ typedef struct nmf_report {
     size_t data_cycle_count;
     nmf_control_cycle_warning_t *control_cycles;
     size_t control_cycle_count;
-    bool native_wall;          /* Native monotonic wall timer ledger. */
-    bool native_delta;         /* Activity-time ledger with finer frame precision. */
 } nmf_report_t;
 
 /* Free diagnostics and clear the entire report; accepts NULL. */

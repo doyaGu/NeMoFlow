@@ -15,6 +15,6 @@ behavior SyncCalls visits=11 faults=5 pulses=0 trace sha256=e9a8e114ea770cfead91
 [lower]
 behavior SyncCalls has no native graph
 [build]
-behavior SyncCalls is not built: status=4 detail=E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3 and the native call ledger
+behavior SyncCalls is not built: status=4 detail=E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3
 [damage]
 cases=350 diagnostics sha256=980e37995d5896577a1aeee09ae1c492052b13702d7fe2f5c762a58f0aa45adf size=32552

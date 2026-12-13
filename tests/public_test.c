@@ -296,7 +296,8 @@ static void synthesis(void)
     const nmf_behavior_t *b = nmf_program_behavior(program, 0);
     nmf_native_needs_t needs;
     CHECK(nmf_native_assess(b, &needs) == NMF_OK && needs.supported && needs.timed &&
-          needs.level == NMF_NATIVE_TIMER_SLOTS_LEDGER && needs.frame);
+          needs.features == (NMF_NATIVE_SCALAR | NMF_NATIVE_FRAME | NMF_NATIVE_TIMERS) &&
+          needs.frame);
     char *text = NULL, *again = NULL;
     size_t size = 0, again_size = 0;
     nmf_diagnostic_t d = {0};
@@ -312,7 +313,9 @@ static void synthesis(void)
 
     program = analyze(witness);
     CHECK(nmf_native_assess(nmf_program_behavior(program, 0), &needs) == NMF_OK &&
-          needs.level == NMF_NATIVE_TIMER_SLOTS_LEDGER && needs.transitions && needs.reception);
+          needs.features == (NMF_NATIVE_SCALAR | NMF_NATIVE_TIMERS | NMF_NATIVE_FSM |
+                             NMF_NATIVE_RECEPTION) &&
+          needs.transitions && needs.reception);
     nmf_program_destroy(program);
 
     /* Entities have no place in a graph. */

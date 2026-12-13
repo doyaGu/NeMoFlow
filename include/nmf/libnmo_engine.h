@@ -12,20 +12,14 @@ extern "C" {
 
 typedef struct nmf_libnmo_runtime nmf_libnmo_runtime_t;
 
-typedef bool (*nmf_libnmo_wall_clock_fn)(void *user, uint64_t *out_ns);
-
 /* Create an engine runtime binder for `library`. The caller must keep
  * `library` alive until the binder and any bound engines are destroyed. */
 nmo_status_t nmf_libnmo_runtime_create(const nmf_runtime_library_t *library,
                                        nmf_libnmo_runtime_t **out);
 
-/* Optional deterministic wall-clock override (NULL restores the engine's
- * monotonic clock). */
-void nmf_libnmo_runtime_set_wall_clock(nmf_libnmo_runtime_t *runtime,
-                                       nmf_libnmo_wall_clock_fn fn, void *user);
-
 /* Register every block in the library onto `engine` via
- * nmo_engine_register_block (call before nmo_engine_start). */
+ * nmo_engine_register_block (call before nmo_engine_start). Inline and
+ * registered wall timers share the clock set by nmo_engine_set_monotonic_clock. */
 nmo_status_t nmf_libnmo_runtime_bind(nmf_libnmo_runtime_t *runtime, nmo_engine_t *engine);
 
 /* Install checked int-cell executors before starting a graph that uses

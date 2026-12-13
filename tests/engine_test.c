@@ -2399,10 +2399,10 @@ static bool check_array_cells(nmo_context_t *ctx, const char *scratch)
         !report.detail || !strstr(report.detail, "checked arrays require libnmo-sync-v3") ||
         nmf_libnmo_register_array_cells(ctx) != NMO_OK ||
         nmf_libnmo_compile_ex(ctx, source.data, base.data, compiled.data, &options, &report) != NMO_OK ||
-        !report.native_arrays ||
+        !(report.native_features & NMF_NATIVE_ARRAYS) ||
         !run_array_cell_graph(ctx, compiled.data) ||
         nmf_libnmo_compile_ex(ctx, source.data, compiled.data, replay.data, &options, &report) != NMO_OK ||
-        !report.native_arrays ||
+        !(report.native_features & NMF_NATIVE_ARRAYS) ||
         !run_array_cell_graph(ctx, replay.data))
         goto done;
     char before[65], after[65];
@@ -2565,7 +2565,7 @@ static bool check_sync_calls(const char *data_dir, const char *scratch)
               report.detail && strstr(report.detail, "synchronous calls require libnmo-sync-v3") &&
               nmf_libnmo_register_sync_calls(ctx) == NMO_OK &&
               nmf_libnmo_compile_new(ctx, source.data, graph.data, &opts, &report) == NMO_OK &&
-              report.native_calls && run_sync_call_graph(ctx, graph.data, false) &&
+              (report.native_features & NMF_NATIVE_CALLS) && run_sync_call_graph(ctx, graph.data, false) &&
               roundtrip_graph(ctx, graph.data, exported.data, rebuilt.data, false, &report) &&
               run_sync_call_graph(ctx, rebuilt.data, false) &&
               run_sync_call_graph(ctx, rebuilt.data, true);
@@ -2735,7 +2735,8 @@ static bool check_entity_actions(const char *data_dir, const char *scratch)
         !nmf_test_write_file(source.data, overlay) || nmf_libnmo_register_sync_calls(ctx) != NMO_OK ||
         nmf_libnmo_register_entities(ctx) != NMO_OK ||
         nmf_libnmo_compile_ex(ctx, source.data, base.data, compiled.data, &options, &report) != NMO_OK ||
-        !report.native_delta || !run_entity_graph(ctx, compiled.data) ||
+        (report.native_features & (NMF_NATIVE_ACTIVITY | NMF_NATIVE_ENTITIES)) !=
+            (NMF_NATIVE_ACTIVITY | NMF_NATIVE_ENTITIES) || !run_entity_graph(ctx, compiled.data) ||
         nmf_libnmo_compile_ex(ctx, source.data, compiled.data, replay.data, &options, &report) != NMO_OK ||
         !run_entity_graph(ctx, replay.data))
         goto done;
@@ -2860,7 +2861,7 @@ static bool check_wall_pause(nmo_context_t *ctx, const char *scratch)
     bool ok = !source.failed && !graph.failed && !exported.failed && !rebuilt.failed &&
               nmf_test_write_file(source.data, input) &&
               nmf_libnmo_compile_new(ctx, source.data, graph.data, &opts, &report) == NMO_OK &&
-              report.native_wall && run_wall_pause(ctx, graph.data, false) &&
+              (report.native_features & NMF_NATIVE_WALL) && run_wall_pause(ctx, graph.data, false) &&
               roundtrip_graph(ctx, graph.data, exported.data, rebuilt.data, false, &report) &&
               run_wall_pause(ctx, rebuilt.data, false) && run_wall_pause(ctx, rebuilt.data, true);
     if (ok)

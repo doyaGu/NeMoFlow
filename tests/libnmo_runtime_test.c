@@ -7,7 +7,7 @@
 #include "nmf/interpreter.h"
 #include "nmf/libnmo.h"
 #include "nmf/runtime.h"
-#include "../adapters/libnmo/runtime.h"
+#include "nmf/libnmo_engine.h"
 #include "../src/model/common.h"
 
 #include "bb/nmo_bb_virtools.h"

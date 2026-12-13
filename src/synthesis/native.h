@@ -19,9 +19,7 @@
 #define NMF_NATIVE_TIME_COARSE_MS 0x1p-5f
 #define NMF_NATIVE_TIME_QUANTA_PER_MS 0x1p28
 
-/* The level one behavior needs: the richest of what it declares. `timed`
- * says whether it registers timers or handles frames. */
-nmf_native_level_t nmf_native_level(const nmf_behavior_t *, bool *timed);
+nmf_native_features_t nmf_native_features(const nmf_behavior_t *);
 
 typedef struct nmf_native_bindings {
     const nmf_bound_column_t *columns;

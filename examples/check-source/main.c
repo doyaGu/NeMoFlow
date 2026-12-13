@@ -94,7 +94,7 @@ static nmf_status_t inspect(const nmf_behavior_t *behavior)
         size_t size = 0;
         status = nmf_native_graph(behavior, NULL, &graph, &size, NULL);
         if (status == NMF_OK)
-            printf("  native graph at level %d: %zu bytes of source\n", (int)needs.level, size);
+            printf("  native graph, %zu bytes of source\n", size);
         nmf_free(graph);
     } else if (status == NMF_OK)
         printf("  no native graph\n");

@@ -130,6 +130,15 @@ Each part of the core has a public header in `include/nmf/`: `syntax.h`,
 `behavior.h`, `steps.h`, `interpreter.h` and `native.h`, gathered by `core.h`.
 They are C17 and can be included from C++. A host implements the callbacks of
 `host.h`; [`examples/host-cpp`](examples/host-cpp) is one written in C++.
+Set each host table's `size` to `sizeof` its current type and leave optional
+callbacks null when the host does not implement them. The compiler checks
+required callbacks as it lowers each behavior.
+
+`nmf_script_t.features` and `nmf_report_t.native_features` combine the
+`NMF_NATIVE_*` flags from every compiled behavior. A zero mask means there
+was no native behavior to lower. For native behaviors the CLI JSON report
+lists these features in `rtl.features`, so a script using both entities and
+wall timers reports both.
 
 NeMoFlow can also be built as part of another CMake project, without
 installing it first. It then builds its libraries only; `NMF_BUILD_TESTS`,
@@ -754,7 +763,8 @@ have run. A failed registration or clock read preserves the pending ticket.
 
 Embedders register the prototypes with `nmf_libnmo_register_wall_timers`
 and the executor with `nmf_libnmo_engine_register_wall_timers`. The engine
-uses the platform clock by default. To supply a clock, call
+uses the platform clock by default for both inline and registered behaviors.
+To supply a clock, call
 `nmo_engine_set_monotonic_clock` before starting the engine.
 
 ### Read and move a saved Entity3D

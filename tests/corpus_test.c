@@ -204,7 +204,7 @@ static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalo
 
 /* A behavior as a script of its own, handed to a host that writes down what
  * it is asked: the roles it becomes and every call of the builder. */
-static void built(const char *name, nmf_ast_items_t declarations, unsigned protocol,
+static void built(const char *name, nmf_ast_items_t declarations,
                   nmf_buffer_t *out, bool full)
 {
     fake_host_t host = {0};
@@ -223,7 +223,6 @@ static void built(const char *name, nmf_ast_items_t declarations, unsigned proto
     nmf_diagnostic_t d = {0};
     nmf_emitted_t made = {0};
     nmf_structure_init(&s, &catalog, test_libraries());
-    s.protocol = protocol;
     nmf_status_t status = nmf_structure_make_script(&s, &script, &builder, &objects, &made, &d);
     nmf_printf(out, "behavior %s ", name);
     if (status == NMF_OK) {
@@ -407,9 +406,8 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
             /* What a host is asked to build for each behavior, at the level
              * the source asks for. */
             nmf_printf(out, "[build]\n");
-            unsigned protocol = nmf_native_rtl_demand(set.tree).protocol;
             for (size_t i = 0; i < set.count; i++)
-                built(set.items[i].name, set.items[i].declarations, protocol, out, full);
+                built(set.items[i].name, set.items[i].declarations, out, full);
             behaviors_close(&set);
         }
     }

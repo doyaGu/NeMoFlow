@@ -56,24 +56,9 @@ typedef struct nmf_object_snapshots {
     size_t count;
 } nmf_object_snapshots_t;
 
-enum {
-    NMF_OBJECT_SCENES = 1 << 0,
-    NMF_OBJECT_RESOURCES = 1 << 1,
-    NMF_OBJECT_LEVELS = 1 << 2,
-    NMF_OBJECT_ENTITY_PARENTS = 1 << 3,
-    NMF_OBJECT_ENTITY_TRANSFORMS = 1 << 4,
-    NMF_OBJECT_MESHES = 1 << 5,
-    NMF_OBJECT_MESH_MATERIALS = 1 << 6,
-    NMF_OBJECT_ALL = NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES | NMF_OBJECT_LEVELS |
-                     NMF_OBJECT_ENTITY_PARENTS | NMF_OBJECT_ENTITY_TRANSFORMS | NMF_OBJECT_MESHES |
-                     NMF_OBJECT_MESH_MATERIALS
-};
-
-unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned fields);
-
 /* Copy object identities and ordered relationships. Unsupported relationships
  * of a skipped object are retained in the base. */
-nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *, unsigned projection,
+nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *,
                                         nmf_arena_t *,
                                         nmo_arena_t *chunks, nmf_object_snapshots_t *);
 

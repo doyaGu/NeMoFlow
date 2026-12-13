@@ -270,14 +270,6 @@ nmf_status_t nmf_structure_finish_script(nmf_structure_t *s, const nmf_builder_t
 
 /* ---- The public entry --------------------------------------------------- */
 
-/* A table as this header declares it: what a host built against an older
- * header lacks is left empty. */
-static void adopt(void *table, size_t full, const void *given, size_t size)
-{
-    memset(table, 0, full);
-    memcpy(table, given, size < full ? size : full);
-}
-
 nmf_status_t nmf_build_script_ex(const nmf_source_t *sources, size_t count,
                                  const nmf_libraries_t *libraries, const nmf_host_t *host,
                                  const nmf_build_options_t *options, nmf_script_t *out,
@@ -285,61 +277,44 @@ nmf_status_t nmf_build_script_ex(const nmf_source_t *sources, size_t count,
 {
     nmf_diagnostic_release(d);
     if (out)
-        *out = (nmf_script_t){.level = NMF_NATIVE_RTL_LEDGER};
-    if (!out || !host || host->size < offsetof(nmf_host_t, builder) + sizeof(host->builder) ||
-        !host->catalog || !host->builder || host->catalog->size < sizeof(size_t) ||
-        host->builder->size < sizeof(size_t) || (host->objects && host->objects->size < sizeof(size_t)))
+        *out = (nmf_script_t){0};
+    if (!out || !host || host->size != sizeof(*host) ||
+        !host->catalog || host->catalog->size != sizeof(*host->catalog) ||
+        !host->builder || host->builder->size != sizeof(*host->builder) ||
+        (host->objects && host->objects->size != sizeof(*host->objects)))
         return nmf_core_error(d, NMF_INVALID_ARGUMENT,
-                              "E_FLOW_HOST: expected a host with a catalog and a builder");
-    nmf_build_options_t opt = {.size = sizeof(opt), .realization = NMF_REALIZE_INLINE};
-    if (options) {
-        if (options->size < sizeof(size_t))
-            return nmf_core_error(d, NMF_INVALID_ARGUMENT,
-                                  "E_FLOW_BUILD: invalid build options table size");
-        adopt(&opt, sizeof(opt), options, options->size);
-        opt.size = sizeof(opt);
-    }
+                              "E_FLOW_HOST: expected current host, catalog and builder tables");
+    if (options && options->size != sizeof(*options))
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT,
+                              "E_FLOW_BUILD: invalid build options table size");
+    const nmf_build_options_t opt = options ? *options :
+        (nmf_build_options_t){.size = sizeof(opt), .realization = NMF_REALIZE_INLINE};
     if (opt.realization != NMF_REALIZE_INLINE && opt.realization != NMF_REALIZE_REGISTERED)
         return nmf_core_error(d, NMF_INVALID_ARGUMENT,
                               "E_FLOW_BUILD: unknown block realization mode");
 
-    nmf_catalog_t catalog;
-    nmf_builder_t builder;
-    nmf_objects_t objects;
-    adopt(&catalog, sizeof(catalog), host->catalog, host->catalog->size);
-    adopt(&builder, sizeof(builder), host->builder, host->builder->size);
-    if (host->objects)
-        adopt(&objects, sizeof(objects), host->objects, host->objects->size);
-    catalog.size = sizeof(catalog);
-    builder.size = sizeof(builder);
-    objects.size = sizeof(objects);
-
     nmf_sources_t loaded = {0};
     nmf_ast_t *elaborated = NULL;
     nmf_structure_t s;
-    nmf_structure_init(&s, &catalog, libraries);
+    nmf_structure_init(&s, host->catalog, libraries);
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &loaded, d);
     if (status == NMF_OK)
         status = nmf_build_check_new(loaded.units[0].tree, false, d);
     if (status == NMF_OK)
-        status = nmf_build_expand_ex(&catalog, &loaded, opt.realization, &elaborated, d);
+        status = nmf_build_expand_ex(host->catalog, &loaded, opt.realization, &elaborated, d);
     if (status == NMF_OK && !elaborated->root_count)
         status = nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_NEW: expected exactly one script");
     if (status == NMF_OK) {
-        if (nmf_ast_has_behavior(elaborated)) {
-            nmf_native_demand_t demand = nmf_native_rtl_demand(elaborated);
-            s.protocol = demand.protocol;
-            out->level = (nmf_native_level_t)demand.protocol;
-            out->timed = demand.timed;
-        }
         if (opt.limits) {
             s.limits.roles = opt.limits->roles;
             s.limits.wires = opt.limits->wires;
             s.limits.storage = opt.limits->storage;
         }
         nmf_emitted_t made = {0};
-        status = nmf_structure_make_script(&s, elaborated->roots[0], &builder,
-                                           host->objects ? &objects : NULL, &made, d);
+        status = nmf_structure_make_script(&s, elaborated->roots[0], host->builder,
+                                           host->objects, &made, d);
+        out->features = s.features;
+        out->timed = (s.features & (NMF_NATIVE_TIMERS | NMF_NATIVE_FRAME)) != 0;
         out->objects = made.created;
         out->host_status = made.host_status;
         if (status == NMF_OK)

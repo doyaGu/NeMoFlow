@@ -11,6 +11,7 @@
 #include "../behavior/model.h"
 #include "../model/common.h"
 #include "../synthesis/entity.h"
+#include "../synthesis/native.h"
 #include "../synthesis/inbox.h"
 #include "../../include/nmf/block.h"
 #include "../../include/nmf/native.h"
@@ -607,7 +608,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     const char *object_role = v->as.port.role.text.data;
     if (object_role) {
         if (!s->roles[owner].native_rtl || kind != NMF_ROLE_LOCAL ||
-            s->protocol < NMF_NATIVE_FRAME_LEDGER || !nmf_guid_equal(type, NMF_GUID_WAVE_SOUND))
+            !nmf_guid_equal(type, NMF_GUID_WAVE_SOUND))
             return fail(c, "invalid private clock binding");
         for (int i = nmf_structure_named(s, owner, object_role); i >= 0;
              i = nmf_structure_named_next(s, i))
@@ -718,14 +719,12 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
         bool typed_identity = lowered && identity &&
                               (nmf_guid_equal(type, NMF_GUID_INT) ||
                                nmf_guid_equal(type, NMF_GUID_BOOL) ||
-                               (s->protocol >= NMF_NATIVE_ENTITY_LEDGER &&
-                                nmf_guid_equal(type, NMF_GUID_VECTOR)));
+                               nmf_guid_equal(type, NMF_GUID_VECTOR));
         bool typed_switch = lowered && lane(v, NMF_PORT_IN) &&
                             nmf_guid_equal(p->guid, NMF_BLOCK_SWITCH_ON_PARAMETER) &&
                             nmf_guid_equal(slot->type, NMF_GUID_FLOAT) &&
                             nmf_guid_equal(type, NMF_GUID_INT);
-        bool typed_time = lowered && s->protocol >= NMF_NATIVE_TIME_LEDGER &&
-                          nmf_guid_equal(type, NMF_GUID_TIME) &&
+        bool typed_time = lowered && nmf_guid_equal(type, NMF_GUID_TIME) &&
                           nmf_guid_equal(slot->type, NMF_GUID_FLOAT) &&
                           (identity || nmf_guid_equal(p->guid, NMF_BLOCK_MINI_CALCULATOR) ||
                            nmf_guid_equal(p->guid, NMF_BLOCK_TEST));
@@ -1286,8 +1285,8 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
 {
     nmf_structure_t *s = c->s;
     const nmf_catalog_t *catalog = &s->prototypes.catalog;
-    if (s->protocol < NMF_NATIVE_RTL_LEDGER || s->roles[owner].kind != NMF_ROLE_GRAPH)
-        return fail(c, "native scalar RTL requires a native RTL graph ledger");
+    if (s->roles[owner].kind != NMF_ROLE_GRAPH)
+        return fail(c, "a handler requires a graph");
     nmf_type_info_t integer = {0}, boolean = {0};
     if (!catalog->type_info(catalog->user, NMF_GUID_INT, &integer) ||
         !catalog->type_info(catalog->user, NMF_GUID_BOOL, &boolean) || !plain_word(&integer) ||
@@ -1300,15 +1299,14 @@ static nmf_status_t behavior(declaring_t *c, int owner, nmf_ast_items_t items, u
     nmf_behavior_t *model = NULL;
     unsigned transition_limit = 0;
     const nmf_source_t *source = nmf_ast_items_origin(items, c->at.source);
-    nmf_status_t status = located(c, nmf_native_rtl_lower(&s->prototypes, c->objects, s->protocol,
+    nmf_status_t status = located(c, nmf_native_rtl_lower(&s->prototypes, c->objects,
                                                          items, source, &arena, &lowered,
                                                          &transition_limit, &model, c->d));
     if (status == NMF_OK) {
         if (transition_limit)
             s->roles[owner].transition_limit = transition_limit;
         s->roles[owner].native_rtl = true;
-        for (size_t i = 0; i < model->timer_count; i++)
-            s->activity_time |= model->timers[i].clock == NMF_CLOCK_ACTIVITY;
+        s->features |= nmf_native_features(model);
         status = graph(c, owner, lowered, depth, reached);
         if (status == NMF_OK)
             status = nmf_structure_handler_pulses(s, owner, model, c->d);
@@ -1414,16 +1412,8 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
         if ((in || out) && !port_type(v)) {
             const char *tag = in ? "input" : "output";
             nmf_role_kind_t kind = in ? NMF_ROLE_IN : NMF_ROLE_OUT;
-            /* Preserve the original terminal keys for existing one-port ledgers. */
-            if (owner == s->root && !s->standalone && !native_kind(s->roles[owner].kind) &&
-                !slots(s, owner, kind)) {
-                nmf_buffer_t b = {0};
-                nmf_printf(&b, "graph.%s", tag);
-                at = keyed(c, &b, kind, name, owner, -1, -1);
-            } else
-                at = named_role(c, owner, tag, name, kind);
-        } else if (v->kind == NMF_ITEM_CLOCK_WAVE && s->roles[owner].native_rtl &&
-                   s->protocol >= NMF_NATIVE_FRAME_LEDGER) {
+            at = named_role(c, owner, tag, name, kind);
+        } else if (v->kind == NMF_ITEM_CLOCK_WAVE && s->roles[owner].native_rtl) {
             at = named_role(c, owner, "clock_wave", name, NMF_ROLE_CLOCK_WAVE);
         } else if (v->kind == NMF_ITEM_OPERATION && !native_kind(s->roles[owner].kind)) {
             at = operation(c, owner, v, name);

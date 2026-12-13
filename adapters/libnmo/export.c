@@ -460,52 +460,6 @@ static void instance_imports(records_t *b, const nmf_instances_t *instances, nmf
     }
 }
 
-static unsigned native_projection_in(const nmf_ast_record_t *records, size_t count,
-                                       const nmf_instances_t *instances)
-{
-    unsigned projection = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const nmf_ast_record_t *record = &records[i];
-        const nmf_native_node_t *native = record->type.count == 2
-            ? nmf_instances_native(instances, record->file_id) : NULL;
-        if (native) {
-            /* Earlier exports retain these unannotated variants as raw. */
-            projection |= native->projection & (NMF_NATIVE_PROJECT | NMF_NATIVE_OWNER_TARGET |
-                                                 NMF_NATIVE_ACTIVATE_SCRIPT | NMF_NATIVE_IDENTITY |
-                                                 NMF_NATIVE_WAIT_MESSAGE | NMF_NATIVE_TEST |
-                                                 NMF_NATIVE_EXECUTE_SCRIPT | NMF_NATIVE_ITERATOR |
-                                                 NMF_NATIVE_SEQUENCER | NMF_NATIVE_PARAMETER_SELECTOR |
-                                                 NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF |
-                                                 NMF_NATIVE_ROW_SEARCH);
-            if (record->operation)
-                projection |= NMF_NATIVE_OP;
-            if (record->cell_type)
-                projection |= NMF_NATIVE_CELL;
-        }
-        const nmf_ast_item_t *item = record->item;
-        if (item && item->kind == NMF_ITEM_GRAPH)
-            projection |= native_projection_in(item->as.graph.records, item->as.graph.record_count, instances);
-    }
-    return projection;
-}
-
-static unsigned native_projection(const nmf_ast_t *source, const nmf_instances_t *instances, size_t first_script)
-{
-    if (!source)
-        return NMF_NATIVE_PROJECT | NMF_NATIVE_OP | NMF_NATIVE_CELL | NMF_NATIVE_OWNER_TARGET |
-               NMF_NATIVE_ACTIVATE_SCRIPT | NMF_NATIVE_IDENTITY | NMF_NATIVE_WAIT_MESSAGE |
-               NMF_NATIVE_TEST | NMF_NATIVE_EXECUTE_SCRIPT | NMF_NATIVE_ITERATOR | NMF_NATIVE_SEQUENCER |
-               NMF_NATIVE_PARAMETER_SELECTOR | NMF_NATIVE_TEXT_DISPLAY | NMF_NATIVE_REMOVE_ROW_IF |
-               NMF_NATIVE_ROW_SEARCH;
-    unsigned projection = 0;
-    for (size_t i = first_script; i < source->root_count; ++i) {
-        const nmf_ast_root_t *root = source->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_SCRIPT)
-            projection |= native_projection_in(root->as.script.records, root->as.script.record_count, instances);
-    }
-    return projection;
-}
-
 static nmf_ast_value_t *operation_signature(records_t *b, const nmf_native_node_t *native)
 {
     record_t signature = record(b);
@@ -529,9 +483,9 @@ static void native_metadata_in(records_t *b, nmf_ast_t *ast, const nmf_instances
             ? nmf_instances_native(instances, record->file_id) : NULL;
         if (native) {
             add_import(b, ast, native->library, native->alias);
-            if (native->projection & NMF_NATIVE_OP)
+            if (native->operation.d1 || native->operation.d2)
                 record->operation = operation_signature(b, native);
-            if (native->projection & NMF_NATIVE_CELL)
+            if (native->cell_type.d1 || native->cell_type.d2)
                 record->cell_type = guid(b, nmf_libnmo_guid(native->cell_type));
         }
         const nmf_ast_item_t *item = record->item;
@@ -1237,11 +1191,6 @@ static bool close_projections(exact_export_t *export, const nmf_set_t *members)
     return true;
 }
 
-static size_t raw_script_body(const nmf_ast_root_t *root)
-{
-    return nmf_raw_body_index(root->as.script.records, root->as.script.record_count);
-}
-
 static uint32_t raw_port_id(const nmf_ast_record_t *record)
 {
     if (!names(record->object, "io"))
@@ -1294,7 +1243,7 @@ static nmo_status_t bind_raw_boundary(nmf_set_t *ports, const nmf_ast_root_t *bo
 /* The raw carrier holds all remaining I/O records, regardless of their
  * owner. Move each asserted boundary port out of the carrier just once. */
 static nmo_status_t project_raw_boundaries(records_t *b, root_projection_t *roots, size_t count,
-                                            size_t carrier, const nmf_ast_t *input, size_t first_script,
+                                            size_t carrier,
                                             nmf_arena_t *scratch)
 {
     const nmf_ast_root_t *raw = roots[carrier].source;
@@ -1314,15 +1263,6 @@ static nmo_status_t project_raw_boundaries(records_t *b, root_projection_t *root
         root_projection_t *root = &roots[i];
         if (root->covered)
             continue;
-        if (input) {
-            const size_t index = first_script + i;
-            if (index >= input->root_count || input->roots[index]->kind != NMF_ROOT_EXACT_SCRIPT)
-                continue;
-            const nmf_ast_root_t *old = input->roots[index];
-            const size_t body = raw_script_body(old);
-            if (!body || body == old->as.script.record_count)
-                continue;
-        }
         nmf_pulse_snapshot_t snapshot = {0};
         nmo_status_t status = nmf_libnmo_pulse_boundary(b->repo, root->object, scratch, &snapshot);
         nmf_ast_root_t boundary = *root->source;
@@ -1512,9 +1452,7 @@ static nmo_status_t object_roots(records_t *b, const nmf_object_snapshots_t *obj
     return NMO_OK;
 }
 
-/* The complete exact source of the base, with verified instances written
- * in place of their objects' records. When checking source, keep each root's
- * requested raw form so old exports use their original record order. */
+/* Assert records that have no typed projection. */
 static nmo_status_t document_root(records_t *b, nmo_document_t *document, const char *sha,
                                   const nmf_object_snapshots_t *objects, nmo_arena_t *arena,
                                   const nmo_id_remap_t *remap, nmf_ast_t *ast, nmf_report_t *report)
@@ -1561,7 +1499,7 @@ static nmo_status_t document_root(records_t *b, nmo_document_t *document, const 
 }
 
 /* Preserve every raw record and external link. Only the body of a verified
- * managed graph is projected. Older exact sources request the old body. */
+ * managed graph with a region_lift anchor is projected. */
 static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *input,
                             const nmf_region_views_t *views)
 {
@@ -1663,24 +1601,8 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     exact_export_t exact = {.output = &b, .document = document, .model = model, .instances = instances,
                             .retained_bodies = {.arena = &projection_arena, .same = same_raw_id},
                             .chunks = arena, .references = map_arena, .remap = remap};
-    /* Replay the object groups asserted by older exact sources. */
-    unsigned projection = input ? 0 : NMF_OBJECT_ALL;
-    bool document_asserted = false;
     for (size_t i = 0; input && i < input->root_count; ++i) {
         const nmf_ast_root_t *root = input->roots[i];
-        document_asserted |= root->kind == NMF_ROOT_EXACT_DOCUMENT;
-        if (root->kind == NMF_ROOT_EXACT_OBJECT) {
-            const nmf_ast_value_t *fields = root->as.object.fields;
-            unsigned projected_fields = nmf_ast_record_field(fields, "parent") ? NMF_OBJECT_ENTITY_PARENTS : 0;
-            if (nmf_ast_record_field(fields, "world_position") || nmf_ast_record_field(fields, "world_matrix") ||
-                nmf_ast_record_field(fields, "world_matrix_bits"))
-                projected_fields |= NMF_OBJECT_ENTITY_TRANSFORMS;
-            if (nmf_ast_record_field(fields, "current_mesh") || nmf_ast_record_field(fields, "meshes"))
-                projected_fields |= NMF_OBJECT_MESHES;
-            if (nmf_ast_record_field(fields, "materials") || nmf_ast_record_field(fields, "channel_materials"))
-                projected_fields |= NMF_OBJECT_MESH_MATERIALS;
-            projection |= nmf_object_snapshot_projection(root->as.object.type.name.text, projected_fields);
-        }
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
             continue;
         status = index_retained_bodies(&exact, root->as.script.records,
@@ -1699,15 +1621,10 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     size_t operation_count = instances ? instances->operation_count : 0;
     size_t native_count = instances ? instances->native_count : 0;
     nmf_object_snapshots_t objects = {0};
-    if (projection) {
-        status = nmf_libnmo_object_snapshots(repo, projection, &projection_arena, map_arena, &objects);
-        if (status != NMO_OK)
-            goto fail;
-    }
-    /* Replay older object-only sources when they already covered this kind
-       of document. New exports assert any objects without a projection. */
-    const bool retain_document = !root_count && (!objects.count || relevant ||
-                                                  (input ? document_asserted : count > objects.count));
+    status = nmf_libnmo_object_snapshots(repo, &projection_arena, map_arena, &objects);
+    if (status != NMO_OK)
+        goto fail;
+    const bool retain_document = !root_count && (!objects.count || relevant || count > objects.count);
     /* At most one import per node and four per operation. */
     ast->roots = nmf_arena_alloc(&tree,
         (objects.count + root_count + retain_document + instance_count + native_count +
@@ -1762,10 +1679,6 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
     }
     bool projected = false;
     for (size_t r = 0; !event.count && r < root_count; r++) {
-        const size_t index = input_first_script + r;
-        if (input && index < input->root_count && input->roots[index]->kind == NMF_ROOT_EXACT_SCRIPT &&
-            raw_script_body(input->roots[index]) < input->roots[index]->as.script.record_count)
-            continue;
         status = pulse_root(&exact, &roots[r], root_count == 1 ? relevant : 0, &members);
         if (status == NMO_OK)
             projected = true;
@@ -1908,21 +1821,14 @@ static nmo_status_t source_build(nmo_document_t *workspace, const char *sha,
         for (size_t i = 0; i < event.operation_count; ++i)
             ast->roots[ast->root_count++] = event.operations[i];
     } else if (raw_root < root_count) {
-        status = project_raw_boundaries(&b, roots, root_count, raw_root, input, input_first_script,
-                                         &projection_arena);
+        status = project_raw_boundaries(&b, roots, root_count, raw_root, &projection_arena);
         if (status != NMO_OK)
             goto fail;
-        const unsigned mode = native_count ? native_projection(input, instances, input_first_script) : 0;
-        const bool native = mode & NMF_NATIVE_PROJECT;
-        const unsigned features = !native ? 0 : input ? nmf_libnmo_source_topology_features(input)
-                                                       : NMF_RAW_TOPOLOGY_LOCALS | NMF_RAW_TOPOLOGY_NAMES;
-        if (!input || native || nmf_libnmo_source_has_raw_topology(input)) {
-            status = nmf_libnmo_raw_topology(model, document, instances, mode, features,
-                                            ast->roots + first_script, root_count, raw_root, &tree);
-            if (status != NMO_OK)
-                goto fail;
-        }
-        if (native) {
+        status = nmf_libnmo_raw_topology(model, document, instances, native_count != 0,
+                                         ast->roots + first_script, root_count, raw_root, &tree);
+        if (status != NMO_OK)
+            goto fail;
+        if (native_count) {
             status = add_native_metadata(&b, ast, instances, import_prefix, first_script, &projection_arena);
             if (status != NMO_OK)
                 goto fail;
@@ -2450,8 +2356,8 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
         nmf_printf(&c->path, ".raw_name");
     else if (!nmf_ast_value_equal(expected->cell_type, actual->cell_type))
         nmf_printf(&c->path, ".cell_type");
-    /* Older exports left priority implicit. Both forms bind the same base. */
-    else if (actual->priority.present && expected->priority.value != actual->priority.value)
+    else if (actual->priority.present != expected->priority.present ||
+             (actual->priority.present && expected->priority.value != actual->priority.value))
         nmf_printf(&c->path, ".priority");
     else if (!same_layout(c, &expected->layout, &actual->layout))
         return false;

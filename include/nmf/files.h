@@ -28,7 +28,7 @@ typedef struct nmf_fs_file nmf_fs_file_t;
 typedef struct nmf_fs_lock nmf_fs_lock_t;
 
 /* Host-supplied filesystem operations for nmf::files.
- * First field is `size` for forward compatibility (matching nmf_host_t).
+ * Set size to sizeof(nmf_fs_t).
  * Owned strings/buffers returned by `canonical_path`, `make_temp_directory`,
  * and `read_file` are allocated with malloc and released with free / nmf_free. */
 typedef struct nmf_fs {

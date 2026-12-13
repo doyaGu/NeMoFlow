@@ -15,37 +15,23 @@
 static const char texture_type[] = "Texture", material_type[] = "Material", level_type[] = "Level",
                   entity_type[] = "Entity3D", mesh_type[] = "Mesh";
 
-unsigned nmf_object_snapshot_projection(nmf_text_t type, unsigned fields)
-{
-    if (nmf_text_is(type, level_type))
-        return NMF_OBJECT_SCENES | NMF_OBJECT_LEVELS;
-    if (nmf_text_is(type, texture_type) || nmf_text_is(type, material_type))
-        return NMF_OBJECT_SCENES | NMF_OBJECT_RESOURCES;
-    if (nmf_text_is(type, mesh_type))
-        return NMF_OBJECT_SCENES | NMF_OBJECT_MESHES | (fields & NMF_OBJECT_MESH_MATERIALS);
-    if (nmf_text_is(type, entity_type))
-        return NMF_OBJECT_SCENES | (fields & (NMF_OBJECT_ENTITY_PARENTS |
-                                            NMF_OBJECT_ENTITY_TRANSFORMS | NMF_OBJECT_MESHES));
-    return NMF_OBJECT_SCENES;
-}
-
-static const char *object_type(const nmo_object_t *object, unsigned projection)
+static const char *object_type(const nmo_object_t *object)
 {
     if (!object || !object->file_id || !object->state)
         return NULL;
     switch (object->class_id) {
     case NMO_CID_3DENTITY:
-        return projection & NMF_OBJECT_SCENES ? entity_type : NULL;
+        return entity_type;
     case NMO_CID_SCENE:
-        return projection & NMF_OBJECT_SCENES ? "Scene" : NULL;
+        return "Scene";
     case NMO_CID_TEXTURE:
-        return projection & NMF_OBJECT_RESOURCES ? texture_type : NULL;
+        return texture_type;
     case NMO_CID_MATERIAL:
-        return projection & NMF_OBJECT_RESOURCES ? material_type : NULL;
+        return material_type;
     case NMO_CID_LEVEL:
-        return projection & NMF_OBJECT_LEVELS ? level_type : NULL;
+        return level_type;
     case NMO_CID_MESH:
-        return projection & NMF_OBJECT_MESHES ? mesh_type : NULL;
+        return mesh_type;
     default:
         return NULL;
     }
@@ -221,7 +207,7 @@ static nmo_status_t level_scenes(const nmo_object_repository_t *repo, const nmo_
     return NMO_OK;
 }
 
-nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, unsigned projection,
+nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo,
                                         nmf_arena_t *arena,
                                         nmo_arena_t *chunks, nmf_object_snapshots_t *out)
 {
@@ -229,7 +215,7 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
     const size_t count = nmo_object_repository_get_count(repo);
     size_t supported = 0;
     for (size_t i = 0; i < count; ++i)
-        supported += object_type(nmo_object_repository_get_by_index(repo, i), projection) != NULL;
+        supported += object_type(nmo_object_repository_get_by_index(repo, i)) != NULL;
     if (!supported)
         return NMO_OK;
     nmf_object_snapshot_t *items = supported <= SIZE_MAX / sizeof(*items)
@@ -238,7 +224,7 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
         return NMO_ERR_NOMEM;
     for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *object = nmo_object_repository_get_by_index(repo, i);
-        const char *type = object_type(object, projection);
+        const char *type = object_type(object);
         if (!type)
             continue;
         nmf_object_snapshot_t snapshot = {.file_id = object->file_id, .type = type};
@@ -247,7 +233,7 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
             status = scene_members(repo, object->state, arena, chunks, &snapshot);
         else if (object->class_id == NMO_CID_MATERIAL)
             status = material_textures(repo, object->state, arena, &snapshot);
-        else if (object->class_id == NMO_CID_MESH && (projection & NMF_OBJECT_MESH_MATERIALS)) {
+        else if (object->class_id == NMO_CID_MESH) {
             status = mesh_material_slots(repo, object->state, false, arena, &snapshot.materials);
             if (status == NMO_OK)
                 status = mesh_material_slots(repo, object->state, true, arena, &snapshot.channel_materials);
@@ -255,11 +241,10 @@ nmo_status_t nmf_libnmo_object_snapshots(const nmo_object_repository_t *repo, un
         else if (object->class_id == NMO_CID_LEVEL)
             status = level_scenes(repo, object->state, arena, &snapshot);
         else if (object->class_id == NMO_CID_3DENTITY) {
-            if (projection & NMF_OBJECT_ENTITY_PARENTS)
-                status = entity_parent(repo, object->state, &snapshot);
-            if (status == NMO_OK && (projection & NMF_OBJECT_ENTITY_TRANSFORMS))
+            status = entity_parent(repo, object->state, &snapshot);
+            if (status == NMO_OK)
                 status = entity_transform(object->state, arena, &snapshot);
-            if (status == NMO_OK && (projection & NMF_OBJECT_MESHES))
+            if (status == NMO_OK)
                 status = entity_meshes(repo, object->state, arena, &snapshot);
         }
         if (status == NMO_ERR_NOT_SUPPORTED)

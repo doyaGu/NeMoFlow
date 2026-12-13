@@ -9,7 +9,6 @@
 #include "../../src/synthesis/array.h"
 #include "../../src/synthesis/entity.h"
 #include "storage.h"
-#include "../../src/build/lower.h"
 #include "behavior/nmo_script_model.h"
 #include "type/nmo_object_guids.h"
 #include "type/nmo_param_guids.h"
@@ -390,7 +389,6 @@ static nmo_status_t plan(nmo_document_t *w, const char *sha, nmf_region_item_t *
         nmf_ast_destroy(ast);
         return printed == NMO_OK ? fail(r, "noncanonical structural region declaration") : printed;
     }
-    v->native_level = nmf_ast_has_behavior(ast) ? nmf_native_rtl_demand(ast).protocol : 0;
     attach(v->structure, nmo_document_get_context(w), libraries);
     nmf_libnmo_structure(v->structure)->resource_effect_count = 0;
     nmo_status_t status = build(
@@ -459,7 +457,6 @@ nmo_status_t nmf_structure_prepare(nmo_document_t *w, const char *sha, nmf_ledge
                 break;
             }
         }
-        v->structure->protocol = NMF_NATIVE_DELTA_LEDGER;
         nmf_libnmo_structure_t *bound = nmf_libnmo_structure(v->structure);
         if (!bound->value_arena)
             bound->value_arena = nmo_arena_create(NULL, 4096);
@@ -1141,7 +1138,7 @@ static bool bind_interface(nmf_structure_t *s, const nmo_object_repository_t *re
 }
 
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast_root_t *decl,
-                                         unsigned protocol, const nmf_libraries_t *libraries, nmf_plan_t *p,
+                                         const nmf_libraries_t *libraries, nmf_plan_t *p,
                                          nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_script_edit_document(tx);
@@ -1151,7 +1148,6 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
         return NMO_ERR_NOMEM;
     nmf_libnmo_structure_t *bound = nmf_libnmo_structure(s);
     p->structure = s;
-    s->protocol = protocol;
     s->editor_layout_available = true;
     attach(s, nmo_document_get_context(doc), libraries);
     bound->value_arena = nmo_arena_create(NULL, 4096);
@@ -1167,6 +1163,8 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     nmf_status_t made_status = nmf_structure_declare_script(s, decl, &objects, r ? &declared : NULL);
     if (made_status == NMF_OK && binding && !bind_interface(s, repo, decl))
         return nmf_error(r, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: cannot bind saved graph interface");
+    if (r && made_status == NMF_OK)
+        r->native_features |= s->features;
     if (made_status == NMF_OK)
         made_status = nmf_structure_finish_script(s, &builder, &objects, &made, r ? &declared : NULL);
     NMO_RETURN_IF_ERROR(emitted(p, made_status, &made, &declared, r));

@@ -231,31 +231,3 @@ nmf_status_t nmf_native_defaults(const nmf_catalog_t *catalog, const nmf_prototy
     }
     return NMF_OK;
 }
-
-/* Anything beyond pulse ports and Nop relays is native parameter structure. */
-static bool native_item(const nmf_ast_item_t *v, void *user)
-{
-    (void)user;
-    if (v->kind == NMF_ITEM_PORT)
-        return !v->as.port.pulse ||
-               (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
-    if (v->kind == NMF_ITEM_WIRE || v->kind == NMF_ITEM_EXPOSE)
-        return true;
-    if (v->kind != NMF_ITEM_NODE)
-        return false;
-    if (v->as.node.prototype_guid)
-        return !nmf_guid_equal(v->as.node.guid, NMF_BLOCK_NOP);
-    if (!v->as.node.type.count)
-        return true;
-    nmf_text_t leaf = v->as.node.type.segments[v->as.node.type.count - 1].text;
-    return !(leaf.size == 3 && !memcmp(leaf.data, "Nop", 3));
-}
-bool nmf_source_uses_native(const nmf_ast_t *tree)
-{
-    const nmf_ast_search_t search = {.item = native_item};
-    nmf_ast_items_t items;
-    for (size_t i = 0; i < tree->root_count; i++)
-        if (nmf_ast_root_children(tree->roots[i], &items) && nmf_ast_search_items(&search, items))
-            return true;
-    return false;
-}

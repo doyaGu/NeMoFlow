@@ -288,9 +288,8 @@ static nmf_status_t create(const void *blocks, size_t total,
     nmf_diagnostic_release(d);
     if (out)
         *out = NULL;
-    /* The types are asked for by every call before `lookup`. */
     if (!blocks || !out || !types ||
-        types->size < offsetof(nmf_catalog_t, compatible) + sizeof(types->compatible) ||
+        types->size != sizeof(*types) ||
         !types->type || !types->type_name || !types->class_type || !types->type_info ||
         !types->compatible)
         return nmf_core_error(d, NMF_INVALID_ARGUMENT,
@@ -304,7 +303,7 @@ static nmf_status_t create(const void *blocks, size_t total,
         nmf_build_catalog_destroy(c);
         return nmf_core_error(d, NMF_OUT_OF_MEMORY, "E_FLOW_NATIVE: allocation failed");
     }
-    memcpy(&c->types, types, types->size < sizeof(*types) ? types->size : sizeof(*types));
+    c->types = *types;
     c->by_name.same = same_name;
     c->by_guid.same = same_guid;
     c->table = (nmf_catalog_t){.size = sizeof(nmf_catalog_t),

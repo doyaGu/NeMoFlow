@@ -226,7 +226,7 @@ static int check_native_budget(void)
         [RETIRED] = {.kind = NMF_ROLE_NOP, .parent = FIRST, .next_sibling = -1},
         [PUMP] = {.kind = NMF_ROLE_NATIVE, .parent = FIRST, .present = true, .prototype = &pump,
                   .next_sibling = WAIT},
-        [WAIT] = {.kind = NMF_ROLE_NATIVE, .parent = FIRST, .present = true, .prototype = &wait,
+        [WAIT] = {.kind = NMF_ROLE_NATIVE, .parent = FIRST, .present = true, .prototype = NULL,
                   .next_sibling = OPERATION},
         [SECOND_NOP] = {.kind = NMF_ROLE_NOP, .parent = SECOND, .present = true, .next_sibling = -1},
         [OPERATION] = {.kind = NMF_ROLE_OPERATION, .parent = FIRST, .present = true, .next_sibling = NESTED},
@@ -235,7 +235,7 @@ static int check_native_budget(void)
         [NESTED_NOP] = {.kind = NMF_ROLE_NOP, .parent = NESTED, .present = true, .next_sibling = -1},
     };
     nmf_structure_t structure = {
-        .roles = roles, .count = sizeof(roles) / sizeof(roles[0]), .protocol = NMF_NATIVE_TIME_LEDGER,
+        .roles = roles, .count = sizeof(roles) / sizeof(roles[0]),
     };
     nmf_native_budget_violation_t violation;
     nmf_schedule_report_t budget = {.budget_known = true, .allowed_dequeues = 9};
@@ -247,7 +247,8 @@ static int check_native_budget(void)
     CHECK(!strcmp(violation.graph_name, "Second") && violation.required_dequeues == 9);
     CHECK(budget.private_budget_checked && budget.private_budget_proven && budget.private_max_dequeues == 8);
 
-    structure.protocol = NMF_NATIVE_RECEPTION_LEDGER;
+    /* The wait can be stopped and restarted in the same batch. */
+    roles[WAIT].prototype = &wait;
     budget = (nmf_schedule_report_t){.budget_known = true, .allowed_dequeues = 9};
     CHECK(!nmf_region_schedule_native_budget(&structure, &budget, &violation));
     CHECK(!strcmp(violation.graph_name, "First") && violation.required_dequeues == 10);

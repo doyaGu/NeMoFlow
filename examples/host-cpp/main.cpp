@@ -307,7 +307,7 @@ int main(int argc, char **argv)
     if (status != NMF_OK)
         return fail("build", status, d);
     std::cout << log.text.str() << "script #" << script.graph << ", " << script.objects
-              << " objects, level " << script.level << "\n";
+              << " objects, native feature mask " << script.features << "\n";
 
     // Run behaviors for reference.
     if (argc != 4)

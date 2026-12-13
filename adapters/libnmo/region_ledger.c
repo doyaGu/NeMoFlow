@@ -461,24 +461,7 @@ static nmo_status_t read_catalog(nmo_context_t *ctx, const nmf_file_group_t *g, 
 static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
 {
     r->managed = true;
-    unsigned level = 0;
-    for (size_t i = 0; i < c->count; ++i)
-        if (c->items[i].active && c->items[i].native_level > level)
-            level = c->items[i].native_level;
-    r->synchronous_rtl = level >= NMF_NATIVE_RTL_LEDGER;
-    r->queued_timers = level >= NMF_NATIVE_FRAME_LEDGER;
-    r->activity_time = level == NMF_NATIVE_TIME_LEDGER;
-    r->native_reception = level == NMF_NATIVE_RECEPTION_LEDGER;
-    r->native_fsm = level == NMF_NATIVE_FSM_LEDGER;
-    r->native_edges = level == NMF_NATIVE_EDGE_LEDGER;
-    r->native_any = level == NMF_NATIVE_ANY_LEDGER;
-    r->native_order = level == NMF_NATIVE_ORDER_LEDGER;
-    r->native_timer_slots = level == NMF_NATIVE_TIMER_SLOTS_LEDGER;
-    r->native_arrays = level == NMF_NATIVE_ARRAY_LEDGER;
-    r->native_calls = level == NMF_NATIVE_CALL_LEDGER;
-    r->native_entities = level == NMF_NATIVE_ENTITY_LEDGER;
-    r->native_wall = level == NMF_NATIVE_WALL_LEDGER;
-    r->native_delta = level == NMF_NATIVE_DELTA_LEDGER;
+    r->native_features = 0;
     r->reserved_roles = r->live_roles = 0;
     r->tracked_regions = c->count;
     r->active_regions = 0;
@@ -486,6 +469,7 @@ static void keep_report(const nmf_ledger_t *c, nmf_report_t *r)
     for (size_t i = 0; i < c->count; ++i) {
         r->reserved_roles += c->items[i].structure->count;
         if (c->items[i].active) {
+            r->native_features |= c->items[i].structure->features;
             r->live_roles += nmf_structure_count(&c->items[i]);
             r->active_regions++;
         }

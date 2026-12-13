@@ -1753,24 +1753,12 @@ static void level_scene(codec *c, const char *key)
     size_t section = reserve(c);
     /* The embedded scene is written with a file context. Its owner and
      * member list use table indices (zero is the first object). Only the
-     * nested initial-state payloads use persistent IDs. Older projections
-     * wrote a numeric level and interpreted these member words as IDs. */
-    bool legacy = !c->text && !c->error &&
-                  kind(field(c->stack[c->depth].v, "level"), NMF_VALUE_UNSIGNED);
-    if (legacy)
-        integer(c, "level");
-    else
-        ref(c, "level", LEVEL);
+     * nested initial-state payloads use persistent IDs. */
+    ref(c, "level", LEVEL);
     size_t count = reserve(c);
     size_t n = list(c, "members");
     patch(c, count, (uint32_t)n);
-    if (legacy) {
-        relocations members = {.origin = start};
-        EACH(i, n) saved_ref(c, &members, NULL);
-        free(members.positions.data);
-    } else {
-        EACH(i, n) ref(c, NULL, 0);
-    }
+    EACH(i, n) ref(c, NULL, 0);
     leave(c);
     size_t states = c->pos - start;
     fixed(c, (uint32_t)(2 * n));

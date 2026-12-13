@@ -48,8 +48,6 @@ nmo_status_t nmf_source_parse(nmf_source_t source, nmf_ast_t **out, nmf_report_t
     return nmf_core_status(report, status, &diagnostic);
 }
 
-/* The source text an ownership map keeps was printed by the NeMoFlow that
- * wrote the map; text that no longer parses may come from an older one. */
 nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **out, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
@@ -57,8 +55,7 @@ nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **out, nmf_report_t *r
     if (report && (status == NMF_INVALID_SOURCE || status == NMF_UNSUPPORTED)) {
         nmf_buffer_t wrapped = {0};
         nmf_printf(&wrapped,
-                   "E_FLOW_MAP: the ownership map was written by an older NeMoFlow and its stored "
-                   "source no longer parses (%s)",
+                   "E_FLOW_MAP: invalid region source in ownership map (%s)",
                    diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
         if (!wrapped.failed) {
             nmf_free(diagnostic.detail);

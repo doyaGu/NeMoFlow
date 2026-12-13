@@ -2,6 +2,31 @@
 #include <stdio.h>
 #include <string.h>
 
+static void print_native_features(nmf_native_features_t features)
+{
+    static const struct {
+        nmf_native_features_t flag;
+        const char *name;
+    } names[] = {
+        {NMF_NATIVE_SCALAR, "scalar"}, {NMF_NATIVE_FRAME, "frame"},
+        {NMF_NATIVE_TIME, "time"}, {NMF_NATIVE_RECEPTION, "reception"},
+        {NMF_NATIVE_FSM, "fsm"}, {NMF_NATIVE_EDGES, "edges"},
+        {NMF_NATIVE_ANY, "any"}, {NMF_NATIVE_ORDER, "order"},
+        {NMF_NATIVE_TIMERS, "timers"}, {NMF_NATIVE_ARRAYS, "arrays"},
+        {NMF_NATIVE_CALLS, "calls"}, {NMF_NATIVE_ENTITIES, "entities"},
+        {NMF_NATIVE_WALL, "wall"}, {NMF_NATIVE_ACTIVITY, "activity"},
+    };
+    fputs("\"rtl\":{\"features\":[", stdout);
+    const char *separator = "";
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (features & names[i].flag) {
+            printf("%s\"%s\"", separator, names[i].name);
+            separator = ",";
+        }
+    }
+    fputs("]},", stdout);
+}
+
 static void print_baseline_cycles(const nmf_report_t *r)
 {
     for (size_t i = 0; i < r->data_cycle_count; i++) {
@@ -44,11 +69,9 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         return NMF_CLI_IO;
     }
     bool edit = r->changed_objects || r->created_objects || r->deleted_objects;
-    const char *phase = (r->activity_time || r->native_reception || r->native_fsm || r->native_edges ||
-                         r->native_any || r->native_order || r->native_timer_slots || r->native_arrays ||
-                         r->native_calls || r->native_entities || r->native_wall || r->native_delta)
-                        ? "2B"
-                        : r->synchronous_rtl ? "2A" : r->managed ? "1C" : edit ? "1B" : "1A";
+    const nmf_native_features_t features = r->native_features;
+    const char *phase = (features & ~(NMF_NATIVE_SCALAR | NMF_NATIVE_FRAME)) ? "2B"
+                        : features ? "2A" : r->managed ? "1C" : edit ? "1B" : "1A";
     if (json) {
         const nmf_schedule_report_t *s = &r->schedule;
         printf(
@@ -107,21 +130,8 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                r->managed ? "true" : "false", r->reserved_roles, r->live_roles,
                r->managed ? "native-file-identities-v1" : "edit-objects-v1",
                r->managed ? "structure-birth-grid-v1" : "bridge-pair-v1");
-        if (r->synchronous_rtl)
-            printf("\"rtl\":{\"lowering\":\"%s\"},",
-                   r->native_delta ? "native-sync.activity-time.v2"
-                   : r->native_wall ? "native-sync.wall.v1"
-                   : r->native_entities ? "native-sync.entities.v1"
-                   : r->native_calls ? "native-sync.calls.v1"
-                   : r->native_arrays ? "native-sync.array-cells.v1"
-                   : r->native_timer_slots ? "native-sync.timer-slots.v1"
-                   : r->native_order ? "native-sync.order.v1"
-                   : r->native_any ? "native-sync.any.v1"
-                   : r->native_edges ? "native-sync.edges.v1"
-                   : r->native_fsm ? "native-sync.fsm.v1"
-                   : r->native_reception ? "native-sync.reception.v1"
-                   : r->activity_time ? "native-sync.activity-time.v1"
-                   : r->queued_timers ? "native-sync.frames.v1" : "native-sync.scalar.v1");
+        if (features)
+            print_native_features(features);
         printf("\"region\":{\"schema\":\"%s\",\"owner_file_id\":%u,"
                "\"consumed_link_file_id\":%u,\"source_io_file_id\":%u,\"target_io_file_id\":%u,"
                "\"parameter_file_id\":%u,\"before_sha256\":\"%s\",\"after_sha256\":\"%s\","

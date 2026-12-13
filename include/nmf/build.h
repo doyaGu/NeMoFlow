@@ -23,9 +23,7 @@ typedef struct nmf_build_limits {
 typedef struct nmf_script {
     nmf_object_t graph; /* The script, a graph of its own. */
     size_t objects;     /* Everything made for it, the script included. */
-    /* The level its behaviors are built at and whether any of them keeps
-     * time; the level is NMF_NATIVE_RTL_LEDGER when it has none. */
-    nmf_native_level_t level;
+    nmf_native_features_t features;
     bool timed;
     int host_status; /* With NMF_HOST_FAILED: what the host's callback returned. */
 } nmf_script_t;

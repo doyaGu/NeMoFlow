@@ -687,59 +687,26 @@ static nmo_status_t capture_nodes(nmo_document_t *workspace, const nmf_set_t *pr
         nmf_guid_t operation = {0};
         nmf_operation_function_t signature = {0};
         nmf_guid_t cell_type = {0};
-        unsigned projection = NMF_NATIVE_PROJECT;
         if (!interface_matches(repo, types, entry->block, state, &info, INTERFACE_EXACT)) {
             const interface_kind_t kind = specialized_kind(key.guid);
             if (kind == INTERFACE_EXACT || !interface_matches(repo, types, entry->block, state, &info, kind))
                 continue;
-            if (kind == INTERFACE_SEND_MESSAGE)
-                projection |= NMF_NATIVE_OWNER_TARGET;
-            else if (kind == INTERFACE_WAIT_MESSAGE)
-                projection |= NMF_NATIVE_WAIT_MESSAGE;
-            else if (kind == INTERFACE_ACTIVATE_SCRIPT)
-                projection |= NMF_NATIVE_ACTIVATE_SCRIPT;
-            else if (kind == INTERFACE_EXECUTE_SCRIPT)
-                projection |= NMF_NATIVE_EXECUTE_SCRIPT;
-            else if (kind == INTERFACE_IDENTITY)
-                projection |= NMF_NATIVE_IDENTITY;
-            else if (kind == INTERFACE_ITERATOR) {
-                if (!iterator_signature(repo, types, state, &info))
-                    continue;
-                projection |= NMF_NATIVE_ITERATOR;
-            } else if (kind == INTERFACE_SEQUENCER) {
-                if (!sequencer_signature(repo, state, &info))
-                    continue;
-                projection |= NMF_NATIVE_SEQUENCER;
-            } else if (kind == INTERFACE_PARAMETER_SELECTOR) {
-                if (!parameter_selector_signature(repo, types, state, &info))
-                    continue;
-                projection |= NMF_NATIVE_PARAMETER_SELECTOR;
-            } else if (kind == INTERFACE_TEXT_DISPLAY) {
-                if (!text_display_signature(state, &info))
-                    continue;
-                projection |= NMF_NATIVE_TEXT_DISPLAY;
-            } else if (kind == INTERFACE_REMOVE_ROW_IF || kind == INTERFACE_ROW_SEARCH) {
-                if (!row_condition_signature(repo, types, state, &info, kind))
-                    continue;
-                projection |= kind == INTERFACE_ROW_SEARCH ? NMF_NATIVE_ROW_SEARCH : NMF_NATIVE_REMOVE_ROW_IF;
-            } else if (kind == INTERFACE_TEST) {
-                if (!test_signature(repo, types, state, &info))
-                    continue;
-                projection |= NMF_NATIVE_TEST;
-            } else if (kind == INTERFACE_OP) {
-                if (!op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature))
-                    continue;
-                projection |= NMF_NATIVE_OP;
-            } else {
-                if (!cell_signature(repo, types, state, &info, kind, &cell_type))
-                    continue;
-                projection |= NMF_NATIVE_CELL;
-            }
+            if ((kind == INTERFACE_ITERATOR && !iterator_signature(repo, types, state, &info)) ||
+                (kind == INTERFACE_SEQUENCER && !sequencer_signature(repo, state, &info)) ||
+                (kind == INTERFACE_PARAMETER_SELECTOR && !parameter_selector_signature(repo, types, state, &info)) ||
+                (kind == INTERFACE_TEXT_DISPLAY && !text_display_signature(state, &info)) ||
+                ((kind == INTERFACE_REMOVE_ROW_IF || kind == INTERFACE_ROW_SEARCH) &&
+                 !row_condition_signature(repo, types, state, &info, kind)) ||
+                (kind == INTERFACE_TEST && !test_signature(repo, types, state, &info)) ||
+                (kind == INTERFACE_OP &&
+                 !op_signature(workspace, repo, &catalog, types, object->id, state, &operation, &signature)) ||
+                ((kind == INTERFACE_GET_CELL || kind == INTERFACE_SET_CELL) &&
+                 !cell_signature(repo, types, state, &info, kind, &cell_type)))
+                continue;
         }
         nmf_native_node_t *node = &nodes[instances->native_count++];
         *node = (nmf_native_node_t){
             .file_id = object->file_id,
-            .projection = projection,
             .library = nmf_arena_text(arena, entry->import->name, strlen(entry->import->name)).data,
             .alias = nmf_arena_text(arena, entry->import->alias, strlen(entry->import->alias)).data,
             .block = nmf_arena_text(arena, info.name, strlen(info.name)).data,
@@ -747,7 +714,7 @@ static nmo_status_t capture_nodes(nmo_document_t *workspace, const nmf_set_t *pr
             .signature = signature,
             .cell_type = cell_type,
         };
-        if (projection & NMF_NATIVE_OP)
+        if (operation.d1 || operation.d2)
             for (size_t k = 0; k < 2; ++k)
                 node->operation_locals[k] = nmf_file_id(
                     repo, nmo_behavior_ref_array_get_id(&state->local_parameters, k + 1));

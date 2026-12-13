@@ -11,8 +11,8 @@ extern "C" {
  * knows how to make and change them. NeMoFlow decides what a graph consists
  * of; the host makes it. Nothing here names a type of any host.
  *
- * Every table starts with its own size, so that a host built against an
- * older header stays usable, and carries a `user` pointer that is handed back
+ * Set each table's size to sizeof the declared type. Optional callbacks
+ * may be NULL. Each table carries a user pointer that is handed back
  * to each callback. A callback returns zero for success; any other value is
  * the host's own status, which NeMoFlow passes on unchanged. Strings and
  * buffers are borrowed for the duration of the call. */
@@ -93,8 +93,7 @@ typedef struct nmf_slot_info {
     bool setting;      /* NMF_SLOT_LOCAL: a setting rather than a local. */
     /* `value` is written as a NeMoFlow literal, the way a block declaration
      * writes a default ("10", "false", "message(\"Hit\")"), rather than in
-     * the host's own form. Last, so that a host built before it leaves it
-     * false. */
+     * the host's own form. */
     bool literal;
 } nmf_slot_info_t;
 
@@ -157,18 +156,15 @@ typedef struct nmf_catalog {
      * one derived from the other. */
     bool (*compatible)(void *user, nmf_guid_t a, nmf_guid_t b);
     /* The prototype of this guid; zero for none. An `extern block` names the
-     * prototype it declares by its guid. A host built before it is told apart
-     * by `size`. */
+     * prototype it declares by its guid. */
     nmf_entry_t (*lookup)(void *user, nmf_guid_t guid);
     /* A member of an enum, flags or structure, in the type's order; false
      * past the last. An `extern type` names its members, and a catalog may
-     * write an enum's default by name. Last, so that a host built before it
-     * is told apart by `size`. */
+     * write an enum's default by name. */
     bool (*member)(void *user, nmf_guid_t type, size_t index, nmf_type_member_t *out);
     /* The parameter operation of a guid: its name, and in `functions` how
      * many functions are registered for it; NULL for none. An `extern
-     * operation` names the operation it declares by its guid. A host built
-     * before these two is told apart by `size`. */
+     * operation` names the operation it declares by its guid. */
     const char *(*operation)(void *user, nmf_guid_t guid, size_t *functions);
     /* A function of an operation, in the host's order; false past the last. */
     bool (*operation_function)(void *user, nmf_guid_t guid, size_t index,

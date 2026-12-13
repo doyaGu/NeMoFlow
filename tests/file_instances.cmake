@@ -260,7 +260,6 @@ if(NOT cli_error MATCHES "node x at source\\[1\\].records\\[[0-9]+\\].item.recor
 endif()
 
 # An instance named self must coexist with the retained graph's raw self.
-# The old all-raw body is still accepted when it names the same library.
 file(WRITE "${SCRATCH}/closed.nmf" [=[
 import gates as G;
 script Closed on none {

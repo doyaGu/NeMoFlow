@@ -658,7 +658,7 @@ static nmo_status_t capture_graph(const nmo_object_repository_t *repo, const nmo
     graph->node_count = children.count;
     if (state->in_parameters.count || state->out_parameters.count || state->local_parameters.count)
         NMO_RETURN_IF_ERROR(capture_slots(repo, object, key, covered, graph));
-    /* Legacy bodies without an exposure use the established export. */
+    /* Keep the raw body when no exposed port needs a native node. */
     if (retained_native && !has_exposure(graph))
         return NMO_ERR_NOT_SUPPORTED;
     NMO_RETURN_IF_ERROR(nmf_snapshot_anchor_edges(repo, state, arena, &graph->edges));

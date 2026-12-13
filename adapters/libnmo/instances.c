@@ -1,7 +1,6 @@
 /* Inline instances of blocks with identity in a document (instances.h). */
 #include "instances.h"
 #include "structure.h"
-#include "../../src/build/lower.h"
 #include "../../src/build/script.h"
 #include "../../src/language/block.h"
 #include "../../src/language/literal.h"
@@ -352,16 +351,13 @@ static bool verify(nmo_document_t *w, const nmf_libraries_t *libraries,
         return false;
     }
     nmf_report_release(&trial);
-    unsigned protocol = NMF_NATIVE_RTL_LEDGER;
-    if (nmf_ast_has_behavior(made.elaborated))
-        protocol = nmf_native_rtl_demand(made.elaborated).protocol;
     nmo_script_edit_tx_t *tx = NULL;
     nmf_plan_t plan = {0};
     pairs_t pairs = {.repo = repo};
     bool same = false;
     *status = nmo_script_edit_begin(w, "nemoflow-instance", &tx);
     nmo_status_t built = *status == NMO_OK
-                             ? nmf_structure_create_script(tx, root, protocol, libraries, &plan,
+                             ? nmf_structure_create_script(tx, root, libraries, &plan,
                                                            NULL)
                              : *status;
     if (*status == NMO_OK)

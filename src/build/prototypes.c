@@ -18,10 +18,7 @@ typedef struct nmf_prototype_entry {
 void nmf_prototypes_init(nmf_prototypes_t *p, const nmf_catalog_t *catalog,
                          const nmf_libraries_t *libraries)
 {
-    /* A host built before the last calls were added hands a shorter table. */
-    *p = (nmf_prototypes_t){.libraries = libraries};
-    memcpy(&p->catalog, catalog,
-           catalog->size && catalog->size < sizeof(*catalog) ? catalog->size : sizeof(*catalog));
+    *p = (nmf_prototypes_t){.libraries = libraries, .catalog = *catalog};
 }
 
 void nmf_prototypes_release(nmf_prototypes_t *p)
@@ -149,8 +146,7 @@ const nmf_prototype_t *nmf_prototypes_find(nmf_prototypes_t *p, const char *name
 
 bool nmf_prototypes_can_lookup(const nmf_prototypes_t *p)
 {
-    return p->catalog.size >= offsetof(nmf_catalog_t, lookup) + sizeof(p->catalog.lookup) &&
-           p->catalog.lookup;
+    return p->catalog.lookup;
 }
 
 const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *p, nmf_guid_t guid)
@@ -165,15 +161,14 @@ const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *p, nmf_guid_t gui
 
 bool nmf_type_member(const nmf_catalog_t *c, nmf_guid_t type, size_t index, nmf_type_member_t *out)
 {
-    return c->size >= offsetof(nmf_catalog_t, member) + sizeof(c->member) && c->member &&
+    return c->member &&
            c->member(c->user, type, index, out);
 }
 
 /* Whether a catalog has both operation calls. */
 bool nmf_catalog_lists_operations(const nmf_catalog_t *c)
 {
-    return c->size >= offsetof(nmf_catalog_t, operation_function) + sizeof(c->operation_function) &&
-           c->operation && c->operation_function;
+    return c->operation && c->operation_function;
 }
 
 const char *nmf_catalog_operation(const nmf_catalog_t *c, nmf_guid_t guid, size_t *functions)

@@ -208,7 +208,7 @@ void nmf_structure_begin(nmf_structure_t *s)
     s->wire_count = 0;
     s->handler_pulses.count = 0;
     s->storage = 0;
-    s->activity_time = false;
+    s->features = 0;
     for (size_t i = 0; i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
         v->present = v->native_rtl = v->synthesized = v->internal_pulse = false;

@@ -288,9 +288,9 @@ static void test_prototypes(void)
     nmf_type_member_t member_of;
     nmf_guid_t mode = {0x33330002, 0x44440002};
     CHECK(nmf_type_member(&c, mode, 1, &member_of) && !strcmp(member_of.name, "Fast"));
-    nmf_catalog_t short_table = c;
-    short_table.size = offsetof(nmf_catalog_t, member);
-    CHECK(!nmf_type_member(&short_table, mode, 1, &member_of));
+    nmf_catalog_t without_members = c;
+    without_members.member = NULL;
+    CHECK(!nmf_type_member(&without_members, mode, 1, &member_of));
     CHECK(nmf_type_named(&c, "int", &g) && nmf_guid_equal(g, NMF_GUID_INT));
     CHECK(nmf_type_named(&c, "bool", &g) && nmf_guid_equal(g, NMF_GUID_BOOL));
     CHECK(nmf_type_named(&c, "float", &g) && nmf_guid_equal(g, NMF_GUID_FLOAT));
@@ -811,10 +811,10 @@ static void test_operation_contract(void)
         nmf_program_destroy(program);
     }
     /* A host built without the calls has no operations. */
-    nmf_catalog_t older = c;
-    older.size = offsetof(nmf_catalog_t, operation);
+    nmf_catalog_t limited = c;
+    limited.operation = NULL;
     size_t functions = 7;
-    CHECK(!nmf_catalog_operation(&older, addition, &functions) && functions == 0);
+    CHECK(!nmf_catalog_operation(&limited, addition, &functions) && functions == 0);
 }
 
 int main(int argc, char **argv)

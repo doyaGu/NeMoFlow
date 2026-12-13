@@ -90,10 +90,7 @@ refuse_change(cross-scope "link Start -> relay.in[0];" "link Start -> Spare.in[0
 refuse_change(edge-order "            link Start -> relay.in[0];\n            link relay.out[0] -> Done;"
     "            link relay.out[0] -> Done;\n            link Start -> relay.in[0];")
 
-# Exports predating the priority assertion still bind the same base.
-string(REPLACE "@[priority: -2147483648] " "" old_view "${actual}")
-file(WRITE "${SCRATCH}/nested.legacy.nmf" "${old_view}")
-run_cli(0 "" check "${SCRATCH}/nested.legacy.nmf" "${base}")
+refuse_change(missing_priority "@[priority: -2147483648] " "")
 
 # Keep the child's direct data connection in its own graph.
 string(REPLACE "graph \"Inner relay\" {"
@@ -177,9 +174,9 @@ if(NOT saved_rectangles MATCHES "@\\[layout: \\{x: -12\\.5, y: 128\\.25, width: 
    OR NOT saved_rectangles MATCHES "@\\[priority: 7\\] @\\[layout: \\{x: 1\\.5, y: -0\\.0,[^}]+\\}\\] node Shown: Nop;")
     message(FATAL_ERROR "The saved editor rectangles should be visible in Level 0")
 endif()
-without_editor_rectangles(old_geometry "${saved_rectangles}")
-file(WRITE "${geometry}.legacy.nmf" "${old_geometry}")
-run_cli(0 "" check "${geometry}.legacy.nmf" "${geometry}.nms")
+without_editor_rectangles(without_layout "${saved_rectangles}")
+file(WRITE "${geometry}.without-layout.nmf" "${without_layout}")
+run_cli(0 "" check "${geometry}.without-layout.nmf" "${geometry}.nms")
 string(REPLACE "x: 1.5, y: -0.0" "x: 1.5, y: 0.0" forged "${saved_rectangles}")
 file(WRITE "${geometry}.edited.nmf" "${forged}")
 run_cli(2 "E_FLOW_PRECONDITION.*layout\\.y" check "${geometry}.edited.nmf" "${geometry}.nms")

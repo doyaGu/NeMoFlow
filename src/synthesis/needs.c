@@ -62,30 +62,38 @@ static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_
     }
 }
 
-nmf_native_level_t nmf_native_level(const nmf_behavior_t *b, bool *timed)
+nmf_native_features_t nmf_native_features(const nmf_behavior_t *b)
 {
-    /* Timers and frame handlers are visited by the pump. */
-    bool pumped = b->timer_count != 0;
-    for (size_t i = 0; i < b->reaction_count; i++)
-        pumped |= b->reactions[i].trigger == NMF_TRIGGER_FRAME;
-    if (timed)
-        *timed = pumped;
-    for (size_t i = 0; i < b->timer_count; i++)
+    nmf_native_features_t features = NMF_NATIVE_SCALAR;
+    for (size_t i = 0; i < b->reaction_count; ++i)
+        if (b->reactions[i].trigger == NMF_TRIGGER_FRAME)
+            features |= NMF_NATIVE_FRAME;
+    for (size_t i = 0; i < b->timer_count; ++i) {
+        features |= NMF_NATIVE_TIMERS;
         if (b->timers[i].clock == NMF_CLOCK_ACTIVITY)
-            return NMF_NATIVE_DELTA_LEDGER;
-    return b->uses.wall              ? NMF_NATIVE_WALL_LEDGER
-           : b->uses.entities        ? NMF_NATIVE_ENTITY_LEDGER
-           : b->instance_count       ? NMF_NATIVE_CALL_LEDGER
-           : b->column_count          ? NMF_NATIVE_ARRAY_LEDGER
-           : b->timer_count           ? NMF_NATIVE_TIMER_SLOTS_LEDGER
-           : b->dispatch.explicit_order ? NMF_NATIVE_ORDER_LEDGER
-           : b->uses.any              ? NMF_NATIVE_ANY_LEDGER
-           : b->uses.edges            ? NMF_NATIVE_EDGE_LEDGER
-           : b->machine_count         ? NMF_NATIVE_FSM_LEDGER
-           : b->uses.subscriptions    ? NMF_NATIVE_RECEPTION_LEDGER
-           : b->uses.time             ? NMF_NATIVE_TIME_LEDGER
-           : pumped                   ? NMF_NATIVE_FRAME_LEDGER
-                                      : NMF_NATIVE_RTL_LEDGER;
+            features |= NMF_NATIVE_ACTIVITY;
+    }
+    if (b->uses.wall)
+        features |= NMF_NATIVE_WALL;
+    if (b->uses.entities)
+        features |= NMF_NATIVE_ENTITIES;
+    if (b->instance_count)
+        features |= NMF_NATIVE_CALLS;
+    if (b->column_count)
+        features |= NMF_NATIVE_ARRAYS;
+    if (b->dispatch.explicit_order)
+        features |= NMF_NATIVE_ORDER;
+    if (b->uses.any)
+        features |= NMF_NATIVE_ANY;
+    if (b->uses.edges)
+        features |= NMF_NATIVE_EDGES;
+    if (b->machine_count)
+        features |= NMF_NATIVE_FSM;
+    if (b->uses.subscriptions)
+        features |= NMF_NATIVE_RECEPTION;
+    if (b->uses.time)
+        features |= NMF_NATIVE_TIME;
+    return features;
 }
 
 nmf_status_t nmf_native_assess(const nmf_behavior_t *b, nmf_native_needs_t *out)
@@ -104,7 +112,8 @@ nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *b, const nmf_native_b
     const bool entities = bindings && bindings->entity_profile;
     *out = (nmf_native_needs_t){.frame = b->uses.frame_handler || b->uses.edges ||
                                        b->uses.timer_rearm};
-    out->level = nmf_native_level(b, &out->timed);
+    out->features = nmf_native_features(b);
+    out->timed = (out->features & (NMF_NATIVE_TIMERS | NMF_NATIVE_FRAME)) != 0;
     nmf_steps_t *steps = NULL;
     nmf_status_t status = nmf_steps_build_native(b, &steps);
     if (status == NMF_UNSUPPORTED)

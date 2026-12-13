@@ -82,7 +82,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
     return st;
 }
 
-nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *tree, unsigned protocol,
+nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *tree,
                                           const nmf_libraries_t *libraries, nmf_buffer_t *out,
                                           nmf_report_t *report)
 {
@@ -107,7 +107,7 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
     for (size_t i = 0; i < n && st == NMO_OK; i++) {
         const nmf_ast_root_t *r = tree->roots[i + 1];
         nmf_plan_t plan = {0};
-        st = nmf_structure_create_script(tx, r, protocol, libraries, &plan, report);
+        st = nmf_structure_create_script(tx, r, libraries, &plan, report);
         graphs[i] = plan.structure;
         if (st == NMO_OK && r->as.script.native_host) {
             nmo_object_t *owner = nmo_object_repository_find_by_file_id(repo, r->as.script.native_host);

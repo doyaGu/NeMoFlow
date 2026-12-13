@@ -4,6 +4,7 @@
 #include "../language/ast.h"
 #include "dependency_graph.h"
 #include "roles.h"
+#include "nmf/native.h"
 
 /* A structure is what one script, or one graph added to a script, consists
  * of: its roles and the data links between them. It is made from
@@ -29,7 +30,7 @@ typedef struct nmf_exposed_parameter {
 } nmf_exposed_parameter_t;
 
 typedef struct nmf_structure {
-    unsigned protocol; /* The level it may be made at; see nmf/native.h. */
+    nmf_native_features_t features;
     nmf_prototypes_t prototypes;
     nmf_role_t *roles;
     size_t count;
@@ -43,12 +44,8 @@ typedef struct nmf_structure {
     /* The graph itself and, for a graph added to a script, its one pulse
      * input and output and the links that lead to and from them. */
     int root, in, out, incoming, outgoing;
-    /* How a graph added to a script names its roles: on its own as a script,
-     * or as a region whose first ten roles a ledger of the first kind
-     * recorded. */
     bool standalone;
     bool editor_layout_available;
-    bool activity_time; /* At least one lowered graph samples the engine delta. */
     /* What the structure may grow to; zero for no limit. */
     struct {
         size_t roles, wires, storage;

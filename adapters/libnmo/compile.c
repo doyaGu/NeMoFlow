@@ -2,7 +2,6 @@
 #include "../../src/language/objects.h"
 #include "fs.h"
 #include "file_stage.h"
-#include "../../src/build/lower.h"
 #include "../../src/files/artifact.h"
 #include "../../src/files/import.h"
 #include "instances.h"
@@ -119,7 +118,6 @@ nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path, 
 }
 typedef struct new_script {
     const nmf_ast_t *document;
-    unsigned protocol;
     const nmf_libraries_t *libraries;
     nmf_report_t *report;
     nmf_libnmo_snapshot_t *expected;
@@ -134,7 +132,7 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
     s->storage = nmo_arena_create(NULL, 4096);
     if (!s->storage)
         return NMO_ERR_NOMEM;
-    return nmf_create_objects(execution, s->document, s->protocol, s->libraries, s->save,
+    return nmf_create_objects(execution, s->document, s->libraries, s->save,
                               &s->order, &s->expected, s->storage, s->report);
 }
 
@@ -189,30 +187,9 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
             (o && o->registered) ? NMF_REALIZE_REGISTERED : NMF_REALIZE_INLINE, &elaborated, r);
     if (status != NMO_OK)
         goto done;
-    bool rtl = nmf_ast_has_behavior(elaborated);
     if (r) {
         r->standalone = true;
         r->authored_document = nmf_doc_authored(elaborated);
-        r->synchronous_rtl = rtl;
-    }
-    if (rtl) {
-        nmf_native_demand_t demand = nmf_native_rtl_demand(elaborated);
-        script.protocol = demand.protocol;
-        if (r) {
-            r->queued_timers = demand.timed;
-            r->activity_time = script.protocol == NMF_NATIVE_TIME_LEDGER;
-            r->native_reception = script.protocol == NMF_NATIVE_RECEPTION_LEDGER;
-            r->native_fsm = script.protocol == NMF_NATIVE_FSM_LEDGER;
-            r->native_edges = script.protocol == NMF_NATIVE_EDGE_LEDGER;
-            r->native_any = script.protocol == NMF_NATIVE_ANY_LEDGER;
-            r->native_order = script.protocol == NMF_NATIVE_ORDER_LEDGER;
-            r->native_timer_slots = script.protocol == NMF_NATIVE_TIMER_SLOTS_LEDGER;
-            r->native_arrays = script.protocol == NMF_NATIVE_ARRAY_LEDGER;
-            r->native_calls = script.protocol == NMF_NATIVE_CALL_LEDGER;
-            r->native_entities = script.protocol == NMF_NATIVE_ENTITY_LEDGER;
-            r->native_wall = script.protocol == NMF_NATIVE_WALL_LEDGER;
-            r->native_delta = script.protocol == NMF_NATIVE_DELTA_LEDGER;
-        }
     }
     if (!elaborated->root_count) {
         status = NMO_ERR_INVALID_ARGUMENT;
@@ -222,7 +199,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
         nmf_ast_record_field(elaborated->roots[0]->as.object.fields, "records")) {
         status = nmf_records_build(ctx, elaborated->roots[0]->as.object.fields, &output, r);
         if (status == NMO_OK && elaborated->root_count > 1)
-            status = nmf_document_compile_scripts(ctx, elaborated, script.protocol, libraries, &output, r);
+            status = nmf_document_compile_scripts(ctx, elaborated, libraries, &output, r);
         if (dry || status != NMO_OK) goto done;
         goto publish;
     }

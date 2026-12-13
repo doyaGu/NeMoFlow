@@ -49,8 +49,7 @@ typedef struct topology {
     const nmo_object_repository_t *repo;
     const nmo_script_model_t *model;
     const nmf_instances_t *instances;
-    unsigned native_projection;
-    unsigned features;
+    bool native;
     const nmo_type_registry_t *types;
     nmf_arena_t *arena;
     nmf_set_t records, behaviors;
@@ -183,7 +182,7 @@ static nmo_status_t use_saved_name(topology_t *topology, const scope_t *scope,
         *symbol = copy_name(topology->arena, saved);
         return symbol->text.data ? NMO_OK : NMO_ERR_NOMEM;
     }
-    if (!aliases || !(topology->features & NMF_RAW_TOPOLOGY_NAMES))
+    if (!aliases || !topology->native)
         return NMO_OK;
 
     nmf_buffer_t alias = {0};
@@ -281,11 +280,10 @@ static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry
     const char *saved = object->name;
     const nmf_text_t name = {saved, saved ? strlen(saved) : 0};
     const nmf_native_node_t *native = nmf_instances_native(topology->instances, original->file_id);
-    const bool projected = native && (native->projection & topology->native_projection) == native->projection;
-    NMO_RETURN_IF_ERROR(use_saved_name(topology, parent, object, projected, &record.symbol));
+    NMO_RETURN_IF_ERROR(use_saved_name(topology, parent, object, native != NULL, &record.symbol));
     entry->parent = parent;
     entry->symbol = record.symbol;
-    if (projected) {
+    if (native) {
         NMO_RETURN_IF_ERROR(native_record(topology->arena, native, name, body->node->priority, &record));
         entry->native = true;
     } else if (!(body->node->flags & CKBEHAVIOR_USEFUNCTION) && body->node->depth <= NMF_GRAPH_DEPTH_MAX) {
@@ -303,7 +301,7 @@ static nmo_status_t child_behavior(topology_t *topology, behavior_entry_t *entry
         record.item = graph;
         entry->scope = body;
     }
-    if (projected || record.item)
+    if (native || record.item)
         record.behavior_file_id = original->file_id;
     NMO_RETURN_IF_ERROR(append(topology, parent, record));
     original->moved = true;
@@ -595,17 +593,15 @@ static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
     const nmo_script_data_edge_t *edges = nmo_script_model_data_edges(topology->model, NULL);
     const size_t count = scope->node->data_edge_count;
     const size_t first = scope->node->first_data_edge;
-    if (topology->features & NMF_RAW_TOPOLOGY_LOCALS) {
-        for (size_t i = 0; i < count; ++i) {
-            const nmo_script_data_edge_t *edge = &edges[first + i];
-            const nmo_object_t *source, *target;
-            if (!native_data_edge(topology, scope, edge, &source, &target))
-                continue;
-            mark_linked_local(topology, scope, edge->source_owner_id, source);
-            mark_linked_local(topology, scope, edge->target_owner_id, target);
-        }
-        NMO_RETURN_IF_ERROR(graph_locals(topology, scope));
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_script_data_edge_t *edge = &edges[first + i];
+        const nmo_object_t *source, *target;
+        if (!native_data_edge(topology, scope, edge, &source, &target))
+            continue;
+        mark_linked_local(topology, scope, edge->source_owner_id, source);
+        mark_linked_local(topology, scope, edge->target_owner_id, target);
     }
+    NMO_RETURN_IF_ERROR(graph_locals(topology, scope));
     for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *source, *target;
         if (!native_data_edge(topology, scope, &edges[first + i], &source, &target))
@@ -652,10 +648,10 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     for (size_t i = first; i < raw->as.script.record_count; ++i) {
         const nmf_ast_record_t *record = &raw->as.script.records[i];
         if (named(record, "behavior") || named(record, "io") || named(record, "link") ||
-            ((topology->features & NMF_RAW_TOPOLOGY_LOCALS) && named(record, "parameter")))
+            (topology->native && named(record, "parameter")))
             NMO_RETURN_IF_ERROR(index_record(topology, raw_id(record), record, NULL));
     }
-    if (topology->features & NMF_RAW_TOPOLOGY_LOCALS)
+    if (topology->native)
         protect_operation_endpoints(topology);
     size_t node_count = 0;
     const nmo_script_node_t *nodes = nmo_script_model_nodes(topology->model, &node_count);
@@ -711,7 +707,7 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
         if (!nmf_set_add(&topology->behaviors, nmf_hash_u32(entry->id), entry))
             return NMO_ERR_NOMEM;
         if (entry->scope) {
-            if (topology->features & NMF_RAW_TOPOLOGY_NAMES)
+            if (topology->native)
                 NMO_RETURN_IF_ERROR(reserve_saved_names(topology, scope));
             NMO_RETURN_IF_ERROR(graph_ports(topology, scope));
         }
@@ -721,7 +717,7 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     for (size_t i = 0; i < node_count; ++i)
         if (entries[i].scope) {
             NMO_RETURN_IF_ERROR(graph_links(topology, &scopes[i]));
-            if (topology->native_projection & NMF_NATIVE_PROJECT)
+            if (topology->native)
                 NMO_RETURN_IF_ERROR(graph_data(topology, &scopes[i]));
         }
     for (size_t i = first; i < raw->as.script.record_count; ++i) {
@@ -751,67 +747,17 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
 }
 
 nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, nmo_document_t *document,
-                                     const nmf_instances_t *instances, unsigned native_projection, unsigned features,
+                                     const nmf_instances_t *instances, bool native,
                                      nmf_ast_root_t *const roots[], size_t count, size_t carrier,
                                      nmf_arena_t *arena)
 {
     nmf_arena_t scratch = {0};
     topology_t topology = {.repo = nmo_document_get_repository(document), .model = model, .instances = instances,
-                           .native_projection = native_projection, .features = features,
+                           .native = native,
                            .types = nmo_context_get_type_registry(nmo_document_get_context(document)), .arena = arena,
                            .records = {.arena = &scratch, .same = same_record_id},
                            .behaviors = {.arena = &scratch, .same = same_behavior_id}};
     const nmo_status_t status = arrange(&topology, roots, count, carrier);
     nmf_arena_release(&scratch);
     return status;
-}
-
-bool nmf_libnmo_source_has_raw_topology(const nmf_ast_t *source)
-{
-    for (size_t i = 0; i < source->root_count; ++i) {
-        const nmf_ast_root_t *root = source->roots[i];
-        if (root->kind != NMF_ROOT_EXACT_SCRIPT || boundary_count(root) == root->as.script.record_count)
-            continue;
-        for (size_t j = 0; j < root->as.script.record_count; ++j) {
-            const nmf_ast_record_t *record = &root->as.script.records[j];
-            if (record->file_id && !record->raw_name && record->item &&
-                record->item->kind == NMF_ITEM_GRAPH)
-                return true;
-        }
-    }
-    return false;
-}
-
-static unsigned body_features(const nmf_ast_record_t *records, size_t count)
-{
-    const bool raw = nmf_raw_body_index(records, count) < count;
-    unsigned features = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const nmf_ast_record_t *record = &records[i];
-        const nmf_ast_item_t *item = record->item;
-        if (item && item->kind == NMF_ITEM_GRAPH)
-            features |= body_features(item->as.graph.records, item->as.graph.record_count);
-        if (!raw || !record->file_id)
-            continue;
-        const bool local = item && item->kind == NMF_ITEM_PORT &&
-                           (item->as.port.lane == NMF_PORT_LOCAL || item->as.port.lane == NMF_PORT_SETTING);
-        if (local)
-            features |= NMF_RAW_TOPOLOGY_LOCALS;
-        /* A saved-name assertion distinguishes a generated alias from an
-         * ordinary spelling. Older sources used the reserved o_ prefix. */
-        if ((local || record->type.count == 2) && record->raw_name && !raw_symbol(record->symbol.text))
-            features |= NMF_RAW_TOPOLOGY_NAMES;
-    }
-    return features;
-}
-
-unsigned nmf_libnmo_source_topology_features(const nmf_ast_t *source)
-{
-    unsigned features = 0;
-    for (size_t i = 0; i < source->root_count; ++i) {
-        const nmf_ast_root_t *root = source->roots[i];
-        if (root->kind == NMF_ROOT_EXACT_SCRIPT)
-            features |= body_features(root->as.script.records, root->as.script.record_count);
-    }
-    return features;
 }

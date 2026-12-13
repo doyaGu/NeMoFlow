@@ -272,45 +272,6 @@ static nmf_status_t message_bindings(nmf_prototypes_t *prototypes, const nmf_obj
     return status;
 }
 
-/* ---- What the behaviors of a source ask of the ledger ------------------- */
-
-static void demand(nmf_ast_items_t items, nmf_native_demand_t *out)
-{
-    bool behavior = nmf_behavior_items(items);
-    /* The graphs beside a behavior are graphs of their own; its states are
-     * part of it. */
-    for (size_t i = 0; i < items.count; i++) {
-        nmf_ast_items_t children;
-        if ((!behavior || items.data[i]->kind == NMF_ITEM_GRAPH) &&
-            nmf_ast_item_children(items.data[i], &children))
-            demand(children, out);
-    }
-    if (!behavior)
-        return;
-    /* A behavior that does not check is reported when its graph is built. */
-    nmf_diagnostics_t diagnostics = {.quiet = true};
-    nmf_behavior_t *b = nmf_behavior_check(items, NULL, &diagnostics);
-    nmf_diagnostics_release(&diagnostics);
-    if (!b)
-        return;
-    bool timed;
-    unsigned protocol = nmf_native_level(b, &timed);
-    out->timed |= timed;
-    if (protocol > out->protocol)
-        out->protocol = protocol;
-    nmf_behavior_destroy(b);
-}
-
-nmf_native_demand_t nmf_native_rtl_demand(const nmf_ast_t *tree)
-{
-    nmf_native_demand_t result = {.protocol = NMF_NATIVE_RTL_LEDGER};
-    nmf_ast_items_t items;
-    for (size_t i = 0; i < tree->root_count; i++)
-        if (nmf_ast_root_children(tree->roots[i], &items))
-            demand(items, &result);
-    return result;
-}
-
 /* A graph synthesis made is written with the synthesis libraries: each node
  * is made from the host's prototype that their block of its name agrees
  * with, and each typed port has their type of its name, which the host has
@@ -392,7 +353,7 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
 /* `why` is where the first difference of a block the host does not have as
  * the synthesis libraries declare it goes. */
 static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                            unsigned protocol, const nmf_behavior_t *b,
+                            const nmf_behavior_t *b,
                             uint32_t *targets, nmf_arena_t *arena, nmf_ast_items_t *out,
                             unsigned *transition_limit, nmf_buffer_t *why, nmf_diagnostic_t *report)
 {
@@ -406,8 +367,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         bindings.inbox = true;
     }
     if (b->uses.wall) {
-        if (protocol < NMF_NATIVE_WALL_LEDGER ||
-            !nmf_contract_find(prototypes, (nmf_guid_t){NMF_WALL_GUID_HI, NMF_WALL_ARM_LO},
+        if (!nmf_contract_find(prototypes, (nmf_guid_t){NMF_WALL_GUID_HI, NMF_WALL_ARM_LO},
                                NMF_WALL_ARM_NAME))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                                   "E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native "
@@ -420,8 +380,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         bindings.wall_clock = true;
     }
     if (b->uses.entities) {
-        bindings.entity_profile = protocol >= NMF_NATIVE_ENTITY_LEDGER &&
-            nmf_contract_find(prototypes, (nmf_guid_t){NMF_ENTITY_GUID_HI, NMF_ENTITY_BIND_LO},
+        bindings.entity_profile = nmf_contract_find(prototypes, (nmf_guid_t){NMF_ENTITY_GUID_HI, NMF_ENTITY_BIND_LO},
                                NMF_ENTITY_BIND_NAME);
         if (!bindings.entity_profile)
             return nmf_core_error(report, NMF_UNSUPPORTED,
@@ -449,14 +408,11 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         }
     }
     if (b->column_count) {
-        if (protocol < NMF_NATIVE_ARRAY_LEDGER ||
-            !nmf_contract_find(prototypes, (nmf_guid_t){NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO},
+        if (!nmf_contract_find(prototypes, (nmf_guid_t){NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO},
                                NMF_ARRAY_CELL_READ))
             return nmf_core_error(report, NMF_UNSUPPORTED,
-                                  "E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3 "
-                                  "and the native array ledger");
+                                  "E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3");
         if (!objects || !objects->named || !objects->saved ||
-            objects->size < offsetof(nmf_objects_t, array_int_column) + sizeof(objects->array_int_column) ||
             !objects->array_int_column)
             return nmf_core_error(report, NMF_UNSUPPORTED,
                                   "E_FLOW_CAPABILITY: checked arrays require an origin column catalog");
@@ -472,12 +428,10 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         bindings.columns = columns;
     }
     if (b->instance_count) {
-        if (protocol < NMF_NATIVE_CALL_LEDGER ||
-            !nmf_contract_find(prototypes, (nmf_guid_t){NMF_CALL_GUID_HI, NMF_CALL_NOP_GUID_LO},
+        if (!nmf_contract_find(prototypes, (nmf_guid_t){NMF_CALL_GUID_HI, NMF_CALL_NOP_GUID_LO},
                                NMF_CALL_NOP_NAME))
             return nmf_core_error(report, NMF_UNSUPPORTED,
-                                  "E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3 "
-                                  "and the native call ledger");
+                                  "E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3");
         if (!checked_call(prototypes, NMF_CALL_NOP_GUID_LO, NMF_CALL_NOP_NAME, why) ||
             !checked_call(prototypes, NMF_CALL_CHECK_INT_GUID_LO, NMF_CALL_CHECK_INT_NAME, why) ||
             !checked_call(prototypes, NMF_CHECK_INT_GUID_LO, NMF_CHECK_INT_NAME, why))
@@ -498,21 +452,6 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                           "Nop catalog signatures%s",
                           b->uses.any ? "behavior.native-any.v1" : "native-sync.scalar.v1",
                           said(why));
-    if (b->machine_count && protocol < NMF_NATIVE_FSM_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: fsm requires the native state machine ledger");
-    if (b->uses.edges && protocol < NMF_NATIVE_EDGE_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: edges require the native edge ledger");
-    if (b->uses.any && protocol < NMF_NATIVE_ANY_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: any requires the native pulse union ledger");
-    if (b->dispatch.explicit_order && protocol < NMF_NATIVE_ORDER_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: order requires the native dispatch order ledger");
-    if (b->timer_count && protocol < NMF_NATIVE_TIMER_SLOTS_LEDGER)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                              "E_FLOW_CAPABILITY: timer declarations require the native timer slot ledger");
     if (needs.transitions) {
         if (!agree(prototypes, why, "Switch On Parameter", NULL))
             return nmf_core_error(report, NMF_UNSUPPORTED,
@@ -524,15 +463,11 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
         *transition_limit = 2u * (unsigned)b->machine_count;
     }
     if (needs.reception) {
-        if (protocol < NMF_NATIVE_RECEPTION_LEDGER)
-            return nmf_core_error(report, NMF_UNSUPPORTED,
-                              "E_FLOW_CAPABILITY: message and all require the native reception ledger");
         nmf_status_t bound = message_bindings(prototypes, objects, b, targets, report);
         if (bound != NMF_OK)
             return bound;
     }
-    if (needs.frame && (protocol < NMF_NATIVE_FRAME_LEDGER ||
-                        !agree(prototypes, why, "Get Sound Spectrum", "Switch On Parameter", NULL)))
+    if (needs.frame && !agree(prototypes, why, "Get Sound Spectrum", "Switch On Parameter", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: %s requires the native Get Sound Spectrum / "
                           "integer Switch On Parameter catalog signatures%s",
@@ -543,12 +478,9 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                           "E_FLOW_CAPABILITY: positive frame timers require native Counter v2%s",
                           said(why));
     if (b->uses.time) {
-        bool math = needs.activity_time || protocol < NMF_NATIVE_EDGE_LEDGER;
-        bool test = math || needs.time_comparison;
-        math |= needs.time_arithmetic;
-        if (protocol < NMF_NATIVE_TIME_LEDGER ||
-            (math && !agree(prototypes, why, "Mini Calculator", NULL)) ||
-            ((test || math) && !agree(prototypes, why, "Test", NULL)) ||
+        const bool math = needs.activity_time || needs.time_arithmetic;
+        if ((math && !agree(prototypes, why, "Mini Calculator", NULL)) ||
+            ((math || needs.time_comparison) && !agree(prototypes, why, "Test", NULL)) ||
             (needs.activity_time && !agree(prototypes, why, "Get Delta Time", NULL)))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: %s is missing an exact Time catalog signature "
@@ -572,12 +504,12 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
 }
 
 static nmf_status_t lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                          unsigned protocol, const nmf_behavior_t *b,
+                          const nmf_behavior_t *b,
                           uint32_t *targets, nmf_arena_t *arena, nmf_ast_items_t *out,
                           unsigned *transition_limit, nmf_diagnostic_t *report)
 {
     nmf_buffer_t why = {0};
-    nmf_status_t status = lowered(prototypes, objects, protocol, b, targets, arena, out,
+    nmf_status_t status = lowered(prototypes, objects, b, targets, arena, out,
                                   transition_limit, report ? &why : NULL, report);
     free(why.data);
     return status;
@@ -611,7 +543,7 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
-                                   unsigned protocol, nmf_ast_items_t items,
+                                   nmf_ast_items_t items,
                                    const nmf_source_t *source, nmf_arena_t *arena,
                                    nmf_ast_items_t *out, unsigned *transition_limit, nmf_behavior_t **model,
                                    nmf_diagnostic_t *report)
@@ -628,7 +560,7 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
         return status;
     }
     uint32_t *targets = calloc(b->dispatch.subscription_count + 1, sizeof(*targets));
-    nmf_status_t lowered = targets ? lower(prototypes, objects, protocol, b, targets, arena, out,
+    nmf_status_t lowered = targets ? lower(prototypes, objects, b, targets, arena, out,
                                            transition_limit, report)
                                    : NMF_OUT_OF_MEMORY;
     if (lowered == NMF_OK)

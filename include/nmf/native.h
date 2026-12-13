@@ -11,30 +11,30 @@ extern "C" {
  * graph is built from the behavior's folded step form; what it can hold is
  * decided one step at a time. Building it in a host is nmf/build.h. */
 
-/* What the graph of a behavior may be made of is numbered: each level allows
- * what the ones before it do and something more. These levels describe
- * the features used by a graph, independent of its on-disk region map. */
-typedef enum nmf_native_level {
-    NMF_NATIVE_RTL_LEDGER = 28,       /* storage, tests and pulses */
-    NMF_NATIVE_FRAME_LEDGER = 30,     /* frame handlers and frame timers */
-    NMF_NATIVE_TIME_LEDGER = 31,      /* engine time */
-    NMF_NATIVE_RECEPTION_LEDGER = 38, /* messages and joins frozen before dispatch */
-    NMF_NATIVE_FSM_LEDGER = 39,       /* state machines with frozen events */
-    NMF_NATIVE_EDGE_LEDGER = 40,      /* edges sampled with the rest of the batch */
-    NMF_NATIVE_ANY_LEDGER = 41,       /* unions of pulses, with the same event semantics */
-    NMF_NATIVE_ORDER_LEDGER = 42,     /* explicit event and callback precedence */
-    NMF_NATIVE_TIMER_SLOTS_LEDGER = 44, /* declared timers with start-site payloads */
-    NMF_NATIVE_ARRAY_LEDGER = 45,       /* fixed DataArray bindings and checked int cell effects */
-    NMF_NATIVE_CALL_LEDGER = 46,        /* isolated synchronous building-block calls */
-    NMF_NATIVE_ENTITY_LEDGER = 47,      /* saved entity binding, weak identities and world transforms */
-    NMF_NATIVE_WALL_LEDGER = 48,        /* wall timers driven by a monotonic engine clock */
-    NMF_NATIVE_DELTA_LEDGER = 49        /* activity frame steps on the 2^-29 ms grid */
-} nmf_native_level_t;
+/* Features used by the checked behavior. A script or a set of active
+ * regions reports the union of its behaviors' features, zero for none. */
+typedef uint32_t nmf_native_features_t;
+enum {
+    NMF_NATIVE_SCALAR = 1u << 0,
+    NMF_NATIVE_FRAME = 1u << 1,
+    NMF_NATIVE_TIME = 1u << 2,
+    NMF_NATIVE_RECEPTION = 1u << 3,
+    NMF_NATIVE_FSM = 1u << 4,
+    NMF_NATIVE_EDGES = 1u << 5,
+    NMF_NATIVE_ANY = 1u << 6,
+    NMF_NATIVE_ORDER = 1u << 7,
+    NMF_NATIVE_TIMERS = 1u << 8,
+    NMF_NATIVE_ARRAYS = 1u << 9,
+    NMF_NATIVE_CALLS = 1u << 10,
+    NMF_NATIVE_ENTITIES = 1u << 11,
+    NMF_NATIVE_WALL = 1u << 12,
+    NMF_NATIVE_ACTIVITY = 1u << 13
+};
 
 /* Which blocks and protocols the graph of a behavior needs. */
 typedef struct nmf_native_needs {
     bool supported;        /* Every step has a block pattern. */
-    nmf_native_level_t level;
+    nmf_native_features_t features;
     bool timed;            /* It registers timers or handles frames. */
     bool integer_comparison; /* A signed int32 comparison decided at runtime. */
     bool frame;            /* A sample of the frame counter in every visit. */

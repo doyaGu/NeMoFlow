@@ -11,7 +11,6 @@
 #include "../../src/decompile/pulse.h"
 #include "../../src/behavior/expression.h"
 #include "../../src/behavior/steps.h"
-#include "../../src/build/lower.h"
 #include "../../src/build/sdk.h"
 #include "../../src/synthesis/inbox.h"
 #include "../../src/synthesis/call.h"
@@ -2166,8 +2165,7 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
             candidate = expanded->roots[i];
     if (!candidate)
         goto done;
-    const unsigned protocol = nmf_native_rtl_demand(expanded).protocol;
-    if (nmf_structure_create_script(tx, candidate, protocol, libraries, &plan, NULL) != NMO_OK)
+    if (nmf_structure_create_script(tx, candidate, libraries, &plan, NULL) != NMO_OK)
         goto done;
     const nmf_structure_t *built = plan.structure;
     const size_t count = built->count;

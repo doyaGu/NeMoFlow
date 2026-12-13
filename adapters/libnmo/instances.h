@@ -31,28 +31,9 @@ typedef struct nmf_block_instance {
     char *library, *alias, *block; /* Where its block is declared, and the block's name. */
 } nmf_block_instance_t;
 
-enum {
-    NMF_NATIVE_PROJECT = 1 << 0,
-    NMF_NATIVE_OP = 1 << 1,
-    NMF_NATIVE_CELL = 1 << 2,
-    NMF_NATIVE_OWNER_TARGET = 1 << 3,
-    NMF_NATIVE_ACTIVATE_SCRIPT = 1 << 4,
-    NMF_NATIVE_IDENTITY = 1 << 5,
-    NMF_NATIVE_WAIT_MESSAGE = 1 << 6,
-    NMF_NATIVE_TEST = 1 << 7,
-    NMF_NATIVE_EXECUTE_SCRIPT = 1 << 8,
-    NMF_NATIVE_ITERATOR = 1 << 9,
-    NMF_NATIVE_SEQUENCER = 1 << 10,
-    NMF_NATIVE_PARAMETER_SELECTOR = 1 << 11,
-    NMF_NATIVE_TEXT_DISPLAY = 1 << 12,
-    NMF_NATIVE_REMOVE_ROW_IF = 1 << 13,
-    NMF_NATIVE_ROW_SEARCH = 1 << 14,
-};
-
 /* An anchored native node asserts a saved prototype and its interface. */
 typedef struct nmf_native_node {
     uint32_t file_id;
-    unsigned projection;
     const char *library, *alias, *block;
     nmf_guid_t operation; /* Nonzero for a specialized Op node. */
     nmf_operation_function_t signature;

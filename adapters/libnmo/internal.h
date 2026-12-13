@@ -93,7 +93,7 @@ nmo_status_t nmf_compile_projection(nmo_document_t *, const nmf_libraries_t *, c
                                     nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_document_change(nmo_document_t *, const char *, const char *, const nmf_ast_t *, const nmf_libraries_t *,
                                   nmf_buffer_t *, nmf_report_t *);
-nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *, unsigned,
+nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *,
                                            const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_indexed_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
@@ -103,7 +103,7 @@ nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *)
 nmo_status_t nmf_records_build(nmo_context_t *, const nmf_ast_value_t *, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_export_objects(nmo_document_t *, const nmf_ast_t *, const nmf_libraries_t *,
                                 const char *, char **, size_t *, nmf_report_t *);
-nmo_status_t nmf_create_objects(nmo_behavior_execution_t *, const nmf_ast_t *, unsigned,
+nmo_status_t nmf_create_objects(nmo_behavior_execution_t *, const nmf_ast_t *,
                                  const nmf_libraries_t *, nmo_save_options_t *, nmo_object_id_t **,
                                  nmf_libnmo_snapshot_t **, nmo_arena_t *, nmf_report_t *);
 nmo_status_t nmf_snapshot_native(nmo_document_t *document, const nmo_id_remap_t *map,

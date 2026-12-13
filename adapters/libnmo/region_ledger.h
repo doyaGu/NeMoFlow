@@ -9,7 +9,6 @@ typedef struct nmf_region_item {
     char *source;
     struct nmf_structure *structure;
     char key[65];
-    unsigned native_level;
     bool active;
     nmf_plan_t plan;
     nmf_region_action_t action;

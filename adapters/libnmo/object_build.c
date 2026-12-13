@@ -400,7 +400,7 @@ static nmo_status_t level(creation_t *c, nmo_object_id_t id, const value_t *body
     return NMO_OK;
 }
 
-static nmo_status_t populate(creation_t *c, nmo_script_edit_tx_t *tx, unsigned protocol,
+static nmo_status_t populate(creation_t *c, nmo_script_edit_tx_t *tx,
                              const nmf_libraries_t *libraries, nmf_report_t *report)
 {
     size_t n = c->tree->root_count;
@@ -434,7 +434,7 @@ static nmo_status_t populate(creation_t *c, nmo_script_edit_tx_t *tx, unsigned p
         const nmf_ast_root_t *r = c->tree->roots[i];
         if (r->kind != NMF_ROOT_SCRIPT) continue;
         nmf_plan_t plan = {0};
-        nmo_status_t status = nmf_structure_create_script(tx, r, protocol, libraries, &plan, report);
+        nmo_status_t status = nmf_structure_create_script(tx, r, libraries, &plan, report);
         c->graphs[i] = plan.structure;
         if (status != NMO_OK) return status;
         c->ids[i] = plan.structure->roles[plan.structure->root].id;
@@ -516,7 +516,7 @@ static nmo_status_t bind_plugin_sections(creation_t *c, nmf_report_t *report)
     return NMO_OK;
 }
 
-nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_ast_t *tree, unsigned protocol,
+nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_ast_t *tree,
                                  const nmf_libraries_t *libraries, nmo_save_options_t *save,
                                  nmo_object_id_t **order, nmf_libnmo_snapshot_t **expected,
                                  nmo_arena_t *storage, nmf_report_t *report)
@@ -533,7 +533,7 @@ nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_a
     nmo_object_t **objects = NULL;
     nmo_save_id_remap_plan_t *map = NULL;
     if (!c.ids || !c.graphs || !c.arena || !graphs || !c.resolved) goto done;
-    st = populate(&c, tx, protocol, libraries, report);
+    st = populate(&c, tx, libraries, report);
     if (st != NMO_OK) goto done;
     size_t count = nmo_object_repository_get_count(c.repo);
     if (!count) {

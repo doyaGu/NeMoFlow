@@ -307,7 +307,6 @@ bool nmf_region_schedule_native_budget(const nmf_structure_t *structure,
                                        nmf_native_budget_violation_t *violation)
 {
     const nmf_role_t *roles = structure->roles;
-    const bool reception = structure->protocol >= NMF_NATIVE_RECEPTION_LEDGER;
     for (size_t g = 0; g < structure->count; ++g) {
         const nmf_role_t *graph = &roles[g];
         if (!graph->present || !graph->native_rtl)
@@ -325,7 +324,7 @@ bool nmf_region_schedule_native_budget(const nmf_structure_t *structure,
             ++dequeues;
             if (child->prototype &&
                 (nmf_guid_equal(child->prototype->guid, NMF_BLOCK_KEEP_ACTIVE) ||
-                 (reception && nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE))))
+                 nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE)))
                 ++dequeues;
         }
         /* A shared transition chain may execute again before dispatch ends. */
