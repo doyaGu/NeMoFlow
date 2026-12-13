@@ -119,6 +119,7 @@ endif()
 add_library(nmf_regions STATIC
     src/decompile/flow.c
     src/decompile/pulse.c
+    src/decompile/view.c
     src/regions/anchors.c
     src/regions/control.c
     src/regions/control_model.c

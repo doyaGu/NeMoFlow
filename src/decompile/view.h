@@ -1,0 +1,61 @@
+#ifndef NMF_DECOMPILE_VIEW_H
+#define NMF_DECOMPILE_VIEW_H
+
+#include "../model/common.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* Behavior graphs as a reader follows them: from each input of a graph
+ * along its links, every node with the values it reads and the parameters
+ * it writes. An adapter makes one from a document; the text it prints is
+ * for reading only and is not NMF source. Text is UTF-8 and stays the
+ * maker's. */
+
+#define NMF_VIEW_NONE SIZE_MAX
+
+/* A parameter of a node: for one it reads, the value as text; for one it
+ * writes, where it writes. NULL when it reads or writes nothing. */
+typedef struct nmf_view_slot {
+    const char *name;
+    const char *value;
+} nmf_view_slot_t;
+
+typedef struct nmf_view_node {
+    const char *name;  /* Unique among the nodes of its graph. */
+    const char *block; /* What a building block runs; NULL for a graph or script. */
+    const char *owner; /* What a script belongs to; NULL when nothing or not a script. */
+    size_t parent;     /* The graph holding it; NMF_VIEW_NONE for a script. */
+    const char *const *inputs;
+    size_t input_count;
+    const char *const *outputs;
+    size_t output_count;
+    const nmf_view_slot_t *reads; /* Its target, if any, then its inputs. */
+    size_t read_count;
+    const nmf_view_slot_t *writes;
+    size_t write_count;
+} nmf_view_node_t;
+
+/* An activation from an output of a node, or an input of the graph itself,
+ * to an input of a node, or an output of the graph itself. */
+typedef struct nmf_view_link {
+    size_t graph;    /* The node whose link it is. */
+    size_t from, to; /* Nodes; `graph` for the graph's own input or output. */
+    uint32_t output; /* Of `from`: an output of a node, an input of the graph. */
+    uint32_t input;  /* Of `to`: an input of a node, an output of the graph. */
+    int32_t delay;   /* In frames. */
+} nmf_view_link_t;
+
+typedef struct nmf_view {
+    const char *title;
+    const nmf_view_node_t *nodes; /* In saved order. */
+    size_t node_count;
+    const nmf_view_link_t *links; /* In saved order. */
+    size_t link_count;
+} nmf_view_t;
+
+/* The text of the view. False if out of memory or a link names no node. */
+bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out);
+
+#endif

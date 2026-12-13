@@ -11,6 +11,7 @@ add_library(nmf_libnmo STATIC
     structure.c
     host.c
     export.c
+    view.c
     lift.c
     lift_control.c
     lift_events.c

@@ -120,6 +120,9 @@ typedef struct nmf_decompile_options {
     bool objects; /* Verified detached document source, including hosted scripts. */
     bool records; /* Detached v8/v9 native records, verified by reassembly. */
     bool compact; /* Keep indexed names and compact fields for --objects. */
+    /* The behavior graphs as text for reading, followed along their links;
+     * not NMF source. Imports and the other forms do not apply. */
+    bool view;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A

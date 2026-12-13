@@ -302,6 +302,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
             .objects = request->objects,
             .compact = request->compact,
             .records = request->records,
+            .view = request->view,
         };
         char *source = NULL;
         size_t source_size = 0;

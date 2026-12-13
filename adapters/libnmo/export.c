@@ -8,6 +8,7 @@
 #include "pulse_snapshot.h"
 #include "raw_topology.h"
 #include "structure.h"
+#include "view.h"
 #include "src/build/literal.h"
 #include "src/language/literal.h"
 #include "src/language/objects.h"
@@ -2013,7 +2014,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
         status = nmo_document_load_file(ctx, graph_path, NULL, &document);
     }
     if (status == NMO_OK) {
-        if (output_path && !inline_raw && !(options && (options->objects || options->records))) {
+        if (output_path && !inline_raw && !(options && (options->objects || options->records || options->view))) {
             status = decompile_file(document, graph_path, output_path, libraries,
                                      imports, import_count, lift, report, &views);
         } else {
@@ -2021,7 +2022,10 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             char *source = NULL;
             size_t size = 0;
             status = nmf_file_sha256(graph_path, sha);
-            if (status == NMO_OK && options && options->records)
+            if (status == NMO_OK && options && options->view) {
+                const char *slash = strrchr(graph_path, '/');
+                status = nmf_libnmo_view(document, slash ? slash + 1 : graph_path, &source, &size, report);
+            } else if (status == NMO_OK && options && options->records)
                 status = nmf_records_export(graph_path, &source, &size, report);
             else if (status == NMO_OK && options && options->objects &&
                      nmo_document_get_file_state(document) &&

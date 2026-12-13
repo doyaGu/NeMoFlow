@@ -51,6 +51,7 @@ static void usage(FILE *out)
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
           "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
+          "  decompile GRAPH --view [-o VIEW.txt]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
           "  recover GRAPH\n"
@@ -66,6 +67,8 @@ static void usage(FILE *out)
           "decompile imports the libraries NeMoFlow comes with unless --import or --no-import\n"
           "is given, or --objects or --records.\n"
           "decompile -o keeps raw records and their anchors in a companion file.\n"
+          "decompile --view writes the behavior graphs for reading, followed along their links;\n"
+          "it is not NMF source and does not compile.\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
           NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
@@ -98,6 +101,7 @@ int main(int argc, char **argv)
         {"--compact", &request.compact},
         {"--records", &request.records},
         {"--no-import", &no_import},
+        {"--view", &request.view},
     };
     const char *pos[3];
     size_t count = 0;
@@ -205,6 +209,8 @@ int main(int argc, char **argv)
         (request.compact && !request.objects) ||
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||
+        (request.view && (!decompile || import_count || no_import || request.inline_raw || request.lift ||
+                          request.objects || request.records || request.compact)) ||
         ((import_count || request.inline_raw || request.lift || request.objects) && !decompile) ||
         (request.json && decompile && !request.output) ||
         (request.options.managed && command != NMF_CLI_COMPILE && command != NMF_CLI_CHECK) ||
@@ -240,7 +246,7 @@ int main(int argc, char **argv)
      * that the blocks they declare read as nodes. */
     const char **bundled = NULL;
     char *bundled_names = NULL;
-    if (decompile && !import_count && !no_import && !request.objects && !request.records) {
+    if (decompile && !import_count && !no_import && !request.objects && !request.records && !request.view) {
         if (!split_bundled(&bundled, &bundled_names, &request.import_count)) {
             fprintf(stderr, "Error: out of memory\n");
             nmf_library_path_destroy(path);

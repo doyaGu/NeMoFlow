@@ -37,6 +37,44 @@ endif()
 run_cli(check "${exported}" "${graph}")
 run_cli(compare "${graph}" "${graph}")
 
+# The view follows each input of the script along its links, writes no
+# companion file and takes none of the source forms' options.
+set(view "${SCRATCH}/merge.view.txt")
+file(GLOB stale "${view}*")
+if(stale)
+    file(REMOVE ${stale})
+endif()
+run_cli(decompile "${graph}" --view -o "${view}")
+file(READ "${view}" view_text)
+foreach(expected
+        "^// merge\\.nms, for reading: this is not NMF source and does not compile\\.\n"
+        "\nscript MergePulses \\(in Start, Stop, Left, Right; out Done\\)\n  on Start:\n"
+        "\n  on Left:\n    [^\n]*Identity\\(pIn 0: true\\) => [^\n]+\n    goto "
+        "Binary Switch\\(Condition: [^\n]+\\)\n +True:\n"
+        "\n +emit Done\n")
+    if(NOT view_text MATCHES "${expected}")
+        message(FATAL_ERROR "The merge view lacks ${expected}:\n${view_text}")
+    endif()
+endforeach()
+file(GLOB view_files "${view}*")
+list(LENGTH view_files view_file_count)
+if(NOT view_file_count EQUAL 1)
+    message(FATAL_ERROR "decompile --view wrote ${view_files}")
+endif()
+run_cli(decompile "${graph}" --view)
+if(NOT cli_output STREQUAL view_text)
+    message(FATAL_ERROR "decompile --view printed other text than it wrote")
+endif()
+foreach(misuse "decompile;--view;--lift" "decompile;--view;--import;Logics" "decompile;--view;--no-import"
+        "decompile;--view;--objects" "decompile;--view;--records" "decompile;--view;--inline-raw"
+        "check;--view")
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" ${misuse} "${graph}"
+        RESULT_VARIABLE result OUTPUT_QUIET ERROR_VARIABLE error)
+    if(result EQUAL 0 OR NOT error MATCHES "Usage: nemoflow")
+        message(FATAL_ERROR "nemoflow ${misuse} was accepted: ${result}\n${error}")
+    endif()
+endforeach()
+
 # An explicit GUID bypasses the source block named Nop. All three node forms
 # build the same graph as their catalog-qualified equivalents.
 set(guid_source [=[

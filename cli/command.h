@@ -26,7 +26,7 @@ typedef struct nmf_cli_request {
     /* The imports are the bundled libraries, chosen for want of any named:
      * if importing them fails, decompile without. */
     bool bundled_imports;
-    bool json, create_new, inline_raw, lift, objects, records, compact;
+    bool json, create_new, inline_raw, lift, objects, records, compact, view;
 } nmf_cli_request_t;
 
 int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request);
