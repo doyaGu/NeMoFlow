@@ -390,7 +390,7 @@ static int give_locals_conflicting_names(const nmo_object_repository_t *repo)
  * Mixed's Step read the local of its Start Index too. */
 static int name_pin_values(const nmo_object_repository_t *repo)
 {
-    for (const char **name = (const char *[]){"Switch", "Again", "Mixed", NULL}; *name; ++name) {
+    for (const char **name = (const char *[]){"Switch", "Again", "Mixed", "Wait", "Half", NULL}; *name; ++name) {
         const nmo_object_t *object = nmo_object_repository_find_by_name(repo, *name);
         CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
         const nmo_behavior_state_t *node = object->state;

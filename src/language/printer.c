@@ -5,6 +5,7 @@
 #include "literal.h"
 #include "readable.h"
 #include "trivia.h"
+#include "../model/ascii.h"
 #include "../model/number.h"
 
 #include <math.h>
@@ -118,9 +119,23 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         nmf_printf(b->text, "%lld", (long long)v->as.signed_integer);
         break;
     case NMF_VALUE_REAL:
-        nmf_literal_write_real(b->text, v->as.real);
+        if (v->single) {
+            const size_t at = b->text->size;
+            nmf_literal_write_float(b->text, (float)v->as.real);
+            bool real = false; /* A whole number still reads as a float. */
+            for (size_t i = at; !b->text->failed && i < b->text->size; ++i)
+                real = real || (!nmf_ascii_digit(b->text->data[i]) && b->text->data[i] != '-');
+            if (!real)
+                text(b, ".0");
+        } else
+            nmf_literal_write_real(b->text, v->as.real);
         break;
     case NMF_VALUE_TIME: {
+        if (v->single) {
+            nmf_literal_write_float(b->text, (float)v->as.real);
+            text(b, "ms");
+            break;
+        }
         char number[32]; /* sign, 17 digits, decimal point, exponent, unit and NUL */
         int n = nmf_snprintf_c(number, sizeof(number), "%.17gms", v->as.real);
         if (n < 0 || (size_t)n >= sizeof(number))

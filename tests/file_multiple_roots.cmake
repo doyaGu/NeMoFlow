@@ -214,10 +214,14 @@ script Ready on none {
     node Switch: L."Binary Switch" with { pin Condition = false; }
     node Again: L.Counter with { pin Count = 3; pin "Start Index" = 5; pin Step = 2; }
     node Mixed: L.Counter with { pin Count = 4; pin "Start Index" = 2; pin Step = 1; }
+    node Wait: L.Delayer with { pin "Time to Wait" = 250ms; }
+    node Half: L.Identity with { pin "pIn 0" = 0.1; }
     link Start -> Switch.in[0];
     link Switch.out[0] -> Again.in[0];
     link Again.out[0] -> Mixed.in[0];
-    link Mixed.out[0] -> Done;
+    link Mixed.out[0] -> Wait.in[0];
+    link Wait.out[0] -> Half.in[0];
+    link Half.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
@@ -798,7 +802,10 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("local Other: int = 4" 1)
         expect_count("link Other -> Mixed.pin\\[0\\]" 1)
         expect_count("link Start_Index_[0-9]+ -> Mixed.pin\\[[12]\\]" 2)
-        expect_count(" with {" 2)
+        # Floats and times read as the shortest decimal naming the saved float.
+        expect_count("node Wait: Logics.Delayer with { ${anchor}pin \"Time to Wait\" = 250ms" 1)
+        expect_count("node Half: Logics.Identity with { ${anchor}pin \"pIn 0\" = 0.1" 1)
+        expect_count(" with {" 4)
         expect_count("local (Condition|Count|Step)" 0)
         # The main text names no file IDs; the with anchors go to the sidecar.
         if(NOT main_source MATCHES "node Switch: Logics.\"Binary Switch\" with { pin Condition = false; }\n")
@@ -808,11 +815,14 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         string(REPLACE "pin Condition = false;" "pin Condition = true;" edited "${actual}")
         string(REPLACE "pin Step = 2;" "pin Step = -7;" edited "${edited}")
         string(REGEX REPLACE "(local Start_Index_[0-9]+: int = )2" "\\16" edited "${edited}")
+        string(REPLACE "pin \"Time to Wait\" = 250ms;" "pin \"Time to Wait\" = 1.5s;" edited "${edited}")
+        string(REPLACE "pin \"pIn 0\" = 0.1;" "pin \"pIn 0\" = -2.5;" edited "${edited}")
         file(WRITE "${SCRATCH}/pins.edited.nmf" "${edited}")
         run_cli(0 "" compile "${SCRATCH}/pins.edited.nmf" "${base}" -o "${SCRATCH}/pins.edited.nms")
         run_cli(0 "" decompile --inline-raw "${SCRATCH}/pins.edited.nms" ${imports} -o "${SCRATCH}/pins.back.nmf")
         file(READ "${SCRATCH}/pins.back.nmf" back)
-        foreach(written IN ITEMS "pin Condition = true" "pin Step = -7" ": int = 6")
+        foreach(written IN ITEMS "pin Condition = true" "pin Step = -7" ": int = 6"
+                "pin \"Time to Wait\" = 1500ms" "pin \"pIn 0\" = -2.5")
             string(FIND "${back}" "${written}" found)
             if(found EQUAL -1)
                 message(FATAL_ERROR "The edited value ${written} did not reach the file")
@@ -821,6 +831,18 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         string(REPLACE "pin Condition = false;" "pin Condition = 2;" refused "${actual}")
         file(WRITE "${SCRATCH}/pins.refused.nmf" "${refused}")
         run_cli(2 "E_FLOW_VALUE: Local [0-9]+ takes true or false" check "${SCRATCH}/pins.refused.nmf" "${base}")
+        string(REPLACE "pin \"pIn 0\" = 0.1;" "pin \"pIn 0\" = 1e39;" refused "${actual}")
+        file(WRITE "${SCRATCH}/pins.refused.nmf" "${refused}")
+        run_cli(2 "E_FLOW_VALUE: Local [0-9]+ takes a finite number a float can hold"
+            check "${SCRATCH}/pins.refused.nmf" "${base}")
+        # Other digits for the same float leave the file as it was.
+        string(REPLACE "pin \"pIn 0\" = 0.1;" "pin \"pIn 0\" = 0.100000001;" same "${actual}")
+        file(WRITE "${SCRATCH}/pins.same.nmf" "${same}")
+        run_cli(0 "" compile "${SCRATCH}/pins.same.nmf" "${base}" -o "${SCRATCH}/pins.same.nms")
+        file(SHA256 "${SCRATCH}/pins.same.nms" same_sha)
+        if(NOT same_sha STREQUAL sha)
+            message(FATAL_ERROR "Other digits for the same float changed the file")
+        endif()
         # The same value written as a local and a link, where the export
         # writes locals and data links, still asserts the base.
         string(REGEX MATCH "with { @\\[file_id: ([0-9]+)\\] pin Condition = false; }" folded "${actual}")
@@ -1040,15 +1062,16 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("raw behavior \"Wrong type\"" 1)
         expect_count("link Start -> \"Pulse delay\".in\\[0\\]" 1)
         expect_count("link \"Pulse delay\".out\\[0\\] -> ${copy_name}.in\\[0\\]" 1)
-        expect_count("link file_id\\([0-9]+\\) -> \"Pulse delay\".pin\\[0\\]" 1)
-        # The export writes the saved parameter by its saved name.
-        if(NOT actual MATCHES "\n    ref Wait: parameter = parameter\\(file_id: [0-9]+\\);\n" OR
+        expect_count("link Wait -> \"Pulse delay\".pin\\[0\\]" 1)
+        # The export writes the saved time Local by its saved name and value.
+        if(NOT actual MATCHES "\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms;\n" OR
            NOT actual MATCHES "\n    link Wait -> \"Pulse delay\".pin\\[0\\];\n" OR
            actual MATCHES "link file_id\\(")
             message(FATAL_ERROR "native: expected the links to name the saved parameter Wait")
         endif()
         expect_count("link \"Pulse delay\".pout\\[0\\] -> ${copy_name}.pin\\[0\\]" 1)
-        expect_count("link ${copy_name}.pout\\[0\\] -> file_id\\([0-9]+\\)" 2)
+        expect_count("link ${copy_name}.pout\\[0\\] -> (Earlier|Later)" 2)
+        expect_count("local (Earlier|Later): time = 0ms" 2)
     elseif(mode STREQUAL topology)
         expect_count("script Ready on none" 1)
         expect_count("@\\[file_id: [0-9]+\\] graph \"Saved flow\"" 1)

@@ -584,7 +584,8 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
             continue;
         const nmf_guid_t type = {local->base.type_guid.d1, local->base.type_guid.d2};
         if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
-            !nmf_guid_equal(type, NMF_GUID_STRING))
+            !nmf_guid_equal(type, NMF_GUID_STRING) && !nmf_guid_equal(type, NMF_GUID_FLOAT) &&
+            !nmf_guid_equal(type, NMF_GUID_TIME))
             continue;
         nmf_data_slot_snapshot_t slot = {0};
         nmo_status_t status = nmf_libnmo_slot_buffer(topology->arena, &local->base, &slot);
@@ -596,6 +597,9 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
         if (decoded == NMF_UNSUPPORTED)
             continue;
         NMO_RETURN_IF_ERROR(nmf_core_status(NULL, decoded, NULL));
+        if (value->kind == NMF_EXPR_VALUE &&
+            (value->as.value->kind == NMF_VALUE_REAL || value->as.value->kind == NMF_VALUE_TIME))
+            value->as.value->single = true;
 
         nmf_ast_item_t *item = nmf_arena_alloc(topology->arena, sizeof(*item));
         if (!item)

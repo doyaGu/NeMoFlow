@@ -1782,7 +1782,7 @@ if(NOT value_count EQUAL 16)
 endif()
 # Everything else a complete source says asserts the base.
 edited(wide.nmf "bytes\"01000000\"" "bytes\"0100000000\"")
-run(2 check wide.nmf valued.nms MATCHES "fixed int/bool Local buffer edit")
+run(2 check wide.nmf valued.nms MATCHES "fixed int/bool/float/time Local buffer edit")
 edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
 run(2 check priority.nmf valued.nms
     MATCHES "mismatch at source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")

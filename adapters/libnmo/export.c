@@ -16,6 +16,7 @@
 #include "src/language/objects.h"
 #include "src/language/readable.h"
 #include "src/model/ascii.h"
+#include "src/model/parameter_types.h"
 #include "behavior/nmo_script_model.h"
 #include "document/nmo_document_edit.h"
 #include "document/nmo_document_load.h"
@@ -32,6 +33,8 @@
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "core/nmo_arena.h"
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2179,19 +2182,27 @@ static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instance
     return false;
 }
 
+typedef enum { LOCAL_OTHER, LOCAL_INT, LOCAL_BOOL, LOCAL_FLOAT, LOCAL_TIME } local_kind_t;
+
 static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository_t *repo, uint32_t id,
-                                                     bool *is_int, bool *is_bool)
+                                                     local_kind_t *kind)
 {
     const nmo_object_t *obj = nmo_object_repository_find_by_file_id(repo, id);
     const nmo_parameterlocal_state_t *s =
         obj && obj->class_id == NMO_CID_PARAMETERLOCAL && !obj->fidelity_canonical ? obj->state : NULL;
-    *is_int = s && s->base.type_guid.d1 == 0x5a5716fdu && s->base.type_guid.d2 == 0x44e276d7u;
-    *is_bool = s && s->base.type_guid.d1 == 0x1ad52a8eu && s->base.type_guid.d2 == 0x5e741920u;
+    const nmf_guid_t type = s ? (nmf_guid_t){s->base.type_guid.d1, s->base.type_guid.d2} : (nmf_guid_t){0};
+    *kind = !s                                     ? LOCAL_OTHER
+            : nmf_guid_equal(type, NMF_GUID_INT)   ? LOCAL_INT
+            : nmf_guid_equal(type, NMF_GUID_BOOL)  ? LOCAL_BOOL
+            : nmf_guid_equal(type, NMF_GUID_FLOAT) ? LOCAL_FLOAT
+            : nmf_guid_equal(type, NMF_GUID_TIME)  ? LOCAL_TIME
+                                                   : LOCAL_OTHER;
     return s;
 }
 
-/* The edit a source makes to the four stored bytes of a plain int or bool
- * Local, if it is one the plan can carry; `after` is NULL for any other. */
+/* The edit a source makes to the four stored bytes of a plain int, bool,
+ * float or time Local, if it is one the plan can carry; `after` is NULL for
+ * any other. Bytes the Local already holds need no edit. */
 static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id, const uint8_t *after,
                                 const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
                                 nmf_report_t *report)
@@ -2199,17 +2210,19 @@ static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id,
     if (asserted_operation_local(expected, instances, id))
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: Local %u stores an asserted Op operation GUID", id);
-    bool is_int, is_bool;
-    const nmo_parameterlocal_state_t *s = plain_local(repo, id, &is_int, &is_bool);
-    if ((plan->kind != NMF_KEEP && plan->kind != NMF_VALUE) || !s || (!is_int && !is_bool) ||
+    local_kind_t kind;
+    const nmo_parameterlocal_state_t *s = plain_local(repo, id, &kind);
+    if ((plan->kind != NMF_KEEP && plan->kind != NMF_VALUE) || kind == LOCAL_OTHER ||
         s->is_setting || s->is_myself || !s->base.buffer_data.data ||
         !s->base.has_state || s->base.mode != CKPARAM_MODE_BUFFER ||
         s->base.buffer_data.count != 4 || !after)
         return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool Local buffer edit "
-                          "of four bytes; all other fields assert the base", id);
-    if (is_bool && (after[0] > 1 || after[1] || after[2] || after[3]))
+                          "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool/float/time Local buffer "
+                          "edit of four bytes; all other fields assert the base", id);
+    if (kind == LOCAL_BOOL && (after[0] > 1 || after[1] || after[2] || after[3]))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1 (Local %u)", id);
+    if (!memcmp(s->base.buffer_data.data, after, 4))
+        return NMO_OK;
     if (plan->value_count == plan->value_capacity) {
         size_t cap = plan->value_capacity ? plan->value_capacity * 2 : 4;
         if (cap <= plan->value_count || cap > SIZE_MAX / sizeof(*plan->values))
@@ -2253,32 +2266,49 @@ static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_a
 }
 
 /* The edit a source makes to a structured value: an int literal for an int
- * Local, true or false for a bool one. */
+ * Local, true or false for a bool one, a number for a float one and a
+ * duration for a time one. A float is the value rounded to 32 bits. */
 static nmo_status_t value_edit(const nmo_object_repository_t *repo, uint32_t id, const nmf_ast_expr_t *edited,
                                 const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
                                 nmf_report_t *report)
 {
     const nmf_ast_value_t *v = edited && edited->kind == NMF_EXPR_VALUE ? edited->as.value : NULL;
-    bool is_int, is_bool;
-    plain_local(repo, id, &is_int, &is_bool);
-    int64_t number = 0;
+    local_kind_t kind;
+    plain_local(repo, id, &kind);
+    uint32_t bits = 0;
     bool fits = false;
-    if (v && is_bool && v->kind == NMF_VALUE_BOOL) {
-        number = v->as.boolean;
+    if (v && kind == LOCAL_BOOL && v->kind == NMF_VALUE_BOOL) {
+        bits = v->as.boolean;
         fits = true;
-    } else if (v && is_int && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
-        number = (int64_t)v->as.unsigned_integer;
+    } else if (v && kind == LOCAL_INT && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
+        bits = (uint32_t)v->as.unsigned_integer;
         fits = true;
-    } else if (v && is_int && v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN &&
+    } else if (v && kind == LOCAL_INT && v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN &&
                v->as.signed_integer <= INT32_MAX) {
-        number = v->as.signed_integer;
+        bits = (uint32_t)(int32_t)v->as.signed_integer;
         fits = true;
-    } else if (is_int || is_bool)
-        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
-                         "E_FLOW_VALUE: Local %u takes %s", id,
-                         is_bool ? "true or false" : "a 32-bit integer literal");
+    } else if (v && (kind == LOCAL_FLOAT || kind == LOCAL_TIME)) {
+        double number = NAN;
+        if (kind == LOCAL_TIME ? v->kind == NMF_VALUE_TIME : v->kind == NMF_VALUE_REAL)
+            number = v->as.real;
+        else if (kind == LOCAL_FLOAT && v->kind == NMF_VALUE_UNSIGNED)
+            number = (double)v->as.unsigned_integer;
+        else if (kind == LOCAL_FLOAT && v->kind == NMF_VALUE_SIGNED)
+            number = (double)v->as.signed_integer;
+        const float rounded = (float)number;
+        /* Refuse what no float names: overflow, and a nonzero that would
+         * round to zero. */
+        fits = isfinite(number) && fabs(number) <= FLT_MAX && (number == 0.0 || rounded != 0.0f);
+        if (fits)
+            memcpy(&bits, &rounded, sizeof(bits));
+    }
+    if (!fits && kind != LOCAL_OTHER)
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Local %u takes %s", id,
+                         kind == LOCAL_BOOL    ? "true or false"
+                         : kind == LOCAL_INT   ? "a 32-bit integer literal"
+                         : kind == LOCAL_FLOAT ? "a finite number a float can hold"
+                                               : "a finite duration a float can hold");
     uint8_t after[4];
-    const uint32_t bits = (uint32_t)(int32_t)number;
     for (size_t k = 0; k < 4; ++k)
         after[k] = (uint8_t)(bits >> (8 * k));
     return local_edit(repo, id, fits ? after : NULL, expected, instances, plan, report);

@@ -85,6 +85,9 @@ struct nmf_ast_value {
     /* Optional object literal syntax, independent of the stored value. */
     bool vector_literal;
     bool degree_suffix;
+    /* A REAL or TIME holding a 32-bit float, written as the shortest
+     * decimal that names that float; equality still compares the double. */
+    bool single;
     nmf_span_t span;
     union {
         bool boolean;
