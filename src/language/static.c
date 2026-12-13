@@ -129,13 +129,15 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owne
     c->types = outer_types;
     b = &owner->bindings[index];
     b->resolving = false;
-    if (value && !nmf_static_typed(b->type, value)) {
-        nmf_static_fail(c, b->span, "Constant '%s' is declared %s but its value has another type",
-                         b->name.data, b->type.text.data);
-        value = NULL;
+    if (value) {
+        value = nmf_static_typed(c, b->type, value);
+        if (!value)
+            nmf_static_fail(c, b->span, "Constant '%s' is declared %s but its value has another type",
+                            b->name.data, b->type.text.data);
     }
     c->source = outer;
-    b->value = value;
+    if (!c->type_only)
+        b->value = value;
     return value;
 }
 
@@ -157,6 +159,10 @@ static nmf_ast_expr_t *make(nmf_static_t *c, nmf_value_kind_t kind, nmf_span_t s
 
 const nmf_ast_expr_t *nmf_static_make_int(nmf_static_t *c, int64_t n, nmf_span_t span)
 {
+    /* Even a skipped branch may need an exact index to select a type.
+     * Use a placeholder only for an arithmetic fault in that branch. */
+    if (c->type_only && (n < INT32_MIN || n > INT32_MAX))
+        n = 0;
     if (n < INT32_MIN || n > INT32_MAX) {
         nmf_static_fail(c, span, "The result does not fit a 32-bit integer");
         return NULL;
@@ -265,19 +271,35 @@ bool nmf_static_entity(const nmf_ast_expr_t *e)
            nmf_static_string(e->as.path.postfix[0].as.call.items[0].value, &name) && name.size &&
            !memchr(name.data, 0, name.size);
 }
-bool nmf_static_typed(nmf_ast_name_t type, const nmf_ast_expr_t *value)
+const nmf_ast_expr_t *nmf_static_typed(nmf_static_t *c, nmf_ast_name_t type,
+                                      const nmf_ast_expr_t *value)
 {
     int64_t n;
     bool truth;
     double ms;
     nmf_text_t text;
     if (!type.text.data)
-        return true;
-    return (nmf_text_is(type.text, "int") && nmf_static_int(value, &n)) ||
-           (nmf_text_is(type.text, "bool") && nmf_static_bool(value, &truth)) ||
-           (nmf_text_is(type.text, "str") && nmf_static_string(value, &text)) ||
-           (nmf_text_is(type.text, "time") && nmf_static_time(value, &ms)) ||
-           (nmf_text_is(type.text, "Entity3D") && nmf_static_entity(value));
+        return value;
+    /* Like a float slot, a float binding accepts a number. Materialize
+     * binary32 here so an integral spelling cannot leak into later uses. */
+    if (nmf_text_is(type.text, "float")) {
+        double number;
+        if (!nmf_static_number(value, &number) || !isfinite((float)number))
+            return NULL;
+        nmf_ast_expr_t *real = make(c, NMF_VALUE_REAL, value->span);
+        if (real)
+            real->as.value->as.real = (float)number;
+        return real;
+    }
+    if ((nmf_text_is(type.text, "int") && nmf_static_int(value, &n)) ||
+        (nmf_text_is(type.text, "bool") && nmf_static_bool(value, &truth)) ||
+        (nmf_text_is(type.text, "str") && nmf_static_string(value, &text)) ||
+        (nmf_text_is(type.text, "time") && nmf_static_time(value, &ms)) ||
+        (value && value->kind == NMF_EXPR_PATH && value->as.path.constructs &&
+         nmf_text_is(type.text, value->as.path.constructs->name)) ||
+        (nmf_text_is(type.text, "Entity3D") && nmf_static_entity(value)))
+        return value;
+    return NULL;
 }
 
 /* ---- Evaluation -------------------------------------------------------- */
@@ -309,11 +331,43 @@ static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
     case NMF_VALUE_GUID:
     case NMF_VALUE_ARRAY:
     case NMF_VALUE_RECORD:
+    case NMF_VALUE_EXPRESSION:
+    case NMF_VALUE_REF:
     case NMF_VALUE_TYPE:
         break;
     }
     nmf_static_fail(c, e->span, "A GUID or record is not a static value here");
     return NULL;
+}
+
+static const nmf_ast_expr_t *branch(nmf_static_t *c, nmf_static_scope_t *scope,
+                                    const nmf_ast_expr_t *e, unsigned depth, bool selected)
+{
+    bool outer = c->type_only;
+    c->type_only = outer || !selected;
+    const nmf_ast_expr_t *result = nmf_static_eval(c, scope, e, depth + 1);
+    c->type_only = outer;
+    return result;
+}
+
+static bool same_type(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
+{
+    if (a->kind != b->kind)
+        return false;
+    if (a->kind == NMF_EXPR_VALUE) {
+        int64_t n;
+        return a->as.value->kind == b->as.value->kind ||
+               (nmf_static_int(a, &n) && nmf_static_int(b, &n));
+    }
+    if (a->kind == NMF_EXPR_PATH) {
+        const nmf_extern_type_t *x = a->as.path.constructs, *y = b->as.path.constructs;
+        if (x || y)
+            return x && y && nmf_guid_equal(x->guid, y->guid);
+        if (a->as.path.names || b->as.path.names)
+            return a->as.path.names && b->as.path.names;
+        return nmf_text_equal(a->as.path.name.text, b->as.path.name.text);
+    }
+    return a->kind == NMF_EXPR_LIST;
 }
 
 static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
@@ -330,14 +384,13 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
             nmf_static_fail(c, e->as.binary.left->span, "'%s' needs bool operands", op);
             return NULL;
         }
-        if (p == (op[0] == '|'))
-            return a;
-        const nmf_ast_expr_t *b = nmf_static_eval(c, scope, e->as.binary.right, depth + 1);
+        bool right = p != (op[0] == '|');
+        const nmf_ast_expr_t *b = branch(c, scope, e->as.binary.right, depth, right);
         if (b && !nmf_static_bool(b, &q)) {
             nmf_static_fail(c, e->as.binary.right->span, "'%s' needs bool operands", op);
             return NULL;
         }
-        return b;
+        return b && !right ? a : b;
     }
     const nmf_ast_expr_t *b = nmf_static_eval(c, scope, e->as.binary.right, depth + 1);
     if (!b)
@@ -352,7 +405,7 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
         }
         double x = (float)s, y = (float)t;
         if (!strcmp(op, "+") || !strcmp(op, "-"))
-            return make_time(c, op[0] == '+' ? x + y : x - y, e->span);
+            return c->type_only ? a : make_time(c, op[0] == '+' ? x + y : x - y, e->span);
         if (equality)
             return make_bool(c, (x == y) == (op[0] == '='), e->span);
         if (op[0] == '<' || op[0] == '>')
@@ -364,6 +417,8 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
     nmf_text_t u, v;
     bool strings = nmf_static_string(a, &u) && nmf_static_string(b, &v);
     if (!strcmp(op, "+") && strings) {
+        if (c->type_only)
+            return a;
         if (u.size + v.size > NMF_STATIC_STRING) {
             nmf_static_fail(c, e->span, "The string is longer than %d bytes", NMF_STATIC_STRING);
             return NULL;
@@ -404,6 +459,8 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
         return nmf_static_make_int(c, x * y, e->span);
     case '/':
     case '%':
+        if (c->type_only && (!y || (x == INT32_MIN && y == -1)))
+            return nmf_static_make_int(c, 0, e->span);
         if (!y) {
             nmf_static_fail(c, e->as.binary.right->span, "Division by zero");
             return NULL;
@@ -637,6 +694,70 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
     return out;
 }
 
+/* Raw records retain their exact value representation. Only evaluate
+ * fields when a record is actually used in a compile-time expression. */
+static const nmf_ast_expr_t *field_value(nmf_static_t *c, nmf_static_scope_t *scope,
+                                         const nmf_ast_value_t *v, unsigned depth)
+{
+    if (v->kind == NMF_VALUE_EXPRESSION)
+        return nmf_static_eval(c, scope, v->as.expression, depth);
+    nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
+    if (!out)
+        return NULL;
+    out->span = v->span;
+    if (v->kind != NMF_VALUE_ARRAY) {
+        out->kind = NMF_EXPR_VALUE;
+        out->as.value = (nmf_ast_value_t *)v;
+        return nmf_static_eval(c, scope, out, depth);
+    }
+    if (depth > NMF_STATIC_DEPTH) {
+        nmf_static_fail(c, v->span, "The static expression is nested too deeply");
+        return NULL;
+    }
+    out->kind = NMF_EXPR_LIST;
+    out->as.list.count = v->as.array.count;
+    out->as.list.items = nmf_static_alloc(c, (v->as.array.count + 1) * sizeof(*out->as.list.items));
+    if (!out->as.list.items)
+        return NULL;
+    for (size_t i = 0; i < v->as.array.count; ++i) {
+        const nmf_ast_expr_t *item = field_value(c, scope, v->as.array.items[i], depth + 1);
+        if (!item)
+            return NULL;
+        out->as.list.items[i] = (nmf_ast_expr_t *)item;
+    }
+    return out;
+}
+
+static const nmf_ast_expr_t *record_value(nmf_static_t *c, nmf_static_scope_t *scope,
+                                          const nmf_ast_value_t *v, unsigned depth)
+{
+    nmf_ast_expr_t *out = make(c, NMF_VALUE_RECORD, v->span);
+    nmf_ast_field_t *fields = nmf_static_alloc(c, (v->as.record.count + 1) * sizeof(*fields));
+    if (!out || !fields)
+        return NULL;
+    for (size_t i = 0; i < v->as.record.count; ++i) {
+        const nmf_ast_field_t *f = &v->as.record.fields[i];
+        const nmf_ast_expr_t *x = field_value(c, scope, f->value, depth + 1);
+        if (!x)
+            return NULL;
+        fields[i].key = f->key;
+        if (x->kind == NMF_EXPR_VALUE)
+            fields[i].value = x->as.value;
+        else {
+            nmf_ast_value_t *wrapped = nmf_static_alloc(c, sizeof(*wrapped));
+            if (!wrapped)
+                return NULL;
+            wrapped->kind = NMF_VALUE_EXPRESSION;
+            wrapped->span = x->span;
+            wrapped->as.expression = (nmf_ast_expr_t *)x;
+            fields[i].value = wrapped;
+        }
+    }
+    out->as.value->as.record.fields = fields;
+    out->as.value->as.record.count = v->as.record.count;
+    return out;
+}
+
 const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope,
                                         const nmf_ast_expr_t *e, unsigned depth)
 {
@@ -650,6 +771,8 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         return NULL;
     switch (e->kind) {
     case NMF_EXPR_VALUE:
+        if (e->as.value->kind == NMF_VALUE_RECORD)
+            return record_value(c, scope, e->as.value, depth);
         return literal(c, e);
     case NMF_EXPR_LIST: {
         nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
@@ -679,13 +802,28 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
             nmf_static_fail(c, e->as.conditional.condition->span, "The condition must be a bool");
             return NULL;
         }
-        return nmf_static_eval(c, scope, truth ? e->as.conditional.then
-                                                : e->as.conditional.otherwise, depth + 1);
+        const nmf_ast_expr_t *a = branch(c, scope, e->as.conditional.then, depth, truth);
+        if (!a)
+            return NULL;
+        const nmf_ast_expr_t *b = branch(c, scope, e->as.conditional.otherwise, depth, !truth);
+        if (!b)
+            return NULL;
+        if (!same_type(a, b)) {
+            nmf_static_fail(c, e->as.conditional.otherwise->span,
+                            "Conditional alternatives must have the same type");
+            return NULL;
+        }
+        return truth ? a : b;
     }
     case NMF_EXPR_PATH:
         break;
     }
     /* A name that names no type is a function or a constant. */
+    const nmf_ast_expr_t *value;
+    if (e->as.path.base) {
+        value = nmf_static_eval(c, scope, e->as.path.base, depth + 1);
+        goto select;
+    }
     nmf_text_t callee = nmf_ast_callee(e);
     nmf_ast_type_ref_t reference;
     if (c->types && !(callee.data && (nmf_text_is(callee, "str") || constructor(callee))) &&
@@ -719,11 +857,32 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         nmf_static_fail(c, name.span, "'%s' is not a constant", name.text.data);
         return NULL;
     }
-    const nmf_ast_expr_t *value =
-        nmf_static_value(c, owner_of(scope, binding), binding, name.span);
+    value = nmf_static_value(c, owner_of(scope, binding), binding, name.span);
+select:
     for (size_t i = 0; value && i < e->as.path.count; i++) {
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
         int64_t index;
+        if (step->kind == NMF_POSTFIX_MEMBER && value->kind == NMF_EXPR_VALUE &&
+            value->as.value->kind == NMF_VALUE_RECORD) {
+            const char *key = step->as.member.text.data;
+            const nmf_ast_value_t *field = nmf_ast_record_field(value->as.value, key);
+            if (!field) {
+                nmf_static_fail(c, step->as.member.span, "No record field '%s'", key);
+                return NULL;
+            }
+            if (field->kind == NMF_VALUE_EXPRESSION)
+                value = field->as.expression;
+            else {
+                nmf_ast_expr_t *member = nmf_static_alloc(c, sizeof(*member));
+                if (!member)
+                    return NULL;
+                member->kind = NMF_EXPR_VALUE;
+                member->span = field->span;
+                member->as.value = (nmf_ast_value_t *)field;
+                value = member;
+            }
+            continue;
+        }
         if (step->kind != NMF_POSTFIX_INDEX) {
             nmf_static_fail(c, e->span, step->kind == NMF_POSTFIX_PORT
                                              ? "A port is not a constant"

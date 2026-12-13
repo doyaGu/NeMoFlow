@@ -43,12 +43,14 @@ typedef struct nmf_static_scope {
 } nmf_static_scope_t;
 
 typedef struct nmf_static {
+    const struct nmf_catalog *native_catalog;
     nmf_arena_t *arena; /* Owns computed values and scope tables. */
     /* NULL where no value of a declared type is written. */
     const nmf_static_types_t *types;
     nmf_diagnostics_t *diagnostics;
     const nmf_source_t *source; /* Of the text currently being evaluated. */
     size_t work;
+    bool type_only; /* Bind and type-check an unselected branch. */
     bool failed;
 } nmf_static_t;
 
@@ -75,6 +77,10 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *, nmf_static_scope_t *owner
 const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *, nmf_static_scope_t *,
                                         const nmf_ast_expr_t *, unsigned depth);
 
+/* One graph after expansion, including all generated scopes. */
+void nmf_static_connections(nmf_static_t *, nmf_ast_items_t, bool overlay);
+void nmf_static_assertions(nmf_static_t *, nmf_ast_items_t, bool partial);
+
 /* Views of a static value. */
 bool nmf_static_int(const nmf_ast_expr_t *, int64_t *out);
 /* An integer or a real. */
@@ -84,8 +90,9 @@ bool nmf_static_time(const nmf_ast_expr_t *, double *milliseconds);
 bool nmf_static_string(const nmf_ast_expr_t *, nmf_text_t *out);
 /* object("exact name"): a reference to one saved object. */
 bool nmf_static_entity(const nmf_ast_expr_t *);
-/* Whether a value has the declared type; an omitted type accepts anything. */
-bool nmf_static_typed(nmf_ast_name_t type, const nmf_ast_expr_t *value);
+/* The value as bound to the declared type, NULL on a mismatch. */
+const nmf_ast_expr_t *nmf_static_typed(nmf_static_t *, nmf_ast_name_t type,
+                                      const nmf_ast_expr_t *value);
 
 const nmf_ast_expr_t *nmf_static_make_int(nmf_static_t *, int64_t, nmf_span_t);
 const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *, nmf_text_t, nmf_span_t);

@@ -188,10 +188,66 @@ static bool brought_in(const graph_t *g, nmf_text_t name)
     return false;
 }
 
+/* Pulse names are structural, independent of the arguments that will
+ * instantiate a block. Check them in the definition, even if unused.
+ * The behavior checker resolves sibling port indices at the use site. */
+static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool input)
+{
+    nmf_text_t name;
+    if (e->kind == NMF_EXPR_VALUE)
+        name = e->as.value->as.text;
+    else {
+        name = e->as.path.name.text;
+        if (event && (nmf_text_is(name, "any") || nmf_text_is(name, "all")) &&
+            nmf_ast_callee(e).data) {
+            nmf_ast_arguments_t args = e->as.path.postfix->as.call;
+            for (size_t i = 0; i < args.count; ++i)
+                if (missing_pulse(g, args.items[i].value, false, true))
+                    return true;
+            return false;
+        }
+        if (event && (nmf_ast_callee(e).data ||
+                      (!e->as.path.count && nmf_text_is(name, "frame")) ||
+                      (e->as.path.count == 1 && nmf_text_is(name, "lifecycle") &&
+                       e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER)))
+            return false;
+    }
+    const nmf_ast_item_t *item = nmf_scopes_declaration(g->scopes, g->scope, name);
+    bool path = e->kind == NMF_EXPR_PATH && e->as.path.count;
+    if (item && (path ? (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH ||
+                         item->kind == NMF_ITEM_GENERATE)
+                      : (item->kind == NMF_ITEM_PULSE ||
+                         (item->kind == NMF_ITEM_PORT && item->as.port.pulse &&
+                          item->as.port.lane == (input ? NMF_PORT_IN : NMF_PORT_OUT)))))
+        return false;
+    g->st->source = nmf_sources_text(g->sources, scope_at(g, g->scope)->unit);
+    nmf_static_fail(g->st, e->span, "Unknown pulse or child '%s' in block", name.data);
+    return true;
+}
+
+/* The head of a structural endpoint is lexical even when a later
+ * subscript depends on an instance argument. Do not instantiate a template
+ * or enter a possibly empty generator just to look up that declaration. */
+static bool missing_endpoint(graph_t *g, const nmf_ast_expr_t *e)
+{
+    nmf_text_t name;
+    if (e->kind == NMF_EXPR_PATH && !e->as.path.base)
+        name = e->as.path.name.text;
+    else if (!nmf_static_string(e, &name))
+        return false; /* Expression shape is diagnosed by expansion. */
+    if (nmf_scopes_declares(g->scopes, g->scope, name))
+        return false;
+    g->st->source = nmf_sources_text(g->sources, scope_at(g, g->scope)->unit);
+    nmf_static_fail(g->st, e->span, "'%s' is not declared in this graph", name.data);
+    return true;
+}
+
 /* An item, before what is written in it. */
 static bool scan_item(const nmf_ast_item_t *v, void *user)
 {
     graph_t *g = user;
+    if (v->kind == NMF_ITEM_HANDLER && missing_pulse(g, v->as.handler.event, true, true))
+        return true;
     const char *word = foreign_word(v->kind);
     if (word)
         note(g, (offence_t){.what = DECLARES, .word = word, .span = v->span});
@@ -200,8 +256,14 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
                  v->kind == NMF_ITEM_TIMER;
     if (v->kind == NMF_ITEM_CONNECT) {
         /* The ends of a connection are structural names of the graph. */
+        if (missing_endpoint(g, v->as.connect.from) || missing_endpoint(g, v->as.connect.to))
+            return true;
         skip(g, v->as.connect.from);
         skip(g, v->as.connect.to);
+    } else if (v->kind == NMF_ITEM_EXPOSE) {
+        if (missing_endpoint(g, v->as.expose.parameter))
+            return true;
+        skip(g, v->as.expose.parameter);
     } else if (v->kind == NMF_ITEM_NODE) {
         size_t target = nmf_scopes_resolve(g->scopes, g->scope, v->as.node.type);
         if (target != NMF_NO_BLOCK && !block_at(g, target)->info.external)
@@ -215,6 +277,8 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
 
 static bool scan_statement(const nmf_ast_stmt_t *s, void *user)
 {
+    if (s->kind == NMF_STMT_EMIT)
+        return missing_pulse(user, s->as.emit, false, false);
     if (s->kind == NMF_STMT_AFTER)
         skip_keys(user, s->as.after.arguments);
     return false;
@@ -427,14 +491,14 @@ bool nmf_block_graph_check(nmf_static_t *st, const nmf_sources_t *sources,
                               .free = {.scope = NMF_NO_SCOPE},
                               .culprit = NMF_NO_BLOCK};
     /* Every scope inside a block body once. */
-    for (size_t scope = 0; scope < g.scopes->count && !g.failed; scope++) {
+    for (size_t scope = 0; scope < g.scopes->count && !g.failed && !st->failed; scope++) {
         const nmf_scope_t *s = scope_at(&g, scope);
         if (!s->items.count || body_around(&g, scope) == NMF_NO_SCOPE)
             continue;
         g.scope = scope;
         nmf_ast_search_items(&search, s->items);
     }
-    if (!g.failed)
+    if (!g.failed && !st->failed)
         judge(&g);
     for (size_t i = 0; g.nodes && i < blocks->count; i++)
         free(g.nodes[i].edges);

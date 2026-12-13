@@ -70,6 +70,8 @@ typedef enum nmf_value_kind {
     NMF_VALUE_GUID,     /* "xxxxxxxx-xxxxxxxx", lower case. */
     NMF_VALUE_ARRAY,
     NMF_VALUE_RECORD,
+    NMF_VALUE_EXPRESSION, /* Unfolded field or enum initializer. */
+    NMF_VALUE_REF, /* A symbolic document reference, &name. */
     NMF_VALUE_TYPE /* A type named where an attribute takes one: `Name` or `Qualifier.Name`. */
 } nmf_value_kind_t;
 
@@ -80,6 +82,9 @@ typedef struct nmf_ast_field {
 
 struct nmf_ast_value {
     nmf_value_kind_t kind;
+    /* Optional object literal syntax, independent of the stored value. */
+    bool vector_literal;
+    bool degree_suffix;
     nmf_span_t span;
     union {
         bool boolean;
@@ -96,6 +101,7 @@ struct nmf_ast_value {
             size_t count;
         } record;
         nmf_ast_type_ref_t type;
+        nmf_ast_expr_t *expression;
     } as;
 };
 
@@ -115,7 +121,7 @@ typedef enum nmf_postfix_kind {
     NMF_POSTFIX_CALL,   /* (arguments) */
     NMF_POSTFIX_INDEX,  /* [expression] */
     NMF_POSTFIX_MEMBER, /* .name */
-    NMF_POSTFIX_PORT    /* .in[n] and the other port lanes; always last */
+    NMF_POSTFIX_PORT    /* .in[n] and the other port lanes; terminal in endpoints */
 } nmf_postfix_kind_t;
 
 typedef struct nmf_ast_postfix {
@@ -158,6 +164,7 @@ struct nmf_ast_expr {
         } list;
         struct {
             nmf_ast_name_t name;
+            nmf_ast_expr_t *base; /* Non-name primary, e.g. [1, 2][0]. */
             nmf_ast_postfix_t *postfix;
             size_t count;
             /* Evaluated trees: the declared type a value written
@@ -166,6 +173,8 @@ struct nmf_ast_expr {
             /* Evaluated trees: the declared type a value written `Type` or
              * `Alias.Type` is, a parameter type; NULL for any other path. */
             const struct nmf_extern_type *names;
+            /* Type asserted by a bound saved parameter, even through a const. */
+            nmf_guid_t saved_type;
         } path;
         struct {
             char op; /* ! + - */
@@ -323,8 +332,36 @@ typedef enum nmf_item_kind {
      * frames. A local names it with `role` to be bound to it. */
     NMF_ITEM_CLOCK_WAVE,
     NMF_ITEM_ORDER,        /* order a < b; */
-    NMF_ITEM_TIMER         /* timer name(params): clock { ... } */
+    NMF_ITEM_TIMER,        /* timer name(params): clock { ... } */
+    NMF_ITEM_EXPOSE,       /* expose child.pin[k] as pin Name; */
+    NMF_ITEM_PULSE,        /* pulse name; */
+    NMF_ITEM_WIRE          /* wire name: type = expr; */
 } nmf_item_kind_t;
+
+typedef struct nmf_ast_priority {
+    int32_t value;
+    nmf_span_t span;
+    bool present;
+} nmf_ast_priority_t;
+
+typedef enum nmf_layout_field {
+    NMF_LAYOUT_X, NMF_LAYOUT_Y, NMF_LAYOUT_WIDTH, NMF_LAYOUT_HEIGHT,
+    NMF_LAYOUT_EXPANDED_WIDTH, NMF_LAYOUT_EXPANDED_HEIGHT, NMF_LAYOUT_FIELD_COUNT
+} nmf_layout_field_t;
+
+typedef struct nmf_layout_rect {
+    unsigned fields; /* Explicit fields. The editor supplies defaults for the rest. */
+    float values[NMF_LAYOUT_FIELD_COUNT];
+} nmf_layout_rect_t;
+
+const char *nmf_layout_field_name(nmf_layout_field_t);
+
+/* A bound child pulse has one compiler-local port even if the source
+ * refers to it by ordinal, identifier and quoted name in different places. */
+typedef struct nmf_native_endpoint {
+    const nmf_ast_expr_t *expression;
+    const struct nmf_native_endpoint *next;
+} nmf_native_endpoint_t;
 
 struct nmf_ast_item {
     nmf_item_kind_t kind;
@@ -332,6 +369,7 @@ struct nmf_ast_item {
     /* The source of this span, not of the children. An instantiated graph
      * names the call site; its items name the definition. NULL if synthetic. */
     const nmf_source_t *origin;
+    const struct nmf_ast_item_attributes *annotations;
     /* Elaborated handlers/timers/hooks: the lookup environment for calls. */
     const struct nmf_operation_context *operations;
     size_t operation_scope;
@@ -339,6 +377,8 @@ struct nmf_ast_item {
         struct {
             nmf_port_kind_t lane;
             nmf_ast_name_t name;
+            const nmf_native_endpoint_t *native_endpoints;
+            const nmf_ast_value_t *native_identity;
             bool pulse;              /* Otherwise `type` names the data type. */
             nmf_ast_type_ref_t type; /* A synthesized port's has no qualifier. */
             nmf_ast_expr_t *value; /* Optional default or stored value. */
@@ -360,7 +400,13 @@ struct nmf_ast_item {
         } variable; /* REG and CONST. */
         struct {
             nmf_ast_name_t name;
+            nmf_ast_type_ref_t type;
+            nmf_ast_expr_t *value;
+        } wire;
+        struct {
+            nmf_ast_name_t name;
             nmf_ast_type_name_t type;
+            const nmf_ast_value_t *prototype_guid; /* Explicit selector, if written. */
             nmf_ast_arguments_t arguments;
             bool has_arguments;
             nmf_ast_items_t body; /* The exact structure or the with overrides. */
@@ -374,13 +420,12 @@ struct nmf_ast_item {
              * catalog then supplies; lowering, for a node of a behavior's
              * graph. */
             const void *prototype;
-            /* Elaborated trees: the guid of the extern block it is an
-             * instance of, by which a host finds its prototype; zero for
-             * a prototype named by the host's name alone. */
+            /* The explicit selector or the GUID of a resolved extern block.
+             * Zero for a prototype selected by its host name alone. */
             nmf_guid_t guid;
-            /* Synthesized graphs only: the node's execution priority. */
-            bool prioritized;
-            unsigned priority;
+            nmf_ast_priority_t priority;
+            /* Internal flag for nodes whose slot types lowering adapted. */
+            bool synthesized;
         } node;
         struct {
             nmf_ast_name_t name;
@@ -390,15 +435,23 @@ struct nmf_ast_item {
         } graph; /* GRAPH and STATE. */
         struct {
             nmf_ast_expr_t *from, *to;
-            /* Only a named control link in an anchored script has these. */
+            /* A named control link has a name and delays. Saved links have a file ID. */
             nmf_ast_name_t name;
             uint32_t file_id;
             nmf_ast_value_t *delays;
         } connect;
         struct {
+            nmf_ast_expr_t *parameter;
+            nmf_ast_name_t name;
+            bool output;
+        } expose;
+        nmf_ast_name_t pulse;
+        struct {
             nmf_ast_name_t name;
             nmf_ast_name_t object; /* node, graph, link, parameter or object */
             nmf_ast_type_name_t type; /* The asserted prototype or type. */
+            const nmf_ast_value_t *prototype_guid; /* Explicit node prototype assertion. */
+            nmf_guid_t value_type; /* Resolved type of a saved parameter or object reference. */
             nmf_ast_expr_t *selector;
         } ref;
         nmf_ast_name_t remove; /* DELETE names a declaration; DELETE_REGION a region. */
@@ -476,6 +529,11 @@ typedef struct nmf_ast_parameter {
     nmf_ast_expr_t *fallback; /* Optional default. */
 } nmf_ast_parameter_t;
 
+typedef struct nmf_ast_behavior_state {
+    const nmf_ast_value_t *fields;
+    bool visible;
+} nmf_ast_behavior_state_t;
+
 /* An item of an anchored script: a raw record of one object; a node that
  * stands for every object of an inline instance of a block with identity
  * (§3.10.14 B4), named by its graph's name; an operation that stands for a
@@ -483,6 +541,7 @@ typedef struct nmf_ast_parameter {
  * record its object's file id would have; or a connection asserting a
  * control edge or an operation's parameter source. */
 typedef struct nmf_ast_record {
+    const struct nmf_ast_item_attributes *annotations; /* Original order and group joins. */
     /* raw: self, behavior, io, parameter, operation or link.
      * Structured assertions: in, out, node, graph, operation and link. */
     nmf_ast_name_t object;
@@ -493,7 +552,14 @@ typedef struct nmf_ast_record {
     nmf_ast_value_t *raw_name; /* The saved name of that declaration. */
     nmf_ast_value_t *operation; /* The GUID and saved data signature of an Op node. */
     nmf_ast_value_t *cell_type; /* The saved type of a Get Cell or Set Cell value. */
+    nmf_ast_priority_t priority; /* A saved node's execution priority. */
+    nmf_layout_rect_t layout; /* A readable assertion about saved editor geometry. */
+    const nmf_ast_value_t *layout_literal; /* Original spelling/order for source formatting. */
+    nmf_ast_behavior_state_t behavior_state;
+    uint32_t behavior_file_id; /* Export provenance without introducing a source anchor. */
+    bool region_lift; /* Body from a replay-verified managed region. */
     bool saved_active; /* The active bit on a saved pulse port. */
+    bool saved_disabled; /* The disabled bit on a saved data input. */
     /* A port, graph, operation or connection written as in a graph. */
     nmf_ast_item_t *item;
 } nmf_ast_record_t;
@@ -528,7 +594,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_OPERATION_DEFINITION, /* operation with expression bodies */
     NMF_ROOT_EXACT_OBJECT, /* object and relation assertions anchored to a base */
     NMF_ROOT_EXACT_DOCUMENT, /* saved objects outside script roots */
-    NMF_ROOT_OBJECT_OVERLAY
+    NMF_ROOT_OBJECT_OVERLAY,
+    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection
@@ -539,6 +606,13 @@ typedef struct nmf_ast_attribute_join {
     bool comma; /* The preceding group already had a trailing comma. */
     struct nmf_ast_attribute_join *next;
 } nmf_ast_attribute_join_t;
+
+typedef struct nmf_ast_item_attributes {
+    const nmf_ast_attribute_t *items;
+    const nmf_ast_attribute_join_t *joins;
+    size_t count;
+    nmf_layout_rect_t layout;
+} nmf_ast_item_attributes_t;
 
 typedef struct nmf_ast_root {
     nmf_root_kind_t kind;
@@ -563,19 +637,28 @@ typedef struct nmf_ast_root {
             nmf_ast_items_t items;
         } overlay;
         struct {
-            nmf_ast_expr_t *selector, *target, *value;
+            nmf_ast_expr_t *selector;
+            nmf_ast_arguments_t updates;
+            bool remove;
         } object_overlay;
         struct {
+            nmf_ast_name_t owner_symbol; /* Resolved in the new document. */
+            /* Elaborated v8 documents only. Bind to an existing graph or create
+             * a new script on the object with this persistent ID. */
+            const nmf_ast_value_t *native_binding;
+            uint32_t native_host;
             nmf_ast_value_t *owner; /* File ID of the owning object; 0 for none. */
             nmf_ast_items_t items;
             nmf_ast_type_name_t type;      /* INSTANCE */
             nmf_ast_arguments_t arguments; /* INSTANCE */
             nmf_ast_record_t *records;     /* EXACT_SCRIPT */
             size_t record_count;
+            nmf_ast_behavior_state_t behavior_state; /* Saved state of the exact script. */
         } script;
         struct {
             nmf_ast_type_ref_t type;
             nmf_ast_value_t *fields;
+            unsigned class_id; /* Resolved native class, independent of parameter GUIDs. */
         } object;
         struct {
             nmf_ast_record_t *records;
@@ -634,6 +717,33 @@ nmf_status_t nmf_ast_print_structure(const nmf_ast_t *, char **out, size_t *size
 /* Legacy sources mark raw ranges inline. Mapped sources keep their saved
  * records and anchors in the companion, indexed by visible source tokens. */
 #define NMF_RAW_HEADER "// nmf raw sidecar sha256: "
+#define NMF_WIRE_LIFT_V1 "wire.v1"
+#define NMF_WIRE_LIFT_V2 "wire.v2"
+#define NMF_WIRE_LIFT_V3 "wire.v3"
+#define NMF_WIRE_LIFT_V4 "wire.v4"
+#define NMF_WIRE_LIFT_V5 "wire.v5"
+#define NMF_IDENTITY_LIFT_V1 "identity.v1"
+#define NMF_IDENTITY_LIFT_V2 "identity.v2"
+#define NMF_BRANCH_LIFT_V1 "branch.v1"
+#define NMF_BRANCH_LIFT_V2 "branch.v2"
+#define NMF_EVENTS_LIFT_V1 "events.v1"
+#define NMF_EVENTS_LIFT_V2 "events.v2"
+#define NMF_EVENTS_LIFT_V3 "events.v3"
+#define NMF_EVENTS_LIFT_V4 "events.v4"
+#define NMF_EVENTS_LIFT_V5 "events.v5"
+#define NMF_EVENTS_LIFT_V6 "events.v6"
+#define NMF_EVENTS_LIFT_V7 "events.v7"
+#define NMF_EVENTS_LIFT_V8 "events.v8"
+#define NMF_EVENTS_LIFT_V9 "events.v9"
+#define NMF_EVENTS_LIFT_V10 "events.v10"
+#define NMF_EVENTS_LIFT_V11 "events.v11"
+#define NMF_EVENTS_LIFT_V12 "events.v12"
+#define NMF_EVENTS_LIFT_V13 "events.v13"
+#define NMF_EVENTS_LIFT_V14 "events.v14"
+#define NMF_EVENTS_LIFT_V15 "events.v15"
+
+/* Private names in native graphs, including the older explicit slot layout. */
+enum { NMF_SLOT_GAPS_MAX = 128, NMF_SLOT_NUMBER_MAX = 4095 };
 #define NMF_RAW_REFERENCE "// nmf raw bytes: "
 #define NMF_RAW_MAP_HEADER "// nmf raw map v2\n"
 #define NMF_RAW_MAP_RANGE "// nmf raw range: "

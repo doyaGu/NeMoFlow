@@ -1,6 +1,7 @@
 /* Walking a syntax tree, and what a source uses before it is elaborated. */
 #include "ast.h"
 #include "../behavior/model.h"
+#include "../build/sdk.h"
 
 #include <string.h>
 
@@ -16,6 +17,12 @@ const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
         return &item->as.node.name;
     case NMF_ITEM_OPERATION:
         return &item->as.operation.name;
+    case NMF_ITEM_EXPOSE:
+        return &item->as.expose.name;
+    case NMF_ITEM_PULSE:
+        return &item->as.pulse;
+    case NMF_ITEM_WIRE:
+        return &item->as.wire.name;
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_STATE:
         return &item->as.graph.name;
@@ -27,6 +34,8 @@ const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
         return &item->as.generate.name;
     case NMF_ITEM_HANDLER:
         return &item->as.handler.name;
+    case NMF_ITEM_TIMER:
+        return &item->as.timer.name;
     case NMF_ITEM_FSM:
         return &item->as.fsm.name;
     case NMF_ITEM_EXTERN_OBJECT:
@@ -59,6 +68,16 @@ const nmf_ast_attribute_t *nmf_ast_attribute(const nmf_ast_root_t *root, const c
         if (!strcmp(root->attributes[i].name.text.data, name))
             return &root->attributes[i];
     return NULL;
+}
+
+const char *nmf_layout_field_name(nmf_layout_field_t field)
+{
+    static const char *const names[] = {
+        [NMF_LAYOUT_X] = "x", [NMF_LAYOUT_Y] = "y",
+        [NMF_LAYOUT_WIDTH] = "width", [NMF_LAYOUT_HEIGHT] = "height",
+        [NMF_LAYOUT_EXPANDED_WIDTH] = "expanded_width", [NMF_LAYOUT_EXPANDED_HEIGHT] = "expanded_height",
+    };
+    return names[field];
 }
 
 static bool hex_word(const char *text, uint32_t *out)
@@ -127,6 +146,8 @@ static bool search_value(const nmf_ast_search_t *s, const nmf_ast_value_t *v)
         return false;
     if (s->value && s->value(v, s->user))
         return true;
+    if (v->kind == NMF_VALUE_EXPRESSION)
+        return nmf_ast_search_expr(s, v->as.expression);
     if (v->kind == NMF_VALUE_ARRAY) {
         for (size_t i = 0; i < v->as.array.count; i++)
             if (search_value(s, v->as.array.items[i]))
@@ -162,6 +183,8 @@ bool nmf_ast_search_expr(const nmf_ast_search_t *s, const nmf_ast_expr_t *e)
                 return true;
         return false;
     case NMF_EXPR_PATH:
+        if (nmf_ast_search_expr(s, e->as.path.base))
+            return true;
         for (size_t i = 0; i < e->as.path.count; i++) {
             const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if ((step->kind == NMF_POSTFIX_CALL && search_arguments(s, step->as.call)) ||
@@ -298,6 +321,12 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
             found = nmf_ast_search_expr(s, v->as.connect.from) ||
                     nmf_ast_search_expr(s, v->as.connect.to);
             break;
+        case NMF_ITEM_EXPOSE:
+            found = nmf_ast_search_expr(s, v->as.expose.parameter);
+            break;
+        case NMF_ITEM_WIRE:
+            found = nmf_ast_search_expr(s, v->as.wire.value);
+            break;
         case NMF_ITEM_REF:
             found = nmf_ast_search_expr(s, v->as.ref.selector);
             break;
@@ -396,6 +425,8 @@ static bool computed(const nmf_ast_expr_t *e, void *user)
 static bool elaborated(const nmf_ast_item_t *v, void *user)
 {
     (void)user;
+    if (v->annotations)
+        return true;
     switch (v->kind) {
     case NMF_ITEM_GENERATE:
     case NMF_ITEM_CONST:
@@ -403,15 +434,24 @@ static bool elaborated(const nmf_ast_item_t *v, void *user)
     case NMF_ITEM_EXTERN_ARRAY:
     case NMF_ITEM_DECLARATION:
     case NMF_ITEM_OPERATION: /* It names its declaration. */
+    case NMF_ITEM_EXPOSE:
+    case NMF_ITEM_PULSE:
+    case NMF_ITEM_WIRE:
         return true;
+    case NMF_ITEM_REF:
+        return named(v->as.ref.object, "parameter") || named(v->as.ref.object, "object");
+    case NMF_ITEM_CONNECT:
+        return v->as.connect.delays != NULL;
     case NMF_ITEM_PORT:
         /* Only pulse inputs and outputs are plain. */
         return !v->as.port.pulse ||
                (v->as.port.lane != NMF_PORT_IN && v->as.port.lane != NMF_PORT_OUT);
     case NMF_ITEM_NODE: {
         nmf_ast_type_name_t type = v->as.node.type;
-        return !v->as.node.exact || v->as.node.has_arguments || !type.count ||
-               !named(type.segments[type.count - 1], "Nop");
+        bool nop = v->as.node.prototype_guid
+            ? nmf_guid_equal(v->as.node.guid, NMF_BLOCK_NOP)
+            : type.count && named(type.segments[type.count - 1], "Nop");
+        return v->as.node.priority.present || !v->as.node.exact || v->as.node.has_arguments || !nop;
     }
     default:
         return false;

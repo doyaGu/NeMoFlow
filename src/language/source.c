@@ -2,6 +2,7 @@
  * canonical text. */
 #include "ast.h"
 #include "frontend.h"
+#include "static.h"
 
 #include <string.h>
 
@@ -34,7 +35,38 @@ nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
 /* The edit layer is the overlay body and its generators. A new graph or
  * block describes its contents; nesting it in an overlay does not make
  * those contents an edit of the base. Check before expanding any generator. */
-static bool edit_placement(nmf_ast_items_t items, const char *body, nmf_diagnostics_t *d)
+static bool edit_item(nmf_item_kind_t kind)
+{
+    switch (kind) {
+    case NMF_ITEM_REF:
+    case NMF_ITEM_DELETE:
+    case NMF_ITEM_DELETE_REGION:
+    case NMF_ITEM_REPLACE:
+    case NMF_ITEM_GENERATE:
+    case NMF_ITEM_GRAPH:
+    case NMF_ITEM_NODE:
+    case NMF_ITEM_CONST:
+    case NMF_ITEM_CONNECT:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool reference_type(const nmf_ast_item_t *v, nmf_diagnostics_t *d)
+{
+    nmf_text_t kind = v->as.ref.object.text;
+    bool asserted = v->as.ref.type.count || v->as.ref.prototype_guid;
+    bool bare = nmf_text_is(kind, "graph") || nmf_text_is(kind, "link");
+    if (asserted != bare)
+        return true;
+    nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                        bare ? "A saved %s reference cannot assert a type"
+                             : "A saved %s reference requires an asserted type", kind.data);
+    return false;
+}
+
+static bool placement(nmf_ast_items_t items, const char *body, bool overlay, nmf_diagnostics_t *d)
 {
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
@@ -44,29 +76,69 @@ static bool edit_placement(nmf_ast_items_t items, const char *body, nmf_diagnost
         case NMF_ITEM_DELETE: edit = "delete"; break;
         case NMF_ITEM_DELETE_REGION: edit = "delete region"; break;
         case NMF_ITEM_REPLACE: edit = "replace"; break;
+        case NMF_ITEM_CONNECT:
+            if (overlay && !body && v->as.connect.delays) {
+                nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                     "Declare a named pulse link inside a new graph in an overlay");
+                return false;
+            }
+            break;
+        case NMF_ITEM_EXPOSE:
+            if (overlay && !body) {
+                nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                     "Expose a child parameter inside a new graph in an overlay");
+                return false;
+            }
+            break;
+        case NMF_ITEM_PULSE:
+            if (overlay && !body) {
+                nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                     "Declare an internal pulse inside a new graph in an overlay");
+                return false;
+            }
+            break;
+        case NMF_ITEM_WIRE:
+            if (overlay && !body) {
+                nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                     "Declare a wire inside a new graph in an overlay");
+                return false;
+            }
+            break;
         case NMF_ITEM_GENERATE:
-            if (!edit_placement(v->as.generate.items, body, d))
+            if (!placement(v->as.generate.items, body, overlay, d))
                 return false;
             break;
         case NMF_ITEM_GRAPH:
-            if (!edit_placement(v->as.graph.items, "a graph body", d))
+            if (!placement(v->as.graph.items, "a graph body", overlay, d))
                 return false;
             break;
         case NMF_ITEM_FSM:
-            if (!edit_placement(v->as.fsm.items, "an fsm body", d))
+            if (!placement(v->as.fsm.items, "an fsm body", overlay, d))
                 return false;
             break;
         case NMF_ITEM_STATE:
-            if (!edit_placement(v->as.graph.items, "a state body", d))
+            if (!placement(v->as.graph.items, "a state body", overlay, d))
                 return false;
             break;
         case NMF_ITEM_DECLARATION:
-            if (v->as.definition->kind == NMF_ROOT_BLOCK &&
-                !edit_placement(v->as.definition->as.block.items, "a block body", d))
+            if (v->as.definition->kind == NMF_ROOT_BLOCK && !v->as.definition->as.block.external &&
+                !placement(v->as.definition->as.block.items, "a block body", overlay, d))
                 return false;
             break;
         default:
             break;
+        }
+        if (overlay && !body && !edit_item(v->kind)) {
+            nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                "This declaration is not allowed at the overlay edit level");
+            return false;
+        }
+        if (overlay && !body && v->kind == NMF_ITEM_REF && !reference_type(v, d))
+            return false;
+        if (v->kind == NMF_ITEM_PORT && !v->as.port.name.text.size) {
+            nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
+                                "A graph slot name cannot be empty");
+            return false;
         }
         if (edit && body) {
             nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
@@ -78,6 +150,60 @@ static bool edit_placement(nmf_ast_items_t items, const char *body, nmf_diagnost
     return true;
 }
 
+/* Anchored records go straight from source reading to the adapter, even
+ * when no script needs elaboration. Fold only expression fields. Untouched
+ * saved words (including uint32, GUIDs and byte strings) stay exact. */
+typedef struct {
+    nmf_static_t st;
+    nmf_static_scope_t constants;
+    nmf_ast_t *tree;
+} saved_fields_t;
+
+static void saved_field(saved_fields_t *s, nmf_ast_value_t **field)
+{
+    nmf_ast_value_t *v = *field;
+    if (!v || s->st.failed)
+        return;
+    if (v->kind == NMF_VALUE_ARRAY) {
+        for (size_t i = 0; i < v->as.array.count; ++i)
+            saved_field(s, &v->as.array.items[i]);
+    } else if (v->kind == NMF_VALUE_RECORD) {
+        for (size_t i = 0; i < v->as.record.count; ++i)
+            saved_field(s, &v->as.record.fields[i].value);
+    } else if (v->kind == NMF_VALUE_EXPRESSION) {
+        if (s->tree) {
+            for (size_t i = 0; i < s->tree->root_count; ++i) {
+                const nmf_ast_root_t *r = s->tree->roots[i];
+                if (r->kind == NMF_ROOT_CONST &&
+                    !nmf_static_define(&s->st, &s->constants, r->name, r->as.constant.type,
+                                       r->as.constant.value))
+                    return;
+            }
+            s->tree = NULL;
+        }
+        const nmf_ast_expr_t *x = nmf_static_eval(&s->st, &s->constants, v->as.expression, 0);
+        if (x && x->kind == NMF_EXPR_VALUE)
+            *field = x->as.value;
+        else if (x)
+            nmf_static_fail(&s->st, v->span, "A saved field must evaluate to a literal");
+    }
+}
+
+static void saved_records(saved_fields_t *s, nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count && !s->st.failed; ++i) {
+        nmf_ast_item_t *item = records[i].item;
+        if (item && item->kind == NMF_ITEM_GRAPH) {
+            if (records[i].region_lift) {
+                if (!placement(item->as.graph.items, "a graph body", false, s->st.diagnostics))
+                    s->st.failed = true;
+            } else
+                saved_records(s, item->as.graph.records, item->as.graph.record_count);
+        }
+        saved_field(s, &records[i].data);
+    }
+}
+
 nmf_status_t nmf_source_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnostic_t *report)
 {
     nmf_status_t status = nmf_syntax_read(source, out, report);
@@ -85,13 +211,24 @@ nmf_status_t nmf_source_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnosti
         return status;
     nmf_ast_t *ast = *out;
     nmf_diagnostics_t diagnostics = {.quiet = !report};
+    saved_fields_t fields = {.tree = ast, .st = {.arena = &ast->arena, .source = &ast->source,
+                                                 .diagnostics = &diagnostics}};
     for (size_t i = 0; i < ast->root_count; i++) {
-        const nmf_ast_root_t *root = ast->roots[i];
+        nmf_ast_root_t *root = ast->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT)
+            saved_records(&fields, root->as.script.records, root->as.script.record_count);
+        else if (root->kind == NMF_ROOT_EXACT_DOCUMENT)
+            saved_records(&fields, root->as.document.records, root->as.document.record_count);
+        else if (root->kind == NMF_ROOT_EXACT_OBJECT)
+            saved_field(&fields, &root->as.object.fields);
         const char *body = root->kind == NMF_ROOT_SCRIPT ? "a script body"
                            : root->kind == NMF_ROOT_BLOCK ? "a block body"
                                                          : NULL;
         nmf_ast_items_t items;
-        if (nmf_ast_root_children(root, &items) && !edit_placement(items, body, &diagnostics)) {
+        if (root->kind == NMF_ROOT_BLOCK && root->as.block.external)
+            continue; /* Native labels may be empty and selected by ordinal. */
+        if (fields.st.failed || (nmf_ast_root_children(root, &items) &&
+            !placement(items, body, root->kind == NMF_ROOT_OVERLAY, &diagnostics))) {
             status = nmf_diagnostics_report(&diagnostics, &source, report);
             nmf_ast_destroy(ast);
             *out = NULL;

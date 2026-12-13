@@ -830,8 +830,7 @@ bool nmf_block_is_pure_behavior(const nmf_block_t *block)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            if (!v->as.port.pulse &&
-                (v->as.port.lane == NMF_PORT_OUT || v->as.port.lane == NMF_PORT_TARGET))
+            if (!v->as.port.pulse && v->as.port.lane == NMF_PORT_TARGET)
                 return false;
             break;
         case NMF_ITEM_REG:

@@ -24,7 +24,7 @@ typedef struct name {
     name_kind_t kind;
     nmf_text_t text;
     size_t to; /* A declaration's number; NAME_ALIAS: the source it imports. */
-    const nmf_ast_item_t *item; /* NAME_EXTERN */
+    const nmf_ast_item_t *item; /* NAME_EXTERN or NAME_DECLARATION */
 } name_t;
 
 /* What something is numbered: a list of items by its scope, a block
@@ -183,15 +183,21 @@ const nmf_ast_item_t *nmf_scopes_find_extern(const nmf_scopes_t *s, size_t scope
     return n ? n->item : NULL;
 }
 
-bool nmf_scopes_declares(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+const nmf_ast_item_t *nmf_scopes_declaration(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
 {
     for (; scope != NMF_NO_SCOPE; scope = s->items[scope].parent) {
-        if (find(s, scope, NAME_DECLARATION, name))
-            return true;
+        const name_t *decl = find(s, scope, NAME_DECLARATION, name);
+        if (decl)
+            return decl->item;
         if (s->items[scope].graph)
             break;
     }
-    return false;
+    return NULL;
+}
+
+bool nmf_scopes_declares(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
+{
+    return nmf_scopes_declaration(s, scope, name) != NULL;
 }
 
 bool nmf_scopes_contains(const nmf_scopes_t *s, size_t outer, size_t scope)
@@ -404,8 +410,11 @@ static void walk(building_t *b, nmf_ast_items_t items, size_t scope)
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
         if (v->kind == NMF_ITEM_CONST)
             value(b, scope, *name);
-        else if (name)
-            add(b, scope, NAME_DECLARATION, name->text);
+        else if (name) {
+            name_t *decl = add(b, scope, NAME_DECLARATION, name->text);
+            if (decl)
+                decl->item = v;
+        }
         nmf_ast_items_t children;
         if (v->kind == NMF_ITEM_NODE || !nmf_ast_item_children(v, &children))
             continue; /* A node's body lists its slots, which are not declarations. */

@@ -47,4 +47,21 @@ static inline const char *nmf_selector_name(const nmf_ast_argument_t *arg)
     nmf_text_t name = e->as.value->as.text;
     return name.size && !memchr(name.data, '\0', name.size) ? name.data : NULL;
 }
+
+typedef struct nmf_path_segment {
+    const nmf_ast_value_t *name;
+    bool indexed;
+    uint64_t occurrence;
+} nmf_path_segment_t;
+
+typedef struct nmf_path_selector {
+    uint32_t file_id;
+    nmf_path_segment_t segments[NMF_GRAPH_DEPTH_MAX];
+    size_t count;
+} nmf_path_selector_t;
+
+/* Accept a file ID, a single segment or a list. Values must already have
+ * been resolved by the source elaborator when they contain static names. */
+bool nmf_selector_path(const nmf_ast_argument_t *, nmf_path_selector_t *);
+const char *nmf_selector_segment_name(nmf_arena_t *, const nmf_path_segment_t *);
 #endif

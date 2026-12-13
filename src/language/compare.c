@@ -56,6 +56,7 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
     case NMF_VALUE_TIME:
         /* The same number, so that a value survives being written and read. */
         return !memcmp(&a->as.real, &b->as.real, sizeof(a->as.real));
+    case NMF_VALUE_REF:
     case NMF_VALUE_STRING:
     case NMF_VALUE_BYTES:
     case NMF_VALUE_GUID:
@@ -80,6 +81,8 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
                 return false;
         }
         return true;
+    case NMF_VALUE_EXPRESSION:
+        return nmf_ast_expr_equal(a->as.expression, b->as.expression);
     case NMF_VALUE_TYPE:
         return same_text(a->as.type.qualifier.text, b->as.type.qualifier.text) &&
                same_text(a->as.type.name.text, b->as.type.name.text);
@@ -116,7 +119,8 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
                 return false;
         return true;
     case NMF_EXPR_PATH:
-        if (!same_text(a->as.path.name.text, b->as.path.name.text) ||
+        if (!nmf_ast_expr_equal(a->as.path.base, b->as.path.base) ||
+            !same_text(a->as.path.name.text, b->as.path.name.text) ||
             a->as.path.count != b->as.path.count)
             return false;
         for (size_t i = 0; i < a->as.path.count; i++) {

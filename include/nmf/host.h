@@ -22,7 +22,7 @@ extern "C" {
 typedef uint64_t nmf_object_t;
 
 /* Classes of the Virtools SDK that NeMoFlow names, by their class identifier. */
-enum { NMF_CLASS_BEHAVIORAL_OBJECT = 19, NMF_CLASS_WAVE_SOUND = 25 };
+enum { NMF_CLASS_BEHAVIORAL_OBJECT = 19, NMF_CLASS_WAVE_SOUND = 25, NMF_CLASS_DATA_ARRAY = 52 };
 
 typedef enum nmf_parameter_kind {
     NMF_PARAMETER_IN,
@@ -188,6 +188,10 @@ typedef struct nmf_objects {
     size_t (*named)(void *user, const char *name, int class_id, uint32_t *saved);
     /* The object a document saved under this number; zero for none. */
     nmf_object_t (*saved)(void *user, uint32_t file_id);
+    /* Resolve an exact, unique int column on the saved DataArray. On success
+     * report its zero-based ordinal. An absent callback offers no typed array
+     * bindings. */
+    bool (*array_int_column)(void *user, uint32_t file_id, const char *name, int32_t *ordinal);
 } nmf_objects_t;
 
 /* ---- The builder --------------------------------------------------------- */
@@ -226,11 +230,20 @@ typedef struct nmf_builder {
      * of the types of `function`. An input the function does not take is
      * of the None type, and nothing is linked to it. The original names the
      * operation after its declaration and the parameters "Pin 0", "Pin 1"
-     * and "Pout 0". Last, so that a host built before it is told apart by
-     * `size`. */
+     * and "Pout 0". */
     int (*operation)(void *user, nmf_object_t graph, nmf_guid_t operation,
                      const nmf_operation_function_t *function, nmf_object_t *out,
                      nmf_object_t parameters[3]);
+    /* Optional. A pulse link with explicit saved current and initial delays. */
+    int (*link_delayed)(void *user, nmf_object_t graph, nmf_object_t from, nmf_object_t to,
+                        int16_t current_delay, int16_t initial_delay, nmf_object_t *out);
+    /* Optional. Append an existing pin or pout to this graph's interface
+     * without transferring ownership or renaming the object. */
+    int (*expose_parameter)(void *user, nmf_object_t graph, nmf_object_t parameter);
+    /* Optional for a CK2-compatible scheduler. Read its current maximum
+     * iteration setting without changing the host. Return zero on success.
+     * The compiler uses the value to check supported paths before emission. */
+    int (*iteration_budget)(void *user, int32_t *out);
 } nmf_builder_t;
 
 /* ---- A host as a whole --------------------------------------------------- */

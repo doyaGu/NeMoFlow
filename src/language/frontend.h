@@ -58,9 +58,11 @@ typedef struct nmf_block nmf_block_t;
 typedef struct nmf_extern_type nmf_extern_type_t;
 struct nmf_extern_operation;
 typedef struct nmf_frontend_catalog {
+    const struct nmf_catalog *native_catalog;
     void *user;
     const void *(*find)(void *, const char *);
-    /* Lookup only, for inspecting slots ahead of agreement with a declaration. */
+    /* Lookup without comparing slots. A NULL name requires an exact GUID
+     * match and cannot use a name-only catalog. */
     const void *(*find_declared)(void *, nmf_guid_t, const char *name);
     const void *(*declared)(void *, const nmf_block_t *, nmf_ast_items_t bound, const char **why);
     nmf_status_t (*slots)(void *, const void *, nmf_arena_t *, nmf_ast_items_t *, nmf_diagnostic_t *);

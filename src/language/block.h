@@ -50,7 +50,7 @@ const nmf_block_t *nmf_blocks_resolve(const nmf_blocks_t *, size_t scope, nmf_as
 /* The block a declaration declares. */
 const nmf_block_t *nmf_blocks_find(const nmf_blocks_t *, const nmf_ast_root_t *root);
 /* Whether a block is a defined identity block whose body is a pure behavior
- * (no child nodes, graphs, connections, operations, or data outputs/targets),
+ * (no child nodes, graphs, connections, operations, or targets),
  * eligible for registered realization via nmf::runtime (§3.10.6). */
 bool nmf_block_is_pure_behavior(const nmf_block_t *block);
 

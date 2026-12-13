@@ -1,0 +1,2425 @@
+/* Native v8 scripts. The script is the only description of containment,
+ * prototypes and control flow. Bindings hold the persistent identities and
+ * editor/parameter state which have no counterpart in executable syntax. */
+#include "objects.h"
+#include "readable.h"
+#include "literal.h"
+#include "../model/parameter_types.h"
+#include "nmf/host.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef nmf_ast_value_t val;
+typedef nmf_ast_root_t root;
+typedef nmf_ast_item_t item;
+#define get nmf_ast_record_field
+#define at(v, i) ((v)->as.array.items[i])
+#define is(v, k) ((v) && (v)->kind == NMF_VALUE_##k)
+#define each(i, v) for (size_t i = 0; i < length(v); ++i)
+static size_t length(const val *v)
+{
+    return is(v, ARRAY) ? v->as.array.count : 0;
+}
+static nmf_text_t word(const char *s)
+{
+    return (nmf_text_t){.data = s, .size = strlen(s)};
+}
+static val *make(nmf_arena_t *a, nmf_value_kind_t kind, size_t capacity)
+{
+    val *v = nmf_arena_alloc(a, sizeof(*v));
+    if (!v)
+        return NULL;
+    v->kind = kind;
+    if (capacity && kind == NMF_VALUE_ARRAY) {
+        v->as.array.items = nmf_arena_alloc(a, capacity * sizeof(val *));
+        if (!v->as.array.items)
+            return NULL;
+    }
+    if (capacity && kind == NMF_VALUE_RECORD) {
+        v->as.record.fields = nmf_arena_alloc(a, capacity * sizeof(nmf_ast_field_t));
+        if (!v->as.record.fields)
+            return NULL;
+    }
+    return v;
+}
+static val *ref(nmf_arena_t *a, nmf_text_t symbol)
+{
+    val *v = make(a, NMF_VALUE_REF, 0);
+    if (v)
+        v->as.text = symbol;
+    return v;
+}
+static val *number(nmf_arena_t *a, size_t n)
+{
+    val *v = make(a, NMF_VALUE_UNSIGNED, 0);
+    if (v)
+        v->as.unsigned_integer = n;
+    return v;
+}
+static void put(val *v, const char *key, const val *x)
+{
+    if (v && x)
+        v->as.record.fields[v->as.record.count++] = (nmf_ast_field_t){word(key), (val *)x};
+}
+static void push(val *v, val *x)
+{
+    if (v && x)
+        at(v, v->as.array.count++) = x;
+}
+static val *copy_except(nmf_arena_t *a, const val *v, const char *const *omit, size_t extra)
+{
+    if (!is(v, RECORD))
+        return NULL;
+    val *r = make(a, NMF_VALUE_RECORD, v->as.record.count + extra);
+    if (!r)
+        return NULL;
+    for (size_t i = 0; i < v->as.record.count; i++) {
+        nmf_ast_field_t f = v->as.record.fields[i];
+        size_t j = 0;
+        while (omit[j] && !nmf_text_is(f.key, omit[j]))
+            j++;
+        if (!omit[j])
+            r->as.record.fields[r->as.record.count++] = f;
+    }
+    return r;
+}
+static const char *const topology[] = {"prototype", "nodes", "links", "inputs", "outputs", NULL};
+static bool type(const root *r, const char *t)
+{
+    return r->kind == NMF_ROOT_OBJECT && nmf_text_is(r->as.object.type.name.text, t);
+}
+typedef struct {
+    root *object;
+    size_t index;
+    nmf_text_t label;
+    bool used, edited, written;
+    const val *port_owner;
+    const val *lookup_name;
+} symbol;
+static int compare_symbols(const void *a, const void *b)
+{
+    return strcmp(((const symbol *)a)->object->name.text.data, ((const symbol *)b)->object->name.text.data);
+}
+typedef struct {
+    nmf_arena_t *arena;
+    nmf_buffer_t *out;
+    const nmf_catalog_t *catalog;
+    symbol *symbols;
+    size_t count;
+    val *bindings;
+    bool readable;
+    nmf_set_t names;
+} projection;
+static symbol *lookup(projection *p, const val *v)
+{
+    if (!is(v, REF))
+        return NULL;
+    root key = {.name.text = v->as.text};
+    symbol match = {.object = &key};
+    return bsearch(&match, p->symbols, p->count, sizeof(symbol), compare_symbols);
+}
+static nmf_text_t label(nmf_arena_t *a, const root *r, size_t id, const char *prefix)
+{
+    const val *s = get(r->as.object.fields, "name");
+    char buf[96];
+    size_t start = strlen(prefix), n = start;
+    memcpy(buf, prefix, start);
+    if (is(s, STRING) && !nmf_text_is(s->as.text, prefix)) {
+        if (start)
+            buf[n++] = '_';
+        for (size_t i = 0; i < s->as.text.size && n < 60; i++) {
+            char ch = s->as.text.data[i];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+                if (!n && ch <= '9')
+                    buf[n++] = '_';
+                buf[n++] = ch;
+            } else if (n && buf[n - 1] != '_')
+                buf[n++] = '_';
+        }
+    }
+    if (n > start && buf[n - 1] == '_')
+        n--;
+    snprintf(buf + n, sizeof(buf) - n, "%s_%zu", n ? "" : "Native", id);
+    return nmf_arena_text(a, buf, strlen(buf));
+}
+static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *prefix)
+{
+    const val *s = get(r->as.object.fields, "name");
+    nmf_text_t text = is(s, STRING) ? s->as.text : (nmf_text_t){0};
+    if (!*prefix)
+        return nmf_readable_name(names, text.size ? text : word("native"), "", "");
+    bool output = !strcmp(prefix, "Out");
+    if (!text.size || nmf_text_is(text, prefix) || nmf_text_is(text, output ? "Out 0" : "In 0"))
+        return nmf_readable_name(names, word(output ? "output" : "input"), "", "");
+    if (text.size > strlen(prefix) && !memcmp(text.data, prefix, strlen(prefix)) &&
+        (text.data[strlen(prefix)] == ' ' || text.data[strlen(prefix)] == '_')) {
+        text.data += strlen(prefix) + 1;
+        text.size -= strlen(prefix) + 1;
+    }
+    bool number = text.size && text.data[0] >= '0' && text.data[0] <= '9';
+    return nmf_readable_name(names, text, number ? (output ? "output" : "input") : "", "");
+}
+static val *identity(projection *p, symbol *s, const char *cls)
+{
+    if (!s || s->used || !type(s->object, cls))
+        return NULL;
+    s->used = true;
+    val *r = make(p->arena, NMF_VALUE_RECORD, 11);
+    const val *v = s->object->as.object.fields;
+    put(r, "symbol", ref(p->arena, s->object->name.text));
+    put(r, "index", number(p->arena, s->index));
+    put(r, "id", get(v, "id"));
+    put(r, "name", get(v, "name"));
+    return r;
+}
+static const val *behavior(symbol *s)
+{
+    return get(s->object->as.object.fields, "behavior");
+}
+static const char *lane(bool output)
+{
+    return output ? "outputs" : "inputs";
+}
+static const char *port(bool output)
+{
+    return output ? "Out" : "In";
+}
+static bool pulse_endpoint(projection *p, const val *b, const val *target, bool dest, nmf_text_t *action)
+{
+    if (!is(target, REF))
+        return false;
+    const val *ports = get(b, lane(dest)), *children = get(b, "nodes");
+    each(i, ports) if (nmf_text_equal(at(ports, i)->as.text, target->as.text))
+    {
+        symbol *io = lookup(p, target);
+        if (!io || !io->label.data)
+            return false;
+        if (action)
+            *action = nmf_readable_name(&p->names, io->label, dest ? "delay" : "when", "");
+        else
+            nmf_printf(p->out, "%s", io->label.data);
+        return true;
+    }
+    each(i, children)
+    {
+        symbol *child = lookup(p, at(children, i));
+        if (!child)
+            return false;
+        ports = get(behavior(child), lane(!dest));
+        each(j, ports) if (nmf_text_equal(at(ports, j)->as.text, target->as.text))
+        {
+            if (p->readable) {
+                symbol *io = lookup(p, target);
+                if (!io || !io->label.data)
+                    return false;
+                if (action) {
+                    bool generic = nmf_text_is(io->label, dest ? "input" : "output");
+                    *action = nmf_readable_name(&p->names, child->label, dest ? "delay" : "after",
+                                                generic ? "" : io->label.data);
+                } else
+                    nmf_printf(p->out, "%s.%s[%s]", child->label.data, dest ? "in" : "out", io->label.data);
+            } else
+                nmf_printf(p->out, "%s.%s[%zu]", child->label.data, dest ? "in" : "out", j);
+            return true;
+        }
+    }
+    return false;
+}
+static bool endpoint(projection *p, const val *b, const val *target, bool dest)
+{
+    return pulse_endpoint(p, b, target, dest, NULL);
+}
+typedef struct {
+    const val *src, *dst;
+    val *identity;
+    int current, initial;
+    bool written, queued;
+    const val *from_graph, *to_graph;
+} route;
+static bool delay(const val *v, int *out)
+{
+    if (is(v, UNSIGNED) && v->as.unsigned_integer <= INT16_MAX)
+        *out = (int)v->as.unsigned_integer;
+    else if (is(v, SIGNED) && v->as.signed_integer >= INT16_MIN && v->as.signed_integer <= INT16_MAX)
+        *out = (int)v->as.signed_integer;
+    else
+        return false;
+    return true;
+}
+static bool native_delay(const val *v, int *out)
+{
+    if (!is(v, UNSIGNED) || v->as.unsigned_integer > UINT16_MAX)
+        return false;
+    int raw = (int)v->as.unsigned_integer;
+    *out = raw > INT16_MAX ? raw - 65536 : raw;
+    return true;
+}
+
+static bool same_ref(const val *x, const val *y)
+{
+    return is(x, REF) && is(y, REF) && nmf_text_equal(x->as.text, y->as.text);
+}
+typedef const val *(*fields_of)(void *, const val *);
+static const val *project_fields(void *ctx, const val *v)
+{
+    symbol *s = lookup(ctx, v);
+    return s ? s->object->as.object.fields : NULL;
+}
+static bool guid_is(const val *v, const char *s)
+{
+    return is(v, GUID) && nmf_text_is(v->as.text, s);
+}
+static const char *const comparisons[] = {NULL, "==", "!=", "<", "<=", ">", ">="};
+static const char *predicate(const val *proto, const val *pins, fields_of resolve, void *ctx)
+{
+    if (!length(pins))
+        return NULL;
+    const val *pin = resolve(ctx, at(pins, 0)), *input = get(pin, "direct");
+    if (!input)
+        input = get(pin, "shared");
+    if (guid_is(proto, "eb506901-984afccc") && length(pins) == 1 &&
+        guid_is(get(input, "type"), "1ad52a8e-5e741920"))
+        return "";
+    if (!guid_is(proto, "17d66d26-726b7dec") || length(pins) != 3 ||
+        !guid_is(get(input, "type"), "79b90856-75d070ff"))
+        return NULL;
+    const val *param = get(resolve(ctx, get(input, "source")), "parameter");
+    const val *code = get(param, "value");
+    if (!guid_is(get(param, "type"), "79b90856-75d070ff") || !is(code, UNSIGNED) ||
+        code->as.unsigned_integer >= sizeof(comparisons) / sizeof(*comparisons))
+        return NULL;
+    return comparisons[code->as.unsigned_integer];
+}
+typedef struct {
+    const char *op, *type, *infix;
+    bool unary;
+} signature;
+
+static bool parameter_type(const val *fields, nmf_guid_t *out)
+{
+    const val *v = get(fields, "parameter");
+    if (!v)
+        v = get(fields, "direct");
+    if (!v)
+        v = get(fields, "shared");
+    return nmf_ast_guid(get(v, "type"), out);
+}
+static bool accepts(const nmf_catalog_t *c, nmf_guid_t a, nmf_guid_t b)
+{
+    if (nmf_guid_equal(a, b))
+        return true;
+    /* Native casts between scalar parameters are broader than the declared
+     * operation overloads. Never infer a cast while checking a lifted wire. */
+    if (nmf_guid_equal(a, NMF_GUID_BOOL) || nmf_guid_equal(b, NMF_GUID_BOOL) ||
+        nmf_guid_equal(a, NMF_GUID_INT) || nmf_guid_equal(b, NMF_GUID_INT) ||
+        nmf_guid_equal(a, NMF_GUID_FLOAT) || nmf_guid_equal(b, NMF_GUID_FLOAT))
+        return false;
+    return c->compatible && c->compatible(c->user, a, b);
+}
+static bool signature_of(const nmf_catalog_t *c, const val *key, const val *left, const val *right,
+                         const val *result, signature *out)
+{
+    nmf_guid_t guid, x, y, z;
+    if (!c || c->size < sizeof(*c) || !c->operation || !c->operation_function || !c->type_name ||
+        !nmf_ast_guid(key, &guid) || !parameter_type(left, &x) || !parameter_type(right, &y) ||
+        !parameter_type(result, &z))
+        return false;
+    size_t count = 0;
+    out->op = c->operation(c->user, guid, &count);
+    out->type = nmf_guid_equal(z, NMF_GUID_INT)      ? "int"
+                : nmf_guid_equal(z, NMF_GUID_BOOL)   ? "bool"
+                : nmf_guid_equal(z, NMF_GUID_FLOAT)  ? "float"
+                : nmf_guid_equal(z, NMF_GUID_STRING) ? "str"
+                                                     : c->type_name(c->user, z);
+    out->infix = guid_is(key, "33cc6b49-3589282b") ? "+" : guid_is(key, "67641171-6499077a") ? "-" : NULL;
+    out->unary = nmf_guid_equal(y, NMF_GUID_NONE);
+    if (!out->op || !*out->op || !out->type || !*out->type)
+        return false;
+    for (size_t i = 0; i < count; i++) {
+        nmf_operation_function_t f;
+        if (!c->operation_function(c->user, guid, i, &f))
+            break;
+        if (accepts(c, x, f.input1) && accepts(c, f.result, z) &&
+            (accepts(c, y, f.input2) || (out->unary && !f.input2.d1 && !f.input2.d2)))
+            return true;
+    }
+    return false;
+}
+/* Op stores its registry key in two signed int locals. Match the full
+ * input/result signature, just as for a lazy ParameterOperation. */
+static bool integer_value(const val *v, int32_t *out)
+{
+    if (is(v, UNSIGNED) && v->as.unsigned_integer <= INT32_MAX)
+        *out = (int32_t)v->as.unsigned_integer;
+    else if (is(v, SIGNED) && v->as.signed_integer >= INT32_MIN && v->as.signed_integer <= INT32_MAX)
+        *out = (int32_t)v->as.signed_integer;
+    else
+        return false;
+    return true;
+}
+static bool local_integer(const val *fields, int32_t *out)
+{
+    const val *param = get(fields, "parameter");
+    return guid_is(get(param, "type"), "5a5716fd-44e276d7") && integer_value(get(param, "value"), out);
+}
+static bool block_operation(const nmf_catalog_t *catalog, const val *proto, const val *body,
+                            fields_of resolve, void *ctx, signature *sig)
+{
+    const val *locals = get(body, "locals"), *pins = get(body, "pins"), *outs = get(body, "pouts");
+    int32_t hi, lo;
+    if (!guid_is(proto, "2d5d6d01-6a353eb0") || length(pins) != 2 || length(outs) != 1 ||
+        length(locals) < 3 || !local_integer(resolve(ctx, at(locals, 1)), &hi) ||
+        !local_integer(resolve(ctx, at(locals, 2)), &lo))
+        return false;
+    char text[18];
+    snprintf(text, sizeof(text), "%08x-%08x", (uint32_t)hi, (uint32_t)lo);
+    val key = {.kind = NMF_VALUE_GUID, .as.text = word(text)};
+    return signature_of(catalog, &key, resolve(ctx, at(pins, 0)), resolve(ctx, at(pins, 1)),
+                        resolve(ctx, at(outs, 0)), sig);
+}
+
+/* Switch On Parameter uses output zero for no match and output i for
+ * pin i. Only constant, distinct integer labels have ordinary case semantics. */
+static bool switch_labels(const val *proto, const val *pins, size_t n, fields_of resolve, void *ctx,
+                          int32_t *labels)
+{
+    if (!guid_is(proto, "4c42aace-1da45635") || length(pins) != n || n < 2)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        const val *f = resolve(ctx, at(pins, i)), *in = get(f, "direct");
+        if (!i && !in)
+            in = get(f, "shared");
+        if (!guid_is(get(in, "type"), "5a5716fd-44e276d7"))
+            return false;
+        if (!i)
+            continue;
+        if (!local_integer(resolve(ctx, get(in, "source")), &labels[i]))
+            return false;
+        for (size_t j = 1; j < i; j++)
+            if (labels[j] == labels[i])
+                return false;
+    }
+    return true;
+}
+
+/* Output zero represents the named result, output one its alternative.
+ * These are native activations, not eager reads of the target or pins. */
+static const char *native_result(const val *proto, const val *body, fields_of resolve, void *ctx)
+{
+    static const struct { const char *guid, *result; size_t minimum; } protocols[] = {
+        {"33b99f51-07d95c45", "found", 2},   /* Get Cell */
+        {"30ed1c6d-4a3b7067", "found", 3},   /* Set Cell */
+        {"33b77f41-07b95c45", "found", 1},   /* Get Row */
+        {"62e87901-2df007dd", "accepted", 1}, /* Set Row */
+        {"1c7e5dc6-3f6423c2", "accepted", 0}, /* Add Row */
+        {"0f8334ea-279a40cd", "removed", 1}, /* Remove Key Row */
+        {"49064205-10e72f7a", "found", 1},   /* Get Key Row */
+        {"78863443-45af59b6", "found", 4},   /* Row Search */
+        {"4e6c6da8-636904fc", "matches", 4}, /* Test Cell */
+        {"1fa57136-14310857", "removed", 1}, /* Remove Row */
+        {"46f71e13-13d26f61", "found", 1},   /* Get Highest */
+        {"71b25ed7-3c365a30", "found", 1},   /* Get Lowest */
+        {"0fac60ad-1bd31ac9", "found", 2},   /* Get Nearest */
+    };
+    size_t inputs = length(get(body, "pins"));
+    if (guid_is(proto, "05441494-38ac7789") && inputs == 2) /* TT Load Database */
+        return "ok";
+    if (guid_is(proto, "5d303e9d-552c0af2") && !inputs) /* TT Save Database */
+        return "ok";
+    if (guid_is(proto, "1436624f-34e1290a") && inputs == 2) /* TT Set Database Properties */
+        return "ok";
+    if (guid_is(proto, "58a1210b-14e5715c") && inputs == 2) /* Is In Group */
+        return "member";
+    if (guid_is(proto, "321e41c4-006e41d5") && inputs == 2) /* Has Attribute Obsolete */
+        return "present";
+    if (!is(get(body, "target"), REF))
+        return NULL;
+    if (guid_is(proto, "25b54079-6ff90545") && inputs == 1) /* Has Attribute */
+        return "present";
+    const val *target = resolve(ctx, get(body, "target"));
+    const val *binding = get(target, "direct");
+    if (!binding)
+        binding = get(target, "shared");
+    if (!guid_is(get(binding, "type"), "024d52f1-678223b2"))
+        return NULL;
+    for (size_t i = 0; i < sizeof(protocols) / sizeof(*protocols); i++)
+        if (guid_is(proto, protocols[i].guid) && inputs >= protocols[i].minimum)
+            return protocols[i].result;
+    return NULL;
+}
+
+static bool selector(const val *proto, const val *body, size_t inputs, fields_of resolve, void *ctx)
+{
+    const val *pins = get(body, "pins"), *outs = get(body, "pouts");
+    nmf_guid_t result, input;
+    if (!guid_is(proto, "63eb2b0c-27e2767e") || !inputs || length(pins) != inputs ||
+        length(outs) != 1 || !parameter_type(resolve(ctx, at(outs, 0)), &result))
+        return false;
+    each(i, pins)
+        if (!parameter_type(resolve(ctx, at(pins, i)), &input) || !nmf_guid_equal(result, input))
+            return false;
+    return true;
+}
+
+typedef struct {
+    symbol *node;
+    const char *op, *result;
+    size_t pin;
+    symbol *target;
+    signature computation;
+    int32_t *labels;
+    size_t parent, arm, group; /* one-based parent and fan-in leader, zero for a root */
+} fold;
+
+static bool immediate(const route *r)
+{
+    return !r->initial && !r->current;
+}
+
+/* A set of distinct, exclusive immediate sources activating exactly the
+ * same native input has a single latch. Keep every edge identity in any(). */
+static void group_inputs(route *edges, size_t count, fold *plan)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (plan[i].group || !immediate(edges + i))
+            continue;
+        size_t n = 0;
+        bool exclusive = true;
+        for (size_t j = 0; j < count && exclusive; j++) {
+            if (!same_ref(edges[j].dst, edges[i].dst))
+                continue;
+            if (j < i || plan[j].parent || !immediate(edges + j)) {
+                exclusive = false;
+                break;
+            }
+            n++;
+            for (size_t k = 0; k < count; k++)
+                if (k != j && immediate(edges + k) && same_ref(edges[k].src, edges[j].src)) {
+                    exclusive = false;
+                    break;
+                }
+        }
+        if (n > 1 && exclusive)
+            for (size_t j = i; j < count; j++)
+                if (same_ref(edges[j].dst, edges[i].dst))
+                    plan[j].group = i + 1;
+    }
+}
+
+static size_t entry_edge(route *edges, size_t count, fold *plan, const val *port)
+{
+    size_t first = count;
+    for (size_t i = 0; i < count; i++) {
+        if (!same_ref(edges[i].dst, port))
+            continue;
+        if (!immediate(edges + i) || (first != count && plan[i].group != first + 1))
+            return count;
+        if (first == count)
+            first = i;
+    }
+    return first;
+}
+static size_t output_index(const val *ports, const val *symbol)
+{
+    each(i, ports) if (same_ref(at(ports, i), symbol)) return i;
+    return SIZE_MAX;
+}
+typedef enum { SINGLE_ACTIONS, SHARED_ACTIONS, NATIVE_RESULTS } action_pass;
+
+static bool plan_actions(projection *p, const val *b, route *edges, size_t count, fold *plan, action_pass pass)
+{
+    const val *nodes = get(b, "nodes");
+    each(k, nodes)
+    {
+        symbol *s = lookup(p, at(nodes, k));
+        const val *body = behavior(s), *in = get(body, "inputs"), *out = get(body, "outputs");
+        if (length(in) != 1)
+            continue;
+        size_t entry = entry_edge(edges, count, plan, at(in, 0));
+        if (entry == count || (pass != NATIVE_RESULTS && (plan[entry].group != 0) != (pass == SHARED_ACTIONS)))
+            continue;
+        const val *proto = get(body, "prototype"), *pins = get(body, "pins");
+        const char *result = native_result(proto, body, project_fields, p);
+        if ((pass == NATIVE_RESULTS) != (result != NULL))
+            continue;
+        if (block_operation(p->catalog, proto, body, project_fields, p, &plan[entry].computation)) {
+            plan[entry].node = s;
+            plan[entry].target = lookup(p, at(get(body, "pouts"), 0));
+            if (!plan[entry].target)
+                return false;
+            continue;
+        }
+        const char *op = predicate(proto, pins, project_fields, p);
+        int32_t *labels = NULL;
+        if ((!op && !result) || length(out) != 2) {
+            if (!guid_is(proto, "4c42aace-1da45635") || length(out) < 2)
+                continue;
+            labels = nmf_arena_alloc(p->arena, length(out) * sizeof(*labels));
+            if (!labels)
+                return false;
+            if (!switch_labels(proto, pins, length(out), project_fields, p, labels))
+                continue;
+            bool constant = true;
+            for (size_t i = 1; i < length(pins); i++) {
+                symbol *local = lookup(p, get(get(project_fields(p, at(pins, i)), "direct"), "source"));
+                if (!local || !type(local->object, "ParameterLocal") || local->written)
+                    constant = false;
+            }
+            if (!constant)
+                continue;
+        }
+        bool valid = true;
+        size_t exits = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (output_index(out, edges[i].src) == SIZE_MAX)
+                continue;
+            if (!immediate(edges + i) || plan[i].group || plan[i].parent) {
+                valid = false;
+                break;
+            }
+            exits++;
+        }
+        /* Leave feedback explicit: a cycle of nested branches has no
+         * outer event from which to print the component. */
+        for (size_t i = entry; valid; i = plan[i].parent - 1) {
+            if (output_index(out, edges[i].src) != SIZE_MAX)
+                valid = false;
+            if (!plan[i].parent)
+                break;
+        }
+        if (!valid || !exits)
+            continue;
+        plan[entry].node = s;
+        plan[entry].labels = labels;
+        plan[entry].op = op;
+        plan[entry].result = result;
+        for (size_t i = 0; i < count; i++) {
+            size_t arm = output_index(out, edges[i].src);
+            if (arm != SIZE_MAX) {
+                plan[i].parent = entry + 1;
+                plan[i].arm = arm;
+            }
+        }
+    }
+    /* Split very deep trees at a native port rather than exceeding the
+     * source nesting limit or recursing indefinitely. */
+    for (size_t i = 0; i < count; i++) {
+        size_t depth = 0;
+        for (size_t j = i; plan[j].parent; j = plan[j].parent - 1) {
+            if (++depth <= 16)
+                continue;
+            size_t parent = plan[j].parent;
+            plan[parent - 1].node = NULL;
+            for (size_t k = 0; k < count; k++)
+                if (plan[k].parent == parent)
+                    plan[k].parent = 0;
+            break;
+        }
+    }
+    return true;
+}
+
+/* A single scalar Identity copies its pin to its output and a single
+ * receiving local. Move that destination into the assignment, so changing
+ * the left hand side changes the graph. Retain the node's completion pulse. */
+static bool scalar_type(const val *v)
+{
+    return guid_is(v, "1ad52a8e-5e741920") || guid_is(v, "5a5716fd-44e276d7");
+}
+static void assignments(projection *p, const val *b, route *edges, size_t count, fold *plan)
+{
+    const val *nodes = get(b, "nodes");
+    each(k, nodes)
+    {
+        symbol *s = lookup(p, at(nodes, k));
+        const val *body = behavior(s), *ins = get(body, "inputs"), *pins = get(body, "pins"),
+                  *pouts = get(body, "pouts");
+        if (selector(get(body, "prototype"), body, length(ins), project_fields, p)) {
+            symbol *output = lookup(p, at(pouts, 0));
+            if (!output || !type(output->object, "ParameterOut"))
+                continue;
+            /* Each activation retains its original input latch, even if
+             * multiple routes share it or another route has a delay. */
+            for (size_t edge = 0; edge < count; edge++) {
+                size_t i = output_index(ins, edges[edge].dst);
+                if (!immediate(edges + edge) || i == SIZE_MAX)
+                    continue;
+                plan[edge].node = s;
+                plan[edge].target = output;
+                plan[edge].pin = i;
+            }
+            continue;
+        }
+        if (!guid_is(get(body, "prototype"), "15151652-aeefffd5") || length(ins) != 1 || length(pins) != 1 ||
+            length(pouts) != 1)
+            continue;
+        size_t index = entry_edge(edges, count, plan, at(ins, 0));
+        if (index == count)
+            continue;
+        symbol *output = lookup(p, at(pouts, 0));
+        if (!output || !type(output->object, "ParameterOut") || output->edited)
+            continue;
+        const val *f = output->object->as.object.fields, *dest = get(f, "destinations");
+        const val *t = get(get(f, "parameter"), "type");
+        if (!scalar_type(t) || length(dest) != 1 ||
+            !nmf_ast_value_equal(t, get(get(project_fields(p, at(pins, 0)), "direct"), "type")))
+            continue;
+        symbol *local = lookup(p, at(dest, 0));
+        if (!local || !type(local->object, "ParameterLocal") ||
+            !nmf_ast_value_equal(t, get(get(local->object->as.object.fields, "parameter"), "type")))
+            continue;
+        val *trimmed = copy_except(p->arena, f, (const char *[]){"destinations", NULL}, 0);
+        if (!trimmed)
+            return;
+        output->object->as.object.fields = trimmed;
+        output->edited = true;
+        plan[index].node = s;
+        plan[index].target = local;
+    }
+}
+
+/* A pin name belongs to one native node. Look up the ParameterIn's
+ * saved name, independent of the symbol chosen for the object declaration.
+ * Projection and restoration must agree even for shared or repeated pins. */
+typedef enum { PIN_UNIQUE, PIN_MISSING, PIN_AMBIGUOUS, PIN_WRONG_POSITION } pin_match;
+
+static pin_match match_pin(const val *pins, fields_of resolve, void *ctx, nmf_text_t name, size_t expected,
+                           size_t *position)
+{
+    if (!name.size || memchr(name.data, 0, name.size))
+        return PIN_MISSING;
+    size_t found = SIZE_MAX;
+    each(i, pins)
+    {
+        const val *other = get(resolve(ctx, at(pins, i)), "name");
+        if (!is(other, STRING) || !nmf_text_equal(other->as.text, name))
+            continue;
+        if (found != SIZE_MAX)
+            return PIN_AMBIGUOUS;
+        found = i;
+    }
+    if (found == SIZE_MAX)
+        return PIN_MISSING;
+    if (position)
+        *position = found;
+    return position || found == expected ? PIN_UNIQUE : PIN_WRONG_POSITION;
+}
+
+static void write_pin(projection *p, symbol *node, size_t index)
+{
+    const val *pins = get(behavior(node), "pins");
+    const val *name = p->readable && index < length(pins)
+                          ? get(project_fields(p, at(pins, index)), "name") : NULL;
+    nmf_printf(p->out, "%s.pin[", node->label.data);
+    if (is(name, STRING) && match_pin(pins, project_fields, p, name->as.text, index, NULL) == PIN_UNIQUE)
+        nmf_literal_write_string(p->out, name->as.text);
+    else
+        nmf_printf(p->out, "%zu", index);
+    nmf_append(p->out, "]", 1);
+}
+
+/* Consume identities in source order. An edge can simultaneously be the
+ * exit of one decision and the activation of the next. */
+static bool write_action(projection *p, const val *b, route *edges, size_t count, fold *plan, size_t i,
+                         int depth, val *routes)
+{
+    fold *f = plan + i;
+    if (edges[i].written)
+        return false;
+    for (size_t j = i; j < count; j++) {
+        if (j != i && (!f->group || plan[j].group != i + 1))
+            continue;
+        push(routes, edges[j].identity);
+        edges[j].written = true;
+        if (!f->group)
+            break;
+    }
+    if (!f->node) {
+        nmf_printf(p->out, "%*semit ", depth, "");
+        if (!endpoint(p, b, edges[i].dst, true))
+            return false;
+        nmf_printf(p->out, ";\n");
+        return true;
+    }
+    if (f->target) {
+        signature sig = f->computation;
+        nmf_printf(p->out, "%*s%s = ", depth, "", f->target->object->name.text.data);
+        if (sig.op && !sig.infix) {
+            nmf_printf(p->out, "virtools.");
+            nmf_literal_write_name(p->out, word(sig.op));
+            nmf_append(p->out, "(", 1);
+        }
+        write_pin(p, f->node, f->pin);
+        if (sig.infix) {
+            nmf_printf(p->out, " %s ", sig.infix);
+            write_pin(p, f->node, 1);
+        } else if (sig.op) {
+            if (!sig.unary) {
+                nmf_append(p->out, ", ", 2);
+                write_pin(p, f->node, 1);
+            }
+            nmf_append(p->out, ")", 1);
+        }
+        nmf_printf(p->out, ";\n");
+        return true;
+    }
+    nmf_printf(p->out, "%*s%s ", depth, "", f->labels ? "case" : "if");
+    if (f->result)
+        nmf_printf(p->out, "%s.%s()", f->node->label.data, f->result);
+    else if (!f->labels && *f->op) {
+        write_pin(p, f->node, 1);
+        nmf_printf(p->out, " %s ", f->op);
+        write_pin(p, f->node, 2);
+    } else
+        write_pin(p, f->node, 0);
+    nmf_printf(p->out, " {\n");
+    size_t n = length(get(behavior(f->node), "outputs"));
+    for (size_t k = 0; k < n; k++) {
+        size_t arm = f->labels ? (k + 1) % n : k;
+        if (f->labels) {
+            if (arm)
+                nmf_printf(p->out, "%*s%d: {\n", depth + 4, "", f->labels[arm]);
+            else
+                nmf_printf(p->out, "%*sdefault: {\n", depth + 4, "");
+        } else if (arm) {
+            size_t j = 0;
+            while (j < count && !(plan[j].parent == i + 1 && plan[j].arm == arm))
+                j++;
+            if (j == count)
+                break;
+            nmf_printf(p->out, "%*s} else {\n", depth, "");
+        }
+        for (size_t j = 0; j < count; j++)
+            if (plan[j].parent == i + 1 && plan[j].arm == arm &&
+                !write_action(p, b, edges, count, plan, j, depth + (f->labels ? 8 : 4), routes))
+                return false;
+        if (f->labels)
+            nmf_printf(p->out, "%*s}\n", depth + 4, "");
+    }
+    nmf_printf(p->out, "%*s}\n", depth, "");
+    return true;
+}
+static const char *prototype_name(projection *p, const val *v)
+{
+    const nmf_catalog_t *c = p->catalog;
+    nmf_guid_t guid;
+    if (!c || !c->lookup || !c->find || !c->describe || !nmf_ast_guid(v, &guid))
+        return NULL;
+    nmf_entry_t entry = c->lookup(c->user, guid);
+    nmf_prototype_info_t info = {0};
+    if (!entry || c->describe(c->user, entry, &info) || !info.name || !*info.name ||
+        c->find(c->user, info.name) != entry)
+        return NULL;
+    return info.name;
+}
+
+/* Only used on generated port lists, headers and single emits.
+ * All literals here have already been escaped. Leave long forms intact. */
+static bool single_line(nmf_buffer_t *out, size_t start, bool join_previous)
+{
+    char line[100];
+    size_t n = 0;
+    if (out->failed || out->size <= start || out->data[out->size - 1] != '\n')
+        return false;
+    for (size_t i = start; i < out->size - 1; i++) {
+        if (n == sizeof(line))
+            return false;
+        char c = out->data[i];
+        if (c == '\n') {
+            while (i + 1 < out->size && out->data[i + 1] == ' ')
+                i++;
+            if ((n && line[n - 1] == '(') || out->data[i + 1] == ')')
+                continue;
+            c = ' ';
+        }
+        line[n++] = c;
+    }
+    /* Adjacent relays read as a chain. Drop the intervening blank line. */
+    out->size = join_previous && start ? start - 1 : start;
+    nmf_append(out, line, n);
+    nmf_append(out, "\n", 1);
+    return true;
+}
+
+/* Present the graph from its entry pulses outwards. Use edge indices as
+ * a queue, leaving the folding plan and the order of simultaneous emits
+ * untouched. Unreachable components keep their relative file order. */
+static size_t *reading_order(projection *p, const val *b, route *edges, size_t count)
+{
+    size_t *order = nmf_arena_alloc(p->arena, count * sizeof(*order));
+    if (!order)
+        return NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < count; i++) {
+        symbol *src = lookup(p, edges[i].src), *dst = lookup(p, edges[i].dst);
+        if (!src || !dst || !src->port_owner || !dst->port_owner)
+            return NULL;
+        edges[i].from_graph = src->port_owner;
+        edges[i].to_graph = dst->port_owner;
+        if (src->port_owner == b) {
+            order[n++] = i;
+            edges[i].queued = true;
+        }
+    }
+    for (size_t head = 0; head < n; head++) {
+        const val *next = edges[order[head]].to_graph;
+        for (size_t i = 0; i < count; i++)
+            if (!edges[i].queued && edges[i].from_graph == next) {
+                order[n++] = i;
+                edges[i].queued = true;
+            }
+    }
+    for (size_t i = 0; i < count; i++)
+        if (!edges[i].queued)
+            order[n++] = i;
+    return order;
+}
+
+/* Group immediate fan-out by event. The binding follows emission order.
+ * The graph's link order is independent of object-table position. */
+static bool handlers(projection *p, const val *b, val *binding, int depth)
+{
+    const val *links = get(b, "links");
+    if (!length(links))
+        return true;
+    route *edges = nmf_arena_alloc(p->arena, length(links) * sizeof(route));
+    val *routes = make(p->arena, NMF_VALUE_ARRAY, length(links));
+    if (!edges || !routes)
+        return false;
+    put(binding, "routes", routes);
+    each(i, links)
+    {
+        symbol *s = lookup(p, at(links, i));
+        route *e = edges + i;
+        e->identity = identity(p, s, "BehaviorLink");
+        if (!e->identity)
+            return false;
+        const val *c = get(s->object->as.object.fields, "connection");
+        e->src = get(c, "from");
+        e->dst = get(c, "to");
+        if (!is(e->src, REF) || !is(e->dst, REF) || !native_delay(get(c, "current_delay"), &e->current) ||
+            !native_delay(get(c, "initial_delay"), &e->initial))
+            return false;
+    }
+    fold *plan = nmf_arena_alloc(p->arena, length(links) * sizeof(*plan));
+    if (!plan)
+        return false;
+    /* A branch with several destinations may feed a shared input. Keep
+     * the decision in its parent body before grouping remaining fan-in. */
+    if (!plan_actions(p, b, edges, length(links), plan, SINGLE_ACTIONS))
+        return false;
+    group_inputs(edges, length(links), plan);
+    if (!plan_actions(p, b, edges, length(links), plan, SHARED_ACTIONS))
+        return false;
+    /* Keep shared case/operation activations intact before nesting native
+     * outcomes. A shared input has only one activation latch. */
+    if (!plan_actions(p, b, edges, length(links), plan, NATIVE_RESULTS))
+        return false;
+    assignments(p, b, edges, length(links), plan);
+    size_t *order = p->readable ? reading_order(p, b, edges, length(links)) : NULL;
+    if (p->readable && !order)
+        return false;
+    bool previous_short = false;
+    each(pos, links)
+    {
+        size_t i = order ? order[pos] : pos;
+        if (plan[i].group)
+            i = plan[i].group - 1;
+        route *e = edges + i;
+        if (e->written || plan[i].parent)
+            continue;
+        nmf_text_t action = {0};
+        if (p->readable) {
+            bool delayed = e->current || e->initial;
+            if (!pulse_endpoint(p, b, delayed ? e->dst : e->src, delayed, &action) || !action.data)
+                return false;
+            nmf_printf(p->out, "\n");
+        }
+        if (e->current || e->initial) {
+            previous_short = false;
+            size_t start = p->out->size;
+            if (p->readable)
+                nmf_printf(p->out, "%*slink %s =\n%*s", depth, "", action.data, depth + 4, "");
+            else
+                nmf_printf(p->out, "%*slink delayed_%zu = ", depth, "", i + 1);
+            if (!endpoint(p, b, e->src, false))
+                return false;
+            nmf_printf(p->out, " -> ");
+            if (!endpoint(p, b, e->dst, true))
+                return false;
+            if (p->readable) {
+                nmf_printf(p->out, " {\n");
+                int indent = single_line(p->out, start, false) ? depth : depth + 4;
+                nmf_printf(p->out, "%*scurrent_delay: %d,\n%*sinitial_delay: %d\n%*s};\n",
+                           indent + 4, "", e->current, indent + 4, "", e->initial, indent, "");
+            } else
+                nmf_printf(p->out, " { current_delay: %d, initial_delay: %d };\n", e->current, e->initial);
+            push(routes, e->identity);
+            continue;
+        }
+        size_t first = length(routes), line = p->out->size;
+        if (p->readable)
+            nmf_printf(p->out, "%*son %s(", depth, "", action.data);
+        else
+            nmf_printf(p->out, "%*son dispatch_%zu(", depth, "", i + 1);
+        if (plan[i].group) {
+            nmf_printf(p->out, "any(");
+            for (size_t j = i; j < length(links); j++)
+                if (plan[j].group == i + 1) {
+                    if (p->readable)
+                        nmf_printf(p->out, "%s\n%*s", j == i ? "" : ",", depth + 4, "");
+                    else if (j != i)
+                        nmf_printf(p->out, ", ");
+                    if (!endpoint(p, b, edges[j].src, false))
+                        return false;
+                }
+            if (p->readable)
+                nmf_printf(p->out, "\n%*s", depth, "");
+            nmf_printf(p->out, ")");
+        } else {
+            size_t start = p->out->size;
+            if (!endpoint(p, b, e->src, false))
+                return false;
+            if (p->readable && p->out->size - line + 3 > 100) {
+                p->out->size = start;
+                nmf_printf(p->out, "\n%*s", depth + 4, "");
+                if (!endpoint(p, b, e->src, false))
+                    return false;
+                nmf_printf(p->out, "\n%*s", depth, "");
+            }
+        }
+        nmf_printf(p->out, ") {\n");
+        if (p->readable && plan[i].group)
+            single_line(p->out, line, false);
+        for (size_t j = i; j < length(links); j++) {
+            route *r = edges + j;
+            if (!immediate(r) || plan[j].parent || r->written || !same_ref(r->src, e->src))
+                continue;
+            if (!write_action(p, b, edges, length(links), plan, j, depth + 4, routes))
+                return false;
+        }
+        if (length(routes) > first + 1)
+            put(at(routes, first), "width", number(p->arena, length(routes) - first));
+        nmf_printf(p->out, "%*s}\n", depth, "");
+        previous_short = p->readable && !plan[i].node && length(routes) == first + 1 &&
+                         single_line(p->out, line, previous_short);
+    }
+    if (length(routes) != length(links))
+        return false;
+    each(i, links)
+    {
+        if (at(routes, i) != edges[i].identity)
+            put(edges[i].identity, "order", number(p->arena, i));
+    }
+    return !p->arena->failed;
+}
+
+/* Wire expressions own their operands and result. The operation object keeps
+ * the registry key, format flags and any unused placeholder input. */
+static bool project_wires(projection *p, const val *b, int depth)
+{
+    const val *ops = get(b, "operations");
+    bool first = true;
+    each(i, ops)
+    {
+        symbol *s = lookup(p, at(ops, i));
+        if (!s || s->edited || !type(s->object, "ParameterOperation"))
+            continue;
+        const val *f = s->object->as.object.fields, *op = get(f, "operation");
+        const val *left = get(op, "left"), *right = get(op, "right"), *result = get(op, "result");
+        signature sig;
+        if (!signature_of(p->catalog, get(op, "guid"), project_fields(p, left), project_fields(p, right),
+                          project_fields(p, result), &sig))
+            continue;
+        if (first && p->readable && (length(get(b, "inputs")) || length(get(b, "outputs"))))
+            nmf_printf(p->out, "\n");
+        first = false;
+        nmf_printf(p->out, "%*swire %s: ", depth, "", result->as.text.data);
+        nmf_literal_write_name(p->out, word(sig.type));
+        nmf_printf(p->out, " = ");
+        if (sig.infix)
+            nmf_printf(p->out, "%s %s %s", left->as.text.data, sig.infix, right->as.text.data);
+        else {
+            nmf_printf(p->out, "virtools.");
+            nmf_literal_write_name(p->out, word(sig.op));
+            nmf_printf(p->out, "(%s", left->as.text.data);
+            if (!sig.unary)
+                nmf_printf(p->out, ", %s", right->as.text.data);
+            nmf_printf(p->out, ")");
+        }
+        nmf_printf(p->out, ";\n");
+        val *trimmed = copy_except(p->arena, op,
+                                   (const char *[]){"left", "result", sig.unary ? NULL : "right", NULL}, 0);
+        if (!trimmed)
+            return false;
+        *(val *)op = *trimmed;
+        s->edited = true;
+    }
+    return true;
+}
+
+static bool project(projection *p, symbol *s, const char *owner, int depth)
+{
+    nmf_set_t ports_used = {.arena = p->arena, .same = nmf_set_same_text};
+    val *binding = identity(p, s, "Behavior");
+    if (!binding || depth > 4 * NMF_GRAPH_DEPTH_MAX)
+        return false;
+    const val *f = s->object->as.object.fields, *b = behavior(s), *proto = get(b, "prototype");
+    /* Ports, nested behaviors and actions share a lexical scope. Only
+     * behavior instances also have to be unique across the binding table. */
+    const val *nodes = get(b, "nodes");
+    bool first_native = false;
+    if (p->readable) {
+        each(i, nodes) {
+            symbol *child = lookup(p, at(nodes, i));
+            if (!child || !child->label.data || !nmf_readable_reserve(&ports_used, child->label))
+                return false;
+            if (!i)
+                first_native = get(behavior(child), "prototype") != NULL;
+        }
+    }
+    size_t start = p->out->size;
+    const char *name = s->label.data;
+    if (p->readable && !owner && !proto)
+        nmf_printf(p->out, "\n");
+    if (owner)
+        nmf_printf(p->out, "script %s on %s {\n", name, owner);
+    else if (proto) {
+        const char *selector = prototype_name(p, proto);
+        nmf_printf(p->out, "%*snode %s: ", depth, "", name);
+        if (selector) {
+            nmf_printf(p->out, "virtools.");
+            nmf_literal_write_name(p->out, word(selector));
+        } else
+            nmf_printf(p->out, "prototype<guid\"%s\">", proto->as.text.data);
+        nmf_printf(p->out, " {\n");
+    } else
+        nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
+    push(p->bindings, binding);
+    put(binding, "instance", ref(p->arena, s->label));
+    put(binding, "layout", get(f, "layout"));
+    put(binding, "settings", copy_except(p->arena, b, topology, 0));
+    put(binding, "activity", get(f, "activity"));
+    for (int k = 0; k < 2; k++) {
+        const val *ports = get(b, lane(k));
+        if (!length(ports))
+            continue;
+        val *list = make(p->arena, NMF_VALUE_ARRAY, length(ports));
+        put(binding, lane(k), list);
+        each(i, ports)
+        {
+            symbol *io = lookup(p, at(ports, i));
+            val *id = identity(p, io, "BehaviorIO");
+            if (!id)
+                return false;
+            io->port_owner = b;
+            put(id, "flags", get(io->object->as.object.fields, "flags"));
+            push(list, id);
+            io->label = p->readable ? display_label(&ports_used, io->object, port(k))
+                                    : label(p->arena, io->object, i + 1, port(k));
+            if (!io->label.data)
+                return false;
+            nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
+        }
+    }
+    if (!project_wires(p, b, depth + 4))
+        return false;
+    if (first_native)
+        nmf_printf(p->out, "\n");
+    each(i, nodes) if (!project(p, lookup(p, at(nodes, i)), NULL, depth + 4)) return false;
+    projection scope = *p;
+    scope.names = ports_used;
+    if (!handlers(&scope, b, binding, depth + 4))
+        return false;
+    nmf_printf(p->out, "%*s}\n", depth, "");
+    if (p->readable && proto && !owner && !length(nodes) && !length(get(b, "operations")) &&
+        !length(get(b, "links")))
+        single_line(p->out, start, false);
+    return !p->arena->failed && !p->out->failed;
+}
+
+/* A lookup's saved string can be only an initial value. Use it as a
+ * display hint only for a local with no incoming parameter writes. */
+static const val *constant_lookup_name(projection *p, const val *b)
+{
+    const val *pin = project_fields(p, at(get(b, "pins"), 0));
+    symbol *src = lookup(p, get(get(pin, "direct"), "source"));
+    if (!src || !type(src->object, "ParameterLocal") || src->written)
+        return NULL;
+    const val *param = get(src->object->as.object.fields, "parameter");
+    return guid_is(get(param, "type"), "6bd010e2-115617ea") ? get(param, "value") : NULL;
+}
+
+/* Prefer the referenced object to the generic "Target" parameter. A
+ * mutable local is named for its slot, never its initial object. */
+static const val *visibility_target(projection *p, const val *target)
+{
+    const val *pin = project_fields(p, target);
+    /* An exposed input names the graph's role even when several inputs
+     * read the same output. Stop at the boundary to avoid following cycles. */
+    const val *shared = get(pin, "shared");
+    if (shared) {
+        symbol *input = lookup(p, get(shared, "source"));
+        if (!input || !type(input->object, "ParameterIn"))
+            return NULL;
+        const val *name = get(input->object->as.object.fields, "name");
+        return is(name, STRING) && !nmf_readable_generic_port(name->as.text) ? name : NULL;
+    }
+    symbol *src = lookup(p, get(get(pin, "direct"), "source"));
+    if (!src)
+        return NULL;
+    const val *fields = src->object->as.object.fields;
+    if (type(src->object, "ParameterOut") || (type(src->object, "ParameterLocal") && src->written)) {
+        if (is(src->lookup_name, STRING) && src->lookup_name->as.text.size)
+            return src->lookup_name;
+        /* A changing target can still have a role such as "Button". */
+        const val *name = get(fields, "name");
+        return is(name, STRING) && !nmf_readable_generic_port(name->as.text) ? name : NULL;
+    }
+    if (!type(src->object, "ParameterLocal"))
+        return NULL;
+    const val *object = get(get(fields, "parameter"), "reference");
+    return get(project_fields(p, object), "name");
+}
+
+/* The projection owns its parsed, temporary tree. Keep ordinary resource
+ * declarations verbatim, in particular the original float spellings. */
+bool nmf_v8_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *catalog,
+                         nmf_buffer_t *out, size_t *roots)
+{
+    *roots = 0;
+    projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable,
+                    .names = {.arena = &ast->arena, .same = nmf_set_same_text}};
+    root *doc = NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < ast->root_count; i++)
+        if (type(ast->roots[i], "Behavior"))
+            n++;
+    if (!n)
+        return true;
+    p.symbols = nmf_arena_alloc(p.arena, ast->root_count * sizeof(symbol));
+    p.bindings = make(p.arena, NMF_VALUE_ARRAY, n);
+    if (!p.symbols || !p.bindings)
+        return false;
+    for (size_t i = 0; i < ast->root_count; i++) {
+        root *r = ast->roots[i];
+        if (r->kind == NMF_ROOT_DOCUMENT) {
+            doc = r;
+            continue;
+        }
+        if (r->kind == NMF_ROOT_CLASS) continue;
+        symbol *s = p.symbols + p.count;
+        s->index = p.count++;
+        s->object = r;
+        if (type(r, "Behavior"))
+            s->label = readable ? display_label(&p.names, r, "") : label(p.arena, r, p.count, "");
+    }
+    if (!doc || p.arena->failed)
+        return false;
+    qsort(p.symbols, p.count, sizeof(symbol), compare_symbols);
+    for (size_t i = 0; i < p.count; i++) {
+        const val *dest = get(p.symbols[i].object->as.object.fields, "destinations");
+        each(j, dest)
+        {
+            symbol *s = lookup(&p, at(dest, j));
+            if (s)
+                s->written = true;
+        }
+    }
+    /* Resolve generic Op names only after all parameter references and
+     * authored behavior names are available. Keep the saved name in the binding. */
+    for (size_t i = 0; readable && i < p.count; i++) {
+        symbol *s = p.symbols + i;
+        const val *name = get(s->object->as.object.fields, "name");
+        if (!type(s->object, "Behavior") || !is(name, STRING) || !nmf_text_is(name->as.text, "Op"))
+            continue;
+        const val *b = behavior(s);
+        signature sig;
+        if (block_operation(catalog, get(b, "prototype"), b, project_fields, &p, &sig)) {
+            const char *op = !sig.infix ? sig.op : *sig.infix == '+' ? "add" : "subtract";
+            const val *output = project_fields(&p, at(get(b, "pouts"), 0));
+            const val *dest = get(output, "destinations");
+            const val *target = length(dest) == 1 ? get(project_fields(&p, at(dest, 0)), "name") : NULL;
+            if (!strcmp(op, "Get Object By Name")) {
+                symbol *out = lookup(&p, at(get(b, "pouts"), 0));
+                const val *key = constant_lookup_name(&p, b);
+                if (out && !out->written)
+                    out->lookup_name = key;
+                if (!is(target, STRING) || !target->as.text.size)
+                    target = key;
+            }
+            if (!strncmp(op, "Get ", 4) && is(target, STRING) && target->as.text.size)
+                s->label = nmf_readable_name(&p.names, target->as.text, "get", "");
+            else
+                s->label = nmf_readable_name(&p.names, word(op), "", "");
+            if (!s->label.data)
+                return false;
+        }
+    }
+    for (size_t i = 0; readable && i < p.count; ++i) {
+        symbol *s = p.symbols + i;
+        if (!type(s->object, "Behavior"))
+            continue;
+        const val *name = get(s->object->as.object.fields, "name");
+        const val *b = behavior(s), *proto = get(b, "prototype");
+        if (!is(name, STRING))
+            continue;
+        bool show = nmf_text_is(name->as.text, "Show") && guid_is(proto, "a85a213a-ef78d52a");
+        bool hide = nmf_text_is(name->as.text, "Hide") && guid_is(proto, "31d97d82-78d54d98");
+        if (show || hide) {
+            const val *target = visibility_target(&p, get(b, "target"));
+            if (is(target, STRING) && target->as.text.size)
+                s->label = nmf_readable_name(&p.names, target->as.text, show ? "show" : "hide", "");
+            if (!s->label.data)
+                return false;
+        }
+    }
+    for (size_t i = 0; i < ast->root_count; i++) {
+        root *r = ast->roots[i];
+        if (r->kind != NMF_ROOT_OBJECT) continue;
+        const val *scripts = get(r->as.object.fields, "scripts");
+        each(j, scripts)
+        {
+            if (!project(&p, lookup(&p, at(scripts, j)), r->name.text.data, 0))
+                return false;
+            (*roots)++;
+            nmf_printf(out, "\n");
+        }
+    }
+    for (size_t i = 0; i < p.count; i++) {
+        symbol *s = p.symbols + i;
+        if (!s->used &&
+            (type(s->object, "Behavior") || type(s->object, "BehaviorLink") || type(s->object, "BehaviorIO")))
+            return false;
+    }
+    for (size_t i = 0; i < ast->root_count; i++) {
+        root *r = ast->roots[i];
+        if (r == doc || type(r, "Behavior") || type(r, "BehaviorLink") || type(r, "BehaviorIO"))
+            continue;
+        val *scripts = (val *)get(r->as.object.fields, "scripts");
+        symbol match = {.object = r};
+        const symbol *current = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
+        if (length(scripts) || (current && current->edited)) {
+            if (scripts)
+                scripts->as.array.count = 0;
+            nmf_ast_write_root(out, r);
+        } else
+            nmf_append(out, ast->source.text + r->span.begin, r->span.end - r->span.begin);
+        nmf_printf(out, "\n\n");
+    }
+    val *body = copy_except(p.arena, doc->as.object.fields, (const char *[]){NULL}, 1);
+    if (!body)
+        return false;
+    put(body, "script_bindings", p.bindings);
+    doc->as.object.fields = body;
+    nmf_ast_write_root(out, doc);
+    nmf_printf(out, "\n");
+    return !out->failed;
+}
+
+/* Reconstruct typed declarations before running the shared v8 checker and
+ * writer. Never interpret an identifier's spelling as a file index. */
+typedef struct {
+    const val *data;
+    nmf_text_t name;
+    bool used;
+} binding;
+typedef struct {
+    nmf_static_t *st;
+    const nmf_ast_t *source;
+    nmf_arena_t *arena;
+    root **objects, **scripts;
+    bool *constants;
+    size_t script_count;
+    root *document;
+    const val **retired;
+    size_t retired_count;
+    size_t count;
+    binding *bindings;
+    size_t size;
+} lowering;
+static int compare_bindings(const void *a, const void *b)
+{
+    return strcmp(((const binding *)a)->name.data, ((const binding *)b)->name.data);
+}
+static binding *find(lowering *l, nmf_text_t name)
+{
+    binding key = {.name = name};
+    return bsearch(&key, l->bindings, l->size, sizeof(binding), compare_bindings);
+}
+static bool reject(lowering *l, nmf_span_t span, const char *why)
+{
+    if (!l->st->failed)
+        nmf_static_fail(l->st, span, "Invalid v%u script: %s",
+                        (unsigned)get(l->document->as.object.fields, "format")->as.unsigned_integer, why);
+    return false;
+}
+static const val *install(lowering *l, const val *id, const char *cls, val *fields)
+{
+    const val *symbol = get(id, "symbol"), *index = get(id, "index");
+    if (!get(id, "id") || !get(id, "name") || !is(symbol, REF) || !is(index, UNSIGNED) ||
+        index->as.unsigned_integer >= l->count || l->objects[index->as.unsigned_integer] || !fields ||
+        l->arena->failed)
+        return NULL;
+    root *r = nmf_static_alloc(l->st, sizeof(*r));
+    if (!r)
+        return NULL;
+    r->kind = NMF_ROOT_OBJECT;
+    r->span = id->span;
+    r->name.text = symbol->as.text;
+    r->as.object.type.name.text = word(cls);
+    r->as.object.fields = fields;
+    l->objects[index->as.unsigned_integer] = r;
+    return symbol;
+}
+static val *fields(lowering *l, const val *id)
+{
+    val *v = make(l->arena, NMF_VALUE_RECORD, 5);
+    put(v, "id", get(id, "id"));
+    put(v, "name", get(id, "name"));
+    return v;
+}
+static const nmf_ast_name_t *item_name(const item *x)
+{
+    return x->kind == NMF_ITEM_CONNECT ? &x->as.connect.name : nmf_ast_item_name(x);
+}
+/* Quoted pulse names are string literals in the syntax tree. Resolve them
+ * against the declared lane, not the saved display name. In particular,
+ * "0" is a name even when 0 is a valid ordinal. */
+static const val *named_pulse(const val *id, nmf_ast_items_t items, bool output, const nmf_ast_expr_t *e)
+{
+    nmf_text_t name;
+    if (e && e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count)
+        name = e->as.path.name.text;
+    else if (!nmf_static_string(e, &name))
+        return NULL;
+    const val *ports = get(id, lane(output));
+    const val *match = NULL;
+    size_t ordinal = 0;
+    for (size_t i = 0; i < items.count; i++) {
+        const item *port = items.data[i];
+        if (port->kind != NMF_ITEM_PORT || port->as.port.lane != (output ? NMF_PORT_OUT : NMF_PORT_IN))
+            continue;
+        if (nmf_text_equal(port->as.port.name.text, name)) {
+            if (match || ordinal >= length(ports))
+                return NULL;
+            match = get(at(ports, ordinal), "symbol");
+        }
+        ordinal++;
+    }
+    return match;
+}
+
+static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, const nmf_ast_expr_t *e,
+                          bool dest)
+{
+    if (!e || e->kind != NMF_EXPR_PATH || !e->as.path.count)
+        return id ? named_pulse(id, items, dest, e) : NULL;
+    if (e->as.path.base || e->as.path.count != 1)
+        return NULL;
+    const nmf_ast_postfix_t *p = e->as.path.postfix;
+    if (p->kind != NMF_POSTFIX_PORT || !nmf_text_is(p->as.port.lane.text, dest ? "in" : "out"))
+        return NULL;
+    /* A destination on a child is an input, on the containing graph an output. */
+    for (size_t i = 0; i < items.count; i++) {
+        const item *x = items.data[i];
+        if ((x->kind != NMF_ITEM_NODE && x->kind != NMF_ITEM_GRAPH) ||
+            !nmf_text_equal(item_name(x)->text, e->as.path.name.text))
+            continue;
+        binding *child = find(l, e->as.path.name.text);
+        if (!child)
+            return NULL;
+        const nmf_ast_expr_t *idx = p->as.port.index;
+        if (idx && idx->kind == NMF_EXPR_VALUE && is(idx->as.value, UNSIGNED)) {
+            uint64_t j = idx->as.value->as.unsigned_integer;
+            const val *ports = get(child->data, lane(!dest));
+            return j < length(ports) ? get(at(ports, j), "symbol") : NULL;
+        }
+        nmf_ast_items_t body = x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items;
+        return named_pulse(child->data, body, !dest, idx);
+    }
+    return NULL;
+}
+static bool bind_edge(lowering *l, const val *id, val *routes, const val *src, const val *dst,
+                      const val *delays, nmf_span_t site)
+{
+    const val *ids = get(id, "routes");
+    if (length(routes) >= length(ids))
+        return reject(l, site, "no route binding for emission");
+    const val *edge = at(ids, length(routes));
+    int current = 0, initial = 0;
+    if (delays &&
+        (!is(delays, RECORD) || delays->as.record.count != 2 ||
+         !delay(get(delays, "current_delay"), &current) || !delay(get(delays, "initial_delay"), &initial)))
+        return reject(l, delays->span, "expected current_delay and initial_delay");
+    val *c = make(l->arena, NMF_VALUE_RECORD, 4);
+    put(c, "current_delay", number(l->arena, (uint16_t)current));
+    put(c, "initial_delay", number(l->arena, (uint16_t)initial));
+    put(c, "from", src);
+    put(c, "to", dst);
+    val *v = fields(l, edge);
+    put(v, "connection", c);
+    const val *order = get(edge, "order");
+    size_t index = length(routes);
+    if (order) {
+        if (!is(order, UNSIGNED) || order->as.unsigned_integer >= length(ids))
+            return reject(l, edge->span, "route order out of range");
+        index = (size_t)order->as.unsigned_integer;
+    }
+    if (!is(edge, RECORD) || edge->as.record.count != 4u + !!order + !!get(edge, "width") ||
+        at(routes, index) || !install(l, edge, "BehaviorLink", v))
+        return reject(l, edge->span, "invalid or duplicate route binding");
+    at(routes, index) = (val *)get(edge, "symbol");
+    routes->as.array.count++;
+    return true;
+}
+
+static bool connect(lowering *l, const val *id, nmf_ast_items_t items, val *routes,
+                    const nmf_ast_expr_t *from, const nmf_ast_expr_t *to, const val *delays)
+{
+    const val *src = resolve(l, id, items, from, false), *dst = resolve(l, id, items, to, true);
+    if (!src || !dst)
+        return reject(l, !src ? from->span : to->span, "unknown pulse, wrong direction or port out of range");
+    return bind_edge(l, id, routes, src, dst, delays, to->span);
+}
+static const val *source_fields(void *ctx, const val *v)
+{
+    lowering *l = ctx;
+    if (!is(v, REF))
+        return NULL;
+    size_t i = nmf_doc_index(l->source, v->as.text);
+    if (i == SIZE_MAX || l->source->roots[i]->kind != NMF_ROOT_OBJECT)
+        return NULL;
+    return l->source->roots[i]->as.object.fields;
+}
+static const val *node_prototype(lowering *l, const item *x)
+{
+    if (x->as.node.prototype_guid)
+        return x->as.node.prototype_guid;
+    nmf_ast_type_name_t t = x->as.node.type;
+    const nmf_catalog_t *c = l->st->native_catalog;
+    if (t.count != 2 || !nmf_text_is(t.segments[0].text, "virtools") || !c || !c->find || !c->describe)
+        return NULL;
+    nmf_entry_t entry = c->find(c->user, t.segments[1].text.data);
+    nmf_prototype_info_t info = {0};
+    if (!entry || c->describe(c->user, entry, &info))
+        return NULL;
+    char guid[18];
+    snprintf(guid, sizeof(guid), "%08x-%08x", info.guid.d1, info.guid.d2);
+    val *result = make(l->arena, NMF_VALUE_GUID, 0);
+    if (result)
+        result->as.text = nmf_arena_text(l->arena, guid, 17);
+    return result;
+}
+/* saved_item classifies handlers before restoration, without a binding
+ * lookup. Resolve the selector against the actual node only in restoration. */
+static nmf_text_t bound_pin(lowering *l, const nmf_ast_expr_t *e, unsigned index, size_t *position)
+{
+    nmf_text_t none = {0};
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count != 1)
+        return none;
+    const nmf_ast_postfix_t *s = e->as.path.postfix;
+    if (s->kind != NMF_POSTFIX_PORT || !nmf_text_is(s->as.port.lane.text, "pin"))
+        return none;
+    const nmf_ast_expr_t *i = s->as.port.index;
+    nmf_text_t node = e->as.path.name.text, name;
+    if (i && i->kind == NMF_EXPR_VALUE && is(i->as.value, UNSIGNED)) {
+        if (position && i->as.value->as.unsigned_integer <= SIZE_MAX) {
+            *position = (size_t)i->as.value->as.unsigned_integer;
+            return node;
+        }
+        return i->as.value->as.unsigned_integer == index ? node : none;
+    }
+    if (!nmf_static_string(i, &name))
+        return none;
+    if (!l)
+        return node;
+    binding *entry = find(l, node);
+    if (!entry)
+        return none;
+    const val *pins = get(get(entry->data, "settings"), "pins");
+    pin_match match = match_pin(pins, source_fields, l, name, index, position);
+    if (match == PIN_UNIQUE)
+        return node;
+    reject(l, i->span, match == PIN_AMBIGUOUS ? "ambiguous native pin name, use its numeric index"
+                       : match == PIN_WRONG_POSITION ? "native pin does not match the expected operand"
+                                                     : "unknown or empty native pin name");
+    return none;
+}
+
+static nmf_text_t condition_pin(lowering *l, const nmf_ast_expr_t *e, unsigned index)
+{
+    return bound_pin(l, e, index, NULL);
+}
+
+/* A bound handler's source is either one I/O symbol or an ordered
+ * list of symbols sharing a native input. Branches always resume at
+ * the corresponding output, never by reevaluating the parent event. */
+typedef struct {
+    lowering *l;
+    const val *id;
+    nmf_ast_items_t items;
+    val *routes;
+} dispatch;
+static bool activate(dispatch *d, const val *src, const val *dst, nmf_span_t span)
+{
+    if (!is(dst, REF))
+        return reject(d->l, span, "invalid action destination");
+    if (is(src, REF))
+        return bind_edge(d->l, d->id, d->routes, src, dst, NULL, span);
+    if (!length(src))
+        return reject(d->l, span, "invalid action source");
+    each(i, src) if (!bind_edge(d->l, d->id, d->routes, at(src, i), dst, NULL, span)) return false;
+    return true;
+}
+static const item *child_node(nmf_ast_items_t items, nmf_text_t name)
+{
+    for (size_t i = 0; i < items.count; i++)
+        if (items.data[i]->kind == NMF_ITEM_NODE && nmf_text_equal(items.data[i]->as.node.name.text, name))
+            return items.data[i];
+    return NULL;
+}
+typedef struct {
+    nmf_text_t node, callee;
+    const char *infix;
+    size_t arity, pin;
+} calculation;
+static calculation computation(lowering *l, const nmf_ast_expr_t *e)
+{
+    calculation c = {0};
+    const nmf_ast_expr_t *left = e, *right = NULL;
+    if (e->kind == NMF_EXPR_BINARY) {
+        c.infix = e->as.binary.op;
+        left = e->as.binary.left;
+        right = e->as.binary.right;
+    } else if (e->kind == NMF_EXPR_PATH && !e->as.path.base &&
+               nmf_text_is(e->as.path.name.text, "virtools") && e->as.path.count == 2 &&
+               e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
+               e->as.path.postfix[1].kind == NMF_POSTFIX_CALL) {
+        nmf_ast_arguments_t args = e->as.path.postfix[1].as.call;
+        if (!args.count || args.count > 2 || args.items[0].key || (args.count == 2 && args.items[1].key))
+            return c;
+        c.callee = e->as.path.postfix[0].as.member.text;
+        left = args.items[0].value;
+        if (args.count == 2)
+            right = args.items[1].value;
+    }
+    c.node = c.callee.size || c.infix ? condition_pin(l, left, 0) : bound_pin(l, left, 0, &c.pin);
+    if (right && !nmf_text_equal(c.node, condition_pin(l, right, 1)))
+        return (calculation){0};
+    c.arity = right ? 2 : 1;
+    return c;
+}
+static bool restore_assignment(dispatch *d, const val *src, const nmf_ast_stmt_t *stmt)
+{
+    lowering *l = d->l;
+    calculation c = computation(l, stmt->as.assign.value);
+    if (!c.node.size || stmt->as.assign.compound)
+        return reject(l, stmt->span, "expected a native assignment");
+    const item *node = child_node(d->items, c.node);
+    binding *entry = find(l, c.node);
+    const val *data = entry ? entry->data : NULL, *settings = get(data, "settings");
+    const val *ins = get(data, "inputs"), *outs = get(settings, "pouts"), *pins = get(settings, "pins");
+    if (!node || !length(ins) || length(outs) != 1 || !is(at(outs, 0), REF))
+        return reject(l, stmt->span, "expected a single activation input and result");
+    const val *proto = node_prototype(l, node), *to = get(at(ins, 0), "symbol");
+    nmf_text_t dest = stmt->as.assign.name.text;
+    if (!c.infix && !c.callee.size && selector(proto, settings, length(ins), source_fields, l)) {
+        if (c.pin >= length(ins) || !nmf_text_equal(at(outs, 0)->as.text, dest))
+            return reject(l, stmt->span, "selector input or result does not match the bound node");
+        return activate(d, src, get(at(ins, c.pin), "symbol"), stmt->span);
+    }
+    if (length(ins) != 1 || c.pin)
+        return reject(l, stmt->span, "expected a single activation input and pin zero");
+    if (c.infix || c.callee.size) {
+        signature sig;
+        if (!block_operation(l->st->native_catalog, proto, settings, source_fields, l, &sig) ||
+            !nmf_text_equal(at(outs, 0)->as.text, dest) || c.arity != (sig.unary ? 1u : 2u) ||
+            (c.infix ? (!sig.infix || strcmp(c.infix, sig.infix)) : !nmf_text_is(c.callee, sig.op)))
+            return reject(l, stmt->span, "operation does not match native inputs, operator or result");
+        return activate(d, src, to, stmt->span);
+    }
+    if (!guid_is(proto, "15151652-aeefffd5") || length(pins) != 1)
+        return reject(l, stmt->span, "expected a single Identity pin and output");
+    size_t target = nmf_doc_index(l->source, dest), out = nmf_doc_index(l->source, at(outs, 0)->as.text);
+    if (target == SIZE_MAX || out == SIZE_MAX || !type(l->source->roots[target], "ParameterLocal") ||
+        !type(l->source->roots[out], "ParameterOut"))
+        return reject(l, stmt->span, "expected a local assignment destination");
+    root *output = l->source->roots[out];
+    const val *f = output->as.object.fields, *t = get(get(f, "parameter"), "type");
+    const val *local = l->source->roots[target]->as.object.fields;
+    if (get(f, "destinations") || !scalar_type(t) ||
+        !nmf_ast_value_equal(t, get(get(local, "parameter"), "type")) ||
+        !nmf_ast_value_equal(t, get(get(source_fields(l, at(pins, 0)), "direct"), "type")))
+        return reject(l, stmt->span, "conflicting destination or scalar type");
+    val *updated = copy_except(l->arena, f, (const char *[]){NULL}, 1);
+    val *list = make(l->arena, NMF_VALUE_ARRAY, 1);
+    push(list, ref(l->arena, dest));
+    if (!updated || l->arena->failed)
+        return false;
+    put(updated, "destinations", list);
+    output->as.object.fields = updated;
+    return activate(d, src, to, stmt->span);
+}
+static bool restore_body(dispatch *d, const val *src, nmf_ast_block_t body);
+
+static bool literal_matches(const nmf_ast_expr_t *e, int32_t label)
+{
+    if (e->kind == NMF_EXPR_UNARY && e->as.unary.op == '-') {
+        const nmf_ast_expr_t *v = e->as.unary.operand;
+        return label <= 0 && v->kind == NMF_EXPR_VALUE && is(v->as.value, UNSIGNED) &&
+               v->as.value->as.unsigned_integer == (uint64_t)-(int64_t)label;
+    }
+    int32_t n;
+    return e->kind == NMF_EXPR_VALUE && integer_value(e->as.value, &n) && n == label;
+}
+static bool result_call(const nmf_ast_expr_t *e)
+{
+    return e->kind == NMF_EXPR_PATH && !e->as.path.base && e->as.path.count == 2 &&
+           e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
+           e->as.path.postfix[1].kind == NMF_POSTFIX_CALL;
+}
+
+static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *stmt)
+{
+    lowering *l = d->l;
+    bool select = stmt->kind == NMF_STMT_CASE;
+    const nmf_ast_expr_t *e = select ? stmt->as.select.value : stmt->as.branch.condition;
+    bool test = !select && e->kind == NMF_EXPR_BINARY;
+    bool result = !select && result_call(e);
+    nmf_text_t name = result ? e->as.path.name.text :
+                      test ? condition_pin(l, e->as.binary.left, 1) : condition_pin(l, e, 0);
+    if (!name.size || (test && !nmf_text_equal(name, condition_pin(l, e->as.binary.right, 2))))
+        return reject(l, e->span, "expected a switch input or test comparison");
+    const item *node = child_node(d->items, name);
+    binding *entry = find(l, name);
+    const val *data = entry ? entry->data : NULL;
+    const val *ins = get(data, "inputs"), *outs = get(data, "outputs"),
+              *pins = get(get(data, "settings"), "pins");
+    if (!node || length(ins) != 1)
+        return reject(l, e->span, "unknown decision node or input");
+    const val *proto = node_prototype(l, node);
+    if (!activate(d, src, get(at(ins, 0), "symbol"), e->span))
+        return false;
+    if (select) {
+        size_t n = length(outs);
+        if (!stmt->as.select.has_default || n != stmt->as.select.arm_count + 1 || n < 2)
+            return reject(l, e->span, "expected one case per switch label and a default");
+        int32_t *labels = nmf_static_alloc(l->st, n * sizeof(*labels));
+        if (!labels || !switch_labels(proto, pins, n, source_fields, l, labels))
+            return reject(l, e->span, "expected distinct integer switch labels");
+        if (!l->constants)
+            l->constants = nmf_static_alloc(l->st, l->source->root_count * sizeof(bool));
+        if (!l->constants)
+            return false;
+        for (size_t i = 1; i < n; i++) {
+            const nmf_ast_case_arm_t *arm = stmt->as.select.arms + i - 1;
+            const val *source = get(get(source_fields(l, at(pins, i)), "direct"), "source");
+            size_t k = is(source, REF) ? nmf_doc_index(l->source, source->as.text) : SIZE_MAX;
+            if (k == SIZE_MAX || !type(l->source->roots[k], "ParameterLocal") || arm->label_count != 1 ||
+                !literal_matches(arm->labels[0], labels[i]))
+                return reject(l, e->span, "case label does not match switch parameter");
+            l->constants[k] = true;
+            if (!restore_body(d, get(at(outs, i), "symbol"), arm->body))
+                return false;
+        }
+        return restore_body(d, get(at(outs, 0), "symbol"), stmt->as.select.fallback);
+    }
+    const char *op = predicate(proto, pins, source_fields, l);
+    if (result) {
+        const char *method = native_result(proto, get(data, "settings"), source_fields, l);
+        if (!method || length(outs) != 2 || e->as.path.postfix[1].as.call.count ||
+            !nmf_text_is(e->as.path.postfix[0].as.member.text, method))
+            return reject(l, e->span, "result does not match the bound native operation");
+    } else if (!op || strcmp(op, test ? e->as.binary.op : "") || length(outs) != 2)
+        return reject(l, e->span, "condition does not match the bound switch or comparison");
+    return restore_body(d, get(at(outs, 0), "symbol"), stmt->as.branch.then) &&
+           restore_body(d, get(at(outs, 1), "symbol"), stmt->as.branch.otherwise);
+}
+static bool restore_body(dispatch *d, const val *src, nmf_ast_block_t body)
+{
+    for (size_t j = 0; j < body.count; j++) {
+        const nmf_ast_stmt_t *s = body.items[j];
+        switch (s->kind) {
+        case NMF_STMT_EMIT:
+            if (!activate(d, src, resolve(d->l, d->id, d->items, s->as.emit, true), s->span))
+                return false;
+            break;
+        case NMF_STMT_ASSIGN:
+            if (!restore_assignment(d, src, s))
+                return false;
+            break;
+        case NMF_STMT_IF:
+        case NMF_STMT_CASE:
+            if (!restore_branch(d, src, s))
+                return false;
+            break;
+        default:
+            return reject(d->l, s->span, "unsupported action in native branch");
+        }
+    }
+    return true;
+}
+static bool restore_handler(dispatch *d, const item *x)
+{
+    const nmf_ast_expr_t *e = x->as.handler.event;
+    nmf_ast_block_t body = x->as.handler.body;
+    if (!body.count)
+        return reject(d->l, x->span, "empty native handler");
+    const val *src = resolve(d->l, d->id, d->items, e, false);
+    if (!src && e->kind == NMF_EXPR_PATH && !e->as.path.base && nmf_text_is(e->as.path.name.text, "any") &&
+        e->as.path.count == 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL) {
+        nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+        if (args.count < 2 || body.count != 1)
+            return reject(d->l, e->span, "expected a single shared activation");
+        val *sources = make(d->l->arena, NMF_VALUE_ARRAY, args.count);
+        if (!sources)
+            return false;
+        for (size_t i = 0; i < args.count; i++) {
+            const val *port = resolve(d->l, d->id, d->items, args.items[i].value, false);
+            if (!port || args.items[i].key)
+                return reject(d->l, e->span, "invalid any input");
+            each(j, sources) if (same_ref(port, at(sources, j))) return reject(d->l, e->span,
+                                                                               "duplicate any input");
+            push(sources, (val *)port);
+        }
+        src = sources;
+    }
+    if (!src)
+        return reject(d->l, e->span, "invalid native event");
+    return restore_body(d, src, body);
+}
+
+/* A child output is an event for the authored logic. A child input is
+ * an emission target. Use compiler-local ports bound to those exact I/Os,
+ * never add relay nodes or extra externally visible ports. */
+typedef struct {
+    lowering *l;
+    nmf_ast_items_t scope;
+    nmf_ast_items_t aliases;
+    size_t capacity;
+} bridges;
+static bool bridge(const nmf_ast_expr_t *e, void *user)
+{
+    bridges *b = user;
+    if (e->kind != NMF_EXPR_PATH || e->as.path.count != 1 || e->as.path.base)
+        return false;
+    const nmf_ast_postfix_t *post = e->as.path.postfix;
+    if (post->kind != NMF_POSTFIX_PORT)
+        return false;
+    bool dest = nmf_text_is(post->as.port.lane.text, "in");
+    if (!dest && !nmf_text_is(post->as.port.lane.text, "out"))
+        return false;
+    binding *child = find(b->l, e->as.path.name.text);
+    if (!child)
+        return false;
+    const val *symbol = resolve(b->l, NULL, b->scope, e, dest);
+    if (!symbol)
+        return !reject(b->l, e->span, "invalid child endpoint");
+    const val *ports = get(child->data, lane(!dest));
+    const val *identity = NULL;
+    each(i, ports) if (same_ref(get(at(ports, i), "symbol"), symbol)) identity = at(ports, i);
+    if (!identity)
+        return !reject(b->l, e->span, "missing child port");
+    /* The same entry in the child's binding table must produce one role.
+     * Otherwise an authored any()/all() could count one event twice. */
+    item *alias = NULL;
+    for (size_t i = 0; i < b->aliases.count; i++) {
+        if (b->aliases.data[i]->as.port.native_identity != identity)
+            continue;
+        alias = b->aliases.data[i];
+        for (const nmf_native_endpoint_t *a = alias->as.port.native_endpoints; a; a = a->next)
+            if (nmf_ast_expr_equal(a->expression, e))
+                return false;
+        break;
+    }
+    nmf_native_endpoint_t *endpoint = nmf_static_alloc(b->l->st, sizeof(*endpoint));
+    if (!endpoint)
+        return true;
+    endpoint->expression = e;
+    if (alias) {
+        endpoint->next = alias->as.port.native_endpoints;
+        alias->as.port.native_endpoints = endpoint;
+        return false;
+    }
+    if (b->aliases.count == b->capacity) {
+        b->capacity = b->capacity ? 2 * b->capacity : 4;
+        item **slots = nmf_static_alloc(b->l->st, b->capacity * sizeof(item *));
+        if (!slots)
+            return true;
+        if (b->aliases.count)
+            memcpy(slots, b->aliases.data, b->aliases.count * sizeof(item *));
+        b->aliases.data = slots;
+    }
+    item *x = nmf_static_alloc(b->l->st, sizeof(*x));
+    if (!x)
+        return true;
+    x->kind = NMF_ITEM_PORT;
+    x->span = e->span;
+    x->as.port.lane = dest ? NMF_PORT_OUT : NMF_PORT_IN;
+    x->as.port.pulse = true;
+    x->as.port.native_endpoints = endpoint;
+    x->as.port.native_identity = identity;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "$endpoint_%zu", b->aliases.count);
+    x->as.port.name =
+        (nmf_ast_name_t){.text = nmf_arena_text(b->l->arena, buf, strlen(buf)), .span = e->span};
+    b->aliases.data[b->aliases.count++] = x;
+    return b->l->arena->failed;
+}
+static size_t width(const val *v)
+{
+    const val *w = get(v, "width");
+    return !w                                                      ? 1
+           : is(w, UNSIGNED) && w->as.unsigned_integer <= SIZE_MAX ? (size_t)w->as.unsigned_integer
+                                                                   : 0;
+}
+static bool retire(lowering *l, const val *list, val *links)
+{
+    size_t start = length(links);
+    if (start == length(list))
+        return true;
+    size_t n = width(at(list, start));
+    if (!n || n > length(list) - start)
+        return false;
+    for (size_t j = start; j < start + n; j++) {
+        const val *edge = at(list, j), *idx = get(edge, "index"), *order = get(edge, "order");
+        if (!is(idx, UNSIGNED) || idx->as.unsigned_integer >= l->count ||
+            l->objects[idx->as.unsigned_integer] ||
+            (order && (!is(order, UNSIGNED) || order->as.unsigned_integer >= length(list))))
+            return false;
+        size_t pos = order ? (size_t)order->as.unsigned_integer : j;
+        if (at(links, pos))
+            return false;
+        at(links, pos) = (val *)list;
+        const val *symbol = get(edge, "symbol");
+        if (!is(symbol, REF))
+            return false;
+        if (!l->retired)
+            l->retired = nmf_static_alloc(l->st, l->count * sizeof(*l->retired));
+        if (!l->retired)
+            return false;
+        l->retired[l->retired_count++] = symbol;
+        l->objects[idx->as.unsigned_integer] = l->document;
+        links->as.array.count++;
+    }
+    return true;
+}
+
+/* Wire geometry can be held on the outer script rather than the edited
+ * subgraph. Remove only routes whose link was retired by an authored body. */
+static bool prune_layout(lowering *l, root *r)
+{
+    const val *f = r->as.object.fields, *layout = get(f, "layout");
+    if (!length(layout))
+        return true;
+    val *result = make(l->arena, NMF_VALUE_ARRAY, length(layout));
+    if (!result)
+        return false;
+    each(i, layout)
+    {
+        val *part = at(layout, i);
+        const val *routes = get(part, "routes");
+        if (length(routes)) {
+            val *kept = make(l->arena, NMF_VALUE_ARRAY, length(routes));
+            if (!kept)
+                return false;
+            each(j, routes)
+            {
+                const val *link = get(at(routes, j), "link");
+                size_t k = 0;
+                while (k < l->retired_count && !same_ref(l->retired[k], link))
+                    k++;
+                if (k == l->retired_count)
+                    push(kept, at(routes, j));
+            }
+            if (length(kept) != length(routes)) {
+                part = copy_except(l->arena, part, (const char *[]){"routes", NULL}, 1);
+                if (!part)
+                    return false;
+                put(part, "routes", kept);
+            }
+        }
+        push(result, part);
+    }
+    /* f was allocated by restore, so no parsed tree is mutated. */
+    for (size_t i = 0; i < f->as.record.count; i++)
+        if (f->as.record.fields[i].value == layout)
+            f->as.record.fields[i].value = result;
+    return true;
+}
+
+static const val *operand(lowering *l, const nmf_ast_expr_t *expr)
+{
+    if (!expr || expr->kind != NMF_EXPR_PATH || expr->as.path.base || expr->as.path.count)
+        return NULL;
+    size_t k = nmf_doc_index(l->source, expr->as.path.name.text);
+    if (k == SIZE_MAX || !type(l->source->roots[k], "ParameterIn"))
+        return NULL;
+    return ref(l->arena, expr->as.path.name.text);
+}
+static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item *x)
+{
+    root *r = NULL;
+    const val *op = NULL;
+    while (*cursor < length(ops)) {
+        const val *symbol = at(ops, (*cursor)++);
+        if (!is(symbol, REF))
+            return false;
+        size_t i = nmf_doc_index(l->source, symbol->as.text);
+        if (i == SIZE_MAX || !type(l->source->roots[i], "ParameterOperation"))
+            return false;
+        r = l->source->roots[i];
+        op = get(r->as.object.fields, "operation");
+        if (op && !get(op, "left") && !get(op, "result"))
+            break;
+        op = NULL;
+    }
+    if (!is(op, RECORD) || x->as.wire.type.qualifier.text.size)
+        return false;
+    const nmf_ast_expr_t *e = x->as.wire.value;
+    const val *left = NULL, *right = get(op, "right");
+    const char *infix = NULL;
+    nmf_text_t callee = {0};
+    if (e->kind == NMF_EXPR_BINARY && !right) {
+        infix = e->as.binary.op;
+        left = operand(l, e->as.binary.left);
+        right = operand(l, e->as.binary.right);
+    } else if (e->kind == NMF_EXPR_PATH && !e->as.path.base &&
+               nmf_text_is(e->as.path.name.text, "virtools") && e->as.path.count == 2 &&
+               e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
+               e->as.path.postfix[1].kind == NMF_POSTFIX_CALL) {
+        callee = e->as.path.postfix[0].as.member.text;
+        nmf_ast_arguments_t args = e->as.path.postfix[1].as.call;
+        if (args.count != (right ? 1u : 2u) || args.items[0].key || (!right && args.items[1].key))
+            return false;
+        left = operand(l, args.items[0].value);
+        if (!right)
+            right = operand(l, args.items[1].value);
+    } else
+        return false;
+    const val *result = ref(l->arena, x->as.wire.name.text);
+    signature sig;
+    if (!signature_of(l->st->native_catalog, get(op, "guid"), source_fields(l, left), source_fields(l, right),
+                      source_fields(l, result), &sig) ||
+        !nmf_text_is(x->as.wire.type.name.text, sig.type) || sig.unary != !!get(op, "right") ||
+        (infix ? (!sig.infix || strcmp(sig.infix, infix)) : !nmf_text_is(callee, sig.op)))
+        return false;
+    val *complete = copy_except(l->arena, op, (const char *[]){NULL}, 3);
+    put(complete, "left", left);
+    if (!sig.unary)
+        put(complete, "right", right);
+    put(complete, "result", result);
+    val *f = copy_except(l->arena, r->as.object.fields, (const char *[]){"operation", NULL}, 1);
+    if (!complete || !f)
+        return false;
+    put(f, "operation", complete);
+    r->as.object.fields = f;
+    return true;
+}
+
+static bool saved_item(lowering *l, const item *x)
+{
+    switch (x->kind) {
+    case NMF_ITEM_PORT:
+        return x->as.port.pulse;
+    case NMF_ITEM_WIRE: {
+        size_t i = nmf_doc_index(l->source, x->as.wire.name.text);
+        return i != SIZE_MAX && type(l->source->roots[i], "ParameterOut");
+    }
+    case NMF_ITEM_NODE:
+    case NMF_ITEM_GRAPH:
+        return find(l, item_name(x)->text) != NULL;
+    case NMF_ITEM_CONNECT:
+        return x->as.connect.delays != NULL;
+    case NMF_ITEM_HANDLER: {
+        nmf_ast_block_t block = x->as.handler.body;
+        for (size_t j = 0; j < block.count; j++) {
+            const nmf_ast_stmt_t *s = block.items[j];
+            if (s->kind == NMF_STMT_EMIT)
+                continue;
+            if (s->kind == NMF_STMT_ASSIGN && computation(NULL, s->as.assign.value).node.size)
+                continue;
+            if (s->kind == NMF_STMT_CASE && condition_pin(NULL, s->as.select.value, 0).size)
+                continue;
+            if (s->kind != NMF_STMT_IF)
+                return false;
+            const nmf_ast_expr_t *e = s->as.branch.condition;
+            if (result_call(e) && find(l, e->as.path.name.text))
+                continue;
+            if (e->kind == NMF_EXPR_BINARY)
+                e = e->as.binary.left;
+            if (e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
+                e->as.path.postfix[0].kind != NMF_POSTFIX_PORT ||
+                !nmf_text_is(e->as.path.postfix[0].as.port.lane.text, "pin"))
+                return false;
+        }
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+/* Keep saved identities in the native projection. Compile the authored
+ * part as an ordinary script bound to the graph's existing pulse lanes. */
+static bool partition(lowering *l, const val *id, nmf_text_t name, nmf_span_t span, nmf_ast_items_t *items,
+                      bool *changed)
+{
+    bool extra = false;
+    for (size_t i = 0; i < items->count; i++)
+        if (!saved_item(l, items->data[i]))
+            extra = true;
+    if (!extra)
+        return true;
+    root *r = nmf_static_alloc(l->st, sizeof(*r));
+    item **kept = nmf_static_alloc(l->st, items->count * sizeof(*kept));
+    item **added = nmf_static_alloc(l->st, items->count * sizeof(*added));
+    if (!r || !kept || !added)
+        return false;
+    r->kind = NMF_ROOT_SCRIPT;
+    r->span = span;
+    r->name.text = name;
+    r->as.script.native_binding = id;
+    size_t n = 0, m = 0;
+    for (size_t i = 0; i < items->count; i++) {
+        item *x = items->data[i];
+        bool saved = saved_item(l, x);
+        if (saved || x->kind == NMF_ITEM_HANDLER)
+            kept[n++] = x;
+        if (!saved || x->kind == NMF_ITEM_PORT)
+            added[m++] = x;
+        if (!saved && x->kind == NMF_ITEM_HANDLER)
+            *changed = true;
+    }
+    bridges ports = {.l = l, .scope = *items};
+    nmf_ast_search_t search = {.expression = bridge, .user = &ports, .shallow = true};
+    if (nmf_ast_search_items(&search, (nmf_ast_items_t){added, m}))
+        return false;
+    if (ports.aliases.count) {
+        item **all = nmf_static_alloc(l->st, (m + ports.aliases.count) * sizeof(item *));
+        if (!all)
+            return false;
+        memcpy(all, added, m * sizeof(item *));
+        memcpy(all + m, ports.aliases.data, ports.aliases.count * sizeof(item *));
+        m += ports.aliases.count;
+        added = all;
+    }
+    *items = (nmf_ast_items_t){kept, n};
+    r->as.script.items = (nmf_ast_items_t){added, m};
+    l->scripts[l->script_count++] = r;
+    return true;
+}
+
+static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, const val *proto, bool script,
+                          nmf_span_t span)
+{
+    binding *entry = find(l, name);
+    if (!entry || entry->used) {
+        reject(l, span, "missing or reused instance binding");
+        return NULL;
+    }
+    entry->used = true;
+    const val *id = entry->data, *settings = get(id, "settings"), *routes = get(id, "routes");
+    val *b = copy_except(l->arena, settings, topology, 5);
+    const val *flags = get(settings, "flags");
+    if (!b || b->as.record.count != settings->as.record.count || !is(flags, UNSIGNED) ||
+        !!(flags->as.unsigned_integer & 2) != script || !!(flags->as.unsigned_integer & 0x8000) != !!proto) {
+        reject(l, id->span, "invalid settings or prototype flags");
+        return NULL;
+    }
+    size_t op_cursor = 0;
+    bool changed = false;
+    if (!proto && !partition(l, id, name, span, &items, &changed))
+        return NULL;
+    put(b, "prototype", proto);
+    val *nodes = make(l->arena, NMF_VALUE_ARRAY, items.count),
+        *links = make(l->arena, NMF_VALUE_ARRAY, length(routes));
+    val *ports[2];
+    for (int k = 0; k < 2; k++)
+        ports[k] = make(l->arena, NMF_VALUE_ARRAY, length(get(id, lane(k))));
+    if (l->arena->failed)
+        return NULL;
+    for (size_t i = 0; i < items.count; i++) {
+        const item *x = items.data[i];
+        const nmf_ast_name_t *n = item_name(x);
+        if (!n || !n->text.size || x->annotations || (proto && x->kind != NMF_ITEM_PORT))
+            goto unsupported;
+        for (size_t j = 0; j < i; j++)
+            if (nmf_text_equal(n->text, item_name(items.data[j])->text)) {
+                reject(l, x->span, "duplicate local declaration");
+                return NULL;
+            }
+        switch (x->kind) {
+        case NMF_ITEM_PORT: {
+            if (!x->as.port.pulse || (x->as.port.lane != NMF_PORT_IN && x->as.port.lane != NMF_PORT_OUT))
+                goto unsupported;
+            int k = x->as.port.lane == NMF_PORT_OUT;
+            const val *list = get(id, lane(k));
+            if (length(ports[k]) >= length(list))
+                goto mismatch;
+            const val *p = at(list, length(ports[k]));
+            val *v = fields(l, p);
+            put(v, "flags", get(p, "flags"));
+            const val *bits = get(p, "flags");
+            if (!is(p, RECORD) || p->as.record.count != 5 || !is(bits, UNSIGNED) ||
+                (bits->as.unsigned_integer & 3) != (k ? 2u : 1u) || !install(l, p, "BehaviorIO", v))
+                goto mismatch;
+            push(ports[k], (val *)get(p, "symbol"));
+            break;
+        }
+        case NMF_ITEM_WIRE:
+            if (!restore_wire(l, get(settings, "operations"), &op_cursor, x)) {
+                reject(l, x->span, "wire does not match operation or operand types");
+                return NULL;
+            }
+            break;
+        case NMF_ITEM_GRAPH:
+        case NMF_ITEM_NODE: {
+            bool node = x->kind == NMF_ITEM_NODE;
+            const val *selector = node ? node_prototype(l, x) : NULL;
+            if (node && (!selector || x->as.node.with_values || x->as.node.has_arguments ||
+                         x->as.node.priority.present))
+                goto unsupported;
+            const val *child =
+                restore(l, n->text, node ? x->as.node.body : x->as.graph.items, selector, false, x->span);
+            if (!child)
+                return NULL;
+            push(nodes, (val *)child);
+            break;
+        }
+        case NMF_ITEM_HANDLER: {
+            if (changed && !saved_item(l, x)) {
+                if (!retire(l, routes, links))
+                    goto mismatch;
+                break;
+            }
+            dispatch d = {l, id, items, links};
+            if (!restore_handler(&d, x))
+                return NULL;
+            break;
+        }
+        case NMF_ITEM_CONNECT:
+            if (!x->as.connect.delays || x->as.connect.file_id)
+                goto unsupported;
+            if (!connect(l, id, items, links, x->as.connect.from, x->as.connect.to, x->as.connect.delays))
+                return NULL;
+            break;
+        default:
+            goto unsupported;
+        }
+        continue;
+    unsupported:
+        reject(l, x->span, "expected pulse ports, graphs, native nodes, named links or on/emit handlers");
+        return NULL;
+    }
+    if (length(nodes))
+        put(b, "nodes", nodes);
+    if (length(links) != length(routes))
+        goto mismatch;
+    if (changed) {
+        size_t n = 0;
+        each(i, routes) if (at(links, i) != routes) at(links, n++) = at(links, i);
+        links->as.array.count = n;
+    }
+    if (length(links)) {
+        put(b, "links", links);
+    }
+    for (int k = 0; k < 2; k++) {
+        if (length(ports[k]) != length(get(id, lane(k))))
+            goto mismatch;
+        if (length(ports[k]))
+            put(b, lane(k), ports[k]);
+    }
+    val *f = fields(l, id);
+    put(f, "layout", get(id, "layout"));
+    put(f, "behavior", b);
+    put(f, "activity", get(id, "activity"));
+    const val *symbol = install(l, id, "Behavior", f);
+    if (symbol)
+        return symbol;
+mismatch:
+    reject(l, id->span, "invalid identity, port count or route count");
+    return NULL;
+}
+bool nmf_v8_script_document(const nmf_ast_t *a)
+{
+    for (size_t i = 0; i < a->root_count; i++) {
+        const root *r = a->roots[i];
+        if (r->kind != NMF_ROOT_DOCUMENT)
+            continue;
+        if (nmf_indexed_document(r->as.object.fields))
+            return true;
+    }
+    return false;
+}
+bool nmf_v8_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
+{
+    const val *ids = get(doc->as.object.fields, "script_bindings");
+    lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena, .size = length(ids)}, *l = &state;
+    if (ids && !l->size)
+        return reject(l, doc->span, "expected nonempty script_bindings");
+    l->scripts = nmf_static_alloc(st, (l->size + a->root_count) * sizeof(root *));
+    if (!l->scripts)
+        return false;
+    l->bindings = nmf_static_alloc(st, (1 + l->size) * sizeof(binding));
+    if (!l->bindings)
+        return false;
+    l->count = l->size;
+    each(i, ids)
+    {
+        const val *id = at(ids, i), *name = get(id, "instance");
+        if (!is(name, REF) || !get(id, "id") || !get(id, "name") || !get(id, "index") || !get(id, "symbol") ||
+            !get(id, "settings"))
+            return reject(l, id->span, "missing instance or native identity");
+        size_t expected = 6 + !!get(id, "activity") + !!get(id, "layout");
+        const char *lists[] = {"inputs", "outputs", "routes"};
+        for (size_t j = 0; j < 3; j++) {
+            const val *list = get(id, lists[j]);
+            if (!list)
+                continue;
+            if (!length(list))
+                return reject(l, list->span, "expected nonempty binding list");
+            l->count += length(list);
+            expected++;
+        }
+        if (expected != id->as.record.count)
+            return reject(l, id->span, "unexpected binding field");
+        l->bindings[i] = (binding){.data = id, .name = name->as.text};
+    }
+    qsort(l->bindings, l->size, sizeof(binding), compare_bindings);
+    for (size_t i = 1; i < l->size; i++)
+        if (nmf_text_equal(l->bindings[i - 1].name, l->bindings[i].name))
+            return reject(l, l->bindings[i].data->span, "duplicate instance binding");
+    for (size_t i = 0; i < a->root_count; i++) {
+        root *r = a->roots[i];
+        if (r->kind == NMF_ROOT_OBJECT)
+            l->count++;
+        else if (r != doc && r->kind != NMF_ROOT_SCRIPT)
+            return reject(l, r->span, "unexpected declaration");
+    }
+    l->objects = nmf_static_alloc(st, (l->count + 1) * sizeof(root *));
+    if (!l->objects)
+        return false;
+    for (size_t i = 0; i < a->root_count; i++) {
+        root *s = a->roots[i];
+        if (s->kind != NMF_ROOT_SCRIPT || find(l, s->name.text))
+            continue;
+        if (nmf_doc_index(a, s->name.text) != i)
+            return reject(l, s->span, "duplicate script name");
+        size_t pos = nmf_doc_index(a, s->as.script.owner_symbol.text);
+        if (pos == SIZE_MAX || a->roots[pos]->kind != NMF_ROOT_OBJECT)
+            return reject(l, s->span, "missing script host");
+        const val *host = get(a->roots[pos]->as.object.fields, "id");
+        if (!is(host, UNSIGNED) || !host->as.unsigned_integer || host->as.unsigned_integer > UINT32_MAX)
+            return reject(l, s->span, "invalid script host identity");
+        root *add = nmf_static_alloc(st, sizeof(*add));
+        if (!add)
+            return false;
+        *add = *s;
+        add->as.script.native_host = (uint32_t)host->as.unsigned_integer;
+        l->scripts[l->script_count++] = add;
+    }
+    /* An empty scripts section fixes its position among the host's other
+     * native sections. Its contents come exclusively from script ... on. */
+    size_t hosted = 0, scripts = 0;
+    for (size_t i = 0; i < a->root_count; i++) {
+        root *r = a->roots[i];
+        if (r->kind == NMF_ROOT_SCRIPT) {
+            if (find(l, r->name.text))
+                scripts++;
+            continue;
+        }
+        if (r->kind != NMF_ROOT_OBJECT)
+            continue;
+        const val *slot = get(r->as.object.fields, "scripts");
+        if (!slot || !ids)
+            continue;
+        if (!is(slot, ARRAY) || length(slot))
+            return reject(l, slot->span, "expected an empty scripts section");
+        size_t count = 0;
+        for (size_t j = 0; j < a->root_count; j++) {
+            root *s = a->roots[j];
+            if (s->kind == NMF_ROOT_SCRIPT && find(l, s->name.text) &&
+                nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
+                count++;
+        }
+        if (!count)
+            continue;
+        val *list = make(l->arena, NMF_VALUE_ARRAY, count);
+        val *f = copy_except(l->arena, r->as.object.fields, (const char *[]){NULL}, 0);
+        if (!f || !list)
+            return false;
+        for (size_t j = 0; j < f->as.record.count; j++)
+            if (f->as.record.fields[j].value == slot)
+                f->as.record.fields[j].value = list;
+        r->as.object.fields = f;
+        for (size_t j = 0; j < a->root_count; j++) {
+            root *s = a->roots[j];
+            if (s->kind != NMF_ROOT_SCRIPT || !find(l, s->name.text) ||
+                !nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
+                continue;
+            if (s->attribute_count)
+                return reject(l, s->span, "unexpected script attributes");
+            const val *id = restore(l, s->name.text, s->as.script.items, NULL, true, s->span);
+            if (!id)
+                return false;
+            push(list, (val *)id);
+            hosted++;
+        }
+    }
+    if (l->constants)
+        for (size_t i = 0; i < a->root_count; i++) {
+            root *r = a->roots[i];
+            if (!type(r, "ParameterOut"))
+                continue;
+            const val *dest = get(r->as.object.fields, "destinations");
+            each(j, dest)
+            {
+                const val *v = at(dest, j);
+                size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+                if (k != SIZE_MAX && l->constants[k])
+                    return reject(l, v->span, "case parameter has a writer");
+            }
+        }
+    if (hosted != scripts)
+        return reject(l, doc->span, "script owner missing or lacks scripts section");
+    for (size_t j = 0; j < l->size; j++)
+        if (!l->bindings[j].used)
+            return reject(l, l->bindings[j].data->span, "unused instance binding");
+    if (l->retired_count)
+        for (size_t j = 0; j < l->count; j++) {
+            root *r = l->objects[j];
+            if (r && type(r, "Behavior") && !prune_layout(l, r))
+                return false;
+        }
+    size_t pos = 0;
+    for (size_t i = 0; i < a->root_count; i++) {
+        root *r = a->roots[i];
+        if (r->kind != NMF_ROOT_OBJECT)
+            continue;
+        while (pos < l->count && l->objects[pos])
+            pos++;
+        if (pos == l->count)
+            return reject(l, doc->span, "inconsistent object order");
+        l->objects[pos++] = r;
+    }
+    for (size_t j = 0; j < l->count; j++)
+        if (!l->objects[j])
+            return reject(l, doc->span, "missing object");
+    doc->as.object.fields =
+        copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", NULL}, 0);
+    if (!doc->as.object.fields)
+        return false;
+    size_t kept = 0;
+    for (size_t i = 0; i < l->count; i++)
+        if (l->objects[i] != doc)
+            l->objects[kept++] = l->objects[i];
+    l->count = kept;
+    *scripts_out = l->scripts;
+    *count_out = l->script_count;
+    l->objects[l->count] = doc;
+    a->root_count = l->count + 1;
+    a->roots = l->objects;
+    return true;
+}

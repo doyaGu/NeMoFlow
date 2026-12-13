@@ -42,8 +42,14 @@ add_library(nmf_core_objects OBJECT
     src/language/compare.c
     src/language/features.c
     src/language/source.c
+    src/language/objects.c
+    src/language/object_v8.c
+    src/language/document_scripts.c
+    src/language/readable.c
+    src/language/selector.c
     src/language/imports.c
     src/language/static.c
+    src/language/connections.c
     src/language/elaborate.c
     src/language/generate.c
     src/language/library_path.c

@@ -3,7 +3,9 @@
 #include "ast.h"
 #include "lexer.h"
 #include "literal.h"
+#include "readable.h"
 #include "trivia.h"
+#include "../behavior/model.h"
 #include "../model/number.h"
 
 #include <math.h>
@@ -29,6 +31,8 @@ typedef struct out {
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
     nmf_ast_call_name_fn call_name;
     void *user;
+    bool object_data, format_source;
+    const nmf_set_t *identifiers;
 } out_t;
 
 /* Consecutive fragments before one visible token share a range. */
@@ -58,9 +62,21 @@ static void text(out_t *b, const char *s)
 {
     nmf_append(b->text, s, strlen(s));
 }
+typedef struct {
+    nmf_text_t key, identifier;
+} printed_name_t;
+
+static nmf_text_t spelling(const out_t *b, nmf_text_t key)
+{
+    const printed_name_t *entry = b->identifiers
+        ? nmf_set_find(b->identifiers, nmf_hash_text(key), &key) : NULL;
+    return entry ? entry->identifier : key;
+}
+
 static void raw(out_t *b, nmf_ast_name_t name)
 {
-    nmf_append(b->text, name.text.data, name.text.size);
+    nmf_text_t printed = spelling(b, name.text);
+    nmf_append(b->text, printed.data, printed.size);
 }
 static void indent(out_t *b, unsigned depth)
 {
@@ -69,7 +85,7 @@ static void indent(out_t *b, unsigned depth)
 
 static void name(out_t *b, nmf_ast_name_t n)
 {
-    nmf_literal_write_name(b->text, n.text);
+    nmf_literal_write_name(b->text, spelling(b, n.text));
 }
 
 /* A type in a place a declared type may be named: `Name` or `Qualifier.Name`. */
@@ -81,6 +97,8 @@ static void type_reference(out_t *b, nmf_ast_type_ref_t type)
     }
     name(b, type.name);
 }
+
+static void expression(out_t *b, const nmf_ast_expr_t *e);
 
 static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
 {
@@ -120,13 +138,13 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
                    v->as.text.data);
         break;
     case NMF_VALUE_ARRAY:
-        text(b, "[");
+        text(b, v->vector_literal ? "vec3(" : "[");
         for (size_t i = 0; i < v->as.array.count; i++) {
             if (i)
                 text(b, ", ");
             value(b, v->as.array.items[i], depth + 1);
         }
-        text(b, "]");
+        text(b, v->vector_literal ? ")" : "]");
         break;
     case NMF_VALUE_RECORD:
         text(b, "{");
@@ -142,13 +160,24 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         indent(b, depth ? depth - 1 : 0);
         text(b, "}");
         break;
+    case NMF_VALUE_EXPRESSION:
+        expression(b, v->as.expression);
+        break;
+    case NMF_VALUE_REF:
+        text(b, "&");
+        nmf_literal_write_name(b->text, v->as.text);
+        break;
     case NMF_VALUE_TYPE:
-        type_reference(b, v->as.type);
+        /* Object enums are WORDs. Quoting a reserved word turns it into a string. */
+        if (b->object_data)
+            raw(b, v->as.type.name);
+        else
+            type_reference(b, v->as.type);
         break;
     }
+    if (v->degree_suffix)
+        text(b, "deg");
 }
-
-static void expression(out_t *b, const nmf_ast_expr_t *e);
 
 static void arguments(out_t *b, nmf_ast_arguments_t list)
 {
@@ -157,7 +186,14 @@ static void arguments(out_t *b, nmf_ast_arguments_t list)
         if (i)
             text(b, ", ");
         if (list.items[i].key) {
-            expression(b, list.items[i].key);
+            const nmf_ast_expr_t *key = list.items[i].key;
+            if (key->kind == NMF_EXPR_PATH && !key->as.path.count) {
+                if (nmf_literal_word(key->as.path.name.text))
+                    raw(b, key->as.path.name);
+                else
+                    nmf_literal_write_string(b->text, key->as.path.name.text);
+            } else
+                expression(b, key);
             text(b, ": ");
         }
         expression(b, list.items[i].value);
@@ -165,12 +201,16 @@ static void arguments(out_t *b, nmf_ast_arguments_t list)
     text(b, ")");
 }
 
-static bool unsigned_literal(const nmf_ast_expr_t *e)
+/* A leading minus would attach to the literal before its postfix chain.
+ * Signed integer zero also prints without a sign. */
+static bool starts_with_number(const nmf_ast_expr_t *e)
 {
+    if (e->kind == NMF_EXPR_PATH && e->as.path.base)
+        e = e->as.path.base;
     if (e->kind != NMF_EXPR_VALUE)
         return false;
     const nmf_ast_value_t *v = e->as.value;
-    return v->kind == NMF_VALUE_UNSIGNED ||
+    return v->kind == NMF_VALUE_UNSIGNED || (v->kind == NMF_VALUE_SIGNED && !v->as.signed_integer) ||
            ((v->kind == NMF_VALUE_REAL || v->kind == NMF_VALUE_TIME) && !signbit(v->as.real));
 }
 
@@ -190,6 +230,13 @@ static bool path_has_call(const nmf_ast_expr_t *e)
         if (e->as.path.postfix[i].kind == NMF_POSTFIX_CALL)
             return true;
     return false;
+}
+
+/* Only a quoted name followed by a dot reads back as a path head. Before
+ * an index the same spelling would select a character of a string. */
+static bool bare_path_head(const nmf_ast_expr_t *e)
+{
+    return !e->as.path.count || e->as.path.postfix[0].kind == NMF_POSTFIX_INDEX || path_has_call(e);
 }
 
 static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
@@ -223,7 +270,7 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
         const nmf_ast_expr_t *operand = e->as.unary.operand;
         nmf_printf(b->text, "%c", e->as.unary.op);
         /* Without the parentheses, -(1) would become a signed literal. */
-        expression_at(b, operand, e->as.unary.op == '-' && unsigned_literal(operand)
+        expression_at(b, operand, e->as.unary.op == '-' && starts_with_number(operand)
                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_UNARY);
         break;
     }
@@ -252,13 +299,23 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
         nmf_text_t head = e->as.path.name.text;
         bool word = nmf_literal_word(head);
         bool literal = nmf_text_is(head, "true") || nmf_text_is(head, "false") ||
-                       nmf_text_is(head, "none") || nmf_text_is(head, "bytes") ||
-                       nmf_text_is(head, "guid");
+                       nmf_text_is(head, "none");
         bool lifecycle = e->as.path.count == 1 && nmf_text_is(head, "lifecycle") &&
                          e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
                          (nmf_text_is(e->as.path.postfix[0].as.member.text, "start") ||
                           nmf_text_is(e->as.path.postfix[0].as.member.text, "stop"));
-        if (lifecycle || (word && !literal && (!e->as.path.count || path_has_call(e))))
+        if (e->as.path.base) {
+            /* "name".field selects a symbol, ("name").field a string value. */
+            const nmf_ast_expr_t *base = e->as.path.base;
+            bool string_member = base->kind == NMF_EXPR_VALUE && base->as.value->kind == NMF_VALUE_STRING &&
+                                 e->as.path.count && (e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER ||
+                                                      e->as.path.postfix[0].kind == NMF_POSTFIX_PORT);
+            expression_at(b, base, NMF_PREC_PRIMARY + string_member);
+        } else if (e->as.path.name.quoted && (nmf_text_is(head, "document") ||
+                                              nmf_text_is(head, "manager")))
+            nmf_literal_write_string(b->text, head);
+        else if (lifecycle || (word && b->object_data) ||
+                 (word && !literal && bare_path_head(e)))
             raw(b, e->as.path.name);
         else
             name(b, e->as.path.name);
@@ -304,16 +361,21 @@ static void expression(out_t *b, const nmf_ast_expr_t *e)
 static void type_name(out_t *b, nmf_ast_type_name_t type)
 {
     for (size_t i = 0; i < type.count; i++) {
-        nmf_ast_name_t segment = type.segments[i];
         if (i)
             text(b, ".");
-        /* Qualifiers are identifiers. The last segment is a catalog name and
-         * is quoted whenever it is not shaped like one. */
-        if (i + 1 < type.count || nmf_literal_word(segment.text))
-            raw(b, segment);
-        else
-            nmf_literal_write_string(b->text, segment.text);
+        name(b, type.segments[i]);
     }
+}
+
+static void prototype_ref(out_t *b, nmf_ast_type_name_t type, const nmf_ast_value_t *guid,
+                          unsigned depth)
+{
+    if (guid) {
+        text(b, "prototype<");
+        value(b, guid, depth);
+        text(b, ">");
+    } else
+        type_name(b, type);
 }
 
 static void range(out_t *b, nmf_ast_range_t r)
@@ -328,8 +390,9 @@ static void range(out_t *b, nmf_ast_range_t r)
     }
 }
 
-/* A bare `let` at the start of a condition would be parsed as `if let`. */
-static bool starts_with_let(out_t *b, const nmf_ast_expr_t *e)
+/* A record opens a body, let introduces a pattern and default introduces
+ * the fallback arm. Group expressions which would start with those tokens. */
+static bool group_head(out_t *b, const nmf_ast_expr_t *e, const char *keyword)
 {
     while (e->kind == NMF_EXPR_BINARY || e->kind == NMF_EXPR_CONDITIONAL) {
         const nmf_ast_expr_t *left = e->kind == NMF_EXPR_BINARY ? e->as.binary.left
@@ -339,9 +402,12 @@ static bool starts_with_let(out_t *b, const nmf_ast_expr_t *e)
             return false; /* Canonical output already starts with a group. */
         e = left;
     }
-    return e->kind == NMF_EXPR_PATH && nmf_text_is(e->as.path.name.text, "let") &&
-           (!b->call_name || !b->call_name(b->user, e)) &&
-           (!e->as.path.count || path_has_call(e));
+    if (e->kind == NMF_EXPR_PATH && e->as.path.base)
+        e = e->as.path.base;
+    if (e->kind == NMF_EXPR_VALUE && e->as.value->kind == NMF_VALUE_RECORD)
+        return !keyword || strcmp(keyword, "default");
+    return keyword && e->kind == NMF_EXPR_PATH && nmf_text_is(e->as.path.name.text, keyword) &&
+           (!b->call_name || !b->call_name(b->user, e)) && bare_path_head(e);
 }
 
 /* " {" through the closing brace, without a final newline. */
@@ -356,7 +422,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         switch (s->kind) {
         case NMF_STMT_AFTER:
             text(b, "after ");
-            raw(b, s->as.after.name);
+            name(b, s->as.after.name);
             arguments(b, s->as.after.arguments);
             break;
         case NMF_STMT_FOR:
@@ -369,7 +435,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             continue;
         case NMF_STMT_CASE:
             text(b, "case ");
-            expression(b, s->as.select.value);
+            expression_at(b, s->as.select.value, group_head(b, s->as.select.value, NULL)
+                                                     ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
@@ -377,7 +444,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                 for (size_t k = 0; k < arm->label_count; k++) {
                     if (k)
                         text(b, ", ");
-                    expression(b, arm->labels[k]);
+                    expression_at(b, arm->labels[k], !k && group_head(b, arm->labels[k], "default")
+                                                          ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
                 }
                 text(b, ":");
                 block(b, arm->body, depth + 2);
@@ -394,7 +462,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             continue;
         case NMF_STMT_IF:
             text(b, "if ");
-            expression_at(b, s->as.branch.condition, starts_with_let(b, s->as.branch.condition)
+            expression_at(b, s->as.branch.condition, group_head(b, s->as.branch.condition, "let")
                                                         ? NMF_PREC_PRIMARY + 1
                                                         : NMF_PREC_CONDITIONAL);
             block(b, s->as.branch.then, depth + 1);
@@ -424,7 +492,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         case NMF_STMT_CANCEL:
         case NMF_STMT_GOTO:
             text(b, s->kind == NMF_STMT_GOTO ? "goto " : "cancel ");
-            raw(b, s->as.target);
+            name(b, s->as.target);
             break;
         case NMF_STMT_RETURN:
             text(b, "return");
@@ -448,7 +516,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
-            raw(b, s->as.assign.name);
+            name(b, s->as.assign.name);
             if (s->as.assign.compound)
                 nmf_printf(b->text, " %c= ", s->as.assign.compound);
             else
@@ -511,13 +579,48 @@ static void function(out_t *b, const nmf_ast_function_t *f)
     type_reference(b, f->result);
 }
 
+static void priority_attribute(out_t *b, nmf_ast_priority_t priority)
+{
+    text(b, "priority: ");
+    nmf_ast_value_t number = {.span = priority.span};
+    if (priority.value < 0) {
+        number.kind = NMF_VALUE_SIGNED;
+        number.as.signed_integer = priority.value;
+    } else {
+        number.kind = NMF_VALUE_UNSIGNED;
+        number.as.unsigned_integer = (uint32_t)priority.value;
+    }
+    value(b, &number, 1);
+}
+
+static void attribute_group(out_t *, const nmf_ast_attribute_t *, size_t,
+                             const nmf_ast_attribute_join_t *, unsigned);
+
+static bool source_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth)
+{
+    if (!b->format_source || !record || !record->annotations)
+        return false;
+    const nmf_ast_item_attributes_t *a = record->annotations;
+    attribute_group(b, a->items, a->count, a->joins, depth + 1);
+    text(b, " ");
+    return true;
+}
+
 static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth)
 {
-    if (!record || !record->file_id)
+    if (!record || (!record->file_id && !record->priority.present))
         return;
+    if (!record->file_id) {
+        text(b, "@[");
+        priority_attribute(b, record->priority);
+        text(b, "] ");
+        return;
+    }
     out_t anchor = before_source(b);
     b = &anchor;
     nmf_printf(b->text, "@[file_id: %u", record->file_id);
+    if (record->region_lift)
+        text(b, ", region_lift: \"events.v1\"");
     if (record->raw_name) {
         text(b, ", raw_name: ");
         value(b, record->raw_name, depth);
@@ -532,8 +635,62 @@ static void item_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth
         text(b, ", cell_type: ");
         value(b, record->cell_type, depth);
     }
+    if (record->priority.present) {
+        text(b, ", ");
+        priority_attribute(b, record->priority);
+    }
     text(b, "] ");
 }
+
+static void saved_rectangle(out_t *b, const nmf_ast_record_t *record)
+{
+    if (!record || !record->layout.fields)
+        return;
+    text(b, "@[layout: {");
+    bool first = true;
+    if (record->layout_literal) {
+        const nmf_ast_value_t *literal = record->layout_literal;
+        for (size_t i = 0; i < literal->as.record.count; i++) {
+            const nmf_ast_field_t *entry = &literal->as.record.fields[i];
+            if (i)
+                text(b, ", ");
+            nmf_literal_write_name(b->text, entry->key);
+            text(b, ": ");
+            value(b, entry->value, 1);
+        }
+    } else {
+        for (size_t i = 0; i < NMF_LAYOUT_FIELD_COUNT; i++) {
+            if (!(record->layout.fields & (1u << i)))
+                continue;
+            if (!first)
+                text(b, ", ");
+            first = false;
+            text(b, nmf_layout_field_name(i));
+            text(b, ": ");
+            nmf_literal_write_real(b->text, record->layout.values[i]);
+        }
+    }
+    text(b, "}] ");
+}
+
+static void saved_behavior(out_t *b, const nmf_ast_behavior_state_t *state, const char *separator)
+{
+    if (!state->visible)
+        return;
+    text(b, "@[behavior_state: {");
+    for (size_t i = 0; i < state->fields->as.record.count; i++) {
+        const nmf_ast_field_t *field = &state->fields->as.record.fields[i];
+        if (i)
+            text(b, ", ");
+        nmf_literal_write_name(b->text, field->key);
+        text(b, ": ");
+        value(b, field->value, 1);
+    }
+    text(b, "}]");
+    text(b, separator);
+}
+
+
 
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
 {
@@ -544,7 +701,18 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     }
     indent(b, depth);
-    item_anchor(b, record, depth);
+    if (record && !source_anchor(b, record, depth)) {
+        item_anchor(b, record, depth);
+        saved_behavior(b, &record->behavior_state, " ");
+        saved_rectangle(b, record);
+        if (record->saved_disabled)
+            text(b, "@[disabled: true] ");
+    }
+    if (v->annotations) {
+        const nmf_ast_item_attributes_t *a = v->annotations;
+        attribute_group(b, a->items, a->count, a->joins, depth + 1);
+        text(b, " ");
+    }
     switch (v->kind) {
     case NMF_ITEM_REPLACE:
         text(b, "replace ");
@@ -556,15 +724,15 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     case NMF_ITEM_FSM:
         text(b, "fsm ");
-        raw(b, v->as.fsm.name);
+        name(b, v->as.fsm.name);
         text(b, "(initial: ");
-        raw(b, v->as.fsm.initial);
+        name(b, v->as.fsm.initial);
         text(b, ")");
         items(b, v->as.fsm.items, depth + 1);
         return;
     case NMF_ITEM_STATE:
         text(b, "state ");
-        raw(b, v->as.graph.name);
+        name(b, v->as.graph.name);
         items(b, v->as.graph.items, depth + 1);
         return;
     case NMF_ITEM_ENTER:
@@ -575,7 +743,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     case NMF_ITEM_HANDLER:
         text(b, "on ");
-        raw(b, v->as.handler.name);
+        name(b, v->as.handler.name);
         text(b, "(");
         expression(b, v->as.handler.event);
         text(b, ")");
@@ -584,7 +752,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     case NMF_ITEM_TIMER:
         text(b, "timer ");
-        raw(b, v->as.timer.name);
+        name(b, v->as.timer.name);
         if (v->as.timer.parameter_count) {
             text(b, "(");
             for (size_t i = 0; i < v->as.timer.parameter_count; i++) {
@@ -613,9 +781,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
          * one field cannot move to the other. Structural output is sorted. */
         bool reversed = b->layout && stop.span.begin < start.span.begin;
         text(b, reversed ? "lifecycle(stop: " : "lifecycle(start: ");
-        raw(b, reversed ? stop : start);
+        name(b, reversed ? stop : start);
         text(b, reversed ? ", start: " : ", stop: ");
-        raw(b, reversed ? start : stop);
+        name(b, reversed ? start : stop);
         text(b, ");\n");
         return;
     }
@@ -645,7 +813,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     case NMF_ITEM_GRAPH:
         text(b, "graph ");
         name(b, v->as.graph.name);
-        if (record)
+        if (record && !record->region_lift)
             records(b, v->as.graph.records, v->as.graph.record_count, depth + 1);
         else
             items(b, v->as.graph.items, depth + 1);
@@ -654,10 +822,15 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         definition(b, v->as.definition, depth);
         return;
     case NMF_ITEM_NODE:
+        if (v->as.node.priority.present && !v->annotations) {
+            text(b, "@[");
+            priority_attribute(b, v->as.node.priority);
+            text(b, "] ");
+        }
         text(b, "node ");
         name(b, v->as.node.name);
         text(b, ": ");
-        type_name(b, v->as.node.type);
+        prototype_ref(b, v->as.node.type, v->as.node.prototype_guid, depth);
         if (v->as.node.has_arguments)
             arguments(b, v->as.node.arguments);
         if (v->as.node.exact || v->as.node.with_values) {
@@ -679,9 +852,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         name(b, v->as.ref.name);
         text(b, ": ");
         raw(b, v->as.ref.object);
-        if (v->as.ref.type.count) {
+        if (v->as.ref.type.count || v->as.ref.prototype_guid) {
             text(b, "<");
-            type_name(b, v->as.ref.type);
+            prototype_ref(b, v->as.ref.type, v->as.ref.prototype_guid, depth);
             text(b, ">");
         }
         text(b, " = ");
@@ -696,12 +869,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         nmf_literal_write_string(b->text, v->as.remove.text);
         break;
     case NMF_ITEM_CONNECT:
-        if (v->as.connect.file_id) {
+        if (v->as.connect.file_id && !(record && b->format_source && record->annotations)) {
             out_t anchor = before_source(b);
             nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
         }
         text(b, "link ");
-        if (v->as.connect.file_id) {
+        if (v->as.connect.name.text.data) {
             name(b, v->as.connect.name);
             text(b, " = ");
         }
@@ -721,6 +894,24 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             }
             text(b, " }");
         }
+        break;
+    case NMF_ITEM_EXPOSE:
+        text(b, "expose ");
+        expression(b, v->as.expose.parameter);
+        text(b, v->as.expose.output ? " as pout " : " as pin ");
+        name(b, v->as.expose.name);
+        break;
+    case NMF_ITEM_PULSE:
+        text(b, "pulse ");
+        name(b, v->as.pulse);
+        break;
+    case NMF_ITEM_WIRE:
+        text(b, "wire ");
+        name(b, v->as.wire.name);
+        text(b, ": ");
+        type_reference(b, v->as.wire.type);
+        text(b, " = ");
+        expression(b, v->as.wire.value);
         break;
     case NMF_ITEM_PORT:
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
@@ -759,12 +950,56 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     text(b, ";\n");
 }
 
-/* " {" through the closing brace and its newline. */
+/* Expanded graph paths remain the identities used for binding. Only
+ * declarations requiring IDENT need a printable alias, shared by all uses. */
+static bool needs_identifier(nmf_ast_items_t list, const nmf_ast_item_t *v)
+{
+    if (v->kind == NMF_ITEM_NODE)
+        return !nmf_literal_plain_name(v->as.node.name.text) &&
+               nmf_behavior_calls(list, v->as.node.name.text);
+    return v->kind == NMF_ITEM_CONST && !nmf_literal_plain_name(v->as.variable.name.text);
+}
+
+static bool identifiers(nmf_ast_items_t list, nmf_set_t *aliases)
+{
+    nmf_set_t names = {.arena = aliases->arena, .same = nmf_set_same_text};
+    for (size_t i = 0; i < list.count; ++i) {
+        const nmf_ast_name_t *n = nmf_ast_item_name(list.data[i]);
+        if (n && !nmf_readable_reserve(&names, n->text))
+            return false;
+    }
+    for (size_t i = 0; i < list.count; ++i) {
+        const nmf_ast_item_t *v = list.data[i];
+        if (!needs_identifier(list, v))
+            continue;
+        printed_name_t *entry = nmf_arena_alloc(aliases->arena, sizeof(*entry));
+        if (!entry)
+            return false;
+        entry->key = nmf_ast_item_name(v)->text;
+        entry->identifier = nmf_readable_name(&names, entry->key, "", "");
+        if (!entry->identifier.data || !nmf_set_add(aliases, nmf_hash_text(entry->key), entry))
+            return false;
+    }
+    return true;
+}
+
 static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
 {
+    nmf_arena_t arena = {0};
+    nmf_set_t aliases = {.arena = &arena, .same = nmf_set_same_text};
+    const nmf_set_t *outer = b->identifiers;
+    for (size_t i = 0; i < list.count; ++i)
+        if (needs_identifier(list, list.data[i])) {
+            if (!identifiers(list, &aliases))
+                b->text->failed = true;
+            b->identifiers = &aliases;
+            break;
+        }
     text(b, " {\n");
     for (size_t i = 0; i < list.count; i++)
         item(b, list.data[i], depth, NULL);
+    b->identifiers = outer;
+    nmf_arena_release(&arena);
     indent(b, depth ? depth - 1 : 0);
     text(b, "}\n");
 }
@@ -773,7 +1008,11 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
 {
     indent(b, depth);
     if (!record->data) {
-        item_anchor(b, record, depth);
+        if (!source_anchor(b, record, depth)) {
+            item_anchor(b, record, depth);
+            saved_behavior(b, &record->behavior_state, " ");
+            saved_rectangle(b, record);
+        }
         text(b, "node ");
         name(b, record->symbol);
         text(b, ": ");
@@ -783,7 +1022,7 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
         raw(b, record->object);
         if (!nmf_text_is(record->object.text, "self")) {
             text(b, " ");
-            if (nmf_text_is(record->object.text, "behavior"))
+            if (!nmf_text_is(record->object.text, "object"))
                 name(b, record->symbol);
             else
                 raw(b, record->symbol);
@@ -815,15 +1054,12 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
     text(b, "}\n");
 }
 
-static void attributes(out_t *b, const nmf_ast_root_t *root)
+static void attribute_group(out_t *b, const nmf_ast_attribute_t *items, size_t count,
+                             const nmf_ast_attribute_join_t *joins, unsigned depth)
 {
-    if (!root->attribute_count)
-        return;
-    out_t anchor = before_source(b);
-    b = &anchor;
-    const nmf_ast_attribute_join_t *join = b->layout ? root->attribute_joins : NULL;
+    const nmf_ast_attribute_join_t *join = b->layout ? joins : NULL;
     text(b, "@[");
-    for (size_t i = 0; i < root->attribute_count; i++) {
+    for (size_t i = 0; i < count; i++) {
         if (join && i == join->index) {
             nmf_trivia_omit(b->layout, join->close);
             nmf_trivia_omit(b->layout, join->at);
@@ -834,11 +1070,32 @@ static void attributes(out_t *b, const nmf_ast_root_t *root)
         }
         if (i)
             text(b, ", ");
-        raw(b, root->attributes[i].name);
+        raw(b, items[i].name);
         text(b, ": ");
-        value(b, root->attributes[i].value, 1);
+        value(b, items[i].value, depth);
     }
-    text(b, "]\n");
+    text(b, "]");
+}
+
+static void attributes(out_t *b, const nmf_ast_root_t *root)
+{
+    if (!root->attribute_count)
+        return;
+    /* The layout belongs to the visible program. Only base assertions
+     * go to the sidecar. The exporter places slot_gaps last. */
+    size_t count = root->attribute_count;
+    bool layout = b->detached && nmf_text_is(root->attributes[count - 1].name.text, "slot_gaps");
+    if (layout)
+        --count;
+    if (count) {
+        out_t anchor = before_source(b);
+        attribute_group(&anchor, root->attributes, count, root->attribute_joins, 1);
+        text(&anchor, "\n");
+    }
+    if (layout) {
+        attribute_group(b, root->attributes + count, 1, NULL, 1);
+        text(b, "\n");
+    }
 }
 
 /* A block declaration, at the indentation of `depth`. */
@@ -988,24 +1245,40 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         expression(b, r->as.overlay.selector);
         items(b, r->as.overlay.items, 1);
         break;
-    case NMF_ROOT_OBJECT_OVERLAY:
+    case NMF_ROOT_OBJECT_OVERLAY: {
         attributes(b, r);
         text(b, "overlay ");
         raw(b, r->name);
         text(b, " on ");
         expression(b, r->as.object_overlay.selector);
-        text(b, " {\n    set ");
-        expression(b, r->as.object_overlay.target);
-        text(b, " = ");
-        expression(b, r->as.object_overlay.value);
-        text(b, ";\n}\n");
+        if (r->as.object_overlay.remove) {
+            text(b, " {\n    delete;\n}\n");
+            break;
+        }
+        text(b, " {\n");
+        out_t fields = *b;
+        fields.object_data = true;
+        for (size_t i = 0; i < r->as.object_overlay.updates.count; ++i) {
+            const nmf_ast_argument_t *update = &r->as.object_overlay.updates.items[i];
+            text(b, "    set ");
+            expression(&fields, update->key);
+            text(b, " = ");
+            expression(&fields, update->value);
+            text(b, ";\n");
+        }
+        text(b, "}\n");
         break;
+    }
     case NMF_ROOT_SCRIPT:
     case NMF_ROOT_INSTANCE:
+        attributes(b, r);
         text(b, "script ");
         name(b, r->name);
         text(b, " on ");
-        owner(b, r->as.script.owner);
+        if (r->as.script.owner_symbol.text.size)
+            raw(b, r->as.script.owner_symbol);
+        else
+            owner(b, r->as.script.owner);
         if (r->kind == NMF_ROOT_INSTANCE) {
             text(b, " = ");
             type_name(b, r->as.script.type);
@@ -1017,6 +1290,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_EXACT_SCRIPT:
         attributes(b, r);
+        saved_behavior(b, &r->as.script.behavior_state, "\n");
         text(b, "script ");
         name(b, r->name);
         text(b, " on ");
@@ -1024,6 +1298,35 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         records(b, r->as.script.records, r->as.script.record_count, 1);
         text(b, "\n");
         break;
+    case NMF_ROOT_CLASS:
+    case NMF_ROOT_OBJECT:
+    case NMF_ROOT_DOCUMENT: {
+        attributes(b, r);
+        if (r->kind == NMF_ROOT_DOCUMENT)
+            text(b, "document");
+        else {
+            text(b, r->kind == NMF_ROOT_CLASS ? "extern class " : "object ");
+            raw(b, r->name);
+            if (r->as.object.type.name.text.size) {
+                text(b, ": ");
+                type_reference(b, r->as.object.type);
+            }
+        }
+        text(b, " {\n");
+        const nmf_ast_value_t *fields = r->as.object.fields;
+        out_t data = *b;
+        data.object_data = r->kind != NMF_ROOT_CLASS;
+        for (size_t i = 0; i < fields->as.record.count; ++i) {
+            const nmf_ast_field_t *f = fields->as.record.fields + i;
+            indent(b, 1);
+            text(b, f->key.data);
+            text(b, ": ");
+            value(&data, f->value, 2);
+            text(b, ";\n");
+        }
+        text(b, "}\n");
+        break;
+    }
     case NMF_ROOT_EXACT_OBJECT:
         attributes(b, r);
         text(b, "object ");
@@ -1069,7 +1372,7 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;
-    out_t printer = {.text = &b, .detached = detached, .layout = keep ? &layout : NULL,
+    out_t printer = {.text = &b, .format_source = trivia, .detached = detached, .layout = keep ? &layout : NULL,
                      .source = keep ? &ast->source : NULL, .call_name = call_name, .user = user};
     text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)

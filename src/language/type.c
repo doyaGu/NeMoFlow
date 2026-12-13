@@ -9,7 +9,10 @@
 
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
+#include "../model/number.h"
 
+#include <errno.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -18,6 +21,7 @@ typedef struct declaring {
     const nmf_sources_t *sources;
     const nmf_scopes_t *scopes;
     nmf_extern_types_t *types;
+    nmf_static_scope_t *member_constants[NMF_SOURCE_UNITS];
 } declaring_t;
 
 #define fail(d, span, ...) nmf_static_fail((d)->st, (span), __VA_ARGS__)
@@ -174,8 +178,32 @@ static bool stored_plain(declaring_t *d, nmf_extern_type_t *t)
 
 /* ---- Members ----------------------------------------------------------- */
 
-static bool member_value(declaring_t *d, const nmf_ast_value_t *v, int32_t *out)
+static bool member_value(declaring_t *d, const nmf_extern_type_t *type,
+                         const nmf_ast_value_t *v, int32_t *out)
 {
+    if (v->kind == NMF_VALUE_EXPRESSION) {
+        size_t unit = type->declaration->unit;
+        nmf_static_scope_t *scope = d->member_constants[unit];
+        if (!scope) {
+            scope = nmf_static_alloc(d->st, sizeof(*scope));
+            if (!scope)
+                return false;
+            d->member_constants[unit] = scope;
+            const nmf_ast_t *tree = d->sources->units[unit].tree;
+            for (size_t i = 0; i < tree->root_count; ++i) {
+                const nmf_ast_root_t *r = tree->roots[i];
+                if (r->kind == NMF_ROOT_CONST &&
+                    !nmf_static_define(d->st, scope, r->name, r->as.constant.type,
+                                       r->as.constant.value))
+                    return false;
+            }
+        }
+        const nmf_ast_expr_t *expr = nmf_static_eval(d->st, scope, v->as.expression, 0);
+        if (!expr)
+            return false;
+        if (expr->kind == NMF_EXPR_VALUE)
+            v = expr->as.value;
+    }
     if (v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
         *out = (int32_t)v->as.unsigned_integer;
         return true;
@@ -221,7 +249,7 @@ static bool members(declaring_t *d, nmf_extern_type_t *t)
         } else if (structure)
             ok = part(d, t, m->type, "holds", &t->holds[i]);
         else
-            ok = member_value(d, m->value, &t->members[i].value);
+            ok = member_value(d, t, m->value, &t->members[i].value);
     }
     nmf_set_release(&names);
     return ok;
@@ -505,6 +533,75 @@ const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *st,
     const nmf_extern_type_t *out;
     (void)nmf_extern_types_require(st, types, scopes, scope, type, &out);
     return out;
+}
+
+/* Validate literals against the source identity before a builder is selected.
+ * Exact buffers and storage selectors have separate transport contracts. */
+const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
+{
+    const char *written = port->as.port.type.name.text.data;
+    const nmf_extern_type_t *slot = port->as.port.declared;
+    const nmf_ast_expr_t *x = port->as.port.value;
+    if (!x)
+        return NULL;
+    const nmf_word_t *word = slot ? nmf_word_of_guid(slot->guid)
+                                  : nmf_word_of_guid(port->as.port.host_type);
+    if (!slot && !word && written && !port->as.port.type.qualifier.text.data)
+        word = nmf_word_of_name(written);
+    if (x->kind == NMF_EXPR_PATH) {
+        nmf_text_t call = nmf_ast_callee(x);
+        nmf_guid_t expected = slot ? slot->guid : word ? word->guid : port->as.port.host_type;
+        nmf_guid_t given = x->as.path.saved_type;
+        if (nmf_text_is(call, "saved_value") && (given.d1 || given.d2) &&
+            (expected.d1 || expected.d2) && !nmf_guid_equal(given, expected))
+            return "saved parameter requires the exact type GUID";
+        if (nmf_text_is(call, "object") && (word || (slot && !slot->info.object_class)))
+            return "object() requires an object reference type";
+        if ((expected.d1 || expected.d2) &&
+            ((nmf_text_is(call, "message") && !nmf_guid_equal(expected, NMF_GUID_MESSAGE)) ||
+             (nmf_text_is(call, "attribute") && !nmf_guid_equal(expected, NMF_GUID_ATTRIBUTE))))
+            return "manager constructor does not match the parameter type";
+        return NULL;
+    }
+    if (x->kind != NMF_EXPR_VALUE)
+        return word ? "expected a scalar storage value" : NULL;
+    nmf_value_kind_t kind = x->as.value->kind;
+    if (kind == NMF_VALUE_BYTES) {
+        if (word && !nmf_guid_equal(word->guid, NMF_GUID_STRING) &&
+            x->as.value->as.text.size != (nmf_guid_equal(word->guid, NMF_GUID_VECTOR) ? 24 : 8))
+            return "buffer literal does not match the exact type width";
+        return NULL;
+    }
+    if (!word && !slot)
+        return NULL;
+    nmf_written_t form = slot ? nmf_extern_type_form(slot) :
+        nmf_extern_type_form(&(nmf_extern_type_t){.guid = word->guid});
+    int64_t integer;
+    double number;
+    nmf_text_t text;
+    switch (form) {
+    case NMF_WRITTEN_INT:
+        return nmf_static_int(x, &integer) ? NULL : "integer storage requires an int32 value";
+    case NMF_WRITTEN_BOOL:
+        return kind == NMF_VALUE_BOOL ? NULL : "bool storage requires true/false";
+    case NMF_WRITTEN_STRING:
+        return kind == NMF_VALUE_STRING ? NULL : "str storage requires a string literal";
+    case NMF_WRITTEN_NUMBER:
+        if (nmf_static_string(x, &text)) {
+            char *end;
+            errno = 0;
+            number = nmf_strtod_c(text.data, &end);
+            if (errno || end == text.data || *end)
+                return "invalid finite float value";
+        } else if (!nmf_static_number(x, &number) &&
+                   !(word && nmf_guid_equal(word->guid, NMF_GUID_TIME) && nmf_static_time(x, &number)))
+            return "float storage requires a number or numeric string";
+        return isfinite((float)number) ? NULL : "float storage must be finite binary32";
+    case NMF_WRITTEN_NONE:
+        return kind == NMF_VALUE_NONE ? NULL : "object storage requires none or an object reference";
+    default:
+        return NULL;
+    }
 }
 
 bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_extern_type_t *slot,

@@ -7,11 +7,14 @@
  * The result shares unchanged subtrees with the trees it was made from, so
  * those must stay alive for as long as it is used. */
 #include "../behavior/model.h"
+#include "../behavior/expression.h"
 #include "block.h"
 #include "frontend.h"
 #include "literal.h"
+#include "objects.h"
 #include "selector.h"
 #include "../model/parameter_types.h"
+#include "../model/set.h"
 #include "static.h"
 
 #include <stdarg.h>
@@ -29,7 +32,10 @@ enum {
 typedef struct symbols {
     struct symbols *parent;
     nmf_text_t prefix;
-    nmf_text_t *names;
+    nmf_static_scope_t *iteration;
+    const nmf_ast_item_t *callback; /* Timer arguments take precedence in value expressions. */
+    bool in_state;                 /* State-local timer slots keep their own names. */
+    const nmf_ast_item_t **items;
     size_t count, capacity;
 } symbols_t;
 
@@ -319,7 +325,7 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
  * and the constants, template parameters and loop variables it mentions.
  * `block` is used instead of `items` for the body of a replacement. */
 static void dependencies(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t items,
-                         const nmf_ast_block_t *block, item_list_t *output)
+                         const nmf_ast_block_t *block, item_list_t *output, const symbols_t *generated)
 {
 #define USED(name) (block ? block_uses(*block, (name)) : items_use(items, (name)))
 #define TAKEN(name)                                                                              \
@@ -342,6 +348,11 @@ static void dependencies(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_item
     }
     for (nmf_static_scope_t *scope = env; scope && !e->st.failed; scope = scope->parent)
         for (size_t i = 0; i < scope->count && !e->st.failed; i++) {
+            bool index = false;
+            for (const symbols_t *s = generated; s; s = s->parent)
+                index |= s->iteration == scope;
+            if (index)
+                continue; /* Each handler carries its own substituted iteration value. */
             nmf_static_binding_t *b = &scope->bindings[i];
             nmf_text_t name = b->name;
             if (!USED(name) || TAKEN(name))
@@ -375,30 +386,37 @@ static void dependencies(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_item
 
 /* ---- Structural names -------------------------------------------------- */
 
-static void declare_symbol(elaboration_t *e, symbols_t *scope, nmf_text_t name)
+static const nmf_ast_item_t *find_symbol(const symbols_t *scope, nmf_text_t name)
+{
+    for (size_t i = 0; i < scope->count; i++)
+        if (nmf_text_equal(nmf_ast_item_name(scope->items[i])->text, name))
+            return scope->items[i];
+    return NULL;
+}
+
+static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_item_t *item)
 {
     if (scope->count == scope->capacity) {
         size_t capacity = scope->capacity ? scope->capacity * 2 : 8;
-        nmf_text_t *names = nmf_static_alloc(&e->st, capacity * sizeof(*names));
-        if (!names)
+        const nmf_ast_item_t **items = nmf_static_alloc(&e->st, capacity * sizeof(*items));
+        if (!items)
             return;
         if (scope->count)
-            memcpy(names, scope->names, scope->count * sizeof(*names));
-        scope->names = names;
+            memcpy(items, scope->items, scope->count * sizeof(*items));
+        scope->items = items;
         scope->capacity = capacity;
     }
-    scope->names[scope->count++] = name;
+    scope->items[scope->count++] = item;
 }
 /* The scoped name of a declaration visible from here. A template body sees
  * its own declarations only, not those of the graph that instantiates it. */
 static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_ast_name_t *out)
 {
     for (; scope; scope = scope->parent)
-        for (size_t i = 0; i < scope->count; i++)
-            if (nmf_text_equal(scope->names[i], name.text)) {
-                *out = scoped(e, scope->prefix, name);
-                return out->text.data != NULL;
-            }
+        if (find_symbol(scope, name.text)) {
+            *out = scoped(e, scope->prefix, name);
+            return out->text.data != NULL;
+        }
     fail(e, name.span, "'%s' is not declared in this graph", name.text.data);
     return false;
 }
@@ -410,13 +428,17 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
                                  const nmf_ast_expr_t *v)
 {
     nmf_ast_name_t name = {0}, bound;
-    if (v && v->kind == NMF_EXPR_PATH)
+    if (v && v->kind == NMF_EXPR_PATH && !v->as.path.base)
         name = v->as.path.name;
     else if (v && v->kind == NMF_EXPR_VALUE && v->as.value->kind == NMF_VALUE_STRING)
         name = (nmf_ast_name_t){.text = v->as.value->as.text, .quoted = true, .span = v->span};
     else {
         if (v)
             fail(e, v->span, "Expected the name of a declaration");
+        return NULL;
+    }
+    if (!name.quoted && nmf_reserved_word(name.text.data, name.text.size)) {
+        fail(e, name.span, "A reserved word must be quoted in an endpoint");
         return NULL;
     }
     if (!symbol(e, syms, name, &bound))
@@ -440,6 +462,10 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
                 nmf_printf(&text, "[%lld]", (long long)index);
             break;
         case NMF_POSTFIX_PORT:
+            if (i + 1 != v->as.path.count) {
+                fail(e, v->span, "A port must end its path");
+                break;
+            }
             port = nmf_static_alloc(&e->st, sizeof(*port));
             if (port) {
                 *port = *step;
@@ -468,29 +494,100 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
     return out;
 }
 
+/* Resolve the leaves of a wire as static values or structural endpoints. */
+static nmf_ast_expr_t *wire_expression(elaboration_t *e, nmf_static_scope_t *env,
+                                       symbols_t *syms, const nmf_ast_expr_t *v, unsigned depth)
+{
+    if (!v || e->st.failed)
+        return NULL;
+    if (depth > 128) {
+        fail(e, v->span, "Wire expression is nested too deeply");
+        return NULL;
+    }
+    switch (v->kind) {
+    case NMF_EXPR_PATH:
+        if (v->as.path.base || nmf_static_find(env, v->as.path.name.text))
+            return (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v, 0);
+        return endpoint(e, env, syms, v);
+    case NMF_EXPR_VALUE:
+        return v->as.value->kind == NMF_VALUE_STRING ? endpoint(e, env, syms, v)
+                                                     : (nmf_ast_expr_t *)v;
+    case NMF_EXPR_UNARY:
+    case NMF_EXPR_BINARY:
+    case NMF_EXPR_CONDITIONAL: {
+        nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
+        if (!out)
+            return NULL;
+        *out = *v;
+        if (v->kind == NMF_EXPR_UNARY)
+            out->as.unary.operand = wire_expression(e, env, syms, v->as.unary.operand, depth + 1);
+        else if (v->kind == NMF_EXPR_BINARY) {
+            out->as.binary.left = wire_expression(e, env, syms, v->as.binary.left, depth + 1);
+            out->as.binary.right = wire_expression(e, env, syms, v->as.binary.right, depth + 1);
+        } else {
+            out->as.conditional.condition = wire_expression(e, env, syms, v->as.conditional.condition, depth + 1);
+            out->as.conditional.then = wire_expression(e, env, syms, v->as.conditional.then, depth + 1);
+            out->as.conditional.otherwise = wire_expression(e, env, syms, v->as.conditional.otherwise, depth + 1);
+        }
+        return out;
+    }
+    default:
+        fail(e, v->span, "Wire expressions use scalar values, unary and binary operators, and conditional selection");
+        return NULL;
+    }
+}
+
+static const nmf_ast_expr_t *path_value(elaboration_t *e, nmf_static_scope_t *env,
+                                        const nmf_ast_expr_t *value)
+{
+    if (value->kind != NMF_EXPR_LIST)
+        return nmf_static_eval(&e->st, env, value, 0);
+    if (!value->as.list.count || value->as.list.count > NMF_GRAPH_DEPTH_MAX) {
+        fail(e, value->span, "Expected a nonempty path within the graph depth limit");
+        return NULL;
+    }
+    nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
+    nmf_ast_expr_t **segments = nmf_static_alloc(&e->st, value->as.list.count * sizeof(*segments));
+    if (!out || !segments)
+        return NULL;
+    for (size_t i = 0; i < value->as.list.count; i++) {
+        segments[i] = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, value->as.list.items[i], 0);
+        if (!segments[i])
+            return NULL;
+    }
+    *out = *value;
+    out->as.list.items = segments;
+    return out;
+}
+
 /* The selector's constructor is determined by the position, not by the
  * value's spelling. Static operands are resolved here; host lookup is later. */
 static nmf_ast_expr_t *identity_selector(elaboration_t *e, nmf_static_scope_t *env,
-                                         const nmf_ast_expr_t *v, bool script)
+                                         const nmf_ast_expr_t *v, const char *kind)
 {
-    const char *kind = script ? "script" : "path";
+    const bool path_lookup = !strcmp(kind, "path");
+    const bool saved_value = !strcmp(kind, "parameter") || !strcmp(kind, "object");
     const nmf_ast_argument_t *arg = nmf_selector_argument(v, kind);
-    if (!arg || (arg->key && !nmf_selector_file_id_key(arg->key))) {
-        fail(e, v->span, "Expected %s(\"name\") or %s(file_id: N)", kind, kind);
+    if (!arg || (arg->key && !nmf_selector_file_id_key(arg->key)) || (saved_value && !arg->key)) {
+        if (saved_value)
+            fail(e, v->span, "Expected %s(file_id: N) against the original save", kind);
+        else
+            fail(e, v->span, "Expected %s(\"name\") or %s(file_id: N)", kind, kind);
         return NULL;
     }
     const nmf_ast_expr_t *value = arg->value;
     /* File IDs can be unsigned literals outside the range of an int value. */
     if (!(arg->key && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_UNSIGNED))
-        value = nmf_static_eval(&e->st, env, value, 0);
+        value = !path_lookup || arg->key ? nmf_static_eval(&e->st, env, value, 0) : path_value(e, env, value);
     if (!value)
         return NULL;
     nmf_ast_argument_t resolved = {.key = arg->key, .value = (nmf_ast_expr_t *)value};
-    bool compound = !script && (value->kind == NMF_EXPR_LIST ||
-                               (value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_RECORD));
-    if (arg->key ? !nmf_selector_file_id(&resolved) : !nmf_selector_name(&resolved) && !compound) {
+    nmf_path_selector_t path;
+    if (saved_value ? !nmf_selector_stored_id(&resolved)
+                    : path_lookup ? !nmf_selector_path(&resolved, &path)
+                                  : (arg->key ? !nmf_selector_file_id(&resolved) : !nmf_selector_name(&resolved))) {
         fail(e, arg->value->span, arg->key ? "A file ID must be a nonzero unsigned 32-bit integer"
-                                          : "Expected a nonempty exact name or path");
+                                          : "Expected a nonempty exact name or a path of valid name/raw_name segments");
         return NULL;
     }
     if (value == arg->value)
@@ -505,6 +602,36 @@ static nmf_ast_expr_t *identity_selector(elaboration_t *e, nmf_static_scope_t *e
     out->as.path.postfix = step;
     out->as.path.count = 1;
     return out;
+}
+
+static bool saved_ref(const nmf_ast_item_t *v)
+{
+    return v->kind == NMF_ITEM_REF && (nmf_text_is(v->as.ref.object.text, "parameter") ||
+                                      nmf_text_is(v->as.ref.object.text, "object"));
+}
+
+static void saved_ref_type(elaboration_t *, nmf_ast_item_t *);
+
+/* A selector is scoped to the edit layer. Its alias denotes a saved value
+ * or object reference and can be captured by ordinary compile-time values. */
+static void bind_saved_ref(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v)
+{
+    const char *kind = v->as.ref.object.text.data;
+    const nmf_ast_expr_t *selector = identity_selector(e, env, v->as.ref.selector, kind);
+    if (!selector)
+        return;
+    nmf_ast_expr_t *value = nmf_static_alloc(&e->st, sizeof(*value));
+    if (!value)
+        return;
+    nmf_ast_item_t bound = *v;
+    saved_ref_type(e, &bound);
+    if (e->st.failed)
+        return;
+    *value = *selector;
+    value->as.path.saved_type = bound.as.ref.value_type;
+    if (!strcmp(kind, "parameter"))
+        value->as.path.name.text = literal("saved_value");
+    nmf_static_bind(&e->st, env, v->as.ref.name.text, v->as.ref.name.span, value);
 }
 
 static nmf_ast_expr_t *edge_selector(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
@@ -659,19 +786,21 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     nmf_static_scope_t actual = {0}, env = {.parent = around};
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
-        if (!key || key->kind != NMF_EXPR_PATH || key->as.path.count) {
+        nmf_text_t name;
+        if (key && key->kind == NMF_EXPR_PATH && !key->as.path.count)
+            name = key->as.path.name.text;
+        else if (!nmf_static_string(key, &name)) {
             fail(e, args.items[i].value->span, "Block arguments are written 'name: value'");
             return false;
         }
         bool known = false;
         for (size_t j = 0; j < parameter_count; j++)
-            known |= nmf_text_equal(parameters[j].name.text, key->as.path.name.text);
+            known |= nmf_text_equal(parameters[j].name.text, name);
         if (!known) {
-            fail(e, key->span, "Block '%s' has no parameter '%s'", definition->info.name,
-                 key->as.path.name.text.data);
+            fail(e, key->span, "Block '%s' has no parameter '%s'", definition->info.name, name.data);
             return false;
         }
-        if (!nmf_static_bind(&e->st, &actual, key->as.path.name.text, key->span,
+        if (!nmf_static_bind(&e->st, &actual, name, key->span,
                               nmf_static_eval(&e->st, caller, args.items[i].value, 0)))
             return false;
     }
@@ -693,15 +822,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
                  definition->info.name);
             return false;
         }
-        /* Handlers can use a time or an object; other values would have to
-         * be folded into them, which is not done. */
-        if (definition->behavior && !nmf_text_is(parameter->type.text, "time") &&
-            !nmf_text_is(parameter->type.text, "Entity3D")) {
-            fail(e, site, "Block '%s' has registers or handlers and takes only time and Entity3D "
-                          "parameters", definition->info.name);
-            return false;
-        }
-        if (!nmf_static_typed(parameter->type, value)) {
+        value = nmf_static_typed(&e->st, parameter->type, value);
+        if (!value) {
             fail(e, given ? given->span : site, "Parameter '%s' of block '%s' must be %s",
                  parameter->name.text.data, definition->info.name, parameter->type.text.data);
             return false;
@@ -732,11 +854,188 @@ static bool sibling_port(const nmf_ast_expr_t *v)
            v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_PORT;
 }
 
+/* Resolve a sibling's port or the name of an internal pulse. Leave other
+ * behavior expressions intact for the behavior checker. */
+static nmf_ast_expr_t *behavior_pulse(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
+                                      const nmf_ast_expr_t *v)
+{
+    if (sibling_port(v)) {
+        for (symbols_t *scope = syms; scope; scope = scope->parent)
+            for (size_t i = 0; i < scope->count; i++) {
+                const nmf_ast_item_t *port = scope->items[i];
+                if (port->kind != NMF_ITEM_PORT)
+                    continue;
+                for (const nmf_native_endpoint_t *a = port->as.port.native_endpoints; a; a = a->next)
+                    if (nmf_ast_expr_equal(a->expression, v))
+                        return new_path(e, port->as.port.name, v->span);
+            }
+        return endpoint(e, env, syms, v);
+    }
+    if (v && v->kind == NMF_EXPR_PATH && v->as.path.count >= 2 &&
+        v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_MEMBER)
+        return endpoint(e, env, syms, v);
+    nmf_ast_name_t name;
+    if (v && v->kind == NMF_EXPR_PATH && !v->as.path.count)
+        name = v->as.path.name;
+    else if (v && v->kind == NMF_EXPR_VALUE && v->as.value->kind == NMF_VALUE_STRING)
+        name = (nmf_ast_name_t){.text = v->as.value->as.text, .quoted = true, .span = v->span};
+    else
+        return (nmf_ast_expr_t *)v;
+    for (; syms; syms = syms->parent) {
+        const nmf_ast_item_t *item = find_symbol(syms, name.text);
+        if (!item)
+            continue;
+        if ((item->kind == NMF_ITEM_PULSE || item->kind == NMF_ITEM_PORT) && syms->prefix.size)
+            return new_path(e, scoped(e, syms->prefix, name), v->span);
+        return (nmf_ast_expr_t *)v;
+    }
+    if (name.quoted)
+        fail(e, name.span, "Unknown quoted pulse '%s' (generated paths are written without quotes)",
+             name.text.data);
+    return (nmf_ast_expr_t *)v;
+}
+
+/* A generated body shares the graph's lexical bindings. Keep the input
+ * syntax immutable: two iterations may bind the same occurrence differently. */
+static nmf_ast_name_t behavior_name(elaboration_t *e, const symbols_t *scope, nmf_ast_name_t name)
+{
+    for (; scope && scope->prefix.size; scope = scope->parent)
+        if (find_symbol(scope, name.text))
+            return scoped(e, scope->prefix, name);
+    return name;
+}
+
+/* Apply the behavior checker's no-shadowing rule before expansion hides
+ * the original name behind a prefix or substitutes the iteration index. */
+static void behavior_local(elaboration_t *e, const symbols_t *scope, nmf_ast_name_t name)
+{
+    if (nmf_text_is(name.text, "_"))
+        return;
+    for (; scope && scope->prefix.size; scope = scope->parent) {
+        const nmf_static_scope_t *loop = scope->iteration;
+        if (find_symbol(scope, name.text) ||
+            (loop && loop->count && nmf_text_equal(loop->bindings[0].name, name.text))) {
+            fail(e, name.span, "'%s' is already declared", name.text.data);
+            return;
+        }
+    }
+}
+
+static bool callback_parameter(const symbols_t *scope, nmf_text_t name)
+{
+    const nmf_ast_item_t *timer = scope->callback;
+    if (timer)
+        for (size_t i = 0; i < timer->as.timer.parameter_count; ++i)
+            if (nmf_text_equal(timer->as.timer.parameters[i].name.text, name))
+                return true;
+    return false;
+}
+
+static nmf_ast_expr_t *behavior_value(elaboration_t *, symbols_t *, nmf_ast_expr_t *);
+
+static nmf_ast_arguments_t behavior_arguments(elaboration_t *e, symbols_t *syms, nmf_ast_arguments_t a)
+{
+    if (!a.count || !syms->prefix.size)
+        return a;
+    nmf_ast_argument_t *copy = nmf_static_alloc(&e->st, a.count * sizeof(*copy));
+    if (!copy)
+        return (nmf_ast_arguments_t){0};
+    for (size_t i = 0; i < a.count; ++i) {
+        copy[i] = a.items[i];
+        copy[i].value = behavior_value(e, syms, copy[i].value);
+    }
+    return (nmf_ast_arguments_t){copy, a.count};
+}
+
+static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast_expr_t *v)
+{
+    if (!v || !syms->prefix.size || e->st.failed)
+        return v;
+    if (v->kind == NMF_EXPR_VALUE) {
+        nmf_text_t text;
+        if (nmf_static_string(v, &text))
+            for (const symbols_t *s = syms; s && s->prefix.size; s = s->parent) {
+                const nmf_ast_item_t *item = find_symbol(s, text);
+                if (!item)
+                    continue;
+                if (item->kind == NMF_ITEM_REG || (item->kind == NMF_ITEM_PORT && !item->as.port.pulse)) {
+                    nmf_ast_name_t name = {.text = text, .span = v->span, .quoted = true};
+                    return new_path(e, scoped(e, s->prefix, name), v->span);
+                }
+                break;
+            }
+        return v;
+    }
+    bool parameter = v->kind == NMF_EXPR_PATH && !v->as.path.base &&
+                     callback_parameter(syms, v->as.path.name.text);
+    if (v->kind == NMF_EXPR_PATH && !v->as.path.count && !v->as.path.base) {
+        if (parameter)
+            return v;
+        for (symbols_t *s = syms; s && s->prefix.size; s = s->parent) {
+            nmf_ast_name_t name = v->as.path.name;
+            if (find_symbol(s, name.text)) {
+                if (!name.quoted && nmf_reserved_word(name.text.data, name.text.size)) {
+                    fail(e, name.span, "A reserved word must be quoted in a storage reference");
+                    return NULL;
+                }
+                break;
+            }
+            const nmf_static_scope_t *loop = s->iteration;
+            if (loop && loop->count && nmf_text_equal(loop->bindings[0].name, v->as.path.name.text))
+                return (nmf_ast_expr_t *)loop->bindings[0].value;
+        }
+    }
+    nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
+    if (!out)
+        return NULL;
+    *out = *v;
+    switch (v->kind) {
+    case NMF_EXPR_UNARY:
+        out->as.unary.operand = behavior_value(e, syms, v->as.unary.operand);
+        break;
+    case NMF_EXPR_BINARY:
+        out->as.binary.left = behavior_value(e, syms, v->as.binary.left);
+        out->as.binary.right = behavior_value(e, syms, v->as.binary.right);
+        break;
+    case NMF_EXPR_CONDITIONAL:
+        out->as.conditional.condition = behavior_value(e, syms, v->as.conditional.condition);
+        out->as.conditional.then = behavior_value(e, syms, v->as.conditional.then);
+        out->as.conditional.otherwise = behavior_value(e, syms, v->as.conditional.otherwise);
+        break;
+    case NMF_EXPR_PATH: {
+        if (v->as.path.base)
+            out->as.path.base = behavior_value(e, syms, v->as.path.base);
+        else if (!parameter && !nmf_ast_callee(v).data)
+            out->as.path.name = behavior_name(e, syms, v->as.path.name);
+        size_t n = v->as.path.count;
+        if (!n)
+            break;
+        nmf_ast_postfix_t *steps = nmf_static_alloc(&e->st, n * sizeof(*steps));
+        if (!steps)
+            return NULL;
+        memcpy(steps, v->as.path.postfix, n * sizeof(*steps));
+        for (size_t i = 0; i < n; ++i) {
+            if (steps[i].kind == NMF_POSTFIX_CALL)
+                steps[i].as.call = behavior_arguments(e, syms, steps[i].as.call);
+            else if (steps[i].kind == NMF_POSTFIX_INDEX)
+                steps[i].as.index = behavior_value(e, syms, steps[i].as.index);
+            else if (steps[i].kind == NMF_POSTFIX_PORT)
+                steps[i].as.port.index = behavior_value(e, syms, steps[i].as.port.index);
+        }
+        out->as.path.postfix = steps;
+        break;
+    }
+    case NMF_EXPR_LIST:
+    case NMF_EXPR_VALUE:
+        break;
+    }
+    return out;
+}
+
 /* The statements of a body with what they emit to resolved. Inside a
  * replacement (`to` set), emitting to the replaced edge's destination means
  * leaving the region through its Done port. In a behavior (`to` NULL), an
- * emit to the port of a node beside it names that port like any end of a
- * connection. */
+ * emit to a sibling port or internal pulse is resolved as a connection end. */
 static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *env,
                                           symbols_t *syms, const nmf_ast_stmt_t *s,
                                           const nmf_ast_expr_t *to)
@@ -745,11 +1044,58 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
     if (!out)
         return NULL;
     *out = *s;
+    if (!to && syms->prefix.size) {
+        switch (s->kind) {
+        case NMF_STMT_ASSIGN:
+            if (!callback_parameter(syms, s->as.assign.name.text))
+                out->as.assign.name = behavior_name(e, syms, s->as.assign.name);
+            out->as.assign.value = behavior_value(e, syms, s->as.assign.value);
+            break;
+        case NMF_STMT_LET:
+            behavior_local(e, syms, s->as.let.name);
+            out->as.let.value = behavior_value(e, syms, s->as.let.value);
+            break;
+        case NMF_STMT_CALL:
+            out->as.call = behavior_value(e, syms, s->as.call);
+            /* A call statement names a graph instance. Expression calls
+             * instead resolve to functions in the definition scope. */
+            if (nmf_ast_callee(out->as.call).data)
+                out->as.call->as.path.name = behavior_name(e, syms, s->as.call->as.path.name);
+            break;
+        case NMF_STMT_AFTER:
+            if (!syms->in_state)
+                out->as.after.name = behavior_name(e, syms, s->as.after.name);
+            out->as.after.arguments = behavior_arguments(e, syms, s->as.after.arguments);
+            break;
+        case NMF_STMT_CANCEL:
+            if (!syms->in_state)
+                out->as.target = behavior_name(e, syms, s->as.target);
+            break;
+        case NMF_STMT_IF:
+            out->as.branch.condition = behavior_value(e, syms, s->as.branch.condition);
+            break;
+        case NMF_STMT_IF_LET:
+            behavior_local(e, syms, s->as.if_let.name);
+            out->as.if_let.value = behavior_value(e, syms, s->as.if_let.value);
+            break;
+        case NMF_STMT_CASE:
+            out->as.select.value = behavior_value(e, syms, s->as.select.value);
+            break;
+        case NMF_STMT_FOR:
+            behavior_local(e, syms, s->as.loop.name);
+            out->as.loop.range.start = behavior_value(e, syms, s->as.loop.range.start);
+            out->as.loop.range.end = behavior_value(e, syms, s->as.loop.range.end);
+            out->as.loop.range.step = behavior_value(e, syms, s->as.loop.range.step);
+            break;
+        default:
+            break;
+        }
+    }
     switch (s->kind) {
     case NMF_STMT_EMIT: {
         if (!to) {
-            if (sibling_port(s->as.emit) &&
-                !(out->as.emit = endpoint(e, env, syms, s->as.emit)))
+            out->as.emit = behavior_pulse(e, env, syms, s->as.emit);
+            if (!out->as.emit)
                 return NULL;
             break;
         }
@@ -778,6 +1124,14 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
             return NULL;
         for (size_t i = 0; i < s->as.select.arm_count; i++) {
             arms[i] = s->as.select.arms[i];
+            if (!to && syms->prefix.size && arms[i].label_count) {
+                nmf_ast_expr_t **labels = nmf_static_alloc(&e->st, arms[i].label_count * sizeof(*labels));
+                if (!labels)
+                    return NULL;
+                for (size_t j = 0; j < arms[i].label_count; ++j)
+                    labels[j] = behavior_value(e, syms, arms[i].labels[j]);
+                arms[i].labels = labels;
+            }
             arms[i].body = rewrite(e, env, syms, arms[i].body, to);
         }
         out->as.select.arms = arms;
@@ -864,7 +1218,7 @@ static void replacement(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
     item_list_t body = {0};
     append(e, &body, pulse_port(e, NMF_PORT_IN, "Activate", item->span));
     append(e, &body, pulse_port(e, NMF_PORT_OUT, "Done", item->span));
-    dependencies(e, env, (nmf_ast_items_t){0}, &statements, &body);
+    dependencies(e, env, (nmf_ast_items_t){0}, &statements, &body, NULL);
     nmf_ast_item_t *handler = new_item(e, NMF_ITEM_HANDLER, item->span);
     if (handler) {
         handler->as.handler.name = (nmf_ast_name_t){.text = literal("replacement"), .span = item->span};
@@ -916,6 +1270,21 @@ static const nmf_extern_type_t *unit_type(void *user, nmf_ast_type_ref_t type)
                                         nmf_scopes_top_of(&e->blocks.scopes, u->unit), type);
 }
 
+/* A folded constant may belong to another file. Keep its immutable
+ * payload but report a bad assignment where this instance uses it. */
+static nmf_ast_expr_t *at_assignment(elaboration_t *e, const nmf_ast_expr_t *value,
+                                     const nmf_ast_expr_t *written)
+{
+    if (!value || value == written)
+        return (nmf_ast_expr_t *)value;
+    nmf_ast_expr_t *copy = nmf_static_alloc(&e->st, sizeof(*copy));
+    if (copy) {
+        *copy = *value;
+        copy->span = written->span;
+    }
+    return copy;
+}
+
 /* A port's value, evaluated: one written `Type(...)` has to be of the
  * port's type `declared`. */
 static nmf_ast_expr_t *port_value(elaboration_t *e, nmf_static_scope_t *env,
@@ -926,7 +1295,7 @@ static nmf_ast_expr_t *port_value(elaboration_t *e, nmf_static_scope_t *env,
     if (value && !nmf_extern_types_hold(&e->st, port->as.port.type.name.text.data, declared,
                                         value, written->span))
         return NULL;
-    return (nmf_ast_expr_t *)value;
+    return at_assignment(e, value, written);
 }
 
 static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_t *v)
@@ -954,6 +1323,33 @@ static const nmf_extern_type_t *host_type(elaboration_t *e, const nmf_extern_typ
 static const nmf_extern_type_t *port_type(elaboration_t *e, const nmf_ast_item_t *v)
 {
     return host_type(e, named_type(e, v), v->as.port.type.name);
+}
+
+static void saved_ref_type(elaboration_t *e, nmf_ast_item_t *v)
+{
+    nmf_ast_type_name_t name = v->as.ref.type;
+    if (!name.count || name.count > 2) {
+        fail(e, v->span, "A saved %s reference requires an asserted type", v->as.ref.object.text.data);
+        return;
+    }
+    nmf_ast_type_ref_t written = {.name = name.segments[name.count - 1]};
+    if (name.count == 2)
+        written.qualifier = name.segments[0];
+    const nmf_extern_type_t *type = NULL;
+    if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->active->scope,
+                                  written, &type))
+        return;
+    if (type) {
+        if (nmf_text_is(v->as.ref.object.text, "object") && !type->info.object_class) {
+            fail(e, written.name.span, "An object reference requires an object reference type");
+            return;
+        }
+        if (host_type(e, type, written.name))
+            v->as.ref.value_type = type->guid;
+    } else if (!e->catalog || !e->catalog->type_guid ||
+               !e->catalog->type_guid(e->catalog->user, written.name.text.data, &v->as.ref.value_type)) {
+        fail(e, written.name.span, "'%s' is not a declared type", written.name.text.data);
+    }
 }
 
 /* ---- Operations (§3.10.18) --------------------------------------------- */
@@ -1213,7 +1609,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         if (!type_name && !nmf_extern_types_hold(&e->st, have->as.port.type.name.text.data, type,
                                                 value, want->as.port.value->span))
             return;
-        copy->as.port.value = (nmf_ast_expr_t *)value;
+        copy->as.port.value = at_assignment(e, value, want->as.port.value);
         copy->as.port.given = true;
         copy->as.port.overridden = true;
         copy->origin = want->origin;
@@ -1275,14 +1671,17 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                         nmf_text_t prefix, unsigned depth, item_list_t *output)
 {
     nmf_ast_type_name_t type = v->as.node.type;
-    if (!type.count)
+    const nmf_ast_value_t *explicit_guid = v->as.node.prototype_guid;
+    if (!type.count && !explicit_guid)
         return;
-    nmf_ast_name_t leaf = type.segments[type.count - 1];
-    nmf_text_t scope = qualifier(e, type);
+    nmf_ast_name_t leaf = explicit_guid ? (nmf_ast_name_t){.span = explicit_guid->span}
+                                        : type.segments[type.count - 1];
+    nmf_text_t scope = explicit_guid ? (nmf_text_t){0} : qualifier(e, type);
     if (e->st.failed)
         return;
     bool host = nmf_text_is(scope, "virtools");
-    const nmf_block_t *block = host ? NULL : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
+    const nmf_block_t *block = host || explicit_guid ? NULL
+        : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
     bool body = block && !block->info.external;
     if (body && block->info.identity && e->catalog && e->catalog->realize_registered &&
         e->catalog->realize_registered(e->catalog->user, block)) {
@@ -1298,7 +1697,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         body = false;
     }
     const void *native = NULL;
-    if (block && !body && e->catalog && v->as.node.with_values) {
+    if (explicit_guid) {
+        if (e->catalog)
+            native = e->catalog->find_declared(e->catalog->user, v->as.node.guid, NULL);
+    } else if (block && !body && e->catalog && v->as.node.with_values) {
         /* Inspect the instance's real slot list before comparing defaults. */
         native = e->catalog->find_declared(e->catalog->user, block->info.guid,
                                           block->info.host_name ? block->info.host_name : block->info.name);
@@ -1321,6 +1723,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         return;
     }
     if (body) {
+        if (v->as.node.priority.present) {
+            fail(e, v->as.node.priority.span, "priority applies to native nodes; this block is inlined as a graph");
+            return;
+        }
         /* A block with a body: its instance is a graph (with identity,
          * inline). */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
@@ -1332,6 +1738,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                 override_values(e, env, v->as.node.body, graph->as.graph.items, NULL);
             keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
+            graph->annotations = v->annotations;
             append(e, output, graph);
         }
         return;
@@ -1341,7 +1748,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         return;
     }
     if (!native && e->catalog) {
-        if (block && !block->info.external)
+        if (explicit_guid)
+            fail(e, leaf.span, "The host catalog has no native prototype with GUID %s",
+                 explicit_guid->as.text.data);
+        else if (block && !block->info.external)
             fail(e, leaf.span,
                  "Block '%s' is realized as registered, but the host has no prototype of guid "
                  "%08X-%08X",
@@ -1416,10 +1826,12 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             const nmf_ast_item_t *port = v->as.node.body.data[i];
             if (!nmf_static_charge(&e->st, port->span))
                 break;
-            if (port->kind == NMF_ITEM_PORT && port->as.port.value) {
+            if (port->kind == NMF_ITEM_PORT && !port->as.port.pulse) {
                 nmf_ast_item_t *copy = clone(e, port);
                 const nmf_extern_type_t *declared = copy ? named_type(e, port) : NULL;
-                if (copy && !e->st.failed)
+                if (copy)
+                    copy->as.port.declared = declared;
+                if (copy && port->as.port.value && !e->st.failed)
                     copy->as.port.value = port_value(e, env, port, declared, port->as.port.value);
                 port = copy;
             }
@@ -1498,14 +1910,6 @@ static bool region_name(elaboration_t *e, bool overlay, nmf_ast_name_t name)
 
 /* ---- Behaviors beside structure (§3.16, U2) ---------------------------- */
 
-static bool has_structure(nmf_ast_items_t behavior)
-{
-    for (size_t i = 0; i < behavior.count; i++)
-        if (nmf_behavior_beside(behavior, behavior.data[i]))
-            return true;
-    return false;
-}
-
 /* A node a behavior calls keeps its name; a block of the same name would
  * make it ambiguous. */
 static bool called_node(elaboration_t *e, const nmf_ast_item_t *v)
@@ -1523,15 +1927,19 @@ static bool called_node(elaboration_t *e, const nmf_ast_item_t *v)
     return true;
 }
 
-/* A handler's event with the ports of nodes beside the behavior resolved:
- * n.out[k] alone, or among the arguments of any(...) and all(...). */
+/* Resolve pulse endpoints and compile-time message selectors. */
 static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
                                 const nmf_ast_expr_t *v)
 {
-    if (sibling_port(v))
-        return endpoint(e, env, syms, v);
     nmf_text_t callee = nmf_ast_callee(v);
-    if (!nmf_text_is(callee, "any") && !nmf_text_is(callee, "all"))
+    const bool message = nmf_text_is(callee, "message");
+    const bool pulses = syms && (nmf_text_is(callee, "any") || nmf_text_is(callee, "all"));
+    if (syms && (nmf_text_is(callee, "rise") || nmf_text_is(callee, "fall") ||
+                 nmf_text_is(callee, "change")))
+        return behavior_value(e, syms, (nmf_ast_expr_t *)v);
+    if (!message && !pulses)
+        return syms ? behavior_pulse(e, env, syms, v) : (nmf_ast_expr_t *)v;
+    if (v->as.path.count != 1 || v->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
         return (nmf_ast_expr_t *)v;
     nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
     nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
@@ -1545,8 +1953,11 @@ static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbo
     memcpy(steps, v->as.path.postfix, v->as.path.count * sizeof(*steps));
     for (size_t i = 0; i < args.count && !e->st.failed; i++) {
         items[i] = args.items[i];
-        if (sibling_port(args.items[i].value))
-            items[i].value = endpoint(e, env, syms, args.items[i].value);
+        if (pulses)
+            items[i].value = behavior_pulse(e, env, syms, args.items[i].value);
+        else if ((i == 0 && !args.items[i].key) ||
+                 (i == 1 && nmf_text_is(nmf_ast_callee(args.items[i].value), "object")))
+            items[i].value = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, args.items[i].value, 0);
     }
     steps[0].as.call.items = items;
     out->as.path.postfix = steps;
@@ -1566,18 +1977,29 @@ static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, 
         v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT) {
         o->operations = e->operations;
         o->operation_scope = scope;
+        if (v->kind == NMF_ITEM_HANDLER)
+            o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
         if (ports) {
-            if (v->kind == NMF_ITEM_HANDLER) {
-                o->as.handler.event = event_of(e, env, syms, v->as.handler.event);
+            if (v->kind == NMF_ITEM_HANDLER)
                 o->as.handler.body = rewrite(e, env, syms, v->as.handler.body, NULL);
-            } else if (v->kind == NMF_ITEM_TIMER)
-                o->as.timer.body = rewrite(e, env, syms, v->as.timer.body, NULL);
-            else
+            else if (v->kind == NMF_ITEM_TIMER) {
+                symbols_t callback = *syms;
+                callback.callback = v;
+                o->as.timer.body = rewrite(e, env, &callback, v->as.timer.body, NULL);
+            } else
                 o->as.body = rewrite(e, env, syms, v->as.body, NULL);
         }
     } else if ((v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) &&
                nmf_ast_item_children(v, &children)) {
+        symbols_t state;
+        if (syms && v->kind == NMF_ITEM_STATE) {
+            state = *syms;
+            state.in_state = true;
+            syms = &state;
+        }
         size_t inner = nmf_scopes_locate(&e->blocks.scopes, children);
+        if (inner == NMF_NO_SCOPE) /* Projected states inherit the script's scope. */
+            inner = scope;
         nmf_ast_item_t **items = nmf_static_alloc(&e->st, (children.count + 1) * sizeof(*items));
         for (size_t i = 0; items && i < children.count && !e->st.failed; i++)
             items[i] = behavior_item(e, env, syms, children.data[i], inner, ports);
@@ -1588,6 +2010,90 @@ static nmf_ast_item_t *behavior_item(elaboration_t *e, nmf_static_scope_t *env, 
             o->as.graph.items = mapped;
     }
     return e->st.failed ? NULL : o;
+}
+
+/* Keep the declarations the behavior checker consumes, with static values
+ * resolved in their original graph scope before lowering or ledger capture. */
+static void append_behavior_item(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
+                                 const nmf_ast_item_t *v, item_list_t *output)
+{
+    nmf_ast_item_t *out;
+    switch (v->kind) {
+    case NMF_ITEM_CONST: {
+        nmf_ast_name_t name = v->as.variable.name;
+        const nmf_ast_expr_t *value = nmf_static_value(&e->st, env, nmf_static_find(env, name.text), name.span);
+        int32_t word;
+        if (!value || nmf_scalar_literal(value, &word) == NMF_TYPE_INVALID)
+            return;
+        out = clone(e, v);
+        if (out) {
+            out->as.variable.name = scoped(e, syms->prefix, name);
+            out->as.variable.value = (nmf_ast_expr_t *)value;
+        }
+        break;
+    }
+    case NMF_ITEM_REG:
+        out = clone(e, v);
+        if (out)
+            out->as.variable.name = scoped(e, syms->prefix, v->as.variable.name);
+        if (out && v->as.variable.value)
+            out->as.variable.value = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v->as.variable.value, 0);
+        break;
+    case NMF_ITEM_PORT:
+        out = clone(e, v);
+        if (out) {
+            out->as.port.name = scoped(e, syms->prefix, v->as.port.name);
+            if (v->as.port.pulse)
+                break;
+            out->as.port.declared = port_type(e, v);
+            if (v->as.port.value && !e->st.failed)
+                out->as.port.value = port_value(e, env, v, out->as.port.declared, v->as.port.value);
+        }
+        break;
+    case NMF_ITEM_HANDLER:
+    case NMF_ITEM_FSM:
+    case NMF_ITEM_TIMER:
+        out = behavior_item(e, env, syms, v, e->active->scope, true);
+        if (out && v->kind == NMF_ITEM_HANDLER)
+            out->as.handler.name = scoped(e, syms->prefix, v->as.handler.name);
+        else if (out && v->kind == NMF_ITEM_FSM)
+            out->as.fsm.name = scoped(e, syms->prefix, v->as.fsm.name);
+        else if (out)
+            out->as.timer.name = scoped(e, syms->prefix, v->as.timer.name);
+        break;
+    case NMF_ITEM_LIFECYCLE:
+        out = clone(e, v);
+        if (out) {
+            out->as.lifecycle.start = behavior_name(e, syms, v->as.lifecycle.start);
+            out->as.lifecycle.stop = behavior_name(e, syms, v->as.lifecycle.stop);
+        }
+        break;
+    case NMF_ITEM_ORDER: {
+        out = clone(e, v);
+        if (!out)
+            return;
+        nmf_ast_qualified_name_t *names[] = {&out->as.order.before, &out->as.order.after};
+        for (size_t i = 0; syms->prefix.size && i < 2; ++i) {
+            size_t bytes = names[i]->count * sizeof(nmf_ast_name_t);
+            nmf_ast_name_t *copy = nmf_static_alloc(&e->st, bytes);
+            if (!copy)
+                return;
+            memcpy(copy, names[i]->segments, bytes);
+            copy[0] = behavior_name(e, syms, copy[0]);
+            names[i]->segments = copy;
+        }
+        break;
+    }
+    case NMF_ITEM_DECLARATION:
+        return;
+    default:
+        out = (v->kind != NMF_ITEM_NODE || called_node(e, v)) ? (nmf_ast_item_t *)v : NULL;
+        if (out && v->kind == NMF_ITEM_NODE && syms->prefix.size && (out = clone(e, v)))
+            out->as.node.name = scoped(e, syms->prefix, v->as.node.name);
+        break;
+    }
+    if (!e->st.failed)
+        append(e, output, out);
 }
 
 /* `env` is the items' own scope of compile-time values, empty so far. A
@@ -1603,37 +2109,15 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         return;
     }
     bool behavior = nmf_behavior_items(input);
+    symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL};
     if (behavior) {
         if (overlay) {
             fail(e, input.data[0]->span,
                  "Registers and handlers belong in a graph of the overlay, not at its top level");
             return;
         }
-        dependencies(e, parent, input, NULL, output);
+        dependencies(e, parent, input, NULL, output, &syms);
     }
-    if (behavior && !has_structure(input)) {
-        /* A behavior alone, kept as written. */
-        for (size_t i = 0; i < input.count && !e->st.failed; i++) {
-            const nmf_ast_item_t *v = input.data[i];
-            if (!nmf_static_charge(&e->st, v->span))
-                return;
-            if (v->kind == NMF_ITEM_DECLARATION)
-                continue; /* A definition is not part of the graph it is written in. */
-            if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse) {
-                /* A data slot names its type as any graph's does. */
-                nmf_ast_item_t *slot = clone(e, v);
-                if (slot)
-                    slot->as.port.declared = port_type(e, v);
-                append(e, output, slot);
-            } else if (e->operations && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM ||
-                                        v->kind == NMF_ITEM_TIMER))
-                append(e, output, behavior_item(e, env, NULL, v, e->active->scope, false));
-            else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
-                append(e, output, v);
-        }
-        return;
-    }
-    symbols_t syms = {.parent = outer, .prefix = prefix};
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
         if (v->kind == NMF_ITEM_DECLARATION && overlay) {
@@ -1644,18 +2128,23 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
-        if (!name && behavior && (v->kind == NMF_ITEM_LIFECYCLE || v->kind == NMF_ITEM_ORDER ||
-                                  v->kind == NMF_ITEM_TIMER))
+        if (!name && behavior && (v->kind == NMF_ITEM_LIFECYCLE || v->kind == NMF_ITEM_ORDER))
             continue;
         if (!name) {
             fail(e, v->span, "enter and exit belong inside a state");
             return;
         }
-        for (size_t j = 0; j < syms.count; j++)
-            if (nmf_text_equal(syms.names[j], name->text)) {
-                fail(e, name->span, "'%s' is declared twice in this graph", name->text.data);
-                return;
-            }
+        const nmf_ast_item_t *prior = find_symbol(&syms, name->text);
+        if (prior) {
+            /* Dispatch names share a prefix. The behavior checker diagnoses
+             * repeated timer slots and ambiguous order endpoints by owner. */
+            if ((v->kind == NMF_ITEM_TIMER &&
+                 (prior->kind == NMF_ITEM_TIMER || prior->kind == NMF_ITEM_HANDLER)) ||
+                (v->kind == NMF_ITEM_HANDLER && prior->kind == NMF_ITEM_TIMER))
+                continue;
+            fail(e, name->span, "'%s' is declared twice in this graph", name->text.data);
+            return;
+        }
         /* A declaration may not hide a parameter or loop variable. */
         for (size_t j = 0; j < parent->count; j++)
             if (nmf_text_equal(parent->bindings[j].name, name->text)) {
@@ -1663,9 +2152,14 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                      name->text.data);
                 return;
             }
-        declare_symbol(e, &syms, name->text);
+        declare_symbol(e, &syms, v);
         if (v->kind == NMF_ITEM_CONST)
             nmf_static_define(&e->st, env, *name, v->as.variable.type, v->as.variable.value);
+    }
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        if (saved_ref(v))
+            bind_saved_ref(e, env, v);
     }
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
@@ -1673,13 +2167,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             return;
         nmf_ast_item_t *o;
         if (behavior && v->kind != NMF_ITEM_DECLARATION && !nmf_behavior_beside(input, v)) {
-            if (v->kind == NMF_ITEM_CONST)
-                nmf_static_value(&e->st, env, nmf_static_find(env, v->as.variable.name.text),
-                                 v->as.variable.name.span);
-            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_TIMER)
-                append(e, output, behavior_item(e, env, &syms, v, e->active->scope, true));
-            else if (v->kind != NMF_ITEM_NODE || called_node(e, v))
-                append(e, output, v);
+            append_behavior_item(e, env, &syms, v, output);
             continue;
         }
         switch (v->kind) {
@@ -1702,14 +2190,45 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 append(e, output, o);
             }
             break;
-        case NMF_ITEM_DELETE:
+        case NMF_ITEM_DELETE: {
+            const symbols_t *scope = &syms;
+            const nmf_ast_item_t *target = NULL;
+            for (; scope && !target; scope = scope->parent)
+                target = find_symbol(scope, v->as.remove.text);
+            if (target && saved_ref(target)) {
+                fail(e, v->span, "A saved parameter or object reference is read-only");
+                break;
+            }
             if ((o = clone(e, v)) && symbol(e, &syms, v->as.remove, &o->as.remove))
                 append(e, output, o);
             break;
+        }
         case NMF_ITEM_CONNECT:
             if ((o = clone(e, v))) {
+                if (v->as.connect.name.text.data)
+                    o->as.connect.name = scoped(e, prefix, v->as.connect.name);
                 o->as.connect.from = endpoint(e, env, &syms, v->as.connect.from);
                 o->as.connect.to = endpoint(e, env, &syms, v->as.connect.to);
+                append(e, output, o);
+            }
+            break;
+        case NMF_ITEM_EXPOSE:
+            if ((o = clone(e, v))) {
+                o->as.expose.name = scoped(e, prefix, v->as.expose.name);
+                o->as.expose.parameter = endpoint(e, env, &syms, v->as.expose.parameter);
+                append(e, output, o);
+            }
+            break;
+        case NMF_ITEM_PULSE:
+            if ((o = clone(e, v))) {
+                o->as.pulse = scoped(e, prefix, v->as.pulse);
+                append(e, output, o);
+            }
+            break;
+        case NMF_ITEM_WIRE:
+            if ((o = clone(e, v))) {
+                o->as.wire.name = scoped(e, prefix, v->as.wire.name);
+                o->as.wire.value = wire_expression(e, env, &syms, v->as.wire.value, 0);
                 append(e, output, o);
             }
             break;
@@ -1719,10 +2238,13 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 nmf_text_t kind = v->as.ref.object.text;
                 if (nmf_text_is(kind, "link"))
                     o->as.ref.selector = edge_selector(e, env, &syms, v->as.ref.selector);
-                else if (nmf_text_is(kind, "node") || nmf_text_is(kind, "graph"))
-                    o->as.ref.selector = identity_selector(e, env, v->as.ref.selector, false);
-                else
-                    fail(e, v->as.ref.object.span, "References to %s are not supported", kind.data);
+                else if (saved_ref(v)) {
+                    o->as.ref.selector = identity_selector(e, env, v->as.ref.selector, kind.data);
+                    const nmf_static_binding_t *bound = nmf_static_find(env, v->as.ref.name.text);
+                    if (bound && bound->value)
+                        o->as.ref.value_type = bound->value->as.path.saved_type;
+                } else
+                    o->as.ref.selector = identity_selector(e, env, v->as.ref.selector, "path");
                 if (!e->st.failed)
                     append(e, output, o);
             }
@@ -1840,7 +2362,11 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         expand(e, globals, NULL, root->as.overlay.items, &body, (nmf_text_t){0}, 0, true);
         out->as.overlay.items = (nmf_ast_items_t){body.items, body.count};
         if (!e->st.failed)
-            out->as.overlay.selector = identity_selector(e, globals, root->as.overlay.selector, true);
+            out->as.overlay.selector = identity_selector(e, globals, root->as.overlay.selector, "script");
+        if (!nmf_ast_attribute(root, "base_sha256"))
+            for (size_t i = 0; i < body.count && !e->st.failed; ++i)
+                if (saved_ref(body.items[i]))
+                    fail(e, body.items[i]->span, "A saved reference requires the origin base_sha256");
     } else if (root->kind == NMF_ROOT_INSTANCE) {
         nmf_ast_type_name_t type = root->as.script.type;
         nmf_ast_name_t leaf = type.segments[type.count - 1];
@@ -1854,7 +2380,12 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
                  leaf.text.data);
             return NULL;
         }
-        if (!definition || (!scope.size && native_named(e, leaf.text))) {
+        if (definition && !scope.size && native_named(e, leaf.text)) {
+            fail(e, leaf.span, "Ambiguous script block '%s': use file.%s to select the source definition",
+                 leaf.text.data, leaf.text.data);
+            return NULL;
+        }
+        if (!definition) {
             fail(e, leaf.span, "'%s' is not a block that a script can instantiate", leaf.text.data);
             return NULL;
         }
@@ -1869,6 +2400,10 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         expand(e, globals, NULL, root->as.script.items, &body, (nmf_text_t){0}, 0, false);
         out->as.script.items = (nmf_ast_items_t){body.items, body.count};
     }
+    if (!e->st.failed && out->kind == NMF_ROOT_SCRIPT)
+        nmf_static_connections(&e->st, out->as.script.items, false);
+    if (!e->st.failed && out->kind == NMF_ROOT_OVERLAY)
+        nmf_static_connections(&e->st, out->as.overlay.items, true);
     return e->st.failed ? NULL : out;
 }
 
@@ -1906,10 +2441,176 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
         }
     }
     e->types = (nmf_static_types_t){elaborated_type, e};
+    e->st.native_catalog = catalog ? catalog->native_catalog : NULL;
     e->st.types = &e->types;
     e->st.source = &entry->source;
     e->unit = 0;
     return !e->st.failed;
+}
+
+typedef struct {
+    elaboration_t *e;
+    nmf_set_t identities;
+    nmf_text_t base;
+} assertions_t;
+
+static bool same_id(const void *a, const void *b)
+{
+    return *(const uint32_t *)a == *(const uint32_t *)b;
+}
+
+/* An anchor declares an identity. References, raw assertions and expose
+ * may repeat that identity, including across graph boundaries. */
+static void anchor(assertions_t *s, uint32_t id, nmf_span_t span)
+{
+    if (!id || s->e->st.failed)
+        return;
+    uint32_t *key = nmf_static_alloc(&s->e->st, sizeof(*key));
+    if (!key)
+        return;
+    *key = id;
+    const void *added = nmf_set_add(&s->identities, nmf_hash_u32(id), key);
+    if (!added)
+        nmf_static_out_of_memory(&s->e->st);
+    else if (added != key)
+        nmf_static_fail(&s->e->st, span, "Duplicate declaration of saved file_id %u", id);
+}
+
+static void saved_root(assertions_t *s, const nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *id = nmf_ast_attribute(root, "file_id");
+    if (id)
+        anchor(s, (uint32_t)id->value->as.unsigned_integer, id->value->span);
+    const nmf_ast_attribute_t *hash = nmf_ast_attribute(root, "base_sha256");
+    if (!hash)
+        return;
+    nmf_text_t text = hash->value->as.text;
+    if (s->base.data) {
+        /* The parser has verified 64 ASCII hex digits. */
+        for (size_t i = 0; i < text.size; ++i)
+            if ((text.data[i] | 32) != (s->base.data[i] | 32)) {
+                nmf_static_fail(&s->e->st, hash->value->span,
+                                "Anchored declarations disagree on base_sha256");
+                return;
+            }
+    }
+    s->base = text;
+}
+
+static void check_handlers(elaboration_t *e, nmf_ast_items_t body)
+{
+    nmf_static_t *st = &e->st;
+    if (st->failed)
+        return;
+    if (nmf_behavior_items(body)) {
+        /* Source operations may be declared after the anchored script.
+         * Use the same call environment for handlers, timers and state hooks
+         * as in an ordinary script. Keep the assertion tree unchanged. */
+        nmf_ast_item_t **items = nmf_static_alloc(st, body.count * sizeof(*items));
+        size_t scope = nmf_scopes_top_of(&e->blocks.scopes, e->unit);
+        for (size_t i = 0; i < body.count && !st->failed; ++i) {
+            nmf_ast_item_t *v = body.data[i];
+            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM)
+                v = behavior_item(e, &e->globals[e->unit], NULL, v, scope, false);
+            items[i] = v;
+        }
+        if (st->failed)
+            return;
+        nmf_ast_items_t view = {items, body.count};
+        nmf_behavior_t *model = nmf_behavior_check(view, st->source, st->diagnostics);
+        if (!model || !nmf_behavior_check_conflicts(model, st->source, st->diagnostics))
+            st->failed = true;
+        nmf_behavior_destroy(model);
+    }
+    for (size_t i = 0; i < body.count && !st->failed; ++i)
+        if (body.data[i]->kind == NMF_ITEM_GRAPH)
+            check_handlers(e, body.data[i]->as.graph.items);
+}
+
+/* Raw records are assertions on a base, not declarations of a new graph.
+ * Project visible members into a temporary view. Never mutate the spelling,
+ * ownership or record order used for replay. */
+static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *records, size_t count,
+                                     bool *complete)
+{
+    nmf_ast_items_t body = {0};
+    if (count)
+        body.data = nmf_static_alloc(&s->e->st, count * sizeof(*body.data));
+    for (size_t i = 0; i < count && !s->e->st.failed; ++i) {
+        nmf_ast_record_t *r = &records[i];
+        nmf_ast_item_t *item = r->item;
+        if (!item || item->kind != NMF_ITEM_EXPOSE)
+            anchor(s, r->file_id, r->symbol.span);
+        if (item && item->kind == NMF_ITEM_CONNECT && item->as.connect.name.text.data)
+            anchor(s, item->as.connect.file_id, item->span);
+        if (!item && r->type.count) {
+            item = nmf_static_alloc(&s->e->st, sizeof(*item));
+            if (!item)
+                break;
+            item->kind = NMF_ITEM_NODE;
+            item->origin = s->e->st.source;
+            item->span = r->symbol.span;
+            item->as.node.name = r->symbol;
+            item->as.node.type = r->type;
+        }
+        if (!item) {
+            if (!nmf_text_is(r->object.text, "self"))
+                *complete = false;
+            continue;
+        }
+        if (item->kind == NMF_ITEM_GRAPH) {
+            if (r->region_lift) {
+                nmf_ast_items_t region = item->as.graph.items;
+                nmf_static_connections(&s->e->st, region, false);
+                check_handlers(s->e, region);
+            } else {
+                nmf_ast_item_t *copy = nmf_static_alloc(&s->e->st, sizeof(*copy));
+                if (!copy)
+                    break;
+                *copy = *item;
+                copy->as.graph.items = visible_records(s, item->as.graph.records,
+                                                      item->as.graph.record_count, complete);
+                item = copy;
+            }
+        }
+        body.data[body.count++] = item;
+    }
+    return body;
+}
+
+static void saved_script(assertions_t *s, const nmf_ast_root_t *root)
+{
+    bool complete = true;
+    nmf_ast_items_t visible = visible_records(s, root->as.script.records, root->as.script.record_count,
+                                            &complete);
+    if (s->e->st.failed)
+        return;
+    /* The raw side of a lift can include every private temporary. Only
+     * the public declarations participate in the handler namespace. */
+    bool handlers = nmf_behavior_items(visible);
+    if (handlers && complete)
+        nmf_static_connections(&s->e->st, visible, false);
+    else
+        nmf_static_assertions(&s->e->st, visible, !complete);
+    if (handlers)
+        check_handlers(s->e, visible);
+}
+
+/* Reading a source folds record fields only. Analysis checks assertions
+ * without a base; an exact file replay compares against the saved records
+ * first and can diagnose the precise differing field. */
+static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
+{
+    nmf_static_t *st = &e->st;
+    assertions_t s = {.e = e, .identities = {.same = same_id, .arena = st->arena}};
+    for (size_t i = 0; i < ast->root_count && !st->failed; ++i) {
+        const nmf_ast_root_t *root = ast->roots[i];
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT || root->kind == NMF_ROOT_EXACT_OBJECT ||
+            root->kind == NMF_ROOT_EXACT_DOCUMENT)
+            saved_root(&s, root);
+        if (root->kind == NMF_ROOT_EXACT_SCRIPT && !st->failed)
+            saved_script(&s, root);
+    }
 }
 
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
@@ -1921,13 +2622,24 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
     nmf_ast_t *ast = NULL;
     nmf_ast_root_t **roots = NULL;
     size_t count = 0;
+    bool native_scripts = nmf_v8_script_document(entry);
     if (prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast)) {
         roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
         if (!roots)
             nmf_static_out_of_memory(&e.st);
     }
+    /* The base-free analyzer has to check the visible declarations.
+     * Host expansion for exact replay leaves them to field-by-field base
+     * verification, whether or not the file also contains imports. */
+    if (!catalog && !e.st.failed)
+        check_anchors(&e, entry);
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
+        /* A v8 binding supplies the native interface, even without a host catalog. */
+        if (native_scripts && root->kind == NMF_ROOT_SCRIPT) {
+            roots[count++] = (nmf_ast_root_t *)root;
+            continue;
+        }
         switch (root->kind) {
         case NMF_ROOT_IMPORT:
         case NMF_ROOT_CONST:
@@ -1936,6 +2648,14 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         case NMF_ROOT_TYPE:
         case NMF_ROOT_OPERATION:
         case NMF_ROOT_OPERATION_DEFINITION:
+            break;
+        case NMF_ROOT_CLASS:
+            break;
+        case NMF_ROOT_OBJECT:
+        case NMF_ROOT_DOCUMENT:
+            roots[count] = nmf_static_alloc(&e.st, sizeof(*root));
+            if (roots[count])
+                *roots[count++] = *root;
             break;
         case NMF_ROOT_EXACT_SCRIPT:
         case NMF_ROOT_EXACT_OBJECT:
@@ -1949,6 +2669,17 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
             break;
         }
     }
+    if (!e.st.failed && !arena.failed) {
+        ast->source = entry->source;
+        ast->roots = roots;
+        ast->root_count = count;
+        nmf_doc_check(&e.st, sources, ast);
+        /* Re-enter ordinary expansion for authored portions of a v8 graph. */
+        if (native_scripts && !e.st.failed && !arena.failed && ast->root_count &&
+            ast->roots[0]->kind == NMF_ROOT_DOCUMENT)
+            for (size_t i = 1; i < ast->root_count && !e.st.failed; ++i)
+                ast->roots[i] = elaborate_root(&e, ast->roots[i]);
+    }
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
@@ -1956,9 +2687,6 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, const nmf_source
         nmf_arena_release(&arena);
         return NULL;
     }
-    ast->source = entry->source;
-    ast->roots = roots;
-    ast->root_count = count;
     ast->arena = arena;
     if (blocks)
         *blocks = e.blocks;
@@ -1989,6 +2717,8 @@ nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *sources, nmf_blocks_t *bloc
         enter(&e, unit);
         expand(&e, &env, NULL, root->as.block.items, &body, (nmf_text_t){0}, 1, false);
         items[i] = (nmf_ast_items_t){body.items, body.count};
+        if (!e.st.failed)
+            nmf_static_connections(&e.st, items[i], false);
     }
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)

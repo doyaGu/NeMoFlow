@@ -77,6 +77,9 @@ bool nmf_extern_type_constructed(const struct nmf_extern_type *);
 const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *, const nmf_extern_types_t *,
                                                       const nmf_scopes_t *, size_t scope,
                                                       nmf_ast_type_ref_t type);
+/* A storage diagnostic for a resolved port, or NULL when valid or unknown. */
+const char *nmf_invalid_port_literal(const nmf_ast_item_t *);
+
 /* Whether a value can be one of a slot of type `slot` (named `written`; a
  * declared type, or NULL for the host's): a value written `Type(...)` has
  * to be of the slot's type, and a slot of a type with components holds

@@ -125,6 +125,7 @@ size_t nmf_scopes_find_operation(const nmf_scopes_t *, const nmf_ast_root_t *roo
 size_t nmf_scopes_find_value(const nmf_scopes_t *, size_t scope, nmf_text_t name);
 /* The extern of the scope's source that has the name; NULL for none. */
 const nmf_ast_item_t *nmf_scopes_find_extern(const nmf_scopes_t *, size_t scope, nmf_text_t name);
+const nmf_ast_item_t *nmf_scopes_declaration(const nmf_scopes_t *, size_t, nmf_text_t);
 /* Whether a structural declaration of that name is seen from `scope`. */
 bool nmf_scopes_declares(const nmf_scopes_t *, size_t scope, nmf_text_t name);
 /* Whether `scope` is `outer` or nested in it. */
