@@ -1,0 +1,9 @@
+overlay Move on object("Moving Platform") {
+    set name = "Lift";
+    set local_position = vec3(0, 4, 0);
+}
+
+overlay Gameplay on object("gameplay") {
+    set member("Moving Platform").startup = leave;
+    set member("Moving Platform").initial_position = vec3(2, 4, 0);
+}

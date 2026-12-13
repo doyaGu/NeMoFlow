@@ -1,0 +1,167 @@
+/* Extend a privately reconstructed document using the ordinary script
+ * compiler. No original file, live host or sidecar participates. */
+#include "internal.h"
+#include "structure.h"
+#include "fs.h"
+#include "object/nmo_object_edit.h"
+#include "document/nmo_document_load.h"
+#include "document/nmo_document_save.h"
+#include "document/nmo_document_edit.h"
+#include <stdlib.h>
+
+static int compare_id(const void *left, const void *right)
+{
+    nmo_object_id_t a = *(const nmo_object_id_t *)left, b = *(const nmo_object_id_t *)right;
+    return (a > b) - (a < b);
+}
+static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_object_id_t *order, size_t count,
+                            const nmo_id_remap_t *ids, nmf_buffer_t *out, nmf_report_t *report)
+{
+    const nmf_fs_t *fs = nmf_libnmo_fs();
+    nmf_libnmo_snapshot_t *expected = NULL, *actual = NULL;
+    nmo_status_t st = nmf_snapshot_native(doc, ids, order, count, &expected);
+    char *dir = st == NMO_OK ? fs->make_temp_directory(fs->user, "nmf-doc-scripts-") : NULL;
+    nmf_buffer_t path = {0}, bytes = {0};
+    if (dir)
+        nmf_printf(&path, "%s/result.nmo", dir);
+    if (st == NMO_OK && (!dir || path.failed))
+        st = NMO_ERR_CANT_WRITE_FILE;
+    nmo_save_options_t save = nmo_save_options_default();
+    save.include_ids = order;
+    save.include_count = count;
+    /* Re-serializing an unrelated legacy script can change its interface
+     * encoding. Only the edited graphs, script owners and new objects change. */
+    save.flags |= NMO_SAVE_STRICT_FIDELITY | NMO_SAVE_EDIT_DELTA;
+    nmo_object_id_t *changed = calloc(count, sizeof(*changed));
+    if (!changed)
+        st = NMO_ERR_NOMEM;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    for (size_t i = 0; st == NMO_OK && i < count; i++) {
+        nmo_object_t *o = nmo_object_repository_find_by_id(repo, order[i]);
+        bool dirty = !o->file_id;
+        for (size_t j = 1; j < tree->root_count && !dirty; j++) {
+            const nmf_ast_root_t *r = tree->roots[j];
+            const nmf_ast_value_t *id = nmf_ast_record_field(r->as.script.native_binding, "id");
+            dirty = o->file_id == (id ? id->as.unsigned_integer : r->as.script.native_host);
+        }
+        if (dirty)
+            changed[save.changed_object_count++] = o->id;
+    }
+    if (changed)
+        qsort(changed, save.changed_object_count, sizeof(*changed), compare_id);
+    save.changed_object_ids = changed;
+    if (st == NMO_OK)
+        st = nmo_document_save_file(doc, path.data, &save);
+    nmo_document_t *loaded = NULL;
+    if (st == NMO_OK)
+        st = nmf_read(path.data, &bytes);
+    if (st == NMO_OK)
+        st = nmf_records_update(nmo_document_get_context(doc), &bytes, tree->roots[0]->as.object.fields,
+                                NULL, NULL, report);
+    if (st == NMO_OK)
+        st = nmo_document_load_memory(nmo_document_get_context(doc), bytes.data, bytes.size, NULL, &loaded);
+    if (st == NMO_OK)
+        st = nmf_snapshot_native(loaded, NULL, NULL, 0, &actual);
+    if (st == NMO_OK)
+        st = nmf_snapshot_compare(expected, actual, report);
+    if (st == NMO_OK) {
+        free(out->data);
+        *out = bytes;
+    } else
+        free(bytes.data);
+    nmf_libnmo_snapshot_destroy(expected);
+    nmf_libnmo_snapshot_destroy(actual);
+    nmo_document_release(loaded);
+    if (path.data)
+        fs->remove_file(fs->user, path.data);
+    if (dir)
+        fs->remove_directory(fs->user, dir);
+    free(changed);
+    free(path.data);
+    free(dir);
+    return st;
+}
+
+nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *tree, unsigned protocol,
+                                          const nmf_libraries_t *libraries, nmf_buffer_t *out,
+                                          nmf_report_t *report)
+{
+    nmo_document_t *doc = NULL, *base = NULL;
+    nmo_status_t st = nmo_document_load_memory(ctx, out->data, out->size, NULL, &doc);
+    if (st != NMO_OK)
+        return st;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_script_edit_tx_t *tx = NULL;
+    size_t n = tree->root_count - 1;
+    const nmf_structure_t **graphs = calloc(n, sizeof(*graphs));
+    nmo_object_id_t *order = NULL;
+    nmo_object_t **objects = NULL;
+    nmo_save_id_remap_plan_t *map = NULL;
+    if (!graphs) {
+        st = NMO_ERR_NOMEM;
+        goto done;
+    }
+    st = nmo_document_load_memory(ctx, out->data, out->size, NULL, &base);
+    if (st == NMO_OK)
+        st = nmo_script_edit_begin(doc, "NeMoFlow document scripts", &tx);
+    for (size_t i = 0; i < n && st == NMO_OK; i++) {
+        const nmf_ast_root_t *r = tree->roots[i + 1];
+        nmf_plan_t plan = {0};
+        st = nmf_structure_create_script(tx, r, protocol, libraries, &plan, report);
+        graphs[i] = plan.structure;
+        if (st == NMO_OK && r->as.script.native_host) {
+            nmo_object_t *owner = nmo_object_repository_find_by_file_id(repo, r->as.script.native_host);
+            if (!owner)
+                st = NMO_ERR_NOT_FOUND;
+            else
+                st = nmo_object_edit_bind_script(nmo_script_edit_document_edit(tx), owner->id,
+                                                 graphs[i]->roles[graphs[i]->root].id);
+        }
+    }
+    if (st == NMO_OK)
+        st = nmo_script_edit_commit(tx);
+    else if (tx)
+        nmo_script_edit_rollback(tx);
+    if (st != NMO_OK)
+        goto done;
+    size_t count = nmo_object_repository_get_count(repo);
+    objects = calloc(count, sizeof(*objects));
+    order = calloc(count, sizeof(*order));
+    if (!objects || !order) {
+        st = NMO_ERR_NOMEM;
+        goto done;
+    }
+    for (size_t i = 0; i < count; i++) {
+        objects[i] = nmo_object_repository_get_by_index(repo, i);
+        order[i] = objects[i]->id;
+    }
+    map = nmo_save_id_remap_plan_create(repo, objects, count);
+    if (!map) {
+        st = NMO_ERR_NOMEM;
+        goto done;
+    }
+    const nmo_id_remap_t *ids = nmo_save_id_remap_plan_get_table(map);
+    for (size_t i = 0; i < n && st == NMO_OK; i++)
+        st = nmf_schedule_script_budget(doc, ids, graphs[i], report);
+    if (st == NMO_OK)
+        st = nmf_document_check_data_cycle_delta(base, doc, ids, graphs, n, report);
+    if (st == NMO_OK)
+        st = nmf_document_check_control_cycle_delta(base, doc, ids, graphs, n, report);
+    if (st == NMO_OK)
+        st = persist(tree, doc, order, count, ids, out, report);
+    if (st == NMO_OK && report) {
+        report->roots = n;
+        report->objects = report->created_objects = count;
+    }
+done:
+    if (graphs)
+        for (size_t i = 0; i < n; i++)
+            nmf_structure_destroy((nmf_structure_t *)graphs[i]);
+    free(graphs);
+    free(objects);
+    free(order);
+    nmo_save_id_remap_plan_destroy(map);
+    nmo_document_release(base);
+    nmo_document_release(doc);
+    return st;
+}

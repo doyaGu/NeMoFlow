@@ -1,0 +1,21 @@
+extern class Entity3D: BeObject {
+    local_position: vec3;
+}
+object platform: Entity3D {
+    name: "Moving Platform";
+    local_position: vec3(0, 2, 0);
+}
+object gameplay: Scene {
+    members: [{ object: &platform, startup: activate, reset: true, initial_position: vec3(2, 0, 0) }];
+}
+object paused: Scene {
+    members: [{ object: &platform, startup: deactivate, active: true, initial_position: vec3(4, 0, 0) }];
+}
+behavior Relay {
+    in Start;
+    out Done;
+    node relay: Nop;
+    link Start -> relay.in[0];
+    link relay.out[0] -> Done;
+}
+script PlatformMotion on platform = Relay;

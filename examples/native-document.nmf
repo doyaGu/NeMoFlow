@@ -1,0 +1,41 @@
+object relay: Behavior {
+    id: 20; name: "Pass";
+    behavior: {flags: 2, links: [&route], inputs: [&startPort], outputs: [&finishPort]};
+}
+object startPort: BehaviorIO { id: 23; name: "Start"; flags: 1; }
+object finishPort: BehaviorIO { id: 26; name: "Finish"; flags: 2; }
+object route: BehaviorLink {
+    id: 39; name: "";
+    connection: {current_delay: 2, initial_delay: 7, from: &startPort, to: &finishPort};
+}
+object score: ParameterOut {
+    id: 45; name: "Score";
+    parameter: {type: guid"5a5716fd-44e276d7", value: 42};
+}
+object scores: DataArray {
+    id: 48; name: "Scores";
+    columns: [{name: "Amount", type: Parameter, guid: guid"5a5716fd-44e276d7"}];
+    rows: [[&score], [&score]];
+    sorting: {order: 0, column: 0, key_column: 4294967295};
+}
+object triangle: Mesh {
+    id: 58; name: "Triangle";
+    mesh_flags: 245770;
+    materials: [{material: none, padding: 0}];
+    faces: [[0, 1, 2, 0]];
+    vertices: {
+        count: 3, flags: 7, positions: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+        colors: [4294967295], specular: [0], uv: [0, 0, 1, 0, 0, 1]
+    };
+}
+object world: Group {
+    id: 60; name: "World";
+    scripts: [&relay];
+    members: [&triangle, &scores];
+}
+document {
+    format: 8; engine: 318906370; mode: 8; max_id: 65;
+    product: 3; build: 33619982; compression: [5, 2, 6, 2];
+    managers: [{guid: guid"466a0fac-00000000", messages: [{name: "Ready"}]}];
+    plugins: []; files: [];
+}
