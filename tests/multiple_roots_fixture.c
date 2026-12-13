@@ -129,6 +129,8 @@ static int specialize_ops(const nmo_object_repository_t *repo)
     } ops[] = {
         {"Sum", NMO_GUID(0x33cc6b49, 0x3589282b), integer, integer, integer},
         {"Lookup", NMO_GUID(0x599203f6, 0x23b06096), string, none, script},
+        /* Still called "Op", as the original names a new one. */
+        {"Op", NMO_GUID(0x33cc6b49, 0x3589282b), integer, integer, integer},
         {"Wrong signature", NMO_GUID(0x33cc6b49, 0x3589282b), string, integer, integer},
         {"Unknown operation", NMO_GUID(0x12345678, 0x76543210), integer, integer, integer},
     };

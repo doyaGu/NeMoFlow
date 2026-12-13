@@ -171,9 +171,58 @@ static bool taken_alias(const scope_t *scope, nmf_text_t candidate)
            nmf_set_find(&scope->saved_names, hash, &candidate);
 }
 
+/* An Op building block still called "Op" reads as its operation, such as
+ * getWorldMatrix for Get World Matrix; false when there is no operation or
+ * no identifier to make from it. The saved name is asserted separately. */
+static bool operation_symbol(const topology_t *topology, const nmo_object_t *object, nmf_buffer_t *out)
+{
+    if (!object->name || strcmp(object->name, "Op"))
+        return false;
+    const nmo_script_node_t *node = nmo_script_model_find_node(topology->model, object->id);
+    const char *operation = node ? node->operation_name : NULL;
+    if (!operation)
+        return false;
+    bool start = true;
+    for (const char *c = operation; *c; ++c) {
+        const unsigned char ch = (unsigned char)*c;
+        const bool letter = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+        if (!letter && !(ch >= '0' && ch <= '9')) {
+            start = true;
+            continue;
+        }
+        if (!out->size && !letter)
+            nmf_append(out, "op", 2);
+        char written = (char)ch;
+        if (letter && !out->size)
+            written = (char)(ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch);
+        else if (letter && start)
+            written = (char)(ch >= 'a' && ch <= 'z' ? ch - 'a' + 'A' : ch);
+        nmf_append(out, &written, 1);
+        start = false;
+    }
+    return out->size && !out->failed && !raw_symbol((nmf_text_t){out->data, out->size}) &&
+           !nmf_reserved_word(out->data, out->size);
+}
+
 static nmo_status_t use_saved_name(topology_t *topology, const scope_t *scope,
                                   const nmo_object_t *object, bool aliases, nmf_ast_name_t *symbol)
 {
+    if (aliases && topology->native) {
+        nmf_buffer_t named = {0};
+        if (operation_symbol(topology, object, &named)) {
+            const size_t stem = named.size;
+            for (size_t suffix = 2; !named.failed && taken_alias(scope, (nmf_text_t){named.data, named.size});
+                 ++suffix) {
+                named.size = stem;
+                nmf_printf(&named, "_%zu", suffix);
+            }
+            if (!named.failed)
+                *symbol = copy_name(topology->arena, named.data);
+            free(named.data);
+            return named.failed || !symbol->text.data ? NMO_ERR_NOMEM : NMO_OK;
+        }
+        free(named.data);
+    }
     const char *saved = object->name;
     const nmf_text_t name = {saved, saved ? strlen(saved) : 0};
     if (!usable_saved_name(name))

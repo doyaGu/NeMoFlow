@@ -120,6 +120,7 @@ script Ready on none {
     local Key: str = "example";
     node Sum: Logics.Op;
     node Lookup: Logics.Op;
+    node Op: Logics.Op;
     node "Wrong signature": Logics.Op;
     node "Unknown operation": Logics.Op;
     node Use: Logics.Identity;
@@ -930,10 +931,13 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         set(table_id "${CMAKE_MATCH_1}")
         expect_count("link file_id\\(${table_id}\\) -> Write.target\\[0\\]" 1)
     elseif(mode STREQUAL op)
-        expect_count("operation: [{]" 2)
+        expect_count("operation: [{]" 3)
         expect_count("node Sum: Logics.Op" 1)
         expect_count("node Lookup: Logics.Op" 1)
-        expect_count("\"guid\": guid\"33cc6b49-3589282b\"" 1)
+        # An Op still called "Op" reads as its operation; the saved name is
+        # asserted beside it.
+        expect_count("raw_name: \"Op\", operation: [{][^}]*guid\"33cc6b49-3589282b\"[^}]*[}]\\][^\n]* node addition: Logics.Op;" 1)
+        expect_count("\"guid\": guid\"33cc6b49-3589282b\"" 2)
         expect_count("\"guid\": guid\"599203f6-23b06096\"" 1)
         expect_count("\"inputs\": \\[guid\"6bd010e2-115617ea\", guid\"1cb10760-419f50c5\"\\]" 1)
         expect_count("\"result\": guid\"7ea4176d-1b405d30\"" 1)
