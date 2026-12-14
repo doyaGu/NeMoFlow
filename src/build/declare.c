@@ -459,7 +459,23 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
             found = at;
         }
     }
-    return found;
+    if (found >= 0 || ref.lane || nmf_structure_named(s, owner, ref.name) >= 0)
+        return found;
+    /* A nested graph reads a Local or setting of a graph around it, unless
+     * a nearer graph has something of the name. */
+    for (int graph = owner >= 0 ? s->roles[owner].parent : -1; graph >= 0; graph = s->roles[graph].parent) {
+        for (int i = nmf_structure_named(s, graph, ref.name); i >= 0; i = nmf_structure_named_next(s, i)) {
+            const nmf_role_t *p = &s->roles[i];
+            if (p->wire_internal)
+                continue;
+            if (found >= 0 || (p->kind != NMF_ROLE_LOCAL && p->kind != NMF_ROLE_SETTING))
+                return -1;
+            found = i;
+        }
+        if (found >= 0)
+            return found;
+    }
+    return -1;
 }
 
 static nmf_status_t wire(declaring_t *c, int owner, int from, int to)

@@ -566,3 +566,52 @@ foreach(case IN ITEMS "\"Less than\"|\"Bogus\"|E_FLOW_VALUE: Local [0-9]+ takes 
         message(FATAL_ERROR "Expected ${to} to be refused with ${why}: ${result} ${error}")
     endif()
 endforeach()
+
+# A nested graph of a new source reads a Local of a graph around it by name;
+# a nearer declaration of the name hides it.
+file(WRITE "${SCRATCH}/outer.nmf" [=[
+import Logics as L;
+script Ready on none {
+    in Start;
+    out Done;
+    local Wait: time = 250ms;
+    graph Inner {
+        in Go;
+        out Went;
+        graph Deeper {
+            in Go2;
+            out Went2;
+            node Pause: L.Delayer;
+            link Go2 -> Pause.in[0];
+            link Pause.out[0] -> Went2;
+            link Wait -> Pause.pin[0];
+        }
+        link Go -> Deeper.in[0];
+        link Deeper.out[0] -> Went;
+    }
+    link Start -> Inner.in[0];
+    link Inner.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/outer.nmf" -o "${SCRATCH}/outer.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/outer.nms" -o "${SCRATCH}/outer-back.nmf")
+file(READ "${SCRATCH}/outer-back.nmf" outer_back)
+if(NOT outer_back MATCHES "\n            link Wait -> Pause.pin\\[0\\];" OR
+   NOT outer_back MATCHES "\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms;")
+    message(FATAL_ERROR "The nested graph did not read the outer Local by name:\n${outer_back}")
+endif()
+run_cli(check "${SCRATCH}/outer-back.nmf" "${SCRATCH}/outer.nms")
+file(READ "${SCRATCH}/outer.nmf" outer_source)
+foreach(case IN ITEMS "graph Inner {|graph Inner {\n        node Wait: L.Delayer;"
+                      "local Wait: time = 250ms;|node Wait: L.Delayer;")
+    string(REPLACE "|" ";" parts "${case}")
+    list(GET parts 0 from)
+    list(GET parts 1 to)
+    string(REPLACE "${from}" "${to}" hidden "${outer_source}")
+    file(WRITE "${SCRATCH}/outer-hidden.nmf" "${hidden}")
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new "${SCRATCH}/outer-hidden.nmf"
+        -o "${SCRATCH}/outer-hidden.nms" RESULT_VARIABLE result ERROR_VARIABLE error)
+    if(result EQUAL 0)
+        message(FATAL_ERROR "Expected Wait to be hidden by ${to}")
+    endif()
+endforeach()

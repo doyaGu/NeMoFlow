@@ -34,6 +34,7 @@ typedef struct symbols {
     nmf_static_scope_t *iteration;
     const nmf_ast_item_t *callback; /* Timer arguments take precedence in value expressions. */
     bool in_state;                 /* State-local timer slots keep their own names. */
+    const struct symbols *around;  /* A graph body's enclosing graph, for its Locals and settings. */
     const nmf_ast_item_t **items;
     size_t count, capacity;
 } symbols_t;
@@ -56,6 +57,7 @@ typedef struct elaboration {
     nmf_blocks_t blocks;         /* Of every source unit. */
     const nmf_operation_context_t *operations;
     activation_t *active;        /* Innermost first. */
+    const symbols_t *around;     /* The graph a graph body being expanded is nested in. */
     size_t depth;                /* Instances being expanded, one inside another. */
     size_t unit; /* The unit whose text is being elaborated. */
     nmf_static_types_t types; /* What `Type(...)` names, from where elaboration is. */
@@ -409,14 +411,28 @@ static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_ite
     scope->items[scope->count++] = item;
 }
 /* The scoped name of a declaration visible from here. A template body sees
- * its own declarations only, not those of the graph that instantiates it. */
+ * its own declarations only, not those of the graph that instantiates it. A
+ * graph body also sees a Local or setting of a graph around it, unless a
+ * nearer declaration has the name. */
 static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_ast_name_t *out)
 {
-    for (; scope; scope = scope->parent)
-        if (find_symbol(scope, name.text)) {
-            *out = scoped(e, scope->prefix, name);
+    bool outside = false;
+    for (const symbols_t *s = scope; s;) {
+        const nmf_ast_item_t *item = find_symbol(s, name.text);
+        if (item) {
+            if (outside && !(item->kind == NMF_ITEM_PORT && (item->as.port.lane == NMF_PORT_LOCAL ||
+                                                             item->as.port.lane == NMF_PORT_SETTING)))
+                break;
+            *out = scoped(e, s->prefix, name);
             return out->text.data != NULL;
         }
+        if (s->parent)
+            s = s->parent;
+        else {
+            outside = true;
+            s = s->around;
+        }
+    }
     fail(e, name.span, "'%s' is not declared in this graph", name.text.data);
     return false;
 }
@@ -2103,7 +2119,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         return;
     }
     bool behavior = nmf_ast_behavior_items(input);
-    symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL};
+    symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL,
+                      .around = outer ? NULL : e->around};
+    e->around = NULL; /* A template instantiated in this body does not see it. */
     if (behavior) {
         if (overlay) {
             fail(e, input.data[0]->span,
@@ -2247,7 +2265,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if (region_name(e, overlay, v->as.graph.name) && (o = clone(e, v))) {
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
+                e->around = &syms;
                 expand(e, env, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
+                e->around = NULL;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
                 append(e, output, o);

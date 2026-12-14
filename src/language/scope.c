@@ -158,14 +158,23 @@ const nmf_ast_item_t *nmf_scopes_find_extern(const nmf_scopes_t *s, size_t scope
     return n ? n->item : NULL;
 }
 
+/* Past the graph's own scope, only a Local or setting of a graph around it
+ * is seen: a nested graph reads those by name. */
+static bool outer_value(const nmf_ast_item_t *item)
+{
+    return item && item->kind == NMF_ITEM_PORT &&
+           (item->as.port.lane == NMF_PORT_LOCAL || item->as.port.lane == NMF_PORT_SETTING);
+}
+
 const nmf_ast_item_t *nmf_scopes_declaration(const nmf_scopes_t *s, size_t scope, nmf_text_t name)
 {
+    bool outside = false;
     for (; scope != NMF_NO_SCOPE; scope = s->items[scope].parent) {
         const name_t *decl = find(s, scope, NAME_DECLARATION, name);
         if (decl)
-            return decl->item;
+            return !outside || outer_value(decl->item) ? decl->item : NULL;
         if (s->items[scope].graph)
-            break;
+            outside = true;
     }
     return NULL;
 }

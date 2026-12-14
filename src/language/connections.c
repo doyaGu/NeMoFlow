@@ -54,6 +54,7 @@ struct binding {
 
 struct graph {
     nmf_static_t *st;
+    graph_t *around; /* The graph this graph's body is nested in. */
     nmf_set_t declarations, anonymous_pulses;
     binding_t *bindings, *active_wire;
     size_t count;
@@ -107,7 +108,19 @@ static binding_t *lookup(const graph_t *g, const nmf_ast_expr_t *e)
     if (e->kind != NMF_EXPR_PATH)
         return NULL;
     nmf_text_t key = e->as.path.name.text;
-    return (binding_t *)nmf_set_find(&g->declarations, nmf_hash_text(key), &key);
+    binding_t *b = (binding_t *)nmf_set_find(&g->declarations, nmf_hash_text(key), &key);
+    if (b || e->as.path.count)
+        return b;
+    /* A nested graph reads a Local or setting of a graph around it, unless
+     * a nearer graph declares the name. */
+    for (const graph_t *outer = g->around; outer; outer = outer->around) {
+        b = (binding_t *)nmf_set_find(&outer->declarations, nmf_hash_text(key), &key);
+        if (b)
+            return b->item->kind == NMF_ITEM_PORT && (b->item->as.port.lane == NMF_PORT_LOCAL ||
+                                                     b->item->as.port.lane == NMF_PORT_SETTING)
+                       ? b : NULL;
+    }
+    return NULL;
 }
 
 static endpoint_t bound(binding_t *b, bool child)
@@ -505,8 +518,11 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
             else if (added != b)
                 nmf_static_fail(st, name->span, "duplicate role path: '%s' is declared twice in this graph", name->text.data);
         }
-        if (v->kind == NMF_ITEM_GRAPH)
+        if (v->kind == NMF_ITEM_GRAPH) {
             b->child = index_graph(st, v->as.graph.items, false, overlay, partial);
+            if (b->child)
+                b->child->around = g;
+        }
         if (v->kind == NMF_ITEM_NODE) {
             const nmf_ast_items_t *slots = v->as.node.exact || v->as.node.with_values
                                                ? &v->as.node.body : v->as.node.declared_ports;
