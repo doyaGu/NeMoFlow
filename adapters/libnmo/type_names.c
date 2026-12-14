@@ -2,6 +2,7 @@
 #include "src/language/ast.h"
 #include "src/language/literal.h"
 #include "src/model/parameter_types.h"
+#include "object/nmo_object_enum_defs.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,4 +97,29 @@ const char *nmf_type_name(nmf_type_names_t *names, nmo_guid_t guid)
         !nmf_type_guid(names, (nmf_text_t){name, strlen(name)}, &back) || !nmo_guid_equals(back, guid))
         return NULL;
     return name;
+}
+
+const nmo_type_descriptor_t *nmf_named_values(const nmo_type_registry_t *registry, nmo_guid_t guid)
+{
+    const nmo_type_descriptor_t *t = registry ? nmo_type_registry_find_by_guid(registry, guid) : NULL;
+    return t && t->engine.member_count &&
+                   (t->engine.parameter_flags & (CKPARAMETERTYPE_ENUMS | CKPARAMETERTYPE_FLAGS)) &&
+                   !(t->engine.parameter_flags & CKPARAMETERTYPE_STRUCT) && t->engine.default_size == 4
+               ? t
+               : NULL;
+}
+
+bool nmf_named_values_flags(const nmo_type_descriptor_t *t)
+{
+    return t->engine.parameter_flags & CKPARAMETERTYPE_FLAGS;
+}
+
+bool nmf_named_value_member(void *user, size_t index, const char **name, int32_t *value)
+{
+    const nmo_type_descriptor_t *t = user;
+    if (index >= t->engine.member_count)
+        return false;
+    *name = t->engine.members[index].name;
+    *value = t->engine.members[index].value;
+    return true;
 }

@@ -504,7 +504,7 @@ static const nmf_ast_expr_t *unary(nmf_static_t *c, nmf_static_scope_t *scope,
 static bool constructor(nmf_text_t name)
 {
     return nmf_text_is(name, "object") || nmf_text_is(name, "saved_value") || nmf_text_is(name, "subchunk") ||
-           nmf_text_is(name, "message") || nmf_text_is(name, "attribute");
+           nmf_text_is(name, "message") || nmf_text_is(name, "attribute") || nmf_text_is(name, "key");
 }
 
 /* A constructor of stored data, an object name, or str(). */

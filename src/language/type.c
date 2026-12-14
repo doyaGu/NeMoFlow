@@ -7,6 +7,7 @@
  * where the type is used. */
 #include "type.h"
 
+#include "../model/member_text.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
 #include "../model/number.h"
@@ -535,6 +536,17 @@ const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *st,
     return out;
 }
 
+/* A member of a declared enum or flags type, for reading names. */
+static bool declared_member(void *user, size_t index, const char **name, int32_t *value)
+{
+    const nmf_extern_type_t *t = user;
+    if (index >= t->info.members)
+        return false;
+    *name = t->members[index].name;
+    *value = t->members[index].value;
+    return true;
+}
+
 /* Validate literals against the source identity before a builder is selected.
  * Exact buffers and storage selectors have separate transport contracts. */
 const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
@@ -581,6 +593,14 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
     nmf_text_t text;
     switch (form) {
     case NMF_WRITTEN_INT:
+        if (slot && (slot->body == NMF_TYPE_BODY_ENUM || slot->body == NMF_TYPE_BODY_FLAGS) &&
+            nmf_static_string(x, &text)) {
+            int32_t member;
+            return nmf_member_text_read(text.data, text.size, slot->body == NMF_TYPE_BODY_FLAGS,
+                                        declared_member, (void *)slot, &member)
+                       ? NULL
+                       : "the name is no member of the value's type";
+        }
         return nmf_static_int(x, &integer) ? NULL : "integer storage requires an int32 value";
     case NMF_WRITTEN_BOOL:
         return kind == NMF_VALUE_BOOL ? NULL : "bool storage requires true/false";

@@ -4,7 +4,12 @@
 #include "type_names.h"
 #include "src/decompile/pulse.h"
 #include "src/language/literal.h"
+#include "src/model/member_text.h"
+#include "src/model/original_values.h"
 #include "src/model/parameter_types.h"
+#include "behavior/nmo_behavior_view.h"
+#include "document/nmo_document.h"
+#include "object/builtin/nmo_attributemanager_schemas.h"
 #include "format/nmo_object.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameter_schemas.h"
@@ -14,7 +19,9 @@
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
 #include "type/nmo_type_system.h"
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct body {
     nmf_ast_record_t *items;
@@ -55,6 +62,14 @@ typedef struct topology {
     nmf_type_names_t type_names;
     nmf_arena_t *arena;
     nmf_set_t records, behaviors;
+    /* The file's message and attribute names, read for the first Local that
+     * holds one. */
+    nmo_document_t *document;
+    nmo_arena_t *manager_arena;
+    bool managers_read;
+    const char **messages;
+    uint32_t message_count;
+    nmo_attributemanager_state_t attributes;
 } topology_t;
 
 static nmf_ast_name_t word(const char *s)
@@ -663,6 +678,154 @@ static nmo_status_t object_value(topology_t *topology, const nmo_parameter_state
     return *out ? NMO_OK : NMO_ERR_NOMEM;
 }
 
+/* name(values...). */
+static nmf_ast_expr_t *call_of(nmf_arena_t *arena, nmf_ast_name_t name, nmf_ast_expr_t *const *values,
+                               size_t count)
+{
+    nmf_ast_expr_t *expr = nmf_arena_alloc(arena, sizeof(*expr));
+    nmf_ast_postfix_t *call = nmf_arena_alloc(arena, sizeof(*call));
+    nmf_ast_argument_t *args = nmf_arena_alloc(arena, count * sizeof(*args));
+    if (!expr || !call || !args || !name.text.data)
+        return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        if (!values[i])
+            return NULL;
+        args[i] = (nmf_ast_argument_t){.value = values[i]};
+    }
+    *call = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {args, count}};
+    *expr = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .as.path = {.name = name, .postfix = call, .count = 1}};
+    return expr;
+}
+
+static nmf_ast_expr_t *string_expr(nmf_arena_t *arena, const char *text, size_t length)
+{
+    nmf_text_t copy = nmf_arena_text(arena, text, length);
+    return copy.data ? value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = copy}) : NULL;
+}
+
+static nmf_ast_expr_t *integer_expr(nmf_arena_t *arena, int32_t n)
+{
+    return value_expr(arena, n < 0 ? (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = n}
+                                   : (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED,
+                                                       .as.unsigned_integer = (uint64_t)n});
+}
+
+/* The name a message or attribute of the file has when no other one has
+ * it; NULL otherwise. */
+static const char *manager_name(topology_t *topology, bool message, uint32_t index)
+{
+    if (!topology->managers_read) {
+        topology->managers_read = true;
+        topology->manager_arena = nmo_arena_create(NULL, 0);
+        if (topology->manager_arena &&
+            nmo_document_message_names(topology->document, topology->manager_arena, &topology->messages,
+                                       &topology->message_count) != NMO_OK)
+            topology->messages = NULL, topology->message_count = 0;
+        if (topology->manager_arena &&
+            nmo_document_attribute_types(topology->document, topology->manager_arena, &topology->attributes) !=
+                NMO_OK)
+            topology->attributes = (nmo_attributemanager_state_t){0};
+    }
+    const uint32_t count = message ? topology->message_count : topology->attributes.attribute_count;
+    if (index >= count)
+        return NULL;
+#define NAME_AT(i) (message ? topology->messages[i] : topology->attributes.attributes[i].name)
+    const char *name = NAME_AT(index);
+    if (!name || !*name || !nmf_literal_valid_utf8((nmf_text_t){name, strlen(name)}))
+        return NULL;
+    for (uint32_t i = 0; i < count; ++i)
+        if (i != index && NAME_AT(i) && !strcmp(NAME_AT(i), name))
+            return NULL;
+#undef NAME_AT
+    return name;
+}
+
+/* The value of a Local of a type without a word of its own, as source
+ * writes it: message("Name") or attribute("Name") (by number when the name
+ * is not the file's only one), key("Name"), an enum's member names, Type(x,
+ * y, ...) for numbers that are all finite, and the stored bytes for any
+ * other value of a fixed size. NULL with NMO_OK for any other value. */
+static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_t *value, const char *type_name,
+                                nmf_ast_expr_t **out)
+{
+    *out = NULL;
+    nmf_arena_t *arena = topology->arena;
+    const nmf_guid_t type = {value->type_guid.d1, value->type_guid.d2};
+    if (!value->has_state || value->subchunk || value->object_ref.state != NMO_REF_NONE)
+        return NMO_OK;
+    if (value->mode == CKPARAM_MODE_MANAGER) {
+        const bool message = nmf_guid_equal(type, NMF_GUID_MESSAGE);
+        if ((!message && !nmf_guid_equal(type, NMF_GUID_ATTRIBUTE)) || value->buffer_data.count ||
+            value->manager_value > INT32_MAX)
+            return NMO_OK;
+        const char *name = manager_name(topology, message, value->manager_value);
+        nmf_ast_expr_t *arg = name ? string_expr(arena, name, strlen(name))
+                                   : integer_expr(arena, (int32_t)value->manager_value);
+        *out = call_of(arena, word(message ? "message" : "attribute"), &arg, 1);
+        return *out ? NMO_OK : NMO_ERR_NOMEM;
+    }
+    const nmo_type_descriptor_t *described =
+        topology->types ? nmo_type_registry_find_by_guid(topology->types, value->type_guid) : NULL;
+    const uint8_t *bytes = value->buffer_data.data;
+    const size_t size = value->buffer_data.count;
+    if (value->mode != CKPARAM_MODE_BUFFER || !bytes || !size || !described || !described->engine.known ||
+        described->object_class_id || (described->engine.parameter_flags & CKPARAMETERTYPE_VARIABLESIZE) ||
+        described->engine.default_size != size || !nmo_guid_is_null(value->manager_guid))
+        return NMO_OK;
+    int32_t number = 0;
+    if (size == 4)
+        number = (int32_t)((uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 |
+                           (uint32_t)bytes[3] << 24);
+    const nmo_type_descriptor_t *named = nmf_named_values(topology->types, value->type_guid);
+    const size_t components = nmf_original_components(type);
+    if (size == 4 && nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY)) {
+        const char *name = number > 0 ? nmo_behavior_keyboard_key_name((uint32_t)number) : NULL;
+        if (name && nmo_behavior_keyboard_key_from_name(name) == (uint32_t)number) {
+            nmf_ast_expr_t *arg = string_expr(arena, name, strlen(name));
+            *out = call_of(arena, word("key"), &arg, 1);
+        } else
+            *out = integer_expr(arena, number);
+    } else if (named) {
+        nmf_buffer_t text = {0};
+        *out = nmf_member_text_write(&text, number, nmf_named_values_flags(named), nmf_named_value_member,
+                                     (void *)named)
+                   ? string_expr(arena, text.data, text.size)
+                   : text.failed ? NULL
+                                 : integer_expr(arena, number);
+        free(text.data);
+    } else if (components && size == 4 * components) {
+        nmf_ast_expr_t **parts = nmf_arena_alloc(arena, components * sizeof(*parts));
+        bool finite = parts != NULL;
+        for (size_t i = 0; finite && i < components; ++i) {
+            float f;
+            memcpy(&f, bytes + 4 * i, sizeof(f));
+            finite = isfinite(f);
+            parts[i] = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = f, .single = true});
+        }
+        if (finite && type_name)
+            *out = call_of(arena, copy_name(arena, type_name), parts, components);
+        /* A name that is no word is called as the parser reads "Name"(...):
+         * a string before the call. */
+        if (*out && !nmf_literal_word((nmf_text_t){type_name, strlen(type_name)})) {
+            (*out)->as.path.base = string_expr(arena, type_name, strlen(type_name));
+            (*out)->as.path.name = (nmf_ast_name_t){.text = {"", 0}};
+            if (!(*out)->as.path.base)
+                *out = NULL;
+        }
+    }
+    if (!*out && !arena->failed) {
+        static const char digits[] = "0123456789abcdef";
+        char *hex = nmf_arena_alloc(arena, 2 * size + 1);
+        for (size_t i = 0; hex && i < size; ++i) {
+            hex[2 * i] = digits[bytes[i] >> 4];
+            hex[2 * i + 1] = digits[bytes[i] & 15];
+        }
+        if (hex)
+            *out = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_BYTES, .as.text = {hex, 2 * size}});
+    }
+    return *out ? NMO_OK : NMO_ERR_NOMEM;
+}
+
 static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
 {
     const nmo_script_node_t *graph = scope->node;
@@ -689,11 +852,16 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
             type_name = value ? nmf_type_name(&topology->type_names, local->base.type_guid) : NULL;
             if (!type_name)
                 continue;
-        } else {
-            if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
-                !nmf_guid_equal(type, NMF_GUID_STRING) && !nmf_guid_equal(type, NMF_GUID_FLOAT) &&
-                !nmf_guid_equal(type, NMF_GUID_TIME))
+        } else if (!nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL) &&
+                   !nmf_guid_equal(type, NMF_GUID_STRING) && !nmf_guid_equal(type, NMF_GUID_FLOAT) &&
+                   !nmf_guid_equal(type, NMF_GUID_TIME)) {
+            type_name = nmf_type_name(&topology->type_names, local->base.type_guid);
+            if (!type_name)
                 continue;
+            NMO_RETURN_IF_ERROR(other_value(topology, &local->base, type_name, &value));
+            if (!value)
+                continue;
+        } else {
             nmf_data_slot_snapshot_t slot = {0};
             nmo_status_t status = nmf_libnmo_slot_buffer(topology->arena, &local->base, &slot);
             if (status == NMO_ERR_NOT_SUPPORTED)
@@ -915,10 +1083,13 @@ nmo_status_t nmf_libnmo_raw_topology(const nmo_script_model_t *model, nmo_docume
                            .native = native,
                            .types = nmo_context_get_type_registry(nmo_document_get_context(document)), .arena = arena,
                            .records = {.arena = &scratch, .same = same_record_id},
-                           .behaviors = {.arena = &scratch, .same = same_behavior_id}};
+                           .behaviors = {.arena = &scratch, .same = same_behavior_id},
+                           .document = document};
     nmf_type_names_open(&topology.type_names, instances ? instances->libraries : NULL, topology.types);
     const nmo_status_t status = arrange(&topology, roots, count, carrier);
     nmf_type_names_close(&topology.type_names);
+    if (topology.manager_arena)
+        nmo_arena_destroy(topology.manager_arena);
     nmf_arena_release(&scratch);
     return status;
 }

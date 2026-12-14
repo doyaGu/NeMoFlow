@@ -6,6 +6,7 @@
 
 #include "../language/selector.h"
 #include "../model/number.h"
+#include "../model/member_text.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
 
@@ -105,7 +106,7 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     if (call && (nmf_original_components(v->type) || (t->flags & NMF_TYPE_STRUCT)) &&
         !eq(call, "saved_value") &&
         !eq(call, "object") && !eq(call, "subchunk") && !eq(call, "message") &&
-        !eq(call, "attribute"))
+        !eq(call, "attribute") && !eq(call, "key"))
         call = NULL;
     if (call && args) {
         if (args->count != 1)
@@ -133,6 +134,10 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
             v->extended = true;
             v->storage_mode = NMF_STORAGE_SUBCHUNK;
             return buffer(v, arg, d);
+        }
+        if (eq(call, "key")) {
+            *handled = false; /* Encoded with the type's other values. */
+            return NMF_OK;
         }
         if (eq(call, "message") || eq(call, "attribute")) {
             if (!(eq(call, "message") ? message : attribute))
@@ -398,9 +403,32 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         return NMF_OK;
     }
     bool named = t.flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS);
-    if (nmf_guid_equal(v->type, NMF_GUID_INT) || named) {
+    bool key = nmf_guid_equal(v->type, NMF_GUID_KEYBOARD_KEY);
+    const nmf_ast_arguments_t *key_args;
+    const char *keyed = nmf_literal_call(value, &key_args);
+    if (keyed && eq(keyed, "key")) {
+        const char *name = key && key_args && key_args->count == 1 && !key_args->items[0].key
+                               ? nmf_literal_text(key_args->items[0].value, NMF_VALUE_STRING)
+                               : NULL;
+        if (!name)
+            return NATIVE(key ? "key() takes the name of a key" : "key() requires a Keyboard Key value");
+        uint32_t code = nmf_catalog_key(c, name);
+        if (!code || code > INT32_MAX || t.size != 4)
+            return NATIVE("key() names no key the host knows");
+        memcpy(v->bytes, &code, 4);
+        return NMF_OK;
+    }
+    const char *member_name = named ? nmf_literal_text(value, NMF_VALUE_STRING) : NULL;
+    if (nmf_guid_equal(v->type, NMF_GUID_INT) || named || (key && value && !member_name)) {
         int64_t x = 0;
-        if (value) {
+        if (member_name) {
+            catalog_type_t named_type = {c, v->type};
+            int32_t member;
+            if (!nmf_member_text_read(member_name, strlen(member_name), t.flags & NMF_TYPE_FLAGS,
+                                      catalog_member, &named_type, &member))
+                return NATIVE("the name is no member of the value's type");
+            x = member;
+        } else if (value) {
             uint64_t written;
             if (!nmf_literal_integer(value) ||
                 (nmf_literal_unsigned(value, &written) && written > INT32_MAX))

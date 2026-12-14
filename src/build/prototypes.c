@@ -166,6 +166,14 @@ bool nmf_type_member(const nmf_catalog_t *c, nmf_guid_t type, size_t index, nmf_
            c->member(c->user, type, index, out);
 }
 
+uint32_t nmf_catalog_key(const nmf_catalog_t *c, const char *name)
+{
+    const bool has = c->size >= offsetof(nmf_catalog_t, key) + sizeof(c->key) && c->key;
+    if (!name)
+        return has;
+    return has ? c->key(c->user, name) : 0;
+}
+
 /* Whether a catalog has both operation calls. */
 bool nmf_catalog_lists_operations(const nmf_catalog_t *c)
 {

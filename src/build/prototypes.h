@@ -60,6 +60,9 @@ const nmf_prototype_t *nmf_prototypes_lookup(nmf_prototypes_t *, nmf_guid_t guid
 /* A member of an enum, flags or structure (nmf_catalog_t.member); false past
  * the last, or when the catalog cannot say. */
 bool nmf_type_member(const nmf_catalog_t *, nmf_guid_t type, size_t index, nmf_type_member_t *out);
+/* The scan code of the key `name` names; 0 for none or a catalog without key
+ * names. With a NULL name, whether the catalog has key names. */
+uint32_t nmf_catalog_key(const nmf_catalog_t *, const char *name);
 /* The operation of a guid in a catalog: its name, and in `functions` how
  * many functions it has; NULL for none, or for a host without the calls. */
 const char *nmf_catalog_operation(const nmf_catalog_t *, nmf_guid_t guid, size_t *functions);

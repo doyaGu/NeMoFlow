@@ -468,3 +468,77 @@ file(SHA256 "${SCRATCH}/wall-again.nms" wall_again_sha)
 if(NOT wall_sha STREQUAL wall_again_sha)
     message(FATAL_ERROR "Wall timer graph changed on roundtrip")
 endif()
+
+# Locals of an enum, flags, a key or a vector type are written with their
+# values: an enum by its member's name, flags by theirs joined by " | " and a
+# key by its name, which a source may change, and a vector by its numbers,
+# which it may not.
+file(WRITE "${SCRATCH}/values.nmf" [=[
+import Logics as L;
+import Controllers as C;
+import _3DTransfo as X;
+import Interface as I;
+import types as T;
+script Ready on none {
+    in Go;
+    out Went;
+    local Look: T."Render Options" = 49;
+    local Op: T."Comparison Operator" = "Less than";
+    local Wanted: T."Keyboard Key" = key("Space");
+    local Spot: vec3 = vec3(1.0, 2.5, -3.0);
+    node Check: L.Test;
+    node Watch: C."Key Event";
+    node Move: X.Translate;
+    node View: I."Additional View";
+    link Look -> View.pin[1];
+    link Go -> Check.in[0];
+    link Check.out[0] -> Went;
+    link Op -> Check.pin[0];
+    link Wanted -> Watch.pin[0];
+    link Spot -> Move.pin[0];
+}
+]=])
+run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/values.nms" -o "${SCRATCH}/values-back.nmf")
+file(READ "${SCRATCH}/values-back.nmf" values_back)
+foreach(line IN ITEMS "local Look: \"Render Options\" = \"Background Sprites | Clear ZBuffer | Clear Back Buffer\";"
+                      "local Op: \"Comparison Operator\" = \"Less than\";"
+                      "local Wanted: \"Keyboard Key\" = key(\"Space\");"
+                      "local Spot: vec3 = vec3(1.0, 2.5, -3.0);")
+    string(FIND "${values_back}" "${line}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "Expected the decompiled values to read ${line}")
+    endif()
+endforeach()
+string(REPLACE "\"Less than\";" "2;" values_edited "${values_back}")
+string(REPLACE "key(\"Space\")" "key(\"A\")" values_edited "${values_edited}")
+string(REPLACE "\"Background Sprites | Clear ZBuffer | Clear Back Buffer\"" "\"Foreground Sprites|Background Sprites\""
+    values_edited "${values_edited}")
+file(WRITE "${SCRATCH}/values-edited.nmf" "${values_edited}")
+run_cli(compile "${SCRATCH}/values-edited.nmf" "${SCRATCH}/values.nms" -o "${SCRATCH}/values-edited.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/values-edited.nms" -o "${SCRATCH}/values-again.nmf")
+file(READ "${SCRATCH}/values-again.nmf" values_again)
+if(NOT values_again MATCHES "local Look: \"Render Options\" = \"Background Sprites \\| Foreground Sprites\";" OR
+   NOT values_again MATCHES "local Op: \"Comparison Operator\" = \"Not Equal\";" OR
+   NOT values_again MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);")
+    message(FATAL_ERROR "The edited flags, enum and key values did not reach the file")
+endif()
+# Other digits for the same floats are no change.
+string(REPLACE "vec3(1.0, 2.5, -3.0)" "vec3(1, 2.50000001, -3)" values_same "${values_back}")
+file(WRITE "${SCRATCH}/values-same.nmf" "${values_same}")
+run_cli(check "${SCRATCH}/values-same.nmf" "${SCRATCH}/values.nms")
+foreach(case IN ITEMS "\"Less than\"|\"Bogus\"|E_FLOW_VALUE: Local [0-9]+ takes a member name"
+                      "key(\"Space\")|key(\"Nope\")|E_FLOW_VALUE: Local [0-9]+ takes key"
+                      "vec3(1.0, 2.5, -3.0)|vec3(0.0, 2.5, -3.0)|E_FLOW_CAPABILITY: Local [0-9]+ requires")
+    string(REPLACE "|" ";" parts "${case}")
+    list(GET parts 0 from)
+    list(GET parts 1 to)
+    list(GET parts 2 why)
+    string(REPLACE "${from}" "${to}" refused "${values_back}")
+    file(WRITE "${SCRATCH}/values-refused.nmf" "${refused}")
+    execute_process(COMMAND "${CLI}" --library "${LIBRARY}" check "${SCRATCH}/values-refused.nmf"
+        "${SCRATCH}/values.nms" RESULT_VARIABLE result ERROR_VARIABLE error)
+    if(NOT result EQUAL 2 OR NOT error MATCHES "${why}")
+        message(FATAL_ERROR "Expected ${to} to be refused with ${why}: ${result} ${error}")
+    endif()
+endforeach()

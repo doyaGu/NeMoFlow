@@ -18,6 +18,7 @@
 #include "type/nmo_type_query.h"
 #include "type/nmo_operations.h"
 #include "type/nmo_type_system.h"
+#include "behavior/nmo_behavior_view.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -273,6 +274,12 @@ static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
                                      NMO_GUID(b.d1, b.d2));
 }
 
+static uint32_t key(void *user, const char *name)
+{
+    (void)user;
+    return nmo_behavior_keyboard_key_from_name(name);
+}
+
 nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
 {
     return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
@@ -288,7 +295,8 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .lookup = lookup,
                            .member = member,
                            .operation = operation,
-                           .operation_function = operation_function};
+                           .operation_function = operation_function,
+                           .key = key};
 }
 
 /* ---- Objects ----------------------------------------------------------- */

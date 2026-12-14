@@ -17,7 +17,9 @@
 #include "src/language/objects.h"
 #include "src/language/readable.h"
 #include "src/model/ascii.h"
+#include "src/model/member_text.h"
 #include "src/model/parameter_types.h"
+#include "behavior/nmo_behavior_view.h"
 #include "behavior/nmo_script_model.h"
 #include "document/nmo_document_edit.h"
 #include "document/nmo_document_load.h"
@@ -2251,9 +2253,10 @@ static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instance
     return false;
 }
 
-typedef enum { LOCAL_OTHER, LOCAL_INT, LOCAL_BOOL, LOCAL_FLOAT, LOCAL_TIME } local_kind_t;
+typedef enum { LOCAL_OTHER, LOCAL_INT, LOCAL_BOOL, LOCAL_FLOAT, LOCAL_TIME, LOCAL_KEY, LOCAL_ENUM } local_kind_t;
 
-static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository_t *repo, uint32_t id,
+static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository_t *repo,
+                                                     const nmo_type_registry_t *types, uint32_t id,
                                                      local_kind_t *kind)
 {
     const nmo_object_t *obj = nmo_object_repository_find_by_file_id(repo, id);
@@ -2265,14 +2268,16 @@ static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository
             : nmf_guid_equal(type, NMF_GUID_BOOL)  ? LOCAL_BOOL
             : nmf_guid_equal(type, NMF_GUID_FLOAT) ? LOCAL_FLOAT
             : nmf_guid_equal(type, NMF_GUID_TIME)  ? LOCAL_TIME
-                                                   : LOCAL_OTHER;
+            : nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY) ? LOCAL_KEY
+            : nmf_named_values(types, s->base.type_guid)  ? LOCAL_ENUM
+                                                          : LOCAL_OTHER;
     return s;
 }
 
 /* The edit a source makes to the four stored bytes of a plain int, bool,
  * float or time Local, if it is one the plan can carry; `after` is NULL for
  * any other. Bytes the Local already holds need no edit. */
-static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id, const uint8_t *after,
+static nmo_status_t local_edit(const nmo_object_repository_t *repo, const nmo_type_registry_t *types, uint32_t id, const uint8_t *after,
                                 const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
                                 nmf_report_t *report)
 {
@@ -2280,14 +2285,14 @@ static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id,
         return nmf_error(report, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: Local %u stores an asserted Op operation GUID", id);
     local_kind_t kind;
-    const nmo_parameterlocal_state_t *s = plain_local(repo, id, &kind);
+    const nmo_parameterlocal_state_t *s = plain_local(repo, types, id, &kind);
     if ((plan->kind != NMF_KEEP && plan->kind != NMF_VALUE) || kind == LOCAL_OTHER ||
         s->is_setting || s->is_myself || !s->base.buffer_data.data ||
         !s->base.has_state || s->base.mode != CKPARAM_MODE_BUFFER ||
         s->base.buffer_data.count != 4 || !after)
         return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
-                          "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool/float/time Local buffer "
-                          "edit of four bytes; all other fields assert the base", id);
+                          "E_FLOW_CAPABILITY: Local %u requires a fixed int/bool/float/time/enum/key Local "
+                          "buffer edit of four bytes; all other fields assert the base", id);
     if (kind == LOCAL_BOOL && (after[0] > 1 || after[1] || after[2] || after[3]))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Boolean must be 0 or 1 (Local %u)", id);
     if (!memcmp(s->base.buffer_data.data, after, 4))
@@ -2316,7 +2321,8 @@ static nmo_status_t local_edit(const nmo_object_repository_t *repo, uint32_t id,
 }
 
 /* The edit a source makes to one raw record's stored buffer. */
-static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_ast_value_t *original,
+static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+                                 const nmf_ast_value_t *original,
                                  const nmf_ast_value_t *edited, const nmf_ast_t *expected,
                                  const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report)
 {
@@ -2331,31 +2337,43 @@ static nmo_status_t buffer_edit(const nmo_object_repository_t *repo, const nmf_a
                       sscanf(bytes, "%2x%2x%2x%2x", &x[0], &x[1], &x[2], &x[3]) == 4;
     for (size_t k = 0; four && k < 4; ++k)
         after[k] = (uint8_t)x[k];
-    return local_edit(repo, id, four ? after : NULL, expected, instances, plan, report);
+    return local_edit(repo, types, id, four ? after : NULL, expected, instances, plan, report);
 }
 
 /* The edit a source makes to a structured value: an int literal for an int
  * Local, true or false for a bool one, a number for a float one and a
  * duration for a time one. A float is the value rounded to 32 bits. */
-static nmo_status_t value_edit(const nmo_object_repository_t *repo, uint32_t id, const nmf_ast_expr_t *edited,
+static nmo_status_t value_edit(const nmo_object_repository_t *repo, const nmo_type_registry_t *types, uint32_t id, const nmf_ast_expr_t *edited,
                                 const nmf_ast_t *expected, const nmf_instances_t *instances, nmf_plan_t *plan,
                                 nmf_report_t *report)
 {
     const nmf_ast_value_t *v = edited && edited->kind == NMF_EXPR_VALUE ? edited->as.value : NULL;
     local_kind_t kind;
-    plain_local(repo, id, &kind);
+    const nmo_parameterlocal_state_t *s = plain_local(repo, types, id, &kind);
+    const bool integral = kind == LOCAL_INT || kind == LOCAL_ENUM || kind == LOCAL_KEY;
+    const nmf_ast_arguments_t *key = kind == LOCAL_KEY ? nmf_literal_called(edited, "key", 1) : NULL;
     uint32_t bits = 0;
     bool fits = false;
     if (v && kind == LOCAL_BOOL && v->kind == NMF_VALUE_BOOL) {
         bits = v->as.boolean;
         fits = true;
-    } else if (v && kind == LOCAL_INT && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
+    } else if (v && integral && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= INT32_MAX) {
         bits = (uint32_t)v->as.unsigned_integer;
         fits = true;
-    } else if (v && kind == LOCAL_INT && v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN &&
+    } else if (v && integral && v->kind == NMF_VALUE_SIGNED && v->as.signed_integer >= INT32_MIN &&
                v->as.signed_integer <= INT32_MAX) {
         bits = (uint32_t)(int32_t)v->as.signed_integer;
         fits = true;
+    } else if (v && kind == LOCAL_ENUM && v->kind == NMF_VALUE_STRING) {
+        const nmo_type_descriptor_t *named = nmf_named_values(types, s->base.type_guid);
+        int32_t member = 0;
+        fits = nmf_member_text_read(v->as.text.data, v->as.text.size, nmf_named_values_flags(named),
+                                    nmf_named_value_member, (void *)named, &member);
+        bits = (uint32_t)member;
+    } else if (key && !key->items[0].key) {
+        const char *name = nmf_literal_text(key->items[0].value, NMF_VALUE_STRING);
+        bits = name ? nmo_behavior_keyboard_key_from_name(name) : 0;
+        fits = bits && bits <= INT32_MAX;
     } else if (v && (kind == LOCAL_FLOAT || kind == LOCAL_TIME)) {
         double number = NAN;
         if (kind == LOCAL_TIME ? v->kind == NMF_VALUE_TIME : v->kind == NMF_VALUE_REAL)
@@ -2375,12 +2393,14 @@ static nmo_status_t value_edit(const nmo_object_repository_t *repo, uint32_t id,
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Local %u takes %s", id,
                          kind == LOCAL_BOOL    ? "true or false"
                          : kind == LOCAL_INT   ? "a 32-bit integer literal"
+                         : kind == LOCAL_ENUM  ? "a member name of its type or a 32-bit integer literal"
+                         : kind == LOCAL_KEY   ? "key(\"Name\") of a known key or a 32-bit integer literal"
                          : kind == LOCAL_FLOAT ? "a finite number a float can hold"
                                                : "a finite duration a float can hold");
     uint8_t after[4];
     for (size_t k = 0; k < 4; ++k)
         after[k] = (uint8_t)(bits >> (8 * k));
-    return local_edit(repo, id, fits ? after : NULL, expected, instances, plan, report);
+    return local_edit(repo, types, id, fits ? after : NULL, expected, instances, plan, report);
 }
 
 static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_instances_t *instances,
@@ -2481,10 +2501,45 @@ static nmo_status_t missing_instance(const nmf_ast_t *input, const nmf_instances
     return status;
 }
 
+/* Whether a source value stores what the base's does: a number the base
+ * keeps as a float, alone or in Type(...), as the same 32 bits. */
+static bool same_stored(const nmf_ast_expr_t *base, const nmf_ast_expr_t *source)
+{
+    if (nmf_ast_expr_equal(base, source))
+        return true;
+    if (!base || !source || base->kind != source->kind)
+        return false;
+    if (base->kind == NMF_EXPR_VALUE) {
+        const nmf_ast_value_t *a = base->as.value, *b = source->as.value;
+        if (a->kind != NMF_VALUE_REAL || !a->single)
+            return false;
+        double x = b->kind == NMF_VALUE_REAL       ? b->as.real
+                   : b->kind == NMF_VALUE_UNSIGNED ? (double)b->as.unsigned_integer
+                   : b->kind == NMF_VALUE_SIGNED   ? (double)b->as.signed_integer
+                                                   : NAN;
+        const float was = (float)a->as.real, now = (float)x;
+        return isfinite(x) && fabs(x) <= FLT_MAX && !memcmp(&was, &now, sizeof(was));
+    }
+    if (base->kind != NMF_EXPR_PATH || base->as.path.count != 1 || source->as.path.count != 1 ||
+        base->as.path.postfix[0].kind != NMF_POSTFIX_CALL || source->as.path.postfix[0].kind != NMF_POSTFIX_CALL ||
+        !nmf_text_equal(base->as.path.name.text, source->as.path.name.text) ||
+        !base->as.path.base != !source->as.path.base ||
+        (base->as.path.base && !nmf_ast_expr_equal(base->as.path.base, source->as.path.base)))
+        return false;
+    const nmf_ast_arguments_t *a = &base->as.path.postfix[0].as.call, *b = &source->as.path.postfix[0].as.call;
+    if (a->count != b->count)
+        return false;
+    for (size_t i = 0; i < a->count; ++i)
+        if (a->items[i].key || b->items[i].key || !same_stored(a->items[i].value, b->items[i].value))
+            return false;
+    return true;
+}
+
 /* Follow the same record hierarchy as same_records. A shape mismatch is
  * diagnosed there, including its source path. Only adjust the private
  * projection, leaving every other assertion and both documents intact. */
-static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const nmf_ast_t *expected,
+static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+                                    const nmf_ast_t *expected,
                                     const nmf_instances_t *instances, nmf_plan_t *plan, nmf_report_t *report,
                                     const nmf_ast_record_t *records, size_t count,
                                     const nmf_ast_record_t *actual, size_t actual_count)
@@ -2492,7 +2547,7 @@ static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const n
     for (size_t i = 0; i < count && i < actual_count; ++i) {
         const nmf_ast_item_t *a = records[i].item, *b = actual[i].item;
         if (a && b && a->kind == NMF_ITEM_GRAPH && b->kind == NMF_ITEM_GRAPH) {
-            NMO_RETURN_IF_ERROR(collect_buffers(repo, expected, instances, plan, report,
+            NMO_RETURN_IF_ERROR(collect_buffers(repo, types, expected, instances, plan, report,
                                                 a->as.graph.records, a->as.graph.record_count,
                                                 b->as.graph.records, b->as.graph.record_count));
             continue;
@@ -2504,15 +2559,18 @@ static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const n
                 const nmf_ast_pin_value_t *now = &actual[i].pin_values[k];
                 if (was->file_id != now->file_id || nmf_ast_expr_equal(was->value, now->value))
                     continue;
-                NMO_RETURN_IF_ERROR(value_edit(repo, was->file_id, now->value, expected, instances, plan, report));
+                if (!same_stored(was->value, now->value))
+                    NMO_RETURN_IF_ERROR(
+                        value_edit(repo, types, was->file_id, now->value, expected, instances, plan, report));
                 was->value = now->value;
             }
         if (a && b && a->kind == NMF_ITEM_PORT && b->kind == NMF_ITEM_PORT && !a->as.port.pulse &&
             a->as.port.lane == NMF_PORT_LOCAL && b->as.port.lane == NMF_PORT_LOCAL && records[i].file_id &&
             records[i].file_id == actual[i].file_id && a->as.port.value && b->as.port.value &&
             !nmf_ast_expr_equal(a->as.port.value, b->as.port.value)) {
-            NMO_RETURN_IF_ERROR(value_edit(repo, records[i].file_id, b->as.port.value, expected, instances,
-                                           plan, report));
+            if (!same_stored(a->as.port.value, b->as.port.value))
+                NMO_RETURN_IF_ERROR(value_edit(repo, types, records[i].file_id, b->as.port.value, expected, instances,
+                                               plan, report));
             ((nmf_ast_item_t *)a)->as.port.value = b->as.port.value;
         }
         const nmf_ast_value_t *original = records[i].data;
@@ -2531,7 +2589,7 @@ static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const n
             const nmf_ast_field_t *field = &original->as.record.fields[k];
             if (!nmf_text_is(field->key, "buffer") || nmf_ast_value_equal(field->value, edited))
                 continue;
-            NMO_RETURN_IF_ERROR(buffer_edit(repo, original, edited, expected, instances, plan, report));
+            NMO_RETURN_IF_ERROR(buffer_edit(repo, types, original, edited, expected, instances, plan, report));
             *field->value = *edited;
         }
     }
@@ -2550,6 +2608,7 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
     project_regions(expected, sha, input, instances ? instances->regions : NULL);
     const nmo_object_repository_t *repo =
         nmo_document_get_repository(workspace);
+    const nmo_type_registry_t *types = nmo_context_get_type_registry(nmo_document_get_context(workspace));
     /* Constant locals the source writes in a node's with are compared the
      * way the base writes them there; the rest as the base's records. */
     uint32_t *folded = NULL;
@@ -2570,7 +2629,7 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
                 ? input->roots[i]
                 : NULL;
         if (other)
-            status = collect_buffers(repo, expected, instances, plan, report,
+            status = collect_buffers(repo, types, expected, instances, plan, report,
                                      root->as.script.records, root->as.script.record_count,
                                      other->as.script.records, other->as.script.record_count);
     }

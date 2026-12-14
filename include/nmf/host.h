@@ -169,6 +169,9 @@ typedef struct nmf_catalog {
     /* A function of an operation, in the host's order; false past the last. */
     bool (*operation_function)(void *user, nmf_guid_t guid, size_t index,
                                nmf_operation_function_t *out);
+    /* The scan code of a key by the name the original gives it; 0 for a
+     * name that is no key. NULL when the host has no key names. */
+    uint32_t (*key)(void *user, const char *name);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

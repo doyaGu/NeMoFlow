@@ -137,6 +137,11 @@ static bool operation_function(void *user, nmf_guid_t guid, size_t index,
     return nmf_catalog_operation_function(types_of(user), guid, index, out);
 }
 
+static uint32_t key(void *user, const char *name)
+{
+    return nmf_catalog_key(types_of(user), name);
+}
+
 /* ---- Resolving a block against the host's types ------------------------- */
 
 /* A default, read back the way a catalog's literal is, has to be a value of
@@ -320,7 +325,8 @@ static nmf_status_t create(const void *blocks, size_t total,
                                .member = member,
                                .operation = nmf_catalog_lists_operations(types) ? operation : NULL,
                                .operation_function =
-                                   nmf_catalog_lists_operations(types) ? operation_function : NULL};
+                                   nmf_catalog_lists_operations(types) ? operation_function : NULL,
+                               .key = nmf_catalog_key(types, NULL) ? key : NULL};
     nmf_status_t status = NMF_OK;
     size_t name_count = 0;
     for (size_t i = 0; i < total && status == NMF_OK; i++) {
