@@ -615,3 +615,31 @@ foreach(case IN ITEMS "graph Inner {|graph Inner {\n        node Wait: L.Delayer
         message(FATAL_ERROR "Expected Wait to be hidden by ${to}")
     endif()
 endforeach()
+
+# A value a new source gives in a node's with reads back there, and the
+# with changes it.
+file(WRITE "${SCRATCH}/fold.nmf" [=[
+import Logics as L;
+script Fold on none {
+    in Start;
+    out Done;
+    node Pause: L.Delayer with { pin "Time to Wait" = 500ms; }
+    link Start -> Pause.in[0];
+    link Pause.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/fold.nmf" -o "${SCRATCH}/fold.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/fold.nms" -o "${SCRATCH}/fold-back.nmf")
+file(READ "${SCRATCH}/fold-back.nmf" fold_back)
+if(NOT fold_back MATCHES "node Pause: Logics.Delayer with [{] @\\[file_id: [0-9]+\\] pin \"Time to Wait\" = 500ms; [}]" OR
+   fold_back MATCHES "local \"graph/")
+    message(FATAL_ERROR "The with value did not read back in the with:\n${fold_back}")
+endif()
+string(REPLACE "= 500ms;" "= 2s;" fold_edit "${fold_back}")
+file(WRITE "${SCRATCH}/fold-edit.nmf" "${fold_edit}")
+run_cli(compile "${SCRATCH}/fold-edit.nmf" "${SCRATCH}/fold.nms" -o "${SCRATCH}/fold-edit.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/fold-edit.nms" -o "${SCRATCH}/fold-edit-back.nmf")
+file(READ "${SCRATCH}/fold-edit-back.nmf" fold_edit_back)
+if(NOT fold_edit_back MATCHES "pin \"Time to Wait\" = 2000ms; [}]")
+    message(FATAL_ERROR "The edited with value did not reach the file:\n${fold_edit_back}")
+endif()

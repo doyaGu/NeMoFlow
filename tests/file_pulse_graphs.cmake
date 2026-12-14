@@ -157,7 +157,8 @@ script NativePriority on none {
 run_cli(0 "" compile --new "${native}.nmf" -o "${native}.nms")
 run_cli(0 "" decompile "${native}.nms" --import Logics --inline-raw -o "${native}.back.nmf")
 file(READ "${native}.back.nmf" native_view)
-if(NOT native_view MATCHES "@\\[file_id: [0-9]+, priority: 2147483647\\] ${EDITOR_RECTANGLE_PREFIX}node Copy: Logics\\.Identity;")
+# Its default input value reads as the node's with.
+if(NOT native_view MATCHES "@\\[file_id: [0-9]+, priority: 2147483647\\] ${EDITOR_RECTANGLE_PREFIX}node Copy: Logics\\.Identity with [{] @\\[file_id: [0-9]+\\] pin \"pIn 0\" = 0\\.0; [}]")
     message(FATAL_ERROR "The imported node lost its saved priority")
 endif()
 run_cli(0 "" compile "${native}.back.nmf" "${native}.nms" -o "${native}.again.nms")

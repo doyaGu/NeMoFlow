@@ -6,6 +6,7 @@
 #include "object/builtin/nmo_parameterout_schemas.h"
 #include "object/nmo_class_ids.h"
 #include <stdlib.h>
+#include <string.h>
 
 /* How the file uses a local: the inputs that read it, and whether an output
  * writes it. */
@@ -149,6 +150,23 @@ static const nmo_object_t *object(const nmo_object_repository_t *repo, nmo_objec
     return found && found->class_id == class_id && found->state ? found : NULL;
 }
 
+/* Whether `name` is the role key NeMoFlow saves the value of pin `index`
+ * of a node under: ".../node:.../pin[index]/<type>/value". */
+static bool pin_value_key(const char *name, uint32_t index)
+{
+    const char *pin = NULL;
+    for (const char *at = strstr(name, "/pin["); at; at = strstr(at + 1, "/pin["))
+        pin = at;
+    if (!pin || !strstr(name, "/node:") || strstr(name, "/node:") > pin)
+        return false;
+    char *end = NULL;
+    const unsigned long k = strtoul(pin + 5, &end, 10);
+    if (end == pin + 5 || k != index || *end != ']' || end[1] != '/')
+        return false;
+    const char *type = end + 2, *slash = strchr(type, '/');
+    return slash && slash > type && !strcmp(slash, "/value");
+}
+
 /* Whether a local the file holds may be written as the `with` value of pin
  * `index` of the node saved as `node_id`; the pin goes to `value`. */
 static bool foldable(folding_t *f, uint32_t local_id, uint32_t node_id, uint32_t index,
@@ -168,7 +186,7 @@ static bool foldable(folding_t *f, uint32_t local_id, uint32_t node_id, uint32_t
         return false;
     const nmo_object_t *pin =
         object(f->repo, nmo_behavior_ref_array_get_id(&behavior->in_parameters, index), NMO_CID_PARAMETERIN);
-    if (!pin || !pin->name || strcmp(pin->name, local->name))
+    if (!pin || !pin->name || (strcmp(pin->name, local->name) && !pin_value_key(local->name, index)))
         return false;
     const nmo_parameterin_state_t *in = pin->state;
     if (nmo_ref_runtime_id(&in->source) != local->id || !nmo_guid_equals(in->type_guid, state->base.type_guid))
