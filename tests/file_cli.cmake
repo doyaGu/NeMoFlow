@@ -702,6 +702,8 @@ script Talk on none {
     link count.out[0] -> Done;
 }
 ]=])
+# A node entered again on another input reads as a call on that input;
+# what its outputs start stays where it was first written.
 run_cli(compile --new "${SCRATCH}/talk.nmf" -o "${SCRATCH}/talk.nms")
 run_cli(decompile "${SCRATCH}/talk.nms" --view)
 set(expected_talk [=[
@@ -721,7 +723,7 @@ script Talk (in Start, Halt; out Done)
         send message "Bye" to who
         emit Done
   on Halt:
-    goto key on Off
+    key: Key Event on Off(Key Waited: key "Space")  // outputs as above
 ]=])
 string(FIND "${cli_output}" "${expected_talk}" at)
 if(at EQUAL -1)

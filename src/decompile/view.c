@@ -9,6 +9,8 @@ typedef struct printer {
     nmf_buffer_t *out;
     bool *shown;     /* Per node: written in its graph's flow, so a goto can name it. */
     bool *reached;   /* Per node: passed through on the way, written or not. */
+    uint32_t *written_on; /* Per node: the input it was first written entered on;
+                           * NMF_VIEW_NONE when not written, or not entered. */
     bool *visiting;  /* Per node: a pass or select being followed. */
     bool *joining;   /* Per node: where the branches being written meet, written after them. */
     size_t *arriving; /* Per node: the ways into it, but for a loop's way back. */
@@ -441,6 +443,8 @@ static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, 
                                                 form != NMF_VIEW_SELECT && form != NMF_VIEW_LOOP && !n->expression))
         form = NMF_VIEW_CALL;
     p->reached[index] = true;
+    if (!p->shown[index] || p->written_on[index] == (uint32_t)NMF_VIEW_NONE)
+        p->written_on[index] = entered ? input : (uint32_t)NMF_VIEW_NONE;
     if (form == NMF_VIEW_PASS) {
         p->visiting[index] = true;
         branch(p, graph, index, UINT32_MAX, depth, delay);
@@ -510,6 +514,17 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
     if (again) {
         line_start(p, depth, delay);
         nmf_printf(p->out, link->to == p->loop ? "next\n" : "next %s\n", named(to->name));
+        return;
+    }
+    /* Entered again on another input: what that input does, as a call; what
+     * its outputs start is written where it was first. */
+    if (p->shown[link->to] && !passes && !p->visiting[link->to] && to->input_count > 1 &&
+        p->written_on[link->to] != link->input) {
+        line_start(p, depth, delay);
+        call(p, link->to, link->input, true);
+        if (count_leaving(p, graph, link->to, UINT32_MAX))
+            nmf_append(p->out, "  // outputs as above", 21);
+        nmf_append(p->out, "\n", 1);
         return;
     }
     if (p->visiting[link->to] || (p->shown[link->to] && !passes)) {
@@ -594,6 +609,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
     printer_t p = {.view = view, .out = out, .loop = NMF_VIEW_NONE};
     p.shown = calloc(view->node_count + 1, sizeof(*p.shown));
     p.reached = calloc(view->node_count + 1, sizeof(*p.reached));
+    p.written_on = malloc((view->node_count + 1) * sizeof(*p.written_on));
     p.visiting = calloc(view->node_count + 1, sizeof(*p.visiting));
     p.joining = calloc(view->node_count + 1, sizeof(*p.joining));
     p.arriving = calloc(view->node_count + 1, sizeof(*p.arriving));
@@ -602,7 +618,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
     p.entry_starts = calloc(view->node_count + 1, sizeof(*p.entry_starts));
     p.entering = malloc((view->link_count + 1) * sizeof(*p.entering));
     size_t *fill = calloc(view->node_count + 1, sizeof(*fill));
-    bool ok = p.shown && p.reached && p.visiting && p.joining && p.arriving && p.starts && p.leaving && p.entry_starts &&
+    bool ok = p.shown && p.reached && p.written_on && p.visiting && p.joining && p.arriving && p.starts && p.leaving && p.entry_starts &&
               p.entering && fill;
     if (ok) {
         for (size_t i = 0; i < view->link_count; ++i) {
@@ -618,6 +634,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
         for (size_t i = 0; i < view->node_count; ++i) {
             fill[i] = 0;
             p.arriving[i] = SIZE_MAX;
+            p.written_on[i] = (uint32_t)NMF_VIEW_NONE;
         }
         for (size_t i = 0; i < view->node_count; ++i)
             ways_into(&p, i);
@@ -638,6 +655,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
     }
     free(p.shown);
     free(p.reached);
+    free(p.written_on);
     free(p.visiting);
     free(p.joining);
     free(p.arriving);
