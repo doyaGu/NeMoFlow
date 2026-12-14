@@ -542,6 +542,27 @@ static bool reaches(const topology_t *topology, const scope_t *scope, const scop
 }
 
 static nmo_status_t qualified(const topology_t *, const scope_t *, const record_entry_t *, nmf_ast_expr_t **);
+static nmo_status_t path_to(const topology_t *, const scope_t *, const scope_t *, nmf_ast_name_t,
+                            const nmf_ast_postfix_t *, nmf_ast_expr_t **);
+
+/* A port of a node or graph: by the node's name where that reads as it,
+ * as Lives.pin[0], else by a path, as Gameplay.Lives.pin[0]. NULL when
+ * neither does. */
+static nmo_status_t outer_port(const topology_t *topology, const scope_t *scope, const behavior_entry_t *owner,
+                               const char *lane, size_t index, nmf_ast_expr_t **out)
+{
+    *out = NULL;
+    if (!owner || !owner->parent || !owner->symbol.text.size)
+        return NMO_OK;
+    nmf_ast_expr_t *port = nmf_decompile_selector(topology->arena, owner->symbol, lane, index);
+    if (!port || port->kind != NMF_EXPR_PATH || port->as.path.count != 1)
+        return port ? NMO_OK : NMO_ERR_NOMEM;
+    if (owner->parent == scope || reaches(topology, scope, owner->parent, owner->symbol.text)) {
+        *out = port;
+        return NMO_OK;
+    }
+    return path_to(topology, scope, owner->parent, owner->symbol, port->as.path.postfix, out);
+}
 
 static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *scope,
                                        const nmo_object_t *object)
@@ -549,7 +570,7 @@ static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *
     const record_entry_t *entry = record_of(topology, object->file_id);
     if (entry && entry->port_scope && reaches(topology, scope, entry->port_scope, entry->port_name.text))
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
-    if (entry && entry->declared_local) {
+    if (entry && entry->port_scope) {
         nmf_ast_expr_t *path = NULL;
         if (qualified(topology, scope, entry, &path) != NMO_OK)
             return NULL;
@@ -557,17 +578,37 @@ static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *
             return path;
     }
     const nmo_script_param_t *slot = nmo_script_model_find_param(topology->model, object->id);
-    const behavior_entry_t *owner = slot ? native_child(topology, scope, slot->owner_id) : NULL;
-    if (owner) {
-        switch (slot->role) {
-        case NMO_SCRIPT_PARAM_INPUT:
-            return nmf_decompile_selector(topology->arena, owner->symbol, "pin", slot->index);
-        case NMO_SCRIPT_PARAM_OUTPUT:
-            return nmf_decompile_selector(topology->arena, owner->symbol, "pout", slot->index);
-        case NMO_SCRIPT_PARAM_TARGET:
-            return nmf_decompile_selector(topology->arena, owner->symbol, "target", 0);
-        default:
-            break;
+    const char *lane = !slot                                    ? NULL
+                       : slot->role == NMO_SCRIPT_PARAM_INPUT  ? "pin"
+                       : slot->role == NMO_SCRIPT_PARAM_OUTPUT ? "pout"
+                       : slot->role == NMO_SCRIPT_PARAM_TARGET ? "target"
+                                                               : NULL;
+    const size_t index = slot && slot->role != NMO_SCRIPT_PARAM_TARGET ? slot->index : 0;
+    const behavior_entry_t *owner = lane ? native_child(topology, scope, slot->owner_id) : NULL;
+    if (owner)
+        return nmf_decompile_selector(topology->arena, owner->symbol, lane, index);
+    if (lane) {
+        nmf_ast_expr_t *path = NULL;
+        if (outer_port(topology, scope, behavior_of(topology, slot->owner_id), lane, index, &path) != NMO_OK)
+            return NULL;
+        if (path)
+            return path;
+    }
+    /* A parameter operation's port, by the o_<file ID> its record has in the
+     * flat body, which no other record shares. */
+    if (slot && (slot->role == NMO_SCRIPT_PARAM_OPERATION_INPUT || slot->role == NMO_SCRIPT_PARAM_OPERATION_OUTPUT)) {
+        const nmo_object_t *operation = object_of(topology, slot->owner_id);
+        if (operation && operation->class_id == NMO_CID_PARAMETEROPERATION && operation->file_id) {
+            nmf_buffer_t symbol = {0};
+            nmf_printf(&symbol, "o_%u", operation->file_id);
+            const nmf_text_t text = symbol.failed ? (nmf_text_t){0}
+                                                  : nmf_arena_text(topology->arena, symbol.data, symbol.size);
+            free(symbol.data);
+            if (!text.data)
+                return NULL;
+            const bool input = slot->role == NMO_SCRIPT_PARAM_OPERATION_INPUT;
+            return nmf_decompile_selector(topology->arena, (nmf_ast_name_t){.text = text}, input ? "pin" : "pout",
+                                          input ? slot->index : 0);
         }
     }
     return nmf_ast_new_file_selector(topology->arena, object->file_id);
@@ -647,11 +688,19 @@ static bool names_scope(const topology_t *topology, const scope_t *reader, const
 static nmo_status_t qualified(const topology_t *topology, const scope_t *reader, const record_entry_t *entry,
                               nmf_ast_expr_t **out)
 {
+    return path_to(topology, reader, entry->port_scope, entry->port_name, NULL, out);
+}
+
+/* `member` of `holder` by the shortest path that names it in reader, with
+ * `port` after it when given. */
+static nmo_status_t path_to(const topology_t *topology, const scope_t *reader, const scope_t *holder,
+                            nmf_ast_name_t member, const nmf_ast_postfix_t *port, nmf_ast_expr_t **out)
+{
     *out = NULL;
-    if (raw_symbol(entry->port_name.text))
+    if (!member.text.size || raw_symbol(member.text))
         return NMO_OK;
-    size_t steps = 1;
-    for (const scope_t *from = entry->port_scope; from; from = enclosing(topology, from), ++steps) {
+    size_t steps = port ? 2 : 1;
+    for (const scope_t *from = holder; from; from = enclosing(topology, from), ++steps) {
         const nmf_ast_name_t head = scope_symbol(topology, from);
         if (!head.text.size)
             return NMO_OK;
@@ -662,8 +711,10 @@ static nmo_status_t qualified(const topology_t *topology, const scope_t *reader,
         if (!e || !chain)
             return NMO_ERR_NOMEM;
         size_t at = steps;
-        chain[--at] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER, .as.member = entry->port_name};
-        for (const scope_t *s = entry->port_scope; s != from; s = enclosing(topology, s))
+        if (port)
+            chain[--at] = *port;
+        chain[--at] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER, .as.member = member};
+        for (const scope_t *s = holder; s != from; s = enclosing(topology, s))
             chain[--at] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER, .as.member = scope_symbol(topology, s)};
         const nmf_text_t text = nmf_arena_text(topology->arena, head.text.data, head.text.size);
         if (!text.data)
@@ -1105,7 +1156,7 @@ static nmf_ast_expr_t *declared_end(const topology_t *topology, const scope_t *s
     if (reaches(topology, scope, entry->port_scope, entry->port_name.text))
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
     nmf_ast_expr_t *path = NULL;
-    if (entry->declared_local && qualified(topology, scope, entry, &path) != NMO_OK)
+    if (qualified(topology, scope, entry, &path) != NMO_OK)
         return NULL;
     return path ? path : nmf_ast_new_file_selector(topology->arena, (uint32_t)file_id);
 }

@@ -958,6 +958,8 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n        link Other.Mark -> Peek.pin\\[0\\]" 1)
         expect_count("\n    link Elsewhere.Shared -> Borrow.pin\\[0\\]" 1)
         expect_count("\n    link Inner.Delay -> o_[0-9]+.pin\\[0\\]" 1)
+        # A port of a node in another graph reads by a path to the node.
+        expect_count("\n    link Ready.Borrow.pout\\[0\\] -> Lend.pin\\[0\\]" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
         # A string saved in another encoding is written as its bytes, and a
         # value kept as a chunk as subchunk(bytes"..."); a source may change

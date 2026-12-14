@@ -433,6 +433,15 @@ static int read_outer_locals(const nmo_object_repository_t *repo)
         nmo_parameterin_set_source_id(pin->state, sources[i]->id);
     }
     CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, outer->id, "Total") == NMO_OK);
+
+    /* A port of another graph: Lend, in another script, reads Borrow's output. */
+    const nmo_object_t *borrow = nmo_object_repository_find_by_name(repo, "Borrow");
+    const nmo_object_t *lend = nmo_object_repository_find_by_name(repo, "Lend");
+    CHECK(borrow && borrow->state && lend && lend->state);
+    const nmo_object_t *elapsed = lane_object(repo, &((const nmo_behavior_state_t *)borrow->state)->out_parameters, 0);
+    nmo_object_t *lend_pin = lane_object(repo, &((const nmo_behavior_state_t *)lend->state)->in_parameters, 0);
+    CHECK(elapsed && lend_pin && lend_pin->state);
+    nmo_parameterin_set_source_id(lend_pin->state, elapsed->id);
     return EXIT_SUCCESS;
 }
 
