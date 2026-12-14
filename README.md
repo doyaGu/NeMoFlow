@@ -212,14 +212,23 @@ nothing.
 Ordinary `decompile` also writes what each graph reads by name. A local is
 declared in the graph that owns it, and the links of graphs nested in that
 one read it by its name, unless a graph between them declares the same
-name. A parameter it cannot write in place, such as a local of a sibling
-graph, an input of a parameter operation or a port of another graph, is
-declared once with its saved type, as in
-`ref ActiveBall: parameter<"3D Entity"> = parameter(file_id: 91);`, and
-links read it as `ActiveBall`. A type takes the name the bundled `types`
-library gives it. Check accepts any name for the same type, and a ref
+name. A new source may read a local of a graph around it the same way. A
+local of a sibling graph or of another script reads by a path from the
+nearest name the link can see, as `Levelinit_Init.CurrentLevel` or
+`Ready.Total`, and a port of another graph's node the same way, as
+`Ready.Borrow.pout[0]`. A parameter operation's port reads as the `o_`
+symbol of its record, as `o_4820.pin[0]`, and the locals of the script it
+belongs to by their names. Paths are for anchored sources only: a new
+source cannot name another graph's locals or ports. What no name reaches,
+because a nearer declaration hides it or it has no saved name, is declared
+once with its saved type, as in
+`ref "Parameter Type": parameter<"Registered Parameter"> = parameter(file_id: 580);`,
+and links read it as `"Parameter Type"`. A type takes the name the bundled
+`types` library gives it. Check accepts any name for the same type, and a ref
 without one. An `Op` node still saved as `Op` is named after its operation,
 as in `node getWorldMatrix: Logics.Op;`; check still compares the saved name.
+A name that a scope already has takes the next free number, in the order
+the scope declares them: `Key_Event`, `Key_Event_2`, `Key_Event_3`.
 Locals read as `local` lines with their values:
 
 - int, bool and string values as literals, and a float or time as the
@@ -235,12 +244,17 @@ Locals read as `local` lines with their values:
   joined by ` | `, or as an integer when no names give the value back;
 - several numbers with their type's name, as in `vec3(0.0, 1.0, 0.0)` or
   `"Vector 2D"(2.0, 4.0)`;
-- any other value of a fixed size as its bytes, as in `bytes"00000000"`.
+- any other value of a fixed size as its bytes, as in `bytes"00000000"`, and
+  a string saved in another encoding as the bytes of a `str`;
+- a value kept as a chunk of its own, such as dependency options or a 2D
+  curve, as `subchunk(bytes"...")`, and an entry of another manager's table,
+  such as a font, by its number.
 
 A new source can write enum and flags values by name and keys with `key()`
 too. A local that gives only one pin of a native node its value, under that
 pin's name and type, with nothing else reading or writing it, is written in
-the node instead:
+the node instead, and so is a value a NeMoFlow source saved for a pin, which
+the file keeps under that pin's role:
 
 ```nmf
 node Hide: Visuals.Hide with { pin Hierarchy = true; }
@@ -259,23 +273,35 @@ indexed names and field layout. Both formats reserve script names when
 allocating object symbols. References to scripts with spaces or reserved
 names use quotes, as in `&"My Motion"` or `&"in"`.
 
-In an anchored export you can change the values of int, bool, float, time,
-enum, flags and key locals, whether a value is written as a `local` line or
-in a node's `with`, and the four-byte `buffer` fields of raw Integer and
-Boolean locals. This includes locals in nested graphs and across scripts. A
-float takes any number and a time a duration such as `2.5s`. Each is
-rounded to the 32-bit value the file stores, so other digits for the same
-value change nothing, here and in the numbers of `vec3(...)` and other
-types. An enum or flags value takes member names or an integer, and a key
-`key("A")` or its scan code. A value the type cannot hold is refused, such
-as `2` for a bool, `1e39` for a float, a time without a unit or a name that
-is no member or key; a raw Boolean buffer must be 0 or 1. String, object,
-message, attribute and several-number values, bytes, settings, saved state
-and the other record fields still assert the original document. With the
-default sidecar, an edit keeps the value the same number of tokens, such as
-`key("A")` for `key("Esc")`; decompile with `--inline-raw` to write one in
-another form, such as a scan code for a key. The compiler validates the
-whole edit before publishing the file.
+In an anchored export you can change the value of a local, whether it is
+written as a `local` line or in a node's `with`, and the four-byte `buffer`
+fields of raw Integer and Boolean locals. This includes locals in nested
+graphs and across scripts. A float takes any number and a time a duration
+such as `2.5s`. Each is rounded to the 32-bit value the file stores, so
+other digits for the same value change nothing, here and in the numbers of
+`vec3(...)` and other types. An enum or flags value takes member names or
+an integer, and a key `key("A")` or its scan code. A string may change its
+length. Several numbers take as many as their type has; bytes and a
+`subchunk(bytes"...")` take others of the size the value keeps, and a
+string saved as bytes others that end at their only zero byte. An object
+takes `object(...)` of another object of the local's class, but not
+`none`, which libnmo cannot write. A message or attribute takes another
+name or number its table has, and another manager's entry another number.
+A value the type cannot hold is refused, such as `2` for a bool, `1e39` for
+a float, a time without a unit or a name that is no member or key; a raw
+Boolean buffer must be 0 or 1. Settings, saved state and the other record
+fields still assert the original document. A value may change its form, as
+a scan code for `key("Esc")`: the sidecar places each record by the
+statements before it, so it holds still. A sidecar from an older decompile
+asks for the file to be decompiled again. The compiler validates the whole
+edit before publishing the file.
+
+A source that departs from what it was decompiled from says where a reader
+finds the place: the script, the graphs down to it and the record's place
+there, with what the source and the base write, as in `script Ready >
+graph Inner, record 9: the source has link file_id(12) -> Pause.pin[0]
+where the base has link Wait -> Pause.pin[0]`. A source from an older
+decompile is told to decompile again.
 
 ### Read behavior graphs
 
@@ -290,8 +316,10 @@ inputs and outputs, then follows each input along its links. A node with one
 output goes on at the same depth; the branches of the others go below their
 outputs. The links of one output all start at once, so several of them go under
 `together:`. `after N frames:` marks a delayed link, `emit` a link to an output
-of the graph and `goto` a node written earlier. Nodes that no input reaches
-come next, then the graphs a graph holds.
+of the graph and `goto` a node written earlier. Where every branch of an
+`if`, a `switch` or a node's outputs runs straight on into the same node, the
+branches end there and that node follows them at the statement's depth.
+Nodes that no input reaches come next, then the graphs a graph holds.
 
 Common building blocks read as the statement they act as:
 
@@ -305,26 +333,42 @@ Common building blocks read as the statement they act as:
 | `Get Cell`, `Set Cell` | `if cell = Array[row, column]:` and `if Array[row, column] = value:`, which hold when the cell is there |
 | `Delayer` | `wait time` |
 | `Group Iterator` | `for each element in group:` |
+| `Counter` | `for value from start to count:`, with `step n` when the step is not 1 |
+| `Key Event`, from `On` | `watch key "Space"`, with `Pressed:` and `Released:` below |
+| `Send Message` | `send message "Name" to object` |
+| `Wait Message`, from `In` | `wait message "Name"` |
+| `Sequencer`, when `Exit Reset` runs nothing | `switch next step of node:`, a `case` per output |
 | Other blocks with `Loop In` and `Loop Out` | `loop call:` |
 | `Nop` | Nothing; its delay passes to what follows |
 
-The link back to a loop's start reads `next` inside its body. A statement
-that more than one way leads to ends with `// node name`, so a `goto` can be
-found.
+A node entered on another input, such as a `Key Event` on `Off`, reads as a
+call. The link back to a loop's start reads `next` inside its body. A
+statement that more than one way leads to ends with `// node name`, so a
+`goto` can be found.
 
 Values read as a reader names them: enumerations and flags by the names the
-`types` library gives, attributes and keys by name, saved data as `[Type]`.
-A local that no output writes reads as its saved value. An `Op` whose result
-only the node it goes straight on to reads is written inside that read.
-Another result reads as the parameter it writes, when nothing else writes
-that parameter, or else by a short name made from its output or operation,
-such as `cellValue` or `y`, which the call making it shows after `=>`.
+`types` library gives, attributes and keys by name, saved data as `[Type]`,
+and numbers, times and several numbers as decompile writes them, as `0.5`,
+`250ms` and `vec3(0.0, 1.0, 0.0)`. A local that no output writes reads as
+its saved value; one that several inputs read is written once at the top of
+its graph, as `const Force Value = 0.03`, and read by its name. An `Op` whose
+result only the node it goes straight on to reads is written inside that
+read. Another result reads as the parameter it writes, when nothing else
+writes that parameter, or else by a short name made from its output or
+operation, such as `cellValue` or `y`, numbered in the order the view
+writes them, which the call making it shows after `=>`.
 
 Text that is not UTF-8 reads as Windows-1252, the encoding Virtools files
-usually keep. With `--view`, `--encoding NAME` reads it in another, such as
-`GBK` or `Shift_JIS`: a name iconv knows, or on Windows a common name or
-`cpNNN`. A byte sequence the encoding does not define reads as U+FFFD, and an
-encoding the system cannot convert is refused.
+usually keep; a character already in UTF-8 stays as it is, even in a string
+that has both. With `--view`, `--encoding NAME` reads it in another. The
+names are the same on every system, without regard to case, dashes or
+underscores: UTF-8, GBK or GB2312, GB18030, Big5, Shift_JIS, SJIS or
+Windows-31J, EUC-KR, EUC-JP, KOI8-R, KOI8-U, ISO-8859-1 (Latin1), -2
+(Latin2), -5, -7, -9 and -15, and `windows-NNN` or `cpNNN` for a code page.
+Where systems differ, a name means Microsoft's code page, as a file written
+on Windows has it: GBK is CP936 and Shift_JIS CP932. A byte sequence the
+encoding does not define reads as U+FFFD, and another name, or an encoding
+the system cannot convert, is refused.
 
 ### Editing objects in an existing document
 
