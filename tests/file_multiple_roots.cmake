@@ -227,8 +227,10 @@ script Ready on none {
 run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
 
 # The fixture makes Pause and Total read the script's Wait and Outer, and
-# renames Outer to Total, a name the node itself has. Parameter operations
-# read Wait and the nested Delay and write Label and the nested Shown.
+# renames Outer to Total, a name the node itself has. It makes Peek read the
+# sibling graph's Mark, and Borrow and Echo the other script's Shared, which
+# the node Elsewhere hides from Echo. Parameter operations read Wait and the
+# nested Delay and write Label and the nested Shown.
 file(WRITE "${SCRATCH}/outer-input.nmf" [=[
 import Logics as L;
 import operations as O;
@@ -251,6 +253,9 @@ script Ready on none {
         node Pause: L.Delayer;
         node Total: L.Identity;
         node Hold: L.Delayer;
+        node Peek: L.Delayer;
+        node Echo: L.Delayer;
+        node Elsewhere: L.Identity;
         operation show: O.Convert(time) -> str;
         link Go -> Pause.in[0];
         link Pause.out[0] -> Total.in[0];
@@ -260,9 +265,23 @@ script Ready on none {
         link Delay -> Hold.pin[0];
         link Delay -> show.pin[0];
         link show.pout[0] -> Shown;
+        link Pending -> Peek.pin[0];
+        link Pending -> Echo.pin[0];
     }
+    graph Other {
+        local Mark: time = 7ms;
+        node Keep: L.Delayer;
+        link Mark -> Keep.pin[0];
+    }
+    node Borrow: L.Delayer;
+    link Wait -> Borrow.pin[0];
     link Start -> Inner.in[0];
     link Inner.out[0] -> Done;
+}
+script Elsewhere on none {
+    local Shared: time = 9ms;
+    node Lend: L.Delayer;
+    link Shared -> Lend.pin[0];
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/outer-input.nmf" -o "${SCRATCH}/outer-input.nms")
@@ -921,24 +940,42 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n    link o_[0-9]+.pout\\[0\\] -> Label" 1)
         expect_count("\n        @\\[file_id: [0-9]+\\] local Delay: time = 5ms" 1)
         expect_count("\n        link Delay -> Hold.pin\\[0\\]" 1)
-        expect_count("\n    link file_id\\([0-9]+\\) -> o_[0-9]+.pin\\[0\\]" 1)
         expect_count("\n    link o_[0-9]+.pout\\[0\\] -> o_[0-9]+" 1)
         expect_count("local Shown" 0)
-        # The node Total hides the script's Total, so that read stays a ref.
-        expect_count("link Total[_0-9]* -> Total.pin\\[0\\]" 0)
-        expect_count("\n        link file_id\\([0-9]+\\) -> Total.pin\\[0\\]" 1)
-        if(NOT actual MATCHES "\n    ref (Total_[0-9]+): parameter<float> = parameter\\(file_id: [0-9]+\\);\n")
-            message(FATAL_ERROR "outer: expected the hidden Total as a ref of type float")
+        # A Local a link cannot name by itself is named by the shortest path
+        # that reaches it: through the script whose Total the node Total
+        # hides, the sibling graph, the other script, or the nested graph
+        # from the operations in the script body.
+        expect_count("\n        link Ready.Total -> Total.pin\\[0\\]" 1)
+        expect_count("\n        link Other.Mark -> Peek.pin\\[0\\]" 1)
+        expect_count("\n    link Elsewhere.Shared -> Borrow.pin\\[0\\]" 1)
+        expect_count("\n    link Inner.Delay -> o_[0-9]+.pin\\[0\\]" 1)
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
+        # The node Elsewhere hides the script from Echo, so that read stays a
+        # typed ref.
+        expect_count("link Elsewhere.Shared -> Echo" 0)
+        if(NOT actual MATCHES "\n    ref ([^:\n]+): parameter<time> = parameter\\(file_id: [0-9]+\\);\n")
+            message(FATAL_ERROR "outer: expected Echo's read of Shared as a ref of type time")
         endif()
-        set(hidden "${CMAKE_MATCH_1}")
+        set(kept "${CMAKE_MATCH_1}")
+        string(REGEX REPLACE "^\"(.*)\"$" "\\1" kept_pattern "${kept}")
         # A ref's type is checked by GUID; leaving it out still checks.
-        string(REPLACE "${hidden}: parameter<float>" "${hidden}: parameter<int>" retyped "${actual}")
+        string(REPLACE "${kept}: parameter<time>" "${kept}: parameter<int>" retyped "${actual}")
         file(WRITE "${SCRATCH}/outer.retyped.nmf" "${retyped}")
-        run_cli(2 "E_FLOW_PRECONDITION: ref ${hidden} gives parameter [0-9]+ the type int, but it is saved as float"
+        run_cli(2 "E_FLOW_PRECONDITION: ref .*${kept_pattern}.* gives parameter [0-9]+ the type int, but it is saved as time"
             check "${SCRATCH}/outer.retyped.nmf" "${base}")
-        string(REPLACE "${hidden}: parameter<float>" "${hidden}: parameter" untyped "${actual}")
+        string(REPLACE "${kept}: parameter<time>" "${kept}: parameter" untyped "${actual}")
         file(WRITE "${SCRATCH}/outer.untyped.nmf" "${untyped}")
         run_cli(0 "" check "${SCRATCH}/outer.untyped.nmf" "${base}")
+        # The other script's Local is edited where it is declared.
+        string(REPLACE "local Shared: time = 9ms;" "local Shared: time = 2s;" shared_edit "${actual}")
+        file(WRITE "${SCRATCH}/outer.shared.nmf" "${shared_edit}")
+        run_cli(0 "" compile "${SCRATCH}/outer.shared.nmf" "${base}" -o "${SCRATCH}/outer.shared.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/outer.shared.nms" ${imports} -o "${SCRATCH}/outer.shared.back.nmf")
+        file(READ "${SCRATCH}/outer.shared.back.nmf" shared_back)
+        if(NOT shared_back MATCHES "local Shared: time = 2000ms;" OR NOT shared_back MATCHES "link Elsewhere.Shared -> Borrow")
+            message(FATAL_ERROR "The edited Local read from another script did not reach the file")
+        endif()
         # The script's Local is edited where it is declared.
         string(REPLACE "local Wait: time = 250ms;" "local Wait: time = 1.5s;" edited "${actual}")
         file(WRITE "${SCRATCH}/outer.edited.nmf" "${edited}")

@@ -44,6 +44,7 @@ typedef struct record_entry {
     bool moved;
     bool operation_endpoint;
     bool linked_local;
+    bool declared_local; /* port_scope declares it as a Local or setting. */
 } record_entry_t;
 
 typedef struct behavior_entry {
@@ -63,6 +64,9 @@ typedef struct topology {
     nmf_arena_t *arena;
     /* The scope of the flat body, where operations and their links stay. */
     const scope_t *raw_scope;
+    /* Every scope, so that script names can be told apart at file level. */
+    const scope_t *scopes;
+    size_t scope_count;
     nmf_set_t records, behaviors;
     /* The file's message and attribute names, read for the first Local that
      * holds one. */
@@ -534,12 +538,21 @@ static bool reaches(const topology_t *topology, const scope_t *scope, const scop
     return false;
 }
 
+static nmo_status_t qualified(const topology_t *, const scope_t *, const record_entry_t *, nmf_ast_expr_t **);
+
 static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *scope,
                                        const nmo_object_t *object)
 {
     const record_entry_t *entry = record_of(topology, object->file_id);
     if (entry && entry->port_scope && reaches(topology, scope, entry->port_scope, entry->port_name.text))
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
+    if (entry && entry->declared_local) {
+        nmf_ast_expr_t *path = NULL;
+        if (qualified(topology, scope, entry, &path) != NMO_OK)
+            return NULL;
+        if (path)
+            return path;
+    }
     const nmo_script_param_t *slot = nmo_script_model_find_param(topology->model, object->id);
     const behavior_entry_t *owner = slot ? native_child(topology, scope, slot->owner_id) : NULL;
     if (owner) {
@@ -573,18 +586,93 @@ static bool native_data_edge(const topology_t *topology, const scope_t *scope,
            nmo_type_guids_compatible(topology->types, from, to);
 }
 
-static void mark_linked_local(const topology_t *topology, const scope_t *scope, nmo_object_id_t owner,
-                              const nmo_object_t *object)
+/* A Local a data link reads or writes is declared in the graph that owns
+ * it, wherever the link is. */
+static void mark_linked_local(const topology_t *topology, const nmo_object_t *object)
 {
     if (object->class_id != NMO_CID_PARAMETERLOCAL)
-        return;
-    while (scope && scope->node->id != owner)
-        scope = enclosing(topology, scope);
-    if (!scope)
         return;
     record_entry_t *entry = record_of(topology, object->file_id);
     if (entry)
         entry->linked_local = true;
+}
+
+/* The name a scope is declared by: a graph's symbol in the graph that holds
+ * it, a script's saved name at file level; empty for neither. */
+static nmf_ast_name_t scope_symbol(const topology_t *topology, const scope_t *scope)
+{
+    if (scope->root) {
+        const char *saved = scope->node->name;
+        const nmf_text_t name = {saved, saved ? strlen(saved) : 0};
+        return name.size && nmf_literal_valid_utf8(name) ? (nmf_ast_name_t){.text = name} : (nmf_ast_name_t){0};
+    }
+    const behavior_entry_t *entry = behavior_of(topology, scope->node->id);
+    return entry && entry->scope == scope ? entry->symbol : (nmf_ast_name_t){0};
+}
+
+static bool one_script_named(const topology_t *topology, nmf_text_t name)
+{
+    size_t found = 0;
+    for (size_t i = 0; i < topology->scope_count; ++i) {
+        const scope_t *scope = &topology->scopes[i];
+        if (scope->root && scope->node && nmf_text_equal(scope_symbol(topology, scope).text, name))
+            ++found;
+    }
+    return found == 1;
+}
+
+/* Whether `scope`'s name read in `reader` names scope: the graph that holds
+ * scope is reader or holds it and nothing between declares that name, or
+ * scope is a script, no graph from reader up declares its name and no other
+ * script has it. */
+static bool names_scope(const topology_t *topology, const scope_t *reader, const scope_t *scope, nmf_text_t name)
+{
+    const scope_t *holder = scope->root ? NULL : enclosing(topology, scope);
+    for (const scope_t *s = reader; s; s = enclosing(topology, s)) {
+        if (s == holder)
+            return true;
+        if (nmf_set_find(&s->names, nmf_hash_text(name), &name))
+            return false;
+    }
+    return !holder && one_script_named(topology, name);
+}
+
+/* A Local declared where reader cannot name it, by the shortest path that
+ * names it there: a graph or script that holds its owner, then each graph
+ * down to the owner, then the Local, as Balls_Init."Misc Sound". NULL when
+ * no path does, or when the Local keeps its record's o_<file ID>. */
+static nmo_status_t qualified(const topology_t *topology, const scope_t *reader, const record_entry_t *entry,
+                              nmf_ast_expr_t **out)
+{
+    *out = NULL;
+    if (raw_symbol(entry->port_name.text))
+        return NMO_OK;
+    size_t steps = 1;
+    for (const scope_t *from = entry->port_scope; from; from = enclosing(topology, from), ++steps) {
+        const nmf_ast_name_t head = scope_symbol(topology, from);
+        if (!head.text.size)
+            return NMO_OK;
+        if (!names_scope(topology, reader, from, head.text))
+            continue;
+        nmf_ast_expr_t *e = nmf_arena_alloc(topology->arena, sizeof(*e));
+        nmf_ast_postfix_t *chain = nmf_arena_alloc(topology->arena, steps * sizeof(*chain));
+        if (!e || !chain)
+            return NMO_ERR_NOMEM;
+        size_t at = steps;
+        chain[--at] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER, .as.member = entry->port_name};
+        for (const scope_t *s = entry->port_scope; s != from; s = enclosing(topology, s))
+            chain[--at] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER, .as.member = scope_symbol(topology, s)};
+        const nmf_text_t text = nmf_arena_text(topology->arena, head.text.data, head.text.size);
+        if (!text.data)
+            return NMO_ERR_NOMEM;
+        *e = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH};
+        e->as.path.name.text = text;
+        e->as.path.postfix = chain;
+        e->as.path.count = steps;
+        *out = e;
+        return NMO_OK;
+    }
+    return NMO_OK;
 }
 
 /* Operation assertions stay in the flat body. A Local they read or write is
@@ -903,6 +991,7 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
         entry->moved = true;
         entry->port_scope = scope;
         entry->port_name = record.symbol;
+        entry->declared_local = true;
     }
     return NMO_OK;
 }
@@ -920,8 +1009,8 @@ static void mark_data(const topology_t *topology, const scope_t *scope)
         const nmo_object_t *source, *target;
         if (!native_data_edge(topology, scope, edge, &source, &target))
             continue;
-        mark_linked_local(topology, scope, edge->source_owner_id, source);
-        mark_linked_local(topology, scope, edge->target_owner_id, target);
+        mark_linked_local(topology, source);
+        mark_linked_local(topology, target);
     }
 }
 
@@ -930,7 +1019,6 @@ static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
     const nmo_script_data_edge_t *edges = nmo_script_model_data_edges(topology->model, NULL);
     const size_t count = scope->node->data_edge_count;
     const size_t first = scope->node->first_data_edge;
-    NMO_RETURN_IF_ERROR(graph_locals(topology, scope));
     for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *source, *target;
         if (!native_data_edge(topology, scope, &edges[first + i], &source, &target))
@@ -949,8 +1037,8 @@ static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
 }
 
 /* A flat-body link's end that names the raw record of a Local or port now
- * declared elsewhere: by its name where this body reaches it, by file ID
- * otherwise; e itself for a record that stays. */
+ * declared elsewhere: by its name where this body reaches it, by a path to a
+ * Local, by file ID otherwise; e itself for a record that stays. */
 static nmf_ast_expr_t *declared_end(const topology_t *topology, const scope_t *scope, nmf_ast_expr_t *e)
 {
     if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
@@ -969,9 +1057,12 @@ static nmf_ast_expr_t *declared_end(const topology_t *topology, const scope_t *s
     const record_entry_t *entry = record_of(topology, (uint32_t)file_id);
     if (!entry || !entry->moved || !entry->port_scope)
         return e;
-    if (!reaches(topology, scope, entry->port_scope, entry->port_name.text))
-        return nmf_ast_new_file_selector(topology->arena, (uint32_t)file_id);
-    return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
+    if (reaches(topology, scope, entry->port_scope, entry->port_name.text))
+        return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
+    nmf_ast_expr_t *path = NULL;
+    if (entry->declared_local && qualified(topology, scope, entry, &path) != NMO_OK)
+        return NULL;
+    return path ? path : nmf_ast_new_file_selector(topology->arena, (uint32_t)file_id);
 }
 
 static nmo_status_t keep_flat_record(topology_t *topology, scope_t *scope, const nmf_ast_record_t *record)
@@ -1092,6 +1183,10 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     if (!structured || !raw_scope)
         return NMO_OK;
     topology->raw_scope = raw_scope;
+    topology->scopes = scopes;
+    topology->scope_count = node_count;
+    /* Every graph declares its Locals before any link names one, so that a
+     * link can name a Local of a graph visited after its own. */
     if (topology->native)
         for (size_t i = 0; i < node_count; ++i)
             if (entries[i].scope)
@@ -1100,8 +1195,12 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
         if (entries[i].scope) {
             NMO_RETURN_IF_ERROR(graph_links(topology, &scopes[i]));
             if (topology->native)
-                NMO_RETURN_IF_ERROR(graph_data(topology, &scopes[i]));
+                NMO_RETURN_IF_ERROR(graph_locals(topology, &scopes[i]));
         }
+    if (topology->native)
+        for (size_t i = 0; i < node_count; ++i)
+            if (entries[i].scope)
+                NMO_RETURN_IF_ERROR(graph_data(topology, &scopes[i]));
     for (size_t i = first; i < raw->as.script.record_count; ++i) {
         const nmf_ast_record_t *record = &raw->as.script.records[i];
         const record_entry_t *entry = record_of(topology, raw_id(record));

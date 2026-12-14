@@ -415,17 +415,23 @@ static int name_pin_values(const nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
-/* Make the nested graph's nodes read the script's Locals: Pause its Wait,
- * and Total the Local renamed Total, a name the node itself has. */
+/* Make nodes read Locals their graphs do not declare: Pause the script's
+ * Wait, Total the script's Local renamed Total, a name the node itself has,
+ * Peek the sibling graph's Mark, and Borrow and Echo the other script's
+ * Shared. */
 static int read_outer_locals(const nmo_object_repository_t *repo)
 {
     const nmo_object_t *wait = nmo_object_repository_find_by_name(repo, "Wait");
     const nmo_object_t *outer = nmo_object_repository_find_by_name(repo, "Outer");
+    const nmo_object_t *mark = nmo_object_repository_find_by_name(repo, "Mark");
+    const nmo_object_t *shared = nmo_object_repository_find_by_name(repo, "Shared");
     CHECK(wait && wait->class_id == NMO_CID_PARAMETERLOCAL);
     CHECK(outer && outer->class_id == NMO_CID_PARAMETERLOCAL);
-    const char *const nodes[] = {"Pause", "Total"};
-    const nmo_object_t *const sources[] = {wait, outer};
-    for (size_t i = 0; i < 2; ++i) {
+    CHECK(mark && mark->class_id == NMO_CID_PARAMETERLOCAL);
+    CHECK(shared && shared->class_id == NMO_CID_PARAMETERLOCAL);
+    const char *const nodes[] = {"Pause", "Total", "Peek", "Borrow", "Echo"};
+    const nmo_object_t *const sources[] = {wait, outer, mark, shared, shared};
+    for (size_t i = 0; i < sizeof(nodes) / sizeof(*nodes); ++i) {
         const nmo_object_t *object = nmo_object_repository_find_by_name(repo, nodes[i]);
         CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
         const nmo_behavior_state_t *node = object->state;
