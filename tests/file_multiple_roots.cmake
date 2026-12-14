@@ -1132,16 +1132,15 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link Notice -> Listen.pin\\[0\\]" 1)
         expect_count("link Notice -> Explicit.pin\\[0\\]" 1)
     elseif(mode STREQUAL identity-alias)
-        string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Count\"\\] local Count_[0-9]+_2: bool = true"
+        string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Count\"\\] local Count_3: bool = true"
             alias_decl "${topology_view}")
-        set(toggle_id "${CMAKE_MATCH_1}")
         if(NOT alias_decl)
-            message(FATAL_ERROR "Expected the renamed Local to avoid the original Count_<id> spelling")
+            message(FATAL_ERROR "Expected the renamed Local to skip Count_2, which another Local has")
         endif()
-        expect_count("local Count_${toggle_id}: int = 0" 1)
+        expect_count("local Count_2: int = 0" 1)
         expect_count("link Count -> Single.pin\\[0\\]" 1)
-        expect_count("link Count_${toggle_id}_2 -> Pair.pin\\[1\\]" 1)
-        expect_count("link Pair.pout\\[0\\] -> Count_${toggle_id}" 1)
+        expect_count("link Count_3 -> Pair.pin\\[1\\]" 1)
+        expect_count("link Pair.pout\\[0\\] -> Count_2" 1)
     elseif(mode STREQUAL identity)
         expect_count("@\\[file_id: [0-9]+\\] node (Single|Pair): Logics.Identity" 2)
         expect_count("raw behavior \"Wrong count\"" 1)
@@ -1236,10 +1235,11 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     elseif(mode STREQUAL native)
         expect_count("import Logics as Logics" 1)
         expect_count("@\\[file_id: [0-9]+\\] node \"Pulse delay\": Logics.Delayer" 1)
-        string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Pulse delay\"\\] node Pulse_delay_[0-9]+: Logics.Delayer"
+        # The second node of a name takes the next number after it.
+        string(REGEX MATCH "@\\[file_id: ([0-9]+), raw_name: \"Pulse delay\"\\] node Pulse_delay_2: Logics.Delayer"
             alias_decl "${topology_view}")
         set(copy_id "${CMAKE_MATCH_1}")
-        set(copy_name "Pulse_delay_${copy_id}")
+        set(copy_name "Pulse_delay_2")
         expect_count("node ${copy_name}: Logics.Delayer" 1)
         expect_count("raw behavior \"Wrong version\"" 1)
         expect_count("raw behavior \"Wrong shape\"" 1)

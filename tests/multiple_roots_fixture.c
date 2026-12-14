@@ -373,15 +373,8 @@ static int give_locals_conflicting_names(const nmo_object_repository_t *repo)
     CHECK(toggle && toggle->file_id && value);
     CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, toggle->id, "Count") ==
           NMO_OK);
-    const int length = snprintf(NULL, 0, "Count_%u", toggle->file_id);
-    CHECK(length > 0);
-    char *existing = malloc((size_t)length + 1);
-    CHECK(existing);
-    snprintf(existing, (size_t)length + 1, "Count_%u", toggle->file_id);
-    const nmo_status_t status =
-        nmo_object_repository_rename((nmo_object_repository_t *)repo, value->id, existing);
-    free(existing);
-    CHECK(status == NMO_OK);
+    /* The name a second Count would take first. */
+    CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, value->id, "Count_2") == NMO_OK);
     return EXIT_SUCCESS;
 }
 

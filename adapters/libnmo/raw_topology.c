@@ -259,20 +259,21 @@ static nmo_status_t use_saved_name(topology_t *topology, const scope_t *scope,
     if (!aliases || !topology->native)
         return NMO_OK;
 
+    /* Later objects of a name take the next free number after it, in the
+     * order the scope declares them. */
     nmf_buffer_t alias = {0};
-    nmf_printf(&alias, "%s_%u", saved, object->file_id);
-    if (!alias.failed) {
-        for (size_t i = 0; i < name.size; ++i)
-            if (alias.data[i] == ' ' || alias.data[i] == '-')
-                alias.data[i] = '_';
-        /* A normalized name can land in the reserved raw-symbol namespace. */
-        if (raw_symbol((nmf_text_t){alias.data, alias.size}))
-            memcpy(alias.data, name.data, name.size);
-    }
+    nmf_append(&alias, saved, name.size);
+    for (size_t i = 0; !alias.failed && i < name.size; ++i)
+        if (alias.data[i] == ' ' || alias.data[i] == '-')
+            alias.data[i] = '_';
     const size_t stem = alias.size;
-    for (size_t suffix = 2; !alias.failed && taken_alias(scope, (nmf_text_t){alias.data, alias.size}); ++suffix) {
+    for (size_t suffix = 2; !alias.failed; ++suffix) {
         alias.size = stem;
         nmf_printf(&alias, "_%zu", suffix);
+        /* A normalized name can land in the reserved raw-symbol namespace. */
+        if (!alias.failed && !taken_alias(scope, (nmf_text_t){alias.data, alias.size}) &&
+            !raw_symbol((nmf_text_t){alias.data, alias.size}))
+            break;
     }
     if (!alias.failed)
         *symbol = copy_name(topology->arena, alias.data);

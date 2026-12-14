@@ -79,8 +79,7 @@ static nmf_status_t name_one(naming_t *n, uint32_t id, nmf_saved_name_fn saved_n
         base = (nmf_text_t){"parameter", sizeof("parameter") - 1};
     nmf_buffer_t candidate = {0};
     nmf_append(&candidate, base.data, base.size);
-    if (taken(n, (nmf_text_t){candidate.data, candidate.size}))
-        nmf_printf(&candidate, "_%u", id);
+    /* A later parameter of a name takes the next free number after it. */
     const size_t stem = candidate.size;
     for (unsigned k = 2; !candidate.failed && taken(n, (nmf_text_t){candidate.data, candidate.size}); k++) {
         candidate.size = stem;
