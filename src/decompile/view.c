@@ -10,6 +10,7 @@ typedef struct printer {
     bool *shown;     /* Per node: written in its graph's flow, so a goto can name it. */
     bool *reached;   /* Per node: passed through on the way, written or not. */
     bool *visiting;  /* Per node: a pass or select being followed. */
+    bool *joining;   /* Per node: where the branches being written meet, written after them. */
     size_t *arriving; /* Per node: the ways into it, but for a loop's way back. */
     size_t *starts;  /* Per node: where its links begin in `leaving`. */
     size_t *leaving; /* Link indices grouped by the node they leave, in saved order. */
@@ -138,6 +139,8 @@ static size_t count_leaving(const printer_t *p, size_t graph, size_t from, uint3
 }
 
 static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, unsigned depth, int32_t carried);
+static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, bool entered, unsigned depth,
+                      int32_t delay);
 
 /* What output `output` of `from` activates (any output when UINT32_MAX),
  * each at `depth`; under `together:` when its links are several, since
@@ -156,6 +159,77 @@ static void branch(printer_t *p, size_t graph, size_t from, uint32_t output, uns
     }
 }
 
+enum { CHAIN = 64 };
+
+/* The nodes output `output` of `from` runs straight into, each with the
+ * input it is entered on: one link at a time, without a delay, through
+ * nodes with one link leaving. False when the output does not start one. */
+static size_t chain(const printer_t *p, size_t graph, size_t from, uint32_t output, size_t *nodes, uint32_t *inputs)
+{
+    if (count_leaving(p, graph, from, output) != 1)
+        return 0;
+    size_t count = 0;
+    for (size_t at = from; count < CHAIN;) {
+        const nmf_view_link_t *next = NULL;
+        for (size_t k = p->starts[at]; k < p->starts[at + 1] && !next; ++k) {
+            const nmf_view_link_t *l = &p->view->links[p->leaving[k]];
+            if (l->graph == graph && (at != from || l->output == output))
+                next = l;
+        }
+        if (!next || next->delay || next->to == graph)
+            break;
+        nodes[count] = next->to;
+        inputs[count++] = next->input;
+        const nmf_view_node_t *n = &p->view->nodes[next->to];
+        if (n->form == NMF_VIEW_LOOP || count_leaving(p, graph, next->to, UINT32_MAX) != 1)
+            break;
+        at = next->to;
+    }
+    return count;
+}
+
+/* Where the outputs `outputs` of `from` meet: the first node each runs
+ * straight into after at least one node of its own, entered on the same
+ * input, not written yet. NMF_VIEW_NONE when they do not. */
+static size_t join_of(printer_t *p, size_t graph, size_t from, const uint32_t *outputs, size_t count,
+                      uint32_t *input)
+{
+    if (count < 2 || count > 8)
+        return NMF_VIEW_NONE;
+    size_t nodes[8][CHAIN], lengths[8];
+    uint32_t inputs[8][CHAIN];
+    for (size_t b = 0; b < count; ++b)
+        if (!(lengths[b] = chain(p, graph, from, outputs[b], nodes[b], inputs[b])))
+            return NMF_VIEW_NONE;
+    for (size_t i = 1; i < lengths[0]; ++i) {
+        const size_t j = nodes[0][i];
+        bool everywhere = !p->shown[j] && !p->visiting[j] && !p->joining[j];
+        for (size_t b = 1; everywhere && b < count; ++b) {
+            bool found = false;
+            for (size_t k = 1; k < lengths[b] && !found; ++k)
+                found = nodes[b][k] == j && inputs[b][k] == inputs[0][i];
+            everywhere = found;
+        }
+        if (everywhere) {
+            *input = inputs[0][i];
+            return j;
+        }
+    }
+    return NMF_VIEW_NONE;
+}
+
+/* After the branches of a statement: where they meet, at its depth. */
+static void joined(printer_t *p, size_t graph, size_t join, uint32_t input, unsigned depth)
+{
+    if (join == NMF_VIEW_NONE)
+        return;
+    p->joining[join] = false;
+    const nmf_view_node_t *to = &p->view->nodes[join];
+    if (to->form != NMF_VIEW_PASS && to->form != NMF_VIEW_SELECT)
+        p->shown[join] = true;
+    statement(p, graph, join, input, true, depth, 0);
+}
+
 /* What a node written at `depth` activates. A node with one output goes on
  * at the same depth; the outputs of the others go below, under their names. */
 static void follow(printer_t *p, size_t graph, size_t index, unsigned depth)
@@ -165,6 +239,14 @@ static void follow(printer_t *p, size_t graph, size_t index, unsigned depth)
         branch(p, graph, index, UINT32_MAX, depth, 0);
         return;
     }
+    uint32_t taken[8], input = 0;
+    size_t count = 0;
+    for (uint32_t o = 0; o < n->output_count; ++o)
+        if (count_leaving(p, graph, index, o) && count++ < 8)
+            taken[count - 1] = o;
+    const size_t join = join_of(p, graph, index, taken, count, &input);
+    if (join != NMF_VIEW_NONE)
+        p->joining[join] = true;
     for (uint32_t o = 0; o < n->output_count; ++o) {
         if (!count_leaving(p, graph, index, o))
             continue;
@@ -172,6 +254,7 @@ static void follow(printer_t *p, size_t graph, size_t index, unsigned depth)
         nmf_printf(p->out, "%s:\n", port(n->outputs, n->output_count, o));
         branch(p, graph, index, o, depth + 2, 0);
     }
+    joined(p, graph, join, input, depth);
 }
 
 static void if_statement(printer_t *p, size_t graph, size_t index, unsigned depth)
@@ -185,6 +268,11 @@ static void if_statement(printer_t *p, size_t graph, size_t index, unsigned dept
     }
     nmf_printf(p->out, then || !otherwise ? "if %s:" : "if not (%s):", n->expression);
     line_end(p, index);
+    const uint32_t both[2] = {0, 1};
+    uint32_t input = 0;
+    const size_t join = then && otherwise ? join_of(p, graph, index, both, 2, &input) : NMF_VIEW_NONE;
+    if (join != NMF_VIEW_NONE)
+        p->joining[join] = true;
     if (then)
         branch(p, graph, index, 0, depth + 1, 0);
     if (then && otherwise) {
@@ -193,6 +281,7 @@ static void if_statement(printer_t *p, size_t graph, size_t index, unsigned dept
     }
     if (otherwise)
         branch(p, graph, index, 1, depth + 1, 0);
+    joined(p, graph, join, input, depth);
 }
 
 static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned depth)
@@ -200,6 +289,14 @@ static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned 
     const nmf_view_node_t *n = &p->view->nodes[index];
     nmf_printf(p->out, "switch %s:", n->expression);
     line_end(p, index);
+    uint32_t taken[8], input = 0;
+    size_t count = 0;
+    for (uint32_t o = 0; o < n->output_count; ++o)
+        if (count_leaving(p, graph, index, o) && count++ < 8)
+            taken[count - 1] = o;
+    const size_t join = join_of(p, graph, index, taken, count, &input);
+    if (join != NMF_VIEW_NONE)
+        p->joining[join] = true;
     /* The cases, then what none of them matches. */
     for (int pass = 0; pass < 2; ++pass)
         for (uint32_t o = 0; o < n->output_count; ++o) {
@@ -213,6 +310,7 @@ static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned 
                 nmf_append(p->out, "default:\n", 9);
             branch(p, graph, index, o, depth + 2, 0);
         }
+    joined(p, graph, join, input, depth);
 }
 
 static void loop_statement(printer_t *p, size_t graph, size_t index, uint32_t input, bool entered, unsigned depth)
@@ -323,6 +421,9 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
         return;
     }
     const nmf_view_node_t *to = &p->view->nodes[link->to];
+    /* A branch that reaches where its statement's branches meet ends there. */
+    if (p->joining[link->to] && !delay)
+        return;
     bool again = to->form == NMF_VIEW_LOOP && link->input == to->again && p->shown[link->to];
     bool passes = (to->form == NMF_VIEW_PASS || to->form == NMF_VIEW_SELECT) && !p->visiting[link->to];
     if (again) {
@@ -409,13 +510,14 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
     p.shown = calloc(view->node_count + 1, sizeof(*p.shown));
     p.reached = calloc(view->node_count + 1, sizeof(*p.reached));
     p.visiting = calloc(view->node_count + 1, sizeof(*p.visiting));
+    p.joining = calloc(view->node_count + 1, sizeof(*p.joining));
     p.arriving = calloc(view->node_count + 1, sizeof(*p.arriving));
     p.starts = calloc(view->node_count + 1, sizeof(*p.starts));
     p.leaving = malloc((view->link_count + 1) * sizeof(*p.leaving));
     p.entry_starts = calloc(view->node_count + 1, sizeof(*p.entry_starts));
     p.entering = malloc((view->link_count + 1) * sizeof(*p.entering));
     size_t *fill = calloc(view->node_count + 1, sizeof(*fill));
-    bool ok = p.shown && p.reached && p.visiting && p.arriving && p.starts && p.leaving && p.entry_starts &&
+    bool ok = p.shown && p.reached && p.visiting && p.joining && p.arriving && p.starts && p.leaving && p.entry_starts &&
               p.entering && fill;
     if (ok) {
         for (size_t i = 0; i < view->link_count; ++i) {
@@ -452,6 +554,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
     free(p.shown);
     free(p.reached);
     free(p.visiting);
+    free(p.joining);
     free(p.arriving);
     free(p.starts);
     free(p.leaving);

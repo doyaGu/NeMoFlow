@@ -3,12 +3,15 @@
  * parameters read written out. */
 #include "view.h"
 #include "text_encoding.h"
+#include "type_names.h"
+#include "src/language/literal.h"
 #include "src/decompile/view.h"
 #include "src/language/ast.h"
 #include "src/model/arena.h"
 #include "behavior/nmo_behavior_view.h"
 #include "behavior/nmo_script_model.h"
 #include "core/nmo_arena.h"
+#include "object/nmo_context.h"
 #include "object/builtin/nmo_attributemanager_schemas.h"
 #include "type/nmo_param_guids.h"
 
@@ -35,6 +38,7 @@ typedef struct maker {
     nmf_arena_t arena;
     bool failed;
     nmf_ast_t *types; /* The types library, when it reads; NULL otherwise. */
+    nmf_type_names_t type_names; /* How decompile names a parameter type. */
     nmo_arena_t *attribute_arena;
     nmo_attributemanager_state_t attributes; /* Loaded on first use. */
     bool attributes_read;
@@ -309,6 +313,19 @@ static bool integer(maker_t *m, const nmo_script_param_t *typed, int64_t value, 
 
 /* A value saved in parameter `param`, read by `reader` (NULL: by itself),
  * as a reader writes it. */
+/* A float as decompile writes it: the fewest digits that read back as it,
+ * with ".0" after a whole number. */
+static void view_float(nmf_buffer_t *b, float value)
+{
+    const size_t at = b->size;
+    nmf_literal_write_float(b, value);
+    bool real = false;
+    for (size_t i = at; !b->failed && i < b->size; ++i)
+        real = real || ((b->data[i] < '0' || b->data[i] > '9') && b->data[i] != '-');
+    if (!real)
+        nmf_printf(b, ".0");
+}
+
 static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t *reader, nmf_buffer_t *b)
 {
     nmo_script_datum_t datum = {0};
@@ -336,8 +353,30 @@ static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t 
     case NMO_SCRIPT_DATUM_INTEGER:
         if (integer(m, reader, datum.integer, b) || integer(m, own, datum.integer, b))
             break;
-        /* fall through */
-    default: {
+        goto described;
+    case NMO_SCRIPT_DATUM_FLOAT:
+        if (own && nmo_guid_equals(own->type_guid, CKPGUID_TIME))
+            goto described; /* A time keeps the spelling libnmo gives it. */
+        view_float(b, (float)datum.number);
+        break;
+    case NMO_SCRIPT_DATUM_FLOATS: {
+        /* Several numbers read as their type applied to them, as decompile
+         * writes them: vec3(0.0, 1.0, 0.0). */
+        const char *type = own ? nmf_type_name(&m->type_names, own->type_guid) : NULL;
+        if (!type)
+            goto described;
+        nmf_literal_write_name(b, (nmf_text_t){type, strlen(type)});
+        nmf_printf(b, "(");
+        for (uint32_t i = 0; i < datum.float_count; ++i) {
+            if (i)
+                nmf_printf(b, ", ");
+            view_float(b, datum.floats[i]);
+        }
+        nmf_printf(b, ")");
+        break;
+    }
+    default:
+    described: {
         char *value = NULL;
         if (nmo_script_model_param_value_dup(m->model, param, &value) != NMO_OK || !value)
             nmf_printf(b, "?");
@@ -984,6 +1023,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     m.params = nmo_script_model_params(model, &param_count);
     m.param_count = param_count;
     read_types(&m, libraries);
+    nmf_type_names_open(&m.type_names, libraries, nmo_context_get_type_registry(nmo_document_get_context(document)));
     m.model_nodes = nmo_script_model_nodes(model, &m.model_count);
     size_t child_count = 0, root_count = 0, io_count = 0;
     m.children = nmo_script_model_children(model, &child_count);
@@ -1025,6 +1065,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     free(m.inlined);
     free(m.result_names);
     nmf_ast_destroy(m.types);
+    nmf_type_names_close(&m.type_names);
     nmf_text_decoder_close(decoder);
     if (m.attribute_arena)
         nmo_arena_destroy(m.attribute_arena);

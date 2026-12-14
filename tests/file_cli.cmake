@@ -95,7 +95,7 @@ run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
 run_cli(decompile "${SCRATCH}/values.nms" --view)
 foreach(expected
         "\n    wait: Key Waiter\\(Key: key \"Esc\"\\)\n"
-        "\n    if 0 != 0:\n      together:\n        scan: "
+        "\n    if 0\\.0 != 0\\.0:\n      together:\n        scan: "
         "        scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
     if(NOT cli_output MATCHES "${expected}")
         message(FATAL_ERROR "The values view lacks ${expected}:\n${cli_output}")
@@ -180,7 +180,7 @@ script Pick on none {
 ]=])
 run_cli(compile --new "${SCRATCH}/switch.nmf" -o "${SCRATCH}/switch.nms")
 run_cli(decompile "${SCRATCH}/switch.nms" --view)
-string(FIND "${cli_output}" "  on Start:\n    switch 3:\n      case 2:\n        emit One\n      default:\n        emit Other\n" at)
+string(FIND "${cli_output}" "  on Start:\n    switch 3.0:\n      case 2.0:\n        emit One\n      default:\n        emit Other\n" at)
 if(at EQUAL -1)
     message(FATAL_ERROR "The switch view does not read as a switch:\n${cli_output}")
 endif()
@@ -642,4 +642,29 @@ run_cli(decompile --inline-raw "${SCRATCH}/fold-edit.nms" -o "${SCRATCH}/fold-ed
 file(READ "${SCRATCH}/fold-edit-back.nmf" fold_edit_back)
 if(NOT fold_edit_back MATCHES "pin \"Time to Wait\" = 2000ms; [}]")
     message(FATAL_ERROR "The edited with value did not reach the file:\n${fold_edit_back}")
+endif()
+
+# Branches that run on into the same node meet after their statement, where
+# that node is written once.
+file(WRITE "${SCRATCH}/join.nmf" [=[
+import Logics as L;
+script Meet on none {
+    in Start; out Done;
+    node check: L.Test with { pin Test = "Less than"; pin A = 1.0; pin B = 2.0; }
+    node left: L.Identity;
+    node right: L.Identity;
+    node meet: L.Identity;
+    link Start -> check.in[0];
+    link check.out[0] -> left.in[0];
+    link check.out[1] -> right.in[0];
+    link left.out[0] -> meet.in[0];
+    link right.out[0] -> meet.in[0];
+    link meet.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/join.nmf" -o "${SCRATCH}/join.nms")
+run_cli(decompile "${SCRATCH}/join.nms" --view)
+string(FIND "${cli_output}" "    if 1.0 < 2.0:\n      left.pOut 0 = 0.0\n    else:\n      right.pOut 0 = 0.0\n    meet.pOut 0 = 0.0  // meet\n    emit Done\n" at)
+if(at EQUAL -1 OR cli_output MATCHES "goto")
+    message(FATAL_ERROR "The branches do not meet after the if:\n${cli_output}")
 endif()
