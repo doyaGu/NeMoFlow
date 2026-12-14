@@ -138,6 +138,10 @@ void nmf_plan_dispose(nmf_plan_t *plan)
     free(plan->node_in);
     free(plan->node_out);
     free(plan->order);
+    for (size_t i = 0; i < plan->value_count; ++i) {
+        free(plan->values[i].before);
+        free(plan->values[i].after);
+    }
     free(plan->values);
     free(plan->value_ids);
     free(plan->object_fields);

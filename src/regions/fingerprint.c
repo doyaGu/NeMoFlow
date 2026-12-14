@@ -46,8 +46,9 @@ nmf_status_t nmf_region_value_fingerprint(nmf_plan_t *plan)
     if (plan->value_count == 1)
         plan->region.parameter_file_id = plan->values[0].file_id;
 
-    /* Concatenate fixed-width records in file ID order. A single edit
-     * retains the original fingerprint format. */
+    /* Concatenate the records in file ID order: a value's type says how
+     * long its bytes are. An edit of four bytes retains the original
+     * fingerprint format. */
     nmf_buffer_t before = {0}, after = {0};
     for (size_t i = 0; i < plan->value_count; ++i) {
         const nmf_value_edit_t *v = &plan->values[i];
@@ -59,7 +60,11 @@ nmf_status_t nmf_region_value_fingerprint(nmf_plan_t *plan)
             word(buffers[side], v->type.d1);
             word(buffers[side], v->type.d2);
             word(buffers[side], v->mode);
-            nmf_append(buffers[side], side ? v->after : v->before, sizeof(v->before));
+            if (v->store == NMF_STORED_BYTES || v->store == NMF_STORED_CHUNK)
+                nmf_append(buffers[side], side ? (const char *)v->after : (const char *)v->before,
+                           side ? v->after_size : v->before_size);
+            else
+                word(buffers[side], side ? v->after_entry : v->before_entry);
         }
     }
     const nmf_status_t status = before.failed || after.failed ? NMF_OUT_OF_MEMORY : NMF_OK;

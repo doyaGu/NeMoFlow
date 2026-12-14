@@ -15,11 +15,25 @@ static inline bool nmf_plan_uses_retained_chunks(nmf_edit_kind_t kind)
 
 struct nmf_object_field_edit;
 
+/* Where a Local keeps the value an edit changes. */
+typedef enum nmf_value_store {
+    NMF_STORED_BYTES,   /* Its stored bytes. */
+    NMF_STORED_CHUNK,   /* A chunk of its own, as nmo_chunk_serialize_version1() writes it. */
+    NMF_STORED_OBJECT,  /* A reference to an object of the file, by file ID; 0 for none. */
+    NMF_STORED_MANAGER, /* An entry of `manager`'s table, by number. */
+} nmf_value_store_t;
+
 typedef struct nmf_value_edit {
     uint32_t file_id, owner_file_id;
     nmf_guid_t type;
     uint32_t mode;
-    uint8_t before[4], after[4];
+    nmf_value_store_t store;
+    /* Bytes and chunks: the value before and after (owned). */
+    uint8_t *before, *after;
+    size_t before_size, after_size;
+    /* Objects and manager entries: the value before and after. */
+    uint32_t before_entry, after_entry;
+    nmf_guid_t manager;
 } nmf_value_edit_t;
 
 struct nmf_structure;

@@ -537,13 +537,23 @@ if(NOT values_split_back MATCHES "local Op: \"Comparison Operator\" = \"Not Equa
    NOT values_split_back MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);")
     message(FATAL_ERROR "Edits that change a value's form did not reach the file through the companion")
 endif()
+# A vector takes other numbers.
+string(REPLACE "vec3(1.0, 2.5, -3.0)" "vec3(0.5, 2.5, -3.0)" values_moved "${values_back}")
+file(WRITE "${SCRATCH}/values-moved.nmf" "${values_moved}")
+run_cli(compile "${SCRATCH}/values-moved.nmf" "${SCRATCH}/values.nms" -o "${SCRATCH}/values-moved.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/values-moved.nms" -o "${SCRATCH}/values-moved-back.nmf")
+file(READ "${SCRATCH}/values-moved-back.nmf" values_moved_back)
+string(FIND "${values_moved_back}" "local Spot: vec3 = vec3(0.5, 2.5, -3.0);" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "The edited vector did not reach the file")
+endif()
 # Other digits for the same floats are no change.
 string(REPLACE "vec3(1.0, 2.5, -3.0)" "vec3(1, 2.50000001, -3)" values_same "${values_back}")
 file(WRITE "${SCRATCH}/values-same.nmf" "${values_same}")
 run_cli(check "${SCRATCH}/values-same.nmf" "${SCRATCH}/values.nms")
 foreach(case IN ITEMS "\"Less than\"|\"Bogus\"|E_FLOW_VALUE: Local [0-9]+ takes a member name"
                       "key(\"Space\")|key(\"Nope\")|E_FLOW_VALUE: Local [0-9]+ takes key"
-                      "vec3(1.0, 2.5, -3.0)|vec3(0.0, 2.5, -3.0)|E_FLOW_CAPABILITY: Local [0-9]+ requires")
+                      "vec3(1.0, 2.5, -3.0)|vec3(0.0, 2.5)|E_FLOW_VALUE: Local [0-9]+ takes its type's numbers")
     string(REPLACE "|" ";" parts "${case}")
     list(GET parts 0 from)
     list(GET parts 1 to)

@@ -960,18 +960,25 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n    link Inner.Delay -> o_[0-9]+.pin\\[0\\]" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
         # A string saved in another encoding is written as its bytes, and a
-        # value kept as a chunk as subchunk(bytes"..."); neither may change.
+        # value kept as a chunk as subchunk(bytes"..."); a source may change
+        # both.
         expect_count("\n    @\\[file_id: [0-9]+\\] local Back: str = bytes\"5a7572fc636b00\"" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Deps: \"Delete Dependencies\" = subchunk\\(bytes\"00000700020000006687241200000000\"\\)" 1)
-        foreach(case IN ITEMS "bytes\"5a7572fc636b00\"|bytes\"5a7572fc636b0000\""
-                              "bytes\"00000700020000006687241200000000\"|bytes\"00000700020000006787241200000000\"")
-            string(REPLACE "|" ";" parts "${case}")
-            list(GET parts 0 from)
-            list(GET parts 1 to)
-            string(REPLACE "${from}" "${to}" changed "${actual}")
-            file(WRITE "${SCRATCH}/outer.bytes.nmf" "${changed}")
-            run_cli(2 "E_FLOW_CAPABILITY: Local [0-9]+ requires" check "${SCRATCH}/outer.bytes.nmf" "${base}")
-        endforeach()
+        string(REPLACE "local Back: str = bytes\"5a7572fc636b00\"" "local Back: str = bytes\"5a7572fc636b0000\"" twice "${actual}")
+        file(WRITE "${SCRATCH}/outer.bytes.nmf" "${twice}")
+        run_cli(2 "E_FLOW_VALUE: Local [0-9]+ takes a string, or bytes ending at their only zero byte"
+            check "${SCRATCH}/outer.bytes.nmf" "${base}")
+        string(REPLACE "local Back: str = bytes\"5a7572fc636b00\"" "local Back: str = \"Longer back text\"" changed "${actual}")
+        string(REPLACE "subchunk(bytes\"00000700020000006687241200000000\")" "subchunk(bytes\"00000700020000006787241200000000\")"
+            changed "${changed}")
+        file(WRITE "${SCRATCH}/outer.bytes.nmf" "${changed}")
+        run_cli(0 "" compile "${SCRATCH}/outer.bytes.nmf" "${base}" -o "${SCRATCH}/outer.bytes.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/outer.bytes.nms" ${imports} -o "${SCRATCH}/outer.bytes.back.nmf")
+        file(READ "${SCRATCH}/outer.bytes.back.nmf" bytes_back)
+        if(NOT bytes_back MATCHES "local Back: str = \"Longer back text\";" OR
+           NOT bytes_back MATCHES "subchunk\\(bytes\"00000700020000006787241200000000\"\\)")
+            message(FATAL_ERROR "The edited string and chunk did not reach the file")
+        endif()
         # The node Elsewhere hides the script from Echo, so that read stays a
         # typed ref.
         expect_count("link Elsewhere.Shared -> Echo" 0)
@@ -1174,10 +1181,10 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link Recipient -> Notify.pin\\[1\\]" 1)
         expect_count("Notify.target\\[" 0)
         expect_count("link Sender -> Explicit.target\\[0\\]" 1)
-        # A Message value is no edit a source can make.
+        # A Message value names a message of the file.
         string(REPLACE "message(\"OnClick\")" "message(\"Other\")" renamed "${actual}")
         file(WRITE "${SCRATCH}/message.renamed.nmf" "${renamed}")
-        run_cli(2 "E_FLOW_CAPABILITY: Local [0-9]+ requires" check "${SCRATCH}/message.renamed.nmf" "${base}")
+        run_cli(2 "E_FLOW_VALUE: Local [0-9]+ takes message" check "${SCRATCH}/message.renamed.nmf" "${base}")
     elseif(mode STREQUAL cells)
         expect_count("cell_type: guid\"1ad52a8e-5e741920\"" 2)
         expect_count("node Read: Logics.\"Get Cell\"" 1)
@@ -1194,10 +1201,11 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("local Table: Array = object\\(\"Saved table\"\\)" 1)
         expect_count("link Table -> Read.target\\[0\\]" 1)
         expect_count("link Table -> Write.target\\[0\\]" 1)
-        # Another object, or another type on its ref, does not match the base.
+        # An object Local cannot be cleared.
         string(REPLACE "object(\"Saved table\")" "none" other "${actual}")
         file(WRITE "${SCRATCH}/cells.object.nmf" "${other}")
-        run_cli(2 "E_FLOW_CAPABILITY: Local [0-9]+ requires" check "${SCRATCH}/cells.object.nmf" "${base}")
+        run_cli(2 "E_FLOW_CAPABILITY: Local [0-9]+ holds an object, which an edit may change to another object but not to none"
+            check "${SCRATCH}/cells.object.nmf" "${base}")
     elseif(mode STREQUAL op)
         expect_count("operation: [{]" 3)
         expect_count("node Sum: Logics.Op" 1)

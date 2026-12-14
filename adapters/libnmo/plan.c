@@ -5,6 +5,7 @@
 #include "src/language/selector.h"
 #include "src/language/objects.h"
 #include "instances.h"
+#include "src/model/parameter_types.h"
 #include "structure.h"
 #include "document/nmo_document_edit.h"
 #include "object/nmo_context.h"
@@ -641,6 +642,37 @@ static uint32_t bridge_object_at(void *user, size_t index)
     return nmo_object_repository_get_by_index(bridge->repo, index)->id;
 }
 
+/* Give Local `id` the value an edit says it has afterwards. */
+static nmo_status_t set_value(nmo_script_edit_tx_t *tx, const nmo_object_repository_t *repo, nmo_object_id_t id,
+                              const nmf_value_edit_t *edit)
+{
+    switch (edit->store) {
+    case NMF_STORED_BYTES:
+        /* A string may change its length: libnmo resizes it when set as text. */
+        if (nmf_guid_equal(edit->type, NMF_GUID_STRING))
+            return nmo_script_edit_set_parameter_value(tx, id, (const char *)edit->after);
+        return nmo_script_edit_set_parameter_bytes(tx, id, edit->after, edit->after_size);
+    case NMF_STORED_CHUNK:
+        return nmo_script_edit_set_parameter_subchunk(tx, id, edit->after, edit->after_size);
+    case NMF_STORED_OBJECT: {
+        const nmo_object_t *target = edit->after_entry ? by_file(repo, edit->after_entry) : NULL;
+        if (edit->after_entry && !target)
+            return NMO_ERR_NOT_FOUND;
+        return nmo_script_edit_set_parameter_object(tx, id, target ? target->id : 0);
+    }
+    case NMF_STORED_MANAGER: {
+        /* libnmo takes a manager entry as text. */
+        nmf_buffer_t text = {0};
+        nmf_printf(&text, "manager{%08x-%08x}:%u", edit->manager.d1, edit->manager.d2, edit->after_entry);
+        nmf_append(&text, "", 1);
+        nmo_status_t status = text.failed ? NMO_ERR_NOMEM : nmo_script_edit_set_parameter_value(tx, id, text.data);
+        free(text.data);
+        return status;
+    }
+    }
+    return NMO_ERR_INVALID_ARGUMENT;
+}
+
 nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_report_t *r)
 {
     nmo_document_t *doc = nmo_behavior_execution_document(e);
@@ -659,7 +691,7 @@ nmo_status_t nmf_plan_apply(nmo_behavior_execution_t *e, nmf_plan_t *p, nmf_repo
             nmo_object_t *o = by_file(repo, edit->file_id);
             if (!o)
                 return NMO_ERR_NOT_FOUND;
-            NMO_RETURN_IF_ERROR(nmo_script_edit_set_parameter_bytes(tx, o->id, edit->after, sizeof(edit->after)));
+            NMO_RETURN_IF_ERROR(set_value(tx, repo, o->id, edit));
             p->value_ids[i] = o->id;
         }
         /* The serializer requires increasing runtime IDs. Loaded IDs

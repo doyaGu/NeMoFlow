@@ -28,10 +28,11 @@ static nmf_fingerprint_edge_t edge_at(const void *data, size_t index)
 
 static int check_value_and_keep(void)
 {
+    uint8_t before[4] = {0x00, 0xff, 0x80, 0x7f}, after[4] = {0xfe, 0x01, 0x00, 0x82},
+            other[4] = {0xfe, 0x01, 0x00, 0x82};
     nmf_value_edit_t edits[2] = {{
         .file_id = 0x01020304, .owner_file_id = 91, .type = {0xaabbccdd, 0x01234567},
-        .mode = 2, .before = {0x00, 0xff, 0x80, 0x7f},
-        .after = {0xfe, 0x01, 0x00, 0x82},
+        .mode = 2, .before = before, .after = after, .before_size = 4, .after_size = 4,
     }};
     nmf_plan_t plan = {
         .kind = NMF_VALUE, .root_file_id = 11, .values = edits, .value_count = 1,
@@ -44,6 +45,7 @@ static int check_value_and_keep(void)
     CHECK(!strcmp(plan.region.after_sha256, "18ed0495c811e611441932d143165bb2f539b96d6c9032af1903855370d68025"));
 
     edits[1] = edits[0];
+    edits[1].after = other;
     edits[1].file_id++;
     edits[1].owner_file_id++;
     plan.value_count++;

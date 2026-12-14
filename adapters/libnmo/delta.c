@@ -10,6 +10,7 @@
 #include "object/builtin/nmo_behaviorlink_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
 #include "core/nmo_arena.h"
+#include "format/nmo_chunk.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -26,6 +27,42 @@ static nmo_object_t *object(const nmo_object_repository_t *repo, uint32_t id, ui
                ? o
                : NULL;
 }
+/* Whether the saved Local holds the value the edit gave it. */
+static nmo_status_t edited_value(const nmo_object_repository_t *repo, const nmo_parameter_state_t *value,
+                                 const nmf_value_edit_t *v)
+{
+    if (!value->has_state || value->mode != v->mode)
+        return NMO_ERR_INVALID_STATE;
+    bool same = false;
+    switch (v->store) {
+    case NMF_STORED_BYTES:
+        same = value->buffer_data.count == v->after_size && value->buffer_data.data &&
+               !memcmp(value->buffer_data.data, v->after, v->after_size);
+        break;
+    case NMF_STORED_CHUNK: {
+        nmo_arena_t *arena = value->subchunk ? nmo_arena_create(NULL, 4096) : NULL;
+        void *bytes = NULL;
+        size_t size = 0;
+        same = arena && nmo_chunk_serialize_version1(value->subchunk, &bytes, &size, arena) == NMO_OK &&
+               size == v->after_size && !memcmp(bytes, v->after, size);
+        nmo_arena_destroy(arena);
+        break;
+    }
+    case NMF_STORED_OBJECT: {
+        const nmo_object_t *target = value->object_ref.state == NMO_REF_NONE
+            ? NULL : nmo_object_repository_find_by_id(repo, nmo_ref_runtime_id(&value->object_ref));
+        same = v->after_entry ? target && target->file_id == v->after_entry
+                              : value->object_ref.state == NMO_REF_NONE || !nmo_ref_runtime_id(&value->object_ref);
+        break;
+    }
+    case NMF_STORED_MANAGER:
+        same = value->manager_value == v->after_entry &&
+               value->manager_guid.d1 == v->manager.d1 && value->manager_guid.d2 == v->manager.d2;
+        break;
+    }
+    return same ? NMO_OK : NMO_ERR_INVALID_STATE;
+}
+
 static bool lane(const nmo_array_t *a, const uint32_t *ids, size_t n)
 {
     if (a->count != n)
@@ -187,7 +224,7 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
     bool has_save_flags = false, masked = false;
     struct masked_local {
         nmo_parameterlocal_state_t *state;
-        nmo_array_t saved;
+        nmo_parameter_state_t saved;
     } *locals = NULL;
     size_t local_count = 0;
     nmo_behavior_state_t *parent = NULL;
@@ -209,13 +246,12 @@ nmo_status_t nmf_plan_audit(nmo_document_t *base_doc, nmo_document_t *edited_doc
                 goto restore;
             }
             nmo_parameterlocal_state_t *value = b->state;
-            nmo_array_t data = value->base.buffer_data;
-            if (data.count != sizeof(v->after) || !data.data || memcmp(data.data, v->after, sizeof(v->after))) {
-                status = NMO_ERR_INVALID_STATE;
+            status = edited_value(edited, &value->base, v);
+            if (status != NMO_OK)
                 goto restore;
-            }
-            locals[local_count++] = (struct masked_local){value, data};
-            value->base.buffer_data = ((nmo_parameterlocal_state_t *)a->state)->base.buffer_data;
+            /* Everything else the Local keeps must be as it was. */
+            locals[local_count++] = (struct masked_local){value, value->base};
+            value->base = ((nmo_parameterlocal_state_t *)a->state)->base;
         }
     } else {
         nmo_object_t *a = file(base, p->root_file_id), *b = file(edited, p->root_file_id);
@@ -295,7 +331,7 @@ restore:
         layout_owner->interface_ids_are_runtime = old_runtime_ids;
     }
     for (size_t i = 0; i < local_count; ++i)
-        locals[i].state->base.buffer_data = locals[i].saved;
+        locals[i].state->base = locals[i].saved;
     free(locals);
     if (masked && parent) {
         parent->sub_behaviors = old_children;
