@@ -4,7 +4,6 @@
 #include "pulse_snapshot.h"
 #include "structure.h"
 #include "nmf/block_ids.h"
-#include "src/model/common.h"
 #include "src/model/parameter_types.h"
 #include "src/language/literal.h"
 #include "src/model/ascii.h"

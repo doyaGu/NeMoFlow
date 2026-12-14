@@ -12,7 +12,6 @@
 #include "src/language/expression.h"
 #include "src/behavior/steps.h"
 #include "nmf/block_ids.h"
-#include "src/model/common.h"
 #include "src/model/parameter_types.h"
 #include "src/build/wire_operators.h"
 #include "src/language/literal.h"
