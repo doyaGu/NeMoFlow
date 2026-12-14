@@ -233,11 +233,15 @@ run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input
 # nested Delay and write Label and the nested Shown.
 file(WRITE "${SCRATCH}/outer-input.nmf" [=[
 import Logics as L;
+import Narratives as R;
 import operations as O;
+import types as T;
 script Ready on none {
     in Start;
     out Done;
     local Wait: time = 250ms;
+    local Back: str = bytes"5a7572fc636b00";
+    local Deps: T."Delete Dependencies";
     local Outer: float = 3.5;
     local Label: str = "";
     operation describe: O.Convert(time) -> str;
@@ -274,7 +278,11 @@ script Ready on none {
         link Mark -> Keep.pin[0];
     }
     node Borrow: L.Delayer;
+    node Drop: R."Object Delete";
+    node Say: L."Array Save";
     link Wait -> Borrow.pin[0];
+    link Deps -> Drop.pin[1];
+    link Back -> Say.pin[0];
     link Start -> Inner.in[0];
     link Inner.out[0] -> Done;
 }
@@ -770,7 +778,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         set(seed "${SCRATCH}/identity-input.nms")
         set(imports --import Logics)
     elseif(mode STREQUAL outer)
-        set(imports --import Logics --import operations)
+        set(imports --import Logics --import Narratives --import operations)
     endif()
     execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
         RESULT_VARIABLE result ERROR_VARIABLE error)
@@ -951,6 +959,19 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n    link Elsewhere.Shared -> Borrow.pin\\[0\\]" 1)
         expect_count("\n    link Inner.Delay -> o_[0-9]+.pin\\[0\\]" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
+        # A string saved in another encoding is written as its bytes, and a
+        # value kept as a chunk as subchunk(bytes"..."); neither may change.
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Back: str = bytes\"5a7572fc636b00\"" 1)
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Deps: \"Delete Dependencies\" = subchunk\\(bytes\"00000700020000006687241200000000\"\\)" 1)
+        foreach(case IN ITEMS "bytes\"5a7572fc636b00\"|bytes\"5a7572fc636b0000\""
+                              "bytes\"00000700020000006687241200000000\"|bytes\"00000700020000006787241200000000\"")
+            string(REPLACE "|" ";" parts "${case}")
+            list(GET parts 0 from)
+            list(GET parts 1 to)
+            string(REPLACE "${from}" "${to}" changed "${actual}")
+            file(WRITE "${SCRATCH}/outer.bytes.nmf" "${changed}")
+            run_cli(2 "E_FLOW_CAPABILITY: Local [0-9]+ requires" check "${SCRATCH}/outer.bytes.nmf" "${base}")
+        endforeach()
         # The node Elsewhere hides the script from Echo, so that read stays a
         # typed ref.
         expect_count("link Elsewhere.Shared -> Echo" 0)

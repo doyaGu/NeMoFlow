@@ -15,6 +15,8 @@
 #include "object/builtin/nmo_parameter_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
+#include "core/nmo_arena.h"
+#include "format/nmo_chunk.h"
 #include "object/nmo_class_ids.h"
 #include "object/nmo_context.h"
 #include "object/nmo_object_enum_defs.h"
@@ -833,24 +835,68 @@ static const char *manager_name(topology_t *topology, bool message, uint32_t ind
     return name;
 }
 
+/* Bytes as source writes them, bytes"0a1b...". */
+static nmf_ast_expr_t *bytes_expr(nmf_arena_t *arena, const uint8_t *bytes, size_t size)
+{
+    static const char digits[] = "0123456789abcdef";
+    char *hex = nmf_arena_alloc(arena, 2 * size + 1);
+    if (!hex)
+        return NULL;
+    for (size_t i = 0; i < size; ++i) {
+        hex[2 * i] = digits[bytes[i] >> 4];
+        hex[2 * i + 1] = digits[bytes[i] & 15];
+    }
+    hex[2 * size] = 0;
+    return value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_BYTES, .as.text = {hex, 2 * size}});
+}
+
+/* A value kept as a chunk of its own (dependency options, a 2D curve ...),
+ * as subchunk(bytes"...") of the chunk's saved bytes. */
+static nmo_status_t subchunk_value(topology_t *topology, const nmo_parameter_state_t *value, nmf_ast_expr_t **out)
+{
+    nmo_arena_t *scratch = nmo_arena_create(NULL, 4096);
+    if (!scratch)
+        return NMO_ERR_NOMEM;
+    void *bytes = NULL;
+    size_t size = 0;
+    nmo_status_t status = nmo_chunk_serialize_version1(value->subchunk, &bytes, &size, scratch);
+    if (status == NMO_OK) {
+        nmf_ast_expr_t *arg = bytes_expr(topology->arena, bytes, size);
+        *out = arg ? call_of(topology->arena, word("subchunk"), &arg, 1) : NULL;
+        status = *out ? NMO_OK : NMO_ERR_NOMEM;
+    }
+    nmo_arena_destroy(scratch);
+    return status;
+}
+
 /* The value of a Local of a type without a word of its own, as source
  * writes it: message("Name") or attribute("Name") (by number when the name
- * is not the file's only one), key("Name"), an enum's member names, Type(x,
- * y, ...) for numbers that are all finite, and the stored bytes for any
- * other value of a fixed size. NULL with NMO_OK for any other value. */
+ * is not the file's only one), another manager's entry by its number,
+ * key("Name"), an enum's member names, Type(x, y, ...) for numbers that are
+ * all finite, subchunk(bytes"...") for a value kept as a chunk and the stored
+ * bytes for any other value of a fixed size. NULL with NMO_OK for any other
+ * value. */
 static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_t *value, const char *type_name,
                                 nmf_ast_expr_t **out)
 {
     *out = NULL;
     nmf_arena_t *arena = topology->arena;
     const nmf_guid_t type = {value->type_guid.d1, value->type_guid.d2};
-    if (!value->has_state || value->subchunk || value->object_ref.state != NMO_REF_NONE)
+    if (!value->has_state || value->object_ref.state != NMO_REF_NONE)
         return NMO_OK;
+    if (value->subchunk)
+        return value->mode == CKPARAM_MODE_SUBCHUNK && !value->buffer_data.count &&
+                       nmo_guid_is_null(value->manager_guid) && !value->manager_value
+                   ? subchunk_value(topology, value, out)
+                   : NMO_OK;
     if (value->mode == CKPARAM_MODE_MANAGER) {
         const bool message = nmf_guid_equal(type, NMF_GUID_MESSAGE);
-        if ((!message && !nmf_guid_equal(type, NMF_GUID_ATTRIBUTE)) || value->buffer_data.count ||
-            value->manager_value > INT32_MAX)
+        if (value->buffer_data.count || value->manager_value > INT32_MAX)
             return NMO_OK;
+        if (!message && !nmf_guid_equal(type, NMF_GUID_ATTRIBUTE)) {
+            *out = integer_expr(arena, (int32_t)value->manager_value);
+            return *out ? NMO_OK : NMO_ERR_NOMEM;
+        }
         const char *name = manager_name(topology, message, value->manager_value);
         nmf_ast_expr_t *arg = name ? string_expr(arena, name, strlen(name))
                                    : integer_expr(arena, (int32_t)value->manager_value);
@@ -906,16 +952,8 @@ static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_
                 *out = NULL;
         }
     }
-    if (!*out && !arena->failed) {
-        static const char digits[] = "0123456789abcdef";
-        char *hex = nmf_arena_alloc(arena, 2 * size + 1);
-        for (size_t i = 0; hex && i < size; ++i) {
-            hex[2 * i] = digits[bytes[i] >> 4];
-            hex[2 * i + 1] = digits[bytes[i] & 15];
-        }
-        if (hex)
-            *out = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_BYTES, .as.text = {hex, 2 * size}});
-    }
+    if (!*out && !arena->failed)
+        *out = bytes_expr(arena, bytes, size);
     return *out ? NMO_OK : NMO_ERR_NOMEM;
 }
 
@@ -962,6 +1000,12 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
                 continue;
             NMO_RETURN_IF_ERROR(status);
             nmf_status_t decoded = nmf_decompile_slot_value(topology->arena, &slot, &value);
+            /* A string saved in another encoding is written as its bytes. */
+            if (decoded == NMF_UNSUPPORTED && nmf_guid_equal(type, NMF_GUID_STRING) &&
+                memchr(slot.bytes, 0, slot.size) == (const uint8_t *)slot.bytes + slot.size - 1) {
+                value = bytes_expr(topology->arena, slot.bytes, slot.size);
+                decoded = value ? NMF_OK : NMF_OUT_OF_MEMORY;
+            }
             if (decoded == NMF_UNSUPPORTED)
                 continue;
             NMO_RETURN_IF_ERROR(nmf_core_status(NULL, decoded, NULL));

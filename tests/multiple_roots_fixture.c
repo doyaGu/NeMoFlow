@@ -648,6 +648,14 @@ int main(int argc, char **argv)
         CHECK(receiver && receiver->class_id == NMO_CID_PARAMETERLOCAL);
         CHECK(add_bound_target(doc, tx, node, NMO_GUID(0x71d80779, 0x402f42f3), receiver->id) == EXIT_SUCCESS);
     }
+    if (outer) {
+        /* Dependency options kept as a chunk of their own, as Ballance saves
+         * them. */
+        const nmo_object_t *deps = nmo_object_repository_find_by_name(repo, "Deps");
+        CHECK(deps && deps->class_id == NMO_CID_PARAMETERLOCAL);
+        const uint8_t chunk[] = {0, 0, 7, 0, 2, 0, 0, 0, 0x66, 0x87, 0x24, 0x12, 0, 0, 0, 0};
+        CHECK(nmo_script_edit_set_parameter_subchunk(tx, deps->id, chunk, sizeof(chunk)) == NMO_OK);
+    }
     if (active_opaque) {
         CHECK(add_relay(tx, "Third", &third) == NMO_OK);
         CHECK(add_setting(tx, third, true) == NMO_OK);
