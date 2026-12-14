@@ -209,23 +209,38 @@ import, the command writes that form and says which library failed.
 `--objects` imports only what `--import` names, and `--records` imports
 nothing.
 
-Ordinary `decompile` also writes what each graph reads by name. A parameter
-it cannot write in place, such as a local of an outer graph or a port of
-another graph, is declared once with its saved type, as in
+Ordinary `decompile` also writes what each graph reads by name. A local is
+declared in the graph that owns it, and the links of graphs nested in that
+one read it by its name, unless a graph between them declares the same
+name. A parameter it cannot write in place, such as a local of a sibling
+graph, an input of a parameter operation or a port of another graph, is
+declared once with its saved type, as in
 `ref ActiveBall: parameter<"3D Entity"> = parameter(file_id: 91);`, and
 links read it as `ActiveBall`. A type takes the name the bundled `types`
 library gives it. Check accepts any name for the same type, and a ref
 without one. An `Op` node still saved as `Op` is named after its operation,
 as in `node getWorldMatrix: Logics.Op;`; check still compares the saved name.
-Int, bool, string, float and time locals read as `local` lines with their
-values. A float or time reads as the shortest decimal that names its saved
-32-bit value, such as `4.3` or `250ms`. A local of an object type reads as
-`none` or as the saved object it holds, by name when no other object in the
-file has that name and by file ID otherwise, as in
-`local "Target (Array)": Array = object("CurrentLevel");`. A local that
-gives only one pin of a native node its value, under that pin's name and
-type, with nothing else reading or writing it, is written in the node
-instead:
+Locals read as `local` lines with their values:
+
+- int, bool and string values as literals, and a float or time as the
+  shortest decimal that names its saved 32-bit value, such as `4.3` or
+  `250ms`;
+- an object type as `none` or as the saved object it holds, by name when no
+  other object in the file has that name and by file ID otherwise, as in
+  `local "Target (Array)": Array = object("CurrentLevel");`;
+- a message or attribute by its name, as in `message("Menu_Click")`, or by
+  number when the file has that name more than once;
+- a key by its name, as in `key("Esc")`;
+- an enum by its member's name, as in `"Less than"`, and flags by theirs
+  joined by ` | `, or as an integer when no names give the value back;
+- several numbers with their type's name, as in `vec3(0.0, 1.0, 0.0)` or
+  `"Vector 2D"(2.0, 4.0)`;
+- any other value of a fixed size as its bytes, as in `bytes"00000000"`.
+
+A new source can write enum and flags values by name and keys with `key()`
+too. A local that gives only one pin of a native node its value, under that
+pin's name and type, with nothing else reading or writing it, is written in
+the node instead:
 
 ```nmf
 node Hide: Visuals.Hide with { pin Hierarchy = true; }
@@ -244,17 +259,23 @@ indexed names and field layout. Both formats reserve script names when
 allocating object symbols. References to scripts with spaces or reserved
 names use quotes, as in `&"My Motion"` or `&"in"`.
 
-In an anchored export you can change the values of int, bool, float and
-time locals, whether a value is written as a `local` line or in a node's
-`with`, and the four-byte `buffer` fields of raw Integer and Boolean locals.
-This includes locals in nested graphs and across scripts. A float takes any
-number and a time a duration such as `2.5s`. Each is rounded to the 32-bit
-value the file stores, so other digits for the same value change nothing.
-A value the type cannot hold is refused, such as `2` for a bool, `1e39` for
-a float or a time without a unit; a raw Boolean buffer must be 0 or 1.
-String and object values, settings, saved state and the other record fields
-still assert the original document. The compiler validates the whole edit before
-publishing the file.
+In an anchored export you can change the values of int, bool, float, time,
+enum, flags and key locals, whether a value is written as a `local` line or
+in a node's `with`, and the four-byte `buffer` fields of raw Integer and
+Boolean locals. This includes locals in nested graphs and across scripts. A
+float takes any number and a time a duration such as `2.5s`. Each is
+rounded to the 32-bit value the file stores, so other digits for the same
+value change nothing, here and in the numbers of `vec3(...)` and other
+types. An enum or flags value takes member names or an integer, and a key
+`key("A")` or its scan code. A value the type cannot hold is refused, such
+as `2` for a bool, `1e39` for a float, a time without a unit or a name that
+is no member or key; a raw Boolean buffer must be 0 or 1. String, object,
+message, attribute and several-number values, bytes, settings, saved state
+and the other record fields still assert the original document. With the
+default sidecar, an edit keeps the value the same number of tokens, such as
+`key("A")` for `key("Esc")`; decompile with `--inline-raw` to write one in
+another form, such as a scan code for a key. The compiler validates the
+whole edit before publishing the file.
 
 ### Read behavior graphs
 
