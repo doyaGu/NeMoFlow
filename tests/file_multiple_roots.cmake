@@ -226,6 +226,34 @@ script Ready on none {
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
 
+# The fixture makes Pause and Total read the script's Wait and Outer, and
+# renames Outer to Total, a name the node itself has.
+file(WRITE "${SCRATCH}/outer-input.nmf" [=[
+import Logics as L;
+script Ready on none {
+    in Start;
+    out Done;
+    local Wait: time = 250ms;
+    local Outer: float = 3.5;
+    graph Inner {
+        in Go;
+        out Went;
+        local Pending: time = 0ms;
+        local Seed: float = 0.0;
+        node Pause: L.Delayer;
+        node Total: L.Identity;
+        link Go -> Pause.in[0];
+        link Pause.out[0] -> Total.in[0];
+        link Total.out[0] -> Went;
+        link Pending -> Pause.pin[0];
+        link Seed -> Total.pin[0];
+    }
+    link Start -> Inner.in[0];
+    link Inner.out[0] -> Done;
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/outer-input.nmf" -o "${SCRATCH}/outer-input.nms")
+
 set(wait_seed [=[
 import types as T;
 script Ready on none {
@@ -686,19 +714,19 @@ endfunction()
 
 foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque topology native op cells message wait
                       activation execute iterator identity identity-alias test-block sequencer selector text-display
-                      remove-row row-search pins)
+                      remove-row row-search pins outer)
     set(base "${SCRATCH}/${mode}.nms")
     set(exported "${SCRATCH}/${mode}.nmf")
     set(rebuilt "${SCRATCH}/${mode}.again.nms")
     set(seed "${SCRATCH}/first.nms")
     set(imports --no-import)
     set(export_format --inline-raw)
-    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row|row-search|pins)$")
+    if(mode MATCHES "^(wait|test-block|execute|iterator|sequencer|selector|text-display|remove-row|row-search|pins|outer)$")
         unset(export_format)
     endif()
-    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row|row-search|pins)$")
+    if(mode MATCHES "^(topology|native|op|cells|message|wait|activation|execute|iterator|identity|test-block|sequencer|selector|text-display|remove-row|row-search|pins|outer)$")
         set(seed "${SCRATCH}/${mode}-input.nms")
-        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row|row-search|pins)$")
+        if(mode MATCHES "^(native|op|cells|message|wait|iterator|identity|test-block|sequencer|selector|remove-row|row-search|pins|outer)$")
             set(imports --import Logics)
         elseif(mode MATCHES "^(activation|execute)$")
             set(imports --import Narratives)
@@ -856,6 +884,31 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             unfolded "${unfolded}")
         file(WRITE "${SCRATCH}/pins.unfolded.nmf" "${unfolded}")
         run_cli(0 "" check "${SCRATCH}/pins.unfolded.nmf" "${base}")
+    elseif(mode STREQUAL outer)
+        # A Local the nested graph reads is declared in the script, which
+        # holds that graph, and read there by name.
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms" 1)
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Total: float = 3.5" 1)
+        expect_count("\n        link Wait -> Pause.pin\\[0\\]" 1)
+        # The node Total hides the script's Total, so that read stays a ref.
+        expect_count("link Total[_0-9]* -> Total.pin\\[0\\]" 0)
+        expect_count("\n        link file_id\\([0-9]+\\) -> Total.pin\\[0\\]" 1)
+        # The script's Local is edited where it is declared.
+        string(REPLACE "local Wait: time = 250ms;" "local Wait: time = 1.5s;" edited "${actual}")
+        file(WRITE "${SCRATCH}/outer.edited.nmf" "${edited}")
+        run_cli(0 "" compile "${SCRATCH}/outer.edited.nmf" "${base}" -o "${SCRATCH}/outer.edited.nms")
+        run_cli(0 "" decompile --inline-raw "${SCRATCH}/outer.edited.nms" ${imports} -o "${SCRATCH}/outer.back.nmf")
+        file(READ "${SCRATCH}/outer.back.nmf" back)
+        if(NOT back MATCHES "local Wait: time = 1500ms;")
+            message(FATAL_ERROR "The edited outer Local did not reach the file")
+        endif()
+        # The form an older decompile wrote, a raw read where the export now
+        # writes a name, is a mismatch that says to decompile again.
+        string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] local Wait" ignored "${actual}")
+        string(REPLACE "link Wait -> Pause.pin[0];" "link file_id(${CMAKE_MATCH_1}) -> Pause.pin[0];" older "${actual}")
+        file(WRITE "${SCRATCH}/outer.older.nmf" "${older}")
+        run_cli(2 "E_FLOW_PRECONDITION: mismatch at .*a source from an older decompile must be decompiled again"
+            check "${SCRATCH}/outer.older.nmf" "${base}")
     elseif(mode STREQUAL selector)
         expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)
         expect_count("link ChooseText -> Pair.in\\[1\\]" 1)

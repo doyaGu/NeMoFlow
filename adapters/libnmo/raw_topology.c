@@ -496,11 +496,32 @@ static nmo_guid_t parameter_type(const nmo_object_t *object)
     return state ? state->type_guid : NMO_GUID_NULL;
 }
 
+/* The graph that holds this one; NULL for a script. */
+static const scope_t *enclosing(const topology_t *topology, const scope_t *scope)
+{
+    const behavior_entry_t *entry = behavior_of(topology, scope->node->id);
+    return entry ? entry->parent : NULL;
+}
+
+/* Whether a name declared in `owner` reads as itself in `scope`: owner is
+ * scope or holds it, and no graph from scope up to owner declares the same
+ * name. */
+static bool reaches(const topology_t *topology, const scope_t *scope, const scope_t *owner, nmf_text_t name)
+{
+    for (const scope_t *s = scope; s; s = enclosing(topology, s)) {
+        if (s == owner)
+            return true;
+        if (nmf_set_find(&s->names, nmf_hash_text(name), &name))
+            return false;
+    }
+    return false;
+}
+
 static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *scope,
                                        const nmo_object_t *object)
 {
     const record_entry_t *entry = record_of(topology, object->file_id);
-    if (entry && entry->port_scope == scope)
+    if (entry && entry->port_scope && reaches(topology, scope, entry->port_scope, entry->port_name.text))
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
     const nmo_script_param_t *slot = nmo_script_model_find_param(topology->model, object->id);
     const behavior_entry_t *owner = slot ? native_child(topology, scope, slot->owner_id) : NULL;
@@ -538,7 +559,11 @@ static bool native_data_edge(const topology_t *topology, const scope_t *scope,
 static void mark_linked_local(const topology_t *topology, const scope_t *scope, nmo_object_id_t owner,
                               const nmo_object_t *object)
 {
-    if (owner != scope->node->id || object->class_id != NMO_CID_PARAMETERLOCAL)
+    if (object->class_id != NMO_CID_PARAMETERLOCAL)
+        return;
+    while (scope && scope->node->id != owner)
+        scope = enclosing(topology, scope);
+    if (!scope)
         return;
     record_entry_t *entry = record_of(topology, object->file_id);
     if (entry)
@@ -708,7 +733,10 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
     return NMO_OK;
 }
 
-static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
+/* Mark the Locals this graph's data links read or write, whether they
+ * belong to this graph or to one that holds it. Every graph is marked
+ * before any declares its Locals. */
+static void mark_data(const topology_t *topology, const scope_t *scope)
 {
     const nmo_script_data_edge_t *edges = nmo_script_model_data_edges(topology->model, NULL);
     const size_t count = scope->node->data_edge_count;
@@ -721,6 +749,13 @@ static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
         mark_linked_local(topology, scope, edge->source_owner_id, source);
         mark_linked_local(topology, scope, edge->target_owner_id, target);
     }
+}
+
+static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
+{
+    const nmo_script_data_edge_t *edges = nmo_script_model_data_edges(topology->model, NULL);
+    const size_t count = scope->node->data_edge_count;
+    const size_t first = scope->node->first_data_edge;
     NMO_RETURN_IF_ERROR(graph_locals(topology, scope));
     for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *source, *target;
@@ -834,6 +869,10 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     }
     if (!structured || !raw_scope)
         return NMO_OK;
+    if (topology->native)
+        for (size_t i = 0; i < node_count; ++i)
+            if (entries[i].scope)
+                mark_data(topology, &scopes[i]);
     for (size_t i = 0; i < node_count; ++i)
         if (entries[i].scope) {
             NMO_RETURN_IF_ERROR(graph_links(topology, &scopes[i]));

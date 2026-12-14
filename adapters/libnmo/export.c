@@ -2518,6 +2518,12 @@ static nmo_status_t collect_buffers(const nmo_object_repository_t *repo, const n
         const nmf_ast_value_t *original = records[i].data;
         if (!original || original->kind != NMF_VALUE_RECORD || !actual[i].data)
             continue;
+        /* Records of different objects in one place are a structural
+         * mismatch for the comparison to report, not an edit. */
+        const nmf_ast_value_t *was = nmf_ast_record_field(original, "file_id");
+        const nmf_ast_value_t *now = nmf_ast_record_field(actual[i].data, "file_id");
+        if (!was || !now || !nmf_ast_value_equal(was, now))
+            continue;
         const nmf_ast_value_t *edited = nmf_ast_record_field(actual[i].data, "buffer");
         if (!edited)
             continue;
@@ -2591,7 +2597,8 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
                      ? NMO_ERR_NOMEM
                      : nmf_error(report, NMO_ERR_INVALID_STATE,
                                   "E_FLOW_PRECONDITION: mismatch at %.*s; fields outside the "
-                                  "declared delta are base assertions",
+                                  "declared delta are base assertions (a source from an older "
+                                  "decompile must be decompiled again)",
                                   (int)(path.size < 159 ? path.size : 159), path.data);
     free(path.data);
     if (status != NMO_OK)

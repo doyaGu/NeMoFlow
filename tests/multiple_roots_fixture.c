@@ -415,6 +415,28 @@ static int name_pin_values(const nmo_object_repository_t *repo)
     return EXIT_SUCCESS;
 }
 
+/* Make the nested graph's nodes read the script's Locals: Pause its Wait,
+ * and Total the Local renamed Total, a name the node itself has. */
+static int read_outer_locals(const nmo_object_repository_t *repo)
+{
+    const nmo_object_t *wait = nmo_object_repository_find_by_name(repo, "Wait");
+    const nmo_object_t *outer = nmo_object_repository_find_by_name(repo, "Outer");
+    CHECK(wait && wait->class_id == NMO_CID_PARAMETERLOCAL);
+    CHECK(outer && outer->class_id == NMO_CID_PARAMETERLOCAL);
+    const char *const nodes[] = {"Pause", "Total"};
+    const nmo_object_t *const sources[] = {wait, outer};
+    for (size_t i = 0; i < 2; ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_name(repo, nodes[i]);
+        CHECK(object && object->class_id == NMO_CID_BEHAVIOR && object->state);
+        const nmo_behavior_state_t *node = object->state;
+        nmo_object_t *pin = lane_object(repo, &node->in_parameters, 0);
+        CHECK(pin && pin->class_id == NMO_CID_PARAMETERIN && pin->state);
+        nmo_parameterin_set_source_id(pin->state, sources[i]->id);
+    }
+    CHECK(nmo_object_repository_rename((nmo_object_repository_t *)repo, outer->id, "Total") == NMO_OK);
+    return EXIT_SUCCESS;
+}
+
 static int save_test_nodes(const nmo_object_repository_t *repo)
 {
     const char *const names[] = {"Compare", "Classify", "Wrong operands", "Wrong operator", "Wrong ports"};
@@ -570,12 +592,13 @@ int main(int argc, char **argv)
     const bool sequencer = !strcmp(argv[3], "sequencer");
     const bool selector = !strcmp(argv[3], "selector");
     const bool pins = !strcmp(argv[3], "pins");
+    const bool outer = !strcmp(argv[3], "outer");
     const bool text_display = !strcmp(argv[3], "text-display");
     const bool row_search = !strcmp(argv[3], "row-search");
     const bool row_condition = row_search || !strcmp(argv[3], "remove-row");
     CHECK(mixed || opaque || active || cross || orphan || topology || native || op || cells || message || activation ||
           execution || iterator || identity || wait || test_block || sequencer || selector || text_display ||
-          row_condition || pins || !strcmp(argv[3], "compact"));
+          row_condition || pins || outer || !strcmp(argv[3], "compact"));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
@@ -672,6 +695,8 @@ int main(int argc, char **argv)
         CHECK(save_row_condition_nodes(repo, row_search) == EXIT_SUCCESS);
     if (pins)
         CHECK(name_pin_values(repo) == EXIT_SUCCESS);
+    if (outer)
+        CHECK(read_outer_locals(repo) == EXIT_SUCCESS);
     if (cross) {
         const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "Source");
         const nmo_object_t *target = nmo_object_repository_find_by_id(repo, parameter);
