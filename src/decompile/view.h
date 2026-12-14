@@ -57,6 +57,8 @@ typedef struct nmf_view_node {
     uint32_t body, again;      /* LOOP */
     uint32_t on; /* The input an ASSIGN, IF, SWITCH or WAIT form stands for; entered on
                   * another, the node reads as a call. */
+    uint32_t quiet; /* SWITCH: 1 + an output that entering on `on` never runs, such
+                     * as a Sequencer's Exit Reset; 0 for none. */
     /* A graph's Locals that nothing writes and several inputs read: each
      * written once with its value, then read by its name. */
     const nmf_view_slot_t *constants;

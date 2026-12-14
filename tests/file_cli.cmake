@@ -727,3 +727,93 @@ string(FIND "${cli_output}" "${expected_talk}" at)
 if(at EQUAL -1)
     message(FATAL_ERROR "The talk view does not read as statements:\n${cli_output}")
 endif()
+
+# Arms meet where every way on from each reaches the same node, through
+# statements of their own, and that node follows them once; when it was
+# written before, one goto follows them. A switch whose None runs nothing
+# keeps what its case reaches inside the case.
+file(WRITE "${SCRATCH}/meet.nmf" [=[
+import Logics as L;
+script Nested on none {
+    in Start; out Done;
+    local flag: bool = true;
+    node outer: L."Binary Switch";
+    node inner: L."Binary Switch";
+    node a: L.Identity;
+    node b: L.Identity;
+    node c: L.Identity;
+    node meet: L.Identity;
+    link Start -> outer.in[0];
+    link flag -> outer.pin[0];
+    link flag -> inner.pin[0];
+    link outer.out[0] -> inner.in[0];
+    link outer.out[1] -> c.in[0];
+    link inner.out[0] -> a.in[0];
+    link inner.out[1] -> b.in[0];
+    link a.out[0] -> meet.in[0];
+    link b.out[0] -> meet.in[0];
+    link c.out[0] -> meet.in[0];
+    link meet.out[0] -> Done;
+}
+script Quiet on none {
+    in Start; out Done;
+    node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
+    node one: L.Identity;
+    node meet: L.Identity;
+    link Start -> choose.in[0];
+    link choose.out[1] -> one.in[0];
+    link one.out[0] -> meet.in[0];
+    link meet.out[0] -> Done;
+}
+script Again on none {
+    in Start; in Retry; out Done;
+    local flag: bool = true;
+    node check: L."Binary Switch";
+    node a: L.Identity;
+    node b: L.Identity;
+    node meet: L.Identity;
+    link Start -> meet.in[0];
+    link Retry -> check.in[0];
+    link flag -> check.pin[0];
+    link check.out[0] -> a.in[0];
+    link check.out[1] -> b.in[0];
+    link a.out[0] -> meet.in[0];
+    link b.out[0] -> meet.in[0];
+    link meet.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/meet.nmf" -o "${SCRATCH}/meet.nms")
+run_cli(decompile "${SCRATCH}/meet.nms" --view)
+foreach(expected [=[
+script Nested (in Start; out Done)
+  const flag = true
+  on Start:
+    if flag:
+      if flag:
+        a.pOut 0 = 0.0
+      else:
+        b.pOut 0 = 0.0
+    else:
+      c.pOut 0 = 0.0
+    meet.pOut 0 = 0.0  // meet
+    emit Done
+]=] [=[
+  on Start:
+    switch 3.0:
+      case 2.0:
+        one.pOut 0 = 0.0
+        meet.pOut 0 = 0.0
+        emit Done
+]=] [=[
+  on Retry:
+    if true:
+      a.pOut 0 = 0.0
+    else:
+      b.pOut 0 = 0.0
+    goto meet
+]=])
+    string(FIND "${cli_output}" "${expected}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "The meet view lacks\n${expected}\n${cli_output}")
+    endif()
+endforeach()

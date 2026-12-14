@@ -1036,6 +1036,7 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
                 labels[o] = strncmp(v->outputs[o], "Out ", 4) ? NULL : keep(m, v->outputs[o] + 4);
             nmf_buffer_t b = {0};
             nmf_printf(&b, "next step of %s", named(v->name));
+            v->quiet = reset == UINT32_MAX ? 0 : reset + 1;
             v->expression = keep_buffer(m, &b);
             v->labels = labels;
             break;
