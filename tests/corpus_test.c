@@ -477,6 +477,12 @@ static int run_list(const char *list_path, bool update)
         } else if (expected_size != actual.size || memcmp(expected, actual.data, actual.size)) {
             fprintf(stderr, "%s: differs from golden\n--- expected\n%s--- actual\n%.*s", line,
                     expected, (int)actual.size, actual.data);
+            /* A digest says only that it differs; the first file that does
+             * shows in full what it is, so a log from another platform does. */
+            nmf_buffer_t full = {0};
+            if (!failed && observe(line, &full, true))
+                fprintf(stderr, "--- actual in full\n%.*s--- end\n", (int)full.size, full.data);
+            free(full.data);
             failed++;
         }
         free(expected);
