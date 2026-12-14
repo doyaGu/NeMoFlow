@@ -61,6 +61,8 @@ typedef struct topology {
     const nmo_type_registry_t *types;
     nmf_type_names_t type_names;
     nmf_arena_t *arena;
+    /* The scope of the flat body, where operations and their links stay. */
+    const scope_t *raw_scope;
     nmf_set_t records, behaviors;
     /* The file's message and attribute names, read for the first Local that
      * holds one. */
@@ -585,8 +587,11 @@ static void mark_linked_local(const topology_t *topology, const scope_t *scope, 
         entry->linked_local = true;
 }
 
-/* Existing operation assertions use flat raw symbols. Keep those endpoints
- * where the operation's links can still address them. */
+/* Operation assertions stay in the flat body. A Local they read or write is
+ * declared there when that body's graph owns it, and their links read it by
+ * name. One a nested graph owns is declared there only when that graph's
+ * links read it too, and the flat body reaches it by file ID; any other keeps
+ * its raw record, which they address as o_<file ID>. */
 static void protect_operation_endpoints(const topology_t *topology)
 {
     if (!topology->instances)
@@ -839,7 +844,8 @@ static nmo_status_t graph_locals(topology_t *topology, scope_t *scope)
             continue;
         record_entry_t *entry = record_of(topology, object->file_id);
         const nmo_parameterlocal_state_t *local = object->state;
-        if (!entry || !entry->linked_local || entry->moved || entry->operation_endpoint ||
+        const bool by_operation = entry && entry->operation_endpoint && scope == topology->raw_scope;
+        if (!entry || !(entry->linked_local || by_operation) || entry->moved ||
             local->is_myself || local->is_setting > 1 ||
             (local->owner.state != NMO_REF_NONE && nmo_ref_runtime_id(&local->owner) != graph->id) ||
             (object->name && !strncmp(object->name, "$flow.", sizeof("$flow.") - 1)))
@@ -942,6 +948,54 @@ static nmo_status_t graph_data(topology_t *topology, scope_t *scope)
     return NMO_OK;
 }
 
+/* A flat-body link's end that names the raw record of a Local or port now
+ * declared elsewhere: by its name where this body reaches it, by file ID
+ * otherwise; e itself for a record that stays. */
+static nmf_ast_expr_t *declared_end(const topology_t *topology, const scope_t *scope, nmf_ast_expr_t *e)
+{
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
+        return e;
+    const nmf_text_t name = e->as.path.name.text;
+    if (!raw_symbol(name) || name.size < 3 || name.size > 12)
+        return e;
+    uint64_t file_id = 0;
+    for (size_t i = 2; i < name.size; ++i) {
+        if (name.data[i] < '0' || name.data[i] > '9' || (i == 2 && name.data[i] == '0'))
+            return e;
+        file_id = file_id * 10 + (uint64_t)(name.data[i] - '0');
+    }
+    if (file_id > UINT32_MAX)
+        return e;
+    const record_entry_t *entry = record_of(topology, (uint32_t)file_id);
+    if (!entry || !entry->moved || !entry->port_scope)
+        return e;
+    if (!reaches(topology, scope, entry->port_scope, entry->port_name.text))
+        return nmf_ast_new_file_selector(topology->arena, (uint32_t)file_id);
+    return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
+}
+
+static nmo_status_t keep_flat_record(topology_t *topology, scope_t *scope, const nmf_ast_record_t *record)
+{
+    nmf_ast_record_t kept = *record;
+    const nmf_ast_item_t *item = record->item;
+    if (item && item->kind == NMF_ITEM_CONNECT) {
+        nmf_ast_expr_t *from = declared_end(topology, scope, item->as.connect.from);
+        nmf_ast_expr_t *to = declared_end(topology, scope, item->as.connect.to);
+        if (!from || !to)
+            return NMO_ERR_NOMEM;
+        if (from != item->as.connect.from || to != item->as.connect.to) {
+            nmf_ast_item_t *named = nmf_arena_alloc(topology->arena, sizeof(*named));
+            if (!named)
+                return NMO_ERR_NOMEM;
+            *named = *item;
+            named->as.connect.from = from;
+            named->as.connect.to = to;
+            kept.item = named;
+        }
+    }
+    return append(topology, scope, kept);
+}
+
 /* Leave an original spelling available even when its declaration is visited
  * after a duplicate with the same would-be alias. */
 static nmo_status_t reserve_saved_names(const topology_t *topology, scope_t *scope)
@@ -1037,6 +1091,7 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
     }
     if (!structured || !raw_scope)
         return NMO_OK;
+    topology->raw_scope = raw_scope;
     if (topology->native)
         for (size_t i = 0; i < node_count; ++i)
             if (entries[i].scope)
@@ -1051,7 +1106,7 @@ static nmo_status_t arrange(topology_t *topology, nmf_ast_root_t *const roots[],
         const nmf_ast_record_t *record = &raw->as.script.records[i];
         const record_entry_t *entry = record_of(topology, raw_id(record));
         if (!entry || !entry->moved)
-            NMO_RETURN_IF_ERROR(append(topology, raw_scope, *record));
+            NMO_RETURN_IF_ERROR(keep_flat_record(topology, raw_scope, record));
     }
     for (size_t i = 0; i < node_count; ++i) {
         scope_t *scope = &scopes[i];

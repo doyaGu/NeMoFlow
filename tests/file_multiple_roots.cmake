@@ -227,26 +227,39 @@ script Ready on none {
 run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
 
 # The fixture makes Pause and Total read the script's Wait and Outer, and
-# renames Outer to Total, a name the node itself has.
+# renames Outer to Total, a name the node itself has. Parameter operations
+# read Wait and the nested Delay and write Label and the nested Shown.
 file(WRITE "${SCRATCH}/outer-input.nmf" [=[
 import Logics as L;
+import operations as O;
 script Ready on none {
     in Start;
     out Done;
     local Wait: time = 250ms;
     local Outer: float = 3.5;
+    local Label: str = "";
+    operation describe: O.Convert(time) -> str;
+    link Wait -> describe.pin[0];
+    link describe.pout[0] -> Label;
     graph Inner {
         in Go;
         out Went;
         local Pending: time = 0ms;
         local Seed: float = 0.0;
+        local Delay: time = 5ms;
+        local Shown: str = "";
         node Pause: L.Delayer;
         node Total: L.Identity;
+        node Hold: L.Delayer;
+        operation show: O.Convert(time) -> str;
         link Go -> Pause.in[0];
         link Pause.out[0] -> Total.in[0];
         link Total.out[0] -> Went;
         link Pending -> Pause.pin[0];
         link Seed -> Total.pin[0];
+        link Delay -> Hold.pin[0];
+        link Delay -> show.pin[0];
+        link show.pout[0] -> Shown;
     }
     link Start -> Inner.in[0];
     link Inner.out[0] -> Done;
@@ -737,6 +750,8 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
     if(mode STREQUAL identity-alias)
         set(seed "${SCRATCH}/identity-input.nms")
         set(imports --import Logics)
+    elseif(mode STREQUAL outer)
+        set(imports --import Logics --import operations)
     endif()
     execute_process(COMMAND "${FIXTURE}" "${DATA_DIR}" "${seed}" "${mode}" "${base}"
         RESULT_VARIABLE result ERROR_VARIABLE error)
@@ -898,6 +913,17 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Total: float = 3.5" 1)
         expect_count("\n        link Wait -> Pause.pin\\[0\\]" 1)
+        # Operations stay in the script body and read and write its Locals by
+        # name, the nested Delay a graph link reads by file ID, and the nested
+        # Shown that only an operation writes by its raw record.
+        expect_count("\n    @\\[file_id: [0-9]+\\] local Label: str = \"\"" 1)
+        expect_count("\n    link Wait -> o_[0-9]+.pin\\[0\\]" 1)
+        expect_count("\n    link o_[0-9]+.pout\\[0\\] -> Label" 1)
+        expect_count("\n        @\\[file_id: [0-9]+\\] local Delay: time = 5ms" 1)
+        expect_count("\n        link Delay -> Hold.pin\\[0\\]" 1)
+        expect_count("\n    link file_id\\([0-9]+\\) -> o_[0-9]+.pin\\[0\\]" 1)
+        expect_count("\n    link o_[0-9]+.pout\\[0\\] -> o_[0-9]+" 1)
+        expect_count("local Shown" 0)
         # The node Total hides the script's Total, so that read stays a ref.
         expect_count("link Total[_0-9]* -> Total.pin\\[0\\]" 0)
         expect_count("\n        link file_id\\([0-9]+\\) -> Total.pin\\[0\\]" 1)
