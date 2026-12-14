@@ -105,21 +105,28 @@ static nmf_status_t reassemble_map(const char *source, size_t size, const char *
         return NMF_HOST_FAILED;
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){.text = source, .size = size});
-    size_t token = 0, copied = 0;
+    nmf_token_place_t place = {0};
+    size_t copied = 0;
     for (; range < end; ++range) {
         if ((size_t)(end - range) < sizeof(marker) - 1 || memcmp(range, marker, sizeof(marker) - 1))
             return NMF_HOST_FAILED;
         range += sizeof(marker) - 1;
-        size_t at, before, length;
-        if (!range_number(&range, end, ' ', &at) || at < token ||
+        nmf_token_place_t at;
+        size_t before, length;
+        if (!range_number(&range, end, ' ', &at.boundaries) || !range_number(&range, end, ' ', &at.offset) ||
+            at.boundaries < place.boundaries ||
+            (at.boundaries == place.boundaries && at.offset < place.offset) ||
             !range_number(&range, end, ' ', &before) || !range_number(&range, end, '\n', &length) ||
             !length || length >= (size_t)(end - range) || range[length] != '\n')
             return NMF_HOST_FAILED;
-        while (token < at && !lex.error && lex.kind != NMF_TOKEN_END) {
+        while ((place.boundaries < at.boundaries ||
+                (place.boundaries == at.boundaries && place.offset < at.offset)) &&
+               !lex.error && lex.kind != NMF_TOKEN_END) {
+            nmf_token_place_step(&place, lex.kind);
             nmf_lexer_next(&lex);
-            ++token;
         }
-        if (lex.error || token != at || lex.span.begin < copied)
+        if (lex.error || place.boundaries != at.boundaries || place.offset != at.offset ||
+            lex.span.begin < copied)
             return NMF_HOST_FAILED;
         /* Restore the original indent when it exists. With reformatted
          * input, stop at the first non-indent character in this line. */
@@ -184,10 +191,14 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
     }
     if (status == NMF_OK) {
         const char *start = newline + 1, *end = source->data + source->size;
-        static const char map[] = NMF_RAW_MAP_HEADER;
+        static const char map[] = NMF_RAW_MAP_HEADER, prefix[] = NMF_RAW_MAP_PREFIX;
         if (raw.size >= sizeof(map) - 1 && !memcmp(raw.data, map, sizeof(map) - 1))
             status = reassemble_map(start, (size_t)(end - start), raw.data + sizeof(map) - 1,
                                     raw.data + raw.size, &joined);
+        else if (raw.size >= sizeof(prefix) - 1 && !memcmp(raw.data, prefix, sizeof(prefix) - 1))
+            status = nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
+                                    "E_FLOW_RAW_SIDECAR: %s comes from an older decompile; decompile again",
+                                    companion);
         else
             status = NMF_HOST_FAILED;
         if (status == NMF_HOST_FAILED)

@@ -1467,20 +1467,22 @@ static nmf_status_t write_detached_map(const detached_t *detached, const char *s
 {
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){.text = source, .size = size});
-    size_t token = 0, previous_end = 0;
+    nmf_token_place_t place = {0};
+    size_t previous_end = 0;
     nmf_append(raw, NMF_RAW_MAP_HEADER, sizeof(NMF_RAW_MAP_HEADER) - 1);
     for (const detached_range_t *range = detached->first; range; range = range->next) {
         while (!lex.error && lex.kind != NMF_TOKEN_END && lex.span.begin < range->source_offset) {
             previous_end = lex.span.end;
+            nmf_token_place_step(&place, lex.kind);
             nmf_lexer_next(&lex);
-            ++token;
         }
         if (lex.error || range->source_offset < previous_end || lex.span.begin < range->source_offset)
             return NMF_INVALID_SOURCE;
         const size_t length = (range->next ? range->next->payload_offset : detached->payload.size) -
                               range->payload_offset;
         /* The distance before the token preserves the original indentation. */
-        nmf_printf(raw, NMF_RAW_MAP_RANGE "%zu %zu %zu\n", token, lex.span.begin - range->source_offset, length);
+        nmf_printf(raw, NMF_RAW_MAP_RANGE "%zu %zu %zu %zu\n", place.boundaries, place.offset,
+                   lex.span.begin - range->source_offset, length);
         nmf_append(raw, detached->payload.data + range->payload_offset, length);
         nmf_append(raw, "\n", 1);
     }

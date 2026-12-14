@@ -523,6 +523,20 @@ if(NOT values_again MATCHES "local Look: \"Render Options\" = \"Background Sprit
    NOT values_again MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);")
     message(FATAL_ERROR "The edited flags, enum and key values did not reach the file")
 endif()
+# With the default companion, an edit may write a value in another form:
+# the records after it stay where they were.
+run_cli(decompile "${SCRATCH}/values.nms" -o "${SCRATCH}/values-split.nmf")
+file(READ "${SCRATCH}/values-split.nmf" values_split)
+string(REPLACE "\"Less than\";" "2;" values_split "${values_split}")
+string(REPLACE "key(\"Space\")" "30" values_split "${values_split}")
+file(WRITE "${SCRATCH}/values-split.nmf" "${values_split}")
+run_cli(compile "${SCRATCH}/values-split.nmf" "${SCRATCH}/values.nms" -o "${SCRATCH}/values-split.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/values-split.nms" -o "${SCRATCH}/values-split-back.nmf")
+file(READ "${SCRATCH}/values-split-back.nmf" values_split_back)
+if(NOT values_split_back MATCHES "local Op: \"Comparison Operator\" = \"Not Equal\";" OR
+   NOT values_split_back MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);")
+    message(FATAL_ERROR "Edits that change a value's form did not reach the file through the companion")
+endif()
 # Other digits for the same floats are no change.
 string(REPLACE "vec3(1.0, 2.5, -3.0)" "vec3(1, 2.50000001, -3)" values_same "${values_back}")
 file(WRITE "${SCRATCH}/values-same.nmf" "${values_same}")

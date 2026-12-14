@@ -985,7 +985,7 @@ static void test_raw_source_companions(void)
     mem_fs_init(&mem);
     nmf_fs_t fs = make_fs(&mem);
 
-    const char *raw_text = "// nmf raw map v2\n// nmf raw range: 3 0 23\n  raw behavior o_1 {};\n\n";
+    const char *raw_text = "// nmf raw map v3\n// nmf raw range: 1 0 0 23\n  raw behavior o_1 {};\n\n";
     char raw_sha[65];
     nmf_sha256(raw_text, strlen(raw_text), raw_sha);
     nmf_buffer_t companion_path = {0};

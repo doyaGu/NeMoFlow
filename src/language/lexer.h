@@ -39,6 +39,15 @@ void nmf_lexer_start_trivia(nmf_lexer_t *, nmf_source_t source);
 void nmf_lexer_next(nmf_lexer_t *);
 bool nmf_lexer_is(const nmf_lexer_t *, const char *word);
 
+/* A place in a token stream that edits to values inside a statement do not
+ * move: the statement boundaries (';', '{' and '}') before the token, and the
+ * tokens after the last of them. */
+typedef struct nmf_token_place {
+    size_t boundaries, offset;
+} nmf_token_place_t;
+/* Account for the current token, before moving to the next. */
+void nmf_token_place_step(nmf_token_place_t *, int kind);
+
 /* One operator table drives both the parser and the canonical printer. */
 enum { NMF_PREC_CONDITIONAL = 0, NMF_PREC_UNARY = 7, NMF_PREC_PRIMARY };
 int nmf_binary_token(int token, const char **spelling);

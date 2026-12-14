@@ -161,6 +161,16 @@ void nmf_lexer_next(nmf_lexer_t *l)
     l->span = (nmf_span_t){begin, p};
 }
 
+void nmf_token_place_step(nmf_token_place_t *place, int kind)
+{
+    if (kind == ';' || kind == '{' || kind == '}') {
+        ++place->boundaries;
+        place->offset = 0;
+    } else {
+        ++place->offset;
+    }
+}
+
 bool nmf_lexer_is(const nmf_lexer_t *l, const char *word)
 {
     size_t n = l->span.end - l->span.begin;
