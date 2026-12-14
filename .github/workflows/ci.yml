@@ -26,4 +26,5 @@ jobs:
           cmake -S examples/check-source -B "$RUNNER_TEMP/nemoflow-example" \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/nemoflow-install"
           cmake --build "$RUNNER_TEMP/nemoflow-example" --parallel
-          "$RUNNER_TEMP/nemoflow-example/check-source" examples/merge.nmf
+          "$RUNNER_TEMP/nemoflow-example/check-source" examples/merge.nmf \
+            "$RUNNER_TEMP/nemoflow-install/share/nemoflow/library"
