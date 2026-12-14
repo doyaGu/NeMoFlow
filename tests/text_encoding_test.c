@@ -44,8 +44,26 @@ static bool decodes(void)
     CHECK(reads("windows-1251", "\xcf\xf0\xe8", "\xd0\x9f\xd1\x80\xd0\xb8"));
     /* A lead byte with nothing after it does not stop the text. */
     CHECK(reads("GBK", "a\xd6", "a\xef\xbf\xbd"));
-    nmf_text_decoder_t *decoder = NULL;
-    CHECK(!nmf_text_decoder_open("no-such-encoding", &decoder) && !decoder);
+    /* Windows-1252 keeps characters already in UTF-8, even beside its own
+     * bytes in one string; a byte that only starts one is its own. */
+    CHECK(reads(NULL, "\xe4\xb8\xad \xdc \xc3\x9c", "\xe4\xb8\xad \xc3\x9c \xc3\x9c"));
+    CHECK(reads(NULL, "\xc3 \xe4\xb8 \xed\xa0\x80", "\xc3\x83 \xc3\xa4\xc2\xb8 \xc3\xad\xc2\xa0\xe2\x82\xac"));
+    CHECK(reads("windows-1252", "\xdc\xc3\x9c", "\xc3\x9c\xc3\x9c"));
+    CHECK(reads("CP1252", "\x80", "\xe2\x82\xac"));
+    /* The same names on every system, without regard to case, dashes or
+     * underscores; a name means Microsoft's code page where systems differ. */
+    CHECK(reads("gb2312", "\xd6\xd0", "\xe4\xb8\xad"));
+    CHECK(reads("CP936", "\xd6\xd0", "\xe4\xb8\xad"));
+    CHECK(reads("shift-jis", "\x87\x40", "\xe2\x91\xa0")); /* NEC's circled 1, in CP932 only. */
+    CHECK(reads("SJIS", "\x93\xfa", "\xe6\x97\xa5"));
+    CHECK(reads("Windows_1251", "\xcf", "\xd0\x9f"));
+    CHECK(reads("latin1", "\xe9", "\xc3\xa9"));
+    CHECK(reads("utf8", "\xe4\xb8\xad", "\xe4\xb8\xad"));
+    const char *const unknown[] = {"no-such-encoding", "", "cp", "cp1x", "windows-70000", "ISO-2022-JP"};
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(*unknown); ++i) {
+        nmf_text_decoder_t *decoder = NULL;
+        CHECK(!nmf_text_decoder_open(unknown[i], &decoder) && !decoder);
+    }
     return true;
 }
 

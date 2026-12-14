@@ -19,9 +19,32 @@ static const unsigned short cp1252_high[32] = {
     0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0, 0x017d, 0,
     0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0, 0x017e, 0x0178};
 
+/* The length of the UTF-8 character of two to four bytes `c` starts, in
+ * its shortest form and not a surrogate; 0 when it starts none. */
+static size_t utf8_sequence(const unsigned char *c)
+{
+    size_t length = *c >= 0xc2 && *c <= 0xdf ? 2 : *c >= 0xe0 && *c <= 0xef ? 3 : *c >= 0xf0 && *c <= 0xf4 ? 4 : 0;
+    for (size_t i = 1; i < length; ++i)
+        if ((c[i] & 0xc0) != 0x80)
+            return 0;
+    if ((length == 3 && ((*c == 0xe0 && c[1] < 0xa0) || (*c == 0xed && c[1] >= 0xa0))) ||
+        (length == 4 && ((*c == 0xf0 && c[1] < 0x90) || (*c == 0xf4 && c[1] >= 0x90))))
+        return 0;
+    return length;
+}
+
+/* Windows-1252, except that a character already in UTF-8 stays as it is:
+ * a file may keep both, even in one string. Windows-1252 text that reads
+ * as UTF-8 needs a letter such as Ã before a symbol of 0x80 to 0xbf. */
 static void decode_cp1252(const char *text, nmf_buffer_t *out)
 {
     for (const unsigned char *c = (const unsigned char *)text; *c; ++c) {
+        const size_t sequence = utf8_sequence(c);
+        if (sequence) {
+            nmf_append(out, c, sequence);
+            c += sequence - 1;
+            continue;
+        }
         unsigned code = *c >= 0x80 && *c < 0xa0 ? cp1252_high[*c - 0x80] : *c;
         unsigned char bytes[3];
         size_t n = 0;
@@ -43,38 +66,78 @@ static void decode_cp1252(const char *text, nmf_buffer_t *out)
     }
 }
 
+/* The encodings a name may give, the same on every system: what iconv calls
+ * each, and its Windows code page. Names are compared without case, dashes,
+ * underscores or spaces. windows-NNN and cpNNN name code page NNN, as CPNNN
+ * to iconv. Where systems differ, the name means Microsoft's code page, as
+ * a Virtools file written on Windows has it. */
+static const struct encoding {
+    const char *name;
+    const char *iconv;
+    unsigned page;
+} encodings[] = {
+    {"utf8", "UTF-8", 65001},       {"gbk", "CP936", 936},         {"gb2312", "CP936", 936},
+    {"gb18030", "GB18030", 54936},  {"big5", "CP950", 950},        {"shiftjis", "CP932", 932},
+    {"sjis", "CP932", 932},         {"windows31j", "CP932", 932},  {"euckr", "CP949", 949},
+    {"eucjp", "EUC-JP", 20932},     {"koi8r", "KOI8-R", 20866},    {"koi8u", "KOI8-U", 21866},
+    {"iso88591", "ISO-8859-1", 28591}, {"latin1", "ISO-8859-1", 28591}, {"iso88592", "ISO-8859-2", 28592},
+    {"latin2", "ISO-8859-2", 28592}, {"iso88595", "ISO-8859-5", 28595}, {"iso88597", "ISO-8859-7", 28597},
+    {"iso88599", "ISO-8859-9", 28599}, {"iso885915", "ISO-8859-15", 28605},
+};
+
+/* What `name` gives: its code page, and in `iconv_name`, NUL-terminated,
+ * iconv's name for it; false for a name not in the table nor windows-NNN or
+ * cpNNN. *page is 1252 for the built-in Windows-1252. Names are compared
+ * without case, dashes, underscores or spaces. */
+static bool find_encoding(const char *name, unsigned *page, nmf_buffer_t *iconv_name)
+{
+    nmf_buffer_t folded = {0};
+    for (const char *c = name; *c; ++c)
+        if (*c != '-' && *c != '_' && *c != ' ') {
+            const char lower = *c >= 'A' && *c <= 'Z' ? (char)(*c - 'A' + 'a') : *c;
+            nmf_append(&folded, &lower, 1);
+        }
+    nmf_append(&folded, "", 1);
+    bool found = false;
+    if (!folded.failed && folded.size > 1) {
+        for (size_t i = 0; !found && i < sizeof(encodings) / sizeof(*encodings); ++i)
+            if (!strcmp(folded.data, encodings[i].name)) {
+                *page = encodings[i].page;
+                nmf_printf(iconv_name, "%s", encodings[i].iconv);
+                found = true;
+            }
+        const char *digits = !strncmp(folded.data, "windows", 7) ? folded.data + 7
+                             : !strncmp(folded.data, "cp", 2)   ? folded.data + 2
+                                                                : NULL;
+        unsigned long number = 0;
+        bool numeric = !found && digits && *digits && strlen(digits) <= 5;
+        for (const char *d = digits; numeric && *d; ++d) {
+            numeric = *d >= '0' && *d <= '9';
+            number = number * 10 + (unsigned long)(*d - '0');
+        }
+        if (numeric && number && number <= 65535) {
+            *page = (unsigned)number;
+            nmf_printf(iconv_name, "CP%lu", number);
+            found = true;
+        }
+    }
+    nmf_append(iconv_name, "", 1);
+    found &= !folded.failed && !iconv_name->failed;
+    free(folded.data);
+    return found;
+}
+
 /* Each system's converter: converter_open is false when it has none for the
  * encoding; converter_decode appends `text` as UTF-8. */
 #ifdef _WIN32
 
 typedef UINT converter_t;
 
-static bool converter_open(const char *name, converter_t *page)
+static bool converter_open(unsigned number, const char *iconv_name, converter_t *page)
 {
-    static const struct {
-        const char *name;
-        UINT page;
-    } names[] = {
-        {"utf-8", 65001}, {"utf8", 65001},
-        {"gbk", 936}, {"gb2312", 936}, {"gb18030", 54936},
-        {"big5", 950}, {"shift_jis", 932}, {"shift-jis", 932}, {"sjis", 932},
-        {"euc-kr", 949}, {"euc-jp", 20932}, {"koi8-r", 20866}, {"koi8-u", 21866},
-        {"iso-8859-1", 28591}, {"latin1", 28591}, {"iso-8859-2", 28592}, {"iso-8859-5", 28595},
-        {"iso-8859-7", 28597}, {"iso-8859-9", 28599}, {"iso-8859-15", 28605},
-    };
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-        if (!_stricmp(name, names[i].name)) {
-            *page = names[i].page;
-            return true;
-        }
-    /* windows-NNN or cpNNN, for a code page this system has. */
-    const char *digits = !_strnicmp(name, "windows-", 8) ? name + 8 : !_strnicmp(name, "cp", 2) ? name + 2 : NULL;
-    if (!digits || !*digits)
-        return false;
-    char *end = NULL;
-    unsigned long number = strtoul(digits, &end, 10);
+    (void)iconv_name;
     CPINFO info;
-    if (*end || number == 0 || number > 65535 || !GetCPInfo((UINT)number, &info))
+    if (number != 65001 && !GetCPInfo((UINT)number, &info))
         return false;
     *page = (UINT)number;
     return true;
@@ -145,9 +208,10 @@ static void converter_close(converter_t page)
 
 typedef iconv_t converter_t;
 
-static bool converter_open(const char *name, converter_t *converter)
+static bool converter_open(unsigned number, const char *iconv_name, converter_t *converter)
 {
-    *converter = iconv_open("UTF-8", name);
+    (void)number;
+    *converter = iconv_open("UTF-8", iconv_name);
     return *converter != (iconv_t)-1;
 }
 
@@ -194,8 +258,14 @@ bool nmf_text_decoder_open(const char *encoding, nmf_text_decoder_t **out)
     nmf_text_decoder_t *d = calloc(1, sizeof(*d));
     if (!d)
         return false;
-    d->builtin = !encoding;
-    if (encoding && !converter_open(encoding, &d->converter)) {
+    unsigned page = 1252;
+    nmf_buffer_t iconv_name = {0};
+    bool ok = !encoding || find_encoding(encoding, &page, &iconv_name);
+    /* Windows-1252, by name or by default, is built in, the same everywhere. */
+    d->builtin = page == 1252;
+    ok = ok && (d->builtin || converter_open(page, iconv_name.data, &d->converter));
+    free(iconv_name.data);
+    if (!ok) {
         free(d);
         return false;
     }

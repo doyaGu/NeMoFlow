@@ -6,9 +6,14 @@
 #include <stdbool.h>
 
 /* Reads text a Virtools file keeps in a legacy encoding as UTF-8. With no
- * encoding named, Windows-1252, built in. A named one goes through the
+ * encoding named, or Windows-1252 named, Windows-1252, built in, where a
+ * character already in UTF-8 stays as it is. Another goes through the
  * system's converter: iconv on POSIX systems, the code pages of Windows
- * there (a common name such as GBK, Shift_JIS or windows-1251, or cpNNN). */
+ * there. The names are the same on every system: UTF-8, GBK (or GB2312),
+ * GB18030, Big5, Shift_JIS (or SJIS, Windows-31J), EUC-KR, EUC-JP, KOI8-R,
+ * KOI8-U, ISO-8859-1 (or Latin1), -2 (Latin2), -5, -7, -9, -15, and
+ * windows-NNN or cpNNN for code page NNN, without regard to case, dashes or
+ * underscores. Where systems differ, a name means Microsoft's code page. */
 typedef struct nmf_text_decoder nmf_text_decoder_t;
 
 /* False when the system has no converter for `encoding`, or out of memory. */
