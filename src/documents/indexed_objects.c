@@ -2,7 +2,7 @@
  * declarations and lowers the declarations to the file writer's input.
  * References always go through the document symbol table. */
 #include "objects.h"
-#include "literal.h"
+#include "../language/literal.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>

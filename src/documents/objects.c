@@ -619,6 +619,8 @@ static bool relationships(nmf_static_t *s, const nmf_ast_t *a)
     return end == n;
 }
 
+const nmf_document_hooks_t nmf_document_hooks = {.indexed = nmf_has_indexed_document, .check = nmf_doc_check};
+
 void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
 {
     const nmf_ast_t *source = sources->units[0].tree;

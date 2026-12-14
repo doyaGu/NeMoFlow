@@ -1,5 +1,5 @@
 #include "scene_overlay.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "object/builtin/nmo_camera_schemas.h"
 #include "object/builtin/nmo_light_schemas.h"
 #include "object/builtin/nmo_material_schemas.h"

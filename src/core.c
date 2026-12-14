@@ -1,5 +1,6 @@
 #include "behavior/model.h"
 #include "language/block.h"
+#include "documents/objects.h"
 #include "language/frontend.h"
 
 #include <stdlib.h>
@@ -144,7 +145,8 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &program->sources, diagnostic);
     if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
-        program->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &program->sources, &program->blocks, &diagnostics);
+        program->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &nmf_document_hooks, &program->sources, &program->blocks,
+                                      &diagnostics);
         if (!program->tree)
             status = nmf_diagnostics_report(&diagnostics, &program->sources.units[0].tree->source,
                                             diagnostic);

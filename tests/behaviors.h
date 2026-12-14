@@ -4,6 +4,7 @@
 
 #include "../src/behavior/model.h"
 #include "../src/language/frontend.h"
+#include "../src/documents/objects.h"
 #include "libraries.h"
 
 #include <stdio.h>
@@ -75,7 +76,7 @@ static bool behaviors_open_source(behavior_set_t *set, const char *text, size_t 
                          : nmf_core_parse_entry(&set->sources, source, test_libraries(), &diagnostic)) == NMF_OK;
     const nmf_source_t *entry = ok ? &set->sources.units[0].tree->source : NULL;
     if (ok)
-        ok = (set->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &set->sources, NULL, &diagnostics)) != NULL;
+        ok = (set->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &nmf_document_hooks, &set->sources, NULL, &diagnostics)) != NULL;
     for (size_t i = 0; ok && i < set->tree->root_count; i++) {
         const nmf_ast_root_t *root = set->tree->roots[i];
         const nmf_source_t *source = root->origin ? root->origin : entry;

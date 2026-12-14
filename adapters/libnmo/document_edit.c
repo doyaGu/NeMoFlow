@@ -4,7 +4,7 @@
 #include "fs.h"
 #include "scene_overlay.h"
 #include "src/language/selector.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "document/nmo_document_load.h"
 #include "document/nmo_document_save.h"
 #include "document/nmo_document_edit.h"

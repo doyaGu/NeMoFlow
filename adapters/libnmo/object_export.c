@@ -6,7 +6,7 @@
 #include "behavior/nmo_script_model.h"
 #include "document/nmo_document_save.h"
 #include "document/nmo_document_load.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "src/language/literal.h"
 #include "document/nmo_document_file_state.h"
 #include "object/nmo_scene_edit.h"

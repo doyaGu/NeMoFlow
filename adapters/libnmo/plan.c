@@ -3,7 +3,7 @@
 #include "scene_overlay.h"
 #include "src/build/literal.h"
 #include "src/language/selector.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "instances.h"
 #include "src/model/parameter_types.h"
 #include "structure.h"

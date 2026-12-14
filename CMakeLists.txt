@@ -42,9 +42,9 @@ add_library(nmf_core_objects OBJECT
     src/language/compare.c
     src/language/features.c
     src/language/source.c
-    src/language/objects.c
-    src/language/indexed_objects.c
-    src/language/document_scripts.c
+    src/documents/objects.c
+    src/documents/indexed_objects.c
+    src/documents/document_scripts.c
     src/language/readable.c
     src/language/selector.c
     src/language/imports.c

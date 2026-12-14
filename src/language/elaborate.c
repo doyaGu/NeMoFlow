@@ -10,7 +10,6 @@
 #include "block.h"
 #include "frontend.h"
 #include "literal.h"
-#include "objects.h"
 #include "selector.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
@@ -2626,8 +2625,8 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
 }
 
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_check_fn check_behavior,
-                         const nmf_sources_t *sources, nmf_blocks_t *blocks,
-                         nmf_diagnostics_t *diagnostics)
+                         const nmf_document_hooks_t *documents, const nmf_sources_t *sources,
+                         nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
     const nmf_ast_t *entry = sources->units[0].tree;
@@ -2635,7 +2634,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     nmf_ast_t *ast = NULL;
     nmf_ast_root_t **roots = NULL;
     size_t count = 0;
-    const bool indexed = nmf_has_indexed_document(entry);
+    const bool indexed = documents && documents->indexed(entry);
     bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
     e.check_behavior = check_behavior;
     if (prepared) {
@@ -2688,7 +2687,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
         ast->source = entry->source;
         ast->roots = roots;
         ast->root_count = count;
-        nmf_doc_check(&e.st, sources, ast);
+        if (documents)
+            documents->check(&e.st, sources, ast);
         /* Re-enter ordinary expansion for authored portions of an indexed graph. */
         if (indexed && !e.st.failed && !arena.failed && ast->root_count &&
             ast->roots[0]->kind == NMF_ROOT_DOCUMENT)

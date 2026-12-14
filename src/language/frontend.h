@@ -94,9 +94,20 @@ nmf_status_t nmf_core_parse_entry(nmf_sources_t *, nmf_source_t, const nmf_libra
  * (nmf_behavior_check_items). False fails elaboration, with the reason in
  * the diagnostics. */
 typedef bool (*nmf_behavior_check_fn)(nmf_ast_items_t, const nmf_source_t *, nmf_diagnostics_t *);
+/* Object declarations and indexed documents, which the documents layer
+ * above checks and lowers (nmf_document_hooks): `indexed` says whether the
+ * entry is an indexed document, `check` checks and lowers the elaborated
+ * tree's documents in place, failing the given state. NULL leaves them as
+ * they are. */
+struct nmf_static;
+typedef struct nmf_document_hooks {
+    bool (*indexed)(const nmf_ast_t *);
+    void (*check)(struct nmf_static *, const nmf_sources_t *, nmf_ast_t *);
+} nmf_document_hooks_t;
 struct nmf_blocks;
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, nmf_behavior_check_fn check_behavior,
-                         const nmf_sources_t *, struct nmf_blocks *blocks, nmf_diagnostics_t *);
+                         const nmf_document_hooks_t *documents, const nmf_sources_t *, struct nmf_blocks *blocks,
+                         nmf_diagnostics_t *);
 /* Elaborate every pure-behavior defined identity block declared in `sources`
  * (entry or imported, top-level or in-place). The returned AST owns the arena
  * backing `blocks` and `bodies` (parallel arrays: `bodies[i]` is the elaborated

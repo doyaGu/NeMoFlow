@@ -2,8 +2,8 @@
  * prototypes and control flow. Bindings hold the persistent identities and
  * editor/parameter state which have no counterpart in executable syntax. */
 #include "objects.h"
-#include "readable.h"
-#include "literal.h"
+#include "../language/readable.h"
+#include "../language/literal.h"
 #include "../model/parameter_types.h"
 #include "nmf/host.h"
 #include <stdio.h>

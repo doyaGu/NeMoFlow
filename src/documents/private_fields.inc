@@ -1,6 +1,6 @@
 /* A contract covers every section in saved order. Each boundary names
  * the first field in that section. Only declared references relocate. */
-#include "literal.h"
+#include "../language/literal.h"
 #include <stdio.h>
 static unsigned private_format(const nmf_ast_t *tree)
 {

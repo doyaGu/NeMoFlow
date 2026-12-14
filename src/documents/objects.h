@@ -1,8 +1,11 @@
-#ifndef NMF_LANGUAGE_OBJECTS_H
-#define NMF_LANGUAGE_OBJECTS_H
+#ifndef NMF_DOCUMENTS_OBJECTS_H
+#define NMF_DOCUMENTS_OBJECTS_H
 
-#include "static.h"
-#include "frontend.h"
+/* Documents: object declarations and indexed documents, checked and lowered
+ * to the file writer's input, and the projection back to declarations. It
+ * sits above the language, which reaches it through nmf_document_hooks. */
+#include "../language/static.h"
+#include "../language/frontend.h"
 
 /* IDs in the Virtools class registry. Never parameter or prototype GUIDs. */
 typedef enum {
@@ -39,4 +42,7 @@ bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, char *, size_t
 bool nmf_has_indexed_document(const nmf_ast_t *);
 bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, nmf_buffer_t *, size_t *);
 bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, nmf_ast_root_t *, nmf_ast_root_t ***, size_t *);
+
+/* What elaboration calls of this layer. */
+extern const nmf_document_hooks_t nmf_document_hooks;
 #endif

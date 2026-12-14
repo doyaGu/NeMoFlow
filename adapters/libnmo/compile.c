@@ -1,5 +1,5 @@
 #include "internal.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "fs.h"
 #include "file_stage.h"
 #include "src/files/artifact.h"

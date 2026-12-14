@@ -3,7 +3,7 @@
 #include "internal.h"
 #include "scene_overlay.h"
 #include "src/language/literal.h"
-#include "src/language/objects.h"
+#include "src/documents/objects.h"
 #include "src/verification/snapshot.h"
 #include "document/nmo_document_load.h"
 #include "object/nmo_object_enum_defs.h"

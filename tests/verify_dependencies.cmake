@@ -14,10 +14,11 @@ list(REMOVE_ITEM sources ${adapter_headers})
 # The layers of the libraries, lowest first. An area may include its own
 # headers and those of the areas listed for it, never one above it. Public
 # headers include no source header. Keep in step with CMakeLists.txt.
-set(core_areas model language behavior synthesis core)
+set(core_areas model language documents behavior synthesis core)
 set(regions_areas decompile regions verification)
 set(layer_model "")
 set(layer_language model)
+set(layer_documents model language)
 set(layer_behavior model language)
 set(layer_synthesis model language behavior)
 set(layer_core ${core_areas})
