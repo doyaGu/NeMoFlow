@@ -199,7 +199,7 @@ static void note_read(fold_t *f, const nmf_operand_t *o)
             f->read[o->index + k] = true;
 }
 
-static void round(fold_t *f)
+static void fold_round(fold_t *f)
 {
     nmf_steps_t *steps = f->steps;
     const nmf_behavior_t *b = steps->model;
@@ -311,7 +311,7 @@ nmf_status_t nmf_steps_fold(nmf_steps_t *steps)
         size_t rounds = 4 * (steps->count + steps->cell_count) + 8;
         do {
             f.changed = false;
-            round(&f);
+            fold_round(&f);
         } while (f.changed && --rounds);
         retarget(&f);
         steps->folded = true;
