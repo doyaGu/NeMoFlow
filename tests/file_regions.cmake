@@ -1785,17 +1785,17 @@ edited(wide.nmf "bytes\"01000000\"" "bytes\"0100000000\"")
 run(2 check wide.nmf valued.nms MATCHES "fixed int/bool/float/time/enum/key Local buffer edit")
 edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
 run(2 check priority.nmf valued.nms
-    MATCHES "mismatch at source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
+    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
 edited(name.nmf "script_" "renamed_")
-run(2 check name.nmf valued.nms MATCHES "mismatch at source\\[0\\]\\.name")
+run(2 check name.nmf valued.nms MATCHES "mismatch at .*\\[source\\[0\\]\\.name")
 edited(extra-field.nmf "\"has_flags\": 1," "\"has_flags\": 1, \"extra\": 1,")
-run(2 check extra-field.nmf valued.nms MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data;")
+run(2 check extra-field.nmf valued.nms MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\]")
 edited(other-field.nmf "\"has_flags\": 1," "\"had_flags\": 1,")
 run(2 check other-field.nmf valued.nms
-    MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
 edited(missing-field.nmf "\"has_flags\": 1," "")
 run(2 check missing-field.nmf valued.nms
-    MATCHES "mismatch at source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
 
 # The ledger must be self-contained even when a native operation came through
 # an import alias and the source has disappeared before replay.

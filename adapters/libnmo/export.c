@@ -2648,18 +2648,20 @@ nmo_status_t nmf_complete_plan(nmo_document_t *workspace, const char *sha,
     }
     /* A complete source asserts the base: it must say what the base
      * decompiles to, except for the Local buffers validated above. */
-    nmf_buffer_t path = {0};
-    bool matches = nmf_ast_asserts(expected, input, &path);
+    nmf_buffer_t path = {0}, where = {0};
+    bool matches = nmf_ast_asserts(expected, input, &path, &where);
     nmf_ast_destroy(expected);
     if (!matches)
-        status = path.failed
+        status = path.failed || where.failed
                      ? NMO_ERR_NOMEM
                      : nmf_error(report, NMO_ERR_INVALID_STATE,
-                                  "E_FLOW_PRECONDITION: mismatch at %.*s; fields outside the "
+                                  "E_FLOW_PRECONDITION: mismatch at %.*s [%.*s]; fields outside the "
                                   "declared delta are base assertions (a source from an older "
                                   "decompile must be decompiled again)",
+                                  (int)(where.size < 400 ? where.size : 400), where.data ? where.data : "",
                                   (int)(path.size < 159 ? path.size : 159), path.data);
     free(path.data);
+    free(where.data);
     if (status != NMO_OK)
         return status;
     if (report && plan->kind == NMF_VALUE) {

@@ -990,7 +990,9 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] local Wait" ignored "${actual}")
         string(REPLACE "link Wait -> Pause.pin[0];" "link file_id(${CMAKE_MATCH_1}) -> Pause.pin[0];" older "${actual}")
         file(WRITE "${SCRATCH}/outer.older.nmf" "${older}")
-        run_cli(2 "E_FLOW_PRECONDITION: mismatch at .*a source from an older decompile must be decompiled again"
+        # The message names the script, the graph and the record, and what
+        # the source and the base write there.
+        run_cli(2 "E_FLOW_PRECONDITION: mismatch at script Ready > graph Inner, record [0-9]+: the source has link file_id\\(${CMAKE_MATCH_1}\\) -> Pause.pin\\[0\\] where the base has link Wait -> Pause.pin\\[0\\] \\[source.*a source from an older decompile must be decompiled again"
             check "${SCRATCH}/outer.older.nmf" "${base}")
     elseif(mode STREQUAL selector)
         expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)

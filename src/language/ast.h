@@ -770,8 +770,10 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *, const nmf_ast_expr_t *);
 /* Whether `source` asserts what `base` decompiles to: the same roots in the
  * same order, each saying what the base's does (compare.c). `path` receives
  * a buffer the caller frees; when false it names the first place the source
- * departs, as "source[i]..." (`failed` when memory ran out). */
-bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path);
+ * departs, as "source[i]..." (`failed` when memory ran out). When false and
+ * `where` is not NULL, it receives that place for a reader: the script and
+ * graphs, the record's ordinal there and what the source and the base write. */
+bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path, nmf_buffer_t *where);
 /* The value of a record's field, or NULL. */
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);
 

@@ -2,6 +2,7 @@
  * however they were written. Quoting a name and the sign of a zero do not
  * matter; the order of a record's fields does not either. */
 #include "ast.h"
+#include "literal.h"
 #include "../model/common.h"
 
 #include <stdlib.h>
@@ -179,6 +180,10 @@ bool nmf_ast_type_name_equal(nmf_ast_type_name_t a, nmf_ast_type_name_t b)
 
 typedef struct comparison {
     nmf_buffer_t path;               /* Where the source first departs. */
+    nmf_buffer_t where;              /* The script and graphs holding it. */
+    /* The innermost records being compared there and the source's ordinal. */
+    const nmf_ast_record_t *expected, *actual;
+    size_t ordinal;
 } comparison_t;
 
 static const nmf_ast_value_t *attribute_value(const nmf_ast_root_t *root, const char *name)
@@ -240,16 +245,25 @@ static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size
                          const nmf_ast_record_t *actual, size_t actual_count);
 
 static bool same_declarations(nmf_ast_items_t a, nmf_ast_items_t b);
+static void write_name(nmf_buffer_t *out, nmf_text_t name);
 
 /* Whether the structured assertions in two anchored scripts agree. */
 static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_item_t *b)
 {
     if (a->kind != b->kind)
         return false;
-    if (a->kind == NMF_ITEM_GRAPH)
-        return same_name(a->as.graph.name, b->as.graph.name) &&
-               same_records(c, a->as.graph.records, a->as.graph.record_count,
-                            b->as.graph.records, b->as.graph.record_count);
+    if (a->kind == NMF_ITEM_GRAPH) {
+        if (!same_name(a->as.graph.name, b->as.graph.name))
+            return false;
+        const size_t mark = c->where.size;
+        nmf_printf(&c->where, " > graph ");
+        write_name(&c->where, b->as.graph.name.text);
+        const bool same = same_records(c, a->as.graph.records, a->as.graph.record_count,
+                                       b->as.graph.records, b->as.graph.record_count);
+        if (same)
+            c->where.size = mark;
+        return same;
+    }
     if (a->kind == NMF_ITEM_CONNECT)
         return a->as.connect.file_id == b->as.connect.file_id &&
                nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
@@ -426,14 +440,21 @@ static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size
     const size_t mark = c->path.size;
     for (size_t i = 0; i < expected_count; ++i) {
         nmf_printf(&c->path, ".records[%zu]", i);
+        c->expected = &expected[i];
+        c->actual = i < actual_count ? &actual[i] : NULL;
+        c->ordinal = i + 1;
         if (i >= actual_count || !same_record(c, &expected[i], &actual[i]))
             return false;
         c->path.size = mark;
     }
+    c->expected = NULL;
+    c->actual = expected_count < actual_count ? &actual[expected_count] : NULL;
+    c->ordinal = expected_count + 1;
     if (expected_count != actual_count) {
         nmf_printf(&c->path, ".records");
         return false;
     }
+    c->actual = NULL;
     return true;
 }
 
@@ -510,7 +531,63 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
                         actual->as.script.records, actual->as.script.record_count);
 }
 
-bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path)
+static void write_name(nmf_buffer_t *out, nmf_text_t name)
+{
+    if (nmf_literal_word(name))
+        nmf_printf(out, "%.*s", (int)name.size, name.data);
+    else
+        nmf_literal_write_string(out, name);
+}
+
+/* A record as a reader finds it: a link by its ends, anything else by what
+ * it declares and its name. */
+static void write_record(nmf_buffer_t *out, const nmf_ast_record_t *record)
+{
+    const nmf_ast_item_t *item = record->item;
+    if (item && item->kind == NMF_ITEM_CONNECT) {
+        nmf_printf(out, "link ");
+        nmf_ast_write_expr(out, item->as.connect.from);
+        nmf_printf(out, " -> ");
+        nmf_ast_write_expr(out, item->as.connect.to);
+        return;
+    }
+    if (record->data)
+        nmf_printf(out, "raw ");
+    write_name(out, record->object.text);
+    if (record->symbol.text.size && !nmf_text_equal(record->symbol.text, record->object.text)) {
+        nmf_printf(out, " ");
+        write_name(out, record->symbol.text);
+    }
+}
+
+/* Where the source departs, for a reader: the script and graphs, the record
+ * by its place there, and what the source and the base write. */
+static void describe(nmf_buffer_t *out, const comparison_t *c)
+{
+    nmf_printf(out, "%.*s", (int)c->where.size, c->where.data ? c->where.data : "");
+    if (!c->expected && !c->actual)
+        return;
+    nmf_printf(out, "%srecord %zu", c->where.size ? ", " : "", c->ordinal);
+    nmf_buffer_t source = {0}, base = {0};
+    if (c->actual)
+        write_record(&source, c->actual);
+    if (c->expected)
+        write_record(&base, c->expected);
+    if (!c->actual)
+        nmf_printf(out, ": the source ends where the base has %.*s", (int)base.size, base.data);
+    else if (!c->expected)
+        nmf_printf(out, ": the source has %.*s where the base has no more records", (int)source.size, source.data);
+    else if (source.size == base.size && (!source.size || !memcmp(source.data, base.data, source.size)))
+        nmf_printf(out, ": %.*s", (int)source.size, source.data);
+    else
+        nmf_printf(out, ": the source has %.*s where the base has %.*s", (int)source.size, source.data,
+                   (int)base.size, base.data);
+    out->failed |= source.failed || base.failed;
+    free(source.data);
+    free(base.data);
+}
+
+bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path, nmf_buffer_t *where)
 {
     comparison_t c = {0};
     bool matches = true;
@@ -518,10 +595,22 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
     for (size_t i = 0; matches && i < base->root_count; i++) {
         size_t mark = c.path.size;
         nmf_printf(&c.path, "[%zu]", i);
+        c.where.size = 0;
+        c.expected = c.actual = NULL;
+        if (i < source->root_count && source->roots[i]->name.text.size) {
+            const nmf_ast_root_t *root = source->roots[i];
+            nmf_printf(&c.where, "%s ", root->kind == NMF_ROOT_EXACT_SCRIPT ? "script" : "root");
+            write_name(&c.where, root->name.text);
+        }
         matches = i < source->root_count && same_root(&c, base->roots[i], source->roots[i]);
         if (matches)
             c.path.size = mark;
     }
     *path = c.path;
+    if (where && !matches)
+        describe(where, &c);
+    if (where)
+        where->failed |= c.where.failed;
+    free(c.where.data);
     return matches && base->root_count == source->root_count;
 }
