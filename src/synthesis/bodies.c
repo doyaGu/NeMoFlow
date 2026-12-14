@@ -457,11 +457,12 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         return nmf_block_time_math(g, compute == NMF_COMPUTE_ADD ? NMF_TIME_ADD : NMF_TIME_SUBTRACT,
                                     a, b, cell, next);
     }
-    case NMF_CAPTURE_TIME_NEGATE:
-        /* Multiplication reverses the sign even for +0. */
-        return nmf_block_time_math(g, NMF_TIME_MULTIPLY,
-                                    time_bound(n, &n->clock.minus_one, "time_minus_one", -1), a,
-                                    nmf_native_cell(n, dst), next);
+    case NMF_CAPTURE_TIME_NEGATE: {
+        /* Multiplication reverses the sign even for +0. The bound is made
+         * before the cell, in order: C leaves the order of arguments open. */
+        const char *minus_one = time_bound(n, &n->clock.minus_one, "time_minus_one", -1);
+        return nmf_block_time_math(g, NMF_TIME_MULTIPLY, minus_one, a, nmf_native_cell(n, dst), next);
+    }
     default:
         n->failed = true; /* Checked before building. */
         return next;
@@ -596,28 +597,33 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
     case NMF_STEP_STORE: {
         unsigned index = s->as.store.index;
         const char *target = s->as.store.output ? b->parameters[index].name.data : n->registers[index];
-        return nmf_block_copy(g, store_type(b, s),
-                               nmf_named(nmf_native_operand(n, &s->as.store.value)),
-                               nmf_named(target), s->as.store.output ? "publish" : "store", index,
-                               at(r, s->next), false);
+        /* Each of these may add to the graph, so they run in order. */
+        const char *value = nmf_native_operand(n, &s->as.store.value);
+        nmf_pin_t next = at(r, s->next);
+        return nmf_block_copy(g, store_type(b, s), nmf_named(value), nmf_named(target),
+                               s->as.store.output ? "publish" : "store", index, next, false);
     }
-    case NMF_STEP_TEST:
+    case NMF_STEP_TEST: {
         if (s->as.test.kind == NMF_OPERAND_LITERAL)
             return at(r, s->as.test.words[0] ? s->next : s->otherwise);
-        return nmf_block_branch(g, nmf_graph_name(g, "test", 0),
-                                 nmf_native_operand(n, &s->as.test), at(r, s->next),
-                                 at(r, s->otherwise), false);
+        const char *node = nmf_graph_name(g, "test", 0);
+        const char *value = nmf_native_operand(n, &s->as.test);
+        nmf_pin_t then = at(r, s->next), otherwise = at(r, s->otherwise);
+        return nmf_block_branch(g, node, value, then, otherwise, false);
+    }
     case NMF_STEP_EMIT:
         return nmf_block_fork(g, "emit", s->as.output, at(r, s->next),
                                nmf_native_pulse(&b->outputs[s->as.output], false));
     case NMF_STEP_SUBSCRIBE: {
         unsigned reaction = s->as.subscribe.reaction;
         const nmf_reaction_t *subscriber = &b->reactions[reaction];
-        if (s->as.subscribe.sample.kind != NMF_OPERAND_NONE)
-            return nmf_block_copy(g, s->as.subscribe.sample.type,
-                                   nmf_named(nmf_native_operand(n, &s->as.subscribe.sample)),
+        if (s->as.subscribe.sample.kind != NMF_OPERAND_NONE) {
+            const char *sample = nmf_native_operand(n, &s->as.subscribe.sample);
+            nmf_pin_t next = at(r, s->next);
+            return nmf_block_copy(g, s->as.subscribe.sample.type, nmf_named(sample),
                                    nmf_named(n->edges[reaction].previous), "edge_baseline_value",
-                                   reaction, at(r, s->next), false);
+                                   reaction, next, false);
+        }
         /* Duplicate handlers share one subscription, including its cancellation. */
         if (b->dispatch.subscriptions[subscriber->subscription] != reaction)
             return at(r, s->next);
@@ -627,9 +633,10 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
     case NMF_STEP_SCHEDULE: {
         unsigned timer = s->as.schedule.timer;
         bool timed = s->as.schedule.duration.kind != NMF_OPERAND_NONE;
-        return nmf_native_arm(n, timer, s->as.schedule.frames,
-                               timed ? nmf_native_operand(n, &s->as.schedule.duration) : NULL,
-                               at(r, s->next), timed ? fault(r) : (nmf_pin_t){0});
+        const char *duration = timed ? nmf_native_operand(n, &s->as.schedule.duration) : NULL;
+        nmf_pin_t next = at(r, s->next);
+        nmf_pin_t failed = timed ? fault(r) : (nmf_pin_t){0};
+        return nmf_native_arm(n, timer, s->as.schedule.frames, duration, next, failed);
     }
     case NMF_STEP_CANCEL: {
         nmf_pin_t next = at(r, s->next);

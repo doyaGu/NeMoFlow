@@ -349,9 +349,12 @@ static void connect_transitions(nmf_native_t *n, nmf_pin_t done)
         resume = nmf_block_match(g, nmf_named(n->fsm.resume), number(n, i + 1),
                                   n->fsm.continuations[i], resume);
     nmf_pin_t enter = n->fsm.fail;
-    for (size_t i = b->state_count; i > 0; i--)
-        enter = nmf_block_match(g, nmf_named(n->fsm.new_state), number(n, i),
+    for (size_t i = b->state_count; i > 0; i--) {
+        /* Both add to the graph; C leaves the order of arguments open. */
+        const char *key = number(n, i);
+        enter = nmf_block_match(g, nmf_named(n->fsm.new_state), key,
                                  arrive(n, (unsigned)i, resume, n->fsm.fail), enter);
+    }
     nmf_pin_t exit = n->fsm.fail;
     for (size_t i = b->state_count; i > 0; i--) {
         nmf_pin_t selected = leave(n, (unsigned)i, false, enter);
