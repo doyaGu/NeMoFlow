@@ -149,7 +149,7 @@ set(expected_forms [=[
   on Start:
     total = 6.25
     if true:
-      wait 2.0 ms
+      wait 2ms
       for each each.Element in none:
         step.pOut 0 = total
         next
@@ -667,4 +667,63 @@ run_cli(decompile "${SCRATCH}/join.nms" --view)
 string(FIND "${cli_output}" "    if 1.0 < 2.0:\n      left.pOut 0 = 0.0\n    else:\n      right.pOut 0 = 0.0\n    meet.pOut 0 = 0.0  // meet\n    emit Done\n" at)
 if(at EQUAL -1 OR cli_output MATCHES "goto")
     message(FATAL_ERROR "The branches do not meet after the if:\n${cli_output}")
+endif()
+
+# Key Event from On reads as watching its key, Send Message as send, Wait
+# Message from In as a wait, a Sequencer as a switch on its next step and a
+# Counter as a loop over its count. A Local that nothing writes and several
+# inputs read is written once as a const of its graph and read by its name.
+file(WRITE "${SCRATCH}/talk.nmf" [=[
+import Logics as L;
+import Controllers as C;
+import types as T;
+script Talk on none {
+    in Start; in Halt; out Done;
+    local who: T."Behavioral Object" = none;
+    node key: C."Key Event" with { pin "Key Waited" = key("Space"); }
+    node tell: L."Send Message" with { pin Message = message("Ready"); }
+    node leave: L."Send Message" with { pin Message = message("Bye"); }
+    node hear: L."Wait Message" with { pin Message = message("Go"); }
+    node turn: L.Sequencer;
+    node count: L.Counter with { pin Count = 3; pin "Start Index" = 1; pin Step = 2; }
+    node show: L.Nop;
+    link Start -> key.in[0];
+    link Halt -> key.in[1];
+    link who -> tell.pin[1];
+    link who -> leave.pin[1];
+    link key.out[0] -> tell.in[0];
+    link key.out[1] -> leave.in[0];
+    link leave.out[0] -> Done;
+    link tell.out[0] -> hear.in[0];
+    link hear.out[0] -> turn.in[1];
+    link turn.out[1] -> count.in[0];
+    link count.out[1] -> show.in[0];
+    link back = show.out[0] -> count.in[1] { current_delay: 1, initial_delay: 1 };
+    link count.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/talk.nmf" -o "${SCRATCH}/talk.nms")
+run_cli(decompile "${SCRATCH}/talk.nms" --view)
+set(expected_talk [=[
+script Talk (in Start, Halt; out Done)
+  const who = none
+  on Start:
+    watch key "Space"  // key
+      Pressed:
+        send message "Ready" to who
+        wait message "Go"
+        switch next step of turn:
+          case 1:
+            for _ from 1 to 3 step 2:
+              after 1 frame: next
+            emit Done
+      Released:
+        send message "Bye" to who
+        emit Done
+  on Halt:
+    goto key on Off
+]=])
+string(FIND "${cli_output}" "${expected_talk}" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "The talk view does not read as statements:\n${cli_output}")
 endif()

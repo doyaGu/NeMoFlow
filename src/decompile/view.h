@@ -55,6 +55,12 @@ typedef struct nmf_view_node {
     const char *expression;
     const char *const *labels; /* SWITCH: per output; SELECT: per input. */
     uint32_t body, again;      /* LOOP */
+    uint32_t on; /* The input an ASSIGN, IF, SWITCH or WAIT form stands for; entered on
+                  * another, the node reads as a call. */
+    /* A graph's Locals that nothing writes and several inputs read: each
+     * written once with its value, then read by its name. */
+    const nmf_view_slot_t *constants;
+    size_t constant_count;
 } nmf_view_node_t;
 
 /* An activation from an output of a node, or an input of the graph itself,

@@ -355,7 +355,9 @@ static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, 
 {
     const nmf_view_node_t *n = &p->view->nodes[index];
     nmf_view_form_t form = n->form;
-    if ((form == NMF_VIEW_SELECT && (!entered || !n->labels || input >= n->input_count)) ||
+    if ((entered && input != n->on && (form == NMF_VIEW_ASSIGN || form == NMF_VIEW_IF ||
+                                       form == NMF_VIEW_SWITCH || form == NMF_VIEW_WAIT)) ||
+        (form == NMF_VIEW_SELECT && (!entered || !n->labels || input >= n->input_count)) ||
         (form == NMF_VIEW_PASS && !entered) || (form != NMF_VIEW_CALL && form != NMF_VIEW_PASS &&
                                                 form != NMF_VIEW_SELECT && form != NMF_VIEW_LOOP && !n->expression))
         form = NMF_VIEW_CALL;
@@ -466,6 +468,10 @@ static void graph_body(printer_t *p, size_t graph, unsigned depth)
     ports(p, "in", g->inputs, g->input_count, &first);
     ports(p, "out", g->outputs, g->output_count, &first);
     nmf_printf(p->out, "%s\n", first ? "" : ")");
+    for (size_t i = 0; i < g->constant_count; ++i) {
+        indent(p, depth + 1);
+        nmf_printf(p->out, "const %s = %s\n", named(g->constants[i].name), g->constants[i].value);
+    }
     /* Its locals and what its own inputs read, as a node's would be. */
     if (written(g->reads, g->read_count)) {
         indent(p, depth + 1);

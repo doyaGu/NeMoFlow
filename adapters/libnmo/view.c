@@ -47,6 +47,9 @@ typedef struct maker {
     size_t param_count;
     bool *inlined; /* Per view node: an Op written where its result is read. */
     const char **result_names; /* Per parameter: the short name of a result nothing else names. */
+    bool *constant; /* Per parameter: a Local read by name, declared by its graph. */
+    const nmf_view_link_t *links; /* The view's links, once read. */
+    size_t link_count;
 } maker_t;
 
 static const char *named(const char *name)
@@ -355,9 +358,12 @@ static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t 
             break;
         goto described;
     case NMO_SCRIPT_DATUM_FLOAT:
-        if (own && nmo_guid_equals(own->type_guid, CKPGUID_TIME))
-            goto described; /* A time keeps the spelling libnmo gives it. */
-        view_float(b, (float)datum.number);
+        if (own && nmo_guid_equals(own->type_guid, CKPGUID_TIME)) {
+            /* A time in milliseconds, as decompile writes it: 500ms. */
+            nmf_literal_write_float(b, (float)datum.number);
+            nmf_printf(b, "ms");
+        } else
+            view_float(b, (float)datum.number);
         break;
     case NMO_SCRIPT_DATUM_FLOATS: {
         /* Several numbers read as their type applied to them, as decompile
@@ -507,6 +513,8 @@ static void read_into(maker_t *m, const nmo_script_param_t *param, unsigned dept
     const nmo_script_param_t *h = holder ? nmo_script_model_find_param(m->model, holder) : NULL;
     if (kind == NMO_SCRIPT_VALUE_NONE)
         nmf_printf(b, "_");
+    else if (kind == NMO_SCRIPT_VALUE_SAVED && h && m->constant && m->constant[h - m->params])
+        nmf_printf(b, "%s", named(h->name));
     else if (kind == NMO_SCRIPT_VALUE_SAVED)
         literal(m, holder, param, b);
     else if (h && h->role == NMO_SCRIPT_PARAM_OUTPUT) {
@@ -567,7 +575,17 @@ static const struct {
     {0x15d472a5u, 0x3bea409fu, NMF_VIEW_WAIT},   /* Delayer */
     {0x302561c4u, 0x0d282980u, NMF_VIEW_PASS},   /* Nop */
     {0x6050252fu, 0x3aa82d40u, NMF_VIEW_LOOP},   /* Group Iterator */
+    {0x998f000fu, 0xf000f899u, NMF_VIEW_LOOP},   /* Counter */
+    {0x1af2274bu, 0x6b8c1524u, NMF_VIEW_ASSIGN}, /* Key Event */
+    {0xa20e8d5bu, 0xdf002150u, NMF_VIEW_ASSIGN}, /* Send Message */
+    {0x4587ffeeu, 0x4587ffddu, NMF_VIEW_WAIT},   /* Wait Message */
+    {0x42530844u, 0x257b6053u, NMF_VIEW_SWITCH}, /* Sequencer */
 };
+
+static bool block_is(const nmo_script_node_t *n, uint32_t d1, uint32_t d2)
+{
+    return n->prototype_guid.d1 == d1 && n->prototype_guid.d2 == d2;
+}
 
 /* The value a node's input `name` reads; NULL when it reads none. */
 static const char *read_named(const nmf_view_node_t *v, const char *name)
@@ -745,14 +763,124 @@ static bool param_called(const maker_t *m, const char *name)
  * output that is read, but written to no parameter of its own and not
  * written where it is read. From the output's name, or an Op's operation;
  * one name once in a script, and none a parameter of the document has. */
+typedef struct {
+    const maker_t *m;
+    const nmf_view_link_t *links;
+    const size_t *starts, *leaving; /* Per node: its links out, in saved order. */
+    bool *seen;
+    size_t *order, count, *stack;
+} reader_t;
+
+static bool is_graph(const maker_t *m, size_t k)
+{
+    return m->model_nodes[m->model_of[k]].kind != NMO_SCRIPT_NODE_BUILDING_BLOCK;
+}
+
+/* From `node` on along the links of `graph`, output by output, each node
+ * before what it activates, as the view writes them. */
+static void read_flow(reader_t *r, size_t graph, size_t node)
+{
+    size_t top = 0;
+    r->stack[top++] = node;
+    while (top) {
+        const size_t at = r->stack[--top];
+        if (at != graph) {
+            if (r->seen[at])
+                continue;
+            r->seen[at] = true;
+            r->order[r->count++] = at;
+        }
+        /* Pushed last to first, so the first is read first. */
+        for (size_t k = r->starts[at + 1]; k-- > r->starts[at];) {
+            const nmf_view_link_t *l = &r->links[r->leaving[k]];
+            if (l->graph == graph && l->to != graph && !r->seen[l->to] && top < r->m->count + 1)
+                r->stack[top++] = l->to;
+        }
+    }
+}
+
+static void read_graph(reader_t *r, size_t graph)
+{
+    const maker_t *m = r->m;
+    if (!r->seen[graph]) {
+        r->seen[graph] = true;
+        r->order[r->count++] = graph;
+    }
+    read_flow(r, graph, graph);
+    for (size_t i = 0; i < m->count; ++i)
+        if (m->nodes[i].parent == graph && !is_graph(m, i))
+            read_flow(r, graph, i);
+    for (size_t i = 0; i < m->count; ++i)
+        if (m->nodes[i].parent == graph && is_graph(m, i))
+            read_graph(r, i);
+}
+
+/* The view's nodes in the order it writes them: each script's flow from its
+ * inputs, then what they do not reach, then the graphs it holds. */
+static size_t *reading_order(const maker_t *m, const nmf_view_link_t *links, size_t link_count)
+{
+    size_t *starts = calloc(m->count + 2, sizeof(*starts));
+    size_t *leaving = malloc((link_count + 1) * sizeof(*leaving));
+    size_t *order = malloc((m->count + 1) * sizeof(*order));
+    size_t *stack = malloc((m->count + link_count + 1) * sizeof(*stack));
+    bool *seen = calloc(m->count + 1, sizeof(*seen));
+    if (!starts || !leaving || !order || !stack || !seen) {
+        free(order);
+        order = NULL;
+        goto done;
+    }
+    for (size_t k = 0; k < link_count; ++k)
+        ++starts[links[k].from + 1];
+    for (size_t i = 0; i < m->count; ++i)
+        starts[i + 1] += starts[i];
+    {
+        size_t *fill = calloc(m->count + 1, sizeof(*fill));
+        if (!fill) {
+            free(order);
+            order = NULL;
+            goto done;
+        }
+        /* By output, then in saved order. */
+        for (size_t k = 0; k < link_count; ++k)
+            leaving[starts[links[k].from] + fill[links[k].from]++] = k;
+        for (size_t i = 0; i < m->count; ++i) {
+            size_t *first = &leaving[starts[i]], n = starts[i + 1] - starts[i];
+            for (size_t a = 1; a < n; ++a) /* Stable by output. */
+                for (size_t b = a; b > 0 && links[first[b - 1]].output > links[first[b]].output; --b) {
+                    size_t t = first[b - 1];
+                    first[b - 1] = first[b];
+                    first[b] = t;
+                }
+        }
+        free(fill);
+    }
+    reader_t r = {.m = m, .links = links, .starts = starts, .leaving = leaving, .seen = seen,
+                  .order = order, .stack = stack};
+    for (size_t i = 0; i < m->count; ++i)
+        if (m->nodes[i].parent == NMF_VIEW_NONE)
+            read_graph(&r, i);
+    for (size_t i = 0; i < m->count; ++i)
+        if (!seen[i])
+            order[r.count++] = i;
+done:
+    free(starts);
+    free(leaving);
+    free(stack);
+    free(seen);
+    return order;
+}
+
 static bool name_results(maker_t *m)
 {
     m->result_names = calloc(m->param_count + 1, sizeof(*m->result_names));
     typedef struct { size_t script; const char *name; } used_t;
     used_t *used = NULL;
     size_t used_count = 0, used_capacity = 0;
-    bool ok = m->result_names != NULL;
-    for (size_t k = 0; ok && k < m->count; ++k) {
+    /* Numbered in the order the view writes them. */
+    size_t *order = reading_order(m, m->links, m->link_count);
+    bool ok = m->result_names != NULL && order != NULL;
+    for (size_t r = 0; ok && r < m->count; ++r) {
+        const size_t k = order[r];
         const nmo_script_node_t *n = &m->model_nodes[m->model_of[k]];
         if (n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK || m->inlined[k])
             continue;
@@ -807,6 +935,7 @@ static bool name_results(maker_t *m)
         }
     }
     free(used);
+    free(order);
     return ok;
 }
 
@@ -854,7 +983,27 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
         return;
     }
     switch (form) {
-    case NMF_VIEW_ASSIGN: { /* Identity: each input to its output. */
+    case NMF_VIEW_ASSIGN: {
+        if (block_is(n, 0x1af2274bu, 0x6b8c1524u) || block_is(n, 0xa20e8d5bu, 0xdf002150u)) {
+            /* Key Event, from On: watch a key, Pressed and Released below.
+             * Send Message: send a message to an object. */
+            const bool key = block_is(n, 0x1af2274bu, 0x6b8c1524u);
+            const char *what = read_named(v, key ? "Key Waited" : "Message");
+            const char *dest = key ? NULL : read_named(v, "Dest");
+            if (!what || (!key && !dest))
+                return;
+            nmf_buffer_t b = {0};
+            if (key)
+                nmf_printf(&b, "watch %s", what);
+            else
+                nmf_printf(&b, "send %s to %s", what, dest);
+            v->expression = keep_buffer(m, &b);
+            v->on = port_named(v->inputs, v->input_count, key ? "On" : "In");
+            if (v->on == UINT32_MAX)
+                return;
+            break;
+        }
+        /* Identity: each input to its output. */
         if (!v->read_count || v->read_count != v->write_count)
             return;
         nmf_buffer_t target = {0}, value = {0};
@@ -872,6 +1021,25 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
         v->expression = v->read_count == 1 ? read_named(v, "Condition") : comparison(m, v);
         break;
     case NMF_VIEW_SWITCH:
+        if (block_is(n, 0x42530844u, 0x257b6053u)) {
+            /* Sequencer, from In: its next output, while Exit Reset, which
+             * only Reset runs, runs nothing. */
+            v->on = port_named(v->inputs, v->input_count, "In");
+            uint32_t reset = port_named(v->outputs, v->output_count, "Exit Reset");
+            const char **labels = nmf_arena_alloc(&m->arena, (v->output_count + 1) * sizeof(*labels));
+            bool resets = false;
+            for (size_t k = 0; reset != UINT32_MAX && k < m->link_count; ++k)
+                resets |= m->links[k].from == index && m->links[k].graph != index && m->links[k].output == reset;
+            if (v->on == UINT32_MAX || !labels || resets)
+                return;
+            for (size_t o = 0; o < v->output_count; ++o)
+                labels[o] = strncmp(v->outputs[o], "Out ", 4) ? NULL : keep(m, v->outputs[o] + 4);
+            nmf_buffer_t b = {0};
+            nmf_printf(&b, "next step of %s", named(v->name));
+            v->expression = keep_buffer(m, &b);
+            v->labels = labels;
+            break;
+        }
         v->expression = read_named(v, "Test");
         v->labels = numbered(m, v, v->outputs, v->output_count, "Out ", "Pin ");
         break;
@@ -882,6 +1050,14 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
         v->labels = numbered(m, v, v->inputs, v->input_count, "In ", "pIn ");
         break;
     case NMF_VIEW_WAIT:
+        if (block_is(n, 0x4587ffeeu, 0x4587ffddu)) {
+            /* Wait Message, from In. */
+            v->expression = read_named(v, "Message");
+            v->on = port_named(v->inputs, v->input_count, "In");
+            if (v->on == UINT32_MAX)
+                return;
+            break;
+        }
         v->expression = read_named(v, "Time to Wait");
         break;
     case NMF_VIEW_PASS:
@@ -904,10 +1080,52 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
                 nmf_printf(&b, " (index %s)", v->writes[1].value);
             nmf_printf(&b, " in %s", group ? group : "_");
             v->expression = keep_buffer(m, &b);
+        } else if (block_is(n, 0x998f000fu, 0xf000f899u) && v->write_count >= 1) {
+            /* Counter: from its start index to its count, by its step. */
+            const char *count = read_named(v, "Count");
+            const char *start = read_named(v, "Start Index"), *step = read_named(v, "Step");
+            if (!count)
+                count = read_named(v, "Max Count");
+            nmf_buffer_t b = {0};
+            /* `_` for a count nothing reads. */
+            nmf_printf(&b, "%s from %s to %s", v->writes[0].value ? v->writes[0].value : "_",
+                       start ? start : "_", count ? count : "_");
+            if (step && strcmp(step, "1"))
+                nmf_printf(&b, " step %s", step);
+            v->expression = keep_buffer(m, &b);
         }
         break;
     }
     v->form = form;
+}
+
+/* The Locals that nothing writes and more than one input reads, with a
+ * name: their graphs declare them, and their readers name them. */
+static bool mark_constants(maker_t *m)
+{
+    m->constant = calloc(m->param_count + 1, sizeof(*m->constant));
+    if (!m->constant)
+        return false;
+    for (size_t i = 0; i < m->param_count; ++i) {
+        const nmo_script_param_t *param = &m->params[i];
+        /* Not a name NeMoFlow gives its own Locals, which read better as values. */
+        if (param->role != NMO_SCRIPT_PARAM_LOCAL || param->is_setting || !param->name || !*param->name ||
+            *param->name == '$' || !utf8((const unsigned char *)param->name))
+            continue;
+        size_t count = 0, readers = 0;
+        bool written = false;
+        const nmo_script_data_edge_t *const *uses = nmo_script_model_param_uses(m->model, param->id, &count);
+        for (size_t u = 0; u < count; ++u) {
+            written |= uses[u]->target_id == param->id && uses[u]->kind == NMO_SCRIPT_DATA_WRITE;
+            if (uses[u]->source_id == param->id && uses[u]->kind == NMO_SCRIPT_DATA_READ) {
+                nmo_object_id_t holder = 0;
+                readers += nmo_script_model_value_source(m->model, uses[u]->target_id, &holder) ==
+                               NMO_SCRIPT_VALUE_SAVED && holder == param->id;
+            }
+        }
+        m->constant[i] = !written && readers > 1 && view_node(m, param->owner_id) != NMF_VIEW_NONE;
+    }
+    return true;
 }
 
 static void describe(maker_t *m, size_t index, const nmo_script_io_t *ios, const nmo_script_param_t *params)
@@ -960,6 +1178,24 @@ static void describe(maker_t *m, size_t index, const nmo_script_io_t *ios, const
     }
     v->reads = reads;
     v->writes = writes;
+    if (n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK) {
+        size_t count = 0;
+        for (size_t i = 0; i < m->param_count; ++i)
+            count += m->constant[i] && m->params[i].owner_id == n->id;
+        nmf_view_slot_t *constants = count ? nmf_arena_alloc(&m->arena, count * sizeof(*constants)) : NULL;
+        if (count && !constants) {
+            m->failed = true;
+            return;
+        }
+        for (size_t i = 0; constants && i < m->param_count; ++i)
+            if (m->constant[i] && m->params[i].owner_id == n->id) {
+                nmf_buffer_t b = {0};
+                literal(m, m->params[i].id, NULL, &b);
+                constants[v->constant_count++] =
+                    (nmf_view_slot_t){keep(m, m->params[i].name), keep_buffer(m, &b)};
+            }
+        v->constants = constants;
+    }
     shape(m, index, n);
 }
 
@@ -1043,7 +1279,9 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
             place(&m, roots[i], NMF_VIEW_NONE);
         if (name_nodes(&m)) {
             links = links_of(&m, &link_count);
-            if (!links || !mark_inlined(&m, links, link_count) || !name_results(&m))
+            m.links = links;
+            m.link_count = link_count;
+            if (!links || !mark_inlined(&m, links, link_count) || !name_results(&m) || !mark_constants(&m))
                 m.failed = true;
             for (size_t i = 0; !m.failed && i < m.count; ++i)
                 describe(&m, i, ios, m.params);
@@ -1064,6 +1302,7 @@ nmo_status_t nmf_libnmo_view(nmo_document_t *document, const nmf_libraries_t *li
     free(m.nodes);
     free(m.inlined);
     free(m.result_names);
+    free(m.constant);
     nmf_ast_destroy(m.types);
     nmf_type_names_close(&m.type_names);
     nmf_text_decoder_close(decoder);
