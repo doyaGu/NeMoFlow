@@ -28,3 +28,58 @@ jobs:
           cmake --build "$RUNNER_TEMP/nemoflow-example" --parallel
           "$RUNNER_TEMP/nemoflow-example/check-source" examples/merge.nmf \
             "$RUNNER_TEMP/nemoflow-install/share/nemoflow/library"
+
+  # The libnmo binding, the nemoflow CLI and the engine comparison, built
+  # against libnmo at a fixed commit. Move LIBNMO_REF to take a newer libnmo.
+  libnmo:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    env:
+      LIBNMO_REF: ab7e172e8d4c85c2f6f53bbcf0805b890b08fb90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Get libnmo
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/doyaGu/libnmo.git "$RUNNER_TEMP/libnmo"
+          git -C "$RUNNER_TEMP/libnmo" checkout --quiet "$LIBNMO_REF"
+          git -C "$RUNNER_TEMP/libnmo" submodule update --init --recursive --quiet
+      # As libnmo's own CI does: lua.org fails now and then, so retry, and
+      # check the archive against the SHA-256 libnmo names.
+      - name: Get the Lua sources libnmo names
+        working-directory: ${{ runner.temp }}/libnmo
+        run: |
+          value() {
+            awk -v name="set($1" '$1 == name { gsub(/[")]/, "", $2); print $2 }' deps/CMakeLists.txt
+          }
+          version=$(value NMO_LUA_VERSION)
+          sha256=$(value NMO_LUA_SHA256)
+          url=$(value NMO_LUA_URL)
+          url=${url//'${NMO_LUA_VERSION}'/$version}
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$RUNNER_TEMP/lua.tar.gz" "$url"
+          actual=$(cmake -E sha256sum "$RUNNER_TEMP/lua.tar.gz" | cut -d ' ' -f 1)
+          if [ "$actual" != "$sha256" ]; then
+            echo "::error::lua-$version.tar.gz has SHA-256 $actual, libnmo gives $sha256"
+            exit 1
+          fi
+          cd deps
+          cmake -E tar xzf "$RUNNER_TEMP/lua.tar.gz"
+          cmake -E rename "lua-$version" lua
+      - name: Build and install libnmo
+        run: |
+          cmake -S "$RUNNER_TEMP/libnmo" -B "$RUNNER_TEMP/libnmo-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libnmo-install" \
+            -DNMO_BUILD_TESTS=OFF -DNMO_BUILD_TOOLS=OFF -DNMO_RENDER=OFF -DNMO_VIEWER=OFF \
+            -DNMO_PLAYER=OFF -DNMO_USE_MPG123=OFF
+          cmake --build "$RUNNER_TEMP/libnmo-build" --parallel
+          cmake --install "$RUNNER_TEMP/libnmo-build"
+      - name: Build and test with the libnmo binding
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/nemoflow-libnmo" -DNMF_WITH_LIBNMO=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libnmo-install"
+          cmake --build "$RUNNER_TEMP/nemoflow-libnmo" --parallel
+          ctest --test-dir "$RUNNER_TEMP/nemoflow-libnmo" --output-on-failure --parallel 4
