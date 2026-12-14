@@ -316,7 +316,11 @@ inputs and outputs, then follows each input along its links. A node with one
 output goes on at the same depth; the branches of the others go below their
 outputs. The links of one output all start at once, so several of them go under
 `together:`. `after N frames:` marks a delayed link, `emit` a link to an output
-of the graph and `goto` a node written earlier. Where every branch of an
+of the graph and `goto` a node written earlier, entered on the input it was
+written for. A node written earlier and entered on another input reads as a
+call on that input, such as `Physicalize on Unphysicalize(...)`; what its
+outputs start stays where it was first written, which `// outputs as above`
+notes when it has any. Where every branch of an
 `if`, a `switch` or a node's outputs runs straight on into the same node, the
 branches end there and that node follows them at the statement's depth.
 Nodes that no input reaches come next, then the graphs a graph holds.
