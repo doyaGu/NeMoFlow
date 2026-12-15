@@ -10,10 +10,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 static bool fs_durable_groups_supported(void *user)
 {
     (void)user;
+#ifdef _WIN32
+    /* libnmo leaves groups off on Windows, but each step they take is
+     * durable there: files flush with FlushFileBuffers and replace with
+     * MOVEFILE_WRITE_THROUGH, which returns once the move is on disk, so
+     * the directory needs no separate sync. */
+    return true;
+#else
     return nmo_platform_durable_groups_supported();
+#endif
 }
 
 static int fs_path_kind(void *user, const char *path)
@@ -22,11 +35,119 @@ static int fs_path_kind(void *user, const char *path)
     return nmo_platform_path_kind(path);
 }
 
+#ifdef _WIN32
+/* libnmo leaves canonical paths and file locks to POSIX, so Windows has its
+ * own here. Paths are UTF-8 with '/' between names, as nmf::files splits
+ * them. */
+
+static wchar_t *wide_of(const char *text)
+{
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, NULL, 0);
+    wchar_t *w = n > 0 ? malloc((size_t)n * sizeof(*w)) : NULL;
+    if (w && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, w, n) != n) {
+        free(w);
+        w = NULL;
+    }
+    return w;
+}
+
+static char *utf8_of(const wchar_t *text)
+{
+    int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, NULL, 0, NULL, NULL);
+    char *s = n > 0 ? malloc((size_t)n) : NULL;
+    if (s && WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text, -1, s, n, NULL, NULL) != n) {
+        free(s);
+        s = NULL;
+    }
+    return s;
+}
+
+/* The full name of an existing file or directory, links followed and in the
+ * case the volume keeps it, without the \\?\ prefix. */
+static wchar_t *final_name(const wchar_t *path)
+{
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return NULL;
+    wchar_t *out = NULL;
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, FILE_NAME_NORMALIZED);
+    wchar_t *w = n ? malloc((size_t)n * sizeof(*w)) : NULL;
+    if (w && GetFinalPathNameByHandleW(h, w, n, FILE_NAME_NORMALIZED) < n) {
+        const wchar_t *start = w;
+        if (!wcsncmp(w, L"\\\\?\\UNC\\", 8)) {
+            w[6] = L'\\';
+            start = w + 6;
+        } else if (!wcsncmp(w, L"\\\\?\\", 4)) {
+            start = w + 4;
+        }
+        out = malloc((wcslen(start) + 1) * sizeof(*out));
+        if (out)
+            wcscpy(out, start);
+    }
+    free(w);
+    CloseHandle(h);
+    return out;
+}
+
+static char *fs_canonical_path(void *user, const char *path)
+{
+    (void)user;
+    if (!path || !*path)
+        return NULL;
+    wchar_t *given = wide_of(path);
+    DWORD n = given ? GetFullPathNameW(given, 0, NULL, NULL) : 0;
+    wchar_t *full = n ? malloc((size_t)n * sizeof(*full)) : NULL;
+    if (!full || GetFullPathNameW(given, n, full, NULL) >= n) {
+        free(given);
+        free(full);
+        return NULL;
+    }
+    free(given);
+    for (wchar_t *c = full; *c; ++c)
+        if (*c == L'/')
+            *c = L'\\';
+    /* An existing path resolves whole; a new one through its directory. */
+    wchar_t *resolved = final_name(full);
+    if (!resolved) {
+        DWORD error = GetLastError();
+        wchar_t *slash = wcsrchr(full, L'\\');
+        const wchar_t *leaf = slash ? slash + 1 : NULL;
+        if ((error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) && leaf && *leaf &&
+            wcscmp(leaf, L".") && wcscmp(leaf, L"..")) {
+            *slash = 0;
+            /* "C:" alone names the drive's current directory. */
+            wchar_t root[4] = {full[0], L':', L'\\', 0};
+            wchar_t *dir = final_name(wcslen(full) == 2 && full[1] == L':' ? root : full);
+            size_t a = dir ? wcslen(dir) : 0, b = wcslen(leaf);
+            resolved = dir ? malloc((a + b + 2) * sizeof(*resolved)) : NULL;
+            if (resolved) {
+                wcscpy(resolved, dir);
+                if (a && resolved[a - 1] != L'\\')
+                    resolved[a++] = L'\\';
+                wcscpy(resolved + a, leaf);
+            }
+            free(dir);
+        }
+    }
+    free(full);
+    if (!resolved)
+        return NULL;
+    char *out = utf8_of(resolved);
+    free(resolved);
+    if (out)
+        for (char *c = out; *c; ++c)
+            if (*c == '\\')
+                *c = '/';
+    return out;
+}
+#else
 static char *fs_canonical_path(void *user, const char *path)
 {
     (void)user;
     return nmo_platform_canonical_path(path);
 }
+#endif
 
 static bool fs_same_file(void *user, const char *a, const char *b)
 {
@@ -162,6 +283,57 @@ static int fs_file_close(void *user, nmf_fs_file_t *file)
     return nmo_platform_file_close((nmo_platform_file_t *)file);
 }
 
+#ifdef _WIN32
+/* An exclusive lock on a regular file, made if missing: 0 held, 1 held by
+ * another, -1 failed. The lock ends with its handle. */
+struct nmf_fs_lock {
+    HANDLE handle;
+};
+
+static int fs_lock_file(void *user, const char *path, nmf_fs_lock_t **out)
+{
+    (void)user;
+    *out = NULL;
+    wchar_t *w = wide_of(path);
+    HANDLE h = w ? CreateFileW(w, GENERIC_READ | GENERIC_WRITE,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                               OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+                               NULL)
+                 : INVALID_HANDLE_VALUE;
+    free(w);
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+        CloseHandle(h);
+        return -1;
+    }
+    OVERLAPPED at = {0};
+    if (!LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+        DWORD error = GetLastError();
+        CloseHandle(h);
+        return error == ERROR_LOCK_VIOLATION ? 1 : -1;
+    }
+    nmf_fs_lock_t *lock = malloc(sizeof(*lock));
+    if (!lock) {
+        CloseHandle(h);
+        return -1;
+    }
+    lock->handle = h;
+    *out = lock;
+    return 0;
+}
+
+static void fs_unlock_file(void *user, nmf_fs_lock_t *lock)
+{
+    (void)user;
+    if (lock) {
+        CloseHandle(lock->handle);
+        free(lock);
+    }
+}
+#else
 static int fs_lock_file(void *user, const char *path, nmf_fs_lock_t **out)
 {
     (void)user;
@@ -176,6 +348,7 @@ static void fs_unlock_file(void *user, nmf_fs_lock_t *lock)
     (void)user;
     nmo_platform_unlock_file((nmo_platform_lock_t *)lock);
 }
+#endif
 
 static unsigned long fs_process_id(void *user)
 {
