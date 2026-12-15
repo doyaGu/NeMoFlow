@@ -2,6 +2,15 @@ file(MAKE_DIRECTORY "${SCRATCH}")
 unset(ENV{NMO_DATA_DIR})
 include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
+# Writes text byte for byte. file(WRITE) opens in text mode, which on
+# Windows turns each \n into \r\n, and a raw companion is named by the
+# SHA-256 of its bytes. @ stands for itself through file(CONFIGURE).
+function(write_exact path content)
+    set(at "@")
+    string(REPLACE "@" "@at@" content "${content}")
+    file(CONFIGURE OUTPUT "${path}" CONTENT "${content}" @ONLY NEWLINE_STYLE LF)
+endfunction()
+
 function(run_cli expected diagnostic)
     execute_process(COMMAND "${CLI}" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
@@ -312,18 +321,18 @@ run_cli(2 E_FLOW_RAW_SIDECAR check "${split}" "${base}")
 file(RENAME "${companion}.saved" "${companion}")
 file(APPEND "${companion}" "\n// unexpected\n")
 run_cli(2 "E_FLOW_RAW_SIDECAR.*SHA-256 mismatch" compile "${split}" "${base}" -o "${rebuilt}")
-file(WRITE "${companion}" "${exact}")
+write_exact("${companion}" "${exact}")
 string(REGEX MATCH "// nmf raw range: [0-9]+ " first_range "${exact}")
 string(REPLACE "${first_range}" "// nmf raw range: 999999999 " broken "${exact}")
 string(SHA256 broken_digest "${broken}")
-file(WRITE "${split}.${broken_digest}.raw.nmf" "${broken}")
+write_exact("${split}.${broken_digest}.raw.nmf" "${broken}")
 string(REPLACE "${digest}" "${broken_digest}" broken_source "${readable}")
 file(WRITE "${split}" "${broken_source}")
 run_cli(2 "E_FLOW_RAW_SIDECAR.*invalid byte ranges" check "${split}" "${base}")
 # A companion an older decompile wrote says to decompile again.
 string(REPLACE "// nmf raw map v3\n" "// nmf raw map v2\n" older "${exact}")
 string(SHA256 older_digest "${older}")
-file(WRITE "${split}.${older_digest}.raw.nmf" "${older}")
+write_exact("${split}.${older_digest}.raw.nmf" "${older}")
 string(REPLACE "${digest}" "${older_digest}" older_source "${readable}")
 file(WRITE "${split}" "${older_source}")
 run_cli(2 "E_FLOW_RAW_SIDECAR: .* comes from an older decompile; decompile again" check "${split}" "${base}")
