@@ -207,6 +207,46 @@ static int verify_layout(void)
     original[1].id = 11;
     accept = false;
     CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    accept = true;
+
+    /* Route and subtree counts that the insertions do not account for. */
+    const nmf_layout_view_t fewer_routes = {edited, 4, 7}, fewer_subtrees = {edited, 5, 3},
+                            extra_subtrees = {edited, 5, 8};
+    CHECK(nmf_region_layout_audit(before, fewer_routes, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    CHECK(nmf_region_layout_audit(before, fewer_subtrees, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    CHECK(nmf_region_layout_audit(before, extra_subtrees, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    nmf_layout_insertion_t changed[2] = {edits[0], edits[1]};
+    changed[1].subtrees = 3;
+    CHECK(nmf_region_layout_audit(before, after, changed, 2, &reader, projection) == NMF_INVALID_SOURCE);
+
+    /* A route removed twice, or one the layout does not have. */
+    changed[1] = edits[0];
+    changed[1].subtrees = 2;
+    CHECK(nmf_region_layout_audit(before, after, changed, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    changed[1] = edits[1];
+    changed[1].removed = 99;
+    CHECK(nmf_region_layout_audit(before, after, changed, 2, &reader, projection) == NMF_INVALID_SOURCE);
+
+    /* An endpoint without a position. */
+    original[2].end.id = 5;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    original[2].end.id = 4;
+
+    /* New routes under other IDs, or of another type or highlight. */
+    edited[3].id = 123;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    edited[3].id = 121;
+    edited[4].type = 2;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    edited[4].type = 1;
+    edited[0].highlight = false;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_INVALID_SOURCE);
+    edited[0].highlight = true;
+    CHECK(nmf_region_layout_audit(before, after, edits, 2, &reader, projection) == NMF_OK);
+
+    /* No insertions: each route maps to itself. */
+    CHECK(nmf_region_layout_audit(before, before, NULL, 0, &reader, projection) == NMF_OK);
+    CHECK(projection[0] == 0 && projection[1] == 1 && projection[2] == 2);
     return EXIT_SUCCESS;
 }
 
