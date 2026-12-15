@@ -54,6 +54,26 @@ static int behavior_state(nmo_document_t *doc, const char *name, const char *run
 }
 
 /* Construct saved sibling names that a source declaration cannot express. */
+/* A name given as "hex:" and its bytes in hex, in place, for bytes a
+ * command line cannot carry on every system (Windows passes only text). */
+static bool decode_hex_name(char *name)
+{
+    if (strncmp(name, "hex:", 4))
+        return true;
+    const char *in = name + 4;
+    size_t n = strlen(in);
+    if (!n || n % 2)
+        return false;
+    for (size_t i = 0; i < n; i += 2) {
+        unsigned value;
+        if (sscanf(in + i, "%2x", &value) != 1)
+            return false;
+        name[i / 2] = (char)value;
+    }
+    name[n / 2] = 0;
+    return true;
+}
+
 static int rename_behaviors(nmo_document_t *document, const char *output, int count, char **names)
 {
     if (!count || count % 2)
@@ -61,7 +81,7 @@ static int rename_behaviors(nmo_document_t *document, const char *output, int co
     nmo_object_repository_t *repo = (nmo_object_repository_t *)nmo_document_get_repository(document);
     for (int i = 0; i < count; i += 2) {
         const nmo_object_t *object = nmo_object_repository_find_by_name(repo, names[i]);
-        if (!object || object->class_id != NMO_CID_BEHAVIOR ||
+        if (!object || object->class_id != NMO_CID_BEHAVIOR || !decode_hex_name(names[i + 1]) ||
             nmo_object_repository_rename(repo, object->id, names[i + 1]) != NMO_OK)
             return EXIT_FAILURE;
     }

@@ -263,9 +263,8 @@ script Main on none {
 ]=])
 run(0 compile --new paths-source.nmf -o paths-source.nms)
 fixture_ids(paths_ids paths-source.nms Source2)
-string(ASCII 255 129 raw_label)
 execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/paths-source.nms" --rename-behaviors
-    "${SCRATCH}/paths-base.nms" Source2 Source FirstWait Wait SecondWait Wait Raw "${raw_label}"
+    "${SCRATCH}/paths-base.nms" Source2 Source FirstWait Wait SecondWait Wait Raw hex:ff81
     RESULT_VARIABLE paths_status)
 if(NOT paths_status EQUAL 0)
     message(FATAL_ERROR "Could not save the nested and duplicate-name path fixture")
