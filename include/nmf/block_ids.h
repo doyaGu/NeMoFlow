@@ -16,17 +16,17 @@
  * of Identity, Switch On Parameter, Mini Calculator and Test take a type
  * from their link, what Keep Active and Wait Message keep running. The
  * libraries declare the same guids (a test holds them to it). */
-#define NMF_BLOCK_NOP ((nmf_guid_t){0x302561c4, 0x0d282980})
-#define NMF_BLOCK_DELAYER ((nmf_guid_t){0x15d472a5, 0x3bea409f})
-#define NMF_BLOCK_TIMER ((nmf_guid_t){0xa2a5a63a, 0xe4e7e8e5})
-#define NMF_BLOCK_COUNTER ((nmf_guid_t){0x998f000f, 0xf000f899})
-#define NMF_BLOCK_BINARY_SWITCH ((nmf_guid_t){0xeb506901, 0x984afccc})
-#define NMF_BLOCK_IDENTITY ((nmf_guid_t){0x15151652, 0xaeefffd5})
-#define NMF_BLOCK_SWITCH_ON_PARAMETER ((nmf_guid_t){0x4c42aace, 0x1da45635})
-#define NMF_BLOCK_KEEP_ACTIVE ((nmf_guid_t){0x7160133a, 0x1f2532fe})
-#define NMF_BLOCK_WAIT_MESSAGE ((nmf_guid_t){0x4587ffee, 0x4587ffdd})
-#define NMF_BLOCK_MINI_CALCULATOR ((nmf_guid_t){0x55bc3115, 0x1dfe1e40})
-#define NMF_BLOCK_TEST ((nmf_guid_t){0x17d66d26, 0x726b7dec})
+#define NMF_BLOCK_NOP NMF_GUID_C(0x302561c4, 0x0d282980)
+#define NMF_BLOCK_DELAYER NMF_GUID_C(0x15d472a5, 0x3bea409f)
+#define NMF_BLOCK_TIMER NMF_GUID_C(0xa2a5a63a, 0xe4e7e8e5)
+#define NMF_BLOCK_COUNTER NMF_GUID_C(0x998f000f, 0xf000f899)
+#define NMF_BLOCK_BINARY_SWITCH NMF_GUID_C(0xeb506901, 0x984afccc)
+#define NMF_BLOCK_IDENTITY NMF_GUID_C(0x15151652, 0xaeefffd5)
+#define NMF_BLOCK_SWITCH_ON_PARAMETER NMF_GUID_C(0x4c42aace, 0x1da45635)
+#define NMF_BLOCK_KEEP_ACTIVE NMF_GUID_C(0x7160133a, 0x1f2532fe)
+#define NMF_BLOCK_WAIT_MESSAGE NMF_GUID_C(0x4587ffee, 0x4587ffdd)
+#define NMF_BLOCK_MINI_CALCULATOR NMF_GUID_C(0x55bc3115, 0x1dfe1e40)
+#define NMF_BLOCK_TEST NMF_GUID_C(0x17d66d26, 0x726b7dec)
 enum { NMF_BLOCK_NOP_VERSION = 65536 };
 enum { NMF_BLOCK_DELAYER_VERSION = 131072 };
 enum { NMF_BLOCK_TIMER_VERSION = 65541 };
@@ -38,9 +38,9 @@ enum { NMF_BLOCK_KEEP_ACTIVE_VERSION = 65536 };
 enum { NMF_BLOCK_WAIT_MESSAGE_VERSION = 65536 };
 
 /* Moving an entity, and the class of what is moved. */
-#define NMF_BLOCK_TRANSLATE ((nmf_guid_t){0x000d000d, 0x000d000d})
-#define NMF_BLOCK_SET_POSITION ((nmf_guid_t){0xe456e78a, 0x456789aa})
-#define NMF_GUID_ENTITY_3D ((nmf_guid_t){0x5b8a05d5, 0x31ea28d4})
+#define NMF_BLOCK_TRANSLATE NMF_GUID_C(0x000d000d, 0x000d000d)
+#define NMF_BLOCK_SET_POSITION NMF_GUID_C(0xe456e78a, 0x456789aa)
+#define NMF_GUID_ENTITY_3D NMF_GUID_C(0x5b8a05d5, 0x31ea28d4)
 #define NMF_CLASS_ENTITY_3D 33
 
 /* ---- NeMoFlow's helper blocks ------------------------------------------- */
@@ -111,7 +111,7 @@ enum { NMF_WALL_WORDS = 2, NMF_WALL_TICKET_WORDS = 2 * NMF_WALL_WORDS };
 #define NMF_INBOX_GUID_LO 0x4d534701u
 #define NMF_INBOX_VERSION 0x00010000u
 #define NMF_INBOX_NODE "$flow.messages"
-#define NMF_INBOX_GUID ((nmf_guid_t){NMF_INBOX_GUID_HI, NMF_INBOX_GUID_LO})
-#define NMF_INBOX_RECEIVER ((nmf_guid_t){0x71d80779, 0x402f42f3})
+#define NMF_INBOX_GUID NMF_GUID_C(NMF_INBOX_GUID_HI, NMF_INBOX_GUID_LO)
+#define NMF_INBOX_RECEIVER NMF_GUID_C(0x71d80779, 0x402f42f3)
 
 #endif

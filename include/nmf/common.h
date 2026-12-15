@@ -73,6 +73,12 @@ typedef struct nmf_guid {
     uint32_t d1, d2;
 } nmf_guid_t;
 
+/* The GUID with words d1 and d2, which every GUID constant names. It is a
+ * compound literal, which standard C (and MSVC) takes in no static
+ * initializer, so a static table of GUID constants defines NMF_GUID_C as
+ * the braced words around itself, between push_macro and pop_macro. */
+#define NMF_GUID_C(d1, d2) ((nmf_guid_t){(d1), (d2)})
+
 /* What a prototype declares, each kind a list in the order declared. A
  * host's catalog and a program's blocks describe a prototype in these. */
 typedef enum nmf_slot_kind {

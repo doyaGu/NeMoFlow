@@ -47,12 +47,16 @@ static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool write, nmf_
 {
     static const char *const entry[] = {"In"};
     static const char *const exits[] = {"Found", "Not Found", "Fault"};
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t arguments[] = {
         {.name = "Row Index", .type = NMF_GUID_INT},
         {.name = "Column Index", .type = NMF_GUID_INT},
         {.name = "Column Name", .type = NMF_GUID_STRING},
         {.name = "Value", .type = NMF_GUID_INT},
     };
+#pragma pop_macro("NMF_GUID_C")
     const nmf_prototype_t expected = {
         .guid = {NMF_ARRAY_CELL_GUID_HI, write ? NMF_ARRAY_CELL_WRITE_LO : NMF_ARRAY_CELL_READ_LO},
         .name = write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ,
@@ -78,12 +82,20 @@ static const nmf_prototype_t *checked_wall(nmf_prototypes_t *p, uint32_t low, co
     static const char *const entry[] = {"In"};
     static const char *const exits[] = {"Done", "Fault"};
     static const char *const maturity[] = {"Due", "Pending"};
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t duration = {.name = NMF_WALL_DURATION, .type = NMF_GUID_TIME};
+#pragma pop_macro("NMF_GUID_C")
 #define FIELD(label) {.name = label, .type = NMF_GUID_INT},
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t words[] = {
         NMF_WALL_SAMPLE_FIELDS(FIELD)
         NMF_WALL_TICKET_FIELDS(FIELD)
     };
+#pragma pop_macro("NMF_GUID_C")
 #undef FIELD
     bool arm = low == NMF_WALL_ARM_LO, due = low == NMF_WALL_DUE_LO;
     const nmf_prototype_t expected = {
@@ -109,6 +121,9 @@ static const nmf_prototype_t *checked_call(nmf_prototypes_t *p, uint32_t low, co
 {
     static const char *const entry[] = {"In"};
     static const char *const exits[] = {"Done", "Fault"};
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t check_inputs[] = {
         {.name = "actual", .type = NMF_GUID_INT},
         {.name = "expected", .type = NMF_GUID_INT, .value = "0"},
@@ -118,6 +133,7 @@ static const nmf_prototype_t *checked_call(nmf_prototypes_t *p, uint32_t low, co
         {.name = "actual", .type = NMF_GUID_INT},
         {.name = "expected", .type = NMF_GUID_INT},
     };
+#pragma pop_macro("NMF_GUID_C")
     bool callee = low == NMF_CHECK_INT_GUID_LO;
     const nmf_prototype_t expected = {
         .guid = {NMF_CALL_GUID_HI, low},
@@ -142,6 +158,9 @@ static const nmf_prototype_t *checked_entity(nmf_prototypes_t *p, uint32_t low, 
 {
     static const char *const entry[] = {"In"};
     static const char *const exits[] = {"Done", "Fault"};
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t inputs[] = {
         {.name = NMF_ENTITY_OBJECT_SLOT, .type = NMF_GUID_ENTITY_3D},
         {.name = NMF_ENTITY_ID_SLOT, .type = NMF_GUID_INT},
@@ -151,6 +170,7 @@ static const nmf_prototype_t *checked_entity(nmf_prototypes_t *p, uint32_t low, 
         {.name = "Vector", .type = NMF_GUID_VECTOR},
     };
     static const nmf_slot_t position = {.name = "Position", .type = NMF_GUID_VECTOR};
+#pragma pop_macro("NMF_GUID_C")
     bool binder = low == NMF_ENTITY_BIND_LO, reader = low == NMF_ENTITY_POSITION_LO;
     const nmf_prototype_t expected = {
         .guid = {NMF_ENTITY_GUID_HI, low}, .name = name, .version = NMF_ENTITY_VERSION,
@@ -231,7 +251,11 @@ static nmf_status_t message_target(const nmf_objects_t *objects, const char *nam
 static const nmf_prototype_t *checked_inbox(nmf_prototypes_t *p, nmf_buffer_t *why)
 {
     static const char *const outputs[] = {"Out"};
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_slot_t count = {.name = "Count", .type = NMF_GUID_INT};
+#pragma pop_macro("NMF_GUID_C")
     const nmf_prototype_t expected = {
         .guid = NMF_INBOX_GUID, .name = NMF_INBOX_NAME, .version = NMF_INBOX_VERSION,
         .compatible_class = NMF_CLASS_BEHAVIORAL_OBJECT,

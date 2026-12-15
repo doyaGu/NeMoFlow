@@ -717,6 +717,9 @@ static void test_values(void)
  * names that the library Logics declares. */
 static void test_block_guids(void)
 {
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const struct {
         const char *name;
         nmf_guid_t guid;
@@ -727,6 +730,7 @@ static void test_block_guids(void)
                  {"Wait Message", NMF_BLOCK_WAIT_MESSAGE},
                  {"Mini Calculator", NMF_BLOCK_MINI_CALCULATOR},
                  {"Test", NMF_BLOCK_TEST}};
+#pragma pop_macro("NMF_GUID_C")
     static const char text[] = "import Logics as L;\n";
     const nmf_source_t source = {"guids.nmf", text, sizeof(text) - 1};
     nmf_program_t *program = NULL;

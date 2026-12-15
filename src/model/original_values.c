@@ -208,6 +208,9 @@ typedef enum reading {
     ANGLES   /* each pair turns and degrees, one angle */
 } reading_t;
 
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
 static const struct shape {
     nmf_guid_t type;
     size_t count;
@@ -231,6 +234,7 @@ static const struct shape {
     {NMF_GUID_COLOR, 4, "%d,%d,%d,%d", STEPS, {0, 1, 2, 3}, {0}},
     {NMF_GUID_EULER_ANGLES, 3, "%d:%f,%d:%f,%d:%f", ANGLES, {0, 1, 2}, {0}},
 };
+#pragma pop_macro("NMF_GUID_C")
 
 static const struct shape *shape_of(nmf_guid_t type)
 {

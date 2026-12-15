@@ -5,16 +5,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The strictest alignment a block hands out. MSVC's C library leaves
+ * max_align_t to C++; nothing it has needs more than these. */
+#ifdef _MSC_VER
+typedef union {
+    long double real;
+    long long integer;
+    void *pointer;
+} align_t;
+#else
+typedef max_align_t align_t;
+#endif
+
 struct nmf_arena_block {
     nmf_arena_block_t *previous;
-    max_align_t storage[];
+    align_t storage[];
 };
 
 enum { NMF_ARENA_BLOCK = 16 * 1024 };
 
 void *nmf_arena_alloc(nmf_arena_t *arena, size_t size)
 {
-    size_t align = alignof(max_align_t);
+    size_t align = alignof(align_t);
     if (arena->failed || size > SIZE_MAX - align)
         return arena->failed = true, NULL;
     size = (size + align - 1) / align * align;

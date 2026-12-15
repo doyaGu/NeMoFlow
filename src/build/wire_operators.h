@@ -4,8 +4,8 @@
 #include "../behavior/model.h"
 
 #define NMF_WIRE_LITERAL_NAME "$wire.literal"
-#define NMF_WIRE_CHOICES ((nmf_guid_t){0x6fed1c04, 0x00000001})
-#define NMF_WIRE_SELECT ((nmf_guid_t){0x6fed1c04, 0x00000002})
+#define NMF_WIRE_CHOICES NMF_GUID_C(0x6fed1c04, 0x00000001)
+#define NMF_WIRE_SELECT NMF_GUID_C(0x6fed1c04, 0x00000002)
 
 typedef struct nmf_wire_operator {
     const char *symbol;

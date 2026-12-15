@@ -1346,12 +1346,16 @@ static void test_catalog(void)
         /* The language gives these their meaning by guid; the standard
          * declaration, the library "standard", declares them in the order
          * the original registers them. */
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
         static const struct {
             const char *word;
             nmf_guid_t guid;
         } words[] = {{"int", NMF_GUID_INT},     {"bool", NMF_GUID_BOOL},  {"float", NMF_GUID_FLOAT},
                      {"str", NMF_GUID_STRING},  {"time", NMF_GUID_TIME},
                      {"vec3", {0x48824eae, 0x2fe47960}}};
+#pragma pop_macro("NMF_GUID_C")
         nmf_extern_type_info_t word[6];
         for (size_t i = 0; i < sizeof(words) / sizeof(*words); i++) {
             size_t at = 0;

@@ -113,6 +113,9 @@ done:
 
 const nmf_pulse_contract_t *nmf_pulse_contract_for(nmf_guid_t guid, uint32_t version, nmf_guid_t first_pin)
 {
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_pulse_contract_t timer = {
         .guid = NMF_BLOCK_TIMER, .version = NMF_BLOCK_TIMER_VERSION, .rule = NMF_PULSE_TIMER,
         .inputs = 2, .outputs = 2, .pouts = 2, .pin = NMF_GUID_TIME, .pout = NMF_GUID_TIME,
@@ -121,6 +124,7 @@ const nmf_pulse_contract_t *nmf_pulse_contract_for(nmf_guid_t guid, uint32_t ver
         .guid = NMF_BLOCK_TIMER, .rule = NMF_PULSE_TIMER,
         .inputs = 2, .outputs = 2, .pouts = 2, .pin = NMF_GUID_INT, .pout = NMF_GUID_INT,
     };
+#pragma pop_macro("NMF_GUID_C")
     if (nmf_guid_equal(guid, NMF_BLOCK_TIMER) && version <= NMF_BLOCK_TIMER_VERSION) {
         /* The load callback selects the integer path only for older
          * versions with an integer Duration. Older time slots use TimeTimer. */
@@ -128,6 +132,9 @@ const nmf_pulse_contract_t *nmf_pulse_contract_for(nmf_guid_t guid, uint32_t ver
             return &integer_timer;
         return nmf_guid_equal(first_pin, NMF_GUID_TIME) ? &timer : NULL;
     }
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
     static const nmf_pulse_contract_t contracts[] = {
         {.guid = NMF_BLOCK_NOP, .version = NMF_BLOCK_NOP_VERSION, .rule = NMF_PULSE_NOP,
          .inputs = 1, .outputs = 1},
@@ -143,6 +150,7 @@ const nmf_pulse_contract_t *nmf_pulse_contract_for(nmf_guid_t guid, uint32_t ver
         {.guid = NMF_BLOCK_WAIT_MESSAGE, .version = NMF_BLOCK_WAIT_MESSAGE_VERSION,
          .rule = NMF_PULSE_WAIT_MESSAGE, .inputs = 2, .outputs = 1, .pin = NMF_GUID_MESSAGE},
     };
+#pragma pop_macro("NMF_GUID_C")
     for (size_t i = 0; i < sizeof(contracts) / sizeof(*contracts); i++)
         if (version == contracts[i].version && nmf_guid_equal(guid, contracts[i].guid))
             return &contracts[i];

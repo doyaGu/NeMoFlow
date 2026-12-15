@@ -702,7 +702,11 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
         if (inbox && (lane(v, NMF_PORT_IN) || lane(v, NMF_PORT_OUT))) {
             /* No user-authored exact body can bypass the catalog checks.
              * The compiler repeats a complete ticket group for each wait. */
+#pragma push_macro("NMF_GUID_C")
+#undef NMF_GUID_C
+#define NMF_GUID_C(d1, d2) {(d1), (d2)}
             static const nmf_guid_t group[] = {NMF_GUID_MESSAGE, NMF_INBOX_RECEIVER, NMF_GUID_BOOL};
+#pragma pop_macro("NMF_GUID_C")
             const bool input = lane(v, NMF_PORT_IN);
             if ((status = typed(c, v, &type)) != NMF_OK)
                 return status;
