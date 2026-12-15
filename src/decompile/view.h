@@ -59,6 +59,11 @@ typedef struct nmf_view_node {
                   * another, the node reads as a call. */
     uint32_t quiet; /* SWITCH: 1 + an output that entering on `on` never runs, such
                      * as a Sequencer's Exit Reset; 0 for none. */
+    bool steps;       /* SWITCH: `on` runs its next labeled output in turn, so a link into
+                       * `on` of one written already reads as `next step`. */
+    uint32_t restart; /* SWITCH with `steps`: 1 + the input that starts its labeled outputs
+                       * over from the first, through `quiet` straight into `on`; entered on
+                       * it, they read as `steps:`. 0 for none. */
     /* A graph's Locals that nothing writes and several inputs read: each
      * written once with its value, then read by its name. */
     const nmf_view_slot_t *constants;

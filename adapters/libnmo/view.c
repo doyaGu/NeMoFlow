@@ -1022,16 +1022,30 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
         break;
     case NMF_VIEW_SWITCH:
         if (block_is(n, 0x42530844u, 0x257b6053u)) {
-            /* Sequencer, from In: its next output, while Exit Reset, which
-             * only Reset runs, runs nothing. */
+            /* Sequencer, from In: its next output. Exit Reset, which only
+             * Reset runs, runs nothing, or only In at once: then Reset starts
+             * its steps over from the first. */
             v->on = port_named(v->inputs, v->input_count, "In");
             uint32_t reset = port_named(v->outputs, v->output_count, "Exit Reset");
+            uint32_t start = port_named(v->inputs, v->input_count, "Reset");
             const char **labels = nmf_arena_alloc(&m->arena, (v->output_count + 1) * sizeof(*labels));
-            bool resets = false;
-            for (size_t k = 0; reset != UINT32_MAX && k < m->link_count; ++k)
-                resets |= m->links[k].from == index && m->links[k].graph != index && m->links[k].output == reset;
-            if (v->on == UINT32_MAX || !labels || resets)
+            size_t resets = 0, steps = 0;
+            for (size_t k = 0; reset != UINT32_MAX && k < m->link_count; ++k) {
+                const nmf_view_link_t *l = &m->links[k];
+                if (l->from == index && l->graph != index && l->output == reset) {
+                    ++resets;
+                    steps += l->to == index && l->input == v->on && !l->delay;
+                }
+            }
+            if (v->on == UINT32_MAX)
                 return;
+            /* Any other way, it reads as a call, entered on In as its next step. */
+            v->form = form;
+            v->steps = true;
+            if (!labels || (resets && (resets != steps || start == UINT32_MAX)))
+                return;
+            if (resets)
+                v->restart = start + 1;
             for (size_t o = 0; o < v->output_count; ++o)
                 labels[o] = strncmp(v->outputs[o], "Out ", 4) ? NULL : keep(m, v->outputs[o] + 4);
             nmf_buffer_t b = {0};

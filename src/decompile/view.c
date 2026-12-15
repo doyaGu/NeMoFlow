@@ -18,6 +18,7 @@ typedef struct printer {
     size_t *leaving; /* Link indices grouped by the node they leave, in saved order. */
     size_t *entry_starts, *entering; /* The same, by the node they enter. */
     size_t loop;     /* The loop whose body is being written; NMF_VIEW_NONE outside one. */
+    size_t steps;    /* The steps being written; NMF_VIEW_NONE outside them. */
 } printer_t;
 
 static void indent(printer_t *p, unsigned depth)
@@ -394,6 +395,28 @@ static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned 
     joined(p, graph, join, input, depth);
 }
 
+/* A Sequencer entered where its steps start over: each output it runs in
+ * turn, under its number. */
+static void steps_statement(printer_t *p, size_t graph, size_t index, unsigned depth)
+{
+    const nmf_view_node_t *n = &p->view->nodes[index];
+    nmf_append(p->out, "steps:", 6);
+    line_end(p, index);
+    const size_t outer = p->steps;
+    p->steps = index;
+    for (uint32_t o = 0; o < n->output_count; ++o) {
+        if (o + 1 == n->quiet || !count_leaving(p, graph, index, o))
+            continue;
+        indent(p, depth + 1);
+        if (n->labels && n->labels[o])
+            nmf_printf(p->out, "step %s:\n", n->labels[o]);
+        else
+            nmf_printf(p->out, "%s:\n", port(n->outputs, n->output_count, o));
+        branch(p, graph, index, o, depth + 2, 0);
+    }
+    p->steps = outer;
+}
+
 static void loop_statement(printer_t *p, size_t graph, size_t index, uint32_t input, bool entered, unsigned depth)
 {
     const nmf_view_node_t *n = &p->view->nodes[index];
@@ -436,7 +459,8 @@ static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, 
 {
     const nmf_view_node_t *n = &p->view->nodes[index];
     nmf_view_form_t form = n->form;
-    if ((entered && input != n->on && (form == NMF_VIEW_ASSIGN || form == NMF_VIEW_IF ||
+    const bool stepping = form == NMF_VIEW_SWITCH && n->restart && entered && input + 1 == n->restart;
+    if ((entered && input != n->on && !stepping && (form == NMF_VIEW_ASSIGN || form == NMF_VIEW_IF ||
                                        form == NMF_VIEW_SWITCH || form == NMF_VIEW_WAIT)) ||
         (form == NMF_VIEW_SELECT && (!entered || !n->labels || input >= n->input_count)) ||
         (form == NMF_VIEW_PASS && !entered) || (form != NMF_VIEW_CALL && form != NMF_VIEW_PASS &&
@@ -480,7 +504,10 @@ static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, 
         nmf_append(p->out, "\n", 1);
         break;
     case NMF_VIEW_SWITCH:
-        switch_statement(p, graph, index, depth);
+        if (stepping)
+            steps_statement(p, graph, index, depth);
+        else
+            switch_statement(p, graph, index, depth);
         return;
     case NMF_VIEW_LOOP:
         if (n->body < n->output_count) {
@@ -514,6 +541,18 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
     if (again) {
         line_start(p, depth, delay);
         nmf_printf(p->out, link->to == p->loop ? "next\n" : "next %s\n", named(to->name));
+        return;
+    }
+    /* Into a Sequencer written already: on to its next step, or its steps
+     * over from the first. */
+    if (to->form == NMF_VIEW_SWITCH && to->steps && p->shown[link->to] &&
+        (link->input == to->on || link->input + 1 == to->restart)) {
+        line_start(p, depth, delay);
+        const bool next = link->input == to->on;
+        if (link->to == p->steps)
+            nmf_append(p->out, next ? "next step\n" : "restart\n", next ? 10 : 8);
+        else
+            nmf_printf(p->out, next ? "next step of %s\n" : "restart %s\n", named(to->name));
         return;
     }
     /* Entered again on another input: what that input does, as a call; what
@@ -606,7 +645,7 @@ bool nmf_view_print(const nmf_view_t *view, nmf_buffer_t *out)
         if (l->graph >= view->node_count || l->from >= view->node_count || l->to >= view->node_count)
             return false;
     }
-    printer_t p = {.view = view, .out = out, .loop = NMF_VIEW_NONE};
+    printer_t p = {.view = view, .out = out, .loop = NMF_VIEW_NONE, .steps = NMF_VIEW_NONE};
     p.shown = calloc(view->node_count + 1, sizeof(*p.shown));
     p.reached = calloc(view->node_count + 1, sizeof(*p.reached));
     p.written_on = malloc((view->node_count + 1) * sizeof(*p.written_on));

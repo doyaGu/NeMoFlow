@@ -342,11 +342,15 @@ Common building blocks read as the statement they act as:
 | `Send Message` | `send message "Name" to object` |
 | `Wait Message`, from `In` | `wait message "Name"` |
 | `Sequencer`, when `Exit Reset` runs nothing | `switch next step of node:`, a `case` per output |
+| `Sequencer` from `Reset`, when `Exit Reset` goes straight into `In` | `steps:`, a `step k:` per output, in turn |
 | Other blocks with `Loop In` and `Loop Out` | `loop call:` |
 | `Nop` | Nothing; its delay passes to what follows |
 
 A node entered on another input, such as a `Key Event` on `Off`, reads as a
-call. The link back to a loop's start reads `next` inside its body. A
+call. The link back to a loop's start reads `next` inside its body. A link into the
+`In` of a `Sequencer` written already reads `next step`, and into the `Reset`
+of one written as `steps:` reads `restart`, each with the node's name outside
+its own steps; after the last step, `next step` runs the first again. A
 statement that more than one way leads to ends with `// node name`, so a
 `goto` can be found.
 

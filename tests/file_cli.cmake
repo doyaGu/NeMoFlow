@@ -730,6 +730,38 @@ if(at EQUAL -1)
     message(FATAL_ERROR "The talk view does not read as statements:\n${cli_output}")
 endif()
 
+# A Sequencer whose Exit Reset goes straight into its In, entered on Reset,
+# reads as its steps in turn: a link back into its In is the next step, and
+# a link into its Reset from elsewhere starts its steps over.
+file(WRITE "${SCRATCH}/steps.nmf" [=[
+import Logics as L;
+script Steps on none {
+    in Start; in Again;
+    node turn: L.Sequencer;
+    node pause: L.Nop;
+    link Start -> turn.in[0];
+    link Again -> turn.in[0];
+    link turn.out[0] -> turn.in[1];
+    link turn.out[1] -> pause.in[0];
+    link back = pause.out[0] -> turn.in[1] { current_delay: 1, initial_delay: 1 };
+}
+]=])
+run_cli(compile --new "${SCRATCH}/steps.nmf" -o "${SCRATCH}/steps.nms")
+run_cli(decompile "${SCRATCH}/steps.nms" --view)
+set(expected_steps [=[
+script Steps (in Start, Again)
+  on Start:
+    steps:  // turn
+      step 1:
+        after 1 frame: next step
+  on Again:
+    restart turn
+]=])
+string(FIND "${cli_output}" "${expected_steps}" at)
+if(at EQUAL -1)
+    message(FATAL_ERROR "The steps view does not read as steps:\n${cli_output}")
+endif()
+
 # Arms meet where every way on from each reaches the same node, through
 # statements of their own, and that node follows them once; when it was
 # written before, one goto follows them. A switch whose None runs nothing
