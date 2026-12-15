@@ -79,7 +79,7 @@ bool class_type(void *, int, nmf_guid_t *)
     return false;
 }
 
-bool type_info(void *, nmf_guid_t type, nmf_type_info_t *out)
+bool describe_type(void *, nmf_guid_t type, nmf_type_info_t *out)
 {
     const nmf_guid_t integer = {0x5a5716fd, 0x44e276d7};
     if (type.d1 != integer.d1 || type.d2 != integer.d2)
@@ -283,9 +283,9 @@ int main(int argc, char **argv)
     const nmf_libraries_t *libraries = nmf_library_path_libraries(path);
 
     // Build the script in the host.
-    nmf_catalog_t catalog = {sizeof catalog, nullptr,    find,      describe,   slot,
-                             type,           type_name,  class_type, type_info, compatible,
-                             lookup,         member,     nullptr,    nullptr,   nullptr};
+    nmf_catalog_t catalog = {sizeof catalog, nullptr,    find,       describe,      slot,
+                             type,           type_name,  class_type, describe_type, compatible,
+                             lookup,         member,     nullptr,    nullptr,       nullptr};
     Log log;
     nmf_builder_t builder{};
     builder.size = sizeof builder;
