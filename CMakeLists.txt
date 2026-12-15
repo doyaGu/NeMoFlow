@@ -3,6 +3,11 @@ cmake_minimum_required(VERSION 3.15)
 project(NeMoFlow VERSION 0.2.0 LANGUAGES C)
 
 set(NMF_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+# Sources and tests hold UTF-8 text, which MSVC otherwise reads in the
+# system's code page.
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
 # Built on its own, or as part of another project (add_subdirectory or
 # FetchContent). As a part it builds its libraries only, unless asked for
 # more, and leaves the project's own settings alone.

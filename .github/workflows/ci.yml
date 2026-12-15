@@ -31,15 +31,23 @@ jobs:
 
   # The libnmo binding, the nemoflow CLI and the engine comparison, built
   # against libnmo at a fixed commit. Move LIBNMO_REF to take a newer libnmo.
+  # Windows builds with MSVC, both projects in Release so their runtimes match.
   libnmo:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
     env:
       LIBNMO_REF: ab7e172e8d4c85c2f6f53bbcf0805b890b08fb90
     steps:
+      # Sources, goldens and libnmo's data are read byte for byte.
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
@@ -75,11 +83,11 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libnmo-install" \
             -DNMO_BUILD_TESTS=OFF -DNMO_BUILD_TOOLS=OFF -DNMO_RENDER=OFF -DNMO_VIEWER=OFF \
             -DNMO_PLAYER=OFF -DNMO_USE_MPG123=OFF
-          cmake --build "$RUNNER_TEMP/libnmo-build" --parallel
-          cmake --install "$RUNNER_TEMP/libnmo-build"
+          cmake --build "$RUNNER_TEMP/libnmo-build" --config Release --parallel
+          cmake --install "$RUNNER_TEMP/libnmo-build" --config Release
       - name: Build and test with the libnmo binding
         run: |
           cmake -S . -B "$RUNNER_TEMP/nemoflow-libnmo" -DNMF_WITH_LIBNMO=ON \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libnmo-install"
-          cmake --build "$RUNNER_TEMP/nemoflow-libnmo" --parallel
-          ctest --test-dir "$RUNNER_TEMP/nemoflow-libnmo" --output-on-failure --parallel 4
+          cmake --build "$RUNNER_TEMP/nemoflow-libnmo" --config Release --parallel
+          ctest --test-dir "$RUNNER_TEMP/nemoflow-libnmo" -C Release --output-on-failure --parallel 4

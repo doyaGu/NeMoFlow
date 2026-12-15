@@ -28,6 +28,21 @@
 #include <string.h>
 #include <time.h>
 
+/* A wall-clock pause of about 2 ms. */
+#ifdef _WIN32
+__declspec(dllimport) void __stdcall Sleep(unsigned long milliseconds);
+static void pause_briefly(void)
+{
+    Sleep(2);
+}
+#else
+static void pause_briefly(void)
+{
+    struct timespec ts = {.tv_sec = 0, .tv_nsec = 2000000L};
+    nanosleep(&ts, NULL);
+}
+#endif
+
 static const nmo_guid_t k_sequencer = {0x42530844u, 0x257b6053u};
 
 static nmo_object_id_t find_object(const nmo_object_repository_t *repo, nmo_class_id_t cid,
@@ -449,9 +464,8 @@ static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
                 if (nmo_engine_step(engine, 0.0f) == NMO_OK) {
                     fired = (mr.emitted & 1u) != 0;
                     /* Poll with zero delta (proving wall clock, not activity delta!) up to 200ms. */
-                    struct timespec ts = {.tv_sec = 0, .tv_nsec = 2000000L};
                     for (int iter = 0; !fired && iter < 100; iter++) {
-                        nanosleep(&ts, NULL);
+                        pause_briefly();
                         mr.pulses = 0;
                         mr.emitted = 0;
                         if (nmo_engine_step(engine, 0.0f) != NMO_OK)
