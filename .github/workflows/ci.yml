@@ -56,6 +56,19 @@ jobs:
           git clone --quiet --filter=blob:none https://github.com/doyaGu/libnmo.git "$RUNNER_TEMP/libnmo"
           git -C "$RUNNER_TEMP/libnmo" checkout --quiet "$LIBNMO_REF"
           git -C "$RUNNER_TEMP/libnmo" submodule update --init --recursive --quiet
+      # Windows has no system zlib, and the binding recompresses records with
+      # zlib itself to keep their compression level; libnmo takes it too.
+      - name: Build zlib
+        if: runner.os == 'Windows'
+        run: |
+          git clone --quiet --filter=blob:none https://github.com/madler/zlib.git "$RUNNER_TEMP/zlib-src"
+          git -C "$RUNNER_TEMP/zlib-src" checkout --quiet 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf # v1.3.1
+          cmake -S "$RUNNER_TEMP/zlib-src" -B "$RUNNER_TEMP/zlib-build" -DZLIB_BUILD_EXAMPLES=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/zlib"
+          cmake --build "$RUNNER_TEMP/zlib-build" --config Release --parallel
+          cmake --install "$RUNNER_TEMP/zlib-build" --config Release
+          echo "$RUNNER_TEMP/zlib/bin" >> "$GITHUB_PATH"
+          echo "ZLIB_ROOT=$RUNNER_TEMP/zlib" >> "$GITHUB_ENV"
       # As libnmo's own CI does: lua.org fails now and then, so retry, and
       # check the archive against the SHA-256 libnmo names.
       - name: Get the Lua sources libnmo names
