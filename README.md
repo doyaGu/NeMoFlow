@@ -350,13 +350,22 @@ Common building blocks read as the statement they act as:
 | `Nop` | Nothing; its delay passes to what follows |
 
 A node entered on another input, such as a `Key Event` on `Off`, reads as a
-call. The link back to a loop's start reads `next` inside its body. A link into the
-`In` of a `Sequencer` written already reads `next step`, and into the `Reset`
-of one written as `steps:` reads `restart`, each with the node's name outside
-its own steps; after the last step, `next step` runs the first again. Into
-the `Reset` of one whose `Exit Reset` runs nothing, it reads `reset node`. A
-statement that more than one way leads to ends with `// node name`, so a
-`goto` can be found.
+call. The link back to a loop's start reads `next` inside its body. A link
+into the `In` of a `Sequencer` written already reads `next step`, and into
+the `Reset` of one written as `steps:` reads `restart`, each with the node's
+name outside its own steps; after the last step, `next step` runs the first
+again. Into the `Reset` of one whose `Exit Reset` runs nothing, it reads
+`reset node`. A statement that more than one way leads to ends with
+`// node name`, so a `goto` can be found.
+
+The `goto` lines left follow the graph's own shape, which a statement would
+misread. Most meet a node that some but not all branches reach, often under
+`together:`, where links that start at once may each run that node in the
+same frame. Others go back to a node still being written, in a loop without
+`Loop In` and `Loop Out` and often after a delay, or into a node written
+under another of the graph's inputs. Across the 52 Ballance documents the
+view writes 607 of them: 449 meetings, 118 ways back and 40 into another
+input's flow.
 
 Values read as a reader names them: enumerations and flags by the names the
 `types` library gives, attributes and keys by name, saved data as `[Type]`,
