@@ -381,8 +381,10 @@ writes them, which the call making it shows after `=>`.
 
 Text that is not UTF-8 reads as Windows-1252, the encoding Virtools files
 usually keep; a character already in UTF-8 stays as it is, even in a string
-that has both. With `--view`, `--encoding NAME` reads it in another. The
-names are the same on every system, without regard to case, dashes or
+that has both. With `--view`, `--encoding NAME` reads it in another,
+which takes each string whole: UTF-8 in it is not kept apart, since a
+multi-byte encoding such as GBK often has the same bytes for its own
+characters. The names are the same on every system, without regard to case, dashes or
 underscores: UTF-8, GBK or GB2312, GB18030, Big5, Shift_JIS, SJIS or
 Windows-31J, EUC-KR, EUC-JP, KOI8-R, KOI8-U, ISO-8859-1 (Latin1), -2
 (Latin2), -5, -7, -9 and -15, and `windows-NNN` or `cpNNN` for a code page.
