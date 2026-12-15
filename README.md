@@ -353,7 +353,8 @@ A node entered on another input, such as a `Key Event` on `Off`, reads as a
 call. The link back to a loop's start reads `next` inside its body. A link into the
 `In` of a `Sequencer` written already reads `next step`, and into the `Reset`
 of one written as `steps:` reads `restart`, each with the node's name outside
-its own steps; after the last step, `next step` runs the first again. A
+its own steps; after the last step, `next step` runs the first again. Into
+the `Reset` of one whose `Exit Reset` runs nothing, it reads `reset node`. A
 statement that more than one way leads to ends with `// node name`, so a
 `goto` can be found.
 

@@ -1042,6 +1042,8 @@ static void shape(maker_t *m, size_t index, const nmo_script_node_t *n)
             /* Any other way, it reads as a call, entered on In as its next step. */
             v->form = form;
             v->steps = true;
+            if (!resets && start != UINT32_MAX)
+                v->clear = start + 1;
             if (!labels || (resets && (resets != steps || start == UINT32_MAX)))
                 return;
             if (resets)

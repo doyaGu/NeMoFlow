@@ -739,30 +739,41 @@ endif()
 
 # A Sequencer whose Exit Reset goes straight into its In, entered on Reset,
 # reads as its steps in turn: a link back into its In is the next step, and
-# a link into its Reset from elsewhere starts its steps over.
+# a link into its Reset from elsewhere starts its steps over. One whose Exit
+# Reset runs nothing is only taken back before its first step.
 file(WRITE "${SCRATCH}/steps.nmf" [=[
 import Logics as L;
 script Steps on none {
-    in Start; in Again;
+    in Start; in Again; in Tick; in Clear; out Beat;
     node turn: L.Sequencer;
     node pause: L.Nop;
+    node beat: L.Sequencer;
     link Start -> turn.in[0];
     link Again -> turn.in[0];
     link turn.out[0] -> turn.in[1];
     link turn.out[1] -> pause.in[0];
     link back = pause.out[0] -> turn.in[1] { current_delay: 1, initial_delay: 1 };
+    link Tick -> beat.in[1];
+    link beat.out[1] -> Beat;
+    link Clear -> beat.in[0];
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/steps.nmf" -o "${SCRATCH}/steps.nms")
 run_cli(decompile "${SCRATCH}/steps.nms" --view)
 set(expected_steps [=[
-script Steps (in Start, Again)
+script Steps (in Start, Again, Tick, Clear; out Beat)
   on Start:
     steps:  // turn
       step 1:
         after 1 frame: next step
   on Again:
     restart turn
+  on Tick:
+    switch next step of beat:  // beat
+      case 1:
+        emit Beat
+  on Clear:
+    reset beat
 ]=])
 string(FIND "${cli_output}" "${expected_steps}" at)
 if(at EQUAL -1)

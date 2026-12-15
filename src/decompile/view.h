@@ -64,6 +64,8 @@ typedef struct nmf_view_node {
     uint32_t restart; /* SWITCH with `steps`: 1 + the input that starts its labeled outputs
                        * over from the first, through `quiet` straight into `on`; entered on
                        * it, they read as `steps:`. 0 for none. */
+    uint32_t clear;   /* SWITCH with `steps`: 1 + the input that only takes it back before
+                       * its first labeled output, running nothing; 0 for none. */
     /* A graph's Locals that nothing writes and several inputs read: each
      * written once with its value, then read by its name. */
     const nmf_view_slot_t *constants;

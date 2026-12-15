@@ -543,6 +543,14 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
         nmf_printf(p->out, link->to == p->loop ? "next\n" : "next %s\n", named(to->name));
         return;
     }
+    /* Into a Sequencer written already: back before its first step, when
+     * that runs nothing. */
+    if (to->form == NMF_VIEW_SWITCH && to->steps && to->clear && p->shown[link->to] &&
+        link->input + 1 == to->clear) {
+        line_start(p, depth, delay);
+        nmf_printf(p->out, "reset %s\n", named(to->name));
+        return;
+    }
     /* Into a Sequencer written already: on to its next step, or its steps
      * over from the first. */
     if (to->form == NMF_VIEW_SWITCH && to->steps && p->shown[link->to] &&
