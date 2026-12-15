@@ -222,8 +222,8 @@ belongs to by their names. Paths are for anchored sources only: a new
 source cannot name another graph's locals or ports. What no name reaches,
 because a nearer declaration hides it or it has no saved name, is declared
 once with its saved type, as in
-`ref "Parameter Type": parameter<"Registered Parameter"> = parameter(file_id: 580);`,
-and links read it as `"Parameter Type"`. A type takes the name the bundled
+`ref "parameter": parameter<bool> = parameter(file_id: 773);`, and links
+read it as `"parameter"`. A type takes the name the bundled
 `types` library gives it. Check accepts any name for the same type, and a ref
 without one. An `Op` node still saved as `Op` is named after its operation,
 as in `node getWorldMatrix: Logics.Op;`; check still compares the saved name.
@@ -244,6 +244,8 @@ Locals read as `local` lines with their values:
   joined by ` | `, or as an integer when no names give the value back;
 - several numbers with their type's name, as in `vec3(0.0, 1.0, 0.0)` or
   `"Vector 2D"(2.0, 4.0)`;
+- a Registered Parameter by the word of the type it holds, as in `bool`, or
+  as the bytes of that type's GUID;
 - any other value of a fixed size as its bytes, as in `bytes"00000000"`, and
   a string saved in another encoding as the bytes of a `str`;
 - a value kept as a chunk of its own, such as dependency options or a 2D
@@ -280,7 +282,8 @@ graphs and across scripts. A float takes any number and a time a duration
 such as `2.5s`. Each is rounded to the 32-bit value the file stores, so
 other digits for the same value change nothing, here and in the numbers of
 `vec3(...)` and other types. An enum or flags value takes member names or
-an integer, and a key `key("A")` or its scan code. A string may change its
+an integer, a key `key("A")` or its scan code, and a Registered Parameter
+another type word or GUID's bytes. A string may change its
 length. Several numbers take as many as their type has; bytes and a
 `subchunk(bytes"...")` take others of the size the value keeps, and a
 string saved as bytes others that end at their only zero byte. An object

@@ -925,9 +925,9 @@ static nmo_status_t subchunk_value(topology_t *topology, const nmo_parameter_sta
  * writes it: message("Name") or attribute("Name") (by number when the name
  * is not the file's only one), another manager's entry by its number,
  * key("Name"), an enum's member names, Type(x, y, ...) for numbers that are
- * all finite, subchunk(bytes"...") for a value kept as a chunk and the stored
- * bytes for any other value of a fixed size. NULL with NMO_OK for any other
- * value. */
+ * all finite, subchunk(bytes"...") for a value kept as a chunk, the word of
+ * the type a Registered Parameter holds and the stored bytes for any other
+ * value of a fixed size. NULL with NMO_OK for any other value. */
 static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_t *value, const char *type_name,
                                 nmf_ast_expr_t **out)
 {
@@ -955,10 +955,25 @@ static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_
         *out = call_of(arena, word(message ? "message" : "attribute"), &arg, 1);
         return *out ? NMO_OK : NMO_ERR_NOMEM;
     }
-    const nmo_type_descriptor_t *described =
-        topology->types ? nmo_type_registry_find_by_guid(topology->types, value->type_guid) : NULL;
     const uint8_t *bytes = value->buffer_data.data;
     const size_t size = value->buffer_data.count;
+    /* A Registered Parameter holds a type: its word when it has one, else
+     * the type's stored GUID. */
+    if (nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER) && value->mode == CKPARAM_MODE_BUFFER && bytes &&
+        size == 8 && nmo_guid_is_null(value->manager_guid)) {
+        uint32_t d[2];
+        for (size_t i = 0; i < 2; ++i)
+            d[i] = (uint32_t)bytes[4 * i] | (uint32_t)bytes[4 * i + 1] << 8 | (uint32_t)bytes[4 * i + 2] << 16 |
+                   (uint32_t)bytes[4 * i + 3] << 24;
+        const nmf_word_t *held = nmf_word_of_guid((nmf_guid_t){d[0], d[1]});
+        if (held && (*out = nmf_arena_alloc(arena, sizeof(**out))))
+            **out = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .as.path = {.name = word(held->word)}};
+        else if (!held)
+            *out = bytes_expr(arena, bytes, size);
+        return *out ? NMO_OK : NMO_ERR_NOMEM;
+    }
+    const nmo_type_descriptor_t *described =
+        topology->types ? nmo_type_registry_find_by_guid(topology->types, value->type_guid) : NULL;
     if (value->mode != CKPARAM_MODE_BUFFER || !bytes || !size || !described || !described->engine.known ||
         described->object_class_id || (described->engine.parameter_flags & CKPARAMETERTYPE_VARIABLESIZE) ||
         described->engine.default_size != size || !nmo_guid_is_null(value->manager_guid))

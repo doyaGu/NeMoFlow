@@ -2272,8 +2272,10 @@ static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository
             : nmf_guid_equal(type, NMF_GUID_FLOAT) ? LOCAL_FLOAT
             : nmf_guid_equal(type, NMF_GUID_TIME)  ? LOCAL_TIME
             : nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY) ? LOCAL_KEY
-            : nmf_named_values(types, s->base.type_guid)  ? LOCAL_ENUM
-                                                          : LOCAL_OTHER;
+            /* Saved as the GUID of the type it holds, not the members' index. */
+            : nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER) ? LOCAL_OTHER
+            : nmf_named_values(types, s->base.type_guid)          ? LOCAL_ENUM
+                                                                  : LOCAL_OTHER;
     return s;
 }
 
@@ -2573,6 +2575,23 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
             want.after = literal_bytes(nmf_literal_text(edited, NMF_VALUE_BYTES), &want.after_size);
         if (!want.after)
             takes = "a string, or bytes ending at their only zero byte";
+    } else if (nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER)) {
+        /* The type it holds, by its word, or the bytes of that type's GUID. */
+        want.after = literal_bytes(nmf_literal_text(edited, NMF_VALUE_BYTES), &want.after_size);
+        for (size_t i = 0; !want.after && edited && edited->kind == NMF_EXPR_PATH && !edited->as.path.base &&
+                           !edited->as.path.count && i < NMF_WORD_COUNT;
+             ++i) {
+            if (!nmf_text_is(edited->as.path.name.text, nmf_words[i].word))
+                continue;
+            const uint32_t d[2] = {nmf_words[i].guid.d1, nmf_words[i].guid.d2};
+            if (!(want.after = malloc(8)))
+                return NMO_ERR_NOMEM;
+            for (size_t k = 0; k < 8; ++k)
+                want.after[k] = (uint8_t)(d[k / 4] >> 8 * (k % 4));
+            want.after_size = 8;
+        }
+        if (!want.after)
+            takes = "a type word such as bool, or the bytes of the type's GUID";
     } else if (kind == LOCAL_OTHER) {
         /* A value of several numbers, or the bytes of another fixed one. */
         const size_t components = nmf_original_components(type);

@@ -469,9 +469,10 @@ if(NOT wall_sha STREQUAL wall_again_sha)
     message(FATAL_ERROR "Wall timer graph changed on roundtrip")
 endif()
 
-# Locals of an enum, flags, a key or a vector type are written with their
-# values: an enum by its member's name, flags by theirs joined by " | " and a
-# key by its name, which a source may change, and a vector by its numbers,
+# Locals of an enum, flags, a key, a vector or a Registered Parameter type are
+# written with their values: an enum by its member's name, flags by theirs
+# joined by " | ", a key by its name and a Registered Parameter by the word of
+# the type it holds, which a source may change, and a vector by its numbers,
 # which it may not.
 file(WRITE "${SCRATCH}/values.nmf" [=[
 import Logics as L;
@@ -486,10 +487,13 @@ script Ready on none {
     local Op: T."Comparison Operator" = "Less than";
     local Wanted: T."Keyboard Key" = key("Space");
     local Spot: vec3 = vec3(1.0, 2.5, -3.0);
+    local Kind: T."Registered Parameter" = bool;
     node Check: L.Test;
     node Watch: C."Key Event";
     node Move: X.Translate;
     node View: I."Additional View";
+    node Add: L."Insert Column";
+    link Kind -> Add.pin[3];
     link Look -> View.pin[1];
     link Go -> Check.in[0];
     link Check.out[0] -> Went;
@@ -504,7 +508,8 @@ file(READ "${SCRATCH}/values-back.nmf" values_back)
 foreach(line IN ITEMS "local Look: \"Render Options\" = \"Background Sprites | Clear ZBuffer | Clear Back Buffer\";"
                       "local Op: \"Comparison Operator\" = \"Less than\";"
                       "local Wanted: \"Keyboard Key\" = key(\"Space\");"
-                      "local Spot: vec3 = vec3(1.0, 2.5, -3.0);")
+                      "local Spot: vec3 = vec3(1.0, 2.5, -3.0);"
+                      "local Kind: \"Registered Parameter\" = bool;")
     string(FIND "${values_back}" "${line}" at)
     if(at EQUAL -1)
         message(FATAL_ERROR "Expected the decompiled values to read ${line}")
@@ -512,6 +517,7 @@ foreach(line IN ITEMS "local Look: \"Render Options\" = \"Background Sprites | C
 endforeach()
 string(REPLACE "\"Less than\";" "2;" values_edited "${values_back}")
 string(REPLACE "key(\"Space\")" "key(\"A\")" values_edited "${values_edited}")
+string(REPLACE "\"Registered Parameter\" = bool;" "\"Registered Parameter\" = int;" values_edited "${values_edited}")
 string(REPLACE "\"Background Sprites | Clear ZBuffer | Clear Back Buffer\"" "\"Foreground Sprites|Background Sprites\""
     values_edited "${values_edited}")
 file(WRITE "${SCRATCH}/values-edited.nmf" "${values_edited}")
@@ -520,8 +526,9 @@ run_cli(decompile --inline-raw "${SCRATCH}/values-edited.nms" -o "${SCRATCH}/val
 file(READ "${SCRATCH}/values-again.nmf" values_again)
 if(NOT values_again MATCHES "local Look: \"Render Options\" = \"Background Sprites \\| Foreground Sprites\";" OR
    NOT values_again MATCHES "local Op: \"Comparison Operator\" = \"Not Equal\";" OR
-   NOT values_again MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);")
-    message(FATAL_ERROR "The edited flags, enum and key values did not reach the file")
+   NOT values_again MATCHES "local Wanted: \"Keyboard Key\" = key\\(\"A\"\\);" OR
+   NOT values_again MATCHES "local Kind: \"Registered Parameter\" = int;")
+    message(FATAL_ERROR "The edited flags, enum, key and type values did not reach the file")
 endif()
 # With the default companion, an edit may write a value in another form:
 # the records after it stay where they were.
