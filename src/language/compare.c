@@ -598,7 +598,7 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
         return nmf_ast_type_name_equal(a->as.order.before, b->as.order.before) &&
                nmf_ast_type_name_equal(a->as.order.after, b->as.order.after);
     const nmf_ast_function_t *f = &a->as.operation.function, *g = &b->as.operation.function;
-    bool same = a->kind == NMF_ITEM_OPERATION && same_name(a->as.operation.name, b->as.operation.name) &&
+    bool same = a->kind == NMF_ITEM_OPERATION && same_declared(c, a->as.operation.name, b->as.operation.name) &&
                 same_type_ref(a->as.operation.operation, b->as.operation.operation) &&
                 f->input_count == g->input_count && same_type_ref(f->result, g->result);
     for (size_t k = 0; same && k < f->input_count; k++)

@@ -102,7 +102,7 @@ endfunction()
 # The lines of a Level 0 export that match `pattern`: its import roots and
 # the records written as items.
 set(node_lines "^(import |    node )")
-set(operation_lines "^(import |    operation |    link |    raw operation )")
+set(operation_lines "^(import |    (@\\[file_id: [0-9]+\\] )?operation |    link |    raw operation )")
 function(exported path pattern out)
     string(REPLACE "node " "(${EDITOR_RECTANGLE_PREFIX})?node " pattern "${pattern}")
     file(STRINGS "${path}" lines REGEX "${pattern}")
@@ -383,22 +383,22 @@ script Ops on none {
 }
 ]=])
 set(operated "\
-    operation o_6: operations.Addition(time, float) -> time;
+    @[file_id: 6] operation o_6: operations.Addition(time, float) -> time;
     link o_2 -> o_6.pin[0];
     link o_3 -> o_6.pin[1];
-    operation o_10: operations.\"Square Root\"(float) -> float;
+    @[file_id: 10] operation o_10: operations.\"Square Root\"(float) -> float;
     link o_3 -> o_10.pin[0];
-    operation o_14: operations.Addition(float, float) -> float;
+    @[file_id: 14] operation o_14: operations.Addition(float, float) -> float;
     link o_10.pout[0] -> o_14.pin[0];
     link o_10.pout[0] -> o_14.pin[1];
     link o_14.pout[0] -> o_5;
-    operation o_18: operations.\"Get Mouse X\"() -> int;")
+    @[file_id: 18] operation o_18: operations.\"Get Mouse X\"() -> int;")
 run_cli(0 "${lib}" compile --new "${SCRATCH}/ops.nmf" -o "${SCRATCH}/ops.nms")
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/ops.nms" --import operations --import types
     -o "${SCRATCH}/ops.back.nmf")
 exported("${SCRATCH}/ops.back.nmf" "${operation_lines}" found)
 set(want "import operations as operations;\nimport types as types;\n${operated}
-    operation o_22: operations.\"Get Name\"(types.\"3D Entity\") -> str;
+    @[file_id: 22] operation o_22: operations.\"Get Name\"(types.\"3D Entity\") -> str;
     link o_4 -> o_22.pin[0];")
 if(NOT found STREQUAL want)
     message(FATAL_ERROR "Expected\n${want}\nbut the export has\n${found}")
@@ -421,7 +421,11 @@ run_cli(2 "${lib}" check "${SCRATCH}/ops.wrong.nmf" "${SCRATCH}/ops.nms")
 if(NOT cli_error MATCHES "mismatch at .*\\[source\\[2\\]\\.records\\[[0-9]+\\]\\.item")
     message(FATAL_ERROR "Expected the changed operation to be found: ${cli_error}")
 endif()
-string(REPLACE "operation o_18:" "operation o_19:" absent "${back}")
+# An operation is anchored by file ID, so another name is the source's own.
+string(REPLACE "operation o_18:" "operation mouseX:" renamed "${back}")
+file(WRITE "${SCRATCH}/ops.renamed.nmf" "${renamed}")
+run_cli(0 "${lib}" check "${SCRATCH}/ops.renamed.nmf" "${SCRATCH}/ops.nms")
+string(REPLACE "@[file_id: 18] operation o_18:" "@[file_id: 19] operation o_19:" absent "${back}")
 file(WRITE "${SCRATCH}/ops.absent.nmf" "${absent}")
 run_cli(2 "${lib}" check "${SCRATCH}/ops.absent.nmf" "${SCRATCH}/ops.nms")
 if(NOT cli_error MATCHES "operation o_19 at source\\[2\\]\\.records\\[[0-9]+\\] is not one the base has")
@@ -452,8 +456,8 @@ if(NOT made STREQUAL "0")
 endif()
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/legacy.nms" --import operations
     -o "${SCRATCH}/legacy.back.nmf")
-exported("${SCRATCH}/legacy.back.nmf" "^(import |    operation |    raw operation )" found)
-if(NOT found MATCHES "^import operations as operations;\n    operation o_[0-9]+: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
+exported("${SCRATCH}/legacy.back.nmf" "^(import |    (@\\[file_id: [0-9]+\\] )?operation |    raw operation )" found)
+if(NOT found MATCHES "^import operations as operations;\n    @\\[file_id: [0-9]+\\] operation o_[0-9]+: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
     message(FATAL_ERROR "Expected only the operation with modern slot names as shorthand:\n${found}")
 endif()
 file(READ "${SCRATCH}/legacy.back.nmf" back)
@@ -521,27 +525,29 @@ foreach(line IN ITEMS
         message(FATAL_ERROR "Missing ${line} in the operation graph export")
     endif()
 endforeach()
-exported("${SCRATCH}/retained-ops.back.nmf" "^        (operation |link )" found)
+exported("${SCRATCH}/retained-ops.back.nmf" "^        ((@\\[file_id: [0-9]+\\] )?operation |link )" found)
 if(NOT found MATCHES
         "operation (o_[0-9]+): operations[.]Addition[(]int, int[)] -> int;\n        link (o_[0-9]+)[.]pout")
     message(FATAL_ERROR "Expected a nested operation reading another operation's output:\n${found}")
 endif()
 set(add "${CMAKE_MATCH_1}")
 set(twice "${CMAKE_MATCH_2}")
+string(SUBSTRING "${add}" 2 -1 add_id)
+string(SUBSTRING "${twice}" 2 -1 twice_id)
 set(want [=[
-        operation @add@: operations.Addition(int, int) -> int;
+        @[file_id: @add_id@] operation @add@: operations.Addition(int, int) -> int;
         link @twice@.pout[0] -> @add@.pin[0];
         link o_12 -> @add@.pin[1];
         link @add@.pout[0] -> o_11;
         link @add@.pout[0] -> o_10;
-        operation @twice@: operations.Addition(int, int) -> int;
+        @[file_id: @twice_id@] operation @twice@: operations.Addition(int, int) -> int;
         link o_9 -> @twice@.pin[0];
         link o_9 -> @twice@.pin[1];]=])
 string(CONFIGURE "${want}" want @ONLY)
 if(NOT found STREQUAL want)
     message(FATAL_ERROR "Expected nested operations and links in saved order:\n${found}")
 endif()
-string(REPLACE "operation ${twice}:" "operation o_4294967295:" wrong "${back}")
+string(REPLACE "@[file_id: ${twice_id}] operation ${twice}:" "@[file_id: 4294967295] operation o_4294967295:" wrong "${back}")
 file(WRITE "${SCRATCH}/retained-ops.absent.nmf" "${wrong}")
 run_cli(2 "${lib}" check "${SCRATCH}/retained-ops.absent.nmf" "${SCRATCH}/retained-ops.nms")
 if(NOT cli_error MATCHES

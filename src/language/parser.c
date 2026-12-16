@@ -2461,8 +2461,8 @@ static bool record_anchor(parser_t *p, nmf_ast_record_t *record)
         }
     } else if (record->file_id && !(port && (pulse || lane == NMF_PORT_LOCAL || lane == NMF_PORT_SETTING)) &&
                !at_word(p, "graph") && !at_word(p, "node") && !at_word(p, "link") &&
-               !at_word(p, "wire")) {
-        fail_found(p, "Expected a pulse port, graph, node or named link after the file_id anchor but found %s");
+               !at_word(p, "wire") && !at_word(p, "operation")) {
+        fail_found(p, "Expected a pulse port, graph, node, operation or named link after the file_id anchor but found %s");
         return false;
     }
     return true;

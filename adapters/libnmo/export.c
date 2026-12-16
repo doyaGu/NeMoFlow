@@ -600,7 +600,7 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
     for (size_t k = 0; k < it->input_count; k++)
         o->as.operation.function.inputs[k] = written(b, &it->types[k + 1]);
     out[0] = (nmf_ast_record_t){.object = word(b, "operation"), .symbol = o->as.operation.name,
-                                .item = o};
+                                .file_id = it->members[0], .item = o};
     size_t n = 1;
     for (size_t k = 0; k < it->input_count; k++) {
         if (!it->sources[k])
@@ -2705,14 +2705,16 @@ static nmo_status_t check_instance(const nmf_ast_record_t *node, const nmf_insta
                      alias ? "." : "", (int)block->text.size, block->text.data);
 }
 
-/* An operation item asserts the identity of a verified operation in the base. */
-static nmo_status_t check_operation(const nmf_ast_name_t *name, const nmf_instances_t *instances,
+/* An operation item asserts the identity of a verified operation in the
+ * base: the one its anchor names, or else the o_<file ID> its name is. */
+static nmo_status_t check_operation(const nmf_ast_record_t *record, const nmf_instances_t *instances,
                                      const nmf_buffer_t *path, nmf_report_t *report)
 {
-    unsigned long file_id = 0;
-    int used = 0;
-    if (sscanf(name->text.data, "o_%lu%n", &file_id, &used) == 1 &&
-        (size_t)used == name->text.size && file_id <= UINT32_MAX) {
+    const nmf_ast_name_t *name = &record->item->as.operation.name;
+    unsigned long file_id = record->file_id;
+    int used = (int)name->text.size;
+    if (file_id || (sscanf(name->text.data, "o_%lu%n", &file_id, &used) == 1 &&
+                    (size_t)used == name->text.size && file_id <= UINT32_MAX)) {
         size_t member = 0;
         if (nmf_instances_operation(instances, (uint32_t)file_id, &member) && !member)
             return NMO_OK;
@@ -2740,7 +2742,7 @@ static nmo_status_t check_instances(const nmf_ast_record_t *records, size_t coun
             nmf_printf(path, ".records[%zu]", i);
             if (path->failed)
                 return NMO_ERR_NOMEM;
-            NMO_RETURN_IF_ERROR(check_operation(&record->item->as.operation.name, instances, path, report));
+            NMO_RETURN_IF_ERROR(check_operation(record, instances, path, report));
         } else if (record->type.count) {
             /* Ordinary graphs verify Nop by GUID, version and port lanes. */
             if (!raw && record->type.count == 1 && names(record->type.segments[0], "Nop"))
