@@ -93,6 +93,8 @@ typedef struct {
     root *object;
     size_t index;
     nmf_text_t label;
+    nmf_text_t want; /* The readable name before it is made unique in its graph. */
+    nmf_text_t path; /* The binding name: the label after its graphs' labels. */
     bool used, edited, written;
     bool folded;    /* Its constant is shown in the pin it feeds. */
     size_t readers; /* References to it, other than as a behavior's local. */
@@ -161,6 +163,29 @@ static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *pre
     }
     bool number = text.size && text.data[0] >= '0' && text.data[0] <= '9';
     return nmf_readable_name(names, text, number ? (output ? "output" : "input") : "", "");
+}
+/* Name a behavior from a display text. Its label is unique in the document
+ * until its graph is written, where it only has to be unique among the
+ * graph's ports and other children; `want` keeps the name to start from. */
+static bool name_behavior(projection *p, symbol *s, nmf_text_t display, const char *prefix)
+{
+    nmf_set_t fresh = {.arena = p->arena, .same = nmf_set_same_text};
+    s->want = nmf_readable_name(&fresh, display, prefix, "");
+    s->label = nmf_readable_name(&p->names, display, prefix, "");
+    return s->want.data && s->label.data;
+}
+static nmf_text_t joined(nmf_arena_t *a, nmf_text_t outer, nmf_text_t inner)
+{
+    if (!outer.size)
+        return inner;
+    char *t = nmf_arena_alloc(a, outer.size + inner.size + 2);
+    if (!t)
+        return (nmf_text_t){0};
+    memcpy(t, outer.data, outer.size);
+    t[outer.size] = '.';
+    memcpy(t + outer.size + 1, inner.data, inner.size);
+    t[outer.size + 1 + inner.size] = 0;
+    return (nmf_text_t){t, outer.size + 1 + inner.size};
 }
 static val *identity(projection *p, symbol *s, const char *cls)
 {
@@ -1178,18 +1203,27 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     if (!binding || depth > 4 * NMF_GRAPH_DEPTH_MAX)
         return false;
     const val *f = s->object->as.object.fields, *b = behavior(s), *proto = get(b, "prototype");
-    /* Ports, nested behaviors and actions share a lexical scope. Only
-     * behavior instances also have to be unique across the binding table. */
+    /* Ports, nested behaviors and actions share a lexical scope. A behavior
+     * binds by its path, the labels of its graphs and its own, so the same
+     * graph reads the same wherever it is copied. */
     const val *nodes = get(b, "nodes");
     bool first_native = false;
-    if (p->readable) {
-        each(i, nodes) {
-            symbol *child = lookup(p, at(nodes, i));
-            if (!child || !child->label.data || !nmf_readable_reserve(&ports_used, child->label))
+    if (!s->path.size)
+        s->path = s->label;
+    each(i, nodes) {
+        symbol *child = lookup(p, at(nodes, i));
+        if (!child || !child->label.data)
+            return false;
+        if (p->readable) {
+            child->label = nmf_readable_name(&ports_used, child->want.data ? child->want : child->label, "", "");
+            if (!child->label.data)
                 return false;
             if (!i)
                 first_native = get(behavior(child), "prototype") != NULL;
         }
+        child->path = joined(p->arena, s->path, child->label);
+        if (!child->path.data)
+            return false;
     }
     size_t start = p->out->size;
     const char *name = s->label.data;
@@ -1209,7 +1243,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     } else
         nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
     push(p->bindings, binding);
-    put(binding, "instance", ref(p->arena, s->label));
+    put(binding, "instance", ref(p->arena, s->path));
     put(binding, "layout", get(f, "layout"));
     put(binding, "settings", copy_except(p->arena, b, topology, 0));
     put(binding, "activity", get(f, "activity"));
@@ -1327,7 +1361,15 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         s->index = p.count++;
         s->object = r;
         if (type(r, "Behavior"))
-            s->label = readable ? display_label(&p.names, r, "") : label(p.arena, r, p.count, "");
+        {
+            if (readable) {
+                const val *nm = get(r->as.object.fields, "name");
+                nmf_text_t text = is(nm, STRING) && nm->as.text.size ? nm->as.text : word("native");
+                if (!name_behavior(&p, s, text, ""))
+                    return false;
+            } else
+                s->label = label(p.arena, r, p.count, "");
+        }
     }
     if (!doc || p.arena->failed)
         return false;
@@ -1365,11 +1407,9 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                 if (!is(target, STRING) || !target->as.text.size)
                     target = key;
             }
-            if (!strncmp(op, "Get ", 4) && is(target, STRING) && target->as.text.size)
-                s->label = nmf_readable_name(&p.names, target->as.text, "get", "");
-            else
-                s->label = nmf_readable_name(&p.names, word(op), "", "");
-            if (!s->label.data)
+            if (!(!strncmp(op, "Get ", 4) && is(target, STRING) && target->as.text.size
+                      ? name_behavior(&p, s, target->as.text, "get")
+                      : name_behavior(&p, s, word(op), "")))
                 return false;
         }
     }
@@ -1385,9 +1425,8 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         bool hide = nmf_text_is(name->as.text, "Hide") && guid_is(proto, "31d97d82-78d54d98");
         if (show || hide) {
             const val *target = visibility_target(&p, get(b, "target"));
-            if (is(target, STRING) && target->as.text.size)
-                s->label = nmf_readable_name(&p.names, target->as.text, show ? "show" : "hide", "");
-            if (!s->label.data)
+            if (is(target, STRING) && target->as.text.size &&
+                !name_behavior(&p, s, target->as.text, show ? "show" : "hide"))
                 return false;
         }
     }
@@ -1464,6 +1503,7 @@ typedef struct {
     size_t count;
     binding *bindings;
     size_t size;
+    nmf_text_t scope; /* The path of the graph being restored. */
 } lowering;
 static int compare_bindings(const void *a, const void *b)
 {
@@ -1473,6 +1513,20 @@ static binding *find(lowering *l, nmf_text_t name)
 {
     binding key = {.name = name};
     return bsearch(&key, l->bindings, l->size, sizeof(binding), compare_bindings);
+}
+/* A child of the graph being restored, bound by its path. */
+static binding *find_child(lowering *l, nmf_text_t name)
+{
+    if (!l->scope.size)
+        return find(l, name);
+    char *t = nmf_arena_alloc(l->arena, l->scope.size + name.size + 2);
+    if (!t)
+        return NULL;
+    memcpy(t, l->scope.data, l->scope.size);
+    t[l->scope.size] = '.';
+    memcpy(t + l->scope.size + 1, name.data, name.size);
+    t[l->scope.size + 1 + name.size] = 0;
+    return find(l, (nmf_text_t){t, l->scope.size + 1 + name.size});
 }
 static bool reject(lowering *l, nmf_span_t span, const char *why)
 {
@@ -1553,7 +1607,7 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
         if ((x->kind != NMF_ITEM_NODE && x->kind != NMF_ITEM_GRAPH) ||
             !nmf_text_equal(item_name(x)->text, e->as.path.name.text))
             continue;
-        binding *child = find(l, e->as.path.name.text);
+        binding *child = find_child(l, e->as.path.name.text);
         if (!child)
             return NULL;
         const nmf_ast_expr_t *idx = p->as.port.index;
@@ -1661,7 +1715,7 @@ static nmf_text_t bound_pin(lowering *l, const nmf_ast_expr_t *e, unsigned index
         return none;
     if (!l)
         return node;
-    binding *entry = find(l, node);
+    binding *entry = find_child(l, node);
     if (!entry)
         return none;
     const val *pins = get(get(entry->data, "settings"), "pins");
@@ -1744,7 +1798,7 @@ static bool restore_assignment(dispatch *d, const val *src, const nmf_ast_stmt_t
     if (!c.node.size || stmt->as.assign.compound)
         return reject(l, stmt->span, "expected a native assignment");
     const item *node = child_node(d->items, c.node);
-    binding *entry = find(l, c.node);
+    binding *entry = find_child(l, c.node);
     const val *data = entry ? entry->data : NULL, *settings = get(data, "settings");
     const val *ins = get(data, "inputs"), *outs = get(settings, "pouts"), *pins = get(settings, "pins");
     if (!node || !length(ins) || length(outs) != 1 || !is(at(outs, 0), REF))
@@ -1819,7 +1873,7 @@ static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *st
     if (!name.size || (test && !nmf_text_equal(name, condition_pin(l, e->as.binary.right, 2))))
         return reject(l, e->span, "expected a switch input or test comparison");
     const item *node = child_node(d->items, name);
-    binding *entry = find(l, name);
+    binding *entry = find_child(l, name);
     const val *data = entry ? entry->data : NULL;
     const val *ins = get(data, "inputs"), *outs = get(data, "outputs"),
               *pins = get(get(data, "settings"), "pins");
@@ -1937,7 +1991,7 @@ static bool bridge(const nmf_ast_expr_t *e, void *user)
     bool dest = nmf_text_is(post->as.port.lane.text, "in");
     if (!dest && !nmf_text_is(post->as.port.lane.text, "out"))
         return false;
-    binding *child = find(b->l, e->as.path.name.text);
+    binding *child = find_child(b->l, e->as.path.name.text);
     if (!child)
         return false;
     const val *symbol = resolve(b->l, NULL, b->scope, e, dest);
@@ -2156,7 +2210,7 @@ static bool saved_item(lowering *l, const item *x)
     }
     case NMF_ITEM_NODE:
     case NMF_ITEM_GRAPH:
-        return find(l, item_name(x)->text) != NULL;
+        return find_child(l, item_name(x)->text) != NULL;
     case NMF_ITEM_CONNECT:
         return x->as.connect.delays != NULL;
     case NMF_ITEM_HANDLER: {
@@ -2172,7 +2226,7 @@ static bool saved_item(lowering *l, const item *x)
             if (s->kind != NMF_STMT_IF)
                 return false;
             const nmf_ast_expr_t *e = s->as.branch.condition;
-            if (result_call(e) && find(l, e->as.path.name.text))
+            if (result_call(e) && find_child(l, e->as.path.name.text))
                 continue;
             if (e->kind == NMF_EXPR_BINARY)
                 e = e->as.binary.left;
@@ -2285,15 +2339,26 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     return true;
 }
 
+static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
+                             const val *proto, bool script, nmf_span_t span);
 static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, const val *proto, bool script,
                           nmf_span_t span)
 {
-    binding *entry = find(l, name);
+    binding *entry = find_child(l, name);
     if (!entry || entry->used) {
         reject(l, span, "missing or reused instance binding");
         return NULL;
     }
     entry->used = true;
+    nmf_text_t outer = l->scope;
+    l->scope = entry->name;
+    const val *restored = restore_in(l, entry, name, items, proto, script, span);
+    l->scope = outer;
+    return restored;
+}
+static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
+                             const val *proto, bool script, nmf_span_t span)
+{
     const val *id = entry->data, *settings = get(id, "settings"), *routes = get(id, "routes");
     val *b = copy_except(l->arena, settings, topology, 5);
     const val *flags = get(settings, "flags");

@@ -499,6 +499,31 @@ require_text("${v8}.shadow.readable.nmf" "in start2;")
 require_text("${v8}.shadow.readable.nmf" "graph start {")
 require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[enter_]")
 
+# Children are named within their graph, so two graphs alike read alike:
+# each graph's Notify node reads as notify. Bindings name them by path.
+string(REPLACE "flags: 2, nodes: [&inner]," "flags: 2, nodes: [&inner, &twin]," twins "${nested}")
+string(REPLACE "object enterPort: BehaviorIO" [=[object twin: Behavior {
+    id: 43; name: "Twin";
+    behavior: {flags: 0, nodes: [&twinLeaf], inputs: [&twinEnter]};
+}
+object twinEnter: BehaviorIO { id: 44; name: "Enter"; flags: 1; }
+object twinLeaf: Behavior {
+    id: 46; name: "Notify";
+    behavior: {flags: 32776, prototype: guid"6bb8699a-29fb6a4b", version: 65541, inputs: [&twinTrigger]};
+}
+object twinTrigger: BehaviorIO { id: 47; name: "Trigger"; flags: 1; }
+object enterPort: BehaviorIO]=] twins "${twins}")
+file(WRITE "${v8}.twins.nmf" "${twins}")
+run(0 "" compile --new "${v8}.twins.nmf" -o "${v8}.twins.nmo")
+readable("${v8}.twins.nmo" "${v8}.twins.readable" --lift)
+file(READ "${v8}.twins.readable.nmf" twins_text)
+string(REGEX MATCHALL "node notify:" notify_nodes "${twins_text}")
+list(LENGTH notify_nodes notify_count)
+if(NOT notify_count EQUAL 2 OR twins_text MATCHES "notify2")
+    message(FATAL_ERROR "Each graph's Notify should read as notify:\n${twins_text}")
+endif()
+require_text("${v8}.twins.readable.nmf" "instance: &\"pass.twin.notify\"")
+
 # A native node's pin fed by a constant local that nothing else reads shows
 # the constant in the node's body; editing it changes the local's value.
 string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&count, &flag, &turn, &group, &nothing], nodes: [&leaf]" constant "${nested}")
