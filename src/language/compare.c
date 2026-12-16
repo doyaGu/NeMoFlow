@@ -190,12 +190,20 @@ struct scope {
     const void *key; /* The records it is made of; NULL for the file. */
     binding_t *bindings;
     size_t count;
+    bool in_source;
 };
 typedef struct scopes {
     scope_t **items;
     size_t count, capacity;
     bool failed;
 } scopes_t;
+
+/* Every name one side declares, sorted; a name declared more than once
+ * names nothing. */
+typedef struct names {
+    const binding_t **items;
+    size_t count;
+} names_t;
 
 typedef struct comparison {
     nmf_buffer_t path;               /* Where the source first departs. */
@@ -206,6 +214,7 @@ typedef struct comparison {
     scopes_t scopes;
     /* The scopes the records being compared are in, base and source. */
     const scope_t *base, *source;
+    names_t base_names, source_names;
 } comparison_t;
 
 static const nmf_ast_value_t *attribute_value(const nmf_ast_root_t *root, const char *name)
@@ -280,7 +289,7 @@ static scope_t *open_scope(scopes_t *all, const scope_t *parent, const void *key
         all->failed = true;
         return NULL;
     }
-    *scope = (scope_t){parent, key, bindings, 0};
+    *scope = (scope_t){parent, key, bindings, 0, false};
     all->items[all->count++] = scope;
     return scope;
 }
@@ -321,6 +330,7 @@ static void open_records(scopes_t *all, const scope_t *base_parent, const scope_
     *source_out = source;
     if (!base || !source)
         return;
+    source->in_source = true;
     for (size_t i = 0; i < expected_count || i < actual_count; i++) {
         const nmf_ast_record_t *e = i < expected_count ? &expected[i] : NULL;
         const nmf_ast_record_t *a = i < actual_count ? &actual[i] : NULL;
@@ -360,6 +370,7 @@ static void open_file(scopes_t *all, const nmf_ast_t *base, const nmf_ast_t *sou
     scope_t *file_source = open_scope(all, NULL, NULL, source->root_count);
     if (!file_base || !file_source)
         return;
+    file_source->in_source = true;
     for (size_t i = 0; i < base->root_count || i < source->root_count; i++) {
         const nmf_ast_root_t *e = i < base->root_count ? base->roots[i] : NULL;
         const nmf_ast_root_t *a = i < source->root_count ? source->roots[i] : NULL;
@@ -428,14 +439,66 @@ static bool reference_of(const nmf_ast_expr_t *e, bool endpoint, reference_t *ou
     return false;
 }
 
+static int binding_order(const void *a, const void *b)
+{
+    const nmf_text_t x = (*(const binding_t *const *)a)->name, y = (*(const binding_t *const *)b)->name;
+    const int c = memcmp(x.data, y.data, x.size < y.size ? x.size : y.size);
+    return c ? c : (x.size > y.size) - (x.size < y.size);
+}
+
+static void index_names(const scopes_t *all, bool in_source, names_t *out, bool *failed)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < all->count; i++)
+        if (all->items[i]->in_source == in_source)
+            count += all->items[i]->count;
+    const binding_t **items = count ? malloc(count * sizeof(*items)) : NULL;
+    if (count && !items) {
+        *failed = true;
+        return;
+    }
+    size_t n = 0;
+    for (size_t i = 0; i < all->count; i++)
+        if (all->items[i]->in_source == in_source)
+            for (size_t k = 0; k < all->items[i]->count; k++)
+                if (all->items[i]->bindings[k].name.size)
+                    items[n++] = &all->items[i]->bindings[k];
+    qsort(items, n, sizeof(*items), binding_order);
+    *out = (names_t){items, n};
+}
+
+/* The one declaration of a name anywhere on one side, or NULL. */
+static const binding_t *declared_once(const names_t *names, nmf_text_t name)
+{
+    size_t low = 0, high = names->count;
+    const binding_t key = {.name = name}, *probe = &key;
+    while (low < high) {
+        const size_t mid = low + (high - low) / 2;
+        if (binding_order(&names->items[mid], &probe) < 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    if (low == names->count || !same_text(names->items[low]->name, name))
+        return NULL;
+    if (low + 1 < names->count && same_text(names->items[low + 1]->name, name))
+        return NULL;
+    return names->items[low];
+}
+
 /* How many leading names of a reference name a declaration from `scope`:
  * its name and the members after it, each declared by what the last opens.
- * Zero when the first names nothing there, or something declared twice. */
-static size_t resolve(const scope_t *scope, const reference_t *path, const void **declaration)
+ * A name no scope out from there declares stands for the one declaration
+ * of it anywhere in the file. Zero when the first names nothing, or
+ * something declared twice. */
+static size_t resolve(const scope_t *scope, const names_t *anywhere, const reference_t *path,
+                      const void **declaration)
 {
     if (!scope)
         return 0;
     const binding_t *binding = find(scope, path->name, true);
+    if (!binding)
+        binding = declared_once(anywhere, path->name);
     if (!binding || !binding->declaration)
         return 0;
     *declaration = binding->declaration;
@@ -470,7 +533,8 @@ static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const
     reference_t p, q;
     if (reference_of(a, endpoint, &p) && reference_of(b, endpoint, &q)) {
         const void *x = NULL, *y = NULL;
-        const size_t used = resolve(c->base, &p, &x), other = resolve(c->source, &q, &y);
+        const size_t used = resolve(c->base, &c->base_names, &p, &x),
+                     other = resolve(c->source, &c->source_names, &q, &y);
         if (!used && !other)
             return nmf_ast_expr_equal(a, b);
         if (used != other || x != y || p.count != q.count)
@@ -901,6 +965,8 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
     comparison_t c = {0};
     bool matches = true;
     open_file(&c.scopes, base, source);
+    index_names(&c.scopes, false, &c.base_names, &c.scopes.failed);
+    index_names(&c.scopes, true, &c.source_names, &c.scopes.failed);
     nmf_printf(&c.path, "source");
     for (size_t i = 0; matches && i < base->root_count; i++) {
         size_t mark = c.path.size;
@@ -918,6 +984,8 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
     }
     *path = c.path;
     path->failed |= c.scopes.failed;
+    free(c.base_names.items);
+    free(c.source_names.items);
     close_scopes(&c.scopes);
     if (where && !matches)
         describe(where, &c);

@@ -120,6 +120,34 @@ int main(void)
     CHECK(asserts(outer, inner, &path, &where));
     free(path), free(where);
 
+    /* A name no scope declares stands for the one declaration of it in the
+     * file, so a link may name a node of another script and follow it when
+     * it is renamed, but not when only the declaration is. */
+#define OTHER(body) "@[file_id: 9, base_sha256: \"" SHA "\"]\nscript Other on none {\n" body "}\n"
+    const char *across = SCRIPT("    @[file_id: 4] node shared: L.Identity;\n")
+        OTHER("    in Start;\n    link Start -> shared.in[0];\n");
+    const char *both_renamed = SCRIPT("    @[file_id: 4] node meet: L.Identity;\n")
+        OTHER("    in Start;\n    link Start -> meet.in[0];\n");
+    CHECK(asserts(across, both_renamed, &path, &where));
+    free(path), free(where);
+    const char *declared_only = SCRIPT("    @[file_id: 4] node meet: L.Identity;\n")
+        OTHER("    in Start;\n    link Start -> shared.in[0];\n");
+    CHECK(!asserts(across, declared_only, &path, &where) && strstr(where, "script Other"));
+    free(path), free(where);
+#undef OTHER
+
+    /* A raw record is the same saved object while its saved file ID is. */
+    const char *raw = SCRIPT("    in Start;\n    raw parameter o_12 = {\"file_id\": 12, \"class_id\": 3};\n"
+                             "    @[file_id: 4] node pass: L.Identity;\n    link o_12 -> pass.pin[0];\n");
+    const char *raw_renamed = SCRIPT("    in Start;\n    raw parameter mesh = {\"file_id\": 12, \"class_id\": 3};\n"
+                                     "    @[file_id: 4] node pass: L.Identity;\n    link mesh -> pass.pin[0];\n");
+    CHECK(asserts(raw, raw_renamed, &path, &where));
+    free(path), free(where);
+    const char *raw_other = SCRIPT("    in Start;\n    raw parameter mesh = {\"file_id\": 13, \"class_id\": 3};\n"
+                                   "    @[file_id: 4] node pass: L.Identity;\n    link mesh -> pass.pin[0];\n");
+    CHECK(!asserts(raw, raw_other, &path, &where));
+    free(path), free(where);
+
     /* A record missing at the end, or one more. */
     const char *shorter = SCRIPT("    in Start;\n    out Done;\n    local wait: time = 250ms;\n"
                                  "    @[file_id: 4] node pass: L.Identity with { @[file_id: 5] pin \"pIn 0\" = 1.5; }\n"
