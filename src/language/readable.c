@@ -393,6 +393,45 @@ static void keep(nmf_readable_kept_t *k, size_t capacity, const nmf_ast_value_t 
     if (id && id->kind == NMF_VALUE_UNSIGNED && name.size && k->count < capacity)
         k->entries[k->count++] = (struct nmf_kept_name){id->as.unsigned_integer, name};
 }
+/* The binding a lifted document gives the behavior at `path`. */
+static const nmf_ast_value_t *bound_at(const nmf_ast_value_t *bindings, nmf_text_t path)
+{
+    for (size_t i = 0; bindings && bindings->kind == NMF_VALUE_ARRAY && i < bindings->as.array.count; i++) {
+        const nmf_ast_value_t *at = nmf_ast_record_field(bindings->as.array.items[i], "instance");
+        if (at && at->kind == NMF_VALUE_REF && nmf_text_equal(at->as.text, path))
+            return bindings->as.array.items[i];
+    }
+    return NULL;
+}
+/* A graph's or node's pulses are its binding's, in the order declared. */
+static bool keep_pulses(nmf_readable_kept_t *k, size_t capacity, nmf_arena_t *arena, const nmf_ast_value_t *bindings,
+                        nmf_ast_items_t items, nmf_text_t path)
+{
+    const nmf_ast_value_t *binding = NULL;
+    size_t next[2] = {0, 0};
+    for (size_t i = 0; i < items.count; i++) {
+        const nmf_ast_item_t *x = items.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.pulse &&
+            (x->as.port.lane == NMF_PORT_IN || x->as.port.lane == NMF_PORT_OUT)) {
+            int output = x->as.port.lane == NMF_PORT_OUT;
+            if (!binding && !(binding = bound_at(bindings, path)))
+                return true;
+            const nmf_ast_value_t *ports = nmf_ast_record_field(binding, output ? "outputs" : "inputs");
+            if (ports && ports->kind == NMF_VALUE_ARRAY && next[output] < ports->as.array.count)
+                keep(k, capacity, nmf_ast_record_field(ports->as.array.items[next[output]], "id"),
+                     x->as.port.name.text);
+            next[output]++;
+            continue;
+        }
+        bool graph = x->kind == NMF_ITEM_GRAPH;
+        if (!graph && x->kind != NMF_ITEM_NODE)
+            continue;
+        nmf_text_t inner = nmf_path_join(arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
+        if (!inner.data || !keep_pulses(k, capacity, arena, bindings, graph ? x->as.graph.items : x->as.node.body, inner))
+            return false;
+    }
+    return true;
+}
 bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out)
 {
     size_t capacity = 0;
@@ -403,7 +442,12 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
             capacity++;
         else if (r->kind == NMF_ROOT_DOCUMENT) {
             const nmf_ast_value_t *b = nmf_ast_record_field(r->as.object.fields, "script_bindings");
-            capacity += b && b->kind == NMF_VALUE_ARRAY ? b->as.array.count : 0;
+            for (size_t j = 0; b && b->kind == NMF_VALUE_ARRAY && j < b->as.array.count; j++)
+                for (int output = -1; output < 2; output++) {
+                    const nmf_ast_value_t *ports =
+                        output < 0 ? NULL : nmf_ast_record_field(b->as.array.items[j], output ? "outputs" : "inputs");
+                    capacity += output < 0 ? 1 : ports && ports->kind == NMF_VALUE_ARRAY ? ports->as.array.count : 0;
+                }
         }
     }
     out->entries = capacity ? nmf_arena_alloc(arena, capacity * sizeof(*out->entries)) : NULL;
@@ -423,6 +467,14 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
                 keep(out, capacity, nmf_ast_record_field(b->as.array.items[j], "id"), at->as.text);
         }
     }
+    const nmf_ast_value_t *bindings = NULL;
+    for (size_t i = 0; i < source->root_count && !bindings; i++)
+        if (source->roots[i]->kind == NMF_ROOT_DOCUMENT)
+            bindings = nmf_ast_record_field(source->roots[i]->as.object.fields, "script_bindings");
+    for (size_t i = 0; bindings && i < source->root_count; i++)
+        if (source->roots[i]->kind == NMF_ROOT_SCRIPT &&
+            !keep_pulses(out, capacity, arena, bindings, source->roots[i]->as.script.items, source->roots[i]->name.text))
+            return false;
     if (out->count)
         qsort(out->entries, out->count, sizeof(*out->entries), compare_kept);
     return true;

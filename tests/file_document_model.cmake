@@ -552,13 +552,16 @@ require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": Parameter
 require_text("${v8}.speeds.readable.nmf" "object \"pass.twin.speed\": ParameterLocal")
 
 # Decompiling again with --names-from keeps the names a source gave, by
-# file ID: a renamed node, its graph's local and a renamed graph.
+# file ID: a renamed node, its graph's local, a renamed graph and pulse.
 file(READ "${v8}.speeds.readable.nmf" named)
 string(REPLACE "node notify:" "node alert:" named "${named}")
 string(REPLACE "notify.in[" "alert.in[" named "${named}")
 string(REPLACE ".notify\"" ".alert\"" named "${named}")
 string(REGEX REPLACE "([ .\"])speed([;\"])" "\\1velocity\\2" named "${named}")
 string(REPLACE "graph twin" "graph copy" named "${named}")
+string(REPLACE "graph inner {\n        in enter_;" "graph inner {\n        in begin;" named "${named}")
+string(REPLACE "inner.in[enter_]" "inner.in[begin]" named "${named}")
+string(REPLACE "whenEnter(enter_)" "whenEnter(begin)" named "${named}")
 string(REPLACE "\"pass.twin" "\"pass.copy" named "${named}")
 file(WRITE "${v8}.named.nmf" "${named}")
 run(0 "" compile --new "${v8}.named.nmf" -o "${v8}.named.nmo")
@@ -575,6 +578,9 @@ require_text("${v8}.kept.nmf" "graph copy {")
 require_text("${v8}.kept.nmf" "pin A: int = velocity;")
 require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
 require_text("${v8}.kept.nmf" "emit alert.in[trigger];")
+require_text("${v8}.kept.nmf" "in begin;")
+require_text("${v8}.kept.nmf" "-> inner.in[begin]")
+require_text("${v8}.kept.nmf" "in enter_;")
 
 # The lifted document lists its objects in saved order, so a source may
 # declare them in any order and still build the same file.

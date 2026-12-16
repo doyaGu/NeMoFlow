@@ -119,6 +119,7 @@ typedef struct {
     val *bindings;
     bool readable;
     nmf_set_t names;
+    const nmf_readable_kept_t *kept; /* Names an earlier source gave, or NULL. */
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
@@ -1303,6 +1304,22 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     bool first_native = false;
     if (!s->path.size)
         s->path = s->label;
+    /* Pulses an earlier source named keep their names; a native node then
+     * declares its pulses again, as that source did. */
+    bool kept_pulses = false;
+    for (int k = 0; p->readable && p->kept && k < 2; k++) {
+        const val *ports = get(b, lane(k));
+        each(i, ports) {
+            symbol *io = lookup(p, at(ports, i));
+            nmf_text_t name = io ? nmf_readable_kept(p->kept, get(io->object->as.object.fields, "id")) : (nmf_text_t){0};
+            if (!name.size || nmf_set_find(&ports_used, nmf_hash_text(name), &name))
+                continue;
+            if (!nmf_readable_reserve(&ports_used, name))
+                return false;
+            io->kept = kept_pulses = true;
+            io->label = name;
+        }
+    }
     /* Kept names first, as they were, then generated ones around them. */
     for (int kept_pass = 1; kept_pass >= 0; kept_pass--)
     each(i, nodes) {
@@ -1363,13 +1380,14 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             io->port_owner = b;
             put(id, "flags", get(io->object->as.object.fields, "flags"));
             push(list, id);
-            io->label = p->readable ? display_label(&ports_used, io->object, port(k))
-                                    : label(p->arena, io->object, i + 1, port(k));
+            io->label = io->kept     ? io->label
+                        : p->readable ? display_label(&ports_used, io->object, port(k))
+                                      : label(p->arena, io->object, i + 1, port(k));
             if (!io->label.data)
                 return false;
             /* A native node's pulses follow from their saved names, so a
              * readable node leaves them out; restoring names them again. */
-            if (!(p->readable && proto))
+            if (!(p->readable && proto) || kept_pulses)
                 nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
         }
     }
@@ -1445,7 +1463,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                               const nmf_readable_kept_t *kept, nmf_buffer_t *out, size_t *roots)
 {
     *roots = 0;
-    projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable,
+    projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable, .kept = kept,
                     .names = {.arena = &ast->arena, .same = nmf_set_same_text}};
     root *doc = NULL;
     size_t n = 0;
