@@ -37,6 +37,9 @@ nmo_status_t nmf_read_source(const char *path, const char *output, nmf_buffer_t 
 nmo_status_t nmf_source_sha256(const char *path, char digest[65], nmf_report_t *);
 nmo_status_t nmf_write_source(const char *path, const char *base, const char *text, size_t size,
                               const nmf_buffer_t *raw, nmf_report_t *);
+/* Write each mesh's geometry bytes to DIR/NAME.bin beside `path` (see nmf_file_split_geometry). */
+nmo_status_t nmf_split_geometry(const char *path, const char *dir, const char *text, size_t size,
+                                nmf_buffer_t *out, nmf_report_t *report);
 nmo_status_t nmf_read_limited(const char *path, nmf_buffer_t *b, size_t limit);
 nmo_status_t nmf_write(const char *path, const void *data, size_t size);
 uint32_t nmf_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id);
@@ -94,9 +97,10 @@ nmo_status_t nmf_document_change(nmo_document_t *, const char *, const char *, c
                                   nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *,
                                            const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
-nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, nmf_buffer_t *, nmf_report_t *);
+/* `geometry`: each mesh's faces and vertices as one `geometry` byte field. */
+nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, bool geometry, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_indexed_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
-                            char **, size_t *, nmf_report_t *);
+                            bool geometry, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_prove_objects(nmo_document_t *, const nmf_libraries_t *, const nmf_buffer_t *, const char *, nmf_report_t *);
 nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_records_build(nmo_context_t *, const nmf_ast_value_t *, nmf_buffer_t *, nmf_report_t *);

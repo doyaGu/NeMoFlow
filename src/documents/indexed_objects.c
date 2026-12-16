@@ -87,6 +87,7 @@ typedef struct {
     uint32_t manager_pos, child_pos;
     uint32_t *columns;
     size_t column_count, vertices;
+    bool geometry; /* Write a mesh's faces and vertices as one `geometry` byte field. */
 } codec;
 
 static int cmp(const void *aa, const void *bb)
@@ -1786,6 +1787,126 @@ static void level_scene(codec *c, const char *key)
     leave(c);
 }
 
+/* A mesh's geometry as bytes: the word "NMFG", the layout version 1, the
+ * section count, then each section's tag, word count and words. Only the
+ * faces section directly followed by the vertices section is written so. */
+enum { GEOMETRY_MAGIC = 0x47464d4e, FACES = 0x10000, VERTICES = 0x20000 };
+
+/* The faces' vertex and material indices must lie within the mesh. */
+static void geometry_bounds(codec *c, const uint32_t *faces, size_t n, size_t vertices, size_t materials)
+{
+    size_t count = n ? faces[0] : 0;
+    if (!n || count > (n - 1) / 2) {
+        bad(c, "geometry: faces");
+        return;
+    }
+    for (size_t i = 0; i < count && !c->error; ++i) {
+        uint32_t a = faces[1 + 2 * i], b = faces[2 + 2 * i];
+        if ((a & 65535) >= vertices || (a >> 16) >= vertices || (b & 65535) >= vertices)
+            bad(c, "geometry: vertex index");
+        else if ((b >> 16) >= materials)
+            bad(c, "geometry: material index");
+    }
+}
+
+/* Decode a section's words as text, which checks their layout. */
+static size_t geometry_check(codec *c, const uint32_t *words, size_t n, unsigned tag)
+{
+    nmf_buffer_t scratch = {0};
+    codec t = {.text = &scratch, .src = words, .end = n, .cls = MESH};
+    visit(&t, find_section(MESH, tag, NULL));
+    if (!t.error && t.pos != n)
+        bad(&t, "unexpected field length");
+    if (t.error)
+        bad(c, tag == FACES ? "geometry: faces" : "geometry: vertices");
+    free(scratch.data);
+    return t.vertices;
+}
+
+/* Reading: faces at `at` followed by vertices become `geometry`. False
+ * leaves the sections to be written field by field. */
+static bool geometry_text(codec *c, size_t at, size_t limit, bool *last)
+{
+    size_t faces_end = c->end;
+    if (faces_end + 2 > limit || c->src[faces_end] != VERTICES)
+        return false;
+    size_t link = c->src[faces_end + 1];
+    size_t end = link ? link + 2 : 2 + (size_t)c->src[1];
+    if (end < faces_end + 2 || end > limit)
+        return false;
+    const uint32_t *faces = c->src + at + 2, *vertices = c->src + faces_end + 2;
+    size_t nf = faces_end - (at + 2), nv = end - (faces_end + 2);
+    size_t count = geometry_check(c, vertices, nv, VERTICES);
+    geometry_check(c, faces, nf, FACES);
+    if (c->error)
+        return true;
+    uint32_t head[] = {GEOMETRY_MAGIC, 1, 2, FACES, (uint32_t)nf};
+    uint32_t middle[] = {VERTICES, (uint32_t)nv};
+    nmf_buffer_t bin = {0};
+    nmf_append(&bin, head, sizeof(head));
+    nmf_append(&bin, faces, nf * 4);
+    nmf_append(&bin, middle, sizeof(middle));
+    nmf_append(&bin, vertices, nv * 4);
+    nmf_printf(c->text, "    geometry: ");
+    print_hex(c->text, bin.data, bin.size);
+    nmf_printf(c->text, ";\n");
+    if (bin.failed)
+        bad(c, "allocation");
+    free(bin.data);
+    c->vertices = count;
+    c->pos = end;
+    *last = !link;
+    return true;
+}
+
+/* Writing: each section of a `geometry` field, linked like any other. */
+static void geometry_lower(codec *c, const value *body, size_t *previous)
+{
+    const value *v = field(body, "geometry"), *materials = field(body, "materials");
+    if (!kind(v, NMF_VALUE_BYTES)) {
+        bad(c, "geometry: expected bytes");
+        return;
+    }
+    nmf_buffer_t bin = {0};
+    unhex(&bin, v->as.text);
+    const uint32_t *w = (const uint32_t *)bin.data;
+    size_t n = bin.size / 4, at = 3, vertices = 0;
+    const uint32_t *faces = NULL;
+    size_t face_words = 0;
+    if (bin.failed || bin.size % 4 || n < 3 || w[0] != GEOMETRY_MAGIC || w[1] != 1 || w[2] != 2)
+        bad(c, "geometry: expected NMFG version 1 with two sections");
+    for (unsigned i = 0; i < 2 && !c->error; ++i) {
+        unsigned tag = i ? VERTICES : FACES;
+        if (n - at < 2 || w[at] != tag || w[at + 1] > n - at - 2) {
+            bad(c, "geometry: sections");
+            break;
+        }
+        size_t words = w[at + 1];
+        const uint32_t *data = w + at + 2;
+        if (i)
+            vertices = geometry_check(c, data, words, tag);
+        else {
+            faces = data;
+            face_words = words;
+        }
+        if (*previous)
+            patch(c, *previous, (uint32_t)(c->pos - 2));
+        put(c, tag);
+        *previous = reserve(c);
+        for (size_t k = 0; k < words && !c->error; ++k)
+            put(c, data[k]);
+        at += 2 + words;
+    }
+    if (!c->error && at != n)
+        bad(c, "geometry: trailing data");
+    if (!c->error) {
+        geometry_check(c, faces, face_words, FACES);
+        geometry_bounds(c, faces, face_words, vertices, kind(materials, NMF_VALUE_ARRAY) ? materials->as.array.count : 0);
+    }
+    c->vertices = vertices;
+    free(bin.data);
+}
+
 static void object(codec *c, const value *body)
 {
     size_t limit = c->end;
@@ -1830,6 +1951,10 @@ static void object(codec *c, const value *body)
             if (!strcmp(key, "id") || !strcmp(key, "name"))
                 continue;
             if (c->cls == MESH && (!strcmp(key, "data_version") || !strcmp(key, "storage_class"))) continue;
+            if (c->cls == MESH && !strcmp(key, "geometry")) {
+                geometry_lower(c, body, &previous);
+                continue;
+            }
             s = find_section(c->cls, 0, key);
             if (s) {
                 if (previous)
@@ -1841,6 +1966,15 @@ static void object(codec *c, const value *body)
         if (!s) {
             bad(c, "unsupported class field");
             break;
+        }
+        bool last = false;
+        if (c->text && c->geometry && c->cls == MESH && s->tag == FACES && geometry_text(c, at, limit, &last)) {
+            if (c->error)
+                break;
+            c->end = limit;
+            if (last)
+                break;
+            continue;
         }
         if (c->text) {
             nmf_printf(c->text, "    ");
@@ -2076,10 +2210,10 @@ static uint32_t indexed_id(const void *context, nmf_text_t target)
     return s ? c->ids[s->index] : 0;
 }
 
-bool nmf_indexed_project(const value *doc, nmf_buffer_t *text, char *why, size_t capacity)
+bool nmf_indexed_project(const value *doc, nmf_buffer_t *text, bool geometry, char *why, size_t capacity)
 {
     const value *rs = field(doc, "records");
-    codec state = {.text = text}, *c = &state;
+    codec state = {.text = text, .geometry = geometry}, *c = &state;
     size_t index = 0;
     if (!setup(c, rs->as.array.count))
         bad(c, "allocation");

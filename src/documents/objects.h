@@ -38,7 +38,8 @@ bool nmf_doc_authored(const nmf_ast_t *);
 void nmf_doc_check(nmf_static_t *, const nmf_sources_t *sources, nmf_ast_t *expanded);
 
 bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *);
-bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, char *, size_t);
+/* `geometry`: write each mesh's faces and vertices as one `geometry` byte field. */
+bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, bool geometry, char *, size_t);
 bool nmf_has_indexed_document(const nmf_ast_t *);
 bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, nmf_buffer_t *, size_t *);
 bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, nmf_ast_root_t *, nmf_ast_root_t ***, size_t *);

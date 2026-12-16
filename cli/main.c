@@ -50,7 +50,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] | --records]\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] [--geometry DIR] | --records]\n"
           "            [--names-from EDITED.nmf]\n"
           "  decompile GRAPH --view [--encoding NAME] [-o VIEW.txt]\n"
           "  compare EXPECTED ACTUAL\n"
@@ -73,6 +73,8 @@ static void usage(FILE *out)
           "decompile --view writes the behavior graphs for reading, followed along their links;\n"
           "it is not NMF source and does not compile. Text in it that is not UTF-8 is read as\n"
           "Windows-1252, or as --encoding NAME says, such as GBK or Shift_JIS.\n"
+          "decompile --objects --geometry DIR keeps each mesh's faces and vertices in DIR/NAME.bin\n"
+          "beside the source, which reads them with bytes_file(\"DIR/NAME.bin\").\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Libraries are looked for in each --library DIR, in order, then in\n"
           NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
@@ -93,6 +95,7 @@ int main(int argc, char **argv)
         {"--emit-patch", NULL, &request.options.emit_patch_path},
         {"--encoding", NULL, &request.encoding},
         {"--names-from", NULL, &request.names_from},
+        {"--geometry", NULL, &request.geometry},
     };
     bool all = false, no_import = false;
     struct { const char *name; bool *value; } flags[] = {
@@ -213,6 +216,7 @@ int main(int argc, char **argv)
         (request.options.dry_run && !writes && !recover) ||
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
         (request.compact && !request.objects) ||
+        (request.geometry && (!request.objects || !request.output)) ||
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||
         (request.encoding && !request.view) ||

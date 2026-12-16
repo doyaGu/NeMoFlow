@@ -131,6 +131,10 @@ typedef struct nmf_decompile_options {
      * the records the names it gives the same saved objects, and their
      * references those names. NULL: the decompile's own names. */
     const char *names_from;
+    /* With objects and an output file: keep each mesh's faces and vertices
+     * in GEOMETRY/NAME.bin beside the source, which refers to it as
+     * `geometry: bytes_file("GEOMETRY/NAME.bin")`. NULL: in the source. */
+    const char *geometry;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A

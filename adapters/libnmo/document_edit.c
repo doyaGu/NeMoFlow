@@ -88,7 +88,7 @@ static nmo_status_t remove_indexed(nmo_document_t *doc, const nmf_buffer_t *inpu
     nmo_document_t *built = NULL;
     char digest[65];
     nmf_sha256(input->data, input->size, digest);
-    nmo_status_t st = nmf_indexed_source(input, "original.nmo", &source, &trial);
+    nmo_status_t st = nmf_indexed_source(input, "original.nmo", false, &source, &trial);
     if (st == NMO_OK) st = nmf_prove_objects(doc, libraries, &source, digest, &trial);
     if (st == NMO_OK)
         st = nmf_source_parse((nmf_source_t){"original.nmf", source.data, source.size}, &tree, &trial);

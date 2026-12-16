@@ -114,6 +114,43 @@ static bool include_line(const char *line, const char *end, const char **path, s
     return true;
 }
 
+/* A line `    KEY: bytes_file("PATH")` and its rest, `;` or `,`, stands for
+ * the bytes of PATH, relative to the source's folder, as a byte literal. */
+static const char bytes_file_word[] = "bytes_file(\"";
+
+static bool bytes_file_line(const char *line, const char *end, size_t *head, const char **path,
+                            size_t *size, const char **rest)
+{
+    const char *p = line;
+    while (p < end && (*p == ' ' || *p == '\t'))
+        ++p;
+    const char *key = p;
+    while (p < end && ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_'))
+        ++p;
+    if (p == key || end - p < 2 || p[0] != ':' || p[1] != ' ')
+        return false;
+    p += 2;
+    const size_t word = sizeof(bytes_file_word) - 1;
+    if ((size_t)(end - p) < word || memcmp(p, bytes_file_word, word))
+        return false;
+    *head = (size_t)(p - line);
+    const char *name = p + word, *close = name;
+    while (close < end && *close != '"' && *close != '\\' && *close != '\n')
+        ++close;
+    if (close == name || end - close < 2 || close[0] != '"' || close[1] != ')')
+        return false;
+    const char *after = close + 2;
+    if (after < end && (*after == ';' || *after == ','))
+        ++after;
+    for (const char *q = after; q < end && *q != '\n'; ++q)
+        if (*q != ' ' && *q != '\t' && *q != '\r')
+            return false;
+    *path = name;
+    *size = (size_t)(close - name);
+    *rest = close + 2;
+    return true;
+}
+
 /* The folder part of a path, with its last separator. */
 static size_t folder_of(const char *path)
 {
@@ -494,6 +531,42 @@ static nmf_status_t expand_use(const nmf_fs_t *fs, const char *source_path, cons
 /* A source's text with each use line replaced by its template's body and,
  * in the main source (`main`), each include line by the included file's
  * text, itself with its use lines replaced. */
+static const char hex_digits[] = "0123456789abcdef";
+
+static nmf_status_t expand_bytes_file(const nmf_fs_t *fs, const char *source_path, const char *line,
+                                      size_t head, const char *name, size_t length, const char *rest,
+                                      const char *next, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
+{
+    if (name[0] == '/' || memchr(name, ':', length))
+        return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
+                              "E_FLOW_INCLUDE: bytes_file(\"%.*s\") must name a file relative to %s",
+                              (int)length, name, source_path);
+    nmf_buffer_t path = {0}, data = {0};
+    nmf_append(&path, source_path, folder_of(source_path));
+    nmf_append(&path, name, length);
+    nmf_append(&path, "", 1);
+    if (path.failed)
+        return NMF_OUT_OF_MEMORY;
+    nmf_status_t status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &data);
+    if (status != NMF_OK)
+        status = nmf_core_error(diagnostic, status, "E_FLOW_INCLUDE: cannot read %s", path.data);
+    if (status == NMF_OK) {
+        nmf_append(out, line, head);
+        nmf_append(out, "bytes\"", 6);
+        for (size_t i = 0; i < data.size && !out->failed; ++i) {
+            unsigned char x = (unsigned char)data.data[i];
+            char pair[2] = {hex_digits[x >> 4], hex_digits[x & 15]};
+            nmf_append(out, pair, 2);
+        }
+        nmf_append(out, "\"", 1);
+        nmf_append(out, rest, (size_t)(next - rest));
+        status = out->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+    }
+    free(data.data);
+    free(path.data);
+    return status;
+}
+
 static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, const char *text, size_t size,
                                   bool main, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
 {
@@ -507,6 +580,16 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
         use_line_t use;
         if (parse_use(line, end, &use)) {
             nmf_status_t status = expand_use(fs, source_path, line, &use, out, diagnostic);
+            if (status != NMF_OK)
+                return status;
+            line = next;
+            continue;
+        }
+        size_t head;
+        const char *rest;
+        if (bytes_file_line(line, end, &head, &name, &length, &rest)) {
+            nmf_status_t status = expand_bytes_file(fs, source_path, line, head, name, length, rest, next,
+                                                    out, diagnostic);
             if (status != NMF_OK)
                 return status;
             line = next;
@@ -630,7 +713,10 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
         const char *name, *next = memchr(line, '\n', (size_t)(end - line));
         size_t length;
         use_line_t use;
-        includes = include_line(line, end, &name, &length) || parse_use(line, end, &use);
+        size_t head;
+        const char *rest;
+        includes = include_line(line, end, &name, &length) || parse_use(line, end, &use) ||
+                   bytes_file_line(line, end, &head, &name, &length, &rest);
         line = next ? next + 1 : end;
     }
     if (includes) {
@@ -753,5 +839,145 @@ nmf_status_t nmf_file_source_sha256(const nmf_fs_t *fs, const char *path, char o
     if (status == NMF_OK)
         nmf_sha256(source.data, source.size, out_hex);
     free(source.data);
+    return status;
+}
+
+/* Make each missing folder of `folder` (which ends in a separator). */
+static nmf_status_t make_folders(const nmf_fs_t *fs, const char *folder, size_t size)
+{
+    nmf_buffer_t part = {0};
+    nmf_status_t status = NMF_OK;
+    for (size_t i = 1; i <= size && status == NMF_OK; ++i) {
+        if (i < size && !separator(folder[i]))
+            continue;
+        part.size = 0;
+        nmf_append(&part, folder, i);
+        nmf_append(&part, "", 1);
+        if (part.failed)
+            status = NMF_OUT_OF_MEMORY;
+        else if (fs->path_kind(fs->user, part.data) == NMF_PATH_MISSING &&
+                 fs->make_directory(fs->user, part.data) != 0)
+            status = NMF_HOST_FAILED;
+    }
+    free(part.data);
+    return status;
+}
+
+static const char geometry_field[] = "    geometry: bytes\"";
+
+static char folded(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+
+/* Whether `names` (each ended by a NUL) holds `name`, letter case aside. */
+static bool folded_member(const nmf_buffer_t *names, const char *name, size_t size)
+{
+    for (const char *u = names->data, *end = names->data + names->size; u && u < end;) {
+        size_t n = strlen(u);
+        bool same = n == size;
+        for (size_t k = 0; same && k < n; ++k)
+            same = folded(u[k]) == folded(name[k]);
+        if (same)
+            return true;
+        u += n + 1;
+    }
+    return false;
+}
+
+nmf_status_t nmf_file_split_geometry(const nmf_fs_t *fs, const char *source_path, const char *dir,
+                                     const char *text, size_t size, nmf_buffer_t *out,
+                                     nmf_diagnostic_t *diagnostic)
+{
+    if (!fs || !source_path || !dir || !*dir || !out || (size && !text))
+        return NMF_INVALID_ARGUMENT;
+    size_t dir_size = strlen(dir);
+    while (dir_size && separator(dir[dir_size - 1]))
+        --dir_size;
+    if (!dir_size || separator(dir[0]) || memchr(dir, ':', dir_size))
+        return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
+                              "--geometry must name a folder relative to the source");
+    nmf_buffer_t folder = {0}, file = {0}, data = {0}, used = {0}, mesh = {0}, name = {0};
+    nmf_append(&folder, source_path, folder_of(source_path));
+    nmf_append(&folder, dir, dir_size);
+    nmf_append(&folder, "/", 1);
+    nmf_status_t status = folder.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+    bool made = false;
+    const char *end = text + size;
+    for (const char *line = text; status == NMF_OK && line < end;) {
+        const char *next = memchr(line, '\n', (size_t)(end - line));
+        next = next ? next + 1 : end;
+        size_t length = (size_t)(next - line);
+        static const char object[] = "object ";
+        if (length > sizeof(object) && !memcmp(line, object, sizeof(object) - 1)) {
+            /* `object NAME: Mesh {` names the geometry that follows. */
+            const char *name = line + sizeof(object) - 1, *colon = memchr(name, ':', (size_t)(next - name));
+            static const char kind[] = ": Mesh {";
+            mesh.size = 0;
+            if (colon && (size_t)(next - colon) >= sizeof(kind) - 1 && !memcmp(colon, kind, sizeof(kind) - 1))
+                for (const char *c = name; c < colon; ++c)
+                    if (word_char(*c) || *c == '-')
+                        nmf_append(&mesh, c, 1);
+        }
+        const size_t prefix = sizeof(geometry_field) - 1;
+        const char *close = length > prefix && !memcmp(line, geometry_field, prefix)
+                                ? memchr(line + prefix, '"', (size_t)(next - line - prefix)) : NULL;
+        if (!close || !mesh.size || ((size_t)(close - line - prefix)) % 2) {
+            nmf_append(out, line, length);
+            line = next;
+            continue;
+        }
+        /* A name no other mesh of the source has, letter case aside. */
+        for (unsigned n = 1;; ++n) {
+            name.size = 0;
+            nmf_append(&name, mesh.data, mesh.size);
+            if (n > 1)
+                nmf_printf(&name, "_%u", n);
+            if (name.failed || !folded_member(&used, name.data, name.size))
+                break;
+        }
+        nmf_append(&used, name.data, name.size);
+        nmf_append(&used, "", 1);
+        data.size = 0;
+        for (const char *h = line + prefix; h + 1 < close; h += 2) {
+            const char *hi = strchr(hex_digits, h[0]), *lo = strchr(hex_digits, h[1]);
+            if (!hi || !lo || !h[0] || !h[1]) {
+                status = NMF_INVALID_ARGUMENT;
+                break;
+            }
+            char x = (char)(((hi - hex_digits) << 4) | (lo - hex_digits));
+            nmf_append(&data, &x, 1);
+        }
+        file.size = 0;
+        nmf_append(&file, folder.data, folder.size);
+        nmf_append(&file, name.data, name.size);
+        nmf_printf(&file, ".bin");
+        nmf_append(&file, "", 1);
+        if (status == NMF_OK && (file.failed || data.failed || used.failed || name.failed))
+            status = NMF_OUT_OF_MEMORY;
+        if (status == NMF_OK && !made) {
+            status = make_folders(fs, folder.data, folder.size);
+            made = status == NMF_OK;
+            if (status != NMF_OK)
+                nmf_core_error(diagnostic, status, "cannot make %s", folder.data);
+        }
+        if (status == NMF_OK) {
+            status = nmf_fs_write(fs, file.data, data.data, data.size);
+            if (status != NMF_OK)
+                nmf_core_error(diagnostic, status, "cannot write %s", file.data);
+        }
+        nmf_printf(out, "    geometry: bytes_file(\"%.*s/%.*s.bin\")", (int)dir_size, dir, (int)name.size,
+                   name.data);
+        nmf_append(out, close + 1, (size_t)(next - close - 1));
+        line = next;
+    }
+    if (status == NMF_OK && out->failed)
+        status = NMF_OUT_OF_MEMORY;
+    free(folder.data);
+    free(file.data);
+    free(data.data);
+    free(used.data);
+    free(mesh.data);
+    free(name.data);
     return status;
 }

@@ -2178,7 +2178,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             else if (status == NMO_OK && options && options->objects &&
                      nmo_document_get_file_state(document) &&
                      nmo_document_get_file_state(document)->info.file_version == 8)
-                status = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact, &source, &size, report);
+                status = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact, options->geometry != NULL,
+                                            &source, &size, report);
             else if (status == NMO_OK && options && options->objects) {
                 nmf_ast_t *tree = NULL;
                 status = decompile_tree(document, sha, libraries, imports, import_count, lift, &tree, report);
@@ -2193,7 +2194,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     nmo_document_get_file_state(document)->info.file_version == 9) {
                     nmf_report_t trial = {0};
                     nmo_status_t projected = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact,
-                                                           &source, &size, &trial);
+                                                           options->geometry != NULL, &source, &size, &trial);
                     if (projected == NMO_OK) {
                         status = projected;
                         if (report) {
@@ -2224,6 +2225,13 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     size = pretty.size;
                 } else
                     free(pretty.data);
+            }
+            if (status == NMO_OK && output_path && options && options->geometry) {
+                nmf_buffer_t split = {0};
+                status = nmf_split_geometry(output_path, options->geometry, source, size, &split, report);
+                nmf_free(source);
+                source = split.data;
+                size = split.size;
             }
             if (status == NMO_OK && output_path) {
                 status = nmf_write(output_path, source, size);

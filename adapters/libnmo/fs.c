@@ -477,6 +477,15 @@ nmo_status_t nmf_write_source(const char *path, const char *base, const char *te
     return nmf_core_status(report, status, &diagnostic);
 }
 
+nmo_status_t nmf_split_geometry(const char *path, const char *dir, const char *text, size_t size,
+                                nmf_buffer_t *out, nmf_report_t *report)
+{
+    nmf_diagnostic_t diagnostic = {0};
+    nmf_status_t status = nmf_file_split_geometry(&libnmo_fs, path, dir, text, size, out,
+                                                  report ? &diagnostic : NULL);
+    return nmf_core_status(report, status, &diagnostic);
+}
+
 nmo_status_t nmf_source_sha256(const char *path, char digest[65], nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};

@@ -487,8 +487,8 @@ done:
     return st == NMO_OK ? st : nmf_error(report,st,"E_FLOW_RECORDS: %s (%s)",stage,nmo_error_string(st));
 }
 
-nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, nmf_buffer_t *source,
-                                nmf_report_t *report)
+nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, bool geometry,
+                                nmf_buffer_t *source, nmf_report_t *report)
 {
     nmf_buffer_t table = {0};
     nmf_ast_t *tree = NULL;
@@ -500,7 +500,7 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, nmf
         st = nmf_source_parse((nmf_source_t){path, table.data, table.size}, &tree, report);
     if (st == NMO_OK) {
         const value_t *fields = tree->roots[0]->as.object.fields;
-        if (!nmf_records_valid(fields) || !nmf_indexed_project(fields, source, why, sizeof(why)))
+        if (!nmf_records_valid(fields) || !nmf_indexed_project(fields, source, geometry, why, sizeof(why)))
             st = nmf_error(report, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: %s", why);
     }
     nmf_ast_destroy(tree);
@@ -509,13 +509,14 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, nmf
 }
 
 nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
-                            const char *sha, bool lift, bool compact, char **out, size_t *size, nmf_report_t *report)
+                            const char *sha, bool lift, bool compact, bool geometry, char **out, size_t *size,
+                            nmf_report_t *report)
 {
     nmf_buffer_t input = {0}, source = {0};
     nmf_ast_t *tree = NULL;
     size_t roots = 0;
     nmo_status_t st = nmf_read(path, &input);
-    if (st == NMO_OK) st = nmf_indexed_source(&input, path, &source, report);
+    if (st == NMO_OK) st = nmf_indexed_source(&input, path, geometry, &source, report);
     free(input.data);
     if (st == NMO_OK && lift) {
         nmf_buffer_t lifted = {0};
