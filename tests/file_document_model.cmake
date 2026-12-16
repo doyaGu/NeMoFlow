@@ -501,19 +501,26 @@ require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[enter_]")
 
 # A native node's pin fed by a constant local that nothing else reads shows
 # the constant in the node's body; editing it changes the local's value.
-string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&count, &flag, &turn], nodes: [&leaf]" constant "${nested}")
-string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pins: [&countPin], inputs: [&trigger]}" constant "${constant}")
+string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&count, &flag, &turn, &group, &nothing], nodes: [&leaf]" constant "${nested}")
+string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pins: [&countPin, &groupPin, &nothingPin], inputs: [&trigger]}" constant "${constant}")
 string(REPLACE "object trigger: BehaviorIO" [=[object countPin: ParameterIn {
     id: 35; name: "Count"; direct: {type: guid"5a5716fd-44e276d7", source: &count};
 }
 object count: ParameterLocal { id: 36; name: "Count"; parameter: {type: guid"5a5716fd-44e276d7", value: 3}; }
 object flag: ParameterLocal { id: 37; name: "Flag"; parameter: {type: guid"1ad52a8e-5e741920", value: true}; }
 object turn: ParameterLocal { id: 38; name: "Turn"; parameter: {type: guid"11262cf5-30b0233a", value: 0.5}; }
+object groupPin: ParameterIn { id: 49; name: "Which"; direct: {type: guid"5c0f151b-6f0547fd", source: &group}; }
+object group: ParameterLocal { id: 50; name: "Which"; parameter: {type: guid"5c0f151b-6f0547fd", reference: &world}; }
+object nothingPin: ParameterIn { id: 51; name: "Other"; direct: {type: guid"5c0f151b-6f0547fd", source: &nothing}; }
+object nothing: ParameterLocal { id: 52; name: "Other"; parameter: {type: guid"5c0f151b-6f0547fd", reference: none}; }
 object trigger: BehaviorIO]=] constant "${constant}")
 file(WRITE "${v8}.constant.nmf" "${constant}")
 run(0 "" compile --new "${v8}.constant.nmf" -o "${v8}.constant.nmo")
 readable("${v8}.constant.nmo" "${v8}.constant.readable" --lift)
 require_text("${v8}.constant.readable.nmf" "pin Count: int = 3;")
+# An object reads as its name; no object as none.
+require_text("${v8}.constant.readable.nmf" "pin Which: CKGroup = world;")
+require_text("${v8}.constant.readable.nmf" "pin Other: CKGroup = none;")
 file(READ "${v8}.constant.readable.nmf" folded)
 if(folded MATCHES "value: 3")
     message(FATAL_ERROR "A folded constant is also in its local's declaration")
@@ -533,7 +540,7 @@ function(reject_constant after message)
 endfunction()
 reject_constant("pin Count: float = 3;" "not its local's")
 reject_constant("pin Missing: int = 3;" "has this name")
-reject_constant("pin Count: int = count;" "expected a constant")
+reject_constant("pin Count: int = missing;" "expected a constant or an object's name")
 file(WRITE "${v8}.nested.nmf" "${nested}")
 run(0 "" compile --new "${v8}.nested.nmf" -o "${v8}.nested.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.nested.nmo" -o "${v8}.nested.script.nmf")

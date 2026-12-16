@@ -1130,9 +1130,17 @@ static bool fold_constants(projection *p, const val *b, int depth)
             local->readers != 1 || !is(name, STRING) ||
             match_pin(pins, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE)
             continue;
-        const val *lf = local->object->as.object.fields, *v = get(get(lf, "parameter"), "value");
+        const val *lf = local->object->as.object.fields, *param = get(lf, "parameter");
+        const val *v = get(param, "value"), *target = get(param, "reference");
+        /* An object reads as its name, which must be a plain identifier. */
+        /* Behaviors, their ports and links become script text, not declarations. */
+        symbol *held = is(target, REF) ? lookup(p, target) : NULL;
+        bool declared = held && !type(held->object, "Behavior") && !type(held->object, "BehaviorIO") &&
+                        !type(held->object, "BehaviorLink") && !type(held->object, "ParameterOperation");
+        bool object = !v && (is(target, NONE) || (declared && nmf_literal_plain_name(target->as.text)));
         nmf_guid_t t;
-        const char *type_name = constant_value(v) && parameter_type(lf, &t) && p->catalog && p->catalog->type_name
+        const char *type_name = (constant_value(v) || object) && parameter_type(lf, &t) && p->catalog &&
+                                        p->catalog->type_name
                                     ? p->catalog->type_name(p->catalog->user, t) : NULL;
         bool clash = false;
         for (int k = 0; k < 2 && !clash; k++) {
@@ -1151,7 +1159,12 @@ static bool fold_constants(projection *p, const val *b, int depth)
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         nmf_printf(p->out, " = ");
-        nmf_ast_write_expr(p->out, &e);
+        if (!object)
+            nmf_ast_write_expr(p->out, &e);
+        else if (is(target, NONE))
+            nmf_printf(p->out, "none");
+        else
+            nmf_append(p->out, target->as.text.data, target->as.text.size);
         nmf_printf(p->out, ";\n");
         local->folded = true;
     }
@@ -1397,7 +1410,8 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             return false;
         if (s->folded) {
             val *f = (val *)s->object->as.object.fields;
-            val *param = replaced(p.arena, get(f, "parameter"), "value", NULL, NULL);
+            const val *old = get(f, "parameter");
+            val *param = replaced(p.arena, old, get(old, "value") ? "value" : "reference", NULL, NULL);
             val *fields = param ? replaced(p.arena, f, "parameter", param, NULL) : NULL;
             if (!fields)
                 return false;
@@ -2236,11 +2250,23 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     if (!r || !type(r, "ParameterLocal"))
         return reject(l, x->span, "the pin is not fed by a local to hold its value");
     const val *param = get(r->as.object.fields, "parameter");
-    if (!is(param, RECORD) || get(param, "value"))
+    if (!is(param, RECORD) || get(param, "value") || get(param, "reference"))
         return reject(l, x->span, "the pin's local already has a value");
     const nmf_ast_expr_t *e = x->as.port.value;
-    if (e->kind != NMF_EXPR_VALUE || !constant_value(e->as.value))
-        return reject(l, e->span, "expected a constant");
+    const val *constant = NULL;
+    const char *key = "value";
+    if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE)) {
+        constant = e->as.value;
+        key = "reference";
+    } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
+        constant = e->as.value;
+    else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
+             nmf_doc_index(l->source, e->as.path.name.text) != SIZE_MAX) {
+        constant = ref(l->arena, e->as.path.name.text);
+        key = "reference";
+    }
+    if (!constant)
+        return reject(l, e->span, "expected a constant or an object's name");
     nmf_guid_t want, have;
     char *type_name = nmf_static_alloc(l->st, x->as.port.type.name.text.size + 1);
     if (!type_name)
@@ -2251,7 +2277,7 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     if (x->as.port.type.qualifier.text.size || !c || !c->type || !c->type(c->user, type_name, &have) ||
         !parameter_type(r->as.object.fields, &want) || memcmp(&want, &have, sizeof(want)))
         return reject(l, x->span, "the pin's type is not its local's");
-    val *value = replaced(l->arena, param, "value", e->as.value, "type");
+    val *value = replaced(l->arena, param, key, constant, "type");
     val *fields = value ? replaced(l->arena, r->as.object.fields, "parameter", value, NULL) : NULL;
     if (!fields)
         return false;
