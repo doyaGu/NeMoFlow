@@ -2168,7 +2168,20 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             char sha[65];
             char *source = NULL;
             size_t size = 0;
+            /* Names an earlier object source gave, kept by file ID. */
+            edited_names_t edited = {0};
+            nmf_readable_kept_t kept_names = {0};
+            const nmf_readable_kept_t *kept = NULL;
             status = nmf_file_sha256(graph_path, sha);
+            if (status == NMO_OK && options && options->objects && options->names_from) {
+                status = nmf_read_source(options->names_from, NULL, &edited.text, report);
+                if (status == NMO_OK)
+                    status = nmf_source_parse((nmf_source_t){options->names_from, edited.text.data, edited.text.size},
+                                              &edited.tree, report);
+                if (status == NMO_OK && !nmf_readable_keep(edited.tree, &edited.tree->arena, &kept_names))
+                    status = NMO_ERR_NOMEM;
+                kept = &kept_names;
+            }
             if (status == NMO_OK && options && options->view) {
                 const char *slash = strrchr(graph_path, '/');
                 status = nmf_libnmo_view(document, libraries, options->encoding, slash ? slash + 1 : graph_path, &source,
@@ -2179,7 +2192,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                      nmo_document_get_file_state(document) &&
                      nmo_document_get_file_state(document)->info.file_version == 8)
                 status = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact, options->geometry != NULL,
-                                            &source, &size, report);
+                                            kept, &source, &size, report);
             else if (status == NMO_OK && options && options->objects) {
                 nmf_ast_t *tree = NULL;
                 status = decompile_tree(document, sha, libraries, imports, import_count, lift, &tree, report);
@@ -2194,7 +2207,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     nmo_document_get_file_state(document)->info.file_version == 9) {
                     nmf_report_t trial = {0};
                     nmo_status_t projected = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact,
-                                                           options->geometry != NULL, &source, &size, &trial);
+                                                           options->geometry != NULL, kept, &source, &size, &trial);
                     if (projected == NMO_OK) {
                         status = projected;
                         if (report) {
@@ -2214,7 +2227,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 nmf_ast_t *tree = NULL;
                 nmf_buffer_t pretty = {0};
                 status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
-                if (status == NMO_OK && !nmf_readable_document(tree, &pretty))
+                if (status == NMO_OK && !nmf_readable_document(tree, &pretty, kept))
                     status = NMO_ERR_NOMEM;
                 nmf_ast_destroy(tree);
                 if (status == NMO_OK)
@@ -2245,6 +2258,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             } else {
                 nmf_free(source);
             }
+            edited_names_release(&edited);
         }
     }
     nmf_region_views_dispose(&views);

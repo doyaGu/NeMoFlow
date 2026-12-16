@@ -12,6 +12,18 @@ bool nmf_readable_generic_port(nmf_text_t);
  * node, the parameter at the link's other end, for the readable pass to
  * name a slot with a generic name after. Comments do not change the file. */
 #define NMF_READABLE_NAME_HINT "// nmf name from: "
-bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *);
+
+/* Names an earlier source gave saved objects, by file ID: each object
+ * declaration with an id, and each behavior its document binds by path.
+ * A decompile keeps them where they are plain names, and names the rest
+ * around them. */
+typedef struct {
+    struct nmf_kept_name *entries;
+    size_t count;
+} nmf_readable_kept_t;
+bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *, nmf_readable_kept_t *);
+/* The plain name kept for a file ID, its last path part, or empty. */
+nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *, const nmf_ast_value_t *id);
+bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *, const nmf_readable_kept_t *);
 
 #endif

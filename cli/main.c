@@ -69,7 +69,8 @@ static void usage(FILE *out)
           "is given, or --objects or --records.\n"
           "decompile -o keeps raw records and their anchors in a companion file.\n"
           "decompile --names-from EDITED.nmf gives the saved objects the names EDITED, a source\n"
-          "checked against an earlier decompile of the same file, gives them.\n"
+          "checked against an earlier decompile of the same file, gives them. With --objects\n"
+          "--lift, EDITED is an earlier such source of the file, and names follow file IDs.\n"
           "decompile --view writes the behavior graphs for reading, followed along their links;\n"
           "it is not NMF source and does not compile. Text in it that is not UTF-8 is read as\n"
           "Windows-1252, or as --encoding NAME says, such as GBK or Shift_JIS.\n"
@@ -220,7 +221,7 @@ int main(int argc, char **argv)
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||
         (request.encoding && !request.view) ||
-        (request.names_from && (!decompile || request.view || request.objects || request.records)) ||
+        (request.names_from && (!decompile || request.view || request.records || (request.objects && !request.lift))) ||
         (request.view && (!decompile || import_count || no_import || request.inline_raw || request.lift ||
                           request.objects || request.records || request.compact)) ||
         ((import_count || request.inline_raw || request.lift || request.objects) && !decompile) ||

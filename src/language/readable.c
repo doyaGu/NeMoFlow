@@ -103,6 +103,7 @@ typedef struct {
     bool indexed, lifted;
     nmf_set_t aliases, classes;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
+    const nmf_readable_kept_t *kept;
     nmf_buffer_t *out;
 } writer;
 
@@ -378,6 +379,71 @@ static bool scoped_name(nmf_ast_t *tree, rename_entry *e, nmf_set_t *visible, nm
     return e->alias.data && reserve(declared, e->alias);
 }
 
+struct nmf_kept_name {
+    uint64_t id;
+    nmf_text_t name;
+};
+static int compare_kept(const void *a, const void *b)
+{
+    uint64_t x = ((const struct nmf_kept_name *)a)->id, y = ((const struct nmf_kept_name *)b)->id;
+    return x < y ? -1 : x > y;
+}
+static void keep(nmf_readable_kept_t *k, size_t capacity, const nmf_ast_value_t *id, nmf_text_t name)
+{
+    if (id && id->kind == NMF_VALUE_UNSIGNED && name.size && k->count < capacity)
+        k->entries[k->count++] = (struct nmf_kept_name){id->as.unsigned_integer, name};
+}
+bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out)
+{
+    size_t capacity = 0;
+    *out = (nmf_readable_kept_t){0};
+    for (size_t i = 0; i < source->root_count; i++) {
+        const nmf_ast_root_t *r = source->roots[i];
+        if (r->kind == NMF_ROOT_OBJECT)
+            capacity++;
+        else if (r->kind == NMF_ROOT_DOCUMENT) {
+            const nmf_ast_value_t *b = nmf_ast_record_field(r->as.object.fields, "script_bindings");
+            capacity += b && b->kind == NMF_VALUE_ARRAY ? b->as.array.count : 0;
+        }
+    }
+    out->entries = capacity ? nmf_arena_alloc(arena, capacity * sizeof(*out->entries)) : NULL;
+    if (capacity && !out->entries)
+        return false;
+    for (size_t i = 0; i < source->root_count; i++) {
+        const nmf_ast_root_t *r = source->roots[i];
+        const nmf_ast_value_t *f = r->as.object.fields;
+        if (r->kind == NMF_ROOT_OBJECT)
+            keep(out, capacity, nmf_ast_record_field(f, "id"), r->name.text);
+        if (r->kind != NMF_ROOT_DOCUMENT)
+            continue;
+        const nmf_ast_value_t *b = nmf_ast_record_field(f, "script_bindings");
+        for (size_t j = 0; b && b->kind == NMF_VALUE_ARRAY && j < b->as.array.count; j++) {
+            const nmf_ast_value_t *at = nmf_ast_record_field(b->as.array.items[j], "instance");
+            if (at && at->kind == NMF_VALUE_REF)
+                keep(out, capacity, nmf_ast_record_field(b->as.array.items[j], "id"), at->as.text);
+        }
+    }
+    if (out->count)
+        qsort(out->entries, out->count, sizeof(*out->entries), compare_kept);
+    return true;
+}
+nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *k, const nmf_ast_value_t *id)
+{
+    if (!k || !k->count || !id || id->kind != NMF_VALUE_UNSIGNED)
+        return (nmf_text_t){0};
+    struct nmf_kept_name key = {.id = id->as.unsigned_integer};
+    const struct nmf_kept_name *e = bsearch(&key, k->entries, k->count, sizeof(key), compare_kept);
+    if (!e)
+        return (nmf_text_t){0};
+    nmf_text_t name = e->name;
+    for (size_t i = name.size; i; i--)
+        if (name.data[i - 1] == '.') {
+            name = (nmf_text_t){name.data + i, name.size - i};
+            break;
+        }
+    return nmf_literal_plain_name(name) ? name : (nmf_text_t){0};
+}
+
 static bool names_for_objects(writer *w, nmf_ast_t *tree)
 {
     nmf_set_t used = {.arena = &tree->arena, .same = nmf_set_same_text};
@@ -422,14 +488,36 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         size_t d = nmf_path_depth(entries[i].scope);
         deepest = d > deepest ? d : deepest;
     }
+    nmf_set_t declared = {.arena = &tree->arena, .same = nmf_set_same_text};
+    /* Names an earlier source gave come first, as it wrote them. A graph's
+     * own name is kept out of the document's too, so nothing named later in
+     * the document is hidden by it inside the graph. */
+    for (size_t i = 0; w->kept && i < tree->root_count; i++) {
+        const nmf_ast_root_t *r = tree->roots[i];
+        rename_entry *e = entries + i;
+        nmf_text_t name = r->kind == NMF_ROOT_OBJECT
+                              ? nmf_readable_kept(w->kept, nmf_ast_record_field(r->as.object.fields, "id"))
+                              : (nmf_text_t){0};
+        if (!name.size || (e->scope.size ? nmf_set_find(w->visible, nmf_hash_text(name), &name) ||
+                                               taken_in_scope(&declared, &tree->arena, e->scope, name)
+                                         : nmf_set_find(&used, nmf_hash_text(name), &name) != NULL))
+            continue;
+        e->local = e->scope.size ? name : (nmf_text_t){0};
+        e->alias = e->scope.size ? nmf_path_join(&tree->arena, e->scope, name) : name;
+        if (!e->alias.data || (e->scope.size ? !reserve(&declared, e->alias)
+                                             : !reserve(&used, name) || (e->seen && !reserve(w->visible, name))))
+            return false;
+    }
+    for (size_t i = 0; w->kept && i < tree->root_count; i++)
+        if (entries[i].local.size && !reserve(&used, entries[i].local))
+            return false;
     /* Objects named in the document come first, so a graph's names can
      * avoid them; then graphs' own, outermost first. */
-    nmf_set_t declared = {.arena = &tree->arena, .same = nmf_set_same_text};
     for (size_t level = 0; level <= deepest; level++)
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
         bool scoped = entries[i].scope.size;
-        if (r->kind != NMF_ROOT_OBJECT || nmf_path_depth(entries[i].scope) != level)
+        if (r->kind != NMF_ROOT_OBJECT || entries[i].alias.data || nmf_path_depth(entries[i].scope) != level)
             continue;
         nmf_text_t display = port_name(w, r, display_name(r));
         nmf_text_t type = r->as.object.type.name.text;
@@ -566,10 +654,11 @@ static void value(writer *w, const nmf_ast_value_t *v, nmf_text_t key, int inden
     nmf_printf(b, "\n%*s%s", indent, "", record ? "}" : v->vector_literal ? ")" : "]");
 }
 
-bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out)
+bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept)
 {
     writer w = {.source = tree->source.text,
                 .out = out,
+                .kept = kept,
                 .aliases = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .classes = {.arena = &tree->arena, .same = nmf_set_same_text}};
     if (!names_for_objects(&w, tree))

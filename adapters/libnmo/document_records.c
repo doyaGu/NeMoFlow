@@ -509,8 +509,8 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, boo
 }
 
 nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
-                            const char *sha, bool lift, bool compact, bool geometry, char **out, size_t *size,
-                            nmf_report_t *report)
+                            const char *sha, bool lift, bool compact, bool geometry,
+                            const nmf_readable_kept_t *kept, char **out, size_t *size, nmf_report_t *report)
 {
     nmf_buffer_t input = {0}, source = {0};
     nmf_ast_t *tree = NULL;
@@ -523,7 +523,7 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         tree = NULL;
         st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
         nmf_catalog_t catalog = nmf_libnmo_catalog(nmo_document_get_context(doc));
-        if (st == NMO_OK && !nmf_indexed_lift_scripts(tree, !compact, &catalog, &lifted, &roots))
+        if (st == NMO_OK && !nmf_indexed_lift_scripts(tree, !compact, &catalog, kept, &lifted, &roots))
             st = nmf_error(report, NMO_ERR_NOT_SUPPORTED, "E_FLOW_OBJECT: cannot lift indexed behavior graph");
         nmf_ast_destroy(tree);
         if (st == NMO_OK && lifted.size) {

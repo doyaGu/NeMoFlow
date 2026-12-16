@@ -12,6 +12,7 @@
 #include "object/builtin/nmo_behavior_schemas.h"
 #include <stdint.h>
 #include "src/language/frontend.h"
+#include "src/language/readable.h"
 #include "nmf/workflow.h"
 #include "src/regions/plan.h"
 /* Translate the return status and consume the optional diagnostic. */
@@ -99,8 +100,9 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *, const nmf_ast_t *,
                                            const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
 /* `geometry`: each mesh's faces and vertices as one `geometry` byte field. */
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *, const char *, bool geometry, nmf_buffer_t *, nmf_report_t *);
+/* kept: names an earlier source gave the saved objects, or NULL. */
 nmo_status_t nmf_indexed_export(nmo_document_t *, const char *, const nmf_libraries_t *, const char *, bool, bool,
-                            bool geometry, char **, size_t *, nmf_report_t *);
+                            bool geometry, const nmf_readable_kept_t *kept, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_prove_objects(nmo_document_t *, const nmf_libraries_t *, const nmf_buffer_t *, const char *, nmf_report_t *);
 nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_records_build(nmo_context_t *, const nmf_ast_value_t *, nmf_buffer_t *, nmf_report_t *);

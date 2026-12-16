@@ -6,6 +6,7 @@
  * sits above the language, which reaches it through nmf_document_hooks. */
 #include "../language/static.h"
 #include "../language/frontend.h"
+#include "../language/readable.h"
 
 /* IDs in the Virtools class registry. Never parameter or prototype GUIDs. */
 typedef enum {
@@ -41,7 +42,9 @@ bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *);
 /* `geometry`: write each mesh's faces and vertices as one `geometry` byte field. */
 bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, bool geometry, char *, size_t);
 bool nmf_has_indexed_document(const nmf_ast_t *);
-bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, nmf_buffer_t *, size_t *);
+/* kept: names an earlier source gave the saved objects, or NULL. */
+bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, const nmf_readable_kept_t *kept,
+                              nmf_buffer_t *, size_t *);
 bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, nmf_ast_root_t *, nmf_ast_root_t ***, size_t *);
 
 /* What elaboration calls of this layer. */

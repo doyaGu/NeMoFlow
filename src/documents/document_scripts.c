@@ -97,6 +97,7 @@ typedef struct {
     nmf_text_t want; /* The readable name before it is made unique in its graph. */
     nmf_text_t path; /* The binding name: the label after its graphs' labels. */
     bool used, edited, written;
+    bool kept;      /* Its name is one an earlier source gave it. */
     bool folded;    /* Its constant is shown in the pin it feeds. */
     bool linked;    /* A pin whose source is shown in its node. */
     bool routed;    /* An output whose destinations are shown in its node. */
@@ -176,6 +177,8 @@ static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *pre
  * graph's ports and other children; `want` keeps the name to start from. */
 static bool name_behavior(projection *p, symbol *s, nmf_text_t display, const char *prefix)
 {
+    if (s->kept)
+        return true;
     nmf_set_t fresh = {.arena = p->arena, .same = nmf_set_same_text};
     s->want = nmf_readable_name(&fresh, display, prefix, "");
     s->label = nmf_readable_name(&p->names, display, prefix, "");
@@ -1300,12 +1303,20 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     bool first_native = false;
     if (!s->path.size)
         s->path = s->label;
+    /* Kept names first, as they were, then generated ones around them. */
+    for (int kept_pass = 1; kept_pass >= 0; kept_pass--)
     each(i, nodes) {
         symbol *child = lookup(p, at(nodes, i));
         if (!child || !child->label.data)
             return false;
+        if (child->kept != kept_pass)
+            continue;
         if (p->readable) {
-            child->label = nmf_readable_name(&ports_used, child->want.data ? child->want : child->label, "", "");
+            nmf_text_t want = child->want.data ? child->want : child->label;
+            child->label = child->kept && !nmf_set_find(&ports_used, nmf_hash_text(want), &want) &&
+                                   nmf_readable_reserve(&ports_used, want)
+                               ? want
+                               : nmf_readable_name(&ports_used, want, "", "");
             if (!child->label.data)
                 return false;
             if (!i)
@@ -1431,7 +1442,7 @@ static const val *visibility_target(projection *p, const val *target)
 /* The projection owns its parsed, temporary tree. Keep ordinary resource
  * declarations verbatim, in particular the original float spellings. */
 bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *catalog,
-                         nmf_buffer_t *out, size_t *roots)
+                              const nmf_readable_kept_t *kept, nmf_buffer_t *out, size_t *roots)
 {
     *roots = 0;
     projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable,
@@ -1447,6 +1458,16 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     p.bindings = make(p.arena, NMF_VALUE_ARRAY, n);
     if (!p.symbols || !p.bindings)
         return false;
+    /* Names an earlier source gave behaviors come first, as it wrote them.
+     * Reserve them before any is generated, so none is taken. A graph's
+     * children are named again within it, where kept names also go first. */
+    for (size_t i = 0; readable && kept && i < ast->root_count; i++) {
+        nmf_text_t name = type(ast->roots[i], "Behavior")
+                              ? nmf_readable_kept(kept, get(ast->roots[i]->as.object.fields, "id"))
+                              : (nmf_text_t){0};
+        if (name.size && !nmf_readable_reserve(&p.names, name))
+            return false;
+    }
     for (size_t i = 0; i < ast->root_count; i++) {
         root *r = ast->roots[i];
         if (r->kind == NMF_ROOT_DOCUMENT) {
@@ -1459,7 +1480,11 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         s->object = r;
         if (type(r, "Behavior"))
         {
-            if (readable) {
+            nmf_text_t name = readable ? nmf_readable_kept(kept, get(r->as.object.fields, "id")) : (nmf_text_t){0};
+            if (name.size) {
+                s->kept = true;
+                s->want = s->label = name;
+            } else if (readable) {
                 const val *nm = get(r->as.object.fields, "name");
                 nmf_text_t text = is(nm, STRING) && nm->as.text.size ? nm->as.text : word("native");
                 if (!name_behavior(&p, s, text, ""))
