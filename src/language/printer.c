@@ -725,6 +725,18 @@ static void saved_behavior(out_t *b, const nmf_ast_behavior_state_t *state, cons
 
 
 
+/* What the editor saved about a record, its behavior state and rectangle;
+ * a source with a raw companion keeps it there. */
+static void editor_state(out_t *b, const nmf_ast_behavior_state_t *state, const nmf_ast_record_t *record,
+                         const char *separator)
+{
+    if (!state->visible && !(record && record->layout.fields))
+        return;
+    out_t saved = before_source(b);
+    saved_behavior(&saved, state, separator);
+    saved_rectangle(&saved, record);
+}
+
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -736,8 +748,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     indent(b, depth);
     if (record && !source_anchor(b, record, depth)) {
         item_anchor(b, record, depth);
-        saved_behavior(b, &record->behavior_state, " ");
-        saved_rectangle(b, record);
+        editor_state(b, &record->behavior_state, record, " ");
         if (record->saved_disabled)
             text(b, "@[disabled: true] ");
     }
@@ -1068,8 +1079,7 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
     if (!record->data) {
         if (!source_anchor(b, record, depth)) {
             item_anchor(b, record, depth);
-            saved_behavior(b, &record->behavior_state, " ");
-            saved_rectangle(b, record);
+            editor_state(b, &record->behavior_state, record, " ");
         }
         text(b, "node ");
         name(b, record->symbol);
@@ -1374,7 +1384,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_EXACT_SCRIPT:
         attributes(b, r);
-        saved_behavior(b, &r->as.script.behavior_state, "\n");
+        editor_state(b, &r->as.script.behavior_state, NULL, "\n");
         text(b, "script ");
         name(b, r->name);
         text(b, " on ");
