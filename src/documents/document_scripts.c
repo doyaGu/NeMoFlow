@@ -1565,10 +1565,16 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             s->edited = true;
         }
     }
+    /* The objects' saved order, so a source may group their declarations. */
+    val *order = make(p.arena, NMF_VALUE_ARRAY, ast->root_count);
+    if (!order)
+        return false;
     for (size_t i = 0; i < ast->root_count; i++) {
         root *r = ast->roots[i];
         if (r == doc || type(r, "Behavior") || type(r, "BehaviorLink") || type(r, "BehaviorIO"))
             continue;
+        if (r->kind == NMF_ROOT_OBJECT)
+            push(order, ref(p.arena, r->name.text));
         val *scripts = (val *)get(r->as.object.fields, "scripts");
         symbol match = {.object = r};
         const symbol *current = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
@@ -1584,6 +1590,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     if (!body)
         return false;
     put(body, "script_bindings", p.bindings);
+    put(body, "object_order", order);
     doc->as.object.fields = body;
     nmf_ast_write_root(out, doc);
     nmf_printf(out, "\n");
@@ -2829,11 +2836,30 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
             if (r && type(r, "Behavior") && !prune_layout(l, r))
                 return false;
         }
-    size_t pos = 0;
-    for (size_t i = 0; i < a->root_count; i++) {
-        root *r = a->roots[i];
-        if (r->kind != NMF_ROOT_OBJECT)
-            continue;
+    /* Objects fill the remaining places in object_order, then any it does
+     * not name in the order they are declared. */
+    const val *order = get(doc->as.object.fields, "object_order");
+    bool *placed = nmf_static_alloc(l->st, (a->root_count + 1) * sizeof(bool));
+    if (!placed)
+        return false;
+    memset(placed, 0, (a->root_count + 1) * sizeof(bool));
+    if (order && !is(order, ARRAY))
+        return reject(l, order->span, "expected a list of objects");
+    size_t pos = 0, named = length(order);
+    for (size_t i = 0; i < named + a->root_count; i++) {
+        root *r;
+        if (i < named) {
+            const val *v = at(order, i);
+            size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+            if (k == SIZE_MAX || a->roots[k]->kind != NMF_ROOT_OBJECT || placed[k])
+                return reject(l, v->span, "object_order names a missing or repeated object");
+            placed[k] = true;
+            r = a->roots[k];
+        } else {
+            r = a->roots[i - named];
+            if (r->kind != NMF_ROOT_OBJECT || placed[i - named])
+                continue;
+        }
         while (pos < l->count && l->objects[pos])
             pos++;
         if (pos == l->count)
@@ -2844,7 +2870,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
         if (!l->objects[j])
             return reject(l, doc->span, "missing object");
     doc->as.object.fields =
-        copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", NULL}, 0);
+        copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", "object_order", NULL}, 0);
     if (!doc->as.object.fields)
         return false;
     size_t kept = 0;

@@ -524,6 +524,25 @@ if(NOT notify_count EQUAL 2 OR twins_text MATCHES "notify2")
 endif()
 require_text("${v8}.twins.readable.nmf" "instance: &\"pass.twin.notify\"")
 
+# The lifted document lists its objects in saved order, so a source may
+# declare them in any order and still build the same file.
+file(READ "${v8}.twins.readable.nmf" ordered)
+string(REGEX MATCH "object world: Group[^\n]*\n" world_line "${ordered}")
+if(NOT world_line OR NOT ordered MATCHES "object_order: \\[")
+    message(FATAL_ERROR "Expected a one-line world and an object order:\n${ordered}")
+endif()
+string(REPLACE "${world_line}" "" shuffled "${ordered}")
+set(shuffled "${world_line}\n${shuffled}")
+file(WRITE "${v8}.shuffled.nmf" "${shuffled}")
+run(0 "" compile --new "${v8}.shuffled.nmf" -o "${v8}.shuffled.nmo")
+same("${v8}.twins.nmo" "${v8}.shuffled.nmo")
+string(REGEX REPLACE "object_order: \\[&([A-Za-z0-9_]+)," "object_order: [&\\1, &\\1," repeated "${ordered}")
+file(WRITE "${v8}.bad.nmf" "${repeated}")
+run(2 "object_order names a missing or repeated object" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
+string(REGEX REPLACE "object_order: \\[&([A-Za-z0-9_]+)," "object_order: [&nowhere, &\\1," missing "${ordered}")
+file(WRITE "${v8}.bad.nmf" "${missing}")
+run(2 "object_order names a missing or repeated object" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
+
 # A native node's pin fed by a constant local that nothing else reads shows
 # the constant in the node's body; editing it changes the local's value.
 string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&count, &flag, &turn, &group, &nothing], nodes: [&leaf]" constant "${nested}")
