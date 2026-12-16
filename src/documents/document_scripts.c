@@ -97,6 +97,8 @@ typedef struct {
     nmf_text_t path; /* The binding name: the label after its graphs' labels. */
     bool used, edited, written;
     bool folded;    /* Its constant is shown in the pin it feeds. */
+    bool linked;    /* A pin whose source is shown in its node. */
+    bool routed;    /* An output whose destinations are shown in its node. */
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
@@ -685,7 +687,8 @@ static void assignments(projection *p, const val *b, route *edges, size_t count,
         if (index == count)
             continue;
         symbol *output = lookup(p, at(pouts, 0));
-        if (!output || !type(output->object, "ParameterOut") || output->edited)
+        /* An output whose destinations its node already shows is left there. */
+        if (!output || !type(output->object, "ParameterOut") || output->edited || output->routed)
             continue;
         const val *f = output->object->as.object.fields, *dest = get(f, "destinations");
         const val *t = get(get(f, "parameter"), "type");
@@ -1140,6 +1143,100 @@ static void count_readers(projection *p, const val *v)
  * reads or writes shows the constant in the node's body:
  * `pin NAME: TYPE = VALUE;`. The local keeps its declaration; its value is
  * taken out once every script is written and put back when restoring. */
+static const char *catalog_type(projection *p, const val *fields)
+{
+    nmf_guid_t t;
+    return parameter_type(fields, &t) && p->catalog && p->catalog->type_name
+               ? p->catalog->type_name(p->catalog->user, t) : NULL;
+}
+static bool is_parameter(const symbol *s)
+{
+    return s && (type(s->object, "ParameterLocal") || type(s->object, "ParameterOut") ||
+                 type(s->object, "ParameterIn"));
+}
+static void slot_head(projection *p, const char *lane_word, nmf_text_t name, const char *type_name, int depth)
+{
+    nmf_printf(p->out, "%*s%s ", depth, "", lane_word);
+    nmf_literal_write_name(p->out, name);
+    nmf_printf(p->out, ": ");
+    nmf_literal_write_name(p->out, word(type_name));
+    nmf_printf(p->out, " = ");
+}
+/* A data link reads as the name of the parameter at its other end, which
+ * must be a plain identifier. */
+static bool plain_parameter(projection *p, const val *v)
+{
+    symbol *s = is(v, REF) ? lookup(p, v) : NULL;
+    return is_parameter(s) && nmf_literal_plain_name(v->as.text);
+}
+static bool clashes(projection *p, const val *b, nmf_text_t name)
+{
+    for (int k = 0; k < 2; k++) {
+        const val *ports = get(b, lane(k));
+        each(j, ports) {
+            symbol *io = lookup(p, at(ports, j));
+            if (io && io->label.data && nmf_text_equal(io->label, name))
+                return true;
+        }
+    }
+    return false;
+}
+/* A pin whose source is another parameter shows it: `pin NAME: TYPE =
+ * SOURCE;`, or `= none` for no source. Its declaration leaves out the
+ * source, which restoring puts back. */
+static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int depth)
+{
+    const val *pins = get(b, "pins"), *pf = pin->object->as.object.fields, *name = get(pf, "name");
+    const val *direct = get(pf, "direct"), *source = get(direct, "source");
+    const char *type_name = catalog_type(p, pf);
+    if (!direct || !type_name || !is(name, STRING) || (!is(source, NONE) && !plain_parameter(p, source)) ||
+        match_pin(pins, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE || clashes(p, b, name->as.text))
+        return true;
+    slot_head(p, "pin", name->as.text, type_name, depth);
+    if (is(source, NONE))
+        nmf_printf(p->out, "none");
+    else
+        nmf_append(p->out, source->as.text.data, source->as.text.size);
+    nmf_printf(p->out, ";\n");
+    pin->linked = true;
+    return !p->out->failed;
+}
+/* An output that writes other parameters shows them: `pout NAME: TYPE =
+ * DESTINATION;`, or a list of them. */
+static bool route_outputs(projection *p, const val *b, int depth)
+{
+    const val *pouts = get(b, "pouts");
+    each(i, pouts)
+    {
+        symbol *out = lookup(p, at(pouts, i));
+        if (!out || !type(out->object, "ParameterOut"))
+            continue;
+        const val *of = out->object->as.object.fields, *name = get(of, "name"), *dest = get(of, "destinations");
+        const char *type_name = catalog_type(p, of);
+        /* A scalar Identity that writes one local may read as an assignment
+         * in its graph's handlers instead; leave its output to them. */
+        const val *t = get(get(of, "parameter"), "type");
+        if (guid_is(get(b, "prototype"), "15151652-aeefffd5") && length(pouts) == 1 && length(dest) == 1 &&
+            scalar_type(t))
+            continue;
+        bool plain = length(dest) > 0;
+        each(j, dest) plain = plain && plain_parameter(p, at(dest, j));
+        if (!plain || !type_name || !is(name, STRING) ||
+            match_pin(pouts, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE ||
+            clashes(p, b, name->as.text))
+            continue;
+        slot_head(p, "pout", name->as.text, type_name, depth);
+        if (length(dest) > 1)
+            nmf_printf(p->out, "[");
+        each(j, dest) {
+            nmf_printf(p->out, "%s", j ? ", " : "");
+            nmf_append(p->out, at(dest, j)->as.text.data, at(dest, j)->as.text.size);
+        }
+        nmf_printf(p->out, "%s;\n", length(dest) > 1 ? "]" : "");
+        out->routed = true;
+    }
+    return !p->out->failed;
+}
 static bool fold_constants(projection *p, const val *b, int depth)
 {
     const val *pins = get(b, "pins");
@@ -1153,8 +1250,11 @@ static bool fold_constants(projection *p, const val *b, int depth)
         symbol *local = is(source, REF) ? lookup(p, source) : NULL;
         if (!local || !type(local->object, "ParameterLocal") || local->written || local->folded ||
             local->readers != 1 || !is(name, STRING) ||
-            match_pin(pins, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE)
+            match_pin(pins, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE) {
+            if (!link_pin(p, b, pin, i, depth))
+                return false;
             continue;
+        }
         const val *lf = local->object->as.object.fields, *param = get(lf, "parameter");
         const val *v = get(param, "value"), *target = get(param, "reference");
         /* An object reads as its name, which must be a plain identifier. */
@@ -1167,17 +1267,11 @@ static bool fold_constants(projection *p, const val *b, int depth)
         const char *type_name = (constant_value(v) || object) && parameter_type(lf, &t) && p->catalog &&
                                         p->catalog->type_name
                                     ? p->catalog->type_name(p->catalog->user, t) : NULL;
-        bool clash = false;
-        for (int k = 0; k < 2 && !clash; k++) {
-            const val *ports = get(b, lane(k));
-            each(j, ports) {
-                symbol *io = lookup(p, at(ports, j));
-                if (io && io->label.data && nmf_text_equal(io->label, name->as.text))
-                    clash = true;
-            }
-        }
-        if (!type_name || clash)
+        if (!type_name || clashes(p, b, name->as.text)) {
+            if (!link_pin(p, b, pin, i, depth))
+                return false;
             continue;
+        }
         nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
         nmf_printf(p->out, "%*spin ", depth, "");
         nmf_literal_write_name(p->out, name->as.text);
@@ -1193,7 +1287,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
         nmf_printf(p->out, ";\n");
         local->folded = true;
     }
-    return !p->out->failed;
+    return route_outputs(p, b, depth);
 }
 
 static bool project(projection *p, symbol *s, const char *owner, int depth)
@@ -1447,6 +1541,19 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         if (!s->used &&
             (type(s->object, "Behavior") || type(s->object, "BehaviorLink") || type(s->object, "BehaviorIO")))
             return false;
+        if (s->linked || s->routed) {
+            val *f = (val *)s->object->as.object.fields;
+            val *fields;
+            if (s->linked) {
+                val *direct = replaced(p.arena, get(f, "direct"), "source", NULL, NULL);
+                fields = direct ? replaced(p.arena, f, "direct", direct, NULL) : NULL;
+            } else
+                fields = replaced(p.arena, f, "destinations", NULL, NULL);
+            if (!fields)
+                return false;
+            s->object->as.object.fields = fields;
+            s->edited = true;
+        }
         if (s->folded) {
             val *f = (val *)s->object->as.object.fields;
             const val *old = get(f, "parameter");
@@ -2339,6 +2446,87 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     return true;
 }
 
+/* The declaration of a pin or output a slot names, and its fields. */
+static root *slot_record(lowering *l, const val *list, const item *x)
+{
+    size_t at_slot = 0;
+    if (match_pin(list, source_fields, l, x->as.port.name.text, 0, &at_slot) != PIN_UNIQUE) {
+        reject(l, x->span, "no pin, or more than one, has this name");
+        return NULL;
+    }
+    const val *v = at(list, at_slot);
+    size_t k = is(v, REF) ? nmf_doc_index(l->source, v->as.text) : SIZE_MAX;
+    return k == SIZE_MAX ? NULL : l->source->roots[k];
+}
+static bool slot_type(lowering *l, const item *x, const val *fields)
+{
+    nmf_guid_t want, have;
+    char *type_name = nmf_static_alloc(l->st, x->as.port.type.name.text.size + 1);
+    if (!type_name)
+        return false;
+    memcpy(type_name, x->as.port.type.name.text.data, x->as.port.type.name.text.size);
+    type_name[x->as.port.type.name.text.size] = 0;
+    const nmf_catalog_t *c = l->st->native_catalog;
+    return !x->as.port.type.qualifier.text.size && c && c->type && c->type(c->user, type_name, &have) &&
+           parameter_type(fields, &want) && !memcmp(&want, &have, sizeof(want));
+}
+/* A parameter a data link names, as a reference. */
+static val *parameter_ref(lowering *l, const nmf_ast_expr_t *e)
+{
+    if (e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
+        return NULL;
+    size_t k = nmf_doc_index(l->source, e->as.path.name.text);
+    root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+    if (!r || !(type(r, "ParameterLocal") || type(r, "ParameterOut") || type(r, "ParameterIn")))
+        return NULL;
+    return ref(l->arena, e->as.path.name.text);
+}
+/* `pin NAME: TYPE = SOURCE;` puts back the source its declaration leaves out. */
+static bool restore_link(lowering *l, root *r, const item *x)
+{
+    const val *direct = get(r->as.object.fields, "direct");
+    if (!slot_type(l, x, r->as.object.fields))
+        return reject(l, x->span, "the pin's type is not its own");
+    const nmf_ast_expr_t *e = x->as.port.value;
+    const val *source = e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE) ? e->as.value : parameter_ref(l, e);
+    if (!source)
+        return reject(l, e->span, "expected a parameter or none as the pin's source");
+    val *with = replaced(l->arena, direct, "source", source, "type");
+    val *fields = with ? replaced(l->arena, r->as.object.fields, "direct", with, NULL) : NULL;
+    if (!fields)
+        return false;
+    r->as.object.fields = fields;
+    return true;
+}
+/* `pout NAME: TYPE = DESTINATION;` or a list puts back the parameters an
+ * output writes. */
+static bool restore_route(lowering *l, const val *pouts, const item *x)
+{
+    root *r = slot_record(l, pouts, x);
+    if (!r)
+        return false;
+    if (!type(r, "ParameterOut") || get(r->as.object.fields, "destinations"))
+        return reject(l, x->span, "the output's destinations are already declared");
+    if (!slot_type(l, x, r->as.object.fields))
+        return reject(l, x->span, "the output's type is not its own");
+    const nmf_ast_expr_t *e = x->as.port.value;
+    size_t n = e->kind == NMF_EXPR_LIST ? e->as.list.count : 1;
+    val *list = make(l->arena, NMF_VALUE_ARRAY, n);
+    if (!list)
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        val *d = parameter_ref(l, e->kind == NMF_EXPR_LIST ? e->as.list.items[i] : e);
+        if (!d)
+            return reject(l, e->span, "expected the parameters the output writes");
+        push(list, d);
+    }
+    val *fields = replaced(l->arena, r->as.object.fields, "destinations", list, NULL);
+    if (!fields)
+        return false;
+    r->as.object.fields = fields;
+    return true;
+}
+
 static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
                              const val *proto, bool script, nmf_span_t span);
 static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, const val *proto, bool script,
@@ -2385,14 +2573,28 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         if (!n || !n->text.size || x->annotations || (proto && x->kind != NMF_ITEM_PORT))
             goto unsupported;
         for (size_t j = 0; j < i; j++)
-            if (nmf_text_equal(n->text, item_name(items.data[j])->text)) {
+            /* A node's pin and output can share a name: they are different lanes. */
+            if (nmf_text_equal(n->text, item_name(items.data[j])->text) &&
+                !(x->kind == NMF_ITEM_PORT && items.data[j]->kind == NMF_ITEM_PORT &&
+                  x->as.port.lane != items.data[j]->as.port.lane)) {
                 reject(l, x->span, "duplicate local declaration");
                 return NULL;
             }
         switch (x->kind) {
         case NMF_ITEM_PORT: {
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN && x->as.port.value) {
-                if (!restore_constant(l, get(settings, "pins"), x))
+                root *pin = slot_record(l, get(settings, "pins"), x);
+                if (!pin)
+                    return NULL;
+                const val *direct = get(pin->as.object.fields, "direct");
+                if (type(pin, "ParameterIn") && direct && !get(direct, "source")
+                        ? !restore_link(l, pin, x)
+                        : !restore_constant(l, get(settings, "pins"), x))
+                    return NULL;
+                break;
+            }
+            if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.value) {
+                if (!restore_route(l, get(settings, "pouts"), x))
                     return NULL;
                 break;
             }
