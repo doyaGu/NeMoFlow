@@ -269,45 +269,87 @@ static nmf_text_t display_name(const nmf_ast_root_t *r)
     return name && name->kind == NMF_VALUE_STRING ? name->as.text : (nmf_text_t){0};
 }
 
-/* Virtools supplies generic names for operation ports. A single named
- * neighbour is a better hint than the ordinal of another "res" object.
- * Look exactly one hop away, so cycles and forward references are harmless. */
+/* Virtools supplies generic names for operation ports: "res", "Pin 0",
+ * "pOut 1", "p2", "In", "Out3". A single named neighbour is a better hint
+ * than the ordinal of another such object. Look exactly one hop away, so
+ * cycles and forward references are harmless. */
 bool nmf_readable_generic_port(nmf_text_t text)
 {
-    if (!text.size || nmf_text_is(text, "res") || nmf_text_is(text, "Result"))
-        return true;
-    size_t i = 0;
-    if (text.size > 4 && !memcmp(text.data, "Pin ", 4))
-        i = 4;
-    else if (text.size > 5 && !memcmp(text.data, "Pout ", 5))
-        i = 5;
-    if (!i)
+    static const char *const words[] = {"", "res", "result", "pin", "pout", "in", "out", "p"};
+    size_t n = text.size;
+    while (n && digit(text.data[n - 1]))
+        n--;
+    bool numbered = n < text.size;
+    while (n && text.data[n - 1] == ' ')
+        n--;
+    for (size_t w = 0; w < sizeof(words) / sizeof(*words); w++) {
+        size_t k = strlen(words[w]);
+        if (k != n || (w == 7 && !numbered) || (w == 0 && numbered))
+            continue;
+        size_t i = 0;
+        while (i < k && (text.data[i] | 0x20) == words[w][i])
+            i++;
+        if (i == k)
+            return true;
+    }
+    return false;
+}
+
+/* The parameter a lifted node shows a slot linked to, which the lift
+ * notes as `// nmf name from: NAME` on the line before the slot. */
+static bool link_hint(writer *w, const nmf_ast_root_t *r, nmf_text_t *out)
+{
+    static const char mark[] = "// nmf name from: ";
+    size_t end = r->span.begin;
+    while (end && (w->source[end - 1] == ' ' || w->source[end - 1] == '\n'))
+        end--;
+    size_t begin = end;
+    while (begin && w->source[begin - 1] != '\n')
+        begin--;
+    size_t n = sizeof(mark) - 1;
+    if (end - begin <= n || memcmp(w->source + begin, mark, n))
         return false;
-    for (; i < text.size; i++)
-        if (!digit(text.data[i]))
-            return false;
+    nmf_text_t name = {w->source + begin + n, end - begin - n};
+    if (name.size >= 2 && name.data[0] == '"' && name.data[name.size - 1] == '"') {
+        name.data++;
+        name.size -= 2;
+    }
+    *out = name;
     return true;
+}
+
+/* A neighbour's own name, or the name its hint gives it: one hop more. */
+static nmf_text_t neighbour_name(writer *w, nmf_text_t symbol, bool follow)
+{
+    const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(symbol), &symbol);
+    if (!e)
+        return (nmf_text_t){0};
+    nmf_text_t name = display_name(e->object), hinted;
+    if (!nmf_readable_generic_port(name))
+        return name;
+    return follow && link_hint(w, e->object, &hinted) ? neighbour_name(w, hinted, false) : (nmf_text_t){0};
 }
 
 static nmf_text_t port_name(writer *w, const nmf_ast_root_t *r, nmf_text_t display)
 {
     if (!nmf_readable_generic_port(display))
         return display;
-    const nmf_ast_value_t *f = r->as.object.fields, *ref = NULL;
-    if (nmf_text_is(r->as.object.type.name.text, "ParameterIn")) {
-        ref = nmf_ast_record_field(nmf_ast_record_field(f, "direct"), "source");
-    } else if (nmf_text_is(r->as.object.type.name.text, "ParameterOut")) {
-        const nmf_ast_value_t *to = nmf_ast_record_field(f, "destinations");
-        if (to && to->kind == NMF_VALUE_ARRAY && to->as.array.count == 1)
-            ref = to->as.array.items[0];
+    nmf_text_t hinted, name = {0};
+    if (link_hint(w, r, &hinted))
+        name = neighbour_name(w, hinted, false);
+    else {
+        const nmf_ast_value_t *f = r->as.object.fields, *ref = NULL;
+        if (nmf_text_is(r->as.object.type.name.text, "ParameterIn")) {
+            ref = nmf_ast_record_field(nmf_ast_record_field(f, "direct"), "source");
+        } else if (nmf_text_is(r->as.object.type.name.text, "ParameterOut")) {
+            const nmf_ast_value_t *to = nmf_ast_record_field(f, "destinations");
+            if (to && to->kind == NMF_VALUE_ARRAY && to->as.array.count == 1)
+                ref = to->as.array.items[0];
+        }
+        if (ref && ref->kind == NMF_VALUE_REF)
+            name = neighbour_name(w, ref->as.text, true);
     }
-    if (!ref || ref->kind != NMF_VALUE_REF)
-        return display;
-    const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(ref->as.text), &ref->as.text);
-    if (!e)
-        return display;
-    nmf_text_t name = display_name(e->object);
-    return nmf_readable_generic_port(name) ? display : name;
+    return name.size && !nmf_readable_generic_port(name) ? name : display;
 }
 
 /* Whether a graph, or one around it, already declares a name. Graphs are

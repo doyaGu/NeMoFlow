@@ -99,6 +99,7 @@ typedef struct {
     bool folded;    /* Its constant is shown in the pin it feeds. */
     bool linked;    /* A pin whose source is shown in its node. */
     bool routed;    /* An output whose destinations are shown in its node. */
+    const val *link_hint; /* The one parameter a linked or routed slot named. */
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
@@ -149,10 +150,8 @@ static nmf_text_t label(nmf_arena_t *a, const root *r, size_t id, const char *pr
     snprintf(buf + n, sizeof(buf) - n, "%s_%zu", n ? "" : "Native", id);
     return nmf_arena_text(a, buf, strlen(buf));
 }
-static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *prefix)
+static nmf_text_t text_label(nmf_set_t *names, nmf_text_t text, const char *prefix)
 {
-    const val *s = get(r->as.object.fields, "name");
-    nmf_text_t text = is(s, STRING) ? s->as.text : (nmf_text_t){0};
     if (!*prefix)
         return nmf_readable_name(names, text.size ? text : word("native"), "", "");
     bool output = !strcmp(prefix, "Out");
@@ -165,6 +164,11 @@ static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *pre
     }
     bool number = text.size && text.data[0] >= '0' && text.data[0] <= '9';
     return nmf_readable_name(names, text, number ? (output ? "output" : "input") : "", "");
+}
+static nmf_text_t display_label(nmf_set_t *names, const root *r, const char *prefix)
+{
+    const val *s = get(r->as.object.fields, "name");
+    return text_label(names, is(s, STRING) ? s->as.text : (nmf_text_t){0}, prefix);
 }
 /* Name a behavior from a display text. Its label is unique in the document
  * until its graph is written, where it only has to be unique among the
@@ -1192,6 +1196,10 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
     if (!direct || !type_name || !is(name, STRING) || (!is(source, NONE) && !plain_parameter(p, source)) ||
         match_pin(pins, project_fields, p, name->as.text, i, NULL) != PIN_UNIQUE || clashes(p, b, name->as.text))
         return true;
+    /* A typeless pin with nothing linked, such as a unary Op's second
+     * operand, says nothing; its record keeps the empty source. */
+    if (is(source, NONE) && !strcmp(type_name, "none"))
+        return true;
     slot_head(p, "pin", name->as.text, type_name, depth);
     if (is(source, NONE))
         nmf_printf(p->out, "none");
@@ -1360,7 +1368,10 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
                                     : label(p->arena, io->object, i + 1, port(k));
             if (!io->label.data)
                 return false;
-            nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
+            /* A native node's pulses follow from their saved names, so a
+             * readable node leaves them out; restoring names them again. */
+            if (!(p->readable && proto))
+                nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
         }
     }
     if (p->readable && proto && !fold_constants(p, b, depth + 4))
@@ -1376,8 +1387,12 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         return false;
     nmf_printf(p->out, "%*s}\n", depth, "");
     if (p->readable && proto && !owner && !length(nodes) && !length(get(b, "operations")) &&
-        !length(get(b, "links")))
-        single_line(p->out, start, false);
+        !length(get(b, "links")) && single_line(p->out, start, false) && p->out->size >= 5 &&
+        !memcmp(p->out->data + p->out->size - 5, " { }\n", 5)) {
+        /* A node with nothing to show reads as `node NAME: TYPE;`. */
+        p->out->size -= 5;
+        nmf_printf(p->out, ";\n");
+    }
     return !p->arena->failed && !p->out->failed;
 }
 
@@ -1544,6 +1559,17 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         if (s->linked || s->routed) {
             val *f = (val *)s->object->as.object.fields;
             val *fields;
+            const val *gone = s->linked ? get(get(f, "direct"), "source") : get(f, "destinations");
+            const val *own = is(gone, REF) ? gone : length(gone) == 1 && is(at(gone, 0), REF) ? at(gone, 0) : NULL;
+            if (own)
+                s->link_hint = own;
+            /* An output with a generic name, such as an operation's
+             * result, is named after the first pin shown reading it. */
+            symbol *from = s->linked && is(gone, REF) ? lookup(&p, gone) : NULL;
+            const val *saved = from ? get(from->object->as.object.fields, "name") : NULL;
+            if (from && !from->link_hint && type(from->object, "ParameterOut") && is(saved, STRING) &&
+                nmf_readable_generic_port(saved->as.text))
+                from->link_hint = ref(p.arena, s->object->name.text);
             if (s->linked) {
                 val *direct = replaced(p.arena, get(f, "direct"), "source", NULL, NULL);
                 fields = direct ? replaced(p.arena, f, "direct", direct, NULL) : NULL;
@@ -1578,6 +1604,13 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         val *scripts = (val *)get(r->as.object.fields, "scripts");
         symbol match = {.object = r};
         const symbol *current = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
+        /* The readable pass names a slot with a generic name after the
+         * parameter its node now shows it linked to. */
+        if (readable && current && current->link_hint) {
+            nmf_printf(out, "// nmf name from: ");
+            nmf_literal_write_name(out, current->link_hint->as.text);
+            nmf_printf(out, "\n");
+        }
         if (length(scripts) || (current && current->edited)) {
             if (scripts)
                 scripts->as.array.count = 0;
@@ -1681,13 +1714,59 @@ static const nmf_ast_name_t *item_name(const item *x)
 /* Quoted pulse names are string literals in the syntax tree. Resolve them
  * against the declared lane, not the saved display name. In particular,
  * "0" is a name even when 0 is a valid ordinal. */
-static const val *named_pulse(const val *id, nmf_ast_items_t items, bool output, const nmf_ast_expr_t *e)
+/* The next of a behavior's pulses, as its binding saved it. */
+static bool restore_pulse(lowering *l, const val *id, val *ports, int k)
+{
+    const val *list = get(id, lane(k));
+    if (length(ports) >= length(list))
+        return false;
+    const val *p = at(list, length(ports));
+    val *v = fields(l, p);
+    put(v, "flags", get(p, "flags"));
+    const val *bits = get(p, "flags");
+    if (!is(p, RECORD) || p->as.record.count != 5 || !is(bits, UNSIGNED) ||
+        (bits->as.unsigned_integer & 3) != (k ? 2u : 1u) || !install(l, p, "BehaviorIO", v))
+        return false;
+    push(ports, (val *)get(p, "symbol"));
+    return true;
+}
+static bool declares_pulses(nmf_ast_items_t items, bool output)
+{
+    for (size_t i = 0; i < items.count; i++)
+        if (items.data[i]->kind == NMF_ITEM_PORT && items.data[i]->as.port.pulse &&
+            items.data[i]->as.port.lane == (output ? NMF_PORT_OUT : NMF_PORT_IN))
+            return true;
+    return false;
+}
+/* A native node that lists no pulses has them under the names readable
+ * decompile gives them: from their saved names, inputs first. */
+static const val *implied_pulse(nmf_arena_t *arena, const val *id, bool output, nmf_text_t name)
+{
+    nmf_set_t names = {.arena = arena, .same = nmf_set_same_text};
+    const val *match = NULL;
+    for (int k = 0; k < 2; k++) {
+        const val *ports = get(id, lane(k));
+        each(i, ports) {
+            const val *saved = get(at(ports, i), "name");
+            nmf_text_t label = text_label(&names, is(saved, STRING) ? saved->as.text : (nmf_text_t){0}, port(k));
+            if (!label.data)
+                return NULL;
+            if (k == output && nmf_text_equal(label, name))
+                match = get(at(ports, i), "symbol");
+        }
+    }
+    return match;
+}
+static const val *named_pulse(nmf_arena_t *arena, const val *id, nmf_ast_items_t items, bool output,
+                              const nmf_ast_expr_t *e, bool native)
 {
     nmf_text_t name;
     if (e && e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count)
         name = e->as.path.name.text;
     else if (!nmf_static_string(e, &name))
         return NULL;
+    if (native && !declares_pulses(items, output))
+        return implied_pulse(arena, id, output, name);
     const val *ports = get(id, lane(output));
     const val *match = NULL;
     size_t ordinal = 0;
@@ -1709,7 +1788,7 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
                           bool dest)
 {
     if (!e || e->kind != NMF_EXPR_PATH || !e->as.path.count)
-        return id ? named_pulse(id, items, dest, e) : NULL;
+        return id ? named_pulse(l->arena, id, items, dest, e, false) : NULL;
     if (e->as.path.base || e->as.path.count != 1)
         return NULL;
     const nmf_ast_postfix_t *p = e->as.path.postfix;
@@ -1731,7 +1810,7 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
             return j < length(ports) ? get(at(ports, j), "symbol") : NULL;
         }
         nmf_ast_items_t body = x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items;
-        return named_pulse(child->data, body, !dest, idx);
+        return named_pulse(l->arena, child->data, body, !dest, idx, x->kind == NMF_ITEM_NODE);
     }
     return NULL;
 }
@@ -2636,17 +2715,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             if (!x->as.port.pulse || (x->as.port.lane != NMF_PORT_IN && x->as.port.lane != NMF_PORT_OUT))
                 goto unsupported;
             int k = x->as.port.lane == NMF_PORT_OUT;
-            const val *list = get(id, lane(k));
-            if (length(ports[k]) >= length(list))
+            if (!restore_pulse(l, id, ports[k], k))
                 goto mismatch;
-            const val *p = at(list, length(ports[k]));
-            val *v = fields(l, p);
-            put(v, "flags", get(p, "flags"));
-            const val *bits = get(p, "flags");
-            if (!is(p, RECORD) || p->as.record.count != 5 || !is(bits, UNSIGNED) ||
-                (bits->as.unsigned_integer & 3) != (k ? 2u : 1u) || !install(l, p, "BehaviorIO", v))
-                goto mismatch;
-            push(ports[k], (val *)get(p, "symbol"));
             break;
         }
         case NMF_ITEM_WIRE:
@@ -2707,6 +2777,11 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         put(b, "links", links);
     }
     for (int k = 0; k < 2; k++) {
+        /* A native node may leave its pulses out; they are all its own. */
+        if (proto && !declares_pulses(items, k))
+            while (length(ports[k]) < length(get(id, lane(k))))
+                if (!restore_pulse(l, id, ports[k], k))
+                    goto mismatch;
         if (length(ports[k]) != length(get(id, lane(k))))
             goto mismatch;
         if (length(ports[k]))
