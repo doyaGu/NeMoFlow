@@ -4,6 +4,7 @@
 #include "readable.h"
 #include "lexer.h"
 #include "literal.h"
+#include "../model/path.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -129,25 +130,46 @@ static nmf_text_t common_scope(nmf_text_t a, nmf_text_t b)
     }
     return (nmf_text_t){a.data, n};
 }
-static nmf_text_t join_scope(nmf_arena_t *arena, nmf_text_t outer, nmf_text_t inner)
+
+/* The graph path at each token of a lifted script: the script's name, then
+ * each `graph NAME {` inside it. Other braces do not change it. */
+typedef struct {
+    nmf_arena_t *arena;
+    nmf_text_t path, graph; /* graph: the name after `graph`, until its brace. */
+    size_t depth, nested, capacity, *closes; /* closes[k]: depth ending graph k. */
+    bool after_graph;
+} scope_tracker;
+
+static bool track_scope(scope_tracker *t, nmf_text_t script, nmf_text_t token, int kind, int previous)
 {
-    if (!outer.size)
-        return nmf_arena_text(arena, inner.data, inner.size);
-    char *t = nmf_arena_alloc(arena, outer.size + inner.size + 2);
-    if (!t)
-        return (nmf_text_t){0};
-    memcpy(t, outer.data, outer.size);
-    t[outer.size] = '.';
-    memcpy(t + outer.size + 1, inner.data, inner.size);
-    t[outer.size + 1 + inner.size] = 0;
-    return (nmf_text_t){t, outer.size + 1 + inner.size};
-}
-static nmf_text_t parent_scope(nmf_text_t s)
-{
-    size_t n = s.size;
-    while (n && s.data[n - 1] != '.')
-        n--;
-    return (nmf_text_t){s.data, n ? n - 1 : 0};
+    if (kind == '{') {
+        nmf_text_t inner = !t->depth ? script : t->graph;
+        if (inner.size) {
+            if (t->nested == t->capacity) {
+                size_t *grown = nmf_arena_alloc(t->arena, (t->capacity = 2 * t->capacity + 8) * sizeof(size_t));
+                if (!grown)
+                    return false;
+                if (t->nested)
+                    memcpy(grown, t->closes, t->nested * sizeof(size_t));
+                t->closes = grown;
+            }
+            t->closes[t->nested++] = t->depth;
+            t->path = nmf_path_join(t->arena, t->path, inner);
+            if (!t->path.data)
+                return false;
+        }
+        t->depth++;
+        t->graph = (nmf_text_t){0};
+    } else if (kind == '}' && t->depth) {
+        t->depth--;
+        if (t->nested && t->closes[t->nested - 1] == t->depth)
+            t->path = --t->nested ? nmf_path_parent(t->path) : (nmf_text_t){0};
+    }
+    bool word = kind == NMF_TOKEN_IDENTIFIER && previous != '.';
+    if (word && t->after_graph)
+        t->graph = token;
+    t->after_graph = word && nmf_text_is(token, "graph");
+    return true;
 }
 
 static nmf_text_t slice(const char *source, nmf_span_t span)
@@ -192,43 +214,11 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
     size_t last = 0, split = 0;
     int previous = 0;
-    /* The graph path at each token: the script, then each `graph NAME {`.
-     * scopes[k] is the brace depth that closes the k-th nested graph. */
-    nmf_text_t scope = {0}, graph = {0};
-    size_t depth = 0, nested = 0, capacity = 0, *scopes = NULL;
-    bool after_graph = false;
+    scope_tracker scope = {.arena = arena};
     for (; lex.kind; nmf_lexer_next(&lex)) {
-        if (reserve_only && w->lifted) {
-            if (lex.kind == '{') {
-                nmf_text_t inner = !depth ? r->name.text : graph;
-                if (inner.size) {
-                    if (nested == capacity) {
-                        size_t *grown = nmf_arena_alloc(arena, (capacity = 2 * capacity + 8) * sizeof(size_t));
-                        if (!grown)
-                            return false;
-                        if (nested)
-                            memcpy(grown, scopes, nested * sizeof(size_t));
-                        scopes = grown;
-                    }
-                    scopes[nested++] = depth;
-                    scope = join_scope(arena, scope, inner);
-                    if (!scope.data)
-                        return false;
-                }
-                depth++;
-                graph = (nmf_text_t){0};
-            } else if (lex.kind == '}' && depth) {
-                depth--;
-                if (nested && scopes[nested - 1] == depth) {
-                    nested--;
-                    scope = nested ? parent_scope(scope) : (nmf_text_t){0};
-                }
-            }
-            if (lex.kind == NMF_TOKEN_IDENTIFIER && after_graph)
-                graph = slice(body.data, lex.span);
-            after_graph = lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.' &&
-                          nmf_text_is(slice(body.data, lex.span), "graph");
-        }
+        if (reserve_only && w->lifted &&
+            !track_scope(&scope, r->name.text, slice(body.data, lex.span), lex.kind, previous))
+            return false;
         if (lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.') {
             nmf_text_t key = slice(body.data, lex.span);
             if (reserve_only) {
@@ -236,7 +226,7 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                     return false;
                 rename_entry *e = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
                 if (e && w->lifted) {
-                    e->scope = e->seen ? common_scope(e->scope, scope) : scope;
+                    e->scope = e->seen ? common_scope(e->scope, scope.path) : scope.path;
                     e->seen = true;
                 }
             } else {
@@ -299,7 +289,7 @@ bool nmf_readable_generic_port(nmf_text_t text)
  * notes as `// nmf name from: NAME` on the line before the slot. */
 static bool link_hint(writer *w, const nmf_ast_root_t *r, nmf_text_t *out)
 {
-    static const char mark[] = "// nmf name from: ";
+    static const char mark[] = NMF_READABLE_NAME_HINT;
     size_t end = r->span.begin;
     while (end && (w->source[end - 1] == ' ' || w->source[end - 1] == '\n'))
         end--;
@@ -356,8 +346,8 @@ static nmf_text_t port_name(writer *w, const nmf_ast_root_t *r, nmf_text_t displ
  * named outermost first, so an inner graph's names avoid the outer ones'. */
 static bool taken_in_scope(nmf_set_t *declared, nmf_arena_t *arena, nmf_text_t scope, nmf_text_t name)
 {
-    for (; scope.size; scope = parent_scope(scope)) {
-        nmf_text_t key = join_scope(arena, scope, name);
+    for (; scope.size; scope = nmf_path_parent(scope)) {
+        nmf_text_t key = nmf_path_join(arena, scope, name);
         if (!key.data || nmf_set_find(declared, nmf_hash_text(key), &key))
             return true;
     }
@@ -384,7 +374,7 @@ static bool scoped_name(nmf_ast_t *tree, rename_entry *e, nmf_set_t *visible, nm
     }
     e->local = nmf_arena_text(&tree->arena, name.data, name.size);
     free(candidate.data);
-    e->alias = e->local.data ? join_scope(&tree->arena, e->scope, e->local) : (nmf_text_t){0};
+    e->alias = e->local.data ? nmf_path_join(&tree->arena, e->scope, e->local) : (nmf_text_t){0};
     return e->alias.data && reserve(declared, e->alias);
 }
 
@@ -423,34 +413,23 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
             return false;
     }
     /* Only parameters belong to a graph; other objects keep document names. */
+    size_t deepest = 0;
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
-        if (r->kind == NMF_ROOT_OBJECT && entries[i].seen && entries[i].scope.size &&
-            !(r->as.object.type.name.text.size > 9 && !memcmp(r->as.object.type.name.text.data, "Parameter", 9)))
+        nmf_text_t type = r->kind == NMF_ROOT_OBJECT ? r->as.object.type.name.text : (nmf_text_t){0};
+        if (!entries[i].seen || !(type.size > 9 && !memcmp(type.data, "Parameter", 9)))
             entries[i].scope = (nmf_text_t){0};
+        size_t d = nmf_path_depth(entries[i].scope);
+        deepest = d > deepest ? d : deepest;
     }
     /* Objects named in the document come first, so a graph's names can
      * avoid them; then graphs' own, outermost first. */
     nmf_set_t declared = {.arena = &tree->arena, .same = nmf_set_same_text};
-    size_t deepest = 0;
-    for (size_t i = 0; i < tree->root_count; i++)
-        if (entries[i].seen && entries[i].scope.size) {
-            size_t d = 1;
-            for (size_t k = 0; k < entries[i].scope.size; k++)
-                d += entries[i].scope.data[k] == '.';
-            deepest = d > deepest ? d : deepest;
-        }
     for (size_t level = 0; level <= deepest; level++)
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
-        bool scoped = entries[i].seen && entries[i].scope.size;
-        size_t d = 0;
-        if (scoped) {
-            d = 1;
-            for (size_t k = 0; k < entries[i].scope.size; k++)
-                d += entries[i].scope.data[k] == '.';
-        }
-        if (r->kind != NMF_ROOT_OBJECT || d != level)
+        bool scoped = entries[i].scope.size;
+        if (r->kind != NMF_ROOT_OBJECT || nmf_path_depth(entries[i].scope) != level)
             continue;
         nmf_text_t display = port_name(w, r, display_name(r));
         nmf_text_t type = r->as.object.type.name.text;

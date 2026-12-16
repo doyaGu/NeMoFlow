@@ -5,6 +5,7 @@
 #include "../language/readable.h"
 #include "../language/literal.h"
 #include "../model/parameter_types.h"
+#include "../model/path.h"
 #include "nmf/host.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -179,19 +180,6 @@ static bool name_behavior(projection *p, symbol *s, nmf_text_t display, const ch
     s->want = nmf_readable_name(&fresh, display, prefix, "");
     s->label = nmf_readable_name(&p->names, display, prefix, "");
     return s->want.data && s->label.data;
-}
-static nmf_text_t joined(nmf_arena_t *a, nmf_text_t outer, nmf_text_t inner)
-{
-    if (!outer.size)
-        return inner;
-    char *t = nmf_arena_alloc(a, outer.size + inner.size + 2);
-    if (!t)
-        return (nmf_text_t){0};
-    memcpy(t, outer.data, outer.size);
-    t[outer.size] = '.';
-    memcpy(t + outer.size + 1, inner.data, inner.size);
-    t[outer.size + 1 + inner.size] = 0;
-    return (nmf_text_t){t, outer.size + 1 + inner.size};
 }
 static val *identity(projection *p, symbol *s, const char *cls)
 {
@@ -1323,7 +1311,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             if (!i)
                 first_native = get(behavior(child), "prototype") != NULL;
         }
-        child->path = joined(p->arena, s->path, child->label);
+        child->path = nmf_path_join(p->arena, s->path, child->label);
         if (!child->path.data)
             return false;
     }
@@ -1607,7 +1595,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         /* The readable pass names a slot with a generic name after the
          * parameter its node now shows it linked to. */
         if (readable && current && current->link_hint) {
-            nmf_printf(out, "// nmf name from: ");
+            nmf_printf(out, NMF_READABLE_NAME_HINT);
             nmf_literal_write_name(out, current->link_hint->as.text);
             nmf_printf(out, "\n");
         }
@@ -1860,22 +1848,11 @@ static bool connect(lowering *l, const val *id, nmf_ast_items_t items, val *rout
  * it, under the graph's path, then as named in the document. */
 static size_t scoped_index(lowering *l, nmf_text_t name)
 {
-    nmf_text_t s = l->scope;
-    while (s.size) {
-        char *t = nmf_arena_alloc(l->arena, s.size + name.size + 2);
-        if (!t)
-            return SIZE_MAX;
-        memcpy(t, s.data, s.size);
-        t[s.size] = '.';
-        memcpy(t + s.size + 1, name.data, name.size);
-        t[s.size + 1 + name.size] = 0;
-        size_t k = nmf_doc_index(l->source, (nmf_text_t){t, s.size + 1 + name.size});
-        if (k != SIZE_MAX)
+    for (nmf_text_t s = l->scope; s.size; s = nmf_path_parent(s)) {
+        nmf_text_t path = nmf_path_join(l->arena, s, name);
+        size_t k = path.data ? nmf_doc_index(l->source, path) : SIZE_MAX;
+        if (k != SIZE_MAX || !path.data)
             return k;
-        size_t n = s.size;
-        while (n && s.data[n - 1] != '.')
-            n--;
-        s.size = n ? n - 1 : 0;
     }
     return nmf_doc_index(l->source, name);
 }
