@@ -413,6 +413,26 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out)
             } else
                 nmf_printf(out, "// Document settings and native bindings\n");
             nmf_append(out, w.source + head, fields->span.begin + 1 - head);
+            /* A short object reads on one line: `object x: T { a: 1; b: 2; }`. */
+            if (r->kind == NMF_ROOT_OBJECT && fields->as.record.count) {
+                size_t mark = out->size, line = mark;
+                while (line && out->data[line - 1] != '\n')
+                    line--;
+                bool fits = true;
+                for (size_t j = 0; fits && j < fields->as.record.count; j++) {
+                    const nmf_ast_field_t *f = &fields->as.record.fields[j];
+                    nmf_append(out, " ", 1);
+                    field_key(out, f->key);
+                    fits = flat(&w, f->value, f->key, line + WIDTH);
+                    nmf_append(out, ";", 1);
+                }
+                nmf_append(out, " }", 2);
+                if (fits && out->size <= line + WIDTH && !out->failed) {
+                    nmf_append(out, "\n", 1);
+                    continue;
+                }
+                out->size = mark;
+            }
             for (size_t j = 0; j < fields->as.record.count; j++) {
                 const nmf_ast_field_t *f = &fields->as.record.fields[j];
                 size_t line = out->size + 1;

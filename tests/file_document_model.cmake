@@ -1668,6 +1668,8 @@ require_text("${v8}.flow.readable.nmf" "on whenStart(start) {")
 require_text("${v8}.flow.readable.nmf" "link delayFinish =")
 require_text("${v8}.flow.readable.nmf" "mesh_flags: 0x0003C00A;")
 require_text("${v8}.flow.readable.nmf" "colors: [0xFFFFFFFF]")
+# A short object reads on one line.
+require_text("${v8}.flow.readable.nmf" "object world: Group { id: 60; name: \"World\"; scripts: []; members: [&triangleMesh, &scores]; }")
 file(STRINGS "${v8}.flow.readable.nmf" long_lines LENGTH_MINIMUM 101)
 if(long_lines)
     message(FATAL_ERROR "Expected wrapped fields in the sample document: ${long_lines}")
