@@ -1405,7 +1405,9 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         run_cli(1 "Usage" check --no-import "${raw_source}" "${base}")
         string(REPLACE "${copy_name}" "o_${copy_id}" wrong_alias "${actual}")
         file(WRITE "${SCRATCH}/changed-alias.nmf" "${wrong_alias}")
-        run_cli(2 "E_FLOW_PRECONDITION.*symbol" check "${SCRATCH}/changed-alias.nmf" "${base}")
+        # The node is anchored by file ID, so any name it is given, its
+        # raw symbol among them, names the same node.
+        run_cli(0 "" check "${SCRATCH}/changed-alias.nmf" "${base}")
         string(REGEX MATCHALL "link ${copy_name}.pout\\[0\\] -> [^;\n]+" writes "${actual}")
         list(GET writes 0 first)
         list(GET writes 1 second)

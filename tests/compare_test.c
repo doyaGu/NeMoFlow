@@ -75,10 +75,49 @@ int main(void)
                                "    link Start -> pass.in[0];\n    link pass.out[0] -> Done;\n");
     CHECK(!asserts(base, moved, &path, &where));
     free(path), free(where);
+
+    /* A declaration the base anchors by file ID may have another name, so
+     * long as every reference names the same declaration. */
     const char *renamed = SCRIPT("    in Start;\n    out Done;\n    local wait: time = 250ms;\n"
                                  "    @[file_id: 4] node copy: L.Identity with { @[file_id: 5] pin \"pIn 0\" = 1.5; }\n"
                                  "    link Start -> copy.in[0];\n    link copy.out[0] -> Done;\n");
-    CHECK(!asserts(base, renamed, &path, &where));
+    CHECK(asserts(base, renamed, &path, &where));
+    free(path), free(where);
+    const char *half = SCRIPT("    in Start;\n    out Done;\n    local wait: time = 250ms;\n"
+                              "    @[file_id: 4] node copy: L.Identity with { @[file_id: 5] pin \"pIn 0\" = 1.5; }\n"
+                              "    link Start -> copy.in[0];\n    link pass.out[0] -> Done;\n");
+    CHECK(!asserts(base, half, &path, &where) && strstr(where, "record 6"));
+    free(path), free(where);
+    const char *unanchored = SCRIPT("    in Start;\n    out Done;\n    local delay: time = 250ms;\n"
+                                    "    @[file_id: 4] node pass: L.Identity with { @[file_id: 5] pin \"pIn 0\" = 1.5; }\n"
+                                    "    link Start -> pass.in[0];\n    link pass.out[0] -> Done;\n");
+    CHECK(!asserts(base, unanchored, &path, &where) && strstr(where, "record 3"));
+    free(path), free(where);
+
+    /* Names a source swaps between two anchored declarations follow them;
+     * swapping only the declarations makes each link name the other. */
+    const char *pair = SCRIPT("    in Start;\n    out Done;\n"
+                              "    @[file_id: 4] node a: L.Identity;\n    @[file_id: 6] node b: L.Identity;\n"
+                              "    link Start -> a.in[0];\n    link a.out[0] -> b.in[0];\n    link b.out[0] -> Done;\n");
+    const char *both = SCRIPT("    in Start;\n    out Done;\n"
+                              "    @[file_id: 4] node b: L.Identity;\n    @[file_id: 6] node a: L.Identity;\n"
+                              "    link Start -> b.in[0];\n    link b.out[0] -> a.in[0];\n    link a.out[0] -> Done;\n");
+    CHECK(asserts(pair, both, &path, &where));
+    free(path), free(where);
+    const char *declarations = SCRIPT("    in Start;\n    out Done;\n"
+                                      "    @[file_id: 4] node b: L.Identity;\n    @[file_id: 6] node a: L.Identity;\n"
+                                      "    link Start -> a.in[0];\n    link a.out[0] -> b.in[0];\n    link b.out[0] -> Done;\n");
+    CHECK(!asserts(pair, declarations, &path, &where) && strstr(where, "record 5"));
+    free(path), free(where);
+
+    /* A graph renamed, and a member reached through it. */
+    const char *outer = SCRIPT("    in Start;\n"
+                               "    @[file_id: 7] graph Inner {\n        @[file_id: 8] local mark: int = 1;\n    }\n"
+                               "    @[file_id: 4] node pass: L.Identity;\n    link Inner.mark -> pass.pin[0];\n");
+    const char *inner = SCRIPT("    in Start;\n"
+                               "    @[file_id: 7] graph Setup {\n        @[file_id: 8] local count: int = 1;\n    }\n"
+                               "    @[file_id: 4] node pass: L.Identity;\n    link Setup.count -> pass.pin[0];\n");
+    CHECK(asserts(outer, inner, &path, &where));
     free(path), free(where);
 
     /* A record missing at the end, or one more. */

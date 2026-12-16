@@ -1785,8 +1785,9 @@ run(2 check wide.nmf valued.nms MATCHES "E_FLOW_VALUE: Local [0-9]+ takes a valu
 edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
 run(2 check priority.nmf valued.nms
     MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
+# The script is anchored by file ID, so another name is the source's own.
 edited(name.nmf "script_" "renamed_")
-run(2 check name.nmf valued.nms MATCHES "mismatch at .*\\[source\\[0\\]\\.name")
+run(0 check name.nmf valued.nms)
 edited(extra-field.nmf "\"has_flags\": 1," "\"has_flags\": 1, \"extra\": 1,")
 run(2 check extra-field.nmf valued.nms MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\]")
 edited(other-field.nmf "\"has_flags\": 1," "\"had_flags\": 1,")

@@ -105,6 +105,24 @@ static bool same_arguments(nmf_ast_arguments_t a, nmf_ast_arguments_t b)
     return true;
 }
 
+static bool same_postfix(const nmf_ast_postfix_t *x, const nmf_ast_postfix_t *y)
+{
+    if (x->kind != y->kind)
+        return false;
+    switch (x->kind) {
+    case NMF_POSTFIX_CALL:
+        return same_arguments(x->as.call, y->as.call);
+    case NMF_POSTFIX_INDEX:
+        return nmf_ast_expr_equal(x->as.index, y->as.index);
+    case NMF_POSTFIX_MEMBER:
+        return same_text(x->as.member.text, y->as.member.text);
+    case NMF_POSTFIX_PORT:
+        return same_text(x->as.port.lane.text, y->as.port.lane.text) &&
+               nmf_ast_expr_equal(x->as.port.index, y->as.port.index);
+    }
+    return false;
+}
+
 bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 {
     if (!a || !b)
@@ -126,30 +144,9 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
             !same_text(a->as.path.name.text, b->as.path.name.text) ||
             a->as.path.count != b->as.path.count)
             return false;
-        for (size_t i = 0; i < a->as.path.count; i++) {
-            const nmf_ast_postfix_t *x = &a->as.path.postfix[i], *y = &b->as.path.postfix[i];
-            if (x->kind != y->kind)
+        for (size_t i = 0; i < a->as.path.count; i++)
+            if (!same_postfix(&a->as.path.postfix[i], &b->as.path.postfix[i]))
                 return false;
-            switch (x->kind) {
-            case NMF_POSTFIX_CALL:
-                if (!same_arguments(x->as.call, y->as.call))
-                    return false;
-                break;
-            case NMF_POSTFIX_INDEX:
-                if (!nmf_ast_expr_equal(x->as.index, y->as.index))
-                    return false;
-                break;
-            case NMF_POSTFIX_MEMBER:
-                if (!same_text(x->as.member.text, y->as.member.text))
-                    return false;
-                break;
-            case NMF_POSTFIX_PORT:
-                if (!same_text(x->as.port.lane.text, y->as.port.lane.text) ||
-                    !nmf_ast_expr_equal(x->as.port.index, y->as.port.index))
-                    return false;
-                break;
-            }
-        }
         return true;
     case NMF_EXPR_UNARY:
         return a->as.unary.op == b->as.unary.op &&
@@ -178,12 +175,37 @@ bool nmf_ast_type_name_equal(nmf_ast_type_name_t a, nmf_ast_type_name_t b)
 
 /* ---- A source asserting what a base decompiles to ------------------------ */
 
+/* A name a script or graph declares, and the base declaration it stands
+ * for: on the source's side, the base record in the same place. A source
+ * may give an anchored declaration another name than the base does, and
+ * its references are compared by what they name rather than how. */
+typedef struct scope scope_t;
+typedef struct binding {
+    nmf_text_t name;
+    const void *declaration; /* NULL when the scope declares the name twice. */
+    const scope_t *inner;    /* The graph or script it opens. */
+} binding_t;
+struct scope {
+    const scope_t *parent;
+    const void *key; /* The records it is made of; NULL for the file. */
+    binding_t *bindings;
+    size_t count;
+};
+typedef struct scopes {
+    scope_t **items;
+    size_t count, capacity;
+    bool failed;
+} scopes_t;
+
 typedef struct comparison {
     nmf_buffer_t path;               /* Where the source first departs. */
     nmf_buffer_t where;              /* The script and graphs holding it. */
     /* The innermost records being compared there and the source's ordinal. */
     const nmf_ast_record_t *expected, *actual;
     size_t ordinal;
+    scopes_t scopes;
+    /* The scopes the records being compared are in, base and source. */
+    const scope_t *base, *source;
 } comparison_t;
 
 static const nmf_ast_value_t *attribute_value(const nmf_ast_root_t *root, const char *name)
@@ -236,6 +258,278 @@ static void locate(comparison_t *c, const nmf_ast_value_t *expected,
     } else if (whole(expected, &x) && whole(actual, &y))
         nmf_printf(&c->path, " (%lld != %lld)", x, y);
 }
+static scope_t *open_scope(scopes_t *all, const scope_t *parent, const void *key, size_t capacity)
+{
+    if (all->failed)
+        return NULL;
+    if (all->count == all->capacity) {
+        size_t grown = all->capacity ? all->capacity * 2 : 16;
+        scope_t **items = realloc(all->items, grown * sizeof(*items));
+        if (!items) {
+            all->failed = true;
+            return NULL;
+        }
+        all->items = items;
+        all->capacity = grown;
+    }
+    scope_t *scope = calloc(1, sizeof(*scope));
+    binding_t *bindings = capacity ? calloc(capacity, sizeof(*bindings)) : NULL;
+    if (!scope || (capacity && !bindings)) {
+        free(scope);
+        free(bindings);
+        all->failed = true;
+        return NULL;
+    }
+    *scope = (scope_t){parent, key, bindings, 0};
+    all->items[all->count++] = scope;
+    return scope;
+}
+
+static binding_t *bind(scope_t *scope, nmf_text_t name, const void *declaration)
+{
+    if (!scope || !name.size)
+        return NULL;
+    for (size_t i = 0; i < scope->count; i++)
+        if (same_text(scope->bindings[i].name, name)) {
+            scope->bindings[i].declaration = NULL;
+            return NULL;
+        }
+    binding_t *binding = &scope->bindings[scope->count++];
+    *binding = (binding_t){name, declaration, NULL};
+    return binding;
+}
+
+static const nmf_ast_record_t *graph_records(const nmf_ast_record_t *record, size_t *count)
+{
+    const nmf_ast_item_t *item = record->item;
+    if (!item || item->kind != NMF_ITEM_GRAPH)
+        return NULL;
+    *count = item->as.graph.record_count;
+    return item->as.graph.records;
+}
+
+/* The scopes of the records in one place of the base and of the source,
+ * the source's names standing for the base's records in the same places. */
+static void open_records(scopes_t *all, const scope_t *base_parent, const scope_t *source_parent,
+                         const nmf_ast_record_t *expected, size_t expected_count,
+                         const nmf_ast_record_t *actual, size_t actual_count,
+                         const scope_t **base_out, const scope_t **source_out)
+{
+    scope_t *base = open_scope(all, base_parent, expected, expected_count);
+    scope_t *source = open_scope(all, source_parent, actual, actual_count);
+    *base_out = base;
+    *source_out = source;
+    if (!base || !source)
+        return;
+    for (size_t i = 0; i < expected_count || i < actual_count; i++) {
+        const nmf_ast_record_t *e = i < expected_count ? &expected[i] : NULL;
+        const nmf_ast_record_t *a = i < actual_count ? &actual[i] : NULL;
+        binding_t *b = e ? bind(base, e->symbol.text, e) : NULL;
+        binding_t *s = a ? bind(source, a->symbol.text, e ? (const void *)e : (const void *)a) : NULL;
+        size_t inner_expected = 0, inner_actual = 0;
+        const nmf_ast_record_t *x = e ? graph_records(e, &inner_expected) : NULL;
+        const nmf_ast_record_t *y = a ? graph_records(a, &inner_actual) : NULL;
+        if (!x && !y)
+            continue;
+        const scope_t *inner_base = NULL, *inner_source = NULL;
+        open_records(all, base, source, x, inner_expected, y, inner_actual, &inner_base, &inner_source);
+        if (b)
+            b->inner = inner_base;
+        if (s)
+            s->inner = inner_source;
+    }
+}
+
+static const nmf_ast_record_t *root_records(const nmf_ast_root_t *root, size_t *count)
+{
+    if (root->kind == NMF_ROOT_EXACT_SCRIPT) {
+        *count = root->as.script.record_count;
+        return root->as.script.records;
+    }
+    if (root->kind == NMF_ROOT_EXACT_DOCUMENT) {
+        *count = root->as.document.record_count;
+        return root->as.document.records;
+    }
+    return NULL;
+}
+
+/* The file's roots by name, and the records of each below it. */
+static void open_file(scopes_t *all, const nmf_ast_t *base, const nmf_ast_t *source)
+{
+    scope_t *file_base = open_scope(all, NULL, NULL, base->root_count);
+    scope_t *file_source = open_scope(all, NULL, NULL, source->root_count);
+    if (!file_base || !file_source)
+        return;
+    for (size_t i = 0; i < base->root_count || i < source->root_count; i++) {
+        const nmf_ast_root_t *e = i < base->root_count ? base->roots[i] : NULL;
+        const nmf_ast_root_t *a = i < source->root_count ? source->roots[i] : NULL;
+        binding_t *b = e ? bind(file_base, e->name.text, e) : NULL;
+        binding_t *s = a ? bind(file_source, a->name.text, e ? (const void *)e : (const void *)a) : NULL;
+        size_t expected_count = 0, actual_count = 0;
+        const nmf_ast_record_t *x = e ? root_records(e, &expected_count) : NULL;
+        const nmf_ast_record_t *y = a ? root_records(a, &actual_count) : NULL;
+        if (!x && !y)
+            continue;
+        const scope_t *inner_base = NULL, *inner_source = NULL;
+        open_records(all, file_base, file_source, x, expected_count, y, actual_count, &inner_base,
+                     &inner_source);
+        if (b)
+            b->inner = inner_base;
+        if (s)
+            s->inner = inner_source;
+    }
+}
+
+static void close_scopes(scopes_t *all)
+{
+    for (size_t i = 0; i < all->count; i++) {
+        free(all->items[i]->bindings);
+        free(all->items[i]);
+    }
+    free(all->items);
+    *all = (scopes_t){0};
+}
+
+static const scope_t *scope_of(const scopes_t *all, const void *key)
+{
+    for (size_t i = 0; key && i < all->count; i++)
+        if (all->items[i]->key == key)
+            return all->items[i];
+    return NULL;
+}
+
+static const binding_t *find(const scope_t *scope, nmf_text_t name, bool outward)
+{
+    for (; scope; scope = outward ? scope->parent : NULL)
+        for (size_t i = 0; i < scope->count; i++)
+            if (same_text(scope->bindings[i].name, name))
+                return &scope->bindings[i];
+    return NULL;
+}
+
+/* A name followed by what is written after it: a path, or at a link's end
+ * a quoted name written alone, which reads as a string. */
+typedef struct reference {
+    nmf_text_t name;
+    const nmf_ast_postfix_t *postfix;
+    size_t count;
+} reference_t;
+
+static bool reference_of(const nmf_ast_expr_t *e, bool endpoint, reference_t *out)
+{
+    if (e && e->kind == NMF_EXPR_PATH && !e->as.path.base) {
+        *out = (reference_t){e->as.path.name.text, e->as.path.postfix, e->as.path.count};
+        return true;
+    }
+    if (endpoint && e && e->kind == NMF_EXPR_VALUE && e->as.value && e->as.value->kind == NMF_VALUE_STRING) {
+        *out = (reference_t){e->as.value->as.text, NULL, 0};
+        return true;
+    }
+    return false;
+}
+
+/* How many leading names of a reference name a declaration from `scope`:
+ * its name and the members after it, each declared by what the last opens.
+ * Zero when the first names nothing there, or something declared twice. */
+static size_t resolve(const scope_t *scope, const reference_t *path, const void **declaration)
+{
+    if (!scope)
+        return 0;
+    const binding_t *binding = find(scope, path->name, true);
+    if (!binding || !binding->declaration)
+        return 0;
+    *declaration = binding->declaration;
+    size_t used = 1;
+    for (size_t i = 0; i < path->count && binding->inner; i++) {
+        const nmf_ast_postfix_t *postfix = &path->postfix[i];
+        if (postfix->kind != NMF_POSTFIX_MEMBER)
+            break;
+        const binding_t *member = find(binding->inner, postfix->as.member.text, false);
+        if (!member || !member->declaration)
+            break;
+        binding = member;
+        *declaration = binding->declaration;
+        used++;
+    }
+    return used;
+}
+
+/* Whether a source expression says what the base's does, a path naming the
+ * same declaration whatever the source calls it. */
+static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b,
+                           bool endpoint);
+
+static bool same_expr(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
+{
+    return same_reference(c, a, b, false);
+}
+
+static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b,
+                           bool endpoint)
+{
+    reference_t p, q;
+    if (reference_of(a, endpoint, &p) && reference_of(b, endpoint, &q)) {
+        const void *x = NULL, *y = NULL;
+        const size_t used = resolve(c->base, &p, &x), other = resolve(c->source, &q, &y);
+        if (!used && !other)
+            return nmf_ast_expr_equal(a, b);
+        if (used != other || x != y || p.count != q.count)
+            return false;
+        for (size_t i = used - 1; i < p.count; i++)
+            if (!same_postfix(&p.postfix[i], &q.postfix[i]))
+                return false;
+        return true;
+    }
+    if (!a || !b || a->kind != b->kind)
+        return nmf_ast_expr_equal(a, b);
+    switch (a->kind) {
+    case NMF_EXPR_PATH:
+        break;
+    case NMF_EXPR_LIST:
+        if (a->as.list.count != b->as.list.count)
+            return false;
+        for (size_t i = 0; i < a->as.list.count; i++)
+            if (!same_expr(c, a->as.list.items[i], b->as.list.items[i]))
+                return false;
+        return true;
+    case NMF_EXPR_UNARY:
+        return a->as.unary.op == b->as.unary.op && same_expr(c, a->as.unary.operand, b->as.unary.operand);
+    case NMF_EXPR_BINARY:
+        return !strcmp(a->as.binary.op, b->as.binary.op) && same_expr(c, a->as.binary.left, b->as.binary.left) &&
+               same_expr(c, a->as.binary.right, b->as.binary.right);
+    case NMF_EXPR_CONDITIONAL:
+        return same_expr(c, a->as.conditional.condition, b->as.conditional.condition) &&
+               same_expr(c, a->as.conditional.then, b->as.conditional.then) &&
+               same_expr(c, a->as.conditional.otherwise, b->as.conditional.otherwise);
+    case NMF_EXPR_VALUE:
+        break;
+    }
+    return nmf_ast_expr_equal(a, b);
+}
+
+/* Whether the records being compared may be named differently: the source
+ * anchors its declaration to the base's by file ID, so the name is only
+ * what the source calls it. */
+static bool renamable(const comparison_t *c)
+{
+    if (!c->expected || !c->actual)
+        return false;
+    if (c->expected->file_id)
+        return c->expected->file_id == c->actual->file_id;
+    const nmf_ast_item_t *a = c->expected->item, *b = c->actual->item;
+    return a && b && a->kind == NMF_ITEM_CONNECT && b->kind == NMF_ITEM_CONNECT && a->as.connect.file_id &&
+           a->as.connect.file_id == b->as.connect.file_id;
+}
+
+/* Whether an item declares the name its record does, the base's and the
+ * source's each, when the two may differ. */
+static bool same_declared(const comparison_t *c, nmf_ast_name_t a, nmf_ast_name_t b)
+{
+    if (same_name(a, b))
+        return true;
+    return renamable(c) && same_name(a, c->expected->symbol) && same_name(b, c->actual->symbol);
+}
+
 static bool same_type_ref(nmf_ast_type_ref_t a, nmf_ast_type_ref_t b)
 {
     return same_name(a.qualifier, b.qualifier) && same_name(a.name, b.name);
@@ -253,7 +547,7 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     if (a->kind != b->kind)
         return false;
     if (a->kind == NMF_ITEM_GRAPH) {
-        if (!same_name(a->as.graph.name, b->as.graph.name))
+        if (!same_declared(c, a->as.graph.name, b->as.graph.name))
             return false;
         const size_t mark = c->where.size;
         nmf_printf(&c->where, " > graph ");
@@ -266,28 +560,29 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     }
     if (a->kind == NMF_ITEM_CONNECT)
         return a->as.connect.file_id == b->as.connect.file_id &&
-               nmf_ast_expr_equal(a->as.connect.from, b->as.connect.from) &&
-               nmf_ast_expr_equal(a->as.connect.to, b->as.connect.to) &&
+               same_reference(c, a->as.connect.from, b->as.connect.from, true) &&
+               same_reference(c, a->as.connect.to, b->as.connect.to, true) &&
                nmf_ast_value_equal(a->as.connect.delays, b->as.connect.delays);
     if (a->kind == NMF_ITEM_PORT)
         return a->as.port.pulse == b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
-               same_name(a->as.port.name, b->as.port.name) &&
+               same_declared(c, a->as.port.name, b->as.port.name) &&
                same_type_ref(a->as.port.type, b->as.port.type) &&
-               nmf_ast_expr_equal(a->as.port.value, b->as.port.value);
+               same_expr(c, a->as.port.value, b->as.port.value);
     if (a->kind == NMF_ITEM_EXPOSE)
         return a->as.expose.output == b->as.expose.output &&
-               same_name(a->as.expose.name, b->as.expose.name) &&
-               nmf_ast_expr_equal(a->as.expose.parameter, b->as.expose.parameter);
+               same_declared(c, a->as.expose.name, b->as.expose.name) &&
+               same_expr(c, a->as.expose.parameter, b->as.expose.parameter);
     if (a->kind == NMF_ITEM_WIRE)
-        return same_name(a->as.wire.name, b->as.wire.name) &&
+        return same_declared(c, a->as.wire.name, b->as.wire.name) &&
                same_type_ref(a->as.wire.type, b->as.wire.type) &&
-               nmf_ast_expr_equal(a->as.wire.value, b->as.wire.value);
+               same_expr(c, a->as.wire.value, b->as.wire.value);
     /* Compare complete routines, including nested loops, timer captures
      * and state hooks, with the same canonical writer as verified regions. */
     if (a->kind == NMF_ITEM_PULSE)
         return same_name(a->as.pulse, b->as.pulse);
     if (a->kind == NMF_ITEM_NODE)
-        return same_name(a->as.node.name, b->as.node.name) && nmf_ast_type_name_equal(a->as.node.type, b->as.node.type);
+        return same_declared(c, a->as.node.name, b->as.node.name) &&
+               nmf_ast_type_name_equal(a->as.node.type, b->as.node.type);
     if (a->kind == NMF_ITEM_FSM || a->kind == NMF_ITEM_HANDLER || a->kind == NMF_ITEM_TIMER) {
         nmf_ast_item_t *x = (nmf_ast_item_t *)a, *y = (nmf_ast_item_t *)b;
         return same_declarations((nmf_ast_items_t){&x, 1}, (nmf_ast_items_t){&y, 1});
@@ -370,7 +665,7 @@ static bool same_pin_values(comparison_t *c, const nmf_ast_record_t *expected,
         const nmf_ast_pin_value_t *b = i < actual->pin_value_count ? &actual->pin_values[i] : NULL;
         if (!b || a->file_id != b->file_id ||
             !nmf_text_equal(a->pin.text, b->pin.text) || (!a->pin.text.size && a->index != b->index) ||
-            !nmf_ast_expr_equal(a->value, b->value)) {
+            !same_expr(c, a->value, b->value)) {
             nmf_printf(&c->path, ".with[%zu]", i);
             return false;
         }
@@ -385,7 +680,7 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
 {
     if (!same_name(expected->object, actual->object))
         nmf_printf(&c->path, ".kind");
-    else if (!same_name(expected->symbol, actual->symbol))
+    else if (!same_name(expected->symbol, actual->symbol) && !renamable(c))
         nmf_printf(&c->path, ".symbol");
     else if (expected->file_id != actual->file_id)
         nmf_printf(&c->path, ".file_id");
@@ -438,6 +733,9 @@ static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size
                          const nmf_ast_record_t *actual, size_t actual_count)
 {
     const size_t mark = c->path.size;
+    const scope_t *outer_base = c->base, *outer_source = c->source;
+    c->base = scope_of(&c->scopes, expected);
+    c->source = scope_of(&c->scopes, actual);
     for (size_t i = 0; i < expected_count; ++i) {
         nmf_printf(&c->path, ".records[%zu]", i);
         c->expected = &expected[i];
@@ -447,6 +745,8 @@ static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size
             return false;
         c->path.size = mark;
     }
+    c->base = outer_base;
+    c->source = outer_source;
     c->expected = NULL;
     c->actual = expected_count < actual_count ? &actual[expected_count] : NULL;
     c->ordinal = expected_count + 1;
@@ -500,7 +800,9 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         nmf_printf(&c->path, ".attrs");
         return false;
     }
-    if (!same_name(expected->name, actual->name)) {
+    /* A root anchored by file ID is the base's whatever the source calls
+     * it; its attributes, the file ID among them, agree by now. */
+    if (!same_name(expected->name, actual->name) && !attribute_value(expected, "file_id")) {
         nmf_printf(&c->path, ".name");
         return false;
     }
@@ -591,6 +893,7 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
 {
     comparison_t c = {0};
     bool matches = true;
+    open_file(&c.scopes, base, source);
     nmf_printf(&c.path, "source");
     for (size_t i = 0; matches && i < base->root_count; i++) {
         size_t mark = c.path.size;
@@ -607,6 +910,8 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
             c.path.size = mark;
     }
     *path = c.path;
+    path->failed |= c.scopes.failed;
+    close_scopes(&c.scopes);
     if (where && !matches)
         describe(where, &c);
     if (where)
