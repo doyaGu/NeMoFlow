@@ -776,6 +776,17 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *, const nmf_ast_expr_t *);
  * `where` is not NULL, it receives that place for a reader: the script and
  * graphs, the record's ordinal there and what the source and the base write. */
 bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_t *path, nmf_buffer_t *where);
+/* Give the records of `tree`, an anchored export, the names `edited`, a
+ * source checked against an earlier export of the same file, gives the same
+ * saved objects (by anchor, named link or raw file ID), and its references
+ * the new names, so that it asserts the same base. The names borrow text
+ * from `edited`, which must outlive `tree`'s printing. A record whose own
+ * name `edited` gives another record of its scope takes that name with the
+ * next free number after it. When the new names would make any reference
+ * name something else, nothing is renamed and the result is
+ * NMF_INVALID_SOURCE. `problems` (optional) says which records were
+ * numbered, and why nothing was renamed. */
+nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_t *renamed, nmf_buffer_t *problems);
 /* The value of a record's field, or NULL. */
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);
 

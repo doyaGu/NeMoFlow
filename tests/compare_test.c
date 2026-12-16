@@ -42,6 +42,38 @@ static bool asserts(const char *base, const char *source, char **path, char **wh
     return same;
 }
 
+/* `base` printed with the names `edited` gives its saved objects; NULL when
+ * the renaming is refused. `problems` (freed by the caller) says why, or which
+ * records were numbered. */
+static char *rename_as(const char *base, const char *edited, char **problems)
+{
+    nmf_ast_t *b = parsed(base), *e = parsed(edited);
+    nmf_buffer_t said = {0};
+    char *text = NULL;
+    size_t size = 0;
+    const nmf_status_t status = nmf_ast_rename_from(b, e, NULL, &said);
+    CHECK(status == NMF_OK || status == NMF_INVALID_SOURCE);
+    if (status == NMF_OK)
+        CHECK(nmf_ast_print_structure(b, &text, &size) == NMF_OK);
+    nmf_append(&said, "", 1);
+    CHECK(!said.failed);
+    *problems = said.data;
+    nmf_ast_destroy(b);
+    nmf_ast_destroy(e);
+    return text;
+}
+
+/* The structural text of a source. */
+static char *structure(const char *source)
+{
+    nmf_ast_t *tree = parsed(source);
+    char *text = NULL;
+    size_t size = 0;
+    CHECK(nmf_ast_print_structure(tree, &text, &size) == NMF_OK);
+    nmf_ast_destroy(tree);
+    return text;
+}
+
 #define SHA "6d1e3b63a298631daa82226453139dc389de9b8274c2fdc5732f9427879c9b49"
 #define SCRIPT(body) "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\"]\nscript Meet on none {\n" body "}\n"
 
@@ -134,6 +166,15 @@ int main(void)
         OTHER("    in Start;\n    link Start -> shared.in[0];\n");
     CHECK(!asserts(across, declared_only, &path, &where) && strstr(where, "script Other"));
     free(path), free(where);
+
+    /* A new decompile takes the names an edited source gave the same saved
+     * objects, and its references follow, across scripts too. */
+    char *problems = NULL, *text = NULL, *want = NULL;
+    text = rename_as(across, both_renamed, &problems);
+    want = structure(both_renamed);
+    CHECK(text && !strcmp(text, want) && !*problems);
+    CHECK(asserts(across, text, &path, &where));
+    free(path), free(where), free(text), free(want), free(problems);
 #undef OTHER
 
     /* A raw record is the same saved object while its saved file ID is. */
@@ -147,6 +188,42 @@ int main(void)
                                    "    @[file_id: 4] node pass: L.Identity;\n    link mesh -> pass.pin[0];\n");
     CHECK(!asserts(raw, raw_other, &path, &where));
     free(path), free(where);
+    text = rename_as(raw, raw_renamed, &problems);
+    want = structure(raw_renamed);
+    CHECK(text && !strcmp(text, want) && !*problems);
+    free(text), free(want), free(problems);
+
+    /* A link end written as a string reads as the new name. */
+    const char *ports = SCRIPT("    @[file_id: 6] in \"In 0\";\n    @[file_id: 4] node pass: L.Identity;\n"
+                               "    link \"In 0\" -> pass.in[0];\n");
+    const char *ports_named = SCRIPT("    @[file_id: 6] in begin;\n    @[file_id: 4] node pass: L.Identity;\n"
+                                     "    link begin -> pass.in[0];\n");
+    text = rename_as(ports, ports_named, &problems);
+    CHECK(text && strstr(text, "link begin -> pass.in[0];") && !*problems);
+    CHECK(asserts(ports, text, &path, &where));
+    free(path), free(where), free(text), free(problems);
+
+    /* A record the decompile calls by a name the edited source gives another
+     * record takes a number. */
+    const char *two = SCRIPT("    @[file_id: 4] node pass: L.Identity;\n    @[file_id: 7] node other: L.Identity;\n"
+                             "    link pass.out[0] -> other.in[0];\n");
+    const char *older = SCRIPT("    @[file_id: 4] node other: L.Identity;\n");
+    text = rename_as(two, older, &problems);
+    CHECK(text && strstr(text, "node other: L.Identity;") && strstr(text, "node other_2: L.Identity;") &&
+          strstr(text, "link other.out[0] -> other_2.in[0];") && strstr(problems, "other is now other_2"));
+    CHECK(asserts(two, text, &path, &where));
+    free(path), free(where), free(text), free(problems);
+
+    /* A name that would make a reference name something else renames nothing. */
+    const char *nested = SCRIPT("    @[file_id: 4] node pass: L.Identity;\n"
+                               "    @[file_id: 8] graph inner {\n        @[file_id: 9] node step: L.Identity;\n"
+                               "        link step.out[0] -> pass.in[0];\n    }\n");
+    const char *shadowing = SCRIPT("    @[file_id: 4] node pass: L.Identity;\n"
+                                   "    @[file_id: 8] graph inner {\n        @[file_id: 9] node pass: L.Identity;\n"
+                                   "        link pass.out[0] -> pass.in[0];\n    }\n");
+    text = rename_as(nested, shadowing, &problems);
+    CHECK(!text && strstr(problems, "would make a reference name something else"));
+    free(problems);
 
     /* A record missing at the end, or one more. */
     const char *shorter = SCRIPT("    in Start;\n    out Done;\n    local wait: time = 250ms;\n"

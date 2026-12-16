@@ -127,6 +127,10 @@ typedef struct nmf_decompile_options {
      * converter knows (iconv; on Windows, a common name or cpNNN). NULL:
      * Windows-1252. */
     const char *encoding;
+    /* A source checked against an earlier decompile of the same file: give
+     * the records the names it gives the same saved objects, and their
+     * references those names. NULL: the decompile's own names. */
+    const char *names_from;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A

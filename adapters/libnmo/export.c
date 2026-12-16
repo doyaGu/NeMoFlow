@@ -1965,10 +1965,46 @@ static nmo_status_t written_tree(nmo_document_t *workspace, const char *sha, nmf
     return status;
 }
 
+/* A source checked against an earlier decompile of the same file, whose
+ * names a new decompile takes for the same saved objects. */
+typedef struct edited_names {
+    nmf_buffer_t text;
+    nmf_ast_t *tree;
+} edited_names_t;
+
+static void edited_names_release(edited_names_t *edited)
+{
+    nmf_ast_destroy(edited->tree);
+    free(edited->text.data);
+    *edited = (edited_names_t){0};
+}
+
+static nmo_status_t rename_from(nmf_ast_t *tree, const char *path, edited_names_t *edited, nmf_report_t *report)
+{
+    if (!path)
+        return NMO_OK;
+    nmo_status_t status = nmf_read_source(path, NULL, &edited->text, report);
+    if (status == NMO_OK)
+        status = nmf_source_parse((nmf_source_t){path, edited->text.data, edited->text.size}, &edited->tree, report);
+    if (status != NMO_OK)
+        return status;
+    nmf_buffer_t problems = {0};
+    const nmf_status_t renamed = nmf_ast_rename_from(tree, edited->tree, NULL, &problems);
+    if (renamed == NMF_OUT_OF_MEMORY || problems.failed)
+        status = NMO_ERR_NOMEM;
+    else if (renamed != NMF_OK)
+        status = nmf_error(report, NMO_ERR_INVALID_STATE, "E_FLOW_NAMES: %s keeps the decompile's names: %.*s",
+                           path, (int)(problems.size && problems.data[problems.size - 1] == '\n' ? problems.size - 1
+                                                                                               : problems.size),
+                           problems.data ? problems.data : "");
+    free(problems.data);
+    return status;
+}
+
 static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, bool lift, char **out, size_t *size,
-                                  nmf_report_t *report, const nmf_region_views_t *views)
+                                  nmf_report_t *report, const nmf_region_views_t *views, const char *names_from)
 {
     nmf_report_release(report);
     if (!out)
@@ -1978,11 +2014,15 @@ static nmo_status_t decompile_text(nmo_document_t *workspace, const char *sha,
         *size = 0;
     nmf_ast_t *tree = NULL;
     nmo_status_t status = decompile_tree(workspace, sha, libraries, imports, import_count, lift, &tree, report);
+    edited_names_t edited = {0};
     if (status == NMO_OK)
         status = written_tree(workspace, sha, tree, libraries, views, report);
     if (status == NMO_OK)
+        status = rename_from(tree, names_from, &edited, report);
+    if (status == NMO_OK)
         status = nmf_source_print(tree, out, size);
     nmf_ast_destroy(tree);
+    edited_names_release(&edited);
     return status;
 }
 
@@ -1990,13 +2030,13 @@ nmo_status_t nmf_libnmo_decompile(nmo_document_t *workspace, const char *sha,
                                   const nmf_libraries_t *libraries, const char *const *imports,
                                   size_t import_count, char **out, size_t *size, nmf_report_t *report)
 {
-    return decompile_text(workspace, sha, libraries, imports, import_count, false, out, size, report, NULL);
+    return decompile_text(workspace, sha, libraries, imports, import_count, false, out, size, report, NULL, NULL);
 }
 
 static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, const char *path,
                                    const nmf_libraries_t *libraries, const char *const *imports,
                                    size_t import_count, bool lift, nmf_report_t *report,
-                                   const nmf_region_views_t *views)
+                                   const nmf_region_views_t *views, const char *names_from)
 {
     nmf_report_release(report);
     if (!base || !path)
@@ -2008,8 +2048,11 @@ static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, 
     char *source = NULL;
     size_t size = 0;
     nmf_buffer_t raw = {0};
+    edited_names_t edited = {0};
     if (status == NMO_OK)
         status = written_tree(workspace, sha, tree, libraries, views, report);
+    if (status == NMO_OK)
+        status = rename_from(tree, names_from, &edited, report);
     if (status == NMO_OK)
         status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
     if (status == NMO_OK)
@@ -2019,6 +2062,7 @@ static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, 
     free(source);
     free(raw.data);
     nmf_ast_destroy(tree);
+    edited_names_release(&edited);
     return status;
 }
 
@@ -2026,7 +2070,7 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *workspace, const char *ba
                                        const nmf_libraries_t *libraries, const char *const *imports,
                                        size_t import_count, nmf_report_t *report)
 {
-    return decompile_file(workspace, base, path, libraries, imports, import_count, false, report, NULL);
+    return decompile_file(workspace, base, path, libraries, imports, import_count, false, report, NULL, NULL);
 }
 
 /* Importing a plugin contract is explicit. Embed the matched declaration
@@ -2115,7 +2159,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
     if (status == NMO_OK) {
         if (output_path && !inline_raw && !(options && (options->objects || options->records || options->view))) {
             status = decompile_file(document, graph_path, output_path, libraries,
-                                     imports, import_count, lift, report, &views);
+                                     imports, import_count, lift, report, &views, options->names_from);
         } else {
             char sha[65];
             char *source = NULL;
@@ -2158,7 +2202,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 }
             } else if (status == NMO_OK)
                 status = decompile_text(document, sha, libraries, imports, import_count,
-                                        lift, &source, &size, report, &views);
+                                        lift, &source, &size, report, &views, options ? options->names_from : NULL);
             if (status == NMO_OK && options && options->objects && import_count)
                 status = project_private(document,libraries,imports,import_count,sha,&source,&size,report);
             if (status == NMO_OK && options && options->objects && !options->compact) {
