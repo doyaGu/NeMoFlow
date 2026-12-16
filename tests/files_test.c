@@ -989,7 +989,7 @@ static void test_raw_source_companions(void)
     char raw_sha[65];
     nmf_sha256(raw_text, strlen(raw_text), raw_sha);
     nmf_buffer_t companion_path = {0};
-    nmf_printf(&companion_path, "/work/demo.nmf.%s.raw.nmf", raw_sha);
+    nmf_printf(&companion_path, "/work/demo.raw.nmf");
     nmf_buffer_t main_buf = {0};
     nmf_printf(&main_buf, "script S {\n}\n");
     nmf_diagnostic_t diag = {0};

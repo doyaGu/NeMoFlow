@@ -1,4 +1,4 @@
-/* Buffer helpers for content-addressed `.raw.nmf` source companions. */
+/* Buffer helpers for `.raw.nmf` source companions, checked by the digest their source holds. */
 #ifndef NMF_FILES_RAW_SOURCE_H
 #define NMF_FILES_RAW_SOURCE_H
 

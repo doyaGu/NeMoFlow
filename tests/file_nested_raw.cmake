@@ -289,7 +289,11 @@ if(NOT header OR readable_topology MATCHES "raw (self|behavior|parameter|io|link
    OR NOT readable MATCHES "graph Pipeline" OR NOT readable MATCHES "link Start -> Pipeline.in")
     message(FATAL_ERROR "Expected a readable source containing references to detached records")
 endif()
-set(companion "${split}.${digest}.raw.nmf")
+string(REGEX REPLACE "\\.nmf$" ".raw.nmf" companion "${split}")
+file(GLOB stale "${split}.*.raw.nmf")  # Companions named after their digest, from older runs.
+if(stale)
+    file(REMOVE ${stale})
+endif()
 file(READ "${companion}" exact)
 file(SHA256 "${companion}" actual_digest)
 if(NOT actual_digest STREQUAL digest OR NOT exact MATCHES "^// nmf raw map v3\n"
@@ -325,18 +329,23 @@ write_exact("${companion}" "${exact}")
 string(REGEX MATCH "// nmf raw range: [0-9]+ " first_range "${exact}")
 string(REPLACE "${first_range}" "// nmf raw range: 999999999 " broken "${exact}")
 string(SHA256 broken_digest "${broken}")
-write_exact("${split}.${broken_digest}.raw.nmf" "${broken}")
+write_exact("${companion}" "${broken}")
 string(REPLACE "${digest}" "${broken_digest}" broken_source "${readable}")
 file(WRITE "${split}" "${broken_source}")
 run_cli(2 "E_FLOW_RAW_SIDECAR.*invalid byte ranges" check "${split}" "${base}")
 # A companion an older decompile wrote says to decompile again.
 string(REPLACE "// nmf raw map v3\n" "// nmf raw map v2\n" older "${exact}")
 string(SHA256 older_digest "${older}")
-write_exact("${split}.${older_digest}.raw.nmf" "${older}")
+write_exact("${companion}" "${older}")
 string(REPLACE "${digest}" "${older_digest}" older_source "${readable}")
 file(WRITE "${split}" "${older_source}")
 run_cli(2 "E_FLOW_RAW_SIDECAR: .* comes from an older decompile; decompile again" check "${split}" "${base}")
 file(WRITE "${split}" "${readable}")
+write_exact("${companion}" "${exact}")
+# A companion an older decompile named after its digest is still found.
+file(RENAME "${companion}" "${split}.${digest}.raw.nmf")
+run_cli(0 "" check "${split}" "${base}")
+file(RENAME "${split}.${digest}.raw.nmf" "${companion}")
 # A source may be kept in several files: an include line stands for the
 # text of the file it names, relative to the source, so the companion
 # still finds every declaration where the decompile put it.

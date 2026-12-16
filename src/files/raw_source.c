@@ -1,4 +1,4 @@
-/* Content-addressed `.raw.nmf` source companion read, write, and reassembly. */
+/* `.raw.nmf` source companions, checked by the digest their source holds: read, write, and reassembly. */
 #include "raw_source.h"
 #include "artifact.h"
 #include "../language/ast.h"
@@ -8,10 +8,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A source's companion: `X.nmf` keeps it in `X.raw.nmf`, any other name in
+ * the name with `.raw.nmf` after it. The source's first line holds its
+ * digest. With `digest`, the name an older decompile gave it instead,
+ * `X.nmf.DIGEST.raw.nmf`. */
 static char *raw_path(const char *source, const char *digest)
 {
     nmf_buffer_t path = {0};
-    nmf_printf(&path, "%s.%s.raw.nmf", source, digest);
+    const size_t length = strlen(source);
+    if (digest)
+        nmf_printf(&path, "%s.%s.raw.nmf", source, digest);
+    else if (length > 4 && !strcmp(source + length - 4, ".nmf"))
+        nmf_printf(&path, "%.*s.raw.nmf", (int)(length - 4), source);
+    else
+        nmf_printf(&path, "%s.raw.nmf", source);
     if (path.failed) {
         free(path.data);
         return NULL;
@@ -46,7 +56,7 @@ nmf_status_t nmf_file_write_source_buffer(const nmf_fs_t *fs, const char *path,
                               "E_FLOW_RAW_SIDECAR: expected a raw token map");
     char digest[65];
     nmf_sha256(raw->data, raw->size, digest);
-    char *companion = raw_path(path, digest);
+    char *companion = raw_path(path, NULL);
     if (!companion)
         return NMF_OUT_OF_MEMORY;
     nmf_buffer_t source = {0};
@@ -58,8 +68,8 @@ nmf_status_t nmf_file_write_source_buffer(const nmf_fs_t *fs, const char *path,
                                 "E_FLOW_RAW_SIDECAR: companion would overwrite the input or output");
     if (status == NMF_OK)
         status = nmf_fs_write(fs, companion, raw->data, raw->size);
-    /* Publish the reference after its content-addressed payload. Older
-     * versions of the source keep referencing their own immutable payload. */
+    /* Publish the reference after its payload: a source left from before
+     * reports the companion's digest as a mismatch until written again. */
     if (status == NMF_OK)
         status = nmf_fs_write(fs, path, source.data, source.size);
     free(source.data);
@@ -273,9 +283,19 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
     char expected[65], actual[65];
     memcpy(expected, digest, 64);
     expected[64] = 0;
-    char *companion = raw_path(path, expected);
-    if (!companion)
+    char *companion = raw_path(path, NULL), *older = raw_path(path, expected);
+    if (!companion || !older) {
+        free(companion);
+        free(older);
         return NMF_OUT_OF_MEMORY;
+    }
+    if (fs->path_kind(fs->user, companion) != NMF_PATH_REGULAR &&
+        fs->path_kind(fs->user, older) == NMF_PATH_REGULAR) {
+        free(companion);
+        companion = older;
+        older = NULL;
+    }
+    free(older);
     nmf_buffer_t raw = {0}, joined = {0};
     if (same_file(fs, companion, output_path)) {
         status = nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
