@@ -378,8 +378,9 @@ static nmo_status_t level(creation_t *c, nmo_object_id_t id, const value_t *body
     if (!state) return NMO_ERR_INVALID_STATE;
     size_t count = scenes ? scenes->as.array.count : initial != 0;
     if (count) {
-        nmo_ref_t *ids = nmo_document_edit_alloc(c->edit,
-                                         count * sizeof(*ids), _Alignof(nmo_ref_t));
+        /* The level reads the list when the document is saved, after the
+           edit's own memory is gone, so it lives in the creation's storage. */
+        nmo_ref_t *ids = nmo_arena_alloc(c->arena, count * sizeof(*ids), _Alignof(nmo_ref_t));
         if (!ids) return NMO_ERR_NOMEM;
         bool found = !initial;
         for (size_t i = 0; i < count; ++i) {
