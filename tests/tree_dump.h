@@ -697,9 +697,13 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "records", records(t, r->as.script.records, r->as.script.record_count));
         break;
     case NMF_ROOT_DOCUMENT:
+    case NMF_ROOT_LAYOUT:
     case NMF_ROOT_OBJECT:
     case NMF_ROOT_CLASS:
-        put_kind(t, o, r->kind == NMF_ROOT_CLASS ? "class" : r->kind == NMF_ROOT_OBJECT ? "instance" : "document");
+        put_kind(t, o, r->kind == NMF_ROOT_CLASS    ? "class"
+                       : r->kind == NMF_ROOT_OBJECT ? "instance"
+                       : r->kind == NMF_ROOT_LAYOUT ? "layout"
+                                                    : "document");
         put(t, o, "attrs", attributes(t, r));
         if (r->name.text.size)
             put_name(t, o, "name", r->name);

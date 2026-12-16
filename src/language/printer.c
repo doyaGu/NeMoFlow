@@ -1396,10 +1396,11 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_CLASS:
     case NMF_ROOT_OBJECT:
-    case NMF_ROOT_DOCUMENT: {
+    case NMF_ROOT_DOCUMENT:
+    case NMF_ROOT_LAYOUT: {
         attributes(b, r);
-        if (r->kind == NMF_ROOT_DOCUMENT)
-            text(b, "document");
+        if (r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_LAYOUT)
+            text(b, r->kind == NMF_ROOT_LAYOUT ? "layout" : "document");
         else {
             text(b, r->kind == NMF_ROOT_CLASS ? "extern class " : "object ");
             raw(b, r->name);

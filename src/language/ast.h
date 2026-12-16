@@ -611,7 +611,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXACT_OBJECT, /* object and relation assertions anchored to a base */
     NMF_ROOT_EXACT_DOCUMENT, /* saved objects outside script roots */
     NMF_ROOT_OBJECT_OVERLAY,
-    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT
+    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT,
+    NMF_ROOT_LAYOUT /* editor layout of a lifted document's nodes, in `as.object.fields` */
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection

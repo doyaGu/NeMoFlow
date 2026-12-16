@@ -236,6 +236,7 @@ typedef struct {
     symbol *symbols;
     size_t count;
     val *bindings;
+    val *layouts; /* {instance, parts} of each node that has an editor layout */
     bool readable;
     nmf_set_t names;
     const nmf_readable_kept_t *kept; /* Names an earlier source gave, or NULL. */
@@ -1659,8 +1660,17 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     } else
         nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
     push(p->bindings, binding);
-    put(binding, "instance", ref(p->arena, s->path));
-    put(binding, "layout", get(f, "layout"));
+    val *instance = ref(p->arena, s->path);
+    put(binding, "instance", instance);
+    /* Where the editor draws the node goes to the document's layout root. */
+    const val *layout = get(f, "layout");
+    val *placed = length(layout) ? make(p->arena, NMF_VALUE_RECORD, 2) : NULL;
+    if (placed) {
+        put(placed, "instance", instance);
+        put(placed, "parts", layout);
+        push(p->layouts, placed);
+    } else
+        put(binding, "layout", layout);
     val *settings = copy_except(p->arena, b, topology, 2);
     put(binding, "settings", settings);
     put(binding, "activity", get(f, "activity"));
@@ -1916,7 +1926,8 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         return true;
     p.symbols = nmf_arena_alloc(p.arena, ast->root_count * sizeof(symbol));
     p.bindings = make(p.arena, NMF_VALUE_ARRAY, n);
-    if (!p.symbols || !p.bindings)
+    p.layouts = make(p.arena, NMF_VALUE_ARRAY, n);
+    if (!p.symbols || !p.bindings || !p.layouts)
         return false;
     /* Names an earlier source gave behaviors come first, as it wrote them.
      * Reserve them before any is generated, so none is taken. A graph's
@@ -2218,6 +2229,17 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     doc->as.object.fields = body;
     nmf_ast_write_root(out, doc);
     nmf_printf(out, "\n");
+    if (length(p.layouts)) {
+        val *fields = make(p.arena, NMF_VALUE_RECORD, 1);
+        root *layout = nmf_arena_alloc(p.arena, sizeof(*layout));
+        if (!fields || !layout)
+            return false;
+        put(fields, "nodes", p.layouts);
+        *layout = (root){.kind = NMF_ROOT_LAYOUT, .as.object.fields = fields};
+        nmf_printf(out, "\n");
+        nmf_ast_write_root(out, layout);
+        nmf_printf(out, "\n");
+    }
     return !out->failed;
 }
 
@@ -3724,10 +3746,60 @@ static bool number_run(lowering *l, const packed_record *node, root **records, s
     return true;
 }
 
+/* A lifted source keeps its nodes' editor layout in a layout root. Put each
+ * node's parts back on the binding of the instance it names. */
+static bool attach_layouts(lowering *l, nmf_ast_t *a)
+{
+    const root *layout = NULL;
+    for (size_t i = 0; i < a->root_count; i++)
+        if (a->roots[i]->kind == NMF_ROOT_LAYOUT) {
+            if (layout)
+                return reject(l, a->roots[i]->span, "duplicate layout");
+            layout = a->roots[i];
+        }
+    if (!layout)
+        return true;
+    const val *nodes = get(layout->as.object.fields, "nodes");
+    val *ids = (val *)get(l->document->as.object.fields, "script_bindings");
+    if (layout->as.object.fields->as.record.count != 1 || !is(nodes, ARRAY))
+        return reject(l, layout->span, "expected a layout of nodes");
+    if (!is(ids, ARRAY))
+        return reject(l, layout->span, "layout without native bindings");
+    each(i, nodes)
+    {
+        const val *node = at(nodes, i), *instance = get(node, "instance"), *parts = get(node, "parts");
+        if (!is(node, RECORD) || node->as.record.count != 2 || !is(instance, REF) || !length(parts))
+            return reject(l, node->span, "expected a node's instance and layout parts");
+        size_t j = 0;
+        for (; j < length(ids); j++) {
+            const val *named = get(at(ids, j), "instance");
+            if (is(named, REF) && nmf_text_equal(named->as.text, instance->as.text))
+                break;
+        }
+        if (j == length(ids))
+            return reject(l, instance->span, "layout of an unknown node");
+        const val *b = at(ids, j);
+        if (!is(b, RECORD) || get(b, "layout"))
+            return reject(l, instance->span, "layout given twice");
+        val *copy = make(l->arena, NMF_VALUE_RECORD, b->as.record.count + 1);
+        if (!copy)
+            return false;
+        copy->span = b->span;
+        memcpy(copy->as.record.fields, b->as.record.fields, b->as.record.count * sizeof(nmf_ast_field_t));
+        copy->as.record.count = b->as.record.count;
+        put(copy, "layout", parts);
+        at(ids, j) = copy;
+    }
+    return true;
+}
+
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
 {
+    lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena}, *l = &state;
+    if (!attach_layouts(l, a))
+        return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
-    lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena, .size = length(ids)}, *l = &state;
+    l->size = length(ids);
     if (ids && !l->size)
         return reject(l, doc->span, "expected nonempty script_bindings");
     l->scripts = nmf_static_alloc(st, (l->size + a->root_count) * sizeof(root *));
@@ -3773,7 +3845,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)
             l->count++;
-        else if (r != doc && r->kind != NMF_ROOT_SCRIPT)
+        else if (r != doc && r->kind != NMF_ROOT_SCRIPT && r->kind != NMF_ROOT_LAYOUT)
             return reject(l, r->span, "unexpected declaration");
     }
     l->objects = nmf_static_alloc(st, (l->count + 1) * sizeof(root *));

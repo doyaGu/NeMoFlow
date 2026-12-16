@@ -2667,6 +2667,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
             break;
         case NMF_ROOT_OBJECT:
         case NMF_ROOT_DOCUMENT:
+        case NMF_ROOT_LAYOUT:
             roots[count] = nmf_static_alloc(&e.st, sizeof(*root));
             if (roots[count])
                 *roots[count++] = *root;

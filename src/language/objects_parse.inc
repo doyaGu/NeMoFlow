@@ -165,7 +165,7 @@ static bool authored_object(parser_t *p, nmf_ast_root_t *root, nmf_root_kind_t k
         fail(p, "An extern class expects a class ID and optionally a section and format");
         return false;
     }
-    if (kind != NMF_ROOT_DOCUMENT) {
+    if (kind != NMF_ROOT_DOCUMENT && kind != NMF_ROOT_LAYOUT) {
         /* An object may be named by a string, as references to it can be:
          * a lifted document names a graph's parameter "graph.path.name". */
         if (!(schema ? identifier(p, &root->name) : structural_name(p, &root->name)))

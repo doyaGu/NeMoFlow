@@ -2744,7 +2744,7 @@ bool nmf_indexed_lower(nmf_static_t *st, nmf_ast_t *a)
 
         bool has_scripts = field(r->as.object.fields, "script_bindings") != NULL;
         for (size_t j = 0; !has_scripts && j < a->root_count; ++j)
-            has_scripts = a->roots[j]->kind == NMF_ROOT_SCRIPT;
+            has_scripts = a->roots[j]->kind == NMF_ROOT_SCRIPT || a->roots[j]->kind == NMF_ROOT_LAYOUT;
         root **scripts = NULL;
         size_t count = 0;
         if (has_scripts && !nmf_indexed_restore_scripts(st, a, r, &scripts, &count))

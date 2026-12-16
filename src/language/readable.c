@@ -790,7 +790,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
         if (r->kind == NMF_ROOT_SCRIPT) {
             if (!script(&w, r, NULL, &tree->arena))
                 return false;
-        } else if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT) {
+        } else if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_LAYOUT) {
             const nmf_ast_value_t *fields = r->as.object.fields;
             size_t head = r->span.begin;
             const nmf_ast_value_t *schema = NULL;
@@ -802,7 +802,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
                 nmf_append(out, w.source + head, r->name.span.begin - head);
                 nmf_literal_write_name(out, alias(&w, r->name.text));
                 head = r->name.span.end;
-            } else
+            } else if (r->kind == NMF_ROOT_DOCUMENT)
                 nmf_printf(out, "// Document settings and native bindings\n");
             nmf_append(out, w.source + head, fields->span.begin + 1 - head);
             /* A short object reads on one line: `object x: T { a: 1; b: 2; }`. */

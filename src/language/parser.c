@@ -3207,6 +3207,13 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return object_declaration(p, out);
     if (word(p, "document"))
         return document_declaration(p, out);
+    if (word(p, "layout")) {
+        if (out->attribute_count) {
+            fail(p, "A layout cannot have attributes");
+            return false;
+        }
+        return authored_object(p, out, NMF_ROOT_LAYOUT);
+    }
     if (word(p, "block") || word(p, "behavior"))
         return block_declaration(p, out, false, 0);
     if (word(p, "operation"))
