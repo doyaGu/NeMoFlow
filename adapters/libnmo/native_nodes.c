@@ -2,6 +2,7 @@
 #include "structure.h"
 #include "src/build/contract_operation.h"
 #include "src/model/parameter_types.h"
+#include "src/model/behavior_flags.h"
 #include "src/model/set.h"
 #include "behavior/nmo_behavior_analyze.h"
 #include "format/nmo_object.h"
@@ -90,25 +91,33 @@ static nmo_status_t index_prototypes(nmf_set_t *index, const nmf_program_t *prog
     return NMO_OK;
 }
 
-static bool type_matches(const nmo_type_registry_t *types, const char *name,
-                         const nmf_extern_type_t *declared, nmo_guid_t actual)
+static bool declared_guid(const nmo_type_registry_t *types, const char *name,
+                          const nmf_extern_type_t *declared, nmo_guid_t *out)
 {
     if (declared) {
         nmf_extern_type_info_t info;
         nmf_extern_type_describe(declared, &info);
-        return nmf_guid_equal(info.guid, (nmf_guid_t){actual.d1, actual.d2});
+        *out = nmf_libnmo_guid(info.guid);
+        return true;
     }
     const nmf_word_t *word = nmf_word_of_name(name);
-    if (word)
-        return nmf_guid_equal(word->guid, (nmf_guid_t){actual.d1, actual.d2});
+    if (word) {
+        *out = nmf_libnmo_guid(word->guid);
+        return true;
+    }
+    return nmo_type_registry_name_to_guid(types, name, out) == NMO_OK;
+}
+
+static bool type_matches(const nmo_type_registry_t *types, const char *name,
+                         const nmf_extern_type_t *declared, nmo_guid_t actual)
+{
     nmo_guid_t expected;
-    return nmo_type_registry_name_to_guid(types, name, &expected) == NMO_OK &&
-           nmo_guid_equals(expected, actual);
+    return declared_guid(types, name, declared, &expected) && nmo_guid_equals(expected, actual);
 }
 
 static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t lane,
                                const nmf_block_slot_t *slot, const nmo_object_t *object,
-                               interface_kind_t kind, size_t index)
+                               interface_kind_t kind, size_t index, bool old_save)
 {
     if (lane == NMF_SLOT_IN) {
         const nmo_parameterin_state_t *input = object->state;
@@ -127,7 +136,9 @@ static bool parameter_matches(const nmo_type_registry_t *types, nmf_slot_kind_t 
             const bool buffer = (awake || sprite_size) && !local->is_myself &&
                                 local->base.has_state && local->base.mode == CKPARAM_MODE_BUFFER &&
                                 local->base.buffer_data.count == (awake ? sizeof(uint32_t) : 2 * sizeof(float));
-            if (!slot->setting || local->is_setting || (!op_buffer && !buffer))
+            /* Older Virtools saves every setting of a node as an ordinary local. */
+            const bool old_setting = old_save && slot->setting && !local->is_myself;
+            if (!slot->setting || local->is_setting || (!op_buffer && !buffer && !old_setting))
                 return false;
         }
     }
@@ -161,7 +172,7 @@ static bool pulse_direction_matches(const nmo_object_t *object, bool output)
 
 static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
                           const nmf_block_t *block, nmf_slot_kind_t lane, const nmo_array_t *saved,
-                          size_t count, interface_kind_t kind)
+                          size_t count, interface_kind_t kind, bool old_save)
 {
     static const nmo_class_id_t classes[] = {NMO_CID_BEHAVIORIO, NMO_CID_BEHAVIORIO, NMO_CID_PARAMETERIN,
                                               NMO_CID_PARAMETEROUT, NMO_CID_PARAMETERLOCAL};
@@ -170,17 +181,14 @@ static bool lane_matches(const nmo_object_repository_t *repo, const nmo_type_reg
         nmf_block_slot_t slot;
         if (!object || !nmf_block_slot(block, lane, i, &slot))
             return false;
-        const char *name = object->name ? object->name : "";
-        /* Some Virtools saves label the second Test operand iB. */
-        const bool saved_ib = kind == INTERFACE_TEST && lane == NMF_SLOT_IN && i == 2 &&
-                              !strcmp(slot.name, "B") && !strcmp(name, "iB");
-        if (strcmp(slot.name, name) && !saved_ib)
-            return false;
+        /* A slot's name is only its label: older saves of the same block
+         * version carry older labels ("Destroy" for "Shutdown"), and Virtools
+         * lets the user rename a slot. Its position, kind and type decide. */
         if (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_PULSE_OUT) {
             if (!pulse_direction_matches(object, lane == NMF_SLOT_PULSE_OUT))
                 return false;
         } else if (!variable_type(kind, lane, i) &&
-                   !parameter_matches(types, lane, &slot, object, kind, i))
+                   !parameter_matches(types, lane, &slot, object, kind, i, old_save))
             return false;
     }
     return true;
@@ -194,17 +202,13 @@ static bool registered_value_type(const nmo_type_registry_t *types, nmo_guid_t g
 }
 
 static bool identity_pairs(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
-                            const nmf_block_t *block, const nmo_behavior_state_t *state,
-                            const nmf_block_info_t *info)
+                           const nmo_behavior_state_t *state, const nmf_block_info_t *info)
 {
     const uint32_t flags = CKBEHAVIOR_VARIABLEPARAMETERINPUTS | CKBEHAVIOR_INTERNALLYCREATEDOUTPUTPARAMS;
     const nmo_array_t *inputs = &state->in_parameters, *outputs = &state->out_parameters;
-    nmf_block_slot_t first_input, first_output;
     if (info->target || (state->flags & flags) != flags || (info->flags & flags) != flags ||
         !inputs->count || inputs->count != outputs->count ||
-        info->slots[NMF_SLOT_IN] != 1 || info->slots[NMF_SLOT_OUT] != 1 ||
-        !nmf_block_slot(block, NMF_SLOT_IN, 0, &first_input) ||
-        !nmf_block_slot(block, NMF_SLOT_OUT, 0, &first_output))
+        info->slots[NMF_SLOT_IN] != 1 || info->slots[NMF_SLOT_OUT] != 1)
         return false;
 
     nmf_set_t slots = {.same = nmf_set_same_pointer};
@@ -213,10 +217,7 @@ static bool identity_pairs(const nmo_object_repository_t *repo, const nmo_type_r
         const nmo_object_t *input = lane_slot(repo, inputs, i, NMO_CID_PARAMETERIN);
         const nmo_object_t *output = lane_slot(repo, outputs, i, NMO_CID_PARAMETEROUT);
         const size_t used = slots.count;
-        if (!input || !output ||
-            (i == 0 && (!input->name || !output->name || strcmp(first_input.name, input->name) ||
-                        strcmp(first_output.name, output->name))) ||
-            !nmf_set_add(&slots, nmf_hash_pointer(input), input) ||
+        if (!input || !output || !nmf_set_add(&slots, nmf_hash_pointer(input), input) ||
             !nmf_set_add(&slots, nmf_hash_pointer(output), output) || slots.count - used != 2) {
             match = false;
             break;
@@ -249,7 +250,48 @@ static bool script_awake_interface(const nmo_type_registry_t *types, const nmf_b
            type_matches(types, awake.type, awake.declared, CKPGUID_BOOL);
 }
 
-static bool interface_matches(const nmo_object_repository_t *repo, const nmo_type_registry_t *types,
+static interface_kind_t specialized_kind(nmf_guid_t prototype);
+
+/* A lane the block lets the user extend, or fills itself, is not fixed by
+ * its declaration: the saved node may hold any slots of that lane's kind. */
+static bool free_lane(const nmf_block_info_t *info, nmf_slot_kind_t lane)
+{
+    static const uint32_t flags[NMF_SLOT_KINDS] = {
+        NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_INPUTS,
+        NMF_BEHAVIOR_VARIABLE_OUTPUTS | NMF_BEHAVIOR_CREATES_OUTPUTS,
+        NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS,
+        NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS,
+        NMF_BEHAVIOR_CREATES_LOCALS,
+    };
+    return (info->flags & flags[lane]) != 0;
+}
+
+static bool lane_holds(const nmo_object_repository_t *repo, nmf_slot_kind_t lane, const nmo_array_t *saved)
+{
+    static const nmo_class_id_t classes[] = {NMO_CID_BEHAVIORIO, NMO_CID_BEHAVIORIO, NMO_CID_PARAMETERIN,
+                                              NMO_CID_PARAMETEROUT, NMO_CID_PARAMETERLOCAL};
+    for (size_t i = 0; i < saved->count; ++i) {
+        const nmo_object_t *object = lane_slot(repo, saved, i, classes[lane]);
+        if (!object || ((lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_PULSE_OUT) &&
+                        !pulse_direction_matches(object, lane == NMF_SLOT_PULSE_OUT)))
+            return false;
+    }
+    return true;
+}
+
+static bool object_subtype(nmo_type_registry_t *types, nmf_guid_t actual, nmf_guid_t declared);
+
+static bool saves_settings(const nmo_object_repository_t *repo, const nmo_array_t *locals)
+{
+    for (size_t i = 0; i < locals->count; ++i) {
+        const nmo_object_t *object = lane_slot(repo, locals, i, NMO_CID_PARAMETERLOCAL);
+        if (object && ((const nmo_parameterlocal_state_t *)object->state)->is_setting)
+            return true;
+    }
+    return false;
+}
+
+static bool interface_matches(const nmo_object_repository_t *repo, nmo_type_registry_t *types,
                                const nmf_block_t *block, const nmo_behavior_state_t *state,
                                const nmf_block_info_t *info, interface_kind_t kind)
 {
@@ -258,11 +300,17 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
     if ((kind == INTERFACE_ACTIVATE_SCRIPT || kind == INTERFACE_EXECUTE_SCRIPT) &&
         !script_awake_interface(types, block, state, info, kind))
         return false;
-    if (kind == INTERFACE_IDENTITY && !identity_pairs(repo, types, block, state, info))
+    if (kind == INTERFACE_IDENTITY && !identity_pairs(repo, types, state, info))
         return false;
+    const bool old_save = !saves_settings(repo, &state->local_parameters);
     for (nmf_slot_kind_t lane = NMF_SLOT_PULSE_IN; lane < NMF_SLOT_KINDS; ++lane) {
         if (kind == INTERFACE_IDENTITY && (lane == NMF_SLOT_IN || lane == NMF_SLOT_OUT))
             continue;
+        if (kind == INTERFACE_EXACT && free_lane(info, lane) && specialized_kind(info->guid) == INTERFACE_EXACT) {
+            if (!lane_holds(repo, lane, lanes[lane]))
+                return false;
+            continue;
+        }
         /* Activate Script can also save the default with no Awake Object slot. */
         const bool missing_awake = kind == INTERFACE_ACTIVATE_SCRIPT && lane == NMF_SLOT_LOCAL &&
                                    !lanes[lane]->count;
@@ -273,7 +321,7 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
                               (kind == INTERFACE_PARAMETER_SELECTOR && (lane == NMF_SLOT_PULSE_IN || lane == NMF_SLOT_IN));
         const size_t saved = lanes[lane]->count, declared = info->slots[lane];
         if ((!missing_awake && (extended ? saved < declared : saved != declared)) ||
-            !lane_matches(repo, types, block, lane, lanes[lane], extended ? declared : saved, kind))
+            !lane_matches(repo, types, block, lane, lanes[lane], extended ? declared : saved, kind, old_save))
             return false;
     }
     if (kind == INTERFACE_SEND_MESSAGE || kind == INTERFACE_WAIT_MESSAGE) {
@@ -287,6 +335,10 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
     const nmo_object_id_t target_id = nmo_behavior_target_parameter_id(state);
     if (!info->target)
         return state->target_parameter.state == NMO_REF_NONE;
+    /* A targetable block saved without its target parameter works on its
+     * owner: CK2's UseTarget(FALSE) drops the parameter and keeps the flag. */
+    if (state->target_parameter.state == NMO_REF_NONE)
+        return (state->flags & CKBEHAVIOR_TARGETABLE) != 0;
     const nmo_object_t *target = nmo_object_repository_find_by_id(repo, target_id);
     if (!target || !target->file_id || target->class_id != NMO_CID_PARAMETERIN || !target->state)
         return false;
@@ -294,7 +346,13 @@ static bool interface_matches(const nmo_object_repository_t *repo, const nmo_typ
     if (target->name && *target->name && strcmp(info->target, target->name))
         return false;
     const nmo_parameterin_state_t *input = target->state;
-    return type_matches(types, info->target_type, info->target_declared, input->type_guid);
+    /* The user may narrow the target to a subclass: GetTarget checks the
+     * object against the target parameter's own type. */
+    nmo_guid_t declared;
+    return type_matches(types, info->target_type, info->target_declared, input->type_guid) ||
+           (declared_guid(types, info->target_type, info->target_declared, &declared) &&
+            object_subtype(types, (nmf_guid_t){input->type_guid.d1, input->type_guid.d2},
+                           (nmf_guid_t){declared.d1, declared.d2}));
 }
 
 static interface_kind_t specialized_kind(nmf_guid_t prototype)

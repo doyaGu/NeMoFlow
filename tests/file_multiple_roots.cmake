@@ -858,11 +858,12 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link PointSize -> Display.pin\\[3\\]" 1)
         expect_count("link Caption -> Display.pin\\[4\\]" 1)
         expect_count("Display.target\\[" 0)
-        foreach(name IN ITEMS "Wrong size" "Wrong text")
-            if(NOT raw MATCHES "raw behavior \"${name}\"")
-                message(FATAL_ERROR "Expected ${name} to retain its raw Text Display interface")
-            endif()
-        endforeach()
+        if(NOT raw MATCHES "raw behavior \"Wrong text\"")
+            message(FATAL_ERROR "Expected Wrong text to retain its raw Text Display interface")
+        endif()
+        # Its only setting is saved as an ordinary Local, as older Virtools
+        # saves every setting, so it reads as its block whatever the value.
+        expect_count("node \"Wrong size\": Interface.\"Text Display\"" 1)
     elseif(mode STREQUAL pins)
         # A local that only gives one pin its value, under that pin's name,
         # is written in its node's with; one that does more stays a local.
@@ -1113,15 +1114,19 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link Left -> Compare.pin\\[1\\]" 1)
         expect_count("link Right -> Compare.pin\\[2\\]" 1)
         expect_count("link (Mode|ClassA|ClassB) -> Classify.pin\\[[012]\\]" 3)
-        foreach(name IN ITEMS "Wrong operands" "Wrong operator" "Wrong ports")
+        foreach(name IN ITEMS "Wrong operands" "Wrong operator")
             if(NOT raw MATCHES "raw behavior \"${name}\"")
                 message(FATAL_ERROR "Expected ${name} to retain its raw Test interface")
             endif()
         endforeach()
+        # Swapped output labels are only labels: True is still the first output.
+        expect_count("node \"Wrong ports\": Logics.Test" 1)
     elseif(mode STREQUAL wait)
-        if(NOT raw MATCHES "raw behavior \"Wrong order\"" OR NOT raw MATCHES "raw behavior \"Wrong type\"")
+        if(NOT raw MATCHES "raw behavior \"Wrong type\"")
             message(FATAL_ERROR "Expected incompatible Wait Message interfaces to stay raw")
         endif()
+        # Swapped labels are only labels: the pulses keep their positions.
+        expect_count("node \"Wrong order\": Logics.\"Wait Message\"" 1)
         expect_count("@\\[file_id: [0-9]+\\] node (Listen|Explicit): Logics.\"Wait Message\"" 2)
         expect_count("link Start -> Listen.in\\[0\\]" 1)
         expect_count("link Cancel -> Listen.in\\[1\\]" 1)
@@ -1244,7 +1249,8 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         set(copy_name "Pulse_delay_2")
         expect_count("node ${copy_name}: Logics.Delayer" 1)
         expect_count("raw behavior \"Wrong version\"" 1)
-        expect_count("raw behavior \"Wrong shape\"" 1)
+        # A renamed slot is only a label: the node still reads as its block.
+        expect_count("node \"Wrong shape\": Logics.Delayer" 1)
         expect_count("raw behavior \"Wrong type\"" 1)
         expect_count("link Start -> \"Pulse delay\".in\\[0\\]" 1)
         expect_count("link \"Pulse delay\".out\\[0\\] -> ${copy_name}.in\\[0\\]" 1)

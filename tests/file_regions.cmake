@@ -1699,7 +1699,12 @@ run(0 check valued-back.nmf valued.nms MATCHES "base assertions matched")
 file(READ "${SCRATCH}/valued-back.nmf" exported)
 string(REGEX REPLACE "raw (io|parameter|behavior|operation|link) ([A-Za-z0-9_]+) ="
     "raw \\1 \"\\2\" =" quoted "${exported}")
-foreach(kind IN ITEMS io parameter behavior link)
+# The relay's renamed pulses fill Nop's variable lanes, so it reads as Nop
+# and its links are written by name.
+if(NOT exported MATCHES "node relay: Logics.Nop;")
+    message(FATAL_ERROR "The relay does not read as Logics.Nop:\n${exported}")
+endif()
+foreach(kind IN ITEMS io parameter)
     if(NOT quoted MATCHES "raw ${kind} \"")
         message(FATAL_ERROR "No quoted raw ${kind} in the roundtrip")
     endif()
@@ -1784,18 +1789,18 @@ edited(wide.nmf "bytes\"01000000\"" "bytes\"0100000000\"")
 run(2 check wide.nmf valued.nms MATCHES "E_FLOW_VALUE: Local [0-9]+ takes a value of its type's width")
 edited(priority.nmf "\"priority\": 0" "\"priority\": 5")
 run(2 check priority.nmf valued.nms
-    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
+    MATCHES "mismatch at .*\\[source\\[1\\]\\.records\\[0\\]\\.data\\.priority \\(0 != 5\\)")
 # The script is anchored by file ID, so another name is the source's own.
-edited(name.nmf "script_" "renamed_")
+edited(name.nmf "script Valued" "script Renamed")
 run(0 check name.nmf valued.nms)
 edited(extra-field.nmf "\"has_flags\": 1," "\"has_flags\": 1, \"extra\": 1,")
-run(2 check extra-field.nmf valued.nms MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\]")
+run(2 check extra-field.nmf valued.nms MATCHES "mismatch at .*\\[source\\[1\\]\\.records\\[9\\]\\.data\\]")
 edited(other-field.nmf "\"has_flags\": 1," "\"had_flags\": 1,")
 run(2 check other-field.nmf valued.nms
-    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+    MATCHES "mismatch at .*\\[source\\[1\\]\\.records\\[9\\]\\.data\\.has_flags")
 edited(missing-field.nmf "\"has_flags\": 1," "")
 run(2 check missing-field.nmf valued.nms
-    MATCHES "mismatch at .*\\[source\\[0\\]\\.records\\[1\\]\\.data\\.has_flags")
+    MATCHES "mismatch at .*\\[source\\[1\\]\\.records\\[9\\]\\.data\\.has_flags")
 
 # The ledger must be self-contained even when a native operation came through
 # an import alias and the source has disappeared before replay.
