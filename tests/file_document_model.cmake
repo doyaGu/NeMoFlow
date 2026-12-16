@@ -498,6 +498,42 @@ readable("${v8}.shadow.nmo" "${v8}.shadow.readable" --lift)
 require_text("${v8}.shadow.readable.nmf" "in start2;")
 require_text("${v8}.shadow.readable.nmf" "graph start {")
 require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[enter_]")
+
+# A native node's pin fed by a constant local that nothing else reads shows
+# the constant in the node's body; editing it changes the local's value.
+string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&count, &flag, &turn], nodes: [&leaf]" constant "${nested}")
+string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pins: [&countPin], inputs: [&trigger]}" constant "${constant}")
+string(REPLACE "object trigger: BehaviorIO" [=[object countPin: ParameterIn {
+    id: 35; name: "Count"; direct: {type: guid"5a5716fd-44e276d7", source: &count};
+}
+object count: ParameterLocal { id: 36; name: "Count"; parameter: {type: guid"5a5716fd-44e276d7", value: 3}; }
+object flag: ParameterLocal { id: 37; name: "Flag"; parameter: {type: guid"1ad52a8e-5e741920", value: true}; }
+object turn: ParameterLocal { id: 38; name: "Turn"; parameter: {type: guid"11262cf5-30b0233a", value: 0.5}; }
+object trigger: BehaviorIO]=] constant "${constant}")
+file(WRITE "${v8}.constant.nmf" "${constant}")
+run(0 "" compile --new "${v8}.constant.nmf" -o "${v8}.constant.nmo")
+readable("${v8}.constant.nmo" "${v8}.constant.readable" --lift)
+require_text("${v8}.constant.readable.nmf" "pin Count: int = 3;")
+file(READ "${v8}.constant.readable.nmf" folded)
+if(folded MATCHES "value: 3")
+    message(FATAL_ERROR "A folded constant is also in its local's declaration")
+endif()
+string(REPLACE "pin Count: int = 3;" "pin Count: int = 7;" seven "${folded}")
+file(WRITE "${v8}.seven.nmf" "${seven}")
+run(0 "" compile --new "${v8}.seven.nmf" -o "${v8}.seven.nmo")
+run(0 "" decompile --objects --compact "${v8}.seven.nmo" -o "${v8}.seven.objects.nmf")
+require_text("${v8}.seven.objects.nmf" "value: 7")
+# Booleans read as true and false, angles as radians.
+require_text("${v8}.seven.objects.nmf" "value: true")
+require_text("${v8}.seven.objects.nmf" "value: 0.5")
+function(reject_constant after message)
+    string(REPLACE "pin Count: int = 3;" "${after}" bad "${folded}")
+    file(WRITE "${v8}.bad.nmf" "${bad}")
+    run(2 "${message}" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
+endfunction()
+reject_constant("pin Count: float = 3;" "not its local's")
+reject_constant("pin Missing: int = 3;" "has this name")
+reject_constant("pin Count: int = count;" "expected a constant")
 file(WRITE "${v8}.nested.nmf" "${nested}")
 run(0 "" compile --new "${v8}.nested.nmf" -o "${v8}.nested.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.nested.nmo" -o "${v8}.nested.script.nmf")

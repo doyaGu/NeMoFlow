@@ -495,6 +495,28 @@ static void behavior(codec *c)
         bad(c, "prototype cannot contain graph");
     EACH(i, countof(lanes)) if (mask & lanes[i].mask) refs(c, lanes[i].key, lanes[i].type);
 }
+/* 0 and 1 read as false and true; other words as numbers. */
+static void boolean(codec *c, const char *key)
+{
+    const value *v = arg(c, key);
+    if (c->error)
+        return;
+    if (c->text) {
+        uint32_t x = get(c);
+        if (x <= 1)
+            nmf_printf(c->text, x ? "true" : "false");
+        else
+            nmf_printf(c->text, "%u", x);
+    } else if (kind(v, NMF_VALUE_BOOL))
+        put(c, v->as.boolean ? 1 : 0);
+    else
+        put(c, uint_value(c, v));
+}
+static bool finite_bits(uint32_t x)
+{
+    return (x & 0x7f800000u) != 0x7f800000u;
+}
+
 static void embedded(codec *c, const char *key);
 static void parameter(codec *c)
 {
@@ -523,7 +545,16 @@ static void parameter(codec *c)
             break;
         case 0x1ad52a8e:
             fixed(c, 4);
-            integer(c, "value");
+            boolean(c, "value");
+            break;
+        case 0x11262cf5:
+            /* An angle: radians as a float, kept as bytes when not a number. */
+            if (c->text ? c->end - c->pos == 2 && c->src[c->pos] == 4 && finite_bits(c->src[c->pos + 1])
+                        : present(c, "value")) {
+                fixed(c, 4);
+                real(c, "value");
+            } else
+                string_field(c, "data", true);
             break;
         case 0x34517df5:
             guid(c, "value");
