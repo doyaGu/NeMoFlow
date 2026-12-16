@@ -68,6 +68,79 @@ static void push(val *v, val *x)
     if (v && x)
         at(v, v->as.array.count++) = x;
 }
+static val *string_value(nmf_arena_t *a, const char *text)
+{
+    val *v = make(a, NMF_VALUE_STRING, 0);
+    if (v)
+        v->as.text = nmf_arena_text(a, text, strlen(text));
+    return v && v->as.text.data ? v : NULL;
+}
+/* Leave a field out of a record made here. */
+static void drop(val *v, const char *key)
+{
+    for (size_t i = 0; v && i < v->as.record.count; i++)
+        if (nmf_text_is(v->as.record.fields[i].key, key)) {
+            memmove(v->as.record.fields + i, v->as.record.fields + i + 1,
+                    (v->as.record.count - i - 1) * sizeof(*v->as.record.fields));
+            v->as.record.count--;
+            return;
+        }
+}
+static bool same_number(const val *v, uint64_t n)
+{
+    return is(v, UNSIGNED) && v->as.unsigned_integer == n;
+}
+/* The prototype a guid names, as the catalog describes it. */
+static bool describe_prototype(const nmf_catalog_t *c, const val *proto, nmf_prototype_info_t *info)
+{
+    nmf_guid_t guid;
+    *info = (nmf_prototype_info_t){0};
+    if (!c || !c->lookup || !c->describe || !nmf_ast_guid(proto, &guid))
+        return false;
+    nmf_entry_t entry = c->lookup(c->user, guid);
+    return entry && !c->describe(c->user, entry, info);
+}
+/* Behaviors of any object class (CKCID_BEOBJECT) save none. */
+#define NMF_ANY_OBJECT_CLASS 19
+/* The class a native behavior saves, from its prototype; 0 for none. */
+static uint64_t saved_class(const nmf_prototype_info_t *info)
+{
+    return info->compatible_class == NMF_ANY_OBJECT_CLASS || info->compatible_class < 0 ? 0
+                                                                                      : (uint64_t)info->compatible_class;
+}
+/* The flags a native behavior saves: its prototype's, and that it was made
+ * from one (0x8000) with parameter inputs (0x8); one restricted to a class
+ * also takes a target (CKBEHAVIOR_TARGETABLE, 0x10). */
+static uint64_t saved_flags(const nmf_prototype_info_t *info)
+{
+    return info->flags | 0x8008u | (saved_class(info) ? 0x10u : 0);
+}
+/* The settings of a native behavior a binding gives, with the flags,
+ * version and class its prototype gives where the binding leaves them out;
+ * `none` stands for a field the behavior did not save. Fields keep the
+ * order the lift writes them in. */
+static val *completed_settings(nmf_arena_t *a, const val *settings, const nmf_prototype_info_t *info)
+{
+    static const char *const head[] = {"flags", "version", "compatible_class", NULL};
+    val *r = make(a, NMF_VALUE_RECORD, settings->as.record.count + 3);
+    if (!r)
+        return NULL;
+    for (int k = 0; head[k]; k++) {
+        const val *v = get(settings, head[k]);
+        if (!v && k < 2)
+            v = number(a, k == 0 ? saved_flags(info) : info->version);
+        else if (!v && saved_class(info))
+            v = number(a, saved_class(info));
+        if (v && !is(v, NONE))
+            put(r, head[k], v);
+    }
+    for (size_t i = 0; i < settings->as.record.count; i++) {
+        nmf_ast_field_t f = settings->as.record.fields[i];
+        if (!nmf_text_is(f.key, "flags") && !nmf_text_is(f.key, "version") && !nmf_text_is(f.key, "compatible_class"))
+            r->as.record.fields[r->as.record.count++] = f;
+    }
+    return r;
+}
 static val *copy_except(nmf_arena_t *a, const val *v, const char *const *omit, size_t extra)
 {
     if (!is(v, RECORD))
@@ -1363,8 +1436,27 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     push(p->bindings, binding);
     put(binding, "instance", ref(p->arena, s->path));
     put(binding, "layout", get(f, "layout"));
-    put(binding, "settings", copy_except(p->arena, b, topology, 0));
+    val *settings = copy_except(p->arena, b, topology, 2);
+    put(binding, "settings", settings);
     put(binding, "activity", get(f, "activity"));
+    /* A readable native node leaves out what its prototype says: its name,
+     * flags, version and class. `none` marks one it did not save. */
+    nmf_prototype_info_t info;
+    if (p->readable && proto && settings && describe_prototype(p->catalog, proto, &info)) {
+        const val *name = get(f, "name");
+        if (is(name, STRING) && info.name && nmf_text_is(name->as.text, info.name))
+            drop(binding, "name");
+        if (same_number(get(settings, "flags"), saved_flags(&info)))
+            drop(settings, "flags");
+        if (!get(settings, "version"))
+            put(settings, "version", make(p->arena, NMF_VALUE_NONE, 0));
+        else if (same_number(get(settings, "version"), info.version))
+            drop(settings, "version");
+        if (!get(settings, "compatible_class") && saved_class(&info))
+            put(settings, "compatible_class", make(p->arena, NMF_VALUE_NONE, 0));
+        else if (saved_class(&info) && same_number(get(settings, "compatible_class"), saved_class(&info)))
+            drop(settings, "compatible_class");
+    }
     for (int k = 0; k < 2; k++) {
         const val *ports = get(b, lane(k));
         if (!length(ports))
@@ -1378,7 +1470,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             if (!id)
                 return false;
             io->port_owner = b;
-            put(id, "flags", get(io->object->as.object.fields, "flags"));
+            /* A readable binding leaves out a pulse's usual flags. */
+            if (!p->readable || !same_number(get(io->object->as.object.fields, "flags"), k ? 2 : 1))
+                put(id, "flags", get(io->object->as.object.fields, "flags"));
             push(list, id);
             io->label = io->kept     ? io->label
                         : p->readable ? display_label(&ports_used, io->object, port(k))
@@ -1753,9 +1847,10 @@ static bool restore_pulse(lowering *l, const val *id, val *ports, int k)
         return false;
     const val *p = at(list, length(ports));
     val *v = fields(l, p);
-    put(v, "flags", get(p, "flags"));
-    const val *bits = get(p, "flags");
-    if (!is(p, RECORD) || p->as.record.count != 5 || !is(bits, UNSIGNED) ||
+    /* A readable binding leaves out a pulse's usual flags. */
+    const val *bits = get(p, "flags") ? get(p, "flags") : number(l->arena, k ? 2 : 1);
+    put(v, "flags", bits);
+    if (!is(p, RECORD) || p->as.record.count != 4u + !!get(p, "flags") || !is(bits, UNSIGNED) ||
         (bits->as.unsigned_integer & 3) != (k ? 2u : 1u) || !install(l, p, "BehaviorIO", v))
         return false;
     push(ports, (val *)get(p, "symbol"));
@@ -2682,6 +2777,22 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                              const val *proto, bool script, nmf_span_t span)
 {
     const val *id = entry->data, *settings = get(id, "settings"), *routes = get(id, "routes");
+    /* What a readable binding left out, its node's prototype gives. */
+    nmf_prototype_info_t info;
+    if (proto && describe_prototype(l->st->native_catalog, proto, &info)) {
+        val *full = completed_settings(l->arena, settings, &info);
+        val *named = full ? replaced(l->arena, id, "settings", full, NULL) : NULL;
+        if (named && !get(named, "name") && info.name)
+            named = replaced(l->arena, named, "name", (val *)string_value(l->arena, info.name), "id");
+        if (!named)
+            return NULL;
+        entry->data = id = named;
+        settings = full;
+    }
+    if (!get(id, "name")) {
+        reject(l, id->span, "a binding without a name, for a behavior without a prototype");
+        return NULL;
+    }
     val *b = copy_except(l->arena, settings, topology, 5);
     const val *flags = get(settings, "flags");
     if (!b || b->as.record.count != settings->as.record.count || !is(flags, UNSIGNED) ||
@@ -2835,10 +2946,10 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
     each(i, ids)
     {
         const val *id = at(ids, i), *name = get(id, "instance");
-        if (!is(name, REF) || !get(id, "id") || !get(id, "name") || !get(id, "index") || !get(id, "symbol") ||
-            !get(id, "settings"))
+        /* A native node's name may come from its prototype. */
+        if (!is(name, REF) || !get(id, "id") || !get(id, "index") || !get(id, "symbol") || !get(id, "settings"))
             return reject(l, id->span, "missing instance or native identity");
-        size_t expected = 6 + !!get(id, "activity") + !!get(id, "layout");
+        size_t expected = 5 + !!get(id, "name") + !!get(id, "activity") + !!get(id, "layout");
         const char *lists[] = {"inputs", "outputs", "routes"};
         for (size_t j = 0; j < 3; j++) {
             const val *list = get(id, lists[j]);

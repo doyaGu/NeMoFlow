@@ -1817,8 +1817,11 @@ require_text("${view}" "node add: virtools.Op { pin Left: int = left; pin Right:
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on afterAdd(add.out[output]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
-require_text("${view}" [=[name: "Op",]=])
 file(READ "${view}" shown)
+# The binding leaves out the name the Op prototype gives, and its flags.
+if(shown MATCHES "name: \"Op\"" OR NOT shown MATCHES "instance: &\"[a-z]+\\.add\"")
+    message(FATAL_ERROR "The Op binding should leave its prototype's name out:\n${shown}")
+endif()
 string(FIND "${shown}" "on whenGo(any(go, alt)) {" entry)
 string(FIND "${shown}" "on afterCopy(" branch)
 string(FIND "${shown}" "on afterAdd(" done)
