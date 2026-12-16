@@ -77,6 +77,92 @@ nmf_status_t nmf_file_source_write(const nmf_fs_t *fs, const char *path, const c
                                         diagnostic);
 }
 
+/* A line `include "PATH";` at the start of a line of a source stands for
+ * the text of PATH, relative to the source's folder, so that one source
+ * may be kept in several files. The text is put in its place before
+ * anything reads the source; an included file includes nothing itself. */
+static const char include_word[] = "include \"";
+
+static bool include_line(const char *line, const char *end, const char **path, size_t *size)
+{
+    const size_t word = sizeof(include_word) - 1;
+    if ((size_t)(end - line) < word || memcmp(line, include_word, word))
+        return false;
+    const char *p = line + word, *close = p;
+    while (close < end && *close != '"' && *close != '\\' && *close != '\n')
+        ++close;
+    if (close == end || *close != '"' || close == p)
+        return false;
+    const char *rest = close + 1;
+    if (rest == end || *rest != ';')
+        return false;
+    for (++rest; rest < end && *rest != '\n'; ++rest)
+        if (*rest != ' ' && *rest != '\t' && *rest != '\r')
+            return false;
+    *path = p;
+    *size = (size_t)(close - p);
+    return true;
+}
+
+static nmf_status_t expand_includes(const nmf_fs_t *fs, const char *source_path, const char *text,
+                                    size_t size, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
+{
+    const char *slash = strrchr(source_path, '/');
+#ifdef _WIN32
+    const char *back = strrchr(source_path, '\\');
+    if (back && (!slash || back > slash))
+        slash = back;
+#endif
+    const size_t folder = slash ? (size_t)(slash - source_path) + 1 : 0;
+    const char *end = text + size;
+    for (const char *line = text; line < end;) {
+        const char *next = memchr(line, '\n', (size_t)(end - line));
+        next = next ? next + 1 : end;
+        const char *name;
+        size_t length;
+        if (!include_line(line, end, &name, &length)) {
+            nmf_append(out, line, (size_t)(next - line));
+            line = next;
+            continue;
+        }
+        if (name[0] == '/' || memchr(name, ':', length))
+            return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
+                                  "E_FLOW_INCLUDE: include \"%.*s\" must name a file relative to %s",
+                                  (int)length, name, source_path);
+        nmf_buffer_t path = {0}, included = {0};
+        nmf_append(&path, source_path, folder);
+        nmf_append(&path, name, length);
+        nmf_append(&path, "", 1);
+        if (path.failed)
+            return NMF_OUT_OF_MEMORY;
+        nmf_status_t status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &included);
+        if (status != NMF_OK)
+            status = nmf_core_error(diagnostic, status, "E_FLOW_INCLUDE: cannot read %s", path.data);
+        for (const char *l = included.data, *e = included.data + included.size; status == NMF_OK && l < e;) {
+            const char *n = memchr(l, '\n', (size_t)(e - l));
+            n = n ? n + 1 : e;
+            const char *inner;
+            size_t inner_length;
+            if (include_line(l, e, &inner, &inner_length))
+                status = nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
+                                        "E_FLOW_INCLUDE: %s includes a file itself; only the main source may",
+                                        path.data);
+            l = n;
+        }
+        if (status == NMF_OK) {
+            nmf_append(out, included.data, included.size);
+            if (included.size && included.data[included.size - 1] != '\n')
+                nmf_append(out, "\n", 1);
+        }
+        free(included.data);
+        free(path.data);
+        if (status != NMF_OK)
+            return status;
+        line = next;
+    }
+    return out->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
 static bool range_number(const char **cursor, const char *end, char separator, size_t *out)
 {
     const char *p = *cursor;
@@ -155,6 +241,23 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
     nmf_status_t status = nmf_file_read_buffer(fs, path, SIZE_MAX, source);
     if (status != NMF_OK)
         return status;
+    bool includes = false;
+    for (const char *line = source->data, *end = source->data + source->size; line && line < end && !includes;) {
+        const char *name, *next = memchr(line, '\n', (size_t)(end - line));
+        size_t length;
+        includes = include_line(line, end, &name, &length);
+        line = next ? next + 1 : end;
+    }
+    if (includes) {
+        nmf_buffer_t expanded = {0};
+        status = expand_includes(fs, path, source->data, source->size, &expanded, diagnostic);
+        if (status != NMF_OK) {
+            free(expanded.data);
+            return status;
+        }
+        free(source->data);
+        *source = expanded;
+    }
     if (source->size < sizeof(header) - 1 || memcmp(source->data, header, sizeof(header) - 1))
         return NMF_OK;
     const char *digest = source->data + sizeof(header) - 1;
