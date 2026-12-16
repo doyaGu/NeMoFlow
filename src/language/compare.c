@@ -516,6 +516,13 @@ static bool renamable(const comparison_t *c)
         return false;
     if (c->expected->file_id)
         return c->expected->file_id == c->actual->file_id;
+    /* A raw record is the same saved object while its saved file ID is. */
+    if (c->expected->data && c->actual->data) {
+        const nmf_ast_value_t *a = nmf_ast_record_field(c->expected->data, "file_id"),
+                              *b = nmf_ast_record_field(c->actual->data, "file_id");
+        return a && b && a->kind == NMF_VALUE_UNSIGNED && a->as.unsigned_integer &&
+               nmf_ast_value_equal(a, b);
+    }
     const nmf_ast_item_t *a = c->expected->item, *b = c->actual->item;
     return a && b && a->kind == NMF_ITEM_CONNECT && b->kind == NMF_ITEM_CONNECT && a->as.connect.file_id &&
            a->as.connect.file_id == b->as.connect.file_id;

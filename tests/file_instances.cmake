@@ -475,6 +475,30 @@ run_cli(2 "${lib}" check "${SCRATCH}/legacy.renamed.nmf" "${SCRATCH}/legacy.nms"
 if(NOT cli_error MATCHES "data\\.raw_name")
     message(FATAL_ERROR "Expected a renamed legacy slot to be refused: ${cli_error}")
 endif()
+# Split, a raw record that a readable link names keeps its declaration in
+# the readable source, `raw parameter o_N;`, with its body in the companion,
+# so the source may rename it, though only everywhere at once.
+run_cli(0 "${lib}" decompile "${SCRATCH}/legacy.nms" --import operations -o "${SCRATCH}/legacy.split.nmf")
+file(READ "${SCRATCH}/legacy.split.nmf" split)
+if(NOT split MATCHES "\n    raw parameter (o_[0-9]+);\n")
+    message(FATAL_ERROR "Expected the raw parameter declared in the readable source:\n${split}")
+endif()
+set(raw_parameter "${CMAKE_MATCH_1}")
+string(REGEX REPLACE "([^A-Za-z0-9_])${raw_parameter}([^A-Za-z0-9_])" "\\1first\\2" renamed "${split}")
+file(WRITE "${SCRATCH}/legacy.split.renamed.nmf" "${renamed}")
+file(GLOB companion "${SCRATCH}/legacy.split.nmf.*.raw.nmf")
+get_filename_component(companion_name "${companion}" NAME)
+string(REPLACE "legacy.split.nmf" "legacy.split.renamed.nmf" companion_name "${companion_name}")
+file(COPY_FILE "${companion}" "${SCRATCH}/${companion_name}")
+run_cli(0 "${lib}" check "${SCRATCH}/legacy.split.renamed.nmf" "${SCRATCH}/legacy.nms")
+string(REPLACE "raw parameter ${raw_parameter};" "raw parameter first;" half "${split}")
+file(WRITE "${SCRATCH}/legacy.split.half.nmf" "${half}")
+string(REPLACE "legacy.split.renamed.nmf" "legacy.split.half.nmf" companion_name "${companion_name}")
+file(COPY_FILE "${companion}" "${SCRATCH}/${companion_name}")
+run_cli(2 "${lib}" check "${SCRATCH}/legacy.split.half.nmf" "${SCRATCH}/legacy.nms")
+if(NOT cli_error MATCHES "mismatch at")
+    message(FATAL_ERROR "Expected a raw parameter renamed in its declaration only to be refused: ${cli_error}")
+endif()
 
 # A connected retained graph can name its verified operations and their
 # links while other records, including unverified operations, stay raw.

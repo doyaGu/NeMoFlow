@@ -76,11 +76,13 @@ static uint32_t operation_symbol(nmf_text_t name)
     return end == name.data + name.size && id <= UINT32_MAX ? (uint32_t)id : 0;
 }
 
-static const nmf_operation_instance_t *named_operation(const projection_t *p, nmf_text_t name)
+/* The operation a record anchors by file ID, or else the o_<file ID> its
+ * name is. */
+static const nmf_operation_instance_t *named_operation(const projection_t *p, const nmf_ast_record_t *record)
 {
     size_t member;
-    const nmf_operation_instance_t *op =
-        nmf_instances_operation(p->instances, operation_symbol(name), &member);
+    const uint32_t file_id = record->file_id ? record->file_id : operation_symbol(record->item->as.operation.name.text);
+    const nmf_operation_instance_t *op = nmf_instances_operation(p->instances, file_id, &member);
     return op && !member ? op : NULL;
 }
 
@@ -104,7 +106,7 @@ static void index_operations(projection_t *p, nmf_ast_record_t *records, size_t 
             index_operations(p, item->as.graph.records, item->as.graph.record_count);
         if (!item || item->kind != NMF_ITEM_OPERATION)
             continue;
-        const nmf_operation_instance_t *op = named_operation(p, item->as.operation.name.text);
+        const nmf_operation_instance_t *op = named_operation(p, &records[i]);
         if (!op || op->input_count == 0 || op->input_count > 2 || op->destination_count ||
             op->input_count >= count - i)
             continue;
@@ -857,7 +859,7 @@ static void project_body(projection_t *p, nmf_ast_record_t *records, size_t *cou
         if (item && item->kind == NMF_ITEM_CONNECT)
             use_wire(p, item->as.connect.from);
         if (item && item->kind == NMF_ITEM_OPERATION) {
-            const nmf_operation_instance_t *op = named_operation(p, item->as.operation.name.text);
+            const nmf_operation_instance_t *op = named_operation(p, &record);
             const candidate_t *c = op ? &p->candidates[op - p->instances->operations] : NULL;
             if (c && c->hidden && c->body == records) {
                 i += op->input_count;

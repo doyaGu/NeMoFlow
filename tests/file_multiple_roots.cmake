@@ -793,7 +793,9 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         string(REGEX MATCH "^// nmf raw sidecar sha256: ([a-f0-9]+)\n" header "${actual}")
         set(digest "${CMAKE_MATCH_1}")
         without_editor_rectangles(readable_topology "${actual}")
-        if(NOT header OR readable_topology MATCHES "raw (self|behavior|parameter) |// nmf raw bytes:|@\\[")
+        # A raw record the readable text names keeps its declaration there,
+        # `raw parameter o_N;`; its body is always in the companion.
+        if(NOT header OR readable_topology MATCHES "raw self|raw (behavior|parameter|io|operation) [^;\n]*=|// nmf raw bytes:|@\\[")
             message(FATAL_ERROR "Expected the ${mode} export to detach raw records and anchors")
         endif()
         file(READ "${exported}.${digest}.raw.nmf" raw)

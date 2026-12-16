@@ -7,6 +7,7 @@
 #include "trivia.h"
 #include "../model/ascii.h"
 #include "../model/number.h"
+#include "../model/set.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -22,6 +23,10 @@ typedef struct detached {
     nmf_buffer_t payload;
     detached_range_t *first, *last;
     bool has_raw_records;
+    /* The names the readable text uses: a raw record named there keeps its
+     * declaration there, so that the source may rename it, and only its
+     * body goes to the companion. */
+    const nmf_set_t *named;
 } detached_t;
 
 typedef struct out {
@@ -1090,6 +1095,14 @@ static void exact_record(out_t *b, const nmf_ast_record_t *record, unsigned dept
     text(b, ";\n");
 }
 
+static bool named_raw(const detached_t *detached, const nmf_ast_record_t *record)
+{
+    if (!detached->named || nmf_text_is(record->object.text, "self") || nmf_text_is(record->object.text, "object"))
+        return false;
+    const nmf_text_t symbol = record->symbol.text;
+    return symbol.size && nmf_set_find(detached->named, nmf_hash_text(symbol), &symbol);
+}
+
 static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsigned depth)
 {
     text(b, " {\n");
@@ -1111,6 +1124,18 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
         const nmf_ast_record_t *record = &list[i];
         if (b->detached && record->data && !record->item) {
             b->detached->has_raw_records = true;
+            if (named_raw(b->detached, record)) {
+                indent(b, depth);
+                text(b, "raw ");
+                raw(b, record->object);
+                text(b, " ");
+                name(b, record->symbol);
+                out_t body = before_source(b);
+                text(&body, " = ");
+                value(&body, record->data, depth + 1);
+                text(b, ";\n");
+                continue;
+            }
             out_t raw_out = before_source(b);
             exact_record(&raw_out, record, depth);
             continue;
@@ -1489,12 +1514,44 @@ static nmf_status_t write_detached_map(const detached_t *detached, const char *s
     return raw->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
 }
 
+/* The identifiers of a readable text, as views into it. */
+static nmf_status_t identifiers_of(const char *source, size_t size, nmf_arena_t *arena, nmf_set_t *out)
+{
+    nmf_lexer_t lex;
+    nmf_lexer_start(&lex, (nmf_source_t){.text = source, .size = size});
+    for (; !lex.error && lex.kind != NMF_TOKEN_END; nmf_lexer_next(&lex)) {
+        if (lex.kind != NMF_TOKEN_IDENTIFIER)
+            continue;
+        nmf_text_t *name = nmf_arena_alloc(arena, sizeof(*name));
+        if (!name)
+            return NMF_OUT_OF_MEMORY;
+        *name = (nmf_text_t){source + lex.span.begin, lex.span.end - lex.span.begin};
+        if (!nmf_set_add(out, nmf_hash_text(*name), name))
+            return NMF_OUT_OF_MEMORY;
+    }
+    return lex.error ? NMF_INVALID_SOURCE : NMF_OK;
+}
+
 nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *ast, char **out, size_t *size, nmf_buffer_t *raw)
 {
     detached_t detached = {0};
     char *source = NULL;
     size_t source_size = 0;
     nmf_status_t status = print(ast, &source, &source_size, false, NULL, NULL, &detached);
+    /* Again, with the raw records the readable text names declared in it. */
+    nmf_arena_t names_arena = {0};
+    nmf_set_t named = {.arena = &names_arena, .same = nmf_set_same_text};
+    if (status == NMF_OK && detached.has_raw_records)
+        status = identifiers_of(source, source_size, &names_arena, &named);
+    if (status == NMF_OK && detached.has_raw_records) {
+        char *first = source;
+        free(detached.payload.data);
+        nmf_arena_release(&detached.arena);
+        detached = (detached_t){.named = &named};
+        source = NULL;
+        status = print(ast, &source, &source_size, false, NULL, NULL, &detached);
+        free(first);
+    }
     if (status == NMF_OK && detached.has_raw_records)
         status = write_detached_map(&detached, source, source_size, raw);
     if (status == NMF_OK && detached.has_raw_records) {
@@ -1508,6 +1565,7 @@ nmf_status_t nmf_ast_print_detached_raw(const nmf_ast_t *ast, char **out, size_t
     }
     free(detached.payload.data);
     nmf_arena_release(&detached.arena);
+    nmf_arena_release(&names_arena);
     return status;
 }
 
