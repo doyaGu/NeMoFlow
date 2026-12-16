@@ -524,6 +524,33 @@ if(NOT notify_count EQUAL 2 OR twins_text MATCHES "notify2")
 endif()
 require_text("${v8}.twins.readable.nmf" "instance: &\"pass.twin.notify\"")
 
+# A parameter scripts name inside one graph is named within it: both
+# graphs read their own local as speed, declared under the graph's path.
+set(speeds "${twins}")
+string(REPLACE "behavior: {flags: 0, nodes: [&leaf]" "behavior: {flags: 0, locals: [&innerSpeed], nodes: [&leaf]" speeds "${speeds}")
+string(REPLACE "behavior: {flags: 0, nodes: [&twinLeaf]" "behavior: {flags: 0, locals: [&twinSpeed], nodes: [&twinLeaf]" speeds "${speeds}")
+string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pins: [&innerA, &innerB], inputs: [&trigger]}" speeds "${speeds}")
+string(REPLACE "version: 65541, inputs: [&twinTrigger]}" "version: 65541, pins: [&twinA, &twinB], inputs: [&twinTrigger]}" speeds "${speeds}")
+string(REPLACE "object twinTrigger: BehaviorIO" [=[object innerA: ParameterIn { id: 35; name: "A"; direct: {type: guid"5a5716fd-44e276d7", source: &innerSpeed}; }
+object innerB: ParameterIn { id: 36; name: "B"; direct: {type: guid"5a5716fd-44e276d7", source: &innerSpeed}; }
+object innerSpeed: ParameterLocal { id: 37; name: "Speed"; parameter: {type: guid"5a5716fd-44e276d7", value: 1}; }
+object twinA: ParameterIn { id: 38; name: "A"; direct: {type: guid"5a5716fd-44e276d7", source: &twinSpeed}; }
+object twinB: ParameterIn { id: 41; name: "B"; direct: {type: guid"5a5716fd-44e276d7", source: &twinSpeed}; }
+object twinSpeed: ParameterLocal { id: 40; name: "Speed"; parameter: {type: guid"5a5716fd-44e276d7", value: 2}; }
+object twinTrigger: BehaviorIO]=] speeds "${speeds}")
+file(WRITE "${v8}.speeds.nmf" "${speeds}")
+run(0 "" compile --new "${v8}.speeds.nmf" -o "${v8}.speeds.nmo")
+readable("${v8}.speeds.nmo" "${v8}.speeds.readable" --lift)
+file(READ "${v8}.speeds.readable.nmf" speeds_text)
+string(REPLACE "pin A: int = speed;" "@" speed_marks "${speeds_text}")
+string(REGEX REPLACE "[^@]" "" speed_marks "${speed_marks}")
+string(LENGTH "${speed_marks}" speed_count)
+if(NOT speed_count EQUAL 2 OR speeds_text MATCHES "speed2")
+    message(FATAL_ERROR "Each graph should read its own local as speed:\n${speeds_text}")
+endif()
+require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal")
+require_text("${v8}.speeds.readable.nmf" "object \"pass.twin.speed\": ParameterLocal")
+
 # The lifted document lists its objects in saved order, so a source may
 # declare them in any order and still build the same file.
 file(READ "${v8}.twins.readable.nmf" ordered)

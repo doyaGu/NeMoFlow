@@ -91,12 +91,17 @@ nmf_text_t nmf_readable_name(nmf_set_t *names, nmf_text_t display, const char *p
 typedef struct {
     nmf_text_t original, alias;
     const nmf_ast_root_t *object;
+    /* In a lifted document, an object that scripts name only inside one
+     * graph is declared under that graph's path; scripts use `local`. */
+    nmf_text_t scope, local;
+    bool seen;
 } rename_entry;
 
 typedef struct {
     const char *source;
     bool indexed, lifted;
     nmf_set_t aliases, classes;
+    nmf_set_t *visible; /* Names scripts use, and objects they name. */
     nmf_buffer_t *out;
 } writer;
 
@@ -104,6 +109,45 @@ static nmf_text_t alias(writer *w, nmf_text_t key)
 {
     const rename_entry *entry = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
     return entry ? entry->alias : key;
+}
+static nmf_text_t script_alias(writer *w, nmf_text_t key)
+{
+    const rename_entry *entry = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
+    return !entry ? key : entry->local.size ? entry->local : entry->alias;
+}
+
+/* The longest graph path both paths lie in. */
+static nmf_text_t common_scope(nmf_text_t a, nmf_text_t b)
+{
+    size_t n = 0;
+    while (n < a.size && n < b.size && a.data[n] == b.data[n])
+        n++;
+    if (!(n == a.size && (n == b.size || b.data[n] == '.')) && !(n == b.size && a.data[n] == '.')) {
+        while (n && a.data[n - 1] != '.')
+            n--;
+        n = n ? n - 1 : 0;
+    }
+    return (nmf_text_t){a.data, n};
+}
+static nmf_text_t join_scope(nmf_arena_t *arena, nmf_text_t outer, nmf_text_t inner)
+{
+    if (!outer.size)
+        return nmf_arena_text(arena, inner.data, inner.size);
+    char *t = nmf_arena_alloc(arena, outer.size + inner.size + 2);
+    if (!t)
+        return (nmf_text_t){0};
+    memcpy(t, outer.data, outer.size);
+    t[outer.size] = '.';
+    memcpy(t + outer.size + 1, inner.data, inner.size);
+    t[outer.size + 1 + inner.size] = 0;
+    return (nmf_text_t){t, outer.size + 1 + inner.size};
+}
+static nmf_text_t parent_scope(nmf_text_t s)
+{
+    size_t n = s.size;
+    while (n && s.data[n - 1] != '.')
+        n--;
+    return (nmf_text_t){s.data, n ? n - 1 : 0};
 }
 
 static nmf_text_t slice(const char *source, nmf_span_t span)
@@ -141,23 +185,64 @@ static void wrap_assignment(nmf_buffer_t *out, size_t split)
 /* Only the generated script can refer to objects by bare identifier. Avoid
  * capture by script declarations, and never substitute inside a literal,
  * prototype selector, member name or imported class. */
-static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only)
+static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, nmf_arena_t *arena)
 {
     nmf_text_t body = slice(w->source, r->span);
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
     size_t last = 0, split = 0;
     int previous = 0;
+    /* The graph path at each token: the script, then each `graph NAME {`.
+     * scopes[k] is the brace depth that closes the k-th nested graph. */
+    nmf_text_t scope = {0}, graph = {0};
+    size_t depth = 0, nested = 0, capacity = 0, *scopes = NULL;
+    bool after_graph = false;
     for (; lex.kind; nmf_lexer_next(&lex)) {
+        if (reserve_only && w->lifted) {
+            if (lex.kind == '{') {
+                nmf_text_t inner = !depth ? r->name.text : graph;
+                if (inner.size) {
+                    if (nested == capacity) {
+                        size_t *grown = nmf_arena_alloc(arena, (capacity = 2 * capacity + 8) * sizeof(size_t));
+                        if (!grown)
+                            return false;
+                        if (nested)
+                            memcpy(grown, scopes, nested * sizeof(size_t));
+                        scopes = grown;
+                    }
+                    scopes[nested++] = depth;
+                    scope = join_scope(arena, scope, inner);
+                    if (!scope.data)
+                        return false;
+                }
+                depth++;
+                graph = (nmf_text_t){0};
+            } else if (lex.kind == '}' && depth) {
+                depth--;
+                if (nested && scopes[nested - 1] == depth) {
+                    nested--;
+                    scope = nested ? parent_scope(scope) : (nmf_text_t){0};
+                }
+            }
+            if (lex.kind == NMF_TOKEN_IDENTIFIER && after_graph)
+                graph = slice(body.data, lex.span);
+            after_graph = lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.' &&
+                          nmf_text_is(slice(body.data, lex.span), "graph");
+        }
         if (lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.') {
             nmf_text_t key = slice(body.data, lex.span);
             if (reserve_only) {
-                if (!reserve(reserve_only, key))
+                if (!reserve(reserve_only, key) || (w->visible && !reserve(w->visible, key)))
                     return false;
+                rename_entry *e = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
+                if (e && w->lifted) {
+                    e->scope = e->seen ? common_scope(e->scope, scope) : scope;
+                    e->seen = true;
+                }
             } else {
                 nmf_append(w->out, body.data + last, lex.span.begin - last);
                 bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin;
-                write_text(w->out, w->lifted || owner ? alias(w, key) : key);
+                write_text(w->out, owner ? alias(w, key) : w->lifted ? script_alias(w, key) : key);
                 last = lex.span.end;
             }
         }
@@ -225,12 +310,49 @@ static nmf_text_t port_name(writer *w, const nmf_ast_root_t *r, nmf_text_t displ
     return nmf_readable_generic_port(name) ? display : name;
 }
 
+/* Whether a graph, or one around it, already declares a name. Graphs are
+ * named outermost first, so an inner graph's names avoid the outer ones'. */
+static bool taken_in_scope(nmf_set_t *declared, nmf_arena_t *arena, nmf_text_t scope, nmf_text_t name)
+{
+    for (; scope.size; scope = parent_scope(scope)) {
+        nmf_text_t key = join_scope(arena, scope, name);
+        if (!key.data || nmf_set_find(declared, nmf_hash_text(key), &key))
+            return true;
+    }
+    return false;
+}
+static bool scoped_name(nmf_ast_t *tree, rename_entry *e, nmf_set_t *visible, nmf_set_t *declared,
+                        nmf_text_t display, const char *suffix)
+{
+    nmf_set_t fresh = {.arena = &tree->arena, .same = nmf_set_same_text};
+    nmf_text_t base = nmf_readable_name(&fresh, display, "", suffix), name = base;
+    if (!base.data)
+        return false;
+    nmf_buffer_t candidate = {0};
+    for (size_t n = 2; nmf_set_find(visible, nmf_hash_text(name), &name) ||
+                       taken_in_scope(declared, &tree->arena, e->scope, name); n++) {
+        candidate.size = 0;
+        nmf_printf(&candidate, "%.*s%s%zu", (int)base.size, base.data, digit(base.data[base.size - 1]) ? "_" : "",
+                   n);
+        if (candidate.failed) {
+            free(candidate.data);
+            return false;
+        }
+        name = (nmf_text_t){candidate.data, candidate.size};
+    }
+    e->local = nmf_arena_text(&tree->arena, name.data, name.size);
+    free(candidate.data);
+    e->alias = e->local.data ? join_scope(&tree->arena, e->scope, e->local) : (nmf_text_t){0};
+    return e->alias.data && reserve(declared, e->alias);
+}
+
 static bool names_for_objects(writer *w, nmf_ast_t *tree)
 {
     nmf_set_t used = {.arena = &tree->arena, .same = nmf_set_same_text};
     rename_entry *entries = nmf_arena_alloc(&tree->arena, tree->root_count * sizeof(*entries));
     if (!entries)
         return false;
+    memset(entries, 0, tree->root_count * sizeof(*entries));
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
         if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_CLASS) {
@@ -244,14 +366,49 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
             w->indexed = nmf_ast_record_field(r->as.object.fields, "format") != NULL;
             w->lifted = nmf_ast_record_field(r->as.object.fields, "script_bindings") != NULL;
         }
-        if (r->kind == NMF_ROOT_SCRIPT && (!reserve(&used, r->name.text) || !script(w, r, &used)))
+    }
+    /* Kept with the tree, so the writer never points at a finished frame. */
+    w->visible = nmf_arena_alloc(&tree->arena, sizeof(nmf_set_t));
+    if (!w->visible)
+        return false;
+    *w->visible = (nmf_set_t){.arena = &tree->arena, .same = nmf_set_same_text};
+    for (size_t i = 0; i < tree->root_count; i++) {
+        const nmf_ast_root_t *r = tree->roots[i];
+        if (r->kind == NMF_ROOT_SCRIPT && (!reserve(&used, r->name.text) || !reserve(w->visible, r->name.text) ||
+                                           !script(w, r, &used, &tree->arena)))
             return false;
         if (r->kind == NMF_ROOT_CLASS && !reserve(&used, r->name.text))
             return false;
     }
+    /* Only parameters belong to a graph; other objects keep document names. */
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
-        if (r->kind != NMF_ROOT_OBJECT)
+        if (r->kind == NMF_ROOT_OBJECT && entries[i].seen && entries[i].scope.size &&
+            !(r->as.object.type.name.text.size > 9 && !memcmp(r->as.object.type.name.text.data, "Parameter", 9)))
+            entries[i].scope = (nmf_text_t){0};
+    }
+    /* Objects named in the document come first, so a graph's names can
+     * avoid them; then graphs' own, outermost first. */
+    nmf_set_t declared = {.arena = &tree->arena, .same = nmf_set_same_text};
+    size_t deepest = 0;
+    for (size_t i = 0; i < tree->root_count; i++)
+        if (entries[i].seen && entries[i].scope.size) {
+            size_t d = 1;
+            for (size_t k = 0; k < entries[i].scope.size; k++)
+                d += entries[i].scope.data[k] == '.';
+            deepest = d > deepest ? d : deepest;
+        }
+    for (size_t level = 0; level <= deepest; level++)
+    for (size_t i = 0; i < tree->root_count; i++) {
+        const nmf_ast_root_t *r = tree->roots[i];
+        bool scoped = entries[i].seen && entries[i].scope.size;
+        size_t d = 0;
+        if (scoped) {
+            d = 1;
+            for (size_t k = 0; k < entries[i].scope.size; k++)
+                d += entries[i].scope.data[k] == '.';
+        }
+        if (r->kind != NMF_ROOT_OBJECT || d != level)
             continue;
         nmf_text_t display = port_name(w, r, display_name(r));
         nmf_text_t type = r->as.object.type.name.text;
@@ -267,8 +424,13 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
             suffix = "Input";
         else if (nmf_text_is(type, "ParameterOut"))
             suffix = "Output";
+        if (scoped) {
+            if (!scoped_name(tree, entries + i, w->visible, &declared, display, suffix))
+                return false;
+            continue;
+        }
         entries[i].alias = nmf_readable_name(&used, display, "", suffix);
-        if (!entries[i].alias.data)
+        if (!entries[i].alias.data || (entries[i].seen && !reserve(w->visible, entries[i].alias)))
             return false;
     }
     return true;
@@ -396,7 +558,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out)
         if (i)
             nmf_append(out, "\n", 1);
         if (r->kind == NMF_ROOT_SCRIPT) {
-            if (!script(&w, r, NULL))
+            if (!script(&w, r, NULL, &tree->arena))
                 return false;
         } else if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT) {
             const nmf_ast_value_t *fields = r->as.object.fields;
@@ -408,7 +570,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out)
                 if (cls && nmf_ast_attribute(cls->object, "section"))
                     schema = cls->object->as.object.fields;
                 nmf_append(out, w.source + head, r->name.span.begin - head);
-                write_text(out, alias(&w, r->name.text));
+                nmf_literal_write_name(out, alias(&w, r->name.text));
                 head = r->name.span.end;
             } else
                 nmf_printf(out, "// Document settings and native bindings\n");

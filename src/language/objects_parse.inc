@@ -166,7 +166,9 @@ static bool authored_object(parser_t *p, nmf_ast_root_t *root, nmf_root_kind_t k
         return false;
     }
     if (kind != NMF_ROOT_DOCUMENT) {
-        if (!identifier(p, &root->name))
+        /* An object may be named by a string, as references to it can be:
+         * a lifted document names a graph's parameter "graph.path.name". */
+        if (!(schema ? identifier(p, &root->name) : structural_name(p, &root->name)))
             return false;
         if (!schema || p->lex.kind == ':')
             if (!need(p, ':') || !qualified_type(p, &root->as.object.type))

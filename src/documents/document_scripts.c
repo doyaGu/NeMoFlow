@@ -1777,6 +1777,34 @@ static bool connect(lowering *l, const val *id, nmf_ast_items_t items, val *rout
         return reject(l, !src ? from->span : to->span, "unknown pulse, wrong direction or port out of range");
     return bind_edge(l, id, routes, src, dst, delays, to->span);
 }
+/* A parameter a script names: as declared in the innermost graph around
+ * it, under the graph's path, then as named in the document. */
+static size_t scoped_index(lowering *l, nmf_text_t name)
+{
+    nmf_text_t s = l->scope;
+    while (s.size) {
+        char *t = nmf_arena_alloc(l->arena, s.size + name.size + 2);
+        if (!t)
+            return SIZE_MAX;
+        memcpy(t, s.data, s.size);
+        t[s.size] = '.';
+        memcpy(t + s.size + 1, name.data, name.size);
+        t[s.size + 1 + name.size] = 0;
+        size_t k = nmf_doc_index(l->source, (nmf_text_t){t, s.size + 1 + name.size});
+        if (k != SIZE_MAX)
+            return k;
+        size_t n = s.size;
+        while (n && s.data[n - 1] != '.')
+            n--;
+        s.size = n ? n - 1 : 0;
+    }
+    return nmf_doc_index(l->source, name);
+}
+static nmf_text_t scoped_name(lowering *l, nmf_text_t name)
+{
+    size_t k = scoped_index(l, name);
+    return k == SIZE_MAX ? name : l->source->roots[k]->name.text;
+}
 static const val *source_fields(void *ctx, const val *v)
 {
     lowering *l = ctx;
@@ -1918,7 +1946,7 @@ static bool restore_assignment(dispatch *d, const val *src, const nmf_ast_stmt_t
     if (!node || !length(ins) || length(outs) != 1 || !is(at(outs, 0), REF))
         return reject(l, stmt->span, "expected a single activation input and result");
     const val *proto = node_prototype(l, node), *to = get(at(ins, 0), "symbol");
-    nmf_text_t dest = stmt->as.assign.name.text;
+    nmf_text_t dest = scoped_name(l, stmt->as.assign.name.text);
     if (!c.infix && !c.callee.size && selector(proto, settings, length(ins), source_fields, l)) {
         if (c.pin >= length(ins) || !nmf_text_equal(at(outs, 0)->as.text, dest))
             return reject(l, stmt->span, "selector input or result does not match the bound node");
@@ -2248,10 +2276,10 @@ static const val *operand(lowering *l, const nmf_ast_expr_t *expr)
 {
     if (!expr || expr->kind != NMF_EXPR_PATH || expr->as.path.base || expr->as.path.count)
         return NULL;
-    size_t k = nmf_doc_index(l->source, expr->as.path.name.text);
+    size_t k = scoped_index(l, expr->as.path.name.text);
     if (k == SIZE_MAX || !type(l->source->roots[k], "ParameterIn"))
         return NULL;
-    return ref(l->arena, expr->as.path.name.text);
+    return ref(l->arena, l->source->roots[k]->name.text);
 }
 static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item *x)
 {
@@ -2293,7 +2321,7 @@ static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item
             right = operand(l, args.items[1].value);
     } else
         return false;
-    const val *result = ref(l->arena, x->as.wire.name.text);
+    const val *result = ref(l->arena, scoped_name(l, x->as.wire.name.text));
     signature sig;
     if (!signature_of(l->st->native_catalog, get(op, "guid"), source_fields(l, left), source_fields(l, right),
                       source_fields(l, result), &sig) ||
@@ -2319,7 +2347,7 @@ static bool saved_item(lowering *l, const item *x)
     case NMF_ITEM_PORT:
         return x->as.port.pulse;
     case NMF_ITEM_WIRE: {
-        size_t i = nmf_doc_index(l->source, x->as.wire.name.text);
+        size_t i = scoped_index(l, x->as.wire.name.text);
         return i != SIZE_MAX && type(l->source->roots[i], "ParameterOut");
     }
     case NMF_ITEM_NODE:
@@ -2429,8 +2457,8 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
         constant = e->as.value;
     else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
-             nmf_doc_index(l->source, e->as.path.name.text) != SIZE_MAX) {
-        constant = ref(l->arena, e->as.path.name.text);
+             scoped_index(l, e->as.path.name.text) != SIZE_MAX) {
+        constant = ref(l->arena, scoped_name(l, e->as.path.name.text));
         key = "reference";
     }
     if (!constant)
@@ -2482,11 +2510,11 @@ static val *parameter_ref(lowering *l, const nmf_ast_expr_t *e)
 {
     if (e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
         return NULL;
-    size_t k = nmf_doc_index(l->source, e->as.path.name.text);
+    size_t k = scoped_index(l, e->as.path.name.text);
     root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
     if (!r || !(type(r, "ParameterLocal") || type(r, "ParameterOut") || type(r, "ParameterIn")))
         return NULL;
-    return ref(l->arena, e->as.path.name.text);
+    return ref(l->arena, r->name.text);
 }
 /* `pin NAME: TYPE = SOURCE;` puts back the source its declaration leaves out. */
 static bool restore_link(lowering *l, root *r, const item *x)
