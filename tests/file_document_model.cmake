@@ -571,6 +571,46 @@ require_text("${v8}.slots.readable.nmf" "object durationInput: ParameterIn { id:
 require_text("${v8}.slots.readable.nmf" "pin A: float = 0.5;")
 require_text("${v8}.slots.readable.nmf" "object a: ParameterLocal { id: 37; }")
 
+# A native node whose records are saved together, with consecutive file
+# IDs, packs them: its binding saves no positions, object_order names it
+# once, and slots its node and prototype say all of are left out. A gap in
+# the IDs keeps the record before it, with its ID.
+set(packed "${twins}")
+string(REPLACE [=[object twinLeaf: Behavior {
+    id: 46; name: "Notify";
+    behavior: {flags: 32776, prototype: guid"6bb8699a-29fb6a4b", version: 65541, inputs: [&twinTrigger]};
+}
+object twinTrigger: BehaviorIO { id: 47; name: "Trigger"; flags: 1; }]=] [=[object twinTrigger: BehaviorIO { id: 46; name: "Trigger"; flags: 1; }
+object twinDuration: ParameterIn { id: 47; name: "Duration"; direct: {type: guid"54b4422b-730f0f4f", source: none}; }
+object twinValue: ParameterLocal { id: 49; name: "A"; parameter: {type: guid"47884c3f-432c2c20", value: 0.5}; }
+object twinA: ParameterIn { id: 50; name: "A"; direct: {type: guid"47884c3f-432c2c20", source: &twinValue}; }
+object twinLeaf: Behavior {
+    id: 51; name: "Notify";
+    behavior: {flags: 32776, prototype: guid"6bb8699a-29fb6a4b", version: 65541, pins: [&twinDuration, &twinA], inputs: [&twinTrigger]};
+}]=] packed "${packed}")
+file(WRITE "${v8}.packed.nmf" "${packed}")
+run(0 "" compile --new "${v8}.packed.nmf" -o "${v8}.packed.nmo")
+readable("${v8}.packed.nmo" "${v8}.packed.readable" --lift)
+file(READ "${v8}.packed.readable.nmf" packed_text)
+if(packed_text MATCHES "id: (46|49|50);|object (aInput|a|\"[^\"]*#value\"):")
+    message(FATAL_ERROR "A packed node's records should be left out:\n${packed_text}")
+endif()
+require_text("${v8}.packed.readable.nmf" "object durationInput: ParameterIn { id: 47; }")
+require_text("${v8}.packed.readable.nmf" "pin A: float = 0.5;")
+require_text("${v8}.packed.readable.nmf" "settings: {pins: [&durationInput, &aInput]}")
+require_text("${v8}.packed.readable.nmf" "inputs: [{symbol: &BehaviorIO_8, name: \"Trigger\"}]")
+require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOutput,")
+# A packed node's pulses save no file ID; --names-from keeps their names
+# by the node's, their lane and their place.
+file(READ "${v8}.packed.readable.nmf" renamed)
+string(REPLACE "node notify: virtools.\"Bezier Progression\" {\n            pin Duration"
+       "node notify: virtools.\"Bezier Progression\" {\n            in go;\n            pin Duration" renamed "${renamed}")
+file(WRITE "${v8}.renamed.nmf" "${renamed}")
+run(0 "" compile --new "${v8}.renamed.nmf" -o "${v8}.renamed.nmo")
+same("${v8}.packed.nmo" "${v8}.renamed.nmo")
+readable("${v8}.packed.nmo" "${v8}.repacked" --lift --names-from "${v8}.renamed.nmf")
+require_text("${v8}.repacked.nmf" "            in go;\n            pin Duration")
+
 # Decompiling again with --names-from keeps the names a source gave, by
 # file ID: a renamed node, its graph's local, a renamed graph and pulse.
 file(READ "${v8}.speeds.readable.nmf" named)

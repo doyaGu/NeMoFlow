@@ -182,7 +182,7 @@ static bool type(const root *r, const char *t)
 {
     return r->kind == NMF_ROOT_OBJECT && nmf_text_is(r->as.object.type.name.text, t);
 }
-typedef struct {
+typedef struct symbol {
     root *object;
     size_t index;
     nmf_text_t label;
@@ -199,6 +199,17 @@ typedef struct {
      * name goes to the readable pass as a hint. */
     bool derived;
     nmf_text_t display; /* A derived slot's saved name, for that hint. */
+    /* A native node whose records are saved together, with consecutive
+     * file IDs, packs them: its binding saves no positions and object_order
+     * names it once, at the first. A member a source need not declare is
+     * implied. */
+    val *record;          /* A behavior's binding. */
+    bool packed, member, implied, constant_line;
+    bool chained; /* A member whose file ID follows from the next one's. */
+    bool output_of; /* A behavior lists it as one of its outputs. */
+    size_t pin_readers; /* Pins fed directly by it. */
+    const struct symbol *value_of; /* An implied constant's pin. */
+    const val *run_head;  /* The node a run starts at, on its first record. */
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
@@ -1422,6 +1433,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     val *binding = identity(p, s, "Behavior");
     if (!binding || depth > 4 * NMF_GRAPH_DEPTH_MAX)
         return false;
+    s->record = binding;
     const val *f = s->object->as.object.fields, *b = behavior(s), *proto = get(b, "prototype");
     /* Ports, nested behaviors and actions share a lexical scope. A behavior
      * binds by its path, the labels of its graphs and its own, so the same
@@ -1438,6 +1450,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         each(i, ports) {
             symbol *io = lookup(p, at(ports, i));
             nmf_text_t name = io ? nmf_readable_kept(p->kept, get(io->object->as.object.fields, "id")) : (nmf_text_t){0};
+            if (io && !name.size)
+                name = nmf_readable_kept_pulse(p->kept, get(f, "id"), k, i);
             if (!name.size || nmf_set_find(&ports_used, nmf_hash_text(name), &name))
                 continue;
             if (!nmf_readable_reserve(&ports_used, name))
@@ -1609,6 +1623,126 @@ static const val *visibility_target(projection *p, const val *target)
 
 /* The projection owns its parsed, temporary tree. Keep ordinary resource
  * declarations verbatim, in particular the original float spellings. */
+static uint64_t file_id(const symbol *s)
+{
+    const val *id = get(s->object->as.object.fields, "id");
+    return is(id, UNSIGNED) ? id->as.unsigned_integer : 0;
+}
+/* The local or output a pin alone is fed by, saved just before it. */
+static symbol *own_constant(projection *p, symbol *pin)
+{
+    symbol *c = pin ? lookup(p, get(get(pin->object->as.object.fields, "direct"), "source")) : NULL;
+    return c && (type(c->object, "ParameterLocal") || (type(c->object, "ParameterOut") && !c->output_of)) &&
+                   c->pin_readers == 1 &&
+                   c->index + 1 == pin->index
+               ? c
+               : NULL;
+}
+static bool pack_node(projection *p, symbol *s)
+{
+    const val *b = behavior(s);
+    size_t most = 3 + length(get(b, "inputs")) + length(get(b, "outputs")) + 2 * length(get(b, "pins")) +
+                  length(get(b, "pouts")) + length(get(b, "locals"));
+    symbol **run = nmf_arena_alloc(p->arena, most * sizeof(symbol *));
+    size_t n = 0;
+    if (!run)
+        return false;
+    for (int k = 0; k < 2; k++)
+        each(i, get(b, lane(k))) run[n++] = lookup(p, at(get(b, lane(k)), i));
+    static const char *const lists[] = {"pins", "pouts", "locals", "target"};
+    for (int k = 0; k < 4; k++) {
+        const val *list = get(b, lists[k]);
+        size_t count = k == 3 ? !!list : length(list);
+        for (size_t i = 0; i < count; i++) {
+            symbol *slot = lookup(p, k == 3 ? list : at(list, i));
+            symbol *c = k == 0 || k == 3 ? own_constant(p, slot) : NULL;
+            if (c)
+                run[n++] = c;
+            run[n++] = slot;
+        }
+    }
+    for (size_t i = 0; i < n; i++)
+        if (!run[i] || run[i]->member || !file_id(run[i]))
+            return true;
+    /* From the node back, each record saved just before the next joins it;
+     * one saved elsewhere stays where object_order puts it, and so does
+     * the local of a pin that stays. A file ID one less than the next one's
+     * follows from it. */
+    size_t at = s->index, joined = 0;
+    uint64_t id = file_id(s);
+    bool *in = nmf_arena_alloc(p->arena, n * sizeof(bool));
+    if (!in)
+        return false;
+    for (size_t i = n; i-- > 0;) {
+        symbol *r = run[i];
+        bool own = i + 1 < n && own_constant(p, run[i + 1]) == r;
+        in[i] = r->index + 1 == at && (!own || in[i + 1]);
+        /* A pulse that joins saves no file ID, so its ID must follow. */
+        if (in[i] && type(r->object, "BehaviorIO") && file_id(r) + 1 != id)
+            in[i] = false;
+        if (!in[i])
+            continue;
+        r->chained = file_id(r) + 1 == id;
+        at = r->index;
+        id = file_id(r);
+        joined++;
+    }
+    if (!joined)
+        return true;
+    for (size_t i = 0; i < n; i++)
+        if (in[i]) {
+            run[i]->member = true;
+            if (run[i]->index == at)
+                run[0 + i]->run_head = ref(p->arena, s->object->name.text);
+        }
+    s->member = s->packed = true;
+    return true;
+}
+/* Whether a pin's constant reads without naming a parameter, so a source
+ * that leaves the pin out still says the local is its own. */
+static bool constant_reads_alone(projection *p, symbol *c)
+{
+    const val *param = get(c->object->as.object.fields, "parameter");
+    if (get(param, "value"))
+        return true;
+    symbol *held = lookup(p, get(param, "reference"));
+    return held && !type(held->object, "ParameterIn") && !type(held->object, "ParameterOut") &&
+           !type(held->object, "ParameterLocal");
+}
+static bool only_id(const val *fields)
+{
+    return fields->as.record.count == 1 && get(fields, "id");
+}
+/* A packed node's slot that says nothing its node and prototype do not,
+ * and the local of its own whose constant its line shows. */
+static void imply_slots(projection *p, symbol *s)
+{
+    const val *b = behavior(s);
+    static const char *const lists[] = {"pins", "pouts", "locals"};
+    for (int k = 0; k < 3; k++)
+        each(i, get(b, lists[k])) {
+            symbol *slot = lookup(p, at(get(b, lists[k]), i));
+            if (!slot || !slot->derived)
+                continue;
+            const val *f = slot->object->as.object.fields;
+            if (!slot->member || !slot->chained)
+                continue;
+            if (only_id(f)) {
+                slot->implied = true;
+                continue;
+            }
+            symbol *c = k == 0 && f->as.record.count == 2 && get(f, "direct") &&
+                                get(f, "direct")->as.record.count == 1
+                            ? lookup(p, get(get(f, "direct"), "source"))
+                            : NULL;
+            if (c && c->member && c->chained && c->derived && c->constant_line &&
+                only_id(c->object->as.object.fields)) {
+                slot->implied = c->implied = true;
+                c->value_of = slot;
+            }
+        }
+}
+
 bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t *catalog,
                               const nmf_readable_kept_t *kept, nmf_buffer_t *out, size_t *roots)
 {
@@ -1732,6 +1866,31 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             nmf_printf(out, "\n");
         }
     }
+    for (size_t i = 0; readable && i < p.count; i++) {
+        symbol *c = type(p.symbols[i].object, "ParameterIn")
+                        ? lookup(&p, get(get(p.symbols[i].object->as.object.fields, "direct"), "source"))
+                        : NULL;
+        if (c)
+            c->pin_readers++;
+    }
+    for (size_t i = 0; i < p.count; i++)
+        if (type(p.symbols[i].object, "Behavior"))
+            each(j, get(behavior(p.symbols + i), "pouts")) {
+                symbol *output = lookup(&p, at(get(behavior(p.symbols + i), "pouts"), j));
+                if (output)
+                    output->output_of = true;
+            }
+    /* Pack native nodes, judged by what was saved, before links are shown. */
+    for (size_t i = 0; readable && i < p.count; i++) {
+        symbol *s = p.symbols + i;
+        if (s->record && type(s->object, "Behavior") && get(behavior(s), "prototype") && !pack_node(&p, s))
+            return false;
+    }
+    for (size_t i = 0; i < p.count; i++) {
+        symbol *c = p.symbols + i;
+        if (c->member && c->folded && c->readers == 1 && type(c->object, "ParameterLocal"))
+            c->constant_line = constant_reads_alone(&p, c);
+    }
     for (size_t i = 0; i < p.count; i++) {
         symbol *s = p.symbols + i;
         if (!s->used &&
@@ -1790,21 +1949,45 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             s->edited = true;
         }
     }
+    for (size_t i = 0; i < p.count; i++) {
+        symbol *s = p.symbols + i;
+        if (!s->packed)
+            continue;
+        imply_slots(&p, s);
+        /* The node's records take their places and file IDs from it. */
+        drop(s->record, "index");
+        for (int k = 0; k < 2; k++)
+            each(j, get(s->record, lane(k))) {
+                symbol *io = lookup(&p, get(at(get(s->record, lane(k)), j), "symbol"));
+                if (!io || !io->member)
+                    continue;
+                drop((val *)at(get(s->record, lane(k)), j), "index");
+                drop((val *)at(get(s->record, lane(k)), j), "id");
+            }
+    }
     /* The objects' saved order, so a source may group their declarations. */
     val *order = make(p.arena, NMF_VALUE_ARRAY, ast->root_count);
     if (!order)
         return false;
     for (size_t i = 0; i < ast->root_count; i++) {
         root *r = ast->roots[i];
+        symbol match = {.object = r};
+        const symbol *current =
+            r == doc ? NULL : bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
+        if (current && current->run_head)
+            push(order, (val *)current->run_head);
         if (r == doc || type(r, "Behavior") || type(r, "BehaviorLink") || type(r, "BehaviorIO"))
             continue;
-        if (r->kind == NMF_ROOT_OBJECT)
+        if (r->kind == NMF_ROOT_OBJECT && !(current && current->member))
             push(order, ref(p.arena, r->name.text));
         val *scripts = (val *)get(r->as.object.fields, "scripts");
-        symbol match = {.object = r};
-        const symbol *current = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
         /* The readable pass names a slot with a generic name after the
          * parameter its node now shows it linked to. */
+        if (readable && current && current->implied)
+            nmf_printf(out, NMF_READABLE_IMPLIED_HINT "\n");
+        if (readable && current && current->value_of)
+            nmf_printf(out, NMF_READABLE_VALUE_HINT "%.*s\n", (int)current->value_of->object->name.text.size,
+                       current->value_of->object->name.text.data);
         if (readable && current && current->derived) {
             nmf_printf(out, NMF_READABLE_DISPLAY_HINT);
             nmf_literal_write_string(out, current->display);
@@ -1855,7 +2038,15 @@ typedef struct {
     binding *bindings;
     size_t size;
     nmf_text_t scope; /* The path of the graph being restored. */
+    /* A packed native node's records, placed where object_order names it. */
+    nmf_set_t packed;
+    size_t root_capacity;
 } lowering;
+typedef struct {
+    nmf_text_t symbol;
+    root *object;
+    const val *binding; /* For the node itself. */
+} packed_record;
 static int compare_bindings(const void *a, const void *b)
 {
     return strcmp(((const binding *)a)->name.data, ((const binding *)b)->name.data);
@@ -1889,9 +2080,12 @@ static bool reject(lowering *l, nmf_span_t span, const char *why)
 static const val *install(lowering *l, const val *id, const char *cls, val *fields)
 {
     const val *symbol = get(id, "symbol"), *index = get(id, "index");
-    if (!get(id, "id") || !get(id, "name") || !is(symbol, REF) || !is(index, UNSIGNED) ||
-        index->as.unsigned_integer >= l->count || l->objects[index->as.unsigned_integer] || !fields ||
-        l->arena->failed)
+    /* A packed binding saves no positions: its node's records go together. */
+    bool packed = !index;
+    if ((!packed && !get(id, "id")) || !get(id, "name") || !is(symbol, REF) ||
+        (!packed && (!is(index, UNSIGNED) || index->as.unsigned_integer >= l->count ||
+                     l->objects[index->as.unsigned_integer])) ||
+        !fields || l->arena->failed)
         return NULL;
     root *r = nmf_static_alloc(l->st, sizeof(*r));
     if (!r)
@@ -1901,7 +2095,15 @@ static const val *install(lowering *l, const val *id, const char *cls, val *fiel
     r->name.text = symbol->as.text;
     r->as.object.type.name.text = word(cls);
     r->as.object.fields = fields;
-    l->objects[index->as.unsigned_integer] = r;
+    if (packed) {
+        packed_record *e = nmf_static_alloc(l->st, sizeof(*e));
+        if (!e)
+            return NULL;
+        *e = (packed_record){symbol->as.text, r, strcmp(cls, "Behavior") ? NULL : id};
+        if (nmf_set_add(&l->packed, nmf_hash_text(e->symbol), e) != e)
+            return NULL;
+    } else
+        l->objects[index->as.unsigned_integer] = r;
     return symbol;
 }
 static val *fields(lowering *l, const val *id)
@@ -1929,7 +2131,10 @@ static bool restore_pulse(lowering *l, const val *id, val *ports, int k)
     /* A readable binding leaves out a pulse's usual flags. */
     const val *bits = get(p, "flags") ? get(p, "flags") : number(l->arena, k ? 2 : 1);
     put(v, "flags", bits);
-    if (!is(p, RECORD) || p->as.record.count != 4u + !!get(p, "flags") || !is(bits, UNSIGNED) ||
+    /* A packed node's pulse saves its place only when it is not with it. */
+    bool placed = get(p, "index") != NULL;
+    if (!is(p, RECORD) || p->as.record.count != (placed ? 4u : 2u) + !!get(p, "flags") ||
+        !get(p, "id") != !placed || (!placed && get(id, "index")) || !is(bits, UNSIGNED) ||
         (bits->as.unsigned_integer & 3) != (k ? 2u : 1u) || !install(l, p, "BehaviorIO", v))
         return false;
     push(ports, (val *)get(p, "symbol"));
@@ -3024,10 +3229,13 @@ static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slo
     const val *v = get(f, key);
     if (!get(v, "type")) {
         val *typed = make(l->arena, NMF_VALUE_RECORD, 1 + (v ? v->as.record.count : 0));
-        char guid[18];
-        snprintf(guid, sizeof(guid), "%08x-%08x", slot->type.d1, slot->type.d2);
+        nmf_buffer_t guid = {0};
+        nmf_printf(&guid, "%08x-%08x", slot->type.d1, slot->type.d2);
         val *t = make(l->arena, NMF_VALUE_GUID, 0);
-        if (!typed || !t || !(t->as.text = nmf_arena_text(l->arena, guid, 17)).data)
+        if (t && !guid.failed)
+            t->as.text = nmf_arena_text(l->arena, guid.data, guid.size);
+        free(guid.data);
+        if (!typed || !t || !t->as.text.data)
             return false;
         put(typed, "type", t);
         for (size_t i = 0; v && i < v->as.record.count; i++)
@@ -3038,10 +3246,61 @@ static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slo
     r->as.object.fields = f;
     return true;
 }
-/* Before anything reads them, give the slots of every native node, and the
- * locals holding its pins' constants, what its prototype says. */
-static bool fill_slots(lowering *l, nmf_ast_items_t items, nmf_text_t path)
+/* A declaration the source leaves out, added to the document. */
+static root *add_root(lowering *l, nmf_ast_t *a, nmf_text_t name, const char *cls, val *fields, nmf_span_t span)
 {
+    if (a->root_count == l->root_capacity) {
+        size_t capacity = 2 * a->root_count + 16;
+        root **grown = nmf_static_alloc(l->st, capacity * sizeof(root *));
+        if (!grown)
+            return NULL;
+        memcpy(grown, a->roots, a->root_count * sizeof(root *));
+        a->roots = grown;
+        l->root_capacity = capacity;
+    }
+    root *r = nmf_static_alloc(l->st, sizeof(*r));
+    if (!r || !fields)
+        return NULL;
+    memset(r, 0, sizeof(*r));
+    r->kind = NMF_ROOT_OBJECT;
+    r->span = span;
+    r->name.text = name;
+    r->as.object.type.name.text = word(cls);
+    r->as.object.fields = fields;
+    a->roots[a->root_count++] = r;
+    return r;
+}
+static bool packed_binding(const binding *entry)
+{
+    return entry && !get(entry->data, "index");
+}
+/* Whether a pin's line in its node gives the constant of a local, rather
+ * than naming the parameter that feeds it. */
+static bool constant_line(lowering *l, const item *node, const char *name)
+{
+    for (size_t i = 0; i < node->as.node.body.count; i++) {
+        const item *x = node->as.node.body.data[i];
+        if (x->kind != NMF_ITEM_PORT || x->as.port.pulse || x->as.port.lane != NMF_PORT_IN || !x->as.port.value ||
+            !nmf_text_is(x->as.port.name.text, name))
+            continue;
+        const nmf_ast_expr_t *e = x->as.port.value;
+        if (e->kind == NMF_EXPR_VALUE)
+            return !is(e->as.value, NONE);
+        if (e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
+            return false;
+        size_t k = scoped_index(l, e->as.path.name.text);
+        root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+        return r && !type(r, "ParameterIn") && !type(r, "ParameterOut") && !type(r, "ParameterLocal");
+    }
+    return false;
+}
+/* Before anything reads them, give the slots of every native node, and the
+ * locals holding its pins' constants, what its prototype says. A packed
+ * node's binding names slots the source does not declare: the first pass
+ * adds them, the second the local of each that a line gives a constant. */
+static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_text_t path, int pass)
+{
+    static const char *const classes[] = {"ParameterIn", "ParameterOut", "ParameterLocal"};
     const nmf_catalog_t *c = l->st->native_catalog;
     for (size_t i = 0; i < items.count; i++) {
         const item *x = items.data[i];
@@ -3052,33 +3311,164 @@ static bool fill_slots(lowering *l, nmf_ast_items_t items, nmf_text_t path)
         if (!inner.data)
             return false;
         if (graph) {
-            if (!fill_slots(l, x->as.graph.items, inner))
+            if (!fill_slots(l, a, x->as.graph.items, inner, pass))
                 return false;
             continue;
         }
         binding *entry = find(l, inner);
         const val *proto = node_prototype(l, x), *settings = entry ? get(entry->data, "settings") : NULL;
+        bool packed = packed_binding(entry);
+        if (packed && !proto)
+            return reject(l, entry->data->span, "a packed binding for a node without a prototype");
+        for (int kind = NMF_SLOT_IN; packed && !pass && kind < NMF_SLOT_KINDS; kind++) {
+            const val *list = get(settings, slot_list((nmf_slot_kind_t)kind));
+            each(j, list) {
+                const val *v = at(list, j);
+                if (!is(v, REF))
+                    return reject(l, v->span, "expected a parameter's name");
+                if (nmf_doc_index(l->source, v->as.text) == SIZE_MAX &&
+                    !add_root(l, a, v->as.text, classes[kind - NMF_SLOT_IN], make(l->arena, NMF_VALUE_RECORD, 0),
+                              v->span))
+                    return false;
+            }
+        }
         nmf_prototype_info_t info;
         nmf_entry_t found = 0;
-        if (!settings || !c || !c->slot || !describe_entry(c, proto, &info, &found))
+        if (!pass || !settings || !c || !c->slot || !describe_entry(c, proto, &info, &found))
             continue;
+        nmf_text_t scope = l->scope;
+        l->scope = path;
         for (int kind = NMF_SLOT_IN; kind < NMF_SLOT_KINDS; kind++) {
             const val *list = get(settings, slot_list((nmf_slot_kind_t)kind));
             each(j, list) {
                 nmf_slot_info_t slot = {0};
                 if (c->slot(c->user, found, (nmf_slot_kind_t)kind, j, &slot))
                     break;
+                size_t k = nmf_doc_index(l->source, at(list, j)->as.text);
+                root *r = k == SIZE_MAX ? NULL : a->roots[k];
+                /* A pin the source leaves out whose line gives a constant is
+                 * fed by a local of its own, which it leaves out too. */
+                if (packed && kind == NMF_SLOT_IN && r && !r->as.object.fields->as.record.count && slot.name &&
+                    constant_line(l, x, slot.name)) {
+                    nmf_buffer_t b = {0};
+                    nmf_printf(&b, "%.*s#value", (int)r->name.text.size, r->name.text.data);
+                    nmf_text_t name = b.failed ? (nmf_text_t){0} : nmf_arena_text(l->arena, b.data, b.size);
+                    free(b.data);
+                    val *direct = make(l->arena, NMF_VALUE_RECORD, 2), *f = make(l->arena, NMF_VALUE_RECORD, 1);
+                    if (!name.data || !direct || !f ||
+                        !add_root(l, a, name, "ParameterLocal", make(l->arena, NMF_VALUE_RECORD, 0), r->span))
+                        return false;
+                    put(direct, "source", ref(l->arena, name));
+                    put(f, "direct", direct);
+                    r->as.object.fields = f;
+                }
                 if (!fill_slot(l, at(list, j), &slot))
                     return false;
-                if (kind != NMF_SLOT_IN)
+                if (kind != NMF_SLOT_IN || !r)
                     continue;
-                size_t k = nmf_doc_index(l->source, at(list, j)->as.text);
-                const val *source = k == SIZE_MAX ? NULL
-                                                  : get(get(l->source->roots[k]->as.object.fields, "direct"), "source");
+                const val *source = get(get(r->as.object.fields, "direct"), "source");
                 if (is(source, REF) && !fill_slot(l, source, &slot))
                     return false;
             }
         }
+        l->scope = scope;
+    }
+    return true;
+}
+
+/* The local or output that feeds a packed node's pin from just before it:
+ * one no packed node lists and object_order does not place. */
+static size_t own_local(const nmf_ast_t *a, const root *pin, const bool *ordered, const bool *listed)
+{
+    const val *source = get(get(pin->as.object.fields, "direct"), "source");
+    size_t k = is(source, REF) ? nmf_doc_index(a, source->as.text) : SIZE_MAX;
+    return k != SIZE_MAX && (type(a->roots[k], "ParameterLocal") || type(a->roots[k], "ParameterOut")) &&
+                   !ordered[k] && !listed[k]
+               ? k
+               : SIZE_MAX;
+}
+static bool run_add(lowering *l, root **sequence, size_t *length_of, root *r)
+{
+    if (!r || *length_of == l->count)
+        return false;
+    sequence[(*length_of)++] = r;
+    return true;
+}
+/* A packed node's records, in the order they are saved. */
+static bool run(lowering *l, nmf_ast_t *a, const packed_record *node, root **sequence, size_t *length_of, bool *placed,
+                const bool *ordered, const bool *listed)
+{
+    const val *id = node->binding, *settings = get(id, "settings");
+    for (int k = 0; k < 2; k++) {
+        const val *ports = get(id, lane(k));
+        each(i, ports) {
+            if (get(at(ports, i), "index"))
+                continue;
+            packed_record key = {.symbol = get(at(ports, i), "symbol")->as.text};
+            const packed_record *e = nmf_set_find(&l->packed, nmf_hash_text(key.symbol), &key);
+            if (!run_add(l, sequence, length_of, e ? e->object : NULL))
+                return reject(l, at(ports, i)->span, "a packed node's pulse is missing");
+        }
+    }
+    for (int kind = NMF_SLOT_IN; kind <= NMF_SLOT_KINDS; kind++) {
+        const val *list = kind < NMF_SLOT_KINDS ? get(settings, slot_list((nmf_slot_kind_t)kind)) : NULL;
+        const val *one = kind == NMF_SLOT_KINDS ? get(settings, "target") : NULL;
+        for (size_t j = 0; j < (one ? 1 : length(list)); j++) {
+            const val *v = one ? one : at(list, j);
+            size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+            if (k != SIZE_MAX && ordered[k])
+                continue; /* Saved elsewhere, where object_order puts it. */
+            if (k == SIZE_MAX || placed[k])
+                return reject(l, v->span, "a packed node's parameter is missing or placed twice");
+            size_t own = kind == NMF_SLOT_IN || kind == NMF_SLOT_KINDS ? own_local(a, a->roots[k], ordered, listed)
+                                                                      : SIZE_MAX;
+            if (own != SIZE_MAX) {
+                if (placed[own])
+                    return reject(l, v->span, "a parameter feeds more than one packed pin");
+                placed[own] = true;
+                if (!run_add(l, sequence, length_of, a->roots[own]))
+                    return reject(l, v->span, "inconsistent object order");
+            }
+            placed[k] = true;
+            if (!run_add(l, sequence, length_of, a->roots[k]))
+                return reject(l, v->span, "inconsistent object order");
+        }
+    }
+    if (!run_add(l, sequence, length_of, node->object))
+        return reject(l, id->span, "inconsistent object order");
+    return true;
+}
+/* A packed node's records have the file IDs before its own, in turn: a
+ * record without one has one less than the next record's. */
+static bool number_run(lowering *l, const packed_record *node, root **records, size_t n)
+{
+    const val *last = get(node->binding, "id");
+    if (!is(last, UNSIGNED) || !last->as.unsigned_integer)
+        return reject(l, node->binding->span, "invalid packed node identity");
+    uint64_t next = last->as.unsigned_integer + 1;
+    for (size_t i = n; i-- > 0;) {
+        root *r = records[i];
+        const val *have = get(r->as.object.fields, "id");
+        if (have) {
+            if (!is(have, UNSIGNED) || !have->as.unsigned_integer)
+                return reject(l, have->span, "invalid file ID");
+            next = have->as.unsigned_integer;
+            continue;
+        }
+        if (next <= 1)
+            return reject(l, node->binding->span, "invalid packed node identity");
+        uint64_t want = --next;
+        val *n_id = make(l->arena, NMF_VALUE_UNSIGNED, 0), *f;
+        if (!n_id)
+            return false;
+        n_id->as.unsigned_integer = want;
+        f = make(l->arena, NMF_VALUE_RECORD, r->as.object.fields->as.record.count + 1);
+        if (!f)
+            return false;
+        put(f, "id", n_id);
+        for (size_t k = 0; k < r->as.object.fields->as.record.count; k++)
+            f->as.record.fields[f->as.record.count++] = r->as.object.fields->as.record.fields[k];
+        r->as.object.fields = f;
     }
     return true;
 }
@@ -3100,9 +3490,9 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
     {
         const val *id = at(ids, i), *name = get(id, "instance");
         /* A native node's name may come from its prototype. */
-        if (!is(name, REF) || !get(id, "id") || !get(id, "index") || !get(id, "symbol") || !get(id, "settings"))
+        if (!is(name, REF) || !get(id, "id") || !get(id, "symbol") || !get(id, "settings"))
             return reject(l, id->span, "missing instance or native identity");
-        size_t expected = 5 + !!get(id, "name") + !!get(id, "activity") + !!get(id, "layout");
+        size_t expected = 4 + !!get(id, "index") + !!get(id, "name") + !!get(id, "activity") + !!get(id, "layout");
         const char *lists[] = {"inputs", "outputs", "routes"};
         for (size_t j = 0; j < 3; j++) {
             const val *list = get(id, lists[j]);
@@ -3121,6 +3511,13 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
     for (size_t i = 1; i < l->size; i++)
         if (nmf_text_equal(l->bindings[i - 1].name, l->bindings[i].name))
             return reject(l, l->bindings[i].data->span, "duplicate instance binding");
+    l->packed = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
+    l->root_capacity = a->root_count;
+    for (int pass = 0; pass < 2; pass++)
+        for (size_t i = 0, n = a->root_count; i < n; i++)
+            if (a->roots[i]->kind == NMF_ROOT_SCRIPT && find(l, a->roots[i]->name.text) &&
+                !fill_slots(l, a, a->roots[i]->as.script.items, a->roots[i]->name.text, pass))
+                return false;
     for (size_t i = 0; i < a->root_count; i++) {
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)
@@ -3150,10 +3547,6 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
         add->as.script.native_host = (uint32_t)host->as.unsigned_integer;
         l->scripts[l->script_count++] = add;
     }
-    for (size_t i = 0; i < a->root_count; i++)
-        if (a->roots[i]->kind == NMF_ROOT_SCRIPT && find(l, a->roots[i]->name.text) &&
-            !fill_slots(l, a->roots[i]->as.script.items, a->roots[i]->name.text))
-            return false;
     /* An empty scripts section fixes its position among the host's other
      * native sections. Its contents come exclusively from script ... on. */
     size_t hosted = 0, scripts = 0;
@@ -3221,27 +3614,58 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
     for (size_t j = 0; j < l->size; j++)
         if (!l->bindings[j].used)
             return reject(l, l->bindings[j].data->span, "unused instance binding");
-    if (l->retired_count)
-        for (size_t j = 0; j < l->count; j++) {
-            root *r = l->objects[j];
-            if (r && type(r, "Behavior") && !prune_layout(l, r))
-                return false;
-        }
     /* Objects fill the remaining places in object_order, then any it does
-     * not name in the order they are declared. */
+     * not name in the order they are declared. A packed node there stands
+     * for its records, together: its pulses, each pin after the local of
+     * its own that feeds it, its outputs, locals and target, then itself. */
     const val *order = get(doc->as.object.fields, "object_order");
-    bool *placed = nmf_static_alloc(l->st, (a->root_count + 1) * sizeof(bool));
-    if (!placed)
+    size_t total = a->root_count + 1;
+    bool *placed = nmf_static_alloc(l->st, 3 * total * sizeof(bool));
+    root **sequence = nmf_static_alloc(l->st, (l->count + 1) * sizeof(root *));
+    if (!placed || !sequence)
         return false;
-    memset(placed, 0, (a->root_count + 1) * sizeof(bool));
+    memset(placed, 0, 3 * total * sizeof(bool));
+    bool *ordered = placed + total, *listed = ordered + total;
     if (order && !is(order, ARRAY))
         return reject(l, order->span, "expected a list of objects");
-    size_t pos = 0, named = length(order);
+    each(i, order) {
+        const val *v = at(order, i);
+        size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+        if (k != SIZE_MAX)
+            ordered[k] = true;
+    }
+    for (size_t i = 0; i < l->size; i++) {
+        const val *settings = get(l->bindings[i].data, "settings");
+        for (int kind = NMF_SLOT_IN; packed_binding(l->bindings + i) && kind <= NMF_SLOT_KINDS; kind++) {
+            const val *list = kind < NMF_SLOT_KINDS ? get(settings, slot_list((nmf_slot_kind_t)kind)) : NULL;
+            const val *one = kind == NMF_SLOT_KINDS ? get(settings, "target") : NULL;
+            for (size_t j = 0; j < (one ? 1 : length(list)); j++) {
+                const val *v = one ? one : at(list, j);
+                size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+                if (k != SIZE_MAX)
+                    listed[k] = true;
+            }
+        }
+    }
+    size_t pos = 0, named = length(order), length_of = 0;
     for (size_t i = 0; i < named + a->root_count; i++) {
         root *r;
         if (i < named) {
             const val *v = at(order, i);
             size_t k = is(v, REF) ? nmf_doc_index(a, v->as.text) : SIZE_MAX;
+            const packed_record *node = NULL;
+            if (k == SIZE_MAX && is(v, REF)) {
+                packed_record key = {.symbol = v->as.text};
+                node = nmf_set_find(&l->packed, nmf_hash_text(key.symbol), &key);
+            }
+            if (node && node->binding) {
+                size_t start = length_of;
+                if (!run(l, a, node, sequence, &length_of, placed, ordered, listed))
+                    return false;
+                if (!number_run(l, node, sequence + start, length_of - start))
+                    return false;
+                continue;
+            }
             if (k == SIZE_MAX || a->roots[k]->kind != NMF_ROOT_OBJECT || placed[k])
                 return reject(l, v->span, "object_order names a missing or repeated object");
             placed[k] = true;
@@ -3250,16 +3674,29 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
             r = a->roots[i - named];
             if (r->kind != NMF_ROOT_OBJECT || placed[i - named])
                 continue;
+            if (listed[i - named])
+                return reject(l, r->span, "a packed node's parameter outside its node");
         }
+        if (length_of == l->count)
+            return reject(l, doc->span, "inconsistent object order");
+        sequence[length_of++] = r;
+    }
+    for (size_t i = 0; i < length_of; i++) {
         while (pos < l->count && l->objects[pos])
             pos++;
         if (pos == l->count)
             return reject(l, doc->span, "inconsistent object order");
-        l->objects[pos++] = r;
+        l->objects[pos++] = sequence[i];
     }
     for (size_t j = 0; j < l->count; j++)
         if (!l->objects[j])
             return reject(l, doc->span, "missing object");
+    if (l->retired_count)
+        for (size_t j = 0; j < l->count; j++) {
+            root *r = l->objects[j];
+            if (r && type(r, "Behavior") && !prune_layout(l, r))
+                return false;
+        }
     doc->as.object.fields =
         copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", "object_order", NULL}, 0);
     if (!doc->as.object.fields)

@@ -15,6 +15,12 @@ bool nmf_readable_generic_port(nmf_text_t);
 /* Before that, the saved name of a slot the lift left its name out of,
  * because the node's prototype gives it. */
 #define NMF_READABLE_DISPLAY_HINT "// nmf display: "
+/* Before both, a packed node's slot a readable source leaves out: its
+ * binding names it, and its node and prototype say all it holds. */
+#define NMF_READABLE_IMPLIED_HINT "// nmf implied"
+/* Before an implied pin's constant: the pin it feeds, whose name, with
+ * "#value" after it, names the constant too, so restoring finds it. */
+#define NMF_READABLE_VALUE_HINT "// nmf value of: "
 
 /* Names an earlier source gave saved objects, by file ID: each object
  * declaration with an id, and each behavior its document binds by path.
@@ -27,6 +33,10 @@ typedef struct {
 bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *, nmf_readable_kept_t *);
 /* The plain name kept for a file ID, its last path part, or empty. */
 nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *, const nmf_ast_value_t *id);
+/* The name kept for a packed node's pulse, by its node's file ID, its lane
+ * (1 for outputs) and its place there. */
+nmf_text_t nmf_readable_kept_pulse(const nmf_readable_kept_t *, const nmf_ast_value_t *node, int output,
+                                   size_t place);
 bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *, const nmf_readable_kept_t *);
 
 #endif
