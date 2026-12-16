@@ -172,6 +172,9 @@ typedef struct nmf_catalog {
     /* The scan code of a key by the name the original gives it; 0 for a
      * name that is no key. NULL when the host has no key names. */
     uint32_t (*key)(void *user, const char *name);
+    /* The guid of the parameter operation `operation` gives this name; false
+     * for none. NULL when the host cannot look an operation up by name. */
+    bool (*operation_named)(void *user, const char *name, nmf_guid_t *out);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

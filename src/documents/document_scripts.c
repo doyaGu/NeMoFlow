@@ -206,6 +206,10 @@ typedef struct symbol {
     bool defaulted;
     nmf_guid_t slot_type;
     const char *slot_default;
+    /* An Op that names its operation, and the two locals keeping that
+     * operation's guid, which then leave their values out. */
+    const char *op_name;
+    bool op_key;
     /* A native node whose records are saved together, with consecutive
      * file IDs, packs them: its binding saves no positions and object_order
      * names it once, at the first. A member a source need not declare is
@@ -502,6 +506,13 @@ static bool local_integer(const val *fields, int32_t *out)
 {
     const val *param = get(fields, "parameter");
     return guid_is(get(param, "type"), "5a5716fd-44e276d7") && integer_value(get(param, "value"), out);
+}
+/* The guid of the operation the host gives a name; false where it cannot
+ * look one up. */
+static bool operation_named(const nmf_catalog_t *c, const char *name, nmf_guid_t *out)
+{
+    return c && c->size >= offsetof(nmf_catalog_t, operation_named) + sizeof(c->operation_named) &&
+           c->operation_named && c->operation_named(c->user, name, out);
 }
 static bool block_operation(const nmf_catalog_t *catalog, const val *proto, const val *body,
                             fields_of resolve, void *ctx, signature *sig)
@@ -1639,6 +1650,11 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             nmf_literal_write_name(p->out, word(selector));
         } else
             nmf_printf(p->out, "prototype<guid\"%s\">", proto->as.text.data);
+        if (s->op_name) {
+            nmf_printf(p->out, "(operation: ");
+            nmf_literal_write_string(p->out, word(s->op_name));
+            nmf_printf(p->out, ")");
+        }
         nmf_printf(p->out, " {\n");
     } else
         nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
@@ -1979,6 +1995,37 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                 return false;
         }
     }
+    /* An Op keeps its operation's guid in two int locals. A node that names
+     * the operation, by the name the host finds that guid by, leaves them
+     * out. */
+    for (size_t i = 0; readable && i < p.count; i++) {
+        symbol *s = p.symbols + i;
+        const val *b = type(s->object, "Behavior") ? behavior(s) : NULL, *locals = get(b, "locals");
+        const val *proto = get(b, "prototype");
+        symbol *keys[2] = {length(locals) >= 3 ? lookup(&p, at(locals, 1)) : NULL,
+                           length(locals) >= 3 ? lookup(&p, at(locals, 2)) : NULL};
+        nmf_prototype_info_t info;
+        nmf_entry_t entry = 0;
+        int32_t word_of[2];
+        if (!guid_is(proto, "2d5d6d01-6a353eb0") || !keys[0] || !keys[1] || keys[0] == keys[1] ||
+            !catalog->slot || !catalog->operation || !describe_entry(catalog, proto, &info, &entry))
+            continue;
+        bool keyed = true;
+        for (size_t k = 0; k < 2 && keyed; k++) {
+            nmf_slot_info_t slot = {0};
+            keyed = type(keys[k]->object, "ParameterLocal") &&
+                    local_integer(keys[k]->object->as.object.fields, &word_of[k]) &&
+                    !catalog->slot(catalog->user, entry, NMF_SLOT_LOCAL, k + 1, &slot) &&
+                    matches_slot(keys[k]->object, &slot);
+        }
+        nmf_guid_t guid = {(uint32_t)word_of[0], (uint32_t)word_of[1]}, found;
+        size_t functions;
+        const char *name = keyed ? catalog->operation(catalog->user, guid, &functions) : NULL;
+        if (!name || !*name || !operation_named(catalog, name, &found) || !nmf_guid_equal(found, guid))
+            continue;
+        s->op_name = name;
+        keys[0]->op_key = keys[1]->op_key = true;
+    }
     for (size_t i = 0; readable && i < p.count; ++i) {
         symbol *s = p.symbols + i;
         if (!type(s->object, "Behavior"))
@@ -2087,10 +2134,14 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
              * the value out; one that holds no value then says so. */
             bool empty = false;
             uint8_t want[64], have[64];
-            size_t size = v && s->defaulted ? default_bytes(p.catalog, s->slot_type, s->slot_default, want) : 0;
+            size_t size = v && s->defaulted && !s->op_key
+                              ? default_bytes(p.catalog, s->slot_type, s->slot_default, want)
+                              : 0;
             const val *x = get(v, "value");
-            if (size && v->as.record.count == 1 && x && record_bytes(s->slot_type, x, have) == size &&
-                !memcmp(want, have, size))
+            if (s->op_key && v && v->as.record.count == 1 && x)
+                v = make(p.arena, NMF_VALUE_RECORD, 0);
+            else if (size && v->as.record.count == 1 && x && record_bytes(s->slot_type, x, have) == size &&
+                     !memcmp(want, have, size))
                 v = make(p.arena, NMF_VALUE_RECORD, 0);
             else
                 empty = size && !v->as.record.count;
@@ -3210,6 +3261,7 @@ static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, c
     l->scope = outer;
     return restored;
 }
+static bool named_operation(lowering *l, const item *x, nmf_guid_t *out);
 static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
                              const val *proto, bool script, nmf_span_t span)
 {
@@ -3297,7 +3349,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         case NMF_ITEM_NODE: {
             bool node = x->kind == NMF_ITEM_NODE;
             const val *selector = node ? node_prototype(l, x) : NULL;
-            if (node && (!selector || x->as.node.with_values || x->as.node.has_arguments ||
+            if (node && (!selector || x->as.node.with_values ||
+                         (x->as.node.has_arguments && !named_operation(l, x, NULL)) ||
                          x->as.node.priority.present))
                 goto unsupported;
             const val *child =
@@ -3367,6 +3420,24 @@ mismatch:
     return NULL;
 }
 
+/* The operation an Op node names, `virtools.Op(operation: "Name")`, by the
+ * guid the host finds for that name; false for any other arguments. */
+static bool named_operation(lowering *l, const item *x, nmf_guid_t *out)
+{
+    const nmf_ast_arguments_t *args = &x->as.node.arguments;
+    const nmf_ast_expr_t *key = args->count == 1 ? args->items[0].key : NULL, *e = key ? args->items[0].value : NULL;
+    if (!e || key->kind != NMF_EXPR_PATH || key->as.path.base || key->as.path.count ||
+        !nmf_text_is(key->as.path.name.text, "operation") || e->kind != NMF_EXPR_VALUE || !is(e->as.value, STRING) ||
+        !guid_is(node_prototype(l, x), "2d5d6d01-6a353eb0"))
+        return false;
+    nmf_text_t name = nmf_arena_text(l->arena, e->as.value->as.text.data, e->as.value->as.text.size);
+    nmf_guid_t found;
+    if (!name.data || memchr(name.data, 0, name.size) || !operation_named(l->st->native_catalog, name.data, &found))
+        return false;
+    if (out)
+        *out = found;
+    return true;
+}
 /* Give a parameter object the name and type of a slot, where a readable
  * source left them out. */
 static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slot, nmf_slot_kind_t kind)
@@ -3527,6 +3598,20 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                     put(direct, "source", ref(l->arena, name));
                     put(f, "direct", direct);
                     r->as.object.fields = f;
+                }
+                /* An Op that names its operation gives the two locals
+                 * keeping its guid their values. */
+                nmf_guid_t operation;
+                if (kind == NMF_SLOT_LOCAL && (j == 1 || j == 2) && r && x->as.node.has_arguments &&
+                    !get(r->as.object.fields, "parameter") && named_operation(l, x, &operation)) {
+                    uint32_t w = j == 1 ? operation.d1 : operation.d2;
+                    val *given = make(l->arena, NMF_VALUE_RECORD, 1);
+                    val *value = record_value(l->arena, NMF_GUID_INT, (const uint8_t *)&w, 4);
+                    if (!given || !value)
+                        return false;
+                    put(given, "value", value);
+                    if (!(r->as.object.fields = replaced(l->arena, r->as.object.fields, "parameter", given, NULL)))
+                        return false;
                 }
                 if (!fill_slot(l, at(list, j), &slot, (nmf_slot_kind_t)kind))
                     return false;

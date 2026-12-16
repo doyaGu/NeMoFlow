@@ -268,6 +268,15 @@ static bool operation_function(void *user, nmf_guid_t guid, size_t index,
     return true;
 }
 
+static bool operation_named(void *user, const char *name, nmf_guid_t *out)
+{
+    const nmo_type_descriptor_t *t = nmo_type_registry_find_by_name(nmo_context_get_type_registry(user), name);
+    if (!t || !(t->category & NMO_TYPE_CATEGORY_OPERATION))
+        return false;
+    *out = (nmf_guid_t){t->guid.d1, t->guid.d2};
+    return true;
+}
+
 static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 {
     return nmo_type_guids_compatible(nmo_context_get_type_registry(user), NMO_GUID(a.d1, a.d2),
@@ -296,7 +305,8 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .member = member,
                            .operation = operation,
                            .operation_function = operation_function,
-                           .key = key};
+                           .key = key,
+                           .operation_named = operation_named};
 }
 
 /* ---- Objects ----------------------------------------------------------- */

@@ -1863,6 +1863,13 @@ native_tree(visibility)
 require_text("${v8}.visibility.readable.nmf" "node showHost: virtools.Show")
 require_text("${v8}.visibility.readable.nmf" "on afterGetSkyLayer(getSkyLayer.out[output]) { emit hideSkyLayer.in[input]; }")
 require_text("${v8}.visibility.src.nmf" "node Hide_13:")
+# An Op names its operation; the two locals keeping its guid leave their
+# values out, and compiling finds the guid by that name.
+require_text("${v8}.visibility.readable.nmf" "virtools.Op(operation: \"Get Object By Name\") {")
+file(READ "${v8}.visibility.readable.nmf" op_text)
+if(op_text MATCHES "value: (1502741494|598761622)")
+    message(FATAL_ERROR "An Op naming its operation should leave its guid out:\n${op_text}")
+endif()
 string(REPLACE "document {" [=[
 object writer: ParameterOut {id:23;name:"Key";parameter:{type:guid"6bd010e2-115617ea",value:"Other"};destinations:[&key];}
 document {]=] dynamic_lookup "${visibility}")
@@ -1892,7 +1899,7 @@ string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
 require_text("${view}" "node copy: virtools.Identity { pin Value: int = sumOutput; }")
-require_text("${view}" "node add: virtools.Op { pin Left: int = left; pin Right: int = right; }")
+require_text("${view}" "node add: virtools.Op(operation: \"Addition\") {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on afterAdd(add.out[output]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
