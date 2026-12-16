@@ -364,6 +364,48 @@ file(WRITE "${split}" "${header}include \"/parts/body.nmf\";\n")
 run_cli(2 "E_FLOW_INCLUDE: include \"/parts/body.nmf\" must name a file relative" check "${split}" "${base}")
 file(WRITE "${split}" "${header}include \"parts/missing.nmf\";\n")
 run_cli(2 "E_FLOW_INCLUDE: cannot read .*missing.nmf" check "${split}" "${base}")
+# A use line stands for the body of the template file it names, found
+# relative to its file or to a folder above it, with each $Name replaced by
+# its argument; graphs that are alike are kept once.
+file(MAKE_DIRECTORY "${split_dir}/lib")
+file(WRITE "${split_dir}/lib/Relay.nmf" [=[
+// A graph that passes its start straight on.
+template Relay(Name) {
+    graph $Name {
+        in Start;
+        out Done;
+        link Start -> Done;
+    }
+}
+]=])
+set(relay_body "${body}")
+foreach(graph IN ITEMS First Last)
+    string(REPLACE "        graph ${graph} {\n            in Start;\n            out Done;\n            link Start -> Done;\n        }\n"
+        "        use \"lib/Relay.nmf\"(Name: ${graph});\n" relay_body "${relay_body}")
+endforeach()
+string(REGEX MATCHALL "use \"lib/Relay.nmf\"" uses "${relay_body}")
+list(LENGTH uses use_count)
+if(NOT use_count EQUAL 2)
+    message(FATAL_ERROR "Expected two graphs to become use lines:\n${relay_body}")
+endif()
+file(WRITE "${split_dir}/parts/body.nmf" "${relay_body}")
+file(WRITE "${split}" "${header}include \"parts/body.nmf\";\n")
+run_cli(0 "" check "${split}" "${base}")
+string(REPLACE "(Name: Last)" "()" missing_argument "${relay_body}")
+file(WRITE "${split_dir}/parts/body.nmf" "${missing_argument}")
+run_cli(2 "E_FLOW_USE: .*a template parameter has no argument" check "${split}" "${base}")
+string(REPLACE "(Name: Last)" "(Name: Last, Extra: 1)" extra_argument "${relay_body}")
+file(WRITE "${split_dir}/parts/body.nmf" "${extra_argument}")
+run_cli(2 "E_FLOW_USE: .*an argument names no parameter" check "${split}" "${base}")
+string(REPLACE "lib/Relay.nmf\"(Name: Last)" "lib/Missing.nmf\"(Name: Last)" missing_template "${relay_body}")
+file(WRITE "${split_dir}/parts/body.nmf" "${missing_template}")
+run_cli(2 "E_FLOW_USE: .*no such file here or in a folder above" check "${split}" "${base}")
+file(WRITE "${split_dir}/parts/body.nmf" "${relay_body}")
+file(WRITE "${split_dir}/lib/Relay.nmf" "template Relay(Name) {\n    graph $Name {\n        in $Start;\n    }\n}\n")
+run_cli(2 "E_FLOW_USE: .*names a parameter it does not declare" check "${split}" "${base}")
+file(WRITE "${split_dir}/lib/Relay.nmf" "template Relay(Name) {\n    use \"lib/Relay.nmf\"(Name: $Name);\n}\n")
+run_cli(2 "E_FLOW_USE: .*may not include or use another file" check "${split}" "${base}")
+file(REMOVE_RECURSE "${split_dir}/lib")
 file(WRITE "${split}" "${readable}")
 file(SHA256 "${rebuilt}" after)
 if(NOT before STREQUAL after)

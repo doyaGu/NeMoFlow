@@ -114,27 +114,413 @@ static bool include_line(const char *line, const char *end, const char **path, s
     return true;
 }
 
-static nmf_status_t expand_includes(const nmf_fs_t *fs, const char *source_path, const char *text,
-                                    size_t size, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
+/* The folder part of a path, with its last separator. */
+static size_t folder_of(const char *path)
 {
-    const char *slash = strrchr(source_path, '/');
+    const char *slash = strrchr(path, '/');
 #ifdef _WIN32
-    const char *back = strrchr(source_path, '\\');
+    const char *back = strrchr(path, '\\');
     if (back && (!slash || back > slash))
         slash = back;
 #endif
-    const size_t folder = slash ? (size_t)(slash - source_path) + 1 : 0;
+    return slash ? (size_t)(slash - path) + 1 : 0;
+}
+
+static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
+static bool word_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+static bool word_char(char c) { return word_start(c) || (c >= '0' && c <= '9'); }
+
+/* A `use "path"(Name: value, ...);` line: the template at `path` with the
+ * values given for its parameters. */
+typedef struct use_line {
+    size_t indent;
+    const char *path;
+    size_t path_size;
+    const char *arguments, *arguments_end; /* Inside the parentheses; NULL for none. */
+} use_line_t;
+
+static const char use_word[] = "use \"";
+
+static bool parse_use(const char *line, const char *end, use_line_t *use)
+{
+    const char *p = line;
+    while (p < end && (*p == ' ' || *p == '\t'))
+        ++p;
+    const size_t word = sizeof(use_word) - 1;
+    if ((size_t)(end - p) < word || memcmp(p, use_word, word))
+        return false;
+    use->indent = (size_t)(p - line);
+    p += word;
+    use->path = p;
+    while (p < end && *p != '"' && *p != '\\' && *p != '\n')
+        ++p;
+    if (p == end || *p != '"' || p == use->path)
+        return false;
+    use->path_size = (size_t)(p - use->path);
+    ++p;
+    use->arguments = use->arguments_end = NULL;
+    if (p < end && *p == '(') {
+        use->arguments = ++p;
+        int depth = 0;
+        bool quoted = false;
+        for (; p < end && *p != '\n'; ++p) {
+            if (quoted) {
+                if (*p == '\\' && p + 1 < end)
+                    ++p;
+                else if (*p == '"')
+                    quoted = false;
+            } else if (*p == '"')
+                quoted = true;
+            else if (*p == '(' || *p == '[' || *p == '{')
+                ++depth;
+            else if ((*p == ')' || *p == ']' || *p == '}') && depth)
+                --depth;
+            else if (*p == ')')
+                break;
+        }
+        if (p == end || *p != ')')
+            return false;
+        use->arguments_end = p++;
+    }
+    if (p == end || *p != ';')
+        return false;
+    for (++p; p < end && *p != '\n'; ++p)
+        if (!blank(*p))
+            return false;
+    return true;
+}
+
+static bool separator(char c)
+{
+#ifdef _WIN32
+    if (c == '\\')
+        return true;
+#endif
+    return c == '/';
+}
+
+/* A file a source names relative to its own folder, or to the nearest
+ * folder above it that has it; `*missing` when none has. */
+static nmf_status_t find_template(const nmf_fs_t *fs, const char *source_path, const char *name, size_t length,
+                                  nmf_buffer_t *found, bool *missing)
+{
+    *missing = false;
+    for (size_t folder = folder_of(source_path);;) {
+        found->size = 0;
+        nmf_append(found, source_path, folder);
+        nmf_append(found, name, length);
+        nmf_append(found, "", 1);
+        if (found->failed)
+            return NMF_OUT_OF_MEMORY;
+        if (fs->path_kind(fs->user, found->data) == NMF_PATH_REGULAR)
+            return NMF_OK;
+        if (!folder || (folder == 1 && separator(source_path[0]))) {
+            *missing = true;
+            return NMF_OK;
+        }
+        /* The folder above: drop the name before the last separator. */
+        size_t up = folder - 1;
+        while (up && !separator(source_path[up - 1]))
+            --up;
+        if (folder - 1 - up == 2 && source_path[up] == '.' && source_path[up + 1] == '.') {
+            *missing = true;
+            return NMF_OK;
+        }
+        folder = up;
+    }
+}
+
+typedef struct argument {
+    const char *name, *value;
+    size_t name_size, value_size;
+    bool used;
+} argument_t;
+
+static nmf_status_t use_error(nmf_diagnostic_t *diagnostic, const char *source_path, const use_line_t *use,
+                              const char *what)
+{
+    return nmf_core_error(diagnostic, NMF_INVALID_SOURCE, "E_FLOW_USE: use \"%.*s\" in %s: %s",
+                          (int)use->path_size, use->path, source_path, what);
+}
+
+/* The arguments of a use line, `Name: value` separated by commas. */
+static nmf_status_t parse_arguments(const use_line_t *use, argument_t **out, size_t *count, const char *source_path,
+                                    nmf_diagnostic_t *diagnostic)
+{
+    *out = NULL;
+    *count = 0;
+    size_t capacity = 0;
+    for (const char *p = use->arguments; p && p < use->arguments_end;) {
+        while (p < use->arguments_end && blank(*p))
+            ++p;
+        if (p == use->arguments_end)
+            break;
+        argument_t a = {.name = p};
+        while (p < use->arguments_end && word_char(*p))
+            ++p;
+        a.name_size = (size_t)(p - a.name);
+        while (p < use->arguments_end && blank(*p))
+            ++p;
+        if (!a.name_size || !word_start(*a.name) || p == use->arguments_end || *p != ':') {
+            free(*out);
+            return use_error(diagnostic, source_path, use, "expected Name: value arguments");
+        }
+        ++p;
+        while (p < use->arguments_end && blank(*p))
+            ++p;
+        a.value = p;
+        int depth = 0;
+        bool quoted = false;
+        for (; p < use->arguments_end; ++p) {
+            if (quoted) {
+                if (*p == '\\' && p + 1 < use->arguments_end)
+                    ++p;
+                else if (*p == '"')
+                    quoted = false;
+            } else if (*p == '"')
+                quoted = true;
+            else if (*p == '(' || *p == '[' || *p == '{')
+                ++depth;
+            else if ((*p == ')' || *p == ']' || *p == '}') && depth)
+                --depth;
+            else if (*p == ',' && !depth)
+                break;
+        }
+        const char *value_end = p;
+        while (value_end > a.value && blank(value_end[-1]))
+            --value_end;
+        a.value_size = (size_t)(value_end - a.value);
+        if (!a.value_size) {
+            free(*out);
+            return use_error(diagnostic, source_path, use, "an argument has no value");
+        }
+        for (size_t i = 0; i < *count; i++)
+            if ((*out)[i].name_size == a.name_size && !memcmp((*out)[i].name, a.name, a.name_size)) {
+                free(*out);
+                return use_error(diagnostic, source_path, use, "an argument is given twice");
+            }
+        if (*count == capacity) {
+            capacity = capacity ? 2 * capacity : 8;
+            argument_t *grown = realloc(*out, capacity * sizeof(*grown));
+            if (!grown) {
+                free(*out);
+                return NMF_OUT_OF_MEMORY;
+            }
+            *out = grown;
+        }
+        (*out)[(*count)++] = a;
+        if (p < use->arguments_end)
+            ++p;
+    }
+    return NMF_OK;
+}
+
+static const char template_word[] = "template ";
+
+/* The body of a template file, its lines between `template Name(A, B) {`
+ * and the last `}`, and its parameters checked against `arguments`. */
+static nmf_status_t template_body(const char *text, size_t size, argument_t *arguments, size_t count,
+                                  const char **body, const char **body_end, const char *source_path,
+                                  const use_line_t *use, nmf_diagnostic_t *diagnostic)
+{
+    const char *end = text + size, *line = text;
+    for (; line < end;) {
+        const char *next = memchr(line, '\n', (size_t)(end - line));
+        next = next ? next + 1 : end;
+        const char *p = line;
+        while (p < next && (blank(*p) || *p == '\n'))
+            ++p;
+        if (p == next || (next - p >= 2 && p[0] == '/' && p[1] == '/')) {
+            line = next;
+            continue;
+        }
+        break;
+    }
+    const size_t word = sizeof(template_word) - 1;
+    if ((size_t)(end - line) < word || memcmp(line, template_word, word))
+        return use_error(diagnostic, source_path, use, "the file does not start with template Name(...) {");
+    const char *p = line + word;
+    while (p < end && word_char(*p))
+        ++p;
+    while (p < end && blank(*p))
+        ++p;
+    size_t parameters = 0;
+    if (p < end && *p == '(') {
+        ++p;
+        for (;;) {
+            while (p < end && blank(*p))
+                ++p;
+            if (p < end && *p == ')')
+                break;
+            if (p < end && *p == '$')
+                ++p;
+            const char *name = p;
+            while (p < end && word_char(*p))
+                ++p;
+            if (p == name)
+                return use_error(diagnostic, source_path, use, "the template's parameters are not names");
+            bool given = false;
+            for (size_t i = 0; i < count; i++)
+                if (arguments[i].name_size == (size_t)(p - name) && !memcmp(arguments[i].name, name, (size_t)(p - name))) {
+                    arguments[i].used = given = true;
+                }
+            if (!given)
+                return use_error(diagnostic, source_path, use, "a template parameter has no argument");
+            ++parameters;
+            while (p < end && blank(*p))
+                ++p;
+            if (p < end && *p == ',')
+                ++p;
+        }
+        ++p;
+    }
+    while (p < end && blank(*p))
+        ++p;
+    if (p == end || *p != '{')
+        return use_error(diagnostic, source_path, use, "the file does not start with template Name(...) {");
+    for (++p; p < end && *p != '\n'; ++p)
+        if (!blank(*p))
+            return use_error(diagnostic, source_path, use, "the template line must end after {");
+    *body = p < end ? p + 1 : end;
+    const char *last = end;
+    while (last > *body && (last[-1] == '\n' || blank(last[-1])))
+        --last;
+    if (last == *body || last[-1] != '}')
+        return use_error(diagnostic, source_path, use, "the template does not end with }");
+    --last;
+    while (last > *body && blank(last[-1]))
+        --last;
+    *body_end = last;
+    if (parameters != count)
+        return use_error(diagnostic, source_path, use, "an argument names no parameter of the template");
+    return NMF_OK;
+}
+
+/* The template's body with each $Name outside strings and comments
+ * replaced by its argument, each line indented as the use line and without
+ * the template's own indentation of four spaces. */
+static nmf_status_t expand_use(const nmf_fs_t *fs, const char *source_path, const char *line,
+                               const use_line_t *use, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
+{
+    argument_t *arguments = NULL;
+    size_t count = 0;
+    nmf_status_t status = parse_arguments(use, &arguments, &count, source_path, diagnostic);
+    if (status != NMF_OK)
+        return status;
+    nmf_buffer_t path = {0}, text = {0};
+    bool missing = false;
+    status = find_template(fs, source_path, use->path, use->path_size, &path, &missing);
+    if (status == NMF_OK && missing)
+        status = use_error(diagnostic, source_path, use, "no such file here or in a folder above");
+    if (status == NMF_OK) {
+        status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &text);
+        if (status != NMF_OK)
+            status = nmf_core_error(diagnostic, status, "E_FLOW_USE: cannot read %s", path.data);
+    }
+    const char *body = NULL, *body_end = NULL;
+    if (status == NMF_OK)
+        status = template_body(text.data, text.size, arguments, count, &body, &body_end, source_path, use,
+                               diagnostic);
+    for (const char *l = body; status == NMF_OK && l && l < body_end;) {
+        const char *n = memchr(l, '\n', (size_t)(body_end - l));
+        const char *e = n ? n : body_end;
+        for (size_t k = 0; k < 4 && l < e && *l == ' '; k++)
+            ++l;
+        const char *trail = e;
+        while (trail > l && blank(trail[-1]))
+            --trail;
+        if (trail > l)
+            nmf_append(out, line, use->indent);
+        bool quoted = false;
+        for (const char *p = l; p < trail; ++p) {
+            if (quoted) {
+                if (*p == '\\' && p + 1 < trail)
+                    nmf_append(out, p++, 1);
+                else if (*p == '"')
+                    quoted = false;
+                nmf_append(out, p, 1);
+                continue;
+            }
+            if (*p == '"')
+                quoted = true;
+            if (*p == '/' && p + 1 < trail && p[1] == '/') {
+                nmf_append(out, p, (size_t)(trail - p));
+                break;
+            }
+            if (*p != '$' || p + 1 == trail || !word_start(p[1])) {
+                nmf_append(out, p, 1);
+                continue;
+            }
+            const char *name = ++p;
+            while (p < trail && word_char(*p))
+                ++p;
+            const argument_t *a = NULL;
+            for (size_t i = 0; i < count && !a; i++)
+                if (arguments[i].name_size == (size_t)(p - name) && !memcmp(arguments[i].name, name, (size_t)(p - name)))
+                    a = &arguments[i];
+            if (!a) {
+                status = use_error(diagnostic, source_path, use, "the template names a parameter it does not declare");
+                break;
+            }
+            nmf_append(out, a->value, a->value_size);
+            --p;
+        }
+        nmf_append(out, "\n", 1);
+        l = n ? n + 1 : body_end;
+    }
+    if (status == NMF_OK) {
+        const char *word = NULL, *inner_name;
+        size_t inner_length;
+        use_line_t inner;
+        for (const char *l = body; !word && l && l < body_end;) {
+            const char *n = memchr(l, '\n', (size_t)(body_end - l));
+            n = n ? n + 1 : body_end;
+            const char *code = l;
+            while (code < n && blank(*code))
+                ++code;
+            if (parse_use(l, body_end, &inner) || include_line(code, body_end, &inner_name, &inner_length))
+                word = l;
+            l = n;
+        }
+        if (word)
+            status = use_error(diagnostic, source_path, use, "a template may not include or use another file");
+    }
+    free(text.data);
+    free(path.data);
+    free(arguments);
+    return out->failed ? NMF_OUT_OF_MEMORY : status;
+}
+
+/* A source's text with each use line replaced by its template's body and,
+ * in the main source (`main`), each include line by the included file's
+ * text, itself with its use lines replaced. */
+static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, const char *text, size_t size,
+                                  bool main, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
+{
+    const size_t folder = folder_of(source_path);
     const char *end = text + size;
     for (const char *line = text; line < end;) {
         const char *next = memchr(line, '\n', (size_t)(end - line));
         next = next ? next + 1 : end;
         const char *name;
         size_t length;
+        use_line_t use;
+        if (parse_use(line, end, &use)) {
+            nmf_status_t status = expand_use(fs, source_path, line, &use, out, diagnostic);
+            if (status != NMF_OK)
+                return status;
+            line = next;
+            continue;
+        }
         if (!include_line(line, end, &name, &length)) {
             nmf_append(out, line, (size_t)(next - line));
             line = next;
             continue;
         }
+        if (!main)
+            return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
+                                  "E_FLOW_INCLUDE: %s includes a file itself; only the main source may",
+                                  source_path);
         if (name[0] == '/' || memchr(name, ':', length))
             return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
                                   "E_FLOW_INCLUDE: include \"%.*s\" must name a file relative to %s",
@@ -148,22 +534,10 @@ static nmf_status_t expand_includes(const nmf_fs_t *fs, const char *source_path,
         nmf_status_t status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &included);
         if (status != NMF_OK)
             status = nmf_core_error(diagnostic, status, "E_FLOW_INCLUDE: cannot read %s", path.data);
-        for (const char *l = included.data, *e = included.data + included.size; status == NMF_OK && l < e;) {
-            const char *n = memchr(l, '\n', (size_t)(e - l));
-            n = n ? n + 1 : e;
-            const char *inner;
-            size_t inner_length;
-            if (include_line(l, e, &inner, &inner_length))
-                status = nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
-                                        "E_FLOW_INCLUDE: %s includes a file itself; only the main source may",
-                                        path.data);
-            l = n;
-        }
-        if (status == NMF_OK) {
-            nmf_append(out, included.data, included.size);
-            if (included.size && included.data[included.size - 1] != '\n')
-                nmf_append(out, "\n", 1);
-        }
+        if (status == NMF_OK)
+            status = expand_source(fs, path.data, included.data, included.size, false, out, diagnostic);
+        if (status == NMF_OK && included.size && included.data[included.size - 1] != '\n')
+            nmf_append(out, "\n", 1);
         free(included.data);
         free(path.data);
         if (status != NMF_OK)
@@ -255,12 +629,13 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
     for (const char *line = source->data, *end = source->data + source->size; line && line < end && !includes;) {
         const char *name, *next = memchr(line, '\n', (size_t)(end - line));
         size_t length;
-        includes = include_line(line, end, &name, &length);
+        use_line_t use;
+        includes = include_line(line, end, &name, &length) || parse_use(line, end, &use);
         line = next ? next + 1 : end;
     }
     if (includes) {
         nmf_buffer_t expanded = {0};
-        status = expand_includes(fs, path, source->data, source->size, &expanded, diagnostic);
+        status = expand_source(fs, path, source->data, source->size, true, &expanded, diagnostic);
         if (status != NMF_OK) {
             free(expanded.data);
             return status;
