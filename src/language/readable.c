@@ -254,11 +254,6 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     return !lex.error;
 }
 
-static nmf_text_t display_name(const nmf_ast_root_t *r)
-{
-    const nmf_ast_value_t *name = nmf_ast_record_field(r->as.object.fields, "name");
-    return name && name->kind == NMF_VALUE_STRING ? name->as.text : (nmf_text_t){0};
-}
 
 /* Virtools supplies generic names for operation ports: "res", "Pin 0",
  * "pOut 1", "p2", "In", "Out3". A single named neighbour is a better hint
@@ -286,27 +281,46 @@ bool nmf_readable_generic_port(nmf_text_t text)
     return false;
 }
 
+/* What the lift notes, on the lines before a declaration, for this pass:
+ * `mark` then a name or a quoted text. */
+static bool hint(writer *w, const nmf_ast_root_t *r, const char *mark, nmf_text_t *out)
+{
+    size_t end = r->span.begin, n = strlen(mark);
+    for (int line = 0; line < 2; line++) {
+        while (end && (w->source[end - 1] == ' ' || w->source[end - 1] == '\n'))
+            end--;
+        size_t begin = end;
+        while (begin && w->source[begin - 1] != '\n')
+            begin--;
+        if (end - begin <= 3 || memcmp(w->source + begin, "// ", 3))
+            return false;
+        if (end - begin > n && !memcmp(w->source + begin, mark, n)) {
+            nmf_text_t text = {w->source + begin + n, end - begin - n};
+            if (text.size >= 2 && text.data[0] == '"' && text.data[text.size - 1] == '"' &&
+                !nmf_literal_decode_string(w->aliases.arena, text.data, text.size, &text))
+                return false;
+            *out = text;
+            return true;
+        }
+        end = begin;
+    }
+    return false;
+}
 /* The parameter a lifted node shows a slot linked to, which the lift
  * notes as `// nmf name from: NAME` on the line before the slot. */
 static bool link_hint(writer *w, const nmf_ast_root_t *r, nmf_text_t *out)
 {
-    static const char mark[] = NMF_READABLE_NAME_HINT;
-    size_t end = r->span.begin;
-    while (end && (w->source[end - 1] == ' ' || w->source[end - 1] == '\n'))
-        end--;
-    size_t begin = end;
-    while (begin && w->source[begin - 1] != '\n')
-        begin--;
-    size_t n = sizeof(mark) - 1;
-    if (end - begin <= n || memcmp(w->source + begin, mark, n))
-        return false;
-    nmf_text_t name = {w->source + begin + n, end - begin - n};
-    if (name.size >= 2 && name.data[0] == '"' && name.data[name.size - 1] == '"') {
-        name.data++;
-        name.size -= 2;
-    }
-    *out = name;
-    return true;
+    return hint(w, r, NMF_READABLE_NAME_HINT, out);
+}
+/* An object's saved name: its own, or the one its prototype's slot gives,
+ * which the lift notes. */
+static nmf_text_t display_name(writer *w, const nmf_ast_root_t *r)
+{
+    const nmf_ast_value_t *name = nmf_ast_record_field(r->as.object.fields, "name");
+    nmf_text_t text = {0};
+    if (name && name->kind == NMF_VALUE_STRING)
+        return name->as.text;
+    return hint(w, r, NMF_READABLE_DISPLAY_HINT, &text) ? text : (nmf_text_t){0};
 }
 
 /* A neighbour's own name, or the name its hint gives it: one hop more. */
@@ -315,7 +329,7 @@ static nmf_text_t neighbour_name(writer *w, nmf_text_t symbol, bool follow)
     const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(symbol), &symbol);
     if (!e)
         return (nmf_text_t){0};
-    nmf_text_t name = display_name(e->object), hinted;
+    nmf_text_t name = display_name(w, e->object), hinted;
     if (!nmf_readable_generic_port(name))
         return name;
     return follow && link_hint(w, e->object, &hinted) ? neighbour_name(w, hinted, false) : (nmf_text_t){0};
@@ -571,7 +585,7 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         bool scoped = entries[i].scope.size;
         if (r->kind != NMF_ROOT_OBJECT || entries[i].alias.data || nmf_path_depth(entries[i].scope) != level)
             continue;
-        nmf_text_t display = port_name(w, r, display_name(r));
+        nmf_text_t display = port_name(w, r, display_name(w, r));
         nmf_text_t type = r->as.object.type.name.text;
         const char *suffix = "";
         if (nmf_text_equal(display, type))

@@ -551,6 +551,26 @@ endif()
 require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal")
 require_text("${v8}.speeds.readable.nmf" "object \"pass.twin.speed\": ParameterLocal")
 
+# A native node's slots that match its prototype's leave their names and
+# types out, and so does the local holding a pin's constant; compiling
+# takes them from the prototype, and the readable names stay the same.
+set(slots "${twins}")
+string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pins: [&slotDuration, &slotA], inputs: [&trigger]}" slots "${slots}")
+string(REPLACE "object twinTrigger: BehaviorIO" [=[object slotDuration: ParameterIn { id: 35; name: "Duration"; direct: {type: guid"54b4422b-730f0f4f", source: none}; }
+object slotA: ParameterIn { id: 36; name: "A"; direct: {type: guid"47884c3f-432c2c20", source: &slotValue}; }
+object slotValue: ParameterLocal { id: 37; name: "A"; parameter: {type: guid"47884c3f-432c2c20", value: 0.5}; }
+object twinTrigger: BehaviorIO]=] slots "${slots}")
+file(WRITE "${v8}.slots.nmf" "${slots}")
+run(0 "" compile --new "${v8}.slots.nmf" -o "${v8}.slots.nmo")
+readable("${v8}.slots.nmo" "${v8}.slots.readable" --lift)
+file(READ "${v8}.slots.readable.nmf" slots_text)
+if(slots_text MATCHES "name: \"(Duration|A)\"|guid\"54b4422b")
+    message(FATAL_ERROR "Slots the prototype gives should leave their names and types out:\n${slots_text}")
+endif()
+require_text("${v8}.slots.readable.nmf" "object durationInput: ParameterIn { id: 35; }")
+require_text("${v8}.slots.readable.nmf" "pin A: float = 0.5;")
+require_text("${v8}.slots.readable.nmf" "object a: ParameterLocal { id: 37; }")
+
 # Decompiling again with --names-from keeps the names a source gave, by
 # file ID: a renamed node, its graph's local, a renamed graph and pulse.
 file(READ "${v8}.speeds.readable.nmf" named)

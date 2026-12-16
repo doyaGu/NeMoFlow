@@ -12,6 +12,9 @@ bool nmf_readable_generic_port(nmf_text_t);
  * node, the parameter at the link's other end, for the readable pass to
  * name a slot with a generic name after. Comments do not change the file. */
 #define NMF_READABLE_NAME_HINT "// nmf name from: "
+/* Before that, the saved name of a slot the lift left its name out of,
+ * because the node's prototype gives it. */
+#define NMF_READABLE_DISPLAY_HINT "// nmf display: "
 
 /* Names an earlier source gave saved objects, by file ID: each object
  * declaration with an id, and each behavior its document binds by path.

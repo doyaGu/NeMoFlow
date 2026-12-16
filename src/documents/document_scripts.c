@@ -91,14 +91,33 @@ static bool same_number(const val *v, uint64_t n)
     return is(v, UNSIGNED) && v->as.unsigned_integer == n;
 }
 /* The prototype a guid names, as the catalog describes it. */
-static bool describe_prototype(const nmf_catalog_t *c, const val *proto, nmf_prototype_info_t *info)
+static bool describe_entry(const nmf_catalog_t *c, const val *proto, nmf_prototype_info_t *info, nmf_entry_t *out)
 {
     nmf_guid_t guid;
     *info = (nmf_prototype_info_t){0};
     if (!c || !c->lookup || !c->describe || !nmf_ast_guid(proto, &guid))
         return false;
     nmf_entry_t entry = c->lookup(c->user, guid);
+    if (out)
+        *out = entry;
     return entry && !c->describe(c->user, entry, info);
+}
+static bool describe_prototype(const nmf_catalog_t *c, const val *proto, nmf_prototype_info_t *info)
+{
+    return describe_entry(c, proto, info, NULL);
+}
+/* A behavior's list of slots of one kind: pins, outputs, then locals. */
+static const char *slot_list(nmf_slot_kind_t kind)
+{
+    return kind == NMF_SLOT_IN ? "pins" : kind == NMF_SLOT_OUT ? "pouts" : "locals";
+}
+/* The record of a parameter object that holds its type: a pin's own value,
+ * or the pin it shares one with. */
+static const char *value_field(const nmf_ast_root_t *r)
+{
+    if (!nmf_text_is(r->as.object.type.name.text, "ParameterIn"))
+        return "parameter";
+    return nmf_ast_record_field(r->as.object.fields, "shared") ? "shared" : "direct";
 }
 /* Behaviors of any object class (CKCID_BEOBJECT) save none. */
 #define NMF_ANY_OBJECT_CLASS 19
@@ -175,6 +194,11 @@ typedef struct {
     bool linked;    /* A pin whose source is shown in its node. */
     bool routed;    /* An output whose destinations are shown in its node. */
     const val *link_hint; /* The one parameter a linked or routed slot named. */
+    /* A slot of a native node, or the local holding a pin's constant, with
+     * the name and type of its prototype's slot: both are left out, and its
+     * name goes to the readable pass as a hint. */
+    bool derived;
+    nmf_text_t display; /* A derived slot's saved name, for that hint. */
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
@@ -1175,7 +1199,7 @@ static val *replaced(nmf_arena_t *a, const val *record, const char *key, const v
     for (size_t i = 0; i < n; ++i) {
         const nmf_ast_field_t *f = record->as.record.fields + i;
         if (nmf_text_is(f->key, key)) {
-            if (value)
+            if (value && !done)
                 put(v, key, value);
             done = true;
             continue;
@@ -1309,6 +1333,35 @@ static bool route_outputs(projection *p, const val *b, int depth)
         out->routed = true;
     }
     return !p->out->failed;
+}
+static bool matches_slot(const root *r, const nmf_slot_info_t *slot)
+{
+    const val *name = get(r->as.object.fields, "name");
+    nmf_guid_t t;
+    return slot->name && is(name, STRING) && nmf_text_is(name->as.text, slot->name) &&
+           nmf_ast_guid(get(get(r->as.object.fields, value_field(r)), "type"), &t) && nmf_guid_equal(t, slot->type);
+}
+/* A native node's slots that are its prototype's, and the locals holding
+ * the constants its pins show: their names and types follow from it. */
+static void mark_derived(projection *p, const val *b, nmf_entry_t entry)
+{
+    static const char *const types[] = {"ParameterIn", "ParameterOut", "ParameterLocal"};
+    const nmf_catalog_t *c = p->catalog;
+    for (int kind = NMF_SLOT_IN; c->slot && kind < NMF_SLOT_KINDS; kind++) {
+        const val *list = get(b, slot_list((nmf_slot_kind_t)kind));
+        each(i, list) {
+            symbol *s = lookup(p, at(list, i));
+            nmf_slot_info_t slot = {0};
+            if (!s || !type(s->object, types[kind - NMF_SLOT_IN]) ||
+                c->slot(c->user, entry, (nmf_slot_kind_t)kind, i, &slot) || !matches_slot(s->object, &slot))
+                continue;
+            s->derived = true;
+            const val *source = kind == NMF_SLOT_IN ? get(get(s->object->as.object.fields, "direct"), "source") : NULL;
+            symbol *local = is(source, REF) ? lookup(p, source) : NULL;
+            if (local && local->folded && type(local->object, "ParameterLocal") && matches_slot(local->object, &slot))
+                local->derived = true;
+        }
+    }
 }
 static bool fold_constants(projection *p, const val *b, int depth)
 {
@@ -1487,6 +1540,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     }
     if (p->readable && proto && !fold_constants(p, b, depth + 4))
         return false;
+    nmf_entry_t entry = 0;
+    if (p->readable && proto && describe_entry(p->catalog, proto, &info, &entry))
+        mark_derived(p, b, entry);
     if (!project_wires(p, b, depth + 4))
         return false;
     if (first_native)
@@ -1715,6 +1771,24 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             s->object->as.object.fields = fields;
             s->edited = true;
         }
+        if (s->derived) {
+            /* Restoring takes the name and type from the prototype's slot. */
+            val *f = (val *)s->object->as.object.fields;
+            const char *key = value_field(s->object);
+            s->display = get(f, "name")->as.text;
+            val *v = replaced(p.arena, get(f, key), "type", NULL, NULL);
+            /* A shared pin keeps the record that says it shares. */
+            if (v && !v->as.record.count && !strcmp(key, "shared")) {
+                s->derived = false;
+                continue;
+            }
+            val *fields = v ? replaced(p.arena, f, key, v->as.record.count ? v : NULL, NULL) : NULL;
+            fields = fields ? replaced(p.arena, fields, "name", NULL, NULL) : NULL;
+            if (!fields)
+                return false;
+            s->object->as.object.fields = fields;
+            s->edited = true;
+        }
     }
     /* The objects' saved order, so a source may group their declarations. */
     val *order = make(p.arena, NMF_VALUE_ARRAY, ast->root_count);
@@ -1731,6 +1805,11 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         const symbol *current = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
         /* The readable pass names a slot with a generic name after the
          * parameter its node now shows it linked to. */
+        if (readable && current && current->derived) {
+            nmf_printf(out, NMF_READABLE_DISPLAY_HINT);
+            nmf_literal_write_string(out, current->display);
+            nmf_printf(out, "\n");
+        }
         if (readable && current && current->link_hint) {
             nmf_printf(out, NMF_READABLE_NAME_HINT);
             nmf_literal_write_name(out, current->link_hint->as.text);
@@ -2930,6 +3009,80 @@ mismatch:
     return NULL;
 }
 
+/* Give a parameter object the name and type of a slot, where a readable
+ * source left them out. */
+static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slot)
+{
+    size_t k = is(symbol, REF) ? nmf_doc_index(l->source, symbol->as.text) : SIZE_MAX;
+    root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+    if (!r || r->kind != NMF_ROOT_OBJECT || !slot->name)
+        return true;
+    val *f = (val *)r->as.object.fields;
+    const char *key = value_field(r);
+    if (!get(f, "name") && !(f = replaced(l->arena, f, "name", string_value(l->arena, slot->name), "id")))
+        return false;
+    const val *v = get(f, key);
+    if (!get(v, "type")) {
+        val *typed = make(l->arena, NMF_VALUE_RECORD, 1 + (v ? v->as.record.count : 0));
+        char guid[18];
+        snprintf(guid, sizeof(guid), "%08x-%08x", slot->type.d1, slot->type.d2);
+        val *t = make(l->arena, NMF_VALUE_GUID, 0);
+        if (!typed || !t || !(t->as.text = nmf_arena_text(l->arena, guid, 17)).data)
+            return false;
+        put(typed, "type", t);
+        for (size_t i = 0; v && i < v->as.record.count; i++)
+            typed->as.record.fields[typed->as.record.count++] = v->as.record.fields[i];
+        if (!(f = replaced(l->arena, f, key, typed, v ? NULL : "name")))
+            return false;
+    }
+    r->as.object.fields = f;
+    return true;
+}
+/* Before anything reads them, give the slots of every native node, and the
+ * locals holding its pins' constants, what its prototype says. */
+static bool fill_slots(lowering *l, nmf_ast_items_t items, nmf_text_t path)
+{
+    const nmf_catalog_t *c = l->st->native_catalog;
+    for (size_t i = 0; i < items.count; i++) {
+        const item *x = items.data[i];
+        bool graph = x->kind == NMF_ITEM_GRAPH;
+        if (!graph && x->kind != NMF_ITEM_NODE)
+            continue;
+        nmf_text_t inner = nmf_path_join(l->arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
+        if (!inner.data)
+            return false;
+        if (graph) {
+            if (!fill_slots(l, x->as.graph.items, inner))
+                return false;
+            continue;
+        }
+        binding *entry = find(l, inner);
+        const val *proto = node_prototype(l, x), *settings = entry ? get(entry->data, "settings") : NULL;
+        nmf_prototype_info_t info;
+        nmf_entry_t found = 0;
+        if (!settings || !c || !c->slot || !describe_entry(c, proto, &info, &found))
+            continue;
+        for (int kind = NMF_SLOT_IN; kind < NMF_SLOT_KINDS; kind++) {
+            const val *list = get(settings, slot_list((nmf_slot_kind_t)kind));
+            each(j, list) {
+                nmf_slot_info_t slot = {0};
+                if (c->slot(c->user, found, (nmf_slot_kind_t)kind, j, &slot))
+                    break;
+                if (!fill_slot(l, at(list, j), &slot))
+                    return false;
+                if (kind != NMF_SLOT_IN)
+                    continue;
+                size_t k = nmf_doc_index(l->source, at(list, j)->as.text);
+                const val *source = k == SIZE_MAX ? NULL
+                                                  : get(get(l->source->roots[k]->as.object.fields, "direct"), "source");
+                if (is(source, REF) && !fill_slot(l, source, &slot))
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
 {
     const val *ids = get(doc->as.object.fields, "script_bindings");
@@ -2997,6 +3150,10 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
         add->as.script.native_host = (uint32_t)host->as.unsigned_integer;
         l->scripts[l->script_count++] = add;
     }
+    for (size_t i = 0; i < a->root_count; i++)
+        if (a->roots[i]->kind == NMF_ROOT_SCRIPT && find(l, a->roots[i]->name.text) &&
+            !fill_slots(l, a->roots[i]->as.script.items, a->roots[i]->name.text))
+            return false;
     /* An empty scripts section fixes its position among the host's other
      * native sections. Its contents come exclusively from script ... on. */
     size_t hosted = 0, scripts = 0;
