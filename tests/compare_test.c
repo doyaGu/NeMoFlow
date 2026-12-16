@@ -222,7 +222,7 @@ int main(void)
                                    "    @[file_id: 8] graph inner {\n        @[file_id: 9] node pass: L.Identity;\n"
                                    "        link pass.out[0] -> pass.in[0];\n    }\n");
     text = rename_as(nested, shadowing, &problems);
-    CHECK(!text && strstr(problems, "would make a reference name something else"));
+    CHECK(!text && strstr(problems, "would make a reference to "));
     free(problems);
 
     /* A record missing at the end, or one more. */

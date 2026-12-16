@@ -382,7 +382,36 @@ static nmf_ast_name_t *declared_name(nmf_ast_item_t *item)
 
 /* `name` with the lowest number from 2 after it that no binding of `scope`
  * and no other binding of the file has. */
-static nmf_text_t free_name(renaming_t *r, nmf_ast_t *tree, const scope_t *scope, nmf_text_t name)
+static bool encloses(const scope_t *outer, const scope_t *inner)
+{
+    for (; inner; inner = inner->parent)
+        if (inner == outer)
+            return true;
+    return false;
+}
+
+/* Whether a name is one a record of `scope` may take: no record of the
+ * scope, of one around it or of one inside it has it, and no reference
+ * another script makes by the bare name names it. So copies of one graph
+ * number their names alike. A record another script names by its bare
+ * name (`global`) needs a name no other record of the file has. */
+static bool name_taken(const renaming_t *r, const scope_t *scope, nmf_text_t candidate, bool global)
+{
+    if (find(scope, candidate, true))
+        return true;
+    for (size_t i = 0; global && i < r->all_count; i++)
+        if (same_text(r->all[i]->name, candidate))
+            return true;
+    for (size_t i = 0; i < r->scope_count; i++)
+        if (r->scopes[i] != scope && encloses(scope, r->scopes[i]) && find(r->scopes[i], candidate, false))
+            return true;
+    for (size_t i = 0; i < r->all_count; i++)
+        if (r->all[i]->global && same_text(r->all[i]->name, candidate))
+            return true;
+    return false;
+}
+
+static nmf_text_t free_name(renaming_t *r, nmf_ast_t *tree, const scope_t *scope, nmf_text_t name, bool global)
 {
     for (unsigned n = 2;; n++) {
         nmf_buffer_t spelled = {0};
@@ -393,10 +422,7 @@ static nmf_text_t free_name(renaming_t *r, nmf_ast_t *tree, const scope_t *scope
             return name;
         }
         const nmf_text_t candidate = {spelled.data, spelled.size};
-        bool taken = find(scope, candidate, false) != NULL;
-        for (size_t i = 0; !taken && i < r->all_count; i++)
-            taken = same_text(r->all[i]->name, candidate);
-        if (!taken) {
+        if (!name_taken(r, scope, candidate, global)) {
             const nmf_text_t kept = nmf_arena_text(&tree->arena, spelled.data, spelled.size);
             free(spelled.data);
             if (!kept.data)
@@ -487,7 +513,7 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
             if (!clash)
                 continue;
             const nmf_text_t before = moved->name;
-            moved->name = free_name(&r, tree, r.scopes[i], before);
+            moved->name = free_name(&r, tree, r.scopes[i], before, moved->global);
             if (problems && moved->rank != RANK_PROPOSED)
                 nmf_printf(problems, "%.*s is now %.*s\n", (int)before.size, before.data, (int)moved->name.size,
                            moved->name.data);
@@ -519,13 +545,21 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
             walk_records(&r, roots[i], records, count);
     }
     bool same = !r.failed && r.use_count == before_count;
-    for (size_t i = 0; same && i < before_count; i++)
+    size_t differing = 0;
+    for (size_t i = 0; same && i < before_count; i++) {
         same = r.uses[i].binding == before[i].binding;
+        differing = i;
+    }
     if (!same) {
         /* Put the references back and keep the tree's own names. */
         for (size_t i = 0; names && i < before_count; i++)
             *before[i].text = names[i];
-        if (problems && !r.failed)
+        if (problems && !r.failed && r.use_count == before_count)
+            nmf_printf(problems, "the new names would make a reference to %.*s name %.*s\n",
+                       (int)before[differing].binding->name.size, before[differing].binding->name.data,
+                       r.uses[differing].binding ? (int)r.uses[differing].binding->name.size : 7,
+                       r.uses[differing].binding ? r.uses[differing].binding->name.data : "nothing");
+        else if (problems && !r.failed)
             nmf_printf(problems, "the new names would make a reference name something else\n");
     } else {
         if (renamed)

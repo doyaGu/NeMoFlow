@@ -320,7 +320,23 @@ static nmf_text_t propose(const nmf_ast_record_t *record, uint32_t identity, voi
         return (nmf_text_t){0};
     nmf_buffer_t name = {0};
     const nmf_ast_item_t *item = record->item;
-    if (item && item->kind == NMF_ITEM_OPERATION) {
+    if (item && item->kind == NMF_ITEM_CONNECT) {
+        /* A link the decompile names only by its file ID, because it waits
+         * or runs beside another: wait and its frames, or now. */
+        const nmf_text_t own = item->as.connect.name.text;
+        if (own.size < 6 || memcmp(own.data, "edge_", 5) || unnumbered(own).size != 4)
+            return (nmf_text_t){0};
+        uint64_t frames = 0;
+        const nmf_ast_value_t *delays = item->as.connect.delays;
+        for (size_t i = 0; delays && delays->kind == NMF_VALUE_RECORD && i < delays->as.record.count; i++) {
+            const nmf_ast_field_t *field = &delays->as.record.fields[i];
+            if (same_text(field->key, "initial_delay") && field->value && field->value->kind == NMF_VALUE_UNSIGNED)
+                frames = field->value->as.unsigned_integer;
+        }
+        if (!frames)
+            return nmf_arena_text(arena, "now", 3);
+        nmf_printf(&name, "wait%llu", (unsigned long long)frames);
+    } else if (item && item->kind == NMF_ITEM_OPERATION) {
         /* An operation the decompile could name only by its file ID. */
         if (record->symbol.text.size < 3 || memcmp(record->symbol.text.data, "o_", 2))
             return (nmf_text_t){0};

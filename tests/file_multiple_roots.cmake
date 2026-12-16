@@ -1274,7 +1274,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("        @\\[file_id: [0-9]+\\] in Request" 1)
         expect_count("link Start -> \"Saved flow\".in\\[0\\]" 1)
         expect_count("link \"Native step\".out\\[0\\] -> Reply" 1)
-        expect_count("link edge_[0-9]+ = Request -> \"Native step\".in\\[0\\]" 2)
+        expect_count("link (now|wait[0-9]+)(_[0-9]+)? = Request -> \"Native step\".in\\[0\\]" 2)
         expect_count("current_delay: 2, initial_delay: 7" 1)
         expect_count("        raw link o_" 1)
         expect_count("raw parameter " 1)

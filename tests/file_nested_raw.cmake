@@ -156,11 +156,11 @@ foreach(mode IN ITEMS closed control through delayed data-read data-write shared
         list(GET edge_ids 1 parallel_second)
         list(GET edge_ids 2 initial)
         list(GET edge_ids 3 current)
-        set(first "        @[file_id: ${parallel_first}] link edge_${parallel_first} = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
-        set(second "        @[file_id: ${parallel_second}] link edge_${parallel_second} = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
+        set(first "        @[file_id: ${parallel_first}] link now = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
+        set(second "        @[file_id: ${parallel_second}] link now_2 = Start -> \"Saved options\".in[1] { current_delay: 0, initial_delay: 0 };")
         string(CONCAT links "${first}\n${second}\n"
-            "        @[file_id: ${initial}] link edge_${initial} = \"Saved options\".out[1] -> Last.in[0] { current_delay: 0, initial_delay: 7 };\n"
-            "        @[file_id: ${current}] link edge_${current} = First.out[0] -> \"Saved options\".in[1] { current_delay: 2, initial_delay: 0 };\n"
+            "        @[file_id: ${initial}] link wait7 = \"Saved options\".out[1] -> Last.in[0] { current_delay: 0, initial_delay: 7 };\n"
+            "        @[file_id: ${current}] link now_3 = First.out[0] -> \"Saved options\".in[1] { current_delay: 2, initial_delay: 0 };\n"
             "        link Last.out[0] -> Done;\n")
     elseif(mode STREQUAL interleaved)
         execute_process(COMMAND "${DATA_FIXTURE}" "${DATA_DIR}" "${SCRATCH}/ordered.nms" "${base}"
