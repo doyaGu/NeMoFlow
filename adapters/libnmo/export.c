@@ -11,6 +11,7 @@
 #include "view.h"
 #include "src/build/literal.h"
 #include "src/decompile/parameter_names.h"
+#include "src/decompile/value_names.h"
 #include "constant_pins.h"
 #include "type_names.h"
 #include "src/language/literal.h"
@@ -1979,17 +1980,20 @@ static void edited_names_release(edited_names_t *edited)
     *edited = (edited_names_t){0};
 }
 
+/* Names for the decompile's own: those an edited source (`path`, optional)
+ * gives, then names after what nodes are given or read. */
 static nmo_status_t rename_from(nmf_ast_t *tree, const char *path, edited_names_t *edited, nmf_report_t *report)
 {
-    if (!path)
-        return NMO_OK;
-    nmo_status_t status = nmf_read_source(path, NULL, &edited->text, report);
-    if (status == NMO_OK)
-        status = nmf_source_parse((nmf_source_t){path, edited->text.data, edited->text.size}, &edited->tree, report);
-    if (status != NMO_OK)
-        return status;
+    nmo_status_t status = NMO_OK;
+    if (path) {
+        status = nmf_read_source(path, NULL, &edited->text, report);
+        if (status == NMO_OK)
+            status = nmf_source_parse((nmf_source_t){path, edited->text.data, edited->text.size}, &edited->tree, report);
+        if (status != NMO_OK)
+            return status;
+    }
     nmf_buffer_t problems = {0};
-    const nmf_status_t renamed = nmf_ast_rename_from(tree, edited->tree, NULL, &problems);
+    const nmf_status_t renamed = nmf_decompile_names(tree, path ? edited->tree : NULL, &problems);
     if (renamed == NMF_OUT_OF_MEMORY || problems.failed)
         status = NMO_ERR_NOMEM;
     else if (renamed != NMF_OK)

@@ -383,23 +383,23 @@ script Ops on none {
 }
 ]=])
 set(operated "\
-    @[file_id: 6] operation o_6: operations.Addition(time, float) -> time;
-    link o_2 -> o_6.pin[0];
-    link o_3 -> o_6.pin[1];
-    @[file_id: 10] operation o_10: operations.\"Square Root\"(float) -> float;
-    link o_3 -> o_10.pin[0];
-    @[file_id: 14] operation o_14: operations.Addition(float, float) -> float;
-    link o_10.pout[0] -> o_14.pin[0];
-    link o_10.pout[0] -> o_14.pin[1];
-    link o_14.pout[0] -> o_5;
-    @[file_id: 18] operation o_18: operations.\"Get Mouse X\"() -> int;")
+    @[file_id: 6] operation addition: operations.Addition(time, float) -> time;
+    link o_2 -> addition.pin[0];
+    link o_3 -> addition.pin[1];
+    @[file_id: 10] operation squareRoot: operations.\"Square Root\"(float) -> float;
+    link o_3 -> squareRoot.pin[0];
+    @[file_id: 14] operation addition_2: operations.Addition(float, float) -> float;
+    link squareRoot.pout[0] -> addition_2.pin[0];
+    link squareRoot.pout[0] -> addition_2.pin[1];
+    link addition_2.pout[0] -> o_5;
+    @[file_id: 18] operation getMouseX: operations.\"Get Mouse X\"() -> int;")
 run_cli(0 "${lib}" compile --new "${SCRATCH}/ops.nmf" -o "${SCRATCH}/ops.nms")
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/ops.nms" --import operations --import types
     -o "${SCRATCH}/ops.back.nmf")
 exported("${SCRATCH}/ops.back.nmf" "${operation_lines}" found)
 set(want "import operations as operations;\nimport types as types;\n${operated}
-    @[file_id: 22] operation o_22: operations.\"Get Name\"(types.\"3D Entity\") -> str;
-    link o_4 -> o_22.pin[0];")
+    @[file_id: 22] operation getName: operations.\"Get Name\"(types.\"3D Entity\") -> str;
+    link o_4 -> getName.pin[0];")
 if(NOT found STREQUAL want)
     message(FATAL_ERROR "Expected\n${want}\nbut the export has\n${found}")
 endif()
@@ -422,13 +422,13 @@ if(NOT cli_error MATCHES "mismatch at .*\\[source\\[2\\]\\.records\\[[0-9]+\\]\\
     message(FATAL_ERROR "Expected the changed operation to be found: ${cli_error}")
 endif()
 # An operation is anchored by file ID, so another name is the source's own.
-string(REPLACE "operation o_18:" "operation mouseX:" renamed "${back}")
+string(REPLACE "operation getMouseX:" "operation mouseX:" renamed "${back}")
 file(WRITE "${SCRATCH}/ops.renamed.nmf" "${renamed}")
 run_cli(0 "${lib}" check "${SCRATCH}/ops.renamed.nmf" "${SCRATCH}/ops.nms")
-string(REPLACE "@[file_id: 18] operation o_18:" "@[file_id: 19] operation o_19:" absent "${back}")
+string(REPLACE "@[file_id: 18] operation getMouseX:" "@[file_id: 19] operation getMouseX:" absent "${back}")
 file(WRITE "${SCRATCH}/ops.absent.nmf" "${absent}")
 run_cli(2 "${lib}" check "${SCRATCH}/ops.absent.nmf" "${SCRATCH}/ops.nms")
-if(NOT cli_error MATCHES "operation o_19 at source\\[2\\]\\.records\\[[0-9]+\\] is not one the base has")
+if(NOT cli_error MATCHES "operation getMouseX at source\\[2\\]\\.records\\[[0-9]+\\] is not one the base has")
     message(FATAL_ERROR "Expected the unknown operation to be named: ${cli_error}")
 endif()
 
@@ -457,7 +457,7 @@ endif()
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/legacy.nms" --import operations
     -o "${SCRATCH}/legacy.back.nmf")
 exported("${SCRATCH}/legacy.back.nmf" "^(import |    (@\\[file_id: [0-9]+\\] )?operation |    raw operation )" found)
-if(NOT found MATCHES "^import operations as operations;\n    @\\[file_id: [0-9]+\\] operation o_[0-9]+: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
+if(NOT found MATCHES "^import operations as operations;\n    @\\[file_id: [0-9]+\\] operation addition: operations[.]Addition[(]int, int[)] -> int;\n    raw operation o_[0-9]+ = [{]$")
     message(FATAL_ERROR "Expected only the operation with modern slot names as shorthand:\n${found}")
 endif()
 file(READ "${SCRATCH}/legacy.back.nmf" back)
@@ -560,13 +560,13 @@ foreach(line IN ITEMS
 endforeach()
 exported("${SCRATCH}/retained-ops.back.nmf" "^        ((@\\[file_id: [0-9]+\\] )?operation |link )" found)
 if(NOT found MATCHES
-        "operation (o_[0-9]+): operations[.]Addition[(]int, int[)] -> int;\n        link (o_[0-9]+)[.]pout")
+        "@\\[file_id: ([0-9]+)\\] operation (addition): operations[.]Addition[(]int, int[)] -> int;\n        link (addition_2)[.]pout.*@\\[file_id: ([0-9]+)\\] operation addition_2:")
     message(FATAL_ERROR "Expected a nested operation reading another operation's output:\n${found}")
 endif()
-set(add "${CMAKE_MATCH_1}")
-set(twice "${CMAKE_MATCH_2}")
-string(SUBSTRING "${add}" 2 -1 add_id)
-string(SUBSTRING "${twice}" 2 -1 twice_id)
+set(add_id "${CMAKE_MATCH_1}")
+set(add "${CMAKE_MATCH_2}")
+set(twice "${CMAKE_MATCH_3}")
+set(twice_id "${CMAKE_MATCH_4}")
 set(want [=[
         @[file_id: @add_id@] operation @add@: operations.Addition(int, int) -> int;
         link @twice@.pout[0] -> @add@.pin[0];
@@ -596,7 +596,7 @@ endif()
 
 # The second operation has old slot names. The modern one must link to its
 # retained raw output record, which has a different symbol from the operation.
-string(SUBSTRING "${twice}" 2 -1 legacy_id)
+set(legacy_id "${twice_id}")
 execute_process(COMMAND "${LEGACY_OPERATION}" "${DATA_DIR}"
     "${SCRATCH}/retained-ops.nms" "${SCRATCH}/retained-ops-legacy.nms" "${legacy_id}" RESULT_VARIABLE made)
 if(NOT made STREQUAL "0")
@@ -605,12 +605,12 @@ endif()
 run_cli(0 "${lib}" decompile --inline-raw "${SCRATCH}/retained-ops-legacy.nms" --import gates --import operations
     -o "${SCRATCH}/retained-ops-legacy.back.nmf")
 file(READ "${SCRATCH}/retained-ops-legacy.back.nmf" legacy)
-if(NOT legacy MATCHES "        raw operation ${twice} = [{]"
+if(NOT legacy MATCHES "        raw operation o_${twice_id} = [{]"
         OR NOT legacy MATCHES "        link (o_[0-9]+) -> ${add}[.]pin\\[0\\];")
     message(FATAL_ERROR "Expected a link from the legacy operation's retained raw output")
 endif()
 set(raw_output "${CMAKE_MATCH_1}")
-if(raw_output STREQUAL twice OR NOT legacy MATCHES "        raw parameter ${raw_output} = [{]")
+if(raw_output STREQUAL "o_${twice_id}" OR NOT legacy MATCHES "        raw parameter ${raw_output} = [{]")
     message(FATAL_ERROR "Missing raw parameter ${raw_output} for the legacy operation's output")
 endif()
 

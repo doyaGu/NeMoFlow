@@ -1,6 +1,6 @@
-/* Give the records of an anchored tree the names an edited source gave the
- * same saved objects, and every reference the name of what it named: what
- * nmf_ast_asserts accepts as the same tree, under the source's names. */
+/* Rename the records of an anchored tree, and every reference to the name
+ * of what it named, so that it asserts the same base: to the names an edited
+ * source gave the same saved objects, or to names a caller proposes. */
 #include "ast.h"
 #include "literal.h"
 
@@ -14,11 +14,17 @@ typedef struct named {
 } named_t;
 
 typedef struct scope scope_t;
+/* Which of two records given one name keeps it: a name the caller gives
+ * over the tree's own, and the tree's own over one the caller proposes. */
+typedef enum rank { RANK_PROPOSED, RANK_OWN, RANK_GIVEN } rank_t;
+
 typedef struct binding {
     nmf_text_t name;          /* As written in the tree, then as renamed. */
     nmf_ast_record_t *record; /* NULL for a root. */
     const scope_t *inner;
     bool twice;
+    bool global; /* A reference no scope declares it for names it. */
+    rank_t rank;
 } binding_t;
 struct scope {
     const scope_t *parent;
@@ -37,8 +43,6 @@ typedef struct use {
 typedef struct renaming {
     scope_t **scopes;
     size_t scope_count;
-    named_t *names;
-    size_t name_count, name_capacity;
     const binding_t **all; /* Every binding, by name. */
     size_t all_count;
     use_t *uses;
@@ -97,57 +101,10 @@ static nmf_ast_record_t *graph_records(const nmf_ast_record_t *record, size_t *c
     return item->as.graph.records;
 }
 
-static void add_name(renaming_t *r, uint32_t identity, nmf_text_t name)
-{
-    if (!identity || !name.size)
-        return;
-    if (r->name_count == r->name_capacity) {
-        size_t grown = r->name_capacity ? 2 * r->name_capacity : 64;
-        named_t *names = realloc(r->names, grown * sizeof(*names));
-        if (!names) {
-            r->failed = true;
-            return;
-        }
-        r->names = names;
-        r->name_capacity = grown;
-    }
-    r->names[r->name_count++] = (named_t){identity, name};
-}
-
-static void collect_names(renaming_t *r, const nmf_ast_record_t *records, size_t count)
-{
-    for (size_t i = 0; i < count; i++) {
-        add_name(r, identity_of(&records[i]), records[i].symbol.text);
-        size_t inner = 0;
-        const nmf_ast_record_t *nested = graph_records(&records[i], &inner);
-        collect_names(r, nested, inner);
-    }
-}
-
 static int named_order(const void *a, const void *b)
 {
     const uint32_t x = ((const named_t *)a)->identity, y = ((const named_t *)b)->identity;
     return (x > y) - (x < y);
-}
-
-/* The name the edited source gives a saved object; an empty text when it
- * names it nowhere, or in two ways. */
-static nmf_text_t name_for(const renaming_t *r, uint32_t identity)
-{
-    size_t low = 0, high = r->name_count;
-    while (low < high) {
-        const size_t mid = low + (high - low) / 2;
-        if (r->names[mid].identity < identity)
-            low = mid + 1;
-        else
-            high = mid;
-    }
-    if (!identity || low == r->name_count || r->names[low].identity != identity)
-        return (nmf_text_t){0};
-    for (size_t i = low + 1; i < r->name_count && r->names[i].identity == identity; i++)
-        if (!same_text(r->names[i].name, r->names[low].name))
-            return (nmf_text_t){0};
-    return r->names[low].name;
 }
 
 static scope_t *open_scope(renaming_t *r, const scope_t *parent, size_t capacity)
@@ -178,7 +135,7 @@ static binding_t *bind(scope_t *scope, nmf_text_t name, nmf_ast_record_t *record
             return NULL;
         }
     binding_t *binding = &scope->bindings[scope->count++];
-    *binding = (binding_t){name, record, NULL, false};
+    *binding = (binding_t){.name = name, .record = record};
     return binding;
 }
 
@@ -277,8 +234,11 @@ static void resolve(renaming_t *r, const scope_t *scope, nmf_text_t *name, nmf_a
                     size_t count, nmf_ast_expr_t *quoted)
 {
     const binding_t *binding = find(scope, *name, true);
-    if (!binding)
+    if (!binding) {
         binding = declared_once(r, *name);
+        if (binding)
+            ((binding_t *)binding)->global = true;
+    }
     if (!binding || binding->twice)
         return;
     add_use(r, name, binding, quoted);
@@ -454,22 +414,16 @@ static void release(renaming_t *r)
         free(r->scopes[i]);
     }
     free(r->scopes);
-    free(r->names);
     free(r->all);
     free(r->uses);
 }
 
-nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_t *renamed, nmf_buffer_t *problems)
+nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, void *context, size_t *renamed,
+                           nmf_buffer_t *problems)
 {
     renaming_t r = {0};
     if (renamed)
         *renamed = 0;
-    for (size_t i = 0; i < edited->root_count; i++) {
-        size_t count = 0;
-        const nmf_ast_record_t *records = root_records(edited->roots[i], &count);
-        collect_names(&r, records, count);
-    }
-    qsort(r.names, r.name_count, sizeof(*r.names), named_order);
 
     /* The tree's scopes, as compare.c opens the base's. */
     scope_t *file = open_scope(&r, NULL, tree->root_count);
@@ -496,37 +450,55 @@ nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_
             walk_records(&r, roots[i], records, count);
     }
 
-    /* Rename the records the edited source names otherwise. */
+    /* The names the caller gives or proposes. */
     for (size_t i = 0; !r.failed && i < r.scope_count; i++)
         for (size_t k = 0; k < r.scopes[i]->count; k++) {
             binding_t *binding = &r.scopes[i]->bindings[k];
+            binding->rank = RANK_OWN;
             if (!binding->record || binding->twice)
                 continue;
-            const nmf_text_t name = name_for(&r, identity_of(binding->record));
+            bool given = false;
+            const nmf_text_t name = propose(binding->record, identity_of(binding->record), context, &given);
             if (!name.size || same_text(name, binding->name))
                 continue;
             binding->name = name;
-            if (renamed)
-                ++*renamed;
+            binding->rank = given ? RANK_GIVEN : RANK_PROPOSED;
         }
-    /* A record the decompile calls by a name the edited source gives another
-     * record of its scope takes the next free name with a number after it. */
-    for (size_t i = 0; !r.failed && i < r.scope_count; i++)
-        for (size_t k = 0; k < r.scopes[i]->count; k++)
-            for (size_t j = 0; j < r.scopes[i]->count; j++) {
-                binding_t *kept = &r.scopes[i]->bindings[j], *moved = &r.scopes[i]->bindings[k];
-                if (j == k || !same_text(kept->name, moved->name) || !kept->record || !moved->record ||
-                    same_text(kept->name, kept->record->symbol.text) ||
-                    !same_text(moved->name, moved->record->symbol.text))
-                    continue;
-                moved->name = free_name(&r, tree, r.scopes[i], moved->name);
-                if (renamed)
-                    ++*renamed;
-                if (problems)
-                    nmf_printf(problems, "%.*s is now %.*s\n", (int)kept->name.size, kept->name.data,
-                               (int)moved->name.size, moved->name.data);
-            }
     index_bindings(&r);
+    /* Of two records of one scope given one name, the one that ranks lower,
+     * or the later of two that rank the same, takes the next free number
+     * after it. A proposed name must also stay the one of it in the file
+     * when another script names its record, or a record another script
+     * names, by the bare name. */
+    for (size_t i = 0; !r.failed && i < r.scope_count; i++)
+        for (size_t k = 0; k < r.scopes[i]->count; k++) {
+            binding_t *moved = &r.scopes[i]->bindings[k];
+            if (!moved->record)
+                continue;
+            bool clash = false;
+            for (size_t j = 0; j < r.scopes[i]->count && !clash; j++) {
+                const binding_t *other = &r.scopes[i]->bindings[j];
+                clash = j != k && same_text(other->name, moved->name) &&
+                        (other->rank > moved->rank || (other->rank == moved->rank && j < k));
+            }
+            for (size_t j = 0; !clash && moved->rank == RANK_PROPOSED && j < r.all_count; j++)
+                clash = r.all[j] != moved && (r.all[j]->global || moved->global) &&
+                        same_text(r.all[j]->name, moved->name);
+            if (!clash)
+                continue;
+            const nmf_text_t before = moved->name;
+            moved->name = free_name(&r, tree, r.scopes[i], before);
+            if (problems && moved->rank != RANK_PROPOSED)
+                nmf_printf(problems, "%.*s is now %.*s\n", (int)before.size, before.data, (int)moved->name.size,
+                           moved->name.data);
+        }
+    index_bindings(&r);
+    size_t changed = 0;
+    for (size_t i = 0; i < r.scope_count; i++)
+        for (size_t k = 0; k < r.scopes[i]->count; k++) {
+            const binding_t *binding = &r.scopes[i]->bindings[k];
+            changed += binding->record && !same_text(binding->name, binding->record->symbol.text);
+        }
 
     /* Every reference must still name what it named, under the new names. */
     use_t *before = r.uses;
@@ -554,10 +526,10 @@ nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_
         for (size_t i = 0; names && i < before_count; i++)
             *before[i].text = names[i];
         if (problems && !r.failed)
-            nmf_printf(problems, "the edited names would make a reference name something else\n");
-        if (renamed)
-            *renamed = 0;
+            nmf_printf(problems, "the new names would make a reference name something else\n");
     } else {
+        if (renamed)
+            *renamed = changed;
         /* A link end written as a string reads as a name where it can. */
         for (size_t i = 0; i < before_count; i++) {
             nmf_ast_expr_t *end = before[i].quoted;
@@ -588,4 +560,103 @@ nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_
     const bool failed = r.failed;
     release(&r);
     return failed ? NMF_OUT_OF_MEMORY : same ? NMF_OK : NMF_INVALID_SOURCE;
+}
+
+/* The names an edited source gives saved objects, by identity, sorted. */
+typedef struct edited_names {
+    named_t *names;
+    size_t count, capacity;
+    bool failed;
+} edited_names_t;
+
+static void add_name(edited_names_t *e, uint32_t identity, nmf_text_t name)
+{
+    if (!identity || !name.size)
+        return;
+    if (e->count == e->capacity) {
+        size_t grown = e->capacity ? 2 * e->capacity : 64;
+        named_t *names = realloc(e->names, grown * sizeof(*names));
+        if (!names) {
+            e->failed = true;
+            return;
+        }
+        e->names = names;
+        e->capacity = grown;
+    }
+    e->names[e->count++] = (named_t){identity, name};
+}
+
+static void collect_names(edited_names_t *e, const nmf_ast_record_t *records, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        add_name(e, identity_of(&records[i]), records[i].symbol.text);
+        size_t inner = 0;
+        const nmf_ast_record_t *nested = graph_records(&records[i], &inner);
+        collect_names(e, nested, inner);
+    }
+}
+
+/* A name without the number a decompile puts after a name it has given
+ * already. */
+static nmf_text_t without_number(nmf_text_t name)
+{
+    size_t end = name.size;
+    while (end && name.data[end - 1] >= '0' && name.data[end - 1] <= '9')
+        end--;
+    if (end < name.size && end > 1 && name.data[end - 1] == '_')
+        name.size = end - 1;
+    return name;
+}
+
+/* Whether a name is one a decompile gives by itself: o_N, or the name it
+ * gives the record now with another number after it. */
+static bool generated(const nmf_ast_record_t *record, nmf_text_t name)
+{
+    if (name.size > 2 && name.data[0] == 'o' && name.data[1] == '_') {
+        size_t i = 2;
+        while (i < name.size && name.data[i] >= '0' && name.data[i] <= '9')
+            i++;
+        if (i == name.size)
+            return true;
+    }
+    return same_text(without_number(name), without_number(record->symbol.text));
+}
+
+/* The name the edited source gives a saved object; an empty text when it
+ * names it nowhere, in two ways, or only as a decompile would. */
+static nmf_text_t name_for(const nmf_ast_record_t *record, uint32_t identity, void *context, bool *given)
+{
+    const edited_names_t *e = context;
+    *given = true;
+    size_t low = 0, high = e->count;
+    while (low < high) {
+        const size_t mid = low + (high - low) / 2;
+        if (e->names[mid].identity < identity)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    if (!identity || low == e->count || e->names[low].identity != identity)
+        return (nmf_text_t){0};
+    for (size_t i = low + 1; i < e->count && e->names[i].identity == identity; i++)
+        if (!same_text(e->names[i].name, e->names[low].name))
+            return (nmf_text_t){0};
+    if (generated(record, e->names[low].name))
+        return (nmf_text_t){0};
+    return e->names[low].name;
+}
+
+nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_t *renamed, nmf_buffer_t *problems)
+{
+    edited_names_t e = {0};
+    for (size_t i = 0; i < edited->root_count; i++) {
+        size_t count = 0;
+        const nmf_ast_record_t *records = root_records(edited->roots[i], &count);
+        collect_names(&e, records, count);
+    }
+    qsort(e.names, e.count, sizeof(*e.names), named_order);
+    const nmf_status_t status =
+        e.failed ? NMF_OUT_OF_MEMORY : nmf_ast_rename(tree, name_for, &e, renamed, problems);
+    free(e.names);
+    return status;
 }

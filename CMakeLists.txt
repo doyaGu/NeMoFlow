@@ -127,6 +127,7 @@ add_library(nmf_regions STATIC
     src/decompile/flow.c
     src/decompile/parameter_names.c
     src/decompile/pulse.c
+    src/decompile/value_names.c
     src/decompile/view.c
     src/regions/anchors.c
     src/regions/control.c

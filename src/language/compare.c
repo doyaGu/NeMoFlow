@@ -747,6 +747,16 @@ static bool same_pin_values(comparison_t *c, const nmf_ast_record_t *expected,
     return false;
 }
 
+/* A record with no raw_name has its symbol as its saved name, so a renamed
+ * record may say that name as its raw_name instead. */
+static bool same_saved_name(const nmf_ast_record_t *expected, const nmf_ast_record_t *actual)
+{
+    if (nmf_ast_value_equal(expected->raw_name, actual->raw_name))
+        return true;
+    return !expected->raw_name && actual->raw_name && actual->raw_name->kind == NMF_VALUE_STRING &&
+           nmf_text_equal(actual->raw_name->as.text, expected->symbol.text);
+}
+
 static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const nmf_ast_record_t *actual)
 {
     if (!same_name(expected->object, actual->object))
@@ -760,7 +770,7 @@ static bool same_record(comparison_t *c, const nmf_ast_record_t *expected, const
               expected->item->kind != NMF_ITEM_GRAPH || actual->item->kind != NMF_ITEM_GRAPH ||
               !same_declarations(expected->item->as.graph.items, actual->item->as.graph.items))))
         nmf_printf(&c->path, ".region_lift");
-    else if (!nmf_ast_value_equal(expected->raw_name, actual->raw_name))
+    else if (!same_saved_name(expected, actual))
         nmf_printf(&c->path, ".raw_name");
     else if (!nmf_ast_value_equal(expected->cell_type, actual->cell_type))
         nmf_printf(&c->path, ".cell_type");

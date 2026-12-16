@@ -738,6 +738,47 @@ if(at EQUAL -1)
     message(FATAL_ERROR "The talk view does not read as statements:\n${cli_output}")
 endif()
 
+# A node the file calls by its block's name is named after the value it is
+# given, or else what its target or first input reads; a node the file names
+# itself keeps that name, as does one nothing tells about.
+file(WRITE "${SCRATCH}/named.nmf" [=[
+import Logics as L;
+import Controllers as C;
+script Named on none {
+    in Start; out Done;
+    local Score: float = 0;
+    node "Key Event": C."Key Event" with { pin "Key Waited" = key("Space"); }
+    node "Send Message": L."Send Message" with { pin Message = message("Menu_Load"); }
+    node Identity: L.Identity;
+    node Nop: L.Nop;
+    node tell: L."Send Message" with { pin Message = message("Bye"); }
+    link Start -> "Key Event".in[0];
+    link "Key Event".out[0] -> "Send Message".in[0];
+    link "Send Message".out[0] -> Identity.in[0];
+    link Score -> Identity.pin[0];
+    link Identity.out[0] -> Nop.in[0];
+    link Nop.out[0] -> tell.in[0];
+    link tell.out[0] -> Done;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/named.nmf" -o "${SCRATCH}/named.nms")
+run_cli(decompile "${SCRATCH}/named.nms" -o "${SCRATCH}/named.back.nmf")
+file(READ "${SCRATCH}/named.back.nmf" named)
+foreach(line IN ITEMS "node onKeySpace:" "node sendMenuLoad:" "node setScore:" "node Nop:" "node tell:"
+        "link onKeySpace.out[0] -> sendMenuLoad.in[0];")
+    string(FIND "${named}" "${line}" at)
+    if(at EQUAL -1)
+        message(FATAL_ERROR "Expected ${line} in the decompile:\n${named}")
+    endif()
+endforeach()
+run_cli(check "${SCRATCH}/named.back.nmf" "${SCRATCH}/named.nms")
+run_cli(compile "${SCRATCH}/named.back.nmf" "${SCRATCH}/named.nms" -o "${SCRATCH}/named.again.nms")
+file(SHA256 "${SCRATCH}/named.nms" named_sha)
+file(SHA256 "${SCRATCH}/named.again.nms" named_again_sha)
+if(NOT named_sha STREQUAL named_again_sha)
+    message(FATAL_ERROR "Naming nodes changed the file they are built into")
+endif()
+
 # A Sequencer whose Exit Reset goes straight into its In, entered on Reset,
 # reads as its steps in turn: a link back into its In is the next step, and
 # a link into its Reset from elsewhere starts its steps over. One whose Exit

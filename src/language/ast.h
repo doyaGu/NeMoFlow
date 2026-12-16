@@ -780,13 +780,31 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
  * source checked against an earlier export of the same file, gives the same
  * saved objects (by anchor, named link or raw file ID), and its references
  * the new names, so that it asserts the same base. The names borrow text
- * from `edited`, which must outlive `tree`'s printing. A record whose own
+ * from `edited`, which must outlive `tree`'s printing. A name `edited` has
+ * only as a decompile gives it (o_N, or the record's name in `tree` with
+ * another number) is not given. A record whose own
  * name `edited` gives another record of its scope takes that name with the
  * next free number after it. When the new names would make any reference
  * name something else, nothing is renamed and the result is
  * NMF_INVALID_SOURCE. `problems` (optional) says which records were
  * numbered, and why nothing was renamed. */
 nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_t *renamed, nmf_buffer_t *problems);
+/* A name for a record of an anchored tree, `identity` its saved object's
+ * (zero for one the check matches by place). An empty text keeps its own.
+ * `*given` says the name is the caller's to give, ranking above the tree's
+ * own names; otherwise it is a proposal they outrank. */
+typedef nmf_text_t (*nmf_ast_propose_name_fn)(const nmf_ast_record_t *record, uint32_t identity, void *context,
+                                              bool *given);
+/* Rename the records of `tree` as `propose` says, and every reference to
+ * the name of what it named. Of two records of one scope with one name, the
+ * one that ranks lower, or the later, takes the next free number after it,
+ * as does a proposed name that would not be the one of it in the file where
+ * another script refers to it by the bare name. When the names would make a reference name something else,
+ * nothing is renamed and the result is NMF_INVALID_SOURCE. `renamed`
+ * (optional) counts the records renamed; `problems` (optional) says which
+ * records of the tree's own names were numbered, and why nothing was. */
+nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, void *context, size_t *renamed,
+                            nmf_buffer_t *problems);
 /* The value of a record's field, or NULL. */
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key);
 

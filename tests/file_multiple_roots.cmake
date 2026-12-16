@@ -944,15 +944,15 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Total: float = 3.5" 1)
         expect_count("\n        link Wait -> Pause.pin\\[0\\]" 1)
-        # Operations stay in the script body and read and write its Locals by
-        # name, the nested Delay a graph link reads by file ID, and the nested
+        # Operations, named after what they compute, stay in the script body
+        # and read and write its Locals by name, the nested Delay a graph link reads by file ID, and the nested
         # Shown that only an operation writes by its raw record.
         expect_count("\n    @\\[file_id: [0-9]+\\] local Label: str = \"\"" 1)
-        expect_count("\n    link Wait -> o_[0-9]+.pin\\[0\\]" 1)
-        expect_count("\n    link o_[0-9]+.pout\\[0\\] -> Label" 1)
+        expect_count("\n    link Wait -> [a-z][A-Za-z0-9_]*.pin\\[0\\]" 1)
+        expect_count("\n    link [a-z][A-Za-z0-9_]*.pout\\[0\\] -> Label" 1)
         expect_count("\n        @\\[file_id: [0-9]+\\] local Delay: time = 5ms" 1)
         expect_count("\n        link Delay -> Hold.pin\\[0\\]" 1)
-        expect_count("\n    link o_[0-9]+.pout\\[0\\] -> o_[0-9]+" 1)
+        expect_count("\n    link [a-z][A-Za-z0-9_]*.pout\\[0\\] -> o_[0-9]+" 1)
         expect_count("local Shown" 0)
         # A Local a link cannot name by itself is named by the shortest path
         # that reaches it: through the script whose Total the node Total
@@ -961,7 +961,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n        link Ready.Total -> Total.pin\\[0\\]" 1)
         expect_count("\n        link Other.Mark -> Peek.pin\\[0\\]" 1)
         expect_count("\n    link Elsewhere.Shared -> Borrow.pin\\[0\\]" 1)
-        expect_count("\n    link Inner.Delay -> o_[0-9]+.pin\\[0\\]" 1)
+        expect_count("\n    link Inner.Delay -> [a-z][A-Za-z0-9_]*.pin\\[0\\]" 1)
         # A port of a node in another graph reads by a path to the node.
         expect_count("\n    link Ready.Borrow.pout\\[0\\] -> Lend.pin\\[0\\]" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
