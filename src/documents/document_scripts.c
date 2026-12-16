@@ -4,9 +4,11 @@
 #include "objects.h"
 #include "../language/readable.h"
 #include "../language/literal.h"
+#include "../model/original_values.h"
 #include "../model/parameter_types.h"
 #include "../model/path.h"
 #include "nmf/host.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,6 +201,11 @@ typedef struct symbol {
      * name goes to the readable pass as a hint. */
     bool derived;
     nmf_text_t display; /* A derived slot's saved name, for that hint. */
+    /* A derived output or local, whose value its prototype's default gives
+     * when the source leaves the value out. */
+    bool defaulted;
+    nmf_guid_t slot_type;
+    const char *slot_default;
     /* A native node whose records are saved together, with consecutive
      * file IDs, packs them: its binding saves no positions and object_order
      * names it once, at the first. A member a source need not declare is
@@ -1345,6 +1352,136 @@ static bool route_outputs(projection *p, const val *b, int depth)
     }
     return !p->out->failed;
 }
+/* How a parameter's record keeps a value of numbers, as the record codec
+ * reads it: how many there are and of what kind; 0 for a value that is not
+ * numbers. Like the codec, it goes by the type's first word. */
+typedef enum { KEPT_INT, KEPT_BOOL, KEPT_WORD, KEPT_FLOAT } kept_kind;
+static size_t kept_numbers(nmf_guid_t type, kept_kind *kind)
+{
+    *kind = KEPT_FLOAT;
+    switch (type.d1) {
+    case 0x5a5716fd:
+        *kind = KEPT_INT;
+        return 1;
+    case 0x1ad52a8e:
+        *kind = KEPT_BOOL;
+        return 1;
+    case 0x11262cf5:
+    case 0x47884c3f:
+    case 0x54b4422b:
+    case 0xf3c84b4e:
+        return 1;
+    case 0x13b01b3c:
+    case 0x48824eae:
+        return 3;
+    case 0x4efcb34a:
+        return 2;
+    case 0x57d42fee:
+    case 0x7ab20d20:
+    case 0x06c439ee:
+        return 4;
+    case 0x668649c8:
+        return 6;
+    case 0x643f046e:
+        return 16;
+    case 0x34517df5:
+    case 0x6bd010e2:
+    case 0x4d082c90:
+        return 0;
+    default:
+        *kind = KEPT_WORD;
+        return 1;
+    }
+}
+/* The bytes a record's value of numbers saves; 0 for one that is not. */
+static size_t record_bytes(nmf_guid_t type, const val *x, uint8_t *out)
+{
+    kept_kind k;
+    size_t n = kept_numbers(type, &k);
+    if (!n || (n > 1 && length(x) != n))
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        const val *e = n > 1 ? at(x, i) : x;
+        uint32_t w;
+        double d = k == KEPT_INT || k == KEPT_FLOAT ? nmf_doc_number(e) : 0;
+        if (k == KEPT_BOOL && is(e, BOOL))
+            w = e->as.boolean;
+        else if (k == KEPT_BOOL || k == KEPT_WORD) {
+            if (!is(e, UNSIGNED) || e->as.unsigned_integer > UINT32_MAX)
+                return 0;
+            w = (uint32_t)e->as.unsigned_integer;
+        } else if (k == KEPT_INT) {
+            if (!isfinite(d) || d < INT32_MIN || d > INT32_MAX || d != trunc(d))
+                return 0;
+            int32_t n32 = (int32_t)d;
+            memcpy(&w, &n32, 4);
+        } else {
+            float f = (float)d;
+            if (!isfinite(d) || !isfinite(f))
+                return 0;
+            memcpy(&w, &f, 4);
+        }
+        memcpy(out + 4 * i, &w, 4);
+    }
+    return 4 * n;
+}
+/* A record's value for bytes record_bytes would give back. */
+static val *record_value(nmf_arena_t *a, nmf_guid_t type, const uint8_t *bytes, size_t size)
+{
+    kept_kind k;
+    size_t n = kept_numbers(type, &k);
+    val *list = n > 1 ? make(a, NMF_VALUE_ARRAY, n) : NULL, *one = NULL;
+    if (!n || size != 4 * n || (n > 1 && !list))
+        return NULL;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t w;
+        int32_t signed_word;
+        float f;
+        memcpy(&w, bytes + 4 * i, 4);
+        memcpy(&signed_word, &w, 4);
+        memcpy(&f, &w, 4);
+        val *e = make(a, k == KEPT_FLOAT ? NMF_VALUE_REAL
+                         : k == KEPT_BOOL && w <= 1 ? NMF_VALUE_BOOL
+                         : k == KEPT_INT && signed_word < 0 ? NMF_VALUE_SIGNED
+                                                           : NMF_VALUE_UNSIGNED,
+                      0);
+        if (!e || (k == KEPT_FLOAT && !isfinite(f)))
+            return NULL;
+        if (e->kind == NMF_VALUE_REAL) {
+            e->as.real = f;
+            e->single = true;
+        } else if (e->kind == NMF_VALUE_BOOL)
+            e->as.boolean = w;
+        else if (e->kind == NMF_VALUE_SIGNED)
+            e->as.signed_integer = signed_word;
+        else
+            e->as.unsigned_integer = k == KEPT_INT ? (uint32_t)signed_word : w;
+        if (list)
+            list->as.array.items[list->as.array.count++] = e;
+        else
+            one = e;
+    }
+    return list ? list : one;
+}
+/* The bytes a slot's default gives a new value of it, when that value is
+ * numbers its record keeps as such; 0 otherwise. */
+static size_t default_bytes(const nmf_catalog_t *c, nmf_guid_t type, const char *text, uint8_t *out)
+{
+    kept_kind k;
+    size_t n = kept_numbers(type, &k);
+    nmf_type_info_t t = {0};
+    const char *why;
+    if (!n || !c || !c->type_info || !c->type_info(c->user, type, &t) || t.size != 4 * n ||
+        !nmf_original_numbers(type, t.flags) || !nmf_original_default_numbers(c, type, &t, text, out, &why))
+        return 0;
+    for (size_t i = 0; k == KEPT_FLOAT && i < n; i++) {
+        float f;
+        memcpy(&f, out + 4 * i, 4);
+        if (!isfinite(f))
+            return 0;
+    }
+    return 4 * n;
+}
 static bool matches_slot(const root *r, const nmf_slot_info_t *slot)
 {
     const val *name = get(r->as.object.fields, "name");
@@ -1367,6 +1504,11 @@ static void mark_derived(projection *p, const val *b, nmf_entry_t entry)
                 c->slot(c->user, entry, (nmf_slot_kind_t)kind, i, &slot) || !matches_slot(s->object, &slot))
                 continue;
             s->derived = true;
+            if (kind != NMF_SLOT_IN && !slot.literal) {
+                s->defaulted = true;
+                s->slot_type = slot.type;
+                s->slot_default = slot.value;
+            }
             const val *source = kind == NMF_SLOT_IN ? get(get(s->object->as.object.fields, "direct"), "source") : NULL;
             symbol *local = is(source, REF) ? lookup(p, source) : NULL;
             if (local && local->folded && type(local->object, "ParameterLocal") && matches_slot(local->object, &slot))
@@ -1941,7 +2083,18 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                 s->derived = false;
                 continue;
             }
-            val *fields = v ? replaced(p.arena, f, key, v->as.record.count ? v : NULL, NULL) : NULL;
+            /* An output or a local holding its prototype's default leaves
+             * the value out; one that holds no value then says so. */
+            bool empty = false;
+            uint8_t want[64], have[64];
+            size_t size = v && s->defaulted ? default_bytes(p.catalog, s->slot_type, s->slot_default, want) : 0;
+            const val *x = get(v, "value");
+            if (size && v->as.record.count == 1 && x && record_bytes(s->slot_type, x, have) == size &&
+                !memcmp(want, have, size))
+                v = make(p.arena, NMF_VALUE_RECORD, 0);
+            else
+                empty = size && !v->as.record.count;
+            val *fields = v ? replaced(p.arena, f, key, v->as.record.count || empty ? v : NULL, NULL) : NULL;
             fields = fields ? replaced(p.arena, fields, "name", NULL, NULL) : NULL;
             if (!fields)
                 return false;
@@ -3216,7 +3369,7 @@ mismatch:
 
 /* Give a parameter object the name and type of a slot, where a readable
  * source left them out. */
-static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slot)
+static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slot, nmf_slot_kind_t kind)
 {
     size_t k = is(symbol, REF) ? nmf_doc_index(l->source, symbol->as.text) : SIZE_MAX;
     root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
@@ -3227,6 +3380,19 @@ static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slo
     if (!get(f, "name") && !(f = replaced(l->arena, f, "name", string_value(l->arena, slot->name), "id")))
         return false;
     const val *v = get(f, key);
+    /* An output or a local the source gives no value holds its default. */
+    uint8_t bytes[64];
+    size_t size = !v && kind != NMF_SLOT_IN && !slot->literal
+                      ? default_bytes(l->st->native_catalog, slot->type, slot->value, bytes)
+                      : 0;
+    if (size) {
+        val *given = make(l->arena, NMF_VALUE_RECORD, 1);
+        val *x = record_value(l->arena, slot->type, bytes, size);
+        if (!given || !x)
+            return false;
+        put(given, "value", x);
+        v = given;
+    }
     if (!get(v, "type")) {
         val *typed = make(l->arena, NMF_VALUE_RECORD, 1 + (v ? v->as.record.count : 0));
         nmf_buffer_t guid = {0};
@@ -3240,7 +3406,7 @@ static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slo
         put(typed, "type", t);
         for (size_t i = 0; v && i < v->as.record.count; i++)
             typed->as.record.fields[typed->as.record.count++] = v->as.record.fields[i];
-        if (!(f = replaced(l->arena, f, key, typed, v ? NULL : "name")))
+        if (!(f = replaced(l->arena, f, key, typed, get(f, key) ? NULL : "name")))
             return false;
     }
     r->as.object.fields = f;
@@ -3362,12 +3528,12 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                     put(f, "direct", direct);
                     r->as.object.fields = f;
                 }
-                if (!fill_slot(l, at(list, j), &slot))
+                if (!fill_slot(l, at(list, j), &slot, (nmf_slot_kind_t)kind))
                     return false;
                 if (kind != NMF_SLOT_IN || !r)
                     continue;
                 const val *source = get(get(r->as.object.fields, "direct"), "source");
-                if (is(source, REF) && !fill_slot(l, source, &slot))
+                if (is(source, REF) && !fill_slot(l, source, &slot, NMF_SLOT_IN))
                     return false;
             }
         }

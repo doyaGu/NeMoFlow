@@ -274,3 +274,85 @@ bool nmf_original_read_components(nmf_guid_t type, const char *text, float *out)
             return false;
     return true;
 }
+
+bool nmf_original_numbers(nmf_guid_t type, uint32_t flags)
+{
+    return nmf_guid_equal(type, NMF_GUID_BOOL) || nmf_guid_equal(type, NMF_GUID_INT) ||
+           (flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS)) || nmf_guid_equal(type, NMF_GUID_FLOAT) ||
+           nmf_guid_equal(type, NMF_GUID_TIME) || nmf_guid_equal(type, NMF_GUID_ANGLE) ||
+           nmf_guid_equal(type, NMF_GUID_PERCENTAGE) || nmf_original_components(type);
+}
+
+typedef struct {
+    const nmf_catalog_t *catalog;
+    nmf_guid_t type;
+} catalog_type;
+
+static bool catalog_member(void *user, size_t index, const char **name, int32_t *value)
+{
+    const catalog_type *t = user;
+    nmf_type_member_t m;
+    if (!t->catalog->member || !t->catalog->member(t->catalog->user, t->type, index, &m))
+        return false;
+    *name = m.name;
+    *value = m.value;
+    return true;
+}
+
+bool nmf_original_default_numbers(const nmf_catalog_t *c, nmf_guid_t type, const nmf_type_info_t *t,
+                                  const char *text, uint8_t *out, const char **why)
+{
+    bool given = text && text[0];
+    *why = NULL;
+    if (nmf_guid_equal(type, NMF_GUID_BOOL)) {
+        bool yes = false;
+        if (given && !nmf_original_read_bool(text, &yes))
+            *why = "unrecognized catalog bool default";
+        else if (t->size != 4)
+            *why = "integer width/range mismatch";
+        uint32_t x = yes;
+        if (!*why)
+            memcpy(out, &x, 4);
+    } else if (nmf_guid_equal(type, NMF_GUID_INT) || (t->flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS))) {
+        /* As the original reads the text of an int, an enum or flags. */
+        catalog_type named = {c, type};
+        int32_t member = given ? nmf_original_read_int(text) : 0;
+        if (given && (t->flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS)) &&
+            !nmf_original_read_members(text, type, t->flags & NMF_TYPE_FLAGS, catalog_member, &named, &member))
+            *why = "a default that names no member of a type whose members the original fills while it runs";
+        else if (t->size != 4)
+            *why = "integer width/range mismatch";
+        if (!*why)
+            memcpy(out, &member, 4);
+    } else if (nmf_guid_equal(type, NMF_GUID_FLOAT) || nmf_guid_equal(type, NMF_GUID_TIME) ||
+               nmf_guid_equal(type, NMF_GUID_ANGLE) || nmf_guid_equal(type, NMF_GUID_PERCENTAGE)) {
+        /* A catalog writes these as the original does; a time or an angle
+         * may also be a plain number. */
+        double x = 0;
+        bool read = !given ? true
+                    : nmf_guid_equal(type, NMF_GUID_PERCENTAGE)
+                        ? nmf_original_read_percentage(text, &x)
+                    : nmf_guid_equal(type, NMF_GUID_TIME)
+                        ? nmf_original_read_time(text, &x) || nmf_original_read_float(text, &x)
+                    : nmf_guid_equal(type, NMF_GUID_ANGLE) ? nmf_original_read_angle(text, &x)
+                                                           : nmf_original_read_float(text, &x);
+        float f = (float)x;
+        if (!read || !isfinite(f))
+            *why = read ? "float storage must be finite binary32" : "invalid finite float value";
+        else if (t->size != 4)
+            *why = "a float has four bytes";
+        if (!*why)
+            memcpy(out, &f, 4);
+    } else if (nmf_original_components(type)) {
+        size_t count = nmf_original_components(type);
+        float parts[16] = {0};
+        if (count * 4 != t->size)
+            *why = "a value of several numbers has four bytes for each of them";
+        else if (given && !nmf_original_read_components(type, text, parts))
+            *why = "unrecognized catalog default of several numbers";
+        if (!*why)
+            memcpy(out, parts, t->size);
+    } else
+        *why = "a value that is not numbers";
+    return !*why;
+}

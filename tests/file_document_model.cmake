@@ -571,6 +571,25 @@ require_text("${v8}.slots.readable.nmf" "object durationInput: ParameterIn { id:
 require_text("${v8}.slots.readable.nmf" "pin A: float = 0.5;")
 require_text("${v8}.slots.readable.nmf" "object a: ParameterLocal { id: 37; }")
 
+# An output or a local holding its prototype's default leaves the value out,
+# and compiling gives it back; one holding another value keeps it.
+set(defaults "${twins}")
+string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pouts: [&slotElapsed, &slotValue], locals: [&slotTimed], inputs: [&trigger]}" defaults "${defaults}")
+string(REPLACE "object twinTrigger: BehaviorIO" [=[object slotElapsed: ParameterOut { id: 35; name: "Elapsed Time"; parameter: {type: guid"54b4422b-730f0f4f", value: 0}; }
+object slotValue: ParameterOut { id: 36; name: "Value"; parameter: {type: guid"47884c3f-432c2c20", value: 2.5}; }
+object slotTimed: ParameterLocal { id: 37; name: "Time Based"; parameter: {type: guid"1ad52a8e-5e741920", value: true}; }
+object twinTrigger: BehaviorIO]=] defaults "${defaults}")
+file(WRITE "${v8}.defaults.nmf" "${defaults}")
+run(0 "" compile --new "${v8}.defaults.nmf" -o "${v8}.defaults.nmo")
+readable("${v8}.defaults.nmo" "${v8}.defaults.readable" --lift)
+file(READ "${v8}.defaults.readable.nmf" defaults_text)
+if(defaults_text MATCHES "id: (35|37); parameter")
+    message(FATAL_ERROR "Values the prototype gives should be left out:\n${defaults_text}")
+endif()
+require_text("${v8}.defaults.readable.nmf" "ParameterOut { id: 35; }")
+require_text("${v8}.defaults.readable.nmf" "ParameterOut { id: 36; parameter: {value: 2.5}; }")
+require_text("${v8}.defaults.readable.nmf" "ParameterLocal { id: 37; }")
+
 # A native node whose records are saved together, with consecutive file
 # IDs, packs them: its binding saves no positions, object_order names it
 # once, and slots its node and prototype say all of are left out. A gap in

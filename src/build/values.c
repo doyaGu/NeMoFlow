@@ -403,17 +403,16 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             return NATIVE("buffer literal does not match the exact type width");
         return decode(hex, v->bytes, t.size) ? NMF_OK : NATIVE("invalid buffer literal");
     }
+    if (!value && def && def[0] && nmf_original_numbers(v->type, t.flags)) {
+        const char *why;
+        return nmf_original_default_numbers(c, v->type, &t, def, v->bytes, &why) ? NMF_OK : NATIVE(why);
+    }
     if (nmf_guid_equal(v->type, NMF_GUID_BOOL)) {
         uint32_t x = 0;
         if (value) {
             if (!nmf_literal_is(value, NMF_VALUE_BOOL))
                 return NATIVE("bool storage requires true/false");
             x = value->as.value->as.boolean;
-        } else if (def && def[0]) {
-            bool yes;
-            if (!nmf_original_read_bool(def, &yes))
-                return NATIVE("unrecognized catalog bool default");
-            x = yes;
         }
         memcpy(v->bytes, &x, 4);
         return NMF_OK;
@@ -451,15 +450,6 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
                 return NATIVE("integer storage requires an int32 value");
             x = nmf_literal_unsigned(value, &written) ? (int64_t)written
                                                       : value->as.value->as.signed_integer;
-        } else if (def && def[0]) {
-            /* As the original reads the text of an int, an enum or flags. */
-            catalog_type_t named_type = {c, v->type};
-            int32_t member = nmf_original_read_int(def);
-            if (named && !nmf_original_read_members(def, v->type, t.flags & NMF_TYPE_FLAGS,
-                                                    catalog_member, &named_type, &member))
-                return NATIVE("a default that names no member of a type whose members the "
-                              "original fills while it runs");
-            x = member;
         }
         if (t.size != 4 || x < INT32_MIN || x > INT32_MAX)
             return NATIVE("integer width/range mismatch");
@@ -482,19 +472,6 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
                 return NATIVE("invalid finite float value");
         } else if (value)
             return NATIVE("float storage requires a number or numeric string");
-        else if (def && def[0]) {
-            /* A catalog writes these as the original does; a time or an angle
-             * may also be a plain number. */
-            bool read = nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE)
-                            ? nmf_original_read_percentage(def, &x)
-                        : nmf_guid_equal(v->type, NMF_GUID_TIME)
-                            ? nmf_original_read_time(def, &x) || nmf_original_read_float(def, &x)
-                        : nmf_guid_equal(v->type, NMF_GUID_ANGLE)
-                            ? nmf_original_read_angle(def, &x)
-                            : nmf_original_read_float(def, &x);
-            if (!read)
-                return NATIVE("invalid finite float value");
-        }
         float f = (float)x;
         if (!isfinite(f))
             return NATIVE("float storage must be finite binary32");
@@ -505,13 +482,11 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
      * language has checked, or the original's text of one. */
     size_t count = nmf_original_components(v->type);
     const nmf_ast_arguments_t *numbers = count ? constructed(value) : NULL;
-    if (numbers || (count && !value && def && def[0])) {
+    if (numbers) {
         float parts[16];
         if (count * 4 != t.size || (numbers && numbers->count != count))
             return NATIVE("a value of several numbers has four bytes for each of them");
-        if (!numbers && !nmf_original_read_components(v->type, def, parts))
-            return NATIVE("unrecognized catalog default of several numbers");
-        for (size_t i = 0; numbers && i < count; i++) {
+        for (size_t i = 0; i < count; i++) {
             double x;
             if (!nmf_literal_number(numbers->items[i].value, &x) || !isfinite((float)x))
                 return NATIVE("a value of several numbers is made of finite binary32 numbers");

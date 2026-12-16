@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "common.h"
+#include "nmf/host.h"
 
 /* How the original writes a value of some parameter types as text: the way
  * its export and a host's catalog give a default. Each reads one whole text,
@@ -85,5 +86,16 @@ size_t nmf_original_components(nmf_guid_t type);
  * rest as they start; false for a Matrix that does not give all sixteen,
  * since the original leaves those unset. */
 bool nmf_original_read_components(nmf_guid_t type, const char *text, float *out);
+
+/* Whether the original keeps a value of a type as numbers a default's text
+ * gives: a bool, an int, an enum or flags, a float, a time, an angle, a
+ * percentage, or a type of several floats. */
+bool nmf_original_numbers(nmf_guid_t type, uint32_t flags);
+/* The bytes the original gives a new value of such a type from its text of
+ * the default, written to `out`, which has the type's size; false, with the
+ * reason, when it reads no value from the text or the size is not the one
+ * the numbers take. An empty text gives zeros. */
+bool nmf_original_default_numbers(const nmf_catalog_t *c, nmf_guid_t type, const nmf_type_info_t *t,
+                                  const char *text, uint8_t *out, const char **why);
 
 #endif
