@@ -37,6 +37,15 @@ static void write_native(nmf_buffer_t *out, const char *name)
         nmf_printf(out, "virtools.");
     nmf_literal_write_name(out, word(name));
 }
+/* A source calls a parameter operation through the operations it imports. */
+#define OPERATIONS_ALIAS "O"
+static void write_operation(nmf_buffer_t *out, bool *imported, const char *name)
+{
+    if (imported)
+        *imported = true;
+    nmf_printf(out, OPERATIONS_ALIAS ".");
+    nmf_literal_write_name(out, word(name));
+}
 static val *make(nmf_arena_t *a, nmf_value_kind_t kind, size_t capacity)
 {
     val *v = nmf_arena_alloc(a, sizeof(*v));
@@ -260,6 +269,7 @@ typedef struct {
     bool chained;       /* The next statement follows `then ` on the line already begun. */
     bool chain_wrapped; /* The chain being written gives each link a line. */
     const val *messages; /* The document's message names, or NULL. */
+    bool *operations; /* Set when a parameter operation is called: the source imports them. */
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
@@ -1067,7 +1077,7 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
         signature sig = f->computation;
         nmf_printf(p->out, "%*s%s = ", pad, "", f->target->object->name.text.data);
         if (sig.op && !sig.infix) {
-            write_native(p->out, sig.op);
+            write_operation(p->out, p->operations, sig.op);
             nmf_append(p->out, "(", 1);
         }
         if (!write_pin(p, f->node, f->pin))
@@ -1481,10 +1491,11 @@ static bool project_wires(projection *p, const val *b, int depth)
         nmf_printf(p->out, "%*swire %s: ", depth, "", result->as.text.data);
         nmf_literal_write_name(p->out, word(sig.type));
         nmf_printf(p->out, " = ");
-        if (sig.infix)
+        /* A wire's own arithmetic is on int and bool; other types call the operation. */
+        if (sig.infix && (!strcmp(sig.type, "int") || !strcmp(sig.type, "bool")))
             nmf_printf(p->out, "%s %s %s", left->as.text.data, sig.infix, right->as.text.data);
         else {
-            write_native(p->out, sig.op);
+            write_operation(p->out, p->operations, sig.op);
             nmf_printf(p->out, "(%s", left->as.text.data);
             if (!sig.unary)
                 nmf_printf(p->out, ", %s", right->as.text.data);
@@ -2172,10 +2183,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     bool first_native = false;
     if (!s->path.size)
         s->path = s->label;
-    /* Pulses an earlier source named keep their names; a native node then
-     * declares its pulses again, as that source did. */
-    bool kept_pulses = false;
-    for (int k = 0; p->readable && p->kept && k < 2; k++) {
+    /* A graph's pulses keep the names an earlier source gave them; a native
+     * node's go by the names it saved. */
+    for (int k = 0; p->readable && p->kept && !proto && k < 2; k++) {
         const val *ports = get(b, lane(k));
         each(i, ports) {
             symbol *io = lookup(p, at(ports, i));
@@ -2186,7 +2196,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
                 continue;
             if (!nmf_readable_reserve(&ports_used, name))
                 return false;
-            io->kept = kept_pulses = true;
+            io->kept = true;
             io->label = name;
         }
     }
@@ -2292,7 +2302,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
                 return false;
             /* A native node's pulses follow from their saved names, so a
              * readable node leaves them out; restoring names them again. */
-            if (!(p->readable && proto) || kept_pulses)
+            if (!(p->readable && proto))
                 nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
         }
     }
@@ -2591,8 +2601,9 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                               const nmf_readable_kept_t *kept, nmf_buffer_t *out, size_t *roots)
 {
     *roots = 0;
+    bool operations = false;
     projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable, .kept = kept,
-                    .names = {.arena = &ast->arena, .same = nmf_set_same_text}};
+                    .names = {.arena = &ast->arena, .same = nmf_set_same_text}, .operations = &operations};
     root *doc = NULL;
     size_t n = 0;
     for (size_t i = 0; i < ast->root_count; i++)
@@ -2928,6 +2939,17 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     doc->as.object.fields = body;
     nmf_ast_write_root(out, doc);
     nmf_printf(out, "\n");
+    if (operations && !out->failed) {
+        nmf_buffer_t text = {0};
+        nmf_printf(&text, "import operations as " OPERATIONS_ALIAS ";\n\n");
+        nmf_append(&text, out->data, out->size);
+        if (text.failed) {
+            free(text.data);
+            return false;
+        }
+        free(out->data);
+        *out = text;
+    }
     return !out->failed;
 }
 
@@ -2941,6 +2963,7 @@ typedef struct {
 typedef struct {
     nmf_static_t *st;
     const nmf_ast_t *source;
+    const nmf_ast_t *entry; /* The source as written, with its imports. */
     nmf_arena_t *arena;
     root **objects, **scripts;
     bool *constants;
@@ -3054,6 +3077,7 @@ static bool restore_pulse(lowering *l, const val *id, val *ports, int k)
     push(ports, (val *)get(p, "symbol"));
     return true;
 }
+/* Whether an exact native node body declares its pulses in a lane. */
 static bool declares_pulses(nmf_ast_items_t items, bool output)
 {
     for (size_t i = 0; i < items.count; i++)
@@ -3062,8 +3086,6 @@ static bool declares_pulses(nmf_ast_items_t items, bool output)
             return true;
     return false;
 }
-/* A native node that lists no pulses has them under the names readable
- * decompile gives them: from their saved names, inputs first. */
 /* A native node that declares no pulses names each by the name it saved,
  * which must name only that pulse in its lane. */
 static const val *implied_pulse(const val *id, bool output, nmf_text_t name)
@@ -3306,26 +3328,24 @@ typedef struct {
     const char *infix;
     size_t arity, pin;
 } calculation;
-/* `Name(...)` or `virtools.Name(...)`: a native operation called in a wire. */
-static bool native_call(const nmf_ast_expr_t *e)
+/* `O.Name(...)`: a parameter operation called through `import operations
+ * as O`. Without a source, any alias is taken. */
+static bool native_call(const nmf_ast_t *source, const nmf_ast_expr_t *e)
 {
-    nmf_text_t name;
-    if (!e || e->kind != NMF_EXPR_PATH)
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count != 2 ||
+        e->as.path.postfix[0].kind != NMF_POSTFIX_MEMBER || e->as.path.postfix[1].kind != NMF_POSTFIX_CALL)
         return false;
-    const nmf_ast_postfix_t *s = e->as.path.postfix;
-    if (e->as.path.count == 1)
-        return called_name(e, &name);
-    return !e->as.path.base && e->as.path.count == 2 && nmf_text_is(e->as.path.name.text, "virtools") &&
-           s[0].kind == NMF_POSTFIX_MEMBER && s[1].kind == NMF_POSTFIX_CALL;
+    for (size_t i = 0; source && i < source->root_count; i++) {
+        const root *r = source->roots[i];
+        if (r->kind == NMF_ROOT_IMPORT && r->as.import.library && nmf_text_is(r->as.import.path, "operations") &&
+            nmf_text_equal(r->name.text, e->as.path.name.text))
+            return true;
+    }
+    return !source;
 }
 static nmf_text_t native_callee(const nmf_ast_expr_t *e)
 {
-    nmf_text_t name = {0};
-    if (e->as.path.count == 1)
-        called_name(e, &name);
-    else
-        name = e->as.path.postfix[0].as.member.text;
-    return name;
+    return e->as.path.postfix[0].as.member.text;
 }
 static calculation computation(lowering *l, const nmf_ast_expr_t *e)
 {
@@ -3335,7 +3355,7 @@ static calculation computation(lowering *l, const nmf_ast_expr_t *e)
         c.infix = e->as.binary.op;
         left = e->as.binary.left;
         right = e->as.binary.right;
-    } else if (native_call(e)) {
+    } else if (native_call(l ? l->entry : NULL, e)) {
         nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
         if (!args.count || args.count > 2 || args.items[0].key || (args.count == 2 && args.items[1].key))
             return c;
@@ -3767,7 +3787,7 @@ static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item
         infix = e->as.binary.op;
         left = operand(l, e->as.binary.left);
         right = operand(l, e->as.binary.right);
-    } else if (native_call(e)) {
+    } else if (native_call(l->entry, e)) {
         callee = native_callee(e);
         nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
         if (args.count != (right ? 1u : 2u) || args.items[0].key || (!right && args.items[1].key))
@@ -4592,7 +4612,7 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
         else if (v && v->kind == NMF_EXPR_BINARY) {
             first = &v->as.binary.left;
             second = &v->as.binary.right;
-        } else if (v && native_call(v)) {
+        } else if (v && native_call(l->entry, v)) {
             nmf_ast_arguments_t args = v->as.path.postfix[v->as.path.count - 1].as.call;
             first = args.count ? &args.items[0].value : NULL;
             second = args.count > 1 ? &args.items[1].value : NULL;
@@ -4888,9 +4908,10 @@ static bool attach_layouts(lowering *l)
     return true;
 }
 
-bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
+bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
+                                 size_t *count_out)
 {
-    lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena}, *l = &state;
+    lowering state = {.document = doc, .source = a, .entry = entry, .st = st, .arena = st->arena}, *l = &state;
     if (!attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");

@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=a2ee6eab8f100b9d96acdc4e1b773a6f5f97f916991eea957423840cc09a07c7 size=396
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
 [format]
-status=0
-text sha256=fda0e4010b79e6328365db28a1a32c195fc56d989cab0c929c5de80899c6130d size=346
-stable=1
-faithful=1
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
 [analyze]
-status=3 line=7 column=26 detail=E_FLOW_STATIC 7:26: with overrides only data slots: pin, pout, local, setting and target
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
 [damage]
-cases=326 diagnostics sha256=8c31bc72dd64152397792536c249ee7379d22c351f2e1f7a8a644ae7e92faf58 size=28224
+cases=326 diagnostics sha256=3692618f3487a291a8f9626dde65719f5b4f2a40bb1f15e9080af491aba61f20 size=34581

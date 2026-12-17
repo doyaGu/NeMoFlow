@@ -1586,6 +1586,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         seen[at] = true;
         nmf_guid_t host = have->as.port.host_type;
         bool native = host.d1 || host.d2;
+        nmf_ast_type_ref_t retype = {0};
         const nmf_extern_type_t *type = have->as.port.declared;
         if (want->as.port.type.name.text.data) {
             const nmf_extern_type_t *written = named_type(e, want);
@@ -1594,9 +1595,14 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             const char *name = want->as.port.type.name.text.data;
             nmf_guid_t guid = written ? written->guid : (nmf_guid_t){0};
             bool same;
+            bool retyped = false;
             if (native) {
                 bool known = written || e->catalog->type_guid(e->catalog->user, name, &guid);
                 same = known && nmf_guid_equal(guid, host);
+                /* A slot the prototype lets an instance retype takes the
+                 * type written for it. */
+                retyped = !same && known && have->as.port.retypable;
+                same = same || retyped;
             } else {
                 same = nmf_extern_types_same(name, written, have->as.port.type.name.text.data, type);
             }
@@ -1607,12 +1613,25 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             }
             if (native)
                 type = host_type(e, written, want->as.port.type.name);
+            if (retyped) {
+                host = guid;
+                retype = want->as.port.type;
+            }
         }
         if (e->st.failed)
             return;
         nmf_ast_item_t *copy = clone(e, have);
         if (!copy)
             return;
+        if (retype.name.text.data) {
+            copy->as.port.type = retype;
+            copy->as.port.host_type = host;
+            copy->as.port.declared = type;
+        }
+        if (!want->as.port.value) { /* Only its type, for a linked slot. */
+            items.data[at] = copy;
+            continue;
+        }
         const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, want->as.port.value, 0);
         const nmf_extern_type_t *made = value && value->kind == NMF_EXPR_PATH
                                               ? value->as.path.constructs : NULL;
@@ -1682,6 +1701,76 @@ static bool native_schema(elaboration_t *e, const nmf_ast_item_t *node, const vo
     }
     nmf_diagnostic_release(&d);
     return rc == NMF_OK;
+}
+
+/* Op<Name> is the native Op that runs the parameter operation Name: Op
+ * keeps the operation's guid in its two locals, which the name gives their
+ * values. A declared operation is found first, then the host's of the name. */
+static const nmf_ast_item_t *op_node(elaboration_t *e, const nmf_ast_item_t *v, const void *native)
+{
+    static const nmf_guid_t op = {0x2d5d6d01u, 0x6a353eb0u};
+    nmf_ast_name_t named = v->as.node.operation;
+    if (!e->catalog) {
+        e->st.failed = true;
+        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, named.span,
+                            "An Op node that names its operation requires a host catalog");
+        return NULL;
+    }
+    if (!e->catalog->prototype_has_guid ||
+        !e->catalog->prototype_has_guid(e->catalog->user, native, op)) {
+        fail(e, named.span, "Only an Op node names the operation it runs");
+        return NULL;
+    }
+    if (v->as.node.exact) {
+        fail(e, named.span, "An Op node that names its operation takes its values from with");
+        return NULL;
+    }
+    for (size_t i = 0; i < v->as.node.body.count; i++) {
+        const nmf_ast_item_t *x = v->as.node.body.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_LOCAL) {
+            fail(e, x->span, "An Op node's operation gives its locals their values");
+            return NULL;
+        }
+    }
+    nmf_guid_t guid;
+    size_t number = nmf_scopes_resolve_operation(&e->blocks.scopes, e->active->scope,
+                                                 (nmf_ast_type_ref_t){.name = named});
+    const nmf_catalog_t *host = e->catalog->native_catalog;
+    if (number != NMF_NO_OPERATION &&
+        e->blocks.scopes.operations[number].root->kind != NMF_ROOT_OPERATION_DEFINITION) {
+        guid = e->blocks.operations.items[e->blocks.scopes.operations[number].index].guid;
+    } else if (number != NMF_NO_OPERATION) {
+        fail(e, named.span, "Source operation '%s' has no guid for an Op to run", named.text.data);
+        return NULL;
+    } else if (!host || host->size < offsetof(nmf_catalog_t, operation_named) + sizeof(host->operation_named) ||
+               !host->operation_named || !host->operation_named(host->user, named.text.data, &guid)) {
+        fail(e, named.span, "'%s' is neither a declared operation nor one the host has", named.text.data);
+        return NULL;
+    }
+    nmf_ast_item_t *copy = clone(e, v);
+    nmf_ast_item_t **items = nmf_static_alloc(&e->st, (v->as.node.body.count + 2) * sizeof(*items));
+    if (!copy || !items)
+        return NULL;
+    memcpy(items, v->as.node.body.data, v->as.node.body.count * sizeof(*items));
+    for (int j = 0; j < 2; j++) {
+        nmf_ast_item_t *local = nmf_static_alloc(&e->st, sizeof(*local));
+        const nmf_ast_expr_t *index = nmf_static_make_int(&e->st, j, named.span);
+        const nmf_ast_expr_t *value = nmf_static_make_int(&e->st, (int32_t)(j ? guid.d2 : guid.d1), named.span);
+        if (!local || !index || !value)
+            return NULL;
+        local->kind = NMF_ITEM_PORT;
+        local->span = named.span;
+        local->as.port.lane = NMF_PORT_LOCAL;
+        local->as.port.type.name = (nmf_ast_name_t){.text = literal("int"), .span = named.span};
+        local->as.port.override_index = (nmf_ast_expr_t *)index;
+        local->as.port.value = (nmf_ast_expr_t *)value;
+        local->as.port.given = true;
+        items[v->as.node.body.count + (size_t)j] = local;
+    }
+    copy->as.node.body = (nmf_ast_items_t){items, v->as.node.body.count + 2};
+    copy->as.node.with_values = true;
+    copy->as.node.operation = (nmf_ast_name_t){0};
+    return copy;
 }
 
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
@@ -1790,10 +1879,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         fail(e, v->span, "A native node takes its parameter values from an exact body");
         return;
     }
-    if (v->as.node.operation.text.data) {
-        fail(e, v->as.node.operation.span, "An Op node's operation is not yet compiled here");
+    if (v->as.node.operation.text.data && !(v = op_node(e, v, native)))
         return;
-    }
     nmf_ast_item_t *node = clone(e, v);
     if (!node)
         return;
@@ -2134,10 +2221,12 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
     for (const symbols_t *s = scope; s;) {
         const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
         if (item) {
-            bool data = item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
-                        item->as.port.lane != NMF_PORT_TARGET;
-            bool seen = !outside || item->as.port.lane == NMF_PORT_LOCAL ||
-                        item->as.port.lane == NMF_PORT_SETTING;
+            /* A wire, or an operation read as its result, feeds a pin too. */
+            bool wire = item->kind == NMF_ITEM_WIRE || item->kind == NMF_ITEM_OPERATION;
+            bool data = wire || (item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
+                                 item->as.port.lane != NMF_PORT_TARGET);
+            bool seen = !outside || (!wire && (item->as.port.lane == NMF_PORT_LOCAL ||
+                                               item->as.port.lane == NMF_PORT_SETTING));
             return data && seen ? item : NULL;
         }
         if (s->parent)
@@ -2223,8 +2312,11 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                     append(e, &links, slot_link(e, owner, port, one));
                 }
                 edited = true;
-                if (node && v->as.node.with_values && !port->as.port.value)
-                    continue; /* A with body lists only what it changes. */
+                /* A with body lists only what it changes: a value, or a
+                 * type the slot is given. */
+                if (node && v->as.node.with_values && !port->as.port.value &&
+                    !port->as.port.type.name.text.data)
+                    continue;
                 nmf_ast_item_t *kept_port = clone(e, port);
                 if (kept_port)
                     kept_port->as.port.destination = NULL;
@@ -2237,8 +2329,8 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
             }
             append(e, &links, slot_link(e, owner, port, port->as.port.value));
             edited = true;
-            if (node && v->as.node.with_values)
-                continue; /* A with body lists only what it changes. */
+            if (node && v->as.node.with_values && !port->as.port.type.name.text.data)
+                continue;
             nmf_ast_item_t *bare = clone(e, port);
             if (bare) {
                 bare->as.port.value = NULL;
@@ -2265,6 +2357,170 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
     for (size_t i = 0; i < links.count; i++)
         append(e, &out, links.items[i]);
     return (nmf_ast_items_t){out.items, out.count};
+}
+
+/* ---- Wires an operation computes --------------------------------------- */
+
+/* The declaration a name visible from here stands for, as symbol() finds it. */
+static const nmf_ast_item_t *symbol_item(const symbols_t *scope, nmf_text_t name)
+{
+    bool outside = false;
+    for (const symbols_t *s = scope; s;) {
+        const nmf_ast_item_t *item = find_symbol(s, name);
+        if (item)
+            return outside && !(item->kind == NMF_ITEM_PORT && (item->as.port.lane == NMF_PORT_LOCAL ||
+                                                                 item->as.port.lane == NMF_PORT_SETTING))
+                       ? NULL : item;
+        if (s->parent)
+            s = s->parent;
+        else {
+            outside = true;
+            s = s->around;
+        }
+    }
+    return NULL;
+}
+
+/* The guid of a written type: its declaration's, or the host's of its name. */
+static bool written_type_guid(elaboration_t *e, nmf_ast_type_ref_t ref, nmf_guid_t *out)
+{
+    const nmf_extern_type_t *type = NULL;
+    if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->active->scope, ref, &type))
+        return false;
+    if (type) {
+        *out = type->guid;
+        return true;
+    }
+    if (!ref.qualifier.text.data && e->catalog && e->catalog->type_guid &&
+        e->catalog->type_guid(e->catalog->user, ref.name.text.data, out))
+        return true;
+    fail(e, ref.name.span, "'%s' is not a type", ref.name.text.data);
+    return false;
+}
+
+/* The declaration of a type the operations' functions can name: one with
+ * the guid, among those the sources read. */
+static const nmf_extern_type_t *declared_guid(const elaboration_t *e, nmf_guid_t guid)
+{
+    for (size_t i = 0; i < e->blocks.types.count; i++)
+        if (nmf_guid_equal(e->blocks.types.items[i].guid, guid))
+            return &e->blocks.types.items[i];
+    return NULL;
+}
+
+/* `wire w: T = Operation(a, b);` is the parameter operation w of the
+ * declared operation, taking a and b and giving a value of T: a bare w
+ * reads its result. The function is the one of the arguments' types and
+ * T's that the original finds. False leaves any other wire to the wire
+ * expressions. */
+static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms, const nmf_ast_item_t *v,
+                      nmf_text_t prefix, item_list_t *output)
+{
+    nmf_ast_type_ref_t callee;
+    nmf_ast_arguments_t arguments;
+    if (!nmf_operation_call_name(v->as.wire.value, &callee, &arguments))
+        return false;
+    size_t number = nmf_scopes_resolve_operation(&e->blocks.scopes, e->active->scope, callee);
+    if (number == NMF_NO_OPERATION ||
+        e->blocks.scopes.operations[number].root->kind == NMF_ROOT_OPERATION_DEFINITION)
+        return false;
+    const nmf_extern_operation_t *operation =
+        &e->blocks.operations.items[e->blocks.scopes.operations[number].index];
+    const char *why = NULL;
+    if (e->catalog && e->catalog->declared_operation &&
+        !e->catalog->declared_operation(e->catalog->user, operation, &why)) {
+        fail(e, callee.name.span, "Operation '%s' is not the host's operation of its guid: %s",
+             operation->name, why ? why : "it could not be read");
+        return true;
+    }
+    if (arguments.count > 2) {
+        fail(e, v->as.wire.value->span, "A parameter operation takes at most two inputs");
+        return true;
+    }
+    /* The result's type, then the inputs'. */
+    const nmf_extern_type_t *types[3] = {NULL, NULL, NULL};
+    nmf_guid_t guid;
+    if (!written_type_guid(e, v->as.wire.type, &guid))
+        return true;
+    if (!(types[0] = declared_guid(e, guid))) {
+        fail(e, v->as.wire.type.name.span, "No declared type is '%s', which an operation's function "
+             "names by its declaration", v->as.wire.type.name.text.data);
+        return true;
+    }
+    for (size_t i = 0; i < arguments.count; i++) {
+        const nmf_ast_expr_t *a = arguments.items[i].value;
+        const nmf_ast_item_t *slot = a && a->kind == NMF_EXPR_PATH && !a->as.path.base && !a->as.path.count &&
+                                             !arguments.items[i].key
+                                         ? symbol_item(syms, a->as.path.name.text) : NULL;
+        nmf_ast_type_ref_t type = {0};
+        if (slot && slot->kind == NMF_ITEM_PORT && !slot->as.port.pulse)
+            type = slot->as.port.type;
+        else if (slot && slot->kind == NMF_ITEM_WIRE)
+            type = slot->as.wire.type;
+        else if (slot && slot->kind == NMF_ITEM_REG)
+            type.name = slot->as.variable.type;
+        if (!type.name.text.data) {
+            fail(e, a ? a->span : v->span, "An operation a wire calls takes parameters of the graph by name");
+            return true;
+        }
+        if (!written_type_guid(e, type, &guid))
+            return true;
+        if (!(types[i + 1] = declared_guid(e, guid))) {
+            fail(e, a->span, "No declared type is the type of '%s', which an operation's function names "
+                 "by its declaration", a->as.path.name.text.data);
+            return true;
+        }
+    }
+    int finds = nmf_extern_operation_finds(operation, types[0], types[1], types[2]);
+    if (finds <= 0) {
+        if (finds < 0)
+            nmf_static_out_of_memory(&e->st);
+        else
+            fail(e, v->as.wire.value->span,
+                 "Operation '%s' has no function from these arguments' types to '%s', or from the "
+                 "types they derive from", operation->name, v->as.wire.type.name.text.data);
+        return true;
+    }
+    nmf_ast_item_t *o = nmf_static_alloc(&e->st, sizeof(*o));
+    if (!o)
+        return true;
+    o->kind = NMF_ITEM_OPERATION;
+    o->span = v->span;
+    o->origin = v->origin;
+    o->as.operation.name = scoped(e, prefix, v->as.wire.name);
+    o->as.operation.operation = callee;
+    o->as.operation.function.input_count = arguments.count;
+    o->as.operation.function.span = v->as.wire.value->span;
+    o->as.operation.function.result.name = (nmf_ast_name_t){.text = literal(types[0]->name)};
+    o->as.operation.guid = operation->guid;
+    o->as.operation.types.result = types[0]->guid;
+    o->as.operation.types.input1 = o->as.operation.types.input2 = NMF_GUID_NONE;
+    for (size_t i = 0; i < arguments.count; i++) {
+        o->as.operation.function.inputs[i].name = (nmf_ast_name_t){.text = literal(types[i + 1]->name)};
+        *(i ? &o->as.operation.types.input2 : &o->as.operation.types.input1) = types[i + 1]->guid;
+    }
+    append(e, output, o);
+    for (size_t i = 0; i < arguments.count && !e->st.failed; i++) {
+        nmf_ast_postfix_t *port = nmf_static_alloc(&e->st, sizeof(*port));
+        nmf_ast_expr_t *to = new_path(e, v->as.wire.name, arguments.items[i].value->span);
+        nmf_ast_item_t *link = nmf_static_alloc(&e->st, sizeof(*link));
+        const nmf_ast_expr_t *index = nmf_static_make_int(&e->st, (int64_t)i, to ? to->span : v->span);
+        if (!port || !to || !link || !index)
+            return true;
+        port->kind = NMF_POSTFIX_PORT;
+        port->as.port.lane = (nmf_ast_name_t){.text = literal("pin")};
+        port->as.port.index = (nmf_ast_expr_t *)index;
+        to->as.path.postfix = port;
+        to->as.path.count = 1;
+        link->kind = NMF_ITEM_CONNECT;
+        link->span = arguments.items[i].value->span;
+        link->origin = v->origin;
+        link->as.connect.from = endpoint(e, env, syms, arguments.items[i].value);
+        link->as.connect.to = endpoint(e, env, syms, to);
+        if (!e->st.failed)
+            append(e, output, link);
+    }
+    return true;
 }
 
 /* ---- then and forwarding ------------------------------------------------ */
@@ -2864,6 +3120,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             }
             break;
         case NMF_ITEM_WIRE:
+            if (wire_call(e, env, &syms, v, prefix, output))
+                break;
             if ((o = clone(e, v))) {
                 o->as.wire.name = scoped(e, prefix, v->as.wire.name);
                 o->as.wire.value = wire_expression(e, env, &syms, v->as.wire.value, 0);

@@ -1789,14 +1789,14 @@ static nmf_ast_items_t node_overrides(parser_t *p)
     while (!p->failed && p->lex.kind != '}') {
         nmf_port_kind_t lane;
         bool pulse;
-        if (!slot_kind(p, &lane, &pulse)) {
-            fail(p, "with overrides only data slots: pin, pout, local, setting and target");
+        size_t begin = p->lex.span.begin;
+        if (!slot_kind(p, &lane, &pulse) || pulse) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                    "with overrides only data slots: pin, pout, local, setting and target");
             break;
         }
-        /* A lifted source may also name the node's pulses, in order. */
-        size_t begin = p->lex.span.begin;
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
-        if (!entry || !slot(p, entry, lane, pulse, !pulse))
+        if (!entry || !slot(p, entry, lane, false, true))
             break;
         entry->span = span_from(p, begin);
         entry->origin = p->source;

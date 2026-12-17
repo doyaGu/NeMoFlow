@@ -1806,3 +1806,79 @@ foreach(name IN ITEMS chain branch block)
         message(FATAL_ERROR "then ${name} does not compile to its links")
     endif()
 endforeach()
+
+# Op<Name> runs the parameter operation Name, whose guid Op keeps in its two
+# locals; it compiles to the Op whose locals are written out. Op creates its
+# parameters, so with gives them the types of the function it runs.
+set(op_head [=[script S on none {
+    in Go; out Done;
+    local a: int = 7; local b: int = 3; local rest: int = 0;
+]=])
+set(op_tail [=[
+    link Go -> mod.in[0]; link mod.out[0] -> Done;
+}
+]=])
+set(op_named [=[    node mod: Op<Modulo> with { pin p1: int = a; pin p2: int = b; pout res: int -> rest; }]=])
+set(op_locals [=[    node mod: Op with { pin p1: int = a; pin p2: int = b; pout res: int -> rest; local[0]: int = 708790966; local[1]: int = 1966754336; }]=])
+foreach(name IN ITEMS op_named op_locals)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${op_head}${${name}}${op_tail}")
+    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${SCRATCH}/op_named.nms" "${SCRATCH}/op_locals.nms" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "Op<Modulo> does not compile to the Op that keeps Modulo's guid")
+endif()
+set(bad_not_op [=[    node mod: Nop<Modulo>;]=])
+set(bad_unknown [=[    node mod: Op<NoSuchOperation>;]=])
+set(bad_locals [=[    node mod: Op<Modulo> with { local[0]: int = 1; }]=])
+set(bad_fixed [=[    node mod: TT_Debug with { pin DebugText: int = 2; }]=])
+set(bad_not_op_says "Only an Op node names the operation it runs")
+set(bad_unknown_says "'NoSuchOperation' is neither a declared operation nor one the host has")
+set(bad_locals_says "An Op node's operation gives its locals their values")
+set(bad_fixed_says "The override type differs from slot 'DebugText'")
+foreach(name IN ITEMS bad_not_op bad_unknown bad_locals bad_fixed)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${op_head}${${name}}${op_tail}")
+    run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+
+# A wire that calls an imported parameter operation compiles to that
+# operation, its inputs linked from the graph's parameters; a pin that
+# names the wire reads the operation's result.
+set(wire_head [=[import operations as O;
+import types as T;
+script S on none {
+    in Go;
+    out Done;
+    local o: CK3dEntity = none;
+    local a: int = 7;
+    local b: int = 3;
+]=])
+set(wire_tail [=[
+    node d: TT_Debug with { pin DebugText: string = n; }
+    link Go -> d.in[0];
+    link d.out[0] -> Done;
+}
+]=])
+set(wire_call [=[    wire n: string = O."Get Name"(o);]=])
+set(wire_item [=[    operation n: O."Get Name"(T."3D Entity") -> str;
+    link o -> n.pin[0];]=])
+foreach(name IN ITEMS wire_call wire_item)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${wire_head}${${name}}${wire_tail}")
+    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${SCRATCH}/wire_call.nms" "${SCRATCH}/wire_item.nms" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "A wire calling Get Name does not compile to the operation it calls")
+endif()
+set(bad_unimported [=[    wire n: string = "Get Name"(o);]=])
+set(bad_no_function [=[    wire n: string = O.Modulo(a, b);]=])
+set(bad_literal [=[    wire n: string = O.Modulo(a, 3);]=])
+set(bad_unimported_says "'Get Name' is not declared in this graph")
+set(bad_no_function_says "Operation 'Modulo' has no function from these arguments' types to 'string'")
+set(bad_literal_says "An operation a wire calls takes parameters of the graph by name")
+foreach(name IN ITEMS bad_unimported bad_no_function bad_literal)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${wire_head}${${name}}${wire_tail}")
+    run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()

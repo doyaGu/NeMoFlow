@@ -417,6 +417,9 @@ struct nmf_ast_item {
              * pulse, or when it names the host's. */
             const struct nmf_extern_type *declared;
             nmf_guid_t host_type; /* Stable type identity of a catalog slot, if known. */
+            /* A native slot whose prototype lets an instance give it another
+             * type: its lane is variable or one the block creates. */
+            bool retypable;
         } port;
         struct {
             nmf_ast_name_t name, type; /* A const's type is optional. */

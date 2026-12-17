@@ -172,8 +172,16 @@ nmf_status_t nmf_native_slots(const nmf_catalog_t *catalog, const nmf_prototype_
                                       : setting   ? NMF_PORT_SETTING
                                                   : NMF_PORT_LOCAL,
                                       desc->name, type);
-            if (q)
+            if (q) {
                 q->as.port.host_type = desc->type;
+                uint32_t retypes = lane == 0 ? NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
+                                                   NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS
+                                   : lane == 1 ? NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS |
+                                                   NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS
+                                   : setting ? 0
+                                             : NMF_BEHAVIOR_CREATES_LOCALS;
+                q->as.port.retypable = (p->flags & retypes) != 0;
+            }
         }
     if (body.failed)
         return NMF_OUT_OF_MEMORY;

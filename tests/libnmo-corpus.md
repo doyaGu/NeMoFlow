@@ -22,7 +22,6 @@
 | `design-029` | `stage` 等寄存器无序访问 | Listening 状态按 advance、pair、heard、timed、ticked 排序 |
 | `scratch-043` | `duration` 无序访问 | `toggle < up` |
 | `scratch-045` | `flag` 无序访问 | Cold 和 Hot 状态分别指定 `toggle < down` |
-| `reject-behavior-beside-node-type` | Identity 的精确端口类型与目录不符 | 输入、输出由 int 改为 float |
 | `accept-operation-beside-behavior` | 宿主没有操作 `6DF3B5E2-4EE45A4B` | 用本地目录 Not 的 `0E5C02E8-3AAD7BB8` |
 
 ## 422 份未驱动

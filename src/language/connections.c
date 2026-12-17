@@ -177,6 +177,9 @@ static endpoint_t resolve(const graph_t *g, const nmf_ast_expr_t *e)
         }
         if (v->kind == NMF_ITEM_PULSE)
             return (endpoint_t){.kind = RELAY, .slot = b};
+        /* An operation read by its name is its result. */
+        if (v->kind == NMF_ITEM_OPERATION && b->child)
+            return (endpoint_t){POUT, v->as.operation.types.result, &b->child->bindings[2]};
         if (v->kind == NMF_ITEM_PORT || v->kind == NMF_ITEM_EXPOSE)
             return bound(b, false);
         return endpoint(INVALID);

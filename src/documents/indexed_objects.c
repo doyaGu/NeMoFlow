@@ -2730,7 +2730,7 @@ bool nmf_has_indexed_document(const nmf_ast_t *a)
 }
 
 /* Return whether this codec handled the document, including diagnostics. */
-bool nmf_indexed_lower(nmf_static_t *st, nmf_ast_t *a)
+bool nmf_indexed_lower(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry)
 {
     for (size_t i = 0; i < a->root_count; ++i) {
         root *r = a->roots[i];
@@ -2747,7 +2747,7 @@ bool nmf_indexed_lower(nmf_static_t *st, nmf_ast_t *a)
             has_scripts = a->roots[j]->kind == NMF_ROOT_SCRIPT;
         root **scripts = NULL;
         size_t count = 0;
-        if (has_scripts && !nmf_indexed_restore_scripts(st, a, r, &scripts, &count))
+        if (has_scripts && !nmf_indexed_restore_scripts(st, a, entry, r, &scripts, &count))
             return true;
 
         lower(st, a, r);

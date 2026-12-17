@@ -636,16 +636,11 @@ require_text("${v8}.packed.readable.nmf" "pin A: float = 0.5;")
 require_text("${v8}.packed.readable.nmf" "settings: {pins: [&durationInput, &aInput]}")
 require_text("${v8}.packed.readable.nmf" "inputs: [{symbol: &BehaviorIO_8, name: \"Trigger\"}]")
 require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOutput,")
-# A packed node's pulses save no file ID; --names-from keeps their names
-# by the node's, their lane and their place.
+# A native node's pulses go by the names it saved; with names none.
 file(READ "${v8}.packed.readable.nmf" renamed)
 string(REPLACE "node notify: \"Bezier Progression\" with { pin Duration"
        "node notify: \"Bezier Progression\" with { in go; pin Duration" renamed "${renamed}")
-file(WRITE "${v8}.renamed.nmf" "${renamed}")
-run(0 "" compile --new "${v8}.renamed.nmf" -o "${v8}.renamed.nmo")
-same("${v8}.packed.nmo" "${v8}.renamed.nmo")
-readable("${v8}.packed.nmo" "${v8}.repacked" --lift --names-from "${v8}.renamed.nmf")
-require_text("${v8}.repacked.nmf" "with {\n            in go;\n            pin Duration")
+reject("${renamed}" "with overrides only data slots")
 
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.
@@ -2052,12 +2047,7 @@ require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = lInput + rInput;"
 require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
 require_text("${v8}.nested.readable.nmf" [=[emit notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
-# A native node leaves out its pulses; declaring them lets a source rename one.
-string(REPLACE [=[["Trigger"]]=] [=[["receive"]]=] renamed "${nested}")
-string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in receive; }]=] renamed "${renamed}")
-file(WRITE "${v8}.port.nmf" "${renamed}")
-run(0 "" compile --new "${v8}.port.nmf" -o "${v8}.port.nmo")
-same("${v8}.nested.nmo" "${v8}.port.nmo")
+# A native node leaves out its pulses, which go by the names it saved.
 string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["unknown"]]=] invalid "${nested}")
 reject("${invalid}" "invalid action destination")
 readable("${SCRATCH}/widget.cmo" "${SCRATCH}/widget.readable" --import widgets)
@@ -2075,9 +2065,7 @@ endfunction()
 string(REPLACE [=[notify.in["Trigger"]]=] [=["notify".in["Trigger"]]=] quoted "${nested}")
 build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
-string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
-string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
-string(REPLACE [=[["Enter"]]=] [=[["in"]]=] spaced "${spaced}")
+string(REPLACE [=[["Enter"]]=] [=[["in"]]=] spaced "${nested}")
 string(REGEX REPLACE "([[ (])Enter([];)])" [=[\1"in"\2]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")
 string(REPLACE "start ->" [=["begin now" ->]=] spaced "${spaced}")

@@ -444,6 +444,11 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
                           p->kind == NMF_ROLE_PIN || p->kind == NMF_ROLE_POUT ||
                           p->kind == NMF_ROLE_TARGET))
             at = i;
+        /* An operation read by its name is its result, its only output. */
+        if (!ref.lane && p->kind == NMF_ROLE_OPERATION)
+            for (int k = p->first_child; k >= 0; k = s->roles[k].next_sibling)
+                if (s->roles[k].kind == NMF_ROLE_POUT)
+                    at = k;
         if (ref.lane && (behavior_kind(p->kind) || p->kind == NMF_ROLE_OPERATION)) {
             int k = eq(ref.lane, "pin")      ? NMF_ROLE_PIN
                     : eq(ref.lane, "pout")   ? NMF_ROLE_POUT
@@ -749,7 +754,15 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                           nmf_guid_equal(slot->type, NMF_GUID_FLOAT) &&
                           (identity || nmf_guid_equal(p->guid, NMF_BLOCK_MINI_CALCULATOR) ||
                            nmf_guid_equal(p->guid, NMF_BLOCK_TEST));
-        if (!nmf_guid_equal(type, slot->type) && !typed_identity && !typed_switch && !typed_time)
+        /* An instance may give a slot of a variable or created lane another type. */
+        uint32_t retypes = lane(v, NMF_PORT_IN)    ? NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
+                                                         NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS
+                           : lane(v, NMF_PORT_OUT) ? NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS |
+                                                         NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS
+                           : lane(v, NMF_PORT_LOCAL) ? NMF_BEHAVIOR_CREATES_LOCALS
+                                                     : 0;
+        if (!nmf_guid_equal(type, slot->type) && !typed_identity && !typed_switch && !typed_time &&
+            !(p->flags & retypes))
             return fail(c, "exact native parameter type differs from catalog");
     }
     c->at = node;

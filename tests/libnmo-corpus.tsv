@@ -3,6 +3,7 @@ accept-attribute-groups	open	no-model	not-driven	host-base	Anchored IDs and base
 accept-behavior-anonymous-handler	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-any	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-graph	run	agreed	agreed	existing	Direct behavior
+accept-behavior-beside-retyped-node	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-state	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside	run	agreed	agreed	existing	Direct behavior
 accept-behavior-kept-slot	run	agreed	agreed	existing	Direct behavior
@@ -182,7 +183,6 @@ reject-behavior-beside-any-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowh
 reject-behavior-beside-emit-output	open	E_FLOW_SYNTAX	not-driven	reject	Expected a pulse output after emit
 reject-behavior-beside-emit-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
 reject-behavior-beside-event-input	open	E_FLOW_SYNTAX	not-driven	reject	Expected an event or input pulse
-reject-behavior-beside-node-type	lower	E_FLOW_STRUCTURE	not-lowered	reject	exact native parameter type differs from catalog
 reject-behavior-beside-not-node	open	E_FLOW_RTL	not-driven	reject	A handler waits on an output pulse of a node beside it, written n.out[k]
 reject-behavior-beside-quoted-name	open	E_FLOW_STATIC	not-driven	reject	Unknown quoted pulse 'back.in[0]' (generated paths are written without quotes)
 reject-behavior-beside-register-port	open	E_FLOW_STATIC	not-driven	reject	unbound/ambiguous data endpoint or wrong pulse direction
@@ -469,7 +469,7 @@ reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
 reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'on@1' is the name of an unnamed handler
 reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	An unnamed handler has no name to order
-reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	with overrides only data slots: pin, pout, local, setting and target
+reject-with-pulse	open	E_FLOW_SYNTAX	not-driven	reject	with overrides only data slots: pin, pout, local, setting and target
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script
 scratch-000	run	agreed	agreed	existing	Direct behavior

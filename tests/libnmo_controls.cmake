@@ -31,9 +31,6 @@ ordered_control(design-029 "fsm Mode("
 ordered_control(scratch-043 "on toggle(" "toggle < up")
 ordered_control(scratch-045 "fsm Mode(" "Mode.Cold.toggle < Mode.Cold.down" "Mode.Hot.toggle < Mode.Hot.down")
 
-read_sample(reject-behavior-beside-node-type identity)
-string(REPLACE ": int;" ": float;" identity "${identity}")
-control(reject-behavior-beside-node-type "${identity}")
 read_sample(accept-operation-beside-behavior operation)
 string(REPLACE "6df3b5e2-4ee45a4b" "0e5c02e8-3aad7bb8" operation "${operation}")
 control(accept-operation-beside-behavior "${operation}")

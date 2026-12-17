@@ -1,3 +1,5 @@
+// Identity's inputs are variable and its outputs are ones it creates, so an
+// instance gives them the type it copies; a behavior beside it listens to it.
 script S on none {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
