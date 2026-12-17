@@ -1217,6 +1217,74 @@ static bool constant_value(const val *v)
 {
     return is(v, STRING) || is(v, UNSIGNED) || is(v, SIGNED) || is(v, REAL) || is(v, BOOL);
 }
+static bool number_value(const val *v)
+{
+    return is(v, UNSIGNED) || is(v, SIGNED) || is(v, REAL);
+}
+/* A vector, color, rectangle or matrix: numbers a source writes as its
+ * type's constructor, `Color(1, 1, 1, 0.5)`. */
+static bool composite_value(const val *v)
+{
+    if (!is(v, ARRAY) || length(v) < 2)
+        return false;
+    each(i, v) if (!number_value(at(v, i))) return false;
+    return true;
+}
+static void write_value(nmf_buffer_t *out, const char *type_name, const val *v)
+{
+    nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
+    if (!composite_value(v)) {
+        nmf_ast_write_expr(out, &e);
+        return;
+    }
+    nmf_literal_write_name(out, word(type_name));
+    nmf_printf(out, "(");
+    each(i, v) {
+        e.as.value = (val *)at(v, i);
+        nmf_printf(out, i ? ", " : "");
+        nmf_ast_write_expr(out, &e);
+    }
+    nmf_printf(out, ")");
+}
+/* The number an argument of a constructor writes, a negative one with a
+ * sign, as a list of numbers would hold it. */
+static const val *argument_number(nmf_arena_t *a, const nmf_ast_expr_t *e)
+{
+    if (e && e->kind == NMF_EXPR_VALUE && number_value(e->as.value))
+        return e->as.value;
+    if (!e || e->kind != NMF_EXPR_UNARY || e->as.unary.op != '-' || !e->as.unary.operand ||
+        e->as.unary.operand->kind != NMF_EXPR_VALUE || !number_value(e->as.unary.operand->as.value))
+        return NULL;
+    const val *n = e->as.unary.operand->as.value;
+    val *out = make(a, is(n, REAL) ? NMF_VALUE_REAL : NMF_VALUE_SIGNED, 0);
+    if (!out)
+        return NULL;
+    *out = *n;
+    if (is(n, REAL))
+        out->as.real = -n->as.real;
+    else if (is(n, UNSIGNED) && n->as.unsigned_integer <= (uint64_t)INT64_MAX) {
+        out->kind = NMF_VALUE_SIGNED;
+        out->as.signed_integer = -(int64_t)n->as.unsigned_integer;
+    } else
+        return NULL;
+    return out;
+}
+/* The list of numbers `Type(n, ...)` writes for a slot of type `type`. */
+static const val *constructed(nmf_arena_t *a, const nmf_ast_expr_t *e, nmf_text_t type)
+{
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count != 1 ||
+        e->as.path.postfix[0].kind != NMF_POSTFIX_CALL || !nmf_text_equal(e->as.path.name.text, type))
+        return NULL;
+    nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+    val *list = args.count >= 2 ? make(a, NMF_VALUE_ARRAY, args.count) : NULL;
+    for (size_t i = 0; list && i < args.count; i++) {
+        const val *n = args.items[i].key ? NULL : argument_number(a, args.items[i].value);
+        if (!n)
+            return NULL;
+        list->as.array.items[list->as.array.count++] = (val *)n;
+    }
+    return list;
+}
 
 /* A copy of a record with `key`'s value replaced in place, or added after
  * `after` (at the end when NULL or absent); NULL `value` drops the key. */
@@ -1556,7 +1624,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
                         !type(held->object, "BehaviorLink") && !type(held->object, "ParameterOperation");
         bool object = !v && (is(target, NONE) || (declared && nmf_literal_plain_name(target->as.text)));
         nmf_guid_t t;
-        const char *type_name = (constant_value(v) || object) && parameter_type(lf, &t) && p->catalog &&
+        const char *type_name = (constant_value(v) || composite_value(v) || object) && parameter_type(lf, &t) && p->catalog &&
                                         p->catalog->type_name
                                     ? p->catalog->type_name(p->catalog->user, t) : NULL;
         if (!type_name || clashes(p, b, name->as.text)) {
@@ -1564,14 +1632,13 @@ static bool fold_constants(projection *p, const val *b, int depth)
                 return false;
             continue;
         }
-        nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
         nmf_printf(p->out, "%*spin ", depth, "");
         nmf_literal_write_name(p->out, name->as.text);
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         nmf_printf(p->out, " = ");
         if (!object)
-            nmf_ast_write_expr(p->out, &e);
+            write_value(p->out, type_name, v);
         else if (is(target, NONE))
             nmf_printf(p->out, "none");
         else
@@ -1611,16 +1678,15 @@ static bool keys_within(const val *record, const char *const *keys)
 }
 /* The value a graph's local declaration shows, written to `out`; false for
  * one it cannot show. */
-static bool local_value(projection *p, const val *param, nmf_buffer_t *out)
+static bool local_value(projection *p, const val *param, const char *type_name, nmf_buffer_t *out)
 {
     static const char *const keys[] = {"type", "value", "reference", NULL};
     const val *v = get(param, "value"), *target = get(param, "reference");
     if (!keys_within(param, keys))
         return false;
-    if (v && constant_value(v)) {
-        nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
+    if (v && (constant_value(v) || composite_value(v))) {
         nmf_printf(out, " = ");
-        nmf_ast_write_expr(out, &e);
+        write_value(out, type_name, v);
         return true;
     }
     if (v)
@@ -1662,7 +1728,7 @@ static bool declare_slots(projection *p, const val *b, size_t at_text, bool spac
             bool shown;
             if (k)
                 shown = type(s->object, "ParameterLocal") && keys_within(f, local_keys) &&
-                        local_value(p, get(f, "parameter"), &lines);
+                        local_value(p, get(f, "parameter"), type_name, &lines);
             else {
                 const val *direct = get(f, "direct"), *source = get(direct, "source");
                 shown = type(s->object, "ParameterIn") && keys_within(f, pin_keys) &&
@@ -3251,6 +3317,8 @@ static bool fill_declared(lowering *l, const item *x)
             key = "reference";
         } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
             constant = e->as.value;
+        else if ((constant = constructed(l->arena, e, x->as.port.type.name.text)))
+            ;
         else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
                  scoped_index(l, e->as.path.name.text) != SIZE_MAX) {
             constant = ref(l->arena, scoped_name(l, e->as.path.name.text));
@@ -3381,6 +3449,8 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
         key = "reference";
     } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
         constant = e->as.value;
+    else if ((constant = constructed(l->arena, e, x->as.port.type.name.text)))
+        ;
     else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
              scoped_index(l, e->as.path.name.text) != SIZE_MAX) {
         constant = ref(l->arena, scoped_name(l, e->as.path.name.text));
@@ -3768,6 +3838,8 @@ static bool constant_line(lowering *l, const item *node, const char *name)
         const nmf_ast_expr_t *e = x->as.port.value;
         if (e->kind == NMF_EXPR_VALUE)
             return !is(e->as.value, NONE);
+        if (constructed(l->arena, e, x->as.port.type.name.text))
+            return true;
         if (e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
             return false;
         size_t k = scoped_index(l, e->as.path.name.text);

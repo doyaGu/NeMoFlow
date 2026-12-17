@@ -571,6 +571,23 @@ require_text("${v8}.slots.readable.nmf" "object durationInput: ParameterIn { id:
 require_text("${v8}.slots.readable.nmf" "pin A: float = 0.5;")
 require_text("${v8}.slots.readable.nmf" "object a: ParameterLocal { id: 37; }")
 
+# A color, vector, rectangle or matrix reads as its type's constructor, and
+# a source may change its numbers.
+string(REPLACE [=[type: guid"47884c3f-432c2c20", source: &slotValue]=] [=[type: guid"57d42fee-7cbb3b91", source: &slotValue]=] colors "${slots}")
+string(REPLACE [=[type: guid"47884c3f-432c2c20", value: 0.5]=] [=[type: guid"57d42fee-7cbb3b91", value: [1, 0.5, 0, 1]]=] colors "${colors}")
+file(WRITE "${v8}.colors.nmf" "${colors}")
+run(0 "" compile --new "${v8}.colors.nmf" -o "${v8}.colors.nmo")
+readable("${v8}.colors.nmo" "${v8}.colors.readable" --lift)
+require_text("${v8}.colors.readable.nmf" "pin A: color = color(1, 0.5, 0, 1);")
+run(0 "" compile --new "${v8}.colors.readable.nmf" -o "${v8}.colors.again.nmo")
+same("${v8}.colors.nmo" "${v8}.colors.again.nmo")
+file(READ "${v8}.colors.readable.nmf" recolored)
+string(REPLACE "color(1, 0.5, 0, 1)" "color(1, 0.5, 0, -0.25)" recolored "${recolored}")
+file(WRITE "${v8}.recolored.nmf" "${recolored}")
+run(0 "" compile --new "${v8}.recolored.nmf" -o "${v8}.recolored.nmo")
+readable("${v8}.recolored.nmo" "${v8}.recolored.readable" --lift)
+require_text("${v8}.recolored.readable.nmf" "pin A: color = color(1, 0.5, 0, -0.25);")
+
 # An output or a local holding its prototype's default leaves the value out,
 # and compiling gives it back; one holding another value keeps it.
 set(defaults "${twins}")
