@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=71a00e467d8b136509012b60890843fecf64eaab307aff0404e72d293c9458bc size=466
+[format]
+status=0
+text sha256=e45d7b862d74b7303a4703542e086177a549a082b1780556caa3deec85b6b633 size=383
+stable=1
+faithful=1
+[analyze]
+status=3 line=8 column=26 detail=E_FLOW_RTL 8:26: via names the native node that makes a decision, which only a lifted source has
+[damage]
+cases=340 diagnostics sha256=c41e8530adc3c2170a097059bcc0da72cf1a94457d9af9ef037c9bcee151fc1c size=29400

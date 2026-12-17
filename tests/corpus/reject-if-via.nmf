@@ -1,0 +1,9 @@
+// `if VALUE via node` names the native node that tests a lifted value. An
+// authored condition is the behavior's own, so it names no node.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    node relay: Nop;
+    on (Go) { if lit via relay { emit Done; } }
+}

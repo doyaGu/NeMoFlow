@@ -470,6 +470,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, "case ");
             expression_at(b, s->as.select.value, group_head(b, s->as.select.value, NULL)
                                                      ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
+            if (s->as.select.via) {
+                text(b, " via ");
+                expression(b, s->as.select.via);
+            }
             text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
@@ -498,6 +502,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression_at(b, s->as.branch.condition, group_head(b, s->as.branch.condition, "let")
                                                         ? NMF_PREC_PRIMARY + 1
                                                         : NMF_PREC_CONDITIONAL);
+            if (s->as.branch.via) {
+                text(b, " via ");
+                expression(b, s->as.branch.via);
+            }
             block(b, s->as.branch.then, depth + 1);
             if (s->as.branch.has_else) {
                 text(b, " else");

@@ -297,6 +297,7 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
             break;
         case NMF_STMT_IF:
             found = nmf_ast_search_expr(s, v->as.branch.condition) ||
+                    (v->as.branch.via && nmf_ast_search_expr(s, v->as.branch.via)) ||
                     nmf_ast_search_block(s, v->as.branch.then) ||
                     nmf_ast_search_block(s, v->as.branch.otherwise);
             break;
@@ -309,7 +310,8 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
             found = nmf_ast_search_block(s, v->as.update);
             break;
         case NMF_STMT_CASE:
-            found = nmf_ast_search_expr(s, v->as.select.value);
+            found = nmf_ast_search_expr(s, v->as.select.value) ||
+                    (v->as.select.via && nmf_ast_search_expr(s, v->as.select.via));
             for (size_t j = 0; !found && j < v->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &v->as.select.arms[j];
                 for (size_t k = 0; !found && k < arm->label_count; k++)

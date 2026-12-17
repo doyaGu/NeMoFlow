@@ -1968,7 +1968,8 @@ native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
 require_text("${view}" "node copy: Identity;")
 require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" "node add: Op(operation: \"Addition\") with {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
+require_text("${view}" "node add: Op(operation: \"Addition\");")
+require_text("${view}" "computedOutput = left + right via add;")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on (add.out[output]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
@@ -2053,25 +2054,46 @@ string(REPLACE [=[emit "other";]=] [=[emit "in";]=] invalid "${flow}")
 reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
-foreach(expr IN ITEMS "node copy: Identity;" "saved = sumOutput via copy;" [=[if check.pin["Condition"]]=]
-        [=[case pick.pin["Test"]]=] [=[add.pin["Left"] + add.pin["Right"]]=])
+foreach(expr IN ITEMS "node copy: Identity;" "saved = sumOutput via copy;" "if true via check {"
+        "case -1 via pick {" "computedOutput = left + right via add;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
-# An assignment shows the value an Identity's one pin holds, `x = VALUE via
-# node;`; changing it changes the pin, and it reads back the same way.
+# A statement shows the values its node's pins hold, `x = VALUE via node;`;
+# changing one changes the pin, and it reads back the same way.
 string(REPLACE "saved = sumOutput via copy;" "saved = right via copy;" via_edit "${pulse_tree}")
+string(REPLACE "if true via check" "if false via check" via_edit "${via_edit}")
+string(REPLACE "left + right via add" "right + left via add" via_edit "${via_edit}")
 build_pulse_variant(via_edit "${via_edit}")
 readable("${v8}.via_edit.nmo" "${v8}.via_edit.readable" --lift)
-require_text("${v8}.via_edit.readable.nmf" "saved = right via copy;")
+foreach(expr IN ITEMS "saved = right via copy;" "if false via check {" "computedOutput = right + left via add;")
+    require_text("${v8}.via_edit.readable.nmf" "${expr}")
+endforeach()
+# A statement may show one pin's value and read another, whose line stays.
+string(REPLACE "left + right via add" "add.pin[0] + right via add" invalid "${pulse_tree}")
+string(REPLACE [=[node add: Op(operation: "Addition");]=]
+       [=[node add: Op(operation: "Addition") with { pin Left: int = left; }]=] invalid "${invalid}")
+build_pulse_variant(half_via "${invalid}")
+same("${v8}.tree.nmo" "${v8}.half_via.nmo")
 string(REPLACE "via copy;" "via nobody;" invalid "${pulse_tree}")
 reject("${invalid}" "via names no child node with one input")
 string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" invalid
        "${pulse_tree}")
-reject("${invalid}" "given by a via assignment too")
-# The pin's line in its node and a statement reading it say the same.
+reject("${invalid}" "given by a via statement too")
+string(REPLACE "left + right via add" "left + right via copy" invalid "${pulse_tree}")
+reject("${invalid}" "the pin's value is given by a via statement too")
+# The pins' lines in their nodes and statements reading them say the same.
 string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" pulse_tree
        "${pulse_tree}")
 string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["Value"];]=] pulse_tree "${pulse_tree}")
+string(REPLACE [=[node check: "Binary Switch";]=] [=[node check: "Binary Switch" with { pin Condition: bool = true; }]=]
+       pulse_tree "${pulse_tree}")
+string(REPLACE "if true via check" [=[if check.pin["Condition"]]=] pulse_tree "${pulse_tree}")
+string(REPLACE "pin First: int = -1;" "pin Test: int = -1;\n        pin First: int = -1;" pulse_tree "${pulse_tree}")
+string(REPLACE "case -1 via pick" [=[case pick.pin["Test"]]=] pulse_tree "${pulse_tree}")
+string(REPLACE [=[node add: Op(operation: "Addition");]=]
+       [=[node add: Op(operation: "Addition") with { pin Left: int = left; pin Right: int = right; }]=]
+       pulse_tree "${pulse_tree}")
+string(REPLACE "left + right via add" [=[add.pin["Left"] + add.pin["Right"]]=] pulse_tree "${pulse_tree}")
 build_pulse_variant(pin_form "${pulse_tree}")
 same("${v8}.tree.nmo" "${v8}.pin_form.nmo")
 string(REPLACE [=[copy.pin["Value"]]=] "copy.pin[0]" mixed "${pulse_tree}")
@@ -2096,12 +2118,16 @@ set(view "${v8}.repeated_pin.readable.nmf")
 require_text("${view}" "add.pin[0] + add.pin[1]")
 require_text("${view}" "if check.pin[0]")
 require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" [=[case pick.pin["pick \"one\""]]=])
+require_text("${view}" "case -1 via pick {")
 file(READ "${view}" numbered)
-# A pin named "1" read in its pin form is that name, not an index.
+# A pin named "1" read in its pin form is that name, not an index, and a
+# quoted pin name reads the same as in its line.
 string(REPLACE "node copy: Identity;" [=[node copy: Identity with { pin "1": int = sumOutput; }]=] named_one
        "${numbered}")
 string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["1"];]=] named_one "${named_one}")
+string(REPLACE "pin First: int = -1;" [=[pin "pick \"one\"": int = -1; pin First: int = -1;]=] named_one
+       "${named_one}")
+string(REPLACE "case -1 via pick" [=[case pick.pin["pick \"one\""]]=] named_one "${named_one}")
 build_pulse_variant(named_one "${named_one}")
 same("${v8}.repeated_pin.nmo" "${v8}.named_one.nmo")
 string(REPLACE "add.pin[0]" [=[add.pin["Left"]]=] invalid "${numbered}")

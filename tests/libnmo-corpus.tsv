@@ -300,6 +300,7 @@ reject-hide-parameter-file-constant	open	E_FLOW_STATIC	not-driven	reject	'count'
 reject-hide-parameter-generator	open	E_FLOW_STATIC	not-driven	reject	'i' hides the compile-time value of that name declared around it
 reject-hide-parameter-parameter	open	E_FLOW_STATIC	not-driven	reject	'n' hides the compile-time value of that name declared around it
 reject-if-let-pattern	open	E_FLOW_SYNTAX	not-driven	reject	Expected Ok or Err but found 'Some'
+reject-if-via	open	E_FLOW_RTL	not-driven	reject	via names the native node that makes a decision, which only a lifted source has
 reject-import-alias	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' but found 'y'
 reject-import-library-alias	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Percentage' in 'Q'
 reject-import-library-block-guid	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Relay' and 'Nop' have the same guid but differ in their names

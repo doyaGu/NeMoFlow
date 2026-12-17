@@ -250,12 +250,13 @@ struct nmf_ast_stmt {
             char compound; /* One of + - * / % or 0 for plain assignment. */
             nmf_ast_expr_t *value;
             /* `x = value via node;` or `via node.in[k]`: in a lifted source,
-             * the native node whose pin holds the value and which copies it
-             * to x when that input runs. NULL otherwise. */
+             * the native node whose pins hold the values the statement shows
+             * and which computes x when that input runs. NULL otherwise. */
             nmf_ast_expr_t *via;
         } assign;
         struct {
             nmf_ast_expr_t *condition;
+            nmf_ast_expr_t *via; /* As for an assignment: the node that tests. */
             nmf_ast_block_t then;
             /* `else if` is an else block holding that one statement. */
             nmf_ast_block_t otherwise;
@@ -271,6 +272,7 @@ struct nmf_ast_stmt {
         nmf_ast_block_t update;
         struct {
             nmf_ast_expr_t *value;
+            nmf_ast_expr_t *via; /* As for an assignment: the node that selects. */
             nmf_ast_case_arm_t *arms;
             size_t arm_count;
             nmf_ast_block_t fallback;

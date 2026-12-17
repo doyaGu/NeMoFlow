@@ -1193,6 +1193,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
              * an ordinary parenthesized expression. */
             s.kind = NMF_STMT_IF;
             s.as.branch.condition = head(p);
+            if (word(p, "via"))
+                s.as.branch.via = head(p);
             then = &s.as.branch.then;
             otherwise = &s.as.branch.otherwise;
             has_else = &s.as.branch.has_else;
@@ -1216,6 +1218,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     } else if (word(p, "case")) {
         s.kind = NMF_STMT_CASE;
         s.as.select.value = head(p);
+        if (word(p, "via"))
+            s.as.select.via = head(p);
         struct {
             nmf_ast_case_arm_t *items;
             size_t count, capacity;

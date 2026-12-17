@@ -256,6 +256,7 @@ typedef struct {
     bool readable;
     nmf_set_t names;
     const nmf_readable_kept_t *kept; /* Names an earlier source gave, or NULL. */
+    bool via_shown; /* The statement being written shows a pin's value. */
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
@@ -875,9 +876,18 @@ static pin_match match_pin(const val *pins, fields_of resolve, void *ctx, nmf_te
     return position || found == expected ? PIN_UNIQUE : PIN_WRONG_POSITION;
 }
 
-static void write_pin(projection *p, symbol *node, size_t index)
+static bool write_pin(projection *p, symbol *node, size_t index)
 {
     const val *pins = get(behavior(node), "pins");
+    symbol *pin = index < length(pins) ? lookup(p, at(pins, index)) : NULL;
+    if (pin && pin->via_text.size) {
+        /* The value the pin's line would give; the statement ends `via`. */
+        if (pin->via_written)
+            return false;
+        pin->via_written = p->via_shown = true;
+        nmf_append(p->out, pin->via_text.data, pin->via_text.size);
+        return !p->out->failed;
+    }
     const val *name = p->readable && index < length(pins)
                           ? get(project_fields(p, at(pins, index)), "name") : NULL;
     nmf_printf(p->out, "%s.pin[", node->label.data);
@@ -886,6 +896,32 @@ static void write_pin(projection *p, symbol *node, size_t index)
     else
         nmf_printf(p->out, "%zu", index);
     nmf_append(p->out, "]", 1);
+    return !p->out->failed;
+}
+/* Ends a statement with `tail`, after ` via node` when it shows a pin's
+ * value, or `via node.in[k]` for one input of several. `via` starts the
+ * next line when the line would be long. */
+static bool end_statement(projection *p, const val *b, const fold *f, size_t line, int depth, const char *tail)
+{
+    const val *ins = get(behavior(f->node), "inputs");
+    bool via = p->via_shown;
+    p->via_shown = false;
+    for (int wrap = 0; wrap < 2; wrap++) {
+        size_t mark = p->out->size;
+        if (via && wrap)
+            nmf_printf(p->out, "\n%*svia ", depth + 4, "");
+        else if (via)
+            nmf_printf(p->out, " via ");
+        if (via && length(ins) == 1)
+            nmf_printf(p->out, "%s", f->node->label.data);
+        else if (via && !endpoint(p, b, at(ins, f->pin), true))
+            return false;
+        nmf_printf(p->out, "%s", tail);
+        if (!via || wrap || p->out->size - line <= 101)
+            break;
+        p->out->size = mark;
+    }
+    return !p->out->failed;
 }
 
 /* Consume identities in source order. An edge can simultaneously be the
@@ -911,65 +947,43 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
         nmf_printf(p->out, ";\n");
         return true;
     }
+    size_t line = p->out->size;
+    p->via_shown = false;
     if (f->target) {
         signature sig = f->computation;
-        const val *ins = get(behavior(f->node), "inputs");
-        symbol *pin = sig.op || sig.infix ? NULL : lookup(p, at(get(behavior(f->node), "pins"), f->pin));
-        if (pin && pin->via_text.size) {
-            /* `x = VALUE via node;`, or `via node.in[k]` for one input of
-             * several; `via` starts the next line when the line is long. */
-            if (pin->via_written)
-                return false;
-            pin->via_written = true;
-            size_t line = p->out->size;
-            nmf_printf(p->out, "%*s%s = %.*s", depth, "", f->target->object->name.text.data,
-                       (int)pin->via_text.size, pin->via_text.data);
-            for (int wrap = 0; wrap < 2; wrap++) {
-                size_t mark = p->out->size;
-                if (wrap)
-                    nmf_printf(p->out, "\n%*svia ", depth + 4, "");
-                else
-                    nmf_printf(p->out, " via ");
-                if (length(ins) == 1)
-                    nmf_printf(p->out, "%s", f->node->label.data);
-                else if (!endpoint(p, b, at(ins, f->pin), true))
-                    return false;
-                nmf_printf(p->out, ";\n");
-                if (wrap || p->out->size - line <= 101)
-                    break;
-                p->out->size = mark;
-            }
-            return !p->out->failed;
-        }
         nmf_printf(p->out, "%*s%s = ", depth, "", f->target->object->name.text.data);
         if (sig.op && !sig.infix) {
             write_native(p->out, sig.op);
             nmf_append(p->out, "(", 1);
         }
-        write_pin(p, f->node, f->pin);
+        if (!write_pin(p, f->node, f->pin))
+            return false;
         if (sig.infix) {
             nmf_printf(p->out, " %s ", sig.infix);
-            write_pin(p, f->node, 1);
+            if (!write_pin(p, f->node, 1))
+                return false;
         } else if (sig.op) {
             if (!sig.unary) {
                 nmf_append(p->out, ", ", 2);
-                write_pin(p, f->node, 1);
+                if (!write_pin(p, f->node, 1))
+                    return false;
             }
             nmf_append(p->out, ")", 1);
         }
-        nmf_printf(p->out, ";\n");
-        return true;
+        return end_statement(p, b, f, line, depth, ";\n");
     }
     nmf_printf(p->out, "%*s%s ", depth, "", f->labels ? "case" : "if");
+    bool written = true;
     if (f->result)
         nmf_printf(p->out, "%s.%s()", f->node->label.data, f->result);
     else if (!f->labels && *f->op) {
-        write_pin(p, f->node, 1);
+        written = write_pin(p, f->node, 1);
         nmf_printf(p->out, " %s ", f->op);
-        write_pin(p, f->node, 2);
+        written = written && write_pin(p, f->node, 2);
     } else
-        write_pin(p, f->node, 0);
-    nmf_printf(p->out, " {\n");
+        written = write_pin(p, f->node, 0);
+    if (!written || !end_statement(p, b, f, line, depth, " {\n"))
+        return false;
     size_t n = length(get(behavior(f->node), "outputs"));
     for (size_t k = 0; k < n; k++) {
         size_t arm = f->labels ? (k + 1) % n : k;
@@ -1120,21 +1134,44 @@ static bool plan_links(projection *p, const val *b, link_plan *out)
     out->plan = plan;
     return true;
 }
-/* A pin one plain assignment alone reads shows its value there. */
+/* The pins of its node a statement reads, in the order it writes them. */
+static size_t statement_pins(const fold *f, size_t pins[2])
+{
+    if (f->target) {
+        pins[0] = f->pin;
+        pins[1] = 1;
+        return f->computation.infix || (f->computation.op && !f->computation.unary) ? 2 : 1;
+    }
+    if (f->result)
+        return 0;
+    if (!f->labels && f->op && *f->op) {
+        pins[0] = 1;
+        pins[1] = 2;
+        return 2;
+    }
+    pins[0] = 0;
+    return 1;
+}
+/* A pin one statement alone reads shows its value there. Only a plain
+ * assignment can name one input of several, `via node.in[k]`. */
 static void mark_via(projection *p, const val *b, const link_plan *lp)
 {
     const val *links = get(b, "links");
     for (int pass = 0; lp->plan && pass < 2; pass++)
         each(i, links) {
             const fold *f = lp->plan + i;
-            if (!f->node || !f->target || f->computation.op || f->computation.infix ||
-                (f->group && f->group != i + 1))
+            if (!f->node || (f->group && f->group != i + 1))
                 continue;
-            symbol *pin = lookup(p, at(get(behavior(f->node), "pins"), f->pin));
-            if (pin && !pass)
-                pin->assigned++;
-            else if (pin)
-                pin->via = pin->assigned == 1;
+            size_t read[2], n = statement_pins(f, read);
+            bool plain = f->target && !f->computation.op && !f->computation.infix;
+            size_t weight = plain || length(get(behavior(f->node), "inputs")) == 1 ? 1 : 2;
+            for (size_t k = 0; k < n; k++) {
+                symbol *pin = lookup(p, at(get(behavior(f->node), "pins"), read[k]));
+                if (pin && !pass)
+                    pin->assigned += weight;
+                else if (pin)
+                    pin->via = pin->assigned == 1;
+            }
         }
 }
 
@@ -3021,14 +3058,7 @@ static bool via_pin(lowering *l, nmf_ast_items_t items, const nmf_ast_expr_t *vi
 static bool restore_assignment(dispatch *d, const val *src, const nmf_ast_stmt_t *stmt)
 {
     lowering *l = d->l;
-    calculation c = {0};
-    if (stmt->as.assign.via) {
-        const item *named;
-        if (!via_pin(l, d->items, stmt->as.assign.via, &named, &c.pin))
-            return reject(l, stmt->as.assign.via->span, "via names no child node with one input, or no input of one");
-        c.node = named->as.node.name.text;
-    } else
-        c = computation(l, stmt->as.assign.value);
+    calculation c = computation(l, stmt->as.assign.value);
     if (!c.node.size || stmt->as.assign.compound)
         return reject(l, stmt->span, "expected a native assignment");
     const item *node = child_node(d->items, c.node);
@@ -3541,8 +3571,7 @@ static bool saved_item(lowering *l, const item *x)
             const nmf_ast_stmt_t *s = block.items[j];
             if (s->kind == NMF_STMT_EMIT)
                 continue;
-            if (s->kind == NMF_STMT_ASSIGN &&
-                (s->as.assign.via || computation(NULL, s->as.assign.value).node.size))
+            if (s->kind == NMF_STMT_ASSIGN && computation(NULL, s->as.assign.value).node.size)
                 continue;
             if (s->kind == NMF_STMT_CASE && condition_pin(NULL, s->as.select.value, 0).size)
                 continue;
@@ -4040,34 +4069,16 @@ static bool constant_line(lowering *l, const item *node, const char *name)
  * line in the node's body before anything reads the body, and the
  * statement then reads the pin. */
 static bool unfold_block(lowering *l, nmf_ast_items_t items, nmf_ast_block_t body);
-static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t *s)
+/* Gives a child node's pin `index` the line `value` says, as its body would. */
+static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_expr_t *value, nmf_span_t span)
 {
-    switch (s->kind) {
-    case NMF_STMT_IF:
-        return unfold_block(l, items, s->as.branch.then) && unfold_block(l, items, s->as.branch.otherwise);
-    case NMF_STMT_CASE:
-        for (size_t i = 0; i < s->as.select.arm_count; i++)
-            if (!unfold_block(l, items, s->as.select.arms[i].body))
-                return false;
-        return true;
-    case NMF_STMT_ASSIGN:
-        break;
-    default:
-        return true;
-    }
-    if (!s->as.assign.via)
-        return true;
     const nmf_catalog_t *c = l->st->native_catalog;
-    const item *node;
-    size_t k = 0;
-    if (s->as.assign.compound || !via_pin(l, items, s->as.assign.via, &node, &k))
-        return reject(l, s->as.assign.via->span, "via names no child node with one input, or no input of one");
     binding *child = find_child(l, node->as.node.name.text);
-    const val *pins = get(get(child->data, "settings"), "pins");
-    size_t at_pin = k < length(pins) && is(at(pins, k), REF) ? nmf_doc_index(l->source, at(pins, k)->as.text)
-                                                               : SIZE_MAX;
+    const val *pins = child ? get(get(child->data, "settings"), "pins") : NULL;
+    size_t at_pin = index < length(pins) && is(at(pins, index), REF)
+                        ? nmf_doc_index(l->source, at(pins, index)->as.text) : SIZE_MAX;
     if (at_pin == SIZE_MAX)
-        return reject(l, s->as.assign.via->span, "the node has no such pin");
+        return reject(l, span, "the node has no such pin");
     /* The pin's saved name and type, or its prototype's when left out. */
     const val *f = l->source->roots[at_pin]->as.object.fields, *saved = get(f, "name");
     const val *t = get(get(f, "direct"), "type");
@@ -4076,20 +4087,20 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
     nmf_slot_info_t slot = {0};
     if ((!is(saved, STRING) || !is(t, GUID)) &&
         (!c || !c->slot || !describe_entry(c, node_prototype(l, node), &info, &found) ||
-         c->slot(c->user, found, NMF_SLOT_IN, k, &slot)))
-        return reject(l, s->as.assign.via->span, "the pin's name or type is unknown");
+         c->slot(c->user, found, NMF_SLOT_IN, index, &slot)))
+        return reject(l, span, "the pin's name or type is unknown");
     nmf_guid_t type = slot.type;
     if (is(t, GUID) && !nmf_ast_guid(t, &type))
         return reject(l, t->span, "expected a type guid");
     const char *type_name = c && c->type_name ? c->type_name(c->user, type) : NULL;
     nmf_text_t name = is(saved, STRING) ? saved->as.text : slot.name ? word(slot.name) : (nmf_text_t){0};
     if (!type_name || !name.size)
-        return reject(l, s->as.assign.via->span, "the pin's name or type is unknown");
+        return reject(l, span, "the pin's name or type is unknown");
     for (size_t i = 0; i < node->as.node.body.count; i++) {
         const item *x = node->as.node.body.data[i];
         if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN &&
             nmf_text_equal(x->as.port.name.text, name))
-            return reject(l, x->span, "the pin's value is given by a via assignment too");
+            return reject(l, x->span, "the pin's value is given by a via statement too");
     }
     item *line = nmf_arena_alloc(l->arena, sizeof(*line));
     item **body = nmf_arena_alloc(l->arena, (node->as.node.body.count + 1) * sizeof(*body));
@@ -4097,16 +4108,114 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
     if (!line || !body || !type_text.data)
         return false;
     line->kind = NMF_ITEM_PORT;
-    line->span = s->span;
+    line->span = span;
     line->as.port.lane = NMF_PORT_IN;
-    line->as.port.name = (nmf_ast_name_t){.text = name, .span = s->span};
-    line->as.port.type.name = (nmf_ast_name_t){.text = type_text, .span = s->span};
-    line->as.port.value = s->as.assign.value;
+    line->as.port.name = (nmf_ast_name_t){.text = name, .span = span};
+    line->as.port.type.name = (nmf_ast_name_t){.text = type_text, .span = span};
+    line->as.port.value = (nmf_ast_expr_t *)value;
     for (size_t i = 0; i < node->as.node.body.count; i++)
         body[i] = node->as.node.body.data[i];
     body[node->as.node.body.count] = line;
     item *editable = (item *)node;
     editable->as.node.body = (nmf_ast_items_t){body, node->as.node.body.count + 1};
+    return true;
+}
+/* `node.pin[index]`, which the statement read before it showed the value. */
+static nmf_ast_expr_t *pin_read(lowering *l, const item *node, size_t index, nmf_span_t span)
+{
+    nmf_ast_expr_t *e = nmf_arena_alloc(l->arena, sizeof(*e)), *i = nmf_arena_alloc(l->arena, sizeof(*i));
+    nmf_ast_postfix_t *s = nmf_arena_alloc(l->arena, sizeof(*s));
+    val *n = number(l->arena, index);
+    if (!e || !i || !s || !n)
+        return NULL;
+    i->kind = NMF_EXPR_VALUE;
+    i->span = span;
+    i->as.value = n;
+    s->kind = NMF_POSTFIX_PORT;
+    s->as.port.lane = (nmf_ast_name_t){.text = word("pin"), .span = span};
+    s->as.port.index = i;
+    e->kind = NMF_EXPR_PATH;
+    e->span = span;
+    e->as.path.name = node->as.node.name;
+    e->as.path.postfix = s;
+    e->as.path.count = 1;
+    return e;
+}
+/* An operand that shows a value moves it to the pin and reads the pin. */
+static bool unfold_operand(lowering *l, const item *node, size_t index, nmf_ast_expr_t **operand)
+{
+    size_t position;
+    if (!*operand || bound_pin(NULL, *operand, 0, &position).size)
+        return true;
+    nmf_ast_expr_t *read = pin_read(l, node, index, (*operand)->span);
+    if (!read || !give_pin(l, node, index, *operand, (*operand)->span))
+        return false;
+    *operand = read;
+    return true;
+}
+static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t *s)
+{
+    nmf_ast_stmt_t *edit = (nmf_ast_stmt_t *)s;
+    nmf_ast_expr_t **via = NULL, **first = NULL, **second = NULL;
+    size_t indices[2] = {0, 1};
+    switch (s->kind) {
+    case NMF_STMT_IF:
+        if (!unfold_block(l, items, s->as.branch.then) || !unfold_block(l, items, s->as.branch.otherwise))
+            return false;
+        via = &edit->as.branch.via;
+        if (*via && s->as.branch.condition->kind == NMF_EXPR_BINARY) {
+            first = &edit->as.branch.condition->as.binary.left;
+            second = &edit->as.branch.condition->as.binary.right;
+            indices[0] = 1, indices[1] = 2;
+        } else if (*via && !result_call(s->as.branch.condition))
+            first = &edit->as.branch.condition;
+        break;
+    case NMF_STMT_CASE:
+        for (size_t i = 0; i < s->as.select.arm_count; i++)
+            if (!unfold_block(l, items, s->as.select.arms[i].body))
+                return false;
+        if (!unfold_block(l, items, s->as.select.fallback))
+            return false;
+        via = &edit->as.select.via;
+        first = &edit->as.select.value;
+        break;
+    case NMF_STMT_ASSIGN: {
+        via = &edit->as.assign.via;
+        nmf_ast_expr_t *v = s->as.assign.value;
+        /* An Op computes from its operands; any other node copies a value,
+         * which may itself be written like a call, `vector2(0.5, 0)`. */
+        const item *by = *via && (*via)->kind == NMF_EXPR_PATH && !(*via)->as.path.base
+                             ? child_node(items, (*via)->as.path.name.text) : NULL;
+        bool op = by && guid_is(node_prototype(l, by), "2d5d6d01-6a353eb0");
+        if (!op)
+            first = &edit->as.assign.value;
+        else if (v && v->kind == NMF_EXPR_BINARY) {
+            first = &v->as.binary.left;
+            second = &v->as.binary.right;
+        } else if (v && native_call(v)) {
+            nmf_ast_arguments_t args = v->as.path.postfix[v->as.path.count - 1].as.call;
+            first = args.count ? &args.items[0].value : NULL;
+            second = args.count > 1 ? &args.items[1].value : NULL;
+        } else
+            return reject(l, v ? v->span : s->span, "an Op's statement computes from its operands");
+        break;
+    }
+    default:
+        return true;
+    }
+    if (!*via)
+        return true;
+    const item *node;
+    size_t k = 0;
+    bool plain = s->kind == NMF_STMT_ASSIGN && first == &edit->as.assign.value;
+    if ((s->kind == NMF_STMT_ASSIGN && s->as.assign.compound) || !via_pin(l, items, *via, &node, &k) ||
+        (!plain && (*via)->as.path.count))
+        return reject(l, (*via)->span, "via names no child node with one input, or no input of one");
+    if (plain)
+        indices[0] = k;
+    if (!unfold_operand(l, node, indices[0], first) || (second && !unfold_operand(l, node, indices[1], second)))
+        return false;
+    *via = NULL;
     return true;
 }
 static bool unfold_block(lowering *l, nmf_ast_items_t items, nmf_ast_block_t body)
