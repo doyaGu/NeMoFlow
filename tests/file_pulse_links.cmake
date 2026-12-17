@@ -1781,3 +1781,28 @@ file(SHA256 "${stem}.again.nms" after)
 if(NOT after STREQUAL original)
     message(FATAL_ERROR "The rejected arithmetic condition changed the output")
 endif()
+
+# A then after a statement that starts a node is a handler of the node's
+# output; unnamed handlers that only pass pulses on are links. Written
+# either way, the graph compiles to the same file.
+set(head [=[script S on none {
+    in Go; in Alt; out Done; out Other;
+    node a: Nop; node b: Nop; node t: Test;
+]=])
+set(chain [=[    on (any(Go, Alt)) { emit a.in[0] then b.in[0] then Done; }]=])
+set(chain_links [=[    link Go -> a.in[0]; link Alt -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;]=])
+set(branch [=[    on (Go) { emit t.in[0] then out["True"] { emit Done; } then out["False"] { emit Other; } }]=])
+set(branch_links [=[    link Go -> t.in[0]; link t.out["True"] -> Done; link t.out["False"] -> Other;]=])
+set(block [=[    on (Go) { emit a.in[0] then { emit b.in[0]; emit Done; } }]=])
+set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> b.in[0]; link a.out[0] -> Done;]=])
+foreach(name IN ITEMS chain branch block)
+    file(WRITE "${SCRATCH}/then-${name}.nmf" "${head}${${name}}\n}\n")
+    file(WRITE "${SCRATCH}/then-${name}.links.nmf" "${head}${${name}_links}\n}\n")
+    run_cli(0 "" compile --new "${SCRATCH}/then-${name}.nmf" -o "${SCRATCH}/then-${name}.nms")
+    run_cli(0 "" compile --new "${SCRATCH}/then-${name}.links.nmf" -o "${SCRATCH}/then-${name}.links.nms")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                            "${SCRATCH}/then-${name}.nms" "${SCRATCH}/then-${name}.links.nms" RESULT_VARIABLE same)
+    if(NOT same EQUAL 0)
+        message(FATAL_ERROR "then ${name} does not compile to its links")
+    endif()
+endforeach()

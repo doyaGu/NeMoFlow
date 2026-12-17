@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=b135364f8cd7108c96f9b767349b288fe6da2c7f00ccaf9207ad39fa80eb0f16 size=408
+[format]
+status=0
+text sha256=f5acc85fb8e11738e4fa8ac1fe90167a3bc0ed08ff10f4884f29cf7727ad7d77 size=220
+stable=1
+faithful=1
+[analyze]
+status=3 line=5 column=20 detail=E_FLOW_STATIC 5:20: A node a then follows has nothing else on its outputs, but 'relay' has
+[damage]
+cases=400 diagnostics sha256=18bb939b2fd656b2ed58863107153d0fb22e6ccacf680027ebcbf0af70e078d3 size=35803

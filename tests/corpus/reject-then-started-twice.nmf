@@ -1,0 +1,8 @@
+// A then follows a node started only by its statement; started again
+// elsewhere, its output would run the body for that start too.
+script S on none {
+    in Go; in Alt; out Done;
+    node relay: Nop;
+    on (Go) { emit relay.in[0] then Done; }
+    on (Alt) { emit relay.in[0]; }
+}

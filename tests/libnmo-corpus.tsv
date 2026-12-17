@@ -7,6 +7,7 @@ accept-behavior-beside-state	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside	run	agreed	agreed	existing	Direct behavior
 accept-behavior-kept-slot	run	agreed	agreed	existing	Direct behavior
 accept-behavior-parameter-read	run	agreed	agreed	existing	Direct behavior
+accept-behavior-then	run	agreed	agreed	existing	Direct behavior
 accept-block-active-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
 accept-block-class-by-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
 accept-block-closed	open	E_FLOW_RTL	not-driven	reject	A behavior with frame handlers or timers needs 'lifecycle(start: ..., stop: ...);'
@@ -51,6 +52,7 @@ accept-script-identity-root	open	no-model	not-driven	passive	No connected path o
 accept-script-word	open	no-model	not-driven	passive	Empty program or script
 accept-slot-source-by-name	open	no-model	not-driven	structure	Graph pin and output connected by naming parameters
 accept-statements	open	E_FLOW_STATIC	not-driven	reject	'n' is not declared in this graph
+accept-then-forwarding	open	no-model	not-driven	structure	Unnamed handlers that only pass pulses on become links
 accept-type-components	open	no-model	not-driven	structure	Drive the structural script and observe its output
 accept-type-declarations	open	E_FLOW_STATIC	not-driven	reject	Types 'time' and 'Delay' have the same guid but differ in their names
 accept-type-empty-member	open	no-model	not-driven	host	Unregistered Effect enum GUID
@@ -411,9 +413,12 @@ reject-stray-byte	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration bu
 reject-string-bad-escape	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated string
+reject-then-in-loop	open	E_FLOW_STATIC	not-driven	reject	then cannot follow a statement in for or update, which can start 'relay' more than once
 reject-then-mixed	open	E_FLOW_SYNTAX	not-driven	reject	then without an output follows the node's only output, so it is its only clause
+reject-then-output-linked	open	E_FLOW_STATIC	not-driven	reject	A node a then follows has nothing else on its outputs, but 'relay' has
 reject-then-own-output	open	E_FLOW_SYNTAX	not-driven	reject	then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
-reject-then	open	E_FLOW_RTL	not-driven	reject	then follows an output of the native node a statement starts, which only a lifted source has
+reject-then-reads-let	open	E_FLOW_STATIC	not-driven	reject	A then body runs after its handler ends and cannot read its 'step'
+reject-then-started-twice	open	E_FLOW_STATIC	not-driven	reject	A node a then follows starts only there, but 'relay' starts 2 times
 reject-time-dot	open	E_FLOW_STATIC	not-driven	reject	A constant has no members and cannot be called
 reject-time-overflow	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds
 reject-time-tiny	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds

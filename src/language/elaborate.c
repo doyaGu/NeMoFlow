@@ -212,6 +212,9 @@ static bool block_uses(nmf_ast_block_t block, nmf_text_t name)
 {
     for (size_t i = 0; i < block.count; i++) {
         const nmf_ast_stmt_t *s = block.items[i];
+        for (size_t j = 0; j < s->then_count; j++)
+            if (block_uses(s->thens[j].body, name))
+                return true;
         switch (s->kind) {
         case NMF_STMT_LET:
             if (expr_uses(s->as.let.value, name))
@@ -2264,6 +2267,469 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
     return (nmf_ast_items_t){out.items, out.count};
 }
 
+/* ---- then and forwarding ------------------------------------------------ */
+
+static bool port_path(const nmf_ast_expr_t *e, const char *lane)
+{
+    return e && e->kind == NMF_EXPR_PATH && !e->as.path.base && e->as.path.count == 1 &&
+           e->as.path.postfix[0].kind == NMF_POSTFIX_PORT &&
+           nmf_text_is(e->as.path.postfix[0].as.port.lane.text, lane);
+}
+/* The child node a statement starts: `emit x.in[k]`, or the node an
+ * assignment, an if or a case names with via. */
+static const nmf_ast_name_t *started(const nmf_ast_stmt_t *s)
+{
+    const nmf_ast_expr_t *via = NULL;
+    switch (s->kind) {
+    case NMF_STMT_EMIT:
+        return port_path(s->as.emit, "in") ? &s->as.emit->as.path.name : NULL;
+    case NMF_STMT_ASSIGN:
+        via = s->as.assign.via;
+        break;
+    case NMF_STMT_IF:
+        via = s->as.branch.via;
+        break;
+    case NMF_STMT_CASE:
+        via = s->as.select.via;
+        break;
+    default:
+        return NULL;
+    }
+    return via && via->kind == NMF_EXPR_PATH && !via->as.path.base ? &via->as.path.name : NULL;
+}
+
+typedef struct thens {
+    elaboration_t *e;
+    item_list_t handlers;        /* The handlers the thens become. */
+    size_t next;                 /* The number the next one's name takes. */
+    nmf_text_t *scope;           /* Names of the handler's lets and loops in scope. */
+    size_t scoped, scope_capacity;
+    const nmf_ast_name_t **claimed; /* The nodes whose outputs a then follows. */
+    size_t claim_count, claim_capacity;
+} thens_t;
+
+static bool scope_push(thens_t *t, nmf_text_t name)
+{
+    if (t->scoped == t->scope_capacity) {
+        size_t n = t->scope_capacity ? t->scope_capacity * 2 : 8;
+        nmf_text_t *grown = nmf_static_alloc(&t->e->st, n * sizeof(*grown));
+        if (!grown)
+            return false;
+        if (t->scoped)
+            memcpy(grown, t->scope, t->scoped * sizeof(*grown));
+        t->scope = grown;
+        t->scope_capacity = n;
+    }
+    t->scope[t->scoped++] = name;
+    return true;
+}
+static bool stmt_has_thens(const nmf_ast_stmt_t *s);
+static bool block_has_thens(nmf_ast_block_t b)
+{
+    for (size_t i = 0; i < b.count; i++)
+        if (stmt_has_thens(b.items[i]))
+            return true;
+    return false;
+}
+static bool stmt_has_thens(const nmf_ast_stmt_t *s)
+{
+    if (s->then_count)
+        return true;
+    switch (s->kind) {
+    case NMF_STMT_IF:
+        return block_has_thens(s->as.branch.then) || block_has_thens(s->as.branch.otherwise);
+    case NMF_STMT_IF_LET:
+        return block_has_thens(s->as.if_let.then) || block_has_thens(s->as.if_let.otherwise);
+    case NMF_STMT_UPDATE:
+        return block_has_thens(s->as.update);
+    case NMF_STMT_FOR:
+        return block_has_thens(s->as.loop.body);
+    case NMF_STMT_CASE:
+        for (size_t i = 0; i < s->as.select.arm_count; i++)
+            if (block_has_thens(s->as.select.arms[i].body))
+                return true;
+        return block_has_thens(s->as.select.fallback);
+    default:
+        return false;
+    }
+}
+static nmf_ast_block_t unthen_block(thens_t *t, nmf_ast_block_t b, unsigned loops);
+/* A handler, `on (child.out[k]) { body }`, for one then. */
+static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_then_t *then)
+{
+    elaboration_t *e = t->e;
+    nmf_ast_item_t *h = new_item(e, NMF_ITEM_HANDLER, then->span);
+    nmf_ast_expr_t *event = new_path(e, *child, then->span);
+    nmf_ast_postfix_t *step = event ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
+    if (!h || !step)
+        return false;
+    step->kind = NMF_POSTFIX_PORT;
+    step->as.port.lane = (nmf_ast_name_t){.text = literal("out"), .span = then->span};
+    step->as.port.index =
+        then->port ? then->port : (nmf_ast_expr_t *)nmf_static_make_int(&e->st, 0, then->span);
+    event->as.path.postfix = step;
+    event->as.path.count = 1;
+    nmf_buffer_t b = {0};
+    nmf_printf(&b, "on@%zu", t->next++);
+    nmf_text_t name = b.size ? nmf_arena_text(e->st.arena, b.data, b.size) : (nmf_text_t){0};
+    bool failed = b.failed || !name.data;
+    free(b.data);
+    if (failed) {
+        nmf_static_out_of_memory(&e->st);
+        return false;
+    }
+    h->as.handler.name = (nmf_ast_name_t){.text = name, .span = then->span};
+    h->as.handler.event = event;
+    h->as.handler.anonymous = true;
+    append(e, &t->handlers, h); /* Before the handlers of thens in its body. */
+    /* Its body runs on its own, after the handler that started the node. */
+    size_t outer = t->scoped;
+    t->scoped = 0;
+    h->as.handler.body = unthen_block(t, then->body, 0);
+    t->scoped = outer;
+    return !e->st.failed;
+}
+static nmf_ast_stmt_t *unthen_stmt(thens_t *t, const nmf_ast_stmt_t *s, unsigned loops)
+{
+    elaboration_t *e = t->e;
+    if (!stmt_has_thens(s))
+        return (nmf_ast_stmt_t *)s;
+    nmf_ast_stmt_t *c = nmf_static_alloc(&e->st, sizeof(*c));
+    if (!c)
+        return NULL;
+    *c = *s;
+    size_t outer = t->scoped;
+    switch (s->kind) {
+    case NMF_STMT_IF:
+        c->as.branch.then = unthen_block(t, s->as.branch.then, loops);
+        c->as.branch.otherwise = unthen_block(t, s->as.branch.otherwise, loops);
+        break;
+    case NMF_STMT_IF_LET:
+        if (!scope_push(t, s->as.if_let.name.text))
+            return NULL;
+        c->as.if_let.then = unthen_block(t, s->as.if_let.then, loops);
+        t->scoped = outer;
+        c->as.if_let.otherwise = unthen_block(t, s->as.if_let.otherwise, loops);
+        break;
+    case NMF_STMT_UPDATE:
+        c->as.update = unthen_block(t, s->as.update, loops + 1);
+        break;
+    case NMF_STMT_FOR:
+        if (!scope_push(t, s->as.loop.name.text))
+            return NULL;
+        c->as.loop.body = unthen_block(t, s->as.loop.body, loops + 1);
+        t->scoped = outer;
+        break;
+    case NMF_STMT_CASE: {
+        nmf_ast_case_arm_t *arms = nmf_static_alloc(&e->st, (s->as.select.arm_count + 1) * sizeof(*arms));
+        if (!arms)
+            return NULL;
+        for (size_t i = 0; i < s->as.select.arm_count; i++) {
+            arms[i] = s->as.select.arms[i];
+            arms[i].body = unthen_block(t, arms[i].body, loops);
+        }
+        c->as.select.arms = arms;
+        c->as.select.fallback = unthen_block(t, s->as.select.fallback, loops);
+        break;
+    }
+    default:
+        break;
+    }
+    if (!s->then_count || e->st.failed)
+        return c;
+    const nmf_ast_name_t *child = started(s);
+    if (!child) {
+        fail(e, s->thens[0].span, "then follows a statement that starts a child node");
+        return NULL;
+    }
+    if (loops) {
+        fail(e, s->thens[0].span,
+             "then cannot follow a statement in for or update, which can start '%s' more than once",
+             child->text.data);
+        return NULL;
+    }
+    for (size_t i = 0; i < t->scoped; i++)
+        for (size_t j = 0; j < s->then_count; j++)
+            if (block_uses(s->thens[j].body, t->scope[i])) {
+                fail(e, s->thens[j].span,
+                     "A then body runs after its handler ends and cannot read its '%s'",
+                     t->scope[i].data);
+                return NULL;
+            }
+    if (t->claim_count == t->claim_capacity) {
+        size_t n = t->claim_capacity ? t->claim_capacity * 2 : 8;
+        const nmf_ast_name_t **grown = nmf_static_alloc(&e->st, n * sizeof(*grown));
+        if (!grown)
+            return NULL;
+        if (t->claim_count)
+            memcpy(grown, t->claimed, t->claim_count * sizeof(*grown));
+        t->claimed = grown;
+        t->claim_capacity = n;
+    }
+    t->claimed[t->claim_count++] = child;
+    for (size_t j = 0; j < s->then_count; j++)
+        if (!then_handler(t, child, &s->thens[j]))
+            return NULL;
+    c->thens = NULL;
+    c->then_count = 0;
+    return c;
+}
+static nmf_ast_block_t unthen_block(thens_t *t, nmf_ast_block_t b, unsigned loops)
+{
+    if (!block_has_thens(b))
+        return b;
+    nmf_ast_stmt_t **items = nmf_static_alloc(&t->e->st, (b.count + 1) * sizeof(*items));
+    size_t outer = t->scoped;
+    for (size_t i = 0; items && i < b.count && !t->e->st.failed; i++) {
+        items[i] = unthen_stmt(t, b.items[i], loops);
+        if (b.items[i]->kind == NMF_STMT_LET && !scope_push(t, b.items[i]->as.let.name.text))
+            break;
+    }
+    t->scoped = outer;
+    return (nmf_ast_block_t){items, items ? b.count : 0, b.unbraced};
+}
+
+/* How a node is started and listened to, across a graph's handlers and links. */
+typedef struct uses {
+    nmf_text_t node;
+    size_t starts, listened;
+} uses_t;
+static void count_block(uses_t *u, nmf_ast_block_t b);
+static void count_stmt(uses_t *u, const nmf_ast_stmt_t *s)
+{
+    const nmf_ast_name_t *child = started(s);
+    if (child && nmf_text_equal(child->text, u->node))
+        u->starts++;
+    for (size_t j = 0; j < s->then_count; j++)
+        count_block(u, s->thens[j].body);
+    switch (s->kind) {
+    case NMF_STMT_IF:
+        count_block(u, s->as.branch.then);
+        count_block(u, s->as.branch.otherwise);
+        break;
+    case NMF_STMT_IF_LET:
+        count_block(u, s->as.if_let.then);
+        count_block(u, s->as.if_let.otherwise);
+        break;
+    case NMF_STMT_UPDATE:
+        count_block(u, s->as.update);
+        break;
+    case NMF_STMT_FOR:
+        count_block(u, s->as.loop.body);
+        break;
+    case NMF_STMT_CASE:
+        for (size_t i = 0; i < s->as.select.arm_count; i++)
+            count_block(u, s->as.select.arms[i].body);
+        count_block(u, s->as.select.fallback);
+        break;
+    default:
+        break;
+    }
+}
+static void count_block(uses_t *u, nmf_ast_block_t b)
+{
+    for (size_t i = 0; i < b.count; i++)
+        count_stmt(u, b.items[i]);
+}
+static bool on_output_of(const nmf_ast_expr_t *e, nmf_text_t node)
+{
+    if (port_path(e, "out"))
+        return nmf_text_equal(e->as.path.name.text, node);
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
+        e->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
+        return false;
+    nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+    for (size_t i = 0; i < args.count; i++)
+        if (on_output_of(args.items[i].value, node))
+            return true;
+    return false;
+}
+
+/* `then` after a statement that starts a child node is a handler of the
+ * child's output: `emit a.in[0] then { ... }` is `emit a.in[0];` and
+ * `on (a.out[0]) { ... }`. The node starts only there, and nothing else
+ * listens to its outputs, so the body runs exactly when that start ends
+ * there. */
+static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input)
+{
+    bool any = false;
+    for (size_t i = 0; i < input.count && !any; i++)
+        any = input.data[i]->kind == NMF_ITEM_HANDLER && block_has_thens(input.data[i]->as.handler.body);
+    if (!any)
+        return input;
+    thens_t t = {.e = e, .next = 1};
+    for (size_t i = 0; i < input.count; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        nmf_text_t n = v->kind == NMF_ITEM_HANDLER ? v->as.handler.name.text : (nmf_text_t){0};
+        size_t k = 0;
+        bool digits = n.size > 3 && !memcmp(n.data, "on@", 3);
+        for (size_t j = 3; digits && j < n.size; j++) {
+            digits = n.data[j] >= '0' && n.data[j] <= '9';
+            k = k * 10 + (size_t)(n.data[j] - '0');
+        }
+        if (digits && k >= t.next)
+            t.next = k + 1;
+    }
+    item_list_t out = {0};
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        if (v->kind != NMF_ITEM_HANDLER || !block_has_thens(v->as.handler.body)) {
+            append(e, &out, v);
+            continue;
+        }
+        nmf_ast_item_t *copy = clone(e, v);
+        if (!copy)
+            return input;
+        t.scoped = 0;
+        copy->as.handler.body = unthen_block(&t, v->as.handler.body, 0);
+        append(e, &out, copy);
+    }
+    for (size_t i = 0; i < t.handlers.count; i++)
+        append(e, &out, t.handlers.items[i]);
+    if (e->st.failed)
+        return input;
+    for (size_t c = 0; c < t.claim_count; c++) {
+        const nmf_ast_name_t *node = t.claimed[c];
+        uses_t u = {.node = node->text};
+        size_t own = 0;
+        for (size_t i = 0; i < out.count; i++) {
+            const nmf_ast_item_t *v = out.items[i];
+            if (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_TIMER) {
+                count_block(&u, v->kind == NMF_ITEM_HANDLER ? v->as.handler.body : v->as.timer.body);
+                if (v->kind == NMF_ITEM_HANDLER && on_output_of(v->as.handler.event, node->text)) {
+                    bool generated = false;
+                    for (size_t j = 0; j < t.handlers.count; j++)
+                        generated |= t.handlers.items[j] == v;
+                    if (generated)
+                        own++;
+                    else
+                        u.listened++;
+                }
+            } else if (v->kind == NMF_ITEM_CONNECT) {
+                if (port_path(v->as.connect.to, "in") &&
+                    nmf_text_equal(v->as.connect.to->as.path.name.text, node->text))
+                    u.starts++;
+                if (port_path(v->as.connect.from, "out") &&
+                    nmf_text_equal(v->as.connect.from->as.path.name.text, node->text))
+                    u.listened++;
+            }
+        }
+        (void)own;
+        if (u.starts != 1) {
+            fail(e, node->span, "A node a then follows starts only there, but '%s' starts %zu times",
+                 node->text.data, u.starts);
+            return input;
+        }
+        if (u.listened) {
+            fail(e, node->span, "A node a then follows has nothing else on its outputs, but '%s' has",
+                 node->text.data);
+            return input;
+        }
+    }
+    return (nmf_ast_items_t){out.items, out.count};
+}
+
+/* A pulse of the graph, `Name`, or of a node or graph in it,
+ * `child.lane[k]`. */
+static bool pulse_of(nmf_ast_items_t items, const nmf_ast_expr_t *e, nmf_port_kind_t own, const char *child)
+{
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base)
+        return false;
+    nmf_text_t name = e->as.path.name.text;
+    for (size_t i = 0; i < items.count; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        const nmf_ast_name_t *n = nmf_ast_item_name(v);
+        if (!n || !nmf_text_equal(n->text, name))
+            continue;
+        if (!e->as.path.count)
+            return v->kind == NMF_ITEM_PORT && v->as.port.pulse && v->as.port.lane == own;
+        return (v->kind == NMF_ITEM_NODE || v->kind == NMF_ITEM_GRAPH) && port_path(e, child);
+    }
+    return false;
+}
+/* The pulses a handler's event names, when each is a pulse: `on (Go)`,
+ * `on (a.out[0])` or `on (any(Go, a.out[0]))`. */
+static bool forwarded_events(nmf_ast_items_t items, const nmf_ast_expr_t *event, nmf_ast_arguments_t *out,
+                             nmf_ast_argument_t *one)
+{
+    if (pulse_of(items, event, NMF_PORT_IN, "out")) {
+        *one = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)event};
+        *out = (nmf_ast_arguments_t){one, 1};
+        return true;
+    }
+    if (!event || event->kind != NMF_EXPR_PATH || event->as.path.count != 1 ||
+        event->as.path.postfix[0].kind != NMF_POSTFIX_CALL || !nmf_text_is(nmf_ast_callee(event), "any"))
+        return false;
+    *out = event->as.path.postfix[0].as.call;
+    for (size_t i = 0; i < out->count; i++)
+        if (out->items[i].key || !pulse_of(items, out->items[i].value, NMF_PORT_IN, "out"))
+            return false;
+    return out->count > 0;
+}
+static bool forwards(nmf_ast_items_t items, const nmf_ast_item_t *v)
+{
+    nmf_ast_arguments_t events;
+    nmf_ast_argument_t one;
+    if (v->kind != NMF_ITEM_HANDLER || !v->as.handler.anonymous || !v->as.handler.body.count ||
+        !forwarded_events(items, v->as.handler.event, &events, &one))
+        return false;
+    for (size_t i = 0; i < v->as.handler.body.count; i++) {
+        const nmf_ast_stmt_t *s = v->as.handler.body.items[i];
+        if (s->kind != NMF_STMT_EMIT || s->then_count || !pulse_of(items, s->as.emit, NMF_PORT_OUT, "in"))
+            return false;
+    }
+    return true;
+}
+/* A graph whose handlers only pass pulses on, `on (Go) { emit a.in[0];
+ * emit Done; }`, needs no behavior: each emit is a link from each pulse
+ * the event names, in the order written. */
+static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
+{
+    bool handlers = false;
+    for (size_t i = 0; i < input.count; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        switch (v->kind) {
+        case NMF_ITEM_REG:
+        case NMF_ITEM_LIFECYCLE:
+        case NMF_ITEM_ORDER:
+        case NMF_ITEM_TIMER:
+        case NMF_ITEM_FSM:
+            return input;
+        case NMF_ITEM_HANDLER:
+            if (!forwards(input, v))
+                return input;
+            handlers = true;
+            break;
+        default:
+            break;
+        }
+    }
+    if (!handlers)
+        return input;
+    item_list_t out = {0};
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        if (v->kind != NMF_ITEM_HANDLER) {
+            append(e, &out, v);
+            continue;
+        }
+        nmf_ast_arguments_t events;
+        nmf_ast_argument_t one;
+        forwarded_events(input, v->as.handler.event, &events, &one);
+        for (size_t j = 0; j < events.count; j++)
+            for (size_t k = 0; k < v->as.handler.body.count; k++) {
+                const nmf_ast_stmt_t *s = v->as.handler.body.items[k];
+                nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, s->span);
+                if (!link)
+                    return input;
+                link->as.connect.from = events.items[j].value;
+                link->as.connect.to = s->as.emit;
+                append(e, &out, link);
+            }
+    }
+    return e->st.failed ? input : (nmf_ast_items_t){out.items, out.count};
+}
+
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
                          unsigned depth, bool overlay)
@@ -2273,6 +2739,10 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
+    input = thens_to_handlers(e, input);
+    if (e->st.failed)
+        return;
+    input = forwarding_links(e, input);
     bool behavior = nmf_ast_behavior_items(input);
     symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL,
                       .around = outer ? NULL : e->around};

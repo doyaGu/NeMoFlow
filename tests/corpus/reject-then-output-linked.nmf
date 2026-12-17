@@ -1,0 +1,7 @@
+// A then is all that follows the node's outputs.
+script S on none {
+    in Go; out Done; out Other;
+    node relay: Nop;
+    on (Go) { emit relay.in[0] then Done; }
+    link relay.out[0] -> Other;
+}

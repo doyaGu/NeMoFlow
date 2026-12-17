@@ -1,0 +1,9 @@
+// A then body runs after its handler has ended, so it cannot read the
+// handler's lets.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg count: int = 0;
+    node relay: Nop;
+    on (Go) { let step = 2; emit relay.in[0] then { count += step; } }
+}

@@ -1,0 +1,8 @@
+// A then in for or update would follow a node the loop can start more than
+// once.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    node relay: Nop;
+    on (Go) { for i in 0..2 { emit relay.in[0] then Done; } }
+}

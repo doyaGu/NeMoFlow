@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=005161fb67552da3e8a1a18e34cbac9cb2934560d3d79e34a0802f043389fec4 size=441
+[format]
+status=0
+text sha256=c554cc291340f7c3ae6d04dc8f19d27d005b5e7e29f90c5ecb4eeccd7b2f9bd4 size=316
+stable=1
+faithful=1
+[analyze]
+status=3 line=6 column=20 detail=E_FLOW_STATIC 6:20: A node a then follows starts only there, but 'relay' starts 2 times
+[damage]
+cases=284 diagnostics sha256=fb07e59916a8718cba4a3e35723fdbf0cae7acddcf846df583feea01d1de97a6 size=24292

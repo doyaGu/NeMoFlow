@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=9c159f7b81171553963b29cf749e5769428a389146e05ea64fa0d5c4864f23b1 size=469
+[format]
+status=0
+text sha256=e344aba950f832164bcb07d11c4f0698903947a2e2cfc646ba71ebc83ea84852 size=316
+stable=1
+faithful=1
+[analyze]
+status=3 line=7 column=48 detail=E_FLOW_STATIC 7:48: then cannot follow a statement in for or update, which can start 'relay' more than once
+[damage]
+cases=270 diagnostics sha256=141a6b003d82b37c6910fd9f6e5f9f2f1836ef31d760c127df8e49bcf3aa2604 size=24169

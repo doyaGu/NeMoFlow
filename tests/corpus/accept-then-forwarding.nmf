@@ -1,0 +1,8 @@
+// Handlers that only pass pulses on need no behavior: each emit after an
+// event is a link, so this graph is three links.
+script S on none {
+    in Go; in Alt; out Done;
+    node first: Nop;
+    node second: Nop;
+    on (any(Go, Alt)) { emit first.in[0] then second.in[0] then Done; }
+}
