@@ -1,0 +1,8 @@
+// An unnamed handler has no name, so an order cannot reach it.
+script S on none {
+    in Start; in Stop; in A; in B; out Done;
+    lifecycle(start: Start, stop: Stop);
+    on (A) { emit Done; }
+    on h(B) { emit Done; }
+    order "on@1" < h;
+}

@@ -1,0 +1,9 @@
+// `via` names the node a lifted assignment copies through; a compound
+// assignment is the behavior's own arithmetic and has no such node.
+script S on none {
+    in Start; in Stop; in A;
+    lifecycle(start: Start, stop: Stop);
+    reg r: int = 0;
+    node relay: Nop;
+    on (A) { r += 1 via relay; }
+}

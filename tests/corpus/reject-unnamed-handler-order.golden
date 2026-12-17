@@ -1,0 +1,8 @@
+[parse]
+status=3 line=7 column=11 detail=E_FLOW_SYNTAX 7:11: An unnamed handler has no name to order
+[format]
+status=3 line=7 column=11 detail=E_FLOW_SYNTAX 7:11: An unnamed handler has no name to order
+[analyze]
+status=3 line=7 column=11 detail=E_FLOW_SYNTAX 7:11: An unnamed handler has no name to order
+[damage]
+cases=492 diagnostics sha256=b7d0e22feb514e984d1b12c357e6646f2929358cb132025e0b49d2a06a51a63f size=47579

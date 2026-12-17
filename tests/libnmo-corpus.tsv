@@ -23,7 +23,7 @@ accept-block-in-behavior	run	agreed	agreed	existing	Direct behavior
 accept-block-in-place	open	no-model	not-driven	structure	Empty block consumes its input without producing output
 accept-block-instance-body-defaults	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
 accept-block-instance-body	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
-accept-canonical-block-attributes	open	E_FLOW_STATIC	not-driven	reject	A constant cannot have attributes
+accept-canonical-block-attributes	open	E_FLOW_SYNTAX	not-driven	reject	A constant cannot have attributes
 accept-canonical-call-after-member	open	E_FLOW_STATIC	not-driven	reject	'lifecycle' is not a constant
 accept-canonical-record-named-name	open	E_FLOW_STATIC	not-driven	reject	'path' is not a static function
 accept-canonical-time-in-record	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
@@ -271,6 +271,8 @@ reject-call-repeated	open	E_FLOW_SYNTAX	not-driven	reject	A path can contain onl
 reject-comment-open-first	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
 reject-comment-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
 reject-complete-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'complete'
+reject-compound-via	open	E_FLOW_SYNTAX	not-driven	reject	A compound assignment cannot name a node with via
+reject-const-attributes	open	E_FLOW_SYNTAX	not-driven	reject	A constant cannot have attributes
 reject-const-item-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
 reject-const-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
 reject-delete-region-empty	open	E_FLOW_SYNTAX	not-driven	reject	A region name cannot be empty or contain NUL
@@ -457,6 +459,8 @@ reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geo
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
+reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'on@1' is the name of an unnamed handler
+reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	An unnamed handler has no name to order
 reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	with overrides only data slots: pin, pout, local, setting and target
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script

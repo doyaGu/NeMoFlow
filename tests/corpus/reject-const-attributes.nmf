@@ -1,0 +1,3 @@
+// A constant has no attributes; the parser says so before anything uses it.
+@[layout: {x: 1}] const K = 3;
+script S on none { in Start; in Stop; lifecycle(start: Start, stop: Stop); }

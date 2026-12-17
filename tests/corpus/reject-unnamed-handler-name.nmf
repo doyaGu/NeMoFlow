@@ -1,0 +1,8 @@
+// An unnamed handler is called `on@N`; a written handler may not take that
+// name, or it would collide with one.
+script S on none {
+    in Start; in Stop; in A; in B; out Done;
+    lifecycle(start: Start, stop: Stop);
+    on (A) { emit Done; }
+    on "on@1"(B) { emit Done; }
+}

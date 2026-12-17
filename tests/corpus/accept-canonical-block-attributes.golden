@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=c9d35390b0883b4b47dee15671c28f6aad6e992dd21400182fa538c6387cf349 size=331
+status=3 line=3 column=1 detail=E_FLOW_SYNTAX 3:1: A constant cannot have attributes
 [format]
-status=0
-text sha256=a1358ced37bcbffd865d6cea31656bcc827ee4a90fca7614ce4837495b61eb4b size=146
-stable=1
-faithful=1
+status=3 line=3 column=1 detail=E_FLOW_SYNTAX 3:1: A constant cannot have attributes
 [analyze]
-status=3 line=3 column=1 detail=E_FLOW_STATIC 3:1: A constant cannot have attributes
+status=3 line=3 column=1 detail=E_FLOW_SYNTAX 3:1: A constant cannot have attributes
 [damage]
-cases=278 diagnostics sha256=57bc2555bda267ce1e4d64542057b213796d6a9f76b6ee531a21aed5b5bc41d1 size=26255
+cases=278 diagnostics sha256=f861358f78fda6101d9770d281b9d55c541f1e5a402a9862e039d3fd69e72b7e size=26178

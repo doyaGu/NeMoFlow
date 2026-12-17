@@ -1362,7 +1362,9 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         } else
             need(p, '=');
         s.as.assign.value = selector(p, 0);
-        if (word(p, "via"))
+        if (at_word(p, "via") && s.as.assign.compound)
+            fail(p, "A compound assignment cannot name a node with via");
+        else if (word(p, "via"))
             s.as.assign.via = selector(p, 0);
         thens(p, &s, depth);
     }
@@ -1572,6 +1574,18 @@ static void wire_item(parser_t *p, nmf_ast_item_t *item)
     need(p, ';');
 }
 
+/* The name an unnamed handler gets, `on@N`, which no written name may take:
+ * a handler of that name would collide with it, and an order could reach it. */
+static bool unnamed_handler(nmf_text_t text)
+{
+    if (text.size < 4 || memcmp(text.data, "on@", 3))
+        return false;
+    for (size_t i = 3; i < text.size; ++i)
+        if (text.data[i] < '0' || text.data[i] > '9')
+            return false;
+    return true;
+}
+
 static void handler_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_HANDLER;
@@ -1585,8 +1599,12 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
         free(text.data);
         if (!item->as.handler.name.text.data)
             out_of_memory(p);
-    } else
+    } else {
         structural_name(p, &item->as.handler.name);
+        if (!p->failed && unnamed_handler(item->as.handler.name.text))
+            fail_at(p, item->as.handler.name.span, "'%.*s' is the name of an unnamed handler",
+                    (int)item->as.handler.name.text.size, item->as.handler.name.text.data);
+    }
     need(p, '(');
     item->as.handler.event = selector(p, 0);
     if (!p->failed && !event_shape(p, item->as.handler.event))
@@ -1781,6 +1799,13 @@ static void order_fields(parser_t *p, nmf_ast_item_t *item)
     item->as.order.before = dispatch_name(p);
     need(p, '<');
     item->as.order.after = dispatch_name(p);
+    nmf_ast_qualified_name_t sides[] = {item->as.order.before, item->as.order.after};
+    for (size_t i = 0; i < 2 && !p->failed; ++i)
+        for (size_t k = 0; k < sides[i].count; ++k)
+            if (unnamed_handler(sides[i].segments[k].text)) {
+                fail_at(p, sides[i].segments[k].span, "An unnamed handler has no name to order");
+                break;
+            }
     need(p, ';');
 }
 
@@ -3246,6 +3271,10 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return true;
     }
     if (word(p, "const")) {
+        if (annotated) {
+            fail_at(p, span_from(p, start), "A constant cannot have attributes");
+            return false;
+        }
         constant(p, out);
         return true;
     }

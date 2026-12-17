@@ -954,6 +954,17 @@ static void object_syntax(void)
     nmf_free(text);
     nmf_ast_destroy(tree);
 
+    /* An object named in quotes keeps its quotes when printed. */
+    tree = parsed("object \"in\": Entity3D {id: 1;}\nobject \"a.b c\": Entity3D {id: 2;}");
+    text = NULL;
+    REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "object \"in\": Entity3D") && strstr(text, "object \"a.b c\": Entity3D"));
+    copy = parsed(text);
+    REQUIRE(copy->root_count == 2 && nmf_text_equal(copy->roots[1]->name.text, tree->roots[1]->name.text));
+    nmf_ast_destroy(copy);
+    nmf_free(text);
+    nmf_ast_destroy(tree);
+
     tree = parsed("overlay A on document() {set plugins = [];}\n"
                   "overlay B on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"a0\";}\n"
                   "overlay C on object(file_id: 0x12) {delete;}\n"

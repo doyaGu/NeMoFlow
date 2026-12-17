@@ -1449,7 +1449,11 @@ static void root(out_t *b, const nmf_ast_root_t *r)
             text(b, r->kind == NMF_ROOT_LAYOUT ? "layout" : "document");
         else {
             text(b, r->kind == NMF_ROOT_CLASS ? "extern class " : "object ");
-            raw(b, r->name);
+            /* An object may be named in quotes; a class name is a bare word. */
+            if (r->kind == NMF_ROOT_OBJECT)
+                name(b, r->name);
+            else
+                raw(b, r->name);
             if (r->as.object.type.name.text.size) {
                 text(b, ": ");
                 type_reference(b, r->as.object.type);

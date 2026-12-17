@@ -1,0 +1,8 @@
+[parse]
+status=3 line=8 column=21 detail=E_FLOW_SYNTAX 8:21: A compound assignment cannot name a node with via
+[format]
+status=3 line=8 column=21 detail=E_FLOW_SYNTAX 8:21: A compound assignment cannot name a node with via
+[analyze]
+status=3 line=8 column=21 detail=E_FLOW_SYNTAX 8:21: A compound assignment cannot name a node with via
+[damage]
+cases=306 diagnostics sha256=98d355cb5e0486e988549fb869c643f64fba1fd8ae39edc8222f76075a48d855 size=30086
