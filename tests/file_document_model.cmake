@@ -630,13 +630,18 @@ same("${v8}.packed.nmo" "${v8}.renamed.nmo")
 readable("${v8}.packed.nmo" "${v8}.repacked" --lift --names-from "${v8}.renamed.nmf")
 require_text("${v8}.repacked.nmf" "            in go;\n            pin Duration")
 
+# A graph is a behavior too: its body declares its own locals with their
+# types and values, which their records then leave out.
+require_text("${v8}.speeds.readable.nmf" "    graph inner {\n        in enter_;\n\n        local speed: int = 1;\n")
+require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal { id: 37; name: \"Speed\"; }")
+
 # Decompiling again with --names-from keeps the names a source gave, by
 # file ID: a renamed node, its graph's local, a renamed graph and pulse.
 file(READ "${v8}.speeds.readable.nmf" named)
 string(REPLACE "node notify:" "node alert:" named "${named}")
 string(REPLACE "notify.in[" "alert.in[" named "${named}")
 string(REPLACE ".notify\"" ".alert\"" named "${named}")
-string(REGEX REPLACE "([ .\"])speed([;\"])" "\\1velocity\\2" named "${named}")
+string(REGEX REPLACE "([ .\"])speed([;:\"])" "\\1velocity\\2" named "${named}")
 string(REPLACE "graph twin" "graph copy" named "${named}")
 string(REPLACE "graph inner {\n        in enter_;" "graph inner {\n        in begin;" named "${named}")
 string(REPLACE "inner.in[enter_]" "inner.in[begin]" named "${named}")
@@ -1921,6 +1926,19 @@ document {]=] exposed_target "${exposed_target}")
 string(REPLACE "nodes:[&find" "pins:[&exposed],nodes:[&find" exposed_target "${exposed_target}")
 native_tree(exposed_target)
 require_text("${v8}.exposed_target.readable.nmf" "node showTrafoRing: virtools.Show")
+# The script declares its own pin with its source; a source it cannot name,
+# or a type the catalog does not know, is refused.
+require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = target_;\n")
+file(READ "${v8}.exposed_target.readable.nmf" declared)
+foreach(case IN ITEMS "pin's source" "unknown type")
+    if(case STREQUAL "pin's source")
+        string(REPLACE "CKBeObject = target_;" "CKBeObject = 5;" bad "${declared}")
+    else()
+        string(REPLACE "CKBeObject = target_;" "NoSuchType = target_;" bad "${declared}")
+    endif()
+    file(WRITE "${v8}.declared.bad.nmf" "${bad}")
+    run(2 "${case}" compile --new "${v8}.declared.bad.nmf" -o "${v8}.declared.bad.nmo")
+endforeach()
 
 # A saved graph can list the final edge first. Print reachable handlers
 # from the entry out, retain fan-in, and restore the actual link order.
