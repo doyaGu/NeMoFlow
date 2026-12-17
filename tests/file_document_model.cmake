@@ -639,13 +639,13 @@ require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOut
 # A packed node's pulses save no file ID; --names-from keeps their names
 # by the node's, their lane and their place.
 file(READ "${v8}.packed.readable.nmf" renamed)
-string(REPLACE "node notify: virtools.\"Bezier Progression\" with {\n            pin Duration"
-       "node notify: virtools.\"Bezier Progression\" with {\n            in go;\n            pin Duration" renamed "${renamed}")
+string(REPLACE "node notify: \"Bezier Progression\" with { pin Duration"
+       "node notify: \"Bezier Progression\" with { in go; pin Duration" renamed "${renamed}")
 file(WRITE "${v8}.renamed.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.renamed.nmf" -o "${v8}.renamed.nmo")
 same("${v8}.packed.nmo" "${v8}.renamed.nmo")
 readable("${v8}.packed.nmo" "${v8}.repacked" --lift --names-from "${v8}.renamed.nmf")
-require_text("${v8}.repacked.nmf" "            in go;\n            pin Duration")
+require_text("${v8}.repacked.nmf" "with {\n            in go;\n            pin Duration")
 
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.
@@ -780,7 +780,7 @@ reject_link("pin Fed: int = world;" "expected a parameter or none")
 file(WRITE "${v8}.nested.nmf" "${nested}")
 run(0 "" compile --new "${v8}.nested.nmf" -o "${v8}.nested.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.nested.nmo" -o "${v8}.nested.script.nmf")
-foreach(fragment IN ITEMS "graph Inner_5" "node Notify_7: virtools.\"Bezier Progression\""
+foreach(fragment IN ITEMS "graph Inner_5" "node Notify_7: \"Bezier Progression\""
         "emit Notify_7.in[0];" "In_Start_1 -> Inner_5.in[0]")
     require_text("${v8}.nested.script.nmf" "${fragment}")
 endforeach()
@@ -1758,7 +1758,7 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "tint: [0.125, 0.25, 0.75, 1.0];")
     require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
     # A pin fed by another parameter names it in the node.
-    require_text("${file}.detached.nmf" "node copy: virtools.Identity with { pin Value: int = sumOutput; }")
+    require_text("${file}.detached.nmf" "node copy: Identity with { pin Value: int = sumOutput; }")
     require_text("${file}.detached.nmf" [=[copy.pin["Value"]]=])
     file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update on object(\"HUD\") {
         set tint[1] = 0.375;
@@ -1882,12 +1882,12 @@ object entity: ParameterLocal {id:22;name:"Target";parameter:{type:guid"71d80779
 document {format:8;engine:318906370;mode:8;max_id:25;product:3;build:33619982;compression:[5,2,6,2];managers:[];plugins:[];files:[];}
 ]=])
 native_tree(visibility)
-require_text("${v8}.visibility.readable.nmf" "node showHost: virtools.Show")
+require_text("${v8}.visibility.readable.nmf" "node showHost: Show")
 require_text("${v8}.visibility.readable.nmf" "on afterGetSkyLayer(getSkyLayer.out[output]) { emit hideSkyLayer.in[input]; }")
 require_text("${v8}.visibility.src.nmf" "node Hide_13:")
 # An Op names its operation; the two locals keeping its guid leave their
 # values out, and compiling finds the guid by that name.
-require_text("${v8}.visibility.readable.nmf" "virtools.Op(operation: \"Get Object By Name\") with {")
+require_text("${v8}.visibility.readable.nmf" "Op(operation: \"Get Object By Name\") with {")
 file(READ "${v8}.visibility.readable.nmf" op_text)
 if(op_text MATCHES "value: (1502741494|598761622)")
     message(FATAL_ERROR "An Op naming its operation should leave its guid out:\n${op_text}")
@@ -1930,11 +1930,11 @@ document {]=] dynamic_lookup "${visibility}")
 string(REPLACE [=[name:"Show"]=] [=[name:"Reveal choice"]=] dynamic_lookup "${dynamic_lookup}")
 native_tree(dynamic_lookup)
 require_text("${v8}.dynamic_lookup.readable.nmf" "node getObjectByName:")
-require_text("${v8}.dynamic_lookup.readable.nmf" "node hide: virtools.Hide")
-require_text("${v8}.dynamic_lookup.readable.nmf" "node revealChoice: virtools.Show")
+require_text("${v8}.dynamic_lookup.readable.nmf" "node hide: Hide")
+require_text("${v8}.dynamic_lookup.readable.nmf" "node revealChoice: Show")
 string(REPLACE [=[name:"res"]=] [=[name:"Button"]=] role_lookup "${dynamic_lookup}")
 native_tree(role_lookup)
-require_text("${v8}.role_lookup.readable.nmf" "node hideButton: virtools.Hide")
+require_text("${v8}.role_lookup.readable.nmf" "node hideButton: Hide")
 string(REPLACE [=[name:"Target";direct:{type:guid"71d80779-402f42f3",source:&entity}]=]
                [=[name:"Target";shared:{type:guid"71d80779-402f42f3",source:&exposed}]=] exposed_target "${visibility}")
 string(REPLACE "document {" [=[
@@ -1942,7 +1942,7 @@ object exposed: ParameterIn {id:23;name:"Trafo_Ring";direct:{type:guid"71d80779-
 document {]=] exposed_target "${exposed_target}")
 string(REPLACE "nodes:[&find" "pins:[&exposed],nodes:[&find" exposed_target "${exposed_target}")
 native_tree(exposed_target)
-require_text("${v8}.exposed_target.readable.nmf" "node showTrafoRing: virtools.Show")
+require_text("${v8}.exposed_target.readable.nmf" "node showTrafoRing: Show")
 # The script declares its own pin with its source; a source it cannot name,
 # or a type the catalog does not know, is refused.
 require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = target_;\n")
@@ -1965,8 +1965,8 @@ string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "node copy: virtools.Identity with { pin Value: int = sumOutput; }")
-require_text("${view}" "node add: virtools.Op(operation: \"Addition\") with {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
+require_text("${view}" "node copy: Identity with { pin Value: int = sumOutput; }")
+require_text("${view}" "node add: Op(operation: \"Addition\") with {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on afterAdd(add.out[output]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
@@ -1995,7 +1995,7 @@ require_text("${v8}.nested.readable.nmf" "emit notify.in[trigger];")
 file(READ "${v8}.nested.readable.nmf" nested)
 # A native node leaves out its pulses; declaring them lets a source rename one.
 string(REPLACE "trigger" "receive" renamed "${nested}")
-string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" with { in receive; }]=] renamed "${renamed}")
+string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in receive; }]=] renamed "${renamed}")
 file(WRITE "${v8}.port.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.port.nmf" -o "${v8}.port.nmo")
 same("${v8}.nested.nmo" "${v8}.port.nmo")
@@ -2016,7 +2016,7 @@ endfunction()
 string(REPLACE "notify.in[trigger]" [=["notify".in["trigger"]]=] quoted "${nested}")
 build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
-string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
+string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
 string(REPLACE "notify.in[trigger]" [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
 string(REPLACE "enter_" [=["in"]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")

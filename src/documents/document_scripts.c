@@ -28,6 +28,15 @@ static nmf_text_t word(const char *s)
 {
     return (nmf_text_t){.data = s, .size = strlen(s)};
 }
+/* A native prototype or operation by its catalog name: bare, as nothing
+ * else in a lifted source can have it, unless the name is a word the
+ * language reserves. */
+static void write_native(nmf_buffer_t *out, const char *name)
+{
+    if (nmf_reserved_word(name, strlen(name)))
+        nmf_printf(out, "virtools.");
+    nmf_literal_write_name(out, word(name));
+}
 static val *make(nmf_arena_t *a, nmf_value_kind_t kind, size_t capacity)
 {
     val *v = nmf_arena_alloc(a, sizeof(*v));
@@ -900,8 +909,7 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
         signature sig = f->computation;
         nmf_printf(p->out, "%*s%s = ", depth, "", f->target->object->name.text.data);
         if (sig.op && !sig.infix) {
-            nmf_printf(p->out, "virtools.");
-            nmf_literal_write_name(p->out, word(sig.op));
+            write_native(p->out, sig.op);
             nmf_append(p->out, "(", 1);
         }
         write_pin(p, f->node, f->pin);
@@ -1195,8 +1203,7 @@ static bool project_wires(projection *p, const val *b, int depth)
         if (sig.infix)
             nmf_printf(p->out, "%s %s %s", left->as.text.data, sig.infix, right->as.text.data);
         else {
-            nmf_printf(p->out, "virtools.");
-            nmf_literal_write_name(p->out, word(sig.op));
+            write_native(p->out, sig.op);
             nmf_printf(p->out, "(%s", left->as.text.data);
             if (!sig.unary)
                 nmf_printf(p->out, ", %s", right->as.text.data);
@@ -1269,11 +1276,27 @@ static const val *argument_number(nmf_arena_t *a, const nmf_ast_expr_t *e)
         return NULL;
     return out;
 }
+/* `Name(...)` or `"Name"(...)`: the name a call calls. */
+static bool called_name(const nmf_ast_expr_t *e, nmf_text_t *name)
+{
+    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
+        e->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
+        return false;
+    const nmf_ast_expr_t *base = e->as.path.base;
+    if (!base) {
+        *name = e->as.path.name.text;
+        return true;
+    }
+    if (base->kind != NMF_EXPR_VALUE || !is(base->as.value, STRING))
+        return false;
+    *name = base->as.value->as.text;
+    return true;
+}
 /* The list of numbers `Type(n, ...)` writes for a slot of type `type`. */
 static const val *constructed(nmf_arena_t *a, const nmf_ast_expr_t *e, nmf_text_t type)
 {
-    if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count != 1 ||
-        e->as.path.postfix[0].kind != NMF_POSTFIX_CALL || !nmf_text_equal(e->as.path.name.text, type))
+    nmf_text_t name;
+    if (!called_name(e, &name) || !nmf_text_equal(name, type))
         return NULL;
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
     val *list = args.count >= 2 ? make(a, NMF_VALUE_ARRAY, args.count) : NULL;
@@ -1829,10 +1852,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     else if (proto) {
         const char *selector = prototype_name(p, proto);
         nmf_printf(p->out, "%*snode %s: ", depth, "", name);
-        if (selector) {
-            nmf_printf(p->out, "virtools.");
-            nmf_literal_write_name(p->out, word(selector));
-        } else
+        if (selector)
+            write_native(p->out, selector);
+        else
             nmf_printf(p->out, "prototype<guid\"%s\">", proto->as.text.data);
         if (s->op_name) {
             nmf_printf(p->out, "(operation: ");
@@ -2723,9 +2745,10 @@ static const val *node_prototype(lowering *l, const item *x)
         return x->as.node.prototype_guid;
     nmf_ast_type_name_t t = x->as.node.type;
     const nmf_catalog_t *c = l->st->native_catalog;
-    if (t.count != 2 || !nmf_text_is(t.segments[0].text, "virtools") || !c || !c->find || !c->describe)
+    bool qualified = t.count == 2 && nmf_text_is(t.segments[0].text, "virtools");
+    if ((t.count != 1 && !qualified) || !c || !c->find || !c->describe)
         return NULL;
-    nmf_entry_t entry = c->find(c->user, t.segments[1].text.data);
+    nmf_entry_t entry = c->find(c->user, t.segments[t.count - 1].text.data);
     nmf_prototype_info_t info = {0};
     if (!entry || c->describe(c->user, entry, &info))
         return NULL;
@@ -2809,6 +2832,27 @@ typedef struct {
     const char *infix;
     size_t arity, pin;
 } calculation;
+/* `Name(...)` or `virtools.Name(...)`: a native operation called in a wire. */
+static bool native_call(const nmf_ast_expr_t *e)
+{
+    nmf_text_t name;
+    if (!e || e->kind != NMF_EXPR_PATH)
+        return false;
+    const nmf_ast_postfix_t *s = e->as.path.postfix;
+    if (e->as.path.count == 1)
+        return called_name(e, &name);
+    return !e->as.path.base && e->as.path.count == 2 && nmf_text_is(e->as.path.name.text, "virtools") &&
+           s[0].kind == NMF_POSTFIX_MEMBER && s[1].kind == NMF_POSTFIX_CALL;
+}
+static nmf_text_t native_callee(const nmf_ast_expr_t *e)
+{
+    nmf_text_t name = {0};
+    if (e->as.path.count == 1)
+        called_name(e, &name);
+    else
+        name = e->as.path.postfix[0].as.member.text;
+    return name;
+}
 static calculation computation(lowering *l, const nmf_ast_expr_t *e)
 {
     calculation c = {0};
@@ -2817,14 +2861,11 @@ static calculation computation(lowering *l, const nmf_ast_expr_t *e)
         c.infix = e->as.binary.op;
         left = e->as.binary.left;
         right = e->as.binary.right;
-    } else if (e->kind == NMF_EXPR_PATH && !e->as.path.base &&
-               nmf_text_is(e->as.path.name.text, "virtools") && e->as.path.count == 2 &&
-               e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
-               e->as.path.postfix[1].kind == NMF_POSTFIX_CALL) {
-        nmf_ast_arguments_t args = e->as.path.postfix[1].as.call;
+    } else if (native_call(e)) {
+        nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
         if (!args.count || args.count > 2 || args.items[0].key || (args.count == 2 && args.items[1].key))
             return c;
-        c.callee = e->as.path.postfix[0].as.member.text;
+        c.callee = native_callee(e);
         left = args.items[0].value;
         if (args.count == 2)
             right = args.items[1].value;
@@ -3210,12 +3251,9 @@ static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item
         infix = e->as.binary.op;
         left = operand(l, e->as.binary.left);
         right = operand(l, e->as.binary.right);
-    } else if (e->kind == NMF_EXPR_PATH && !e->as.path.base &&
-               nmf_text_is(e->as.path.name.text, "virtools") && e->as.path.count == 2 &&
-               e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
-               e->as.path.postfix[1].kind == NMF_POSTFIX_CALL) {
-        callee = e->as.path.postfix[0].as.member.text;
-        nmf_ast_arguments_t args = e->as.path.postfix[1].as.call;
+    } else if (native_call(e)) {
+        callee = native_callee(e);
+        nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
         if (args.count != (right ? 1u : 2u) || args.items[0].key || (!right && args.items[1].key))
             return false;
         left = operand(l, args.items[0].value);
