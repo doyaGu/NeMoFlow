@@ -1,5 +1,6 @@
 source	stage	result	baseline	category	reason
 accept-attribute-groups	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-behavior-anonymous-handler	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-any	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-graph	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-state	run	agreed	agreed	existing	Direct behavior

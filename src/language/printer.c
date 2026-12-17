@@ -787,7 +787,8 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     case NMF_ITEM_HANDLER:
         text(b, "on ");
-        name(b, v->as.handler.name);
+        if (!v->as.handler.anonymous)
+            name(b, v->as.handler.name);
         text(b, "(");
         expression(b, v->as.handler.event);
         text(b, ")");

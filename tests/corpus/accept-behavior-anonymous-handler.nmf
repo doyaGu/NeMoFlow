@@ -1,0 +1,7 @@
+// A handler its event names needs no name of its own; nothing refers to it.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg lit: bool = false;
+    on (Go) { lit = !lit; emit Done; }
+}

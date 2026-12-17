@@ -1122,7 +1122,7 @@ static bool handlers(projection *p, const val *b, val *binding, int depth)
         }
         size_t first = length(routes), line = p->out->size;
         if (p->readable)
-            nmf_printf(p->out, "%*son %s(", depth, "", action.data);
+            nmf_printf(p->out, "%*son (", depth, ""); /* The event names it. */
         else
             nmf_printf(p->out, "%*son dispatch_%zu(", depth, "", i + 1);
         if (plan[i].group) {

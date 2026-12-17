@@ -31,6 +31,7 @@ typedef struct parser {
     nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
+    size_t anonymous_handlers; /* Numbers them in order, so formatting keeps their names. */
     bool failed;
 } parser_t;
 
@@ -1508,7 +1509,18 @@ static void wire_item(parser_t *p, nmf_ast_item_t *item)
 static void handler_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_HANDLER;
-    structural_name(p, &item->as.handler.name);
+    if (p->lex.kind == '(') {
+        nmf_buffer_t text = {0};
+        nmf_printf(&text, "on@%zu", ++p->anonymous_handlers);
+        item->as.handler.anonymous = true;
+        item->as.handler.name = (nmf_ast_name_t){.span = p->lex.span, .quoted = true};
+        if (!text.failed)
+            item->as.handler.name.text = nmf_arena_text(p->arena, text.data, text.size);
+        free(text.data);
+        if (!item->as.handler.name.text.data)
+            out_of_memory(p);
+    } else
+        structural_name(p, &item->as.handler.name);
     need(p, '(');
     item->as.handler.event = selector(p, 0);
     if (!p->failed && !event_shape(p, item->as.handler.event))

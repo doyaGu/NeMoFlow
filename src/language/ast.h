@@ -482,9 +482,12 @@ struct nmf_ast_item {
             nmf_ast_block_t body;
         } timer;
         struct {
+            /* `on (event)` has no name of its own; the parser gives it one
+             * no source can write, so nothing can refer to it. */
             nmf_ast_name_t name;
             nmf_ast_expr_t *event;
             nmf_ast_block_t body;
+            bool anonymous;
         } handler;
         struct {
             nmf_ast_name_t name, initial;
