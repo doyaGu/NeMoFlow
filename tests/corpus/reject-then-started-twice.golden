@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=20 detail=E_FLOW_STATIC 6:20: A node a then follows starts only there, but 'relay' starts 2 times
 [damage]
-cases=284 diagnostics sha256=fb07e59916a8718cba4a3e35723fdbf0cae7acddcf846df583feea01d1de97a6 size=24292
+cases=284 diagnostics sha256=dc79ea16abe6e4d7a9f068421053f171d56d7462e33fce9952fdf284eb9cdee3 size=24319

@@ -913,9 +913,15 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
                 } else {
                     const nmo_parameterlocal_state_t *q = o->state;
                     a = &q->base;
-                    if (nmo_parameterlocal_owner_id(q) != parent || q->is_myself ||
+                    if (nmo_parameterlocal_owner_id(q) != parent || q->is_myself != v->self_ref ||
                         q->is_setting != (v->kind == NMF_ROLE_SETTING))
                         return false;
+                    /* The host's: no type or value of its own. */
+                    if (v->self_ref) {
+                        if (a->type_guid.d1 || a->type_guid.d2 || a->has_state)
+                            return false;
+                        continue;
+                    }
                 }
                 /* The host gives an operation's output the value it starts with. */
                 if (v->owned) {
@@ -1141,6 +1147,45 @@ static bool bind_interface(nmf_structure_t *s, const nmo_object_repository_t *re
         role->bound_interface = true;
     }
     return true;
+}
+
+nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_structure_t *const *graphs,
+                                           size_t count, nmf_report_t *r)
+{
+    for (size_t i = 0; i < count; i++) {
+        const nmf_structure_t *s = graphs[i];
+        for (size_t k = 0; s && k < s->remote_count; k++) {
+            const nmf_remote_t *remote = &s->remotes[k];
+            const nmf_structure_t *other = NULL;
+            for (size_t j = 0; j < count; j++) {
+                const nmf_structure_t *t = graphs[j];
+                if (!t || t->root < 0 || !t->roles[t->root].name ||
+                    strcmp(t->roles[t->root].name, remote->path[0]))
+                    continue;
+                if (other)
+                    return nmf_error(r, NMO_ERR_INVALID_STATE,
+                                     "E_FLOW_STATIC: two scripts are named '%s'", remote->path[0]);
+                other = t;
+            }
+            int at = other ? nmf_structure_path(other, other->root, remote->path + 1, remote->count - 1) : -1;
+            if (at < 0)
+                return nmf_error(r, NMO_ERR_INVALID_STATE,
+                                 "E_FLOW_STATIC: the qualified path names no slot of script '%s'",
+                                 remote->path[0]);
+            const nmf_role_t *mine = &s->roles[remote->role], *theirs = &other->roles[at];
+            if (!nmf_guid_equal(mine->type, theirs->type))
+                return nmf_error(r, NMO_ERR_INVALID_STATE,
+                                 "E_FLOW_STATIC: a qualified path's slot in '%s' has another type",
+                                 remote->path[0]);
+            nmo_status_t st = remote->reads
+                                  ? nmo_script_edit_connect_parameter(tx, theirs->id, mine->id)
+                                  : nmo_script_edit_connect_parameter(tx, mine->id, theirs->id);
+            if (st != NMO_OK)
+                return nmf_error(r, st, "E_FLOW_OBJECT: cannot connect a qualified path in '%s': %s",
+                                 remote->path[0], nmo_error_string(st));
+        }
+    }
+    return NMO_OK;
 }
 
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast_root_t *decl,

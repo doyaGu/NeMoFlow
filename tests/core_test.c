@@ -554,14 +554,14 @@ static void checks_connections(void)
     BAD("pin X: int; pin Y: int; pin Z: int; link X -> Z; link Y -> Z;", "multiple producers");
     BAD("wire A: int = B; wire B: int = A;", "cyclic wire dependency");
     BAD("pin X: int; link X -> X;", "self-reference");
-    BAD("target Actor: CKBeObject; local X: int; link X -> Actor;", "compatible object source");
+    BAD("target Actor: CKBeObject; local X: int; link X -> Actor;", "of a type derived from it");
     BAD("pin X: float; wire W: int = X;", "int or bool data endpoint");
-    BAD("local X: str; pin P: int; link X -> P;", "identical type GUIDs");
+    BAD("local X: str; pin P: int; link X -> P;", "of a type derived from it");
     BAD("in A; generate G for i in 0..1 { graph N { in Run; } } link A -> G[1].N.in[0];",
         "unbound");
     BAD("local B: bool = true; wire X: int = B + B;", "take int");
     BAD("pin X: int; wire W: bool = !X;", "take bool");
-    BAD("wire X: int = 1; pin A: bool; link X -> A;", "identical type GUIDs");
+    BAD("wire X: int = 1; pin A: bool; link X -> A;", "of a type derived from it");
     BAD("in R; link R -> R;", "wrong pulse direction");
     BAD("in A; out B; link B -> A;", "wrong pulse direction");
     BAD("local A: int; local B: int; link A -> B;", "direction");

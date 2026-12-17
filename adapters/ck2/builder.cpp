@@ -490,6 +490,13 @@ int build_parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t kind, n
     case NMF_PARAMETER_LOCAL:
         made = beh->CreateLocalParameter(const_cast<char *>(name), param_type);
         break;
+    case NMF_PARAMETER_THIS: {
+        CKParameterLocal *self = beh->CreateLocalParameter(const_cast<char *>(name), param_type);
+        if (self)
+            self->SetAsMyselfParameter(TRUE);
+        made = self;
+        break;
+    }
     case NMF_PARAMETER_SETTING: {
         CKParameterLocal *setting = beh->CreateLocalParameter(const_cast<char *>(name), param_type);
         if (setting)

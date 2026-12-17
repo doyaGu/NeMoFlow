@@ -186,7 +186,7 @@ run_cli(0 "" compare "${base}" "${rebuilt}")
 file(SHA256 "${base}" sha)
 string(REPLACE "DirectActor: CK3dObject = none" "DirectActor: int = 0" bad "${native_body}")
 file(WRITE "${SCRATCH}/native-bad-target.nmf" "${bad}")
-run_cli(2 "compatible object source for a target" compile --new
+run_cli(2 "of a type derived from it" compile --new
     "${SCRATCH}/native-bad-target.nmf" -o "${base}")
 file(SHA256 "${base}" after)
 if(NOT after STREQUAL sha)

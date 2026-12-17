@@ -189,13 +189,17 @@ nmf_status_t nmf_native_slots(const nmf_catalog_t *catalog, const nmf_prototype_
     return NMF_OK;
 }
 
-/* Freeze one unoverridden catalog default in the syntax for its storage. */
+/* Freeze one unoverridden catalog default in the syntax for its storage. A
+ * slot given another type keeps the default only if that type holds it. */
 static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
                                   const nmf_slot_t *desc, nmf_ast_item_t *q, nmf_diagnostic_t *r)
 {
-    nmf_role_t v = {.type = desc->type};
-    nmf_status_t rc = nmf_value_encode(catalog, &v, desc->literal, desc->value, r);
-    if (rc == NMF_OK) {
+    bool retyped = !nmf_guid_equal(q->as.port.host_type, desc->type);
+    nmf_role_t v = {.type = retyped ? q->as.port.host_type : desc->type};
+    nmf_status_t rc = nmf_value_encode(catalog, &v, desc->literal, desc->value, retyped ? NULL : r);
+    if (retyped && rc != NMF_OK && rc != NMF_OUT_OF_MEMORY)
+        rc = NMF_OK;
+    else if (rc == NMF_OK) {
         const char *type = q->as.port.type.name.text.data;
         nmf_ast_expr_t *value;
         if (v.extended && v.storage_mode == NMF_STORAGE_MANAGER) {

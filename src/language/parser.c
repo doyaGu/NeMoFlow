@@ -1178,6 +1178,29 @@ static bool starts_child(const nmf_ast_stmt_t *s)
            e->as.path.postfix[e->as.path.count - 1].kind == NMF_POSTFIX_PORT && pulse_path(e, "in");
 }
 
+/* The name an assignment writes: `x`, or a path `graph.x` to another
+ * graph's Local, whose names the target joins by dots. */
+static bool assigned_path(parser_t *p, const nmf_ast_expr_t *head, nmf_ast_stmt_t *s)
+{
+    if (head->kind != NMF_EXPR_PATH || head->as.path.base)
+        return false;
+    nmf_buffer_t joined = {0};
+    nmf_append(&joined, head->as.path.name.text.data, head->as.path.name.text.size);
+    for (size_t i = 0; i < head->as.path.count; i++) {
+        if (head->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER) {
+            free(joined.data);
+            return false;
+        }
+        nmf_printf(&joined, ".%s", head->as.path.postfix[i].as.member.text.data);
+    }
+    s->as.assign.name = head->as.path.name;
+    s->as.assign.name.span = head->span;
+    s->as.assign.qualified = head->as.path.count > 0;
+    if (s->as.assign.qualified)
+        s->as.assign.name.text = nmf_arena_text(p->arena, joined.data, joined.size);
+    free(joined.data);
+    return !joined.failed && s->as.assign.name.text.data;
+}
 static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 {
     struct {
@@ -1221,10 +1244,8 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
                 if (head->kind == NMF_EXPR_VALUE && head->as.value->kind == NMF_VALUE_STRING)
                     inner.as.assign.name = (nmf_ast_name_t){
                         .text = head->as.value->as.text, .span = head->span, .quoted = true};
-                else if (head->kind != NMF_EXPR_PATH || head->as.path.base || head->as.path.count)
+                else if (!assigned_path(p, head, &inner))
                     fail_at(p, head->span, "Expected a name to assign after then");
-                else
-                    inner.as.assign.name = head->as.path.name;
                 advance(p);
                 inner.as.assign.value = selector(p, 0);
                 if (word(p, "via"))
@@ -1386,6 +1407,20 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     } else {
         s.kind = NMF_STMT_ASSIGN;
         structural_name(p, &s.as.assign.name);
+        if (p->lex.kind == '.') {
+            /* `graph.x = value via node;` writes another graph's Local. */
+            nmf_buffer_t joined = {0};
+            nmf_append(&joined, s.as.assign.name.text.data, s.as.assign.name.text.size);
+            while (!p->failed && take(p, '.')) {
+                nmf_ast_name_t part;
+                structural_name(p, &part);
+                nmf_printf(&joined, ".%s", part.text.data ? part.text.data : "");
+            }
+            s.as.assign.name.text = nmf_arena_text(p->arena, joined.data, joined.size);
+            s.as.assign.name.quoted = false;
+            s.as.assign.qualified = true;
+            free(joined.data);
+        }
         if (p->lex.kind == NMF_TOKEN_COMPOUND_ASSIGN) {
             s.as.assign.compound = *token_text(p);
             advance(p);
@@ -1394,6 +1429,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.assign.value = selector(p, 0);
         if (at_word(p, "via") && s.as.assign.compound)
             fail(p, "A compound assignment cannot name a node with via");
+        else if (s.as.assign.qualified && !at_word(p, "via"))
+            fail(p, "Only a via assignment writes another graph's Local");
         else if (word(p, "via"))
             s.as.assign.via = selector(p, 0);
         thens(p, &s, depth);
@@ -1747,7 +1784,8 @@ static void slots_only(parser_t *p, nmf_ast_items_t items, const char *what)
 }
 
 /* A slot declaration, or just the value of a data slot in a with body. */
-static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool pulse, bool with_values)
+static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool pulse, bool with_values,
+                 bool in_with)
 {
     advance(p);
     item->kind = NMF_ITEM_PORT;
@@ -1762,17 +1800,35 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
                                                      : structural_name(p, &item->as.port.name);
         if (have && has_nul(item->as.port.name.text))
             fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
+        /* In a with, the name the file saves the slot under may follow. */
+        if (have && in_with && p->lex.kind == NMF_TOKEN_STRING && string(p, &item->as.port.label) &&
+            has_nul(item->as.port.label.text))
+            fail_at(p, item->as.port.label.span, "A saved name cannot contain NUL");
     }
     if (!pulse) {
         if (with_values ? take(p, ':') : need(p, ':'))
             qualified_type(p, &item->as.port.type);
-        /* An output may name, after its value, the parameters it writes. */
-        bool writes = lane == NMF_PORT_OUT;
-        if ((with_values && !(writes && at_arrow(p))) ? need(p, '=') : take(p, '='))
+        /* An output may name, after its value, the parameters it writes; a
+         * node's output in a with may also give its readers a name. */
+        bool writes = lane == NMF_PORT_OUT, named = with_values && writes && at_word(p, "as");
+        /* A slot given only its saved name needs nothing else, nor does an
+         * output a with gives only its type, which a via statement writes. */
+        bool labelled = p->lex.kind == ';' &&
+                        (item->as.port.label.text.data ||
+                         (with_values && writes && item->as.port.type.name.text.data));
+        if (!named && !labelled &&
+            ((with_values && !(writes && at_arrow(p))) ? need(p, '=') : take(p, '=')))
             item->as.port.value = selector(p, 0);
-        if (writes && at_arrow(p)) {
+        if (!named && writes && at_arrow(p)) {
             arrow(p);
             item->as.port.destination = selector(p, 0);
+        }
+        if (with_values && writes && at_word(p, "as")) {
+            advance(p);
+            bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item->as.port.alias)
+                                                         : structural_name(p, &item->as.port.alias);
+            if (have && has_nul(item->as.port.alias.text))
+                fail_at(p, item->as.port.alias.span, "A name cannot contain NUL");
         }
     }
     return need(p, ';');
@@ -1797,7 +1853,7 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         }
         /* A pulse here is one the node adds after its block's own. */
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
-        if (!entry || !slot(p, entry, lane, pulse, !pulse))
+        if (!entry || !slot(p, entry, lane, pulse, !pulse, true))
             break;
         entry->span = span_from(p, begin);
         entry->origin = p->source;
@@ -2099,7 +2155,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                     item.as.node.body.data[i]->as.port.given = true;
             }
         } else if (slot_kind(p, &lane, &pulse)) {
-            if (!slot(p, &item, lane, pulse, false))
+            if (!slot(p, &item, lane, pulse, false, false))
                 break;
         } else {
             /* Words the language reserves for declarations it does not have yet. */
@@ -2809,7 +2865,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                     out_of_memory(p);
                     return false;
                 }
-                if (!slot(p, record.item, lane, pulse, false))
+                if (!slot(p, record.item, lane, pulse, false, false))
                     return false;
                 record.symbol = record.item->as.port.name;
             } else {

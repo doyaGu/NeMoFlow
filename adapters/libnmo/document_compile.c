@@ -119,6 +119,8 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
         }
     }
     if (st == NMO_OK)
+        st = nmf_structure_connect_remotes(tx, graphs, n, report);
+    if (st == NMO_OK)
         st = nmo_script_edit_commit(tx);
     else if (tx)
         nmo_script_edit_rollback(tx);

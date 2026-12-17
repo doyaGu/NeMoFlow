@@ -31,6 +31,14 @@ static written_t written(const nmf_ast_item_t *v, written_t fallback)
 }
 
 /* What is being made, and where its declarations stand. */
+/* A data link to a qualified path, resolved once every role is declared. */
+typedef struct pending_remote {
+    int owner, role;
+    bool reads;
+    const nmf_ast_expr_t *path;
+    written_t at;
+} pending_remote_t;
+
 typedef struct declaring {
     nmf_structure_t *s;
     const nmf_objects_t *objects; /* NULL for none. */
@@ -38,6 +46,8 @@ typedef struct declaring {
     nmf_status_t role_status;      /* Status of the last attempted role. */
     nmf_diagnostic_t *d;
     written_t at;
+    pending_remote_t *remotes;
+    size_t remote_count, remote_capacity;
 } declaring_t;
 
 static bool eq(const char *a, const char *b)
@@ -491,9 +501,10 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
     const nmf_role_t *a = &s->roles[from], *b = &s->roles[to];
     if (!nmf_guid_equal(a->type, b->type)) {
         const nmf_catalog_t *catalog = &s->prototypes.catalog;
-        if (b->kind != NMF_ROLE_TARGET || !catalog->compatible(catalog->user, a->type, b->type))
-            return fail(c, "data connection requires identical type GUIDs or a compatible "
-                           "object source for a target");
+        /* As CK connects parameters: one type derives from the other. */
+        if (!catalog->compatible || !catalog->compatible(catalog->user, a->type, b->type))
+            return fail(c, "data connection requires a parameter of the same type or of a "
+                           "type derived from it");
     }
     if (!(((b->kind == NMF_ROLE_PIN || b->kind == NMF_ROLE_TARGET) &&
            (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL ||
@@ -512,7 +523,9 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
             return fail(c, "only the handlers write a behavior's data outputs");
         shared = true;
     }
-    if (b->source >= 0 && !shared)
+    /* Outputs write a Local as their nodes run, as many as do so. */
+    bool written = b->kind == NMF_ROLE_LOCAL && a->kind == NMF_ROLE_POUT;
+    if (b->source >= 0 && !shared && !written)
         return fail(c, "parameter has multiple producers or a value plus an explicit source");
     if (s->limits.wires && s->wire_count >= s->limits.wires)
         return fail(c, "data wire limit exceeded");
@@ -641,6 +654,12 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
             }
         return fail(c, "unbound private clock object");
     }
+    /* `local x: T = self;` holds the script's host, which CK gives it. */
+    if (kind == NMF_ROLE_LOCAL && value && value->kind == NMF_EXPR_PATH && !value->as.path.base &&
+        !value->as.path.count && nmf_text_is(value->as.path.name.text, "self")) {
+        s->roles[at].self_ref = true;
+        return NMF_OK;
+    }
     if (kind != NMF_ROLE_PIN && kind != NMF_ROLE_TARGET)
         return valued(c, at, value);
     /* An incoming link in this graph or its parent replaces the pin's default.
@@ -648,6 +667,14 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     if (value && kind == NMF_ROLE_PIN && !v->as.port.given &&
         (linked(reached, ordinal, name) || (!native && linked_by_name(items, name))))
         return NMF_OK;
+    /* `= none` for a pin of no object type leaves it with no source; an
+     * object pin's none is the value of none. */
+    if (value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_NONE) {
+        const nmf_catalog_t *catalog = &s->prototypes.catalog;
+        nmf_type_info_t info = {0};
+        if (catalog->type_info && catalog->type_info(catalog->user, type, &info) && !info.object_class)
+            return NMF_OK;
+    }
     if (value) {
         /* Defaults of a direct native region belong to the new node. Its
          * enclosing saved graph has no owned role in the region. */
@@ -1373,6 +1400,25 @@ static nmf_status_t connect(declaring_t *c, int owner, const nmf_ast_item_t *v,
 {
     nmf_structure_t *s = c->s;
     const nmf_ast_expr_t *from = v->as.connect.from, *to = v->as.connect.to;
+    if (v->as.connect.remote_from || v->as.connect.remote_to) {
+        bool reads = v->as.connect.remote_from;
+        int local = data_endpoint(s, owner, reads ? to : from);
+        if (local < 0)
+            return fail(c, "unbound/ambiguous data endpoint");
+        if (reads && s->roles[local].overridden)
+            return fail(c, "a slot overridden by 'with' cannot have an explicit data source");
+        if (c->remote_count == c->remote_capacity) {
+            size_t n = c->remote_capacity ? 2 * c->remote_capacity : 8;
+            pending_remote_t *grown = realloc(c->remotes, n * sizeof(*grown));
+            if (!grown)
+                return NMF_OUT_OF_MEMORY;
+            c->remotes = grown;
+            c->remote_capacity = n;
+        }
+        c->remotes[c->remote_count++] =
+            (pending_remote_t){owner, local, reads, reads ? from : to, c->at};
+        return NMF_OK;
+    }
     if (find_wire(bindings, count, to))
         return fail(c, "a wire is read-only");
     const wire_binding_t *source = find_wire(bindings, count, from);
@@ -1587,6 +1633,64 @@ static declaring_t begun(nmf_structure_t *s, const nmf_objects_t *objects, nmf_d
     return (declaring_t){.s = s, .objects = objects, .d = d};
 }
 
+/* Each qualified path names a slot of this script, found from the graph
+ * of its link outward, or of another script, which the document's builder
+ * connects. */
+static nmf_status_t resolve_remotes(declaring_t *c)
+{
+    nmf_structure_t *s = c->s;
+    nmf_status_t status = NMF_OK;
+    for (size_t i = 0; status == NMF_OK && i < c->remote_count; i++) {
+        const pending_remote_t *r = &c->remotes[i];
+        const nmf_ast_expr_t *e = r->path;
+        size_t n = e->as.path.count + 1;
+        char **path = calloc(n, sizeof(*path));
+        for (size_t k = 0; path && k < n; k++) {
+            nmf_text_t t = k ? e->as.path.postfix[k - 1].as.member.text : e->as.path.name.text;
+            if (!(path[k] = malloc(t.size + 1)))
+                break;
+            memcpy(path[k], t.data, t.size);
+            path[k][t.size] = 0;
+        }
+        bool complete = path && path[n - 1];
+        c->at = r->at;
+        int found = -1;
+        bool here = false;
+        for (int g = r->owner; complete && g >= 0 && !here; g = s->roles[g].parent)
+            for (int k = nmf_structure_named(s, g, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
+                if (s->roles[k].kind == NMF_ROLE_GRAPH) {
+                    here = true;
+                    found = nmf_structure_path(s, k, path + 1, n - 1);
+                    break;
+                }
+        if (!complete)
+            status = NMF_OUT_OF_MEMORY;
+        else if (here && found < 0)
+            status = fail(c, "the qualified path names no slot of that graph");
+        else if (here)
+            status = r->reads ? wire(c, r->owner, found, r->role) : wire(c, r->owner, r->role, found);
+        else if (!s->standalone)
+            status = fail(c, "the qualified path names no graph here");
+        else {
+            nmf_remote_t *grown = realloc(s->remotes, (s->remote_count + 1) * sizeof(*grown));
+            if (!grown)
+                status = NMF_OUT_OF_MEMORY;
+            else {
+                s->remotes = grown;
+                s->remotes[s->remote_count++] = (nmf_remote_t){r->role, r->reads, path, n, site(c)};
+                path = NULL;
+            }
+        }
+        for (size_t k = 0; path && k < n; k++)
+            free(path[k]);
+        free(path);
+    }
+    free(c->remotes);
+    c->remotes = NULL;
+    c->remote_count = c->remote_capacity = 0;
+    return status;
+}
+
 static nmf_status_t check_cycles(nmf_structure_t *s, nmf_diagnostic_t *d)
 {
     nmf_status_t status = check_wire_dependencies(s, d);
@@ -1606,6 +1710,9 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     if (s->root < 0)
         return c.role_status;
     nmf_status_t status = graph(&c, s->root, root_items(script), 0, NULL);
+    nmf_status_t resolved = resolve_remotes(&c);
+    if (status == NMF_OK)
+        status = resolved;
     return status == NMF_OK ? check_cycles(s, d) : status;
 }
 
@@ -1653,8 +1760,9 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
             return contract;
     }
     nmf_status_t status = graph(&c, s->root, body, 0, NULL);
-    if (status != NMF_OK)
-        return status;
+    nmf_status_t resolved = resolve_remotes(&c);
+    if (status != NMF_OK || resolved != NMF_OK)
+        return status != NMF_OK ? status : resolved;
     const nmf_ast_item_t *entry = items.data[5], *exit = items.data[6];
     /* A bridge consumes one edge. Only the two terminals selected by
      * that edge are external, even for a graph with a lifecycle or FSM. */

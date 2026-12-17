@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=39 detail=E_FLOW_STATIC 6:39: 'nowhere' is not declared in this graph
 [damage]
-cases=410 diagnostics sha256=b8f77afb37e3ada40698b464a6ba4adf9e545e7c61b7807548f86f81fd7e448a size=38611
+cases=410 diagnostics sha256=488f9c05fc2353993336641c1070c946c72ec34a3b43ecf673c8862101bea25c size=38638

@@ -578,6 +578,9 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
     if (x->kind != NMF_EXPR_VALUE)
         return word ? "expected a scalar storage value" : NULL;
     nmf_value_kind_t kind = x->as.value->kind;
+    /* A pin `= none` has no source and reads no value. */
+    if (kind == NMF_VALUE_NONE && port->as.port.lane == NMF_PORT_IN)
+        return NULL;
     if (kind == NMF_VALUE_BYTES) {
         if (word && !nmf_guid_equal(word->guid, NMF_GUID_STRING) &&
             x->as.value->as.text.size != (nmf_guid_equal(word->guid, NMF_GUID_VECTOR) ? 24 : 8))

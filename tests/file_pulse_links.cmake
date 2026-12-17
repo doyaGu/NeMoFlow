@@ -1937,11 +1937,48 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
 if(NOT same EQUAL 0)
     message(FATAL_ERROR "Statements with via do not compile to the nodes they name")
 endif()
+# A pin takes a parameter of a type derived from its own, or one its type
+# derives from, as CK connects them: a percentage from a float. Unrelated
+# types still fail.
+file(WRITE "${SCRATCH}/derived.nmf" [=[script S on none {
+    local ratio: float = 0.5;
+    node mix: Interpolator with { pin Value: percentage = ratio; }
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/derived.nmf" -o "${SCRATCH}/derived.nms")
+file(WRITE "${SCRATCH}/unrelated.nmf" [=[script S on none {
+    local ratio: str = "half";
+    node mix: Interpolator with { pin Value: percentage = ratio; }
+}
+]=])
+run_cli(2 "of a type derived from it" compile --new "${SCRATCH}/unrelated.nmf"
+        -o "${SCRATCH}/unrelated.nms")
+# Several outputs write one Local as their nodes run; a slot a with saves
+# under another name keeps that name when a via statement or a route gives
+# it, and its readers link from it.
+file(WRITE "${SCRATCH}/writers.nmf" [=[script S on none {
+    in Go; in Stop; local active: bool = false;
+    node set: Identity with { pout "pOut 0" "Input"; }
+    node off: Identity with { pin "pIn 0": bool = false; pout "pOut 0" "Input": bool -> active; }
+    node copy: Identity with { pin "pIn 0": bool = true; pout "pOut 0" "Result": bool as copied; }
+    node keep: Identity with { pin "pIn 0": bool = copied; }
+    on (Go) { active = true via set; }
+    link Stop -> off.in[0];
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/writers.nmf" -o "${SCRATCH}/writers.nms")
+run_cli(0 "" decompile --records "${SCRATCH}/writers.nms" -o "${SCRATCH}/writers.records.nmf")
+file(READ "${SCRATCH}/writers.records.nmf" writers)
+# "Input" and "Result", as the records spell names.
+string(REGEX MATCHALL "name: bytes\"(496e707574|526573756c74)\"" saved "${writers}")
+list(LENGTH saved saved_count)
+if(NOT saved_count EQUAL 3)
+    message(FATAL_ERROR "Labelled outputs should keep their saved names:\n${writers}")
+endif()
 set(via_bad_head [=[script S on none {
     in Go; out A; out B; local x: int = 0; local y: int = 0;
     node id: Identity; node id2: Identity; node t: Test; node sel: "Parameter Selector";
 ]=])
-set(via_not_last [=[    on (Go) { if x > 1 via t { emit A; } emit B; }]=])
 set(via_read_after [=[    on (Go) { x = 1 via id; y = x via id2; }]=])
 set(via_twice [=[    on (Go) { x = 1 via id; } on (A) { x = 2 via id; }]=])
 set(via_two_places [=[    on (Go) { x = 1 via sel.in[0]; } on (A) { y = 2 via sel.in[1]; }]=])
@@ -1950,7 +1987,6 @@ set(via_wrong_node [=[    on (Go) { if x > 1 via id { emit A; } }]=])
 set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } on (Go) { x = 1 via own; }]=])
 set(with_fixed [=[    node n: Timer with { out Later; } link Go -> n.in[0];]=])
 set(with_untyped [=[    node sw: "Switch On Parameter" with { pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
-set(via_not_last_says "An if or case with via ends its block")
 set(via_read_after_says "'x' is written when the node of its via statement runs, after this")
 set(via_twice_says "'id' is started by another via statement")
 set(via_two_places_says "A Parameter Selector's statements write one place")
@@ -1959,11 +1995,16 @@ set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
 set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
 set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
 set(with_untyped_says "A slot with adds names its type")
-foreach(name IN ITEMS via_not_last via_read_after via_twice via_two_places via_register
+foreach(name IN ITEMS via_read_after via_twice via_two_places via_register
                       via_wrong_node via_given with_fixed with_untyped)
     file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
     run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
+# Statements after an if with via start with it; its branches run when the
+# node answers, as a then's would.
+set(via_then_sibling [=[    on (Go) { if x > 1 via t { emit A; } emit B; }]=])
+file(WRITE "${SCRATCH}/via_then_sibling.nmf" "${via_bad_head}${via_then_sibling}\n}\n")
+run_cli(0 "" compile --new "${SCRATCH}/via_then_sibling.nmf" -o "${SCRATCH}/via_then_sibling.nms")
 # An Op's statement may call the operation it runs, through an import of
 # operations; it compiles to Op<Name> with the operands in its pins.
 set(via_call [=[import operations as O;
@@ -1991,3 +2032,72 @@ endif()
 file(WRITE "${SCRATCH}/via_unimported.nmf" "${via_unimported}")
 run_cli(2 "'Modulo' is not an operation of an import" compile --new "${SCRATCH}/via_unimported.nmf"
         -o "${SCRATCH}/via_unimported.nms")
+# A node's output its with names is read by that name, through a link from
+# the output; a via assignment to a name nothing declares names its node's
+# output so.
+set(alias_named [=[script S on none {
+    in Go;
+    node a: Identity with { pin "pIn 0": int = 3; pout "pOut 0": int as three; }
+    node b: Identity with { pin "pIn 0": int = three; }
+    link Go -> a.in[0]; link a.out[0] -> b.in[0];
+}
+]=])
+set(alias_via [=[script S on none {
+    in Go;
+    node a: Identity;
+    node b: Identity with { pin "pIn 0": int = three; }
+    on (Go) { three = 3 via a then b.in[0]; }
+}
+]=])
+foreach(name IN ITEMS alias_named alias_via)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${${name}}")
+    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${SCRATCH}/alias_named.nms" "${SCRATCH}/alias_via.nms" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "A via assignment naming an output differs from the output's with naming it")
+endif()
+run_cli(0 "" decompile "${SCRATCH}/alias_named.nms" -o "${SCRATCH}/alias_named.back.nmf")
+file(READ "${SCRATCH}/alias_named.back.nmf" back)
+if(NOT back MATCHES "link a\\.pout\\[0\\] -> b\\.pin\\[0\\];")
+    message(FATAL_ERROR "A pin reading an output by its name is not linked to it\n${back}")
+endif()
+string(REPLACE "pin \"pIn 0\": int = three;" "pin \"pIn 0\": int = three; pout \"pOut 0\": int as three;"
+       alias_twice "${alias_named}")
+file(WRITE "${SCRATCH}/alias_twice.nmf" "${alias_twice}")
+run_cli(2 "'three' is declared twice in this graph" compile --new "${SCRATCH}/alias_twice.nmf"
+        -o "${SCRATCH}/alias_twice.nms")
+# A value of several numbers is written with the name its host gives the type.
+set(composite [=[script S on none {
+    in Go;
+    local tint: color = color(1, 0.5, 0, 1);
+    node a: Identity with { pin "pIn 0": color = tint; }
+    link Go -> a.in[0];
+}
+]=])
+file(WRITE "${SCRATCH}/composite.nmf" "${composite}")
+run_cli(0 "" compile --new "${SCRATCH}/composite.nmf" -o "${SCRATCH}/composite.nms")
+run_cli(0 "" decompile --view "${SCRATCH}/composite.nms" -o "${SCRATCH}/composite.view")
+file(READ "${SCRATCH}/composite.view" view)
+if(NOT view MATCHES "Color\\(1\\.0, 0\\.5, 0\\.0, 1\\.0\\)")
+    message(FATAL_ERROR "color(1, 0.5, 0, 1) does not store its numbers\n${view}")
+endif()
+string(REPLACE "color(1, 0.5, 0, 1)" "color(1, \"half\", 0, 1)" composite_text "${composite}")
+file(WRITE "${SCRATCH}/composite_text.nmf" "${composite_text}")
+run_cli(2 "color takes numbers" compile --new "${SCRATCH}/composite_text.nmf" -o "${SCRATCH}/composite_text.nms")
+# A then claims only the output it follows: another output of the node may
+# have readers of its own.
+set(then_other [=[script S on none {
+    in Go; out Done; out Other;
+    node test: Test with { pin A: int = 1; pin B: int = 2; }
+    on (Go) { emit test.in[0] then out[0] { emit Done; } }
+    link test.out[1] -> Other;
+}
+]=])
+file(WRITE "${SCRATCH}/then_other.nmf" "${then_other}")
+run_cli(0 "" compile --new "${SCRATCH}/then_other.nmf" -o "${SCRATCH}/then_other.nms")
+string(REPLACE "test.out[1] -> Other" "test.out[0] -> Other" then_same "${then_other}")
+file(WRITE "${SCRATCH}/then_same.nmf" "${then_same}")
+run_cli(2 "An output a then follows has no other reader" compile --new "${SCRATCH}/then_same.nmf"
+        -o "${SCRATCH}/then_same.nms")

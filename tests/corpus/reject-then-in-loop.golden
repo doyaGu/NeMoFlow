@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=7 column=48 detail=E_FLOW_STATIC 7:48: then cannot follow a statement in for or update, which can start 'relay' more than once
 [damage]
-cases=270 diagnostics sha256=141a6b003d82b37c6910fd9f6e5f9f2f1836ef31d760c127df8e49bcf3aa2604 size=24169
+cases=270 diagnostics sha256=0f26b17c2ca0741d7bb1e92b269fcdb122a6e0a755f03698b4405ec0794f7c18 size=24196

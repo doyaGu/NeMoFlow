@@ -97,6 +97,7 @@ typedef struct {
     /* In a lifted document, an object that scripts name only inside one
      * graph is declared under that graph's path; scripts use `local`. */
     nmf_text_t scope, local;
+    nmf_text_t owner; /* The graph whose `local` line declares it. */
     nmf_text_t value_of; /* An implied pin's constant: the pin it feeds. */
     bool seen;
 } rename_entry;
@@ -119,6 +120,40 @@ static nmf_text_t script_alias(writer *w, nmf_text_t key)
 {
     const rename_entry *entry = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
     return !entry ? key : entry->local.size ? entry->local : entry->alias;
+}
+static void write_text(nmf_buffer_t *b, nmf_text_t text) { nmf_append(b, text.data, text.size); }
+
+/* Whether graph path `inner` is `outer` or inside it. */
+static bool within(nmf_text_t inner, nmf_text_t outer)
+{
+    return inner.size >= outer.size && !memcmp(inner.data, outer.data, outer.size) &&
+           (inner.size == outer.size || inner.data[outer.size] == '.');
+}
+/* A graph's parameter named at `path`: by its name inside its graph, else
+ * by its graph's path from the nearest graph both are in, or from its
+ * script. */
+static void write_scoped(writer *w, nmf_text_t key, nmf_text_t path)
+{
+    const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
+    if (!e || !e->local.size || !e->scope.size || within(path, e->scope)) {
+        write_text(w->out, script_alias(w, key));
+        return;
+    }
+    /* n: the length of the nearest graph path both are in, by whole names. */
+    size_t n = 0;
+    for (size_t i = 0; i < e->scope.size;) {
+        size_t j = i;
+        while (j < e->scope.size && e->scope.data[j] != '.')
+            j++;
+        if (j > path.size || memcmp(e->scope.data + i, path.data + i, j - i) ||
+            (j < path.size && path.data[j] != '.'))
+            break;
+        n = j + 1;
+        i = j + 1;
+    }
+    nmf_append(w->out, e->scope.data + n, e->scope.size - n);
+    nmf_append(w->out, ".", 1);
+    write_text(w->out, e->local);
 }
 
 /* The longest graph path both paths lie in. */
@@ -181,7 +216,6 @@ static nmf_text_t slice(const char *source, nmf_span_t span)
     return (nmf_text_t){source + span.begin, span.end - span.begin};
 }
 
-static void write_text(nmf_buffer_t *b, nmf_text_t text) { nmf_append(b, text.data, text.size); }
 
 enum { WIDTH = 100 };
 
@@ -218,10 +252,10 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
     size_t last = 0, split = 0;
     int previous = 0;
+    nmf_text_t word = {0}; /* The identifier before this token, if it was one. */
     scope_tracker scope = {.arena = arena};
     for (; lex.kind; nmf_lexer_next(&lex)) {
-        if (reserve_only && w->lifted &&
-            !track_scope(&scope, r->name.text, slice(body.data, lex.span), lex.kind, previous))
+        if (w->lifted && !track_scope(&scope, r->name.text, slice(body.data, lex.span), lex.kind, previous))
             return false;
         if (lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.') {
             nmf_text_t key = slice(body.data, lex.span);
@@ -232,14 +266,23 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                 if (e && w->lifted) {
                     e->scope = e->seen ? common_scope(e->scope, scope.path) : scope.path;
                     e->seen = true;
+                    /* A graph's Local, or a node's output it names, belongs to that graph. */
+                    if (nmf_text_is(word, "local") || nmf_text_is(word, "as"))
+                        e->owner = scope.path;
                 }
             } else {
                 nmf_append(w->out, body.data + last, lex.span.begin - last);
                 bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin;
-                write_text(w->out, owner ? alias(w, key) : w->lifted ? script_alias(w, key) : key);
+                if (owner)
+                    write_text(w->out, alias(w, key));
+                else if (w->lifted)
+                    write_scoped(w, key, scope.path);
+                else
+                    write_text(w->out, key);
                 last = lex.span.end;
             }
         }
+        word = lex.kind == NMF_TOKEN_IDENTIFIER ? slice(body.data, lex.span) : (nmf_text_t){0};
         if (!reserve_only && w->lifted) {
             if (lex.kind == '=')
                 split = w->out->size + (lex.span.end - last);
@@ -575,6 +618,11 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         if (r->kind == NMF_ROOT_CLASS && !reserve(&used, r->name.text))
             return false;
     }
+    /* A parameter a graph declares belongs to that graph; other graphs
+     * name it by a path. */
+    for (size_t i = 0; i < tree->root_count; i++)
+        if (entries[i].owner.size)
+            entries[i].scope = entries[i].owner;
     /* Only parameters belong to a graph; other objects keep document names. */
     size_t deepest = 0;
     for (size_t i = 0; i < tree->root_count; i++) {

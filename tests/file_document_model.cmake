@@ -542,7 +542,8 @@ file(WRITE "${v8}.speeds.nmf" "${speeds}")
 run(0 "" compile --new "${v8}.speeds.nmf" -o "${v8}.speeds.nmo")
 readable("${v8}.speeds.nmo" "${v8}.speeds.readable" --lift)
 file(READ "${v8}.speeds.readable.nmf" speeds_text)
-string(REPLACE "pin A: int = speed;" "@" speed_marks "${speeds_text}")
+# The records save the pins as A and B; the block calls them Duration and A.
+string(REPLACE "pin Duration \"A\": int = speed;" "@" speed_marks "${speeds_text}")
 string(REGEX REPLACE "[^@]" "" speed_marks "${speed_marks}")
 string(LENGTH "${speed_marks}" speed_count)
 if(NOT speed_count EQUAL 2 OR speeds_text MATCHES "speed2")
@@ -639,8 +640,8 @@ require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOut
 # A native node's pulses go by the names it saved; with adds none to a node
 # of a bound script.
 file(READ "${v8}.packed.readable.nmf" renamed)
-string(REPLACE "node notify: \"Bezier Progression\" with { pin Duration"
-       "node notify: \"Bezier Progression\" with { in go; pin Duration" renamed "${renamed}")
+string(REPLACE "pin A: float = 0.5;\n            in In \"Trigger\";"
+       "pin A: float = 0.5;\n            in In \"Trigger\";\n            in go;" renamed "${renamed}")
 reject("${renamed}" "with adds none")
 
 # A graph is a behavior too: its body declares its own locals with their
@@ -672,7 +673,7 @@ if(NOT kept_count EQUAL 2 OR kept_text MATCHES "notify|speed|twin")
     message(FATAL_ERROR "The kept names should replace the decompile's:\n${kept_text}")
 endif()
 require_text("${v8}.kept.nmf" "graph copy {")
-require_text("${v8}.kept.nmf" "pin A: int = velocity;")
+require_text("${v8}.kept.nmf" "pin Duration \"A\": int = velocity;")
 require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
 require_text("${v8}.kept.nmf" [=[emit alert.in["Trigger"];]=])
 require_text("${v8}.kept.nmf" "in begin;")
@@ -716,15 +717,15 @@ object trigger: BehaviorIO]=] constant "${constant}")
 file(WRITE "${v8}.constant.nmf" "${constant}")
 run(0 "" compile --new "${v8}.constant.nmf" -o "${v8}.constant.nmo")
 readable("${v8}.constant.nmo" "${v8}.constant.readable" --lift)
-require_text("${v8}.constant.readable.nmf" "pin Count: int = 3;")
+require_text("${v8}.constant.readable.nmf" "pin Duration \"Count\": int = 3;")
 # An object reads as its name; no object as none.
-require_text("${v8}.constant.readable.nmf" "pin Which: CKGroup = world;")
-require_text("${v8}.constant.readable.nmf" "pin Other: CKGroup = none;")
+require_text("${v8}.constant.readable.nmf" "pin A \"Which\": CKGroup = world;")
+require_text("${v8}.constant.readable.nmf" "pin B \"Other\": CKGroup = none;")
 file(READ "${v8}.constant.readable.nmf" folded)
 if(folded MATCHES "value: 3")
     message(FATAL_ERROR "A folded constant is also in its local's declaration")
 endif()
-string(REPLACE "pin Count: int = 3;" "pin Count: int = 7;" seven "${folded}")
+string(REPLACE "pin Duration \"Count\": int = 3;" "pin Duration \"Count\": int = 7;" seven "${folded}")
 file(WRITE "${v8}.seven.nmf" "${seven}")
 run(0 "" compile --new "${v8}.seven.nmf" -o "${v8}.seven.nmo")
 run(0 "" decompile --objects --compact "${v8}.seven.nmo" -o "${v8}.seven.objects.nmf")
@@ -733,13 +734,13 @@ require_text("${v8}.seven.objects.nmf" "value: 7")
 require_text("${v8}.seven.objects.nmf" "value: true")
 require_text("${v8}.seven.objects.nmf" "value: 0.5")
 function(reject_constant after message)
-    string(REPLACE "pin Count: int = 3;" "${after}" bad "${folded}")
+    string(REPLACE "pin Duration \"Count\": int = 3;" "${after}" bad "${folded}")
     file(WRITE "${v8}.bad.nmf" "${bad}")
     run(2 "${message}" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
 endfunction()
-reject_constant("pin Count: float = 3;" "not its local's")
-reject_constant("pin Missing: int = 3;" "has this name")
-reject_constant("pin Count: int = missing;" "expected a constant or an object's name")
+reject_constant("pin Duration \"Count\": float = 3;" "not its local's")
+reject_constant("pin Duration \"Missing\": int = 3;" "has this name")
+reject_constant("pin Duration \"Count\": int = missing;" "expected a constant or an object's name")
 
 # A pin fed by a local that other pins read too names the local in the
 # node; moving the link changes the built file.
@@ -755,24 +756,25 @@ file(WRITE "${v8}.linked.nmf" "${linked}")
 run(0 "" compile --new "${v8}.linked.nmf" -o "${v8}.linked.nmo")
 readable("${v8}.linked.nmo" "${v8}.linked.readable" --lift)
 file(READ "${v8}.linked.readable.nmf" linked_text)
-string(REGEX MATCH "pin Fed: int = [A-Za-z0-9_]+;" fed "${linked_text}")
+# The records save the fourth pin as Fed; the block calls it Progression Curve.
+string(REGEX MATCH "pin \"Progression Curve\" \"Fed\": int = [A-Za-z0-9_]+;" fed "${linked_text}")
 if(NOT fed)
     message(FATAL_ERROR "A linked pin should name its source:\n${linked_text}")
 endif()
-string(REGEX REPLACE "pin Fed: int = [A-Za-z0-9_]+;" "pin Fed: int = otherTotal;" moved "${linked_text}")
+string(REGEX REPLACE "pin \"Progression Curve\" \"Fed\": int = [A-Za-z0-9_]+;" "pin \"Progression Curve\" \"Fed\": int = otherTotal;" moved "${linked_text}")
 file(WRITE "${v8}.moved.nmf" "${moved}")
 run(0 "" compile --new "${v8}.moved.nmf" -o "${v8}.moved.nmo")
 readable("${v8}.moved.nmo" "${v8}.moved.readable" --lift)
 # Now each local feeds one pin, so each reads as its constant.
-require_text("${v8}.moved.readable.nmf" "pin Fed: int = 2;")
+require_text("${v8}.moved.readable.nmf" "pin \"Progression Curve\" \"Fed\": int = 2;")
 require_text("${v8}.moved.readable.nmf" "pin Also: int = 1;")
 function(reject_link after message)
-    string(REGEX REPLACE "pin Fed: int = [A-Za-z0-9_]+;" "${after}" bad "${linked_text}")
+    string(REGEX REPLACE "pin \"Progression Curve\" \"Fed\": int = [A-Za-z0-9_]+;" "${after}" bad "${linked_text}")
     file(WRITE "${v8}.bad.nmf" "${bad}")
     run(2 "${message}" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
 endfunction()
-reject_link("pin Fed: float = otherTotal;" "the pin's type is not its own")
-reject_link("pin Fed: int = world;" "expected a parameter or none")
+reject_link("pin \"Progression Curve\" \"Fed\": float = otherTotal;" "the pin's type is not its own")
+reject_link("pin \"Progression Curve\" \"Fed\": int = world;" "expected a parameter or none")
 file(WRITE "${v8}.nested.nmf" "${nested}")
 run(0 "" compile --new "${v8}.nested.nmf" -o "${v8}.nested.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.nested.nmo" -o "${v8}.nested.script.nmf")
@@ -849,20 +851,20 @@ file(WRITE "${v8}.logic.nmf" "${program}")
 run(0 "" compile --new "${v8}.logic.nmf" -o "${v8}.logic.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.logic.nmo" -o "${v8}.logic.src.nmf")
 foreach(fragment IN ITEMS "if Check_12.pin[0]" "ParameterLocal_11 = Copy_6.pin[0];"
-        "wire ParameterOut_25: int = ParameterIn_23 + ParameterIn_24;")
+        "wire ParameterOut_25: int = ParameterLocal_26 + ParameterLocal_27;")
     require_text("${v8}.logic.src.nmf" "${fragment}")
 endforeach()
 file(READ "${v8}.logic.src.nmf" lifted)
 reject_script("Check_12.pin[0]" "Check_12.pin[1]")
 reject_script("ParameterLocal_11 = Copy" "ParameterLocal_17 = Copy")
 reject_script("ParameterOut_25: int" "ParameterOut_25: bool")
-reject_script("ParameterIn_23 +" "ParameterIn_16 +")
+reject_script("ParameterLocal_26 +" "Check_12 +")
 string(REPLACE "ParameterLocal_11 = Copy" "ParameterLocal_28 = Copy" edited "${lifted}")
 string(REPLACE "emit Out_Yes_1;" "emit Out_No_2;" edited "${edited}")
-string(REPLACE "ParameterIn_23 +" "ParameterIn_24 +" edited "${edited}")
+string(REPLACE "ParameterLocal_26 +" "ParameterLocal_27 +" edited "${edited}")
 string(REPLACE "destinations:[&saved]" "destinations:[&another]" expected "${program}")
 string(REPLACE "to:&yes" "to:&no" expected "${expected}")
-string(REPLACE "left:&lhs" "left:&rhs" expected "${expected}")
+string(REPLACE "source:&left}" "source:&right}" expected "${expected}")
 foreach(form IN ITEMS expected edited)
     file(WRITE "${v8}.logic.${form}.nmf" "${${form}}")
     run(0 "" compile --new "${v8}.logic.${form}.nmf" -o "${v8}.logic.${form}.nmo")
@@ -1755,7 +1757,7 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
     # An Identity whose pin one assignment reads shows the pin's source
     # there, and its node says nothing more.
-    require_text("${file}.detached.nmf" "node copy: Identity;")
+    require_text("${file}.detached.nmf" "node copy: Identity with { pout \"pOut 0\" \"Result\"; }")
     require_text("${file}.detached.nmf" "saved = sumOutput via copy;")
     file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update on object(\"HUD\") {
         set tint[1] = 0.375;
@@ -2016,12 +2018,12 @@ string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "node copy: Identity;")
+require_text("${view}" "node copy: Identity with { pout \"pOut 0\" \"Result\"; }")
 require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" "node add: Op<Addition>;")
+require_text("${view}" "node add: Op<Addition> with { pout res \"Computed\": int; }")
 # The only handler of the Op's output follows the statement that starts it.
 require_text("${view}" "computedOutput = left + right via add then yes;")
-require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
+require_text("${view}" "wire sumOutput: int = left + right;")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
 # The binding leaves out the name the Op prototype gives, and its flags.
@@ -2039,10 +2041,10 @@ endif()
 string(REPLACE [=[name:"Left"]=] [=[name:"Current Platform Rotation Before Movement"]=] wide "${reordered}")
 string(REPLACE [=[name:"Right"]=] [=[name:"Current Platform Rotation After Movement"]=] wide "${wide}")
 native_tree(wide)
-require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        currentPlatformRotationBeforeMovementInput + currentPlatformRotationAfterMovementInput;")
+require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        currentPlatformRotationBeforeMovement + currentPlatformRotationAfterMovement;")
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
 require_text("${v8}.flow.readable.nmf" "on (start) {\n        emit other;\n        emit finish;")
-require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = lInput + rInput;")
+require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = left + right;")
 # What the only handler of a node's output runs follows, as `then`, the one
 # statement that starts the node.
 require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
@@ -2100,7 +2102,7 @@ string(REPLACE [=[emit "other";]=] [=[emit "in";]=] invalid "${flow}")
 reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
-foreach(expr IN ITEMS "node copy: Identity;" "saved = sumOutput via copy;" "if true via check {"
+foreach(expr IN ITEMS "node copy: Identity with { pout \"pOut 0\" \"Result\"; }" "saved = sumOutput via copy;" "if true via check {"
         "case -1 via pick {" "computedOutput = left + right via add then yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
@@ -2129,28 +2131,30 @@ string(REPLACE "emit no;\n        }\n    }" "emit no then yes;\n        }\n    }
 reject("${invalid}" "then follows a statement that starts a child node")
 # A statement may show one pin's value and read another, whose line stays.
 string(REPLACE "left + right via add" "add.pin[0] + right via add" invalid "${pulse_tree}")
-string(REPLACE [=[node add: Op<Addition>;]=]
-       [=[node add: Op<Addition> with { pin Left: int = left; }]=] invalid "${invalid}")
+string(REPLACE [=[node add: Op<Addition> with { pout res "Computed": int; }]=]
+       [=[node add: Op<Addition> with { pin Left: int = left; pout res "Computed": int; }]=] invalid "${invalid}")
 build_pulse_variant(half_via "${invalid}")
 same("${v8}.tree.nmo" "${v8}.half_via.nmo")
 string(REPLACE "via copy;" "via nobody;" invalid "${pulse_tree}")
 reject("${invalid}" "via names no child node with one input")
-string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" invalid
+string(REPLACE "node copy: Identity with { pout \"pOut 0\" \"Result\"; }" "node copy: Identity with { pin Value: int = sumOutput; pout \"pOut 0\" \"Result\"; }" invalid
        "${pulse_tree}")
 reject("${invalid}" "given by a via statement too")
 string(REPLACE "left + right via add" "left + right via copy" invalid "${pulse_tree}")
 reject("${invalid}" "the pin's value is given by a via statement too")
 # The pins' lines in their nodes and statements reading them say the same.
-string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" pulse_tree
+string(REPLACE "node copy: Identity with { pout \"pOut 0\" \"Result\"; }" "node copy: Identity with { pin Value: int = sumOutput; pout \"pOut 0\" \"Result\"; }" pulse_tree
        "${pulse_tree}")
 string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["Value"];]=] pulse_tree "${pulse_tree}")
 string(REPLACE [=[node check: "Binary Switch";]=] [=[node check: "Binary Switch" with { pin Condition: bool = true; }]=]
        pulse_tree "${pulse_tree}")
 string(REPLACE "if true via check" [=[if check.pin["Condition"]]=] pulse_tree "${pulse_tree}")
-string(REPLACE "pin First: int = -1;" "pin Test: int = -1;\n        pin First: int = -1;" pulse_tree "${pulse_tree}")
+# The case's labels give the switch's pins; its pin form gives them in the node.
+string(REGEX REPLACE "(node pick: \"Switch On Parameter\" with {)" "\\1 pin Test: int = -1; pin First: int = -1;"
+       pulse_tree "${pulse_tree}")
 string(REPLACE "case -1 via pick" [=[case pick.pin["Test"]]=] pulse_tree "${pulse_tree}")
-string(REPLACE [=[node add: Op<Addition>;]=]
-       [=[node add: Op<Addition> with { pin Left: int = left; pin Right: int = right; }]=]
+string(REPLACE [=[node add: Op<Addition> with { pout res "Computed": int; }]=]
+       [=[node add: Op<Addition> with { pin Left: int = left; pin Right: int = right; pout res "Computed": int; }]=]
        pulse_tree "${pulse_tree}")
 string(REPLACE "left + right via add" [=[add.pin["Left"] + add.pin["Right"]]=] pulse_tree "${pulse_tree}")
 build_pulse_variant(pin_form "${pulse_tree}")
@@ -2181,11 +2185,11 @@ require_text("${view}" "case -1 via pick {")
 file(READ "${view}" numbered)
 # A pin named "1" read in its pin form is that name, not an index, and a
 # quoted pin name reads the same as in its line.
-string(REPLACE "node copy: Identity;" [=[node copy: Identity with { pin "1": int = sumOutput; }]=] named_one
+string(REPLACE "node copy: Identity with { pout \"pOut 0\" \"Result\"; }" [=[node copy: Identity with { pin "1": int = sumOutput; pout "pOut 0" "Result"; }]=] named_one
        "${numbered}")
 string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["1"];]=] named_one "${named_one}")
-string(REPLACE "pin First: int = -1;" [=[pin "pick \"one\"": int = -1; pin First: int = -1;]=] named_one
-       "${named_one}")
+string(REGEX REPLACE "(node pick: \"Switch On Parameter\" with {)"
+       [=[\1 pin "pick \\"one\\"": int = -1; pin First: int = -1;]=] named_one "${named_one}")
 string(REPLACE "case -1 via pick" [=[case pick.pin["pick \"one\""]]=] named_one "${named_one}")
 build_pulse_variant(named_one "${named_one}")
 same("${v8}.repeated_pin.nmo" "${v8}.named_one.nmo")
@@ -2245,7 +2249,7 @@ string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
 require_text("${v8}.table.readable.nmf" [=[savedOutput = right via copy.in["Other"];]=])
-require_text("${v8}.table.readable.nmf" "pout Result: int -> saved;")
+require_text("${v8}.table.readable.nmf" "pout Selected \"Result\": int -> saved;")
 # A node's outcomes are its outputs, as for any node; no method stands for one.
 require_text("${v8}.table.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
 file(READ "${v8}.table.readable.nmf" table_view)

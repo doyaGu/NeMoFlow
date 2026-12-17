@@ -259,7 +259,10 @@ struct nmf_ast_stmt {
             nmf_ast_expr_t *value;
         } let;
         struct {
+            /* With `qualified`, a path to another graph's Local, its names
+             * joined by dots: `graph.local`. Only a via assignment has one. */
             nmf_ast_name_t name;
+            bool qualified;
             char compound; /* One of + - * / % or 0 for plain assignment. */
             nmf_ast_expr_t *value;
             /* `x = value via node;` or `via node.in[k]`: in a lifted source,
@@ -406,6 +409,13 @@ struct nmf_ast_item {
             nmf_ast_expr_t *value; /* Optional default or stored value. */
             /* An output's `-> parameter`, or a list of them: where it writes. */
             nmf_ast_expr_t *destination;
+            /* A node's output in its with, `pout x: T as name`: the name its
+             * readers use. An elaborated graph declares that name as an
+             * output port whose `alias` is x and `alias_owner` the node. */
+            nmf_ast_name_t alias, alias_owner;
+            /* A node's slot in its with, `pin Name "Label": T`: the name the
+             * file saves it under, when that is not its block's. */
+            nmf_ast_name_t label;
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
@@ -468,6 +478,10 @@ struct nmf_ast_item {
             nmf_ast_name_t name;
             uint32_t file_id;
             nmf_ast_value_t *delays;
+            /* A data link whose other end is a qualified path, `graph.local`
+             * or `script.graph.local`, to a slot of another graph: the end
+             * `from` or `to` names it, and the builder resolves it. */
+            bool remote_from, remote_to;
         } connect;
         struct {
             nmf_ast_expr_t *parameter;

@@ -102,6 +102,7 @@ typedef struct nmf_role {
     uint8_t *bytes;
     size_t byte_count;
     bool object_value; /* It holds a reference to an object. */
+    bool self_ref;     /* A local holding its script's host, `= self`: CK gives it the value. */
     bool overridden; /* An explicit with value; only consulted during declaration. */
     bool extended;     /* It is kept as `storage_mode` says, not as plain bytes. */
     /* A structure's value: the bytes are the values of its plain members one

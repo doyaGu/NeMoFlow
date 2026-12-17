@@ -5,4 +5,4 @@ status=3 line=6 column=39 detail=E_FLOW_SYNTAX 6:39: Expected a pulse output aft
 [analyze]
 status=3 line=6 column=39 detail=E_FLOW_SYNTAX 6:39: Expected a pulse output after emit
 [damage]
-cases=408 diagnostics sha256=4de00ab7e1015c273e593b5d5b764bae009ec0d8a73ca1c164fdaab3b632683a size=40611
+cases=408 diagnostics sha256=4171ab506baea6fdd622987a7d8fd320d7de54848b9c07a134e283cb1c16c8fb size=40639

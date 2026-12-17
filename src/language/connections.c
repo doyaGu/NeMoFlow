@@ -73,6 +73,14 @@ static bool known(nmf_guid_t guid)
     return guid.d1 || guid.d2;
 }
 
+/* A parameter takes its value from one of its own type or of a type derived
+ * from it, or one its type derives from, as CK connects them. */
+static bool related(const nmf_static_t *st, nmf_guid_t a, nmf_guid_t b)
+{
+    const nmf_catalog_t *n = st->native_catalog;
+    return nmf_guid_equal(a, b) || (n && n->compatible && n->compatible(n->user, a, b));
+}
+
 static endpoint_t endpoint(endpoint_kind_t kind)
 {
     return (endpoint_t){.kind = kind};
@@ -417,7 +425,16 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
             return;
         v = copy;
     }
-    endpoint_t a = resolve(g, v->as.connect.from), b = resolve(g, v->as.connect.to);
+    /* The builder resolves a qualified path to another graph's slot: a
+     * Local, setting or pin there, of the type it declares. */
+    bool remote = v->as.connect.remote_from || v->as.connect.remote_to;
+    endpoint_t a = v->as.connect.remote_from ? endpoint(LOCAL) : resolve(g, v->as.connect.from);
+    endpoint_t b = v->as.connect.remote_to ? endpoint(LOCAL) : resolve(g, v->as.connect.to);
+    if (remote && (v->as.connect.remote_from ? b.kind != PIN : a.kind != POUT)) {
+        error(g, v->span, v->as.connect.remote_from ? "a qualified path can only feed a data input"
+                                                    : "only an output writes a qualified path");
+        return;
+    }
     /* A raw record can supply an endpoint absent from the projection. */
     if (g->partial && (a.kind == INVALID || b.kind == INVALID))
         return;
@@ -453,11 +470,11 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
             else if (added != key)
                 why = "duplicate role path for anonymous pulse link";
         }
-    } else if ((a.slot && a.slot == b.slot) || nmf_ast_expr_equal(v->as.connect.from, v->as.connect.to))
+    } else if (!remote && ((a.slot && a.slot == b.slot) || nmf_ast_expr_equal(v->as.connect.from, v->as.connect.to)))
         why = "unbound/ambiguous data endpoint or self-reference";
     else if ((b.kind == TARGET && nmf_word_of_guid(a.guid)) ||
-             (b.kind != TARGET && known(a.guid) && known(b.guid) && !nmf_guid_equal(a.guid, b.guid)))
-        why = "data connection requires identical type GUIDs or a compatible object source for a target";
+             (b.kind != TARGET && known(a.guid) && known(b.guid) && !related(g->st, a.guid, b.guid)))
+        why = "data connection requires a parameter of the same type or of a type derived from it";
     else if (!((b.kind == PIN || b.kind == TARGET) && a.kind != TARGET) &&
              !(a.kind == POUT && (b.kind == LOCAL || b.kind == POUT)))
         why = "unsupported data source/destination direction";
@@ -470,7 +487,9 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
             why = "a slot overridden by 'with' cannot have an explicit data source";
         else if (locked && g->overlay && !dst->scope->native)
             why = "a pin with an explicit instance value cannot have a data source";
-        else if (dst->incoming || locked)
+        /* Outputs write a Local as their nodes run, as many as do so; a pin
+         * reads one parameter. */
+        else if ((dst->incoming && !(b.kind == LOCAL && a.kind == POUT)) || locked)
             why = "parameter has multiple producers or a value plus an explicit source";
         dst->incoming = v;
         dst->producer_scope = g;

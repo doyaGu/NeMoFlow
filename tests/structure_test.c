@@ -364,7 +364,7 @@ static void test_refusals(void)
     CHECK(refused_unchecked("script S on none { in a; out b; link b -> a; }",
                   "unbound/ambiguous data endpoint"));
     CHECK(refused_unchecked("script S on none { local a: int = 0; pin c: bool; link a -> c; }",
-                  "identical type GUIDs"));
+                  "of a type derived from it"));
     CHECK(refused_unchecked("script S on none { local a: int = 0; pin b: int = 1;"
                   " link a -> b; link a -> b; }",
                   "multiple producers"));

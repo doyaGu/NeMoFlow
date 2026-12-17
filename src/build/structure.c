@@ -82,8 +82,42 @@ void nmf_structure_init(nmf_structure_t *s, const nmf_catalog_t *catalog,
     nmf_prototypes_init(&s->prototypes, catalog, libraries);
 }
 
+static void clear_remotes(nmf_structure_t *s)
+{
+    for (size_t i = 0; i < s->remote_count; i++) {
+        for (size_t k = 0; k < s->remotes[i].count; k++)
+            free(s->remotes[i].path[k]);
+        free(s->remotes[i].path);
+    }
+    free(s->remotes);
+    s->remotes = NULL;
+    s->remote_count = 0;
+}
+
+int nmf_structure_path(const nmf_structure_t *s, int from, char *const *path, size_t count)
+{
+    int at = from;
+    for (size_t k = 0; at >= 0 && k < count; k++) {
+        int found = -1;
+        for (int i = nmf_structure_named(s, at, path[k]); i >= 0; i = nmf_structure_named_next(s, i)) {
+            nmf_role_kind_t kind = s->roles[i].kind;
+            bool ok = k + 1 < count ? kind == NMF_ROLE_GRAPH
+                                    : kind == NMF_ROLE_LOCAL || kind == NMF_ROLE_SETTING ||
+                                          kind == NMF_ROLE_PIN || kind == NMF_ROLE_POUT;
+            if (!ok)
+                continue;
+            if (found >= 0)
+                return -1;
+            found = i;
+        }
+        at = found;
+    }
+    return count ? at : -1;
+}
+
 void nmf_structure_release(nmf_structure_t *s)
 {
+    clear_remotes(s);
     for (size_t i = 0; i < s->count; i++) {
         free(s->roles[i].key);
         free(s->roles[i].name);
@@ -205,6 +239,7 @@ void nmf_structure_begin(nmf_structure_t *s)
 {
     clear_sources(s);
     clear_exposed(s);
+    clear_remotes(s);
     s->wire_count = 0;
     s->handler_pulses.count = 0;
     s->storage = 0;

@@ -29,7 +29,8 @@ typedef enum nmf_parameter_kind {
     NMF_PARAMETER_OUT,
     NMF_PARAMETER_LOCAL,
     NMF_PARAMETER_SETTING,
-    NMF_PARAMETER_TARGET
+    NMF_PARAMETER_TARGET,
+    NMF_PARAMETER_THIS /* A local whose value and type are always its script's host. */
 } nmf_parameter_kind_t;
 
 /* How the value of a parameter is given. */

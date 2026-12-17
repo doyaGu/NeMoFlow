@@ -23,6 +23,17 @@ typedef struct nmf_wire {
     nmf_build_site_t site;
 } nmf_wire_t;
 
+/* A data link to a slot of another script, by the path from that script:
+ * `role` reads it when `reads`, else writes it. The document's builder
+ * connects it once every script is made. */
+typedef struct nmf_remote {
+    int role;
+    bool reads;
+    char **path; /* The script's name, its graphs' and the slot's. */
+    size_t count;
+    nmf_build_site_t site;
+} nmf_remote_t;
+
 /* An additional reference in a graph's interface to an existing parameter. */
 typedef struct nmf_exposed_parameter {
     int graph, parameter;
@@ -40,6 +51,8 @@ typedef struct nmf_structure {
     nmf_dependency_graph_t handler_pulses;
     nmf_exposed_parameter_t *exposed;
     size_t exposed_count, exposed_capacity;
+    nmf_remote_t *remotes;
+    size_t remote_count;
     struct nmf_build_source *sources;
     size_t source_count, source_capacity;
     /* The graph itself and, for a graph added to a script, its one pulse
@@ -92,6 +105,9 @@ int nmf_structure_named_next(const nmf_structure_t *, int role);
 bool nmf_structure_wire(nmf_structure_t *, int owner, int from, int to, nmf_build_site_t);
 bool nmf_structure_expose(nmf_structure_t *, int graph, int parameter, const char *name,
                           nmf_build_site_t);
+/* The slot `path` names under graph `from`: graphs by name, then the
+ * slot, a Local, setting, pin or output; -1 for none or several. */
+int nmf_structure_path(const nmf_structure_t *, int from, char *const *path, size_t count);
 /* Check lazy reads and output propagation before handing the graph to a host. */
 nmf_status_t nmf_structure_check_data_cycles(const nmf_structure_t *, nmf_diagnostic_t *);
 /* Reject cycles of control paths that can repeatedly run in one frame. */

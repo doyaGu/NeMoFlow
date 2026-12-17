@@ -60,6 +60,10 @@ nmo_status_t nmf_structure_apply(nmo_behavior_execution_t *, nmf_plan_t *, nmf_r
 nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *, const nmf_ast_root_t *,
                                           const nmf_libraries_t *, nmf_plan_t *,
                                           nmf_report_t *);
+/* Connect the data links each script makes to a slot of another, by the
+ * script's name and the path in it, once every script is made. */
+nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *, const nmf_structure_t *const *graphs,
+                                           size_t count, nmf_report_t *);
 nmo_status_t nmf_structure_layout_apply(nmo_behavior_execution_t *, nmf_plan_t *,
                                          nmf_report_t *);
 size_t nmf_structure_layout_count(const nmf_plan_t *);

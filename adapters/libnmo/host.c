@@ -428,6 +428,7 @@ static int parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t kind, 
         [NMF_PARAMETER_LOCAL] = NMO_SCRIPT_EDIT_PARAM_LOCAL,
         [NMF_PARAMETER_SETTING] = NMO_SCRIPT_EDIT_PARAM_SETTING,
         [NMF_PARAMETER_TARGET] = NMO_SCRIPT_EDIT_PARAM_TARGET,
+        [NMF_PARAMETER_THIS] = NMO_SCRIPT_EDIT_PARAM_THIS,
     };
     uint32_t id = 0;
     if (kind == NMF_PARAMETER_TARGET) {
@@ -462,7 +463,9 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
     uint32_t id = (uint32_t)parameter;
     switch (value->form) {
     case NMF_STORE_BYTES:
-        return nmo_script_edit_set_parameter_bytes(tx, id, value->bytes, value->size);
+        /* The bytes the type saves, whatever size the host's own type has:
+         * a Pointer is four bytes in the file and a native pointer here. */
+        return sized(tx, id, value->bytes, value->size);
     case NMF_STORE_TEXT:
         return nmo_script_edit_set_parameter_value(tx, id, value->bytes);
     case NMF_STORE_CHUNK:

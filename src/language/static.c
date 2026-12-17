@@ -1,6 +1,8 @@
 #include "static.h"
 #include "selector.h"
 #include "type.h"
+#include "../model/original_values.h"
+#include "nmf/host.h"
 
 #include <float.h>
 #include <limits.h>
@@ -210,6 +212,14 @@ static const nmf_ast_expr_t *make_string(nmf_static_t *c, const char *data, size
 const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *c, nmf_text_t text, nmf_span_t span)
 {
     return make_string(c, text.data, text.size, span);
+}
+
+const nmf_ast_expr_t *nmf_static_make_ref(nmf_static_t *c, nmf_text_t symbol, nmf_span_t span)
+{
+    nmf_ast_expr_t *e = (nmf_ast_expr_t *)make_string(c, symbol.data, symbol.size, span);
+    if (e)
+        e->as.value->kind = NMF_VALUE_REF;
+    return e;
 }
 
 bool nmf_static_number(const nmf_ast_expr_t *e, double *out)
@@ -504,7 +514,8 @@ static const nmf_ast_expr_t *unary(nmf_static_t *c, nmf_static_scope_t *scope,
 static bool constructor(nmf_text_t name)
 {
     return nmf_text_is(name, "object") || nmf_text_is(name, "saved_value") || nmf_text_is(name, "subchunk") ||
-           nmf_text_is(name, "message") || nmf_text_is(name, "attribute") || nmf_text_is(name, "key");
+           nmf_text_is(name, "message") || nmf_text_is(name, "attribute") || nmf_text_is(name, "key") ||
+           nmf_text_is(name, "dependencies");
 }
 
 /* A constructor of stored data, an object name, or str(). */
@@ -574,6 +585,41 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     *item = resolved;
     step->kind = NMF_POSTFIX_CALL;
     step->as.call = (nmf_ast_arguments_t){item, 1};
+    *out = *e;
+    out->as.path.postfix = step;
+    return out;
+}
+
+/* `vector3(1, 2, 3)`: a value of several numbers written with the name its
+ * host gives the type. Its arguments are numbers. */
+static bool native_composite(nmf_static_t *c, nmf_text_t name)
+{
+    const nmf_catalog_t *n = c->native_catalog;
+    nmf_guid_t type;
+    return n && n->type && n->type(n->user, name.data, &type) && nmf_original_components(type);
+}
+static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scope, const nmf_ast_expr_t *e,
+                                       unsigned depth)
+{
+    nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+    nmf_ast_argument_t *items = nmf_static_alloc(c, (args.count ? args.count : 1) * sizeof(*items));
+    nmf_ast_postfix_t *step = items ? nmf_static_alloc(c, sizeof(*step)) : NULL;
+    nmf_ast_expr_t *out = step ? nmf_static_alloc(c, sizeof(*out)) : NULL;
+    if (!out)
+        return NULL;
+    for (size_t i = 0; i < args.count; i++) {
+        double number;
+        const nmf_ast_expr_t *x = args.items[i].key ? NULL : nmf_static_eval(c, scope, args.items[i].value, depth + 1);
+        if (c->failed)
+            return NULL;
+        if (!x || !nmf_static_number(x, &number)) {
+            nmf_static_fail(c, args.items[i].value->span, "%s takes numbers", e->as.path.name.text.data);
+            return NULL;
+        }
+        items[i] = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)x};
+    }
+    *step = e->as.path.postfix[0];
+    step->as.call = (nmf_ast_arguments_t){items, args.count};
     *out = *e;
     out->as.path.postfix = step;
     return out;
@@ -834,6 +880,9 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         if (type)
             return construct(c, scope, e, type, depth);
     }
+    if (callee.data && !constructor(callee) && !nmf_text_is(callee, "str") && e->as.path.count == 1 &&
+        native_composite(c, callee))
+        return composite(c, scope, e, depth);
     if (callee.data)
         return call(c, scope, e, depth);
     nmf_ast_name_t name = e->as.path.name;
@@ -853,6 +902,9 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         if (type)
             return NULL;
     }
+    /* `self`, the script's host, is the host's to give. */
+    if (!binding && nmf_text_is(name.text, "self") && !e->as.path.count)
+        return e;
     if (!binding) {
         nmf_static_fail(c, name.span, "'%s' is not a constant", name.text.data);
         return NULL;

@@ -89,6 +89,38 @@ static nmf_status_t buffer(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagn
     return decode(hex, v->bytes, v->byte_count) ? NMF_OK : STORAGE("invalid storage bytes");
 }
 
+/* A Dependency Options value, none or full: the state chunk CK2's
+ * CKDependenciesSaver saves for it, an identifier of the choice and no
+ * data. A parameter of one of the four Dependencies types takes it. */
+static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
+{
+    static const nmf_guid_t types[] = {NMF_GUID_C(0x748d4e0d, 0x3bf7195b), NMF_GUID_C(0x69590c80, 0x30b61630),
+                                       NMF_GUID_C(0x7f2e61bd, 0x007d6890), NMF_GUID_C(0x0c187c6f, 0x54f87691)};
+    bool dependency = false;
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++)
+        dependency = dependency || nmf_guid_equal(v->type, types[i]);
+    if (!dependency)
+        return STORAGE("dependencies() requires a Dependencies parameter type");
+    const char *choice = nmf_literal_text(value, NMF_VALUE_STRING);
+    uint32_t tag = choice && !strcmp(choice, "none")   ? 0x12248766u
+                   : choice && !strcmp(choice, "full") ? 0x12248767u
+                                                       : 0;
+    if (!tag)
+        return STORAGE("dependencies() takes \"none\" or \"full\"");
+    /* The chunk's class, version, size in words, three empty counts, the
+     * identifier and the position of the next one. */
+    const uint32_t chunk[] = {0, 0x70000u, 2, 0, 0, 0, 0, tag, 0};
+    v->extended = true;
+    v->storage_mode = NMF_STORAGE_SUBCHUNK;
+    v->byte_count = sizeof(chunk);
+    v->bytes = malloc(sizeof(chunk));
+    if (!v->bytes)
+        return NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < sizeof(chunk); i++)
+        v->bytes[i] = (uint8_t)(chunk[i / 4] >> (8 * (i % 4)));
+    return NMF_OK;
+}
+
 /* Values that are not plain bytes of their type: constructors, entries of a
  * manager's table and types whose values have a length of their own. */
 static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_ast_expr_t *value,
@@ -106,7 +138,7 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     if (call && (nmf_original_components(v->type) || (t->flags & NMF_TYPE_STRUCT)) &&
         !eq(call, "saved_value") &&
         !eq(call, "object") && !eq(call, "subchunk") && !eq(call, "message") &&
-        !eq(call, "attribute") && !eq(call, "key"))
+        !eq(call, "attribute") && !eq(call, "key") && !eq(call, "dependencies"))
         call = NULL;
     if (call && args) {
         if (args->count != 1)
@@ -139,6 +171,8 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
             *handled = false; /* Encoded with the type's other values. */
             return NMF_OK;
         }
+        if (eq(call, "dependencies"))
+            return dependencies(v, arg, d);
         if (eq(call, "message") || eq(call, "attribute")) {
             if (!(eq(call, "message") ? message : attribute))
                 return STORAGE("manager constructor does not match the parameter type");
@@ -160,7 +194,10 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
                 return NMF_OUT_OF_MEMORY;
             if (!v->symbol[0])
                 return STORAGE("empty manager names are unused slots");
-        } else if (call && nmf_literal_unsigned(value, &number) && number <= INT32_MAX)
+        } else if ((call || (!message && !attribute)) && nmf_literal_unsigned(value, &number) &&
+                   number <= INT32_MAX)
+            /* Message and attribute indexes are written message(N) and
+             * attribute(N); another manager's entries by their index. */
             v->manager_index = (uint32_t)number;
         else if (!value) {
             if (def && def[0]) {

@@ -535,6 +535,8 @@ nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_a
     nmo_save_id_remap_plan_t *map = NULL;
     if (!c.ids || !c.graphs || !c.arena || !graphs || !c.resolved) goto done;
     st = populate(&c, tx, libraries, report);
+    if (st == NMO_OK)
+        st = nmf_structure_connect_remotes(tx, (const nmf_structure_t *const *)c.graphs, n, report);
     if (st != NMO_OK) goto done;
     size_t count = nmo_object_repository_get_count(c.repo);
     if (!count) {

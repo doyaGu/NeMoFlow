@@ -47,6 +47,8 @@ static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects
  * theirs from what they are connected to. */
 static bool valued(const nmf_role_t *v)
 {
+    if (v->self_ref)
+        return false;
     if (v->kind == NMF_ROLE_LOCAL && v->from >= 0)
         return true;
     return v->kind != NMF_ROLE_PIN && v->kind != NMF_ROLE_TARGET &&
@@ -91,7 +93,8 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
     case NMF_ROLE_OUT:
         return b->pulse(b->user, parent, v->kind == NMF_ROLE_OUT, v->name, &v->id);
     default: {
-        int status = b->parameter(b->user, parent, parameters[v->kind], v->type, v->name, &v->id);
+        int status = b->parameter(b->user, parent, v->self_ref ? NMF_PARAMETER_THIS : parameters[v->kind],
+                                  v->type, v->name, &v->id);
         if (!status && valued(v)) {
             nmf_store_t value = stored(s, objects, v, members, member_count);
             status = b->store(b->user, v->id, &value);

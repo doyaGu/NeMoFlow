@@ -453,7 +453,10 @@ static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
         if (t->chained) {
             const nmf_ast_stmt_t *inner = t->body.items[0];
             if (inner->kind == NMF_STMT_ASSIGN) {
-                name(b, inner->as.assign.name);
+                if (inner->as.assign.qualified)
+                    text(b, inner->as.assign.name.text.data);
+                else
+                    name(b, inner->as.assign.name);
                 text(b, " = ");
                 expression(b, inner->as.assign.value);
                 if (inner->as.assign.via) {
@@ -589,7 +592,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
-            name(b, s->as.assign.name);
+            if (s->as.assign.qualified)
+                text(b, s->as.assign.name.text.data);
+            else
+                name(b, s->as.assign.name);
             if (s->as.assign.compound)
                 nmf_printf(b->text, " %c= ", s->as.assign.compound);
             else
@@ -1018,6 +1024,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         } else {
             text(b, " ");
             name(b, v->as.port.name);
+            if (v->as.port.label.text.data) {
+                text(b, " ");
+                nmf_literal_write_string(b->text, v->as.port.label.text);
+            }
         }
         if (!v->as.port.pulse && v->as.port.type.name.text.data) {
             text(b, ": ");
@@ -1030,6 +1040,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         if (v->as.port.destination) {
             text(b, " -> ");
             expression(b, v->as.port.destination);
+        }
+        if (v->as.port.alias.text.data) {
+            text(b, " as ");
+            name(b, v->as.port.alias);
         }
         break;
     case NMF_ITEM_GENERATED:

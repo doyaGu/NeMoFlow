@@ -106,7 +106,7 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "graph A {pin p:int;} expose \vA.pin[2] as pin x;}", "missing or ambiguous"),
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; \vlink x->A.pin[0];}", "self-reference"),
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; local b:bool;\n"
-               "\vlink b->x;}", "identical type GUIDs"),
+               "\vlink b->x;}", "of a type derived from it"),
     BAD(SCRIPT "graph A {pin p:int; local v:int; link v->p;} local x:int;\n"
                "\vlink x->A.pin[0];}", "multiple producers"),
     BAD(SCRIPT "pin p:int; pin q:int; link p->q; \vlink q->p;}", "cyclic parameter reference"),
@@ -143,7 +143,7 @@ static const sample_t managed[] = {
     BAD(EDIT REFS "graph G {out B;} link \vG.out[\"missing\"]->b.in[0];}", "region pulse output"),
     BAD(EDIT "graph G {pin a:int; pin b:int; link a->b; \vlink b->a;}}", "cyclic parameter"),
     BAD(EDIT "graph G {graph N {pin p:bool;} expose N.pin[0] as pin x; "
-             "wire w:int=1; \vlink w->x;}}", "identical type GUIDs"),
+             "wire w:int=1; \vlink w->x;}}", "of a type derived from it"),
 };
 
 static const sample_t anchored[] = {
@@ -162,8 +162,8 @@ static const sample_t anchored[] = {
     BAD(SAVED SCRIPT "} @[file_id:2,base_sha256:"
         "\v\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"] "
         "script T on none {}", "base_sha256"),
-    BAD(SAVED SCRIPT "graph G {pin p:bool;} local x:int; \vlink x->G.pin[0];}", "identical type GUIDs"),
-    BAD(SAVED SCRIPT "raw behavior n={}; pin p:int; local x:bool; \vlink x->p;}", "identical type"),
+    BAD(SAVED SCRIPT "graph G {pin p:bool;} local x:int; \vlink x->G.pin[0];}", "of a type derived from it"),
+    BAD(SAVED SCRIPT "raw behavior n={}; pin p:int; local x:bool; \vlink x->p;}", "of a type derived from it"),
     BAD(SAVED SCRIPT "in A; out B; \vlink B->A;}", "wrong pulse direction"),
     BAD(SAVED SCRIPT "graph G {pin p:int;} expose \vG.pin[1] as pin x;}", "missing or ambiguous"),
     BAD(REGION "local x:int=\vfalse;}}", "int32"),

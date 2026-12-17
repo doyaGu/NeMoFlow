@@ -96,5 +96,7 @@ const nmf_ast_expr_t *nmf_static_typed(nmf_static_t *, nmf_ast_name_t type,
 
 const nmf_ast_expr_t *nmf_static_make_int(nmf_static_t *, int64_t, nmf_span_t);
 const nmf_ast_expr_t *nmf_static_make_string(nmf_static_t *, nmf_text_t, nmf_span_t);
+/* A reference to the object a symbol of the source declares. */
+const nmf_ast_expr_t *nmf_static_make_ref(nmf_static_t *, nmf_text_t symbol, nmf_span_t);
 
 #endif
