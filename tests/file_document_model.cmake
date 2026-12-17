@@ -1886,6 +1886,45 @@ native_tree(visibility)
 require_text("${v8}.visibility.readable.nmf" "node showHost: Show")
 require_text("${v8}.visibility.readable.nmf" "on (getSkyLayer.out[output]) { emit hideSkyLayer.in[input]; }")
 require_text("${v8}.visibility.src.nmf" "node Hide_13:")
+# A key and a message of the document read by name, and back to the same
+# value; changing one changes it, and a message the document lacks is refused.
+set(talk [=[
+object main: Behavior {id:1;name:"Talk";behavior:{flags:2,nodes:[&watch,&tell],links:[&edge]};}
+object host: Group {id:2;name:"Host";scripts:[&main];members:[];}
+object watch: Behavior {id:3;name:"Key Event";behavior:{flags:0x8008,prototype:guid"1af2274b-6b8c1524",version:65536,
+    pins:[&waited],pouts:[&keyState],inputs:[&watchOn,&watchOff],outputs:[&pressed,&released]};}
+object watchOn: BehaviorIO {id:4;name:"On";flags:1;}
+object watchOff: BehaviorIO {id:5;name:"Off";flags:1;}
+object pressed: BehaviorIO {id:6;name:"Pressed";flags:2;}
+object released: BehaviorIO {id:7;name:"Released";flags:2;}
+object space: ParameterLocal {id:8;name:"Key Waited";parameter:{type:guid"fa6e1bdd-62d2abd7",value:57};}
+object waited: ParameterIn {id:9;name:"Key Waited";direct:{type:guid"fa6e1bdd-62d2abd7",source:&space};}
+object keyState: ParameterOut {id:10;name:"Key State";parameter:{type:guid"1ad52a8e-5e741920",value:false};}
+object tell: Behavior {id:11;name:"Send Message";behavior:{flags:0x48008,prototype:guid"a20e8d5b-df002150",version:65536,
+    target:none,pins:[&message,&dest],inputs:[&sendIn],outputs:[&sent]};}
+object sendIn: BehaviorIO {id:12;name:"In";flags:1;}
+object sent: BehaviorIO {id:13;name:"Out";flags:2;}
+object go: ParameterLocal {id:14;name:"Message";parameter:{type:guid"03881e12-5ba34e2b",manager:guid"466a0fac-00000000",index:1};}
+object message: ParameterIn {id:15;name:"Message";direct:{type:guid"03881e12-5ba34e2b",source:&go};}
+object dest: ParameterIn {id:16;name:"Dest";direct:{type:guid"71d80779-402f42f3",source:none};}
+object edge: BehaviorLink {id:17;name:"";connection:{current_delay:0,initial_delay:0,from:&pressed,to:&sendIn};}
+document {format:8;engine:318906370;mode:8;max_id:18;product:3;build:33619982;compression:[5,2,6,2];
+    managers:[{guid:guid"466a0fac-00000000",messages:[{name:"Ready"},{name:"Go"},{name:none}]}];plugins:[];files:[];}
+]=])
+native_tree(talk)
+set(view "${v8}.talk.readable.nmf")
+require_text("${view}" [=[pin "Key Waited": "Keyboard Key" = key("Space");]=])
+require_text("${view}" [=[pin Message: Message = message("Go");]=])
+file(READ "${view}" talk_text)
+string(REPLACE [=[key("Space")]=] [=[key("Enter")]=] edited "${talk_text}")
+string(REPLACE [=[message("Go")]=] [=[message("Ready")]=] edited "${edited}")
+file(WRITE "${v8}.talk_edit.nmf" "${edited}")
+run(0 "" compile --new "${v8}.talk_edit.nmf" -o "${v8}.talk_edit.nmo")
+readable("${v8}.talk_edit.nmo" "${v8}.talk_edit.readable" --lift)
+require_text("${v8}.talk_edit.readable.nmf" [=[= key("Enter");]=])
+require_text("${v8}.talk_edit.readable.nmf" [=[= message("Ready");]=])
+string(REPLACE [=[message("Go")]=] [=[message("Nowhere")]=] invalid "${talk_text}")
+reject("${invalid}" "expected a constant or an object's name")
 # An Op names its operation; the two locals keeping its guid leave their
 # values out, and compiling finds the guid by that name.
 require_text("${v8}.visibility.readable.nmf" "Op(operation: \"Get Object By Name\") with {")

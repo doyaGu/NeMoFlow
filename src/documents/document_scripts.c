@@ -257,6 +257,7 @@ typedef struct {
     nmf_set_t names;
     const nmf_readable_kept_t *kept; /* Names an earlier source gave, or NULL. */
     bool via_shown; /* The statement being written shows a pin's value. */
+    const val *messages; /* The document's message names, or NULL. */
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
@@ -1355,6 +1356,76 @@ static bool composite_value(const val *v)
     each(i, v) if (!number_value(at(v, i))) return false;
     return true;
 }
+static bool keys_within(const val *record, const char *const *keys)
+{
+    if (!is(record, RECORD))
+        return false;
+    for (size_t i = 0; i < record->as.record.count; i++) {
+        size_t k = 0;
+        while (keys[k] && !nmf_text_is(record->as.record.fields[i].key, keys[k]))
+            k++;
+        if (!keys[k])
+            return false;
+    }
+    return true;
+}
+/* The messages a document's message manager names, in index order. */
+#define MESSAGE_MANAGER "466a0fac-00000000"
+static const val *message_list(const val *document_fields)
+{
+    const val *managers = get(document_fields, "managers");
+    each(i, managers) if (guid_is(get(at(managers, i), "guid"), MESSAGE_MANAGER)) return get(at(managers, i), "messages");
+    return NULL;
+}
+/* The index of the one message with this name; SIZE_MAX for none or several. */
+static size_t message_named(const val *messages, nmf_text_t name)
+{
+    size_t found = SIZE_MAX;
+    each(i, messages) {
+        const val *n = get(at(messages, i), "name");
+        if (!is(n, STRING) || !nmf_text_equal(n->as.text, name))
+            continue;
+        if (found != SIZE_MAX)
+            return SIZE_MAX;
+        found = i;
+    }
+    return found;
+}
+static const char *key_name(const nmf_catalog_t *c, uint32_t code)
+{
+    return c && c->size >= offsetof(nmf_catalog_t, key_name) + sizeof(c->key_name) && c->key_name && c->key
+               ? c->key_name(c->user, code) : NULL;
+}
+/* A key or a message a source writes by its name, key("Up") or
+ * message("Pause Level"), when the name reads back to the same value. */
+static bool named_value(projection *p, const val *param, const char *type_name, nmf_buffer_t *out)
+{
+    static const char *const message_keys[] = {"type", "manager", "index", NULL};
+    const val *v = get(param, "value"), *index = get(param, "index");
+    const char *name = NULL;
+    const char *kind = NULL;
+    if (type_name && !strcmp(type_name, "Keyboard Key") && is(v, UNSIGNED) && v->as.unsigned_integer &&
+        v->as.unsigned_integer <= UINT32_MAX) {
+        name = key_name(p->catalog, (uint32_t)v->as.unsigned_integer);
+        if (!name || !*name || p->catalog->key(p->catalog->user, name) != v->as.unsigned_integer)
+            return false;
+        kind = "key";
+    } else if (guid_is(get(param, "manager"), MESSAGE_MANAGER) && keys_within(param, message_keys) &&
+               is(index, UNSIGNED) && index->as.unsigned_integer < length(p->messages)) {
+        const val *n = get(at(p->messages, index->as.unsigned_integer), "name");
+        if (!is(n, STRING) || !n->as.text.size || message_named(p->messages, n->as.text) != index->as.unsigned_integer)
+            return false;
+        nmf_printf(out, "message(");
+        nmf_literal_write_string(out, n->as.text);
+        nmf_printf(out, ")");
+        return !out->failed;
+    } else
+        return false;
+    nmf_printf(out, "%s(", kind);
+    nmf_literal_write_string(out, word(name));
+    nmf_printf(out, ")");
+    return !out->failed;
+}
 static void write_value(nmf_buffer_t *out, const char *type_name, const val *v)
 {
     nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
@@ -1758,23 +1829,31 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
                         !type(held->object, "BehaviorLink") && !type(held->object, "ParameterOperation");
         bool object = !v && (is(target, NONE) || (declared && nmf_literal_plain_name(target->as.text)));
         nmf_guid_t t;
-        const char *type_name = (constant_value(v) || composite_value(v) || object) && parameter_type(lf, &t) && p->catalog &&
-                                        p->catalog->type_name
+        bool message = get(param, "manager") != NULL;
+        const char *type_name = (constant_value(v) || composite_value(v) || object || message) &&
+                                        parameter_type(lf, &t) && p->catalog && p->catalog->type_name
                                     ? p->catalog->type_name(p->catalog->user, t) : NULL;
-        if (!type_name || clashes(p, b, name->as.text))
+        nmf_buffer_t named = {0};
+        bool by_name = type_name && named_value(p, param, type_name, &named);
+        if (!type_name || clashes(p, b, name->as.text) || (message && !by_name)) {
+            free(named.data);
             return link_pin(p, b, pin, i, depth);
+        }
         nmf_printf(p->out, "%*spin ", depth, "");
         nmf_literal_write_name(p->out, name->as.text);
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         nmf_printf(p->out, " = ");
-        if (!object)
+        if (by_name)
+            nmf_append(p->out, named.data, named.size);
+        else if (!object)
             write_value(p->out, type_name, v);
         else if (is(target, NONE))
             nmf_printf(p->out, "none");
         else
             nmf_append(p->out, target->as.text.data, target->as.text.size);
         nmf_printf(p->out, ";\n");
+        free(named.data);
         local->folded = true;
     }
     return !p->out->failed;
@@ -1825,25 +1904,20 @@ static const char *declared_type(projection *p, const val *fields)
                ? name
                : NULL;
 }
-static bool keys_within(const val *record, const char *const *keys)
-{
-    if (!is(record, RECORD))
-        return false;
-    for (size_t i = 0; i < record->as.record.count; i++) {
-        size_t k = 0;
-        while (keys[k] && !nmf_text_is(record->as.record.fields[i].key, keys[k]))
-            k++;
-        if (!keys[k])
-            return false;
-    }
-    return true;
-}
 /* The value a graph's local declaration shows, written to `out`; false for
  * one it cannot show. */
 static bool local_value(projection *p, const val *param, const char *type_name, nmf_buffer_t *out)
 {
     static const char *const keys[] = {"type", "value", "reference", NULL};
     const val *v = get(param, "value"), *target = get(param, "reference");
+    nmf_buffer_t named = {0};
+    if (named_value(p, param, type_name, &named)) {
+        nmf_printf(out, " = ");
+        nmf_append(out, named.data, named.size);
+        free(named.data);
+        return true;
+    }
+    free(named.data);
     if (!keys_within(param, keys))
         return false;
     if (v && (constant_value(v) || composite_value(v))) {
@@ -2310,6 +2384,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         root *r = ast->roots[i];
         if (r->kind == NMF_ROOT_DOCUMENT) {
             doc = r;
+            p.messages = message_list(r->as.object.fields);
             continue;
         }
         if (r->kind == NMF_ROOT_CLASS) continue;
@@ -2499,7 +2574,9 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         if (s->folded) {
             val *f = (val *)s->object->as.object.fields;
             const val *old = get(f, "parameter");
-            val *param = replaced(p.arena, old, get(old, "value") ? "value" : "reference", NULL, NULL);
+            /* The pin's line gives the value: a constant, an object, or a
+             * message's manager and index. */
+            val *param = copy_except(p.arena, old, (const char *[]){"value", "reference", "manager", "index", NULL}, 0);
             val *fields = param ? replaced(p.arena, f, "parameter", param, NULL) : NULL;
             if (!fields)
                 return false;
@@ -3488,6 +3565,84 @@ static val *guid_value(nmf_arena_t *a, nmf_guid_t guid)
     free(text.data);
     return t && t->as.text.data ? t : NULL;
 }
+/* The one string a call such as key("Up") gives, when it calls `callee`. */
+static bool call_text(const nmf_ast_expr_t *e, const char *callee, nmf_text_t *text)
+{
+    nmf_text_t name;
+    if (!called_name(e, &name) || !nmf_text_is(name, callee))
+        return false;
+    nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+    const nmf_ast_expr_t *a = args.count == 1 && !args.items[0].key ? args.items[0].value : NULL;
+    if (!a || a->kind != NMF_EXPR_VALUE || !is(a->as.value, STRING))
+        return false;
+    *text = a->as.value->as.text;
+    return true;
+}
+/* The fields a written value gives its parameter: {value: V} for a
+ * constant, a key or a constructed value, {reference: R} for none or an
+ * object, and {manager, index} for a message; NULL for anything else. */
+static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
+{
+    val *fields = make(l->arena, NMF_VALUE_RECORD, 2);
+    const nmf_catalog_t *c = l->st->native_catalog;
+    nmf_text_t text;
+    const val *v = NULL;
+    if (!fields)
+        return NULL;
+    if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE))
+        put(fields, "reference", e->as.value);
+    else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
+        put(fields, "value", e->as.value);
+    else if (nmf_text_is(type, "Keyboard Key") && call_text(e, "key", &text)) {
+        char *spelled = nmf_static_alloc(l->st, text.size + 1);
+        uint32_t code = spelled && c && c->key ? (memcpy(spelled, text.data, text.size), spelled[text.size] = 0,
+                                                  c->key(c->user, spelled))
+                                               : 0;
+        val *n = code ? number(l->arena, code) : NULL;
+        if (!n)
+            return NULL;
+        put(fields, "value", n);
+    } else if (nmf_text_is(type, "Message") && call_text(e, "message", &text)) {
+        const val *messages = l->document ? message_list(l->document->as.object.fields) : NULL;
+        size_t index = message_named(messages, text);
+        nmf_guid_t manager = {0x466a0facu, 0};
+        val *g = index != SIZE_MAX ? guid_value(l->arena, manager) : NULL, *n = g ? number(l->arena, index) : NULL;
+        if (!n)
+            return NULL;
+        put(fields, "manager", g);
+        put(fields, "index", n);
+    } else if ((v = constructed(l->arena, e, type)))
+        put(fields, "value", v);
+    else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
+             scoped_index(l, e->as.path.name.text) != SIZE_MAX)
+        put(fields, "reference", ref(l->arena, scoped_name(l, e->as.path.name.text)));
+    else
+        return NULL;
+    return fields;
+}
+/* A field's key as a C string. */
+static const char *field_key(nmf_arena_t *a, nmf_text_t key)
+{
+    char *s = nmf_arena_alloc(a, key.size + 1);
+    if (s) {
+        memcpy(s, key.data, key.size);
+        s[key.size] = 0;
+    }
+    return s;
+}
+/* `record` with each of `fields` in place, the first after `after`. */
+static val *with_fields(nmf_arena_t *a, const val *record, const val *fields, const char *after)
+{
+    val *out = (val *)record;
+    for (size_t i = 0; out && i < fields->as.record.count; i++) {
+        const char *key = field_key(a, fields->as.record.fields[i].key);
+        if (!key)
+            return NULL;
+        out = replaced(a, out, key, fields->as.record.fields[i].value, after);
+        after = key;
+    }
+    return out;
+}
 static bool declared_guid(lowering *l, const item *x, nmf_guid_t *out)
 {
     const nmf_catalog_t *c = l->st->native_catalog;
@@ -3511,7 +3666,7 @@ static bool fill_declared(lowering *l, const item *x)
     if (get(f, pin ? "direct" : "parameter") || get(f, "shared"))
         return reject(l, x->span, "the record says what the declaration does");
     nmf_guid_t t;
-    val *slot = make(l->arena, NMF_VALUE_RECORD, 2);
+    val *slot = make(l->arena, NMF_VALUE_RECORD, 3);
     if (!declared_guid(l, x, &t))
         return reject(l, x->span, "unknown type");
     val *typed = guid_value(l->arena, t);
@@ -3527,23 +3682,15 @@ static bool fill_declared(lowering *l, const item *x)
             return reject(l, x->span, "expected a parameter or none as the pin's source");
         put(slot, "source", source);
     } else if (e) {
-        const val *constant = NULL;
-        const char *key = "value";
-        if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE)) {
-            constant = e->as.value;
-            key = "reference";
-        } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
-            constant = e->as.value;
-        else if ((constant = constructed(l->arena, e, x->as.port.type.name.text)))
-            ;
-        else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
-                 scoped_index(l, e->as.path.name.text) != SIZE_MAX) {
-            constant = ref(l->arena, scoped_name(l, e->as.path.name.text));
-            key = "reference";
-        }
-        if (!constant)
+        const val *written = written_fields(l, e, x->as.port.type.name.text);
+        if (!written)
             return reject(l, e->span, "expected a constant or an object's name");
-        put(slot, key, constant);
+        for (size_t i = 0; i < written->as.record.count; i++) {
+            const char *key = field_key(l->arena, written->as.record.fields[i].key);
+            if (!key)
+                return false;
+            put(slot, key, written->as.record.fields[i].value);
+        }
     }
     val *fields = replaced(l->arena, f, pin ? "direct" : "parameter", slot, NULL);
     if (!fields)
@@ -3656,24 +3803,11 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     if (!r || !type(r, "ParameterLocal"))
         return reject(l, x->span, "the pin is not fed by a local to hold its value");
     const val *param = get(r->as.object.fields, "parameter");
-    if (!is(param, RECORD) || get(param, "value") || get(param, "reference"))
+    if (!is(param, RECORD) || get(param, "value") || get(param, "reference") || get(param, "index"))
         return reject(l, x->span, "the pin's local already has a value");
     const nmf_ast_expr_t *e = x->as.port.value;
-    const val *constant = NULL;
-    const char *key = "value";
-    if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE)) {
-        constant = e->as.value;
-        key = "reference";
-    } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
-        constant = e->as.value;
-    else if ((constant = constructed(l->arena, e, x->as.port.type.name.text)))
-        ;
-    else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
-             scoped_index(l, e->as.path.name.text) != SIZE_MAX) {
-        constant = ref(l->arena, scoped_name(l, e->as.path.name.text));
-        key = "reference";
-    }
-    if (!constant)
+    const val *written = written_fields(l, e, x->as.port.type.name.text);
+    if (!written)
         return reject(l, e->span, "expected a constant or an object's name");
     nmf_guid_t want, have;
     char *type_name = nmf_static_alloc(l->st, x->as.port.type.name.text.size + 1);
@@ -3685,7 +3819,7 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     if (x->as.port.type.qualifier.text.size || !c || !c->type || !c->type(c->user, type_name, &have) ||
         !parameter_type(r->as.object.fields, &want) || memcmp(&want, &have, sizeof(want)))
         return reject(l, x->span, "the pin's type is not its local's");
-    val *value = replaced(l->arena, param, key, constant, "type");
+    val *value = with_fields(l->arena, param, written, "type");
     val *fields = value ? replaced(l->arena, r->as.object.fields, "parameter", value, NULL) : NULL;
     if (!fields)
         return false;
@@ -4055,7 +4189,9 @@ static bool constant_line(lowering *l, const item *node, const char *name)
         const nmf_ast_expr_t *e = x->as.port.value;
         if (e->kind == NMF_EXPR_VALUE)
             return !is(e->as.value, NONE);
-        if (constructed(l->arena, e, x->as.port.type.name.text))
+        nmf_text_t text;
+        if (constructed(l->arena, e, x->as.port.type.name.text) || call_text(e, "key", &text) ||
+            call_text(e, "message", &text))
             return true;
         if (e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count)
             return false;

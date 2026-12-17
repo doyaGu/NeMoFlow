@@ -289,6 +289,12 @@ static uint32_t key(void *user, const char *name)
     return nmo_behavior_keyboard_key_from_name(name);
 }
 
+static const char *key_name(void *user, uint32_t code)
+{
+    (void)user;
+    return nmo_behavior_keyboard_key_name(code);
+}
+
 nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
 {
     return (nmf_catalog_t){.size = sizeof(nmf_catalog_t),
@@ -306,7 +312,8 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .operation = operation,
                            .operation_function = operation_function,
                            .key = key,
-                           .operation_named = operation_named};
+                           .operation_named = operation_named,
+                           .key_name = key_name};
 }
 
 /* ---- Objects ----------------------------------------------------------- */
