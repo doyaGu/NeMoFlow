@@ -2230,6 +2230,84 @@ static const val *visibility_target(projection *p, const val *target)
     return get(project_fields(p, object), "name");
 }
 
+/* A name that tells a node apart: not empty, not a generic port name and
+ * not the slot's own name. */
+static bool telling(nmf_text_t text, nmf_text_t own)
+{
+    bool letter = false;
+    for (size_t i = 0; i < text.size; i++)
+        letter = letter || ((text.data[i] | 0x20) >= 'a' && (text.data[i] | 0x20) <= 'z');
+    return letter && text.size >= 2 && !nmf_readable_generic_port(text) && !nmf_text_equal(text, own);
+}
+static nmf_text_t saved(const val *fields)
+{
+    const val *name = get(fields, "name");
+    return is(name, STRING) ? name->as.text : (nmf_text_t){0};
+}
+/* What a node is given that tells it apart: a text, key or message one of
+ * its pins holds, else an object one holds or it acts on, else the
+ * parameter its first pin reads or its first output writes. */
+static nmf_text_t subject(projection *p, const val *b)
+{
+    const val *pins = get(b, "pins"), *pouts = get(b, "pouts");
+    for (int pass = 0; pass < 2; pass++)
+        each(i, pins) {
+            const val *pin = project_fields(p, at(pins, i));
+            symbol *src = lookup(p, get(get(pin, "direct"), "source"));
+            if (!src || !type(src->object, "ParameterLocal") || src->written)
+                continue;
+            const val *param = get(src->object->as.object.fields, "parameter"), *v = get(param, "value");
+            const val *index = get(param, "index");
+            nmf_text_t text = {0};
+            if (pass) {
+                symbol *held = lookup(p, get(param, "reference"));
+                if (held && !type(held->object, "Behavior") && !type(held->object, "BehaviorIO") &&
+                    !type(held->object, "BehaviorLink"))
+                    text = saved(held->object->as.object.fields);
+            } else if (is(v, STRING))
+                text = v->as.text;
+            else if (guid_is(get(param, "manager"), MESSAGE_MANAGER) && is(index, UNSIGNED) &&
+                     index->as.unsigned_integer < length(p->messages))
+                text = saved(at(p->messages, index->as.unsigned_integer));
+            else if (guid_is(get(param, "type"), "fa6e1bdd-62d2abd7") && is(v, UNSIGNED) && v->as.unsigned_integer &&
+                     v->as.unsigned_integer <= UINT32_MAX) {
+                const char *key = key_name(p->catalog, (uint32_t)v->as.unsigned_integer);
+                text = key ? word(key) : text;
+            }
+            if (telling(text, saved(pin)))
+                return text;
+        }
+    const val *target = is(get(b, "target"), REF) ? visibility_target(p, get(b, "target")) : NULL;
+    if (is(target, STRING) && telling(target->as.text, word("Target")))
+        return target->as.text;
+    const val *first = length(pins) ? project_fields(p, at(pins, 0)) : NULL;
+    symbol *src = first ? lookup(p, get(get(first, "direct"), "source")) : NULL;
+    if (src && telling(saved(src->object->as.object.fields), saved(first)))
+        return saved(src->object->as.object.fields);
+    const val *out = length(pouts) ? project_fields(p, at(pouts, 0)) : NULL, *dest = get(out, "destinations");
+    symbol *to = length(dest) == 1 ? lookup(p, at(dest, 0)) : NULL;
+    if (to && telling(saved(to->object->as.object.fields), saved(out)))
+        return saved(to->object->as.object.fields);
+    return (nmf_text_t){0};
+}
+/* The verb a name starts with for blocks met often; NULL for the block's
+ * own name. */
+static const char *verb(const char *block)
+{
+    static const char *const verbs[][2] = {
+        {"Send Message", "send"},         {"Send Message To Group", "send"}, {"Wait Message", "waitFor"},
+        {"Key Event", "onKey"},           {"Activate Script", "activate"},  {"Deactivate Script", "deactivate"},
+        {"Wave Player", "play"},          {"Binary Switch", "if"},          {"Identity", "set"},
+        {"Get Cell", "get"},              {"Set Cell", "set"},              {"Group Iterator", "each"},
+        {"Test", "test"},                 {"Parameter Selector", "select"}, {"Set 2D Material", "setMaterial"},
+        {"2D Text", "text"},              {"Physicalize", "physicalize"},   {"Unphysicalize", "unphysicalize"},
+    };
+    for (size_t i = 0; i < sizeof verbs / sizeof *verbs; i++)
+        if (!strcmp(block, verbs[i][0]))
+            return verbs[i][1];
+    return NULL;
+}
+
 /* The projection owns its parsed, temporary tree. Keep ordinary resource
  * declarations verbatim, in particular the original float spellings. */
 static uint64_t file_id(const symbol *s)
@@ -2494,7 +2572,18 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             if (is(target, STRING) && target->as.text.size &&
                 !name_behavior(&p, s, target->as.text, show ? "show" : "hide"))
                 return false;
+            continue;
         }
+        /* Any other node the file calls by its block's name is named after
+         * what it is given, after a verb for blocks met often. */
+        nmf_prototype_info_t info;
+        if (s->kept || guid_is(proto, "2d5d6d01-6a353eb0") || !describe_entry(catalog, proto, &info, NULL) ||
+            !info.name || !nmf_text_is(name->as.text, info.name))
+            continue;
+        nmf_text_t told = subject(&p, b);
+        const char *prefix = verb(info.name);
+        if (told.size && !name_behavior(&p, s, told, prefix ? prefix : info.name))
+            return false;
     }
     for (size_t i = 0; i < ast->root_count; i++) {
         root *r = ast->roots[i];
