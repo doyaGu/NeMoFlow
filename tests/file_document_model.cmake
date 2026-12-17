@@ -636,11 +636,12 @@ require_text("${v8}.packed.readable.nmf" "pin A: float = 0.5;")
 require_text("${v8}.packed.readable.nmf" "settings: {pins: [&durationInput, &aInput]}")
 require_text("${v8}.packed.readable.nmf" "inputs: [{symbol: &BehaviorIO_8, name: \"Trigger\"}]")
 require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOutput,")
-# A native node's pulses go by the names it saved; with names none.
+# A native node's pulses go by the names it saved; with adds none to a node
+# of a bound script.
 file(READ "${v8}.packed.readable.nmf" renamed)
 string(REPLACE "node notify: \"Bezier Progression\" with { pin Duration"
        "node notify: \"Bezier Progression\" with { in go; pin Duration" renamed "${renamed}")
-reject("${renamed}" "with overrides only data slots")
+reject("${renamed}" "with adds none")
 
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.

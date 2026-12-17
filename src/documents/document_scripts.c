@@ -4302,6 +4302,16 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                          (x->as.node.operation.text.data && !named_operation(l, x, NULL)) ||
                          x->as.node.priority.present))
                 goto unsupported;
+            /* A with adds pulses to a node of a script; a node of a bound
+             * script has the ones its document binding saved. */
+            for (size_t j = 0; node && !x->as.node.exact && j < x->as.node.body.count; j++) {
+                const item *e = x->as.node.body.data[j];
+                if (e->kind == NMF_ITEM_PORT && e->as.port.pulse) {
+                    reject(l, e->span, "a bound script's node has the pulses its document saved; "
+                                       "with adds none");
+                    return NULL;
+                }
+            }
             const val *child =
                 restore(l, n->text, node ? x->as.node.body : x->as.graph.items, selector, false, x->span);
             if (!child)

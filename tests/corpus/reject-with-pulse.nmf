@@ -1,5 +1,5 @@
-// A with body changes a node's data slots. Only a lifted source, whose
-// document binding lists the slots, may name the node's pulses in it.
+// A with body may add pulses after a block's own only in a lane the block
+// lets vary. Relay has one input and one output, and no more.
 @[guid: guid"4E4D4601-00000041", version: 1]
 extern block Relay { in In; out Out; }
 script S on none {

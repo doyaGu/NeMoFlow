@@ -737,6 +737,19 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
             else if (!setting && li < p->local_count)
                 slot = &p->locals[li++];
         }
+        /* An instance adds parameters after its block's own in a lane the
+         * block lets grow; they take the types written for them. */
+        uint32_t grows = lane(v, NMF_PORT_IN)    ? NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS |
+                                                       NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS
+                         : lane(v, NMF_PORT_OUT) ? NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS |
+                                                       NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS
+                         : lane(v, NMF_PORT_LOCAL) ? NMF_BEHAVIOR_CREATES_LOCALS
+                                                   : 0;
+        if (!slot && (p->flags & grows)) {
+            if ((status = typed(c, v, &type)) != NMF_OK)
+                return status;
+            continue;
+        }
         if (!slot)
             return fail(c, "exact native body differs from catalog parameter signature");
         if ((status = typed(c, v, &type)) != NMF_OK)
@@ -773,8 +786,13 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
     bool implicit_wait_owner = nmf_guid_equal(p->guid, NMF_BLOCK_WAIT_MESSAGE) &&
                                p->version == NMF_BLOCK_WAIT_MESSAGE_VERSION;
     size_t required_targets = (p->flags & NMF_BEHAVIOR_TARGETABLE) ? 1 : 0;
+    /* Pulses past the block's own are ones an instance adds to a lane that grows. */
+    bool more_ins = ins > p->input_count &&
+                    (p->flags & (NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_INPUTS));
+    bool more_outs = outs > p->output_count &&
+                     (p->flags & (NMF_BEHAVIOR_VARIABLE_OUTPUTS | NMF_BEHAVIOR_CREATES_OUTPUTS));
     return (targets == required_targets || (implicit_wait_owner && !targets)) &&
-                   ins == p->input_count && outs == p->output_count &&
+                   (ins == p->input_count || more_ins) && (outs == p->output_count || more_outs) &&
                    pins == p->input_parameter_count && pouts == p->output_parameter_count &&
                    li == p->local_count && si == p->setting_count
                ? NMF_OK

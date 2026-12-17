@@ -1,5 +1,5 @@
-// `if VALUE via node` names the native node that tests a lifted value. An
-// authored condition is the behavior's own, so it names no node.
+// `if VALUE via node` names the native node that makes the decision: a
+// Binary Switch or a Test. A Nop decides nothing.
 script S on none {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);

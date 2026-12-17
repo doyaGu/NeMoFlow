@@ -75,6 +75,9 @@ typedef struct nmf_frontend_catalog {
     /* True when a native prototype returned by `find` has `guid` (so a defined
      * identity block does not clash with its own registered prototype inline). */
     bool (*prototype_has_guid)(void *, const void *, nmf_guid_t);
+    /* The behavior flags of a native prototype `find` returned: which of its
+     * lanes an instance may add slots to. */
+    uint32_t (*prototype_flags)(void *, const void *);
 } nmf_frontend_catalog_t;
 
 /* Read the standard declaration from the libraries into its unit, once. */

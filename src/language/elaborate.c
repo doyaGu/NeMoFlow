@@ -11,6 +11,7 @@
 #include "frontend.h"
 #include "literal.h"
 #include "selector.h"
+#include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
 #include "static.h"
@@ -1561,19 +1562,124 @@ static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
     return found;
 }
 
+/* The behavior flags that let an instance add slots to a lane. */
+static uint32_t lane_grows(const nmf_ast_item_t *v)
+{
+    switch (v->as.port.lane) {
+    case NMF_PORT_IN:
+        return v->as.port.pulse ? NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_INPUTS
+                                : NMF_BEHAVIOR_VARIABLE_PARAMETER_INPUTS | NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS;
+    case NMF_PORT_OUT:
+        return v->as.port.pulse ? NMF_BEHAVIOR_VARIABLE_OUTPUTS | NMF_BEHAVIOR_CREATES_OUTPUTS
+                                : NMF_BEHAVIOR_VARIABLE_PARAMETER_OUTPUTS |
+                                      NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS;
+    case NMF_PORT_LOCAL:
+        return NMF_BEHAVIOR_CREATES_LOCALS;
+    default:
+        return 0;
+    }
+}
+/* Where a node's slots of a lane come among the others: pulses, then pins,
+ * outputs, locals and settings, as a block declares them. */
+static int lane_rank(const nmf_ast_item_t *v)
+{
+    switch (v->as.port.lane) {
+    case NMF_PORT_IN:
+        return v->as.port.pulse ? 1 : 3;
+    case NMF_PORT_OUT:
+        return v->as.port.pulse ? 2 : 4;
+    case NMF_PORT_LOCAL:
+    case NMF_PORT_SETTING:
+        return 5;
+    default:
+        return 0;
+    }
+}
+/* A slot a with adds after its block's own in a lane the block lets grow:
+ * a pulse by its name, a parameter by its name and type. Returns its index
+ * in `items`, or items->count when it fails. */
+static size_t added_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast_item_t *want,
+                         uint32_t flags)
+{
+    if (!(flags & lane_grows(want))) {
+        fail(e, want->span, want->as.port.pulse
+                                ? "The block has a fixed number of these pulses; with adds no '%s'"
+                                : "No data slot in this lane matches the override",
+             want->as.port.name.text.data);
+        return items->count;
+    }
+    size_t at = 0;
+    for (size_t i = 0; i < items->count; i++) {
+        const nmf_ast_item_t *have = items->data[i];
+        if (have->kind != NMF_ITEM_PORT)
+            continue;
+        if (have->as.port.pulse && want->as.port.pulse && have->as.port.lane == want->as.port.lane &&
+            nmf_text_equal(have->as.port.name.text, want->as.port.name.text)) {
+            fail(e, want->span, "'%s' is already a pulse of the block; with adds new ones after them",
+                 want->as.port.name.text.data);
+            return items->count;
+        }
+        if (lane_rank(have) <= lane_rank(want))
+            at = i + 1;
+    }
+    nmf_ast_item_t *slot = clone(e, want);
+    nmf_ast_item_t **data = nmf_static_alloc(&e->st, (items->count + 1) * sizeof(*data));
+    if (!slot || !data)
+        return items->count;
+    if (!want->as.port.pulse) {
+        if (!want->as.port.type.name.text.data) {
+            fail(e, want->span, "A slot with adds names its type");
+            return items->count;
+        }
+        const nmf_extern_type_t *written = named_type(e, want);
+        nmf_guid_t guid = written ? written->guid : (nmf_guid_t){0};
+        if (e->st.failed)
+            return items->count;
+        if (!written && !e->catalog->type_guid(e->catalog->user, want->as.port.type.name.text.data, &guid)) {
+            fail(e, want->as.port.type.name.span, "'%s' is not a type", want->as.port.type.name.text.data);
+            return items->count;
+        }
+        slot->as.port.host_type = guid;
+        slot->as.port.declared = host_type(e, written, want->as.port.type.name);
+        slot->as.port.retypable = true;
+        slot->as.port.value = NULL;
+        slot->as.port.destination = NULL;
+        slot->as.port.given = slot->as.port.overridden = false;
+    }
+    memcpy(data, items->data, at * sizeof(*data));
+    data[at] = slot;
+    memcpy(data + at + 1, items->data + at, (items->count - at) * sizeof(*data));
+    *items = (nmf_ast_items_t){data, items->count + 1};
+    return at;
+}
+
 static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t overrides,
-                            nmf_ast_items_t items, const char *target_name)
+                            nmf_ast_items_t *slots, const char *target_name, uint32_t flags)
 {
     if (!overrides.count)
         return;
-    bool *seen = nmf_static_alloc(&e->st, (items.count ? items.count : 1) * sizeof(*seen));
+    nmf_ast_items_t items = *slots;
+    bool *seen = nmf_static_alloc(&e->st, (items.count + overrides.count) * sizeof(*seen));
     if (!seen)
         return;
     for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
         const nmf_ast_item_t *want = overrides.data[i];
-        if (want->as.port.pulse) {
-            fail(e, want->span, "with overrides only data slots: pin, pout, local, setting and target");
-            return;
+        bool known = false;
+        for (size_t j = 0; !want->as.port.pulse && !want->as.port.override_index && j < items.count; j++)
+            known = known || (items.data[j]->kind == NMF_ITEM_PORT && !items.data[j]->as.port.pulse &&
+                              items.data[j]->as.port.lane == want->as.port.lane &&
+                              (want->as.port.lane == NMF_PORT_TARGET ||
+                               nmf_text_equal(items.data[j]->as.port.name.text, want->as.port.name.text)));
+        if (want->as.port.pulse || (!known && !want->as.port.override_index &&
+                                    want->as.port.lane != NMF_PORT_TARGET && (flags & lane_grows(want)))) {
+            size_t added = added_slot(e, &items, want, flags);
+            *slots = items;
+            if (added == items.count)
+                return;
+            memmove(seen + added + 1, seen + added, (items.count - 1 - added) * sizeof(*seen));
+            seen[added] = false;
+            if (want->as.port.pulse)
+                continue;
         }
         size_t at = override_slot(e, env, items, want, target_name);
         if (at == items.count)
@@ -1630,6 +1736,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         }
         if (!want->as.port.value) { /* Only its type, for a linked slot. */
             items.data[at] = copy;
+            *slots = items;
             continue;
         }
         const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, want->as.port.value, 0);
@@ -1652,6 +1759,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         copy->span = want->span;
         items.data[at] = copy;
     }
+    *slots = items;
 }
 
 /* In hostless analysis, an extern declaration supplies this node's ports
@@ -1841,7 +1949,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
             else if (v->as.node.with_values)
-                override_values(e, env, v->as.node.body, graph->as.graph.items, NULL);
+                override_values(e, env, v->as.node.body, &graph->as.graph.items, NULL, 0);
             keep_identity(e, block, v->span, &graph->as.graph.items);
             graph->as.graph.name = scoped(e, prefix, v->as.node.name);
             graph->annotations = v->annotations;
@@ -1914,8 +2022,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         }
         if (e->st.failed)
             return;
-        override_values(e, env, v->as.node.body, node->as.node.body,
-                        block ? block->info.target : NULL);
+        uint32_t flags = native && e->catalog && e->catalog->prototype_flags
+                             ? e->catalog->prototype_flags(e->catalog->user, native) : 0;
+        override_values(e, env, v->as.node.body, &node->as.node.body,
+                        block ? block->info.target : NULL, flags);
         if (e->st.failed)
             return;
         if (native && block) {
@@ -2523,6 +2633,664 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
     return true;
 }
 
+/* ---- via ------------------------------------------------------------------ */
+
+/* A statement that names with `via` the native node making it becomes that
+ * node: what the statement shows goes to the node's with as its pins, the
+ * place it writes to as its output, and the statement starts the node, the
+ * branches of an if or a case following its outputs as thens. */
+enum via_kind { VIA_IDENTITY, VIA_SELECTOR, VIA_OP, VIA_SWITCH, VIA_TEST, VIA_CASE, VIA_KINDS };
+static const nmf_guid_t via_guids[VIA_KINDS] = {
+    {0x15151652u, 0xaeefffd5u}, {0x63eb2b0cu, 0x27e2767eu}, {0x2d5d6d01u, 0x6a353eb0u},
+    {0xeb506901u, 0x984afcccu}, {0x17d66d26u, 0x726b7decu}, {0x4c42aaceu, 0x1da45635u}};
+
+typedef struct vias {
+    elaboration_t *e;
+    const symbols_t *outer;
+    nmf_ast_item_t **items; /* The graph's items; a node a via names is a copy. */
+    size_t count;
+    item_list_t *bodies;    /* Per item: the with entries its via statements add. */
+    size_t *starts;         /* Per item: the via statements that start it. */
+    const nmf_ast_item_t **writes; /* Per item: a Selector's one output place. */
+} vias_t;
+
+static int via_child(const vias_t *v, nmf_text_t name)
+{
+    for (size_t i = 0; i < v->count; i++)
+        if (v->items[i]->kind == NMF_ITEM_NODE && nmf_text_equal(v->items[i]->as.node.name.text, name))
+            return (int)i;
+    return -1;
+}
+static int via_kind(const vias_t *v, const nmf_ast_item_t *node)
+{
+    const nmf_frontend_catalog_t *c = v->e->catalog;
+    const nmf_ast_type_name_t t = node->as.node.type;
+    if (!c || !c->find || !c->prototype_has_guid || !t.count)
+        return -1;
+    const void *native = c->find(c->user, t.segments[t.count - 1].text.data);
+    for (int k = 0; native && k < VIA_KINDS; k++)
+        if (c->prototype_has_guid(c->user, native, via_guids[k]))
+            return k;
+    return -1;
+}
+/* The declaration a bare name in a statement reads: of this graph or one
+ * around it. */
+static const nmf_ast_item_t *via_named(const vias_t *v, const nmf_ast_expr_t *x)
+{
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.count)
+        return NULL;
+    nmf_text_t name = x->as.path.name.text;
+    for (size_t i = 0; i < v->count; i++) {
+        const nmf_ast_name_t *n = nmf_ast_item_name(v->items[i]);
+        if (n && nmf_text_equal(n->text, name))
+            return v->items[i];
+    }
+    for (const symbols_t *s = v->outer; s; s = s->parent ? s->parent : s->around) {
+        const nmf_ast_item_t *item = find_symbol(s, name);
+        if (item)
+            return item;
+    }
+    return NULL;
+}
+/* The type of a value a statement gives a pin: of the slot it names, or of
+ * the literal it is. Empty when neither says. */
+static nmf_ast_type_ref_t via_type(const vias_t *v, const nmf_ast_expr_t *x)
+{
+    const nmf_ast_item_t *d = via_named(v, x);
+    if (d && d->kind == NMF_ITEM_PORT && !d->as.port.pulse)
+        return d->as.port.type;
+    if (d && d->kind == NMF_ITEM_WIRE)
+        return d->as.wire.type;
+    if (d && d->kind == NMF_ITEM_REG)
+        return (nmf_ast_type_ref_t){.name = d->as.variable.type};
+    const char *name = NULL;
+    if (x && x->kind == NMF_EXPR_UNARY && x->as.unary.op == '-')
+        x = x->as.unary.operand;
+    if (x && x->kind == NMF_EXPR_VALUE)
+        switch (x->as.value->kind) {
+        case NMF_VALUE_BOOL: name = "bool"; break;
+        case NMF_VALUE_UNSIGNED:
+        case NMF_VALUE_SIGNED: name = "int"; break;
+        case NMF_VALUE_REAL: name = "float"; break;
+        case NMF_VALUE_STRING: name = "string"; break;
+        default: break;
+        }
+    return (nmf_ast_type_ref_t){.name = {.text = name ? literal(name) : (nmf_text_t){0}, .span = x ? x->span : (nmf_span_t){0}}};
+}
+/* The place an assignment writes: a Local or an output of the graph. */
+static const nmf_ast_item_t *via_place(vias_t *v, const nmf_ast_stmt_t *s)
+{
+    nmf_ast_expr_t name = {.kind = NMF_EXPR_PATH, .span = s->as.assign.name.span,
+                           .as.path.name = s->as.assign.name};
+    const nmf_ast_item_t *d = via_named(v, &name);
+    if (!d || d->kind != NMF_ITEM_PORT || d->as.port.pulse ||
+        (d->as.port.lane != NMF_PORT_LOCAL && d->as.port.lane != NMF_PORT_OUT)) {
+        fail(v->e, s->as.assign.name.span, "A via assignment writes a Local or an output of the graph");
+        return NULL;
+    }
+    return d;
+}
+/* Adds `lane name: type = value -> place;` to node `at`'s with, unless its
+ * own with gives that slot already. */
+static bool via_entry(vias_t *v, int at, nmf_port_kind_t lane, bool pulse, const char *name,
+                      nmf_ast_type_ref_t type, nmf_ast_expr_t *value, nmf_ast_expr_t *place, nmf_span_t span)
+{
+    elaboration_t *e = v->e;
+    const nmf_ast_item_t *node = v->items[at];
+    for (size_t i = 0; node->as.node.with_values && i < node->as.node.body.count; i++) {
+        const nmf_ast_item_t *own = node->as.node.body.data[i];
+        if (own->as.port.lane == lane && own->as.port.pulse == pulse && !own->as.port.override_index &&
+            nmf_text_is(own->as.port.name.text, name)) {
+            fail(e, own->span, "'%s' of '%s' is given by the via statement that starts it", name,
+                 node->as.node.name.text.data);
+            return false;
+        }
+    }
+    for (size_t i = 0; i < v->bodies[at].count; i++) {
+        const nmf_ast_item_t *added = v->bodies[at].items[i];
+        if (added->as.port.lane == lane && added->as.port.pulse == pulse &&
+            nmf_text_is(added->as.port.name.text, name)) {
+            fail(e, span, "Two via statements give '%s' of '%s'", name, node->as.node.name.text.data);
+            return false;
+        }
+    }
+    nmf_ast_item_t *x = new_item(e, NMF_ITEM_PORT, span);
+    if (!x)
+        return false;
+    x->as.port.lane = lane;
+    x->as.port.pulse = pulse;
+    x->as.port.name = (nmf_ast_name_t){.text = literal(name), .span = span, .quoted = true};
+    x->as.port.type = type;
+    x->as.port.value = value;
+    x->as.port.destination = place;
+    append(e, &v->bodies[at], x);
+    return !e->st.failed;
+}
+static nmf_ast_expr_t *via_port(elaboration_t *e, nmf_ast_name_t node, const char *lane, int64_t k,
+                                nmf_span_t span)
+{
+    nmf_ast_expr_t *path = new_path(e, node, span);
+    nmf_ast_postfix_t *step = path ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
+    if (!step)
+        return NULL;
+    step->kind = NMF_POSTFIX_PORT;
+    step->as.port.lane = (nmf_ast_name_t){.text = literal(lane), .span = span};
+    step->as.port.index = (nmf_ast_expr_t *)nmf_static_make_int(&e->st, (int32_t)k, span);
+    path->as.path.postfix = step;
+    path->as.path.count = 1;
+    return path;
+}
+static const char *via_text(elaboration_t *e, const char *format, int64_t k)
+{
+    nmf_text_t t = formatted(e, format, (long long)k);
+    return t.data;
+}
+/* The input `via n.in[k]` names, as a number: written so or as "In k". */
+static bool via_input(vias_t *v, const nmf_ast_expr_t *via, int64_t *k)
+{
+    *k = 0;
+    if (!via->as.path.count)
+        return true;
+    const nmf_ast_postfix_t *s = via->as.path.postfix;
+    if (via->as.path.count != 1 || s->kind != NMF_POSTFIX_PORT || !nmf_text_is(s->as.port.lane.text, "in"))
+        return false;
+    const nmf_ast_expr_t *i = nmf_static_eval(&v->e->st, NULL, s->as.port.index, 0);
+    nmf_text_t text;
+    if (nmf_static_int(i, k))
+        return *k >= 0;
+    long long n;
+    char tail;
+    if (!nmf_static_string(i, &text) || sscanf(text.data, "In %lld%c", &n, &tail) != 1 || n < 0)
+        return false;
+    *k = n;
+    return true;
+}
+static nmf_ast_then_t via_then(elaboration_t *e, int64_t output, nmf_ast_block_t body, nmf_span_t span)
+{
+    return (nmf_ast_then_t){.port = (nmf_ast_expr_t *)nmf_static_make_int(&e->st, (int32_t)output, span),
+                            .body = body, .span = span};
+}
+/* The emit that starts the node, with what follows each output. */
+static nmf_ast_stmt_t *via_emit(vias_t *v, const nmf_ast_stmt_t *s, nmf_ast_name_t node, int64_t input,
+                                nmf_ast_then_t *thens, size_t then_count)
+{
+    elaboration_t *e = v->e;
+    nmf_ast_stmt_t *x = nmf_static_alloc(&e->st, sizeof(*x));
+    if (!x)
+        return NULL;
+    x->kind = NMF_STMT_EMIT;
+    x->span = s->span;
+    x->as.emit = via_port(e, node, "in", input, s->span);
+    x->thens = thens;
+    x->then_count = then_count;
+    return x->as.emit ? x : NULL;
+}
+static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b);
+static int via_node(vias_t *v, const nmf_ast_expr_t *via, enum via_kind *kind)
+{
+    if (via->kind != NMF_EXPR_PATH || via->as.path.base) {
+        fail(v->e, via->span, "via names a node of the graph");
+        return -1;
+    }
+    int at = via_child(v, via->as.path.name.text);
+    int k = at >= 0 ? via_kind(v, v->items[at]) : -1;
+    if (at < 0)
+        fail(v->e, via->span, "via names no node of this graph");
+    else if (k < 0)
+        fail(v->e, via->span,
+             "via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter");
+    else if (v->starts[at]++ && k != VIA_SELECTOR)
+        fail(v->e, via->span, "'%s' is started by another via statement", via->as.path.name.text.data);
+    *kind = (enum via_kind)k;
+    return v->e->st.failed ? -1 : at;
+}
+static const char *const via_infix[][2] = {
+    {"+", "Addition"}, {"-", "Subtraction"}, {"*", "Multiplication"}, {"/", "Division"}};
+static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
+{
+    elaboration_t *e = v->e;
+    const nmf_ast_expr_t *via = s->as.assign.via;
+    enum via_kind kind;
+    int at = via_node(v, via, &kind);
+    const nmf_ast_item_t *place = at >= 0 ? via_place(v, s) : NULL;
+    if (!place)
+        return NULL;
+    nmf_ast_type_ref_t type = place->as.port.type;
+    nmf_ast_expr_t *to = new_path(e, s->as.assign.name, s->as.assign.name.span);
+    nmf_ast_name_t node = via->as.path.name;
+    int64_t input = 0;
+    nmf_ast_expr_t *value = s->as.assign.value;
+    switch (kind) {
+    case VIA_IDENTITY:
+        if (via->as.path.count) {
+            fail(e, via->span, "An Identity has one input; via names the node");
+            return NULL;
+        }
+        if (!via_entry(v, at, NMF_PORT_IN, false, "pIn 0", type, value, NULL, s->span) ||
+            !via_entry(v, at, NMF_PORT_OUT, false, "pOut 0", type, NULL, to, s->span))
+            return NULL;
+        break;
+    case VIA_SELECTOR: {
+        if (!via_input(v, via, &input)) {
+            fail(e, via->span, "via names an input of the Parameter Selector, as in[k]");
+            return NULL;
+        }
+        if (v->writes[at] && v->writes[at] != place) {
+            fail(e, s->as.assign.name.span, "A Parameter Selector's statements write one place");
+            return NULL;
+        }
+        if (!v->writes[at] && !via_entry(v, at, NMF_PORT_OUT, false, "Selected", type, NULL, to, s->span))
+            return NULL;
+        v->writes[at] = place;
+        const char *pin = via_text(e, "pIn %lld", input);
+        if (!pin || !via_entry(v, at, NMF_PORT_IN, false, pin, type, value, NULL, s->span))
+            return NULL;
+        break;
+    }
+    case VIA_OP: {
+        if (via->as.path.count) {
+            fail(e, via->span, "An Op has one input; via names the node");
+            return NULL;
+        }
+        nmf_ast_expr_t *operands[2] = {NULL, NULL};
+        nmf_text_t operation = {0};
+        if (value->kind == NMF_EXPR_BINARY) {
+            for (size_t i = 0; i < sizeof(via_infix) / sizeof(*via_infix); i++)
+                if (!strcmp(value->as.binary.op, via_infix[i][0]))
+                    operation = literal(via_infix[i][1]);
+            operands[0] = value->as.binary.left;
+            operands[1] = value->as.binary.right;
+        } else {
+            nmf_ast_type_ref_t called;
+            nmf_ast_arguments_t args;
+            if (nmf_operation_call_name(value, &called, &args)) {
+                /* An operation it calls is one of an import, as for a wire. */
+                size_t number = nmf_scopes_resolve_operation(&e->blocks.scopes, e->active->scope, called);
+                if (number == NMF_NO_OPERATION ||
+                    e->blocks.scopes.operations[number].root->kind == NMF_ROOT_OPERATION_DEFINITION) {
+                    fail(e, called.name.span, "'%s' is not an operation of an import",
+                         called.name.text.data);
+                    return NULL;
+                }
+                if (!args.count || args.count > 2 || args.items[0].key ||
+                    (args.count == 2 && args.items[1].key)) {
+                    fail(e, value->span, "An Op computes from one or two operands");
+                    return NULL;
+                }
+                operation = literal(e->blocks.operations.items[e->blocks.scopes.operations[number].index].name);
+                operands[0] = args.items[0].value;
+                operands[1] = args.count == 2 ? args.items[1].value : NULL;
+            }
+        }
+        if (!operation.size) {
+            fail(e, value->span, "An Op's statement calls an operation or uses + - * /");
+            return NULL;
+        }
+        nmf_ast_item_t *op = v->items[at];
+        if (op->as.node.operation.text.data && !nmf_text_equal(op->as.node.operation.text, operation)) {
+            fail(e, value->span, "'%s' runs %s, not %s", op->as.node.name.text.data,
+                 op->as.node.operation.text.data, operation.data);
+            return NULL;
+        }
+        nmf_ast_item_t *copy = clone(e, op);
+        if (!copy)
+            return NULL;
+        copy->as.node.operation = (nmf_ast_name_t){.text = operation, .span = value->span, .quoted = true};
+        v->items[at] = copy;
+        const char *pins[2] = {"p1", "p2"};
+        for (int i = 0; i < 2 && operands[i]; i++) {
+            nmf_ast_type_ref_t t = via_type(v, operands[i]);
+            if (!t.name.text.size)
+                t = via_type(v, operands[1 - i]);
+            if (!via_entry(v, at, NMF_PORT_IN, false, pins[i], t, operands[i], NULL, s->span))
+                return NULL;
+        }
+        if (!via_entry(v, at, NMF_PORT_OUT, false, "res", type, NULL, to, s->span))
+            return NULL;
+        break;
+    }
+    default:
+        fail(e, via->span, "An assignment's via names an Identity, Parameter Selector or Op");
+        return NULL;
+    }
+    nmf_ast_stmt_t *x = via_emit(v, s, node, input, s->thens, s->then_count);
+    for (size_t i = 0; x && i < x->then_count; i++)
+        x->thens[i].body = via_block(v, x->thens[i].body);
+    return x;
+}
+static const char *const via_comparisons[] = {NULL, "==", "!=", "<", "<=", ">", ">="};
+static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
+{
+    elaboration_t *e = v->e;
+    bool select = s->kind == NMF_STMT_CASE;
+    const nmf_ast_expr_t *via = select ? s->as.select.via : s->as.branch.via;
+    enum via_kind kind;
+    int at = via_node(v, via, &kind);
+    if (at < 0)
+        return NULL;
+    if (via->as.path.count) {
+        fail(e, via->span, "A decision's via names the node");
+        return NULL;
+    }
+    nmf_ast_name_t node = via->as.path.name;
+    size_t n = select ? s->as.select.arm_count + 1 : 2;
+    nmf_ast_then_t *thens = nmf_static_alloc(&e->st, n * sizeof(*thens));
+    size_t count = 0;
+    if (!thens)
+        return NULL;
+    if (!select) {
+        nmf_ast_expr_t *c = s->as.branch.condition;
+        if (kind == VIA_SWITCH) {
+            if (!via_entry(v, at, NMF_PORT_IN, false, "Condition", (nmf_ast_type_ref_t){0}, c, NULL, s->span))
+                return NULL;
+        } else if (kind == VIA_TEST) {
+            int code = 0;
+            for (int i = 1; c->kind == NMF_EXPR_BINARY && i < 7; i++)
+                if (!strcmp(c->as.binary.op, via_comparisons[i]))
+                    code = i;
+            if (!code) {
+                fail(e, c->span, "A Test's if compares two values: == != < <= > >=");
+                return NULL;
+            }
+            nmf_ast_type_ref_t a = via_type(v, c->as.binary.left), b = via_type(v, c->as.binary.right);
+            if (!via_named(v, c->as.binary.left) && via_named(v, c->as.binary.right))
+                a = b;
+            else if (via_named(v, c->as.binary.left) && !via_named(v, c->as.binary.right))
+                b = a;
+            if (!via_entry(v, at, NMF_PORT_IN, false, "Test", (nmf_ast_type_ref_t){0},
+                           (nmf_ast_expr_t *)nmf_static_make_int(&e->st, code, c->span), NULL, s->span) ||
+                !via_entry(v, at, NMF_PORT_IN, false, "A", a, c->as.binary.left, NULL, s->span) ||
+                !via_entry(v, at, NMF_PORT_IN, false, "B", b, c->as.binary.right, NULL, s->span))
+                return NULL;
+        } else {
+            fail(e, via->span, "An if's via names a Binary Switch or a Test");
+            return NULL;
+        }
+        if (s->as.branch.then.count)
+            thens[count++] = via_then(e, 0, via_block(v, s->as.branch.then), s->span);
+        if (s->as.branch.has_else && s->as.branch.otherwise.count)
+            thens[count++] = via_then(e, 1, via_block(v, s->as.branch.otherwise), s->span);
+    } else {
+        if (kind != VIA_CASE) {
+            fail(e, via->span, "A case's via names a Switch On Parameter");
+            return NULL;
+        }
+        nmf_ast_expr_t *value = s->as.select.value;
+        nmf_ast_type_ref_t type = via_type(v, value);
+        if (!via_entry(v, at, NMF_PORT_IN, false, "Test", type, value, NULL, s->span))
+            return NULL;
+        for (size_t i = 0; i < s->as.select.arm_count; i++) {
+            const nmf_ast_case_arm_t *arm = s->as.select.arms + i;
+            if (arm->label_count != 1) {
+                fail(e, s->span, "A case with via has one label in each arm");
+                return NULL;
+            }
+            const char *pin = via_text(e, "Pin %lld", (int64_t)i + 1);
+            const char *out = i ? via_text(e, "Out %lld", (int64_t)i + 1) : NULL;
+            if (!pin || !via_entry(v, at, NMF_PORT_IN, false, pin, type, arm->labels[0], NULL, s->span) ||
+                (out && !via_entry(v, at, NMF_PORT_OUT, true, out, (nmf_ast_type_ref_t){0}, NULL, NULL,
+                                   s->span)))
+                return NULL;
+            if (arm->body.count)
+                thens[count++] = via_then(e, (int64_t)i + 1, via_block(v, arm->body), s->span);
+        }
+        if (s->as.select.has_default && s->as.select.fallback.count)
+            thens[count++] = via_then(e, 0, via_block(v, s->as.select.fallback), s->span);
+    }
+    return via_emit(v, s, node, 0, thens, count);
+}
+/* Whether an expression reads `name`. */
+static bool via_reads(const nmf_ast_expr_t *x, nmf_text_t name)
+{
+    if (!x)
+        return false;
+    switch (x->kind) {
+    case NMF_EXPR_PATH:
+        if (!x->as.path.base && nmf_text_equal(x->as.path.name.text, name))
+            return true;
+        if (via_reads(x->as.path.base, name))
+            return true;
+        for (size_t i = 0; i < x->as.path.count; i++) {
+            const nmf_ast_postfix_t *p = x->as.path.postfix + i;
+            if (p->kind == NMF_POSTFIX_CALL)
+                for (size_t j = 0; j < p->as.call.count; j++)
+                    if (via_reads(p->as.call.items[j].value, name))
+                        return true;
+            if (p->kind == NMF_POSTFIX_INDEX && via_reads(p->as.index, name))
+                return true;
+        }
+        return false;
+    case NMF_EXPR_UNARY:
+        return via_reads(x->as.unary.operand, name);
+    case NMF_EXPR_BINARY:
+        return via_reads(x->as.binary.left, name) || via_reads(x->as.binary.right, name);
+    default:
+        return false;
+    }
+}
+static bool via_stmt_reads(const nmf_ast_stmt_t *s, nmf_text_t name)
+{
+    switch (s->kind) {
+    case NMF_STMT_LET:
+        return via_reads(s->as.let.value, name);
+    case NMF_STMT_ASSIGN:
+        return via_reads(s->as.assign.value, name);
+    case NMF_STMT_IF:
+        return via_reads(s->as.branch.condition, name);
+    case NMF_STMT_CASE:
+        return via_reads(s->as.select.value, name);
+    case NMF_STMT_EMIT:
+        return via_reads(s->as.emit, name);
+    case NMF_STMT_CALL:
+        return via_reads(s->as.call, name);
+    default:
+        return false;
+    }
+}
+static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
+{
+    elaboration_t *e = v->e;
+    nmf_ast_stmt_t **items = b.count ? nmf_static_alloc(&e->st, b.count * sizeof(*items)) : NULL;
+    if (b.count && !items)
+        return b;
+    for (size_t i = 0; i < b.count && !e->st.failed; i++) {
+        const nmf_ast_stmt_t *s = b.items[i];
+        nmf_ast_stmt_t *x = (nmf_ast_stmt_t *)s;
+        bool decision = (s->kind == NMF_STMT_IF && s->as.branch.via) ||
+                        (s->kind == NMF_STMT_CASE && s->as.select.via);
+        if (decision && i + 1 < b.count) {
+            fail(e, b.items[i + 1]->span,
+                 "An if or case with via ends its block: its branches run when the node answers");
+            return b;
+        }
+        if (s->kind == NMF_STMT_ASSIGN && s->as.assign.via) {
+            for (size_t j = i + 1; j < b.count; j++)
+                if (via_stmt_reads(b.items[j], s->as.assign.name.text)) {
+                    fail(e, b.items[j]->span,
+                         "'%s' is written when the node of its via statement runs, after this; "
+                         "read it in a then", s->as.assign.name.text.data);
+                    return b;
+                }
+            x = via_assignment(v, s);
+        } else if (decision)
+            x = via_branch(v, s);
+        else if (s->then_count || s->kind == NMF_STMT_IF || s->kind == NMF_STMT_CASE ||
+                 s->kind == NMF_STMT_IF_LET || s->kind == NMF_STMT_FOR || s->kind == NMF_STMT_UPDATE) {
+            x = nmf_static_alloc(&e->st, sizeof(*x));
+            if (!x)
+                return b;
+            *x = *s;
+            if (s->then_count) {
+                x->thens = nmf_static_alloc(&e->st, s->then_count * sizeof(*x->thens));
+                if (!x->thens)
+                    return b;
+                for (size_t j = 0; j < s->then_count; j++) {
+                    x->thens[j] = s->thens[j];
+                    x->thens[j].body = via_block(v, s->thens[j].body);
+                }
+            }
+            switch (s->kind) {
+            case NMF_STMT_IF:
+                x->as.branch.then = via_block(v, s->as.branch.then);
+                x->as.branch.otherwise = via_block(v, s->as.branch.otherwise);
+                break;
+            case NMF_STMT_IF_LET:
+                x->as.if_let.then = via_block(v, s->as.if_let.then);
+                x->as.if_let.otherwise = via_block(v, s->as.if_let.otherwise);
+                break;
+            case NMF_STMT_FOR:
+                x->as.loop.body = via_block(v, s->as.loop.body);
+                break;
+            case NMF_STMT_UPDATE:
+                x->as.update = via_block(v, s->as.update);
+                break;
+            case NMF_STMT_CASE: {
+                nmf_ast_case_arm_t *arms = s->as.select.arm_count
+                                               ? nmf_static_alloc(&e->st, s->as.select.arm_count * sizeof(*arms))
+                                               : NULL;
+                if (s->as.select.arm_count && !arms)
+                    return b;
+                for (size_t j = 0; j < s->as.select.arm_count; j++) {
+                    arms[j] = s->as.select.arms[j];
+                    arms[j].body = via_block(v, s->as.select.arms[j].body);
+                }
+                x->as.select.arms = arms;
+                x->as.select.fallback = via_block(v, s->as.select.fallback);
+                break;
+            }
+            default:
+                break;
+            }
+        }
+        if (!x)
+            return b;
+        items[i] = x;
+    }
+    return e->st.failed ? b : (nmf_ast_block_t){items, b.count, b.unbraced};
+}
+static bool via_uses(nmf_ast_block_t b);
+static bool via_stmt_uses(const nmf_ast_stmt_t *s)
+{
+    for (size_t i = 0; i < s->then_count; i++)
+        if (via_uses(s->thens[i].body))
+            return true;
+    switch (s->kind) {
+    case NMF_STMT_ASSIGN:
+        return s->as.assign.via != NULL;
+    case NMF_STMT_IF:
+        return s->as.branch.via || via_uses(s->as.branch.then) || via_uses(s->as.branch.otherwise);
+    case NMF_STMT_IF_LET:
+        return via_uses(s->as.if_let.then) || via_uses(s->as.if_let.otherwise);
+    case NMF_STMT_FOR:
+        return via_uses(s->as.loop.body);
+    case NMF_STMT_UPDATE:
+        return via_uses(s->as.update);
+    case NMF_STMT_CASE:
+        if (s->as.select.via || via_uses(s->as.select.fallback))
+            return true;
+        for (size_t i = 0; i < s->as.select.arm_count; i++)
+            if (via_uses(s->as.select.arms[i].body))
+                return true;
+        return false;
+    default:
+        return false;
+    }
+}
+static bool via_uses(nmf_ast_block_t b)
+{
+    for (size_t i = 0; i < b.count; i++)
+        if (via_stmt_uses(b.items[i]))
+            return true;
+    return false;
+}
+/* A Parameter Selector gets a pin for every input up to the last a via
+ * statement names, in order, and the inputs after its block's own. */
+static bool via_selector_slots(vias_t *v, int at)
+{
+    elaboration_t *e = v->e;
+    item_list_t given = v->bodies[at];
+    int64_t last = -1;
+    const nmf_ast_item_t *selected = NULL;
+    for (size_t i = 0; i < given.count; i++) {
+        long long k;
+        char tail;
+        const nmf_ast_item_t *x = given.items[i];
+        if (x->as.port.lane == NMF_PORT_OUT)
+            selected = x;
+        else if (sscanf(x->as.port.name.text.data, "pIn %lld%c", &k, &tail) == 1 && k > last)
+            last = k;
+    }
+    v->bodies[at] = (item_list_t){0};
+    append(e, &v->bodies[at], selected);
+    nmf_ast_type_ref_t type = v->writes[at]->as.port.type;
+    for (int64_t k = 0; k <= last && !e->st.failed; k++) {
+        const char *pin = via_text(e, "pIn %lld", k);
+        const nmf_ast_item_t *have = NULL;
+        for (size_t i = 0; pin && i < given.count; i++)
+            if (given.items[i]->as.port.lane == NMF_PORT_IN && nmf_text_is(given.items[i]->as.port.name.text, pin))
+                have = given.items[i];
+        if (have)
+            append(e, &v->bodies[at], have);
+        else if (!pin || !via_entry(v, at, NMF_PORT_IN, false, pin, type, NULL, NULL, v->items[at]->span))
+            return false;
+    }
+    for (int64_t k = 2; k <= last && !e->st.failed; k++) {
+        const char *in = via_text(e, "In %lld", k);
+        if (!in || !via_entry(v, at, NMF_PORT_IN, true, in, (nmf_ast_type_ref_t){0}, NULL, NULL, v->items[at]->span))
+            return false;
+    }
+    return !e->st.failed;
+}
+static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, const symbols_t *outer)
+{
+    bool any = false;
+    for (size_t i = 0; i < input.count && !any; i++)
+        any = input.data[i]->kind == NMF_ITEM_HANDLER && via_uses(input.data[i]->as.handler.body);
+    if (!any)
+        return input;
+    vias_t v = {.e = e, .outer = outer, .count = input.count};
+    v.items = nmf_static_alloc(&e->st, input.count * sizeof(*v.items));
+    v.bodies = nmf_static_alloc(&e->st, input.count * sizeof(*v.bodies));
+    v.starts = nmf_static_alloc(&e->st, input.count * sizeof(*v.starts));
+    v.writes = nmf_static_alloc(&e->st, input.count * sizeof(*v.writes));
+    if (!v.items || !v.bodies || !v.starts || !v.writes)
+        return input;
+    memcpy(v.items, input.data, input.count * sizeof(*v.items));
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *h = input.data[i];
+        if (h->kind != NMF_ITEM_HANDLER || !via_uses(h->as.handler.body))
+            continue;
+        nmf_ast_item_t *copy = clone(e, h);
+        if (!copy)
+            return input;
+        copy->as.handler.body = via_block(&v, h->as.handler.body);
+        v.items[i] = copy;
+    }
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        if (!v.bodies[i].count)
+            continue;
+        if (v.writes[i] && !via_selector_slots(&v, (int)i))
+            return input;
+        nmf_ast_item_t *node = clone(e, v.items[i]);
+        if (!node)
+            return input;
+        item_list_t body = {0};
+        for (size_t j = 0; node->as.node.with_values && j < node->as.node.body.count; j++)
+            append(e, &body, node->as.node.body.data[j]);
+        if (node->as.node.exact && node->as.node.body.count) {
+            fail(e, node->span, "A node a via statement starts takes its values from with");
+            return input;
+        }
+        for (size_t j = 0; j < v.bodies[i].count; j++)
+            append(e, &body, v.bodies[i].items[j]);
+        node->as.node.body = (nmf_ast_items_t){body.items, body.count};
+        node->as.node.with_values = true;
+        node->as.node.exact = false;
+        v.items[i] = node;
+    }
+    return e->st.failed ? input : (nmf_ast_items_t){v.items, v.count};
+}
+
 /* ---- then and forwarding ------------------------------------------------ */
 
 static bool port_path(const nmf_ast_expr_t *e, const char *lane)
@@ -2995,6 +3763,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
+    input = vias_to_nodes(e, input, outer);
+    if (e->st.failed)
+        return;
     input = thens_to_handlers(e, input);
     if (e->st.failed)
         return;

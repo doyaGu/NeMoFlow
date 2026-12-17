@@ -899,7 +899,7 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
     nmf_text_t name = s->as.assign.name.text;
     if (s->as.assign.via) {
         fail(c, s->as.assign.via->span,
-             "via names the native node that makes an assignment, which only a lifted source has");
+             "via names a node of the graph the handler is in");
         return;
     }
     int reg = find_register(c, name);
@@ -1380,7 +1380,7 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
         case NMF_STMT_IF:
             if (s->as.branch.via)
                 fail(c, s->as.branch.via->span,
-                     "via names the native node that makes a decision, which only a lifted source has");
+                     "via names a node of the graph the handler is in");
             a->kind = NMF_ACTION_IF;
             a->as.branch.condition = expression_expected(c, s->as.branch.condition, 0, NMF_GUID_BOOL);
             if (a->as.branch.condition && a->as.branch.condition->type != NMF_TYPE_BOOL)
@@ -1396,7 +1396,7 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
         case NMF_STMT_CASE:
             if (s->as.select.via)
                 fail(c, s->as.select.via->span,
-                     "via names the native node that makes a decision, which only a lifted source has");
+                     "via names a node of the graph the handler is in");
             a->kind = NMF_ACTION_CASE;
             selection(c, a, s);
             break;

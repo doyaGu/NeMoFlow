@@ -171,7 +171,7 @@ reject-anchor-id-negative	open	E_FLOW_SYNTAX	not-driven	reject	An anchored scrip
 reject-anchor-id-zero	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
 reject-arrow-spaced	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '>'
 reject-assign-reserved	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '='
-reject-assign-via	open	E_FLOW_RTL	not-driven	reject	via names the native node that makes an assignment, which only a lifted source has
+reject-assign-via	open	E_FLOW_STATIC	not-driven	reject	via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter
 reject-attribute-duplicate	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate attribute 'file_id'
 reject-attribute-empty	open	E_FLOW_SYNTAX	not-driven	reject	Expected an attribute name but found ']'
 reject-attribute-extern	open	E_FLOW_SYNTAX	not-driven	reject	An extern declaration cannot have attributes
@@ -304,7 +304,7 @@ reject-hide-parameter-file-constant	open	E_FLOW_STATIC	not-driven	reject	'count'
 reject-hide-parameter-generator	open	E_FLOW_STATIC	not-driven	reject	'i' hides the compile-time value of that name declared around it
 reject-hide-parameter-parameter	open	E_FLOW_STATIC	not-driven	reject	'n' hides the compile-time value of that name declared around it
 reject-if-let-pattern	open	E_FLOW_SYNTAX	not-driven	reject	Expected Ok or Err but found 'Some'
-reject-if-via	open	E_FLOW_RTL	not-driven	reject	via names the native node that makes a decision, which only a lifted source has
+reject-if-via	open	E_FLOW_STATIC	not-driven	reject	via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter
 reject-import-alias	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' but found 'y'
 reject-import-library-alias	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Percentage' in 'Q'
 reject-import-library-block-guid	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Relay' and 'Nop' have the same guid but differ in their names
@@ -469,7 +469,7 @@ reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
 reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'on@1' is the name of an unnamed handler
 reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	An unnamed handler has no name to order
-reject-with-pulse	open	E_FLOW_SYNTAX	not-driven	reject	with overrides only data slots: pin, pout, local, setting and target
+reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	The block has a fixed number of these pulses; with adds no 'Begin'
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script
 scratch-000	run	agreed	agreed	existing	Direct behavior

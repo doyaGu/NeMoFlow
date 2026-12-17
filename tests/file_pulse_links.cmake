@@ -1882,3 +1882,112 @@ foreach(name IN ITEMS bad_unimported bad_no_function bad_literal)
     file(WRITE "${SCRATCH}/${name}.nmf" "${wire_head}${${name}}${wire_tail}")
     run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
+
+# A statement may name with via the native node that makes it: an Identity,
+# a Parameter Selector or an Op computes an assignment, a Test or a Binary
+# Switch an if, a Switch On Parameter a case. It compiles to that node, its
+# pins holding what the statement shows and the place it writes taking its
+# output, started where the statement is, its outputs running the thens and
+# branches; the same graph written with nodes and links compiles the same.
+# A with may add slots after its block's own in a lane the block lets vary.
+set(via_head [=[import operations as O;
+script S on none {
+    in Go; in Small; out Big; out One; out Two; out Other;
+    local x: int = 0; local y: int = 3; local z: int = 0; local w: int = 0;
+]=])
+set(via_statements [=[    node id: Identity; node add: Op; node sel: "Parameter Selector";
+    node t: Test; node sw: "Switch On Parameter";
+    on (Go) {
+        x = 5 via id then {
+            z = x + y via add then {
+                if z > 4 via t { emit Big; } else { w = 7 via sel.in[2]; }
+            }
+        }
+    }
+    on (Small) { w = 1 via sel.in[0]; }
+    on (sel.out[0]) {
+        case w via sw { 1: { emit One; } 2: { emit Two; } default: { emit Other; } }
+    }
+}
+]=])
+set(via_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0": int -> x; }
+    node add: Op<Addition> with { pin p1: int = x; pin p2: int = y; pout res: int -> z; }
+    node sel: "Parameter Selector" with {
+        in "In 2";
+        pin "pIn 0": int = 1; pin "pIn 1": int = 0; pin "pIn 2": int = 7;
+        pout Selected: int -> w;
+    }
+    node t: Test with { pin Test = 5; pin A: int = z; pin B: int = 4; }
+    node sw: "Switch On Parameter" with {
+        out "Out 2";
+        pin Test: int = w; pin "Pin 1": int = 1; pin "Pin 2": int = 2;
+    }
+    link Go -> id.in[0]; link Small -> sel.in[0]; link sel.out[0] -> sw.in[0];
+    link id.out[0] -> add.in[0]; link add.out[0] -> t.in[0];
+    link t.out[0] -> Big; link t.out[1] -> sel.in[2];
+    link sw.out[1] -> One; link sw.out[2] -> Two; link sw.out[0] -> Other;
+}
+]=])
+foreach(name IN ITEMS via_statements via_nodes)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${via_head}${${name}}")
+    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${SCRATCH}/via_statements.nms" "${SCRATCH}/via_nodes.nms" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "Statements with via do not compile to the nodes they name")
+endif()
+set(via_bad_head [=[script S on none {
+    in Go; out A; out B; local x: int = 0; local y: int = 0;
+    node id: Identity; node id2: Identity; node t: Test; node sel: "Parameter Selector";
+]=])
+set(via_not_last [=[    on (Go) { if x > 1 via t { emit A; } emit B; }]=])
+set(via_read_after [=[    on (Go) { x = 1 via id; y = x via id2; }]=])
+set(via_twice [=[    on (Go) { x = 1 via id; } on (A) { x = 2 via id; }]=])
+set(via_two_places [=[    on (Go) { x = 1 via sel.in[0]; } on (A) { y = 2 via sel.in[1]; }]=])
+set(via_register [=[    reg r: int = 0; on (Go) { r = 1 via id; }]=])
+set(via_wrong_node [=[    on (Go) { if x > 1 via id { emit A; } }]=])
+set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } on (Go) { x = 1 via own; }]=])
+set(with_fixed [=[    node n: Timer with { out Later; } link Go -> n.in[0];]=])
+set(with_untyped [=[    node sw: "Switch On Parameter" with { pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
+set(via_not_last_says "An if or case with via ends its block")
+set(via_read_after_says "'x' is written when the node of its via statement runs, after this")
+set(via_twice_says "'id' is started by another via statement")
+set(via_two_places_says "A Parameter Selector's statements write one place")
+set(via_register_says "A via assignment writes a Local or an output of the graph")
+set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
+set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
+set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
+set(with_untyped_says "A slot with adds names its type")
+foreach(name IN ITEMS via_not_last via_read_after via_twice via_two_places via_register
+                      via_wrong_node via_given with_fixed with_untyped)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
+    run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+# An Op's statement may call the operation it runs, through an import of
+# operations; it compiles to Op<Name> with the operands in its pins.
+set(via_call [=[import operations as O;
+script S on none {
+    in Go; out Done;
+    local a: int = 7; local b: int = 3; local rest: int = 0;
+    node mod: Op;
+    on (Go) { rest = O.Modulo(a, b) via mod then Done; }
+}
+]=])
+set(via_unimported [=[script S on none {
+    in Go; out Done;
+    local a: int = 7; local b: int = 3; local rest: int = 0;
+    node mod: Op;
+    on (Go) { rest = O.Modulo(a, b) via mod then Done; }
+}
+]=])
+file(WRITE "${SCRATCH}/via_call.nmf" "${via_call}")
+run_cli(0 "" compile --new "${SCRATCH}/via_call.nmf" -o "${SCRATCH}/via_call.nms")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+                        "${SCRATCH}/via_call.nms" "${SCRATCH}/op_named.nms" RESULT_VARIABLE same)
+if(NOT same EQUAL 0)
+    message(FATAL_ERROR "An Op's statement calling Modulo does not compile to Op<Modulo>")
+endif()
+file(WRITE "${SCRATCH}/via_unimported.nmf" "${via_unimported}")
+run_cli(2 "'Modulo' is not an operation of an import" compile --new "${SCRATCH}/via_unimported.nmf"
+        -o "${SCRATCH}/via_unimported.nms")

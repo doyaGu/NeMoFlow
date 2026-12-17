@@ -1,5 +1,5 @@
-// `x = VALUE via node;` names the native node that copies a lifted value.
-// An authored assignment is the behavior's own, so it names no node.
+// `x = VALUE via node;` names the native node that computes the value: an
+// Identity, a Parameter Selector or an Op. A Nop computes nothing.
 script S on none {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);

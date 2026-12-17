@@ -1,8 +1,12 @@
 [parse]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
+status=0
+tree sha256=a2ee6eab8f100b9d96acdc4e1b773a6f5f97f916991eea957423840cc09a07c7 size=396
 [format]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
+status=0
+text sha256=f3ec22404557120fe9e7b6c1af2c721a910d6d0bdea5836fa30abf6666f3655d size=341
+stable=1
+faithful=1
 [analyze]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: with overrides only data slots: pin, pout, local, setting and target
+status=3 line=7 column=26 detail=E_FLOW_STATIC 7:26: The block has a fixed number of these pulses; with adds no 'Begin'
 [damage]
-cases=326 diagnostics sha256=3692618f3487a291a8f9626dde65719f5b4f2a40bb1f15e9080af491aba61f20 size=34581
+cases=322 diagnostics sha256=6777acca08669cfd5d5f546aa3a4026cd4c62f5c8d89463798be151031de5992 size=28050

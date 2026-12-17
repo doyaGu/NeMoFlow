@@ -3,10 +3,10 @@ status=0
 tree sha256=1a74bb33d3be52a721af6c3d797b7460b061fc597b5b431b6849ba91dff9cecc size=464
 [format]
 status=0
-text sha256=5c18ce30b755babac1ce0c79a7ba4b25af22cd755dbb9f9d573f786316232162 size=376
+text sha256=c574896e4370f65ef570b90941b0b5fcf078630b046c47d0884b8c93cddd3e3d size=374
 stable=1
 faithful=1
 [analyze]
-status=3 line=8 column=30 detail=E_FLOW_RTL 8:30: via names the native node that makes an assignment, which only a lifted source has
+status=3 line=8 column=30 detail=E_FLOW_STATIC 8:30: via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter
 [damage]
-cases=344 diagnostics sha256=4c45a46b61f01d559504454c75a246a13011b431e0b383fc2c177d99971e2383 size=29778
+cases=342 diagnostics sha256=9d8523728c3313b0c804f320860252ccaef0e15dce4261613e487e170c72f840 size=29628
