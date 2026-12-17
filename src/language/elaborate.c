@@ -1567,6 +1567,10 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         return;
     for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
         const nmf_ast_item_t *want = overrides.data[i];
+        if (want->as.port.pulse) {
+            fail(e, want->span, "with overrides only data slots: pin, pout, local, setting and target");
+            return;
+        }
         size_t at = override_slot(e, env, items, want, target_name);
         if (at == items.count)
             return;
@@ -2108,6 +2112,125 @@ static void append_behavior_item(elaboration_t *e, nmf_static_scope_t *env, symb
 /* `env` is the items' own scope of compile-time values, empty so far. A
  * behavior's graph that holds structure beside the behavior is expanded
  * like any graph, with what belongs to the behavior kept as written. */
+/* ---- A slot that names a parameter reads or writes it ------------------ */
+
+/* The data slot a bare name in a value names, seen from `scope`: not a
+ * constant, but a pin, output, Local or setting declared there. */
+static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t *scope,
+                                        const nmf_ast_expr_t *v)
+{
+    if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || v->as.path.count ||
+        nmf_static_find(env, v->as.path.name.text))
+        return NULL;
+    bool outside = false;
+    for (const symbols_t *s = scope; s;) {
+        const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
+        if (item) {
+            bool data = item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
+                        item->as.port.lane != NMF_PORT_TARGET;
+            bool seen = !outside || item->as.port.lane == NMF_PORT_LOCAL ||
+                        item->as.port.lane == NMF_PORT_SETTING;
+            return data && seen ? item : NULL;
+        }
+        if (s->parent)
+            s = s->parent;
+        else {
+            outside = true;
+            s = s->around;
+        }
+    }
+    return NULL;
+}
+/* `owner.pin["name"]` or `owner.pout["name"]`. */
+static nmf_ast_expr_t *slot_path(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port)
+{
+    nmf_ast_expr_t *path = new_path(e, owner, port->span), *index = nmf_static_alloc(&e->st, sizeof(*index));
+    nmf_ast_value_t *text = nmf_static_alloc(&e->st, sizeof(*text));
+    nmf_ast_postfix_t *step = nmf_static_alloc(&e->st, sizeof(*step));
+    if (!path || !index || !text || !step)
+        return NULL;
+    *text = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .span = port->span, .as.text = port->as.port.name.text};
+    *index = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = port->span, .as.value = text};
+    step->kind = NMF_POSTFIX_PORT;
+    step->as.port.lane = (nmf_ast_name_t){.text = literal(port->as.port.lane == NMF_PORT_IN ? "pin" : "pout"),
+                                          .span = port->span};
+    step->as.port.index = index;
+    path->as.path.postfix = step;
+    path->as.path.count = 1;
+    return path;
+}
+/* A link for a slot whose value names a parameter: a pin reads it, an
+ * output writes it. */
+static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port)
+{
+    nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, port->span);
+    nmf_ast_expr_t *slot = slot_path(e, owner, port);
+    if (!link || !slot)
+        return NULL;
+    bool pin = port->as.port.lane == NMF_PORT_IN;
+    link->as.connect.from = pin ? port->as.port.value : slot;
+    link->as.connect.to = pin ? slot : port->as.port.value;
+    return link;
+}
+static bool connectable(const nmf_ast_item_t *port)
+{
+    return port->kind == NMF_ITEM_PORT && !port->as.port.pulse && !port->as.port.override_index &&
+           (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT);
+}
+/* `pin x: T = e` says where x's value comes from, everywhere: a constant
+ * is its value, the name of a parameter is its source. In a node's body,
+ * and in a graph's declaration of its own pins and outputs, a value that
+ * names a parameter of the graph around becomes a link. */
+static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
+                                       nmf_ast_items_t input)
+{
+    item_list_t out = {0}, links = {0};
+    bool changed = false;
+    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *v = input.data[i];
+        bool node = v->kind == NMF_ITEM_NODE;
+        nmf_ast_items_t slots = node ? v->as.node.body : v->kind == NMF_ITEM_GRAPH ? v->as.graph.items : (nmf_ast_items_t){0};
+        nmf_ast_name_t owner = node ? v->as.node.name : v->kind == NMF_ITEM_GRAPH ? v->as.graph.name : (nmf_ast_name_t){0};
+        item_list_t kept = {0};
+        bool edited = false;
+        for (size_t j = 0; j < slots.count && !e->st.failed; j++) {
+            const nmf_ast_item_t *port = slots.data[j];
+            if (!connectable(port) || !named_slot(env, syms, port->as.port.value)) {
+                append(e, &kept, port);
+                continue;
+            }
+            append(e, &links, slot_link(e, owner, port));
+            edited = true;
+            if (node && v->as.node.with_values)
+                continue; /* A with body lists only what it changes. */
+            nmf_ast_item_t *bare = clone(e, port);
+            if (bare) {
+                bare->as.port.value = NULL;
+                bare->as.port.given = false;
+            }
+            append(e, &kept, bare);
+        }
+        if (edited) {
+            nmf_ast_item_t *copy = clone(e, v);
+            if (copy) {
+                nmf_ast_items_t items = {kept.items, kept.count};
+                if (node)
+                    copy->as.node.body = items;
+                else
+                    copy->as.graph.items = items;
+            }
+            append(e, &out, copy);
+            changed = true;
+        } else
+            append(e, &out, v);
+    }
+    if (!changed || e->st.failed)
+        return input;
+    for (size_t i = 0; i < links.count; i++)
+        append(e, &out, links.items[i]);
+    return (nmf_ast_items_t){out.items, out.count};
+}
+
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
                          unsigned depth, bool overlay)
@@ -2172,6 +2295,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         if (saved_ref(v))
             bind_saved_ref(e, env, v);
     }
+    input = connect_by_name(e, env, &syms, input);
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
         if (!nmf_static_charge(&e->st, v->span))

@@ -1,0 +1,16 @@
+// A slot's value says where its value comes from: a constant is the value,
+// the name of a parameter is its source. In a node's body and in a graph's
+// own pins and outputs, a name becomes a link.
+script S on none {
+    in Start; out Done;
+    local flag: bool = true;
+    local seen: bool = false;
+    graph inner {
+        in Go; out Finished;
+        pin Open: bool = flag;
+        pout Result: bool = seen;
+        link Go -> Finished;
+    }
+    link Start -> inner.in[0];
+    link inner.out[0] -> Done;
+}

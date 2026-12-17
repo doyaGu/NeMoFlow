@@ -1773,7 +1773,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             nmf_literal_write_string(p->out, word(s->op_name));
             nmf_printf(p->out, ")");
         }
-        nmf_printf(p->out, " {\n");
+        /* A readable node lists only what it changes from its binding. */
+        nmf_printf(p->out, p->readable ? " with {\n" : " {\n");
     } else
         nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
     push(p->bindings, binding);
@@ -1858,10 +1859,10 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         return false;
     nmf_printf(p->out, "%*s}\n", depth, "");
     if (p->readable && proto && !owner && !length(nodes) && !length(get(b, "operations")) &&
-        !length(get(b, "links")) && single_line(p->out, start, false) && p->out->size >= 5 &&
-        !memcmp(p->out->data + p->out->size - 5, " { }\n", 5)) {
+        !length(get(b, "links")) && single_line(p->out, start, false) && p->out->size >= 10 &&
+        !memcmp(p->out->data + p->out->size - 10, " with { }\n", 10)) {
         /* A node with nothing to show reads as `node NAME: TYPE;`. */
-        p->out->size -= 5;
+        p->out->size -= 10;
         nmf_printf(p->out, ";\n");
     }
     return !p->arena->failed && !p->out->failed;
@@ -3593,7 +3594,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         case NMF_ITEM_NODE: {
             bool node = x->kind == NMF_ITEM_NODE;
             const val *selector = node ? node_prototype(l, x) : NULL;
-            if (node && (!selector || x->as.node.with_values ||
+            if (node && (!selector ||
                          (x->as.node.has_arguments && !named_operation(l, x, NULL)) ||
                          x->as.node.priority.present))
                 goto unsupported;

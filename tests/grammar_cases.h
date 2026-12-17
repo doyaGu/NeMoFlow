@@ -174,7 +174,6 @@ static int grammar_cases(const char *suite)
         {EDIT "link \v\"bad\\u0000name\".out[0]->g.in[0];}", "NUL"},
         {"script S on none = \v\"\";", "empty"},
         {EDIT "ref r:node<\v\"\">=path(\"r\");}", "empty"},
-        {EDIT "graph G {node n:P with {\vin X;}}}", "data slots"},
         {EDIT "graph G {on go(\vn.in[0]){}}}", "input pulse"},
         {BODY "on run(frame) {emit \vn.out[0];}}", "pulse output"},
         {BODY "on run(any(A /* end */\v,)) {}}", "trailing comma"},

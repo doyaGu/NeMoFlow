@@ -622,8 +622,8 @@ require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOut
 # A packed node's pulses save no file ID; --names-from keeps their names
 # by the node's, their lane and their place.
 file(READ "${v8}.packed.readable.nmf" renamed)
-string(REPLACE "node notify: virtools.\"Bezier Progression\" {\n            pin Duration"
-       "node notify: virtools.\"Bezier Progression\" {\n            in go;\n            pin Duration" renamed "${renamed}")
+string(REPLACE "node notify: virtools.\"Bezier Progression\" with {\n            pin Duration"
+       "node notify: virtools.\"Bezier Progression\" with {\n            in go;\n            pin Duration" renamed "${renamed}")
 file(WRITE "${v8}.renamed.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.renamed.nmf" -o "${v8}.renamed.nmo")
 same("${v8}.packed.nmo" "${v8}.renamed.nmo")
@@ -1741,7 +1741,7 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "tint: [0.125, 0.25, 0.75, 1.0];")
     require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
     # A pin fed by another parameter names it in the node.
-    require_text("${file}.detached.nmf" "node copy: virtools.Identity { pin Value: int = sumOutput; }")
+    require_text("${file}.detached.nmf" "node copy: virtools.Identity with { pin Value: int = sumOutput; }")
     require_text("${file}.detached.nmf" [=[copy.pin["Value"]]=])
     file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update on object(\"HUD\") {
         set tint[1] = 0.375;
@@ -1870,7 +1870,7 @@ require_text("${v8}.visibility.readable.nmf" "on afterGetSkyLayer(getSkyLayer.ou
 require_text("${v8}.visibility.src.nmf" "node Hide_13:")
 # An Op names its operation; the two locals keeping its guid leave their
 # values out, and compiling finds the guid by that name.
-require_text("${v8}.visibility.readable.nmf" "virtools.Op(operation: \"Get Object By Name\") {")
+require_text("${v8}.visibility.readable.nmf" "virtools.Op(operation: \"Get Object By Name\") with {")
 file(READ "${v8}.visibility.readable.nmf" op_text)
 if(op_text MATCHES "value: (1502741494|598761622)")
     message(FATAL_ERROR "An Op naming its operation should leave its guid out:\n${op_text}")
@@ -1948,8 +1948,8 @@ string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "node copy: virtools.Identity { pin Value: int = sumOutput; }")
-require_text("${view}" "node add: virtools.Op(operation: \"Addition\") {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
+require_text("${view}" "node copy: virtools.Identity with { pin Value: int = sumOutput; }")
+require_text("${view}" "node add: virtools.Op(operation: \"Addition\") with {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on afterAdd(add.out[output]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
@@ -1978,7 +1978,7 @@ require_text("${v8}.nested.readable.nmf" "emit notify.in[trigger];")
 file(READ "${v8}.nested.readable.nmf" nested)
 # A native node leaves out its pulses; declaring them lets a source rename one.
 string(REPLACE "trigger" "receive" renamed "${nested}")
-string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" { in receive; }]=] renamed "${renamed}")
+string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" with { in receive; }]=] renamed "${renamed}")
 file(WRITE "${v8}.port.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.port.nmf" -o "${v8}.port.nmo")
 same("${v8}.nested.nmo" "${v8}.port.nmo")
@@ -1999,7 +1999,7 @@ endfunction()
 string(REPLACE "notify.in[trigger]" [=["notify".in["trigger"]]=] quoted "${nested}")
 build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
-string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" { in "start now"; }]=] spaced "${nested}")
+string(REPLACE [=[node notify: virtools."Bezier Progression";]=] [=[node notify: virtools."Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
 string(REPLACE "notify.in[trigger]" [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
 string(REPLACE "enter_" [=["in"]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")

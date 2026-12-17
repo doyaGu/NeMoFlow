@@ -48,6 +48,7 @@ accept-pin-link-library-default	open	no-model	not-driven	structure	Linked false 
 accept-script-identity-gate	run	agreed	agreed	existing	Direct behavior
 accept-script-identity-root	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
 accept-script-word	open	no-model	not-driven	passive	Empty program or script
+accept-slot-source-by-name	open	no-model	not-driven	structure	Graph pin and output connected by naming parameters
 accept-statements	open	E_FLOW_STATIC	not-driven	reject	'n' is not declared in this graph
 accept-type-components	open	no-model	not-driven	structure	Drive the structural script and observe its output
 accept-type-declarations	open	E_FLOW_STATIC	not-driven	reject	Types 'time' and 'Delay' have the same guid but differ in their names
@@ -452,6 +453,7 @@ reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geo
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
+reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	with overrides only data slots: pin, pout, local, setting and target
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script
 scratch-000	run	agreed	agreed	existing	Direct behavior
