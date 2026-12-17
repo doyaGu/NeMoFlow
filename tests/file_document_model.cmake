@@ -497,7 +497,7 @@ run(0 "" compile --new "${v8}.shadow.nmf" -o "${v8}.shadow.nmo")
 readable("${v8}.shadow.nmo" "${v8}.shadow.readable" --lift)
 require_text("${v8}.shadow.readable.nmf" "in start2;")
 require_text("${v8}.shadow.readable.nmf" "graph start {")
-require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[enter_]")
+require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[Enter]")
 
 # Children are named within their graph, so two graphs alike read alike:
 # each graph's Notify node reads as notify. Bindings name them by path.
@@ -649,7 +649,7 @@ require_text("${v8}.repacked.nmf" "with {\n            in go;\n            pin D
 
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.
-require_text("${v8}.speeds.readable.nmf" "    graph inner {\n        in enter_;\n\n        local speed: int = 1;\n")
+require_text("${v8}.speeds.readable.nmf" "    graph inner {\n        in Enter;\n\n        local speed: int = 1;\n")
 require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal { id: 37; name: \"Speed\"; }")
 
 # Decompiling again with --names-from keeps the names a source gave, by
@@ -660,9 +660,9 @@ string(REPLACE "notify.in[" "alert.in[" named "${named}")
 string(REPLACE ".notify\"" ".alert\"" named "${named}")
 string(REGEX REPLACE "([ .\"])speed([;:\"])" "\\1velocity\\2" named "${named}")
 string(REPLACE "graph twin" "graph copy" named "${named}")
-string(REPLACE "graph inner {\n        in enter_;" "graph inner {\n        in begin;" named "${named}")
-string(REPLACE "inner.in[enter_]" "inner.in[begin]" named "${named}")
-string(REPLACE "whenEnter(enter_)" "whenEnter(begin)" named "${named}")
+string(REPLACE "graph inner {\n        in Enter;" "graph inner {\n        in begin;" named "${named}")
+string(REPLACE "inner.in[Enter]" "inner.in[begin]" named "${named}")
+string(REPLACE "whenEnter(Enter)" "whenEnter(begin)" named "${named}")
 string(REPLACE "\"pass.twin" "\"pass.copy" named "${named}")
 file(WRITE "${v8}.named.nmf" "${named}")
 run(0 "" compile --new "${v8}.named.nmf" -o "${v8}.named.nmo")
@@ -681,7 +681,7 @@ require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
 require_text("${v8}.kept.nmf" "emit alert.in[trigger];")
 require_text("${v8}.kept.nmf" "in begin;")
 require_text("${v8}.kept.nmf" "-> inner.in[begin]")
-require_text("${v8}.kept.nmf" "in enter_;")
+require_text("${v8}.kept.nmf" "in Enter;")
 
 # The lifted document lists its objects in saved order, so a source may
 # declare them in any order and still build the same file.
@@ -1833,8 +1833,8 @@ object fourth: Entity3D { name: "item_1 &item_2"; parent: &third; }
 ]=])
 run(0 "" compile --new "${SCRATCH}/spelling.nmf" -o "${SCRATCH}/spelling.cmo")
 readable("${SCRATCH}/spelling.cmo" "${SCRATCH}/spelling.readable")
-foreach(fragment IN ITEMS "object case_: Entity3D" "object case_2: Entity3D"
-        "parent: &case_2" "object _09Item1: Entity3D" "name: \"item_1 &item_2\"")
+foreach(fragment IN ITEMS "object Case: Entity3D" "object Case2: Entity3D"
+        "parent: &Case2" "object _09Item1: Entity3D" "name: \"item_1 &item_2\"")
     require_text("${SCRATCH}/spelling.readable.nmf" "${fragment}")
 endforeach()
 
@@ -1945,13 +1945,13 @@ native_tree(exposed_target)
 require_text("${v8}.exposed_target.readable.nmf" "node showTrafoRing: Show")
 # The script declares its own pin with its source; a source it cannot name,
 # or a type the catalog does not know, is refused.
-require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = target_;\n")
+require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = Target;\n")
 file(READ "${v8}.exposed_target.readable.nmf" declared)
 foreach(case IN ITEMS "pin's source" "unknown type")
     if(case STREQUAL "pin's source")
-        string(REPLACE "CKBeObject = target_;" "CKBeObject = 5;" bad "${declared}")
+        string(REPLACE "CKBeObject = Target;" "CKBeObject = 5;" bad "${declared}")
     else()
-        string(REPLACE "CKBeObject = target_;" "NoSuchType = target_;" bad "${declared}")
+        string(REPLACE "CKBeObject = Target;" "NoSuchType = Target;" bad "${declared}")
     endif()
     file(WRITE "${v8}.declared.bad.nmf" "${bad}")
     run(2 "${case}" compile --new "${v8}.declared.bad.nmf" -o "${v8}.declared.bad.nmo")
@@ -2018,7 +2018,7 @@ build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
 string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
 string(REPLACE "notify.in[trigger]" [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
-string(REPLACE "enter_" [=["in"]=] spaced "${spaced}")
+string(REGEX REPLACE "([[ (])Enter([];)])" [=[\1"in"\2]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")
 string(REPLACE "start ->" [=["begin now" ->]=] spaced "${spaced}")
 build_pulse_variant(spaced "${spaced}")
@@ -2037,7 +2037,7 @@ foreach(selector IN ITEMS "0" "unknown")
 endforeach()
 string(REPLACE "notify.in[trigger]" [=["notify.in[trigger]"]=] invalid "${nested}")
 reject("${invalid}" "invalid action destination")
-string(REPLACE "inner.in[enter_]" [=[inner.in["missing"]]=] invalid "${nested}")
+string(REPLACE "inner.in[Enter]" [=[inner.in["missing"]]=] invalid "${nested}")
 reject("${invalid}" "unknown pulse")
 
 file(READ "${v8}.flow.readable.nmf" flow)

@@ -73,8 +73,10 @@ nmf_text_t nmf_readable_name(nmf_set_t *names, nmf_text_t display, const char *p
         memcpy(base, "item", 4);
         n = 4;
     }
+    /* Words are lower case; a reserved one reads capitalized, as its saved
+     * name usually is: `True`, `On`, `Exit`. */
     if (nmf_reserved_word(base, n))
-        base[n++] = '_';
+        base[0] -= 'a' - 'A';
     base[n] = 0;
     nmf_text_t key = {base, n};
     const spelling *used = nmf_set_find(names, nmf_hash_text(key), &key);
