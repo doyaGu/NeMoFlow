@@ -323,6 +323,26 @@ static bool name_behavior(projection *p, symbol *s, nmf_text_t display, const ch
     s->label = nmf_readable_name(&p->names, display, prefix, "");
     return s->want.data && s->label.data;
 }
+/* A name an earlier source kept for a behavior, unless it is only the name
+ * the file gives it with a number after it, which the lift made rather
+ * than an author: then the lift names it again. */
+static nmf_text_t kept_behavior(projection *p, const root *r)
+{
+    nmf_text_t kept = nmf_readable_kept(p->kept, get(r->as.object.fields, "id"));
+    const val *name = get(r->as.object.fields, "name");
+    if (!kept.size || !is(name, STRING))
+        return kept;
+    nmf_set_t fresh = {.arena = p->arena, .same = nmf_set_same_text};
+    nmf_text_t made = nmf_readable_name(&fresh, name->as.text.size ? name->as.text : word("native"), "", "");
+    size_t n = made.size;
+    if (kept.size < n || memcmp(kept.data, made.data, n))
+        return kept;
+    if (n < kept.size && kept.data[n] == '_')
+        n++;
+    while (n < kept.size && kept.data[n] >= '0' && kept.data[n] <= '9')
+        n++;
+    return n == kept.size ? (nmf_text_t){0} : kept;
+}
 static val *identity(projection *p, symbol *s, const char *cls)
 {
     if (!s || s->used || !type(s->object, cls))
@@ -2452,9 +2472,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
      * Reserve them before any is generated, so none is taken. A graph's
      * children are named again within it, where kept names also go first. */
     for (size_t i = 0; readable && kept && i < ast->root_count; i++) {
-        nmf_text_t name = type(ast->roots[i], "Behavior")
-                              ? nmf_readable_kept(kept, get(ast->roots[i]->as.object.fields, "id"))
-                              : (nmf_text_t){0};
+        nmf_text_t name = type(ast->roots[i], "Behavior") ? kept_behavior(&p, ast->roots[i]) : (nmf_text_t){0};
         if (name.size && !nmf_readable_reserve(&p.names, name))
             return false;
     }
@@ -2471,7 +2489,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
         s->object = r;
         if (type(r, "Behavior"))
         {
-            nmf_text_t name = readable ? nmf_readable_kept(kept, get(r->as.object.fields, "id")) : (nmf_text_t){0};
+            nmf_text_t name = readable ? kept_behavior(&p, r) : (nmf_text_t){0};
             if (name.size) {
                 s->kept = true;
                 s->want = s->label = name;
