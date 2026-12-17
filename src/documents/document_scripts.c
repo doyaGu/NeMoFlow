@@ -368,6 +368,29 @@ static const char *port(bool output)
 {
     return output ? "Out" : "In";
 }
+/* A pulse the original calls only by its direction, maybe with a number:
+ * "In", "Out 1" or no name. A native node's such pulse reads by its place. */
+static bool generic_pulse(const symbol *io, bool output)
+{
+    const val *name = get(io->object->as.object.fields, "name");
+    if (io->kept || !is(name, STRING))
+        return false;
+    nmf_text_t text = name->as.text;
+    const char *word = output ? "Out" : "In";
+    size_t n = strlen(word);
+    if (!text.size)
+        return true;
+    if (text.size < n || memcmp(text.data, word, n))
+        return false;
+    if (text.size == n)
+        return true;
+    if (text.data[n] != ' ' || text.size == n + 1)
+        return false;
+    for (size_t i = n + 1; i < text.size; i++)
+        if (text.data[i] < '0' || text.data[i] > '9')
+            return false;
+    return true;
+}
 static bool pulse_endpoint(projection *p, const val *b, const val *target, bool dest, nmf_text_t *action)
 {
     if (!is(target, REF))
@@ -400,7 +423,9 @@ static bool pulse_endpoint(projection *p, const val *b, const val *target, bool 
                     bool generic = nmf_text_is(io->label, dest ? "input" : "output");
                     *action = nmf_readable_name(&p->names, child->label, dest ? "delay" : "after",
                                                 generic ? "" : io->label.data);
-                } else
+                } else if (get(behavior(child), "prototype") && generic_pulse(io, !dest))
+                    nmf_printf(p->out, "%s.%s[%zu]", child->label.data, dest ? "in" : "out", j);
+                else
                     nmf_printf(p->out, "%s.%s[%s]", child->label.data, dest ? "in" : "out", io->label.data);
             } else
                 nmf_printf(p->out, "%s.%s[%zu]", child->label.data, dest ? "in" : "out", j);
