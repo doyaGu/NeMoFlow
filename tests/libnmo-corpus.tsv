@@ -408,6 +408,7 @@ reject-stray-byte	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration bu
 reject-string-bad-escape	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated string
+reject-then	open	E_FLOW_RTL	not-driven	reject	then follows an output of the native node a statement starts, which only a lifted source has
 reject-time-dot	open	E_FLOW_STATIC	not-driven	reject	A constant has no members and cannot be called
 reject-time-overflow	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds
 reject-time-tiny	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds

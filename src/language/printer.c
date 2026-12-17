@@ -443,6 +443,37 @@ static bool group_head(out_t *b, const nmf_ast_expr_t *e, const char *keyword)
            (!b->call_name || !b->call_name(b->user, e)) && bare_path_head(e);
 }
 
+static void block(out_t *b, nmf_ast_block_t body, unsigned depth);
+/* A statement's `then` clauses and the end of the statement. */
+static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
+{
+    for (size_t i = 0; i < s->then_count; i++) {
+        const nmf_ast_then_t *t = s->thens + i;
+        text(b, " then ");
+        if (t->chained) {
+            const nmf_ast_stmt_t *inner = t->body.items[0];
+            if (inner->kind == NMF_STMT_ASSIGN) {
+                name(b, inner->as.assign.name);
+                text(b, " = ");
+                expression(b, inner->as.assign.value);
+                if (inner->as.assign.via) {
+                    text(b, " via ");
+                    expression(b, inner->as.assign.via);
+                }
+            } else
+                expression(b, inner->as.emit);
+            thens(b, inner, depth);
+            return;
+        }
+        if (t->port) {
+            text(b, "out[");
+            expression(b, t->port);
+            text(b, "]");
+        }
+        block(b, t->body, depth + 1);
+    }
+    text(b, s->then_count ? "\n" : ";\n");
+}
 /* " {" through the closing brace, without a final newline. */
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 {
@@ -541,7 +572,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         case NMF_STMT_EMIT:
             text(b, "emit ");
             expression(b, s->as.emit);
-            break;
+            thens(b, s, depth);
+            continue;
         case NMF_STMT_CALL:
             text(b, "call ");
             expression(b, s->as.call);
@@ -567,7 +599,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                 text(b, " via ");
                 expression(b, s->as.assign.via);
             }
-            break;
+            thens(b, s, depth);
+            continue;
         }
         text(b, ";\n");
     }

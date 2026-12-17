@@ -2019,9 +2019,9 @@ set(view "${v8}.reordered.readable.nmf")
 require_text("${view}" "node copy: Identity;")
 require_text("${view}" "saved = sumOutput via copy;")
 require_text("${view}" "node add: Op(operation: \"Addition\");")
-require_text("${view}" "computedOutput = left + right via add;")
+# The only handler of the Op's output follows the statement that starts it.
+require_text("${view}" "computedOutput = left + right via add then yes;")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
-require_text("${view}" "on (add.out[0]) { emit yes; }")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
 # The binding leaves out the name the Op prototype gives, and its flags.
@@ -2030,9 +2030,9 @@ if(shown MATCHES "name: \"Op\"" OR NOT shown MATCHES "instance: &\"[a-z]+\\.add\
 endif()
 string(FIND "${shown}" "on (any(go, alt)) {" entry)
 string(FIND "${shown}" "on (copy.out[" branch)
-string(FIND "${shown}" "on (add.out[" done)
+string(FIND "${shown}" "via add then yes;" done)
 if(entry LESS 0 OR NOT entry LESS branch OR NOT branch LESS done)
-    message(FATAL_ERROR "Expected entry, copy and add handlers in pulse order")
+    message(FATAL_ERROR "Expected entry and copy handlers, then the add, in pulse order")
 endif()
 # Aliases come from later declarations. Account for their final width when
 # wrapping wire expressions, and keep the original parameter names on disk.
@@ -2043,8 +2043,9 @@ require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        currentPl
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
 require_text("${v8}.flow.readable.nmf" "on (start) {\n        emit other;\n        emit finish;")
 require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = lInput + rInput;")
-# A native node's pulse the original calls only "In" or "Out" reads by its place.
-require_text("${v8}.logic.readable.nmf" "on (copy.out[0])")
+# What the only handler of a node's output runs follows, as `then`, the one
+# statement that starts the node.
+require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
 require_text("${v8}.nested.readable.nmf" "emit notify.in[trigger];")
 file(READ "${v8}.nested.readable.nmf" nested)
 # A native node leaves out its pulses; declaring them lets a source rename one.
@@ -2106,7 +2107,7 @@ reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
 foreach(expr IN ITEMS "node copy: Identity;" "saved = sumOutput via copy;" "if true via check {"
-        "case -1 via pick {" "computedOutput = left + right via add;")
+        "case -1 via pick {" "computedOutput = left + right via add then yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
 # A statement shows the values its node's pins hold, `x = VALUE via node;`;
@@ -2116,9 +2117,22 @@ string(REPLACE "if true via check" "if false via check" via_edit "${via_edit}")
 string(REPLACE "left + right via add" "right + left via add" via_edit "${via_edit}")
 build_pulse_variant(via_edit "${via_edit}")
 readable("${v8}.via_edit.nmo" "${v8}.via_edit.readable" --lift)
-foreach(expr IN ITEMS "saved = right via copy;" "if false via check {" "computedOutput = right + left via add;")
+foreach(expr IN ITEMS "saved = right via copy;" "if false via check {"
+        "computedOutput = right + left via add then yes;")
     require_text("${v8}.via_edit.readable.nmf" "${expr}")
 endforeach()
+# A `then` may also be a block, or name the output by its place; each
+# builds the same file. It must name an output the node has.
+foreach(form IN ITEMS "then { emit yes; }" "then out[0] { emit yes; }")
+    string(MAKE_C_IDENTIFIER "${form}" then_name)
+    string(REPLACE "via add then yes;" "via add ${form}" then_form "${pulse_tree}")
+    build_pulse_variant(${then_name} "${then_form}")
+    same("${v8}.tree.nmo" "${v8}.${then_name}.nmo")
+endforeach()
+string(REPLACE "via add then yes;" "via add then out[3] { emit yes; }" invalid "${pulse_tree}")
+reject("${invalid}" "then names no output of the node its statement starts")
+string(REPLACE "emit no;\n        }\n    }" "emit no then yes;\n        }\n    }" invalid "${pulse_tree}")
+reject("${invalid}" "then follows no child node")
 # A statement may show one pin's value and read another, whose line stays.
 string(REPLACE "left + right via add" "add.pin[0] + right via add" invalid "${pulse_tree}")
 string(REPLACE [=[node add: Op(operation: "Addition");]=]

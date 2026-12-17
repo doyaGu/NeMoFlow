@@ -338,6 +338,9 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
         case NMF_STMT_RETURN:
             break;
         }
+        for (size_t j = 0; !found && j < v->then_count; j++)
+            found = (v->thens[j].port && nmf_ast_search_expr(s, v->thens[j].port)) ||
+                    nmf_ast_search_block(s, v->thens[j].body);
         if (found)
             return true;
     }

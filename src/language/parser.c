@@ -1163,6 +1163,66 @@ static nmf_ast_expr_t *head(parser_t *p)
     return selector(p, 0);
 }
 
+/* The `then` clauses after an emit or an assignment, and the `;` that ends
+ * it unless a block ends it. */
+static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
+{
+    struct {
+        nmf_ast_then_t *items;
+        size_t count, capacity;
+    } list = {0};
+    bool ended = false;
+    while (!p->failed && !ended) {
+        size_t begin = p->lex.span.begin;
+        if (!word(p, "then"))
+            break;
+        nmf_ast_then_t t = {0};
+        if (word(p, "out")) {
+            need(p, '[');
+            t.port = selector(p, 0);
+            need(p, ']');
+        }
+        if (t.port || p->lex.kind == '{')
+            t.body = block(p, depth + 1);
+        else {
+            /* `then x.in[k]` or `then x = value via node`: the clauses
+             * after it are that statement's. */
+            nmf_ast_stmt_t inner = {.kind = NMF_STMT_EMIT};
+            size_t at = p->lex.span.begin;
+            nmf_ast_expr_t *head = selector(p, 0);
+            if (!p->failed && p->lex.kind == '=') {
+                inner.kind = NMF_STMT_ASSIGN;
+                if (head->kind != NMF_EXPR_PATH || head->as.path.base || head->as.path.count)
+                    fail_at(p, head->span, "Expected a name to assign after then");
+                else
+                    inner.as.assign.name = head->as.path.name;
+                advance(p);
+                inner.as.assign.value = selector(p, 0);
+                if (word(p, "via"))
+                    inner.as.assign.via = selector(p, 0);
+            } else {
+                inner.as.emit = head;
+                if (!p->failed && !pulse_path(head, "in"))
+                    fail_at(p, head->span, "Expected a pulse input or an assignment after then");
+            }
+            thens(p, &inner, depth + 1);
+            nmf_ast_stmt_t *one = allocate(p, sizeof(*one)), **items = allocate(p, sizeof(*items));
+            if (one && items) {
+                *one = inner;
+                one->span = span_from(p, at);
+                items[0] = one;
+                t.body = (nmf_ast_block_t){.items = items, .count = 1};
+            }
+            t.chained = ended = true;
+        }
+        t.span = span_from(p, begin);
+        PUSH(p, list, t);
+    }
+    s->thens = list.items;
+    s->then_count = list.count;
+    if (!list.count)
+        need(p, ';');
+}
 static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
 {
     if (depth > BLOCK_DEPTH) {
@@ -1259,7 +1319,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.emit = selector(p, 0);
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
-        need(p, ';');
+        thens(p, &s, depth);
     } else if (word(p, "call")) {
         s.kind = NMF_STMT_CALL;
         s.as.call = selector(p, 0);
@@ -1304,7 +1364,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.assign.value = selector(p, 0);
         if (word(p, "via"))
             s.as.assign.via = selector(p, 0);
-        need(p, ';');
+        thens(p, &s, depth);
     }
     nmf_ast_stmt_t *out = allocate(p, sizeof(*out));
     if (out) {

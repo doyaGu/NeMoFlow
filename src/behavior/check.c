@@ -1373,6 +1373,9 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             fail(c, s->span, "An update block holds assignments and if statements only");
             break;
         }
+        if (s->then_count)
+            fail(c, s->thens[0].span,
+                 "then follows an output of the native node a statement starts, which only a lifted source has");
         switch (s->kind) {
         case NMF_STMT_IF:
             if (s->as.branch.via)

@@ -214,6 +214,17 @@ typedef struct nmf_ast_block {
     bool unbraced; /* A parsed `else if`; its outer braces are synthesized by printing. */
 } nmf_ast_block_t;
 
+/* `then { ... }` or `then out[k] { ... }` after an emit or an assignment of
+ * a lifted source: what runs when the node the statement starts gives that
+ * output. `then x.in[k]` is a block holding `emit x.in[k]`, and further
+ * `then`s after it belong to that emit. */
+typedef struct nmf_ast_then {
+    nmf_ast_expr_t *port; /* What `out[...]` holds; NULL for the node's only output. */
+    nmf_ast_block_t body;
+    bool chained;         /* Written `then x.in[k]`. */
+    nmf_span_t span;
+} nmf_ast_then_t;
+
 typedef struct nmf_ast_case_arm {
     nmf_ast_expr_t **labels;
     size_t label_count;
@@ -239,6 +250,8 @@ typedef enum nmf_stmt_kind {
 struct nmf_ast_stmt {
     nmf_stmt_kind_t kind;
     nmf_span_t span;
+    nmf_ast_then_t *thens; /* Of an emit or an assignment; see nmf_ast_then_t. */
+    size_t then_count;
     union {
         struct {
             nmf_ast_name_t name; /* "_" discards the value. */

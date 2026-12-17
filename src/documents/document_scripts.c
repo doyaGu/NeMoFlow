@@ -257,6 +257,8 @@ typedef struct {
     nmf_set_t names;
     const nmf_readable_kept_t *kept; /* Names an earlier source gave, or NULL. */
     bool via_shown; /* The statement being written shows a pin's value. */
+    bool chained;       /* The next statement follows `then ` on the line already begun. */
+    bool chain_wrapped; /* The chain being written gives each link a line. */
     const val *messages; /* The document's message names, or NULL. */
 } projection;
 static symbol *lookup(projection *p, const val *v)
@@ -443,6 +445,10 @@ typedef struct {
     val *identity;
     int current, initial;
     bool written, queued;
+    /* A readable lift writes it in a `then` after the one statement that
+     * starts the node it leaves; `start` is that statement's edge. */
+    bool merged;
+    size_t start;
     const val *from_graph, *to_graph;
 } route;
 static bool delay(const val *v, int *out)
@@ -970,12 +976,99 @@ static bool end_statement(projection *p, const val *b, const fold *f, size_t lin
     return !p->out->failed;
 }
 
+static bool write_action(projection *p, const val *b, route *edges, size_t count, fold *plan, size_t i,
+                         int depth, val *routes);
+/* After the statement edge i writes, what the node it starts runs from
+ * each output: `then x.in[k]` for one emit from its only output, else a
+ * `then { ... }` or `then out[k] { ... }` per output; then the end. */
+/* The edge a statement's node runs next when the statement reads as a
+ * link of a chain: one emit or assignment from the node's only output. */
+static size_t chained_edge(projection *p, const route *edges, size_t count, const fold *plan, size_t i)
+{
+    symbol *in = lookup(p, edges[i].dst);
+    size_t merged = 0, only = SIZE_MAX;
+    for (size_t j = 0; j < count; j++)
+        if (edges[j].merged && edges[j].start == i)
+            merged++, only = j;
+    bool statement = only != SIZE_MAX && (!plan[only].node || plan[only].target);
+    return merged == 1 && in && length(get(in->port_owner, "outputs")) == 1 && statement ? only : SIZE_MAX;
+}
+static bool write_thens(projection *p, const val *b, route *edges, size_t count, fold *plan, size_t i,
+                        int depth, val *routes)
+{
+    symbol *in = lookup(p, edges[i].dst);
+    const val *node = in ? in->port_owner : NULL, *outs = get(node, "outputs");
+    size_t next = chained_edge(p, edges, count, plan, i);
+    bool wrapped = p->chain_wrapped;
+    p->chain_wrapped = false;
+    if (next != SIZE_MAX) {
+        /* Each link of a chain starts a line, unless the chain is one emit
+         * that fits on the statement's line. */
+        bool emit = !plan[next].node;
+        bool wrap = wrapped || !emit || chained_edge(p, edges, count, plan, next) != SIZE_MAX;
+        if (!emit) {
+            nmf_printf(p->out, "\n%*sthen ", depth + 4, "");
+            p->chained = p->chain_wrapped = true;
+            return write_action(p, b, edges, count, plan, next, depth, routes);
+        }
+        size_t line = p->out->size;
+        while (line && p->out->data[line - 1] != '\n')
+            line--;
+        for (int w = wrap; w < 2; w++) {
+            size_t mark = p->out->size;
+            nmf_printf(p->out, w ? "\n%*sthen " : " then ", depth + 4, "");
+            if (!endpoint(p, b, edges[next].dst, true))
+                return false;
+            wrap = w;
+            if (w || p->out->size - line + 1 <= 100)
+                break;
+            p->out->size = mark;
+        }
+        push(routes, edges[next].identity);
+        edges[next].written = true;
+        p->chain_wrapped = wrap;
+        return write_thens(p, b, edges, count, plan, next, depth, routes);
+    }
+    /* After a chain that took lines, its blocks sit under its links. */
+    int base = wrapped ? depth + 4 : depth;
+    bool first = true;
+    each(k, outs) {
+        bool any = false;
+        for (size_t j = 0; j < count; j++)
+            any = any || (edges[j].merged && edges[j].start == i && same_ref(edges[j].src, at(outs, k)));
+        if (!any)
+            continue;
+        nmf_printf(p->out, first ? " then " : "%*s} then ", base, "");
+        first = false;
+        if (length(outs) != 1) {
+            symbol *io = lookup(p, at(outs, k));
+            if (!io || !io->label.data)
+                return false;
+            if (get(node, "prototype") && generic_pulse(io, true))
+                nmf_printf(p->out, "out[%zu] ", k);
+            else
+                nmf_printf(p->out, "out[%s] ", io->label.data);
+        }
+        nmf_printf(p->out, "{\n");
+        for (size_t j = 0; j < count; j++)
+            if (edges[j].merged && edges[j].start == i && same_ref(edges[j].src, at(outs, k)) &&
+                !edges[j].written && !write_action(p, b, edges, count, plan, j, base + 4, routes))
+                return false;
+    }
+    if (first)
+        nmf_printf(p->out, ";\n");
+    else
+        nmf_printf(p->out, "%*s}\n", base, "");
+    return !p->out->failed;
+}
 /* Consume identities in source order. An edge can simultaneously be the
  * exit of one decision and the activation of the next. */
 static bool write_action(projection *p, const val *b, route *edges, size_t count, fold *plan, size_t i,
                          int depth, val *routes)
 {
     fold *f = plan + i;
+    int pad = p->chained ? 0 : depth; /* A chain's link follows `then `. */
+    p->chained = false;
     if (edges[i].written)
         return false;
     for (size_t j = i; j < count; j++) {
@@ -987,17 +1080,16 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
             break;
     }
     if (!f->node) {
-        nmf_printf(p->out, "%*semit ", depth, "");
+        nmf_printf(p->out, "%*semit ", pad, "");
         if (!endpoint(p, b, edges[i].dst, true))
             return false;
-        nmf_printf(p->out, ";\n");
-        return true;
+        return write_thens(p, b, edges, count, plan, i, depth, routes);
     }
     size_t line = p->out->size;
     p->via_shown = false;
     if (f->target) {
         signature sig = f->computation;
-        nmf_printf(p->out, "%*s%s = ", depth, "", f->target->object->name.text.data);
+        nmf_printf(p->out, "%*s%s = ", pad, "", f->target->object->name.text.data);
         if (sig.op && !sig.infix) {
             write_native(p->out, sig.op);
             nmf_append(p->out, "(", 1);
@@ -1016,7 +1108,7 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
             }
             nmf_append(p->out, ")", 1);
         }
-        return end_statement(p, b, f, line, depth, ";\n");
+        return end_statement(p, b, f, line, depth, "") && write_thens(p, b, edges, count, plan, i, depth, routes);
     }
     nmf_printf(p->out, "%*s%s ", depth, "", f->labels ? "case" : "if");
     bool written = true;
@@ -1221,6 +1313,61 @@ static void mark_via(projection *p, const val *b, const link_plan *lp)
         }
 }
 
+/* Which outputs read as `then` after the statement starting their node: a
+ * child started by one immediate link, from its own statement rather than
+ * a decision's, whose output's links all run at once, each written alone.
+ * Following each such output back to its statement must reach a handler,
+ * not loop. */
+static void plan_thens(projection *p, const val *b, route *edges, size_t count, const fold *plan)
+{
+    for (size_t i = 0; i < count; i++) {
+        edges[i].merged = false;
+        symbol *out = lookup(p, edges[i].src);
+        const val *node = out ? out->port_owner : NULL;
+        if (!node || node == b)
+            continue;
+        size_t starts = 0, start = 0;
+        for (size_t j = 0; j < count; j++) {
+            symbol *in = lookup(p, edges[j].dst);
+            if (in && in->port_owner == node)
+                starts++, start = j;
+        }
+        if (starts != 1 || !immediate(edges + start) || plan[start].group ||
+            (plan[start].node && !plan[start].target))
+            continue;
+        bool alone = true;
+        for (size_t j = 0; j < count && alone; j++)
+            if (same_ref(edges[j].src, edges[i].src))
+                alone = immediate(edges + j) && !plan[j].parent && !plan[j].group;
+        edges[i].merged = alone;
+        edges[i].start = start;
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (size_t i = 0; i < count; i++) {
+            size_t e = i, steps = 0;
+            while (steps++ <= count) {
+                if (edges[e].merged)
+                    e = edges[e].start;
+                else if (plan[e].group && plan[e].group - 1 != e)
+                    e = plan[e].group - 1;
+                else if (plan[e].parent)
+                    e = plan[e].parent - 1;
+                else
+                    break;
+            }
+            if (steps <= count + 1 && !edges[e].merged && !(plan[e].group && plan[e].group - 1 != e) &&
+                !plan[e].parent)
+                continue;
+            for (size_t j = 0; j < count; j++)
+                if (edges[j].merged && same_ref(edges[j].src, edges[i].src)) {
+                    edges[j].merged = false;
+                    changed = true;
+                }
+        }
+    }
+}
+
 /* Group immediate fan-out by event. The binding follows emission order.
  * The graph's link order is independent of object-table position. */
 static bool handlers(projection *p, const val *b, val *binding, const link_plan *planned, int depth)
@@ -1246,6 +1393,8 @@ static bool handlers(projection *p, const val *b, val *binding, const link_plan 
     size_t *order = p->readable ? reading_order(p, b, edges, length(links)) : NULL;
     if (p->readable && !order)
         return false;
+    if (p->readable)
+        plan_thens(p, b, edges, length(links), plan);
     bool previous_short = false;
     each(pos, links)
     {
@@ -1253,7 +1402,7 @@ static bool handlers(projection *p, const val *b, val *binding, const link_plan 
         if (plan[i].group)
             i = plan[i].group - 1;
         route *e = edges + i;
-        if (e->written || plan[i].parent)
+        if (e->written || e->merged || plan[i].parent)
             continue;
         nmf_text_t action = {0};
         if (p->readable) {
@@ -3390,17 +3539,49 @@ static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *st
     return restore_body(d, get(at(outs, 0), "symbol"), stmt->as.branch.then) &&
            restore_body(d, get(at(outs, 1), "symbol"), stmt->as.branch.otherwise);
 }
+/* A statement's `then` clauses: what runs when the node it starts gives
+ * each output, as the bodies of that output. */
+static bool restore_thens(dispatch *d, nmf_text_t node, const nmf_ast_stmt_t *s)
+{
+    binding *child = s->then_count && node.size ? find_child(d->l, node) : NULL;
+    const val *outs = child ? get(child->data, "outputs") : NULL;
+    if (s->then_count && !child)
+        return reject(d->l, s->thens[0].span, "then follows no child node");
+    for (size_t i = 0; i < s->then_count; i++) {
+        const nmf_ast_then_t *t = s->thens + i;
+        const val *src = NULL;
+        if (!t->port)
+            src = length(outs) == 1 ? get(at(outs, 0), "symbol") : NULL;
+        else {
+            nmf_ast_postfix_t port = {.kind = NMF_POSTFIX_PORT,
+                                      .as.port = {.lane = {.text = word("out"), .span = t->span}, .index = t->port}};
+            nmf_ast_expr_t path = {.kind = NMF_EXPR_PATH, .span = t->span,
+                                   .as.path = {.name = {.text = node, .span = t->span}, .postfix = &port, .count = 1}};
+            src = resolve(d->l, d->id, d->items, &path, false);
+        }
+        if (!src)
+            return reject(d->l, t->span, "then names no output of the node its statement starts");
+        if (!restore_body(d, src, t->body))
+            return false;
+    }
+    return true;
+}
 static bool restore_body(dispatch *d, const val *src, nmf_ast_block_t body)
 {
     for (size_t j = 0; j < body.count; j++) {
         const nmf_ast_stmt_t *s = body.items[j];
         switch (s->kind) {
-        case NMF_STMT_EMIT:
-            if (!activate(d, src, resolve(d->l, d->id, d->items, s->as.emit, true), s->span))
+        case NMF_STMT_EMIT: {
+            const nmf_ast_expr_t *e = s->as.emit;
+            nmf_text_t node = e->kind == NMF_EXPR_PATH && !e->as.path.base && e->as.path.count
+                                  ? e->as.path.name.text : (nmf_text_t){0};
+            if (!activate(d, src, resolve(d->l, d->id, d->items, e, true), s->span) || !restore_thens(d, node, s))
                 return false;
             break;
+        }
         case NMF_STMT_ASSIGN:
-            if (!restore_assignment(d, src, s))
+            if (!restore_assignment(d, src, s) ||
+                !restore_thens(d, computation(d->l, s->as.assign.value).node, s))
                 return false;
             break;
         case NMF_STMT_IF:
@@ -4421,8 +4602,12 @@ static bool unfold_operand(lowering *l, const item *node, size_t index, nmf_ast_
     *operand = read;
     return true;
 }
+static bool unfold_block(lowering *l, nmf_ast_items_t items, nmf_ast_block_t body);
 static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t *s)
 {
+    for (size_t i = 0; i < s->then_count; i++)
+        if (!unfold_block(l, items, s->thens[i].body))
+            return false;
     nmf_ast_stmt_t *edit = (nmf_ast_stmt_t *)s;
     nmf_ast_expr_t **via = NULL, **first = NULL, **second = NULL;
     size_t indices[2] = {0, 1};
