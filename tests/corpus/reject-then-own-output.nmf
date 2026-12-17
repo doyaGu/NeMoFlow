@@ -1,0 +1,7 @@
+// `then` follows a statement that starts a child node. Emitting the graph's
+// own output starts none, so nothing follows it.
+script S on none {
+    in Start; in Stop; in Go; out Done; out Other;
+    lifecycle(start: Start, stop: Stop);
+    on (Go) { emit Done then Other; }
+}

@@ -1,0 +1,12 @@
+// `=` gives an output its value; the parameter it writes follows ->.
+script S on none {
+    in Start; out Done;
+    local seen: bool = false;
+    graph inner {
+        in Go; out Finished;
+        pout Result: bool = seen;
+        link Go -> Finished;
+    }
+    link Start -> inner.in[0];
+    link inner.out[0] -> Done;
+}

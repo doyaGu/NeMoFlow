@@ -378,6 +378,7 @@ reject-parameter-type-elsewhere	open	E_FLOW_STATIC	not-driven	reject	Type 'Floor
 reject-parameter-type-number	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Registered Parameter' is a parameter type, written by its name
 reject-parameter-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
 reject-pin-link-given	open	E_FLOW_STATIC	not-driven	reject	parameter has multiple producers or a value plus an explicit source
+reject-pout-value-names-parameter	open	E_FLOW_STATIC	not-driven	reject	An output names the parameter it writes after ->, as in pout x: T -> p
 reject-prototype-guid	open	E_FLOW_SYNTAX	not-driven	reject	A prototype GUID cannot be zero
 reject-range-expression	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '..'
 reject-range-three-dots	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '.'
@@ -410,6 +411,8 @@ reject-stray-byte	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration bu
 reject-string-bad-escape	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape or encoding
 reject-string-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated string
+reject-then-mixed	open	E_FLOW_SYNTAX	not-driven	reject	then without an output follows the node's only output, so it is its only clause
+reject-then-own-output	open	E_FLOW_SYNTAX	not-driven	reject	then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
 reject-then	open	E_FLOW_RTL	not-driven	reject	then follows an output of the native node a statement starts, which only a lifted source has
 reject-time-dot	open	E_FLOW_STATIC	not-driven	reject	A constant has no members and cannot be called
 reject-time-overflow	open	E_FLOW_SYNTAX	not-driven	reject	Time literal must fit finite binary32 milliseconds

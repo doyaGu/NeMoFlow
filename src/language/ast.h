@@ -404,6 +404,8 @@ struct nmf_ast_item {
             bool pulse;              /* Otherwise `type` names the data type. */
             nmf_ast_type_ref_t type; /* A synthesized port's has no qualifier. */
             nmf_ast_expr_t *value; /* Optional default or stored value. */
+            /* An output's `-> parameter`, or a list of them: where it writes. */
+            nmf_ast_expr_t *destination;
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
@@ -446,6 +448,8 @@ struct nmf_ast_item {
              * Zero for a prototype selected by its host name alone. */
             nmf_guid_t guid;
             nmf_ast_priority_t priority;
+            /* `Op<Name>`: the parameter operation an Op node computes. */
+            nmf_ast_name_t operation;
             /* Internal flag for nodes whose slot types lowering adapted. */
             bool synthesized;
         } node;
@@ -633,8 +637,7 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXACT_OBJECT, /* object and relation assertions anchored to a base */
     NMF_ROOT_EXACT_DOCUMENT, /* saved objects outside script roots */
     NMF_ROOT_OBJECT_OVERLAY,
-    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT,
-    NMF_ROOT_LAYOUT /* editor layout of a lifted document's nodes, in `as.object.fields` */
+    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection

@@ -393,6 +393,28 @@ static bool generic_pulse(const symbol *io, bool output)
             return false;
     return true;
 }
+/* A pulse of a child in quotes: a native node's by the name it saved, when
+ * that names it alone in its lane, as a host's prototype names it; others
+ * by the name the source declares. */
+static void pulse_name(projection *p, const val *owner, const symbol *io, bool output)
+{
+    const val *name = get(io->object->as.object.fields, "name");
+    bool saved = get(owner, "prototype") && !io->kept && is(name, STRING) && name->as.text.size &&
+                 !memchr(name->as.text.data, 0, name->as.text.size);
+    if (saved) {
+        size_t same = 0;
+        const val *ports = get(owner, lane(output));
+        each(i, ports)
+        {
+            symbol *other = lookup(p, at(ports, i));
+            const val *n = other ? get(other->object->as.object.fields, "name") : NULL;
+            same += is(n, STRING) && nmf_text_equal(n->as.text, name->as.text);
+        }
+        saved = same == 1;
+    }
+    nmf_literal_write_string(p->out, saved ? name->as.text : io->label);
+}
+
 static bool pulse_endpoint(projection *p, const val *b, const val *target, bool dest, nmf_text_t *action)
 {
     if (!is(target, REF))
@@ -428,7 +450,8 @@ static bool pulse_endpoint(projection *p, const val *b, const val *target, bool 
                 } else if (get(behavior(child), "prototype") && generic_pulse(io, !dest))
                     nmf_printf(p->out, "%s.%s[%zu]", child->label.data, dest ? "in" : "out", j);
                 else
-                    nmf_printf(p->out, "%s.%s[%s]", child->label.data, dest ? "in" : "out", io->label.data);
+                    nmf_printf(p->out, "%s.%s[", child->label.data, dest ? "in" : "out"),
+                        pulse_name(p, behavior(child), io, !dest), nmf_append(p->out, "]", 1);
             } else
                 nmf_printf(p->out, "%s.%s[%zu]", child->label.data, dest ? "in" : "out", j);
             return true;
@@ -624,52 +647,6 @@ static bool switch_labels(const val *proto, const val *pins, size_t n, fields_of
     return true;
 }
 
-/* Output zero represents the named result, output one its alternative.
- * These are native activations, not eager reads of the target or pins. */
-static const char *native_result(const val *proto, const val *body, fields_of resolve, void *ctx)
-{
-    static const struct { const char *guid, *result; size_t minimum; } protocols[] = {
-        {"33b99f51-07d95c45", "found", 2},   /* Get Cell */
-        {"30ed1c6d-4a3b7067", "found", 3},   /* Set Cell */
-        {"33b77f41-07b95c45", "found", 1},   /* Get Row */
-        {"62e87901-2df007dd", "accepted", 1}, /* Set Row */
-        {"1c7e5dc6-3f6423c2", "accepted", 0}, /* Add Row */
-        {"0f8334ea-279a40cd", "removed", 1}, /* Remove Key Row */
-        {"49064205-10e72f7a", "found", 1},   /* Get Key Row */
-        {"78863443-45af59b6", "found", 4},   /* Row Search */
-        {"4e6c6da8-636904fc", "matches", 4}, /* Test Cell */
-        {"1fa57136-14310857", "removed", 1}, /* Remove Row */
-        {"46f71e13-13d26f61", "found", 1},   /* Get Highest */
-        {"71b25ed7-3c365a30", "found", 1},   /* Get Lowest */
-        {"0fac60ad-1bd31ac9", "found", 2},   /* Get Nearest */
-    };
-    size_t inputs = length(get(body, "pins"));
-    if (guid_is(proto, "05441494-38ac7789") && inputs == 2) /* TT Load Database */
-        return "ok";
-    if (guid_is(proto, "5d303e9d-552c0af2") && !inputs) /* TT Save Database */
-        return "ok";
-    if (guid_is(proto, "1436624f-34e1290a") && inputs == 2) /* TT Set Database Properties */
-        return "ok";
-    if (guid_is(proto, "58a1210b-14e5715c") && inputs == 2) /* Is In Group */
-        return "member";
-    if (guid_is(proto, "321e41c4-006e41d5") && inputs == 2) /* Has Attribute Obsolete */
-        return "present";
-    if (!is(get(body, "target"), REF))
-        return NULL;
-    if (guid_is(proto, "25b54079-6ff90545") && inputs == 1) /* Has Attribute */
-        return "present";
-    const val *target = resolve(ctx, get(body, "target"));
-    const val *binding = get(target, "direct");
-    if (!binding)
-        binding = get(target, "shared");
-    if (!guid_is(get(binding, "type"), "024d52f1-678223b2"))
-        return NULL;
-    for (size_t i = 0; i < sizeof(protocols) / sizeof(*protocols); i++)
-        if (guid_is(proto, protocols[i].guid) && inputs >= protocols[i].minimum)
-            return protocols[i].result;
-    return NULL;
-}
-
 static bool selector(const val *proto, const val *body, size_t inputs, fields_of resolve, void *ctx)
 {
     const val *pins = get(body, "pins"), *outs = get(body, "pouts");
@@ -685,7 +662,7 @@ static bool selector(const val *proto, const val *body, size_t inputs, fields_of
 
 typedef struct {
     symbol *node;
-    const char *op, *result;
+    const char *op;
     size_t pin;
     symbol *target;
     signature computation;
@@ -746,7 +723,7 @@ static size_t output_index(const val *ports, const val *symbol)
     each(i, ports) if (same_ref(at(ports, i), symbol)) return i;
     return SIZE_MAX;
 }
-typedef enum { SINGLE_ACTIONS, SHARED_ACTIONS, NATIVE_RESULTS } action_pass;
+typedef enum { SINGLE_ACTIONS, SHARED_ACTIONS } action_pass;
 
 static bool plan_actions(projection *p, const val *b, route *edges, size_t count, fold *plan, action_pass pass)
 {
@@ -758,12 +735,9 @@ static bool plan_actions(projection *p, const val *b, route *edges, size_t count
         if (length(in) != 1)
             continue;
         size_t entry = entry_edge(edges, count, plan, at(in, 0));
-        if (entry == count || (pass != NATIVE_RESULTS && (plan[entry].group != 0) != (pass == SHARED_ACTIONS)))
+        if (entry == count || (plan[entry].group != 0) != (pass == SHARED_ACTIONS))
             continue;
         const val *proto = get(body, "prototype"), *pins = get(body, "pins");
-        const char *result = native_result(proto, body, project_fields, p);
-        if ((pass == NATIVE_RESULTS) != (result != NULL))
-            continue;
         if (block_operation(p->catalog, proto, body, project_fields, p, &plan[entry].computation)) {
             plan[entry].node = s;
             plan[entry].target = lookup(p, at(get(body, "pouts"), 0));
@@ -773,7 +747,7 @@ static bool plan_actions(projection *p, const val *b, route *edges, size_t count
         }
         const char *op = predicate(proto, pins, project_fields, p);
         int32_t *labels = NULL;
-        if ((!op && !result) || length(out) != 2) {
+        if (!op || length(out) != 2) {
             if (!guid_is(proto, "4c42aace-1da45635") || length(out) < 2)
                 continue;
             labels = nmf_arena_alloc(p->arena, length(out) * sizeof(*labels));
@@ -814,7 +788,6 @@ static bool plan_actions(projection *p, const val *b, route *edges, size_t count
         plan[entry].node = s;
         plan[entry].labels = labels;
         plan[entry].op = op;
-        plan[entry].result = result;
         for (size_t i = 0; i < count; i++) {
             size_t arm = output_index(out, edges[i].src);
             if (arm != SIZE_MAX) {
@@ -1046,8 +1019,11 @@ static bool write_thens(projection *p, const val *b, route *edges, size_t count,
                 return false;
             if (get(node, "prototype") && generic_pulse(io, true))
                 nmf_printf(p->out, "out[%zu] ", k);
-            else
-                nmf_printf(p->out, "out[%s] ", io->label.data);
+            else {
+                nmf_append(p->out, "out[", 4);
+                pulse_name(p, node, io, true);
+                nmf_append(p->out, "] ", 2);
+            }
         }
         nmf_printf(p->out, "{\n");
         for (size_t j = 0; j < count; j++)
@@ -1112,9 +1088,7 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
     }
     nmf_printf(p->out, "%*s%s ", depth, "", f->labels ? "case" : "if");
     bool written = true;
-    if (f->result)
-        nmf_printf(p->out, "%s.%s()", f->node->label.data, f->result);
-    else if (!f->labels && *f->op) {
+    if (!f->labels && *f->op) {
         written = write_pin(p, f->node, 1);
         nmf_printf(p->out, " %s ", f->op);
         written = written && write_pin(p, f->node, 2);
@@ -1263,10 +1237,6 @@ static bool plan_links(projection *p, const val *b, link_plan *out)
     group_inputs(edges, length(links), plan);
     if (!plan_actions(p, b, edges, length(links), plan, SHARED_ACTIONS))
         return false;
-    /* Keep shared case/operation activations intact before nesting native
-     * outcomes. A shared input has only one activation latch. */
-    if (!plan_actions(p, b, edges, length(links), plan, NATIVE_RESULTS))
-        return false;
     assignments(p, b, edges, length(links), plan);
     out->edges = edges;
     out->plan = plan;
@@ -1280,8 +1250,6 @@ static size_t statement_pins(const fold *f, size_t pins[2])
         pins[1] = 1;
         return f->computation.infix || (f->computation.op && !f->computation.unary) ? 2 : 1;
     }
-    if (f->result)
-        return 0;
     if (!f->labels && f->op && *f->op) {
         pins[0] = 1;
         pins[1] = 2;
@@ -1665,14 +1633,9 @@ static bool called_name(const nmf_ast_expr_t *e, nmf_text_t *name)
     if (!e || e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
         e->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
         return false;
-    const nmf_ast_expr_t *base = e->as.path.base;
-    if (!base) {
-        *name = e->as.path.name.text;
-        return true;
-    }
-    if (base->kind != NMF_EXPR_VALUE || !is(base->as.value, STRING))
+    if (e->as.path.base)
         return false;
-    *name = base->as.value->as.text;
+    *name = e->as.path.name.text;
     return true;
 }
 /* The list of numbers `Type(n, ...)` writes for a slot of type `type`. */
@@ -1758,7 +1721,7 @@ static void slot_head(projection *p, const char *lane_word, nmf_text_t name, con
     nmf_literal_write_name(p->out, name);
     nmf_printf(p->out, ": ");
     nmf_literal_write_name(p->out, word(type_name));
-    nmf_printf(p->out, " = ");
+    nmf_printf(p->out, strcmp(lane_word, "pout") ? " = " : " -> ");
 }
 /* A data link reads as the name of the parameter at its other end, which
  * must be a plain identifier. */
@@ -1803,7 +1766,7 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
     pin->linked = true;
     return !p->out->failed;
 }
-/* An output that writes other parameters shows them: `pout NAME: TYPE =
+/* An output that writes other parameters shows them: `pout NAME: TYPE ->
  * DESTINATION;`, or a list of them. */
 static bool route_outputs(projection *p, const val *b, int depth)
 {
@@ -2264,9 +2227,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         else
             nmf_printf(p->out, "prototype<guid\"%s\">", proto->as.text.data);
         if (s->op_name) {
-            nmf_printf(p->out, "(operation: ");
-            nmf_literal_write_string(p->out, word(s->op_name));
-            nmf_printf(p->out, ")");
+            nmf_printf(p->out, "<");
+            nmf_literal_write_name(p->out, word(s->op_name));
+            nmf_printf(p->out, ">");
         }
         /* A readable node lists only what it changes from its binding. */
         nmf_printf(p->out, p->readable ? " with {\n" : " {\n");
@@ -2955,25 +2918,16 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             nmf_append(out, ast->source.text + r->span.begin, r->span.end - r->span.begin);
         nmf_printf(out, "\n\n");
     }
-    val *body = copy_except(p.arena, doc->as.object.fields, (const char *[]){NULL}, 1);
+    val *body = copy_except(p.arena, doc->as.object.fields, (const char *[]){NULL}, 3);
     if (!body)
         return false;
     put(body, "script_bindings", p.bindings);
     put(body, "object_order", order);
+    if (length(p.layouts))
+        put(body, "layout", p.layouts);
     doc->as.object.fields = body;
     nmf_ast_write_root(out, doc);
     nmf_printf(out, "\n");
-    if (length(p.layouts)) {
-        val *fields = make(p.arena, NMF_VALUE_RECORD, 1);
-        root *layout = nmf_arena_alloc(p.arena, sizeof(*layout));
-        if (!fields || !layout)
-            return false;
-        put(fields, "nodes", p.layouts);
-        *layout = (root){.kind = NMF_ROOT_LAYOUT, .as.object.fields = fields};
-        nmf_printf(out, "\n");
-        nmf_ast_write_root(out, layout);
-        nmf_printf(out, "\n");
-    }
     return !out->failed;
 }
 
@@ -3110,24 +3064,24 @@ static bool declares_pulses(nmf_ast_items_t items, bool output)
 }
 /* A native node that lists no pulses has them under the names readable
  * decompile gives them: from their saved names, inputs first. */
-static const val *implied_pulse(nmf_arena_t *arena, const val *id, bool output, nmf_text_t name)
+/* A native node that declares no pulses names each by the name it saved,
+ * which must name only that pulse in its lane. */
+static const val *implied_pulse(const val *id, bool output, nmf_text_t name)
 {
-    nmf_set_t names = {.arena = arena, .same = nmf_set_same_text};
     const val *match = NULL;
-    for (int k = 0; k < 2; k++) {
-        const val *ports = get(id, lane(k));
-        each(i, ports) {
-            const val *saved = get(at(ports, i), "name");
-            nmf_text_t label = text_label(&names, is(saved, STRING) ? saved->as.text : (nmf_text_t){0}, port(k));
-            if (!label.data)
-                return NULL;
-            if (k == output && nmf_text_equal(label, name))
-                match = get(at(ports, i), "symbol");
-        }
+    const val *ports = get(id, lane(output));
+    each(i, ports)
+    {
+        const val *saved = get(at(ports, i), "name");
+        if (!is(saved, STRING) || !nmf_text_equal(saved->as.text, name))
+            continue;
+        if (match)
+            return NULL;
+        match = get(at(ports, i), "symbol");
     }
     return match;
 }
-static const val *named_pulse(nmf_arena_t *arena, const val *id, nmf_ast_items_t items, bool output,
+static const val *named_pulse(const val *id, nmf_ast_items_t items, bool output,
                               const nmf_ast_expr_t *e, bool native)
 {
     nmf_text_t name;
@@ -3136,7 +3090,7 @@ static const val *named_pulse(nmf_arena_t *arena, const val *id, nmf_ast_items_t
     else if (!nmf_static_string(e, &name))
         return NULL;
     if (native && !declares_pulses(items, output))
-        return implied_pulse(arena, id, output, name);
+        return implied_pulse(id, output, name);
     const val *ports = get(id, lane(output));
     const val *match = NULL;
     size_t ordinal = 0;
@@ -3158,7 +3112,7 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
                           bool dest)
 {
     if (!e || e->kind != NMF_EXPR_PATH || !e->as.path.count)
-        return id ? named_pulse(l->arena, id, items, dest, e, false) : NULL;
+        return id ? named_pulse(id, items, dest, e, false) : NULL;
     if (e->as.path.base || e->as.path.count != 1)
         return NULL;
     const nmf_ast_postfix_t *p = e->as.path.postfix;
@@ -3174,13 +3128,19 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
         if (!child)
             return NULL;
         const nmf_ast_expr_t *idx = p->as.port.index;
+        /* As anywhere, a bare word in brackets is a constant, and a lifted
+         * source declares none: a pulse is named in quotes. */
+        if (idx && idx->kind == NMF_EXPR_PATH && !idx->as.path.base && !idx->as.path.count) {
+            reject(l, idx->span, "a bare word in brackets is a constant; name a pulse in quotes");
+            return NULL;
+        }
         if (idx && idx->kind == NMF_EXPR_VALUE && is(idx->as.value, UNSIGNED)) {
             uint64_t j = idx->as.value->as.unsigned_integer;
             const val *ports = get(child->data, lane(!dest));
             return j < length(ports) ? get(at(ports, j), "symbol") : NULL;
         }
         nmf_ast_items_t body = x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items;
-        return named_pulse(l->arena, child->data, body, !dest, idx, x->kind == NMF_ITEM_NODE);
+        return named_pulse(child->data, body, !dest, idx, x->kind == NMF_ITEM_NODE);
     }
     return NULL;
 }
@@ -3476,12 +3436,6 @@ static bool literal_matches(const nmf_ast_expr_t *e, int32_t label)
     int32_t n;
     return e->kind == NMF_EXPR_VALUE && integer_value(e->as.value, &n) && n == label;
 }
-static bool result_call(const nmf_ast_expr_t *e)
-{
-    return e->kind == NMF_EXPR_PATH && !e->as.path.base && e->as.path.count == 2 &&
-           e->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
-           e->as.path.postfix[1].kind == NMF_POSTFIX_CALL;
-}
 
 static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *stmt)
 {
@@ -3489,9 +3443,7 @@ static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *st
     bool select = stmt->kind == NMF_STMT_CASE;
     const nmf_ast_expr_t *e = select ? stmt->as.select.value : stmt->as.branch.condition;
     bool test = !select && e->kind == NMF_EXPR_BINARY;
-    bool result = !select && result_call(e);
-    nmf_text_t name = result ? e->as.path.name.text :
-                      test ? condition_pin(l, e->as.binary.left, 1) : condition_pin(l, e, 0);
+    nmf_text_t name = test ? condition_pin(l, e->as.binary.left, 1) : condition_pin(l, e, 0);
     if (!name.size || (test && !nmf_text_equal(name, condition_pin(l, e->as.binary.right, 2))))
         return reject(l, e->span, "expected a switch input or test comparison");
     const item *node = child_node(d->items, name);
@@ -3529,12 +3481,7 @@ static bool restore_branch(dispatch *d, const val *src, const nmf_ast_stmt_t *st
         return restore_body(d, get(at(outs, 0), "symbol"), stmt->as.select.fallback);
     }
     const char *op = predicate(proto, pins, source_fields, l);
-    if (result) {
-        const char *method = native_result(proto, get(data, "settings"), source_fields, l);
-        if (!method || length(outs) != 2 || e->as.path.postfix[1].as.call.count ||
-            !nmf_text_is(e->as.path.postfix[0].as.member.text, method))
-            return reject(l, e->span, "result does not match the bound native operation");
-    } else if (!op || strcmp(op, test ? e->as.binary.op : "") || length(outs) != 2)
+    if (!op || strcmp(op, test ? e->as.binary.op : "") || length(outs) != 2)
         return reject(l, e->span, "condition does not match the bound switch or comparison");
     return restore_body(d, get(at(outs, 0), "symbol"), stmt->as.branch.then) &&
            restore_body(d, get(at(outs, 1), "symbol"), stmt->as.branch.otherwise);
@@ -4038,8 +3985,6 @@ static bool saved_item(lowering *l, const item *x)
             if (s->kind != NMF_STMT_IF)
                 return false;
             const nmf_ast_expr_t *e = s->as.branch.condition;
-            if (result_call(e) && find_child(l, e->as.path.name.text))
-                continue;
             if (e->kind == NMF_EXPR_BINARY)
                 e = e->as.binary.left;
             if (e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
@@ -4192,7 +4137,7 @@ static bool restore_link(lowering *l, root *r, const item *x)
     r->as.object.fields = fields;
     return true;
 }
-/* `pout NAME: TYPE = DESTINATION;` or a list puts back the parameters an
+/* `pout NAME: TYPE -> DESTINATION;` or a list puts back the parameters an
  * output writes. */
 static bool restore_route(lowering *l, const val *pouts, const item *x)
 {
@@ -4203,7 +4148,7 @@ static bool restore_route(lowering *l, const val *pouts, const item *x)
         return reject(l, x->span, "the output's destinations are already declared");
     if (!slot_type(l, x, r->as.object.fields))
         return reject(l, x->span, "the output's type is not its own");
-    const nmf_ast_expr_t *e = x->as.port.value;
+    const nmf_ast_expr_t *e = x->as.port.destination;
     size_t n = e->kind == NMF_EXPR_LIST ? e->as.list.count : 1;
     val *list = make(l->arena, NMF_VALUE_ARRAY, n);
     if (!list)
@@ -4305,6 +4250,10 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.value) {
+                reject(l, x->as.port.value->span, "an output names the parameters it writes after ->");
+                return NULL;
+            }
+            if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.destination) {
                 if (!restore_route(l, get(settings, "pouts"), x))
                     return NULL;
                 break;
@@ -4329,7 +4278,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             bool node = x->kind == NMF_ITEM_NODE;
             const val *selector = node ? node_prototype(l, x) : NULL;
             if (node && (!selector ||
-                         (x->as.node.has_arguments && !named_operation(l, x, NULL)) ||
+                         x->as.node.has_arguments ||
+                         (x->as.node.operation.text.data && !named_operation(l, x, NULL)) ||
                          x->as.node.priority.present))
                 goto unsupported;
             const val *child =
@@ -4399,17 +4349,14 @@ mismatch:
     return NULL;
 }
 
-/* The operation an Op node names, `virtools.Op(operation: "Name")`, by the
- * guid the host finds for that name; false for any other arguments. */
+/* The operation an Op node names, `Op<Name>`, by the guid the host finds
+ * for that name. */
 static bool named_operation(lowering *l, const item *x, nmf_guid_t *out)
 {
-    const nmf_ast_arguments_t *args = &x->as.node.arguments;
-    const nmf_ast_expr_t *key = args->count == 1 ? args->items[0].key : NULL, *e = key ? args->items[0].value : NULL;
-    if (!e || key->kind != NMF_EXPR_PATH || key->as.path.base || key->as.path.count ||
-        !nmf_text_is(key->as.path.name.text, "operation") || e->kind != NMF_EXPR_VALUE || !is(e->as.value, STRING) ||
-        !guid_is(node_prototype(l, x), "2d5d6d01-6a353eb0"))
+    nmf_text_t written = x->as.node.operation.text;
+    if (!written.data || !guid_is(node_prototype(l, x), "2d5d6d01-6a353eb0"))
         return false;
-    nmf_text_t name = nmf_arena_text(l->arena, e->as.value->as.text.data, e->as.value->as.text.size);
+    nmf_text_t name = nmf_arena_text(l->arena, written.data, written.size);
     nmf_guid_t found;
     if (!name.data || memchr(name.data, 0, name.size) || !operation_named(l->st->native_catalog, name.data, &found))
         return false;
@@ -4620,7 +4567,7 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
             first = &edit->as.branch.condition->as.binary.left;
             second = &edit->as.branch.condition->as.binary.right;
             indices[0] = 1, indices[1] = 2;
-        } else if (*via && !result_call(s->as.branch.condition))
+        } else if (*via)
             first = &edit->as.branch.condition;
         break;
     case NMF_STMT_CASE:
@@ -4774,7 +4721,7 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 /* An Op that names its operation gives the two locals
                  * keeping its guid their values. */
                 nmf_guid_t operation;
-                if (kind == NMF_SLOT_LOCAL && (j == 1 || j == 2) && r && x->as.node.has_arguments &&
+                if (kind == NMF_SLOT_LOCAL && (j == 1 || j == 2) && r && x->as.node.operation.text.data &&
                     !get(r->as.object.fields, "parameter") && named_operation(l, x, &operation)) {
                     uint32_t w = j == 1 ? operation.d1 : operation.d2;
                     val *given = make(l->arena, NMF_VALUE_RECORD, 1);
@@ -4896,25 +4843,23 @@ static bool number_run(lowering *l, const packed_record *node, root **records, s
     return true;
 }
 
-/* A lifted source keeps its nodes' editor layout in a layout root. Put each
- * node's parts back on the binding of the instance it names. */
-static bool attach_layouts(lowering *l, nmf_ast_t *a)
+/* A lifted document keeps its nodes' editor layout in its `layout` field.
+ * Put each node's parts back on the binding of the instance it names, and
+ * leave the field out of the document written. */
+static bool attach_layouts(lowering *l)
 {
-    const root *layout = NULL;
-    for (size_t i = 0; i < a->root_count; i++)
-        if (a->roots[i]->kind == NMF_ROOT_LAYOUT) {
-            if (layout)
-                return reject(l, a->roots[i]->span, "duplicate layout");
-            layout = a->roots[i];
-        }
-    if (!layout)
+    const val *nodes = get(l->document->as.object.fields, "layout");
+    if (!nodes)
         return true;
-    const val *nodes = get(layout->as.object.fields, "nodes");
     val *ids = (val *)get(l->document->as.object.fields, "script_bindings");
-    if (layout->as.object.fields->as.record.count != 1 || !is(nodes, ARRAY))
-        return reject(l, layout->span, "expected a layout of nodes");
+    if (!is(nodes, ARRAY))
+        return reject(l, nodes->span, "expected a layout of nodes");
     if (!is(ids, ARRAY))
-        return reject(l, layout->span, "layout without native bindings");
+        return reject(l, nodes->span, "layout without native bindings");
+    val *rest = copy_except(l->arena, l->document->as.object.fields, (const char *[]){"layout", NULL}, 0);
+    if (!rest)
+        return false;
+    l->document->as.object.fields = rest;
     each(i, nodes)
     {
         const val *node = at(nodes, i), *instance = get(node, "instance"), *parts = get(node, "parts");
@@ -4946,7 +4891,7 @@ static bool attach_layouts(lowering *l, nmf_ast_t *a)
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root ***scripts_out, size_t *count_out)
 {
     lowering state = {.document = doc, .source = a, .st = st, .arena = st->arena}, *l = &state;
-    if (!attach_layouts(l, a))
+    if (!attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
     l->size = length(ids);
@@ -5010,7 +4955,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, root *doc, root
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)
             l->count++;
-        else if (r != doc && r->kind != NMF_ROOT_SCRIPT && r->kind != NMF_ROOT_LAYOUT)
+        else if (r != doc && r->kind != NMF_ROOT_SCRIPT)
             return reject(l, r->span, "unexpected declaration");
     }
     l->objects = nmf_static_alloc(st, (l->count + 1) * sizeof(root *));

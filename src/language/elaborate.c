@@ -280,7 +280,8 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            if (expr_uses(v->as.port.override_index, name) || expr_uses(v->as.port.value, name))
+            if (expr_uses(v->as.port.override_index, name) || expr_uses(v->as.port.value, name) ||
+                expr_uses(v->as.port.destination, name))
                 return true;
             break;
         case NMF_ITEM_REG:
@@ -1786,6 +1787,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         fail(e, v->span, "A native node takes its parameter values from an exact body");
         return;
     }
+    if (v->as.node.operation.text.data) {
+        fail(e, v->as.node.operation.span, "An Op node's operation is not yet compiled here");
+        return;
+    }
     nmf_ast_item_t *node = clone(e, v);
     if (!node)
         return;
@@ -2159,17 +2164,18 @@ static nmf_ast_expr_t *slot_path(elaboration_t *e, nmf_ast_name_t owner, const n
     path->as.path.count = 1;
     return path;
 }
-/* A link for a slot whose value names a parameter: a pin reads it, an
- * output writes it. */
-static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port)
+/* A link for a pin whose value names the parameter it reads, or for an
+ * output to the parameter `->` names. */
+static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port,
+                                 nmf_ast_expr_t *other)
 {
     nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, port->span);
     nmf_ast_expr_t *slot = slot_path(e, owner, port);
     if (!link || !slot)
         return NULL;
     bool pin = port->as.port.lane == NMF_PORT_IN;
-    link->as.connect.from = pin ? port->as.port.value : slot;
-    link->as.connect.to = pin ? slot : port->as.port.value;
+    link->as.connect.from = pin ? other : slot;
+    link->as.connect.to = pin ? slot : other;
     return link;
 }
 static bool connectable(const nmf_ast_item_t *port)
@@ -2178,9 +2184,10 @@ static bool connectable(const nmf_ast_item_t *port)
            (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT);
 }
 /* `pin x: T = e` says where x's value comes from, everywhere: a constant
- * is its value, the name of a parameter is its source. In a node's body,
- * and in a graph's declaration of its own pins and outputs, a value that
- * names a parameter of the graph around becomes a link. */
+ * is its value, the name of a parameter is its source. `pout x: T -> p`
+ * says where x writes, and `= e` only ever its value. In a node's body,
+ * and in a graph's declaration of its own pins and outputs, a pin's source
+ * and an output's destinations in the graph around become links. */
 static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
                                        nmf_ast_items_t input)
 {
@@ -2195,11 +2202,37 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
         bool edited = false;
         for (size_t j = 0; j < slots.count && !e->st.failed; j++) {
             const nmf_ast_item_t *port = slots.data[j];
-            if (!connectable(port) || !named_slot(env, syms, port->as.port.value)) {
+            bool out = port->kind == NMF_ITEM_PORT && port->as.port.lane == NMF_PORT_OUT;
+            if (out && connectable(port) && named_slot(env, syms, port->as.port.value)) {
+                fail(e, port->as.port.value->span,
+                     "An output names the parameter it writes after ->, as in pout x: T -> p");
+                break;
+            }
+            const nmf_ast_expr_t *to = out ? port->as.port.destination : NULL;
+            if (out && to) {
+                size_t n = to->kind == NMF_EXPR_LIST ? to->as.list.count : 1;
+                for (size_t k = 0; k < n && !e->st.failed; k++) {
+                    nmf_ast_expr_t *one = to->kind == NMF_EXPR_LIST ? to->as.list.items[k] : (nmf_ast_expr_t *)to;
+                    if (!connectable(port) || !named_slot(env, syms, one)) {
+                        fail(e, one->span, "-> names a parameter of the graph around the output");
+                        break;
+                    }
+                    append(e, &links, slot_link(e, owner, port, one));
+                }
+                edited = true;
+                if (node && v->as.node.with_values && !port->as.port.value)
+                    continue; /* A with body lists only what it changes. */
+                nmf_ast_item_t *kept_port = clone(e, port);
+                if (kept_port)
+                    kept_port->as.port.destination = NULL;
+                append(e, &kept, kept_port);
+                continue;
+            }
+            if (out || !connectable(port) || !named_slot(env, syms, port->as.port.value)) {
                 append(e, &kept, port);
                 continue;
             }
-            append(e, &links, slot_link(e, owner, port));
+            append(e, &links, slot_link(e, owner, port, port->as.port.value));
             edited = true;
             if (node && v->as.node.with_values)
                 continue; /* A with body lists only what it changes. */
@@ -2791,7 +2824,6 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
             break;
         case NMF_ROOT_OBJECT:
         case NMF_ROOT_DOCUMENT:
-        case NMF_ROOT_LAYOUT:
             roots[count] = nmf_static_alloc(&e.st, sizeof(*root));
             if (roots[count])
                 *roots[count++] = *root;

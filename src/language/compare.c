@@ -638,7 +638,8 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
         return a->as.port.pulse == b->as.port.pulse && a->as.port.lane == b->as.port.lane &&
                same_declared(c, a->as.port.name, b->as.port.name) &&
                same_type_ref(a->as.port.type, b->as.port.type) &&
-               same_expr(c, a->as.port.value, b->as.port.value);
+               same_expr(c, a->as.port.value, b->as.port.value) &&
+               same_expr(c, a->as.port.destination, b->as.port.destination);
     if (a->kind == NMF_ITEM_EXPOSE)
         return a->as.expose.output == b->as.expose.output &&
                same_declared(c, a->as.expose.name, b->as.expose.name) &&
@@ -653,7 +654,8 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
         return same_name(a->as.pulse, b->as.pulse);
     if (a->kind == NMF_ITEM_NODE)
         return same_declared(c, a->as.node.name, b->as.node.name) &&
-               nmf_ast_type_name_equal(a->as.node.type, b->as.node.type);
+               nmf_ast_type_name_equal(a->as.node.type, b->as.node.type) &&
+               nmf_text_equal(a->as.node.operation.text, b->as.node.operation.text);
     if (a->kind == NMF_ITEM_FSM || a->kind == NMF_ITEM_HANDLER || a->kind == NMF_ITEM_TIMER) {
         nmf_ast_item_t *x = (nmf_ast_item_t *)a, *y = (nmf_ast_item_t *)b;
         return same_declarations((nmf_ast_items_t){&x, 1}, (nmf_ast_items_t){&y, 1});

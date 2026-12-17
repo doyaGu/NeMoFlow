@@ -792,7 +792,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
         if (r->kind == NMF_ROOT_SCRIPT) {
             if (!script(&w, r, NULL, &tree->arena))
                 return false;
-        } else if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_LAYOUT) {
+        } else if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT) {
             const nmf_ast_value_t *fields = r->as.object.fields;
             size_t head = r->span.begin;
             const nmf_ast_value_t *schema = NULL;

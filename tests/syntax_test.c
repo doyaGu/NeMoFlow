@@ -965,6 +965,33 @@ static void object_syntax(void)
     nmf_free(text);
     nmf_ast_destroy(tree);
 
+    /* An Op names its operation as a call does; an output names what it
+     * writes after ->; a quoted name before ( is a name, not a string. */
+    tree = parsed("script S on none {\n"
+                  "    local p: int = 0; local q: T.\"Vector 2D\" = \"Vector 2D\"(1, 2);\n"
+                  "    node a: Op<Addition>; node b: Op<\"Get Object By Name\">;\n"
+                  "    graph g { pout r: int = 3 -> p; pout s: int -> [p, p]; }\n"
+                  "}");
+    text = NULL;
+    REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "node a: Op<Addition>;") && strstr(text, "node b: Op<\"Get Object By Name\">;"));
+    REQUIRE(strstr(text, "pout r: int = 3 -> p;") && strstr(text, "pout s: int -> [p, p];"));
+    REQUIRE(strstr(text, "= \"Vector 2D\"(1, 2);"));
+    {
+        const nmf_ast_item_t *q = tree->roots[0]->as.script.items.data[1];
+        REQUIRE(q->as.port.value->kind == NMF_EXPR_PATH && !q->as.port.value->as.path.base &&
+                q->as.port.value->as.path.name.quoted);
+    }
+    copy = parsed(text);
+    {
+        char *again = NULL;
+        REQUIRE(nmf_ast_print(copy, &again, NULL) == NMF_OK && !strcmp(again, text));
+        nmf_free(again);
+    }
+    nmf_ast_destroy(copy);
+    nmf_free(text);
+    nmf_ast_destroy(tree);
+
     tree = parsed("overlay A on document() {set plugins = [];}\n"
                   "overlay B on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"a0\";}\n"
                   "overlay C on object(file_id: 0x12) {delete;}\n"

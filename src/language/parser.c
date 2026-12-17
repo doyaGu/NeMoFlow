@@ -869,8 +869,9 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     nmf_ast_name_t name = {0};
     if (kind == NMF_TOKEN_STRING) {
         bool have = string(p, &name);
-        /* A quoted name is a path only when a member follows it. */
-        if (p->lex.kind != '.') {
+        /* A quoted name is a path when a member or a call follows it, as a
+         * bare one is; otherwise it is a string. */
+        if (p->lex.kind != '.' && p->lex.kind != '(') {
             nmf_ast_value_t *v = have ? new_value(p, NMF_VALUE_STRING, begin) : NULL;
             if (v)
                 v->as.text = name.text;
@@ -1165,18 +1166,43 @@ static nmf_ast_expr_t *head(parser_t *p)
 
 /* The `then` clauses after an emit or an assignment, and the `;` that ends
  * it unless a block ends it. */
+/* A statement a `then` may follow starts a child node: `emit x.in[k]`, or
+ * a plain assignment that a node makes, named with `via` or read from its
+ * pins; which node it is, is the checker's to say. */
+static bool starts_child(const nmf_ast_stmt_t *s)
+{
+    if (s->kind == NMF_STMT_ASSIGN)
+        return !s->as.assign.compound;
+    const nmf_ast_expr_t *e = s->kind == NMF_STMT_EMIT ? s->as.emit : NULL;
+    return e && e->kind == NMF_EXPR_PATH && e->as.path.count &&
+           e->as.path.postfix[e->as.path.count - 1].kind == NMF_POSTFIX_PORT && pulse_path(e, "in");
+}
+
 static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 {
     struct {
         nmf_ast_then_t *items;
         size_t count, capacity;
     } list = {0};
-    bool ended = false;
+    bool ended = false, single = false;
+    if (at_word(p, "then") && !starts_child(s)) {
+        fail(p, "then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes");
+        return;
+    }
     while (!p->failed && !ended) {
         size_t begin = p->lex.span.begin;
         if (!word(p, "then"))
             break;
         nmf_ast_then_t t = {0};
+        /* One clause follows the node's only output; clauses naming outputs
+         * follow several. The two do not mix. */
+        bool named = at_word(p, "out");
+        if (list.count && (single || !named)) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                    "then without an output follows the node's only output, so it is its only clause");
+            break;
+        }
+        single = !named;
         if (word(p, "out")) {
             need(p, '[');
             t.port = selector(p, 0);
@@ -1192,7 +1218,10 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
             nmf_ast_expr_t *head = selector(p, 0);
             if (!p->failed && p->lex.kind == '=') {
                 inner.kind = NMF_STMT_ASSIGN;
-                if (head->kind != NMF_EXPR_PATH || head->as.path.base || head->as.path.count)
+                if (head->kind == NMF_EXPR_VALUE && head->as.value->kind == NMF_VALUE_STRING)
+                    inner.as.assign.name = (nmf_ast_name_t){
+                        .text = head->as.value->as.text, .span = head->span, .quoted = true};
+                else if (head->kind != NMF_EXPR_PATH || head->as.path.base || head->as.path.count)
                     fail_at(p, head->span, "Expected a name to assign after then");
                 else
                     inner.as.assign.name = head->as.path.name;
@@ -1200,11 +1229,12 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
                 inner.as.assign.value = selector(p, 0);
                 if (word(p, "via"))
                     inner.as.assign.via = selector(p, 0);
-            } else {
+            } else
                 inner.as.emit = head;
-                if (!p->failed && !pulse_path(head, "in"))
-                    fail_at(p, head->span, "Expected a pulse input or an assignment after then");
-            }
+            /* A chain ends in any pulse input; only a link that starts a
+             * child continues it. */
+            if (!p->failed && (inner.kind == NMF_STMT_ASSIGN ? !starts_child(&inner) : !pulse_path(head, "in")))
+                fail_at(p, head->span, "Expected a pulse input or an assignment a node makes after then");
             thens(p, &inner, depth + 1);
             nmf_ast_stmt_t *one = allocate(p, sizeof(*one)), **items = allocate(p, sizeof(*items));
             if (one && items) {
@@ -1736,8 +1766,14 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
     if (!pulse) {
         if (with_values ? take(p, ':') : need(p, ':'))
             qualified_type(p, &item->as.port.type);
-        if (with_values ? need(p, '=') : take(p, '='))
+        /* An output may name, after its value, the parameters it writes. */
+        bool writes = lane == NMF_PORT_OUT;
+        if ((with_values && !(writes && at_arrow(p))) ? need(p, '=') : take(p, '='))
             item->as.port.value = selector(p, 0);
+        if (writes && at_arrow(p)) {
+            arrow(p);
+            item->as.port.destination = selector(p, 0);
+        }
     }
     return need(p, ';');
 }
@@ -2037,6 +2073,13 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             need(p, ':');
             item.as.node.type = type_name(p);
             item.as.node.prototype_guid = prototype_selector(p, &item.as.node.type, &item.as.node.guid);
+            /* `Op<Name>` names the operation, as a call names it. */
+            if (!item.as.node.prototype_guid && take(p, '<')) {
+                if (structural_name(p, &item.as.node.operation) &&
+                    (!item.as.node.operation.text.size || has_nul(item.as.node.operation.text)))
+                    fail_at(p, item.as.node.operation.span, "An operation name cannot be empty or contain NUL");
+                need(p, '>');
+            }
             if (p->lex.kind == '(')
                 item.as.node.arguments = type_arguments(p, &item.as.node.has_arguments);
             if (word(p, "with")) {
@@ -3315,13 +3358,6 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         return object_declaration(p, out);
     if (word(p, "document"))
         return document_declaration(p, out);
-    if (word(p, "layout")) {
-        if (out->attribute_count) {
-            fail(p, "A layout cannot have attributes");
-            return false;
-        }
-        return authored_object(p, out, NMF_ROOT_LAYOUT);
-    }
     if (word(p, "block") || word(p, "behavior"))
         return block_declaration(p, out, false, 0);
     if (word(p, "operation"))

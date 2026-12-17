@@ -921,6 +921,11 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         name(b, v->as.node.name);
         text(b, ": ");
         prototype_ref(b, v->as.node.type, v->as.node.prototype_guid, depth);
+        if (v->as.node.operation.text.data) {
+            text(b, "<");
+            name(b, v->as.node.operation);
+            text(b, ">");
+        }
         if (v->as.node.has_arguments)
             arguments(b, v->as.node.arguments);
         if (v->as.node.exact || v->as.node.with_values) {
@@ -1021,6 +1026,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         if (v->as.port.value) {
             text(b, " = ");
             expression(b, v->as.port.value);
+        }
+        if (v->as.port.destination) {
+            text(b, " -> ");
+            expression(b, v->as.port.destination);
         }
         break;
     case NMF_ITEM_GENERATED:
@@ -1442,11 +1451,10 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         break;
     case NMF_ROOT_CLASS:
     case NMF_ROOT_OBJECT:
-    case NMF_ROOT_DOCUMENT:
-    case NMF_ROOT_LAYOUT: {
+    case NMF_ROOT_DOCUMENT: {
         attributes(b, r);
-        if (r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_LAYOUT)
-            text(b, r->kind == NMF_ROOT_LAYOUT ? "layout" : "document");
+        if (r->kind == NMF_ROOT_DOCUMENT)
+            text(b, "document");
         else {
             text(b, r->kind == NMF_ROOT_CLASS ? "extern class " : "object ");
             /* An object may be named in quotes; a class name is a bare word. */

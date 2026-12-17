@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=4a1ff0b0edaf9a267701c066623430f8e9a02c667d36c9d11c2805daa88f88d7 size=589
+[format]
+status=0
+text sha256=4983dd4da66383cb6630a0c6a355857b2cac7f8d285d5e1c7ab16d3b2c1fc7c4 size=335
+stable=1
+faithful=1
+[analyze]
+status=3 line=7 column=29 detail=E_FLOW_STATIC 7:29: An output names the parameter it writes after ->, as in pout x: T -> p
+[damage]
+cases=324 diagnostics sha256=2fa414e7ae973bcb803178f8b1492a2327b493744e712e7315c1b708227906d2 size=29099

@@ -81,7 +81,7 @@ bool nmf_doc_authored(const nmf_ast_t *a)
 {
     for (size_t i = 0; i < a->root_count; ++i) {
         const root_t *r = a->roots[i];
-        if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_LAYOUT ||
+        if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT ||
             ((r->kind == NMF_ROOT_SCRIPT || r->kind == NMF_ROOT_INSTANCE) && r->as.script.owner_symbol.text.size))
             return true;
     }

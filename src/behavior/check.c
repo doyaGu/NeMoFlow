@@ -2198,7 +2198,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
         }
         /* Only these prototypes have a verified synchronous protocol. */
         if (!allowed || v->as.node.exact || v->as.node.with_values || v->as.node.has_arguments ||
-            declared(c, instance.name)) {
+            v->as.node.operation.text.data || declared(c, instance.name)) {
             fail(c, v->span, "A node the behavior calls is a Nop, Translate, \"Set Position\" or "
                              "\"NeMoFlow Check Int v1\" "
                              "node declared once, without a body or arguments");

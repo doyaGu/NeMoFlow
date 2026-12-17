@@ -497,7 +497,7 @@ run(0 "" compile --new "${v8}.shadow.nmf" -o "${v8}.shadow.nmo")
 readable("${v8}.shadow.nmo" "${v8}.shadow.readable" --lift)
 require_text("${v8}.shadow.readable.nmf" "in start2;")
 require_text("${v8}.shadow.readable.nmf" "graph start {")
-require_text("${v8}.shadow.readable.nmf" "start2 -> start.in[Enter]")
+require_text("${v8}.shadow.readable.nmf" [=[start2 -> start.in["Enter"]]=])
 
 # Children are named within their graph, so two graphs alike read alike:
 # each graph's Notify node reads as notify. Bindings name them by path.
@@ -661,7 +661,7 @@ string(REPLACE ".notify\"" ".alert\"" named "${named}")
 string(REGEX REPLACE "([ .\"])speed([;:\"])" "\\1velocity\\2" named "${named}")
 string(REPLACE "graph twin" "graph copy" named "${named}")
 string(REPLACE "graph inner {\n        in Enter;" "graph inner {\n        in begin;" named "${named}")
-string(REPLACE "inner.in[Enter]" "inner.in[begin]" named "${named}")
+string(REPLACE [=[inner.in["Enter"]]=] [=[inner.in["begin"]]=] named "${named}")
 string(REPLACE "on (Enter)" "on (begin)" named "${named}")
 string(REPLACE "\"pass.twin" "\"pass.copy" named "${named}")
 file(WRITE "${v8}.named.nmf" "${named}")
@@ -678,9 +678,9 @@ endif()
 require_text("${v8}.kept.nmf" "graph copy {")
 require_text("${v8}.kept.nmf" "pin A: int = velocity;")
 require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
-require_text("${v8}.kept.nmf" "emit alert.in[trigger];")
+require_text("${v8}.kept.nmf" [=[emit alert.in["Trigger"];]=])
 require_text("${v8}.kept.nmf" "in begin;")
-require_text("${v8}.kept.nmf" "-> inner.in[begin]")
+require_text("${v8}.kept.nmf" [=[-> inner.in["begin"]]=])
 require_text("${v8}.kept.nmf" "in Enter;")
 
 # The lifted document lists its objects in saved order, so a source may
@@ -1938,23 +1938,23 @@ string(REPLACE [=[message("Go")]=] [=[message("Nowhere")]=] invalid "${talk_text
 reject("${invalid}" "expected a constant or an object's name")
 # An Op names its operation; the two locals keeping its guid leave their
 # values out, and compiling finds the guid by that name.
-require_text("${v8}.visibility.readable.nmf" "Op(operation: \"Get Object By Name\") with {")
+require_text("${v8}.visibility.readable.nmf" "Op<\"Get Object By Name\"> with {")
 file(READ "${v8}.visibility.readable.nmf" op_text)
 if(op_text MATCHES "value: (1502741494|598761622)")
     message(FATAL_ERROR "An Op naming its operation should leave its guid out:\n${op_text}")
 endif()
-# A node's editor layout leaves its binding for the layout root after the
-# document, which compiling puts back on the binding of the node it names.
+# A node's editor layout leaves its binding for the document's layout field,
+# which compiling puts back on the binding of the node it names.
 string(REPLACE [=[name:"Hide";behavior:]=]
                [=[name:"Hide";layout:[{node:&hide,style:512,index:1,position:[580,40],size:[60,20],
     expanded:[0,0],routes:[],operations:[],comments:[]}];behavior:]=] laid_out "${visibility}")
 native_tree(laid_out)
 set(view "${v8}.laid_out.readable.nmf")
 file(READ "${view}" laid_text)
-string(FIND "${laid_text}" "\nlayout {\n    nodes: [" layout_at)
+string(FIND "${laid_text}" "\n    layout: [" layout_at)
 string(FIND "${laid_text}" "position: [580, 40]" position_at)
 if(layout_at LESS 0 OR position_at LESS layout_at)
-    message(FATAL_ERROR "Expected the node's position in a layout root:\n${laid_text}")
+    message(FATAL_ERROR "Expected the node's position in the document's layout:\n${laid_text}")
 endif()
 require_text("${view}" "instance: &\"scene.hideSkyLayer\",")
 string(REPLACE "position: [580, 40]" "position: [600, 40]" moved "${laid_text}")
@@ -1962,15 +1962,19 @@ file(WRITE "${v8}.laid_out.moved.nmf" "${moved}")
 run(0 "" compile --new "${v8}.laid_out.moved.nmf" -o "${v8}.laid_out.moved.nmo")
 run(0 "" decompile --objects --lift "${v8}.laid_out.moved.nmo" -o "${v8}.laid_out.moved.again.nmf")
 require_text("${v8}.laid_out.moved.again.nmf" "position: [600, 40]")
-foreach(case IN ITEMS "unknown node" "twice")
+# A top-level layout is no longer a declaration.
+string(SUBSTRING "${laid_text}" 0 ${layout_at} head)
+file(WRITE "${v8}.laid_out.root.nmf" "${head}\n}\nlayout {\n    nodes: [];\n}\n")
+run(2 "Expected a declaration but found 'layout'" compile --new "${v8}.laid_out.root.nmf" -o "${v8}.laid_out.root.nmo")
+foreach(case IN ITEMS "unknown node" "not a list")
     if(case STREQUAL "unknown node")
         string(SUBSTRING "${laid_text}" 0 ${layout_at} head)
         string(SUBSTRING "${laid_text}" ${layout_at} -1 tail)
         string(REPLACE "instance: &\"scene.hideSkyLayer\"" "instance: &\"scene.missing\"" tail "${tail}")
         set(bad "${head}${tail}")
     else()
-        string(REPLACE "\nlayout {" "\nlayout {\n}\nlayout {" bad "${laid_text}")
-        set(case "duplicate layout")
+        string(REPLACE "\n    layout: [" "\n    layout: 7;\n    unused: [" bad "${laid_text}")
+        set(case "expected a layout of nodes")
     endif()
     file(WRITE "${v8}.laid_out.bad.nmf" "${bad}")
     run(2 "${case}" compile --new "${v8}.laid_out.bad.nmf" -o "${v8}.laid_out.bad.nmo")
@@ -2018,7 +2022,7 @@ native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
 require_text("${view}" "node copy: Identity;")
 require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" "node add: Op(operation: \"Addition\");")
+require_text("${view}" "node add: Op<Addition>;")
 # The only handler of the Op's output follows the statement that starts it.
 require_text("${view}" "computedOutput = left + right via add then yes;")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
@@ -2046,15 +2050,15 @@ require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = lInput + rInput;"
 # What the only handler of a node's output runs follows, as `then`, the one
 # statement that starts the node.
 require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
-require_text("${v8}.nested.readable.nmf" "emit notify.in[trigger];")
+require_text("${v8}.nested.readable.nmf" [=[emit notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
 # A native node leaves out its pulses; declaring them lets a source rename one.
-string(REPLACE "trigger" "receive" renamed "${nested}")
+string(REPLACE [=[["Trigger"]]=] [=[["receive"]]=] renamed "${nested}")
 string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in receive; }]=] renamed "${renamed}")
 file(WRITE "${v8}.port.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.port.nmf" -o "${v8}.port.nmo")
 same("${v8}.nested.nmo" "${v8}.port.nmo")
-string(REPLACE "notify.in[trigger]" "notify.in[unknown]" invalid "${nested}")
+string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["unknown"]]=] invalid "${nested}")
 reject("${invalid}" "invalid action destination")
 readable("${SCRATCH}/widget.cmo" "${SCRATCH}/widget.readable" --import widgets)
 readable("${SCRATCH}/states.cmo" "${SCRATCH}/states.readable" --import stateslib)
@@ -2068,11 +2072,12 @@ function(build_pulse_variant name source)
     run(0 "" compile --new "${v8}.${name}.nmf" -o "${v8}.${name}.nmo")
 endfunction()
 
-string(REPLACE "notify.in[trigger]" [=["notify".in["trigger"]]=] quoted "${nested}")
+string(REPLACE [=[notify.in["Trigger"]]=] [=["notify".in["Trigger"]]=] quoted "${nested}")
 build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
 string(REPLACE [=[node notify: "Bezier Progression";]=] [=[node notify: "Bezier Progression" with { in "start now"; }]=] spaced "${nested}")
-string(REPLACE "notify.in[trigger]" [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
+string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["start\u0020now"]]=] spaced "${spaced}")
+string(REPLACE [=[["Enter"]]=] [=[["in"]]=] spaced "${spaced}")
 string(REGEX REPLACE "([[ (])Enter([];)])" [=[\1"in"\2]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")
 string(REPLACE "start ->" [=["begin now" ->]=] spaced "${spaced}")
@@ -2087,12 +2092,12 @@ readable("${v8}.spaced9.nmo" "${v8}.spaced9.readable" --lift)
 
 # Numeric text never falls back to an ordinal. A quoted path stays one name.
 foreach(selector IN ITEMS "0" "unknown")
-    string(REPLACE "notify.in[trigger]" "notify.in[\"${selector}\"]" invalid "${nested}")
+    string(REPLACE [=[notify.in["Trigger"]]=] "notify.in[\"${selector}\"]" invalid "${nested}")
     reject("${invalid}" "invalid action destination")
 endforeach()
-string(REPLACE "notify.in[trigger]" [=["notify.in[trigger]"]=] invalid "${nested}")
+string(REPLACE [=[notify.in["Trigger"]]=] [==["notify.in[\"Trigger\"]"]==] invalid "${nested}")
 reject("${invalid}" "invalid action destination")
-string(REPLACE "inner.in[Enter]" [=[inner.in["missing"]]=] invalid "${nested}")
+string(REPLACE [=[inner.in["Enter"]]=] [=[inner.in["missing"]]=] invalid "${nested}")
 reject("${invalid}" "unknown pulse")
 
 file(READ "${v8}.flow.readable.nmf" flow)
@@ -2132,11 +2137,11 @@ endforeach()
 string(REPLACE "via add then yes;" "via add then out[3] { emit yes; }" invalid "${pulse_tree}")
 reject("${invalid}" "then names no output of the node its statement starts")
 string(REPLACE "emit no;\n        }\n    }" "emit no then yes;\n        }\n    }" invalid "${pulse_tree}")
-reject("${invalid}" "then follows no child node")
+reject("${invalid}" "then follows a statement that starts a child node")
 # A statement may show one pin's value and read another, whose line stays.
 string(REPLACE "left + right via add" "add.pin[0] + right via add" invalid "${pulse_tree}")
-string(REPLACE [=[node add: Op(operation: "Addition");]=]
-       [=[node add: Op(operation: "Addition") with { pin Left: int = left; }]=] invalid "${invalid}")
+string(REPLACE [=[node add: Op<Addition>;]=]
+       [=[node add: Op<Addition> with { pin Left: int = left; }]=] invalid "${invalid}")
 build_pulse_variant(half_via "${invalid}")
 same("${v8}.tree.nmo" "${v8}.half_via.nmo")
 string(REPLACE "via copy;" "via nobody;" invalid "${pulse_tree}")
@@ -2155,8 +2160,8 @@ string(REPLACE [=[node check: "Binary Switch";]=] [=[node check: "Binary Switch"
 string(REPLACE "if true via check" [=[if check.pin["Condition"]]=] pulse_tree "${pulse_tree}")
 string(REPLACE "pin First: int = -1;" "pin Test: int = -1;\n        pin First: int = -1;" pulse_tree "${pulse_tree}")
 string(REPLACE "case -1 via pick" [=[case pick.pin["Test"]]=] pulse_tree "${pulse_tree}")
-string(REPLACE [=[node add: Op(operation: "Addition");]=]
-       [=[node add: Op(operation: "Addition") with { pin Left: int = left; pin Right: int = right; }]=]
+string(REPLACE [=[node add: Op<Addition>;]=]
+       [=[node add: Op<Addition> with { pin Left: int = left; pin Right: int = right; }]=]
        pulse_tree "${pulse_tree}")
 string(REPLACE "left + right via add" [=[add.pin["Left"] + add.pin["Right"]]=] pulse_tree "${pulse_tree}")
 build_pulse_variant(pin_form "${pulse_tree}")
@@ -2198,21 +2203,22 @@ same("${v8}.repeated_pin.nmo" "${v8}.named_one.nmo")
 string(REPLACE "add.pin[0]" [=[add.pin["Left"]]=] invalid "${numbered}")
 reject("${invalid}" "ambiguous native pin name")
 string(REPLACE "go, alt" [=["go", "alt"]=] events "${pulse_tree}")
-string(REPLACE "copy.out[0]" [=[copy.out["output"]]=] events "${events}")
+string(REPLACE "copy.out[0]" [=[copy.out["Out"]]=] events "${events}")
 string(REPLACE "emit yes;" [=[emit "yes";]=] events "${events}")
 build_pulse_variant(quoted_events "${events}")
 same("${v8}.tree.nmo" "${v8}.quoted_events.nmo")
-string(REPLACE "copy.out[0]" [=[copy.out[output]]=] by_label "${pulse_tree}")
-build_pulse_variant(pulse_label "${by_label}")
-same("${v8}.tree.nmo" "${v8}.pulse_label.nmo")
+# A bare word in brackets is a constant, here as anywhere; a pulse is named
+# in quotes.
+string(REPLACE "copy.out[0]" [=[copy.out[output]]=] invalid "${pulse_tree}")
+reject("${invalid}" "name a pulse in quotes")
 string(REPLACE "copy.out[0]" [=[copy.out["input"]]=] invalid "${pulse_tree}")
 reject("${invalid}" "invalid native event")
-string(REPLACE "go, alt" [=[copy.out[0], copy.out["output"]]=] duplicate "${pulse_tree}")
+string(REPLACE "go, alt" [=[copy.out[0], copy.out["Out"]]=] duplicate "${pulse_tree}")
 reject("${duplicate}" "duplicate any input")
 
 # Authored logic uses compiler-local ports. All spellings of a child
 # endpoint must map to the same one, even after switching to this path.
-string(REPLACE "emit notify.in[trigger];" [=[let n = 3; if n > 0 { emit notify.in["trigger"]; }]=]
+string(REPLACE [=[emit notify.in["Trigger"];]=] [=[let n = 3; if n > 0 { emit notify.in["Trigger"]; }]=]
        authored "${nested}")
 build_pulse_variant(authored_quoted "${authored}")
 same("${v8}.authored.nmo" "${v8}.authored_quoted.nmo")
@@ -2221,7 +2227,7 @@ string(REPLACE [=[saved = copy.pin["Value"];]=] "let n = 1; if n > 0 { emit yes;
 reject("${duplicate}" "any takes distinct input pulses")
 string(REPLACE "any(" "all(" duplicate_all "${duplicate}")
 reject("${duplicate_all}" "all takes distinct input pulses")
-string(REPLACE [=[copy.out["output"]]=] [=[add.out["output"]]=] distinct "${duplicate}")
+string(REPLACE [=[copy.out["Out"]]=] [=[add.out["Out"]]=] distinct "${duplicate}")
 build_pulse_variant(distinct "${distinct}")
 readable("${v8}.distinct.nmo" "${v8}.distinct.readable" --lift)
 
@@ -2249,11 +2255,17 @@ string(REPLACE "inputs:[&beginCopy]" "inputs:[&beginCopy,&altCopy]" table "${tab
 string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" table "${table}")
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
-require_text("${v8}.table.readable.nmf" "savedOutput = right via copy.in[other];")
-require_text("${v8}.table.readable.nmf" "pout Result: int = saved;")
-require_text("${v8}.table.readable.nmf" "if check.found()")
-reject_script("Check_12.found()" "Check_12.removed()")
-reject_script("Check_12.found()" "Check_12.found(1)")
+require_text("${v8}.table.readable.nmf" [=[savedOutput = right via copy.in["Other"];]=])
+require_text("${v8}.table.readable.nmf" "pout Result: int -> saved;")
+# A node's outcomes are its outputs, as for any node; no method stands for one.
+require_text("${v8}.table.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
+file(READ "${v8}.table.readable.nmf" table_view)
+string(REPLACE [=[emit check.in[0] then out["True"] {
+            emit yes;
+        } then out["False"] {]=] [=[if check.found() {
+            emit yes;
+        } else {]=] invalid "${table_view}")
+reject("${invalid}" "Unknown operation 'found'")
 reject_script("Copy_6.pin[1]" "Copy_6.pin[2]")
 reject_script("ParameterOut_10 = Copy" "ParameterOut_25 = Copy")
 string(REPLACE "Copy_6.pin[0]" "Copy_6.pin[1]" redirected "${lifted}")
@@ -2267,8 +2279,7 @@ native_tree(missing_cell)
 string(REPLACE "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" "flags:32776,prototype:guid\"5d303e9d-552c0af2\"" database "${table}")
 string(REPLACE "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]," "" database "${database}")
 native_tree(database)
-require_text("${v8}.database.readable.nmf" "if check.ok()")
-reject_script("Check_12.ok()" "Check_12.found()")
+require_text("${v8}.database.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
 if(DISPATCH_TEST)
     foreach(which IN ITEMS table redirected_graph missing_cell)
         execute_process(COMMAND "${DISPATCH_TEST}" "${DATA_DIR}" "${v8}.${which}.nmo" original

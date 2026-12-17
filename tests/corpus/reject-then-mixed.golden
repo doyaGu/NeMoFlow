@@ -1,0 +1,8 @@
+[parse]
+status=3 line=7 column=52 detail=E_FLOW_SYNTAX 7:52: then without an output follows the node's only output, so it is its only clause
+[format]
+status=3 line=7 column=52 detail=E_FLOW_SYNTAX 7:52: then without an output follows the node's only output, so it is its only clause
+[analyze]
+status=3 line=7 column=52 detail=E_FLOW_SYNTAX 7:52: then without an output follows the node's only output, so it is its only clause
+[damage]
+cases=320 diagnostics sha256=552c888c95424042529e853e5801589b2d84330c41ec94f63531c62623b33459 size=35716
