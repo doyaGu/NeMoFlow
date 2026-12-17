@@ -555,6 +555,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             else
                 text(b, " = ");
             expression(b, s->as.assign.value);
+            if (s->as.assign.via) {
+                text(b, " via ");
+                expression(b, s->as.assign.via);
+            }
             break;
         }
         text(b, ";\n");

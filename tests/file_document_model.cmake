@@ -1757,9 +1757,10 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "rootGroup: &host;")
     require_text("${file}.detached.nmf" "tint: [0.125, 0.25, 0.75, 1.0];")
     require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
-    # A pin fed by another parameter names it in the node.
-    require_text("${file}.detached.nmf" "node copy: Identity with { pin Value: int = sumOutput; }")
-    require_text("${file}.detached.nmf" [=[copy.pin["Value"]]=])
+    # An Identity whose pin one assignment reads shows the pin's source
+    # there, and its node says nothing more.
+    require_text("${file}.detached.nmf" "node copy: Identity;")
+    require_text("${file}.detached.nmf" "saved = sumOutput via copy;")
     file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update on object(\"HUD\") {
         set tint[1] = 0.375;
         set transform[12] = -9;
@@ -1965,7 +1966,8 @@ string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "node copy: Identity with { pin Value: int = sumOutput; }")
+require_text("${view}" "node copy: Identity;")
+require_text("${view}" "saved = sumOutput via copy;")
 require_text("${view}" "node add: Op(operation: \"Addition\") with {\n        pin Left: int = left;\n        pin Right: int = right;\n    }")
 require_text("${view}" "wire sumOutput: int = leftInput + rightInput;")
 require_text("${view}" "on (add.out[output]) { emit yes; }")
@@ -2051,10 +2053,27 @@ string(REPLACE [=[emit "other";]=] [=[emit "in";]=] invalid "${flow}")
 reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
-foreach(expr IN ITEMS [=[saved = copy.pin["Value"];]=] [=[if check.pin["Condition"]]=]
+foreach(expr IN ITEMS "node copy: Identity;" "saved = sumOutput via copy;" [=[if check.pin["Condition"]]=]
         [=[case pick.pin["Test"]]=] [=[add.pin["Left"] + add.pin["Right"]]=])
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
+# An assignment shows the value an Identity's one pin holds, `x = VALUE via
+# node;`; changing it changes the pin, and it reads back the same way.
+string(REPLACE "saved = sumOutput via copy;" "saved = right via copy;" via_edit "${pulse_tree}")
+build_pulse_variant(via_edit "${via_edit}")
+readable("${v8}.via_edit.nmo" "${v8}.via_edit.readable" --lift)
+require_text("${v8}.via_edit.readable.nmf" "saved = right via copy;")
+string(REPLACE "via copy;" "via nobody;" invalid "${pulse_tree}")
+reject("${invalid}" "via names no child node with one input")
+string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" invalid
+       "${pulse_tree}")
+reject("${invalid}" "given by a via assignment too")
+# The pin's line in its node and a statement reading it say the same.
+string(REPLACE "node copy: Identity;" "node copy: Identity with { pin Value: int = sumOutput; }" pulse_tree
+       "${pulse_tree}")
+string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["Value"];]=] pulse_tree "${pulse_tree}")
+build_pulse_variant(pin_form "${pulse_tree}")
+same("${v8}.tree.nmo" "${v8}.pin_form.nmo")
 string(REPLACE [=[copy.pin["Value"]]=] "copy.pin[0]" mixed "${pulse_tree}")
 string(REPLACE [=[add.pin["Right"]]=] "add.pin[1]" mixed "${mixed}")
 build_pulse_variant(mixed_pins "${mixed}")
@@ -2076,9 +2095,15 @@ native_tree(repeated_pin)
 set(view "${v8}.repeated_pin.readable.nmf")
 require_text("${view}" "add.pin[0] + add.pin[1]")
 require_text("${view}" "if check.pin[0]")
-require_text("${view}" [=[copy.pin["1"]]=])
+require_text("${view}" "saved = sumOutput via copy;")
 require_text("${view}" [=[case pick.pin["pick \"one\""]]=])
 file(READ "${view}" numbered)
+# A pin named "1" read in its pin form is that name, not an index.
+string(REPLACE "node copy: Identity;" [=[node copy: Identity with { pin "1": int = sumOutput; }]=] named_one
+       "${numbered}")
+string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["1"];]=] named_one "${named_one}")
+build_pulse_variant(named_one "${named_one}")
+same("${v8}.repeated_pin.nmo" "${v8}.named_one.nmo")
 string(REPLACE "add.pin[0]" [=[add.pin["Left"]]=] invalid "${numbered}")
 reject("${invalid}" "ambiguous native pin name")
 string(REPLACE "go, alt" [=["go", "alt"]=] events "${pulse_tree}")
@@ -2130,7 +2155,7 @@ string(REPLACE "inputs:[&beginCopy]" "inputs:[&beginCopy,&altCopy]" table "${tab
 string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" table "${table}")
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
-require_text("${v8}.table.readable.nmf" [=[savedOutput = copy.pin["Alternate"];]=])
+require_text("${v8}.table.readable.nmf" "savedOutput = right via copy.in[other];")
 require_text("${v8}.table.readable.nmf" "pout Result: int = saved;")
 require_text("${v8}.table.readable.nmf" "if check.found()")
 reject_script("Check_12.found()" "Check_12.removed()")

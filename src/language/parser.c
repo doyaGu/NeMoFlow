@@ -1298,6 +1298,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         } else
             need(p, '=');
         s.as.assign.value = selector(p, 0);
+        if (word(p, "via"))
+            s.as.assign.via = selector(p, 0);
         need(p, ';');
     }
     nmf_ast_stmt_t *out = allocate(p, sizeof(*out));

@@ -292,7 +292,8 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
                 s->local(&v->as.let.name, s->user);
             break;
         case NMF_STMT_ASSIGN:
-            found = nmf_ast_search_expr(s, v->as.assign.value);
+            found = nmf_ast_search_expr(s, v->as.assign.value) ||
+                    (v->as.assign.via && nmf_ast_search_expr(s, v->as.assign.via));
             break;
         case NMF_STMT_IF:
             found = nmf_ast_search_expr(s, v->as.branch.condition) ||

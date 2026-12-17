@@ -249,6 +249,10 @@ struct nmf_ast_stmt {
             nmf_ast_name_t name;
             char compound; /* One of + - * / % or 0 for plain assignment. */
             nmf_ast_expr_t *value;
+            /* `x = value via node;` or `via node.in[k]`: in a lifted source,
+             * the native node whose pin holds the value and which copies it
+             * to x when that input runs. NULL otherwise. */
+            nmf_ast_expr_t *via;
         } assign;
         struct {
             nmf_ast_expr_t *condition;

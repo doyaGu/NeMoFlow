@@ -897,6 +897,11 @@ static void push_local(checker_t *c, nmf_text_t name, nmf_type_t type, unsigned 
 static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, bool update)
 {
     nmf_text_t name = s->as.assign.name.text;
+    if (s->as.assign.via) {
+        fail(c, s->as.assign.via->span,
+             "via names the native node that makes an assignment, which only a lifted source has");
+        return;
+    }
     int reg = find_register(c, name);
     int local = find_local(c, name), parameter = find_parameter(c, name);
     bool output = parameter >= 0 && c->parameters.items[parameter].lane == NMF_PORT_OUT;

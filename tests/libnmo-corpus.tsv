@@ -168,6 +168,7 @@ reject-anchor-id-negative	open	E_FLOW_SYNTAX	not-driven	reject	An anchored scrip
 reject-anchor-id-zero	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
 reject-arrow-spaced	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '>'
 reject-assign-reserved	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '='
+reject-assign-via	open	E_FLOW_RTL	not-driven	reject	via names the native node that makes an assignment, which only a lifted source has
 reject-attribute-duplicate	open	E_FLOW_SYNTAX	not-driven	reject	Duplicate attribute 'file_id'
 reject-attribute-empty	open	E_FLOW_SYNTAX	not-driven	reject	Expected an attribute name but found ']'
 reject-attribute-extern	open	E_FLOW_SYNTAX	not-driven	reject	An extern declaration cannot have attributes
