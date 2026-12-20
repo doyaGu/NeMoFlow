@@ -417,6 +417,14 @@ struct nmf_ast_item {
             /* A node's slot in its with, `pin Name "Label": T`: the name the
              * file saves it under, when that is not its block's. */
             nmf_ast_name_t label;
+            /* An extern block's slot its node has only while a setting of
+             * the block says so: `when "Setting"` for a bool setting, `when
+             * "Setting" >= N` for a count. `when_at_least` is 0 for a bool. */
+            nmf_ast_name_t when;
+            uint64_t when_at_least;
+            /* A node's slot its block adds for a setting, which the host's
+             * prototype does not list. */
+            bool conditional;
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin

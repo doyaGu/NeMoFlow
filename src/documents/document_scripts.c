@@ -4,6 +4,7 @@
 #include "objects.h"
 #include "../language/readable.h"
 #include "../language/literal.h"
+#include "../language/setting_slots.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
 #include "../model/path.h"
@@ -289,6 +290,12 @@ typedef struct {
     const val *messages; /* The document's message names, or NULL. */
     const val *attributes; /* Its attribute names, or NULL. */
     bool *operations; /* Set when a parameter operation is called: the source imports them. */
+    /* The libraries nodes name their blocks through, `import L as L;` each:
+     * names from the table of setting slots, at most one per entry. */
+    struct imports {
+        const char **names;
+        size_t count;
+    } *imports;
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
@@ -935,8 +942,12 @@ static bool write_pin(projection *p, symbol *node, size_t index)
     const val *pins = get(behavior(node), "pins");
     symbol *pin = index < length(pins) ? lookup(p, at(pins, index)) : NULL;
     if (pin && pin->via_text.size) {
-        /* The value the pin's line would give; the statement ends `via`. */
-        if (pin->via_written)
+        /* The value the pin's line would give; the statement ends `via`.
+         * A Selector's input started from more than one place gives it
+         * in each statement that starts it. */
+        const val *body = behavior(node);
+        if (pin->via_written &&
+            !selector(get(body, "prototype"), body, length(get(body, "inputs")), project_fields, p))
             return false;
         pin->via_written = p->via_shown = true;
         nmf_append(p->out, pin->via_text.data, pin->via_text.size);
@@ -1164,6 +1175,22 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
     nmf_printf(p->out, "%*s}\n", depth, "");
     return true;
 }
+/* The library a node names its block through: one whose settings add
+ * slots the node has, which only the library's declaration lists. */
+static const char *setting_library(projection *p, const val *body, const val *proto, const char *name)
+{
+    const char *library = nmf_setting_slots_library(name);
+    const nmf_catalog_t *c = p->catalog;
+    nmf_guid_t guid;
+    nmf_prototype_info_t info = {0};
+    nmf_entry_t entry = library && c && c->lookup && c->describe && nmf_ast_guid(proto, &guid)
+                            ? c->lookup(c->user, guid) : 0;
+    if (!entry || c->describe(c->user, entry, &info))
+        return NULL;
+    return length(get(body, "pins")) > info.slots[NMF_SLOT_IN] ||
+                   length(get(body, "pouts")) > info.slots[NMF_SLOT_OUT]
+               ? library : NULL;
+}
 static const char *prototype_name(projection *p, const val *v)
 {
     const nmf_catalog_t *c = p->catalog;
@@ -1314,12 +1341,16 @@ static void mark_via(projection *p, const val *b, const link_plan *lp)
             bool plain = f->target && !f->computation.op && !f->computation.infix;
             size_t weight = plain || length(get(behavior(f->node), "inputs")) == 1 ? 1 : 2;
             bool shows_via = false;
+            /* Each statement that starts a Selector's input gives its value. */
+            const val *body = behavior(f->node);
+            bool select = plain && selector(get(body, "prototype"), body, length(get(body, "inputs")),
+                                            project_fields, p);
             for (size_t k = 0; k < n; k++) {
-                symbol *pin = lookup(p, at(get(behavior(f->node), "pins"), read[k]));
+                symbol *pin = lookup(p, at(get(body, "pins"), read[k]));
                 if (pin && !pass)
                     pin->assigned += weight;
                 else if (pin)
-                    pin->via = pin->assigned == 1;
+                    pin->via = pin->assigned == 1 || select;
                 shows_via = shows_via || (pin && pin->via);
             }
             /* The statement names the output it writes. */
@@ -2706,7 +2737,20 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
         nmf_printf(out, " = bytes\"%02x%02x%02x%02x\"", w & 0xff, w >> 8 & 0xff, w >> 16 & 0xff, w >> 24);
         return !out->failed;
     }
-    if (v && (constant_value(v) || composite_value(v))) {
+    /* A string with a zero byte inside is written as its bytes, its end
+     * included. */
+    if (type_name && !strcmp(type_name, "string") && is(v, STRING) &&
+        memchr(v->as.text.data, 0, v->as.text.size)) {
+        nmf_printf(out, " = bytes\"");
+        for (size_t i = 0; i < v->as.text.size; i++)
+            nmf_printf(out, "%02x", (unsigned)(unsigned char)v->as.text.data[i]);
+        nmf_printf(out, "00\"");
+        return !out->failed;
+    }
+    /* A string saved in another encoding, or with bytes after its end, is
+     * written as its bytes. */
+    if (v && (constant_value(v) || composite_value(v) ||
+              (is(v, BYTES) && type_name && !strcmp(type_name, "string")))) {
         nmf_printf(out, " = ");
         write_value(out, type_name, v);
         return true;
@@ -2959,7 +3003,17 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         nmf_printf(p->out, "script %s on %s {\n", name, owner);
     else if (proto) {
         const char *selector = prototype_name(p, proto);
+        const char *library = selector && p->imports ? setting_library(p, b, proto, selector) : NULL;
         nmf_printf(p->out, "%*snode %s: ", depth, "", name);
+        if (library) {
+            /* Imported once, by the library's own name. */
+            bool seen = false;
+            for (size_t k = 0; k < p->imports->count && !seen; k++)
+                seen = !strcmp(p->imports->names[k], library);
+            if (!seen && p->imports->count < nmf_setting_slot_count)
+                p->imports->names[p->imports->count++] = library;
+            nmf_printf(p->out, "%s.", library);
+        }
         if (selector)
             write_native(p->out, selector);
         else
@@ -3338,9 +3392,13 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
 {
     *roots = 0;
     bool operations = false;
+    struct imports imports = {nmf_arena_alloc(&ast->arena, nmf_setting_slot_count * sizeof(char *)), 0};
+    if (!imports.names)
+        return false;
     projection p = {.catalog = catalog, .arena = &ast->arena, .out = out, .readable = readable, .kept = kept,
                     .loops = loops,
-                    .names = {.arena = &ast->arena, .same = nmf_set_same_text}, .operations = &operations};
+                    .names = {.arena = &ast->arena, .same = nmf_set_same_text}, .operations = &operations,
+                    .imports = &imports};
     root *doc = NULL;
     size_t n = 0;
     for (size_t i = 0; i < ast->root_count; i++)
@@ -3724,9 +3782,13 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     doc->as.object.fields = body;
     nmf_ast_write_root(out, doc);
     nmf_printf(out, "\n");
-    if (operations && !out->failed) {
+    if ((operations || imports.count) && !out->failed) {
         nmf_buffer_t text = {0};
-        nmf_printf(&text, "import operations as " OPERATIONS_ALIAS ";\n\n");
+        if (operations)
+            nmf_printf(&text, "import operations as " OPERATIONS_ALIAS ";\n");
+        for (size_t k = 0; k < imports.count; k++)
+            nmf_printf(&text, "import %s as %s;\n", imports.names[k], imports.names[k]);
+        nmf_printf(&text, "\n");
         nmf_append(&text, out->data, out->size);
         if (text.failed) {
             free(text.data);
@@ -4053,7 +4115,14 @@ static const val *node_prototype(lowering *l, const item *x)
         return x->as.node.prototype_guid;
     nmf_ast_type_name_t t = x->as.node.type;
     const nmf_catalog_t *c = l->st->native_catalog;
+    /* A block named through the native catalog, or a library the source
+     * imports, which declares the same prototype. */
     bool qualified = t.count == 2 && nmf_text_is(t.segments[0].text, "virtools");
+    for (size_t i = 0; t.count == 2 && !qualified && l->entry && i < l->entry->root_count; i++) {
+        const root *r = l->entry->roots[i];
+        qualified = r->kind == NMF_ROOT_IMPORT && r->as.import.library &&
+                    nmf_text_equal(r->name.text, t.segments[0].text);
+    }
     if ((t.count != 1 && !qualified) || !c || !c->find || !c->describe)
         return NULL;
     nmf_entry_t entry = c->find(c->user, t.segments[t.count - 1].text.data);
@@ -4861,7 +4930,8 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         if (!n)
             return NULL;
         put(fields, "value", n);
-    } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
+    } else if (e->kind == NMF_EXPR_VALUE &&
+               (constant_value(e->as.value) || (is(e->as.value, BYTES) && nmf_text_is(type, "string"))))
         put(fields, "value", e->as.value);
     else if ((v = struct_state(l, e, type)))
         put(fields, "state", v);
@@ -5801,6 +5871,11 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
             (slot_place(l, pins, x, NMF_SLOT_IN, &place) ? place == index
                                                           : nmf_text_equal(x->as.port.name.text, name))) {
             l->node = outer;
+            /* Another statement that starts a Selector's input gave it. */
+            bool given = x->span.begin < node->span.begin || x->span.begin >= node->span.end;
+            if (given && x->as.port.value && value && nmf_ast_expr_equal(x->as.port.value, value) &&
+                guid_is(node_prototype(l, node), "63eb2b0c-27e2767e"))
+                return true;
             return checked || reject(l, x->span, "the pin's value is given by a via statement too");
         }
     }

@@ -24,7 +24,7 @@ void nmf_static_fail(nmf_static_t *c, nmf_span_t span, const char *format, ...)
 
 bool nmf_static_charge(nmf_static_t *c, nmf_span_t span)
 {
-    if (!c->failed && ++c->work > NMF_STATIC_WORK)
+    if (!c->failed && ++c->work > (c->work_limit ? c->work_limit : (size_t)NMF_STATIC_WORK))
         nmf_static_fail(c, span, "The source expands into too many declarations or evaluation steps");
     return !c->failed;
 }

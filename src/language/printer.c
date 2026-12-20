@@ -1050,6 +1050,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             text(b, " as ");
             name(b, v->as.port.alias);
         }
+        if (v->as.port.when.text.data) {
+            text(b, " when ");
+            name(b, v->as.port.when);
+            if (v->as.port.when_at_least)
+                nmf_printf(b->text, " >= %llu", (unsigned long long)v->as.port.when_at_least);
+        }
         break;
     case NMF_ITEM_GENERATED:
         text(b, "// generate ");

@@ -32,6 +32,7 @@ typedef struct parser {
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
     size_t anonymous_handlers; /* Numbers them in order, so formatting keeps their names. */
+    bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
 
@@ -1843,6 +1844,17 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
                 fail_at(p, item->as.port.alias.span, "A name cannot contain NUL");
         }
     }
+    /* An extern block's slot may be one a setting adds. */
+    if (p->external && !with_values && at_word(p, "when")) {
+        advance(p);
+        bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item->as.port.when)
+                                                     : structural_name(p, &item->as.port.when);
+        if (have && has_nul(item->as.port.when.text))
+            fail_at(p, item->as.port.when.span, "A setting name cannot contain NUL");
+        if (have && take(p, NMF_TOKEN_GREATER_EQUAL) && integer(p, &item->as.port.when_at_least) &&
+            !item->as.port.when_at_least)
+            fail_at(p, item->as.port.when.span, "A slot a count adds needs a count of at least 1");
+    }
     return need(p, ';');
 }
 
@@ -3174,7 +3186,9 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
         return false;
     if (p->lex.kind == '(')
         parameters(p, root);
+    p->external = external;
     root->as.block.items = items(p, depth, BODY_GRAPH);
+    p->external = false;
     if (external)
         slots_only(p, root->as.block.items, "An extern block declares");
     return !p->failed;

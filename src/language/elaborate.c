@@ -1339,12 +1339,16 @@ static nmf_ast_expr_t *port_value(elaboration_t *e, nmf_static_scope_t *env,
     return at_assignment(e, value, written);
 }
 
-static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_t *v)
+static const nmf_extern_type_t *named_type_in(elaboration_t *e, const nmf_ast_item_t *v, size_t scope)
 {
     const nmf_extern_type_t *type;
-    (void)nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->active->scope,
-                                   v->as.port.type, &type);
+    (void)nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, scope, v->as.port.type,
+                                   &type);
     return type;
+}
+static const nmf_extern_type_t *named_type(elaboration_t *e, const nmf_ast_item_t *v)
+{
+    return named_type_in(e, v, e->active->scope);
 }
 
 /* A declared type that is used, written as `name`: the host's type of its
@@ -1625,6 +1629,8 @@ static int lane_rank(const nmf_ast_item_t *v)
 /* A slot a with adds after its block's own in a lane the block lets grow:
  * a pulse by its name, a parameter by its name and type. Returns its index
  * in `items`, or items->count when it fails. */
+static size_t placed_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast_item_t *want,
+                          size_t scope);
 static size_t added_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast_item_t *want,
                          uint32_t flags)
 {
@@ -1635,6 +1641,14 @@ static size_t added_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast
              want->as.port.name.text.data);
         return items->count;
     }
+    return placed_slot(e, items, want, e->active->scope);
+}
+/* `want` as a slot of a node, after the others of its lane, with the type
+ * written for it where `scope` names types. Returns its index in `items`, or
+ * items->count when it fails. */
+static size_t placed_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast_item_t *want,
+                          size_t scope)
+{
     size_t at = 0;
     for (size_t i = 0; i < items->count; i++) {
         const nmf_ast_item_t *have = items->data[i];
@@ -1658,11 +1672,12 @@ static size_t added_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast
             fail(e, want->span, "A slot with adds names its type");
             return items->count;
         }
-        const nmf_extern_type_t *written = named_type(e, want);
+        const nmf_extern_type_t *written = named_type_in(e, want, scope);
         nmf_guid_t guid = written ? written->guid : (nmf_guid_t){0};
         if (e->st.failed)
             return items->count;
-        if (!written && !e->catalog->type_guid(e->catalog->user, want->as.port.type.name.text.data, &guid)) {
+        if (!written && (!e->catalog || !e->catalog->type_guid(e->catalog->user,
+                                                               want->as.port.type.name.text.data, &guid))) {
             fail(e, want->as.port.type.name.span, "'%s' is not a type", want->as.port.type.name.text.data);
             return items->count;
         }
@@ -1678,6 +1693,61 @@ static size_t added_slot(elaboration_t *e, nmf_ast_items_t *items, const nmf_ast
     memcpy(data + at + 1, items->data + at, (items->count - at) * sizeof(*data));
     *items = (nmf_ast_items_t){data, items->count + 1};
     return at;
+}
+
+/* The value a node gives a setting of its block in its with, or else the
+ * setting's default: true, or a count, as `when` reads it. */
+static bool setting_value(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *node,
+                          nmf_ast_items_t declared, nmf_text_t name, uint64_t *out)
+{
+    const nmf_ast_expr_t *value = NULL;
+    for (size_t i = 0; i < node->as.node.body.count && !value; i++) {
+        const nmf_ast_item_t *x = node->as.node.body.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_SETTING &&
+            nmf_text_equal(x->as.port.name.text, name) && x->as.port.value)
+            value = nmf_static_eval(&e->st, env, x->as.port.value, 0);
+    }
+    for (size_t i = 0; i < declared.count && !value && !e->st.failed; i++) {
+        const nmf_ast_item_t *x = declared.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_SETTING &&
+            nmf_text_equal(x->as.port.name.text, name) && x->as.port.value)
+            value = nmf_static_eval(&e->st, env, x->as.port.value, 0);
+    }
+    bool truth = false;
+    int64_t count = 0;
+    if (value && nmf_static_bool(value, &truth))
+        *out = truth;
+    else if (value && nmf_static_int(value, &count))
+        *out = count > 0 ? (uint64_t)count : 0;
+    else
+        *out = 0;
+    return !e->st.failed;
+}
+
+/* The slots a node's block adds for the values of its settings, after the
+ * slots of their lanes the block always has. */
+static void setting_slots(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *node,
+                          const nmf_block_t *block, nmf_ast_items_t *slots)
+{
+    nmf_ast_items_t declared = block->declaration->root->as.block.items;
+    for (size_t i = 0; i < declared.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *c = declared.data[i];
+        if (c->kind != NMF_ITEM_PORT || !c->as.port.when.text.data)
+            continue;
+        uint64_t have = 0;
+        if (!setting_value(e, env, node, declared, c->as.port.when.text, &have))
+            return;
+        if (c->as.port.when_at_least ? have < c->as.port.when_at_least : !have)
+            continue;
+        size_t at = placed_slot(e, slots, c, block->declaration->body);
+        if (at == slots->count)
+            return;
+        nmf_ast_item_t *slot = slots->data[at];
+        slot->as.port.when = (nmf_ast_name_t){0};
+        slot->as.port.when_at_least = 0;
+        slot->as.port.conditional = true;
+        slot->as.port.retypable = false;
+    }
 }
 
 static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t overrides,
@@ -1832,12 +1902,14 @@ static nmf_ast_items_t extern_slots(elaboration_t *e, const nmf_block_t *block)
     nmf_ast_item_t **items = nmf_static_alloc(&e->st, slots.count * sizeof(*items));
     if (!items)
         return (nmf_ast_items_t){0};
-    size_t next[NMF_SLOT_KINDS] = {0};
+    size_t next[NMF_SLOT_KINDS] = {0}, count = 0;
     for (size_t i = 0; i < slots.count; i++) {
+        if (slots.data[i]->as.port.when.text.data)
+            continue; /* Added for the node's settings. */
         nmf_ast_item_t *slot = clone(e, slots.data[i]);
         if (!slot)
             return (nmf_ast_items_t){0};
-        items[i] = slot;
+        items[count++] = slot;
         if (slot->as.port.lane == NMF_PORT_TARGET) {
             slot->as.port.declared = block->info.target_declared;
             continue;
@@ -1851,7 +1923,7 @@ static nmf_ast_items_t extern_slots(elaboration_t *e, const nmf_block_t *block)
         slot->as.port.declared = block->slots[kind][at].declared;
         slot->as.port.value = (nmf_ast_expr_t *)block->defaults[kind][at];
     }
-    return (nmf_ast_items_t){items, slots.count};
+    return (nmf_ast_items_t){items, count};
 }
 
 static bool native_schema(elaboration_t *e, const nmf_ast_item_t *node, const void *native,
@@ -2084,6 +2156,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
             return;
         uint32_t flags = native && e->catalog && e->catalog->prototype_flags
                              ? e->catalog->prototype_flags(e->catalog->user, native) : 0;
+        if (block)
+            setting_slots(e, env, v, block, &node->as.node.body);
+        if (e->st.failed)
+            return;
         override_values(e, env, v->as.node.body, &node->as.node.body,
                         block ? block->info.target : NULL, flags);
         if (e->st.failed)
@@ -2484,6 +2560,36 @@ static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const n
     link->as.connect.to = pin ? slot : other;
     return link;
 }
+/* What a qualified path names, `at` the item its first name finds here or
+ * around, or none for a script's name: graphs inside it by name, then a slot. */
+static const nmf_ast_item_t *qualified_member(elaboration_t *e, const nmf_ast_item_t *at,
+                                              const nmf_ast_expr_t *x)
+{
+    nmf_ast_items_t items = {0};
+    if (at && at->kind == NMF_ITEM_GRAPH)
+        items = at->as.graph.items;
+    else if (!at) {
+        const nmf_ast_t *entry = e->sources->units[0].tree;
+        for (size_t i = 0; i < entry->root_count; i++)
+            if (entry->roots[i]->kind == NMF_ROOT_SCRIPT &&
+                nmf_text_equal(entry->roots[i]->name.text, x->as.path.name.text))
+                items = entry->roots[i]->as.script.items;
+    }
+    const nmf_ast_item_t *found = NULL;
+    for (size_t k = 0; k < x->as.path.count && items.count; k++) {
+        found = NULL;
+        for (size_t i = 0; i < items.count && !found; i++) {
+            const nmf_ast_name_t *n = nmf_ast_item_name(items.data[i]);
+            if (n && nmf_text_equal(n->text, x->as.path.postfix[k].as.member.text))
+                found = items.data[i];
+        }
+        items = found && found->kind == NMF_ITEM_GRAPH && k + 1 < x->as.path.count ? found->as.graph.items
+                                                                                   : (nmf_ast_items_t){0};
+        if (k + 1 < x->as.path.count && !items.count)
+            return NULL;
+    }
+    return found;
+}
 /* A qualified path to a slot of a graph a plain name does not reach:
  * `a.b`, whose first name is a graph or node beside this graph or one
  * around it, or a script of the document. */
@@ -2740,8 +2846,20 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
             type = slot->as.wire.type;
         else if (slot && slot->kind == NMF_ITEM_REG)
             type.name = slot->as.variable.type;
+        /* Or a slot of another graph, by its qualified path. */
+        if (!slot && !arguments.items[i].key && qualified_slot(e, env, syms, a)) {
+            const nmf_ast_item_t *first = NULL;
+            for (const symbols_t *s = syms; s && !first; s = s->parent ? s->parent : s->around)
+                first = find_symbol(s, a->as.path.name.text);
+            const nmf_ast_item_t *d = qualified_member(e, first, a);
+            if (d && d->kind == NMF_ITEM_PORT && !d->as.port.pulse)
+                type = d->as.port.type;
+            else if (d && d->kind == NMF_ITEM_WIRE)
+                type = d->as.wire.type;
+        }
         if (!type.name.text.data) {
-            fail(e, a ? a->span : v->span, "An operation a wire calls takes parameters of the graph by name");
+            fail(e, a ? a->span : v->span, "An operation a wire calls takes parameters of the graph by name, "
+                 "or of another graph by its path");
             return true;
         }
         if (!written_type_guid(e, type, &guid))
@@ -2811,9 +2929,12 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
         const nmf_ast_expr_t *a = operands[i];
         const nmf_ast_item_t *slot = a->kind == NMF_EXPR_PATH && !a->as.path.base && !a->as.path.count
                                          ? symbol_item(syms, a->as.path.name.text) : NULL;
+        bool remote = !slot && qualified_slot(e, env, syms, a);
         link->as.connect.from = slot && slot->kind == NMF_ITEM_PORT && slot->as.port.alias_owner.text.data
                                     ? alias_path(e, slot, (nmf_ast_expr_t *)a)
-                                    : endpoint(e, env, syms, a);
+                                : remote ? (nmf_ast_expr_t *)a
+                                         : endpoint(e, env, syms, a);
+        link->as.connect.remote_from = remote;
         link->as.connect.to = endpoint(e, env, syms, to);
         if (!e->st.failed)
             append(e, output, link);
@@ -2902,31 +3023,7 @@ static const nmf_ast_item_t *via_named(const vias_t *v, const nmf_ast_expr_t *x)
 static const nmf_ast_item_t *qualified_item(const vias_t *v, const nmf_ast_expr_t *x)
 {
     nmf_ast_expr_t first = {.kind = NMF_EXPR_PATH, .span = x->span, .as.path.name = x->as.path.name};
-    const nmf_ast_item_t *at = via_named(v, &first);
-    nmf_ast_items_t items = {0};
-    if (at && at->kind == NMF_ITEM_GRAPH)
-        items = at->as.graph.items;
-    else if (!at) {
-        const nmf_ast_t *entry = v->e->sources->units[0].tree;
-        for (size_t i = 0; i < entry->root_count; i++)
-            if (entry->roots[i]->kind == NMF_ROOT_SCRIPT &&
-                nmf_text_equal(entry->roots[i]->name.text, x->as.path.name.text))
-                items = entry->roots[i]->as.script.items;
-    }
-    const nmf_ast_item_t *found = NULL;
-    for (size_t k = 0; k < x->as.path.count && items.count; k++) {
-        found = NULL;
-        for (size_t i = 0; i < items.count && !found; i++) {
-            const nmf_ast_name_t *n = nmf_ast_item_name(items.data[i]);
-            if (n && nmf_text_equal(n->text, x->as.path.postfix[k].as.member.text))
-                found = items.data[i];
-        }
-        items = found && found->kind == NMF_ITEM_GRAPH && k + 1 < x->as.path.count ? found->as.graph.items
-                                                                                   : (nmf_ast_items_t){0};
-        if (k + 1 < x->as.path.count && !items.count)
-            return NULL;
-    }
-    return found;
+    return qualified_member(v->e, via_named(v, &first), x);
 }
 /* The type of a value a statement gives a pin: of the slot it names, or of
  * the literal it is. Empty when neither says. */
@@ -3051,6 +3148,15 @@ static bool via_entry(vias_t *v, int at, nmf_port_kind_t lane, bool pulse, const
         const nmf_ast_item_t *added = v->bodies[at].items[i];
         if (added->as.port.lane == lane && added->as.port.pulse == pulse &&
             nmf_text_is(added->as.port.name.text, name)) {
+            /* A Selector's input started from two places is given the
+             * same by both. */
+            bool value_same = added->as.port.value && value ? nmf_ast_expr_equal(added->as.port.value, value)
+                                                            : !added->as.port.value && !value;
+            bool place_same = added->as.port.destination && place
+                                  ? nmf_ast_expr_equal(added->as.port.destination, place)
+                                  : !added->as.port.destination && !place;
+            if (via_kind(v, node) == VIA_SELECTOR && value_same && place_same)
+                return true;
             fail(e, span, "Two via statements give '%s' of '%s'", name, node->as.node.name.text.data);
             return false;
         }
@@ -4220,7 +4326,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
-    input = vias_to_nodes(e, input, outer);
+    /* A graph body sees the graph around it, which `around` gives when it
+     * is not expanded inside it. */
+    input = vias_to_nodes(e, input, outer ? outer : e->around);
     if (e->st.failed)
         return;
     input = thens_to_handlers(e, input);
@@ -4597,6 +4705,10 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
     *e = (elaboration_t){.st = {.arena = arena, .diagnostics = diagnostics, .source = &entry->source},
                          .sources = sources,
                          .catalog = catalog};
+    e->st.work_limit = NMF_STATIC_WORK;
+    for (size_t unit = 0; unit < sources->count; unit++)
+        if (sources->units[unit].tree && e->st.work_limit <= SIZE_MAX - sources->units[unit].tree->source.size)
+            e->st.work_limit += sources->units[unit].tree->source.size;
     *out_ast = nmf_arena_alloc(arena, sizeof(**out_ast));
     /* One per unit, the standard declaration included, numbered as the units are. */
     e->globals = nmf_arena_alloc(arena, NMF_SOURCE_UNITS * sizeof(*e->globals));

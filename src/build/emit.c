@@ -7,6 +7,7 @@
 #include "../model/parameter_types.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 /* How a parameter's value is handed to the host; a structure's with its
  * `members`. */
@@ -37,8 +38,11 @@ static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects
     }
     if (nmf_original_names_types(v->type) && v->byte_count == 8)
         return (nmf_store_t){.form = NMF_STORE_TYPE, .type = nmf_value_guid(v->bytes)};
-    return (nmf_store_t){.form = nmf_guid_equal(v->type, NMF_GUID_STRING) ? NMF_STORE_TEXT
-                                                                         : NMF_STORE_BYTES,
+    /* A string is stored as text up to its first zero byte; one with bytes
+     * after that is stored as its bytes. */
+    bool text = nmf_guid_equal(v->type, NMF_GUID_STRING) && v->byte_count &&
+                memchr(v->bytes, 0, v->byte_count) == v->bytes + v->byte_count - 1;
+    return (nmf_store_t){.form = text ? NMF_STORE_TEXT : NMF_STORE_BYTES,
                          .bytes = v->bytes,
                          .size = v->byte_count};
 }

@@ -50,6 +50,10 @@ typedef struct nmf_static {
     nmf_diagnostics_t *diagnostics;
     const nmf_source_t *source; /* Of the text currently being evaluated. */
     size_t work;
+    /* The most work allowed; NMF_STATIC_WORK when 0. A source that writes
+     * more gets more: what it writes is never cut short, only what it
+     * expands into beyond its size. */
+    size_t work_limit;
     bool type_only; /* Bind and type-check an unselected branch. */
     bool failed;
 } nmf_static_t;

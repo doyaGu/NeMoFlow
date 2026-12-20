@@ -324,9 +324,11 @@ static bool parameters(declaring_t *d, nmf_block_t *block)
 
 typedef enum slot_role { NOT_A_SLOT, A_SLOT, THE_TARGET } slot_role_t;
 
+/* A slot the block has only for some values of a setting is not part of its
+ * prototype: a node made from it adds the slot (conditional_slots). */
 static slot_role_t slot_of(const nmf_ast_item_t *v, nmf_slot_kind_t *kind, bool *setting)
 {
-    if (v->kind != NMF_ITEM_PORT)
+    if (v->kind != NMF_ITEM_PORT || v->as.port.when.text.data)
         return NOT_A_SLOT;
     *setting = false;
     switch (v->as.port.lane) {
@@ -660,6 +662,49 @@ static bool slot_defaults(declaring_t *d, nmf_block_t *block)
     return true;
 }
 
+/* The slots a setting adds: a pin or output, named for a bool setting or a
+ * count of the block, after the slots of its lane the block always has. */
+static bool conditional_slots(declaring_t *d, const nmf_block_t *block)
+{
+    nmf_ast_items_t items = root_of(block)->as.block.items;
+    bool added[2] = {false, false};
+    for (size_t i = 0; i < items.count; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind != NMF_ITEM_PORT)
+            continue;
+        bool data = !v->as.port.pulse && (v->as.port.lane == NMF_PORT_IN ||
+                                          v->as.port.lane == NMF_PORT_OUT);
+        bool *lane = &added[v->as.port.lane == NMF_PORT_OUT];
+        if (!v->as.port.when.text.data) {
+            if (data && *lane) {
+                fail(d, v->span, "A slot the block always has comes before those a setting adds");
+                return false;
+            }
+            continue;
+        }
+        if (!block->info.external || !data) {
+            fail(d, v->span, "Only an extern block's pin or output is added by a setting");
+            return false;
+        }
+        *lane = true;
+        const nmf_ast_item_t *setting = NULL;
+        for (size_t j = 0; j < items.count && !setting; j++) {
+            const nmf_ast_item_t *x = items.data[j];
+            if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_SETTING &&
+                nmf_text_equal(x->as.port.name.text, v->as.port.when.text))
+                setting = x;
+        }
+        const char *want = v->as.port.when_at_least ? "int" : "bool";
+        if (!setting || !nmf_text_is(setting->as.port.type.name.text, want) ||
+            setting->as.port.type.qualifier.text.data) {
+            fail(d, v->as.port.when.span, "'%s' is not a %s setting of the block",
+                 v->as.port.when.text.data, want);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool message_handler(const nmf_ast_item_t *v, void *user)
 {
     (void)user;
@@ -680,7 +725,7 @@ static bool describe(declaring_t *d, nmf_block_t *block)
     block->info.parameters = root->as.block.parameter_count;
     block->behavior = !block->info.external && nmf_ast_behavior_items(root->as.block.items);
     if (!slot_shape(d, block) || !identity(d, block) || !parameters(d, block) ||
-        !slot_rules(d, block))
+        !slot_rules(d, block) || !conditional_slots(d, block))
         return false;
     const nmf_ast_search_t receives = {.item = message_handler};
     if (!block->info.external && nmf_ast_search_items(&receives, root->as.block.items))

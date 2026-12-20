@@ -772,7 +772,9 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                                                        NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS
                          : lane(v, NMF_PORT_LOCAL) ? NMF_BEHAVIOR_CREATES_LOCALS
                                                    : 0;
-        if (!slot && (p->flags & grows)) {
+        /* So does a slot its block adds for a setting, which the extern
+         * block declares instead of the host's prototype. */
+        if (!slot && ((p->flags & grows) || v->as.port.conditional)) {
             if ((status = typed(c, v, &type)) != NMF_OK)
                 return status;
             continue;

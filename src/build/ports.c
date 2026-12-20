@@ -207,8 +207,12 @@ static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
             if (v.symbol)
                 slot = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = label(body, v.symbol).text};
             nmf_ast_expr_t *index = literal(body, slot);
-            value = constructor(body, nmf_guid_equal(v.type, NMF_GUID_MESSAGE) ? "message" : "attribute",
-                                &index, 1);
+            /* A message or an attribute by its constructor; another
+             * manager's entry by its index or name alone. */
+            bool message = nmf_guid_equal(v.type, NMF_GUID_MESSAGE);
+            value = message || nmf_guid_equal(v.type, NMF_GUID_ATTRIBUTE)
+                        ? constructor(body, message ? "message" : "attribute", &index, 1)
+                        : index;
         } else if (nmf_guid_equal(v.type, NMF_GUID_STRING)) {
             value = literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
                                                     .as.text = label(body, (char *)v.bytes).text});

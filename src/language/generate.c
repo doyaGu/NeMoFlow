@@ -8,6 +8,7 @@
 
 #include "ast.h"
 #include "literal.h"
+#include "setting_slots.h"
 #include "../model/ascii.h"
 #include "../model/common.h"
 #include "../model/json.h"
@@ -662,6 +663,37 @@ static yyjson_val *untyped_slot(const generating_t *g, yyjson_val *x)
 
 /* A block is written by its name, or, when another block of its DLL has
  * that name too or it has none, by the name and its guid, as a type is. */
+/* The slots of one lane a block's settings add, in the library the table
+ * says declares them. */
+static void setting_slot_lines(nmf_buffer_t *b, const generating_t *g, const char *library,
+                               const char *block, bool output)
+{
+    for (size_t i = 0; i < nmf_setting_slot_count; i++) {
+        const nmf_setting_slot_t *s = &nmf_setting_slots[i];
+        const type_t *type = type_of_name(g, s->type);
+        if (strcmp(s->block, block) || strcmp(s->library, library) || s->output != output || !type)
+            continue;
+        for (unsigned n = s->count ? 1 : 0; n <= s->count; n++) {
+            if (s->count && !n)
+                continue;
+            nmf_buffer_t slot = {0};
+            if (s->count)
+                nmf_printf(&slot, "%u", n);
+            nmf_printf(&slot, "%s", s->name);
+            nmf_printf(b, "%s ", output ? "pout" : "pin");
+            name(b, slot.data ? slot.data : "");
+            free(slot.data);
+            nmf_printf(b, ": ");
+            type_reference(b, type, true);
+            nmf_printf(b, " when ");
+            name(b, s->setting);
+            if (s->count)
+                nmf_printf(b, " >= %u", n);
+            nmf_printf(b, "; ");
+        }
+    }
+}
+
 static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t *block)
 {
     yyjson_val *x = block->x;
@@ -737,6 +769,7 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
         yyjson_arr_iter_init(yyjson_obj_get(x, parameter_lists[k]), &it);
         while ((v = yyjson_arr_iter_next(&it)))
             slot(&b, &notes, g, kinds[k], v);
+        setting_slot_lines(&b, g, g->dlls[block->dll].library, name_of(x), k);
     }
     /* Locals and settings in the order the DLL declares them, where the
      * export has it; otherwise the locals first. */
