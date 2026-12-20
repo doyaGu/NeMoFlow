@@ -1870,10 +1870,33 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         nmf_port_kind_t lane;
         bool pulse;
         size_t begin = p->lex.span.begin;
+        /* `without pin NAME;` names a slot of its block the node lacks. */
+        bool without = word(p, "without");
         if (!slot_kind(p, &lane, &pulse)) {
             fail_at(p, (nmf_span_t){begin, p->lex.span.end},
                     "with gives a node's slots: in, out, pin, pout, local, setting and target");
             break;
+        }
+        if (without) {
+            nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
+            if (!entry)
+                break;
+            entry->kind = NMF_ITEM_PORT;
+            entry->as.port.lane = lane;
+            entry->as.port.pulse = pulse;
+            entry->as.port.absent = true;
+            if (pulse || lane == NMF_PORT_TARGET) {
+                fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                        "without names a pin, pout, local or setting of the node's block");
+                break;
+            }
+            advance(p);
+            if (!structural_name(p, &entry->as.port.name) || !need(p, ';'))
+                break;
+            entry->span = span_from(p, begin);
+            entry->origin = p->source;
+            PUSH(p, list, entry);
+            continue;
         }
         /* A pulse here is one the node adds after its block's own. */
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));

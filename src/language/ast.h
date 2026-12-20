@@ -425,6 +425,7 @@ struct nmf_ast_item {
             /* A node's slot its block adds for a setting, which the host's
              * prototype does not list. */
             bool conditional;
+            bool absent; /* `without`: a slot of its block the node does not have */
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
@@ -457,6 +458,9 @@ struct nmf_ast_item {
             bool has_arguments;
             nmf_ast_items_t body; /* The exact structure or the with overrides. */
             bool exact, with_values;
+            /* After elaboration: the slots of its block a with leaves out
+             * (`without`), which the build steps over in the block's order. */
+            nmf_ast_items_t without;
             /* Interface of an extern block for host-independent pulse lookup.
              * Not the node's body and not printed. */
             const nmf_ast_items_t *declared_ports;

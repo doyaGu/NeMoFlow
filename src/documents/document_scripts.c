@@ -1753,8 +1753,11 @@ static bool project_wires(projection *p, const val *b, int depth)
         nmf_printf(p->out, "%*swire %s: ", depth, "", result->as.text.data);
         nmf_literal_write_name(p->out, word(sig.type));
         nmf_printf(p->out, " = ");
-        /* A wire's own arithmetic is on int and bool; other types call the operation. */
-        if (sig.infix && (!strcmp(sig.type, "int") || !strcmp(sig.type, "bool")))
+        /* A wire's own int arithmetic is checked: the compiler must prove
+         * it cannot overflow, which it cannot for operands that are
+         * parameters. The saved operation wraps as CK's does, so int and
+         * other types call it; bool keeps its operator. */
+        if (sig.infix && !strcmp(sig.type, "bool"))
             nmf_printf(p->out, "%s %s %s", a->as.text.data, sig.infix, z->as.text.data);
         else {
             write_operation(p->out, p->operations, sig.op);
@@ -2327,6 +2330,41 @@ static bool matches_slot(const root *r, const nmf_slot_info_t *slot)
     return slot->name && is(name, STRING) && nmf_text_is(name->as.text, slot->name) &&
            nmf_ast_guid(get(get(r->as.object.fields, value_field(r)), "type"), &t) && nmf_guid_equal(t, slot->type);
 }
+/* The place among its block's slots of a native node's saved pin or output
+ * `i`. A node saved with fewer than its block has lacks some: a saved slot
+ * that is not the block's at its place but is a later one's, by name and
+ * type, skips the ones between, as does the end of the list. SIZE_MAX for
+ * one the node adds. `left` (optional) is set for a block slot it lacks. */
+static size_t block_place(projection *p, const val *list, nmf_entry_t entry, nmf_slot_kind_t kind, size_t i,
+                          size_t block_slot, bool *left)
+{
+    const nmf_catalog_t *c = p->catalog;
+    size_t n = length(list), m = 0, j = 0, found = SIZE_MAX;
+    nmf_slot_info_t slot = {0};
+    while (!c->slot(c->user, entry, kind, m, &slot) && slot.name)
+        m++;
+    if (left)
+        *left = false;
+    if (n >= m)
+        return left ? SIZE_MAX : i < m ? i : SIZE_MAX;
+    for (size_t k = 0; k < n; k++) {
+        symbol *s = lookup(p, at(list, k));
+        size_t skip = 0;
+        if (s && !c->slot(c->user, entry, kind, j, &slot) && !matches_slot(s->object, &slot))
+            for (size_t d = 1; j + d < m && n - k <= m - j - d && !skip; d++)
+                if (!c->slot(c->user, entry, kind, j + d, &slot) && matches_slot(s->object, &slot))
+                    skip = d;
+        if (left && block_slot >= j && block_slot < j + skip)
+            *left = true;
+        j += skip;
+        if (k == i)
+            found = j;
+        j++;
+    }
+    if (left && block_slot >= j && block_slot < m)
+        *left = true;
+    return found;
+}
 /* A native node's slots that are its prototype's, and the locals holding
  * the constants its pins show: their names and types follow from it. */
 /* The slots of a native node saved under other names than its block gives
@@ -2343,7 +2381,8 @@ static void label_slots(projection *p, const val *b, nmf_entry_t entry)
             nmf_slot_info_t slot = {0};
             if (!is(name, STRING))
                 continue;
-            if (c->slot(c->user, entry, (nmf_slot_kind_t)kind, i, &slot) || !slot.name) {
+            size_t place = kind >= NMF_SLOT_IN ? block_place(p, list, entry, (nmf_slot_kind_t)kind, i, 0, NULL) : i;
+            if (place == SIZE_MAX || c->slot(c->user, entry, (nmf_slot_kind_t)kind, place, &slot) || !slot.name) {
                 s->added = kind <= NMF_SLOT_IN;
                 continue;
             }
@@ -2378,10 +2417,24 @@ static bool literal_type(projection *p, const val *pin)
 /* The line of each labelled slot no other line has named, of each pulse
  * the node adds, and of each pin or output a via statement gives or names
  * whose type its block does not give: `pin NAME: TYPE;`. */
-static void label_lines(projection *p, const val *b, int depth)
+static void label_lines(projection *p, const val *b, nmf_entry_t entry, int depth)
 {
     static const char *const lists[] = {"inputs", "outputs", "pins", "pouts"};
     static const char *const words[] = {"in", "out", "pin", "pout"};
+    /* `without pin NAME;` for each slot of its block the node lacks. */
+    const nmf_catalog_t *c = p->catalog;
+    for (int k = 2; c->slot && k < 4; k++) {
+        nmf_slot_info_t slot = {0};
+        for (size_t j = 0; !c->slot(c->user, entry, (nmf_slot_kind_t)k, j, &slot) && slot.name; j++) {
+            bool left;
+            block_place(p, get(b, lists[k]), entry, (nmf_slot_kind_t)k, SIZE_MAX, j, &left);
+            if (!left)
+                continue;
+            nmf_printf(p->out, "%*swithout %s ", depth, "", words[k]);
+            nmf_literal_write_name(p->out, word(slot.name));
+            nmf_printf(p->out, ";\n");
+        }
+    }
     for (int k = 0; k < 4; k++) {
         const val *list = get(b, lists[k]);
         each(i, list) {
@@ -2414,8 +2467,9 @@ static void mark_derived(projection *p, const val *b, nmf_entry_t entry)
         each(i, list) {
             symbol *s = lookup(p, at(list, i));
             nmf_slot_info_t slot = {0};
-            if (!s || !type(s->object, types[kind - NMF_SLOT_IN]) ||
-                c->slot(c->user, entry, (nmf_slot_kind_t)kind, i, &slot) || !matches_slot(s->object, &slot))
+            size_t place = kind == NMF_SLOT_LOCAL ? i : block_place(p, list, entry, (nmf_slot_kind_t)kind, i, 0, NULL);
+            if (!s || !type(s->object, types[kind - NMF_SLOT_IN]) || place == SIZE_MAX ||
+                c->slot(c->user, entry, (nmf_slot_kind_t)kind, place, &slot) || !matches_slot(s->object, &slot))
                 continue;
             s->derived = true;
             if (kind != NMF_SLOT_IN && !slot.literal) {
@@ -2822,7 +2876,33 @@ static const char *self_type(projection *p, symbol *s)
         return NULL;
     return p->catalog->type_name(p->catalog->user, g);
 }
-static bool declare_slots(projection *p, const val *b, size_t at_text, bool spaced, int depth)
+/* The name a graph's slot is written by in the graph: its symbol, or the
+ * label its symbol has under the graph's path. */
+static nmf_text_t graph_slot_name(const symbol *s, nmf_text_t graph)
+{
+    nmf_text_t name = s->object->name.text;
+    if (nmf_literal_plain_name(name))
+        return name;
+    if (!s->label.size || !nmf_literal_plain_name(s->label) || !graph.size ||
+        name.size != graph.size + 1 + s->label.size || memcmp(name.data, graph.data, graph.size) ||
+        name.data[graph.size] != '.' || memcmp(name.data + graph.size + 1, s->label.data, s->label.size))
+        return (nmf_text_t){0};
+    return s->label;
+}
+/* The child that has a pin or an output the graph lists as its own, the
+ * same object: CK's exported parameter. */
+static const symbol *exposing_child(projection *p, const val *b, const val *slot, bool output)
+{
+    const val *nodes = get(b, "nodes");
+    each(i, nodes) {
+        symbol *child = lookup(p, at(nodes, i));
+        const val *list = child ? get(behavior(child), output ? "pouts" : "pins") : NULL;
+        each(j, list) if (nmf_text_equal(at(list, j)->as.text, slot->as.text)) return child;
+    }
+    return NULL;
+}
+static bool declare_slots(projection *p, const val *b, nmf_text_t graph, size_t at_text, bool spaced,
+                          int depth)
 {
     static const char *const pin_keys[] = {"id", "name", "direct", NULL}, *const local_keys[] = {"id", "name", "parameter", NULL};
     static const char *const direct_keys[] = {"type", "source", NULL};
@@ -2838,12 +2918,27 @@ static bool declare_slots(projection *p, const val *b, size_t at_text, bool spac
             bool self = k == 1 && f && is(get(f, "self"), BOOL) && get(f, "self")->as.boolean &&
                         !get(f, "parameter") && keys_within(f, (const char *[]){"id", "name", "self", NULL});
             const char *type_name = self ? self_type(p, s) : f ? declared_type(p, f) : NULL;
-            if (!type_name || s->derived || s->folded || s->implied || s->value_of ||
-                !nmf_literal_plain_name(s->object->name.text))
+            nmf_text_t name = s ? graph_slot_name(s, graph) : (nmf_text_t){0};
+            /* A child's own slot: `expose child.pin["Name"] as pin name;`. */
+            const symbol *child = k != 1 && name.size ? exposing_child(p, b, at(list, i), k == 2) : NULL;
+            nmf_text_t saved = s && s->display.size ? s->display
+                               : f && is(get(f, "name"), STRING) ? get(f, "name")->as.text
+                                                                  : (nmf_text_t){0};
+            if (child && child->label.size && saved.size) {
+                nmf_printf(&lines, "%*sexpose %s.%s[", depth, "", child->label.data, k ? "pout" : "pin");
+                nmf_literal_write_string(&lines, saved);
+                nmf_printf(&lines, "] as %s ", k ? "pout" : "pin");
+                nmf_append(&lines, name.data, name.size);
+                /* The child's line gives the slot; the record stays the
+                 * child's derived pin. */
+                nmf_printf(&lines, ";\n");
+                continue;
+            }
+            if (!type_name || s->derived || s->folded || s->implied || s->value_of || !name.size)
                 continue;
             size_t mark = lines.size;
             nmf_printf(&lines, "%*s%s ", depth, "", kinds[k]);
-            nmf_append(&lines, s->object->name.text.data, s->object->name.text.size);
+            nmf_append(&lines, name.data, name.size);
             nmf_printf(&lines, ": ");
             nmf_literal_write_name(&lines, word(type_name));
             bool shown;
@@ -3114,7 +3209,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     each(i, nodes) if (!project(p, lookup(p, at(nodes, i)), NULL, depth + 4)) return false;
     /* Its children show the constants they read; the graph declares the rest. */
     if (p->readable && !proto &&
-        !declare_slots(p, b, declarations, length(get(b, "inputs")) || length(get(b, "outputs")), depth + 4))
+        !declare_slots(p, b, s->path, declarations, length(get(b, "inputs")) || length(get(b, "outputs")),
+                       depth + 4))
         return false;
     projection scope = *p;
     scope.names = ports_used;
@@ -3130,7 +3226,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         }
     }
     if (described)
-        label_lines(p, b, depth + 4);
+        label_lines(p, b, entry, depth + 4);
     nmf_printf(p->out, "%*s}\n", depth, "");
     if (p->readable && proto && !owner && !length(nodes) && !length(get(b, "operations")) &&
         !length(get(b, "links")) && single_line(p->out, start, false) && p->out->size >= 10 &&
@@ -3826,6 +3922,7 @@ typedef struct {
     nmf_set_t packed;
     size_t root_capacity;
     nmf_entry_t node; /* The prototype of the native node being restored. */
+    nmf_ast_items_t node_body; /* Its with lines, for the slots it leaves out. */
 } lowering;
 typedef struct {
     nmf_text_t symbol;
@@ -5110,11 +5207,24 @@ static bool fill_declared(lowering *l, const item *x)
     r->as.object.fields = fields;
     return true;
 }
+/* An expose whose name is a slot the graph's binding lists: the binding
+ * keeps it among the graph's own. */
+static bool exposed_slot(lowering *l, const item *x)
+{
+    binding *entry = find(l, l->scope);
+    const val *list = entry ? get(get(entry->data, "settings"), x->as.expose.output ? "pouts" : "pins") : NULL;
+    size_t k = scoped_index(l, x->as.expose.name.text);
+    const root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+    each(i, list) if (r && is(at(list, i), REF) && nmf_text_equal(at(list, i)->as.text, r->name.text)) return true;
+    return false;
+}
 static bool saved_item(lowering *l, const item *x)
 {
     switch (x->kind) {
     case NMF_ITEM_PORT:
         return x->as.port.pulse || declared_slot(l, x);
+    case NMF_ITEM_EXPOSE:
+        return exposed_slot(l, x);
     case NMF_ITEM_WIRE: {
         size_t i = scoped_index(l, x->as.wire.name.text);
         return i != SIZE_MAX && type(l->source->roots[i], "ParameterOut");
@@ -5200,6 +5310,44 @@ static bool partition(lowering *l, const val *id, nmf_text_t name, nmf_span_t sp
     return true;
 }
 
+/* Whether the node being restored leaves out its block's slot `name`. */
+static bool left_out_line(const lowering *l, nmf_slot_kind_t kind, const char *name)
+{
+    nmf_port_kind_t lane = kind == NMF_SLOT_IN ? NMF_PORT_IN : kind == NMF_SLOT_OUT ? NMF_PORT_OUT : NMF_PORT_LOCAL;
+    for (size_t i = 0; name && i < l->node_body.count; i++) {
+        const item *x = l->node_body.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.absent && x->as.port.lane == lane &&
+            nmf_text_is(x->as.port.name.text, name))
+            return true;
+    }
+    return false;
+}
+/* The place among the node's saved slots of its block's slot `own`, past
+ * the ones it leaves out; SIZE_MAX for one it leaves out. */
+static size_t saved_place(const lowering *l, nmf_slot_kind_t kind, size_t own)
+{
+    const nmf_catalog_t *c = l->st->native_catalog;
+    nmf_slot_info_t slot = {0};
+    size_t place = own;
+    for (size_t k = 0; k <= own && l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot); k++)
+        if (left_out_line(l, kind, slot.name)) {
+            if (k == own)
+                return SIZE_MAX;
+            place--;
+        }
+    return place;
+}
+/* The block's slot at the node's saved place `i`: the inverse. */
+static size_t own_place(const lowering *l, nmf_slot_kind_t kind, size_t i)
+{
+    const nmf_catalog_t *c = l->st->native_catalog;
+    nmf_slot_info_t slot = {0};
+    size_t k = 0, seen = 0;
+    for (; l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot) && slot.name; k++)
+        if (!left_out_line(l, kind, slot.name) && seen++ == i)
+            return k;
+    return k + (i - seen);
+}
 /* The place among a native node's pins or outputs a with line names: the
  * slot of its block that the line names, for a line giving the saved label
  * or naming the slot under its own name; else the slot the node adds, or
@@ -5208,13 +5356,17 @@ static bool slot_place(lowering *l, const val *list, const item *x, nmf_slot_kin
 {
     const nmf_catalog_t *c = l->st->native_catalog;
     nmf_text_t name = x->as.port.name.text, block = x->as.port.label.text;
-    size_t own = 0, found = SIZE_MAX;
+    size_t own = 0, found = SIZE_MAX, left = 0;
     nmf_slot_info_t slot = {0};
     while (l->node && c && c->slot && !c->slot(c->user, l->node, kind, own, &slot) && slot.name) {
         if (nmf_text_is(block.data ? block : name, slot.name))
             found = own;
+        left += left_out_line(l, kind, slot.name);
         own++;
     }
+    if (found != SIZE_MAX)
+        found = saved_place(l, kind, found);
+    own -= left;
     const val *saved = found < length(list) ? get(source_fields(l, at(list, found)), "name") : NULL;
     if (is(saved, STRING) && nmf_text_equal(saved->as.text, name)) {
         *at = found;
@@ -5369,6 +5521,7 @@ static bool restore_link(lowering *l, root *r, const item *x)
     const nmf_ast_expr_t *e = x->as.port.value;
     const val *source = e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE) ? e->as.value : parameter_ref(l, e);
     if (!source)
+    if (!source)
         return reject(l, e->span, "expected a parameter or none as the pin's source");
     if (!strcmp(link, "shared") && !type(l->source->roots[nmf_doc_index(l->source, source->as.text)], "ParameterIn"))
         return reject(l, e->span, "a pin that shares a value shares a pin's");
@@ -5433,6 +5586,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
     /* What a readable binding left out, its node's prototype gives. */
     nmf_prototype_info_t info;
     l->node = 0;
+    l->node_body = items;
     if (proto && describe_prototype(l->st->native_catalog, proto, &info)) {
         const nmf_catalog_t *c = l->st->native_catalog;
         l->node = info.name && c->find ? c->find(c->user, info.name) : 0;
@@ -5484,6 +5638,12 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             }
         switch (x->kind) {
         case NMF_ITEM_PORT: {
+            if (x->as.port.absent) {
+                /* The saved lists lack it; the places of the rest follow. */
+                if (!proto)
+                    goto unsupported;
+                break;
+            }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN && x->as.port.value) {
                 root *pin = slot_record(l, get(settings, "pins"), x);
                 if (!pin)
@@ -5582,6 +5742,11 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 goto unsupported;
             if (!connect(l, id, items, links, x->as.connect.from, x->as.connect.to, x->as.connect.delays))
                 return NULL;
+            break;
+        case NMF_ITEM_EXPOSE:
+            /* The binding lists the child's slot among the graph's. */
+            if (!exposed_slot(l, x))
+                goto unsupported;
             break;
         default:
             goto unsupported;
@@ -5759,8 +5924,9 @@ static bool saved_labels(lowering *l, nmf_ast_items_t items)
         size_t kept = 0;
         for (size_t j = 0; j < x->as.node.body.count; j++) {
             item *e = x->as.node.body.data[j];
-            /* A pin or output given only its type: its record has it. */
-            if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse &&
+            /* A pin or output given only its type: its record has it. A
+             * slot the node leaves out stays, for the places of the rest. */
+            if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse && !e->as.port.absent &&
                 (e->as.port.lane == NMF_PORT_OUT || e->as.port.lane == NMF_PORT_IN) &&
                 !e->as.port.label.text.data && !e->as.port.value && !e->as.port.destination &&
                 !e->as.port.alias.text.data)
@@ -5861,16 +6027,19 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
         return reject(l, span, "the pin's name or type is unknown");
     /* A line of the with names the pin by its place, as restoring finds it. */
     nmf_entry_t outer = l->node, entry = found;
+    nmf_ast_items_t outer_body = l->node_body;
     if (!entry && c && c->slot)
         describe_entry(c, node_prototype(l, node), &info, &entry);
     l->node = entry;
+    l->node_body = node->as.node.body;
     for (size_t i = 0; i < node->as.node.body.count; i++) {
         const item *x = node->as.node.body.data[i];
         size_t place = SIZE_MAX;
-        if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN &&
+        if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && !x->as.port.absent && x->as.port.lane == NMF_PORT_IN &&
             (slot_place(l, pins, x, NMF_SLOT_IN, &place) ? place == index
                                                           : nmf_text_equal(x->as.port.name.text, name))) {
             l->node = outer;
+            l->node_body = outer_body;
             /* Another statement that starts a Selector's input gave it. */
             bool given = x->span.begin < node->span.begin || x->span.begin >= node->span.end;
             if (given && x->as.port.value && value && nmf_ast_expr_equal(x->as.port.value, value) &&
@@ -5880,6 +6049,7 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
         }
     }
     l->node = outer;
+    l->node_body = outer_body;
     item *line = nmf_arena_alloc(l->arena, sizeof(*line));
     item **body = nmf_arena_alloc(l->arena, (node->as.node.body.count + 1) * sizeof(*body));
     nmf_text_t type_text = nmf_arena_text(l->arena, type_name, strlen(type_name));
@@ -6102,11 +6272,16 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
             continue;
         nmf_text_t scope = l->scope;
         l->scope = path;
+        nmf_entry_t outer_node = l->node;
+        nmf_ast_items_t outer_body = l->node_body;
+        l->node = found;
+        l->node_body = x->as.node.body;
         for (int kind = NMF_SLOT_IN; kind < NMF_SLOT_KINDS; kind++) {
             const val *list = get(settings, slot_list((nmf_slot_kind_t)kind));
             each(j, list) {
                 nmf_slot_info_t slot = {0};
-                if (c->slot(c->user, found, (nmf_slot_kind_t)kind, j, &slot))
+                size_t own = kind == NMF_SLOT_LOCAL ? j : own_place(l, (nmf_slot_kind_t)kind, j);
+                if (c->slot(c->user, found, (nmf_slot_kind_t)kind, own, &slot))
                     break;
                 size_t k = nmf_doc_index(l->source, at(list, j)->as.text);
                 root *r = k == SIZE_MAX ? NULL : a->roots[k];
@@ -6152,6 +6327,8 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                     return false;
             }
         }
+        l->node = outer_node;
+        l->node_body = outer_body;
         l->scope = scope;
     }
     return true;

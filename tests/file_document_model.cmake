@@ -640,8 +640,8 @@ require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOut
 # A native node's pulses go by the names it saved; with adds none to a node
 # of a bound script.
 file(READ "${v8}.packed.readable.nmf" renamed)
-string(REPLACE "pin A: float = 0.5;\n            in In \"Trigger\";"
-       "pin A: float = 0.5;\n            in In \"Trigger\";\n            in go;" renamed "${renamed}")
+string(REPLACE "            in In \"Trigger\";"
+       "            in In \"Trigger\";\n            in go;" renamed "${renamed}")
 reject("${renamed}" "with adds none")
 
 # A graph is a behavior too: its body declares its own locals with their
@@ -851,17 +851,17 @@ file(WRITE "${v8}.logic.nmf" "${program}")
 run(0 "" compile --new "${v8}.logic.nmf" -o "${v8}.logic.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.logic.nmo" -o "${v8}.logic.src.nmf")
 foreach(fragment IN ITEMS "if Check_12.pin[0]" "ParameterLocal_11 = Copy_6.pin[0];"
-        "wire ParameterOut_25: int = ParameterLocal_26 + ParameterLocal_27;")
+        "wire ParameterOut_25: int = O.Addition(ParameterLocal_26, ParameterLocal_27);")
     require_text("${v8}.logic.src.nmf" "${fragment}")
 endforeach()
 file(READ "${v8}.logic.src.nmf" lifted)
 reject_script("Check_12.pin[0]" "Check_12.pin[1]")
 reject_script("ParameterLocal_11 = Copy" "ParameterLocal_17 = Copy")
 reject_script("ParameterOut_25: int" "ParameterOut_25: bool")
-reject_script("ParameterLocal_26 +" "Check_12 +")
+reject_script("(ParameterLocal_26," "(Check_12,")
 string(REPLACE "ParameterLocal_11 = Copy" "ParameterLocal_28 = Copy" edited "${lifted}")
 string(REPLACE "emit Out_Yes_1;" "emit Out_No_2;" edited "${edited}")
-string(REPLACE "ParameterLocal_26 +" "ParameterLocal_27 +" edited "${edited}")
+string(REPLACE "(ParameterLocal_26," "(ParameterLocal_27," edited "${edited}")
 string(REPLACE "destinations:[&saved]" "destinations:[&another]" expected "${program}")
 string(REPLACE "to:&yes" "to:&no" expected "${expected}")
 string(REPLACE "source:&left}" "source:&right}" expected "${expected}")
@@ -2023,7 +2023,7 @@ require_text("${view}" "saved = sumOutput via copy;")
 require_text("${view}" "node add: Op<Addition> with { pout res \"Computed\": int; }")
 # The only handler of the Op's output follows the statement that starts it.
 require_text("${view}" "computedOutput = left + right via add then yes;")
-require_text("${view}" "wire sumOutput: int = left + right;")
+require_text("${view}" "wire sumOutput: int = O.Addition(left, right);")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
 # The binding leaves out the name the Op prototype gives, and its flags.
@@ -2041,10 +2041,10 @@ endif()
 string(REPLACE [=[name:"Left"]=] [=[name:"Current Platform Rotation Before Movement"]=] wide "${reordered}")
 string(REPLACE [=[name:"Right"]=] [=[name:"Current Platform Rotation After Movement"]=] wide "${wide}")
 native_tree(wide)
-require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        currentPlatformRotationBeforeMovement + currentPlatformRotationAfterMovement;")
+require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Addition(currentPlatformRotationBeforeMovement, currentPlatformRotationAfterMovement);")
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
 require_text("${v8}.flow.readable.nmf" "on (start) {\n        emit other;\n        emit finish;")
-require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = left + right;")
+require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, right);")
 # What the only handler of a node's output runs follows, as `then`, the one
 # statement that starts the node.
 require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")

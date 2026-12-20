@@ -462,6 +462,7 @@ static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_
 /* A connection end or reference target: a declaration, optionally an
  * instance inside generated scopes, optionally one of its ports. Members
  * and constant indices become part of the scoped name. */
+static nmf_ast_expr_t *alias_path(elaboration_t *e, const nmf_ast_item_t *slot, nmf_ast_expr_t *read);
 static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
                                  const nmf_ast_expr_t *v)
 {
@@ -478,6 +479,12 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
     if (!name.quoted && nmf_reserved_word(name.text.data, name.text.size)) {
         fail(e, name.span, "A reserved word must be quoted in an endpoint");
         return NULL;
+    }
+    /* A node's output its with names reads as that output. */
+    const nmf_ast_item_t *own = v->kind == NMF_EXPR_PATH && !v->as.path.count ? find_symbol(syms, name.text) : NULL;
+    if (own && own->kind == NMF_ITEM_PORT && own->as.port.alias_owner.text.data) {
+        nmf_ast_expr_t *output = alias_path(e, own, NULL);
+        return output ? endpoint(e, env, syms, output) : NULL;
     }
     if (!symbol(e, syms, name, &bound))
         return NULL;
@@ -1750,6 +1757,53 @@ static void setting_slots(elaboration_t *e, nmf_static_scope_t *env, const nmf_a
     }
 }
 
+/* `without pin NAME;`: the node does not have that slot of its block; the
+ * slots after it take its place. */
+static void without_slots(elaboration_t *e, nmf_ast_items_t overrides, nmf_ast_items_t *slots,
+                          nmf_ast_items_t *without)
+{
+    size_t absent = 0;
+    for (size_t i = 0; i < overrides.count; i++)
+        absent += overrides.data[i]->kind == NMF_ITEM_PORT && overrides.data[i]->as.port.absent;
+    if (!absent)
+        return;
+    nmf_ast_item_t **left = nmf_static_alloc(&e->st, absent * sizeof(*left));
+    if (!left)
+        return;
+    *without = (nmf_ast_items_t){left, 0};
+    for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *want = overrides.data[i];
+        if (want->kind != NMF_ITEM_PORT || !want->as.port.absent)
+            continue;
+        size_t j = 0;
+        while (j < slots->count &&
+               !(slots->data[j]->kind == NMF_ITEM_PORT && !slots->data[j]->as.port.pulse &&
+                 slots->data[j]->as.port.lane == want->as.port.lane &&
+                 nmf_text_equal(slots->data[j]->as.port.name.text, want->as.port.name.text)))
+            j++;
+        if (j == slots->count) {
+            fail(e, want->span, "The node's block has no %s '%s' to leave out",
+                 want->as.port.lane == NMF_PORT_IN ? "pin" : want->as.port.lane == NMF_PORT_OUT ? "pout"
+                                                                                               : "local or setting",
+                 want->as.port.name.text.data);
+            return;
+        }
+        for (size_t k = 0; k < overrides.count; k++)
+            if (overrides.data[k]->kind == NMF_ITEM_PORT && !overrides.data[k]->as.port.absent &&
+                !overrides.data[k]->as.port.pulse && overrides.data[k]->as.port.lane == want->as.port.lane &&
+                nmf_text_equal(overrides.data[k]->as.port.name.text, want->as.port.name.text)) {
+                fail(e, want->span, "A with both gives and leaves out '%s'", want->as.port.name.text.data);
+                return;
+            }
+        nmf_ast_item_t **kept = nmf_static_alloc(&e->st, slots->count * sizeof(*kept));
+        if (!kept)
+            return;
+        memcpy(kept, slots->data, j * sizeof(*kept));
+        memcpy(kept + j, slots->data + j + 1, (slots->count - j - 1) * sizeof(*kept));
+        *slots = (nmf_ast_items_t){kept, slots->count - 1};
+        without->data[without->count++] = (nmf_ast_item_t *)want;
+    }
+}
 static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t overrides,
                             nmf_ast_items_t *slots, const char *target_name, uint32_t flags)
 {
@@ -1761,6 +1815,8 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         return;
     for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
         const nmf_ast_item_t *want = overrides.data[i];
+        if (want->kind == NMF_ITEM_PORT && want->as.port.absent)
+            continue; /* without_slots took it out. */
         /* A block's pulse the with only gives the name the file saves. */
         size_t pulse_at = items.count;
         for (size_t j = 0; want->as.port.pulse && want->as.port.label.text.data && j < items.count; j++)
@@ -2158,6 +2214,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                              ? e->catalog->prototype_flags(e->catalog->user, native) : 0;
         if (block)
             setting_slots(e, env, v, block, &node->as.node.body);
+        if (!e->st.failed)
+            without_slots(e, v->as.node.body, &node->as.node.body, &node->as.node.without);
         if (e->st.failed)
             return;
         override_values(e, env, v->as.node.body, &node->as.node.body,
@@ -2467,12 +2525,15 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
     for (const symbols_t *s = scope; s;) {
         const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
         if (item) {
-            /* A wire, or an operation read as its result, feeds a pin too. */
+            /* A wire, or an operation read as its result, feeds a pin too,
+             * and so does a child's parameter the graph exposes. */
             bool wire = item->kind == NMF_ITEM_WIRE || item->kind == NMF_ITEM_OPERATION;
-            bool data = wire || (item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
-                                 item->as.port.lane != NMF_PORT_TARGET);
-            bool seen = !outside || (!wire && (item->as.port.lane == NMF_PORT_LOCAL ||
-                                               item->as.port.lane == NMF_PORT_SETTING));
+            bool exposed = item->kind == NMF_ITEM_EXPOSE;
+            bool data = wire || exposed ||
+                        (item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
+                         item->as.port.lane != NMF_PORT_TARGET);
+            bool seen = !outside || (!wire && !exposed && (item->as.port.lane == NMF_PORT_LOCAL ||
+                                                           item->as.port.lane == NMF_PORT_SETTING));
             return data && seen ? item : NULL;
         }
         if (s->parent)
@@ -4603,6 +4664,15 @@ static void declare_unit(elaboration_t *e, size_t unit)
          * around the unit's: a name inside a script may be the script's. */
         bool script = root->kind == NMF_ROOT_SCRIPT;
         if ((root->kind != NMF_ROOT_OBJECT && !script) || !root->name.text.size)
+            continue;
+        /* The records a script is made of are not values its code names. */
+        static const char *const internal[] = {"ParameterIn", "ParameterOut", "ParameterLocal",
+                                               "ParameterOperation", "Behavior", "BehaviorIO",
+                                               "BehaviorLink"};
+        bool part = false;
+        for (size_t k = 0; !script && k < sizeof(internal) / sizeof(*internal); k++)
+            part = part || nmf_text_is(root->as.object.type.name.text, internal[k]);
+        if (part)
             continue;
         nmf_static_scope_t *into = globals;
         if (script) {

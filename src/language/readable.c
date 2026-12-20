@@ -266,8 +266,10 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                 if (e && w->lifted) {
                     e->scope = e->seen ? common_scope(e->scope, scope.path) : scope.path;
                     e->seen = true;
-                    /* A graph's Local, or a node's output it names, belongs to that graph. */
-                    if (nmf_text_is(word, "local") || nmf_text_is(word, "as"))
+                    /* A graph's Local, pin or output, or a node's output it
+                     * names, belongs to that graph. */
+                    if (nmf_text_is(word, "local") || nmf_text_is(word, "as") || nmf_text_is(word, "pin") ||
+                        nmf_text_is(word, "pout"))
                         e->owner = scope.path;
                 }
             } else {

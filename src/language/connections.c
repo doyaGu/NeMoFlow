@@ -487,9 +487,9 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
             why = "a slot overridden by 'with' cannot have an explicit data source";
         else if (locked && g->overlay && !dst->scope->native)
             why = "a pin with an explicit instance value cannot have a data source";
-        /* Outputs write a Local as their nodes run, as many as do so; a pin
-         * reads one parameter. */
-        else if ((dst->incoming && !(b.kind == LOCAL && a.kind == POUT)) || locked)
+        /* Outputs write a Local or a graph's output as their nodes run, as
+         * many as do so; a pin reads one parameter. */
+        else if ((dst->incoming && !((b.kind == LOCAL || b.kind == POUT) && a.kind == POUT)) || locked)
             why = "parameter has multiple producers or a value plus an explicit source";
         dst->incoming = v;
         dst->producer_scope = g;

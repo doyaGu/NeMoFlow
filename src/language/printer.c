@@ -1020,6 +1020,8 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         expression(b, v->as.wire.value);
         break;
     case NMF_ITEM_PORT:
+        if (v->as.port.absent)
+            text(b, "without ");
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
                                                                       : lanes[v->as.port.lane]);
         if (v->as.port.override_index) {

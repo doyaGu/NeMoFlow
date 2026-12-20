@@ -523,8 +523,9 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
             return fail(c, "only the handlers write a behavior's data outputs");
         shared = true;
     }
-    /* Outputs write a Local as their nodes run, as many as do so. */
-    bool written = b->kind == NMF_ROLE_LOCAL && a->kind == NMF_ROLE_POUT;
+    /* Outputs write a Local or a graph's output as their nodes run, as
+     * many as do so. */
+    bool written = (b->kind == NMF_ROLE_LOCAL || b->kind == NMF_ROLE_POUT) && a->kind == NMF_ROLE_POUT;
     if (b->source >= 0 && !shared && !written)
         return fail(c, "parameter has multiple producers or a value plus an explicit source");
     if (s->limits.wires && s->wire_count >= s->limits.wires)
@@ -693,8 +694,17 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
 
 /* ---- Nodes of catalog prototypes ---------------------------------------- */
 
-/* Whether the exact body of a node is what its prototype declares. */
-static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t items)
+/* Whether a with leaves out the block's slot `name` of a lane. */
+static bool left_out(nmf_ast_items_t without, nmf_port_kind_t lane, const char *name)
+{
+    for (size_t i = 0; name && i < without.count; i++)
+        if (without.data[i]->as.port.lane == lane && nmf_text_is(without.data[i]->as.port.name.text, name))
+            return true;
+    return false;
+}
+/* Whether the exact body of a node is what its prototype declares, but for
+ * the slots its with leaves out. */
+static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t items, nmf_ast_items_t without)
 {
     const nmf_structure_t *s = c->s;
     const nmf_prototype_t *p = s->roles[at].prototype;
@@ -750,6 +760,23 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
             continue;
         }
         const nmf_slot_t *slot = NULL;
+        while (lane(v, NMF_PORT_IN) && pins < p->input_parameter_count &&
+               left_out(without, NMF_PORT_IN, p->input_parameters[pins].name))
+            pins++;
+        while (lane(v, NMF_PORT_OUT) && pouts < p->output_parameter_count &&
+               left_out(without, NMF_PORT_OUT, p->output_parameters[pouts].name))
+            pouts++;
+        while ((lane(v, NMF_PORT_LOCAL) || lane(v, NMF_PORT_SETTING)) &&
+               total < p->local_count + p->setting_count) {
+            bool setting = p->setting_order[total];
+            const nmf_slot_t *next = setting ? (si < p->setting_count ? &p->settings[si] : NULL)
+                                             : (li < p->local_count ? &p->locals[li] : NULL);
+            if (!next || !left_out(without, setting ? NMF_PORT_SETTING : NMF_PORT_LOCAL, next->name))
+                break;
+            total++;
+            si += setting;
+            li += !setting;
+        }
         if (lane(v, NMF_PORT_IN) && pins < p->input_parameter_count)
             slot = &p->input_parameters[pins++];
         else if (lane(v, NMF_PORT_OUT) && pouts < p->output_parameter_count)
@@ -814,6 +841,21 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
             return fail(c, "exact native parameter type differs from catalog");
     }
     c->at = node;
+    /* The slots the with leaves out after the last it keeps. */
+    while (pins < p->input_parameter_count && left_out(without, NMF_PORT_IN, p->input_parameters[pins].name))
+        pins++;
+    while (pouts < p->output_parameter_count && left_out(without, NMF_PORT_OUT, p->output_parameters[pouts].name))
+        pouts++;
+    while (total < p->local_count + p->setting_count) {
+        bool setting = p->setting_order[total];
+        const nmf_slot_t *next = setting ? (si < p->setting_count ? &p->settings[si] : NULL)
+                                         : (li < p->local_count ? &p->locals[li] : NULL);
+        if (!next || !left_out(without, setting ? NMF_PORT_SETTING : NMF_PORT_LOCAL, next->name))
+            break;
+        total++;
+        si += setting;
+        li += !setting;
+    }
     if (inbox)
         return pouts > 1 && pins == 3 * (pouts - 1) && ins == 2 * (pouts - 1) && outs == 1
                    ? NMF_OK : fail(c, "incomplete message inbox group");
@@ -1576,7 +1618,7 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                     s->roles[at].synthesized = s->roles[owner].native_rtl && v->as.node.synthesized;
                 }
                 if (proto)
-                    status = native_contract(c, at, body);
+                    status = native_contract(c, at, body, node ? v->as.node.without : (nmf_ast_items_t){0});
                 linked_pins_t pins = pins_of(inner, name);
                 if (status == NMF_OK)
                     status = graph(c, at, body, depth + 1, &pins);
@@ -1787,7 +1829,7 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
     if (proto) {
         s->roles[s->root].prototype = proto;
         s->roles[s->root].priority = g->as.node.priority.value;
-        nmf_status_t contract = native_contract(&c, s->root, body);
+        nmf_status_t contract = native_contract(&c, s->root, body, g->as.node.without);
         if (contract != NMF_OK)
             return contract;
     }

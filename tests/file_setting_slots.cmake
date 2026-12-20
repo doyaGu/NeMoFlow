@@ -116,3 +116,141 @@ refused(setting_off "\"Calculate relative speed?\": bool = true;" "\"Calculate r
         "No data slot in this lane matches the override")
 refused(selector_differs "        on (again) {\n            picked = 0.5" "        on (again) {\n            picked = 0.25"
         "Two via statements give 'pIn 1' of 'pick'")
+
+# A child's pin the graph lists as its own, CK's exported parameter, lifts
+# as `expose`; other children read it by that name, with or without the
+# document's bindings.
+set(exposed [=[
+document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
+           compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 1; name: "Host"; members: []; }
+script S on host {
+    in Start;
+    in Stop;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
+    graph secure {
+        in input;
+        out output;
+        node onKeyEnter: "Key Event" with {
+            pin "Key Waited": "Keyboard Key" = key("Enter");
+        }
+        expose onKeyEnter.pin["Key Waited"] as pin waited;
+        node other: "Key Event" with {
+            pin "Key Waited": "Keyboard Key" = waited;
+        }
+        link input -> onKeyEnter.in[0];
+        link onKeyEnter.out[0] -> other.in[0];
+        link other.out[0] -> output;
+    }
+    link Start -> secure.in[0];
+    link secure.out[0] -> Done;
+}
+]=])
+set(stem "${SCRATCH}/exposed")
+file(WRITE "${stem}.nmf" "${exposed}")
+run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nmo")
+run_cli(0 "" decompile --objects --lift "${stem}.nmo" -o "${stem}.lift.nmf")
+file(READ "${stem}.lift.nmf" lifted)
+# The source's alias is not saved: the lift names the pin after its own name.
+foreach(fragment IN ITEMS
+        "expose onKeyEnter.pin[\"Key Waited\"] as pin keyWaitedInput;"
+        "pin \"Key Waited\": \"Keyboard Key\" = keyWaitedInput;")
+    string(FIND "${lifted}" "${fragment}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
+    endif()
+endforeach()
+run_cli(0 "" compile --new "${stem}.lift.nmf" -o "${stem}.again.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.again.nmo"
+    RESULT_VARIABLE differs)
+if(differs)
+    message(FATAL_ERROR "The lifted expose did not rebuild the same file")
+endif()
+
+# A node saved without some of its block's pins says so with `without`; the
+# rest keep their block names. A wire reads a node's output by the name its
+# with gives, and int arithmetic on parameters calls the operation, which
+# wraps as CK's does. Several outputs may write one graph output, which a
+# sibling graph reads by its graph's path.
+set(lacking [=[
+document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
+           compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 1; name: "Host"; members: []; }
+import operations as O;
+script S on host {
+    in Start;
+    in Stop;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
+    graph g {
+        in input;
+        out output;
+        local one: int = 1;
+        wire row: int = O.Subtraction(cellValue, one);
+        node props: "Set Font Properties" with {
+            without pin "Shadow Distance";
+            pin "Shadow Size": vector2 = vector2(4, 0);
+        }
+        node get: "Get Cell" with {
+            pin "Row Index": int = row;
+            pin "Column Index": int = 0;
+            pout "Cell Value": int as cellValue;
+        }
+        link input -> props.in[0];
+        link props.out[0] -> get.in[0];
+        link get.out[0] -> output;
+    }
+    graph pick {
+        in input;
+        out output;
+        pin flag: bool = true;
+        pout chosen: float = 0;
+        node first: Calculator with { pin expression: string = "a"; pin a: float = 1; pout x: float -> chosen; }
+        node second: Calculator with { pin expression: string = "a"; pin a: float = 2; pout x: float -> chosen; }
+        link input -> first.in[0];
+        link first.out[0] -> second.in[0];
+        link second.out[0] -> output;
+    }
+    graph show {
+        in input;
+        out output;
+        pin seen: float = pick.chosen;
+        link input -> output;
+    }
+    link Start -> g.in[0];
+    link g.out[0] -> pick.in[0];
+    link pick.out[0] -> show.in[0];
+    link show.out[0] -> Done;
+}
+]=])
+set(stem "${SCRATCH}/lacking")
+file(WRITE "${stem}.nmf" "${lacking}")
+run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nmo")
+run_cli(0 "" decompile --objects --lift "${stem}.nmo" -o "${stem}.lift.nmf")
+file(READ "${stem}.lift.nmf" lifted)
+foreach(fragment IN ITEMS
+        "without pin \"Shadow Distance\";"
+        "pin \"Shadow Size\": vector2 = vector2(4, 0);"
+        "O.Subtraction("
+        "= pick.chosenOutput;")
+    string(FIND "${lifted}" "${fragment}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
+    endif()
+endforeach()
+run_cli(0 "" compile --new "${stem}.lift.nmf" -o "${stem}.again.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.again.nmo"
+    RESULT_VARIABLE differs)
+if(differs)
+    message(FATAL_ERROR "The lifted without did not rebuild the same file")
+endif()
+# Leaving out a slot the block lacks, or one a line also gives, is an error.
+string(REPLACE "without pin \"Shadow Distance\";" "without pin Missing;" wrong "${lacking}")
+file(WRITE "${stem}.wrong.nmf" "${wrong}")
+run_cli(2 "has no pin 'Missing' to leave out" compile --new "${stem}.wrong.nmf" -o "${stem}.wrong.nmo")
+string(REPLACE "without pin \"Shadow Distance\";"
+               "pin \"Shadow Distance\": float = 1;\n            without pin \"Shadow Distance\";"
+               both "${lacking}")
+file(WRITE "${stem}.both.nmf" "${both}")
+run_cli(2 "both gives and leaves out" compile --new "${stem}.both.nmf" -o "${stem}.both.nmo")
