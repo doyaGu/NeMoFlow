@@ -1492,6 +1492,10 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             break;
         case NMF_STMT_EMIT: {
             a->kind = NMF_ACTION_EMIT;
+            if (s->loops) {
+                fail(c, s->span, "loops marks an emit a link carries: one a handler only forwards");
+                break;
+            }
             if (c->exiting) {
                 fail(c, s->span, "An exit block cannot emit");
                 break;

@@ -642,6 +642,9 @@ typedef struct pulse_delta {
     nmf_report_t *report;
     nmf_schedule_report_t budget;
     uint32_t fault_graph;
+    /* With `collect`, a cycle no proof bounds is listed, not rejected. */
+    bool collect;
+    nmf_buffer_t *cycles;
 } pulse_delta_t;
 
 static nmf_status_t prove_component(void *user, const size_t *vertices, size_t count, bool *proved)
@@ -684,10 +687,66 @@ static void locate_added_path(const pulse_delta_t *delta, const nmf_dependency_e
     }
 }
 
+/* Whether a link the source marks as closing a loop is on the cycle. */
+static bool marked_loop(const pulse_delta_t *delta, const size_t *path, size_t count)
+{
+    for (size_t k = 0; k < count; k++) {
+        const nmo_object_id_t from = delta->next->ports[path[k]].id;
+        const nmo_object_id_t to = delta->next->ports[path[(k + 1) % count]].id;
+        for (size_t i = 0; i < delta->structure_count; i++) {
+            const nmf_structure_t *s = delta->structures[i];
+            for (size_t j = 0; j < s->count; j++) {
+                const nmf_role_t *r = &s->roles[j];
+                if (!r->present || r->kind != NMF_ROLE_LINK || !r->loops)
+                    continue;
+                const nmo_object_t *link = object(delta->repo, r->id, NMO_CID_BEHAVIORLINK);
+                if (link && nmo_behaviorlink_in_io_id(link->state) == from &&
+                    nmo_behaviorlink_out_io_id(link->state) == to)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* A cycle a marked link closes is kept, and reported as one of the
+ * document's possible same-frame cycles. */
+static nmf_status_t keep_cycle(const pulse_delta_t *delta, const size_t *path, size_t count)
+{
+    nmf_report_t *r = delta->report;
+    if (!r)
+        return NMF_OK;
+    nmf_control_cycle_warning_t *cycles =
+        realloc(r->control_cycles, (r->control_cycle_count + 1) * sizeof(*cycles));
+    uint32_t *ids = cycles ? calloc(count + 1, sizeof(*ids)) : NULL;
+    if (cycles)
+        r->control_cycles = cycles;
+    if (!ids)
+        return NMF_OUT_OF_MEMORY;
+    bool uses_delayer = false;
+    for (size_t i = 0; i < count; i++) {
+        ids[i] = delta->next->ports[path[i]].file_id;
+        uses_delayer |= delta->next->ports[path[i]].delayer_input;
+    }
+    ids[count] = ids[0];
+    r->control_cycles[r->control_cycle_count++] =
+        (nmf_control_cycle_warning_t){ids, count + 1, uses_delayer, true};
+    return NMF_OK;
+}
+
 static nmf_status_t reject_cycle(void *user, const size_t *path, size_t count,
                                  const nmf_dependency_edge_t *closing)
 {
     const pulse_delta_t *delta = user;
+    if (delta->collect) {
+        for (size_t i = 0; i <= count; i++) {
+            uint32_t id = i < count ? delta->next->ports[path[i]].file_id : 0;
+            nmf_append(delta->cycles, &id, sizeof(id));
+        }
+        return delta->cycles->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+    }
+    if (!delta->budget.new_budget_fault && marked_loop(delta, path, count))
+        return keep_cycle(delta, path, count);
     if (delta->report) {
         const pulse_port_t *ports = delta->next->ports;
         nmf_buffer_t text = {0};
@@ -755,5 +814,17 @@ nmo_status_t nmf_document_check_control_cycle_delta(nmo_document_t *before, nmo_
         status = nmf_pulse_graph_partitions(&old.graph, &next.graph, reject_partition, &delta);
     release_scan(&next);
     release_scan(&old);
+    return nmf_core_status(NULL, status, NULL);
+}
+
+nmo_status_t nmf_document_unproven_cycles(nmo_document_t *doc, nmf_buffer_t *out)
+{
+    pulse_scan_t old = {0}, next = {0};
+    nmf_status_t status = scan_document(&next, doc, NULL, NULL, 0);
+    pulse_delta_t delta = {.old = &old, .next = &next, .repo = nmo_document_get_repository(doc),
+                           .collect = true, .cycles = out};
+    if (status == NMF_OK)
+        status = nmf_pulse_graph_partitions(&old.graph, &next.graph, reject_partition, &delta);
+    release_scan(&next);
     return nmf_core_status(NULL, status, NULL);
 }

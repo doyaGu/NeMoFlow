@@ -231,10 +231,17 @@ nmf_status_t nmf_native_defaults(const nmf_catalog_t *catalog, const nmf_prototy
     const nmf_slot_t *next[] = {[NMF_PORT_IN] = p->input_parameters,
                                 [NMF_PORT_OUT] = p->output_parameters,
                                 [NMF_PORT_LOCAL] = p->locals, [NMF_PORT_SETTING] = p->settings};
+    const nmf_slot_t *end[] = {[NMF_PORT_IN] = p->input_parameters + p->input_parameter_count,
+                               [NMF_PORT_OUT] = p->output_parameters + p->output_parameter_count,
+                               [NMF_PORT_LOCAL] = p->locals + p->local_count,
+                               [NMF_PORT_SETTING] = p->settings + p->setting_count};
     for (size_t i = 0; i < slots.count; i++) {
         nmf_ast_item_t *q = slots.data[i];
         nmf_port_kind_t lane = q->as.port.lane;
         if (q->as.port.pulse || lane == NMF_PORT_TARGET)
+            continue;
+        /* A slot the node adds beyond its prototype's has no default. */
+        if (next[lane] == end[lane])
             continue;
         const nmf_slot_t *desc = next[lane]++;
         if (q->as.port.overridden || (lane == NMF_PORT_IN && !desc->value && !desc->literal))

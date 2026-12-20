@@ -523,8 +523,13 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         tree = NULL;
         st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
         nmf_catalog_t catalog = nmf_libnmo_catalog(nmo_document_get_context(doc));
-        if (st == NMO_OK && !nmf_indexed_lift_scripts(tree, !compact, &catalog, kept, &lifted, &roots))
+        nmf_buffer_t cycles = {0};
+        if (st == NMO_OK && nmf_document_unproven_cycles(doc, &cycles) != NMO_OK)
+            st = nmf_error(report, NMO_ERR_NOMEM, "E_FLOW_OBJECT: cannot list the document's control cycles");
+        const nmf_loop_ports_t loops = {(const uint32_t *)cycles.data, cycles.size / sizeof(uint32_t)};
+        if (st == NMO_OK && !nmf_indexed_lift_scripts(tree, !compact, &catalog, kept, &loops, &lifted, &roots))
             st = nmf_error(report, NMO_ERR_NOT_SUPPORTED, "E_FLOW_OBJECT: cannot lift indexed behavior graph");
+        free(cycles.data);
         nmf_ast_destroy(tree);
         if (st == NMO_OK && lifted.size) {
             free(source.data);

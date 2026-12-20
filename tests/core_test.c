@@ -90,7 +90,7 @@ static void parses_and_formats(void)
     rejects_syntax("script Plain on none { pin P: pulse; }", "A reserved word must be quoted in a type name");
     rejects_syntax("script Plain on none { node n: Nop(a.b: 1); }", "a name or a quoted name");
     rejects_syntax("extern block X { in A; reg r: int = 0; }", "declares only slots");
-    rejects_syntax("script S on none { node n: P with { pin Count: int; } }",
+    rejects_syntax("script S on none { node n: P with { pin Count; } }",
                    "Expected '='");
     rejects_syntax("script S on none { node n: P with { pin Count = 2; } { pin Count: int; } }",
                    "Expected a declaration");

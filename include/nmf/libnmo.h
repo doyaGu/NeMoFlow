@@ -38,11 +38,13 @@ typedef struct nmf_data_cycle_warning {
     bool output_propagation;
 } nmf_data_cycle_warning_t;
 
-/* Possible same-frame cycle in the base. File IDs identify the pulse ports. */
+/* Possible same-frame cycle in the base, or one a link the source marks
+ * with `loops: true` closes. File IDs identify the pulse ports. */
 typedef struct nmf_control_cycle_warning {
     uint32_t *file_ids;
     size_t path_count;
     bool uses_delayer;
+    bool marked;
 } nmf_control_cycle_warning_t;
 
 /* Optional output. Zero-initialize before first use. Calls replace the

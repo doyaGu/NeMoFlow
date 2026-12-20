@@ -29,6 +29,9 @@ typedef struct nmf_wire {
 typedef struct nmf_remote {
     int role;
     bool reads;
+    /* The role holds the script `path` names, which it reads or writes
+     * nothing of. */
+    bool object;
     char **path; /* The script's name, its graphs' and the slot's. */
     size_t count;
     nmf_build_site_t site;

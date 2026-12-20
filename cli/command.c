@@ -39,7 +39,8 @@ static void print_baseline_cycles(const nmf_report_t *r)
     }
     for (size_t i = 0; i < r->control_cycle_count; i++) {
         const nmf_control_cycle_warning_t *cycle = &r->control_cycles[i];
-        fprintf(stderr, "W_FLOW_ZERO_DELAY: baseline possible same-frame control cycle%s (port file IDs",
+        fprintf(stderr, "W_FLOW_ZERO_DELAY: %s possible same-frame control cycle%s (port file IDs",
+                cycle->marked ? "marked loop:" : "baseline",
                 cycle->uses_delayer ? " with Delayer and no proven frame delta bound" : "");
         for (size_t j = 0; j < cycle->path_count; j++)
             fprintf(stderr, "%s%u", j ? " -> " : " ", cycle->file_ids[j]);
@@ -159,8 +160,8 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         printf("],\"control_cycles\":[");
         for (size_t i = 0; i < r->control_cycle_count; i++) {
             const nmf_control_cycle_warning_t *cycle = &r->control_cycles[i];
-            printf("%s{\"uses_delayer\":%s,\"port_file_ids\":[", i ? "," : "",
-                   cycle->uses_delayer ? "true" : "false");
+            printf("%s{\"uses_delayer\":%s,\"marked\":%s,\"port_file_ids\":[", i ? "," : "",
+                   cycle->uses_delayer ? "true" : "false", cycle->marked ? "true" : "false");
             for (size_t j = 0; j < cycle->path_count; j++)
                 printf("%s%u", j ? "," : "", cycle->file_ids[j]);
             printf("]}");

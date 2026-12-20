@@ -1050,6 +1050,26 @@ static void embedded(codec *c, const char *key)
     patch(c, size, (uint32_t)(c->pos - size - 1));
     leave(c);
 }
+/* The sub-chunk a parameter stores for `state`, as a state record of a
+ * parameter writes it. */
+bool nmf_indexed_state_chunk(const value *state, nmf_buffer_t *out, const char **why)
+{
+    nmf_ast_field_t f = {.key = {"state", 5}, .value = (value *)state};
+    const value holder = {.kind = NMF_VALUE_RECORD, .as.record = {&f, 1}};
+    codec c = {0};
+    c.stack[0] = (scope){&holder, 0, false};
+    embedded(&c, "state");
+    if (!c.error && c.binary.size < 8)
+        bad(&c, "empty state");
+    if (!c.error)
+        /* Without the word that sizes it within a parameter's chunk. */
+        nmf_append(out, (const uint8_t *)c.binary.data + 4, c.binary.size - 4);
+    if (!c.error && out->failed)
+        bad(&c, "allocation");
+    *why = c.error;
+    free(c.binary.data);
+    return !c.error;
+}
 /* An identifier is meaningful only within its owning class. Preserve the
  * author's field order and compute the section links when serializing. */
 typedef struct {

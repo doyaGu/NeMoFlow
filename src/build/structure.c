@@ -285,6 +285,7 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->from = from;
     v->to = to;
     v->current_delay = v->initial_delay = 0;
+    v->loops = false;
     v->order = (*order)++;
     v->present = true;
     v->transition_limit = 0;
@@ -300,6 +301,8 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->object_value = false;
     free(v->symbol);
     v->symbol = NULL;
+    free(v->script);
+    v->script = NULL;
     v->extended = false;
     v->members = false;
     v->storage_mode = 0;

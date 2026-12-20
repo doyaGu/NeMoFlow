@@ -661,6 +661,7 @@ static nmf_ast_expr_t *value_expr(parser_t *p, nmf_ast_value_t *v)
         e->as.value = v;
     return e;
 }
+static nmf_ast_expr_t *record_literal(parser_t *p);
 
 /* Arguments up to the closing parenthesis, which is left for the caller. */
 static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
@@ -1250,8 +1251,10 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
                 inner.as.assign.value = selector(p, 0);
                 if (word(p, "via"))
                     inner.as.assign.via = selector(p, 0);
-            } else
+            } else {
                 inner.as.emit = head;
+                inner.loops = word(p, "loops");
+            }
             /* A chain ends in any pulse input; only a link that starts a
              * child continues it. */
             if (!p->failed && (inner.kind == NMF_STMT_ASSIGN ? !starts_child(&inner) : !pulse_path(head, "in")))
@@ -1370,6 +1373,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.emit = selector(p, 0);
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
+        s.loops = word(p, "loops");
         thens(p, &s, depth);
     } else if (word(p, "call")) {
         s.kind = NMF_STMT_CALL;
@@ -1412,7 +1416,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             nmf_buffer_t joined = {0};
             nmf_append(&joined, s.as.assign.name.text.data, s.as.assign.name.text.size);
             while (!p->failed && take(p, '.')) {
-                nmf_ast_name_t part;
+                nmf_ast_name_t part = {0};
                 structural_name(p, &part);
                 nmf_printf(&joined, ".%s", part.text.data ? part.text.data : "");
             }
@@ -1597,8 +1601,14 @@ static void connection(parser_t *p, nmf_ast_item_t *item)
             return;
         const nmf_ast_value_t *current = nmf_ast_record_field(delays, "current_delay");
         const nmf_ast_value_t *initial = nmf_ast_record_field(delays, "initial_delay");
-        if (delays->as.record.count != 2 || !current || !initial) {
+        /* `loops: true` says the link closes a loop on purpose. */
+        const nmf_ast_value_t *loops = nmf_ast_record_field(delays, "loops");
+        if (delays->as.record.count != 2u + !!loops || !current || !initial) {
             fail_at(p, delays->span, "A named link needs current_delay and initial_delay");
+            return;
+        }
+        if (loops && (loops->kind != NMF_VALUE_BOOL || !loops->as.boolean)) {
+            fail_at(p, loops->span, "A link marks a loop with loops: true");
             return;
         }
         const nmf_ast_value_t *invalid = !signed_link_delay(current) ? current
@@ -1811,14 +1821,16 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
         /* An output may name, after its value, the parameters it writes; a
          * node's output in a with may also give its readers a name. */
         bool writes = lane == NMF_PORT_OUT, named = with_values && writes && at_word(p, "as");
-        /* A slot given only its saved name needs nothing else, nor does an
-         * output a with gives only its type, which a via statement writes. */
+        /* A slot given only its saved name needs nothing else, nor does a
+         * pin or output a with gives only its type, which a via statement
+         * then gives or writes. */
         bool labelled = p->lex.kind == ';' &&
                         (item->as.port.label.text.data ||
-                         (with_values && writes && item->as.port.type.name.text.data));
+                         (with_values && !item->as.port.pulse && item->as.port.type.name.text.data));
+        /* A value its type keeps as a state is written as a record. */
         if (!named && !labelled &&
             ((with_values && !(writes && at_arrow(p))) ? need(p, '=') : take(p, '=')))
-            item->as.port.value = selector(p, 0);
+            item->as.port.value = p->lex.kind == '{' ? record_literal(p) : selector(p, 0);
         if (!named && writes && at_arrow(p)) {
             arrow(p);
             item->as.port.destination = selector(p, 0);
@@ -3021,6 +3033,13 @@ static bool root_anchor(parser_t *p, const nmf_ast_root_t *root, const char *kin
 }
 
 #include "objects_parse.inc"
+
+/* `{key: value, ...}`: a record of values, as an object's fields are
+ * written but without references. */
+static nmf_ast_expr_t *record_literal(parser_t *p)
+{
+    return value_expr(p, object_value(p, 1, OBJECT_EDIT));
+}
 
 static bool object_declaration(parser_t *p, nmf_ast_root_t *root)
 {

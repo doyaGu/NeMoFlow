@@ -1167,13 +1167,27 @@ nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_s
                                      "E_FLOW_STATIC: two scripts are named '%s'", remote->path[0]);
                 other = t;
             }
+            if (remote->object) {
+                /* A parameter holding the script: its behavior. */
+                nmo_status_t st = other ? nmo_script_edit_set_parameter_object(
+                                              tx, s->roles[remote->role].id, other->roles[other->root].id)
+                                        : NMO_ERR_NOT_FOUND;
+                if (st != NMO_OK)
+                    return nmf_error(r, st, "E_FLOW_OBJECT: cannot give '%s' its script '%s': %s",
+                                     s->roles[remote->role].name ? s->roles[remote->role].name : "a parameter",
+                                     remote->path[0], nmo_error_string(st));
+                continue;
+            }
             int at = other ? nmf_structure_path(other, other->root, remote->path + 1, remote->count - 1) : -1;
             if (at < 0)
                 return nmf_error(r, NMO_ERR_INVALID_STATE,
                                  "E_FLOW_STATIC: the qualified path names no slot of script '%s'",
                                  remote->path[0]);
             const nmf_role_t *mine = &s->roles[remote->role], *theirs = &other->roles[at];
-            if (!nmf_guid_equal(mine->type, theirs->type))
+            /* As CK connects parameters: one type derives from the other. */
+            const nmf_catalog_t *catalog = &s->prototypes.catalog;
+            if (!nmf_guid_equal(mine->type, theirs->type) &&
+                (!catalog->compatible || !catalog->compatible(catalog->user, mine->type, theirs->type)))
                 return nmf_error(r, NMO_ERR_INVALID_STATE,
                                  "E_FLOW_STATIC: a qualified path's slot in '%s' has another type",
                                  remote->path[0]);
@@ -1216,6 +1230,12 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
         return nmf_error(r, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: cannot bind saved graph interface");
     if (r && made_status == NMF_OK)
         r->native_features |= s->features;
+    /* A sub-chunk value takes the form its parameter keeps. */
+    for (size_t i = 0; made_status == NMF_OK && i < s->count; i++) {
+        nmf_role_t *v = &s->roles[i];
+        if (v->present && v->extended && v->storage_mode == CKPARAM_MODE_SUBCHUNK && !v->copy_file_id)
+            NMO_RETURN_IF_ERROR(nmf_storage_subchunk(bound->value_arena, v, false, r));
+    }
     if (made_status == NMF_OK)
         made_status = nmf_structure_finish_script(s, &builder, &objects, &made, r ? &declared : NULL);
     NMO_RETURN_IF_ERROR(emitted(p, made_status, &made, &declared, r));

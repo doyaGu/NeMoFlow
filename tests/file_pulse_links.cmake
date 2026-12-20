@@ -2101,3 +2101,29 @@ string(REPLACE "test.out[1] -> Other" "test.out[0] -> Other" then_same "${then_o
 file(WRITE "${SCRATCH}/then_same.nmf" "${then_same}")
 run_cli(2 "An output a then follows has no other reader" compile --new "${SCRATCH}/then_same.nmf"
         -o "${SCRATCH}/then_same.nms")
+# An emit that closes a same-frame loop on purpose says so: the loop then
+# compiles with a warning. Unmarked, it is refused; a mark on an emit a
+# handler does more than forward is refused too.
+set(loop [=[script S on none {
+    in Start; out Done;
+    graph a { in A; out B; link A -> B; }
+    graph b { in A; out B; out C; link A -> B; }
+    link Start -> a.in[0];
+    on (a.out[0]) { emit b.in[0]; }
+    on (b.out[0]) { emit a.in[0] loops; }
+    link b.out[1] -> Done;
+}
+]=])
+file(WRITE "${SCRATCH}/loop_marked.nmf" "${loop}")
+run_cli(0 "W_FLOW_ZERO_DELAY: marked loop" compile --new "${SCRATCH}/loop_marked.nmf" -o "${SCRATCH}/loop_marked.nms")
+string(REPLACE " loops;" ";" loop_plain "${loop}")
+file(WRITE "${SCRATCH}/loop_plain.nmf" "${loop_plain}")
+run_cli(2 "E_FLOW_ZERO_DELAY: same-frame control cycle" compile --new "${SCRATCH}/loop_plain.nmf"
+        -o "${SCRATCH}/loop_plain.nms")
+string(REPLACE "in Start; out Done;\n"
+       "in Start; in Stop; out Done;\n    lifecycle(start: Start, stop: Stop);\n    reg n: int = 0;\n"
+       loop_counting "${loop}")
+string(REPLACE "{ emit a.in[0] loops; }" "{ n += 1; emit a.in[0] loops; }" loop_counting "${loop_counting}")
+file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
+run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
+        -o "${SCRATCH}/loop_counting.nms")

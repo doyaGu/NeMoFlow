@@ -40,12 +40,22 @@ void nmf_doc_check(nmf_static_t *, const nmf_sources_t *sources, nmf_ast_t *expa
 
 /* `entry` is the entry source as written, with its imports. */
 bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *, const nmf_ast_t *entry);
+/* The sub-chunk bytes a parameter stores for a state record; false with
+ * the reason in `why` for a record no state encoder takes. */
+bool nmf_indexed_state_chunk(const nmf_ast_value_t *state, nmf_buffer_t *out, const char **why);
 /* `geometry`: write each mesh's faces and vertices as one `geometry` byte field. */
 bool nmf_indexed_project(const nmf_ast_value_t *, nmf_buffer_t *, bool geometry, char *, size_t);
 bool nmf_has_indexed_document(const nmf_ast_t *);
-/* kept: names an earlier source gave the saved objects, or NULL. */
+/* Same-frame loops the saved document has and no proof bounds: the file IDs
+ * of each loop's ports in order, each loop ended by 0. */
+typedef struct nmf_loop_ports {
+    const uint32_t *ids;
+    size_t count;
+} nmf_loop_ports_t;
+/* kept: names an earlier source gave the saved objects, or NULL. loops: the
+ * loops a lifted emit marks, or NULL. */
 bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, const nmf_readable_kept_t *kept,
-                              nmf_buffer_t *, size_t *);
+                              const nmf_loop_ports_t *loops, nmf_buffer_t *, size_t *);
 bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, const nmf_ast_t *entry, nmf_ast_root_t *,
                                  nmf_ast_root_t ***, size_t *);
 

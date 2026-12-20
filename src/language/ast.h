@@ -252,6 +252,7 @@ struct nmf_ast_stmt {
     nmf_span_t span;
     nmf_ast_then_t *thens; /* Of an emit or an assignment; see nmf_ast_then_t. */
     size_t then_count;
+    bool loops; /* `emit x loops;`: the emit closes a loop on purpose. */
     union {
         struct {
             nmf_ast_name_t name; /* "_" discards the value. */
@@ -482,6 +483,7 @@ struct nmf_ast_item {
              * or `script.graph.local`, to a slot of another graph: the end
              * `from` or `to` names it, and the builder resolves it. */
             bool remote_from, remote_to;
+            bool loops; /* The link closes a loop on purpose: an emit's mark. */
         } connect;
         struct {
             nmf_ast_expr_t *parameter;

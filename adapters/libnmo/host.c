@@ -468,8 +468,21 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
         return sized(tx, id, value->bytes, value->size);
     case NMF_STORE_TEXT:
         return nmo_script_edit_set_parameter_value(tx, id, value->bytes);
-    case NMF_STORE_CHUNK:
-        return nmo_script_edit_set_parameter_subchunk(tx, id, value->bytes, value->size);
+    case NMF_STORE_CHUNK: {
+        nmo_status_t status = nmo_script_edit_set_parameter_subchunk(tx, id, value->bytes, value->size);
+        if (status != NMO_OK)
+            return status;
+        /* A chunk the bytes say has no file is saved so, which the bytes
+         * alone cannot say. */
+        nmo_object_t *o = nmo_object_repository_find_by_id(
+            nmo_document_get_repository(nmo_script_edit_document(tx)), id);
+        nmo_parameter_state_t *p = o ? nmo_parameter_get_mutable_state(o) : NULL;
+        if (!p || !p->subchunk)
+            return NMO_ERR_INVALID_STATE;
+        if (!(p->subchunk->chunk_options & NMO_CHUNK_OPTION_FILE))
+            p->subchunk->chunk_options |= NMO_CHUNK_OPTION_FILE_KEPT;
+        return NMO_OK;
+    }
     case NMF_STORE_OBJECT:
         return value->object ? nmo_script_edit_set_parameter_object(tx, id, (uint32_t)value->object)
                              : NMO_ERR_NOT_FOUND;

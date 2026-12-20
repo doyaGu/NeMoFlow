@@ -598,9 +598,20 @@ static bool native_composite(nmf_static_t *c, nmf_text_t name)
     nmf_guid_t type;
     return n && n->type && n->type(n->user, name.data, &type) && nmf_original_components(type);
 }
+/* `Floor(0, false, …)`: a value of a structure type the host gives that
+ * name, a constant for each member. */
+static bool native_structure(nmf_static_t *c, nmf_text_t name)
+{
+    const nmf_catalog_t *n = c->native_catalog;
+    nmf_guid_t type;
+    nmf_type_info_t info = {0};
+    return n && n->type && n->type_info && n->type(n->user, name.data, &type) &&
+           n->type_info(n->user, type, &info) && (info.flags & NMF_TYPE_STRUCT);
+}
 static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scope, const nmf_ast_expr_t *e,
                                        unsigned depth)
 {
+    const bool members = native_structure(c, e->as.path.name.text);
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
     nmf_ast_argument_t *items = nmf_static_alloc(c, (args.count ? args.count : 1) * sizeof(*items));
     nmf_ast_postfix_t *step = items ? nmf_static_alloc(c, sizeof(*step)) : NULL;
@@ -612,8 +623,10 @@ static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scop
         const nmf_ast_expr_t *x = args.items[i].key ? NULL : nmf_static_eval(c, scope, args.items[i].value, depth + 1);
         if (c->failed)
             return NULL;
-        if (!x || !nmf_static_number(x, &number)) {
-            nmf_static_fail(c, args.items[i].value->span, "%s takes numbers", e->as.path.name.text.data);
+        if (!x || (members ? x->kind != NMF_EXPR_VALUE : !nmf_static_number(x, &number))) {
+            nmf_static_fail(c, args.items[i].value->span, members ? "%s takes a constant for each member"
+                                                                 : "%s takes numbers",
+                            e->as.path.name.text.data);
             return NULL;
         }
         items[i] = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)x};
@@ -881,7 +894,7 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
             return construct(c, scope, e, type, depth);
     }
     if (callee.data && !constructor(callee) && !nmf_text_is(callee, "str") && e->as.path.count == 1 &&
-        native_composite(c, callee))
+        (native_composite(c, callee) || native_structure(c, callee)))
         return composite(c, scope, e, depth);
     if (callee.data)
         return call(c, scope, e, depth);

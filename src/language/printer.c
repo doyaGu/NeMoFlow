@@ -463,8 +463,11 @@ static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
                     text(b, " via ");
                     expression(b, inner->as.assign.via);
                 }
-            } else
+            } else {
                 expression(b, inner->as.emit);
+                if (inner->loops)
+                    text(b, " loops");
+            }
             thens(b, inner, depth);
             return;
         }
@@ -575,6 +578,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         case NMF_STMT_EMIT:
             text(b, "emit ");
             expression(b, s->as.emit);
+            if (s->loops)
+                text(b, " loops");
             thens(b, s, depth);
             continue;
         case NMF_STMT_CALL:

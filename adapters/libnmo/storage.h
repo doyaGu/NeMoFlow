@@ -2,6 +2,7 @@
 #define NMF_STORAGE_H
 #include "structure.h"
 #include "object/builtin/nmo_parameter_schemas.h"
+nmo_status_t nmf_storage_subchunk(nmo_arena_t *, nmf_role_t *, bool file, nmf_report_t *);
 nmo_status_t nmf_storage_bind(nmo_document_t *, nmf_structure_t *, uint32_t,
                                nmf_report_t *);
 bool nmf_storage_valid(const nmo_object_repository_t *, const nmf_role_t *,

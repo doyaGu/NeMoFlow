@@ -135,6 +135,9 @@ nmo_status_t nmf_schedule_analyze(nmo_document_t *document, nmf_plan_t *plan,
 /* Replace baseline witnesses with those read from the unedited file. */
 nmo_status_t nmf_document_report_data_cycles(nmo_document_t *, nmf_report_t *);
 nmo_status_t nmf_document_report_control_cycles(nmo_document_t *, nmf_report_t *);
+/* The same-frame cycles of a saved document no proof bounds, which a new
+ * document must mark: each the file IDs of its ports in order, then 0. */
+nmo_status_t nmf_document_unproven_cycles(nmo_document_t *, nmf_buffer_t *);
 struct nmf_structure;
 nmo_status_t nmf_schedule_script_budget(nmo_document_t *, const nmo_id_remap_t *,
                                         const struct nmf_structure *, nmf_report_t *);

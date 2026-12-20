@@ -1341,7 +1341,10 @@ static int add_link(declaring_t *c, int parent, int from, int to, const nmf_ast_
     if (at >= 0 && delays) {
         c->s->roles[at].current_delay = link_delay(delays, "current_delay");
         c->s->roles[at].initial_delay = link_delay(delays, "initial_delay");
+        c->s->roles[at].loops = nmf_ast_record_field(delays, "loops") != NULL;
     }
+    if (at >= 0 && v->as.connect.loops)
+        c->s->roles[at].loops = true;
     return at;
 }
 
@@ -1677,7 +1680,8 @@ static nmf_status_t resolve_remotes(declaring_t *c)
                 status = NMF_OUT_OF_MEMORY;
             else {
                 s->remotes = grown;
-                s->remotes[s->remote_count++] = (nmf_remote_t){r->role, r->reads, path, n, site(c)};
+                s->remotes[s->remote_count++] =
+                    (nmf_remote_t){.role = r->role, .reads = r->reads, .path = path, .count = n, .site = site(c)};
                 path = NULL;
             }
         }
@@ -1688,6 +1692,25 @@ static nmf_status_t resolve_remotes(declaring_t *c)
     free(c->remotes);
     c->remotes = NULL;
     c->remote_count = c->remote_capacity = 0;
+    /* A value that names a script: the script's behavior, which the
+     * document's builder gives it with the other scripts' paths. */
+    for (size_t i = 0; status == NMF_OK && i < s->count; i++) {
+        if (!s->roles[i].script)
+            continue;
+        if (!s->standalone)
+            return fail(c, "a script's name holds its behavior only in a document of scripts");
+        char **path = calloc(1, sizeof(*path));
+        nmf_remote_t *grown = path ? realloc(s->remotes, (s->remote_count + 1) * sizeof(*grown)) : NULL;
+        if (!grown) {
+            free(path);
+            return NMF_OUT_OF_MEMORY;
+        }
+        s->remotes = grown;
+        path[0] = s->roles[i].script;
+        s->roles[i].script = NULL;
+        s->remotes[s->remote_count++] =
+            (nmf_remote_t){.role = (int)i, .object = true, .path = path, .count = 1, .site = s->roles[i].site};
+    }
     return status;
 }
 

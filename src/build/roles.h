@@ -68,6 +68,7 @@ typedef struct nmf_role {
     nmf_object_t id;  /* What the host made for it. */
     int parent, from, to;
     int16_t current_delay, initial_delay; /* Pulse links. */
+    bool loops; /* A link that closes a loop on purpose. */
     size_t order;
     nmf_build_site_t site;
     bool present;
@@ -110,6 +111,9 @@ typedef struct nmf_role {
     bool members;
     int storage_mode;  /* nmf_storage_t */
     char *symbol;      /* The name of a manager entry. */
+    /* An object value that is a script of the document, by its name: its
+     * behavior, given once every script is made. */
+    char *script;
     uint32_t reference_file_id, copy_file_id, manager_index;
     nmf_guid_t manager_guid;
     void *host_value; /* What a binding keeps for the value; owned by the binding. */

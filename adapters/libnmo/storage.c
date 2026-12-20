@@ -108,6 +108,39 @@ size_t nmf_storage_size(const nmf_structure_t *s)
             n += s->roles[i].byte_count;
     return n;
 }
+/* A sub-chunk literal in the form a parameter keeps it, with no
+ * references; its bytes become that form's, and `host_value` the chunk the
+ * parameter holds once given them. A `file` literal is file-encoded; any
+ * other keeps the options it says. */
+nmo_status_t nmf_storage_subchunk(nmo_arena_t *arena, nmf_role_t *v, bool file, nmf_report_t *r)
+{
+    nmo_chunk_t *chunk = NULL;
+    nmo_status_t rc = nmo_chunk_deserialize(v->bytes, v->byte_count, arena, &chunk);
+    if (rc != NMO_OK || !no_refs(chunk, 0))
+        return fail(r, "subchunk literal must be valid, reference-free and bounded; use "
+                       "saved_value() for origin references");
+    if (file)
+        literal_flags(chunk, true);
+    void *encoded = NULL;
+    size_t size = 0;
+    NMO_RETURN_IF_ERROR(nmo_chunk_serialize_version1(chunk, &encoded, &size, arena));
+    if (size > STORAGE_LIMIT)
+        return fail(r, "canonical subchunk exceeds the 1 MiB limit");
+    /* Serializing keeps only the low byte of each chunk's options; the
+     * parameter keeps the file's tokens, or has no file. */
+    nmo_chunk_t *kept = NULL;
+    NMO_RETURN_IF_ERROR(nmo_chunk_deserialize(encoded, size, arena, &kept));
+    kept->chunk_options |= NMO_CHUNK_OPTION_FILE_KEPT;
+    uint8_t *buffer = malloc(size ? size : 1);
+    if (!buffer)
+        return NMO_ERR_NOMEM;
+    memcpy(buffer, encoded, size);
+    free(v->bytes);
+    v->bytes = buffer;
+    v->byte_count = size;
+    v->host_value = kept;
+    return NMO_OK;
+}
 nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t consumed,
                                nmf_report_t *r)
 {
@@ -203,29 +236,8 @@ nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t co
                 return fail(r, "object() reference is missing, consumed or incompatible with its "
                                "declared object class");
         }
-        if (v->storage_mode == CKPARAM_MODE_SUBCHUNK && !v->copy_file_id) {
-            nmo_chunk_t *chunk = NULL;
-            nmo_status_t rc =
-                nmo_chunk_deserialize(v->bytes, v->byte_count, arena, &chunk);
-            v->host_value = chunk;
-            if (rc != NMO_OK || !no_refs(v->host_value, 0))
-                return fail(r, "subchunk literal must be valid, reference-free and bounded; use "
-                               "saved_value() for origin references");
-            literal_flags(v->host_value, true);
-            void *encoded = NULL;
-            size_t size = 0;
-            NMO_RETURN_IF_ERROR(
-                nmo_chunk_serialize_version1(v->host_value, &encoded, &size, arena));
-            if (size > STORAGE_LIMIT)
-                return fail(r, "canonical subchunk exceeds the 1 MiB limit");
-            uint8_t *buffer = malloc(size ? size : 1);
-            if (!buffer)
-                return NMO_ERR_NOMEM;
-            memcpy(buffer, encoded, size);
-            free(v->bytes);
-            v->bytes = buffer;
-            v->byte_count = size;
-        }
+        if (v->storage_mode == CKPARAM_MODE_SUBCHUNK && !v->copy_file_id)
+            NMO_RETURN_IF_ERROR(nmf_storage_subchunk(arena, v, true, r));
         total += v->byte_count - before;
         if (total > 16u * 1024u * 1024u)
             return fail(r, "region storage exceeds 16 MiB");
