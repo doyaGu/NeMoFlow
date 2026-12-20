@@ -1,0 +1,129 @@
+# Values a script states itself, and outputs a graph inside reads: what a
+# lifted script says once its document no longer binds it.
+file(MAKE_DIRECTORY "${SCRATCH}")
+unset(ENV{NMO_DATA_DIR})
+
+function(run_cli expected diagnostic)
+    execute_process(COMMAND "${CLI}" ${ARGN}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL expected OR NOT error MATCHES "${diagnostic}")
+        message(FATAL_ERROR "nemoflow ${ARGN}: ${result}, expected ${expected} ${diagnostic}\n${output}${error}")
+    endif()
+endfunction()
+
+set(source [=[
+document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
+           compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 1; name: "Host"; members: []; }
+script S on host {
+    in Start;
+    in Stop;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
+    graph g {
+        in input;
+        out output;
+        local floor: Floor = Floor(1, true, 2, false, true);
+        local deleted: "Delete Dependencies" = dependencies("none");
+        local copied: "Copy Dependencies" = {
+            classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]
+        };
+        local collection: Collection;
+        local odd: bool = bytes"02000000";
+        local curve: "2D Curve" = {
+            keys: [
+                {flags: 0x10000001, point: [0, 0], tcb: [0, 0, 0], ease: [0, 0],
+                 tangents: [0.25, 0.5, 0.25, 0.5]},
+                {flags: 0x10000003, point: [1, 1], tcb: [0, 0, 0], ease: [0, 0],
+                 tangents: [0.25, 0.5, 0.25, 0.5]}
+            ],
+            interpolation: 0
+        };
+        node speed: "TT SpeedOMeter" with {
+            setting "Loop-Framedelay?": int = 3;
+        }
+        node make: "Object Create" with {
+            pin Class: classid = 23;
+            pin Name: string = "Made";
+            pout Object: CKObject as made;
+        }
+        node each: "Collection Iterator" with {
+            pin Collection: Collection = collection;
+            pout Element: CKBeObject as element;
+        }
+        graph inner {
+            in input;
+            out output;
+            node setAttribute: "Set Attribute" with {
+                pin Target: CKBeObject = element;
+                pin Attribute: Attribute = attribute("Floor");
+                pin "Attribute Value": Floor = floor;
+            }
+            node copy: "Object Copy" with {
+                pin "Dependency Options": "Copy Dependencies" = copied;
+                pin Original: CKBeObject = each.Element;
+            }
+            node progress: "Bezier Progression" with {
+                pin "Progression Curve": "2D Curve" = curve;
+            }
+            node remove: "Object Delete" with {
+                pin Object: CKObject = made;
+                pin "Dependency Options": "Delete Dependencies" = deleted;
+            }
+            link input -> setAttribute.in[0];
+            link setAttribute.out[0] -> copy.in[0];
+            link copy.out[0] -> progress.in[0];
+            link progress.out[0] -> remove.in[0];
+            link remove.out[0] -> output;
+        }
+        link input -> speed.in[0];
+        link speed.out[0] -> make.in[0];
+        link make.out[0] -> each.in[0];
+        link each.out[1] -> inner.in[0];
+        link inner.out[0] -> each.in[1];
+        link each.out[0] -> output;
+    }
+    link Start -> g.in[0];
+    link g.out[0] -> Done;
+}
+]=])
+set(stem "${SCRATCH}/values")
+file(WRITE "${stem}.nmf" "${source}")
+run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nmo")
+run_cli(0 "" decompile --objects --lift "${stem}.nmo" -o "${stem}.lift.nmf")
+file(READ "${stem}.lift.nmf" lifted)
+# A structure, a dependency choice, a dependency record, a curve, a bool
+# saved as another word and a node's setting read back as written, and the graph inside reads the outputs of the nodes around it.
+foreach(fragment IN ITEMS
+        "local floor: Floor = Floor(1, true, 2, false, true);"
+        "local deleted: \"Delete Dependencies\" = dependencies(\"none\");"
+        "classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]"
+        "pout Element: CKBeObject as elementOutput;"
+        "pin Original: CKBeObject = elementOutput;"
+        "pin Object: CKObject = objectOutput;"
+        "setting \"Loop-Framedelay?\": int = 3;"
+        "local odd: bool = bytes\"02000000\";"
+        "point: [1, 1]"
+        "pin \"Progression Curve\": \"2D Curve\" = curve;")
+    string(FIND "${lifted}" "${fragment}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
+    endif()
+endforeach()
+run_cli(0 "" compile --new "${stem}.lift.nmf" -o "${stem}.again.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.again.nmo"
+    RESULT_VARIABLE differs)
+if(differs)
+    message(FATAL_ERROR "The lifted values did not rebuild the same file")
+endif()
+
+# An output may take a type derived from its block's, not an unrelated one;
+# a path names a slot the graph or node has.
+function(refused name from to message)
+    string(REPLACE "${from}" "${to}" bad "${source}")
+    file(WRITE "${SCRATCH}/${name}.nmf" "${bad}")
+    run_cli(2 "${message}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nmo")
+endfunction()
+refused(unrelated "pout Element: CKBeObject as element;" "pout Element: int as element;"
+        "override type differs from slot 'Element'")
+refused(missing "= each.Element;" "= make.Missing;" "names no slot of that graph or node")

@@ -461,6 +461,11 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-pulse-links"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_pulse_links.cmake")
+    add_test(NAME nmf_file_script_values
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-script-values"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_script_values.cmake")
     add_executable(make_nmf_pulse_names pulse_name_fixture.c)
     target_link_libraries(make_nmf_pulse_names PRIVATE nmo::edit)
     target_compile_features(make_nmf_pulse_names PRIVATE c_std_17)

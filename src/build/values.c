@@ -107,9 +107,10 @@ static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf
                                                        : 0;
     if (!tag)
         return STORAGE("dependencies() takes \"none\" or \"full\"");
-    /* The chunk's class, version, size in words, three empty counts, the
-     * identifier and the position of the next one. */
-    const uint32_t chunk[] = {0, 0x70000u, 2, 0, 0, 0, 0, tag, 0};
+    /* The chunk as a parameter keeps it: its version (7) and options (none)
+     * packed, its size in words, then the identifier and the position of
+     * the next one. */
+    const uint32_t chunk[] = {0x70000u, 2, tag, 0};
     v->extended = true;
     v->storage_mode = NMF_STORAGE_SUBCHUNK;
     v->byte_count = sizeof(chunk);

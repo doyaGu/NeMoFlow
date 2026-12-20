@@ -83,10 +83,23 @@ static nmo_status_t manager(nmo_document_t *doc, nmo_arena_t *arena, nmf_role_t 
     v->symbol = strdup(selected);
     return v->symbol ? NMO_OK : NMO_ERR_NOMEM;
 }
+/* Whether a chunk names no object: each place its ids list marks, and each
+ * item of a sequence it marks after UINT32_MAX, holds none, as a 2D
+ * Curve's keys do. */
 static bool no_refs(const nmo_chunk_t *c, unsigned depth)
 {
-    if (!c || depth > 32 || c->ids.count || c->managers.count)
+    if (!c || depth > 32 || c->managers.count)
         return false;
+    const uint32_t *ids = c->ids.data, *data = c->data.data;
+    for (size_t i = 0; i < c->ids.count; i++) {
+        bool sequence = ids[i] == UINT32_MAX && ++i < c->ids.count;
+        size_t at = i < c->ids.count ? ids[i] : SIZE_MAX;
+        if (at >= c->data.count || (sequence && data[at] >= c->data.count - at))
+            return false;
+        for (size_t k = sequence ? 1 : 0, n = sequence ? data[at] : 0; k <= n; k++)
+            if (data[at + k])
+                return false;
+    }
     for (size_t i = 0; i < c->chunks.count; i++)
         if (!no_refs(((nmo_chunk_t **)c->chunks.data)[i], depth + 1))
             return false;

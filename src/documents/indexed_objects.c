@@ -1051,7 +1051,9 @@ static void embedded(codec *c, const char *key)
     leave(c);
 }
 /* The sub-chunk a parameter stores for `state`, as a state record of a
- * parameter writes it. */
+ * parameter writes it, in the form a parameter keeps it in memory: its
+ * class, version and options packed in a word, its size, its data, then
+ * where its sub-chunks start in that data. */
 bool nmf_indexed_state_chunk(const value *state, nmf_buffer_t *out, const char **why)
 {
     nmf_ast_field_t f = {.key = {"state", 5}, .value = (value *)state};
@@ -1059,11 +1061,23 @@ bool nmf_indexed_state_chunk(const value *state, nmf_buffer_t *out, const char *
     codec c = {0};
     c.stack[0] = (scope){&holder, 0, false};
     embedded(&c, "state");
-    if (!c.error && c.binary.size < 8)
-        bad(&c, "empty state");
-    if (!c.error)
-        /* Without the word that sizes it within a parameter's chunk. */
-        nmf_append(out, (const uint8_t *)c.binary.data + 4, c.binary.size - 4);
+    /* In a file: its size, class, version, data size, three counts around
+     * the number of sub-chunks, the data, then the sub-chunks' places. */
+    enum { HEADER = 8, CHUNKS = 0x04 };
+    const uint32_t *w = (const uint32_t *)(const void *)c.binary.data;
+    size_t words = c.binary.size / 4;
+    if (!c.error && (words < HEADER || w[1] > 0xFF || w[2] != 0x70000 || w[4] || w[5] || w[7] ||
+                     words != HEADER + (size_t)w[3] + w[6]))
+        bad(&c, "a state chunk of an unknown layout");
+    if (!c.error) {
+        const uint32_t head[] = {w[1] << 8 | w[2] | (w[6] ? CHUNKS << 24 : 0), w[3]};
+        nmf_append(out, head, sizeof(head));
+        nmf_append(out, w + HEADER, w[3] * 4u);
+        if (w[6]) {
+            nmf_append(out, &w[6], 4);
+            nmf_append(out, w + HEADER + w[3], w[6] * 4u);
+        }
+    }
     if (!c.error && out->failed)
         bad(&c, "allocation");
     *why = c.error;

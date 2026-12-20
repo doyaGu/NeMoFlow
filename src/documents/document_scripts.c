@@ -249,6 +249,9 @@ typedef struct symbol {
      * operation's guid, which then leave their values out. */
     const char *op_name;
     bool op_key;
+    /* A derived setting or local whose value its node's line shows, which
+     * its record then leaves out. */
+    bool line_value;
     /* A native node whose records are saved together, with consecutive
      * file IDs, packs them: its binding saves no positions and object_order
      * names it once, at the first. A member a source need not declare is
@@ -2696,6 +2699,13 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
     free(named.data);
     if (!keys_within(param, keys))
         return false;
+    /* A bool saved as a word other than 0 or 1 is written as its bytes. */
+    if (type_name && !strcmp(type_name, "bool") && is(v, UNSIGNED) && v->as.unsigned_integer > 1 &&
+        v->as.unsigned_integer <= UINT32_MAX) {
+        uint32_t w = (uint32_t)v->as.unsigned_integer;
+        nmf_printf(out, " = bytes\"%02x%02x%02x%02x\"", w & 0xff, w >> 8 & 0xff, w >> 16 & 0xff, w >> 24);
+        return !out->failed;
+    }
     if (v && (constant_value(v) || composite_value(v))) {
         nmf_printf(out, " = ");
         write_value(out, type_name, v);
@@ -2852,6 +2862,40 @@ static bool declare_slots(projection *p, const val *b, size_t at_text, bool spac
     return ok && !p->out->failed;
 }
 
+/* A native node's settings and locals that hold other than their block's
+ * defaults show them: `setting NAME: TYPE = VALUE;`. */
+static bool show_locals(projection *p, const val *b, nmf_entry_t entry, int depth)
+{
+    const nmf_catalog_t *c = p->catalog;
+    const val *locals = get(b, "locals");
+    each(i, locals) {
+        symbol *s = lookup(p, at(locals, i));
+        nmf_slot_info_t slot = {0};
+        if (!s || !s->derived || !s->defaulted || s->op_key || !c->slot ||
+            c->slot(c->user, entry, NMF_SLOT_LOCAL, i, &slot) || !slot.name || !slot.name[0])
+            continue;
+        const val *f = s->object->as.object.fields, *v = get(f, "parameter"), *x = get(v, "value");
+        uint8_t want[64], have[64];
+        size_t size = default_bytes(c, s->slot_type, s->slot_default, want);
+        const char *type_name = declared_type(p, f);
+        if (!x || !type_name || !keys_within(v, (const char *[]){"type", "value", NULL}) ||
+            (size && record_bytes(s->slot_type, x, have) == size && !memcmp(want, have, size)))
+            continue;
+        size_t mark = p->out->size;
+        nmf_printf(p->out, "%*s%s ", depth, "", slot.setting ? "setting" : "local");
+        nmf_literal_write_name(p->out, word(slot.name));
+        nmf_printf(p->out, ": ");
+        nmf_literal_write_name(p->out, word(type_name));
+        if (!local_value(p, v, type_name, p->out)) {
+            p->out->size = mark;
+            continue;
+        }
+        nmf_printf(p->out, ";\n");
+        s->line_value = true;
+    }
+    return !p->out->failed;
+}
+
 static bool project(projection *p, symbol *s, const char *owner, int depth)
 {
     nmf_set_t ports_used = {.arena = p->arena, .same = nmf_set_same_text};
@@ -2999,6 +3043,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         return false;
     if (described)
         mark_derived(p, b, entry);
+    if (described && !show_locals(p, b, entry, depth + 4))
+        return false;
     if (!project_wires(p, b, depth + 4))
         return false;
     if (first_native)
@@ -3596,7 +3642,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                               ? default_bytes(p.catalog, s->slot_type, s->slot_default, want)
                               : 0;
             const val *x = get(v, "value");
-            if (s->op_key && v && v->as.record.count == 1 && x)
+            if ((s->op_key || s->line_value) && v && v->as.record.count == 1 && x)
                 v = make(p.arena, NMF_VALUE_RECORD, 0);
             else if (size && v->as.record.count == 1 && x && record_bytes(s->slot_type, x, have) == size &&
                      !memcmp(want, have, size))
@@ -4766,6 +4812,19 @@ static val *struct_state(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
     put(state, "parameters", list);
     return state;
 }
+/* The bytes of a bytes literal's hex digits. */
+static bool hex_bytes(nmf_text_t hex, uint8_t *out)
+{
+    for (size_t i = 0; i < hex.size; i++) {
+        char ch = hex.data[i];
+        int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+                : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+        if (d < 0)
+            return false;
+        out[i / 2] = (uint8_t)(i % 2 ? out[i / 2] | d : d << 4);
+    }
+    return hex.size % 2 == 0;
+}
 static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
 {
     val *fields = make(l->arena, NMF_VALUE_RECORD, 2);
@@ -4789,6 +4848,19 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
             return NULL;
         put(fields, "manager", g);
         put(fields, "index", e->as.value);
+    } else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, BYTES) && nmf_text_is(type, "bool") &&
+               e->as.value->as.text.size == 8) {
+        /* A bool's saved word, as its record keeps it. */
+        uint8_t w[4];
+        uint32_t x = 0;
+        if (!hex_bytes(e->as.value->as.text, w))
+            return NULL;
+        for (int i = 0; i < 4; i++)
+            x |= (uint32_t)w[i] << (8 * i);
+        val *n = number(l->arena, x);
+        if (!n)
+            return NULL;
+        put(fields, "value", n);
     } else if (e->kind == NMF_EXPR_VALUE && constant_value(e->as.value))
         put(fields, "value", e->as.value);
     else if ((v = struct_state(l, e, type)))
@@ -5147,6 +5219,41 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     r->as.object.fields = fields;
     return true;
 }
+/* `setting NAME: TYPE = VALUE;`, or `local`, in a native node: the value
+ * of that setting or local of its block, which its record leaves out. */
+static bool restore_local(lowering *l, const val *locals, const item *x)
+{
+    size_t at_local = 0;
+    if (!slot_place(l, locals, x, NMF_SLOT_LOCAL, &at_local))
+        return reject(l, x->span, "no setting or local, or more than one, has this name");
+    const val *name = at(locals, at_local);
+    size_t k = is(name, REF) ? nmf_doc_index(l->source, name->as.text) : SIZE_MAX;
+    root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+    const val *param = r && type(r, "ParameterLocal") ? get(r->as.object.fields, "parameter") : NULL;
+    if (!is(param, RECORD) || get(param, "value") || get(param, "reference") || get(param, "index") ||
+        get(param, "state") || get(param, "text_size"))
+        return reject(l, x->span, "the setting's record already has a value");
+    const nmf_ast_expr_t *e = x->as.port.value;
+    const val *written = written_fields(l, e, x->as.port.type.name.text);
+    if (!written)
+        return reject(l, e->span, "expected a constant or an object's name");
+    nmf_guid_t want, have;
+    char *type_name = nmf_static_alloc(l->st, x->as.port.type.name.text.size + 1);
+    if (!type_name)
+        return false;
+    memcpy(type_name, x->as.port.type.name.text.data, x->as.port.type.name.text.size);
+    type_name[x->as.port.type.name.text.size] = 0;
+    const nmf_catalog_t *c = l->st->native_catalog;
+    if (x->as.port.type.qualifier.text.size || !c || !c->type || !c->type(c->user, type_name, &have) ||
+        !parameter_type(r->as.object.fields, &want) || memcmp(&want, &have, sizeof(want)))
+        return reject(l, x->span, "the setting's type is not its record's");
+    val *value = with_fields(l->arena, param, written, "type");
+    val *fields = value ? replaced(l->arena, r->as.object.fields, "parameter", value, NULL) : NULL;
+    if (!fields)
+        return false;
+    r->as.object.fields = fields;
+    return true;
+}
 
 /* The declaration of a pin or output a slot names, and its fields. */
 static root *slot_record(lowering *l, const val *list, const item *x)
@@ -5344,6 +5451,12 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.destination) {
                 if (!restore_route(l, get(settings, "pouts"), x))
+                    return NULL;
+                break;
+            }
+            if (proto && !x->as.port.pulse && x->as.port.value &&
+                (x->as.port.lane == NMF_PORT_SETTING || x->as.port.lane == NMF_PORT_LOCAL)) {
+                if (!restore_local(l, get(settings, "locals"), x))
                     return NULL;
                 break;
             }
@@ -5625,6 +5738,18 @@ static bool constant_line(lowering *l, const item *node, const char *name)
         size_t k = path_index(l, e);
         root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
         return r && !type(r, "ParameterIn") && !type(r, "ParameterOut") && !type(r, "ParameterLocal");
+    }
+    return false;
+}
+/* Whether a node's body gives a setting or local of its block a value. */
+static bool local_line(const item *node, const char *name)
+{
+    for (size_t i = 0; i < node->as.node.body.count; i++) {
+        const item *x = node->as.node.body.data[i];
+        if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && x->as.port.value &&
+            (x->as.port.lane == NMF_PORT_SETTING || x->as.port.lane == NMF_PORT_LOCAL) &&
+            nmf_text_is(x->as.port.name.text, name))
+            return true;
     }
     return false;
 }
@@ -5940,7 +6065,10 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                     if (!(r->as.object.fields = replaced(l->arena, r->as.object.fields, "parameter", given, NULL)))
                         return false;
                 }
-                if (!fill_slot(l, at(list, j), &slot, (nmf_slot_kind_t)kind))
+                /* A setting or local its line gives takes that value, not
+                 * its default. */
+                bool lined = kind == NMF_SLOT_LOCAL && slot.name && local_line(x, slot.name);
+                if (!fill_slot(l, at(list, j), &slot, lined ? NMF_SLOT_IN : (nmf_slot_kind_t)kind))
                     return false;
                 if (kind != NMF_SLOT_IN || !r)
                     continue;

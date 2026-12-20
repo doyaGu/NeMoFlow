@@ -139,6 +139,11 @@ static void chunk(nmf_buffer_t *b, const nmo_chunk_t *c, unsigned depth, bool le
        serialized words and every relocation have already been compared. */
     if (level_scene && depth == 1 && c->class_id == NMO_CID_SCENE)
         return;
+    /* So with any chunk whose sub-chunks its data holds, where its offsets
+     * locate them: a structure's members, which a new parameter has parsed
+     * and a loaded one parses when read. Those words were compared. */
+    if (depth && c->chunk_refs.count)
+        return;
     if (c->chunks.count > UINT32_MAX || (c->chunks.count && !c->chunks.data)) {
         b->failed = true;
         return;

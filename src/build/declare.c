@@ -801,8 +801,14 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                                                          NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS
                            : lane(v, NMF_PORT_LOCAL) ? NMF_BEHAVIOR_CREATES_LOCALS
                                                      : 0;
+        /* A block may give an output a type related to its own, as an
+         * editor callback retypes Collection Iterator's Element for the
+         * collection it walks. */
+        const nmf_catalog_t *types = &c->s->prototypes.catalog;
+        bool narrowed = lane(v, NMF_PORT_OUT) && types->compatible &&
+                        types->compatible(types->user, type, slot->type);
         if (!nmf_guid_equal(type, slot->type) && !typed_identity && !typed_switch && !typed_time &&
-            !(p->flags & retypes))
+            !narrowed && !(p->flags & retypes))
             return fail(c, "exact native parameter type differs from catalog");
     }
     c->at = node;
@@ -1661,7 +1667,8 @@ static nmf_status_t resolve_remotes(declaring_t *c)
         bool here = false;
         for (int g = r->owner; complete && g >= 0 && !here; g = s->roles[g].parent)
             for (int k = nmf_structure_named(s, g, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
-                if (s->roles[k].kind == NMF_ROLE_GRAPH) {
+                /* A graph's slot, or a node's output a graph around reads. */
+                if (s->roles[k].kind == NMF_ROLE_GRAPH || s->roles[k].kind == NMF_ROLE_NATIVE) {
                     here = true;
                     found = nmf_structure_path(s, k, path + 1, n - 1);
                     break;
@@ -1669,7 +1676,7 @@ static nmf_status_t resolve_remotes(declaring_t *c)
         if (!complete)
             status = NMF_OUT_OF_MEMORY;
         else if (here && found < 0)
-            status = fail(c, "the qualified path names no slot of that graph");
+            status = fail(c, "the qualified path names no slot of that graph or node");
         else if (here)
             status = r->reads ? wire(c, r->owner, found, r->role) : wire(c, r->owner, r->role, found);
         else if (!s->standalone)

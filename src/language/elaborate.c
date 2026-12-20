@@ -2408,6 +2408,38 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
     }
     return NULL;
 }
+/* `node.Output`, for a plain name that a graph around this one gives a
+ * node's output: the build reads that output across the graphs between. */
+static nmf_ast_expr_t *outer_output(elaboration_t *e, const symbols_t *scope, const nmf_ast_expr_t *v)
+{
+    if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || v->as.path.count)
+        return NULL;
+    bool outside = false;
+    for (const symbols_t *s = scope; s;) {
+        const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
+        if (item) {
+            if (!outside || item->kind != NMF_ITEM_PORT || item->as.port.lane != NMF_PORT_OUT ||
+                !item->as.port.alias_owner.text.data)
+                return NULL;
+            nmf_ast_expr_t *path = new_path(e, item->as.port.alias_owner, v->span);
+            nmf_ast_postfix_t *step = nmf_static_alloc(&e->st, sizeof(*step));
+            if (!path || !step)
+                return NULL;
+            step->kind = NMF_POSTFIX_MEMBER;
+            step->as.member = item->as.port.label.text.data ? item->as.port.label : item->as.port.alias;
+            path->as.path.postfix = step;
+            path->as.path.count = 1;
+            return path;
+        }
+        if (s->parent)
+            s = s->parent;
+        else {
+            outside = true;
+            s = s->around;
+        }
+    }
+    return NULL;
+}
 /* `owner.pin["name"]` or `owner.pout["name"]`: the name the slot is saved
  * under, which a label in its with gives. */
 static nmf_ast_expr_t *slot_path(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port)
@@ -2549,13 +2581,20 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
             const nmf_ast_item_t *read = out || !connectable(port) ? NULL : named_slot(env, syms, port->as.port.value);
             bool remote = !read && !out && connectable(port) &&
                           qualified_slot(e, env, syms, port->as.port.value);
+            nmf_ast_expr_t *outer = !read && !remote && !out && connectable(port) &&
+                                            !nmf_static_find(env, port->as.port.value ? port->as.port.value->as.path.name.text
+                                                                                      : (nmf_text_t){0})
+                                        ? outer_output(e, syms, port->as.port.value)
+                                        : NULL;
+            remote = remote || outer;
             if (!read && !remote) {
                 append(e, &kept, port);
                 continue;
             }
             nmf_ast_item_t *link = slot_link(e, owner, port,
-                                             remote ? port->as.port.value
-                                                    : alias_path(e, read, port->as.port.value));
+                                             outer    ? outer
+                                             : remote ? port->as.port.value
+                                                      : alias_path(e, read, port->as.port.value));
             if (link)
                 link->as.connect.remote_from = remote;
             append(e, &links, link);
