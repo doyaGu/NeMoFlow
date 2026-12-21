@@ -1039,6 +1039,98 @@ static void test_raw_source_companions(void)
     mem_fs_dispose(&mem);
 }
 
+static void test_raw_source_templates_and_geometry(void)
+{
+    mem_fs_t mem;
+    mem_fs_init(&mem);
+    nmf_fs_t fs = make_fs(&mem);
+    nmf_diagnostic_t diag = {0};
+    char *text = NULL;
+    size_t size = 0;
+
+    /* Block comments and multi-line comments must not trigger directives or
+     * substitute `$Undef` inside templates. */
+    const char *tpl = "/* header comment */\n"
+                      "template Ok(A) {\n"
+                      "    /* $NotAParam */\n"
+                      "    local $A: int = 1;\n"
+                      "}\n";
+    CHECK(mem_put_file(&mem, "/work/ok.nmf", tpl, strlen(tpl)));
+    const char *src = "/*\nuse \"missing.nmf\";\n*/\n"
+                      "script S on none {\n"
+                      "    use \"ok.nmf\"(A: x);\n"
+                      "}\n";
+    CHECK(mem_put_file(&mem, "/work/main.nmf", src, strlen(src)));
+    CHECK(nmf_file_source_read(&fs, "/work/main.nmf", NULL, &text, &size, &diag) == NMF_OK);
+    CHECK(text && strstr(text, "local x: int = 1;") && strstr(text, "/* $NotAParam */") &&
+          strstr(text, "use \"missing.nmf\";"));
+    nmf_free(text);
+
+    /* Duplicate template parameter with extra unused argument must be rejected. */
+    const char *dup_tpl = "template Bad(A, A) {\n    local $A: int = 1;\n}\n";
+    CHECK(mem_put_file(&mem, "/work/dup.nmf", dup_tpl, strlen(dup_tpl)));
+    const char *dup_src = "use \"dup.nmf\"(A: x, B: y);\n";
+    CHECK(mem_put_file(&mem, "/work/dup_main.nmf", dup_src, strlen(dup_src)));
+    CHECK(nmf_file_source_read(&fs, "/work/dup_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
+    nmf_diagnostic_release(&diag);
+
+    /* Missing comma between template parameters must be rejected. */
+    const char *nocomma_tpl = "template Bad(A B) {\n    local $A: int = $B;\n}\n";
+    CHECK(mem_put_file(&mem, "/work/nc.nmf", nocomma_tpl, strlen(nocomma_tpl)));
+    const char *nc_src = "use \"nc.nmf\"(A: x, B: 1);\n";
+    CHECK(mem_put_file(&mem, "/work/nc_main.nmf", nc_src, strlen(nc_src)));
+    CHECK(nmf_file_source_read(&fs, "/work/nc_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
+    nmf_diagnostic_release(&diag);
+
+    /* Absolute template path and bytes_file inside template must be rejected. */
+    const char *abs_src = "use \"/etc/passwd\";\n";
+    CHECK(mem_put_file(&mem, "/work/abs.nmf", abs_src, strlen(abs_src)));
+    CHECK(nmf_file_source_read(&fs, "/work/abs.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
+    nmf_diagnostic_release(&diag);
+
+    const char *bf_tpl = "template Bf() {\n    data: bytes_file(\"a.bin\");\n}\n";
+    CHECK(mem_put_file(&mem, "/work/bf.nmf", bf_tpl, strlen(bf_tpl)));
+    const char *bf_src = "use \"bf.nmf\"();\n";
+    CHECK(mem_put_file(&mem, "/work/bf_main.nmf", bf_src, strlen(bf_src)));
+    CHECK(nmf_file_source_read(&fs, "/work/bf_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
+    nmf_diagnostic_release(&diag);
+
+    /* Trailing backslash in malformed use line must not consume/duplicate line 2. */
+    const char *bs_src = "use \"ok.nmf\"(A: \"\\\n);\" );\nlocal keep: int = 1;\n";
+    CHECK(mem_put_file(&mem, "/work/bs.nmf", bs_src, strlen(bs_src)));
+    CHECK(nmf_file_source_read(&fs, "/work/bs.nmf", NULL, &text, &size, &diag) == NMF_OK);
+    CHECK(text && !strcmp(text, bs_src));
+    nmf_free(text);
+
+    /* split_geometry: quoted mesh name with colon, non-ASCII mesh name, clearing
+     * mesh after `}`, rejecting `"` in dir, and normalizing `\\` to `/`. */
+    const char *geo_src =
+        "object \"A:B\": Mesh {\n"
+        "    geometry: bytes\"0102\";\n"
+        "}\n"
+        "object \"中文\": Mesh {\n"
+        "    geometry: bytes\"0304\";\n"
+        "}\n"
+        "object plain: Group {\n"
+        "    geometry: bytes\"0506\";\n"
+        "}\n";
+    nmf_buffer_t out = {0};
+    CHECK(nmf_file_split_geometry(&fs, "/work/doc.nmf", "bad\"dir", geo_src, strlen(geo_src), &out, &diag) ==
+          NMF_INVALID_ARGUMENT);
+    nmf_diagnostic_release(&diag);
+    free(out.data);
+    out = (nmf_buffer_t){0};
+
+    CHECK(nmf_file_split_geometry(&fs, "/work/doc.nmf", "sub\\meshes", geo_src, strlen(geo_src), &out, &diag) ==
+          NMF_OK);
+    nmf_append(&out, "", 1);
+    CHECK(!out.failed && strstr(out.data, "bytes_file(\"sub/meshes/AB.bin\")") &&
+          strstr(out.data, "bytes_file(\"sub/meshes/mesh.bin\")") &&
+          strstr(out.data, "    geometry: bytes\"0506\";"));
+    free(out.data);
+    mem_fs_dispose(&mem);
+}
+
 int main(void)
 {
     test_basic_fs_and_protocols();
@@ -1046,6 +1138,7 @@ int main(void)
     test_durable_group_publish_recover_and_patch();
     test_local_imports_and_toctou();
     test_raw_source_companions();
+    test_raw_source_templates_and_geometry();
     if (failed) {
         fprintf(stderr, "%d test(s) failed\n", failed);
         return 1;

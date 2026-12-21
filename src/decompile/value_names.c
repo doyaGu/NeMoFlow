@@ -243,6 +243,14 @@ static void note_read(naming_t *n, const nmf_ast_record_t *records, size_t count
     }
     if (!telling(name))
         return;
+    bool has_alnum = false;
+    for (size_t i = 0; i < name.size; i++)
+        if (letter(name.data[i]) || digit(name.data[i])) {
+            has_alnum = true;
+            break;
+        }
+    if (!has_alnum)
+        return;
     const nmf_ast_record_t *node = NULL;
     for (size_t i = 0; i < count && !node; i++)
         if (records[i].symbol.text.size == node_name.size &&
@@ -302,7 +310,9 @@ static nmf_text_t propose_read(const nmf_ast_record_t *record, uint32_t identity
                 keep = k;
         nmf_append(&name, words.data, keep < words.size ? keep : words.size);
         nmf_text_t result = {0};
-        if (!name.failed && !words.failed && words.size && nmf_literal_plain_name((nmf_text_t){name.data, name.size}))
+        if (name.failed || words.failed)
+            n->failed = true;
+        else if (words.size && nmf_literal_plain_name((nmf_text_t){name.data, name.size}))
             result = nmf_arena_text(n->arena, name.data, name.size);
         free(words.data);
         free(name.data);
@@ -313,7 +323,7 @@ static nmf_text_t propose_read(const nmf_ast_record_t *record, uint32_t identity
 
 static nmf_text_t propose(const nmf_ast_record_t *record, uint32_t identity, void *context, bool *given)
 {
-    const naming_t *n = context;
+    naming_t *n = context;
     nmf_arena_t *arena = n->arena;
     *given = false;
     if (!identity || named_already(n, record))
@@ -354,6 +364,8 @@ static nmf_text_t propose(const nmf_ast_record_t *record, uint32_t identity, voi
             if (constant_text(record->pin_values[i].value, &text, &rank) && rank < best) {
                 nmf_buffer_t words = {0};
                 camel(&words, text, false);
+                if (words.failed)
+                    n->failed = true;
                 const bool usable = !words.failed && words.size;
                 free(words.data);
                 if (usable) {
@@ -377,7 +389,9 @@ static nmf_text_t propose(const nmf_ast_record_t *record, uint32_t identity, voi
         free(words.data);
     }
     nmf_text_t result = {0};
-    if (!name.failed && name.size && nmf_literal_plain_name((nmf_text_t){name.data, name.size}))
+    if (name.failed)
+        n->failed = true;
+    else if (name.size && nmf_literal_plain_name((nmf_text_t){name.data, name.size}))
         result = nmf_arena_text(arena, name.data, name.size);
     free(name.data);
     return result;
@@ -424,6 +438,8 @@ static bool renamed_since(const before_t *b)
 static nmf_status_t name_nodes(nmf_ast_t *tree, naming_t *n)
 {
     nmf_status_t status = nmf_ast_rename(tree, propose, n, NULL, NULL);
+    if (n->failed || n->arena->failed)
+        return NMF_OUT_OF_MEMORY;
     /* Names the reference check would refuse are only not given. */
     if (status == NMF_INVALID_SOURCE)
         status = NMF_OK;
@@ -432,10 +448,12 @@ static nmf_status_t name_nodes(nmf_ast_t *tree, naming_t *n)
         if (root->kind == NMF_ROOT_EXACT_SCRIPT)
             note_reads(n, root->as.script.records, root->as.script.record_count);
     }
-    if (n->failed)
+    if (n->failed || n->arena->failed)
         return NMF_OUT_OF_MEMORY;
     if (status == NMF_OK && n->read_count) {
         status = nmf_ast_rename(tree, propose_read, n, NULL, NULL);
+        if (n->failed || n->arena->failed)
+            return NMF_OUT_OF_MEMORY;
         if (status == NMF_INVALID_SOURCE)
             status = NMF_OK;
     }

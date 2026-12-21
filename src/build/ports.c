@@ -214,8 +214,11 @@ static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
                         ? constructor(body, message ? "message" : "attribute", &index, 1)
                         : index;
         } else if (nmf_guid_equal(v.type, NMF_GUID_STRING)) {
-            value = literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
-                                                    .as.text = label(body, (char *)v.bytes).text});
+            bool cstr = v.bytes && v.byte_count && v.bytes[v.byte_count - 1] == 0 &&
+                        !memchr(v.bytes, 0, v.byte_count - 1);
+            value = cstr ? literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
+                                                           .as.text = label(body, (char *)v.bytes).text})
+                         : bytes_literal(body, v.bytes, v.byte_count);
         } else if (v.object_value && q->as.port.unfed) {
             value = NULL;
         } else {
@@ -227,13 +230,33 @@ static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
     }
     free(v.bytes);
     free(v.symbol);
+    free(v.script);
     return body->failed ? NMF_OUT_OF_MEMORY : rc;
 }
 
+static bool slot_omitted(nmf_ast_items_t without, bool *used, nmf_port_kind_t lane, const char *name)
+{
+    if (!name)
+        return false;
+    for (size_t i = 0; i < without.count; i++) {
+        const nmf_ast_item_t *w = without.data[i];
+        if (!used[i] && w && w->kind == NMF_ITEM_PORT && w->as.port.absent && !w->as.port.pulse &&
+            w->as.port.lane == lane && nmf_text_is(w->as.port.name.text, name)) {
+            used[i] = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 nmf_status_t nmf_native_defaults(const nmf_catalog_t *catalog, const nmf_prototype_t *p,
-                                 nmf_arena_t *arena, nmf_ast_items_t slots, nmf_diagnostic_t *r)
+                                 nmf_arena_t *arena, nmf_ast_items_t slots, nmf_ast_items_t without,
+                                 nmf_diagnostic_t *r)
 {
     ports_t body = {.arena = arena};
+    bool *used_without = without.count ? calloc(without.count, sizeof(*used_without)) : NULL;
+    if (without.count && !used_without)
+        return NMF_OUT_OF_MEMORY;
     const nmf_slot_t *next[] = {[NMF_PORT_IN] = p->input_parameters,
                                 [NMF_PORT_OUT] = p->output_parameters,
                                 [NMF_PORT_LOCAL] = p->locals, [NMF_PORT_SETTING] = p->settings};
@@ -241,20 +264,25 @@ nmf_status_t nmf_native_defaults(const nmf_catalog_t *catalog, const nmf_prototy
                                [NMF_PORT_OUT] = p->output_parameters + p->output_parameter_count,
                                [NMF_PORT_LOCAL] = p->locals + p->local_count,
                                [NMF_PORT_SETTING] = p->settings + p->setting_count};
+    nmf_status_t rc = NMF_OK;
     for (size_t i = 0; i < slots.count; i++) {
         nmf_ast_item_t *q = slots.data[i];
         nmf_port_kind_t lane = q->as.port.lane;
         if (q->as.port.pulse || lane == NMF_PORT_TARGET)
             continue;
+        while (used_without && next[lane] < end[lane] &&
+               slot_omitted(without, used_without, lane, next[lane]->name))
+            next[lane]++;
         /* A slot the node adds beyond its prototype's has no default. */
         if (next[lane] == end[lane])
             continue;
         const nmf_slot_t *desc = next[lane]++;
         if (q->as.port.overridden || (lane == NMF_PORT_IN && !desc->value && !desc->literal))
             continue;
-        nmf_status_t rc = default_value(&body, catalog, desc, q, r);
+        rc = default_value(&body, catalog, desc, q, r);
         if (rc != NMF_OK)
-            return rc;
+            break;
     }
-    return NMF_OK;
+    free(used_without);
+    return rc;
 }

@@ -101,7 +101,7 @@ int nmf_structure_path(const nmf_structure_t *s, int from, char *const *path, si
         int found = -1;
         for (int i = nmf_structure_named(s, at, path[k]); i >= 0; i = nmf_structure_named_next(s, i)) {
             nmf_role_kind_t kind = s->roles[i].kind;
-            bool ok = k + 1 < count ? kind == NMF_ROLE_GRAPH
+            bool ok = k + 1 < count ? kind == NMF_ROLE_GRAPH || kind == NMF_ROLE_NATIVE
                                     : kind == NMF_ROLE_LOCAL || kind == NMF_ROLE_SETTING ||
                                           kind == NMF_ROLE_PIN || kind == NMF_ROLE_POUT;
             if (!ok)
@@ -123,6 +123,7 @@ void nmf_structure_release(nmf_structure_t *s)
         free(s->roles[i].name);
         free(s->roles[i].bytes);
         free(s->roles[i].symbol);
+        free(s->roles[i].script);
     }
     free(s->roles);
     free(s->wires);
@@ -292,6 +293,9 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->id = 0;
     v->prototype = NULL;
     v->priority = 0;
+    v->saved_state = NULL;
+    v->saved_active = false;
+    v->disabled = false;
     v->layout = (nmf_layout_rect_t){0};
     v->wire_quotient = -1;
     v->type = (nmf_guid_t){0, 0};
@@ -299,6 +303,8 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->bytes = NULL;
     v->byte_count = 0;
     v->object_value = false;
+    v->self_ref = false;
+    v->overridden = false;
     free(v->symbol);
     v->symbol = NULL;
     free(v->script);

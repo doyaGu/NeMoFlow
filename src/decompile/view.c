@@ -373,7 +373,7 @@ static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned 
     uint32_t arms[JOIN_ARMS], input = 0;
     size_t count = 0;
     for (uint32_t o = 0; o < n->output_count && count <= JOIN_ARMS; ++o)
-        if (o + 1 != n->quiet && count++ < JOIN_ARMS)
+        if (!(n->quiet && o == n->quiet - 1) && count++ < JOIN_ARMS)
             arms[count - 1] = o;
     const size_t join = join_of(p, graph, index, arms, count, &input);
     if (join != NMF_VIEW_NONE)
@@ -382,8 +382,8 @@ static void switch_statement(printer_t *p, size_t graph, size_t index, unsigned 
     for (int pass = 0; pass < 2; ++pass)
         for (uint32_t o = 0; o < n->output_count; ++o) {
             const char *label = n->labels ? n->labels[o] : NULL;
-            if ((pass == 0) != (label != NULL) || !count_leaving(p, graph, index, o) ||
-                to_join(p, graph, index, o, join))
+            if ((n->quiet && o == n->quiet - 1) || (pass == 0) != (label != NULL) ||
+                !count_leaving(p, graph, index, o) || to_join(p, graph, index, o, join))
                 continue;
             indent(p, depth + 1);
             if (label)
@@ -405,7 +405,7 @@ static void steps_statement(printer_t *p, size_t graph, size_t index, unsigned d
     const size_t outer = p->steps;
     p->steps = index;
     for (uint32_t o = 0; o < n->output_count; ++o) {
-        if (o + 1 == n->quiet || !count_leaving(p, graph, index, o))
+        if ((n->quiet && o == n->quiet - 1) || !count_leaving(p, graph, index, o))
             continue;
         indent(p, depth + 1);
         if (n->labels && n->labels[o])
@@ -459,12 +459,13 @@ static void statement(printer_t *p, size_t graph, size_t index, uint32_t input, 
 {
     const nmf_view_node_t *n = &p->view->nodes[index];
     nmf_view_form_t form = n->form;
-    const bool stepping = form == NMF_VIEW_SWITCH && n->restart && entered && input + 1 == n->restart;
+    const bool stepping = form == NMF_VIEW_SWITCH && n->restart && entered && input == n->restart - 1;
     if ((entered && input != n->on && !stepping && (form == NMF_VIEW_ASSIGN || form == NMF_VIEW_IF ||
                                        form == NMF_VIEW_SWITCH || form == NMF_VIEW_WAIT)) ||
         (form == NMF_VIEW_SELECT && (!entered || !n->labels || input >= n->input_count)) ||
         (form == NMF_VIEW_PASS && !entered) || (form != NMF_VIEW_CALL && form != NMF_VIEW_PASS &&
-                                                form != NMF_VIEW_SELECT && form != NMF_VIEW_LOOP && !n->expression))
+                                                form != NMF_VIEW_SELECT && form != NMF_VIEW_LOOP &&
+                                                !stepping && !n->expression))
         form = NMF_VIEW_CALL;
     p->reached[index] = true;
     if (!p->shown[index] || p->written_on[index] == (uint32_t)NMF_VIEW_NONE)
@@ -543,10 +544,10 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
         nmf_printf(p->out, link->to == p->loop ? "next\n" : "next %s\n", named(to->name));
         return;
     }
-    /* Into a Sequencer written already: back before its first step, when
-     * that runs nothing. */
-    if (to->form == NMF_VIEW_SWITCH && to->steps && to->clear && p->shown[link->to] &&
-        link->input + 1 == to->clear) {
+    /* Into a Sequencer: back before its first step, when that runs nothing. */
+    if (to->form == NMF_VIEW_SWITCH && to->steps && to->clear && link->input == to->clear - 1) {
+        if (!count_leaving(p, graph, link->to, UINT32_MAX))
+            p->reached[link->to] = true;
         line_start(p, depth, delay);
         nmf_printf(p->out, "reset %s\n", named(to->name));
         return;
@@ -554,7 +555,7 @@ static void activate(printer_t *p, size_t graph, const nmf_view_link_t *link, un
     /* Into a Sequencer written already: on to its next step, or its steps
      * over from the first. */
     if (to->form == NMF_VIEW_SWITCH && to->steps && p->shown[link->to] &&
-        (link->input == to->on || link->input + 1 == to->restart)) {
+        (link->input == to->on || (to->restart && link->input == to->restart - 1))) {
         line_start(p, depth, delay);
         const bool next = link->input == to->on;
         if (link->to == p->steps)

@@ -443,15 +443,6 @@ static nmf_status_t pulse_cycle(void *user, const size_t *path, size_t count,
     const pulse_check_t *check = user;
     const nmf_structure_t *s = check->structure;
     nmf_diagnostic_t *d = check->diagnostic;
-    /* A link the source marks as closing a loop keeps it; the document's
-     * check reports it. */
-    for (size_t i = 0; i < count; i++)
-        for (size_t j = 0; j < s->count; j++) {
-            const nmf_role_t *r = &s->roles[j];
-            if (r->present && r->kind == NMF_ROLE_LINK && r->loops && r->from == (int)path[i] &&
-                r->to == (int)path[(i + 1) % count])
-                return NMF_OK;
-        }
     nmf_buffer_t detail = {0};
     bool uses_delayer = false;
     if (d) {
@@ -505,6 +496,8 @@ static nmf_status_t add_pulse_paths(const nmf_structure_t *s, nmf_pulse_graph_t 
         if (!r->present)
             continue;
         if (r->kind == NMF_ROLE_LINK && r->parent >= 0) {
+            if (r->loops)
+                continue;
             const nmf_role_t *to = &s->roles[r->to];
             const bool exits_owner = to->kind == NMF_ROLE_OUT && to->parent == r->parent;
             if (nmf_pulse_link_may_complete_on_return(r->initial_delay, r->current_delay, exits_owner) &&

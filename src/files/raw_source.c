@@ -202,7 +202,7 @@ static bool parse_use(const char *line, const char *end, use_line_t *use)
         bool quoted = false;
         for (; p < end && *p != '\n'; ++p) {
             if (quoted) {
-                if (*p == '\\' && p + 1 < end)
+                if (*p == '\\' && p + 1 < end && p[1] != '\n')
                     ++p;
                 else if (*p == '"')
                     quoted = false;
@@ -236,12 +236,70 @@ static bool separator(char c)
     return c == '/';
 }
 
+static bool ascii_alpha(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/* Length of a path's filesystem root prefix (/, C:\, C:, or \\server\share\). */
+static size_t root_prefix(const char *path, size_t size)
+{
+    if (size >= 2 && ascii_alpha(path[0]) && path[1] == ':')
+        return size >= 3 && (path[2] == '/' || path[2] == '\\') ? 3 : 2;
+    if (size >= 2 && path[0] == '\\' && path[1] == '\\') {
+        size_t i = 2;
+        while (i < size && path[i] != '\\' && path[i] != '/')
+            ++i;
+        if (i < size) {
+            ++i;
+            while (i < size && path[i] != '\\' && path[i] != '/')
+                ++i;
+            if (i < size)
+                ++i;
+        }
+        return i;
+    }
+    if (size >= 1 && separator(path[0]))
+        return 1;
+    return 0;
+}
+
+/* Advance block-comment and string state across one line. */
+static void advance_lex_state(const char *line, const char *end, bool *in_comment, bool *in_string)
+{
+    for (const char *p = line; p < end; ++p) {
+        if (*in_comment) {
+            if (*p == '*' && p + 1 < end && p[1] == '/') {
+                *in_comment = false;
+                ++p;
+            }
+        } else if (*in_string) {
+            if (*p == '\\' && p + 1 < end)
+                ++p;
+            else if (*p == '"')
+                *in_string = false;
+        } else if (*p == '/' && p + 1 < end && p[1] == '/') {
+            break;
+        } else if (*p == '/' && p + 1 < end && p[1] == '*') {
+            *in_comment = true;
+            ++p;
+        } else if (*p == '"') {
+            *in_string = true;
+        }
+    }
+}
+
 /* A file a source names relative to its own folder, or to the nearest
  * folder above it that has it; `*missing` when none has. */
 static nmf_status_t find_template(const nmf_fs_t *fs, const char *source_path, const char *name, size_t length,
                                   nmf_buffer_t *found, bool *missing)
 {
     *missing = false;
+    if (!fs->path_kind) {
+        *missing = true;
+        return NMF_OK;
+    }
+    const size_t root = root_prefix(source_path, strlen(source_path));
     for (size_t folder = folder_of(source_path);;) {
         found->size = 0;
         nmf_append(found, source_path, folder);
@@ -251,13 +309,13 @@ static nmf_status_t find_template(const nmf_fs_t *fs, const char *source_path, c
             return NMF_OUT_OF_MEMORY;
         if (fs->path_kind(fs->user, found->data) == NMF_PATH_REGULAR)
             return NMF_OK;
-        if (!folder || (folder == 1 && separator(source_path[0]))) {
+        if (folder <= root) {
             *missing = true;
             return NMF_OK;
         }
         /* The folder above: drop the name before the last separator. */
         size_t up = folder - 1;
-        while (up && !separator(source_path[up - 1]))
+        while (up > root && !separator(source_path[up - 1]))
             --up;
         if (folder - 1 - up == 2 && source_path[up] == '.' && source_path[up + 1] == '.') {
             *missing = true;
@@ -361,16 +419,37 @@ static nmf_status_t template_body(const char *text, size_t size, argument_t *arg
                                   const use_line_t *use, nmf_diagnostic_t *diagnostic)
 {
     const char *end = text + size, *line = text;
+    bool in_comment = false;
     for (; line < end;) {
         const char *next = memchr(line, '\n', (size_t)(end - line));
         next = next ? next + 1 : end;
         const char *p = line;
-        while (p < next && (blank(*p) || *p == '\n'))
-            ++p;
+        for (;;) {
+            if (in_comment) {
+                while (p + 1 < next && !(p[0] == '*' && p[1] == '/'))
+                    ++p;
+                if (p + 1 >= next) {
+                    p = next;
+                    break;
+                }
+                p += 2;
+                in_comment = false;
+                continue;
+            }
+            while (p < next && (blank(*p) || *p == '\n'))
+                ++p;
+            if (p + 1 < next && p[0] == '/' && p[1] == '*') {
+                p += 2;
+                in_comment = true;
+                continue;
+            }
+            break;
+        }
         if (p == next || (next - p >= 2 && p[0] == '/' && p[1] == '/')) {
             line = next;
             continue;
         }
+        line = p;
         break;
     }
     const size_t word = sizeof(template_word) - 1;
@@ -394,11 +473,13 @@ static nmf_status_t template_body(const char *text, size_t size, argument_t *arg
             const char *name = p;
             while (p < end && word_char(*p))
                 ++p;
-            if (p == name)
+            if (p == name || !word_start(*name))
                 return use_error(diagnostic, source_path, use, "the template's parameters are not names");
             bool given = false;
             for (size_t i = 0; i < count; i++)
                 if (arguments[i].name_size == (size_t)(p - name) && !memcmp(arguments[i].name, name, (size_t)(p - name))) {
+                    if (arguments[i].used)
+                        return use_error(diagnostic, source_path, use, "a template declares a parameter twice");
                     arguments[i].used = given = true;
                 }
             if (!given)
@@ -408,6 +489,8 @@ static nmf_status_t template_body(const char *text, size_t size, argument_t *arg
                 ++p;
             if (p < end && *p == ',')
                 ++p;
+            else if (p == end || *p != ')')
+                return use_error(diagnostic, source_path, use, "expected ',' or ')' between template parameters");
         }
         ++p;
     }
@@ -428,7 +511,10 @@ static nmf_status_t template_body(const char *text, size_t size, argument_t *arg
     while (last > *body && blank(last[-1]))
         --last;
     *body_end = last;
-    if (parameters != count)
+    bool all_used = parameters == count;
+    for (size_t i = 0; i < count; i++)
+        all_used = all_used && arguments[i].used;
+    if (!all_used)
         return use_error(diagnostic, source_path, use, "an argument names no parameter of the template");
     return NMF_OK;
 }
@@ -439,6 +525,8 @@ static nmf_status_t template_body(const char *text, size_t size, argument_t *arg
 static nmf_status_t expand_use(const nmf_fs_t *fs, const char *source_path, const char *line,
                                const use_line_t *use, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
 {
+    if (use->path[0] == '/' || use->path[0] == '\\' || memchr(use->path, ':', use->path_size))
+        return use_error(diagnostic, source_path, use, "template path must be relative");
     argument_t *arguments = NULL;
     size_t count = 0;
     nmf_status_t status = parse_arguments(use, &arguments, &count, source_path, diagnostic);
@@ -458,31 +546,51 @@ static nmf_status_t expand_use(const nmf_fs_t *fs, const char *source_path, cons
     if (status == NMF_OK)
         status = template_body(text.data, text.size, arguments, count, &body, &body_end, source_path, use,
                                diagnostic);
+    bool in_comment = false, in_string = false;
     for (const char *l = body; status == NMF_OK && l && l < body_end;) {
         const char *n = memchr(l, '\n', (size_t)(body_end - l));
         const char *e = n ? n : body_end;
-        for (size_t k = 0; k < 4 && l < e && *l == ' '; k++)
-            ++l;
         const char *trail = e;
-        while (trail > l && blank(trail[-1]))
-            --trail;
-        if (trail > l)
-            nmf_append(out, line, use->indent);
-        bool quoted = false;
+        if (!in_string) {
+            for (size_t k = 0; k < 4 && l < e && *l == ' '; k++)
+                ++l;
+            while (trail > l && blank(trail[-1]))
+                --trail;
+            if (trail > l)
+                nmf_append(out, line, use->indent);
+        }
         for (const char *p = l; p < trail; ++p) {
-            if (quoted) {
+            if (in_comment) {
+                if (*p == '*' && p + 1 < trail && p[1] == '/') {
+                    nmf_append(out, p, 2);
+                    ++p;
+                    in_comment = false;
+                } else
+                    nmf_append(out, p, 1);
+                continue;
+            }
+            if (in_string) {
                 if (*p == '\\' && p + 1 < trail)
                     nmf_append(out, p++, 1);
                 else if (*p == '"')
-                    quoted = false;
+                    in_string = false;
                 nmf_append(out, p, 1);
                 continue;
             }
-            if (*p == '"')
-                quoted = true;
+            if (*p == '"') {
+                in_string = true;
+                nmf_append(out, p, 1);
+                continue;
+            }
             if (*p == '/' && p + 1 < trail && p[1] == '/') {
                 nmf_append(out, p, (size_t)(trail - p));
                 break;
+            }
+            if (*p == '/' && p + 1 < trail && p[1] == '*') {
+                in_comment = true;
+                nmf_append(out, p, 2);
+                ++p;
+                continue;
             }
             if (*p != '$' || p + 1 == trail || !word_start(p[1])) {
                 nmf_append(out, p, 1);
@@ -506,17 +614,21 @@ static nmf_status_t expand_use(const nmf_fs_t *fs, const char *source_path, cons
         l = n ? n + 1 : body_end;
     }
     if (status == NMF_OK) {
-        const char *word = NULL, *inner_name;
-        size_t inner_length;
+        const char *word = NULL, *inner_name, *inner_rest;
+        size_t inner_length, inner_head;
         use_line_t inner;
+        bool scan_comment = false, scan_string = false;
         for (const char *l = body; !word && l && l < body_end;) {
             const char *n = memchr(l, '\n', (size_t)(body_end - l));
             n = n ? n + 1 : body_end;
             const char *code = l;
             while (code < n && blank(*code))
                 ++code;
-            if (parse_use(l, body_end, &inner) || include_line(code, body_end, &inner_name, &inner_length))
+            if (!scan_comment && !scan_string &&
+                (parse_use(l, n, &inner) || include_line(code, n, &inner_name, &inner_length) ||
+                 bytes_file_line(l, n, &inner_head, &inner_name, &inner_length, &inner_rest)))
                 word = l;
+            advance_lex_state(l, n, &scan_comment, &scan_string);
             l = n;
         }
         if (word)
@@ -537,7 +649,7 @@ static nmf_status_t expand_bytes_file(const nmf_fs_t *fs, const char *source_pat
                                       size_t head, const char *name, size_t length, const char *rest,
                                       const char *next, nmf_buffer_t *out, nmf_diagnostic_t *diagnostic)
 {
-    if (name[0] == '/' || memchr(name, ':', length))
+    if (name[0] == '/' || name[0] == '\\' || memchr(name, ':', length))
         return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
                               "E_FLOW_INCLUDE: bytes_file(\"%.*s\") must name a file relative to %s",
                               (int)length, name, source_path);
@@ -545,8 +657,10 @@ static nmf_status_t expand_bytes_file(const nmf_fs_t *fs, const char *source_pat
     nmf_append(&path, source_path, folder_of(source_path));
     nmf_append(&path, name, length);
     nmf_append(&path, "", 1);
-    if (path.failed)
+    if (path.failed) {
+        free(path.data);
         return NMF_OUT_OF_MEMORY;
+    }
     nmf_status_t status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &data);
     if (status != NMF_OK)
         status = nmf_core_error(diagnostic, status, "E_FLOW_INCLUDE: cannot read %s", path.data);
@@ -572,13 +686,14 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
 {
     const size_t folder = folder_of(source_path);
     const char *end = text + size;
+    bool in_comment = false, in_string = false;
     for (const char *line = text; line < end;) {
         const char *next = memchr(line, '\n', (size_t)(end - line));
         next = next ? next + 1 : end;
         const char *name;
         size_t length;
         use_line_t use;
-        if (parse_use(line, end, &use)) {
+        if (!in_comment && !in_string && parse_use(line, next, &use)) {
             nmf_status_t status = expand_use(fs, source_path, line, &use, out, diagnostic);
             if (status != NMF_OK)
                 return status;
@@ -587,7 +702,7 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
         }
         size_t head;
         const char *rest;
-        if (bytes_file_line(line, end, &head, &name, &length, &rest)) {
+        if (!in_comment && !in_string && bytes_file_line(line, next, &head, &name, &length, &rest)) {
             nmf_status_t status = expand_bytes_file(fs, source_path, line, head, name, length, rest, next,
                                                     out, diagnostic);
             if (status != NMF_OK)
@@ -595,8 +710,9 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
             line = next;
             continue;
         }
-        if (!include_line(line, end, &name, &length)) {
+        if (in_comment || in_string || !include_line(line, next, &name, &length)) {
             nmf_append(out, line, (size_t)(next - line));
+            advance_lex_state(line, next, &in_comment, &in_string);
             line = next;
             continue;
         }
@@ -604,7 +720,7 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
             return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
                                   "E_FLOW_INCLUDE: %s includes a file itself; only the main source may",
                                   source_path);
-        if (name[0] == '/' || memchr(name, ':', length))
+        if (name[0] == '/' || name[0] == '\\' || memchr(name, ':', length))
             return nmf_core_error(diagnostic, NMF_INVALID_SOURCE,
                                   "E_FLOW_INCLUDE: include \"%.*s\" must name a file relative to %s",
                                   (int)length, name, source_path);
@@ -612,8 +728,10 @@ static nmf_status_t expand_source(const nmf_fs_t *fs, const char *source_path, c
         nmf_append(&path, source_path, folder);
         nmf_append(&path, name, length);
         nmf_append(&path, "", 1);
-        if (path.failed)
+        if (path.failed) {
+            free(path.data);
             return NMF_OUT_OF_MEMORY;
+        }
         nmf_status_t status = nmf_file_read_buffer(fs, path.data, SIZE_MAX, &included);
         if (status != NMF_OK)
             status = nmf_core_error(diagnostic, status, "E_FLOW_INCLUDE: cannot read %s", path.data);
@@ -708,16 +826,20 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
     nmf_status_t status = nmf_file_read_buffer(fs, path, SIZE_MAX, source);
     if (status != NMF_OK)
         return status;
-    bool includes = false;
+    bool includes = false, in_comment = false, in_string = false;
     for (const char *line = source->data, *end = source->data + source->size; line && line < end && !includes;) {
         const char *name, *next = memchr(line, '\n', (size_t)(end - line));
+        const char *line_end = next ? next + 1 : end;
         size_t length;
         use_line_t use;
         size_t head;
         const char *rest;
-        includes = include_line(line, end, &name, &length) || parse_use(line, end, &use) ||
-                   bytes_file_line(line, end, &head, &name, &length, &rest);
-        line = next ? next + 1 : end;
+        if (!in_comment && !in_string)
+            includes = include_line(line, line_end, &name, &length) || parse_use(line, line_end, &use) ||
+                       bytes_file_line(line, line_end, &head, &name, &length, &rest);
+        if (!includes)
+            advance_lex_state(line, line_end, &in_comment, &in_string);
+        line = line_end;
     }
     if (includes) {
         nmf_buffer_t expanded = {0};
@@ -750,7 +872,7 @@ nmf_status_t nmf_file_read_source_buffer(const nmf_fs_t *fs, const char *path,
         free(older);
         return NMF_OUT_OF_MEMORY;
     }
-    if (fs->path_kind(fs->user, companion) != NMF_PATH_REGULAR &&
+    if (fs->path_kind && fs->path_kind(fs->user, companion) != NMF_PATH_REGULAR &&
         fs->path_kind(fs->user, older) == NMF_PATH_REGULAR) {
         free(companion);
         companion = older;
@@ -845,10 +967,14 @@ nmf_status_t nmf_file_source_sha256(const nmf_fs_t *fs, const char *path, char o
 /* Make each missing folder of `folder` (which ends in a separator). */
 static nmf_status_t make_folders(const nmf_fs_t *fs, const char *folder, size_t size)
 {
+    if (!fs->path_kind || !fs->make_directory)
+        return NMF_HOST_FAILED;
     nmf_buffer_t part = {0};
     nmf_status_t status = NMF_OK;
-    for (size_t i = 1; i <= size && status == NMF_OK; ++i) {
-        if (i < size && !separator(folder[i]))
+    const size_t root = root_prefix(folder, size);
+    const size_t start = root ? root : 1;
+    for (size_t i = start; i <= size && status == NMF_OK; ++i) {
+        if (i == root || (i < size && !separator(folder[i])))
             continue;
         part.size = 0;
         nmf_append(&part, folder, i);
@@ -892,16 +1018,21 @@ nmf_status_t nmf_file_split_geometry(const nmf_fs_t *fs, const char *source_path
     if (!fs || !source_path || !dir || !*dir || !out || (size && !text))
         return NMF_INVALID_ARGUMENT;
     size_t dir_size = strlen(dir);
-    while (dir_size && separator(dir[dir_size - 1]))
+    while (dir_size && (dir[dir_size - 1] == '/' || dir[dir_size - 1] == '\\'))
         --dir_size;
-    if (!dir_size || separator(dir[0]) || memchr(dir, ':', dir_size))
+    if (!dir_size || dir[0] == '/' || dir[0] == '\\' || memchr(dir, ':', dir_size) ||
+        memchr(dir, '"', dir_size) || memchr(dir, '\n', dir_size) || memchr(dir, '\r', dir_size))
         return nmf_core_error(diagnostic, NMF_INVALID_ARGUMENT,
                               "--geometry must name a folder relative to the source");
-    nmf_buffer_t folder = {0}, file = {0}, data = {0}, used = {0}, mesh = {0}, name = {0};
+    nmf_buffer_t folder = {0}, dir_norm = {0}, file = {0}, data = {0}, used = {0}, mesh = {0}, name = {0};
+    for (size_t i = 0; i < dir_size; ++i) {
+        char c = dir[i] == '\\' ? '/' : dir[i];
+        nmf_append(&dir_norm, &c, 1);
+    }
     nmf_append(&folder, source_path, folder_of(source_path));
-    nmf_append(&folder, dir, dir_size);
+    nmf_append(&folder, dir_norm.data, dir_norm.size);
     nmf_append(&folder, "/", 1);
-    nmf_status_t status = folder.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+    nmf_status_t status = folder.failed || dir_norm.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
     bool made = false;
     const char *end = text + size;
     for (const char *line = text; status == NMF_OK && line < end;) {
@@ -910,14 +1041,31 @@ nmf_status_t nmf_file_split_geometry(const nmf_fs_t *fs, const char *source_path
         size_t length = (size_t)(next - line);
         static const char object[] = "object ";
         if (length > sizeof(object) && !memcmp(line, object, sizeof(object) - 1)) {
-            /* `object NAME: Mesh {` names the geometry that follows. */
-            const char *name = line + sizeof(object) - 1, *colon = memchr(name, ':', (size_t)(next - name));
+            /* `object NAME: Mesh {` or `object "NAME": Mesh {` names the geometry that follows. */
+            const char *name_p = line + sizeof(object) - 1, *colon = NULL;
+            if (*name_p == '"') {
+                const char *q = name_p + 1;
+                while (q < next && *q != '"' && *q != '\n') {
+                    if (*q == '\\' && q + 1 < next)
+                        ++q;
+                    ++q;
+                }
+                if (q < next && *q == '"' && q + 1 < next && q[1] == ':')
+                    colon = q + 1;
+            } else {
+                colon = memchr(name_p, ':', (size_t)(next - name_p));
+            }
             static const char kind[] = ": Mesh {";
             mesh.size = 0;
-            if (colon && (size_t)(next - colon) >= sizeof(kind) - 1 && !memcmp(colon, kind, sizeof(kind) - 1))
-                for (const char *c = name; c < colon; ++c)
+            if (colon && (size_t)(next - colon) >= sizeof(kind) - 1 && !memcmp(colon, kind, sizeof(kind) - 1)) {
+                for (const char *c = name_p; c < colon; ++c)
                     if (word_char(*c) || *c == '-')
                         nmf_append(&mesh, c, 1);
+                if (!mesh.size)
+                    nmf_append(&mesh, "mesh", 4);
+            }
+        } else if (length >= 1 && line[0] == '}') {
+            mesh.size = 0;
         }
         const size_t prefix = sizeof(geometry_field) - 1;
         const char *close = length > prefix && !memcmp(line, geometry_field, prefix)
@@ -966,14 +1114,15 @@ nmf_status_t nmf_file_split_geometry(const nmf_fs_t *fs, const char *source_path
             if (status != NMF_OK)
                 nmf_core_error(diagnostic, status, "cannot write %s", file.data);
         }
-        nmf_printf(out, "    geometry: bytes_file(\"%.*s/%.*s.bin\")", (int)dir_size, dir, (int)name.size,
-                   name.data);
+        nmf_printf(out, "    geometry: bytes_file(\"%.*s/%.*s.bin\")", (int)dir_norm.size, dir_norm.data,
+                   (int)name.size, name.data);
         nmf_append(out, close + 1, (size_t)(next - close - 1));
         line = next;
     }
     if (status == NMF_OK && out->failed)
         status = NMF_OUT_OF_MEMORY;
     free(folder.data);
+    free(dir_norm.data);
     free(file.data);
     free(data.data);
     free(used.data);

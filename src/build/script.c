@@ -103,7 +103,8 @@ static nmf_status_t explicit_bodies(const nmf_catalog_t *catalog, nmf_arena_t *a
                                       : nmf_native_slots(catalog, v->as.node.prototype, arena,
                                                          &v->as.node.body, d);
             if (status == NMF_OK)
-                status = nmf_native_defaults(catalog, v->as.node.prototype, arena, v->as.node.body, d);
+                status = nmf_native_defaults(catalog, v->as.node.prototype, arena, v->as.node.body,
+                                             v->as.node.without, d);
             if (status != NMF_OK) {
                 if (status != NMF_OUT_OF_MEMORY)
                     nmf_diagnostic_locate(d, v->origin, v->span);
@@ -237,8 +238,15 @@ nmf_status_t nmf_structure_seed_messages(nmf_structure_t *s, const nmf_builder_t
             }
             continue;
         }
-        if (!role->present || !held || !role->symbol || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
+        if (!role->present || !held || !role->symbol)
             continue;
+        if (!nmf_guid_equal(role->type, NMF_GUID_MESSAGE)) {
+            nmf_core_error(d, NMF_UNSUPPORTED,
+                           "E_FLOW_NATIVE: manager name '%s' is only supported for Message and Attribute",
+                           role->symbol);
+            nmf_structure_locate(s, d, role->site);
+            return NMF_UNSUPPORTED;
+        }
         if (!b->message) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot add message types");
             nmf_structure_locate(s, d, role->site);

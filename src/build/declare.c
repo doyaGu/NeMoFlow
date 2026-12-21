@@ -1806,9 +1806,10 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     const nmf_ast_attribute_t *state = nmf_ast_attribute(script, "behavior_state");
     s->roles[s->root].saved_state = state ? state->value : NULL;
     nmf_status_t status = graph(&c, s->root, root_items(script), 0, NULL);
-    nmf_status_t resolved = resolve_remotes(&c);
     if (status == NMF_OK)
-        status = resolved;
+        status = resolve_remotes(&c);
+    else
+        free(c.remotes);
     return status == NMF_OK ? check_cycles(s, d) : status;
 }
 
@@ -1858,9 +1859,12 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
             return contract;
     }
     nmf_status_t status = graph(&c, s->root, body, 0, NULL);
-    nmf_status_t resolved = resolve_remotes(&c);
-    if (status != NMF_OK || resolved != NMF_OK)
-        return status != NMF_OK ? status : resolved;
+    if (status == NMF_OK)
+        status = resolve_remotes(&c);
+    else
+        free(c.remotes);
+    if (status != NMF_OK)
+        return status;
     const nmf_ast_item_t *entry = items.data[5], *exit = items.data[6];
     /* A bridge consumes one edge. Only the two terminals selected by
      * that edge are external, even for a graph with a lifecycle or FSM. */

@@ -1753,6 +1753,69 @@ static void test_operations(void)
     CHECK(script(&host, sources, 1, &limited, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "cannot build parameter operations") && !host.log.size);
     fake_host_release(&host);
+
+    /* H4: a marked `loops` link must not mask an unmarked zero-delay cycle
+     * sharing nodes in the same graph. */
+    {
+        static const char masked[] =
+            "script Masked on none {\n"
+            "    in Start; out Done;\n"
+            "    graph a { in A; out B; link A -> B; }\n"
+            "    graph b { in A; out B; link A -> B; }\n"
+            "    graph c { in A; out B; link A -> B; }\n"
+            "    link Start -> a.in[0];\n"
+            "    link a.out[0] -> b.in[0];\n"
+            "    on (b.out[0]) { emit a.in[0] loops; }\n"
+            "    link b.out[0] -> c.in[0];\n"
+            "    link c.out[0] -> b.in[0];\n"
+            "}\n";
+        const nmf_source_t input = {"masked.nmf", masked, sizeof(masked) - 1};
+        nmf_status_t st = script(&host, &input, 1, NULL, NULL, &out, &d);
+        CHECK(st == NMF_INVALID_SOURCE && strstr(detail(&d), "E_FLOW_ZERO_DELAY"));
+        fake_host_release(&host);
+    }
+
+    /* H1: omitting an earlier prototype pin with `without` must not shift
+     * its catalog default (Count = 10 -> 0a000000) onto the following pin. */
+    {
+        static const char omitted[] =
+            "script Omit on none {\n"
+            "    node c: Counter with { without pin Count; }\n"
+            "}\n";
+        const nmf_source_t input = {"omit.nmf", omitted, sizeof(omitted) - 1};
+        CHECK(script(&host, &input, 1, NULL, NULL, &out, &d) == NMF_OK);
+        CHECK(host.log.data && !strstr(host.log.data, "bytes 0a000000") &&
+              strstr(host.log.data, "bytes 01000000"));
+        fake_host_release(&host);
+    }
+
+    /* H3: reusing a structure via nmf_structure_begin resets saved_active/disabled/self_ref. */
+    {
+        made_t m;
+        made_open(&m);
+        size_t order = 0;
+        int g = -1, p = -1;
+        CHECK(nmf_structure_role(&m.s, "g", NMF_ROLE_GRAPH, "g", -1, -1, -1, &order, &g, &m.d) == NMF_OK);
+        CHECK(nmf_structure_role(&m.s, "g/p", NMF_ROLE_PIN, "p", g, -1, -1, &order, &p, &m.d) == NMF_OK);
+        m.s.roles[p].disabled = true;
+        m.s.roles[p].saved_active = true;
+        m.s.roles[p].self_ref = true;
+        m.s.roles[p].overridden = true;
+        nmf_structure_begin(&m.s);
+        order = 0;
+        CHECK(nmf_structure_role(&m.s, "g", NMF_ROLE_GRAPH, "g", -1, -1, -1, &order, &g, &m.d) == NMF_OK);
+        CHECK(nmf_structure_role(&m.s, "g/p", NMF_ROLE_PIN, "p", g, -1, -1, &order, &p, &m.d) == NMF_OK);
+        CHECK(!m.s.roles[p].disabled && !m.s.roles[p].saved_active && !m.s.roles[p].self_ref &&
+              !m.s.roles[p].overridden);
+        /* M14: nmf_structure_path resolves through a NMF_ROLE_NATIVE intermediate segment. */
+        int n = -1, pout = -1;
+        CHECK(nmf_structure_role(&m.s, "g/n", NMF_ROLE_NATIVE, "n", g, -1, -1, &order, &n, &m.d) == NMF_OK);
+        CHECK(nmf_structure_role(&m.s, "g/n/o", NMF_ROLE_POUT, "o", n, -1, -1, &order, &pout, &m.d) == NMF_OK);
+        char *segs[] = {"n", "o"};
+        CHECK(nmf_structure_path(&m.s, g, segs, 2) == pout);
+        made_close(&m);
+    }
+
     nmf_diagnostic_release(&d);
 }
 

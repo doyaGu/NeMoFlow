@@ -193,7 +193,7 @@ static nmf_ast_items_t with_ports(nmf_prototypes_t *prototypes, const nmf_catalo
                 ? nmf_prototypes_find(prototypes, type.segments[type.count - 1].text.data)
                 : NULL;
         if (found && nmf_native_slots(catalog, found, arena, &item->as.node.body, NULL) == NMF_OK &&
-            nmf_native_defaults(catalog, found, arena, item->as.node.body, NULL) == NMF_OK)
+            nmf_native_defaults(catalog, found, arena, item->as.node.body, item->as.node.without, NULL) == NMF_OK)
             item->as.node.exact = true;
         else if (v->kind == NMF_ITEM_GRAPH)
             item->as.graph.items = with_ports(prototypes, catalog, arena, v->as.graph.items,

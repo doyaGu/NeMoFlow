@@ -2,6 +2,7 @@
 #define NMF_MODEL_PATH_H
 
 #include "arena.h"
+#include <stdint.h>
 #include <string.h>
 
 /* Dotted graph paths, such as "script.graph.node", as lifted documents name
@@ -12,12 +13,15 @@ static inline nmf_text_t nmf_path_join(nmf_arena_t *arena, nmf_text_t outer, nmf
 {
     if (!outer.size)
         return inner;
+    if (outer.size > SIZE_MAX - 2 || inner.size > SIZE_MAX - 2 - outer.size)
+        return (nmf_text_t){0};
     char *t = nmf_arena_alloc(arena, outer.size + inner.size + 2);
     if (!t)
         return (nmf_text_t){0};
     memcpy(t, outer.data, outer.size);
     t[outer.size] = '.';
-    memcpy(t + outer.size + 1, inner.data, inner.size);
+    if (inner.size)
+        memcpy(t + outer.size + 1, inner.data, inner.size);
     t[outer.size + 1 + inner.size] = 0;
     return (nmf_text_t){t, outer.size + 1 + inner.size};
 }
