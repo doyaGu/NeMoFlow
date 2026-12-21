@@ -271,6 +271,33 @@ int main(void)
         free(a.data);
         free(b.data);
     }
+    /* @[behavior_state] differences on scripts must be detected by asserts. */
+    const char *state_a = "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\", behavior_state: {flags: 1}]\n"
+                          "script Meet on none {\n}\n";
+    const char *state_b = "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\", behavior_state: {flags: 2}]\n"
+                          "script Meet on none {\n}\n";
+    CHECK(asserts(state_a, state_a, &path, &where));
+    free(path), free(where);
+    CHECK(!asserts(state_a, state_b, &path, &where));
+    free(path), free(where);
+
+    /* Port postfix comparisons must distinguish different index expressions. */
+    const char *idx0 = SCRIPT("    in Start;\n    @[file_id: 4] node pass: L.Identity;\n"
+                              "    link Start -> pass.in[0];\n");
+    const char *idx1 = SCRIPT("    in Start;\n    @[file_id: 4] node pass: L.Identity;\n"
+                              "    link Start -> pass.in[1];\n");
+    CHECK(!asserts(idx0, idx1, &path, &where));
+    free(path), free(where);
+
+    /* Renaming a local referenced by a graph pout destination updates `-> dest`. */
+    const char *pout_base = SCRIPT("    @[file_id: 2] local dest_val: int = 0;\n"
+                                   "    @[file_id: 4] graph sub { pout Result: int -> dest_val; }\n");
+    const char *pout_edit = SCRIPT("    @[file_id: 2] local renamed: int = 0;\n"
+                                   "    @[file_id: 4] graph sub { pout Result: int -> renamed; }\n");
+    text = rename_as(pout_base, pout_edit, &problems);
+    CHECK(text && strstr(text, "pout Result: int -> renamed;"));
+    free(text), free(problems);
+
     puts("compare: ok");
     return 0;
 }

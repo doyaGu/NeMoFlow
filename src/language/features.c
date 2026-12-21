@@ -358,7 +358,8 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         switch (v->kind) {
         case NMF_ITEM_PORT:
             found = nmf_ast_search_expr(s, v->as.port.override_index) ||
-                    nmf_ast_search_expr(s, v->as.port.value);
+                    nmf_ast_search_expr(s, v->as.port.value) ||
+                    nmf_ast_search_expr(s, v->as.port.destination);
             break;
         case NMF_ITEM_REG:
         case NMF_ITEM_CONST:

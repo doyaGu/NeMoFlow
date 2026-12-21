@@ -467,7 +467,8 @@ static void index_names(const scopes_t *all, bool in_source, names_t *out, bool 
             for (size_t k = 0; k < all->items[i]->count; k++)
                 if (all->items[i]->bindings[k].name.size)
                     items[n++] = &all->items[i]->bindings[k];
-    qsort(items, n, sizeof(*items), binding_order);
+    if (n > 1)
+        qsort(items, n, sizeof(*items), binding_order);
     *out = (names_t){items, n};
 }
 
@@ -531,6 +532,31 @@ static bool same_expr(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_
     return same_reference(c, a, b, false);
 }
 
+static bool same_postfix_ref(const comparison_t *c, const nmf_ast_postfix_t *x,
+                             const nmf_ast_postfix_t *y)
+{
+    if (x->kind != y->kind)
+        return false;
+    switch (x->kind) {
+    case NMF_POSTFIX_CALL:
+        if (x->as.call.count != y->as.call.count)
+            return false;
+        for (size_t i = 0; i < x->as.call.count; i++)
+            if (!same_expr(c, x->as.call.items[i].key, y->as.call.items[i].key) ||
+                !same_expr(c, x->as.call.items[i].value, y->as.call.items[i].value))
+                return false;
+        return true;
+    case NMF_POSTFIX_INDEX:
+        return same_expr(c, x->as.index, y->as.index);
+    case NMF_POSTFIX_MEMBER:
+        return same_text(x->as.member.text, y->as.member.text);
+    case NMF_POSTFIX_PORT:
+        return same_text(x->as.port.lane.text, y->as.port.lane.text) &&
+               same_expr(c, x->as.port.index, y->as.port.index);
+    }
+    return false;
+}
+
 static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b,
                            bool endpoint)
 {
@@ -539,12 +565,21 @@ static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const
         const void *x = NULL, *y = NULL;
         const size_t used = resolve(c->base, &c->base_names, &p, &x),
                      other = resolve(c->source, &c->source_names, &q, &y);
-        if (!used && !other)
+        if (!used && !other) {
+            if (a->kind == NMF_EXPR_PATH && b->kind == NMF_EXPR_PATH &&
+                same_text(a->as.path.name.text, b->as.path.name.text) &&
+                a->as.path.count == b->as.path.count) {
+                for (size_t i = 0; i < a->as.path.count; i++)
+                    if (!same_postfix_ref(c, &a->as.path.postfix[i], &b->as.path.postfix[i]))
+                        return false;
+                return true;
+            }
             return nmf_ast_expr_equal(a, b);
+        }
         if (used != other || x != y || p.count != q.count)
             return false;
         for (size_t i = used - 1; i < p.count; i++)
-            if (!same_postfix(&p.postfix[i], &q.postfix[i]))
+            if (!same_postfix_ref(c, &p.postfix[i], &q.postfix[i]))
                 return false;
         return true;
     }
@@ -552,7 +587,14 @@ static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const
         return nmf_ast_expr_equal(a, b);
     switch (a->kind) {
     case NMF_EXPR_PATH:
-        break;
+        if (!same_expr(c, a->as.path.base, b->as.path.base) ||
+            !same_text(a->as.path.name.text, b->as.path.name.text) ||
+            a->as.path.count != b->as.path.count)
+            return false;
+        for (size_t i = 0; i < a->as.path.count; i++)
+            if (!same_postfix_ref(c, &a->as.path.postfix[i], &b->as.path.postfix[i]))
+                return false;
+        return true;
     case NMF_EXPR_LIST:
         if (a->as.list.count != b->as.list.count)
             return false;
@@ -851,7 +893,8 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
                       const nmf_ast_root_t *actual)
 {
     if (expected->kind == NMF_ROOT_IMPORT) {
-        bool same_import = actual->kind == NMF_ROOT_IMPORT && actual->as.import.library &&
+        bool same_import = actual->kind == NMF_ROOT_IMPORT &&
+                           expected->as.import.library == actual->as.import.library &&
                            same_name(expected->name, actual->name) &&
                            nmf_text_equal(expected->as.import.path, actual->as.import.path);
         if (!same_import)
@@ -871,8 +914,15 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
             nmf_printf(&c->path, ".operation_definition");
         return equal;
     }
+    const nmf_ast_value_t *expected_bs_attr = expected->kind == NMF_ROOT_EXACT_SCRIPT
+        ? attribute_value(expected, "behavior_state") : NULL;
+    const nmf_ast_value_t *actual_bs_attr = actual->kind == NMF_ROOT_EXACT_SCRIPT
+        ? attribute_value(actual, "behavior_state") : NULL;
     for (size_t i = 0; i < expected->attribute_count; i++) {
         const nmf_ast_attribute_t *attribute = &expected->attributes[i];
+        if (expected->kind == NMF_ROOT_EXACT_SCRIPT && attribute->name.text.data &&
+            !strcmp(attribute->name.text.data, "behavior_state"))
+            continue;
         const nmf_ast_value_t *other = attribute_value(actual, attribute->name.text.data);
         if (other && nmf_ast_value_equal(attribute->value, other))
             continue;
@@ -881,9 +931,8 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
             locate(c, attribute->value, other);
         return false;
     }
-    const nmf_ast_value_t *behavior_state = actual->kind == NMF_ROOT_EXACT_SCRIPT
-        ? attribute_value(actual, "behavior_state") : NULL;
-    if (expected->attribute_count + (behavior_state != NULL) != actual->attribute_count) {
+    if (expected->attribute_count - (expected_bs_attr != NULL) !=
+        actual->attribute_count - (actual_bs_attr != NULL)) {
         nmf_printf(&c->path, ".attrs");
         return false;
     }
@@ -914,7 +963,11 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         locate(c, expected->as.script.owner, actual->as.script.owner);
         return false;
     }
-    if (!same_behavior_state(c, expected->as.script.behavior_state.fields, behavior_state))
+    const nmf_ast_value_t *saved_bs = expected->as.script.behavior_state.fields
+        ? expected->as.script.behavior_state.fields : expected_bs_attr;
+    const nmf_ast_value_t *asserted_bs = actual_bs_attr
+        ? actual_bs_attr : actual->as.script.behavior_state.fields;
+    if (!same_behavior_state(c, saved_bs, asserted_bs))
         return false;
     return same_records(c, expected->as.script.records, expected->as.script.record_count,
                         actual->as.script.records, actual->as.script.record_count);
@@ -1008,5 +1061,5 @@ bool nmf_ast_asserts(const nmf_ast_t *base, const nmf_ast_t *source, nmf_buffer_
     if (where)
         where->failed |= c.where.failed;
     free(c.where.data);
-    return matches && base->root_count == source->root_count;
+    return !c.scopes.failed && matches && base->root_count == source->root_count;
 }

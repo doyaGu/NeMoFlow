@@ -189,7 +189,7 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         break;
     case NMF_VALUE_TYPE:
         /* Object enums are WORDs. Quoting a reserved word turns it into a string. */
-        if (b->object_data)
+        if (b->object_data && !v->as.type.qualifier.text.data)
             raw(b, v->as.type.name);
         else
             type_reference(b, v->as.type);
@@ -443,42 +443,61 @@ static bool group_head(out_t *b, const nmf_ast_expr_t *e, const char *keyword)
            (!b->call_name || !b->call_name(b->user, e)) && bare_path_head(e);
 }
 
+static void write_qualified_name(out_t *b, nmf_text_t path)
+{
+    for (size_t begin = 0, i = 0; i <= path.size; i++) {
+        if (i < path.size && path.data[i] != '.')
+            continue;
+        if (begin)
+            text(b, ".");
+        nmf_literal_write_name(b->text, (nmf_text_t){path.data + begin, i - begin});
+        begin = i + 1;
+    }
+}
+
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth);
 /* A statement's `then` clauses and the end of the statement. */
 static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
 {
-    for (size_t i = 0; i < s->then_count; i++) {
-        const nmf_ast_then_t *t = s->thens + i;
-        text(b, " then ");
-        if (t->chained) {
-            const nmf_ast_stmt_t *inner = t->body.items[0];
-            if (inner->kind == NMF_STMT_ASSIGN) {
-                if (inner->as.assign.qualified)
-                    text(b, inner->as.assign.name.text.data);
-                else
-                    name(b, inner->as.assign.name);
-                text(b, " = ");
-                expression(b, inner->as.assign.value);
-                if (inner->as.assign.via) {
-                    text(b, " via ");
-                    expression(b, inner->as.assign.via);
+    for (;;) {
+        bool chained = false;
+        for (size_t i = 0; i < s->then_count; i++) {
+            const nmf_ast_then_t *t = s->thens + i;
+            text(b, " then ");
+            if (t->chained) {
+                const nmf_ast_stmt_t *inner = t->body.items[0];
+                if (inner->kind == NMF_STMT_ASSIGN) {
+                    if (inner->as.assign.qualified)
+                        write_qualified_name(b, inner->as.assign.name.text);
+                    else
+                        name(b, inner->as.assign.name);
+                    text(b, " = ");
+                    expression(b, inner->as.assign.value);
+                    if (inner->as.assign.via) {
+                        text(b, " via ");
+                        expression(b, inner->as.assign.via);
+                    }
+                } else {
+                    expression(b, inner->as.emit);
+                    if (inner->loops)
+                        text(b, " loops");
                 }
-            } else {
-                expression(b, inner->as.emit);
-                if (inner->loops)
-                    text(b, " loops");
+                s = inner;
+                chained = true;
+                break;
             }
-            thens(b, inner, depth);
+            if (t->port) {
+                text(b, "out[");
+                expression(b, t->port);
+                text(b, "]");
+            }
+            block(b, t->body, depth + 1);
+        }
+        if (!chained) {
+            text(b, s->then_count ? "\n" : ";\n");
             return;
         }
-        if (t->port) {
-            text(b, "out[");
-            expression(b, t->port);
-            text(b, "]");
-        }
-        block(b, t->body, depth + 1);
     }
-    text(b, s->then_count ? "\n" : ";\n");
 }
 /* " {" through the closing brace, without a final newline. */
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
@@ -598,7 +617,7 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             break;
         case NMF_STMT_ASSIGN:
             if (s->as.assign.qualified)
-                text(b, s->as.assign.name.text.data);
+                write_qualified_name(b, s->as.assign.name.text);
             else
                 name(b, s->as.assign.name);
             if (s->as.assign.compound)
@@ -1049,7 +1068,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         if (v->as.port.value) {
             text(b, " = ");
+            bool saved = b->object_data;
+            if (v->as.port.value->kind == NMF_EXPR_VALUE &&
+                v->as.port.value->as.value->kind == NMF_VALUE_RECORD)
+                b->object_data = true;
             expression(b, v->as.port.value);
+            b->object_data = saved;
         }
         if (v->as.port.destination) {
             text(b, " -> ");

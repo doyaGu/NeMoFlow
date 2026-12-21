@@ -10,6 +10,16 @@
  * one prototype per guid. Where blocks are and what their names mean is
  * scope.h; closedness and recursion are block_graph.h. */
 
+typedef struct nmf_block_cond_slot {
+    nmf_port_kind_t lane;
+    const char *name;
+    const char *type;
+    const nmf_extern_type_t *declared;
+    const char *when;
+    uint64_t when_at_least;
+    const nmf_ast_expr_t *default_value;
+} nmf_block_cond_slot_t;
+
 struct nmf_block {
     const nmf_scope_block_t *declaration; /* Its root, its source, where it is, its body. */
     bool behavior; /* Its body declares registers, handlers or state machines. */
@@ -18,6 +28,8 @@ struct nmf_block {
     /* Each slot's default as a static value, NULL for none or for a block
      * without identity: contracts compare these. */
     const nmf_ast_expr_t **defaults[NMF_SLOT_KINDS];
+    nmf_block_cond_slot_t *conditionals;
+    size_t conditional_count;
 };
 
 typedef struct nmf_blocks {

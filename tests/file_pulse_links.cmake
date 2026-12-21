@@ -2086,6 +2086,9 @@ endif()
 string(REPLACE "color(1, 0.5, 0, 1)" "color(1, \"half\", 0, 1)" composite_text "${composite}")
 file(WRITE "${SCRATCH}/composite_text.nmf" "${composite_text}")
 run_cli(2 "color takes numbers" compile --new "${SCRATCH}/composite_text.nmf" -o "${SCRATCH}/composite_text.nms")
+string(REPLACE "color(1, 0.5, 0, 1)" "color(1e39, 0.5, 0, 1)" composite_inf "${composite}")
+file(WRITE "${SCRATCH}/composite_inf.nmf" "${composite_inf}")
+run_cli(2 "color takes numbers" compile --new "${SCRATCH}/composite_inf.nmf" -o "${SCRATCH}/composite_inf.nms")
 # A then claims only the output it follows: another output of the node may
 # have readers of its own.
 set(then_other [=[script S on none {

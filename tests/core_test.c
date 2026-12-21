@@ -1135,6 +1135,65 @@ static void freezes_message_deliveries(bool ordered)
     nmf_program_destroy(program);
 }
 
+static void checks_review_regressions(void)
+{
+    /* C2: via assignment with `then` chain must preserve the `then` handler. */
+    const char via_then[] =
+        "import Logics as L;\n"
+        "script S on none {\n"
+        "    in Go; out Done;\n"
+        "    local x: float = 0.0;\n"
+        "    node id: L.Identity;\n"
+        "    node tail: L.Nop;\n"
+        "    on (Go) { x = 42.0 via id then { emit tail.in[0]; } }\n"
+        "    link tail.out[0] -> Done;\n"
+        "}\n";
+    const nmf_source_t vt = SOURCE("via-then.nmf", via_then);
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    nmf_status_t vt_rc = nmf_program_analyze(&vt, 1, test_libraries(), &program, &d);
+    if (vt_rc != NMF_OK)
+        fprintf(stderr, "via_then failed (%d): %s\n", vt_rc, d.detail ? d.detail : "");
+    REQUIRE(vt_rc == NMF_OK);
+    char *printed = NULL;
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &printed, NULL) == NMF_OK);
+    REQUIRE(strstr(printed, "link id.out[0] -> tail.in[0];"));
+    nmf_free(printed);
+    nmf_program_destroy(program);
+    nmf_diagnostic_release(&d);
+
+    /* H5: `without in` may only omit trailing pulses, and `without` is rejected on user blocks. */
+    rejects("import Logics as L;\n"
+            "script S on none { node c: L.Counter with { without in In; } }\n",
+            NMF_INVALID_SOURCE, "without in can only omit trailing pulses");
+    rejects("block B { local x: int = 1; }\n"
+            "script S on none { node b: B with { without local x; } }\n",
+            NMF_INVALID_SOURCE, "without");
+
+    /* C5: via_input rejects out-of-range / negative selector indices cleanly. */
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; local x: int = 0;\n"
+            "    node sel: L.\"Parameter Selector\";\n"
+            "    on go(Go) { x = 1 via sel.in[5000]; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "in[");
+
+    /* C4: deep `then` chains (> 512) are rejected cleanly without stack overflow. */
+    nmf_buffer_t deep = {0};
+    nmf_printf(&deep, "script S on none { in Go; out Done; on go(Go) { emit Done");
+    for (int i = 0; i < 600; i++)
+        nmf_printf(&deep, " then emit Done");
+    nmf_printf(&deep, "; } }\n");
+    nmf_append(&deep, "", 1);
+    REQUIRE(!deep.failed);
+    nmf_ast_t *tree = NULL;
+    REQUIRE(nmf_ast_parse(deep.data, deep.size - 1, &tree, &d) == NMF_INVALID_SOURCE);
+    REQUIRE(!tree);
+    nmf_diagnostic_release(&d);
+    free(deep.data);
+}
+
 int main(int argc, char **argv)
 {
     REQUIRE(argc == 2);
@@ -1151,6 +1210,7 @@ int main(int argc, char **argv)
         checks_grammar();
         checks_connections();
         expands_contextual_names();
+        checks_review_regressions();
     } else if (!strcmp(argv[1], "placement"))
         checks_edit_placement();
     else if (!strcmp(argv[1], "types"))

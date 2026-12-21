@@ -637,9 +637,21 @@ static bool slot_defaults(declaring_t *d, nmf_block_t *block)
     nmf_ast_items_t items = root_of(block)->as.block.items;
     nmf_static_scope_t body = {0};
     bool seen = false;
-    size_t filled[NMF_SLOT_KINDS] = {0};
+    size_t filled[NMF_SLOT_KINDS] = {0}, cond = 0;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_PORT && v->as.port.when.text.data) {
+            nmf_block_cond_slot_t *cs = &block->conditionals[cond++];
+            if (!v->as.port.value)
+                continue;
+            nmf_block_slot_t tmp = {.name = cs->name, .type = cs->type, .declared = cs->declared};
+            if (!seen)
+                body_constants(d, block, &body);
+            seen = true;
+            if (!default_value(d, block, &body, v, &tmp, &cs->default_value))
+                return false;
+            continue;
+        }
         nmf_slot_kind_t kind;
         bool setting;
         if (slot_of(v, &kind, &setting) != A_SLOT)
@@ -664,10 +676,19 @@ static bool slot_defaults(declaring_t *d, nmf_block_t *block)
 
 /* The slots a setting adds: a pin or output, named for a bool setting or a
  * count of the block, after the slots of its lane the block always has. */
-static bool conditional_slots(declaring_t *d, const nmf_block_t *block)
+static bool conditional_slots(declaring_t *d, nmf_block_t *block)
 {
     nmf_ast_items_t items = root_of(block)->as.block.items;
     bool added[2] = {false, false};
+    size_t count = 0;
+    for (size_t i = 0; i < items.count; i++)
+        count += items.data[i]->kind == NMF_ITEM_PORT && items.data[i]->as.port.when.text.data != NULL;
+    if (count) {
+        block->conditionals = nmf_static_alloc(d->st, count * sizeof(*block->conditionals));
+        if (!block->conditionals)
+            return false;
+    }
+    size_t at = 0;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         if (v->kind != NMF_ITEM_PORT)
@@ -701,7 +722,19 @@ static bool conditional_slots(declaring_t *d, const nmf_block_t *block)
                  v->as.port.when.text.data, want);
             return false;
         }
+        const nmf_extern_type_t *type = NULL;
+        if (!declared(d, block->declaration->body, v->as.port.type, &type))
+            return false;
+        block->conditionals[at++] = (nmf_block_cond_slot_t){
+            .lane = v->as.port.lane,
+            .name = v->as.port.name.text.data,
+            .type = v->as.port.type.name.text.data,
+            .declared = type,
+            .when = v->as.port.when.text.data,
+            .when_at_least = v->as.port.when_at_least,
+        };
     }
+    block->conditional_count = at;
     return true;
 }
 
@@ -775,6 +808,16 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
             nmf_printf(text, "their %s slots", kind_words[kind]);
             return text->data ? text->data : "their slots";
         }
+    }
+    if (a->conditional_count != b->conditional_count)
+        return "their conditional slots";
+    for (size_t i = 0; i < a->conditional_count; i++) {
+        const nmf_block_cond_slot_t *s = &a->conditionals[i], *t = &b->conditionals[i];
+        if (s->lane != t->lane || strcmp(s->name, t->name) ||
+            !nmf_extern_types_same(s->type, s->declared, t->type, t->declared) ||
+            strcmp(s->when, t->when) || s->when_at_least != t->when_at_least ||
+            !same_default(s->type, s->default_value, t->default_value))
+            return "their conditional slots";
     }
     return NULL;
 }

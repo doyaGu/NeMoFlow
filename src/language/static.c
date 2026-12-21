@@ -109,8 +109,8 @@ static nmf_static_scope_t *owner_of(nmf_static_scope_t *scope, const nmf_static_
     return NULL;
 }
 
-const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owner,
-                                         nmf_static_binding_t *b, nmf_span_t use)
+static const nmf_ast_expr_t *static_value_at(nmf_static_t *c, nmf_static_scope_t *owner,
+                                             nmf_static_binding_t *b, nmf_span_t use, unsigned depth)
 {
     if (b->value)
         return b->value;
@@ -127,7 +127,7 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owne
     if (owner->types)
         c->types = owner->types;
     b->resolving = true;
-    const nmf_ast_expr_t *value = nmf_static_eval(c, owner, b->definition, 1);
+    const nmf_ast_expr_t *value = nmf_static_eval(c, owner, b->definition, depth + 1);
     c->types = outer_types;
     b = &owner->bindings[index];
     b->resolving = false;
@@ -141,6 +141,12 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owne
     if (!c->type_only)
         b->value = value;
     return value;
+}
+
+const nmf_ast_expr_t *nmf_static_value(nmf_static_t *c, nmf_static_scope_t *owner,
+                                         nmf_static_binding_t *b, nmf_span_t use)
+{
+    return static_value_at(c, owner, b, use, 0);
 }
 
 /* ---- Values ------------------------------------------------------------ */
@@ -547,10 +553,29 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     bool literal_id = by_id && argument->kind == NMF_EXPR_VALUE &&
                       argument->as.value->kind == NMF_VALUE_UNSIGNED;
     /* objects() keeps its list of saved object numbers as written. */
-    bool listed = nmf_text_is(name.text, "objects") && argument->kind == NMF_EXPR_VALUE &&
-                  argument->as.value->kind == NMF_VALUE_ARRAY;
-    const nmf_ast_expr_t *x =
-        literal_id || listed ? argument : nmf_static_eval(c, scope, argument, depth + 1);
+    bool listed = nmf_text_is(name.text, "objects") &&
+                  ((argument->kind == NMF_EXPR_VALUE && argument->as.value->kind == NMF_VALUE_ARRAY) ||
+                   argument->kind == NMF_EXPR_LIST);
+    const nmf_ast_expr_t *x = NULL;
+    if (literal_id || (listed && argument->kind == NMF_EXPR_VALUE))
+        x = argument;
+    else if (listed) {
+        nmf_ast_expr_t *list = nmf_static_alloc(c, sizeof(*list));
+        nmf_ast_expr_t **items = list ? nmf_static_alloc(c, (argument->as.list.count + 1) * sizeof(*items)) : NULL;
+        if (!items)
+            return NULL;
+        for (size_t i = 0; i < argument->as.list.count; i++) {
+            const nmf_ast_expr_t *item = argument->as.list.items[i];
+            if (item && item->kind == NMF_EXPR_VALUE && item->as.value->kind == NMF_VALUE_UNSIGNED)
+                items[i] = (nmf_ast_expr_t *)item;
+            else if (!(items[i] = (nmf_ast_expr_t *)nmf_static_eval(c, scope, item, depth + 1)))
+                return NULL;
+        }
+        *list = *argument;
+        list->as.list.items = items;
+        x = list;
+    } else
+        x = nmf_static_eval(c, scope, argument, depth + 1);
     if (!x)
         return NULL;
     nmf_ast_argument_t resolved = {.key = args.items[0].key, .value = (nmf_ast_expr_t *)x};
@@ -627,7 +652,8 @@ static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scop
         const nmf_ast_expr_t *x = args.items[i].key ? NULL : nmf_static_eval(c, scope, args.items[i].value, depth + 1);
         if (c->failed)
             return NULL;
-        if (!x || (members ? x->kind != NMF_EXPR_VALUE : !nmf_static_number(x, &number))) {
+        if (!x || (members ? (x->kind != NMF_EXPR_VALUE && x->kind != NMF_EXPR_PATH)
+                           : (!nmf_static_number(x, &number) || !isfinite((float)number)))) {
             nmf_static_fail(c, args.items[i].value->span, members ? "%s takes a constant for each member"
                                                                  : "%s takes numbers",
                             e->as.path.name.text.data);
@@ -926,7 +952,7 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         nmf_static_fail(c, name.span, "'%s' is not a constant", name.text.data);
         return NULL;
     }
-    value = nmf_static_value(c, owner_of(scope, binding), binding, name.span);
+    value = static_value_at(c, owner_of(scope, binding), binding, name.span, depth);
 select:
     for (size_t i = 0; value && i < e->as.path.count; i++) {
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];

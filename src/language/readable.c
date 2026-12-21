@@ -645,10 +645,11 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
     for (size_t i = 0; i < tree->root_count; i++)
         if (tree->roots[i]->kind == NMF_ROOT_OBJECT && hint(w, tree->roots[i], NMF_READABLE_VALUE_HINT, &pin))
             entries[i].value_of = pin;
-    for (size_t i = 0; w->kept && i < tree->root_count; i++) {
+    for (size_t level = 0; w->kept && level <= deepest; level++)
+    for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
         rename_entry *e = entries + i;
-        if (e->value_of.size)
+        if (e->value_of.size || nmf_path_depth(e->scope) != level)
             continue;
         nmf_text_t name = r->kind == NMF_ROOT_OBJECT
                               ? nmf_readable_kept(w->kept, nmf_ast_record_field(r->as.object.fields, "id"))

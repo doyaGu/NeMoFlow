@@ -190,7 +190,8 @@ static void index_bindings(renaming_t *r)
     for (size_t i = 0; i < r->scope_count; i++)
         for (size_t k = 0; k < r->scopes[i]->count; k++)
             r->all[r->all_count++] = &r->scopes[i]->bindings[k];
-    qsort(r->all, r->all_count, sizeof(*r->all), binding_order);
+    if (r->all_count > 1)
+        qsort(r->all, r->all_count, sizeof(*r->all), binding_order);
 }
 
 /* As the check reads a name no scope out from it declares: the one binding
@@ -306,6 +307,71 @@ static void walk_expr(renaming_t *r, const scope_t *scope, nmf_ast_expr_t *e, bo
     }
 }
 
+static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item);
+
+static void walk_block(renaming_t *r, const scope_t *scope, nmf_ast_block_t *block)
+{
+    for (size_t i = 0; i < block->count; i++) {
+        nmf_ast_stmt_t *s = block->items[i];
+        if (!s)
+            continue;
+        switch (s->kind) {
+        case NMF_STMT_LET:
+            walk_expr(r, scope, s->as.let.value, false);
+            break;
+        case NMF_STMT_ASSIGN:
+            walk_expr(r, scope, s->as.assign.value, false);
+            walk_expr(r, scope, s->as.assign.via, false);
+            break;
+        case NMF_STMT_IF:
+            walk_expr(r, scope, s->as.branch.condition, false);
+            walk_expr(r, scope, s->as.branch.via, false);
+            walk_block(r, scope, &s->as.branch.then);
+            walk_block(r, scope, &s->as.branch.otherwise);
+            break;
+        case NMF_STMT_IF_LET:
+            walk_expr(r, scope, s->as.if_let.value, false);
+            walk_block(r, scope, &s->as.if_let.then);
+            walk_block(r, scope, &s->as.if_let.otherwise);
+            break;
+        case NMF_STMT_UPDATE:
+            walk_block(r, scope, &s->as.update);
+            break;
+        case NMF_STMT_CASE:
+            walk_expr(r, scope, s->as.select.value, false);
+            walk_expr(r, scope, s->as.select.via, false);
+            for (size_t j = 0; j < s->as.select.arm_count; j++) {
+                for (size_t k = 0; k < s->as.select.arms[j].label_count; k++)
+                    walk_expr(r, scope, s->as.select.arms[j].labels[k], false);
+                walk_block(r, scope, &s->as.select.arms[j].body);
+            }
+            walk_block(r, scope, &s->as.select.fallback);
+            break;
+        case NMF_STMT_FOR:
+            walk_expr(r, scope, s->as.loop.range.start, false);
+            walk_expr(r, scope, s->as.loop.range.end, false);
+            walk_expr(r, scope, s->as.loop.range.step, false);
+            walk_block(r, scope, &s->as.loop.body);
+            break;
+        case NMF_STMT_EMIT:
+            walk_expr(r, scope, s->as.emit, true);
+            break;
+        case NMF_STMT_CALL:
+            walk_expr(r, scope, s->as.call, false);
+            break;
+        case NMF_STMT_AFTER:
+            walk_arguments(r, scope, &s->as.after.arguments);
+            break;
+        default:
+            break;
+        }
+        for (size_t j = 0; j < s->then_count; j++) {
+            walk_expr(r, scope, s->thens[j].port, false);
+            walk_block(r, scope, &s->thens[j].body);
+        }
+    }
+}
+
 static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
 {
     if (!item)
@@ -317,6 +383,7 @@ static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
         return;
     case NMF_ITEM_PORT:
         walk_expr(r, scope, item->as.port.value, false);
+        walk_expr(r, scope, item->as.port.destination, false);
         walk_expr(r, scope, item->as.port.override_index, false);
         return;
     case NMF_ITEM_REG:
@@ -333,6 +400,25 @@ static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
         walk_arguments(r, scope, &item->as.node.arguments);
         for (size_t i = 0; i < item->as.node.body.count; i++)
             walk_item(r, scope, item->as.node.body.data[i]);
+        return;
+    case NMF_ITEM_HANDLER:
+        walk_expr(r, scope, item->as.handler.event, true);
+        walk_block(r, scope, &item->as.handler.body);
+        return;
+    case NMF_ITEM_TIMER:
+        walk_block(r, scope, &item->as.timer.body);
+        return;
+    case NMF_ITEM_ENTER:
+    case NMF_ITEM_EXIT:
+        walk_block(r, scope, &item->as.body);
+        return;
+    case NMF_ITEM_FSM:
+        for (size_t i = 0; i < item->as.fsm.items.count; i++)
+            walk_item(r, scope, item->as.fsm.items.data[i]);
+        return;
+    case NMF_ITEM_STATE:
+        for (size_t i = 0; i < item->as.graph.items.count; i++)
+            walk_item(r, scope, item->as.graph.items.data[i]);
         return;
     default:
         return;
@@ -376,6 +462,11 @@ static nmf_ast_name_t *declared_name(nmf_ast_item_t *item)
     case NMF_ITEM_CONNECT: return &item->as.connect.name;
     case NMF_ITEM_EXPOSE: return &item->as.expose.name;
     case NMF_ITEM_OPERATION: return &item->as.operation.name;
+    case NMF_ITEM_PULSE: return &item->as.pulse;
+    case NMF_ITEM_HANDLER: return &item->as.handler.name;
+    case NMF_ITEM_TIMER: return &item->as.timer.name;
+    case NMF_ITEM_FSM: return &item->as.fsm.name;
+    case NMF_ITEM_STATE: return &item->as.graph.name;
     default: return NULL;
     }
 }
@@ -487,15 +578,16 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
             const nmf_text_t name = propose(binding->record, identity_of(binding->record), context, &given);
             if (!name.size || same_text(name, binding->name))
                 continue;
+            if (nmf_literal_word(name) && nmf_reserved_word(name.data, name.size))
+                continue;
             binding->name = name;
             binding->rank = given ? RANK_GIVEN : RANK_PROPOSED;
         }
     index_bindings(&r);
     /* Of two records of one scope given one name, the one that ranks lower,
      * or the later of two that rank the same, takes the next free number
-     * after it. A proposed name must also stay the one of it in the file
-     * when another script names its record, or a record another script
-     * names, by the bare name. */
+     * after it. A proposed name must also avoid shadowing enclosing or inner
+     * scopes, and any global binding must stay unique in the file. */
     for (size_t i = 0; !r.failed && i < r.scope_count; i++)
         for (size_t k = 0; k < r.scopes[i]->count; k++) {
             binding_t *moved = &r.scopes[i]->bindings[k];
@@ -507,9 +599,21 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
                 clash = j != k && same_text(other->name, moved->name) &&
                         (other->rank > moved->rank || (other->rank == moved->rank && j < k));
             }
-            for (size_t j = 0; !clash && moved->rank == RANK_PROPOSED && j < r.all_count; j++)
-                clash = r.all[j] != moved && (r.all[j]->global || moved->global) &&
-                        same_text(r.all[j]->name, moved->name);
+            for (size_t j = 0; !clash && j < r.all_count; j++) {
+                const binding_t *other = r.all[j];
+                if (other == moved || !(other->global || moved->global) || !same_text(other->name, moved->name))
+                    continue;
+                clash = moved->rank == RANK_PROPOSED || other->rank > moved->rank ||
+                        (other->rank == moved->rank && other < moved);
+            }
+            if (!clash && moved->rank == RANK_PROPOSED) {
+                if (find(r.scopes[i]->parent, moved->name, true))
+                    clash = true;
+                for (size_t s = 0; !clash && s < r.scope_count; s++)
+                    if (r.scopes[s] != r.scopes[i] && encloses(r.scopes[i], r.scopes[s]) &&
+                        find(r.scopes[s], moved->name, false))
+                        clash = true;
+            }
             if (!clash)
                 continue;
             const nmf_text_t before = moved->name;
@@ -532,9 +636,11 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
     nmf_text_t *names = before_count ? malloc(before_count * sizeof(*names)) : NULL;
     if (before_count && !names)
         r.failed = true;
+    size_t saved_count = 0;
     for (size_t i = 0; !r.failed && i < before_count; i++) {
         names[i] = *before[i].text;
         *before[i].text = before[i].binding->name;
+        saved_count++;
     }
     r.uses = NULL;
     r.use_count = r.use_capacity = 0;
@@ -552,7 +658,7 @@ nmf_status_t nmf_ast_rename(nmf_ast_t *tree, nmf_ast_propose_name_fn propose, vo
     }
     if (!same) {
         /* Put the references back and keep the tree's own names. */
-        for (size_t i = 0; names && i < before_count; i++)
+        for (size_t i = 0; names && i < saved_count; i++)
             *before[i].text = names[i];
         if (problems && !r.failed && r.use_count == before_count)
             nmf_printf(problems, "the new names would make a reference to %.*s name %.*s\n",
@@ -688,7 +794,8 @@ nmf_status_t nmf_ast_rename_from(nmf_ast_t *tree, const nmf_ast_t *edited, size_
         const nmf_ast_record_t *records = root_records(edited->roots[i], &count);
         collect_names(&e, records, count);
     }
-    qsort(e.names, e.count, sizeof(*e.names), named_order);
+    if (e.count > 1)
+        qsort(e.names, e.count, sizeof(*e.names), named_order);
     const nmf_status_t status =
         e.failed ? NMF_OUT_OF_MEMORY : nmf_ast_rename(tree, name_for, &e, renamed, problems);
     free(e.names);

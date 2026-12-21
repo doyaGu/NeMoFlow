@@ -146,6 +146,7 @@ typedef struct nmf_ast_postfix {
         struct {
             nmf_ast_name_t lane;
             nmf_ast_expr_t *index;
+            bool resolve_label; /* Internal: resolve pre-label slot name after node expansion. */
         } port;
     } as;
 } nmf_ast_postfix_t;
@@ -426,6 +427,8 @@ struct nmf_ast_item {
             /* A node's slot in its with, `pin Name "Label": T`: the name the
              * file saves it under, when that is not its block's. */
             nmf_ast_name_t label;
+            /* Internal: pre-label name kept after override_values applies label. */
+            nmf_ast_name_t source_name;
             /* An extern block's slot its node has only while a setting of
              * the block says so: `when "Setting"` for a bool setting, `when
              * "Setting" >= N` for a count. `when_at_least` is 0 for a bool. */

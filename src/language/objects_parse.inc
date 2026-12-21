@@ -66,9 +66,12 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
                 nmf_ast_name_t pulse;
                 port = allocate(p, sizeof(*port));
                 if (port && need(p, '[') && p->lex.kind == NMF_TOKEN_STRING && string(p, &pulse) &&
-                    need(p, ']'))
-                    *port = (nmf_ast_ref_port_t){pulse.text, output};
-                else if (!p->failed)
+                    need(p, ']')) {
+                    if (has_nul(pulse.text))
+                        fail_at(p, pulse.span, "A port name cannot contain NUL");
+                    else
+                        *port = (nmf_ast_ref_port_t){pulse.text, output};
+                } else if (!p->failed)
                     fail(p, "Expected a pulse name in quotes, as in &node.in[\"In\"]");
                 break;
             }
