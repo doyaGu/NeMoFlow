@@ -114,6 +114,9 @@ typedef struct nmf_role {
     /* A structure's value: the bytes are the values of its plain members one
      * after another; an object member is none and has none. */
     bool members;
+    /* A Collection's objects: the bytes are the numbers the document saves
+     * them under, four bytes each. */
+    bool object_list;
     int storage_mode;  /* nmf_storage_t */
     char *symbol;      /* The name of a manager entry. */
     /* An object value that is a script of the document, by its name: its

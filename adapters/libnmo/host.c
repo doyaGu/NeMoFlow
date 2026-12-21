@@ -20,6 +20,7 @@
 #include "type/nmo_type_system.h"
 #include "behavior/nmo_behavior_view.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static nmo_guid_t guid(nmf_guid_t g)
@@ -541,6 +542,26 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
     case NMF_STORE_COPY:
         return value->object ? nmo_script_edit_copy_parameter_value(tx, id, (uint32_t)value->object)
                              : NMO_ERR_NOT_FOUND;
+    case NMF_STORE_OBJECTS: {
+        /* libnmo takes the IDs of an object array as text, each at most ten
+         * digits and a separator. */
+        if (!value->object_count || value->object_count > SIZE_MAX / 11)
+            return NMO_ERR_INVALID_ARGUMENT;
+        char *text = malloc(value->object_count * 11 + 1);
+        if (!text)
+            return NMO_ERR_NOMEM;
+        size_t at = 0;
+        for (size_t i = 0; i < value->object_count; i++) {
+            if (!value->objects[i] || value->objects[i] > UINT32_MAX) {
+                free(text);
+                return NMO_ERR_NOT_FOUND;
+            }
+            at += (size_t)snprintf(text + at, 12, "%s%u", i ? "," : "", (unsigned)value->objects[i]);
+        }
+        nmo_status_t status = nmo_script_edit_set_parameter_value(tx, id, text);
+        free(text);
+        return status;
+    }
     case NMF_STORE_MANAGER: {
         /* libnmo takes a manager entry as text. */
         char text[64];

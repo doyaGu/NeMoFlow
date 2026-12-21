@@ -343,11 +343,12 @@ static size_t list(codec *c, const char *key)
     put(c, (uint32_t)n);
     return n;
 }
-static void refs(codec *c, const char *key, unsigned type)
+static size_t refs(codec *c, const char *key, unsigned type)
 {
     size_t n = list(c, key);
     EACH(i, n) ref(c, NULL, type);
     leave(c);
+    return n;
 }
 static void pair(codec *c, const char *lo, const char *hi)
 {
@@ -1032,13 +1033,16 @@ static void embedded(codec *c, const char *key)
     unsigned cls = integer(c, "class");
     fixed(c, 0x70000);
     size_t length = reserve(c);
-    fixed(c, 0);
+    /* Set when the chunk holds places in the file's object table: CK2 saves
+     * a Collection of objects so, and every other state here without. */
+    size_t file = reserve(c);
     fixed(c, 0);
     size_t children = reserve(c);
     fixed(c, 0);
     size_t start = c->pos;
     unsigned tag = integer(c, "type");
     fixed(c, 0);
+    size_t listed = 0;
     nmf_buffer_t positions = {0};
     if (cls == 14 && tag == 14) {
         uint32_t at = 2;
@@ -1067,12 +1071,13 @@ static void embedded(codec *c, const char *key)
         }
         leave(c);
     } else if (cls == 80 && tag == 80)
-        refs(c, "objects", 0);
+        listed = refs(c, "objects", 0);
     else if (cls || (tag != 0x12248766 && tag != 0x12248767))
         bad(c, "unknown parameter state");
     if (positions.failed)
         bad(c, "allocation");
     patch(c, length, (uint32_t)(c->pos - start));
+    patch(c, file, listed != 0);
     patch(c, children, (uint32_t)(positions.size / 4));
     EACH(i, positions.size / 4) fixed(c, ((uint32_t *)positions.data)[i]);
     free(positions.data);

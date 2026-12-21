@@ -121,6 +121,33 @@ size_t nmf_storage_size(const nmf_structure_t *s)
             n += s->roles[i].byte_count;
     return n;
 }
+/* A Collection's objects, each one the document saves under the numbers
+ * the role keeps (not `consumed`): `host_value` becomes the chunk libnmo
+ * makes of their IDs, the one the parameter holds once given them. */
+nmo_status_t nmf_storage_object_list(nmo_arena_t *arena, const nmo_object_repository_t *repo,
+                                     uint32_t consumed, nmf_role_t *v, nmf_report_t *r)
+{
+    size_t n = v->byte_count / 4;
+    nmo_object_id_t *ids = malloc((n ? n : 1) * sizeof(*ids));
+    if (!ids)
+        return NMO_ERR_NOMEM;
+    for (size_t k = 0; k < n; k++) {
+        uint32_t id;
+        memcpy(&id, v->bytes + k * 4, 4);
+        nmo_object_t *target = nmo_object_repository_find_by_file_id(repo, id);
+        if (!target || (consumed && target->file_id == consumed)) {
+            free(ids);
+            return fail(r, "objects() names an object the document does not save");
+        }
+        ids[k] = target->id;
+    }
+    nmo_parameter_state_t made = {0};
+    nmo_status_t rc = nmo_parameter_set_object_array(&made, arena, ids, n);
+    free(ids);
+    if (rc == NMO_OK)
+        v->host_value = made.subchunk;
+    return rc;
+}
 /* A sub-chunk literal in the form a parameter keeps it, with no
  * references; its bytes become that form's, and `host_value` the chunk the
  * parameter holds once given them. A `file` literal is file-encoded; any
@@ -166,6 +193,10 @@ nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t co
         nmf_role_t *v = &s->roles[i];
         if (!v->present || !v->extended)
             continue;
+        if (v->object_list) {
+            NMO_RETURN_IF_ERROR(nmf_storage_object_list(arena, repo, consumed, v, r));
+            continue;
+        }
         size_t before = v->byte_count;
         if (v->copy_file_id) {
             nmo_object_t *source = nmo_object_repository_find_by_file_id(repo, v->copy_file_id);

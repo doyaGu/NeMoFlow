@@ -4,6 +4,7 @@
 #include "objects.h"
 #include "../language/readable.h"
 #include "../language/literal.h"
+#include "../language/selector.h"
 #include "../language/setting_slots.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
@@ -2920,7 +2921,11 @@ static bool flat_record(nmf_buffer_t *out, const val *v, nmf_text_t key, size_t 
 {
     bool record = is(v, RECORD);
     if (!record && !is(v, ARRAY)) {
-        if (is(v, UNSIGNED) && nmf_text_is(key, "flags") && v->as.unsigned_integer <= UINT32_MAX)
+        /* An object of the document, which a script names as it is named
+         * there. */
+        if (is(v, REF) && !v->port)
+            nmf_append(out, v->as.text.data, v->as.text.size);
+        else if (is(v, UNSIGNED) && nmf_text_is(key, "flags") && v->as.unsigned_integer <= UINT32_MAX)
             nmf_printf(out, "0x%08X", (unsigned)v->as.unsigned_integer);
         else
             nmf_ast_write_expr(out, &(nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .as.value = (val *)v});
@@ -5345,9 +5350,23 @@ static val *state_record(nmf_arena_t *a, const state_kind *k, const val *written
     put(state, "type", tag);
     for (size_t i = 0; i < written->as.record.count; i++) {
         const char *key = field_key(a, written->as.record.fields[i].key);
+        const val *value = written->as.record.fields[i].value;
         if (!key)
             return NULL;
-        put(state, key, written->as.record.fields[i].value);
+        /* The objects a Collection holds, named as the document names them. */
+        if (k->cls == 80 && !strcmp(key, "objects") && length(value)) {
+            val *refs = make(a, NMF_VALUE_ARRAY, length(value));
+            for (size_t j = 0; refs && j < length(value); j++) {
+                const val *item = at(value, j);
+                push(refs, is(item, TYPE) && !item->as.type.qualifier.text.size
+                               ? ref(a, item->as.type.name.text)
+                               : (val *)item);
+            }
+            if (!refs || refs->as.array.count != length(value))
+                return NULL;
+            value = refs;
+        }
+        put(state, key, value);
     }
     return state;
 }
@@ -7191,6 +7210,43 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
         const char *why = NULL;
         if (!state)
             return false;
+        /* The objects a Collection holds, by the numbers the document saves
+         * them under: objects([N, ...]). */
+        const val *held = kind->cls == 80 ? get(e->as.value, "objects") : NULL;
+        if (length(held)) {
+            val *ids = make(l->arena, NMF_VALUE_ARRAY, length(held));
+            for (size_t k = 0; ids && k < length(held); k++) {
+                /* An object the document declares, by its name there, or
+                 * object(file_id: N). */
+                const val *item = at(held, k), *id = NULL;
+                uint32_t saved = is(item, EXPRESSION) ? nmf_selector_stored_id(nmf_selector_argument(
+                                                            item->as.expression, "object"))
+                                                      : 0;
+                if (is(item, TYPE) && !item->as.type.qualifier.text.size)
+                    id = get(source_fields(l, ref(l->arena, item->as.type.name.text)), "id");
+                if (is(id, UNSIGNED) && id->as.unsigned_integer && id->as.unsigned_integer < UINT32_MAX)
+                    saved = (uint32_t)id->as.unsigned_integer;
+                if (!saved)
+                    return reject(l, e->span, "a Collection holds objects the document saves, each "
+                                              "by its name in the document or object(file_id: N)");
+                push(ids, number(l->arena, saved));
+            }
+            nmf_ast_expr_t *list = ids ? nmf_arena_alloc(l->arena, sizeof(*list)) : NULL;
+            nmf_ast_expr_t *call = list ? nmf_arena_alloc(l->arena, sizeof(*call)) : NULL;
+            nmf_ast_argument_t *args = call ? nmf_arena_alloc(l->arena, sizeof(*args)) : NULL;
+            nmf_ast_postfix_t *post = args ? nmf_arena_alloc(l->arena, sizeof(*post)) : NULL;
+            if (!post || ids->as.array.count != length(held))
+                return false;
+            *list = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = e->span, .as.value = ids};
+            *args = (nmf_ast_argument_t){.value = list};
+            *post = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {args, 1}};
+            *call = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .span = e->span};
+            call->as.path.name = (nmf_ast_name_t){.text = {"objects", 7}, .span = e->span};
+            call->as.path.postfix = post;
+            call->as.path.count = 1;
+            x->as.port.value = call;
+            continue;
+        }
         if (!nmf_indexed_state_chunk(state, &chunk, &why)) {
             free(chunk.data);
             return reject(l, e->span, why);

@@ -7,6 +7,8 @@
 #include "type/nmo_type_query.h"
 #include "type/nmo_type_system.h"
 #include "object/builtin/nmo_behavior_schemas.h"
+#include "object/builtin/nmo_parameter_schemas.h"
+#include "type/nmo_object_guids.h"
 #include "object/nmo_class_ids.h"
 #include "format/nmo_chunk_api.h"
 #include "format/nmo_id_remap.h"
@@ -258,6 +260,49 @@ uint32_t nmf_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id)
     (void)nmo_object_repository_get_unresolved_ref_raw(repo, id, &raw);
     return raw;
 }
+/* A Collection read from a file keeps the chunk CK2 saves, whose sequence
+ * holds the places of its objects in the file's object table and records
+ * none of its own; `out` becomes the chunk libnmo makes of the same objects
+ * for a new parameter. The objects of a loaded document are in its file's
+ * order. */
+static nmo_status_t runtime_collection(const nmo_object_repository_t *repo, const nmo_chunk_t *saved,
+                                       nmo_arena_t *arena, nmo_chunk_t **out)
+{
+    *out = NULL;
+    nmo_chunk_t *c = nmo_chunk_clone(saved, arena);
+    if (!c)
+        return NMO_ERR_NOMEM;
+    nmo_status_t status = nmo_chunk_start_read(c);
+    if (status == NMO_OK)
+        status = nmo_chunk_seek_identifier(c, CK_PARAM_OBJARRAY_ID);
+    uint32_t count = 0;
+    if (status == NMO_OK)
+        status = nmo_chunk_read_dword(c, &count);
+    size_t objects = nmo_object_repository_get_count(repo);
+    nmo_object_id_t *ids =
+        status == NMO_OK ? nmo_arena_alloc(arena, (count ? count : 1) * sizeof(*ids),
+                                           _Alignof(nmo_object_id_t))
+                         : NULL;
+    if (status == NMO_OK && !ids)
+        status = NMO_ERR_NOMEM;
+    for (uint32_t i = 0; status == NMO_OK && i < count; i++) {
+        uint32_t place = 0;
+        status = nmo_chunk_read_dword(c, &place);
+        nmo_object_t *item = status == NMO_OK && place < objects
+                                 ? nmo_object_repository_get_by_index(repo, place)
+                                 : NULL;
+        if (status == NMO_OK && place != UINT32_MAX && !item)
+            status = NMO_ERR_NOT_SUPPORTED;
+        if (status == NMO_OK)
+            ids[i] = item ? item->id : NMO_OBJECT_ID_NONE;
+    }
+    nmo_parameter_state_t made = {0};
+    if (status == NMO_OK)
+        status = nmo_parameter_set_object_array(&made, arena, ids, count);
+    if (status == NMO_OK)
+        *out = made.subchunk;
+    return status;
+}
 nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_arena_t *arena,
                               const nmo_id_remap_t *remap, nmo_chunk_t **out)
 {
@@ -301,7 +346,24 @@ nmo_status_t nmf_state_chunk(nmo_document_t *document, nmo_object_t *o, nmo_aren
     nmo_serialize_context_t ser =
         nmo_serialize_context_create(arena, (void *)repo, NMO_SERIALIZE_FLAG_FILE_MODE, 0);
     ser.type_registry = types;
+    /* A loaded Collection is compared as a new one of the same objects: its
+     * chunk stands in for the saved one while the state is written. */
+    nmo_parameter_state_t *p = nmo_parameter_get_mutable_state(o);
+    nmo_chunk_t *saved = p && p->mode == CKPARAM_MODE_SUBCHUNK && p->subchunk &&
+                                 nmo_guid_equals(p->type_guid, CKPGUID_OBJECTARRAY) &&
+                                 (p->subchunk->chunk_options & NMO_CHUNK_OPTION_FILE)
+                             ? p->subchunk
+                             : NULL;
+    if (saved) {
+        status = runtime_collection(repo, saved, arena, &p->subchunk);
+        if (status != NMO_OK) {
+            p->subchunk = saved;
+            return status;
+        }
+    }
     status = type->vtable->serialize(o->state, c, type, &ser);
+    if (saved)
+        p->subchunk = saved;
     if (status == NMO_OK)
         nmo_chunk_close(c);
     return status;

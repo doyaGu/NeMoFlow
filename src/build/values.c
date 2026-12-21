@@ -123,6 +123,33 @@ static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf
     return NMF_OK;
 }
 
+/* The objects a Collection holds, by the numbers the document saves them
+ * under: objects([N, ...]). The host keeps them as the list CK2 saves. */
+static nmf_status_t object_list(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
+{
+    static const nmf_guid_t collection = {0x71df7142u, 0xc437133au};
+    const nmf_ast_value_t *list = value && value->kind == NMF_EXPR_VALUE ? value->as.value : NULL;
+    if (!nmf_guid_equal(v->type, collection))
+        return STORAGE("objects() requires a Collection parameter type");
+    if (!list || list->kind != NMF_VALUE_ARRAY || !list->as.array.count)
+        return STORAGE("objects() takes a list of one or more saved object numbers");
+    size_t n = list->as.array.count;
+    if (!(v->bytes = malloc(n * 4)))
+        return NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < n; i++) {
+        const nmf_ast_value_t *x = list->as.array.items[i];
+        if (!x || x->kind != NMF_VALUE_UNSIGNED || !x->as.unsigned_integer ||
+            x->as.unsigned_integer >= UINT32_MAX)
+            return STORAGE("objects() takes saved object numbers between 1 and 4294967294");
+        uint32_t id = (uint32_t)x->as.unsigned_integer;
+        memcpy(v->bytes + i * 4, &id, 4);
+    }
+    v->byte_count = n * 4;
+    v->extended = v->object_list = true;
+    v->storage_mode = NMF_STORAGE_SUBCHUNK;
+    return NMF_OK;
+}
+
 /* Values that are not plain bytes of their type: constructors, entries of a
  * manager's table and types whose values have a length of their own. */
 static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_ast_expr_t *value,
@@ -140,7 +167,8 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     if (call && (nmf_original_components(v->type) || (t->flags & NMF_TYPE_STRUCT)) &&
         !eq(call, "saved_value") &&
         !eq(call, "object") && !eq(call, "subchunk") && !eq(call, "message") &&
-        !eq(call, "attribute") && !eq(call, "key") && !eq(call, "dependencies"))
+        !eq(call, "attribute") && !eq(call, "key") && !eq(call, "dependencies") &&
+        !eq(call, "objects"))
         call = NULL;
     if (call && args) {
         if (args->count != 1)
@@ -175,6 +203,8 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
         }
         if (eq(call, "dependencies"))
             return dependencies(v, arg, d);
+        if (eq(call, "objects"))
+            return object_list(v, arg, d);
         if (eq(call, "message") || eq(call, "attribute")) {
             if (!(eq(call, "message") ? message : attribute))
                 return STORAGE("manager constructor does not match the parameter type");
@@ -380,6 +410,7 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     v->byte_count = 0;
     v->object_value = false;
     v->members = false;
+    v->object_list = false;
     bool handled = false;
     nmf_status_t status = stored(&t, v, value, def, &handled, d);
     if (status != NMF_OK || handled)

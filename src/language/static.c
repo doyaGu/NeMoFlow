@@ -515,7 +515,7 @@ static bool constructor(nmf_text_t name)
 {
     return nmf_text_is(name, "object") || nmf_text_is(name, "saved_value") || nmf_text_is(name, "subchunk") ||
            nmf_text_is(name, "message") || nmf_text_is(name, "attribute") || nmf_text_is(name, "key") ||
-           nmf_text_is(name, "dependencies");
+           nmf_text_is(name, "dependencies") || nmf_text_is(name, "objects");
 }
 
 /* A constructor of stored data, an object name, or str(). */
@@ -546,7 +546,11 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
     /* A literal file ID can exceed the range of a static int. */
     bool literal_id = by_id && argument->kind == NMF_EXPR_VALUE &&
                       argument->as.value->kind == NMF_VALUE_UNSIGNED;
-    const nmf_ast_expr_t *x = literal_id ? argument : nmf_static_eval(c, scope, argument, depth + 1);
+    /* objects() keeps its list of saved object numbers as written. */
+    bool listed = nmf_text_is(name.text, "objects") && argument->kind == NMF_EXPR_VALUE &&
+                  argument->as.value->kind == NMF_VALUE_ARRAY;
+    const nmf_ast_expr_t *x =
+        literal_id || listed ? argument : nmf_static_eval(c, scope, argument, depth + 1);
     if (!x)
         return NULL;
     nmf_ast_argument_t resolved = {.key = args.items[0].key, .value = (nmf_ast_expr_t *)x};

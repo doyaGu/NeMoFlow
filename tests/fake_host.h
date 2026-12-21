@@ -587,7 +587,7 @@ static int fake_parameter(void *user, nmf_object_t owner, nmf_parameter_kind_t k
 static void fake_value(fake_host_t *host, const nmf_store_t *value)
 {
     static const char *const forms[] = {"bytes", "sized",   "text",    "chunk", "object",
-                                        "copy",  "manager", "members", "type"};
+                                        "copy",  "manager", "members", "type",  "objects"};
     nmf_printf(&host->log, "%s", forms[value->form]);
     switch (value->form) {
     case NMF_STORE_OBJECT:
@@ -600,6 +600,10 @@ static void fake_value(fake_host_t *host, const nmf_store_t *value)
         break;
     case NMF_STORE_TYPE:
         nmf_printf(&host->log, " %08x-%08x", value->type.d1, value->type.d2);
+        break;
+    case NMF_STORE_OBJECTS:
+        for (size_t i = 0; i < value->object_count; i++)
+            nmf_printf(&host->log, " #%llu", (unsigned long long)value->objects[i]);
         break;
     case NMF_STORE_MEMBERS:
         nmf_printf(&host->log, " {");

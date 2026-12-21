@@ -14,8 +14,11 @@
  * `members`. */
 static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects,
                           const nmf_role_t *v, const nmf_store_member_t *members,
-                          size_t member_count)
+                          size_t member_count, const nmf_object_t *held)
 {
+    if (v->object_list)
+        return (nmf_store_t){
+            .form = NMF_STORE_OBJECTS, .objects = held, .object_count = v->byte_count / 4};
     if (v->members)
         return (nmf_store_t){
             .form = NMF_STORE_MEMBERS, .members = members, .member_count = member_count};
@@ -75,7 +78,7 @@ static int operation(nmf_structure_t *s, const nmf_builder_t *b, nmf_role_t *v,
 
 static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t *objects,
                 nmf_role_t *v, nmf_object_t parent, const nmf_store_member_t *members,
-                size_t member_count)
+                size_t member_count, const nmf_object_t *held)
 {
     if (v->owned)
         return 0; /* Its owner made it. */
@@ -101,7 +104,7 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
         int status = b->parameter(b->user, parent, v->self_ref ? NMF_PARAMETER_THIS : parameters[v->kind],
                                   v->type, v->name, &v->id);
         if (!status && valued(v)) {
-            nmf_store_t value = stored(s, objects, v, members, member_count);
+            nmf_store_t value = stored(s, objects, v, members, member_count, held);
             status = b->store(b->user, v->id, &value);
         }
         return status;
@@ -246,8 +249,23 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
             if (result != NMF_OK)
                 break;
         }
-        out->host_status = made(s, b, objects, v, parent, members, member_count);
+        /* The objects a Collection holds, by the numbers they are saved under. */
+        nmf_object_t *held = NULL;
+        if (v->object_list && v->byte_count) {
+            if (!(held = calloc(v->byte_count / 4, sizeof(*held)))) {
+                free(members);
+                result = NMF_OUT_OF_MEMORY;
+                break;
+            }
+            for (size_t i = 0; i < v->byte_count / 4; i++) {
+                uint32_t id;
+                memcpy(&id, v->bytes + i * 4, 4);
+                held[i] = objects && objects->saved ? objects->saved(objects->user, id) : 0;
+            }
+        }
+        out->host_status = made(s, b, objects, v, parent, members, member_count, held);
         free(members);
+        free(held);
         /* A graph made inside this one takes its class now. */
         nmf_saved_state_t state;
         if (!out->host_status && v->kind == NMF_ROLE_GRAPH && nmf_role_saved_state(v, &state))

@@ -43,7 +43,8 @@ typedef enum nmf_store_form {
     NMF_STORE_COPY,    /* `object`: a parameter whose value is copied */
     NMF_STORE_MANAGER, /* `manager` and `index`: an entry of a manager's table */
     NMF_STORE_MEMBERS, /* `members`: a structure's value, a parameter for each member */
-    NMF_STORE_TYPE     /* `type`: a parameter type, which the original saves by its guid */
+    NMF_STORE_TYPE,    /* `type`: a parameter type, which the original saves by its guid */
+    NMF_STORE_OBJECTS  /* `objects` and `object_count`: the objects a Collection holds */
 } nmf_store_form_t;
 
 typedef struct nmf_store_member nmf_store_member_t;
@@ -58,6 +59,8 @@ typedef struct nmf_store {
     const nmf_store_member_t *members;
     size_t member_count;
     nmf_guid_t type;
+    const nmf_object_t *objects; /* Zero for an object the document does not have. */
+    size_t object_count;
 } nmf_store_t;
 
 /* A member of a structure, in the order of its type's members: the member's

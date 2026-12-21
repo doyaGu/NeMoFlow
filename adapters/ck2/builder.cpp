@@ -310,6 +310,28 @@ int store_parameter(CKContext &ctx, CKParameter *param, const nmf_store_t &value
             return CKERR_INVALIDPARAMETERTYPE;
         return param->SetValue(&type_id, sizeof(type_id));
     }
+    case NMF_STORE_OBJECTS: {
+        /* A Collection's value is its XObjectArray (CKCollectionCreator). */
+        if (param->GetGUID() != CKPGUID_OBJECTARRAY)
+            return CKERR_INVALIDPARAMETERTYPE;
+        auto *held = static_cast<XObjectArray **>(param->GetWriteDataPtr());
+        if (!held || !*held || (value.object_count > 0 && !value.objects))
+            return CKERR_INVALIDPARAMETER;
+        std::vector<CK_ID> ids;
+        ids.reserve(value.object_count);
+        for (size_t i = 0; i < value.object_count; ++i) {
+            if (value.objects[i] == 0 || value.objects[i] > UINT32_MAX)
+                return CKERR_INVALIDOBJECT;
+            CKObject *obj = ctx.GetObject(static_cast<CK_ID>(value.objects[i]));
+            if (!obj)
+                return CKERR_INVALIDOBJECT;
+            ids.push_back(obj->GetID());
+        }
+        (*held)->Clear();
+        for (CK_ID id : ids)
+            (*held)->PushBack(id);
+        return CK_OK;
+    }
     case NMF_STORE_MEMBERS: {
         const CKParameterTypeDesc *desc = param->GetParameterType();
         if (!desc || !(desc->dwFlags & CKPARAMETERTYPE_STRUCT))

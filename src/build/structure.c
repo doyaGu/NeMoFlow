@@ -305,6 +305,7 @@ nmf_status_t nmf_structure_role(nmf_structure_t *s, const char *key, nmf_role_ki
     v->script = NULL;
     v->extended = false;
     v->members = false;
+    v->object_list = false;
     v->storage_mode = 0;
     v->reference_file_id = v->copy_file_id = v->manager_index = 0;
     v->manager_guid = (nmf_guid_t){0, 0};

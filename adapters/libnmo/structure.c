@@ -1240,7 +1240,10 @@ nmo_status_t nmf_structure_create_script(nmo_script_edit_tx_t *tx, const nmf_ast
     /* A sub-chunk value takes the form its parameter keeps. */
     for (size_t i = 0; made_status == NMF_OK && i < s->count; i++) {
         nmf_role_t *v = &s->roles[i];
-        if (v->present && v->extended && v->storage_mode == CKPARAM_MODE_SUBCHUNK && !v->copy_file_id)
+        if (v->present && v->object_list)
+            NMO_RETURN_IF_ERROR(nmf_storage_object_list(bound->value_arena, repo, 0, v, r));
+        else if (v->present && v->extended && v->storage_mode == CKPARAM_MODE_SUBCHUNK &&
+                 !v->copy_file_id)
             NMO_RETURN_IF_ERROR(nmf_storage_subchunk(bound->value_arena, v, false, r));
     }
     if (made_status == NMF_OK)

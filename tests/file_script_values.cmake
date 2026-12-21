@@ -35,6 +35,7 @@ script S on host {
         };
         local collection: Collection;
         local loaded: Collection = {objects: []};
+        local held: Collection = {objects: [host]};
         local odd: bool = bytes"02000000";
         local curve: "2D Curve" = {
             keys: [
@@ -99,7 +100,7 @@ run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nmo")
 run_cli(0 "" decompile --objects --lift "${stem}.nmo" -o "${stem}.lift.nmf")
 file(READ "${stem}.lift.nmf" lifted)
 # A structure, a dependency choice, a dependency record, a curve, an empty
-# collection, a bool
+# collection and one holding an object of the document, a bool
 # saved as another word and a node's setting read back as written, and the graph inside reads the outputs of the nodes around it.
 foreach(fragment IN ITEMS
         "local floor: Floor = Floor(1, true, 2, false, true);"
@@ -112,7 +113,8 @@ foreach(fragment IN ITEMS
         "local odd: bool = bytes\"02000000\";"
         "point: [1, 1]"
         "pin \"Progression Curve\": \"2D Curve\" = curve;"
-        "local loaded: Collection = {objects: []};")
+        "local loaded: Collection = {objects: []};"
+        "local held: Collection = {objects: [host]};")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -135,5 +137,11 @@ endfunction()
 refused(unrelated "pout Element: CKBeObject as element;" "pout Element: int as element;"
         "override type differs from slot 'Element'")
 refused(missing "= each.Element;" "= make.Missing;" "names no slot of that graph or node")
+# A Collection holds objects the document saves, by name or by the number
+# it saves one under.
+refused(stranger "{objects: [host]}" "{objects: [nobody]}"
+        "a Collection holds objects the document saves")
+refused(unsaved "{objects: [host]}" "{objects: [object(file_id: 9)]}"
+        "objects\\(\\) names an object the document does not save")
 # An attribute goes by its type's index in the document, which must declare it.
 refused(undeclared "attribute(\"Floor\")" "attribute(\"Wall\")" "declares no attribute type 'Wall'")
