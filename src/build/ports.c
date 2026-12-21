@@ -216,6 +216,8 @@ static nmf_status_t default_value(ports_t *body, const nmf_catalog_t *catalog,
         } else if (nmf_guid_equal(v.type, NMF_GUID_STRING)) {
             value = literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
                                                     .as.text = label(body, (char *)v.bytes).text});
+        } else if (v.object_value && q->as.port.unfed) {
+            value = NULL;
         } else {
             value = v.object_value ? literal(body, (nmf_ast_value_t){.kind = NMF_VALUE_NONE})
                     : v.members    ? structure(body, catalog, &v, type)

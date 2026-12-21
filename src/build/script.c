@@ -224,8 +224,20 @@ nmf_status_t nmf_structure_seed_messages(nmf_structure_t *s, const nmf_builder_t
 {
     for (size_t i = 0; i < s->count; ++i) {
         nmf_role_t *role = &s->roles[i];
-        if (!role->present || role->kind != NMF_ROLE_LOCAL || !role->symbol ||
-            !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
+        /* A Local, a native node's setting or an output may hold one. */
+        bool held = role->kind == NMF_ROLE_LOCAL || role->kind == NMF_ROLE_SETTING ||
+                    role->kind == NMF_ROLE_POUT;
+        if (role->present && held && role->symbol && nmf_guid_equal(role->type, NMF_GUID_ATTRIBUTE)) {
+            /* An attribute goes by the index of its type in the document. */
+            if (!b->attribute || b->attribute(b->user, role->symbol, &role->manager_index)) {
+                nmf_core_error(d, NMF_UNSUPPORTED,
+                               "E_FLOW_NATIVE: the document declares no attribute type '%s'", role->symbol);
+                nmf_structure_locate(s, d, role->site);
+                return NMF_UNSUPPORTED;
+            }
+            continue;
+        }
+        if (!role->present || !held || !role->symbol || !nmf_guid_equal(role->type, NMF_GUID_MESSAGE))
             continue;
         if (!b->message) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot add message types");

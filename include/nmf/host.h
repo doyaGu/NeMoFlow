@@ -269,6 +269,9 @@ typedef struct nmf_builder {
     /* Optional. Give an object the state its source says it was saved
      * with, once everything of it is made. */
     int (*saved)(void *user, nmf_object_t object, const nmf_saved_state_t *state);
+    /* Optional. The index of an attribute type the document declares;
+     * nonzero when it declares none of that name. */
+    int (*attribute)(void *user, const char *name, uint32_t *index);
 } nmf_builder_t;
 
 /* ---- A host as a whole --------------------------------------------------- */

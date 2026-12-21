@@ -449,6 +449,9 @@ struct nmf_ast_item {
              * replaces a default but not a value written for it. */
             bool given;
             bool overridden; /* A with value excludes an explicit incoming data link. */
+            /* A node's pin written with only its type: an object pin keeps
+             * no default of none, so nothing feeds it unless linked. */
+            bool unfed;
             nmf_ast_name_t role;   /* Synthesized graphs only; see CLOCK_WAVE. */
             /* Elaborated trees: the declared type `type` names; NULL for a
              * pulse, or when it names the host's. */

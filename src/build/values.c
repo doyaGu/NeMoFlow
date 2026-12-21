@@ -411,8 +411,8 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         return NATIVE("a value larger than 4 KiB is outside the structural value profile");
     const char *text = nmf_literal_text(value, NMF_VALUE_STRING);
     if (nmf_guid_equal(v->type, NMF_GUID_STRING)) {
-        /* A string saved in another encoding, or in a longer buffer: its
-         * bytes, ending at a zero byte. */
+        /* A string saved in another encoding, or in a longer buffer, or a
+         * buffer a block keeps other bytes in: its bytes as saved. */
         const char *saved = nmf_literal_text(value, NMF_VALUE_BYTES);
         if (saved) {
             const size_t digits = strlen(saved);
@@ -422,8 +422,8 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             v->bytes = malloc(v->byte_count);
             if (!v->bytes)
                 return NMF_OUT_OF_MEMORY;
-            if (!decode(saved, v->bytes, v->byte_count) || v->bytes[v->byte_count - 1])
-                return NATIVE("string bytes must end at a zero byte");
+            if (!decode(saved, v->bytes, v->byte_count))
+                return NATIVE("string bytes must be hexadecimal digits");
             return NMF_OK;
         }
         if (value && !text)

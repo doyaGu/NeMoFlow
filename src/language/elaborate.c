@@ -1762,6 +1762,61 @@ static void setting_slots(elaboration_t *e, nmf_static_scope_t *env, const nmf_a
     }
 }
 
+/* Create String keeps a format for each pin after its Delimiter: its
+ * callback makes a string setting named after the pin, "%d" for an int
+ * pin, "%g" for a float and "%s" for any other (CKM_BEHAVIOREDITED in the
+ * block's CreateString.cpp). Each pin a with adds gets one here, before
+ * the with's own lines, which may give it another value by its name. */
+static void format_settings(elaboration_t *e, const void *native, nmf_ast_items_t overrides,
+                            nmf_ast_items_t *slots)
+{
+    if (!native || !e->catalog || !e->catalog->prototype_has_guid ||
+        !e->catalog->prototype_has_guid(e->catalog->user, native, NMF_GUID_C(0x4bcd2f9d, 0x382652e2)))
+        return;
+    for (size_t i = 0; i < overrides.count && !e->st.failed; i++) {
+        const nmf_ast_item_t *pin = overrides.data[i];
+        if (pin->kind != NMF_ITEM_PORT || pin->as.port.lane != NMF_PORT_IN || pin->as.port.pulse ||
+            pin->as.port.absent || pin->as.port.override_index || !pin->as.port.type.name.text.data)
+            continue;
+        bool known = false;
+        for (size_t j = 0; j < slots->count && !known; j++) {
+            const nmf_ast_item_t *have = slots->data[j];
+            known = have->kind == NMF_ITEM_PORT && !have->as.port.pulse &&
+                    (have->as.port.lane == NMF_PORT_IN || have->as.port.lane == NMF_PORT_SETTING) &&
+                    nmf_text_equal(have->as.port.name.text, pin->as.port.name.text);
+        }
+        if (known)
+            continue; /* The block's own pin, or one that already has its format. */
+        const nmf_extern_type_t *written = named_type(e, pin);
+        nmf_guid_t type = written ? written->guid : (nmf_guid_t){0};
+        if (e->st.failed)
+            return;
+        if (!written && !e->catalog->type_guid(e->catalog->user, pin->as.port.type.name.text.data, &type))
+            continue; /* Adding the pin reports it. */
+        nmf_ast_item_t format = *pin;
+        format.as.port.lane = NMF_PORT_SETTING;
+        format.as.port.type = (nmf_ast_type_ref_t){.name = {.text = literal("string"), .span = pin->span}};
+        format.as.port.label = (nmf_ast_name_t){0};
+        format.as.port.disabled = false;
+        format.as.port.unfed = false;
+        size_t at = placed_slot(e, slots, &format, e->active->scope);
+        if (at == slots->count)
+            return;
+        nmf_ast_value_t *text = nmf_static_alloc(&e->st, sizeof(*text));
+        nmf_ast_expr_t *value = nmf_static_alloc(&e->st, sizeof(*value));
+        if (!text || !value)
+            return;
+        *text = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .span = pin->span,
+                                  .as.text = literal(nmf_guid_equal(type, NMF_GUID_INT)     ? "%d"
+                                                     : nmf_guid_equal(type, NMF_GUID_FLOAT) ? "%g"
+                                                                                            : "%s")};
+        *value = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = pin->span, .as.value = text};
+        slots->data[at]->as.port.value = value;
+        slots->data[at]->as.port.retypable = false;
+        slots->data[at]->as.port.conditional = true; /* The block makes it, as for a setting. */
+    }
+}
+
 /* `without pin NAME;`: the node does not have that slot of its block; the
  * slots after it take its place. `without target;` leaves out its target. */
 static void without_slots(elaboration_t *e, nmf_ast_items_t overrides, nmf_ast_items_t *slots,
@@ -1931,6 +1986,12 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             copy->as.port.declared = type;
         }
         if (!want->as.port.value) { /* Only its type, for a linked slot. */
+            /* A pin whose block gives none says nothing feeds it. */
+            const nmf_ast_expr_t *was = copy->as.port.value;
+            if (copy->as.port.lane == NMF_PORT_IN && was && was->kind == NMF_EXPR_VALUE &&
+                was->as.value->kind == NMF_VALUE_NONE)
+                copy->as.port.value = NULL;
+            copy->as.port.unfed = copy->as.port.lane == NMF_PORT_IN;
             items.data[at] = copy;
             *slots = items;
             continue;
@@ -2231,6 +2292,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
                              ? e->catalog->prototype_flags(e->catalog->user, native) : 0;
         if (block)
             setting_slots(e, env, v, block, &node->as.node.body);
+        if (!e->st.failed)
+            format_settings(e, native, v->as.node.body, &node->as.node.body);
         if (!e->st.failed)
             without_slots(e, v->as.node.body, &node->as.node.body, &node->as.node.without);
         if (e->st.failed)
@@ -2610,6 +2673,9 @@ static nmf_ast_expr_t *slot_path(elaboration_t *e, nmf_ast_name_t owner, const n
                    : (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .span = port->span, .as.text = name};
     *index = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = port->span, .as.value = text};
     step->kind = NMF_POSTFIX_PORT;
+    /* One given by its place keeps it: `node.pin[N]`. */
+    if (!target && port->as.port.override_index)
+        index = port->as.port.override_index;
     step->as.port.lane = (nmf_ast_name_t){.text = literal(target                              ? "target"
                                                           : port->as.port.lane == NMF_PORT_IN ? "pin"
                                                                                               : "pout"),
@@ -2697,11 +2763,13 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
             return true;
     return false;
 }
+/* A pin, output or target a line can link; one given by its place, `pin[N]`,
+ * links as `node.pin[N]`. */
 static bool connectable(const nmf_ast_item_t *port)
 {
-    return port->kind == NMF_ITEM_PORT && !port->as.port.pulse && !port->as.port.override_index &&
+    return port->kind == NMF_ITEM_PORT && !port->as.port.pulse &&
            (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT ||
-            port->as.port.lane == NMF_PORT_TARGET);
+            (port->as.port.lane == NMF_PORT_TARGET && !port->as.port.override_index));
 }
 /* `pin x: T = e` says where x's value comes from, everywhere: a constant
  * is its value, the name of a parameter is its source. `pout x: T -> p`
@@ -3599,14 +3667,21 @@ static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
         nmf_ast_type_ref_t type = via_type(v, value);
         if (!via_entry(v, at, NMF_PORT_IN, false, "Test", type, value, NULL, s->span))
             return NULL;
+        /* Arm k takes the node's pin and output at place k, whatever names
+         * they were saved under; past its own, new ones "Pin k" and "Out k". */
+        slots_t pins = node_slots(e, v->items[at], NMF_PORT_IN, false);
+        slots_t outs = node_slots(e, v->items[at], NMF_PORT_OUT, true);
         for (size_t i = 0; i < s->as.select.arm_count; i++) {
             const nmf_ast_case_arm_t *arm = s->as.select.arms + i;
             if (arm->label_count != 1) {
                 fail(e, s->span, "A case with via has one label in each arm");
                 return NULL;
             }
-            const char *pin = via_text(e, "Pin %lld", (int64_t)i + 1);
-            const char *out = i ? via_text(e, "Out %lld", (int64_t)i + 1) : NULL;
+            const char *pin =
+                i + 1 < pins.count ? pins.names[i + 1].data : via_text(e, "Pin %lld", (int64_t)i + 1);
+            const char *out = !i                  ? NULL
+                              : i + 1 < outs.count ? outs.names[i + 1].data
+                                                   : via_text(e, "Out %lld", (int64_t)i + 1);
             if (!pin || !via_entry(v, at, NMF_PORT_IN, false, pin, type, arm->labels[0], NULL, s->span) ||
                 (out && !via_entry(v, at, NMF_PORT_OUT, true, out, (nmf_ast_type_ref_t){0}, NULL, NULL,
                                    s->span)))
@@ -3781,7 +3856,8 @@ static bool via_uses(nmf_ast_block_t b)
     return false;
 }
 /* A Parameter Selector gets a pin for every input up to the last a via
- * statement names, in order, and the inputs after its block's own. */
+ * statement names, in order, and the inputs after its block's own and
+ * those its with adds. */
 static bool via_selector_slots(vias_t *v, int at)
 {
     elaboration_t *e = v->e;
@@ -3811,7 +3887,9 @@ static bool via_selector_slots(vias_t *v, int at)
         else if (!pin || !via_entry(v, at, NMF_PORT_IN, false, pin, type, NULL, NULL, v->items[at]->span))
             return false;
     }
-    for (int64_t k = 2; k <= last && !e->st.failed; k++) {
+    /* Pulses its with adds already stand for their pins. */
+    slots_t pulses = node_slots(e, v->items[at], NMF_PORT_IN, true);
+    for (int64_t k = pulses.count > 2 ? (int64_t)pulses.count : 2; k <= last && !e->st.failed; k++) {
         const char *in = via_text(e, "In %lld", k);
         if (!in || !via_entry(v, at, NMF_PORT_IN, true, in, (nmf_ast_type_ref_t){0}, NULL, NULL, v->items[at]->span))
             return false;

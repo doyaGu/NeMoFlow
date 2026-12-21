@@ -13,7 +13,12 @@ endfunction()
 
 set(source [=[
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
-           compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+           compression: [0,0,0,0];
+           managers: [{guid: guid"3d242466-00000000",
+                       categories: [{name: "Test", flags: 0}],
+                       attributes: [{name: "Floor", parameter_type: guid"7b447672-5798572a",
+                                     category: 0, compatible_class: 33, flags: 0x00000020}]}];
+           plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
 script S on host {
     in Start;
@@ -127,3 +132,5 @@ endfunction()
 refused(unrelated "pout Element: CKBeObject as element;" "pout Element: int as element;"
         "override type differs from slot 'Element'")
 refused(missing "= each.Element;" "= make.Missing;" "names no slot of that graph or node")
+# An attribute goes by its type's index in the document, which must declare it.
+refused(undeclared "attribute(\"Floor\")" "attribute(\"Wall\")" "declares no attribute type 'Wall'")

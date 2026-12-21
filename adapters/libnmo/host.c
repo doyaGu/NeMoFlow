@@ -129,12 +129,35 @@ static int slot(void *user, nmf_entry_t entry, nmf_slot_kind_t kind, size_t inde
         return NMO_ERR_INVALID_ARGUMENT;
     }
 }
+/* A type by its name, or one of several sharing a name by the name and its
+ * guid, "Set 5EA45694-71FA6627", as the libraries declare it. */
 static bool type(void *user, const char *name, nmf_guid_t *out)
 {
+    nmo_type_registry_t *types = nmo_context_get_type_registry(user);
     nmo_guid_t g;
-    if (nmo_type_registry_name_to_guid(nmo_context_get_type_registry(user), name, &g) != NMO_OK)
+    if (nmo_type_registry_name_to_guid(types, name, &g) == NMO_OK) {
+        *out = (nmf_guid_t){g.d1, g.d2};
+        return true;
+    }
+    size_t n = strlen(name);
+    if (n < 18 || name[n - 18] != ' ' || name[n - 9] != '-')
         return false;
-    *out = (nmf_guid_t){g.d1, g.d2};
+    uint32_t d[2] = {0, 0};
+    for (size_t i = n - 17, k = 0; i < n; i++) {
+        char c = name[i];
+        if (i == n - 9) {
+            k = 1;
+            continue;
+        }
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (v < 0)
+            return false;
+        d[k] = d[k] << 4 | (uint32_t)v;
+    }
+    const char *own = nmo_type_registry_guid_to_name(types, NMO_GUID(d[0], d[1]));
+    if (!own || strlen(own) != n - 18 || strncmp(own, name, n - 18))
+        return false;
+    *out = (nmf_guid_t){d[0], d[1]};
     return true;
 }
 static const char *type_name(void *user, nmf_guid_t t)
@@ -638,6 +661,14 @@ static int message(void *user, const char *name, uint32_t *index)
     return NMO_OK;
 }
 
+/* The index of an attribute type the document declares by that name. */
+static int attribute(void *user, const char *name, uint32_t *index)
+{
+    nmo_script_edit_tx_t *tx = user;
+    nmo_document_edit_t *edit = nmo_script_edit_document_edit(tx);
+    return nmo_object_edit_ensure_attribute_manager_entry(edit, name, NULL, index);
+}
+
 /* An operation the editor makes with its three parameters, of the types
  * given, as CKBehavior::CreateParameterOperation does. */
 static int make_operation(void *user, nmf_object_t graph, nmf_guid_t operation,
@@ -682,5 +713,6 @@ nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
                            .operation = make_operation,
                            .link_delayed = link_delayed,
                            .expose_parameter = expose_parameter,
-                           .saved = saved_state};
+                           .saved = saved_state,
+                           .attribute = attribute};
 }

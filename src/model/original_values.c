@@ -346,6 +346,11 @@ bool nmf_original_default_numbers(const nmf_catalog_t *c, nmf_guid_t type, const
     } else if (nmf_original_components(type)) {
         size_t count = nmf_original_components(type);
         float parts[16] = {0};
+        /* With no text it holds what the original starts it at: a box
+         * empty, a quaternion the identity; a part left unset, zero. */
+        const struct shape *shape = shape_of(type);
+        for (size_t i = 0; !given && i < count; i++)
+            parts[i] = isnan(shape->start[i]) ? 0.0f : shape->start[i];
         if (count * 4 != t->size)
             *why = "a value of several numbers has four bytes for each of them";
         else if (given && !nmf_original_read_components(type, text, parts))
