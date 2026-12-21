@@ -5,6 +5,7 @@
 #include "src/language/literal.h"
 #include "src/documents/objects.h"
 #include "document/nmo_document_load.h"
+#include "format/nmo_chunk.h"
 #include "format/nmo_header.h"
 #include <stdlib.h>
 #include <string.h>
@@ -363,7 +364,8 @@ static bool replace_section(nmf_arena_t *a, const value_t *old, value_t *updated
         return false;
     int64_t delta = (int64_t)(y.next - y.begin) - (int64_t)(x.next - x.begin);
     nmf_buffer_t b = {0};
-    for (size_t i = 0; i < x.size;) {
+    size_t i = 0;
+    for (; i < x.size;) {
         uint32_t value = x.words[i];
         if (i == 1)
             value = (uint32_t)(value + delta);
@@ -393,12 +395,50 @@ static bool replace_section(nmf_arena_t *a, const value_t *old, value_t *updated
             i = next;
             continue;
         }
-        /* The indexed object codec writes a single child or manager relocation
-         * per lane, preceded by its count (and an optional -1 marker). */
-        if (i >= x.end && value != UINT32_MAX && value >= x.next - 2)
-            value = (uint32_t)(value + delta);
+        if (i >= x.end)
+            break;
         append_word(&b, value);
         i++;
+    }
+    /* Adjust v4+ chunk trailer position tables (IDS, CHN, MAN) without altering
+     * each table's leading count word. */
+    if (i == x.end && i < x.size) {
+        const uint8_t opts = (uint8_t)(x.words[0] >> 24);
+        const uint8_t masks[3] = {NMO_CHUNK_OPTION_IDS, NMO_CHUNK_OPTION_CHN, NMO_CHUNK_OPTION_MAN};
+        for (size_t m = 0; m < 3; m++) {
+            if (!(opts & masks[m]))
+                continue;
+            if (i >= x.size) {
+                free(b.data);
+                return false;
+            }
+            uint32_t count = x.words[i++];
+            if (count > x.size - i) {
+                free(b.data);
+                return false;
+            }
+            append_word(&b, count);
+            for (uint32_t k = 0; k < count; k++) {
+                uint32_t entry = x.words[i++];
+                if (entry == UINT32_MAX) {
+                    append_word(&b, entry);
+                    if (++k < count) {
+                        uint32_t seq_pos = x.words[i++];
+                        if (seq_pos >= x.next - 2)
+                            seq_pos = (uint32_t)(seq_pos + delta);
+                        append_word(&b, seq_pos);
+                    }
+                    continue;
+                }
+                if (entry >= x.next - 2)
+                    entry = (uint32_t)(entry + delta);
+                append_word(&b, entry);
+            }
+        }
+        if (i != x.size) {
+            free(b.data);
+            return false;
+        }
     }
     if (!b.failed)
         updated->as.text = nmf_literal_encode_bytes(a, b.data, b.size);
@@ -406,17 +446,17 @@ static bool replace_section(nmf_arena_t *a, const value_t *old, value_t *updated
     return !b.failed && !a->failed;
 }
 
-/* Whether `id` is one of the `count` file ids of `destroyed`. */
-static bool destroyed_record(const value_t *id, const uint32_t *destroyed, size_t count)
+/* Whether `id` is one of the `count` file ids of `listed`. */
+static bool listed_record(const value_t *id, const uint32_t *listed, size_t count)
 {
     for (size_t i = 0; id && id->kind == NMF_VALUE_UNSIGNED && i < count; i++)
-        if (id->as.unsigned_integer == destroyed[i])
+        if (id->as.unsigned_integer == listed[i])
             return true;
     return false;
 }
 
 static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, const uint32_t *destroyed,
-                          size_t destroyed_count)
+                          size_t destroyed_count, const uint32_t *whole, size_t whole_count)
 {
     const value_t *old = field(base, "records"), *records = field(v, "records");
     size_t next = 0;
@@ -426,7 +466,7 @@ static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, cons
         /* A record the edit destroyed, the stand-in for a script's behavior
          * that the script replaced, is no longer saved; a new object may
          * take its id. The records that are keep their order. */
-        if (destroyed_record(id, destroyed, destroyed_count))
+        if (listed_record(id, destroyed, destroyed_count))
             continue;
         if (next == records->as.array.count)
             return false;
@@ -438,11 +478,12 @@ static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, cons
         value_t *after = (value_t *)field(saved, "chunk");
         if (nmf_ast_value_equal(before, after))
             continue;
-        /* A new Level script also updates its embedded scene membership.
-         * Both changes are part of the staged Level. */
-        if (field(original, "class")->as.unsigned_integer == NMF_DOC_LEVEL)
+        /* Levels, Scenes and redirected referrers changed outside their script
+         * list section; keep their re-serialized chunk whole. */
+        uint64_t cls = field(original, "class")->as.unsigned_integer;
+        if (cls == NMF_DOC_LEVEL || cls == NMF_DOC_SCENE || listed_record(id, whole, whole_count))
             continue;
-        uint32_t tag = field(original, "class")->as.unsigned_integer == NMF_DOC_SCRIPT ? 32 : 2048;
+        uint32_t tag = cls == NMF_DOC_SCRIPT ? 32 : 2048;
         if (!replace_section(&tree->arena, before, after, tag))
             return false;
     }
@@ -454,7 +495,8 @@ static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, cons
 
 static nmo_status_t update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
                            const value_t *manager, const value_t *chunk, const uint32_t *destroyed,
-                           size_t destroyed_count, nmf_report_t *report)
+                           size_t destroyed_count, const uint32_t *whole, size_t whole_count,
+                           nmf_report_t *report)
 {
     nmf_buffer_t text = {0}, next = {0};
     nmf_ast_t *tree = NULL;
@@ -465,7 +507,7 @@ static nmo_status_t update(nmo_context_t *ctx, nmf_buffer_t *input, const value_
     value_t *v = tree->roots[0]->as.object.fields;
     if (field(settings,"records")) {
         stage = "cannot merge indexed graph sections";
-        if (!merge_scripts(tree,v,settings,destroyed,destroyed_count)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
+        if (!merge_scripts(tree,v,settings,destroyed,destroyed_count,whole,whole_count)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
     } else if (manager) {
         stage = "missing or ambiguous manager GUID";
         const value_t *list = field(v,"managers");
@@ -508,13 +550,14 @@ done:
 nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
                                  const value_t *manager, const value_t *chunk, nmf_report_t *report)
 {
-    return update(ctx, input, settings, manager, chunk, NULL, 0, report);
+    return update(ctx, input, settings, manager, chunk, NULL, 0, NULL, 0, report);
 }
 
 nmo_status_t nmf_records_update_scripts(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
-                                        const uint32_t *destroyed, size_t destroyed_count, nmf_report_t *report)
+                                        const uint32_t *destroyed, size_t destroyed_count,
+                                        const uint32_t *whole, size_t whole_count, nmf_report_t *report)
 {
-    return update(ctx, input, settings, NULL, NULL, destroyed, destroyed_count, report);
+    return update(ctx, input, settings, NULL, NULL, destroyed, destroyed_count, whole, whole_count, report);
 }
 
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, bool geometry,

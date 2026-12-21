@@ -281,6 +281,9 @@ nmf_status_t nmf_file_group_request_patch(const nmf_fs_t *fs, nmf_file_group_t *
     if (!path)
         return NMF_OK;
     const char *p = strrchr(path, '/');
+    const char *bs = strrchr(path, '\\');
+    if (bs && (!p || bs > p))
+        p = bs;
     const char *name = p ? p + 1 : path;
     if (!patch_filename(name))
         return conflict(d, "patch export requires a sibling *.patch.json filename");

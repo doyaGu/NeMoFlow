@@ -2163,7 +2163,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
     if (status == NMO_OK) {
         if (output_path && !inline_raw && !(options && (options->objects || options->records || options->view))) {
             status = decompile_file(document, graph_path, output_path, libraries,
-                                     imports, import_count, lift, report, &views, options->names_from);
+                                     imports, import_count, lift, report, &views,
+                                     options ? options->names_from : NULL);
         } else {
             char sha[65];
             char *source = NULL;
@@ -2184,6 +2185,9 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             }
             if (status == NMO_OK && options && options->view) {
                 const char *slash = strrchr(graph_path, '/');
+                const char *backslash = strrchr(graph_path, '\\');
+                if (backslash && (!slash || backslash > slash))
+                    slash = backslash;
                 status = nmf_libnmo_view(document, libraries, options->encoding, slash ? slash + 1 : graph_path, &source,
                                          &size, report);
             } else if (status == NMO_OK && options && options->records)

@@ -73,7 +73,8 @@ static wchar_t *final_name(const wchar_t *path)
     wchar_t *out = NULL;
     DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, FILE_NAME_NORMALIZED);
     wchar_t *w = n ? malloc((size_t)n * sizeof(*w)) : NULL;
-    if (w && GetFinalPathNameByHandleW(h, w, n, FILE_NAME_NORMALIZED) < n) {
+    DWORD got = w ? GetFinalPathNameByHandleW(h, w, n, FILE_NAME_NORMALIZED) : 0;
+    if (got > 0 && got < n) {
         const wchar_t *start = w;
         if (!wcsncmp(w, L"\\\\?\\UNC\\", 8)) {
             w[6] = L'\\';
@@ -98,7 +99,8 @@ static char *fs_canonical_path(void *user, const char *path)
     wchar_t *given = wide_of(path);
     DWORD n = given ? GetFullPathNameW(given, 0, NULL, NULL) : 0;
     wchar_t *full = n ? malloc((size_t)n * sizeof(*full)) : NULL;
-    if (!full || GetFullPathNameW(given, n, full, NULL) >= n) {
+    DWORD got = full ? GetFullPathNameW(given, n, full, NULL) : 0;
+    if (!got || got >= n) {
         free(given);
         free(full);
         return NULL;
@@ -107,6 +109,11 @@ static char *fs_canonical_path(void *user, const char *path)
     for (wchar_t *c = full; *c; ++c)
         if (*c == L'/')
             *c = L'\\';
+    /* Strip trailing separators (except drive root like "C:\") so a nonexistent
+     * directory path still resolves through its parent. */
+    size_t len = wcslen(full);
+    while (len > 1 && full[len - 1] == L'\\' && !(len == 3 && full[1] == L':'))
+        full[--len] = 0;
     /* An existing path resolves whole; a new one through its directory. */
     wchar_t *resolved = final_name(full);
     if (!resolved) {

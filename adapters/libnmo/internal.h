@@ -90,9 +90,11 @@ nmo_status_t nmf_retain_envelope(nmo_context_t *, const char *, const char *, nm
 nmo_status_t nmf_records_update(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
                                  const nmf_ast_value_t *, const nmf_ast_value_t *, nmf_report_t *);
 /* The same for a document whose scripts were built: `destroyed` lists the
- * file ids of the records the build destroyed. */
+ * file ids of the records the build destroyed, and `whole` lists the file ids
+ * of records whose non-script sections also changed (e.g. redirected referrers). */
 nmo_status_t nmf_records_update_scripts(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
-                                        const uint32_t *destroyed, size_t destroyed_count, nmf_report_t *);
+                                        const uint32_t *destroyed, size_t destroyed_count,
+                                        const uint32_t *whole, size_t whole_count, nmf_report_t *);
 bool nmf_object_batch(nmo_document_t *, const char *, const nmf_ast_t *);
 nmo_status_t nmf_edit_projection(nmo_document_t *, const char *, const char *, const nmf_ast_t *,
                                  const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);

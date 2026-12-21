@@ -4,6 +4,9 @@
 #include "structure.h"
 #include "fs.h"
 #include "object/nmo_object_edit.h"
+#include "object/nmo_class_ids.h"
+#include "object/builtin/nmo_level_schemas.h"
+#include "object/builtin/nmo_scene_schemas.h"
 #include "document/nmo_document_load.h"
 #include "document/nmo_document_save.h"
 #include "document/nmo_document_edit.h"
@@ -85,7 +88,20 @@ static nmo_status_t replace_stubs(nmo_script_edit_tx_t *tx, const nmo_object_rep
     return NMO_OK;
 }
 
-static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_object_id_t *order, size_t count,
+static bool scene_contains_object(const nmo_scene_state_t *scene, nmo_object_id_t id)
+{
+    if (!scene || !id)
+        return false;
+    const nmo_scene_object_desc_t *descs =
+        (const nmo_scene_object_desc_t *)scene->object_descs.data;
+    for (size_t i = 0; descs && i < scene->object_descs.count; i++)
+        if (nmo_ref_runtime_id(&descs[i].ref) == id)
+            return true;
+    return false;
+}
+
+static nmo_status_t persist(const nmf_ast_t *tree, const nmf_structure_t *const *graphs, size_t graph_count,
+                            nmo_document_t *doc, nmo_object_id_t *order, size_t count,
                             const nmo_id_remap_t *ids, nmf_buffer_t *out, nmf_report_t *report)
 {
     const nmf_fs_t *fs = nmf_libnmo_fs();
@@ -101,9 +117,10 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
     save.include_ids = order;
     save.include_count = count;
     /* Re-serializing an unrelated legacy script can change its interface
-     * encoding. Only the edited graphs, script owners and new objects change. */
+     * encoding. Only the edited graphs, script owners, scenes/levels they
+     * join, redirected referrers and new objects change. */
     save.flags |= NMO_SAVE_STRICT_FIDELITY | NMO_SAVE_EDIT_DELTA;
-    nmo_object_id_t *changed = calloc(count, sizeof(*changed));
+    nmo_object_id_t *changed = calloc(count ? count : 1, sizeof(*changed));
     if (!changed)
         st = NMO_ERR_NOMEM;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
@@ -116,22 +133,36 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
             dirty = o->file_id == (id ? id->as.unsigned_integer : r->as.script.native_host);
             for (size_t k = 0; k < r->as.script.referrer_count && !dirty; k++)
                 dirty = o->file_id == r->as.script.referrers[k];
+            if (!dirty && r->as.script.native_host && j - 1 < graph_count && graphs[j - 1]) {
+                nmo_object_id_t script_id = graphs[j - 1]->roles[graphs[j - 1]->root].id;
+                if (o->class_id == NMO_CID_LEVEL && o->state)
+                    dirty = nmo_level_scene_contains((const nmo_level_state_t *)o->state, script_id);
+                else if (o->class_id == NMO_CID_SCENE && o->state)
+                    dirty = scene_contains_object((const nmo_scene_state_t *)o->state, script_id);
+            }
         }
         if (dirty)
             changed[save.changed_object_count++] = o->id;
     }
-    if (changed)
+    if (changed && save.changed_object_count)
         qsort(changed, save.changed_object_count, sizeof(*changed), compare_id);
-    /* The stand-ins the scripts' records replaced. */
-    size_t stubs = 0;
-    for (size_t j = 1; j < tree->root_count; j++)
+    /* The stand-ins the scripts' records replaced, and the referrers whose
+     * non-script sections redirected to them. */
+    size_t stubs = 0, whole_count = 0;
+    for (size_t j = 1; j < tree->root_count; j++) {
         stubs += tree->roots[j]->as.script.stub_count;
+        whole_count += tree->roots[j]->as.script.referrer_count;
+    }
     uint32_t *destroyed = stubs ? calloc(stubs, sizeof(*destroyed)) : NULL;
-    if (stubs && !destroyed)
+    uint32_t *whole = whole_count ? calloc(whole_count, sizeof(*whole)) : NULL;
+    if ((stubs && !destroyed) || (whole_count && !whole))
         st = NMO_ERR_NOMEM;
-    for (size_t j = 1, k = 0; destroyed && j < tree->root_count; j++)
-        for (size_t s = 0; s < tree->roots[j]->as.script.stub_count; s++)
+    for (size_t j = 1, k = 0, w = 0; j < tree->root_count; j++) {
+        for (size_t s = 0; destroyed && s < tree->roots[j]->as.script.stub_count; s++)
             destroyed[k++] = tree->roots[j]->as.script.stubs[s].file_id;
+        for (size_t r = 0; whole && r < tree->roots[j]->as.script.referrer_count; r++)
+            whole[w++] = tree->roots[j]->as.script.referrers[r];
+    }
     save.changed_object_ids = changed;
     if (st == NMO_OK)
         st = nmo_document_save_file(doc, path.data, &save);
@@ -140,7 +171,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
         st = nmf_read(path.data, &bytes);
     if (st == NMO_OK)
         st = nmf_records_update_scripts(nmo_document_get_context(doc), &bytes, tree->roots[0]->as.object.fields,
-                                        destroyed, stubs, report);
+                                        destroyed, stubs, whole, whole_count, report);
     if (st == NMO_OK)
         st = nmo_document_load_memory(nmo_document_get_context(doc), bytes.data, bytes.size, NULL, &loaded);
     if (st == NMO_OK)
@@ -159,6 +190,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
         fs->remove_file(fs->user, path.data);
     if (dir)
         fs->remove_directory(fs->user, dir);
+    free(whole);
     free(destroyed);
     free(changed);
     free(path.data);
@@ -249,7 +281,7 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
     if (st == NMO_OK)
         st = nmf_document_check_control_cycle_delta(base, doc, ids, graphs, n, report);
     if (st == NMO_OK)
-        st = persist(tree, doc, order, count, ids, out, report);
+        st = persist(tree, graphs, n, doc, order, count, ids, out, report);
     if (st == NMO_OK && report) {
         report->roots = n;
         report->objects = report->created_objects = count;

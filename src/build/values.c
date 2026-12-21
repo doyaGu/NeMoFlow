@@ -127,32 +127,60 @@ static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf
  * under: objects([N, ...]). The host keeps them as the list CK2 saves. */
 static nmf_status_t object_list(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
 {
-    const nmf_ast_value_t *list = value && value->kind == NMF_EXPR_VALUE ? value->as.value : NULL;
+    const nmf_ast_value_t *array =
+        value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_ARRAY
+            ? value->as.value : NULL;
+    bool expr_list = value && value->kind == NMF_EXPR_LIST;
     if (!nmf_guid_equal(v->type, NMF_GUID_COLLECTION))
         return STORAGE("objects() requires a Collection parameter type");
-    if (!list || list->kind != NMF_VALUE_ARRAY || !list->as.array.count)
+    size_t n = array ? array->as.array.count : expr_list ? value->as.list.count : 0;
+    if (!n)
         return STORAGE("objects() takes a list of one or more saved object numbers");
-    size_t n = list->as.array.count;
-    if (!(v->bytes = malloc(n * 4)))
+    if (n > STORAGE_LIMIT / 4)
+        return STORAGE("objects() exceeds the storage limit");
+    uint8_t *bytes = malloc(n * 4);
+    if (!bytes)
         return NMF_OUT_OF_MEMORY;
     for (size_t i = 0; i < n; i++) {
-        const nmf_ast_value_t *x = list->as.array.items[i];
+        const nmf_ast_value_t *x = array ? array->as.array.items[i]
+            : value->as.list.items[i] && value->as.list.items[i]->kind == NMF_EXPR_VALUE
+                ? value->as.list.items[i]->as.value : NULL;
         if (!x || x->kind != NMF_VALUE_UNSIGNED || !x->as.unsigned_integer ||
-            x->as.unsigned_integer >= UINT32_MAX)
+            x->as.unsigned_integer >= UINT32_MAX) {
+            free(bytes);
             return STORAGE("objects() takes saved object numbers between 1 and 4294967294");
+        }
         uint32_t id = (uint32_t)x->as.unsigned_integer;
-        memcpy(v->bytes + i * 4, &id, 4);
+        memcpy(bytes + i * 4, &id, 4);
     }
+    v->bytes = bytes;
     v->byte_count = n * 4;
     v->extended = v->object_list = true;
     v->storage_mode = NMF_STORAGE_SUBCHUNK;
     return NMF_OK;
 }
 
+typedef struct catalog_type {
+    const nmf_catalog_t *catalog;
+    nmf_guid_t type;
+} catalog_type_t;
+
+static bool catalog_member(void *user, size_t index, const char **name, int32_t *value)
+{
+    const catalog_type_t *t = user;
+    nmf_type_member_t m;
+    if (!nmf_type_member(t->catalog, t->type, index, &m))
+        return false;
+    *name = m.name;
+    *value = m.value;
+    return true;
+}
+
 /* Values that are not plain bytes of their type: constructors, entries of a
  * manager's table and types whose values have a length of their own. */
-static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_ast_expr_t *value,
-                           const char *def, bool *handled, nmf_diagnostic_t *d)
+static nmf_status_t stored(const nmf_catalog_t *c, const nmf_type_info_t *t, nmf_role_t *v,
+                           const nmf_ast_expr_t *value, const char *def, bool *handled,
+                           nmf_diagnostic_t *d)
 {
     bool message = nmf_guid_equal(v->type, NMF_GUID_MESSAGE),
          attribute = nmf_guid_equal(v->type, NMF_GUID_ATTRIBUTE),
@@ -219,8 +247,20 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
         v->extended = true;
         v->storage_mode = NMF_STORAGE_MANAGER;
         v->manager_guid = t->saved_by;
+        bool named = (t->flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS)) != 0;
         if (nmf_literal_is(value, NMF_VALUE_STRING)) {
-            v->symbol = strdup(nmf_literal_text(value, NMF_VALUE_STRING));
+            const char *s = nmf_literal_text(value, NMF_VALUE_STRING);
+            if (!message && !attribute && named) {
+                catalog_type_t named_type = {c, v->type};
+                int32_t member = 0;
+                if (!nmf_member_text_read(s, strlen(s), t->flags & NMF_TYPE_FLAGS,
+                                          catalog_member, &named_type, &member) ||
+                    member < 0)
+                    return NATIVE("the name is no member of the value's type");
+                v->manager_index = (uint32_t)member;
+                return NMF_OK;
+            }
+            v->symbol = strdup(s);
             if (!v->symbol)
                 return NMF_OUT_OF_MEMORY;
             if (!v->symbol[0])
@@ -232,6 +272,24 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
             v->manager_index = (uint32_t)number;
         else if (!value) {
             if (def && def[0]) {
+                if (!message && !attribute) {
+                    if (named) {
+                        catalog_type_t named_type = {c, v->type};
+                        int32_t member = 0;
+                        if (nmf_member_text_read(def, strlen(def), t->flags & NMF_TYPE_FLAGS,
+                                                 catalog_member, &named_type, &member) &&
+                            member >= 0) {
+                            v->manager_index = (uint32_t)member;
+                            return NMF_OK;
+                        }
+                    }
+                    char *end = NULL;
+                    unsigned long parsed = strtoul(def, &end, 10);
+                    if (end != def && !*end && parsed <= INT32_MAX) {
+                        v->manager_index = (uint32_t)parsed;
+                        return NMF_OK;
+                    }
+                }
                 v->symbol = strdup(def);
                 if (!v->symbol)
                     return NMF_OUT_OF_MEMORY;
@@ -254,24 +312,6 @@ static nmf_status_t stored(const nmf_type_info_t *t, nmf_role_t *v, const nmf_as
     }
     *handled = false;
     return NMF_OK;
-}
-
-/* A member of an enum or flags, named as a catalog writes a default. */
-/* The value of a member of a type of the catalog, by its name. */
-typedef struct catalog_type {
-    const nmf_catalog_t *catalog;
-    nmf_guid_t type;
-} catalog_type_t;
-
-static bool catalog_member(void *user, size_t index, const char **name, int32_t *value)
-{
-    const catalog_type_t *t = user;
-    nmf_type_member_t m;
-    if (!nmf_type_member(t->catalog, t->type, index, &m))
-        return false;
-    *name = m.name;
-    *value = m.value;
-    return true;
 }
 
 /* The arguments of a value written Type(...); NULL for any other value. */
@@ -378,7 +418,7 @@ static nmf_status_t structure(const nmf_catalog_t *c, const nmf_type_info_t *t, 
         status = nmf_value_encode(c, &member, x, part, d);
         free(part);
         if (status == NMF_OK &&
-            (member.extended ||
+            (member.extended || member.script ||
              (!member.object_value && member.byte_count != kept_size(m.type, &member_type))))
             status = NATIVE("a structure's member is a plain value of its type or an object, "
                             "which is none");
@@ -393,6 +433,7 @@ static nmf_status_t structure(const nmf_catalog_t *c, const nmf_type_info_t *t, 
         }
         free(member.bytes);
         free(member.symbol);
+        free(member.script);
     }
     v->members = status == NMF_OK;
     return status;
@@ -407,11 +448,19 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     free(v->bytes);
     v->bytes = NULL;
     v->byte_count = 0;
+    free(v->symbol);
+    v->symbol = NULL;
+    free(v->script);
+    v->script = NULL;
     v->object_value = false;
+    v->extended = false;
     v->members = false;
     v->object_list = false;
+    v->storage_mode = 0;
+    v->reference_file_id = v->copy_file_id = v->manager_index = 0;
+    v->manager_guid = (nmf_guid_t){0, 0};
     bool handled = false;
-    nmf_status_t status = stored(&t, v, value, def, &handled, d);
+    nmf_status_t status = stored(c, &t, v, value, def, &handled, d);
     if (status != NMF_OK || handled)
         return status;
 
@@ -482,9 +531,9 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             return NATIVE("buffer literal does not match the exact type width");
         return decode(hex, v->bytes, t.size) ? NMF_OK : NATIVE("invalid buffer literal");
     }
-    if (!value && def && def[0] && nmf_original_numbers(v->type, t.flags)) {
+    if (!value && nmf_original_numbers(v->type, t.flags)) {
         const char *why;
-        return nmf_original_default_numbers(c, v->type, &t, def, v->bytes, &why) ? NMF_OK : NATIVE(why);
+        return nmf_original_default_numbers(c, v->type, &t, def ? def : "", v->bytes, &why) ? NMF_OK : NATIVE(why);
     }
     if (nmf_guid_equal(v->type, NMF_GUID_BOOL)) {
         uint32_t x = 0;
@@ -630,6 +679,7 @@ nmf_status_t nmf_value_check(const nmf_catalog_t *c, nmf_guid_t type, const nmf_
     nmf_status_t status = nmf_value_encode(c, &role, literal, text, d);
     free(role.bytes);
     free(role.symbol);
+    free(role.script);
     return status;
 }
 
@@ -642,15 +692,19 @@ bool nmf_value_same(const nmf_catalog_t *c, nmf_guid_t type, const nmf_ast_expr_
                 x.byte_count == y.byte_count &&
                 (!x.byte_count || !memcmp(x.bytes, y.bytes, x.byte_count)) &&
                 x.object_value == y.object_value && x.extended == y.extended &&
-                x.members == y.members && x.storage_mode == y.storage_mode &&
+                x.members == y.members && x.object_list == y.object_list &&
+                x.storage_mode == y.storage_mode &&
                 x.reference_file_id == y.reference_file_id && x.copy_file_id == y.copy_file_id &&
                 x.manager_index == y.manager_index &&
                 nmf_guid_equal(x.manager_guid, y.manager_guid) &&
-                (x.symbol == y.symbol || (x.symbol && y.symbol && !strcmp(x.symbol, y.symbol)));
+                (x.symbol == y.symbol || (x.symbol && y.symbol && !strcmp(x.symbol, y.symbol))) &&
+                (x.script == y.script || (x.script && y.script && !strcmp(x.script, y.script)));
     free(x.bytes);
     free(x.symbol);
+    free(x.script);
     free(y.bytes);
     free(y.symbol);
+    free(y.script);
     return same;
 }
 

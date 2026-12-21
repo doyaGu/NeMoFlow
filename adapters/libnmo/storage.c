@@ -247,10 +247,15 @@ nmo_status_t nmf_storage_bind(nmo_document_t *w, nmf_structure_t *s, uint32_t co
                 return fail(r, "saved value has no supported persisted storage mode");
         }
         if (v->storage_mode == CKPARAM_MODE_MANAGER) {
-            if (!v->copy_file_id || nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_MESSAGE) ||
+            if (nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_MESSAGE) ||
                 nmo_guid_equals(nmf_libnmo_guid(v->type), CKPGUID_ATTRIBUTE))
                 NMO_RETURN_IF_ERROR(manager(doc, arena, v, r));
-            else {
+            else if (!v->copy_file_id) {
+                if (v->symbol)
+                    return fail(r, "manager name lookup is only supported for Message and Attribute");
+                if (nmo_guid_is_null(nmf_libnmo_guid(v->manager_guid)))
+                    return fail(r, "manager value requires a non-null saver manager GUID");
+            } else {
                 const nmo_file_state_t *f = nmo_document_get_file_state(doc);
                 size_t matches = 0;
                 bool payload = false;
