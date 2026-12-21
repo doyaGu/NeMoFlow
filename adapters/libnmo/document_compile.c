@@ -200,6 +200,14 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
             else
                 st = nmo_object_edit_bind_script(nmo_script_edit_document_edit(tx), owner->id,
                                                  graphs[i]->roles[graphs[i]->root].id);
+            /* Binding gives the script its owner's class; what its source
+             * says it was saved with comes after. */
+            const nmf_role_t *root = &graphs[i]->roles[graphs[i]->root];
+            nmf_saved_state_t saved;
+            if (st == NMO_OK && nmf_role_saved_state(root, &saved)) {
+                nmf_builder_t builder = nmf_libnmo_builder(tx);
+                st = builder.saved(builder.user, root->id, &saved);
+            }
         }
     }
     if (st == NMO_OK)

@@ -430,7 +430,7 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
     bool remote = v->as.connect.remote_from || v->as.connect.remote_to;
     endpoint_t a = v->as.connect.remote_from ? endpoint(LOCAL) : resolve(g, v->as.connect.from);
     endpoint_t b = v->as.connect.remote_to ? endpoint(LOCAL) : resolve(g, v->as.connect.to);
-    if (remote && (v->as.connect.remote_from ? b.kind != PIN : a.kind != POUT)) {
+    if (remote && (v->as.connect.remote_from ? b.kind != PIN && b.kind != TARGET : a.kind != POUT)) {
         error(g, v->span, v->as.connect.remote_from ? "a qualified path can only feed a data input"
                                                     : "only an output writes a qualified path");
         return;

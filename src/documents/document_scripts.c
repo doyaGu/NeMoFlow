@@ -7,6 +7,7 @@
 #include "../language/setting_slots.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
+#include "../model/behavior_flags.h"
 #include "../model/path.h"
 #include "nmf/host.h"
 #include <math.h>
@@ -215,6 +216,7 @@ typedef struct symbol {
     bool folded;    /* Its constant is shown in the pin it feeds. */
     bool declared;  /* A graph's pin or local declared in the graph's body. */
     bool linked;    /* A pin whose source is shown in its node. */
+    bool disabled_shown; /* A pin whose line says it is disabled. */
     bool routed;    /* An output whose destinations are shown in its node. */
     /* An output a pin reads by its name, which its node then declares,
      * `pout NAME: TYPE as SYMBOL;`, unless a statement writes it. */
@@ -233,6 +235,8 @@ typedef struct symbol {
     bool retyped;
     bool added; /* A pulse the node has beyond its block's. */
     nmf_text_t via_text;
+    /* ` = VALUE` of an output saved holding other than its block's default. */
+    nmf_text_t value_text;
     bool labelled; /* A Switch On Parameter's label pin its case statement shows. */
     size_t assigned; /* Plain assignments that read it. */
     const val *link_hint; /* The one parameter a linked or routed slot named. */
@@ -2096,13 +2100,27 @@ static void slot_name(projection *p, symbol *s, nmf_text_t name)
     } else
         nmf_literal_write_name(p->out, name);
 }
+/* A pin saved disabled says so on its line, and its record leaves it out. */
+static void disabled_mark(projection *p, symbol *s)
+{
+    const val *off = get(s->object->as.object.fields, "disabled");
+    if (!type(s->object, "ParameterIn") || !is(off, BOOL) || !off->as.boolean)
+        return;
+    nmf_printf(p->out, "@[disabled: true] ");
+    s->disabled_shown = true;
+}
 static void slot_head(projection *p, const char *lane_word, symbol *s, nmf_text_t name, const char *type_name,
                       int depth)
 {
-    nmf_printf(p->out, "%*s%s ", depth, "", lane_word);
+    nmf_printf(p->out, "%*s", depth, "");
+    if (strcmp(lane_word, "pout"))
+        disabled_mark(p, s);
+    nmf_printf(p->out, "%s ", lane_word);
     slot_name(p, s, name);
     nmf_printf(p->out, ": ");
     nmf_literal_write_name(p->out, word(type_name));
+    if (!strcmp(lane_word, "pout") && s->value_text.size)
+        nmf_append(p->out, s->value_text.data, s->value_text.size);
     nmf_printf(p->out, strcmp(lane_word, "pout") ? " = " : " -> ");
 }
 /* A data link reads as the name of the parameter at its other end, which
@@ -2131,6 +2149,8 @@ static bool clashes(projection *p, const val *b, nmf_text_t name)
 static bool pin_named(projection *p, const val *pins, symbol *pin, nmf_text_t name, size_t i);
 static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int depth)
 {
+    /* A node's target reads like a pin; it is its only one. */
+    bool target = i == SIZE_MAX;
     const val *pins = get(b, "pins"), *pf = pin->object->as.object.fields, *name = get(pf, "name");
     const val *shared = get(pf, "direct") ? NULL : get(pf, "shared");
     const val *direct = shared ? shared : get(pf, "direct"), *source = get(direct, "source");
@@ -2139,13 +2159,19 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         return true;
     const char *type_name = catalog_type(p, pf);
     if (!direct || !type_name || !is(name, STRING) || (!is(source, NONE) && !plain_parameter(p, source)) ||
-        !pin_named(p, pins, pin, name->as.text, i) || clashes(p, b, name->as.text))
+        (!target && !pin_named(p, pins, pin, name->as.text, i)) || clashes(p, b, name->as.text))
         return true;
     /* A typeless pin with nothing linked, such as a unary Op's second
-     * operand, says nothing; its record keeps the empty source. */
-    if (is(source, NONE) && !strcmp(type_name, "none"))
-        return true;
-    slot_head(p, "pin", pin, name->as.text, type_name, depth);
+     * operand, says only that; its record keeps the empty source. */
+    if (is(source, NONE) && !strcmp(type_name, "none") && !target) {
+        nmf_printf(p->out, "%*s", depth, "");
+        disabled_mark(p, pin);
+        nmf_printf(p->out, "pin ");
+        slot_name(p, pin, name->as.text);
+        nmf_printf(p->out, ": none;\n");
+        return !p->out->failed;
+    }
+    slot_head(p, target ? "target" : "pin", pin, name->as.text, type_name, depth);
     if (is(source, NONE))
         nmf_printf(p->out, "none");
     else
@@ -2196,6 +2222,7 @@ static bool route_outputs(projection *p, const val *b, int depth)
             slot_name(p, out, name->as.text);
             nmf_printf(p->out, ": ");
             nmf_literal_write_name(p->out, word(type_name));
+            nmf_append(p->out, out->value_text.data, out->value_text.size);
         }
         if (named) {
             nmf_printf(p->out, " as ");
@@ -2435,8 +2462,25 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
 {
     static const char *const lists[] = {"inputs", "outputs", "pins", "pouts"};
     static const char *const words[] = {"in", "out", "pin", "pout"};
-    /* `without pin NAME;` for each slot of its block the node lacks. */
+    /* `without target;` for a node of a block that takes one, which then
+     * works on its script's owner (a file may save its target as none),
+     * and `without pin NAME;` for each slot of its block the node lacks. */
     const nmf_catalog_t *c = p->catalog;
+    nmf_prototype_info_t info;
+    if (!is(get(b, "target"), REF) && describe_prototype(c, get(b, "prototype"), &info) &&
+        (info.flags & NMF_BEHAVIOR_TARGETABLE))
+        nmf_printf(p->out, "%*swithout target;\n", depth, "");
+    /* Pulses: a node goes by its block's by place, so one that saved fewer
+     * lacks the block's last ones. */
+    for (int k = 0; c->slot && k < 2; k++) {
+        nmf_slot_info_t slot = {0};
+        for (size_t j = length(get(b, lists[k])); !c->slot(c->user, entry, (nmf_slot_kind_t)k, j, &slot) && slot.name;
+             j++) {
+            nmf_printf(p->out, "%*swithout %s ", depth, "", words[k]);
+            nmf_literal_write_name(p->out, word(slot.name));
+            nmf_printf(p->out, ";\n");
+        }
+    }
     for (int k = 2; c->slot && k < 4; k++) {
         nmf_slot_info_t slot = {0};
         for (size_t j = 0; !c->slot(c->user, entry, (nmf_slot_kind_t)k, j, &slot) && slot.name; j++) {
@@ -2455,7 +2499,8 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
             symbol *s = lookup(p, at(list, i));
             /* A pin a via statement gives, or an output it names, of a type
              * other than its block's, or one the node adds. */
-            bool typed = s && ((k == 3 && s->stated && s->retyped) ||
+            bool valued = s && k == 3 && s->value_text.size;
+            bool typed = s && ((k == 3 && s->stated && s->retyped) || valued ||
                                (k == 2 && s->via && (s->retyped || s->added) &&
                                 !literal_type(p, s->object->as.object.fields)));
             if (!s || (!s->block_name && !typed && !(k < 2 && s->added)) || s->name_shown)
@@ -2468,8 +2513,62 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
                 nmf_printf(p->out, ": ");
                 nmf_literal_write_name(p->out, word(type_name));
             }
+            if (valued)
+                nmf_append(p->out, s->value_text.data, s->value_text.size);
             nmf_printf(p->out, ";\n");
         }
+    }
+}
+static const char *declared_type(projection *p, const val *fields);
+static bool local_value(projection *p, const val *param, const char *type_name, nmf_buffer_t *out);
+/* A native node's outputs saved holding other than their block's default,
+ * or for one its block does not have, their type's, give it on their line,
+ * `pout NAME: TYPE = VALUE ...;`, and their records leave it out. */
+static void output_values(projection *p, const val *b, nmf_entry_t entry)
+{
+    const nmf_catalog_t *c = p->catalog;
+    const val *pouts = get(b, "pouts");
+    each(i, pouts) {
+        symbol *s = lookup(p, at(pouts, i));
+        nmf_slot_info_t slot = {0};
+        size_t place = c->slot ? block_place(p, pouts, entry, NMF_SLOT_OUT, i, 0, NULL) : SIZE_MAX;
+        if (!s || !type(s->object, "ParameterOut"))
+            continue;
+        const val *f = s->object->as.object.fields, *v = get(f, "parameter"), *x = get(v, "value");
+        bool own = place != SIZE_MAX && !c->slot(c->user, entry, NMF_SLOT_OUT, place, &slot) &&
+                   matches_slot(s->object, &slot);
+        if (own && slot.literal)
+            continue;
+        nmf_guid_t t;
+        if (!own && (!c->slot || !parameter_type(f, &t)))
+            continue;
+        uint8_t want[64], have[64];
+        size_t size = x ? default_bytes(c, own ? slot.type : t, own ? slot.value : NULL, want) : 0;
+        const char *type_name = declared_type(p, f);
+        /* A string the record keeps in a larger buffer keeps it there. */
+        /* Or an object, a message or a state, whichever it holds. */
+        bool other = !x && ((get(v, "reference") && !is(get(v, "reference"), NONE)) || get(v, "index") ||
+                            get(v, "state"));
+        if ((!x && !other) || !type_name ||
+            !keys_within(v, (const char *[]){"type", "value", "reference", "manager", "index", "state", NULL}) ||
+            (is(x, STRING) && (c_string(x) == SIZE_MAX || (!own && !x->as.text.size))) ||
+            (size && record_bytes(own ? slot.type : t, x, have) == size && !memcmp(want, have, size)))
+            continue;
+        /* A string saved in a larger buffer of NULs shows its text; the
+         * record keeps the buffer's size. */
+        if (is(x, STRING) && c_string(x) < x->as.text.size) {
+            val *cut = make(p->arena, NMF_VALUE_STRING, 0);
+            if (!cut || !(v = replaced(p->arena, v, "value", cut, NULL)))
+                continue;
+            cut->as.text = (nmf_text_t){x->as.text.data, c_string(x)};
+        }
+        nmf_buffer_t text = {0};
+        /* A value on one line; a state of many keeps its record. */
+        if (local_value(p, v, type_name, &text) && !text.failed && !memchr(text.data, '\n', text.size)) {
+            s->value_text = nmf_arena_text(p->arena, text.data, text.size);
+            s->line_value = s->value_text.data != NULL;
+        }
+        free(text.data);
     }
 }
 static void mark_derived(projection *p, const val *b, nmf_entry_t entry)
@@ -2524,7 +2623,8 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         const val *source = get(get(pf, "direct"), "source");
         symbol *local = is(source, REF) ? lookup(p, source) : NULL;
         if (!local || !type(local->object, "ParameterLocal") || local->written || local->folded ||
-            local->readers != 1 || !is(name, STRING) || !pin_named(p, pins, pin, name->as.text, i))
+            local->readers != 1 || !is(name, STRING) ||
+            (i != SIZE_MAX && !pin_named(p, pins, pin, name->as.text, i)))
             return link_pin(p, b, pin, i, depth);
         const val *lf = local->object->as.object.fields, *param = get(lf, "parameter");
         const val *v = get(param, "value"), *target = get(param, "reference");
@@ -2547,7 +2647,9 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
             free(named.data);
             return link_pin(p, b, pin, i, depth);
         }
-        nmf_printf(p->out, "%*spin ", depth, "");
+        nmf_printf(p->out, "%*s", depth, "");
+        disabled_mark(p, pin);
+        nmf_printf(p->out, "%s ", i == SIZE_MAX ? "target" : "pin");
         slot_name(p, pin, name->as.text);
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
@@ -2585,6 +2687,10 @@ static bool fold_constants(projection *p, const val *b, int depth)
         return false;
     bool ok = true, shown = false;
     nmf_buffer_t *out = p->out;
+    /* The target, which a node reads before its pins. */
+    symbol *target = is(get(b, "target"), REF) ? lookup(p, get(b, "target")) : NULL;
+    if (target && type(target->object, "ParameterIn"))
+        ok = fold_pin(p, b, target, SIZE_MAX, depth);
     for (size_t i = 0; ok && i < n; i++) {
         symbol *pin = lookup(p, at(pins, i));
         if (!pin || !type(pin->object, "ParameterIn"))
@@ -2604,6 +2710,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
         ok = !aside->failed && aside->size >= from + 2;
         if (ok)
             pin->via_text = nmf_arena_text(p->arena, aside->data + from, aside->size - from - 2);
+        pin->disabled_shown = false; /* Its line is gone; its record keeps it. */
         ok = ok && pin->via_text.data;
         aside->size = 0;
         shown = true;
@@ -3064,6 +3171,30 @@ static bool show_locals(projection *p, const val *b, nmf_entry_t entry, int dept
     return !p->out->failed;
 }
 
+/* The fields of a readable behavior's settings and binding a source says
+ * in `@[behavior_state: {...}]`: numbers the compiler would not make on its
+ * own. They leave `settings` and the binding's activity is returned apart.
+ * NULL for none. */
+static val *saved_state(projection *p, val *settings, const val *activity, bool graph)
+{
+    static const char *const keys[] = {"flags", "priority", "compatible_class", "version"};
+    val *state = make(p->arena, NMF_VALUE_RECORD, 5);
+    if (!state)
+        return NULL;
+    for (size_t k = 0; k < sizeof(keys) / sizeof(*keys); k++) {
+        const val *v = get(settings, keys[k]);
+        if (!is(v, UNSIGNED) && !is(v, SIGNED))
+            continue;
+        /* A graph the compiler makes has no flags. */
+        if (!(graph && k == 0 && same_number(v, 0)))
+            put(state, keys[k], v);
+        drop(settings, keys[k]);
+    }
+    if (is(activity, UNSIGNED))
+        put(state, "activity", activity);
+    return state->as.record.count ? state : NULL;
+}
+
 static bool project(projection *p, symbol *s, const char *owner, int depth)
 {
     nmf_set_t ports_used = {.arena = p->arena, .same = nmf_set_same_text};
@@ -3123,6 +3254,37 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     const char *name = s->label.data;
     if (p->readable && !owner && !proto)
         nmf_printf(p->out, "\n");
+    val *settings = copy_except(p->arena, b, topology, 2);
+    /* A readable native node leaves out what its prototype says: its
+     * flags, version and class. `none` marks one it did not save. */
+    nmf_prototype_info_t info;
+    if (p->readable && proto && settings && describe_prototype(p->catalog, proto, &info)) {
+        if (same_number(get(settings, "flags"), saved_flags(&info)))
+            drop(settings, "flags");
+        if (!get(settings, "version"))
+            put(settings, "version", make(p->arena, NMF_VALUE_NONE, 0));
+        else if (same_number(get(settings, "version"), info.version))
+            drop(settings, "version");
+        if (!get(settings, "compatible_class") && saved_class(&info))
+            put(settings, "compatible_class", make(p->arena, NMF_VALUE_NONE, 0));
+        else if (saved_class(&info) && same_number(get(settings, "compatible_class"), saved_class(&info)))
+            drop(settings, "compatible_class");
+    }
+    /* What it was saved with goes before its header. */
+    val *state = p->readable && settings ? saved_state(p, settings, get(f, "activity"), !proto && !owner) : NULL;
+    if (state) {
+        nmf_printf(p->out, "%*s@[behavior_state: {", owner ? 0 : depth, "");
+        for (size_t i = 0; i < state->as.record.count; i++) {
+            const nmf_ast_field_t *field = &state->as.record.fields[i];
+            nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = field->value};
+            nmf_printf(p->out, "%s%s: ", i ? ", " : "", field->key.data);
+            if (nmf_text_is(field->key, "flags") && is(field->value, UNSIGNED))
+                nmf_printf(p->out, "0x%08X", (unsigned)field->value->as.unsigned_integer);
+            else
+                nmf_ast_write_expr(p->out, &e);
+        }
+        nmf_printf(p->out, "}]\n");
+    }
     if (owner)
         nmf_printf(p->out, "script %s on %s {\n", name, owner);
     else if (proto) {
@@ -3163,26 +3325,14 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         push(p->layouts, placed);
     } else
         put(binding, "layout", layout);
-    val *settings = copy_except(p->arena, b, topology, 2);
     put(binding, "settings", settings);
-    put(binding, "activity", get(f, "activity"));
-    /* A readable native node leaves out what its prototype says: its name,
-     * flags, version and class. `none` marks one it did not save. */
-    nmf_prototype_info_t info;
+    if (!get(state, "activity"))
+        put(binding, "activity", get(f, "activity"));
+    /* A readable native node leaves out its name where its prototype gives it. */
     if (p->readable && proto && settings && describe_prototype(p->catalog, proto, &info)) {
-        const val *name = get(f, "name");
-        if (is(name, STRING) && info.name && nmf_text_is(name->as.text, info.name))
+        const val *saved_name = get(f, "name");
+        if (is(saved_name, STRING) && info.name && nmf_text_is(saved_name->as.text, info.name))
             drop(binding, "name");
-        if (same_number(get(settings, "flags"), saved_flags(&info)))
-            drop(settings, "flags");
-        if (!get(settings, "version"))
-            put(settings, "version", make(p->arena, NMF_VALUE_NONE, 0));
-        else if (same_number(get(settings, "version"), info.version))
-            drop(settings, "version");
-        if (!get(settings, "compatible_class") && saved_class(&info))
-            put(settings, "compatible_class", make(p->arena, NMF_VALUE_NONE, 0));
-        else if (saved_class(&info) && same_number(get(settings, "compatible_class"), saved_class(&info)))
-            drop(settings, "compatible_class");
     }
     for (int k = 0; k < 2; k++) {
         const val *ports = get(b, lane(k));
@@ -3197,9 +3347,12 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             if (!id)
                 return false;
             io->port_owner = b;
-            /* A readable binding leaves out a pulse's usual flags. */
-            if (!p->readable || !same_number(get(io->object->as.object.fields, "flags"), k ? 2 : 1))
-                put(id, "flags", get(io->object->as.object.fields, "flags"));
+            /* A readable binding leaves out a pulse's usual flags, and a
+             * graph's says in its source that it was saved active. */
+            const val *bits = get(io->object->as.object.fields, "flags");
+            bool active = p->readable && !proto && same_number(bits, (k ? 2 : 1) | 0x100);
+            if (!p->readable || (!active && !same_number(bits, k ? 2 : 1)))
+                put(id, "flags", bits);
             push(list, id);
             io->label = io->kept     ? io->label
                         : p->readable ? display_label(&ports_used, io->object, port(k))
@@ -3209,14 +3362,17 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             /* A native node's pulses follow from their saved names, so a
              * readable node leaves them out; restoring names them again. */
             if (!(p->readable && proto))
-                nmf_printf(p->out, "%*s%s %s;\n", depth + 4, "", k ? "out" : "in", io->label.data);
+                nmf_printf(p->out, "%*s%s%s %s;\n", depth + 4, "", active ? "@[saved_active: true] " : "",
+                           k ? "out" : "in", io->label.data);
         }
     }
     size_t declarations = p->out->size;
     nmf_entry_t entry = 0;
     bool described = p->readable && proto && describe_entry(p->catalog, proto, &info, &entry);
-    if (described)
+    if (described) {
         label_slots(p, b, entry);
+        output_values(p, b, entry);
+    }
     if (p->readable && proto && !fold_constants(p, b, depth + 4))
         return false;
     if (described)
@@ -3800,7 +3956,14 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             s->object->as.object.fields = f;
             s->edited = true;
         }
-        if (s->folded) {
+        if (s->disabled_shown) {
+            val *f = replaced(p.arena, s->object->as.object.fields, "disabled", NULL, NULL);
+            if (!f)
+                return false;
+            s->object->as.object.fields = f;
+            s->edited = true;
+        }
+        if (s->folded || (s->line_value && !s->derived && type(s->object, "ParameterOut"))) {
             val *f = (val *)s->object->as.object.fields;
             const val *old = get(f, "parameter");
             /* The pin's line gives the value: a constant, an object, or a
@@ -3840,7 +4003,17 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                               ? default_bytes(p.catalog, s->slot_type, s->slot_default, want)
                               : 0;
             const val *x = get(v, "value");
-            if ((s->op_key || s->line_value) && v && v->as.record.count == 1 && x)
+            if (s->line_value && v && type(s->object, "ParameterOut")) {
+                const val *text = get(v, "value");
+                v = copy_except(p.arena, v, (const char *[]){"value", "reference", "manager", "index", "state", NULL}, 1);
+                if (v && is(text, STRING) && c_string(text) < text->as.text.size) {
+                    val *size = number(p.arena, text->as.text.size);
+                    if (!size)
+                        return false;
+                    put(v, "text_size", size);
+                }
+            }
+            else if ((s->op_key || s->line_value) && v && v->as.record.count == 1 && x)
                 v = make(p.arena, NMF_VALUE_RECORD, 0);
             else if (size && v->as.record.count == 1 && x && record_bytes(s->slot_type, x, have) == size &&
                      !memcmp(want, have, size))
@@ -4058,15 +4231,18 @@ static const nmf_ast_name_t *item_name(const item *x)
  * against the declared lane, not the saved display name. In particular,
  * "0" is a name even when 0 is a valid ordinal. */
 /* The next of a behavior's pulses, as its binding saved it. */
-static bool restore_pulse(lowering *l, const val *id, val *ports, int k)
+static bool restore_pulse(lowering *l, const val *id, val *ports, int k, bool active)
 {
     const val *list = get(id, lane(k));
     if (length(ports) >= length(list))
         return false;
     const val *p = at(list, length(ports));
     val *v = fields(l, p);
-    /* A readable binding leaves out a pulse's usual flags. */
-    const val *bits = get(p, "flags") ? get(p, "flags") : number(l->arena, k ? 2 : 1);
+    /* A readable binding leaves out a pulse's usual flags; its source says
+     * whether it was active. */
+    if (active && get(p, "flags"))
+        return false;
+    const val *bits = get(p, "flags") ? get(p, "flags") : number(l->arena, (k ? 2 : 1) | (active ? 0x100 : 0));
     put(v, "flags", bits);
     /* A packed node's pulse saves its place only when it is not with it. */
     bool placed = get(p, "index") != NULL;
@@ -5391,7 +5567,7 @@ static bool left_out_line(const lowering *l, nmf_slot_kind_t kind, const char *n
     nmf_port_kind_t lane = kind == NMF_SLOT_IN ? NMF_PORT_IN : kind == NMF_SLOT_OUT ? NMF_PORT_OUT : NMF_PORT_LOCAL;
     for (size_t i = 0; name && i < l->node_body.count; i++) {
         const item *x = l->node_body.data[i];
-        if (x->kind == NMF_ITEM_PORT && x->as.port.absent && x->as.port.lane == lane &&
+        if (x->kind == NMF_ITEM_PORT && x->as.port.absent && !x->as.port.pulse && x->as.port.lane == lane &&
             nmf_text_is(x->as.port.name.text, name))
             return true;
     }
@@ -5466,12 +5642,39 @@ static bool slot_place(lowering *l, const val *list, const item *x, nmf_slot_kin
 }
 /* `pin NAME: TYPE = VALUE;` in a native node: the constant of the local
  * that feeds the pin, which its declaration leaves out. */
+static bool restore_value(lowering *l, const val *pin, const item *x);
 static bool restore_constant(lowering *l, const val *pins, const item *x)
 {
     size_t at_pin = 0;
     if (!slot_place(l, pins, x, NMF_SLOT_IN, &at_pin))
         return reject(l, x->span, "no pin, or more than one, has this name");
-    const val *source = get(get(source_fields(l, at(pins, at_pin)), "direct"), "source");
+    return restore_value(l, source_fields(l, at(pins, at_pin)), x);
+}
+/* A string value given to a record saved in a larger buffer: its text, then
+ * NULs to the saved size. NULL, rejected, when it does not fit. */
+static val *padded(lowering *l, val *value, const val *text_size, const nmf_ast_expr_t *e)
+{
+    if (!value || !text_size)
+        return value;
+    val *v = (val *)get(value, "value");
+    if (!is(v, STRING) || !is(text_size, UNSIGNED) || memchr(v->as.text.data, 0, v->as.text.size) ||
+        text_size->as.unsigned_integer < v->as.text.size || text_size->as.unsigned_integer > UINT32_MAX) {
+        reject(l, e->span, "the string does not fit the buffer its record was saved in");
+        return NULL;
+    }
+    size_t n = (size_t)text_size->as.unsigned_integer;
+    char *bytes = nmf_arena_alloc(l->arena, n + 1);
+    if (!bytes)
+        return NULL;
+    memset(bytes, 0, n + 1);
+    memcpy(bytes, v->as.text.data, v->as.text.size);
+    v->as.text = (nmf_text_t){bytes, n};
+    return copy_except(l->arena, value, (const char *[]){"text_size", NULL}, 0);
+}
+/* The constant of the local that feeds the pin `pin`, its fields. */
+static bool restore_value(lowering *l, const val *pin, const item *x)
+{
+    const val *source = get(get(pin, "direct"), "source");
     size_t k = is(source, REF) ? nmf_doc_index(l->source, source->as.text) : SIZE_MAX;
     root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
     if (!r || !type(r, "ParameterLocal"))
@@ -5495,21 +5698,7 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
     if (x->as.port.type.qualifier.text.size || !c || !c->type || !c->type(c->user, type_name, &have) ||
         !parameter_type(r->as.object.fields, &want) || memcmp(&want, &have, sizeof(want)))
         return reject(l, x->span, "the pin's type is not its local's");
-    val *value = with_fields(l->arena, param, written, "type");
-    if (value && text_size) {
-        /* The string's buffer: its text, then NULs to the saved size. */
-        val *v = (val *)get(value, "value");
-        if (!is(v, STRING) || !is(text_size, UNSIGNED) || memchr(v->as.text.data, 0, v->as.text.size) ||
-            text_size->as.unsigned_integer < v->as.text.size || text_size->as.unsigned_integer > UINT32_MAX)
-            return reject(l, e->span, "the string does not fit the buffer its local was saved in");
-        size_t n = (size_t)text_size->as.unsigned_integer;
-        char *padded = nmf_arena_alloc(l->arena, n + 1);
-        if (!padded)
-            return false;
-        memcpy(padded, v->as.text.data, v->as.text.size);
-        v->as.text = (nmf_text_t){padded, n};
-        value = copy_except(l->arena, value, (const char *[]){"text_size", NULL}, 0);
-    }
+    val *value = padded(l, with_fields(l->arena, param, written, "type"), text_size, e);
     val *fields = value ? replaced(l->arena, r->as.object.fields, "parameter", value, NULL) : NULL;
     if (!fields)
         return false;
@@ -5518,6 +5707,7 @@ static bool restore_constant(lowering *l, const val *pins, const item *x)
 }
 /* `setting NAME: TYPE = VALUE;`, or `local`, in a native node: the value
  * of that setting or local of its block, which its record leaves out. */
+static bool restore_held(lowering *l, root *r, const char *kind, const item *x);
 static bool restore_local(lowering *l, const val *locals, const item *x)
 {
     size_t at_local = 0;
@@ -5525,10 +5715,14 @@ static bool restore_local(lowering *l, const val *locals, const item *x)
         return reject(l, x->span, "no setting or local, or more than one, has this name");
     const val *name = at(locals, at_local);
     size_t k = is(name, REF) ? nmf_doc_index(l->source, name->as.text) : SIZE_MAX;
-    root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
-    const val *param = r && type(r, "ParameterLocal") ? get(r->as.object.fields, "parameter") : NULL;
+    return restore_held(l, k == SIZE_MAX ? NULL : l->source->roots[k], "ParameterLocal", x);
+}
+/* The value a line gives a local, setting or output, which its record left out. */
+static bool restore_held(lowering *l, root *r, const char *kind, const item *x)
+{
+    const val *param = r && type(r, kind) ? get(r->as.object.fields, "parameter") : NULL;
     if (!is(param, RECORD) || get(param, "value") || get(param, "reference") || get(param, "index") ||
-        get(param, "state") || get(param, "text_size"))
+        get(param, "state"))
         return reject(l, x->span, "the setting's record already has a value");
     const nmf_ast_expr_t *e = x->as.port.value;
     const val *written = written_fields(l, e, x->as.port.type.name.text);
@@ -5544,7 +5738,7 @@ static bool restore_local(lowering *l, const val *locals, const item *x)
     if (x->as.port.type.qualifier.text.size || !c || !c->type || !c->type(c->user, type_name, &have) ||
         !parameter_type(r->as.object.fields, &want) || memcmp(&want, &have, sizeof(want)))
         return reject(l, x->span, "the setting's type is not its record's");
-    val *value = with_fields(l->arena, param, written, "type");
+    val *value = padded(l, with_fields(l->arena, param, written, "type"), get(param, "text_size"), e);
     val *fields = value ? replaced(l->arena, r->as.object.fields, "parameter", value, NULL) : NULL;
     if (!fields)
         return false;
@@ -5587,6 +5781,23 @@ static val *parameter_ref(lowering *l, const nmf_ast_expr_t *e)
     return ref(l->arena, r->name.text);
 }
 /* `pin NAME: TYPE = SOURCE;` puts back the source its declaration leaves out. */
+/* `@[disabled: true]` on a pin's line: its record says so. */
+static bool restore_disabled(lowering *l, root *pin, const item *x)
+{
+    if (!x->as.port.disabled)
+        return true;
+    if (!type(pin, "ParameterIn") || get(pin->as.object.fields, "disabled"))
+        return reject(l, x->span, "the pin's record says whether it is disabled");
+    val *yes = make(l->arena, NMF_VALUE_BOOL, 0);
+    if (!yes)
+        return false;
+    yes->as.boolean = true;
+    val *fields = replaced(l->arena, pin->as.object.fields, "disabled", yes, NULL);
+    if (!fields)
+        return false;
+    pin->as.object.fields = fields;
+    return true;
+}
 static bool restore_link(lowering *l, root *r, const item *x)
 {
     const char *link = get(r->as.object.fields, "direct") ? "direct" : "shared";
@@ -5638,8 +5849,43 @@ static bool restore_route(lowering *l, const val *pouts, const item *x)
 
 static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
                              const val *proto, bool script, nmf_span_t span);
+static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
+                             const val *proto, bool script, nmf_span_t span);
+/* A binding with what its source says the behavior was saved with put back
+ * in its settings, and its activity; NULL with a rejection when the binding
+ * says it too. */
+static val *with_state(lowering *l, const val *id, const val *state)
+{
+    static const char *const keys[] = {"flags", "priority", "compatible_class", "version"};
+    const val *settings = get(id, "settings");
+    if (!is(settings, RECORD))
+        return NULL;
+    val *merged = make(l->arena, NMF_VALUE_RECORD, settings->as.record.count + 4);
+    if (!merged)
+        return NULL;
+    for (size_t k = 0; k < sizeof(keys) / sizeof(*keys); k++) {
+        const val *v = get(state, keys[k]);
+        if (v && get(settings, keys[k])) {
+            reject(l, v->span, "the behavior's binding gives this saved state too");
+            return NULL;
+        }
+        put(merged, keys[k], v);
+    }
+    for (size_t i = 0; i < settings->as.record.count; i++)
+        merged->as.record.fields[merged->as.record.count++] = settings->as.record.fields[i];
+    val *r = replaced(l->arena, id, "settings", merged, NULL);
+    const val *activity = get(state, "activity");
+    if (r && activity) {
+        if (get(id, "activity")) {
+            reject(l, activity->span, "the behavior's binding gives its activity too");
+            return NULL;
+        }
+        r = replaced(l->arena, r, "activity", (val *)activity, "settings");
+    }
+    return r;
+}
 static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, const val *proto, bool script,
-                          nmf_span_t span)
+                          const val *state, nmf_span_t span)
 {
     binding *entry = find_child(l, name);
     if (!entry || entry->used) {
@@ -5647,6 +5893,8 @@ static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, c
         return NULL;
     }
     entry->used = true;
+    if (state && !(entry->data = with_state(l, entry->data, state)))
+        return NULL;
     nmf_text_t outer = l->scope;
     l->scope = entry->name;
     const val *restored = restore_in(l, entry, name, items, proto, script, span);
@@ -5678,6 +5926,15 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         reject(l, id->span, "a binding without a name, for a behavior without a prototype");
         return NULL;
     }
+    /* A graph whose source gives no flags has none. */
+    if (!proto && !script && is(settings, RECORD) && !get(settings, "flags")) {
+        val *flagged = replaced(l->arena, settings, "flags", number(l->arena, 0), NULL);
+        val *named = flagged ? replaced(l->arena, id, "settings", flagged, NULL) : NULL;
+        if (!named)
+            return NULL;
+        entry->data = id = named;
+        settings = flagged;
+    }
     val *b = copy_except(l->arena, settings, topology, 5);
     const val *flags = get(settings, "flags");
     if (!b || b->as.record.count != settings->as.record.count || !is(flags, UNSIGNED) ||
@@ -5700,9 +5957,13 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
     for (size_t i = 0; i < items.count; i++) {
         const item *x = items.data[i];
         const nmf_ast_name_t *n = item_name(x);
-        if (!n || !n->text.size || x->annotations || (proto && x->kind != NMF_ITEM_PORT))
+        /* `without target;` names none. */
+        bool no_target = x->kind == NMF_ITEM_PORT && x->as.port.absent && x->as.port.lane == NMF_PORT_TARGET;
+        if (!n || (!n->text.size && !no_target) ||
+            (x->annotations && x->annotations->count != (x->annotations->behavior_state != NULL)) ||
+            (proto && x->kind != NMF_ITEM_PORT))
             goto unsupported;
-        for (size_t j = 0; j < i; j++)
+        for (size_t j = 0; j < i && !no_target; j++)
             /* A node's pin and output can share a name: they are different lanes. */
             if (nmf_text_equal(n->text, item_name(items.data[j])->text) &&
                 !(x->kind == NMF_ITEM_PORT && items.data[j]->kind == NMF_ITEM_PORT &&
@@ -5717,6 +5978,44 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 /* The saved lists lack it; the places of the rest follow. */
                 if (!proto)
                     goto unsupported;
+                if (x->as.port.lane == NMF_PORT_TARGET && is(get(settings, "target"), REF)) {
+                    reject(l, x->span, "the node has a target");
+                    return NULL;
+                }
+                break;
+            }
+            if (proto && x->as.port.lane == NMF_PORT_TARGET && x->as.port.value) {
+                /* `target NAME: TYPE = VALUE;`, which reads like a pin. */
+                const val *t = get(settings, "target");
+                size_t k = is(t, REF) ? nmf_doc_index(l->source, t->as.text) : SIZE_MAX;
+                root *target = k == SIZE_MAX ? NULL : l->source->roots[k];
+                if (!target || !type(target, "ParameterIn")) {
+                    reject(l, x->span, "the node has no target");
+                    return NULL;
+                }
+                const val *direct = get(target->as.object.fields, "direct");
+                if (!direct)
+                    direct = get(target->as.object.fields, "shared");
+                if ((direct && !get(direct, "source") ? !restore_link(l, target, x)
+                                                      : !restore_value(l, target->as.object.fields, x)) ||
+                    !restore_disabled(l, target, x))
+                    return NULL;
+                break;
+            }
+            if (proto && x->as.port.typeless) {
+                /* `pin NAME: none;`: its record has no type and no source. */
+                root *pin = slot_record(l, get(settings, "pins"), x);
+                if (!pin)
+                    return NULL;
+                const val *direct = get(pin->as.object.fields, "direct");
+                nmf_guid_t t;
+                if (!type(pin, "ParameterIn") || !is(get(direct, "source"), NONE) ||
+                    !parameter_type(pin->as.object.fields, &t) || t.d1 != 0x1cb10760u || t.d2 != 0x419f50c5u) {
+                    reject(l, x->span, "the pin's record has a type or a source");
+                    return NULL;
+                }
+                if (!restore_disabled(l, pin, x))
+                    return NULL;
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN && x->as.port.value) {
@@ -5726,15 +6025,20 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 const val *direct = get(pin->as.object.fields, "direct");
                 if (!direct)
                     direct = get(pin->as.object.fields, "shared");
-                if (type(pin, "ParameterIn") && direct && !get(direct, "source")
-                        ? !restore_link(l, pin, x)
-                        : !restore_constant(l, get(settings, "pins"), x))
+                if ((type(pin, "ParameterIn") && direct && !get(direct, "source")
+                         ? !restore_link(l, pin, x)
+                         : !restore_constant(l, get(settings, "pins"), x)) ||
+                    !restore_disabled(l, pin, x))
                     return NULL;
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.value) {
-                reject(l, x->as.port.value->span, "an output names the parameters it writes after ->");
-                return NULL;
+                /* `pout NAME: TYPE = VALUE`: what the output was saved holding. */
+                root *out = slot_record(l, get(settings, "pouts"), x);
+                if (!out || !restore_held(l, out, "ParameterOut", x))
+                    return NULL;
+                if (!x->as.port.alias.text.data && !x->as.port.destination)
+                    break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && x->as.port.alias.text.data) {
                 /* `as NAME` names the output's own record. */
@@ -5770,7 +6074,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             if (!x->as.port.pulse || (x->as.port.lane != NMF_PORT_IN && x->as.port.lane != NMF_PORT_OUT))
                 goto unsupported;
             int k = x->as.port.lane == NMF_PORT_OUT;
-            if (!restore_pulse(l, id, ports[k], k))
+            if (!restore_pulse(l, id, ports[k], k, x->as.port.saved_active))
                 goto mismatch;
             break;
         }
@@ -5795,7 +6099,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
             nmf_ast_items_t body = node ? x->as.node.body : x->as.graph.items;
             if (node && !x->as.node.exact && !(body = saved_pulses(l, n->text, body)).data && body.count)
                 return NULL;
-            const val *child = restore(l, n->text, body, selector, false, x->span);
+            const val *child = restore(l, n->text, body, selector, false,
+                                       x->annotations ? x->annotations->behavior_state : NULL, x->span);
             if (!child)
                 return NULL;
             push(nodes, (val *)child);
@@ -5847,7 +6152,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         /* A native node may leave its pulses out; they are all its own. */
         if (proto && !declares_pulses(items, k))
             while (length(ports[k]) < length(get(id, lane(k))))
-                if (!restore_pulse(l, id, ports[k], k))
+                if (!restore_pulse(l, id, ports[k], k, false))
                     goto mismatch;
         if (length(ports[k]) != length(get(id, lane(k))))
             goto mismatch;
@@ -5969,6 +6274,9 @@ static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, nmf_ast_items_
             kept.data[kept.count++] = e;
             continue;
         }
+        /* One the node lacks: its saved pulses are the block's first ones. */
+        if (e->as.port.absent)
+            continue;
         int k = e->as.port.lane == NMF_PORT_OUT;
         const val *list = lists[k];
         while (next[k] < length(list)) {
@@ -6001,7 +6309,7 @@ static bool saved_labels(lowering *l, nmf_ast_items_t items)
             item *e = x->as.node.body.data[j];
             /* A pin or output given only its type: its record has it. A
              * slot the node leaves out stays, for the places of the rest. */
-            if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse && !e->as.port.absent &&
+            if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse && !e->as.port.absent && !e->as.port.typeless &&
                 (e->as.port.lane == NMF_PORT_OUT || e->as.port.lane == NMF_PORT_IN) &&
                 !e->as.port.label.text.data && !e->as.port.value && !e->as.port.destination &&
                 !e->as.port.alias.text.data)
@@ -6052,14 +6360,17 @@ static bool constant_line(lowering *l, const item *node, const char *name)
     }
     return false;
 }
-/* Whether a node's body gives a setting or local of its block a value. */
-static bool local_line(const item *node, const char *name)
+/* Whether a node's body gives a setting or local of its block, or with
+ * `output` an output, a value. */
+static bool local_line(const item *node, const char *name, bool output)
 {
     for (size_t i = 0; i < node->as.node.body.count; i++) {
         const item *x = node->as.node.body.data[i];
-        if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && x->as.port.value &&
-            (x->as.port.lane == NMF_PORT_SETTING || x->as.port.lane == NMF_PORT_LOCAL) &&
-            nmf_text_is(x->as.port.name.text, name))
+        bool lane = output ? x->as.port.lane == NMF_PORT_OUT
+                           : x->as.port.lane == NMF_PORT_SETTING || x->as.port.lane == NMF_PORT_LOCAL;
+        if (x->kind == NMF_ITEM_PORT && !x->as.port.pulse && x->as.port.value && lane &&
+            (nmf_text_is(x->as.port.name.text, name) ||
+             (x->as.port.label.text.data && nmf_text_is(x->as.port.label.text, name))))
             return true;
     }
     return false;
@@ -6392,7 +6703,8 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 }
                 /* A setting or local its line gives takes that value, not
                  * its default. */
-                bool lined = kind == NMF_SLOT_LOCAL && slot.name && local_line(x, slot.name);
+                bool lined = (kind == NMF_SLOT_LOCAL || kind == NMF_SLOT_OUT) && slot.name &&
+                             local_line(x, slot.name, kind == NMF_SLOT_OUT);
                 if (!fill_slot(l, at(list, j), &slot, lined ? NMF_SLOT_IN : (nmf_slot_kind_t)kind))
                     return false;
                 if (kind != NMF_SLOT_IN || !r)
@@ -6946,9 +7258,11 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
             if (s->kind != NMF_ROOT_SCRIPT || !find(l, s->name.text) ||
                 !nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
                 continue;
-            if (s->attribute_count)
+            const nmf_ast_attribute_t *state = nmf_ast_attribute(s, "behavior_state");
+            if (s->attribute_count > (state != NULL))
                 return reject(l, s->span, "unexpected script attributes");
-            const val *id = restore(l, s->name.text, s->as.script.items, NULL, true, s->span);
+            const val *id = restore(l, s->name.text, s->as.script.items, NULL, true,
+                                    state ? state->value : NULL, s->span);
             if (!id)
                 return false;
             push(list, (val *)id);

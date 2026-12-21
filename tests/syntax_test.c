@@ -295,9 +295,9 @@ static void item_attributes(void)
     tree = NULL;
     nmf_diagnostic_t d = {0};
     REQUIRE(nmf_syntax_read(source, &tree, &d) == NMF_INVALID_SOURCE && !tree);
-    REQUIRE(d.detail && strstr(d.detail, "Attributes on items are not supported"));
+    REQUIRE(d.detail && strstr(d.detail, "Attribute 'priority' is not allowed on a slot"));
     REQUIRE(d.path && !strcmp(d.path, source.path));
-    REQUIRE(d.line == 2 && d.column == 2 && d.end_line == 2 && d.end_column == 16);
+    REQUIRE(d.line == 2 && d.column == 4 && d.end_line == 2 && d.end_column == 12);
     nmf_diagnostic_release(&d);
 
     const char *bad[] = {

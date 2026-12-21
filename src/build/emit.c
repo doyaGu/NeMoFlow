@@ -2,6 +2,7 @@
 #include "structure.h"
 #include "values.h"
 
+#include "../model/behavior_flags.h"
 #include "../model/common.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
@@ -108,6 +109,50 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
     }
 }
 
+bool nmf_role_saved_state(const nmf_role_t *v, nmf_saved_state_t *out)
+{
+    *out = (nmf_saved_state_t){0};
+    if (v->saved_active)
+        out->present |= NMF_SAVED_ACTIVE;
+    if (v->disabled)
+        out->present |= NMF_SAVED_DISABLED;
+    const nmf_ast_value_t *state = v->saved_state;
+    for (size_t i = 0; state && i < state->as.record.count; i++) {
+        const nmf_ast_field_t *f = &state->as.record.fields[i];
+        /* The parser has checked each is a 32-bit integer of its kind. */
+        int64_t n = f->value->kind == NMF_VALUE_SIGNED ? f->value->as.signed_integer
+                                                       : (int64_t)f->value->as.unsigned_integer;
+        if (nmf_text_is(f->key, "flags"))
+            out->present |= NMF_SAVED_FLAGS, out->flags = (uint32_t)n;
+        else if (nmf_text_is(f->key, "priority"))
+            out->present |= NMF_SAVED_PRIORITY, out->priority = (int32_t)n;
+        else if (nmf_text_is(f->key, "compatible_class"))
+            out->present |= NMF_SAVED_CLASS, out->compatible_class = (int32_t)n;
+        else if (nmf_text_is(f->key, "version"))
+            out->present |= NMF_SAVED_VERSION, out->version = (uint32_t)n;
+        else if (nmf_text_is(f->key, "runtime_flags"))
+            out->present |= NMF_SAVED_RUNTIME_FLAGS, out->runtime_flags = (uint32_t)n;
+        else if (nmf_text_is(f->key, "activity"))
+            out->present |= NMF_SAVED_ACTIVITY, out->activity = (uint32_t)n;
+    }
+    if (out->present & NMF_SAVED_FLAGS) {
+        /* Saved flags hold the runtime bits too, which go apart. */
+        if (out->flags & NMF_BEHAVIOR_RUNTIME_STATE) {
+            out->runtime_flags |= out->flags & NMF_BEHAVIOR_RUNTIME_STATE;
+            out->present |= NMF_SAVED_RUNTIME_FLAGS;
+        }
+        /* Two bits only say that a priority, or a class other than any
+         * object's, was saved after them: without them, none was. */
+        if (!(out->flags & NMF_BEHAVIOR_SAVED_PRIORITY) && !(out->present & NMF_SAVED_PRIORITY))
+            out->present |= NMF_SAVED_PRIORITY, out->priority = 0;
+        if (!(out->flags & NMF_BEHAVIOR_SAVED_CLASS) && !(out->present & NMF_SAVED_CLASS))
+            out->present |= NMF_SAVED_CLASS, out->compatible_class = NMF_CLASS_BEHAVIORAL_OBJECT;
+        out->flags &= ~(uint32_t)(NMF_BEHAVIOR_RUNTIME_STATE | NMF_BEHAVIOR_SAVED_PRIORITY |
+                                  NMF_BEHAVIOR_SAVED_CLASS);
+    }
+    return out->present != 0;
+}
+
 nmf_status_t nmf_structure_check_layout(const nmf_structure_t *s, nmf_diagnostic_t *d)
 {
     if (s->editor_layout_available)
@@ -136,7 +181,7 @@ nmf_status_t nmf_structure_check_builder(const nmf_structure_t *s, const nmf_bui
         nmf_structure_locate(s, d, s->exposed[0].site);
         return NMF_UNSUPPORTED;
     }
-    for (size_t i = 0; i < s->count && (!b->operation || !b->link_delayed); i++) {
+    for (size_t i = 0; i < s->count && (!b->operation || !b->link_delayed || !b->saved); i++) {
         const nmf_role_t *v = &s->roles[i];
         if (!v->present)
             continue;
@@ -145,6 +190,9 @@ nmf_status_t nmf_structure_check_builder(const nmf_structure_t *s, const nmf_bui
             missing = "parameter operations";
         if (v->kind == NMF_ROLE_LINK && (v->current_delay || v->initial_delay) && !b->link_delayed)
             missing = "delayed pulse links";
+        nmf_saved_state_t state;
+        if (!b->saved && nmf_role_saved_state(v, &state))
+            missing = "saved behavior, pulse or pin state";
         if (missing) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: the host cannot build %s", missing);
             nmf_structure_locate(s, d, v->site);
@@ -200,6 +248,10 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
         }
         out->host_status = made(s, b, objects, v, parent, members, member_count);
         free(members);
+        /* A graph made inside this one takes its class now. */
+        nmf_saved_state_t state;
+        if (!out->host_status && v->kind == NMF_ROLE_GRAPH && nmf_role_saved_state(v, &state))
+            out->host_status = b->saved(b->user, v->id, &state);
         if (out->host_status) {
             result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot allocate role %s",
                                     v->key);
@@ -243,6 +295,20 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
             result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot connect %s -> %s",
                                     from->key, to->key);
             nmf_structure_locate(s, d, wire->site);
+        }
+    }
+    /* Saved state goes on last: making slots and links can change a
+     * behavior's flags. */
+    for (size_t i = 0; i < s->count && result == NMF_OK; i++) {
+        const nmf_role_t *v = &s->roles[i];
+        nmf_saved_state_t state;
+        if (!v->present || !v->id || v->bound_interface || !nmf_role_saved_state(v, &state))
+            continue;
+        out->host_status = b->saved(b->user, v->id, &state);
+        if (out->host_status) {
+            result = nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_NATIVE: cannot give %s its saved state",
+                                    v->key);
+            nmf_structure_locate(s, d, v->site);
         }
     }
     return result;

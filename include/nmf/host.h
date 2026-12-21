@@ -202,6 +202,22 @@ typedef struct nmf_objects {
 
 /* ---- The builder --------------------------------------------------------- */
 
+/* What a behavior, pulse or pin was saved with, where the source gives it.
+ * `present` holds the NMF_SAVED_* bits of the fields given; a field left
+ * out keeps what the host made. Behavior fields take the Virtools SDK's
+ * values: CKBEHAVIOR_* flags, and the scene activity flags of a script. */
+enum {
+    NMF_SAVED_FLAGS = 0x01, NMF_SAVED_PRIORITY = 0x02, NMF_SAVED_CLASS = 0x04,
+    NMF_SAVED_VERSION = 0x08, NMF_SAVED_RUNTIME_FLAGS = 0x10, NMF_SAVED_ACTIVITY = 0x20,
+    NMF_SAVED_ACTIVE = 0x40,  /* A pulse: active when saved. */
+    NMF_SAVED_DISABLED = 0x80 /* A pin or target: off. */
+};
+typedef struct nmf_saved_state {
+    unsigned present;
+    uint32_t flags, version, runtime_flags, activity;
+    int32_t priority, compatible_class;
+} nmf_saved_state_t;
+
 /* Making graphs. The host creates what it is asked for and nothing else: a
  * node gets no ports beyond those NeMoFlow adds to it. */
 typedef struct nmf_builder {
@@ -250,6 +266,9 @@ typedef struct nmf_builder {
      * iteration setting without changing the host. Return zero on success.
      * The compiler uses the value to check supported paths before emission. */
     int (*iteration_budget)(void *user, int32_t *out);
+    /* Optional. Give an object the state its source says it was saved
+     * with, once everything of it is made. */
+    int (*saved)(void *user, nmf_object_t object, const nmf_saved_state_t *state);
 } nmf_builder_t;
 
 /* ---- A host as a whole --------------------------------------------------- */

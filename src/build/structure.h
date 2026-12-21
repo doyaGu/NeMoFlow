@@ -86,6 +86,8 @@ bool nmf_structure_record(nmf_structure_t *, const char *key, nmf_role_kind_t, u
 int nmf_structure_find(const nmf_structure_t *, const char *key);
 /* The number of roles that are present. */
 size_t nmf_structure_present(const nmf_structure_t *);
+/* What a role's source says it was saved with; false for nothing. */
+bool nmf_role_saved_state(const nmf_role_t *, nmf_saved_state_t *);
 
 /* Capture provenance for later emission, which can outlive the AST. This
  * is best effort and only done when declaration diagnostics are requested. */

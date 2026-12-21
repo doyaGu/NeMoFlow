@@ -84,6 +84,11 @@ typedef struct nmf_role {
     bool frame_entry;    /* An output reached only by a later frame of a verified native pump. */
     unsigned transition_limit;
     int priority;
+    /* What the source says it was saved with: a behavior's
+     * `@[behavior_state]` record, a pulse's saved_active, a pin's
+     * disabled. */
+    const nmf_ast_value_t *saved_state;
+    bool saved_active, disabled;
     nmf_layout_rect_t layout;
     /* Defaults assigned at birth by the file editor. The owner ID also
      * reserves the position while the role is absent from its graph. */

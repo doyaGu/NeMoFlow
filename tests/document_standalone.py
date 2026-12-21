@@ -8,14 +8,23 @@ source: this removes them, and the parameter records that only bound scripts
 own, then runs `compile --new` and lifts the result again. Documents listed in
 KNOWN must still fail with the reason given there, so a gap that closes or
 changes is noticed.
+
+With --compare it also checks that the standalone build runs like the
+original: both are decompiled and their behavior graphs compared in the form
+behavior_graphs.py describes, which leaves out names, IDs and editor data.
 """
 
 import argparse
+import collections
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import behavior_graphs  # noqa: E402
 
 # Documents whose objects refer to records their scripts create.
 KNOWN = {}
@@ -81,7 +90,7 @@ def first_error(result):
     return re.sub(r'\s*\(in [^)]*\)', '', line).strip()
 
 
-def check(cli, path):
+def check(cli, path, compare=False):
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-') as tmp:
         work = Path(tmp)
         lifted, source, built = work / 'lifted.nmf', work / 'standalone.nmf', work / 'standalone.nmo'
@@ -100,7 +109,15 @@ def check(cli, path):
         result = run('decompile', '--objects', '--lift', built, '-o', work / 'again.nmf')
         if result.returncode:
             return 'relift', first_error(result)
-        return 'ok', ''
+        if not compare:
+            return 'ok', ''
+        views = []
+        for document, view in ((path, work / 'original.nmf'), (built, work / 'built.nmf')):
+            result = run('decompile', '--objects', document, '-o', view)
+            if result.returncode:
+                return 'decompile', first_error(result)
+            views.append(view.read_text(encoding='utf-8'))
+        return 'ok', behavior_graphs.kinds(*behavior_graphs.compare(*views))
 
 
 def main():
@@ -110,6 +127,8 @@ def main():
     args.add_argument('--library', type=Path, default=Path(__file__).resolve().parent.parent / 'library')
     args.add_argument('--root', type=Path, required=True, help='corpus directory')
     args.add_argument('--jobs', type=int, default=2)
+    args.add_argument('--compare', action='store_true',
+                      help='also compare behavior graphs with the original')
     opts = args.parse_args()
     root = opts.root.resolve()
     paths = sorted(p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in ('.cmo', '.nmo'))
@@ -117,20 +136,32 @@ def main():
         args.error('no documents found')
     cli = [opts.cli.resolve(), '--data-dir', opts.data_dir.resolve(), '--library', opts.library.resolve()]
     with ThreadPoolExecutor(max_workers=opts.jobs) as pool:
-        results = list(pool.map(lambda p: check(cli, p), paths))
-    failures, passed, without = [], 0, 0
+        results = list(pool.map(lambda p: check(cli, p, opts.compare), paths))
+    failures, passed, without, same = [], 0, 0, 0
+    totals, documents = collections.Counter(), collections.Counter()
     for path, (stage, why) in zip(paths, results):
         known = KNOWN.get(path.name)
         if stage == 'no scripts':
             without += 1
         elif stage == 'ok' and not known:
             passed += 1
+            if opts.compare and not why:
+                same += 1
+            elif opts.compare:
+                failures.append(f'{path.relative_to(root)}: runs differently: '
+                                f'{sum(why.values())} differences')
+                totals.update(why)
+                documents.update(why.keys())
         elif stage == 'ok':
             failures.append(f'{path.relative_to(root)}: now compiles; remove it from KNOWN')
         elif not known or known not in why:
             failures.append(f'{path.relative_to(root)}: {stage}: {why}')
     print(f'{passed} documents with scripts compile standalone, {len(KNOWN)} known gaps, '
           f'{without} without scripts')
+    if opts.compare:
+        print(f'{same} of {passed} run like the original')
+        for kind, count in totals.most_common():
+            print(f'{count:7} in {documents[kind]:2} documents: {kind}')
     if failures:
         raise SystemExit('\n'.join(failures))
 

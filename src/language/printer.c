@@ -1020,6 +1020,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         expression(b, v->as.wire.value);
         break;
     case NMF_ITEM_PORT:
+        if (v->as.port.saved_active)
+            text(b, "@[saved_active: true] ");
+        if (v->as.port.disabled && !(record && record->saved_disabled))
+            text(b, "@[disabled: true] ");
         if (v->as.port.absent)
             text(b, "without ");
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
@@ -1028,6 +1032,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             text(b, "[");
             expression(b, v->as.port.override_index);
             text(b, "]");
+        } else if (v->as.port.absent && v->as.port.lane == NMF_PORT_TARGET) {
         } else {
             text(b, " ");
             name(b, v->as.port.name);
@@ -1036,7 +1041,9 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                 nmf_literal_write_string(b->text, v->as.port.label.text);
             }
         }
-        if (!v->as.port.pulse && v->as.port.type.name.text.data) {
+        if (v->as.port.typeless)
+            text(b, ": none");
+        else if (!v->as.port.pulse && v->as.port.type.name.text.data) {
             text(b, ": ");
             type_reference(b, v->as.port.type);
         }

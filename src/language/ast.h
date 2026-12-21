@@ -436,6 +436,13 @@ struct nmf_ast_item {
              * prototype does not list. */
             bool conditional;
             bool absent; /* `without`: a slot of its block the node does not have */
+            /* `@[saved_active: true]`: a pulse active when saved, as a
+             * script's start is; `@[disabled: true]`: an input that was
+             * off. */
+            bool saved_active, disabled;
+            /* `pin NAME: none;` in a with: a pin saved with no type, which
+             * holds nothing. Its type names the host's None type. */
+            bool typeless;
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
@@ -695,6 +702,9 @@ typedef struct nmf_ast_item_attributes {
     const nmf_ast_attribute_join_t *joins;
     size_t count;
     nmf_layout_rect_t layout;
+    /* `@[behavior_state: {...}]`: what the node or graph was saved with
+     * where that is not what the compiler makes. */
+    const nmf_ast_value_t *behavior_state;
 } nmf_ast_item_attributes_t;
 
 /* `ref Name: parameter = parameter(file_id: N);` at the top of an anchored

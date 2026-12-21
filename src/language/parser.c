@@ -1737,6 +1737,9 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
 
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth);
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node);
+static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled);
+static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, bool disabled);
+static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state);
 
 /* Whether the token after the current one is the word `text`. */
 static bool next_word(const parser_t *p, const char *text)
@@ -1749,7 +1752,7 @@ static bool next_word(const parser_t *p, const char *text)
 /* Find the declaration before validating its attributes. Malformed lists
  * are left to the attribute parser. */
 typedef enum item_annotation {
-    ANNOTATION_DEFINITION, ANNOTATION_NODE, ANNOTATION_GRAPH, ANNOTATION_OTHER
+    ANNOTATION_DEFINITION, ANNOTATION_NODE, ANNOTATION_GRAPH, ANNOTATION_PORT, ANNOTATION_OTHER
 } item_annotation_t;
 
 static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
@@ -1777,6 +1780,9 @@ static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
         return ANNOTATION_NODE;
     if (nmf_lexer_is(&ahead, "graph"))
         return ANNOTATION_GRAPH;
+    if (nmf_lexer_is(&ahead, "in") || nmf_lexer_is(&ahead, "out") || nmf_lexer_is(&ahead, "pin") ||
+        nmf_lexer_is(&ahead, "target"))
+        return ANNOTATION_PORT;
     if (nmf_lexer_is(&ahead, "extern")) {
         nmf_lexer_next(&ahead);
         if (nmf_lexer_is(&ahead, "type") || nmf_lexer_is(&ahead, "operation"))
@@ -1817,7 +1823,17 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
             fail_at(p, item->as.port.label.span, "A saved name cannot contain NUL");
     }
     if (!pulse) {
-        if (with_values ? take(p, ':') : need(p, ':'))
+        bool typed = with_values ? take(p, ':') : need(p, ':');
+        if (typed && in_with && lane == NMF_PORT_IN && at_word(p, "none")) {
+            /* A pin saved with no type, such as a one-operand Op's second. */
+            item->as.port.type.name = (nmf_ast_name_t){.text = {"None", 4}, .span = p->lex.span};
+            item->as.port.typeless = true;
+            advance(p);
+            if (p->lex.kind != ';') {
+                fail(p, "A pin of no type holds no value");
+                return false;
+            }
+        } else if (typed)
             qualified_type(p, &item->as.port.type);
         /* An output may name, after its value, the parameters it writes; a
          * node's output in a with may also give its readers a name. */
@@ -1868,13 +1884,22 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         return (nmf_ast_items_t){0};
     while (!p->failed && p->lex.kind != '}') {
         nmf_port_kind_t lane;
-        bool pulse;
+        bool pulse, saved_active = false, disabled = false;
         size_t begin = p->lex.span.begin;
-        /* `without pin NAME;` names a slot of its block the node lacks. */
+        if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled))
+            break;
+        /* `without pin NAME;` names a slot of its block the node lacks,
+         * `without out NAME;` a pulse;
+         * `without target;` says it has no target and works on its
+         * script's owner. */
         bool without = word(p, "without");
         if (!slot_kind(p, &lane, &pulse)) {
             fail_at(p, (nmf_span_t){begin, p->lex.span.end},
                     "with gives a node's slots: in, out, pin, pout, local, setting and target");
+            break;
+        }
+        if (without && (saved_active || disabled)) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end}, "A slot the node lacks has no saved state");
             break;
         }
         if (without) {
@@ -1885,13 +1910,8 @@ static nmf_ast_items_t node_overrides(parser_t *p)
             entry->as.port.lane = lane;
             entry->as.port.pulse = pulse;
             entry->as.port.absent = true;
-            if (pulse || lane == NMF_PORT_TARGET) {
-                fail_at(p, (nmf_span_t){begin, p->lex.span.end},
-                        "without names a pin, pout, local or setting of the node's block");
-                break;
-            }
             advance(p);
-            if (!structural_name(p, &entry->as.port.name) || !need(p, ';'))
+            if ((lane != NMF_PORT_TARGET && !structural_name(p, &entry->as.port.name)) || !need(p, ';'))
                 break;
             entry->span = span_from(p, begin);
             entry->origin = p->source;
@@ -1903,6 +1923,8 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         if (!entry || !slot(p, entry, lane, pulse, !pulse, true))
             break;
         entry->span = span_from(p, begin);
+        if (!saved_port(p, entry, saved_active, disabled))
+            break;
         entry->origin = p->source;
         PUSH(p, list, entry);
     }
@@ -2037,7 +2059,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         size_t begin = p->lex.span.begin;
         nmf_ast_item_t item = {0};
         nmf_port_kind_t lane;
-        bool pulse;
+        bool pulse, saved_active = false, disabled = false;
         if (p->lex.kind == '@') {
             nmf_span_t annotation;
             item_annotation_t kind = item_annotation(p, &annotation);
@@ -2048,6 +2070,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             }
             if ((kind == ANNOTATION_NODE || kind == ANNOTATION_GRAPH) &&
                 !item_attributes(p, &item, kind == ANNOTATION_NODE))
+                break;
+            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled))
                 break;
         }
         if (body == BODY_FSM && !at_word(p, "state")) {
@@ -2204,6 +2228,9 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (slot_kind(p, &lane, &pulse)) {
             if (!slot(p, &item, lane, pulse, false, false))
                 break;
+            item.span = span_from(p, begin);
+            if (!saved_port(p, &item, saved_active, disabled))
+                break;
         } else {
             /* Words the language reserves for declarations it does not have yet. */
             if (p->lex.kind == NMF_TOKEN_IDENTIFIER &&
@@ -2239,7 +2266,7 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
  * type's declaration writes what the host's type is (§3.10.13). */
 enum {
     ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8, ON_OBJECT = 16, ON_DOCUMENT = 32,
-    ON_NODE = 64, ON_GRAPH = 128, ON_OVERLAY = 256
+    ON_NODE = 64, ON_GRAPH = 128, ON_OVERLAY = 256, ON_PORT = 512
 };
 static const struct {
     const char *name;
@@ -2258,11 +2285,11 @@ static const struct {
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
     {"raw_name", ON_SCRIPT | ON_OBJECT, false}, {"lift", ON_SCRIPT, false},
     {"control_lift", ON_SCRIPT, false},
-    {"behavior_state", ON_SCRIPT, false},
+    {"behavior_state", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"priority", ON_NODE, false},
     {"layout", ON_NODE | ON_GRAPH, false},
     {"region_lift", 0, false}, {"operation", 0, false}, {"cell_type", 0, false},
-    {"saved_active", 0, false}, {"disabled", 0, false},
+    {"saved_active", ON_PORT, false}, {"disabled", ON_PORT, false},
 };
 
 /* The attribute of a name; -1 for none. */
@@ -2394,6 +2421,45 @@ static bool set_layout(parser_t *p, const nmf_ast_value_t *v, nmf_layout_rect_t 
 
 static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *, unsigned);
 
+/* `@[saved_active: true]` before a pulse, `@[disabled: true]` before a pin
+ * or target: the state it was saved in. */
+static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled)
+{
+    nmf_ast_root_t annotation = {0};
+    if (!attributes(p, &annotation, false))
+        return false;
+    const nmf_ast_attribute_t *other = foreign(&annotation, ON_PORT);
+    if (other) {
+        fail_at(p, other->name.span, "Attribute '%s' is not allowed on a slot", other->name.text.data);
+        return false;
+    }
+    const nmf_ast_value_t *values[] = {attribute(&annotation, "saved_active"), attribute(&annotation, "disabled")};
+    bool *flags[] = {saved_active, disabled};
+    for (int i = 0; i < 2; i++) {
+        if (values[i] && (values[i]->kind != NMF_VALUE_BOOL || !values[i]->as.boolean)) {
+            fail_at(p, values[i]->span, "Expected true");
+            return false;
+        }
+        *flags[i] = values[i] != NULL;
+    }
+    return true;
+}
+static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, bool disabled)
+{
+    if (saved_active && !item->as.port.pulse) {
+        fail_at(p, item->span, "saved_active marks a pulse");
+        return false;
+    }
+    if (disabled && (item->as.port.pulse ||
+                     (item->as.port.lane != NMF_PORT_IN && item->as.port.lane != NMF_PORT_TARGET))) {
+        fail_at(p, item->span, "disabled marks a pin or a target");
+        return false;
+    }
+    item->as.port.saved_active = saved_active;
+    item->as.port.disabled = disabled;
+    return true;
+}
+
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
 {
     nmf_ast_root_t annotation = {0};
@@ -2406,11 +2472,13 @@ static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
         return false;
     }
     const nmf_ast_value_t *priority = attribute(&annotation, "priority"),
-                          *layout = attribute(&annotation, "layout");
+                          *layout = attribute(&annotation, "layout"),
+                          *state = attribute(&annotation, "behavior_state");
     nmf_ast_item_attributes_t *saved = allocate(p, sizeof(*saved));
     if (!saved || (priority && !set_priority(p, priority, &item->as.node.priority)) ||
-        (layout && !set_layout(p, layout, &saved->layout)))
+        (layout && !set_layout(p, layout, &saved->layout)) || (state && !saved_behavior_state(p, state)))
         return false;
+    saved->behavior_state = state;
     saved->items = annotation.attributes;
     saved->count = annotation.attribute_count;
     saved->joins = annotation.attribute_joins;
@@ -2498,7 +2566,7 @@ static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state)
         const nmf_ast_value_t *v = field->value;
         bool signed_field = nmf_text_is(field->key, "priority") || nmf_text_is(field->key, "compatible_class");
         bool unsigned_field = nmf_text_is(field->key, "flags") || nmf_text_is(field->key, "runtime_flags") ||
-                              nmf_text_is(field->key, "version");
+                              nmf_text_is(field->key, "version") || nmf_text_is(field->key, "activity");
         if (!signed_field && !unsigned_field) {
             fail_at(p, v->span, "Unknown behavior_state field '%s'", field->key.data);
             return false;
@@ -3133,7 +3201,9 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
                            *lift = attribute(root, "lift"),
                            *control_lift = attribute(root, "control_lift"),
                            *behavior_state = attribute(root, "behavior_state");
-    bool anchored = anchor || hash || raw_name || lift || control_lift || behavior_state;
+    /* A script without a file_id may still give the state it was saved
+     * with, which the compiler then gives it. */
+    bool anchored = anchor || hash || raw_name || lift || control_lift;
     if (anchored && !root_anchor(p, root, "script"))
         return false;
     if (behavior_state && !saved_behavior_state(p, behavior_state))

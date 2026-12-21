@@ -405,6 +405,35 @@ static int node(void *user, nmf_object_t parent, nmf_guid_t prototype, const cha
     return nmo_script_edit_set_attributes(tx, id, &attributes);
 }
 
+static int saved_state(void *user, nmf_object_t object, const nmf_saved_state_t *state)
+{
+    nmo_script_edit_tx_t *tx = user;
+    nmo_script_edit_attributes_t a;
+    nmo_status_t status = nmo_script_edit_get_attributes(nmo_script_edit_document(tx), (uint32_t)object, &a);
+    if (status != NMO_OK)
+        return status;
+    unsigned p = state->present;
+    if (p & NMF_SAVED_FLAGS)
+        a.flags = state->flags;
+    if (p & NMF_SAVED_PRIORITY)
+        a.priority = state->priority;
+    if (p & NMF_SAVED_CLASS)
+        a.compatible_class_id = state->compatible_class;
+    if (p & NMF_SAVED_VERSION)
+        a.block_version = state->version;
+    if (p & NMF_SAVED_RUNTIME_FLAGS)
+        a.runtime_flags = state->runtime_flags;
+    if (p & NMF_SAVED_ACTIVITY) {
+        a.single_activity_flags = state->activity;
+        a.has_single_activity = true;
+    }
+    if (p & NMF_SAVED_ACTIVE)
+        a.active = true;
+    if (p & NMF_SAVED_DISABLED)
+        a.disabled = true;
+    return nmo_script_edit_set_attributes(tx, (uint32_t)object, &a);
+}
+
 static int pulse(void *user, nmf_object_t owner, bool output, const char *name, nmf_object_t *out)
 {
     uint32_t id = 0;
@@ -652,5 +681,6 @@ nmf_builder_t nmf_libnmo_builder(nmo_script_edit_tx_t *tx)
                            .message = message,
                            .operation = make_operation,
                            .link_delayed = link_delayed,
-                           .expose_parameter = expose_parameter};
+                           .expose_parameter = expose_parameter,
+                           .saved = saved_state};
 }

@@ -259,7 +259,9 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
             return false;
         if (lex.kind == NMF_TOKEN_IDENTIFIER && previous != '.') {
             nmf_text_t key = slice(body.data, lex.span);
-            if (reserve_only) {
+            /* A node's target slot, `target Target: ...`, is no symbol's name. */
+            bool slot = nmf_text_is(word, "target");
+            if (reserve_only && !slot) {
                 if (!reserve(reserve_only, key) || (w->visible && !reserve(w->visible, key)))
                     return false;
                 rename_entry *e = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
@@ -272,12 +274,12 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                         nmf_text_is(word, "pout"))
                         e->owner = scope.path;
                 }
-            } else {
+            } else if (!reserve_only) {
                 nmf_append(w->out, body.data + last, lex.span.begin - last);
                 bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin;
                 if (owner)
                     write_text(w->out, alias(w, key));
-                else if (w->lifted)
+                else if (w->lifted && !slot)
                     write_scoped(w, key, scope.path);
                 else
                     write_text(w->out, key);

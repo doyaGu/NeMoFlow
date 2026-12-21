@@ -641,6 +641,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
         return c->role_status;
     s->roles[at].type = type;
     s->roles[at].overridden = v->as.port.overridden;
+    s->roles[at].disabled = v->as.port.disabled;
     const char *object_role = v->as.port.role.text.data;
     if (object_role) {
         if (!s->roles[owner].native_rtl || kind != NMF_ROLE_LOCAL ||
@@ -698,7 +699,8 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
 static bool left_out(nmf_ast_items_t without, nmf_port_kind_t lane, const char *name)
 {
     for (size_t i = 0; name && i < without.count; i++)
-        if (without.data[i]->as.port.lane == lane && nmf_text_is(without.data[i]->as.port.name.text, name))
+        if (!without.data[i]->as.port.pulse && without.data[i]->as.port.lane == lane &&
+            nmf_text_is(without.data[i]->as.port.name.text, name))
             return true;
     return false;
 }
@@ -729,8 +731,11 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
                 return fail(c, "target slot requires a targetable catalog signature");
             if ((status = typed(c, v, &type)) != NMF_OK)
                 return status;
-            if (!nmf_guid_equal(type, expected))
-                return fail(c, "target parameter type differs from catalog compatible class");
+            /* A saved node may hold its target at a type derived from the
+             * block's class, or one the class derives from. */
+            if (!nmf_guid_equal(type, expected) &&
+                !(catalog->compatible && catalog->compatible(catalog->user, type, expected)))
+                return fail(c, "target parameter type is not related to the block's compatible class");
             continue;
         }
         if (lane(v, NMF_PORT_IN) && pulse) {
@@ -862,7 +867,18 @@ static nmf_status_t native_contract(declaring_t *c, int at, nmf_ast_items_t item
     /* With no target parameter this native block listens on its owner. */
     bool implicit_wait_owner = nmf_guid_equal(p->guid, NMF_BLOCK_WAIT_MESSAGE) &&
                                p->version == NMF_BLOCK_WAIT_MESSAGE_VERSION;
-    size_t required_targets = (p->flags & NMF_BEHAVIOR_TARGETABLE) ? 1 : 0;
+    /* A node without its target works on its script's owner; one without
+     * some of its block's pulses has the rest. */
+    bool no_target = false;
+    size_t ins_left = 0, outs_left = 0;
+    for (size_t i = 0; i < without.count; i++) {
+        no_target = no_target || without.data[i]->as.port.lane == NMF_PORT_TARGET;
+        ins_left += without.data[i]->as.port.pulse && without.data[i]->as.port.lane == NMF_PORT_IN;
+        outs_left += without.data[i]->as.port.pulse && without.data[i]->as.port.lane == NMF_PORT_OUT;
+    }
+    ins += ins_left;
+    outs += outs_left;
+    size_t required_targets = (p->flags & NMF_BEHAVIOR_TARGETABLE) && !no_target ? 1 : 0;
     /* Pulses past the block's own are ones an instance adds to a lane that grows. */
     bool more_ins = ins > p->input_count &&
                     (p->flags & (NMF_BEHAVIOR_VARIABLE_INPUTS | NMF_BEHAVIOR_CREATES_INPUTS));
@@ -1564,6 +1580,8 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
             const char *tag = in ? "input" : "output";
             nmf_role_kind_t kind = in ? NMF_ROLE_IN : NMF_ROLE_OUT;
             at = named_role(c, owner, tag, name, kind);
+            if (at >= 0)
+                s->roles[at].saved_active = v->as.port.saved_active;
         } else if (v->kind == NMF_ITEM_CLOCK_WAVE && s->roles[owner].native_rtl) {
             at = named_role(c, owner, "clock_wave", name, NMF_ROLE_CLOCK_WAVE);
         } else if (v->kind == NMF_ITEM_OPERATION && !native_kind(s->roles[owner].kind)) {
@@ -1611,8 +1629,10 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                 if (!nmf_ast_item_children(v, &body))
                     body = (nmf_ast_items_t){0};
                 s->roles[at].prototype = proto;
-                if (v->annotations)
+                if (v->annotations) {
                     s->roles[at].layout = v->annotations->layout;
+                    s->roles[at].saved_state = v->annotations->behavior_state;
+                }
                 if (node) {
                     s->roles[at].priority = v->as.node.priority.value;
                     s->roles[at].synthesized = s->roles[owner].native_rtl && v->as.node.synthesized;
@@ -1783,6 +1803,8 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
     if (s->root < 0)
         return c.role_status;
+    const nmf_ast_attribute_t *state = nmf_ast_attribute(script, "behavior_state");
+    s->roles[s->root].saved_state = state ? state->value : NULL;
     nmf_status_t status = graph(&c, s->root, root_items(script), 0, NULL);
     nmf_status_t resolved = resolve_remotes(&c);
     if (status == NMF_OK)
@@ -1824,8 +1846,10 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
         s->root = role(&c, "graph", NMF_ROLE_GRAPH, graph_name, -1, -1, -1);
     if (s->root < 0)
         return c.role_status;
-    if (g->annotations)
+    if (g->annotations) {
         s->roles[s->root].layout = g->annotations->layout;
+        s->roles[s->root].saved_state = g->annotations->behavior_state;
+    }
     if (proto) {
         s->roles[s->root].prototype = proto;
         s->roles[s->root].priority = g->as.node.priority.value;

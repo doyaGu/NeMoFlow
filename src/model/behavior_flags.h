@@ -19,7 +19,15 @@ enum {
     NMF_BEHAVIOR_CREATES_OUTPUTS = 0x02000000,
     NMF_BEHAVIOR_CREATES_PARAMETER_INPUTS = 0x04000000,
     NMF_BEHAVIOR_CREATES_PARAMETER_OUTPUTS = 0x08000000,
-    NMF_BEHAVIOR_CREATES_LOCALS = 0x40000000
+    NMF_BEHAVIOR_CREATES_LOCALS = 0x40000000,
+    /* Of a behavior, not a prototype: the bits CK keeps only while it runs
+     * (active, executed last frame, deactivate, reset and activate next
+     * frame). A saved file joins them with the rest; libnmo keeps them as
+     * runtime flags. */
+    NMF_BEHAVIOR_RUNTIME_STATE = 0x10E00001,
+    /* Of a saved behavior: a priority, and a class, follow its flags. */
+    NMF_BEHAVIOR_SAVED_PRIORITY = 0x00000004,
+    NMF_BEHAVIOR_SAVED_CLASS = 0x00000010
 };
 
 /* How the language writes them: each flag is a word in the list of one

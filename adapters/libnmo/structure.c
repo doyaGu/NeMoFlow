@@ -801,6 +801,9 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
             ((nmo_object_state_t *)o->state)->visibility_flags != NMO_CKOBJECT_VISIBLE ||
             (v->name ? !eq(o->name, v->name) : o->name != NULL))
             return false;
+        nmf_saved_state_t saved;
+        nmf_role_saved_state(v, &saved);
+        unsigned given = saved.present;
         if (behavior_kind(v->kind)) {
             const nmo_behavior_state_t *b = o->state;
             bool nop = native_kind(v->kind);
@@ -811,9 +814,12 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
                             : ((nmo_behavior_state_t *)owner->state)->compatible_class_id)
                     : ((nmo_behavior_state_t *)object(repo, s->roles[v->parent].id)->state)
                           ->compatible_class_id;
-            if (b->runtime_flags || b->priority != v->priority || b->behavior_type || b->use_legacy_identifiers ||
+            if (b->runtime_flags != (given & NMF_SAVED_RUNTIME_FLAGS ? saved.runtime_flags : 0) ||
+                b->priority != (given & NMF_SAVED_PRIORITY ? saved.priority : v->priority) ||
+                b->behavior_type || b->use_legacy_identifiers ||
                 !lane_manifest(&b->operations, s, (int)i, 7) || b->has_interface || b->interface_chunk ||
-                b->interface_data || b->has_single_activity || b->single_activity_flags)
+                b->interface_data || b->has_single_activity != !!(given & NMF_SAVED_ACTIVITY) ||
+                b->single_activity_flags != (given & NMF_SAVED_ACTIVITY ? saved.activity : 0))
                 return false;
             int target = -1;
             for (int j = v->first_child; j >= 0; j = s->roles[j].next_sibling)
@@ -822,14 +828,15 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
             uint32_t graph_flags = root ? CKBEHAVIOR_SCRIPT | CKBEHAVIOR_TOPMOST : 0;
             if (target >= 0)
                 graph_flags |= CKBEHAVIOR_TARGETABLE;
-            if (b->flags != (nop ? (CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_USEFUNCTION |
-                                    v->prototype->flags)
-                                 : graph_flags) ||
+            uint32_t made_flags = nop ? (CKBEHAVIOR_BUILDINGBLOCK | CKBEHAVIOR_USEFUNCTION | v->prototype->flags)
+                                      : graph_flags;
+            uint32_t version = nop ? (v->prototype->version ? v->prototype->version : 65536u) : 0;
+            int32_t class_id = nop ? v->prototype->compatible_class : compatible;
+            if (b->flags != (given & NMF_SAVED_FLAGS ? saved.flags : made_flags) ||
                 b->block_guid.d1 != (nop ? v->prototype->guid.d1 : 0) ||
                 b->block_guid.d2 != (nop ? v->prototype->guid.d2 : 0) ||
-                b->block_version !=
-                    (nop ? (v->prototype->version ? v->prototype->version : 65536u) : 0) ||
-                b->compatible_class_id != (nop ? v->prototype->compatible_class : compatible) ||
+                b->block_version != (given & NMF_SAVED_VERSION ? saved.version : version) ||
+                b->compatible_class_id != (given & NMF_SAVED_CLASS ? saved.compatible_class : class_id) ||
                 nmo_behavior_owner_id(b) !=
                     (v->parent < 0 ? (root ? 0 : owner->id) : s->roles[v->parent].id) ||
                 !b->has_save_flags)
@@ -867,8 +874,8 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
         } else if (v->kind <= NMF_ROLE_OUT) {
             const nmo_behaviorio_state_t *io = o->state;
             if (!io->has_flags ||
-                io->old_flags !=
-                    (v->kind == NMF_ROLE_IN ? NMO_BEHAVIORIO_OLD_IN : NMO_BEHAVIORIO_OLD_OUT))
+                io->old_flags != ((v->kind == NMF_ROLE_IN ? NMO_BEHAVIORIO_OLD_IN : NMO_BEHAVIORIO_OLD_OUT) |
+                                  (given & NMF_SAVED_ACTIVE ? NMO_BEHAVIORIO_OLD_ACTIVE : 0u)))
                 return false;
         } else if (v->kind == NMF_ROLE_CLOCK_WAVE) {
             const nmo_wavesound_state_t *wave = o->state;
@@ -887,7 +894,7 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
                     nmo_parameterin_owner_id(a) != parent ||
                     nmo_parameterin_source_id(a) != (source < 0 ? 0 : s->roles[source].id) ||
                     a->is_shared != (source >= 0 && s->roles[source].kind == NMF_ROLE_PIN) ||
-                    a->is_disabled || a->has_legacy_layout || !a->has_data ||
+                    a->is_disabled != !!(given & NMF_SAVED_DISABLED) || a->has_legacy_layout || !a->has_data ||
                     a->has_file_type_guid || !a->has_owner || !a->has_source)
                     return false;
             } else {

@@ -543,9 +543,8 @@ run(0 "" compile --new "${v8}.speeds.nmf" -o "${v8}.speeds.nmo")
 readable("${v8}.speeds.nmo" "${v8}.speeds.readable" --lift)
 file(READ "${v8}.speeds.readable.nmf" speeds_text)
 # The records save the pins as A and B; the block calls them Duration and A.
-string(REPLACE "pin Duration \"A\": int = speed;" "@" speed_marks "${speeds_text}")
-string(REGEX REPLACE "[^@]" "" speed_marks "${speed_marks}")
-string(LENGTH "${speed_marks}" speed_count)
+string(REGEX MATCHALL "pin Duration \"A\": int = speed" speed_marks "${speeds_text}")
+list(LENGTH speed_marks speed_count)
 if(NOT speed_count EQUAL 2 OR speeds_text MATCHES "speed2")
     message(FATAL_ERROR "Each graph should read its own local as speed:\n${speeds_text}")
 endif()
@@ -590,7 +589,8 @@ readable("${v8}.recolored.nmo" "${v8}.recolored.readable" --lift)
 require_text("${v8}.recolored.readable.nmf" "pin A: color = color(1, 0.5, 0, -0.25);")
 
 # An output or a local holding its prototype's default leaves the value out,
-# and compiling gives it back; one holding another value keeps it.
+# and compiling gives it back; an output holding another value gives it on
+# its line.
 set(defaults "${twins}")
 string(REPLACE "version: 65541, inputs: [&trigger]}" "version: 65541, pouts: [&slotElapsed, &slotValue], locals: [&slotTimed], inputs: [&trigger]}" defaults "${defaults}")
 string(REPLACE "object twinTrigger: BehaviorIO" [=[object slotElapsed: ParameterOut { id: 35; name: "Elapsed Time"; parameter: {type: guid"54b4422b-730f0f4f", value: 0}; }
@@ -605,8 +605,11 @@ if(defaults_text MATCHES "id: (35|37); parameter")
     message(FATAL_ERROR "Values the prototype gives should be left out:\n${defaults_text}")
 endif()
 require_text("${v8}.defaults.readable.nmf" "ParameterOut { id: 35; }")
-require_text("${v8}.defaults.readable.nmf" "ParameterOut { id: 36; parameter: {value: 2.5}; }")
+require_text("${v8}.defaults.readable.nmf" "pout Value: float = 2.5;")
+require_text("${v8}.defaults.readable.nmf" "ParameterOut { id: 36; }")
 require_text("${v8}.defaults.readable.nmf" "ParameterLocal { id: 37; }")
+run(0 "" compile --new "${v8}.defaults.readable.nmf" -o "${v8}.defaults.again.nmo")
+same("${v8}.defaults.nmo" "${v8}.defaults.again.nmo")
 
 # A native node whose records are saved together, with consecutive file
 # IDs, packs them: its binding saves no positions, object_order names it
@@ -667,9 +670,8 @@ run(0 "" compile --new "${v8}.named.nmf" -o "${v8}.named.nmo")
 same("${v8}.speeds.nmo" "${v8}.named.nmo")
 readable("${v8}.speeds.nmo" "${v8}.kept" --lift --names-from "${v8}.named.nmf")
 file(READ "${v8}.kept.nmf" kept_text)
-string(REPLACE "node alert:" "@" kept_marks "${kept_text}")
-string(REGEX REPLACE "[^@]" "" kept_marks "${kept_marks}")
-string(LENGTH "${kept_marks}" kept_count)
+string(REGEX MATCHALL "node alert:" kept_marks "${kept_text}")
+list(LENGTH kept_marks kept_count)
 if(NOT kept_count EQUAL 2 OR kept_text MATCHES "notify|speed|twin")
     message(FATAL_ERROR "The kept names should replace the decompile's:\n${kept_text}")
 endif()

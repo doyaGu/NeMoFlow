@@ -1552,11 +1552,16 @@ static void instance_values(elaboration_t *e, nmf_static_scope_t *env, const nmf
                  v->as.node.name.text.data, block->info.name);
             return;
         }
-        if (!want->as.port.value)
+        if (!want->as.port.value && !want->as.port.disabled && !want->as.port.saved_active)
             continue;
         nmf_ast_item_t *copy = clone(e, have);
         if (!copy)
             return;
+        copy->as.port.disabled = want->as.port.disabled;
+        copy->as.port.saved_active = want->as.port.saved_active;
+        items.data[next] = copy;
+        if (!want->as.port.value)
+            continue;
         copy->as.port.value =
             port_value(e, env, have, have->as.port.declared, want->as.port.value);
         copy->as.port.given = true;
@@ -1758,7 +1763,7 @@ static void setting_slots(elaboration_t *e, nmf_static_scope_t *env, const nmf_a
 }
 
 /* `without pin NAME;`: the node does not have that slot of its block; the
- * slots after it take its place. */
+ * slots after it take its place. `without target;` leaves out its target. */
 static void without_slots(elaboration_t *e, nmf_ast_items_t overrides, nmf_ast_items_t *slots,
                           nmf_ast_items_t *without)
 {
@@ -1775,24 +1780,33 @@ static void without_slots(elaboration_t *e, nmf_ast_items_t overrides, nmf_ast_i
         const nmf_ast_item_t *want = overrides.data[i];
         if (want->kind != NMF_ITEM_PORT || !want->as.port.absent)
             continue;
+        bool target = want->as.port.lane == NMF_PORT_TARGET;
         size_t j = 0;
+        bool pulse = want->as.port.pulse;
         while (j < slots->count &&
-               !(slots->data[j]->kind == NMF_ITEM_PORT && !slots->data[j]->as.port.pulse &&
+               !(slots->data[j]->kind == NMF_ITEM_PORT && slots->data[j]->as.port.pulse == pulse &&
                  slots->data[j]->as.port.lane == want->as.port.lane &&
-                 nmf_text_equal(slots->data[j]->as.port.name.text, want->as.port.name.text)))
+                 (target || nmf_text_equal(slots->data[j]->as.port.name.text, want->as.port.name.text))))
             j++;
         if (j == slots->count) {
-            fail(e, want->span, "The node's block has no %s '%s' to leave out",
-                 want->as.port.lane == NMF_PORT_IN ? "pin" : want->as.port.lane == NMF_PORT_OUT ? "pout"
-                                                                                               : "local or setting",
-                 want->as.port.name.text.data);
+            if (target)
+                fail(e, want->span, "The node's block takes no target to leave out");
+            else
+                fail(e, want->span, "The node's block has no %s '%s' to leave out",
+                     want->as.port.lane == NMF_PORT_IN    ? (pulse ? "input" : "pin")
+                     : want->as.port.lane == NMF_PORT_OUT ? (pulse ? "output" : "pout")
+                                                          : "local or setting",
+                     want->as.port.name.text.data);
             return;
         }
         for (size_t k = 0; k < overrides.count; k++)
             if (overrides.data[k]->kind == NMF_ITEM_PORT && !overrides.data[k]->as.port.absent &&
-                !overrides.data[k]->as.port.pulse && overrides.data[k]->as.port.lane == want->as.port.lane &&
-                nmf_text_equal(overrides.data[k]->as.port.name.text, want->as.port.name.text)) {
-                fail(e, want->span, "A with both gives and leaves out '%s'", want->as.port.name.text.data);
+                overrides.data[k]->as.port.pulse == pulse && overrides.data[k]->as.port.lane == want->as.port.lane &&
+                (target || nmf_text_equal(overrides.data[k]->as.port.name.text, want->as.port.name.text))) {
+                if (target)
+                    fail(e, want->span, "A with both gives and leaves out its target");
+                else
+                    fail(e, want->span, "A with both gives and leaves out '%s'", want->as.port.name.text.data);
                 return;
             }
         nmf_ast_item_t **kept = nmf_static_alloc(&e->st, slots->count * sizeof(*kept));
@@ -1904,6 +1918,9 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         nmf_ast_item_t *copy = clone(e, have);
         if (!copy)
             return;
+        /* What it was saved as: off, or a pulse that was active. */
+        copy->as.port.disabled = want->as.port.disabled;
+        copy->as.port.saved_active = want->as.port.saved_active;
         /* This node's slot goes by the name the file saves it under, once
          * every line has found its slot by the block's name. */
         if (want->as.port.label.text.data)
@@ -2587,10 +2604,15 @@ static nmf_ast_expr_t *slot_path(elaboration_t *e, nmf_ast_name_t owner, const n
     nmf_ast_postfix_t *step = nmf_static_alloc(&e->st, sizeof(*step));
     if (!path || !index || !text || !step)
         return NULL;
-    *text = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .span = port->span, .as.text = name};
+    bool target = port->as.port.lane == NMF_PORT_TARGET;
+    /* A node has one target: `node.target[0]`. */
+    *text = target ? (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .span = port->span, .as.unsigned_integer = 0}
+                   : (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .span = port->span, .as.text = name};
     *index = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = port->span, .as.value = text};
     step->kind = NMF_POSTFIX_PORT;
-    step->as.port.lane = (nmf_ast_name_t){.text = literal(port->as.port.lane == NMF_PORT_IN ? "pin" : "pout"),
+    step->as.port.lane = (nmf_ast_name_t){.text = literal(target                              ? "target"
+                                                          : port->as.port.lane == NMF_PORT_IN ? "pin"
+                                                                                              : "pout"),
                                           .span = port->span};
     step->as.port.index = index;
     path->as.path.postfix = step;
@@ -2616,7 +2638,7 @@ static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const n
     nmf_ast_expr_t *slot = slot_path(e, owner, port);
     if (!link || !slot)
         return NULL;
-    bool pin = port->as.port.lane == NMF_PORT_IN;
+    bool pin = port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_TARGET;
     link->as.connect.from = pin ? other : slot;
     link->as.connect.to = pin ? slot : other;
     return link;
@@ -2678,7 +2700,8 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
 static bool connectable(const nmf_ast_item_t *port)
 {
     return port->kind == NMF_ITEM_PORT && !port->as.port.pulse && !port->as.port.override_index &&
-           (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT);
+           (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT ||
+            port->as.port.lane == NMF_PORT_TARGET);
 }
 /* `pin x: T = e` says where x's value comes from, everywhere: a constant
  * is its value, the name of a parameter is its source. `pout x: T -> p`
@@ -3185,6 +3208,13 @@ static bool annotates(const nmf_ast_item_t *own)
 {
     return !own->as.port.value && !own->as.port.destination && !own->as.port.alias.text.data;
 }
+/* An output's line that gives only what it was saved holding, `pout Selected:
+ * float = 70;`: a via statement routing the output keeps the value. */
+static bool holds(const nmf_ast_item_t *own)
+{
+    return own->as.port.lane == NMF_PORT_OUT && !own->as.port.pulse && own->as.port.value &&
+           !own->as.port.destination && !own->as.port.alias.text.data;
+}
 /* Adds `lane name: type = value -> place;` to node `at`'s with, unless its
  * own with gives that slot already. */
 static bool via_entry(vias_t *v, int at, nmf_port_kind_t lane, bool pulse, const char *name,
@@ -3197,8 +3227,8 @@ static bool via_entry(vias_t *v, int at, nmf_port_kind_t lane, bool pulse, const
         if (own->as.port.lane == lane && own->as.port.pulse == pulse && !own->as.port.override_index &&
             nmf_text_is(own->as.port.name.text, name)) {
             /* The statement names an output the with only routes. */
-            if (annotates(own) ||
-                (v->naming && own->as.port.destination && !own->as.port.value && !own->as.port.alias.text.data))
+            if (annotates(own) || holds(own) ||
+                (v->naming && own->as.port.destination && !own->as.port.alias.text.data))
                 continue;
             fail(e, own->span, "'%s' of '%s' is given by the via statement that starts it", name,
                  node->as.node.name.text.data);
@@ -3831,7 +3861,8 @@ static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, co
         for (size_t j = 0; j < v.bodies[i].count; j++) {
             nmf_ast_item_t *added = v.bodies[i].items[j];
             /* A slot the with only labels or retypes, or an output it only
-             * routes, takes what the via statement gives it. */
+             * routes or gives its saved value, takes what the via statement
+             * gives it. */
             size_t k = 0;
             for (; k < body.count; k++) {
                 const nmf_ast_item_t *own = body.items[k];
@@ -3839,9 +3870,9 @@ static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, co
                     own->as.port.override_index ||
                     !nmf_text_equal(own->as.port.name.text, added->as.port.name.text))
                     continue;
-                if (annotates(own) || (added->as.port.alias.text.data && !added->as.port.destination &&
-                                       own->as.port.lane == NMF_PORT_OUT && !own->as.port.pulse &&
-                                       !own->as.port.alias.text.data && !own->as.port.value))
+                if (annotates(own) || holds(own) ||
+                    (added->as.port.alias.text.data && !added->as.port.destination &&
+                     own->as.port.lane == NMF_PORT_OUT && !own->as.port.pulse && !own->as.port.alias.text.data))
                     break;
             }
             if (k < body.count) {
