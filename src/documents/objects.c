@@ -168,7 +168,7 @@ static unsigned resolve(const nmf_sources_t *sources, size_t unit, nmf_ast_type_
 
 static bool reference(const nmf_ast_t *a, const value_t *v, unsigned id)
 {
-    if (!v || v->kind != NMF_VALUE_REF)
+    if (!v || v->kind != NMF_VALUE_REF || v->port)
         return false;
     size_t i = nmf_doc_index(a, v->as.text);
     if (i == SIZE_MAX)
@@ -670,7 +670,8 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
         if (r->kind == NMF_ROOT_SCRIPT) {
             nmf_ast_name_t owner = r->as.script.owner_symbol;
             size_t j = nmf_doc_index(a, owner.text);
-            if (r->as.script.owner->as.unsigned_integer || r->attribute_count ||
+            const nmf_ast_attribute_t *state = nmf_ast_attribute(r, "behavior_state");
+            if (r->as.script.owner->as.unsigned_integer || r->attribute_count > (state != NULL) ||
                 (owner.text.size && (j == SIZE_MAX || a->roots[j]->kind != NMF_ROOT_OBJECT ||
                  !nmf_doc_derives(a->roots[j]->as.object.class_id, NMF_DOC_BE)))) {
                 nmf_static_fail(s, r->span, "Invalid new document script owner");

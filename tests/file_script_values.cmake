@@ -157,3 +157,5 @@ refused(unsaved "{objects: [host]}" "{objects: [object(file_id: 9)]}"
         "objects\\(\\) names an object the document does not save")
 # An attribute goes by its type's index in the document, which must declare it.
 refused(undeclared "attribute(\"Floor\")" "attribute(\"Wall\")" "declares no attribute type 'Wall'")
+# Extra fields on a non-empty Collection record must be rejected.
+refused(extra_collection "{objects: [host]}" "{objects: [host], extra: 1}" "unexpected Collection field")

@@ -278,6 +278,8 @@ typedef struct symbol {
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
+    /* A bound non-script behavior, named by its path under its script. */
+    nmf_text_t beh_path;
     /* A pulse of a bound behavior, named by its behavior's path. */
     nmf_text_t pulse_path;
     const nmf_ast_ref_port_t *pulse;
@@ -322,11 +324,12 @@ static symbol *lookup(projection *p, const val *v)
     symbol match = {.object = &key};
     return bsearch(&match, p->symbols, p->count, sizeof(symbol), compare_symbols);
 }
-/* Behaviors, their ports and links become script text, not declarations. */
+/* Behaviors, their ports, parameters and links become script text, not declarations. */
 static bool script_made(const root *r)
 {
     return type(r, "Behavior") || type(r, "BehaviorIO") || type(r, "BehaviorLink") ||
-           type(r, "ParameterOperation");
+           type(r, "ParameterOperation") || type(r, "ParameterIn") || type(r, "ParameterOut") ||
+           type(r, "ParameterLocal");
 }
 /* An object a script names as the document declares it: a plain name of an
  * object that is not script text. */
@@ -426,7 +429,7 @@ static val *identity(projection *p, symbol *s, const char *cls)
 }
 static const val *behavior(symbol *s)
 {
-    return get(s->object->as.object.fields, "behavior");
+    return s ? get(s->object->as.object.fields, "behavior") : NULL;
 }
 static const char *lane(bool output)
 {
@@ -630,11 +633,16 @@ static bool signature_of(const nmf_catalog_t *c, const val *key, const val *left
         return false;
     size_t count = 0;
     out->op = c->operation(c->user, guid, &count);
+    bool builtin = nmf_guid_equal(z, NMF_GUID_INT) || nmf_guid_equal(z, NMF_GUID_BOOL) ||
+                   nmf_guid_equal(z, NMF_GUID_FLOAT) || nmf_guid_equal(z, NMF_GUID_STRING);
     out->type = nmf_guid_equal(z, NMF_GUID_INT)      ? "int"
                 : nmf_guid_equal(z, NMF_GUID_BOOL)   ? "bool"
                 : nmf_guid_equal(z, NMF_GUID_FLOAT)  ? "float"
                 : nmf_guid_equal(z, NMF_GUID_STRING) ? "str"
                                                      : c->type_name(c->user, z);
+    nmf_guid_t back;
+    if (!builtin && out->type && c->type && (!c->type(c->user, out->type, &back) || !nmf_guid_equal(z, back)))
+        return false;
     out->infix = guid_is(key, "33cc6b49-3589282b") ? "+" : guid_is(key, "67641171-6499077a") ? "-" : NULL;
     out->unary = nmf_guid_equal(y, NMF_GUID_NONE);
     if (!out->op || !*out->op || !out->type || !*out->type)
@@ -797,6 +805,8 @@ static bool plan_actions(projection *p, const val *b, route *edges, size_t count
     each(k, nodes)
     {
         symbol *s = lookup(p, at(nodes, k));
+        if (!s)
+            continue;
         const val *body = behavior(s), *in = get(body, "inputs"), *out = get(body, "outputs");
         if (length(in) != 1)
             continue;
@@ -893,6 +903,8 @@ static void assignments(projection *p, const val *b, route *edges, size_t count,
     each(k, nodes)
     {
         symbol *s = lookup(p, at(nodes, k));
+        if (!s)
+            continue;
         const val *body = behavior(s), *ins = get(body, "inputs"), *pins = get(body, "pins"),
                   *pouts = get(body, "pouts");
         if (selector(get(body, "prototype"), body, length(ins), project_fields, p)) {
@@ -1520,17 +1532,19 @@ static bool counter_loop(projection *p, const val *b, const route *edges, size_t
 {
     const val *nodes = get(b, "nodes");
     size_t size = count ? count : 1;
-    bool *seen = nmf_arena_alloc(p->arena, size * sizeof(*seen)), *counted = nmf_arena_alloc(p->arena, size * sizeof(*counted));
-    size_t *queue = nmf_arena_alloc(p->arena, size * sizeof(*queue));
-    if (!seen || !counted || !queue)
+    uint8_t *seen = nmf_arena_alloc(p->arena, size * sizeof(*seen));
+    size_t *queue = nmf_arena_alloc(p->arena, 2 * size * sizeof(*queue));
+    uint8_t *qcounted = nmf_arena_alloc(p->arena, 2 * size * sizeof(*qcounted));
+    if (!seen || !queue || !qcounted)
         return false;
     memset(seen, 0, size * sizeof(*seen));
-    memset(counted, 0, size * sizeof(*counted));
     size_t head = 0, tail = 0;
-    queue[tail++] = link;
-    seen[link] = true;
+    queue[tail] = link;
+    qcounted[tail++] = 0;
+    seen[link] = 1;
     while (head < tail) {
-        size_t from = queue[head++];
+        size_t from = queue[head];
+        uint8_t had_counter = qcounted[head++];
         const val *in = edges[from].dst;
         each(i, nodes) {
             const val *body = behavior(lookup(p, at(nodes, i)));
@@ -1538,17 +1552,18 @@ static bool counter_loop(projection *p, const val *b, const route *edges, size_t
             each(j, get(body, "inputs")) enters = enters || nmf_text_equal(at(get(body, "inputs"), j)->as.text, in->as.text);
             if (!enters)
                 continue;
-            const bool counter = counted[from] || holds_counter(p, body, 0);
+            const uint8_t counter = (uint8_t)(had_counter || holds_counter(p, body, 0));
+            const uint8_t bit = (uint8_t)(1u << counter);
             each(j, get(body, "outputs")) {
                 const val *out = at(get(body, "outputs"), j);
                 if (counter && nmf_text_equal(out->as.text, edges[link].src->as.text))
                     return true;
                 for (size_t k = 0; k < count; k++)
-                    if (!seen[k] && nmf_text_equal(edges[k].src->as.text, out->as.text) &&
+                    if (!(seen[k] & bit) && nmf_text_equal(edges[k].src->as.text, out->as.text) &&
                         (edges[k].written || plan[k].node) && !edges[k].current && !edges[k].initial) {
-                        seen[k] = true;
-                        counted[k] = counter;
-                        queue[tail++] = k;
+                        seen[k] |= bit;
+                        queue[tail] = k;
+                        qcounted[tail++] = counter;
                     }
             }
         }
@@ -2101,12 +2116,6 @@ static void count_readers(projection *p, const val *v)
  * reads or writes shows the constant in the node's body:
  * `pin NAME: TYPE = VALUE;`. The local keeps its declaration; its value is
  * taken out once every script is written and put back when restoring. */
-static const char *catalog_type(projection *p, const val *fields)
-{
-    nmf_guid_t t;
-    return parameter_type(fields, &t) && p->catalog && p->catalog->type_name
-               ? p->catalog->type_name(p->catalog->user, t) : NULL;
-}
 static bool is_parameter(const symbol *s)
 {
     return s && (type(s->object, "ParameterLocal") || type(s->object, "ParameterOut") ||
@@ -2178,6 +2187,8 @@ static bool clashes(projection *p, const val *b, nmf_text_t name)
  * SOURCE;`, or `= none` for no source. A pin that shares another pin's
  * value shows that pin the same way. Its declaration leaves out the
  * source, which restoring puts back. */
+static const char *declared_type_guid(projection *p, nmf_guid_t t);
+static const char *declared_type(projection *p, const val *fields);
 static bool pin_named(projection *p, const val *pins, symbol *pin, nmf_text_t name, size_t i);
 static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int depth)
 {
@@ -2189,7 +2200,9 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
     symbol *read = shared && is(source, REF) ? lookup(p, source) : NULL;
     if (shared && (!read || !type(read->object, "ParameterIn")))
         return true;
-    const char *type_name = catalog_type(p, pf);
+    nmf_guid_t pt;
+    bool typeless = is(source, NONE) && !target && parameter_type(pf, &pt) && nmf_guid_equal(pt, NMF_GUID_NONE);
+    const char *type_name = typeless ? "none" : declared_type(p, pf);
     if (!direct || !type_name || !is(name, STRING) || (!is(source, NONE) && !plain_parameter(p, source)) ||
         (!target && !pin_named(p, pins, pin, name->as.text, i)) || clashes(p, b, name->as.text))
         return true;
@@ -2238,7 +2251,7 @@ static bool route_outputs(projection *p, const val *b, int depth)
         if (!out || !type(out->object, "ParameterOut"))
             continue;
         const val *of = out->object->as.object.fields, *name = get(of, "name"), *dest = get(of, "destinations");
-        const char *type_name = catalog_type(p, of);
+        const char *type_name = declared_type(p, of);
         bool usable = type_name && is(name, STRING) &&
                       (out->by_place || out->block_name ||
                        match_pin(pouts, project_fields, p, name->as.text, i, NULL) == PIN_UNIQUE) &&
@@ -2469,7 +2482,8 @@ static bool name_taken(projection *p, const val *list, size_t skip, nmf_text_t n
     each(j, list) {
         symbol *o = j == skip ? NULL : lookup(p, at(list, j));
         const val *n = o ? get(o->object->as.object.fields, "name") : NULL;
-        if (is(n, STRING) && nmf_text_equal(n->as.text, name))
+        if ((is(n, STRING) && nmf_text_equal(n->as.text, name)) ||
+            (o && o->block_name && nmf_text_is(name, o->block_name)))
             return true;
     }
     return false;
@@ -2515,7 +2529,7 @@ static void label_slots(projection *p, const val *b, nmf_entry_t entry)
          * Pin2_2 "Pin2": T = x;`. */
         each(i, list) {
             symbol *s = kind >= NMF_SLOT_IN ? lookup(p, at(list, i)) : NULL;
-            const val *name = s && s->added ? get(s->object->as.object.fields, "name") : NULL;
+            const val *name = s && s->extra ? get(s->object->as.object.fields, "name") : NULL;
             if (!is(name, STRING) || !name_taken(p, list, i, name->as.text))
                 continue;
             nmf_buffer_t own = {0};
@@ -2562,17 +2576,18 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
     {
         const val *locals = get(b, "locals");
         nmf_slot_info_t slot = {0};
-        bool named = true;
-        for (size_t j = 0; named && c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name;
-             j++)
-            named = slot.name[0] != 0;
+        size_t proto_unnamed = 0, saved_unnamed = 0;
+        for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name; j++)
+            proto_unnamed += !slot.name[0];
         each(i, locals) {
             symbol *l = lookup(p, at(locals, i));
             const val *n = l ? get(l->object->as.object.fields, "name") : NULL;
-            named = named && is(n, STRING) && n->as.text.size;
+            saved_unnamed += !is(n, STRING) || !n->as.text.size;
         }
-        for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name && slot.name[0];
-             j++) {
+        bool named = saved_unnamed <= proto_unnamed;
+        for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name; j++) {
+            if (!slot.name[0])
+                continue;
             bool saved = !named && j < length(locals);
             each(i, locals) {
                 symbol *l = named && !saved ? lookup(p, at(locals, i)) : NULL;
@@ -2615,7 +2630,7 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
             if (!s || (!s->block_name && !typed && !(k < 2 && s->added)) || s->name_shown)
                 continue;
             const val *of = s->object->as.object.fields;
-            const char *type_name = typed ? catalog_type(p, of) : NULL;
+            const char *type_name = typed ? declared_type(p, of) : NULL;
             nmf_printf(p->out, "%*s", depth, "");
             slot_word(p, words[k], s, get(of, "name")->as.text);
             if (type_name) {
@@ -2690,11 +2705,30 @@ static size_t local_place(projection *p, const val *locals, nmf_entry_t entry, s
     symbol *s = lookup(p, at(locals, i));
     const val *n = s ? get(s->object->as.object.fields, "name") : NULL;
     nmf_slot_info_t slot = {0};
-    for (size_t j = 0; is(n, STRING) && n->as.text.size && c->slot &&
-                       !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name;
-         j++)
-        if (nmf_text_is(n->as.text, slot.name))
-            return j;
+    if (is(n, STRING) && n->as.text.size) {
+        for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name; j++)
+            if (nmf_text_is(n->as.text, slot.name))
+                return j;
+        return i;
+    }
+    size_t saved_unnamed = 0, earlier_unnamed = 0, proto_unnamed = 0;
+    each(k, locals) {
+        symbol *o = lookup(p, at(locals, k));
+        const val *on = o ? get(o->object->as.object.fields, "name") : NULL;
+        if (!is(on, STRING) || !on->as.text.size) {
+            if (k < i)
+                earlier_unnamed++;
+            saved_unnamed++;
+        }
+    }
+    for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name; j++)
+        proto_unnamed += !slot.name[0];
+    if (saved_unnamed <= proto_unnamed) {
+        size_t seen = 0;
+        for (size_t j = 0; c->slot && !c->slot(c->user, entry, NMF_SLOT_LOCAL, j, &slot) && slot.name; j++)
+            if (!slot.name[0] && seen++ == earlier_unnamed)
+                return j;
+    }
     return i;
 }
 static void mark_derived(projection *p, const val *b, nmf_entry_t entry)
@@ -2759,11 +2793,12 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         symbol *held = is(target, REF) ? lookup(p, target) : NULL;
         bool script = held && held->script && held->label.data;
         bool object = !v && (is(target, NONE) || script || named_in_document(p, target));
-        nmf_guid_t t;
+        nmf_guid_t t, pt;
         bool message = get(param, "manager") != NULL;
         const char *type_name = (constant_value(v) || composite_value(v) || object || message) &&
-                                        parameter_type(lf, &t) && p->catalog && p->catalog->type_name
-                                    ? p->catalog->type_name(p->catalog->user, t) : NULL;
+                                        parameter_type(lf, &t) && parameter_type(pf, &pt) && nmf_guid_equal(pt, t)
+                                    ? declared_type_guid(p, t)
+                                    : NULL;
         nmf_buffer_t named = {0};
         bool by_name = type_name && named_value(p, param, type_name, &named);
         size_t text = is(v, STRING) ? c_string(v) : 0;
@@ -2779,7 +2814,11 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         nmf_printf(p->out, " = ");
         if (by_name)
             nmf_append(p->out, named.data, named.size);
-        else if (is(v, STRING) && text < v->as.text.size) {
+        else if (!strcmp(type_name, "bool") && is(v, UNSIGNED) && v->as.unsigned_integer > 1 &&
+                 v->as.unsigned_integer <= UINT32_MAX) {
+            uint32_t w = (uint32_t)v->as.unsigned_integer;
+            nmf_printf(p->out, "bytes\"%02x%02x%02x%02x\"", w & 0xff, w >> 8 & 0xff, w >> 16 & 0xff, w >> 24);
+        } else if (is(v, STRING) && text < v->as.text.size) {
             val shown = *v;
             shown.as.text.size = text;
             write_value(p->out, type_name, &shown);
@@ -2825,7 +2864,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
         /* A pin the node adds has its line in its place: added slots come
          * in the order of their lines. */
         const val *pf = pin->object->as.object.fields, *pin_name = get(pf, "name");
-        const char *type_name = pin->extra && !pin->lined && !pin->via ? catalog_type(p, pf) : NULL;
+        const char *type_name = pin->extra && !pin->lined && !pin->via ? declared_type(p, pf) : NULL;
         if (ok && type_name && is(pin_name, STRING) && !clashes(p, b, pin_name->as.text) &&
             pin_named(p, pins, pin, pin_name->as.text, i)) {
             nmf_printf(p->out, "%*s", depth, "");
@@ -2841,13 +2880,29 @@ static bool fold_constants(projection *p, const val *b, int depth)
             continue;
         nmf_buffer_t *aside = lines + i;
         size_t from = 0;
-        while (from + 3 <= aside->size && memcmp(aside->data + from, " = ", 3))
+        bool in_str = false;
+        while (from + 3 <= aside->size) {
+            char ch = aside->data[from];
+            if (in_str) {
+                if (ch == '\\' && from + 1 < aside->size)
+                    from++;
+                else if (ch == '"')
+                    in_str = false;
+            } else if (ch == '"')
+                in_str = true;
+            else if (!memcmp(aside->data + from, " = ", 3))
+                break;
             from++;
+        }
+        if (from + 3 > aside->size)
+            continue;
         from += 3;
         ok = !aside->failed && aside->size >= from + 2;
         if (ok)
             pin->via_text = nmf_arena_text(p->arena, aside->data + from, aside->size - from - 2);
         pin->disabled_shown = false; /* Its line is gone; its record keeps it. */
+        if (!pin->linked && (pin->retyped || pin->added))
+            pin->name_shown = false;
         ok = ok && pin->via_text.data;
         aside->size = 0;
         shown = true;
@@ -2857,8 +2912,10 @@ static bool fold_constants(projection *p, const val *b, int depth)
     for (size_t i = 0; ok && i < n; i++) {
         symbol *pin = lookup(p, at(pins, i));
         symbol *local = pin ? lookup(p, get(get(pin->object->as.object.fields, "direct"), "source")) : NULL;
-        if (pin && pin->labelled && !pin->via && shown && local && local->folded)
+        if (pin && pin->labelled && !pin->via && shown && local && local->folded) {
+            pin->disabled_shown = false;
             continue;
+        }
         nmf_append(out, lines[i].data, lines[i].size);
     }
     for (size_t i = 0; i < n; i++)
@@ -2871,12 +2928,12 @@ static bool fold_constants(projection *p, const val *b, int depth)
  * in its body, `pin NAME: TYPE = SOURCE;` and `local NAME: TYPE = VALUE;`,
  * and their records leave out what these say. A local whose constant a
  * node's pin shows stays with that pin. */
-static const char *declared_type(projection *p, const val *fields)
+static const char *declared_type_guid(projection *p, nmf_guid_t t)
 {
     const nmf_catalog_t *c = p->catalog;
-    const char *name = catalog_type(p, fields);
-    nmf_guid_t t, back;
-    if (!name || !parameter_type(fields, &t) || !c->type)
+    const char *name = c && c->type_name ? c->type_name(c->user, t) : NULL;
+    nmf_guid_t back;
+    if (!name || !c->type)
         return NULL;
     if (c->type(c->user, name, &back) && nmf_guid_equal(t, back))
         return name;
@@ -2886,6 +2943,11 @@ static const char *declared_type(projection *p, const val *fields)
     nmf_text_t both = b.failed ? (nmf_text_t){0} : nmf_arena_text(p->arena, b.data, b.size);
     free(b.data);
     return both.data && c->type(c->user, both.data, &back) && nmf_guid_equal(t, back) ? both.data : NULL;
+}
+static const char *declared_type(projection *p, const val *fields)
+{
+    nmf_guid_t t;
+    return parameter_type(fields, &t) ? declared_type_guid(p, t) : NULL;
 }
 /* The values a source writes as the record of their state: a 2D Curve's
  * keys and interpolation, the objects a Collection holds, and the flags a
@@ -3011,7 +3073,8 @@ static bool struct_value(projection *p, const val *param, const char *type_name,
         bool plain = keys_within(m, (const char *[]){"type", "value", "reference", NULL}) && !!v != !!ref &&
                      (v ? constant_value(v) : is(ref, NONE));
         if (!plain || !c->member(c->user, t, i, &member) || !nmf_ast_guid(get(m, "type"), &have) ||
-            !nmf_guid_equal(have, member.type) || !(name = c->type_name(c->user, member.type))) {
+            !nmf_guid_equal(have, member.type) || !(name = c->type_name(c->user, member.type)) ||
+            (v && !strcmp(name, "bool") && !is(v, BOOL))) {
             out->size = mark;
             return false;
         }
@@ -3147,6 +3210,9 @@ static bool name_scripts(projection *p, val *v)
         if (s && s->script && s->label.data) {
             v->as.text = s->label;
             named = true;
+        } else if (s && s->beh_path.size) {
+            v->as.text = s->beh_path;
+            named = true;
         } else if (s && s->pulse) {
             v->as.text = s->pulse_path;
             v->port = s->pulse;
@@ -3175,9 +3241,9 @@ static const char *self_type(projection *p, symbol *s)
         t = get(direct, "type");
     }
     nmf_guid_t g;
-    if (!nmf_ast_guid(t, &g) || !p->catalog || !p->catalog->type_name)
+    if (!nmf_ast_guid(t, &g))
         return NULL;
-    return p->catalog->type_name(p->catalog->user, g);
+    return declared_type_guid(p, g);
 }
 /* The name a graph's slot is written by in the graph: its symbol, or the
  * label its symbol has under the graph's path. */
@@ -3222,14 +3288,22 @@ static bool declare_slots(projection *p, const val *b, nmf_text_t graph, size_t 
                         !get(f, "parameter") && keys_within(f, (const char *[]){"id", "name", "self", NULL});
             const char *type_name = self ? self_type(p, s) : f ? declared_type(p, f) : NULL;
             nmf_text_t name = s ? graph_slot_name(s, graph) : (nmf_text_t){0};
-            /* A child's own slot: `expose child.pin["Name"] as pin name;`. */
+            /* A child's own slot: `expose child.pin["Name"] as pin name;`,
+             * or `expose child.pin[N] as pin name;` when the block has
+             * duplicate slot names. */
             const symbol *child = k != 1 && name.size ? exposing_child(p, b, at(list, i), k == 2) : NULL;
-            nmf_text_t saved = s && s->display.size ? s->display
-                               : f && is(get(f, "name"), STRING) ? get(f, "name")->as.text
-                                                                  : (nmf_text_t){0};
-            if (child && child->label.size && saved.size) {
+            bool child_graph = child && !get(behavior((symbol *)child), "prototype");
+            nmf_text_t saved = child_graph && s ? graph_slot_name(s, child->path) : (nmf_text_t){0};
+            if (!saved.size)
+                saved = s && s->display.size ? s->display
+                        : f && is(get(f, "name"), STRING) ? get(f, "name")->as.text
+                                                          : (nmf_text_t){0};
+            if (child && child->label.size && (s->by_place || saved.size)) {
                 nmf_printf(&lines, "%*sexpose %s.%s[", depth, "", child->label.data, k ? "pout" : "pin");
-                nmf_literal_write_string(&lines, saved);
+                if (s->by_place)
+                    nmf_printf(&lines, "%zu", s->place);
+                else
+                    nmf_literal_write_string(&lines, saved);
                 nmf_printf(&lines, "] as %s ", k ? "pout" : "pin");
                 nmf_append(&lines, name.data, name.size);
                 /* The child's line gives the slot; the record stays the
@@ -3252,9 +3326,14 @@ static bool declare_slots(projection *p, const val *b, nmf_text_t graph, size_t 
                 shown = type(s->object, "ParameterOut") && keys_within(f, pout_keys) && !s->routed &&
                         local_value(p, get(f, "parameter"), type_name, &lines);
                 each(j, dest) shown = shown && plain_parameter(p, at(dest, j));
-                each(j, dest) {
-                    nmf_printf(&lines, j ? ", " : " -> ");
-                    nmf_append(&lines, at(dest, j)->as.text.data, at(dest, j)->as.text.size);
+                if (shown && length(dest)) {
+                    nmf_printf(&lines, " -> %s", length(dest) > 1 ? "[" : "");
+                    each(j, dest) {
+                        nmf_printf(&lines, "%s", j ? ", " : "");
+                        nmf_append(&lines, at(dest, j)->as.text.data, at(dest, j)->as.text.size);
+                    }
+                    if (length(dest) > 1)
+                        nmf_printf(&lines, "]");
                 }
             } else if (self) {
                 nmf_printf(&lines, " = self");
@@ -3323,8 +3402,9 @@ static bool show_locals(projection *p, const val *b, nmf_entry_t entry, int dept
     each(i, locals) {
         symbol *s = lookup(p, at(locals, i));
         nmf_slot_info_t slot = {0};
+        size_t place = c->slot ? local_place(p, locals, entry, i) : SIZE_MAX;
         if (!s || !s->derived || !s->defaulted || s->op_key || !c->slot ||
-            c->slot(c->user, entry, NMF_SLOT_LOCAL, local_place(p, locals, entry, i), &slot) || !slot.name)
+            c->slot(c->user, entry, NMF_SLOT_LOCAL, place, &slot) || !slot.name)
             continue;
         const val *f = s->object->as.object.fields, *v = get(f, "parameter"), *x = get(v, "value");
         uint8_t want[64], have[64];
@@ -3345,7 +3425,7 @@ static bool show_locals(projection *p, const val *b, nmf_entry_t entry, int dept
             nmf_printf(p->out, " ");
             nmf_literal_write_name(p->out, word(slot.name));
         } else /* One with no name goes by its place in its lane. */
-            nmf_printf(p->out, "[%zu]", lane_place(c, entry, i, slot.setting));
+            nmf_printf(p->out, "[%zu]", lane_place(c, entry, place, slot.setting));
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         if (!local_value(p, v, type_name, p->out)) {
@@ -3375,24 +3455,43 @@ static bool show_formats(projection *p, const val *b, const val *proto, int dept
         const val *f = s->object->as.object.fields, *v = get(f, "parameter"), *x = get(v, "value"),
                   *name = get(f, "name"), *pin_name = get(pin->object->as.object.fields, "name");
         nmf_guid_t t, pin_type;
+        size_t text_len = is(x, STRING) ? c_string(x) : SIZE_MAX;
         if (!is(x, STRING) || !is(name, STRING) || !is(pin_name, STRING) || !parameter_type(f, &t) ||
             !nmf_guid_equal(t, NMF_GUID_STRING) ||
             !parameter_type(pin->object->as.object.fields, &pin_type) ||
-            !nmf_text_equal(name->as.text, pin_name->as.text) || c_string(x) != x->as.text.size ||
-            !keys_within(v, (const char *[]){"type", "value", NULL}))
+            !nmf_text_equal(name->as.text, pin_name->as.text) || text_len == SIZE_MAX ||
+            !keys_within(v, (const char *[]){"type", "value", "padding", NULL}))
             continue;
+        bool unique = true;
+        each(j, locals) {
+            if (j == i)
+                continue;
+            symbol *other = lookup(p, at(locals, j));
+            const val *oname = other ? get(other->object->as.object.fields, "name") : NULL;
+            if (is(oname, STRING) && nmf_text_equal(oname->as.text, name->as.text)) {
+                unique = false;
+                break;
+            }
+        }
+        if (!unique)
+            continue;
+        nmf_text_t shown = {x->as.text.data, text_len};
         const char *made = nmf_guid_equal(pin_type, NMF_GUID_INT)     ? "%d"
                            : nmf_guid_equal(pin_type, NMF_GUID_FLOAT) ? "%g"
                                                                       : "%s";
-        if (nmf_text_is(x->as.text, made))
+        if (nmf_text_is(shown, made))
             continue;
         nmf_printf(p->out, "%*ssetting ", depth, "");
         nmf_literal_write_name(p->out, name->as.text);
         nmf_printf(p->out, ": string = ");
-        nmf_literal_write_string(p->out, x->as.text);
+        nmf_literal_write_string(p->out, shown);
         nmf_printf(p->out, ";\n");
         /* The line gives the value; restoring puts it back in the record. */
         val *rest = copy_except(p->arena, v, (const char *[]){"value", NULL}, 1);
+        if (rest && text_len < x->as.text.size) {
+            val *sz = number(p->arena, x->as.text.size);
+            rest = sz ? replaced(p->arena, rest, "text_size", sz, NULL) : NULL;
+        }
         val *fields = rest ? replaced(p->arena, f, "parameter", rest, NULL) : NULL;
         if (!fields)
             return false;
@@ -3629,7 +3728,11 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     p->around_class = is(own_class, UNSIGNED)  ? own_class->as.unsigned_integer
                       : is(own_class, SIGNED) ? (uint64_t)own_class->as.signed_integer
                                               : NMF_CLASS_BEHAVIORAL_OBJECT;
-    each(i, nodes) if (!project(p, lookup(p, at(nodes, i)), NULL, depth + 4)) return false;
+    each(i, nodes) {
+        symbol *child = lookup(p, at(nodes, i));
+        if (!child || !project(p, child, NULL, depth + 4))
+            return false;
+    }
     p->around_class = around;
     /* Its children show the constants they read; the graph declares the rest. */
     if (p->readable && !proto &&
@@ -4100,16 +4203,38 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     each(i, p.bindings)
     {
         const val *instance = get(at(p.bindings, i), "instance");
+        symbol *owner = lookup(&p, get(at(p.bindings, i), "symbol"));
+        bool graph_owner = owner && !get(behavior(owner), "prototype");
+        if (owner && !owner->script && is(instance, REF) && !lookup(&p, instance))
+            owner->beh_path = instance->as.text;
         for (int lane = 0; is(instance, REF) && lane < 2; lane++) {
             const val *list = get(at(p.bindings, i), lane ? "outputs" : "inputs");
             each(j, list)
             {
                 symbol *s = lookup(&p, get(at(list, j), "symbol"));
                 const val *name = get(at(list, j), "name");
-                nmf_ast_ref_port_t *pulse = s && is(name, STRING) ? nmf_arena_alloc(p.arena, sizeof(*pulse)) : NULL;
+                nmf_text_t port_name = {0};
+                if (graph_owner && s && s->label.size)
+                    port_name = s->label;
+                else if (is(name, STRING))
+                    port_name = name->as.text;
+                if (!s || !port_name.size || memchr(port_name.data, 0, port_name.size))
+                    continue;
+                size_t matches = 0;
+                each(k, list) {
+                    symbol *other = lookup(&p, get(at(list, k), "symbol"));
+                    const val *on = get(at(list, k), "name");
+                    nmf_text_t other_name = graph_owner && other && other->label.size ? other->label
+                                            : is(on, STRING)                          ? on->as.text
+                                                                                      : (nmf_text_t){0};
+                    matches += nmf_text_equal(other_name, port_name);
+                }
+                if (matches != 1)
+                    continue;
+                nmf_ast_ref_port_t *pulse = nmf_arena_alloc(p.arena, sizeof(*pulse));
                 if (!pulse)
                     continue;
-                *pulse = (nmf_ast_ref_port_t){name->as.text, lane == 1};
+                *pulse = (nmf_ast_ref_port_t){port_name, lane == 1};
                 s->pulse = pulse;
                 s->pulse_path = instance->as.text;
             }
@@ -5419,19 +5544,69 @@ static bool named_guid(lowering *l, nmf_text_t type, nmf_guid_t *out)
     name[type.size] = 0;
     return c->type(c->user, name, out);
 }
-/* References in `v` to a script, by the symbol its binding gives the
- * script's own behavior. */
+/* The items of a bound script or nested graph at path `path`, or NULL if not
+ * a script/graph (e.g., a native node). */
+static const nmf_ast_items_t *bound_graph_items(const nmf_ast_t *source, nmf_text_t path)
+{
+    const char *p = path.data, *end = path.data + path.size;
+    const char *dot = memchr(p, '.', (size_t)(end - p));
+    nmf_text_t seg = {p, dot ? (size_t)(dot - p) : (size_t)(end - p)};
+    size_t k = nmf_doc_index(source, seg);
+    if (k == SIZE_MAX || source->roots[k]->kind != NMF_ROOT_SCRIPT)
+        return NULL;
+    const nmf_ast_items_t *items = &source->roots[k]->as.script.items;
+    while (dot) {
+        p = dot + 1;
+        dot = memchr(p, '.', (size_t)(end - p));
+        seg = (nmf_text_t){p, dot ? (size_t)(dot - p) : (size_t)(end - p)};
+        const nmf_ast_items_t *next = NULL;
+        for (size_t i = 0; i < items->count; i++) {
+            const item *x = items->data[i];
+            if (x->kind == NMF_ITEM_GRAPH && nmf_text_equal(x->as.graph.name.text, seg)) {
+                next = &x->as.graph.items;
+                break;
+            }
+        }
+        if (!next)
+            return NULL;
+        items = next;
+    }
+    return items;
+}
+/* References in `v` to a script or bound behavior, by the symbol its binding
+ * gives it, and to a pulse of a bound behavior. */
 static void bind_scripts(lowering *l, val *v)
 {
     if (is(v, REF) && v->port) {
-        /* A pulse of a bound behavior, by its binding's name for it. */
+        /* A pulse of a bound behavior: for a graph, match its lifted pulse
+         * declaration ordinal first, then fall back to its binding's saved name. */
         binding *b = find(l, v->as.text);
         const val *list = b ? get(b->data, v->port->output ? "outputs" : "inputs") : NULL, *symbol = NULL;
-        each(i, list) if (nmf_text_equal(get(at(list, i), "name")->as.text, v->port->name))
-        {
-            symbol = symbol ? NULL : get(at(list, i), "symbol");
-            if (!symbol)
-                break;
+        const nmf_ast_items_t *graph = b ? bound_graph_items(l->source, v->as.text) : NULL;
+        if (graph) {
+            nmf_port_kind_t want_lane = v->port->output ? NMF_PORT_OUT : NMF_PORT_IN;
+            size_t ord = 0;
+            for (size_t i = 0; i < graph->count; i++) {
+                const item *x = graph->data[i];
+                if (x->kind != NMF_ITEM_PORT || !x->as.port.pulse || x->as.port.lane != want_lane)
+                    continue;
+                if (nmf_text_equal(x->as.port.name.text, v->port->name) && ord < length(list)) {
+                    symbol = symbol ? NULL : get(at(list, ord), "symbol");
+                    if (!symbol)
+                        break;
+                }
+                ord++;
+            }
+        }
+        if (!symbol) {
+            each(i, list) {
+                const val *nm = get(at(list, i), "name");
+                if (is(nm, STRING) && nmf_text_equal(nm->as.text, v->port->name)) {
+                    symbol = symbol ? NULL : get(at(list, i), "symbol");
+                    if (!symbol)
+                        break;
+                }
+            }
         }
         if (is(symbol, REF)) {
             v->as.text = symbol->as.text;
@@ -5439,7 +5614,7 @@ static void bind_scripts(lowering *l, val *v)
         }
     } else if (is(v, REF)) {
         size_t k = nmf_doc_index(l->source, v->as.text);
-        binding *b = k != SIZE_MAX && l->source->roots[k]->kind == NMF_ROOT_SCRIPT ? find(l, v->as.text) : NULL;
+        binding *b = (k == SIZE_MAX || l->source->roots[k]->kind == NMF_ROOT_SCRIPT) ? find(l, v->as.text) : NULL;
         const val *symbol = b ? get(b->data, "symbol") : NULL;
         if (is(symbol, REF))
             v->as.text = symbol->as.text;
@@ -5676,7 +5851,7 @@ static bool fill_declared(lowering *l, const item *x)
         return true;
     }
     nmf_guid_t t;
-    val *slot = make(l->arena, NMF_VALUE_RECORD, 3);
+    val *slot = make(l->arena, NMF_VALUE_RECORD, 4);
     if (!declared_guid(l, x, &t))
         return reject(l, x->span, "unknown type");
     val *typed = guid_value(l->arena, t);
@@ -5839,18 +6014,31 @@ static bool partition(lowering *l, const val *id, nmf_text_t name, nmf_span_t sp
     return true;
 }
 
-/* Whether the node being restored leaves out its block's slot `name`. */
-static bool left_out_line(const lowering *l, nmf_slot_kind_t kind, const char *name)
+/* Whether the node being restored leaves out its block's slot `own_index`
+ * (named `name`), counting earlier duplicate-named prototype slots against
+ * the number of matching `without` lines. */
+static bool slot_left_out(const lowering *l, nmf_slot_kind_t kind, size_t own_index, const char *name)
 {
+    if (!name)
+        return false;
     nmf_port_kind_t lane = kind == NMF_SLOT_IN ? NMF_PORT_IN : kind == NMF_SLOT_OUT ? NMF_PORT_OUT : NMF_PORT_LOCAL;
-    for (size_t i = 0; name && i < l->node_body.count; i++) {
+    size_t omitted = 0;
+    for (size_t i = 0; i < l->node_body.count; i++) {
         const item *x = l->node_body.data[i];
         bool same = x->as.port.lane == lane || (lane == NMF_PORT_LOCAL && x->as.port.lane == NMF_PORT_SETTING);
         if (x->kind == NMF_ITEM_PORT && x->as.port.absent && !x->as.port.pulse && same &&
             nmf_text_is(x->as.port.name.text, name))
-            return true;
+            omitted++;
     }
-    return false;
+    if (!omitted)
+        return false;
+    const nmf_catalog_t *c = l->st->native_catalog;
+    nmf_slot_info_t slot = {0};
+    size_t earlier = 0;
+    for (size_t k = 0; k < own_index && l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot); k++)
+        if (slot.name && !strcmp(slot.name, name))
+            earlier++;
+    return earlier < omitted;
 }
 /* The place among the node's saved slots of its block's slot `own`, past
  * the ones it leaves out; SIZE_MAX for one it leaves out. */
@@ -5860,7 +6048,7 @@ static size_t saved_place(const lowering *l, nmf_slot_kind_t kind, size_t own)
     nmf_slot_info_t slot = {0};
     size_t place = own;
     for (size_t k = 0; k <= own && l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot); k++)
-        if (left_out_line(l, kind, slot.name)) {
+        if (slot_left_out(l, kind, k, slot.name)) {
             if (k == own)
                 return SIZE_MAX;
             place--;
@@ -5874,7 +6062,7 @@ static size_t own_place(const lowering *l, nmf_slot_kind_t kind, size_t i)
     nmf_slot_info_t slot = {0};
     size_t k = 0, seen = 0;
     for (; l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot) && slot.name; k++)
-        if (!left_out_line(l, kind, slot.name) && seen++ == i)
+        if (!slot_left_out(l, kind, k, slot.name) && seen++ == i)
             return k;
     return k + (i - seen);
 }
@@ -5893,31 +6081,68 @@ static bool slot_place(lowering *l, const val *list, const item *x, nmf_slot_kin
     }
     const nmf_catalog_t *c = l->st->native_catalog;
     nmf_text_t name = x->as.port.name.text, block = x->as.port.label.text;
-    size_t own = 0, found = SIZE_MAX, left = 0;
+    size_t own = 0, found = SIZE_MAX, matched_saved = SIZE_MAX, left = 0;
     nmf_slot_info_t slot = {0};
     while (l->node && c && c->slot && !c->slot(c->user, l->node, kind, own, &slot) && slot.name) {
-        if (nmf_text_is(block.data ? block : name, slot.name))
+        if (nmf_text_is(block.data ? block : name, slot.name)) {
             found = own;
-        left += left_out_line(l, kind, slot.name);
+            size_t sp = saved_place(l, kind, own);
+            const val *sv = sp < length(list) ? get(source_fields(l, at(list, sp)), "name") : NULL;
+            if (is(sv, STRING) && nmf_text_equal(sv->as.text, name))
+                matched_saved = sp;
+        }
+        left += slot_left_out(l, kind, own, slot.name);
         own++;
     }
-    if (found != SIZE_MAX)
-        found = saved_place(l, kind, found);
-    own -= left;
-    const val *saved = found < length(list) ? get(source_fields(l, at(list, found)), "name") : NULL;
-    if (is(saved, STRING) && nmf_text_equal(saved->as.text, name)) {
-        *at = found;
+    bool found_proto = found != SIZE_MAX;
+    if (matched_saved != SIZE_MAX) {
+        *at = matched_saved;
         return true;
     }
-    if (block.data && own)
+    own -= left;
+    if (block.data && found_proto)
         return false;
+    size_t ordinal = 0;
+    bool by_ordinal = block.data != NULL;
+    if (by_ordinal) {
+        nmf_port_kind_t lane = kind == NMF_SLOT_IN ? NMF_PORT_IN : kind == NMF_SLOT_OUT ? NMF_PORT_OUT : NMF_PORT_LOCAL;
+        size_t seen = 0;
+        for (size_t i = 0; i < l->node_body.count; i++) {
+            const item *y = l->node_body.data[i];
+            if (y == x) {
+                ordinal = seen;
+                break;
+            }
+            if (y->kind == NMF_ITEM_PORT && !y->as.port.pulse && !y->as.port.absent && y->as.port.lane == lane &&
+                nmf_text_equal(y->as.port.name.text, name)) {
+                nmf_text_t yb = y->as.port.label.text;
+                bool y_proto = false;
+                for (size_t k = 0; l->node && c && c->slot && !c->slot(c->user, l->node, kind, k, &slot) && slot.name;
+                     k++)
+                    if (nmf_text_is(yb.data ? yb : y->as.port.name.text, slot.name)) {
+                        y_proto = true;
+                        break;
+                    }
+                if (!y_proto)
+                    seen++;
+            }
+        }
+    }
     found = SIZE_MAX;
+    size_t match = 0;
     for (size_t i = own; i < length(list); i++) {
         const val *n = get(source_fields(l, at(list, i)), "name");
         if (is(n, STRING) && nmf_text_equal(n->as.text, name)) {
-            if (found != SIZE_MAX)
-                return false;
-            found = i;
+            if (by_ordinal) {
+                if (match++ == ordinal) {
+                    *at = i;
+                    return true;
+                }
+            } else {
+                if (found != SIZE_MAX)
+                    return false;
+                found = i;
+            }
         }
     }
     if (found != SIZE_MAX) {
@@ -6004,11 +6229,15 @@ static bool restore_local(lowering *l, const val *locals, const item *x)
         size_t want = line_index(x);
         nmf_slot_info_t slot = {0};
         at_local = SIZE_MAX;
-        for (size_t j = 0; want != SIZE_MAX && l->node && c && c->slot && j < length(locals) &&
+        for (size_t j = 0; want != SIZE_MAX && l->node && c && c->slot &&
                            !c->slot(c->user, l->node, NMF_SLOT_LOCAL, j, &slot);
              j++)
             if (slot.setting == setting && lane_place(c, l->node, j, setting) == want) {
-                at_local = slot.name && !slot.name[0] ? j : SIZE_MAX;
+                if (slot.name && !slot.name[0]) {
+                    size_t sp = saved_place(l, NMF_SLOT_LOCAL, j);
+                    if (sp < length(locals))
+                        at_local = sp;
+                }
                 break;
             }
         if (at_local == SIZE_MAX)
@@ -6110,7 +6339,8 @@ static bool restore_link(lowering *l, root *r, const item *x)
     const val *source = e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE) ? e->as.value : parameter_ref(l, e);
     if (!source)
         return reject(l, e->span, "expected a parameter or none as the pin's source");
-    if (!strcmp(link, "shared") && !type(l->source->roots[nmf_doc_index(l->source, source->as.text)], "ParameterIn"))
+    if (!strcmp(link, "shared") &&
+        (!is(source, REF) || !type(l->source->roots[nmf_doc_index(l->source, source->as.text)], "ParameterIn")))
         return reject(l, e->span, "a pin that shares a value shares a pin's");
     val *with = replaced(l->arena, direct, "source", source, "type");
     val *fields = with ? replaced(l->arena, r->as.object.fields, link, with, NULL) : NULL;
@@ -6264,7 +6494,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
          * `pin[N]` a pin or output its block has others of the name of. */
         bool placed = proto && x->kind == NMF_ITEM_PORT && line_index(x) != SIZE_MAX && !x->as.port.pulse &&
                       x->as.port.lane != NMF_PORT_TARGET;
-        if (!n || (!n->text.size && !no_target && !placed) ||
+        bool labeled = proto && x->kind == NMF_ITEM_PORT && x->as.port.label.text.size;
+        if (!n || (!n->text.size && !no_target && !placed && !labeled) ||
             (x->annotations && x->annotations->count != (x->annotations->behavior_state != NULL)) ||
             (proto && x->kind != NMF_ITEM_PORT))
             goto unsupported;
@@ -6326,11 +6557,17 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN && !x->as.port.value &&
-                !x->as.port.label.text.data && !x->as.port.destination && !x->as.port.alias.text.data) {
-                /* `@[disabled: true] pin NAME: TYPE;`: its record has the
-                 * rest; only whether it is disabled is the line's. */
+                !x->as.port.destination && !x->as.port.alias.text.data) {
+                /* `@[disabled: true] pin NAME: TYPE;` or a renamed/added pin
+                 * line: its record has the rest; only disabled is the line's. */
                 root *pin = slot_record(l, get(settings, "pins"), x);
                 if (!pin || !restore_disabled(l, pin, x))
+                    return NULL;
+                break;
+            }
+            if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && !x->as.port.value &&
+                !x->as.port.destination && !x->as.port.alias.text.data && x->as.port.label.text.data) {
+                if (!slot_record(l, get(settings, "pouts"), x))
                     return NULL;
                 break;
             }
@@ -6633,8 +6870,7 @@ static bool saved_labels(lowering *l, nmf_ast_items_t items)
                 !e->as.port.alias.text.data)
                 continue;
             if (e->kind == NMF_ITEM_PORT && e->as.port.label.text.data) {
-                if (e->as.port.pulse ||
-                    (!e->as.port.value && !e->as.port.destination && !e->as.port.alias.text.data))
+                if (e->as.port.pulse)
                     continue;
                 item *named = nmf_arena_alloc(l->arena, sizeof(*named));
                 if (!named)
@@ -6731,26 +6967,47 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
     const val *f = l->source->roots[at_pin]->as.object.fields, *saved = get(f, "name");
     const val *t = get(get(f, get(f, "direct") ? "direct" : "shared"), "type");
     nmf_prototype_info_t info;
-    nmf_entry_t found = 0;
-    nmf_slot_info_t slot = {0};
-    if ((!is(saved, STRING) || !is(t, GUID)) &&
-        (!c || !c->slot || !describe_entry(c, node_prototype(l, node), &info, &found) ||
-         c->slot(c->user, found, NMF_SLOT_IN, index, &slot)))
-        return reject(l, span, "the pin's name or type is unknown");
-    nmf_guid_t type = slot.type;
-    if (is(t, GUID) && !nmf_ast_guid(t, &type))
-        return reject(l, t->span, "expected a type guid");
-    const char *type_name = c && c->type_name ? c->type_name(c->user, type) : NULL;
-    nmf_text_t name = is(saved, STRING) ? saved->as.text : slot.name ? word(slot.name) : (nmf_text_t){0};
-    if (!type_name || !name.size)
-        return reject(l, span, "the pin's name or type is unknown");
-    /* A line of the with names the pin by its place, as restoring finds it. */
-    nmf_entry_t outer = l->node, entry = found;
+    nmf_entry_t outer = l->node, entry = 0;
     nmf_ast_items_t outer_body = l->node_body;
-    if (!entry && c && c->slot)
+    if (c && c->slot)
         describe_entry(c, node_prototype(l, node), &info, &entry);
     l->node = entry;
     l->node_body = node->as.node.body;
+    size_t proto_idx = own_place(l, NMF_SLOT_IN, index);
+    nmf_slot_info_t slot = {0};
+    if ((!is(saved, STRING) || !is(t, GUID)) &&
+        (!c || !c->slot || !entry || c->slot(c->user, entry, NMF_SLOT_IN, proto_idx, &slot))) {
+        l->node = outer;
+        l->node_body = outer_body;
+        return reject(l, span, "the pin's name or type is unknown");
+    }
+    nmf_guid_t type = slot.type;
+    if (is(t, GUID) && !nmf_ast_guid(t, &type)) {
+        l->node = outer;
+        l->node_body = outer_body;
+        return reject(l, t->span, "expected a type guid");
+    }
+    const char *type_name = c && c->type_name ? c->type_name(c->user, type) : NULL;
+    nmf_text_t name = is(saved, STRING) ? saved->as.text : slot.name ? word(slot.name) : (nmf_text_t){0};
+    if (!type_name || !name.size) {
+        l->node = outer;
+        l->node_body = outer_body;
+        return reject(l, span, "the pin's name or type is unknown");
+    }
+    nmf_guid_t back;
+    if (c->type && (!c->type(c->user, type_name, &back) || !nmf_guid_equal(type, back))) {
+        nmf_buffer_t b = {0};
+        nmf_printf(&b, "%s %08X-%08X", type_name, type.d1, type.d2);
+        nmf_text_t both = b.failed ? (nmf_text_t){0} : nmf_arena_text(l->arena, b.data, b.size);
+        free(b.data);
+        type_name = both.data && c->type(c->user, both.data, &back) && nmf_guid_equal(type, back) ? both.data : NULL;
+        if (!type_name) {
+            l->node = outer;
+            l->node_body = outer_body;
+            return reject(l, span, "the pin's name or type is unknown");
+        }
+    }
+    /* A line of the with names the pin by its place, as restoring finds it. */
     for (size_t i = 0; i < node->as.node.body.count; i++) {
         const item *x = node->as.node.body.data[i];
         size_t place = SIZE_MAX;
@@ -6759,6 +7016,22 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
                                                           : nmf_text_equal(x->as.port.name.text, name))) {
             l->node = outer;
             l->node_body = outer_body;
+            if (!x->as.port.value && !x->as.port.typeless) {
+                /* A label/type/disabled-only line already names this pin; fill
+                 * in its value (and type if absent) on an arena copy. */
+                item *filled = nmf_arena_alloc(l->arena, sizeof(*filled));
+                nmf_text_t type_text = x->as.port.type.name.text.size
+                                           ? x->as.port.type.name.text
+                                           : nmf_arena_text(l->arena, type_name, strlen(type_name));
+                if (!filled || !type_text.data)
+                    return false;
+                *filled = *x;
+                filled->as.port.value = (nmf_ast_expr_t *)value;
+                if (!filled->as.port.type.name.text.size)
+                    filled->as.port.type.name = (nmf_ast_name_t){.text = type_text, .span = span};
+                node->as.node.body.data[i] = filled;
+                return true;
+            }
             /* Another statement that starts a Selector's input gave it. */
             bool given = x->span.begin < node->span.begin || x->span.begin >= node->span.end;
             if (given && x->as.port.value && value && nmf_ast_expr_equal(x->as.port.value, value) &&
@@ -6782,7 +7055,7 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
     line->as.port.value = (nmf_ast_expr_t *)value;
     /* A slot of the block is named by its block's name, as a label line. */
     nmf_slot_info_t own = {0};
-    if (entry && !c->slot(c->user, entry, NMF_SLOT_IN, index, &own) && own.name)
+    if (entry && !c->slot(c->user, entry, NMF_SLOT_IN, proto_idx, &own) && own.name)
         line->as.port.label = (nmf_ast_name_t){.text = word(own.name), .span = span};
     for (size_t i = 0; i < node->as.node.body.count; i++)
         body[i] = node->as.node.body.data[i];
@@ -6869,6 +7142,8 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
             second = &v->as.binary.right;
         } else if (v && native_call(l->entry, v)) {
             nmf_ast_arguments_t args = v->as.path.postfix[v->as.path.count - 1].as.call;
+            if (args.count > 2)
+                return reject(l, v->span, "an Op takes at most two operands");
             first = args.count ? &args.items[0].value : NULL;
             second = args.count > 1 ? &args.items[1].value : NULL;
         } else
@@ -6888,7 +7163,8 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
         return reject(l, (*via)->span, "via names no child node with one input, or no input of one");
     if (plain)
         indices[0] = k;
-    if (!unfold_operand(l, node, indices[0], first) || (second && !unfold_operand(l, node, indices[1], second)))
+    if ((first && !unfold_operand(l, node, indices[0], first)) ||
+        (second && !unfold_operand(l, node, indices[1], second)))
         return false;
     /* A comparison gives its Test the operator, a case its switch the labels. */
     if (s->kind == NMF_STMT_IF && second) {
@@ -7242,7 +7518,14 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
         item *x = items.data[i];
         if (x->kind == NMF_ITEM_NODE && !encode_records(l, x->as.node.body))
             return false;
-        if (x->kind == NMF_ITEM_GRAPH && !encode_records(l, x->as.graph.items))
+        if ((x->kind == NMF_ITEM_GRAPH || x->kind == NMF_ITEM_STATE) && !encode_records(l, x->as.graph.items))
+            return false;
+        if (x->kind == NMF_ITEM_FSM && !encode_records(l, x->as.fsm.items))
+            return false;
+        if (x->kind == NMF_ITEM_GENERATE && !encode_records(l, x->as.generate.items))
+            return false;
+        if (x->kind == NMF_ITEM_DECLARATION && x->as.definition && x->as.definition->kind == NMF_ROOT_BLOCK &&
+            !encode_records(l, x->as.definition->as.block.items))
             return false;
         nmf_ast_expr_t *e = x->kind == NMF_ITEM_PORT ? x->as.port.value : NULL;
         if (e && e->kind == NMF_EXPR_VALUE && is(e->as.value, STRING) &&
@@ -7271,6 +7554,8 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
          * them under: objects([N, ...]). */
         const val *held = kind->cls == COLLECTION_STATE ? get(e->as.value, "objects") : NULL;
         if (length(held)) {
+            if (e->as.value->as.record.count != 1)
+                return reject(l, e->span, "unexpected Collection field");
             val *ids = make(l->arena, NMF_VALUE_ARRAY, length(held));
             for (size_t k = 0; ids && k < length(held); k++) {
                 /* An object the document declares, by its name there, or
@@ -7376,7 +7661,7 @@ static void stub_refs(stubbing *s, val *v)
     if (k == s->script_count)
         return;
     /* A declared object whose name has dots is that object. */
-    size_t declared = dot ? nmf_doc_index(s->l->source, text) : SIZE_MAX;
+    size_t declared = dot && !v->port ? nmf_doc_index(s->l->source, text) : SIZE_MAX;
     if (declared != SIZE_MAX && s->l->source->roots[declared]->kind == NMF_ROOT_OBJECT)
         return;
     nmf_text_t path = dot ? (nmf_text_t){dot + 1, text.size - head.size - 1} : (nmf_text_t){0};
@@ -7388,7 +7673,7 @@ static void stub_refs(stubbing *s, val *v)
         i++;
     root *r = NULL;
     if (i == n) {
-        if (s->next_id > UINT32_MAX) {
+        if (s->next_id >= 0x80000000u) {
             s->failed = !reject(s->l, v->span, "no file ID is left for a stand-in record");
             return;
         }

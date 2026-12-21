@@ -101,3 +101,19 @@ refused(nested_object "reference: none}" "reference: &host}"
 refused(pulse_as_behavior [=[guid"30ec20ab-6df6517d", reference: &s.g.wait]=]
         [=[guid"286b19db-21185d4f", reference: &s.g.wait]=]
         "a document object refers to what a script builds, but its type takes another kind of object")
+# A reference to a non-script child behavior (&s.g) round-trips through lift and bound recompile.
+string(REPLACE "reference: &s}" "reference: &s.g}" sub_ref "${source}")
+file(WRITE "${SCRATCH}/sub_ref.nmf" "${sub_ref}")
+run_cli(0 "" compile --new "${SCRATCH}/sub_ref.nmf" -o "${SCRATCH}/sub_ref.nmo")
+run_cli(0 "" decompile --objects --lift "${SCRATCH}/sub_ref.nmo" -o "${SCRATCH}/sub_ref.lift.nmf")
+file(READ "${SCRATCH}/sub_ref.lift.nmf" sub_lifted)
+string(FIND "${sub_lifted}" "reference: &s.g}" sub_at)
+if(sub_at LESS 0)
+    message(FATAL_ERROR "Missing 'reference: &s.g}' in ${SCRATCH}/sub_ref.lift.nmf")
+endif()
+run_cli(0 "" compile --new "${SCRATCH}/sub_ref.lift.nmf" -o "${SCRATCH}/sub_ref.again.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${SCRATCH}/sub_ref.nmo" "${SCRATCH}/sub_ref.again.nmo"
+    RESULT_VARIABLE sub_differs)
+if(sub_differs)
+    message(FATAL_ERROR "The lifted sub-behavior reference did not rebuild the same file")
+endif()

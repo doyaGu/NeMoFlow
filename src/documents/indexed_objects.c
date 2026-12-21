@@ -303,6 +303,10 @@ static void ref(codec *c, const char *key, unsigned type)
     if (c->text)
         i = get(c);
     else if (kind(v, NMF_VALUE_REF)) {
+        if (v->port) {
+            bad(c, "unresolved pulse reference");
+            return;
+        }
         symbol target = {v->as.text, 0};
         const symbol *s = bsearch(&target, c->symbols, c->count, sizeof(symbol), cmp);
         if (!s) {
@@ -797,6 +801,10 @@ static uint32_t saved_ref(codec *c, relocations *r, const char *key)
             nmf_printf(c->text, "%u", id);
     } else {
         if (kind(v, NMF_VALUE_REF)) {
+            if (v->port) {
+                bad(c, "unresolved pulse reference");
+                return i;
+            }
             symbol target = {v->as.text, 0};
             const symbol *s = bsearch(&target, c->symbols, c->count, sizeof(symbol), cmp);
             if (!s)
@@ -957,9 +965,16 @@ static void inline_parameter(codec *c, const char *key)
     fixed(c, 0);
     size_t managers = reserve(c);
     size_t origin = c->start;
+    size_t saved_end = c->end;
     uint32_t previous = c->manager_pos;
     c->start = c->pos;
     c->manager_pos = 0;
+    if (c->text && !c->error) {
+        if (c->src[size] > saved_end - c->start)
+            bad(c, "inline parameter bounds");
+        else
+            c->end = c->start + c->src[size];
+    }
     fixed(c, 64);
     fixed(c, 0);
     bool raw = c->raw_ids;
@@ -968,6 +983,7 @@ static void inline_parameter(codec *c, const char *key)
     parameter(c);
     leave(c);
     c->raw_ids = raw;
+    c->end = saved_end;
     patch(c, size, (uint32_t)(c->pos - c->start));
     patch(c, managers, c->manager_pos ? 1 : 0);
     if (c->manager_pos)
@@ -1040,6 +1056,13 @@ static void embedded(codec *c, const char *key)
     size_t children = reserve(c);
     fixed(c, 0);
     size_t start = c->pos;
+    size_t saved_end = c->end;
+    if (c->text && !c->error) {
+        if (c->src[length] > saved_end - start)
+            bad(c, "state bounds");
+        else
+            c->end = start + c->src[length];
+    }
     unsigned tag = integer(c, "type");
     fixed(c, 0);
     size_t listed = 0;
@@ -1074,6 +1097,7 @@ static void embedded(codec *c, const char *key)
         listed = refs(c, "objects", 0);
     else if (cls || (tag != 0x12248766 && tag != 0x12248767))
         bad(c, "unknown parameter state");
+    c->end = saved_end;
     if (positions.failed)
         bad(c, "allocation");
     patch(c, length, (uint32_t)(c->pos - start));
@@ -2469,7 +2493,7 @@ static void lower_managers(codec *c, nmf_arena_t *mem, value *v)
 
 static const root *resolve_symbol(codec *c, const value *v, const root **objects)
 {
-    if (!kind(v, NMF_VALUE_REF))
+    if (!kind(v, NMF_VALUE_REF) || v->port)
         return NULL;
     symbol target = {v->as.text, 0};
     const symbol *s = bsearch(&target, c->symbols, c->count, sizeof(symbol), cmp);
@@ -2513,7 +2537,7 @@ static void validate(codec *c, const root *r, const root **objects)
         EACH(i, members->as.array.count)
         {
             const value *member = item(members, i);
-            if (!kind(member, NMF_VALUE_REF)) {
+            if (!kind(member, NMF_VALUE_REF) || member->port) {
                 bad(c, scene ? "invalid scene member" : "invalid group member");
                 break;
             }
@@ -2548,7 +2572,8 @@ static void validate(codec *c, const root *r, const root **objects)
         }
     } else if (c->cls == LINK) {
         const value *link = field(v, "connection");
-        if (!kind(field(link, "from"), NMF_VALUE_REF) || !kind(field(link, "to"), NMF_VALUE_REF))
+        const value *from = field(link, "from"), *to = field(link, "to");
+        if (!kind(from, NMF_VALUE_REF) || from->port || !kind(to, NMF_VALUE_REF) || to->port)
             bad(c, "link requires both endpoints");
     } else if (c->cls == PIN) {
         const value *src = field(v, "direct");
@@ -2566,7 +2591,7 @@ static void validate(codec *c, const root *r, const root **objects)
  * Visit the three relations independently of pulse and data connections. */
 static const symbol *binding(codec *c, const value *ref)
 {
-    if (!kind(ref, NMF_VALUE_REF))
+    if (!kind(ref, NMF_VALUE_REF) || ref->port)
         return NULL;
     symbol key = {ref->as.text, 0};
     return bsearch(&key, c->symbols, c->count, sizeof(symbol), cmp);
