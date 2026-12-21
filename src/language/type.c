@@ -627,6 +627,15 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
     }
 }
 
+/* Whether a type the library does not declare, written as the host names
+ * it, has parameter types as its values. */
+static bool host_names_types(const nmf_static_t *st, const char *written)
+{
+    const nmf_catalog_t *n = st->native_catalog;
+    nmf_guid_t type;
+    return written && n && n->type && n->type(n->user, written, &type) && nmf_original_names_types(type);
+}
+
 bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_extern_type_t *slot,
                            const nmf_ast_expr_t *value, nmf_span_t span)
 {
@@ -640,7 +649,7 @@ bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_exte
     bool exact = value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_BYTES;
     const nmf_extern_type_t *named =
         value && value->kind == NMF_EXPR_PATH ? value->as.path.names : NULL;
-    bool types = slot && nmf_extern_type_form(slot) == NMF_WRITTEN_TYPE;
+    bool types = slot ? nmf_extern_type_form(slot) == NMF_WRITTEN_TYPE : host_names_types(st, written);
     if (named && !types) {
         nmf_static_fail(st, span, "Type '%s' is a value only of a type whose values are "
                                   "parameter types, not of '%s'",
@@ -649,7 +658,7 @@ bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_exte
     }
     if (types && value && !named && !exact) {
         nmf_static_fail(st, span, "A value of type '%s' is a parameter type, written by its name",
-                        slot->name);
+                        slot ? slot->name : written);
         return false;
     }
     if (slot && slot->components && value && !made && !exact) {

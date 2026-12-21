@@ -185,7 +185,7 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         break;
     case NMF_VALUE_REF:
         text(b, "&");
-        nmf_literal_write_name(b->text, v->as.text);
+        nmf_literal_write_ref(b->text, v->as.text, v->port ? &v->port->name : NULL, v->port && v->port->output);
         break;
     case NMF_VALUE_TYPE:
         /* Object enums are WORDs. Quoting a reserved word turns it into a string. */

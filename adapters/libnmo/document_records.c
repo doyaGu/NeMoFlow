@@ -406,15 +406,32 @@ static bool replace_section(nmf_arena_t *a, const value_t *old, value_t *updated
     return !b.failed && !a->failed;
 }
 
-static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base)
+/* Whether `id` is one of the `count` file ids of `destroyed`. */
+static bool destroyed_record(const value_t *id, const uint32_t *destroyed, size_t count)
+{
+    for (size_t i = 0; id && id->kind == NMF_VALUE_UNSIGNED && i < count; i++)
+        if (id->as.unsigned_integer == destroyed[i])
+            return true;
+    return false;
+}
+
+static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, const uint32_t *destroyed,
+                          size_t destroyed_count)
 {
     const value_t *old = field(base, "records"), *records = field(v, "records");
-    if (old->as.array.count > records->as.array.count)
-        return false;
+    size_t next = 0;
     each(i, old)
     {
-        const value_t *original = at(old, i), *saved = at(records, i);
-        if (!nmf_ast_value_equal(field(original, "id"), field(saved, "id")) ||
+        const value_t *original = at(old, i), *id = field(original, "id");
+        /* A record the edit destroyed, the stand-in for a script's behavior
+         * that the script replaced, is no longer saved; a new object may
+         * take its id. The records that are keep their order. */
+        if (destroyed_record(id, destroyed, destroyed_count))
+            continue;
+        if (next == records->as.array.count)
+            return false;
+        const value_t *saved = at(records, next++);
+        if (!nmf_ast_value_equal(id, field(saved, "id")) ||
             !nmf_ast_value_equal(field(original, "class"), field(saved, "class")))
             return false;
         const value_t *before = field(original, "chunk");
@@ -435,8 +452,9 @@ static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base)
     return true;
 }
 
-nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
-                                 const value_t *manager, const value_t *chunk, nmf_report_t *report)
+static nmo_status_t update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
+                           const value_t *manager, const value_t *chunk, const uint32_t *destroyed,
+                           size_t destroyed_count, nmf_report_t *report)
 {
     nmf_buffer_t text = {0}, next = {0};
     nmf_ast_t *tree = NULL;
@@ -447,7 +465,7 @@ nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const v
     value_t *v = tree->roots[0]->as.object.fields;
     if (field(settings,"records")) {
         stage = "cannot merge indexed graph sections";
-        if (!merge_scripts(tree,v,settings)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
+        if (!merge_scripts(tree,v,settings,destroyed,destroyed_count)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
     } else if (manager) {
         stage = "missing or ambiguous manager GUID";
         const value_t *list = field(v,"managers");
@@ -485,6 +503,18 @@ done:
     nmf_ast_destroy(tree);
     free(next.data); free(text.data);
     return st == NMO_OK ? st : nmf_error(report,st,"E_FLOW_RECORDS: %s (%s)",stage,nmo_error_string(st));
+}
+
+nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
+                                 const value_t *manager, const value_t *chunk, nmf_report_t *report)
+{
+    return update(ctx, input, settings, manager, chunk, NULL, 0, report);
+}
+
+nmo_status_t nmf_records_update_scripts(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
+                                        const uint32_t *destroyed, size_t destroyed_count, nmf_report_t *report)
+{
+    return update(ctx, input, settings, NULL, NULL, destroyed, destroyed_count, report);
 }
 
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, bool geometry,

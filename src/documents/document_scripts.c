@@ -267,6 +267,9 @@ typedef struct symbol {
     size_t readers; /* References to it, other than as a behavior's local. */
     const val *port_owner;
     const val *lookup_name;
+    /* A pulse of a bound behavior, named by its behavior's path. */
+    nmf_text_t pulse_path;
+    const nmf_ast_ref_port_t *pulse;
 } symbol;
 static int compare_symbols(const void *a, const void *b)
 {
@@ -1474,6 +1477,17 @@ static bool marks_loop(projection *p, const val *b, const route *edges, size_t c
  * compiler bounds only when it models every block on the loop: the loop's
  * other links have no delay and are written already, so a loop has one
  * mark, on the emit that closes it. */
+/* Whether a node is a Counter, or a graph that holds one. */
+static bool holds_counter(projection *p, const val *body, int depth)
+{
+    if (guid_is(get(body, "prototype"), "998f000f-f000f899"))
+        return true;
+    if (depth > 64)
+        return false;
+    each(i, get(body, "nodes")) if (holds_counter(p, behavior(lookup(p, at(get(body, "nodes"), i))), depth + 1))
+        return true;
+    return false;
+}
 static bool counter_loop(projection *p, const val *b, const route *edges, size_t count, const fold *plan,
                          size_t link)
 {
@@ -1497,7 +1511,7 @@ static bool counter_loop(projection *p, const val *b, const route *edges, size_t
             each(j, get(body, "inputs")) enters = enters || nmf_text_equal(at(get(body, "inputs"), j)->as.text, in->as.text);
             if (!enters)
                 continue;
-            const bool counter = counted[from] || guid_is(get(body, "prototype"), "998f000f-f000f899");
+            const bool counter = counted[from] || holds_counter(p, body, 0);
             each(j, get(body, "outputs")) {
                 const val *out = at(get(body, "outputs"), j);
                 if (counter && nmf_text_equal(out->as.text, edges[link].src->as.text))
@@ -2801,6 +2815,16 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
         nmf_printf(out, "00\"");
         return !out->failed;
     }
+    /* A parameter type as a value is written by the language's word for it. */
+    nmf_guid_t holder, kind;
+    if (is(v, GUID) && nmf_ast_guid(get(param, "type"), &holder) && nmf_original_names_types(holder)) {
+        const nmf_word_t *w = nmf_ast_guid(v, &kind) && keys_within(param, (const char *[]){"type", "value", NULL})
+                                  ? nmf_word_of_guid(kind)
+                                  : NULL;
+        if (w)
+            nmf_printf(out, " = %s", w->word);
+        return w && !out->failed;
+    }
     /* A string saved in another encoding, or with bytes after its end, is
      * written as its bytes. */
     if (v && (constant_value(v) || composite_value(v) ||
@@ -2830,31 +2854,36 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
     nmf_append(out, target->as.text.data, target->as.text.size);
     return true;
 }
-/* An object outside the scripts' graphs: not the document, nor a record
- * of a behavior, its pulses, links or parameters. */
-static bool scene_object(const root *r)
+/* An object outside the scripts' behaviors: not the document, nor a
+ * behavior, its pulses or links. Its references to a script's behavior or
+ * pulse name them by their path. */
+static bool outside_behaviors(const root *r)
 {
-    static const char *const graph[] = {"Behavior", "BehaviorIO", "BehaviorLink", "Parameter", "ParameterIn",
-                                        "ParameterOut", "ParameterLocal", "ParameterOperation", NULL};
-    if (r->kind != NMF_ROOT_OBJECT || get(r->as.object.fields, "script_bindings"))
-        return false;
-    for (size_t i = 0; graph[i]; i++)
-        if (type(r, graph[i]))
-            return false;
-    return true;
+    return r->kind == NMF_ROOT_OBJECT && !get(r->as.object.fields, "script_bindings") && !type(r, "Behavior") &&
+           !type(r, "BehaviorIO") && !type(r, "BehaviorLink");
 }
-/* References in `v` to a script's own behavior, by the script's name. */
-static void name_scripts(projection *p, val *v)
+/* References in `v` to a script's own behavior, by the script's name, and
+ * to a pulse of a bound behavior, by that behavior's path; true when one
+ * is named so. */
+static bool name_scripts(projection *p, val *v)
 {
+    bool named = false;
     if (is(v, REF)) {
         symbol *s = lookup(p, v);
-        if (s && s->script && s->label.data)
+        if (s && s->script && s->label.data) {
             v->as.text = s->label;
+            named = true;
+        } else if (s && s->pulse) {
+            v->as.text = s->pulse_path;
+            v->port = s->pulse;
+            named = true;
+        }
     } else if (is(v, ARRAY)) {
-        each(i, v) name_scripts(p, (val *)at(v, i));
+        each(i, v) named |= name_scripts(p, (val *)at(v, i));
     } else if (is(v, RECORD))
         for (size_t i = 0; i < v->as.record.count; i++)
-            name_scripts(p, (val *)v->as.record.fields[i].value);
+            named |= name_scripts(p, (val *)v->as.record.fields[i].value);
+    return named;
 }
 /* The type a local holding its script's host reads as: the type of the
  * pins that read it, when they agree; NULL otherwise. */
@@ -3673,9 +3702,24 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
     }
     /* An object of the scene that names a script's own behavior names the
      * script; the records of the scripts' graphs stay as they are. */
-    for (size_t i = 0; i < ast->root_count; i++)
-        if (scene_object(ast->roots[i]))
-            name_scripts(&p, (val *)ast->roots[i]->as.object.fields);
+    each(i, p.bindings)
+    {
+        const val *instance = get(at(p.bindings, i), "instance");
+        for (int lane = 0; is(instance, REF) && lane < 2; lane++) {
+            const val *list = get(at(p.bindings, i), lane ? "outputs" : "inputs");
+            each(j, list)
+            {
+                symbol *s = lookup(&p, get(at(list, j), "symbol"));
+                const val *name = get(at(list, j), "name");
+                nmf_ast_ref_port_t *pulse = s && is(name, STRING) ? nmf_arena_alloc(p.arena, sizeof(*pulse)) : NULL;
+                if (!pulse)
+                    continue;
+                *pulse = (nmf_ast_ref_port_t){name->as.text, lane == 1};
+                s->pulse = pulse;
+                s->pulse_path = instance->as.text;
+            }
+        }
+    }
     for (size_t i = 0; readable && i < p.count; i++) {
         symbol *c = type(p.symbols[i].object, "ParameterIn")
                         ? lookup(&p, get(get(p.symbols[i].object->as.object.fields, "direct"), "source"))
@@ -3827,6 +3871,16 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
                 drop((val *)at(get(s->record, lane(k)), j), "id");
             }
     }
+    /* A reference to what a script builds names it by the script, once the
+     * slots have taken the values they show; an object that now names one is
+     * written anew. */
+    for (size_t i = 0; i < ast->root_count; i++)
+        if (outside_behaviors(ast->roots[i]) && name_scripts(&p, (val *)ast->roots[i]->as.object.fields)) {
+            symbol match = {.object = ast->roots[i]};
+            symbol *s = bsearch(&match, p.symbols, p.count, sizeof(symbol), compare_symbols);
+            if (s)
+                s->edited = true;
+        }
     /* The objects' saved order, so a source may group their declarations. */
     val *order = make(p.arena, NMF_VALUE_ARRAY, ast->root_count);
     if (!order)
@@ -4915,7 +4969,21 @@ static bool named_guid(lowering *l, nmf_text_t type, nmf_guid_t *out)
  * script's own behavior. */
 static void bind_scripts(lowering *l, val *v)
 {
-    if (is(v, REF)) {
+    if (is(v, REF) && v->port) {
+        /* A pulse of a bound behavior, by its binding's name for it. */
+        binding *b = find(l, v->as.text);
+        const val *list = b ? get(b->data, v->port->output ? "outputs" : "inputs") : NULL, *symbol = NULL;
+        each(i, list) if (nmf_text_equal(get(at(list, i), "name")->as.text, v->port->name))
+        {
+            symbol = symbol ? NULL : get(at(list, i), "symbol");
+            if (!symbol)
+                break;
+        }
+        if (is(symbol, REF)) {
+            v->as.text = symbol->as.text;
+            v->port = NULL;
+        }
+    } else if (is(v, REF)) {
         size_t k = nmf_doc_index(l->source, v->as.text);
         binding *b = k != SIZE_MAX && l->source->roots[k]->kind == NMF_ROOT_SCRIPT ? find(l, v->as.text) : NULL;
         const val *symbol = b ? get(b->data, "symbol") : NULL;
@@ -5070,6 +5138,13 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         if (!state)
             return NULL;
         put(fields, "state", state);
+    } else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count && named_guid(l, type, &saved_type) &&
+               nmf_original_names_types(saved_type) && nmf_word_of_name(e->as.path.name.text.data)) {
+        /* A parameter type, by the language's word for it. */
+        val *g = guid_value(l->arena, nmf_word_of_name(e->as.path.name.text.data)->guid);
+        if (!g)
+            return NULL;
+        put(fields, "value", g);
     } else if ((v = constructed(l->arena, e, type)))
         put(fields, "value", v);
     else if (script_symbol(l, e))
@@ -6550,6 +6625,187 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
     }
     return true;
 }
+/* The document's references to a new script's behaviors and pulses, by
+ * the script's name, a path below it or a pulse: each different one becomes
+ * a stand-in record, a Behavior or a BehaviorIO with an ID of its own, that
+ * the compiler replaces once the script is built (nmf_ast_stub_t). */
+typedef struct stubbing {
+    lowering *l;
+    root **scripts; /* The new ones. */
+    size_t script_count;
+    nmf_buffer_t *stubs, *referrers; /* Per script: nmf_ast_stub_t, uint32_t. */
+    root **added;
+    size_t added_count;
+    uint64_t next_id;
+    uint32_t referrer;
+    bool failed;
+} stubbing;
+
+static root *stub_root(stubbing *s, nmf_text_t script, size_t n, uint32_t id, const nmf_ast_ref_port_t *port)
+{
+    nmf_arena_t *arena = s->l->arena;
+    nmf_buffer_t name = {0};
+    nmf_printf(&name, "%.*s stand-in %zu", (int)script.size, script.data, n);
+    while (!name.failed && nmf_doc_index(s->l->source, (nmf_text_t){name.data, name.size}) != SIZE_MAX)
+        nmf_append(&name, "'", 1);
+    root *r = nmf_static_alloc(s->l->st, sizeof(*r));
+    val *fields = make(arena, NMF_VALUE_RECORD, 3), *label = make(arena, NMF_VALUE_STRING, 0);
+    val *behavior = port ? NULL : make(arena, NMF_VALUE_RECORD, 1);
+    nmf_text_t symbol = name.failed ? (nmf_text_t){0} : nmf_arena_text(arena, name.data, name.size);
+    free(name.data);
+    if (!r || !fields || !label || (!port && !behavior) || !symbol.data)
+        return NULL;
+    label->as.text = port ? port->name : word("");
+    memset(r, 0, sizeof(*r));
+    r->kind = NMF_ROOT_OBJECT;
+    r->name.text = symbol;
+    r->as.object.type.name.text = word(port ? "BehaviorIO" : "Behavior");
+    r->as.object.class_id = port ? 9 : 8;
+    r->as.object.fields = fields;
+    put(fields, "id", number(arena, id));
+    put(fields, "name", label);
+    if (port) {
+        put(fields, "flags", number(arena, port->output ? 2 : 1));
+    } else {
+        put(behavior, "flags", number(arena, 0));
+        put(fields, "behavior", behavior);
+    }
+    return fields->as.record.count == 3 ? r : NULL;
+}
+
+static void stub_refs(stubbing *s, val *v)
+{
+    if (s->failed)
+        return;
+    if (is(v, ARRAY)) {
+        each(i, v) stub_refs(s, (val *)at(v, i));
+        return;
+    }
+    if (is(v, RECORD)) {
+        for (size_t i = 0; i < v->as.record.count; i++)
+            stub_refs(s, v->as.record.fields[i].value);
+        return;
+    }
+    if (!is(v, REF))
+        return;
+    nmf_text_t text = v->as.text;
+    const char *dot = memchr(text.data, '.', text.size);
+    nmf_text_t head = {text.data, dot ? (size_t)(dot - text.data) : text.size};
+    size_t k = 0;
+    while (k < s->script_count && !nmf_text_equal(s->scripts[k]->name.text, head))
+        k++;
+    if (k == s->script_count)
+        return;
+    /* A declared object whose name has dots is that object. */
+    size_t declared = dot ? nmf_doc_index(s->l->source, text) : SIZE_MAX;
+    if (declared != SIZE_MAX && s->l->source->roots[declared]->kind == NMF_ROOT_OBJECT)
+        return;
+    nmf_text_t path = dot ? (nmf_text_t){dot + 1, text.size - head.size - 1} : (nmf_text_t){0};
+    nmf_ast_stub_t *list = (nmf_ast_stub_t *)s->stubs[k].data;
+    size_t n = s->stubs[k].size / sizeof(*list), i = 0;
+    while (i < n && !(nmf_text_equal(list[i].path, path) && !list[i].port == !v->port &&
+                      (!v->port || (list[i].port->output == v->port->output &&
+                                    nmf_text_equal(list[i].port->name, v->port->name)))))
+        i++;
+    root *r = NULL;
+    if (i == n) {
+        if (s->next_id > UINT32_MAX) {
+            s->failed = !reject(s->l, v->span, "no file ID is left for a stand-in record");
+            return;
+        }
+        nmf_ast_stub_t stub = {(uint32_t)s->next_id++, path, v->port};
+        r = stub_root(s, head, n, stub.file_id, v->port);
+        root **grown = r ? realloc(s->added, (s->added_count + 1) * sizeof(*grown)) : NULL;
+        if (!grown) {
+            s->failed = true;
+            return;
+        }
+        s->added = grown;
+        s->added[s->added_count++] = r;
+        nmf_append(&s->stubs[k], &stub, sizeof(stub));
+    } else
+        for (size_t j = 0; j < s->added_count && !r; j++) {
+            const val *id = get(s->added[j]->as.object.fields, "id");
+            if (id->as.unsigned_integer == list[i].file_id)
+                r = s->added[j];
+        }
+    v->as.text = r->name.text;
+    v->port = NULL;
+    nmf_append(&s->referrers[k], &s->referrer, sizeof(s->referrer));
+}
+
+/* Stand-ins for the references the document's objects make to new
+ * scripts, added after its other objects. */
+static bool stub_scripts(lowering *l, nmf_ast_t *a, root *doc)
+{
+    stubbing state = {.l = l}, *s = &state;
+    s->scripts = nmf_static_alloc(l->st, (a->root_count + 1) * sizeof(root *));
+    if (!s->scripts)
+        return false;
+    for (size_t i = 0; i < a->root_count; i++)
+        if (a->roots[i]->kind == NMF_ROOT_SCRIPT && !find(l, a->roots[i]->name.text))
+            s->scripts[s->script_count++] = a->roots[i];
+    if (!s->script_count)
+        return true;
+    const val *max = get(doc->as.object.fields, "max_id");
+    s->next_id = is(max, UNSIGNED) ? max->as.unsigned_integer : 0;
+    for (size_t i = 0; i < a->root_count; i++) {
+        const val *id = a->roots[i]->kind == NMF_ROOT_OBJECT ? get(a->roots[i]->as.object.fields, "id") : NULL;
+        if (is(id, UNSIGNED) && id->as.unsigned_integer > s->next_id)
+            s->next_id = id->as.unsigned_integer;
+    }
+    s->next_id++;
+    s->stubs = calloc(2 * s->script_count, sizeof(nmf_buffer_t));
+    if (!s->stubs)
+        return false;
+    s->referrers = s->stubs + s->script_count;
+    for (size_t i = 0; i < a->root_count && !s->failed; i++) {
+        root *r = a->roots[i];
+        const val *id = r != doc && r->kind == NMF_ROOT_OBJECT ? get(r->as.object.fields, "id") : NULL;
+        if (!is(id, UNSIGNED))
+            continue;
+        s->referrer = (uint32_t)id->as.unsigned_integer;
+        stub_refs(s, r->as.object.fields);
+    }
+    bool ok = !s->failed;
+    for (size_t k = 0; ok && k < s->script_count; k++) {
+        nmf_buffer_t *stubs = &s->stubs[k], *referrers = &s->referrers[k];
+        root *script = s->scripts[k];
+        ok = !stubs->failed && !referrers->failed;
+        if (!ok || !stubs->size)
+            continue;
+        void *list = nmf_static_alloc(l->st, stubs->size), *ids = nmf_static_alloc(l->st, referrers->size);
+        ok = list && ids;
+        if (ok) {
+            memcpy(list, stubs->data, stubs->size);
+            memcpy(ids, referrers->data, referrers->size);
+            script->as.script.stubs = list;
+            script->as.script.stub_count = stubs->size / sizeof(nmf_ast_stub_t);
+            script->as.script.referrers = ids;
+            script->as.script.referrer_count = referrers->size / sizeof(uint32_t);
+        }
+    }
+    if (ok && s->added_count) {
+        root **roots = nmf_static_alloc(l->st, (a->root_count + s->added_count) * sizeof(*roots));
+        val *top = number(l->arena, s->next_id - 1);
+        ok = roots && top;
+        for (size_t i = 0; ok && i < doc->as.object.fields->as.record.count; i++)
+            if (nmf_text_is(doc->as.object.fields->as.record.fields[i].key, "max_id"))
+                doc->as.object.fields->as.record.fields[i].value = top;
+        if (ok) {
+            memcpy(roots, a->roots, a->root_count * sizeof(*roots));
+            memcpy(roots + a->root_count, s->added, s->added_count * sizeof(*roots));
+            a->roots = roots;
+            a->root_count += s->added_count;
+        }
+    }
+    for (size_t k = 0; k < 2 * s->script_count; k++)
+        free(s->stubs[k].data);
+    free(s->stubs);
+    free(s->added);
+    return ok;
+}
+
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
                                  size_t *count_out)
 {
@@ -6618,6 +6874,8 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
             if (!fill_slots(l, a, s->as.script.items, s->name.text, pass))
                 return false;
         }
+    if (!stub_scripts(l, a, doc))
+        return false;
     for (size_t i = 0; i < a->root_count; i++) {
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)
@@ -6717,7 +6975,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
         if (!l->bindings[j].used)
             return reject(l, l->bindings[j].data->span, "unused instance binding");
     for (size_t i = 0; i < a->root_count; i++)
-        if (a->roots[i] != doc && scene_object(a->roots[i]))
+        if (a->roots[i] != doc && outside_behaviors(a->roots[i]))
             bind_scripts(l, (val *)a->roots[i]->as.object.fields);
     /* Objects fill the remaining places in object_order, then any it does
      * not name in the order they are declared. A packed node there stands

@@ -758,7 +758,8 @@ static bool flat(writer *w, const nmf_ast_value_t *v, nmf_text_t key, size_t end
         nmf_append(b, record ? "}" : v->vector_literal ? ")" : "]", 1);
     } else if (v->kind == NMF_VALUE_REF) {
         nmf_append(b, "&", 1);
-        nmf_literal_write_name(b, alias(w, v->as.text));
+        nmf_literal_write_ref(b, alias(w, v->as.text), v->port ? &v->port->name : NULL,
+                              v->port && v->port->output);
     } else if (w->indexed && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer &&
                v->as.unsigned_integer <= UINT32_MAX && hex_field(key))
         nmf_printf(b, "0x%08X", (unsigned)v->as.unsigned_integer);

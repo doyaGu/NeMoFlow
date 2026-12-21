@@ -71,9 +71,17 @@ typedef enum nmf_value_kind {
     NMF_VALUE_ARRAY,
     NMF_VALUE_RECORD,
     NMF_VALUE_EXPRESSION, /* Unfolded field or enum initializer. */
-    NMF_VALUE_REF, /* A symbolic document reference, &name. */
+    NMF_VALUE_REF, /* A symbolic document reference, &name, or a path into a
+                    * script, &script.graph.node, its names joined by dots. */
     NMF_VALUE_TYPE /* A type named where an attribute takes one: `Name` or `Qualifier.Name`. */
 } nmf_value_kind_t;
+
+/* The pulse of a behavior a reference names: &path.in["Name"] or
+ * &path.out["Name"]. */
+typedef struct nmf_ast_ref_port {
+    nmf_text_t name;
+    bool output;
+} nmf_ast_ref_port_t;
 
 typedef struct nmf_ast_field {
     nmf_text_t key;
@@ -89,6 +97,8 @@ struct nmf_ast_value {
      * decimal that names that float; equality still compares the double. */
     bool single;
     nmf_span_t span;
+    /* REF: the pulse named after the path, or NULL for the object itself. */
+    const nmf_ast_ref_port_t *port;
     union {
         bool boolean;
         uint64_t unsigned_integer;
@@ -696,6 +706,15 @@ typedef struct nmf_ast_parameter_name {
     uint32_t file_id;
 } nmf_ast_parameter_name_t;
 
+/* A record that stands in for a new script's behavior or pulse which a
+ * document object refers to, until the script is built and the record is
+ * replaced with what it built. */
+typedef struct nmf_ast_stub {
+    uint32_t file_id;
+    nmf_text_t path; /* The graphs and node below the script; empty for the script. */
+    const nmf_ast_ref_port_t *port;
+} nmf_ast_stub_t;
+
 typedef struct nmf_ast_root {
     nmf_root_kind_t kind;
     nmf_span_t span;
@@ -729,6 +748,12 @@ typedef struct nmf_ast_root {
              * a new script on the object with this persistent ID. */
             const nmf_ast_value_t *native_binding;
             uint32_t native_host;
+            /* A new script's stand-ins, and the file IDs of the objects that
+             * refer to them. */
+            const nmf_ast_stub_t *stubs;
+            size_t stub_count;
+            const uint32_t *referrers;
+            size_t referrer_count;
             nmf_ast_value_t *owner; /* File ID of the owning object; 0 for none. */
             nmf_ast_items_t items;
             nmf_ast_type_name_t type;      /* INSTANCE */

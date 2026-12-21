@@ -88,6 +88,9 @@ typedef struct {
     uint32_t *columns;
     size_t column_count, vertices;
     bool geometry; /* Write a mesh's faces and vertices as one `geometry` byte field. */
+    /* In a parameter nested in a state chunk: its sub-chunk is not in file
+     * mode and lists no IDs, so an object is the ID it had when saved. */
+    bool raw_ids;
 } codec;
 
 static int cmp(const void *aa, const void *bb)
@@ -264,8 +267,31 @@ struct relocations {
     nmf_buffer_t positions;
 };
 static uint32_t saved_ref(codec *, relocations *, const char *);
+/* An object as the ID it had when saved, 0 for none: no object of the file. */
+static void raw_ref(codec *c, const char *key)
+{
+    const value *v = arg(c, key);
+    if (c->error)
+        return;
+    if (c->text) {
+        uint32_t id = get(c);
+        if (id)
+            nmf_printf(c->text, "%u", id);
+        else
+            nmf_printf(c->text, "none");
+    } else if (kind(v, NMF_VALUE_NONE))
+        put(c, 0);
+    else if (kind(v, NMF_VALUE_UNSIGNED))
+        put(c, uint_value(c, v));
+    else
+        bad(c, "a nested parameter's object is the ID it was saved with, or none");
+}
 static void ref(codec *c, const char *key, unsigned type)
 {
+    if (c->raw_ids) {
+        raw_ref(c, key);
+        return;
+    }
     if (c->saved) {
         saved_ref(c, c->saved, key);
         return;
@@ -935,9 +961,12 @@ static void inline_parameter(codec *c, const char *key)
     c->manager_pos = 0;
     fixed(c, 64);
     fixed(c, 0);
+    bool raw = c->raw_ids;
+    c->raw_ids = true;
     enter(c, key, false);
     parameter(c);
     leave(c);
+    c->raw_ids = raw;
     patch(c, size, (uint32_t)(c->pos - c->start));
     patch(c, managers, c->manager_pos ? 1 : 0);
     if (c->manager_pos)

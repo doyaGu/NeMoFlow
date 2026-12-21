@@ -8,12 +8,83 @@
 #include "document/nmo_document_save.h"
 #include "document/nmo_document_edit.h"
 #include <stdlib.h>
+#include <string.h>
 
 static int compare_id(const void *left, const void *right)
 {
     nmo_object_id_t a = *(const nmo_object_id_t *)left, b = *(const nmo_object_id_t *)right;
     return (a > b) - (a < b);
 }
+/* The role a stand-in names under the graph `s` builds: the graph itself,
+ * a graph or node below it by its path, or one of their pulses; -1 for none
+ * or several. */
+static int stub_target(const nmf_structure_t *s, const nmf_ast_stub_t *stub)
+{
+    int at = s->root;
+    nmf_text_t rest = stub->path;
+    for (bool port = false; at >= 0 && (rest.size || (!port && stub->port));) {
+        const char *dot = rest.size ? memchr(rest.data, '.', rest.size) : NULL;
+        port = !rest.size;
+        nmf_text_t name = port ? stub->port->name : (nmf_text_t){rest.data, dot ? (size_t)(dot - rest.data) : rest.size};
+        rest = dot ? (nmf_text_t){dot + 1, rest.size - (size_t)(dot - rest.data) - 1} : (nmf_text_t){0};
+        char *text = malloc(name.size + 1);
+        if (!text)
+            return -1;
+        memcpy(text, name.data, name.size);
+        text[name.size] = 0;
+        int found = -1;
+        for (int i = nmf_structure_named(s, at, text); i >= 0; i = nmf_structure_named_next(s, i)) {
+            nmf_role_kind_t kind = s->roles[i].kind;
+            bool fits = port ? kind == (stub->port->output ? NMF_ROLE_OUT : NMF_ROLE_IN)
+                             : kind == NMF_ROLE_GRAPH || kind == NMF_ROLE_NATIVE || kind == NMF_ROLE_NOP;
+            if (fits && found >= 0) {
+                found = -1;
+                break;
+            }
+            if (fits)
+                found = i;
+        }
+        free(text);
+        at = found;
+    }
+    return at;
+}
+
+/* Whether a script stands in for an object the document refers to */
+static bool stubbed(const nmf_ast_t *tree)
+{
+    for (size_t j = 1; j < tree->root_count; j++)
+        if (tree->roots[j]->as.script.stub_count)
+            return true;
+    return false;
+}
+
+/* Each object of the document that refers to a stand-in now refers to what
+ * the script built in its place. */
+static nmo_status_t replace_stubs(nmo_script_edit_tx_t *tx, const nmo_object_repository_t *repo,
+                                  const nmf_ast_root_t *script, const nmf_structure_t *graph, nmf_report_t *report)
+{
+    for (size_t i = 0; i < script->as.script.stub_count; i++) {
+        const nmf_ast_stub_t *stub = &script->as.script.stubs[i];
+        int at = stub_target(graph, stub);
+        nmo_object_t *from = nmo_object_repository_find_by_file_id(repo, stub->file_id);
+        if (at < 0 || !from || !graph->roles[at].id)
+            return nmf_error(report, NMO_ERR_NOT_FOUND,
+                             "E_FLOW_OBJECT: script '%s' has no %s%.*s%s%.*s%s that a document object refers to",
+                             script->name.text.data, stub->path.size ? "behavior at " : "behavior",
+                             (int)stub->path.size, stub->path.data,
+                             stub->port ? (stub->port->output ? " output \"" : " input \"") : "",
+                             stub->port ? (int)stub->port->name.size : 0, stub->port ? stub->port->name.data : "",
+                             stub->port ? "\"" : "");
+        nmo_object_id_t to = graph->roles[at].id;
+        nmo_status_t st = nmo_object_edit_redirect(nmo_script_edit_document_edit(tx), &from->id, &to, 1);
+        if (st != NMO_OK)
+            return nmf_error(report, st, "E_FLOW_OBJECT: cannot replace a stand-in for script '%s' (%s)",
+                             script->name.text.data, nmo_error_string(st));
+    }
+    return NMO_OK;
+}
+
 static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_object_id_t *order, size_t count,
                             const nmo_id_remap_t *ids, nmf_buffer_t *out, nmf_report_t *report)
 {
@@ -43,12 +114,24 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
             const nmf_ast_root_t *r = tree->roots[j];
             const nmf_ast_value_t *id = nmf_ast_record_field(r->as.script.native_binding, "id");
             dirty = o->file_id == (id ? id->as.unsigned_integer : r->as.script.native_host);
+            for (size_t k = 0; k < r->as.script.referrer_count && !dirty; k++)
+                dirty = o->file_id == r->as.script.referrers[k];
         }
         if (dirty)
             changed[save.changed_object_count++] = o->id;
     }
     if (changed)
         qsort(changed, save.changed_object_count, sizeof(*changed), compare_id);
+    /* The stand-ins the scripts' records replaced. */
+    size_t stubs = 0;
+    for (size_t j = 1; j < tree->root_count; j++)
+        stubs += tree->roots[j]->as.script.stub_count;
+    uint32_t *destroyed = stubs ? calloc(stubs, sizeof(*destroyed)) : NULL;
+    if (stubs && !destroyed)
+        st = NMO_ERR_NOMEM;
+    for (size_t j = 1, k = 0; destroyed && j < tree->root_count; j++)
+        for (size_t s = 0; s < tree->roots[j]->as.script.stub_count; s++)
+            destroyed[k++] = tree->roots[j]->as.script.stubs[s].file_id;
     save.changed_object_ids = changed;
     if (st == NMO_OK)
         st = nmo_document_save_file(doc, path.data, &save);
@@ -56,8 +139,8 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
     if (st == NMO_OK)
         st = nmf_read(path.data, &bytes);
     if (st == NMO_OK)
-        st = nmf_records_update(nmo_document_get_context(doc), &bytes, tree->roots[0]->as.object.fields,
-                                NULL, NULL, report);
+        st = nmf_records_update_scripts(nmo_document_get_context(doc), &bytes, tree->roots[0]->as.object.fields,
+                                        destroyed, stubs, report);
     if (st == NMO_OK)
         st = nmo_document_load_memory(nmo_document_get_context(doc), bytes.data, bytes.size, NULL, &loaded);
     if (st == NMO_OK)
@@ -76,6 +159,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, nmo_document_t *doc, nmo_obje
         fs->remove_file(fs->user, path.data);
     if (dir)
         fs->remove_directory(fs->user, dir);
+    free(destroyed);
     free(changed);
     free(path.data);
     free(dir);
@@ -120,9 +204,16 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
     }
     if (st == NMO_OK)
         st = nmf_structure_connect_remotes(tx, graphs, n, report);
-    if (st == NMO_OK)
+    for (size_t i = 0; i < n && st == NMO_OK; i++)
+        st = replace_stubs(tx, repo, tree->roots[i + 1], graphs[i], report);
+    if (st == NMO_OK) {
         st = nmo_script_edit_commit(tx);
-    else if (tx)
+        if (st == NMO_ERR_VALIDATION_FAILED && stubbed(tree))
+            nmf_error(report, st,
+                      "E_FLOW_OBJECT: a document object refers to what a script builds, but its type takes "
+                      "another kind of object (%s)",
+                      nmo_last_error_message() ? nmo_last_error_message() : nmo_error_string(st));
+    } else if (tx)
         nmo_script_edit_rollback(tx);
     if (st != NMO_OK)
         goto done;

@@ -18,10 +18,7 @@ import subprocess
 import tempfile
 
 # Documents whose objects refer to records their scripts create.
-KNOWN = {
-    'MenuLevel.nmo': "'texGenParams': parameter: unknown object",
-    'base.cmo': "'level': scenes: unknown object",
-}
+KNOWN = {}
 PARAMETER = re.compile(r'^object ("[^"]*"|[^ :]+): (ParameterIn|ParameterOut|ParameterLocal|ParameterOperation)\b')
 WORD = re.compile(r'("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)(?!\s*:)(?![A-Za-z0-9_."])')
 BOUND = re.compile(r'^    (script_bindings|object_order|layout):')

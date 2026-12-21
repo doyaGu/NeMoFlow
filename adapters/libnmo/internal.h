@@ -89,6 +89,10 @@ nmo_status_t nmf_retain_envelope(nmo_context_t *, const char *, const char *, nm
                                  const nmf_libnmo_snapshot_t *, nmf_report_t *);
 nmo_status_t nmf_records_update(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
                                  const nmf_ast_value_t *, const nmf_ast_value_t *, nmf_report_t *);
+/* The same for a document whose scripts were built: `destroyed` lists the
+ * file ids of the records the build destroyed. */
+nmo_status_t nmf_records_update_scripts(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
+                                        const uint32_t *destroyed, size_t destroyed_count, nmf_report_t *);
 bool nmf_object_batch(nmo_document_t *, const char *, const nmf_ast_t *);
 nmo_status_t nmf_edit_projection(nmo_document_t *, const char *, const char *, const nmf_ast_t *,
                                  const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);

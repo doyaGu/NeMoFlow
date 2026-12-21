@@ -466,6 +466,11 @@ if(TARGET nmf_cli)
             "-DCLI=$<TARGET_FILE:nmf_cli>"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-script-values"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_script_values.cmake")
+    add_test(NAME nmf_file_script_refs
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-script-refs"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/file_script_refs.cmake")
     add_test(NAME nmf_file_setting_slots
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

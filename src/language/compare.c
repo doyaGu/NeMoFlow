@@ -60,6 +60,10 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
         /* The same number, so that a value survives being written and read. */
         return !memcmp(&a->as.real, &b->as.real, sizeof(a->as.real));
     case NMF_VALUE_REF:
+        if (!a->port != !b->port ||
+            (a->port && (a->port->output != b->port->output || !same_text(a->port->name, b->port->name))))
+            return false;
+        return same_text(a->as.text, b->as.text);
     case NMF_VALUE_STRING:
     case NMF_VALUE_BYTES:
     case NMF_VALUE_GUID:

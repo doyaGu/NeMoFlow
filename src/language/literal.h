@@ -26,5 +26,9 @@ bool nmf_literal_word(nmf_text_t text);
  * otherwise. */
 bool nmf_literal_plain_name(nmf_text_t name);
 void nmf_literal_write_name(nmf_buffer_t *, nmf_text_t name);
+/* A reference without its `&`: a path's names joined by dots when each is
+ * plain, else the whole text quoted, then `.in["port"]` or `.out["port"]`
+ * when `port` is not NULL. */
+void nmf_literal_write_ref(nmf_buffer_t *, nmf_text_t path, const nmf_text_t *port, bool output);
 
 #endif

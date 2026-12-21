@@ -56,9 +56,44 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         nmf_ast_name_t name;
         if (!structural_name(p, &name))
             return NULL;
+        /* A path into a script: its names, then perhaps one of its pulses. */
+        nmf_buffer_t path = {0};
+        nmf_ast_ref_port_t *port = NULL;
+        while (!p->failed && !port && take(p, '.')) {
+            bool output = at_word(p, "out");
+            if (output || at_word(p, "in")) {
+                advance(p);
+                nmf_ast_name_t pulse;
+                port = allocate(p, sizeof(*port));
+                if (port && need(p, '[') && p->lex.kind == NMF_TOKEN_STRING && string(p, &pulse) &&
+                    need(p, ']'))
+                    *port = (nmf_ast_ref_port_t){pulse.text, output};
+                else if (!p->failed)
+                    fail(p, "Expected a pulse name in quotes, as in &node.in[\"In\"]");
+                break;
+            }
+            nmf_ast_name_t next;
+            if (!path.size)
+                nmf_append(&path, name.text.data, name.text.size);
+            if (!structural_name(p, &next))
+                break;
+            if (memchr(next.text.data, '.', next.text.size))
+                fail_at(p, next.span, "A name in a reference path cannot contain a dot");
+            nmf_printf(&path, ".%.*s", (int)next.text.size, next.text.data);
+        }
+        if (path.size && !p->failed)
+            name.text = nmf_arena_text(p->arena, path.data, path.size);
+        bool failed = path.failed;
+        free(path.data);
+        if (failed)
+            fail(p, "out of memory");
+        if (p->failed)
+            return NULL;
         nmf_ast_value_t *v = new_value(p, NMF_VALUE_REF, begin);
-        if (v)
+        if (v) {
             v->as.text = name.text;
+            v->port = port;
+        }
         return v;
     }
     if (p->lex.kind == '{')
