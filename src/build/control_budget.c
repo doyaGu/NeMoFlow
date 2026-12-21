@@ -41,13 +41,6 @@ static bool is_counter(const nmf_role_t *role)
     return role->prototype && nmf_guid_equal(role->prototype->guid, NMF_BLOCK_COUNTER);
 }
 
-static int compare_priority(const void *a, const void *b)
-{
-    const int p = (*(const nmf_role_t *const *)a)->priority;
-    const int q = (*(const nmf_role_t *const *)b)->priority;
-    return (q > p) - (q < p);
-}
-
 static void collect_lanes(const nmf_structure_t *s, control_lanes_t *lanes, const nmf_role_t **items)
 {
     for (size_t i = 0; i < s->exposed_count; i++)
@@ -100,12 +93,9 @@ static void collect_lanes(const nmf_structure_t *s, control_lanes_t *lanes, cons
             int k = lane(s->roles[j].kind);
             if (k < 0)
                 continue;
-            size_t count = ++offsets[k];
-            table->items[k][count - 1] = &s->roles[j];
-            /* CK2 sorts its pointer array every time it appends a child.
-             * Use the same element size and comparison for priority ties. */
-            if (k == CHILD && count > 1 && !table->state_or_data)
-                qsort(table->items[k], count, sizeof(*items), compare_priority);
+            /* Children in the order they are made, which the file saves:
+             * the model sorts them as loading the file does. */
+            table->items[k][offsets[k]++] = &s->roles[j];
         }
     }
 }

@@ -332,12 +332,67 @@ static nmf_status_t append_bridge(control_builder_t *builder, int from, int to)
     return status;
 }
 
-static int order_compare(const void *a, const void *b)
+/* Whether child a goes after child b: a higher priority goes first */
+static int ck_after(const nmf_control_child_order_t *items, size_t a, size_t b)
 {
-    const nmf_control_child_order_t *x = a, *y = b;
-    if (x->priority != y->priority)
-        return x->priority > y->priority ? -1 : 1;
-    return (x->ordinal > y->ordinal) - (x->ordinal < y->ordinal);
+    return (items[a].priority < items[b].priority) - (items[a].priority > items[b].priority);
+}
+
+static void ck_swap(nmf_control_child_order_t *items, size_t a, size_t b)
+{
+    const nmf_control_child_order_t t = items[a];
+    items[a] = items[b];
+    items[b] = t;
+}
+
+/* CKBehavior::SortSubs, which a loaded file's graphs go through, orders the
+ * children it saved with XArray::Sort: the Windows CRT's quicksort, a short
+ * sort below eight items. Children of equal priority change places. */
+static void ck_sort(nmf_control_child_order_t *items, size_t lo, size_t hi)
+{
+    while (hi > lo && hi - lo >= 8) {
+        size_t mid = lo + (hi - lo + 1) / 2;
+        if (ck_after(items, lo, mid) > 0)
+            ck_swap(items, lo, mid);
+        if (ck_after(items, lo, hi) > 0)
+            ck_swap(items, lo, hi);
+        if (ck_after(items, mid, hi) > 0)
+            ck_swap(items, mid, hi);
+        size_t left = lo, right = hi;
+        for (;;) {
+            do
+                ++left;
+            while (left <= hi && (left == mid || ck_after(items, left, mid) <= 0));
+            do
+                --right;
+            while (right > mid && ck_after(items, right, mid) > 0);
+            if (right < left)
+                break;
+            ck_swap(items, left, right);
+            if (mid == right)
+                mid = left;
+        }
+        while (right > lo && (right == mid || ck_after(items, right, mid) == 0))
+            --right;
+        if (left > hi || right - lo >= hi - left) {
+            if (left < hi)
+                ck_sort(items, left, hi);
+            hi = right;
+        } else {
+            if (lo < right)
+                ck_sort(items, lo, right);
+            lo = left;
+        }
+    }
+    while (hi > lo) {
+        size_t last = lo;
+        for (size_t i = lo + 1; i <= hi; ++i)
+            if (ck_after(items, i, last) > 0)
+                last = i;
+        if (last != hi)
+            ck_swap(items, last, hi);
+        --hi;
+    }
 }
 
 static nmf_status_t acyclic(nmf_control_model_t *model)
@@ -433,7 +488,7 @@ static nmf_status_t build(control_builder_t *builder, uint32_t root_id, const nm
             node->ordered[i] = (nmf_control_child_order_t){child, model->nodes[child].priority, i};
         }
         if (node->count > 1)
-            qsort(node->ordered, node->count, sizeof(*node->ordered), order_compare);
+            ck_sort(node->ordered, 0, node->count - 1);
     }
     /* Counter exits and delayed arrivals depend on state. Run the budget
      * model to decide whether feedback terminates within the allowance. */

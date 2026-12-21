@@ -111,8 +111,10 @@ static int check_model_build(void)
     const nmf_schedule_child_t *children = nmf_region_control_children(&model);
     CHECK(children && children[0].file_id == 1040 && children[1].file_id == 1020 && children[2].file_id == 1030);
     CHECK(children[1].output_file_id == 1105);
-    CHECK(model.nodes[0].ordered[0].index == 3 && model.nodes[0].ordered[1].index == 1 &&
-          model.nodes[0].ordered[2].index == 2);
+    /* Loading sorts the children as CK does: the highest priority first, and
+     * the two of equal priority change places. */
+    CHECK(model.nodes[0].ordered[0].index == 3 && model.nodes[0].ordered[1].index == 2 &&
+          model.nodes[0].ordered[2].index == 1);
     CHECK(model.first_outgoing[5] == 0 && model.edges[0].to == 6 && model.edges[0].next_io == 1 &&
           model.edges[1].to == 2);
     nmf_region_control_dispose(&model);
@@ -165,14 +167,56 @@ static nmf_control_wait_t fixed_wait(const void *data, uint32_t node, uint32_t p
     return (nmf_control_wait_t){.duration = nodes[node - 1].wait, .known = true};
 }
 
+/* Ten children with these priorities, saved in this order */
+static const int32_t sorted_priorities[] = {0, 1, 0, 0, 2, 0, 1, 0, 0, 0};
+
+static nmf_control_behavior_record_t sorted_behavior(const void *data, uint32_t identity)
+{
+    (void)data;
+    if (identity == 1)
+        return (nmf_control_behavior_record_t){.identity = 1, .file_id = 1010, .lanes = sorted_priorities,
+                                               .child_count = 10};
+    if (identity < 2 || identity > 11)
+        return (nmf_control_behavior_record_t){0};
+    return (nmf_control_behavior_record_t){
+        .identity = identity, .file_id = 1000 + identity, .lanes = sorted_priorities, .function = true,
+        .prototype = NMF_BLOCK_NOP, .version = NMF_BLOCK_NOP_VERSION,
+        .priority = sorted_priorities[identity - 2]};
+}
+
+static uint32_t sorted_child(const void *lanes, size_t index)
+{
+    (void)lanes;
+    return (uint32_t)index + 2;
+}
+
+/* A file's children run in the order CK's sort leaves them, which libnmo
+ * reproduces; eight or more go through its quicksort. */
+static int check_sorted_children(void)
+{
+    const nmf_control_input_t input = {
+        .behavior = sorted_behavior, .port = port_at, .child_at = sorted_child, .edge_at = edge_at,
+        .port_at = port_of_behavior,
+    };
+    nmf_control_model_t model = {0};
+    CHECK(nmf_region_control_build_budget(&input, 1, &model) == NMF_OK);
+    static const size_t saved[] = {4, 1, 6, 3, 5, 2, 0, 7, 8, 9};
+    CHECK(model.nodes[0].count == 10);
+    for (size_t i = 0; i < 10; i++)
+        CHECK(model.nodes[0].ordered[i].index == (int)saved[i] + 1);
+    nmf_region_control_dispose(&model);
+    return EXIT_SUCCESS;
+}
+
 static int check_timed_bound(void)
 {
     /* Only Outer gets a root pulse. Two 1 ms visits get Inner waiting.
-     * Starting Outer again at a 2 ms step can dequeue Inner twice. */
+     * Starting Outer again at a 2 ms step can dequeue Inner twice. Saved as
+     * Outer, Inner, Relay, the children run as Inner, Relay, Outer. */
     input_node_t nodes[] = {
         {.record = {.identity = 1, .file_id = 1010, .input_count = 1, .output_count = 1,
                     .child_count = 3, .edge_count = 3}, .input = 102, .output = 103,
-         .children = {2, 3, 4},
+         .children = {4, 2, 3},
          .edges = {{.valid = true, .file_id = 55, .source = 102, .target = 108},
                    {.valid = true, .file_id = 56, .source = 109, .target = 106},
                    {.valid = true, .file_id = 57, .source = 109, .target = 104}}},
@@ -287,7 +331,7 @@ int main(void)
     CHECK(nmf_region_control_run(&model, pending, 2, 2, true, &trace) == NMF_OK);
     CHECK(trace.root_dequeues == 2 && trace.nested_dequeues == 1 && !trace.budget_fault);
     nmf_schedule_trace_dispose(&trace);
-    if (check_model_build() != EXIT_SUCCESS)
+    if (check_model_build() != EXIT_SUCCESS || check_sorted_children() != EXIT_SUCCESS)
         return EXIT_FAILURE;
     return check_timed_bound();
 }

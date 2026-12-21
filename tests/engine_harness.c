@@ -132,12 +132,14 @@ const char nmf_test_timed_budget_source[] =
     "    link Tally.out[1] -> Tally.in[1]; link Tally.out[0] -> Done;\n"
     "}\n";
 
+/* Loading the file runs three children of equal priority in the order
+ * Inner, Relay, Outer. */
 const char nmf_test_shared_waits_source[] =
     "script SharedWaits on none {\n"
     "    in Start; out Done;\n"
+    "    node Outer: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    node Inner: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    node Relay: Nop;\n"
-    "    node Outer: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    link Start -> Outer.in[0];\n"
     "    link Replay = Start -> Outer.in[0] { current_delay: 0, initial_delay: 2 };\n"
     "    link Outer.out[0] -> Relay.in[0]; link Outer.out[0] -> Inner.in[0];\n"
