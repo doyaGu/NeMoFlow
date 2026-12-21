@@ -12,7 +12,7 @@ function(run_cli expected diagnostic)
 endfunction()
 
 set(source [=[
-document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
+document { format: 9; engine: 318906370; mode: 0; max_id: 2; product: 0; build: 0;
            compression: [0,0,0,0];
            managers: [{guid: guid"3d242466-00000000",
                        categories: [{name: "Test", flags: 0}],
@@ -20,6 +20,7 @@ document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 
                                      category: 0, compatible_class: 33, flags: 0x00000020}]}];
            plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
+object other: Group { id: 2; name: "Other"; members: []; }
 script S on host {
     in Start;
     in Stop;
@@ -36,6 +37,7 @@ script S on host {
         local collection: Collection;
         local loaded: Collection = {objects: []};
         local held: Collection = {objects: [host]};
+        local several: Collection = {objects: [host, object(file_id: 2), host]};
         local odd: bool = bytes"02000000";
         local curve: "2D Curve" = {
             keys: [
@@ -114,7 +116,8 @@ foreach(fragment IN ITEMS
         "point: [1, 1]"
         "pin \"Progression Curve\": \"2D Curve\" = curve;"
         "local loaded: Collection = {objects: []};"
-        "local held: Collection = {objects: [host]};")
+        "local held: Collection = {objects: [host]};"
+        "local several: Collection = {objects: [host, other, host]};")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -125,6 +128,15 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${ste
     RESULT_VARIABLE differs)
 if(differs)
     message(FATAL_ERROR "The lifted values did not rebuild the same file")
+endif()
+# A script the document binds names a Collection's objects by number as well.
+string(REPLACE "[host, other, host]" "[object(file_id: 1), other, object(file_id: 1)]" numbered "${lifted}")
+file(WRITE "${stem}.numbered.nmf" "${numbered}")
+run_cli(0 "" compile --new "${stem}.numbered.nmf" -o "${stem}.numbered.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.numbered.nmo"
+    RESULT_VARIABLE differs)
+if(differs)
+    message(FATAL_ERROR "Numbered Collection objects did not rebuild the same file")
 endif()
 
 # An output may take a type derived from its block's, not an unrelated one;

@@ -127,14 +127,12 @@ size_t nmf_storage_size(const nmf_structure_t *s)
 nmo_status_t nmf_storage_object_list(nmo_arena_t *arena, const nmo_object_repository_t *repo,
                                      uint32_t consumed, nmf_role_t *v, nmf_report_t *r)
 {
-    size_t n = v->byte_count / 4;
+    size_t n = nmf_role_object_count(v);
     nmo_object_id_t *ids = malloc((n ? n : 1) * sizeof(*ids));
     if (!ids)
         return NMO_ERR_NOMEM;
     for (size_t k = 0; k < n; k++) {
-        uint32_t id;
-        memcpy(&id, v->bytes + k * 4, 4);
-        nmo_object_t *target = nmo_object_repository_find_by_file_id(repo, id);
+        nmo_object_t *target = nmo_object_repository_find_by_file_id(repo, nmf_role_object(v, k));
         if (!target || (consumed && target->file_id == consumed)) {
             free(ids);
             return fail(r, "objects() names an object the document does not save");

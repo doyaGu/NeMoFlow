@@ -2,6 +2,7 @@
  * type registries, objects are those of a document's repository, and every
  * callback of the builder is one step of a script edit transaction. */
 #include "storage.h"
+#include "src/model/common.h"
 #include "src/model/original_values.h"
 #include "src/build/wire_operators.h"
 #include "document/nmo_document_file_state.h"
@@ -543,23 +544,21 @@ static int store(void *user, nmf_object_t parameter, const nmf_store_t *value)
         return value->object ? nmo_script_edit_copy_parameter_value(tx, id, (uint32_t)value->object)
                              : NMO_ERR_NOT_FOUND;
     case NMF_STORE_OBJECTS: {
-        /* libnmo takes the IDs of an object array as text, each at most ten
-         * digits and a separator. */
-        if (!value->object_count || value->object_count > SIZE_MAX / 11)
+        /* libnmo takes the IDs of an object array as text. The compiler keeps
+         * each in 1..0xFFFFFFFE, the IDs a file can save. */
+        if (!value->object_count || !value->objects)
             return NMO_ERR_INVALID_ARGUMENT;
-        char *text = malloc(value->object_count * 11 + 1);
-        if (!text)
-            return NMO_ERR_NOMEM;
-        size_t at = 0;
+        nmf_buffer_t text = {0};
         for (size_t i = 0; i < value->object_count; i++) {
-            if (!value->objects[i] || value->objects[i] > UINT32_MAX) {
-                free(text);
+            if (!value->objects[i] || value->objects[i] >= UINT32_MAX) {
+                free(text.data);
                 return NMO_ERR_NOT_FOUND;
             }
-            at += (size_t)snprintf(text + at, 12, "%s%u", i ? "," : "", (unsigned)value->objects[i]);
+            nmf_printf(&text, "%s%u", i ? "," : "", (unsigned)value->objects[i]);
         }
-        nmo_status_t status = nmo_script_edit_set_parameter_value(tx, id, text);
-        free(text);
+        nmo_status_t status = text.failed ? NMO_ERR_NOMEM
+                                          : nmo_script_edit_set_parameter_value(tx, id, text.data);
+        free(text.data);
         return status;
     }
     case NMF_STORE_MANAGER: {

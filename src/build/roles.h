@@ -134,4 +134,17 @@ typedef struct nmf_role {
     int source;                      /* The role a data link gives this one its value from. */
 } nmf_role_t;
 
+/* How many objects a Collection role holds, and the number the document
+ * saves the `i`th under. */
+static inline size_t nmf_role_object_count(const nmf_role_t *v)
+{
+    return v->object_list ? v->byte_count / 4 : 0;
+}
+static inline uint32_t nmf_role_object(const nmf_role_t *v, size_t i)
+{
+    uint32_t id;
+    memcpy(&id, v->bytes + i * 4, 4);
+    return id;
+}
+
 #endif

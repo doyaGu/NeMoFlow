@@ -315,12 +315,12 @@ int store_parameter(CKContext &ctx, CKParameter *param, const nmf_store_t &value
         if (param->GetGUID() != CKPGUID_OBJECTARRAY)
             return CKERR_INVALIDPARAMETERTYPE;
         auto *held = static_cast<XObjectArray **>(param->GetWriteDataPtr());
-        if (!held || !*held || (value.object_count > 0 && !value.objects))
+        if (!held || !*held || !value.object_count || !value.objects)
             return CKERR_INVALIDPARAMETER;
         std::vector<CK_ID> ids;
         ids.reserve(value.object_count);
         for (size_t i = 0; i < value.object_count; ++i) {
-            if (value.objects[i] == 0 || value.objects[i] > UINT32_MAX)
+            if (value.objects[i] == 0 || value.objects[i] >= UINT32_MAX)
                 return CKERR_INVALIDOBJECT;
             CKObject *obj = ctx.GetObject(static_cast<CK_ID>(value.objects[i]));
             if (!obj)

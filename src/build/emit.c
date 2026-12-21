@@ -18,7 +18,7 @@ static nmf_store_t stored(const nmf_structure_t *s, const nmf_objects_t *objects
 {
     if (v->object_list)
         return (nmf_store_t){
-            .form = NMF_STORE_OBJECTS, .objects = held, .object_count = v->byte_count / 4};
+            .form = NMF_STORE_OBJECTS, .objects = held, .object_count = nmf_role_object_count(v)};
     if (v->members)
         return (nmf_store_t){
             .form = NMF_STORE_MEMBERS, .members = members, .member_count = member_count};
@@ -251,17 +251,16 @@ nmf_status_t nmf_structure_emit(nmf_structure_t *s, const nmf_builder_t *b,
         }
         /* The objects a Collection holds, by the numbers they are saved under. */
         nmf_object_t *held = NULL;
-        if (v->object_list && v->byte_count) {
-            if (!(held = calloc(v->byte_count / 4, sizeof(*held)))) {
+        if (nmf_role_object_count(v)) {
+            if (!(held = calloc(nmf_role_object_count(v), sizeof(*held)))) {
                 free(members);
                 result = NMF_OUT_OF_MEMORY;
                 break;
             }
-            for (size_t i = 0; i < v->byte_count / 4; i++) {
-                uint32_t id;
-                memcpy(&id, v->bytes + i * 4, 4);
-                held[i] = objects && objects->saved ? objects->saved(objects->user, id) : 0;
-            }
+            for (size_t i = 0; i < nmf_role_object_count(v); i++)
+                held[i] = objects && objects->saved
+                              ? objects->saved(objects->user, nmf_role_object(v, i))
+                              : 0;
         }
         out->host_status = made(s, b, objects, v, parent, members, member_count, held);
         free(members);

@@ -127,9 +127,8 @@ static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf
  * under: objects([N, ...]). The host keeps them as the list CK2 saves. */
 static nmf_status_t object_list(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
 {
-    static const nmf_guid_t collection = {0x71df7142u, 0xc437133au};
     const nmf_ast_value_t *list = value && value->kind == NMF_EXPR_VALUE ? value->as.value : NULL;
-    if (!nmf_guid_equal(v->type, collection))
+    if (!nmf_guid_equal(v->type, NMF_GUID_COLLECTION))
         return STORAGE("objects() requires a Collection parameter type");
     if (!list || list->kind != NMF_VALUE_ARRAY || !list->as.array.count)
         return STORAGE("objects() takes a list of one or more saved object numbers");

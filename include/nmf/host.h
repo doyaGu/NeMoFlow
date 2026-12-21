@@ -44,7 +44,8 @@ typedef enum nmf_store_form {
     NMF_STORE_MANAGER, /* `manager` and `index`: an entry of a manager's table */
     NMF_STORE_MEMBERS, /* `members`: a structure's value, a parameter for each member */
     NMF_STORE_TYPE,    /* `type`: a parameter type, which the original saves by its guid */
-    NMF_STORE_OBJECTS  /* `objects` and `object_count`: the objects a Collection holds */
+    NMF_STORE_OBJECTS  /* `objects` and `object_count`: the objects a Collection holds, at
+                        * least one, in order, duplicates kept */
 } nmf_store_form_t;
 
 typedef struct nmf_store_member nmf_store_member_t;

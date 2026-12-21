@@ -263,8 +263,10 @@ uint32_t nmf_file_id(const nmo_object_repository_t *repo, nmo_object_id_t id)
 /* A Collection read from a file keeps the chunk CK2 saves, whose sequence
  * holds the places of its objects in the file's object table and records
  * none of its own; `out` becomes the chunk libnmo makes of the same objects
- * for a new parameter. The objects of a loaded document are in its file's
- * order. */
+ * for a new parameter. A place is read in the repository's order: a loaded
+ * document keeps its file's order there, and libnmo saves the kept chunk
+ * unchanged with the objects in that same order, so this is the object a
+ * reload of the saved document reads. */
 static nmo_status_t runtime_collection(const nmo_object_repository_t *repo, const nmo_chunk_t *saved,
                                        nmo_arena_t *arena, nmo_chunk_t **out)
 {
@@ -278,6 +280,8 @@ static nmo_status_t runtime_collection(const nmo_object_repository_t *repo, cons
     uint32_t count = 0;
     if (status == NMO_OK)
         status = nmo_chunk_read_dword(c, &count);
+    if (status == NMO_OK && count > nmo_chunk_identifier_remaining_dwords(c))
+        status = NMO_ERR_CORRUPT;
     size_t objects = nmo_object_repository_get_count(repo);
     nmo_object_id_t *ids =
         status == NMO_OK ? nmo_arena_alloc(arena, (count ? count : 1) * sizeof(*ids),

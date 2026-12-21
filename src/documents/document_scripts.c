@@ -322,6 +322,19 @@ static symbol *lookup(projection *p, const val *v)
     symbol match = {.object = &key};
     return bsearch(&match, p->symbols, p->count, sizeof(symbol), compare_symbols);
 }
+/* Behaviors, their ports and links become script text, not declarations. */
+static bool script_made(const root *r)
+{
+    return type(r, "Behavior") || type(r, "BehaviorIO") || type(r, "BehaviorLink") ||
+           type(r, "ParameterOperation");
+}
+/* An object a script names as the document declares it: a plain name of an
+ * object that is not script text. */
+static bool named_in_document(projection *p, const val *v)
+{
+    const symbol *held = lookup(p, v);
+    return held && !script_made(held->object) && nmf_literal_plain_name(v->as.text);
+}
 static nmf_text_t label(nmf_arena_t *a, const root *r, size_t id, const char *prefix)
 {
     const val *s = get(r->as.object.fields, "name");
@@ -2743,12 +2756,9 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         const val *lf = local->object->as.object.fields, *param = get(lf, "parameter");
         const val *v = get(param, "value"), *target = get(param, "reference");
         /* An object reads as its name, which must be a plain identifier. */
-        /* Behaviors, their ports and links become script text, not declarations. */
         symbol *held = is(target, REF) ? lookup(p, target) : NULL;
         bool script = held && held->script && held->label.data;
-        bool declared = held && !type(held->object, "Behavior") && !type(held->object, "BehaviorIO") &&
-                        !type(held->object, "BehaviorLink") && !type(held->object, "ParameterOperation");
-        bool object = !v && (is(target, NONE) || script || (declared && nmf_literal_plain_name(target->as.text)));
+        bool object = !v && (is(target, NONE) || script || named_in_document(p, target));
         nmf_guid_t t;
         bool message = get(param, "manager") != NULL;
         const char *type_name = (constant_value(v) || composite_value(v) || object || message) &&
@@ -2886,9 +2896,12 @@ typedef struct {
     unsigned cls, tag;
     const char *fields[3];
 } state_kind;
+/* The chunk class and identifier of a Collection's state (CK_PARAM_OBJARRAY). */
+#define COLLECTION_STATE 80u
 static const state_kind *state_kind_of(nmf_text_t type)
 {
-    static const state_kind curve = {14, 14, {"keys", "interpolation"}}, collection = {80, 80, {"objects"}},
+    static const state_kind curve = {14, 14, {"keys", "interpolation"}},
+                            collection = {COLLECTION_STATE, COLLECTION_STATE, {"objects"}},
                             classes = {0, 0x12248768u, {"classes"}};
     return nmf_text_is(type, "2D Curve")     ? &curve
            : nmf_text_is(type, "Collection") ? &collection
@@ -3018,6 +3031,12 @@ static bool struct_value(projection *p, const val *param, const char *type_name,
 static bool local_value(projection *p, const val *param, const char *type_name, nmf_buffer_t *out)
 {
     const val *record = shown_state(param, type_name);
+    /* A Collection shows only objects the document declares by a plain name:
+     * a script compiles no other. */
+    const val *items = record ? get(record, "objects") : NULL;
+    for (size_t i = 0; items && i < length(items); i++)
+        if (!named_in_document(p, at(items, i)))
+            record = NULL;
     if (record) {
         size_t line = out->size;
         while (line && out->data[line - 1] != '\n')
@@ -3103,9 +3122,7 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
         nmf_printf(out, " = %s", held->label.data);
         return true;
     }
-    if (!held || type(held->object, "Behavior") || type(held->object, "BehaviorIO") ||
-        type(held->object, "BehaviorLink") || type(held->object, "ParameterOperation") ||
-        !nmf_literal_plain_name(target->as.text))
+    if (!named_in_document(p, target))
         return false;
     nmf_printf(out, " = ");
     nmf_append(out, target->as.text.data, target->as.text.size);
@@ -5338,10 +5355,35 @@ static bool call_text(const nmf_ast_expr_t *e, const char *callee, nmf_text_t *t
     return true;
 }
 static const char *field_key(nmf_arena_t *a, nmf_text_t key);
+/* The name the source declares the object saved as `id` under; empty for
+ * none. */
+static nmf_text_t saved_name(lowering *l, uint32_t id)
+{
+    for (size_t i = 0; id && i < l->source->root_count; i++) {
+        const root *r = l->source->roots[i];
+        const val *saved = r->kind == NMF_ROOT_OBJECT ? get(r->as.object.fields, "id") : NULL;
+        if (is(saved, UNSIGNED) && saved->as.unsigned_integer == id)
+            return r->name.text;
+    }
+    return (nmf_text_t){0};
+}
+/* An item of a Collection's `objects` as the document names it: a bare name,
+ * or object(file_id: N) for the object the source saves as N. Any other item
+ * is kept, for the codec to refuse. */
+static val *held_object(lowering *l, const val *item)
+{
+    nmf_text_t name = {0};
+    if (is(item, TYPE) && !item->as.type.qualifier.text.size)
+        name = item->as.type.name.text;
+    else if (is(item, EXPRESSION))
+        name = saved_name(l, nmf_selector_stored_id(nmf_selector_argument(item->as.expression, "object")));
+    return name.size ? ref(l->arena, name) : (val *)item;
+}
 /* The state a curve's record literal stands for: the chunk's class and
  * type, then the fields as written. */
-static val *state_record(nmf_arena_t *a, const state_kind *k, const val *written)
+static val *state_record(lowering *l, const state_kind *k, const val *written)
 {
+    nmf_arena_t *a = l->arena;
     val *state = make(a, NMF_VALUE_RECORD, 2 + written->as.record.count);
     val *cls = state ? number(a, k->cls) : NULL, *tag = cls ? number(a, k->tag) : NULL;
     if (!tag)
@@ -5354,14 +5396,10 @@ static val *state_record(nmf_arena_t *a, const state_kind *k, const val *written
         if (!key)
             return NULL;
         /* The objects a Collection holds, named as the document names them. */
-        if (k->cls == 80 && !strcmp(key, "objects") && length(value)) {
+        if (k->cls == COLLECTION_STATE && !strcmp(key, "objects") && length(value)) {
             val *refs = make(a, NMF_VALUE_ARRAY, length(value));
-            for (size_t j = 0; refs && j < length(value); j++) {
-                const val *item = at(value, j);
-                push(refs, is(item, TYPE) && !item->as.type.qualifier.text.size
-                               ? ref(a, item->as.type.name.text)
-                               : (val *)item);
-            }
+            for (size_t j = 0; refs && j < length(value); j++)
+                push(refs, held_object(l, at(value, j)));
             if (!refs || refs->as.array.count != length(value))
                 return NULL;
             value = refs;
@@ -5550,7 +5588,7 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         put(state, "type", tag);
         put(fields, "state", state);
     } else if (state_kind_of(type) && e->kind == NMF_EXPR_VALUE && is(e->as.value, RECORD)) {
-        val *state = state_record(l->arena, state_kind_of(type), e->as.value);
+        val *state = state_record(l, state_kind_of(type), e->as.value);
         if (!state)
             return NULL;
         put(fields, "state", state);
@@ -7176,6 +7214,25 @@ static val *bytes_value(lowering *l, const void *data, size_t size, nmf_span_t s
     bytes->as.text = (nmf_text_t){hex, size * 2};
     return bytes;
 }
+/* `name(argument)`, a call of a value constructor; NULL when memory runs
+ * out. */
+static nmf_ast_expr_t *value_call(nmf_arena_t *a, const char *name, val *argument, nmf_span_t span)
+{
+    nmf_ast_expr_t *arg = nmf_arena_alloc(a, sizeof(*arg));
+    nmf_ast_expr_t *call = arg ? nmf_arena_alloc(a, sizeof(*call)) : NULL;
+    nmf_ast_argument_t *args = call ? nmf_arena_alloc(a, sizeof(*args)) : NULL;
+    nmf_ast_postfix_t *post = args ? nmf_arena_alloc(a, sizeof(*post)) : NULL;
+    if (!post)
+        return NULL;
+    *arg = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = span, .as.value = argument};
+    *args = (nmf_ast_argument_t){.value = arg};
+    *post = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {args, 1}};
+    *call = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .span = span};
+    call->as.path.name = (nmf_ast_name_t){.text = {name, strlen(name)}, .span = span};
+    call->as.path.postfix = post;
+    call->as.path.count = 1;
+    return call;
+}
 /* A script no binding restores stores a record literal as the sub-chunk
  * its value saves, and a string with zero bytes in it as the
  * bytes of the string and its end. */
@@ -7205,14 +7262,14 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
         const state_kind *kind = state_kind_of(x->as.port.type.name.text);
         if (!kind)
             return reject(l, e->span, "a record is the value of a 2D Curve, a Collection or a Dependencies type only");
-        val *state = state_record(l->arena, kind, e->as.value);
+        val *state = state_record(l, kind, e->as.value);
         nmf_buffer_t chunk = {0};
         const char *why = NULL;
         if (!state)
             return false;
         /* The objects a Collection holds, by the numbers the document saves
          * them under: objects([N, ...]). */
-        const val *held = kind->cls == 80 ? get(e->as.value, "objects") : NULL;
+        const val *held = kind->cls == COLLECTION_STATE ? get(e->as.value, "objects") : NULL;
         if (length(held)) {
             val *ids = make(l->arena, NMF_VALUE_ARRAY, length(held));
             for (size_t k = 0; ids && k < length(held); k++) {
@@ -7231,20 +7288,9 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
                                               "by its name in the document or object(file_id: N)");
                 push(ids, number(l->arena, saved));
             }
-            nmf_ast_expr_t *list = ids ? nmf_arena_alloc(l->arena, sizeof(*list)) : NULL;
-            nmf_ast_expr_t *call = list ? nmf_arena_alloc(l->arena, sizeof(*call)) : NULL;
-            nmf_ast_argument_t *args = call ? nmf_arena_alloc(l->arena, sizeof(*args)) : NULL;
-            nmf_ast_postfix_t *post = args ? nmf_arena_alloc(l->arena, sizeof(*post)) : NULL;
-            if (!post || ids->as.array.count != length(held))
+            if (!ids || ids->as.array.count != length(held) ||
+                !(x->as.port.value = value_call(l->arena, "objects", ids, e->span)))
                 return false;
-            *list = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = e->span, .as.value = ids};
-            *args = (nmf_ast_argument_t){.value = list};
-            *post = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {args, 1}};
-            *call = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .span = e->span};
-            call->as.path.name = (nmf_ast_name_t){.text = {"objects", 7}, .span = e->span};
-            call->as.path.postfix = post;
-            call->as.path.count = 1;
-            x->as.port.value = call;
             continue;
         }
         if (!nmf_indexed_state_chunk(state, &chunk, &why)) {
@@ -7253,20 +7299,8 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
         }
         val *bytes = bytes_value(l, chunk.data, chunk.size, e->span);
         free(chunk.data);
-        nmf_ast_expr_t *arg = bytes ? nmf_arena_alloc(l->arena, sizeof(*arg)) : NULL,
-                       *call = arg ? nmf_arena_alloc(l->arena, sizeof(*call)) : NULL;
-        nmf_ast_argument_t *args = call ? nmf_arena_alloc(l->arena, sizeof(*args)) : NULL;
-        nmf_ast_postfix_t *post = args ? nmf_arena_alloc(l->arena, sizeof(*post)) : NULL;
-        if (!post)
+        if (!bytes || !(x->as.port.value = value_call(l->arena, "subchunk", bytes, e->span)))
             return false;
-        *arg = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = e->span, .as.value = bytes};
-        *args = (nmf_ast_argument_t){.value = arg};
-        *post = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {args, 1}};
-        *call = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH, .span = e->span};
-        call->as.path.name = (nmf_ast_name_t){.text = {"subchunk", 8}, .span = e->span};
-        call->as.path.postfix = post;
-        call->as.path.count = 1;
-        x->as.port.value = call;
     }
     return true;
 }
