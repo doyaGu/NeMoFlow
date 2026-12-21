@@ -224,9 +224,8 @@ typedef struct nmf_ast_block {
     bool unbraced; /* A parsed `else if`; its outer braces are synthesized by printing. */
 } nmf_ast_block_t;
 
-/* `then { ... }` or `then out[k] { ... }` after an emit or an assignment of
- * a lifted source: what runs when the node the statement starts gives that
- * output. `then x.in[k]` is a block holding `emit x.in[k]`, and further
+/* `then { ... }` or `then out[k] { ... }` after an emit or an assignment:
+ * what runs when the node the statement starts gives that output. `then x.in[k]` is a block holding `emit x.in[k]`, and further
  * `then`s after it belong to that emit. */
 typedef struct nmf_ast_then {
     nmf_ast_expr_t *port; /* What `out[...]` holds; NULL for the node's only output. */
@@ -276,9 +275,9 @@ struct nmf_ast_stmt {
             bool qualified;
             char compound; /* One of + - * / % or 0 for plain assignment. */
             nmf_ast_expr_t *value;
-            /* `x = value via node;` or `via node.in[k]`: in a lifted source,
-             * the native node whose pins hold the values the statement shows
-             * and which computes x when that input runs. NULL otherwise. */
+            /* `x = value via node;` or `via node.in[k]`: the native node
+             * whose pins hold the values the statement shows and which
+             * computes x when that input runs. NULL otherwise. */
             nmf_ast_expr_t *via;
         } assign;
         struct {

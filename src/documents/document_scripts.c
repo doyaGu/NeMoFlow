@@ -2877,8 +2877,9 @@ static const char *declared_type(projection *p, const val *fields)
     return both.data && c->type(c->user, both.data, &back) && nmf_guid_equal(t, back) ? both.data : NULL;
 }
 /* The values a source writes as the record of their state: a 2D Curve's
- * keys and interpolation, and the flags a Dependencies value gives each
- * class. The chunk's class and type are the kind's own. */
+ * keys and interpolation, the objects a Collection holds, and the flags a
+ * Dependencies value gives each class. The chunk's class and type are the
+ * kind's own. */
 static bool dependency_type(nmf_text_t type);
 typedef struct {
     unsigned cls, tag;
@@ -2886,9 +2887,12 @@ typedef struct {
 } state_kind;
 static const state_kind *state_kind_of(nmf_text_t type)
 {
-    static const state_kind curve = {14, 14, {"keys", "interpolation"}},
+    static const state_kind curve = {14, 14, {"keys", "interpolation"}}, collection = {80, 80, {"objects"}},
                             classes = {0, 0x12248768u, {"classes"}};
-    return nmf_text_is(type, "2D Curve") ? &curve : dependency_type(type) ? &classes : NULL;
+    return nmf_text_is(type, "2D Curve")     ? &curve
+           : nmf_text_is(type, "Collection") ? &collection
+           : dependency_type(type)           ? &classes
+                                             : NULL;
 }
 /* A value's state as its kind's record shows it; NULL for any other. */
 static const val *shown_state(const val *param, const char *type_name)
@@ -7181,7 +7185,7 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
             continue;
         const state_kind *kind = state_kind_of(x->as.port.type.name.text);
         if (!kind)
-            return reject(l, e->span, "a record is the value of a 2D Curve or a Dependencies type only");
+            return reject(l, e->span, "a record is the value of a 2D Curve, a Collection or a Dependencies type only");
         val *state = state_record(l->arena, kind, e->as.value);
         nmf_buffer_t chunk = {0};
         const char *why = NULL;

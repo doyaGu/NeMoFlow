@@ -34,6 +34,7 @@ script S on host {
             classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]
         };
         local collection: Collection;
+        local loaded: Collection = {objects: []};
         local odd: bool = bytes"02000000";
         local curve: "2D Curve" = {
             keys: [
@@ -97,7 +98,8 @@ file(WRITE "${stem}.nmf" "${source}")
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nmo")
 run_cli(0 "" decompile --objects --lift "${stem}.nmo" -o "${stem}.lift.nmf")
 file(READ "${stem}.lift.nmf" lifted)
-# A structure, a dependency choice, a dependency record, a curve, a bool
+# A structure, a dependency choice, a dependency record, a curve, an empty
+# collection, a bool
 # saved as another word and a node's setting read back as written, and the graph inside reads the outputs of the nodes around it.
 foreach(fragment IN ITEMS
         "local floor: Floor = Floor(1, true, 2, false, true);"
@@ -109,7 +111,8 @@ foreach(fragment IN ITEMS
         "setting \"Loop-Framedelay?\": int = 3;"
         "local odd: bool = bytes\"02000000\";"
         "point: [1, 1]"
-        "pin \"Progression Curve\": \"2D Curve\" = curve;")
+        "pin \"Progression Curve\": \"2D Curve\" = curve;"
+        "local loaded: Collection = {objects: []};")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
