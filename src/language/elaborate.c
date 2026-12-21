@@ -2978,7 +2978,8 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
     /* An operand is a parameter of the graph by name, or `Type(name)`: an
      * object of a class related to Type's, read as one of Type. */
     const nmf_ast_expr_t *operands[2] = {NULL, NULL};
-    nmf_ast_type_ref_t casts[2] = {{0}};
+    nmf_ast_type_ref_t casts[2];
+    memset(casts, 0, sizeof(casts));
     for (size_t i = 0; i < arguments.count; i++) {
         const nmf_ast_expr_t *a = arguments.items[i].value;
         if (a && a->kind == NMF_EXPR_PATH && !a->as.path.base && a->as.path.count == 1 &&
