@@ -94,8 +94,9 @@ static nmf_status_t buffer(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagn
  * data. A parameter of one of the four Dependencies types takes it. */
 static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
 {
-    static const nmf_guid_t types[] = {NMF_GUID_C(0x748d4e0d, 0x3bf7195b), NMF_GUID_C(0x69590c80, 0x30b61630),
-                                       NMF_GUID_C(0x7f2e61bd, 0x007d6890), NMF_GUID_C(0x0c187c6f, 0x54f87691)};
+    /* Plain braces: MSVC takes no compound literal in a static table. */
+    static const nmf_guid_t types[] = {{0x748d4e0du, 0x3bf7195bu}, {0x69590c80u, 0x30b61630u},
+                                       {0x7f2e61bdu, 0x007d6890u}, {0x0c187c6fu, 0x54f87691u}};
     bool dependency = false;
     for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++)
         dependency = dependency || nmf_guid_equal(v->type, types[i]);
