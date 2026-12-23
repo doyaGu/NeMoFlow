@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=320d806291f41581a9f6e967de433e077b0a50ce08a8c7628f67a7a6e9b11989 size=459
+[format]
+status=0
+text sha256=c0dbb75570d255dbd851e032adc029f3d8c4c550b41922c65fee9d0c7aa10863 size=345
+stable=1
+faithful=1
+[analyze]
+status=3 line=7 column=15 detail=E_FLOW_STATIC 7:15: A handler without a name is links: it starts nodes and outputs of this graph, itself or with via; name the handler to make it a behavior
+[damage]
+cases=314 diagnostics sha256=ffb7b9b9239dde1b61d2232de77aa64045a6a112b940b4225b8d56dafd42366c size=26864

@@ -490,8 +490,11 @@ bool nmf_ast_behavior_items(nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count; i++)
         switch (items.data[i]->kind) {
-        case NMF_ITEM_REG:
         case NMF_ITEM_HANDLER:
+            if (!items.data[i]->as.handler.anonymous)
+                return true; /* One without a name is links. */
+            break;
+        case NMF_ITEM_REG:
         case NMF_ITEM_LIFECYCLE:
         case NMF_ITEM_ORDER:
         case NMF_ITEM_TIMER:

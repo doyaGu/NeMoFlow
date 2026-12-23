@@ -2025,7 +2025,7 @@ require_text("${view}" "node copy: Identity with { pout \"pOut 0\" \"Result\"; }
 require_text("${view}" "saved = sumOutput via copy;")
 require_text("${view}" "node add: Op<Addition> with { pout res \"Computed\": int; }")
 # The only handler of the Op's output follows the statement that starts it.
-require_text("${view}" "computedOutput = left + right via add then yes;")
+require_text("${view}" "let computedOutput = left + right via add then yes;")
 require_text("${view}" "wire sumOutput: int = O.Addition(left, right);")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
@@ -2106,7 +2106,7 @@ reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
 foreach(expr IN ITEMS "node copy: Identity with { pout \"pOut 0\" \"Result\"; }" "saved = sumOutput via copy;" "if true via check {"
-        "case -1 via pick {" "computedOutput = left + right via add then yes;")
+        "case -1 via pick {" "let computedOutput = left + right via add then yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
 # A statement shows the values its node's pins hold, `x = VALUE via node;`;
@@ -2117,7 +2117,7 @@ string(REPLACE "left + right via add" "right + left via add" via_edit "${via_edi
 build_pulse_variant(via_edit "${via_edit}")
 readable("${v8}.via_edit.nmo" "${v8}.via_edit.readable" --lift)
 foreach(expr IN ITEMS "saved = right via copy;" "if false via check {"
-        "computedOutput = right + left via add then yes;")
+        "let computedOutput = right + left via add then yes;")
     require_text("${v8}.via_edit.readable.nmf" "${expr}")
 endforeach()
 # A `then` may also be a block, or name the output by its place; each
@@ -2217,10 +2217,12 @@ reject("${duplicate}" "duplicate any input")
 # endpoint must map to the same one, even after switching to this path.
 string(REPLACE [=[emit notify.in["Trigger"];]=] [=[let n = 3; if n > 0 { emit notify.in["Trigger"]; }]=]
        authored "${nested}")
+string(REPLACE "on (Enter)" "on notice(Enter)" authored "${authored}") # What links cannot do.
 build_pulse_variant(authored_quoted "${authored}")
 same("${v8}.authored.nmo" "${v8}.authored_quoted.nmo")
 string(REPLACE "in go;" "lifecycle(start: go, stop: alt); in go;" duplicate "${duplicate}")
 string(REPLACE [=[saved = copy.pin["Value"];]=] "let n = 1; if n > 0 { emit yes; }" duplicate "${duplicate}")
+string(REPLACE "on (any(" "on pair(any(" duplicate "${duplicate}")
 reject("${duplicate}" "any takes distinct input pulses")
 string(REPLACE "any(" "all(" duplicate_all "${duplicate}")
 reject("${duplicate_all}" "all takes distinct input pulses")
@@ -2252,7 +2254,7 @@ string(REPLACE "inputs:[&beginCopy]" "inputs:[&beginCopy,&altCopy]" table "${tab
 string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" table "${table}")
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
-require_text("${v8}.table.readable.nmf" [=[savedOutput = right via copy.in["Other"];]=])
+require_text("${v8}.table.readable.nmf" [=[let savedOutput = right via copy.in["Other"];]=])
 require_text("${v8}.table.readable.nmf" "pout Selected \"Result\": int -> saved;")
 # A node's outcomes are its outputs, as for any node; no method stands for one.
 require_text("${v8}.table.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
@@ -2262,6 +2264,7 @@ string(REPLACE [=[emit check.in[0] then out["True"] {
         } then out["False"] {]=] [=[if check.found() {
             emit yes;
         } else {]=] invalid "${table_view}")
+string(REPLACE "on (copy.out[0])" "on checked(copy.out[0])" invalid "${invalid}")
 reject("${invalid}" "Unknown operation 'found'")
 reject_script("Copy_6.pin[1]" "Copy_6.pin[2]")
 reject_script("ParameterOut_10 = Copy" "ParameterOut_25 = Copy")

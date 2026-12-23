@@ -1983,6 +1983,12 @@ set(via_read_after [=[    on (Go) { x = 1 via id; y = x via id2; }]=])
 set(via_twice [=[    on (Go) { x = 1 via id; } on (A) { x = 2 via id; }]=])
 set(via_two_places [=[    on (Go) { x = 1 via sel.in[0]; } on (A) { y = 2 via sel.in[1]; }]=])
 set(via_register [=[    reg r: int = 0; on (Go) { r = 1 via id; }]=])
+set(via_misspelt [=[    on (Go) { xx = 1 via id; }]=])
+set(via_let_written [=[    on (Go) { let x = 1 via id; }]=])
+set(via_let_twice [=[    on (Go) { let n = 1 via id; let n = 2 via id2; }]=])
+set(via_let_rewritten [=[    on (Go) { let n = 1 via id then { n = 2 via id2; } }]=])
+set(via_let_typed [=[    on (Go) { let n: int = 1 via id; }]=])
+set(via_unnamed_if [=[    on (Go) { if x > 1 { emit A; } }]=])
 set(via_wrong_node [=[    on (Go) { if x > 1 via id { emit A; } }]=])
 set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } on (Go) { x = 1 via own; }]=])
 set(with_fixed [=[    node n: Timer with { out Later; } link Go -> n.in[0];]=])
@@ -1991,14 +1997,38 @@ set(via_read_after_says "'x' is written when the node of its via statement runs,
 set(via_twice_says "'id' is started by another via statement")
 set(via_two_places_says "A Parameter Selector's statements write one place")
 set(via_register_says "A via assignment writes a Local or an output of the graph")
+set(via_misspelt_says "'xx' is not declared; to name the node's output so, write 'let xx = ...'")
+set(via_let_written_says "'x' is declared in this graph already; to write it, leave out let")
+set(via_let_twice_says "'n' is declared in this graph already")
+set(via_let_rewritten_says "'n' names an output of 'id', which only a let of that node gives")
+set(via_let_typed_says "A let a node makes has the type of the node's output")
+set(via_unnamed_if_says "A handler without a name is links")
 set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
 set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
 set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
 set(with_untyped_says "A slot with adds names its type")
-foreach(name IN ITEMS via_read_after via_twice via_two_places via_register
+foreach(name IN ITEMS via_read_after via_twice via_two_places via_register via_misspelt
+                      via_let_written via_let_twice via_let_rewritten via_let_typed via_unnamed_if
                       via_wrong_node via_given with_fixed with_untyped)
     file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
     run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endforeach()
+# Each statement of one Selector names its output with let; a graph inside
+# may use a name of the graph around it for an output of its own.
+set(via_let_selector [=[    node b: Identity with { pin "pIn 0": int = picked; }
+    on (Go) { let picked = 1 via sel.in[0] then b.in[0]; }
+    graph inner {
+        in Go; local seen: int = 0;
+        node own: Identity; node copy: Identity;
+        on (Go) { let x = 4 via own then seen = x via copy; }
+    }
+    link Go -> inner.in["Go"];
+]=])
+string(REPLACE "1 via sel.in[0] then b.in[0]; }" "1 via sel.in[0]; let picked = 2 via sel.in[1]; }"
+       via_let_selector_twice "${via_let_selector}")
+foreach(name IN ITEMS via_let_selector via_let_selector_twice)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
+    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
 # Statements after an if with via start with it; its branches run when the
 # node answers, as a then's would.
@@ -2033,8 +2063,7 @@ file(WRITE "${SCRATCH}/via_unimported.nmf" "${via_unimported}")
 run_cli(2 "'Modulo' is not an operation of an import" compile --new "${SCRATCH}/via_unimported.nmf"
         -o "${SCRATCH}/via_unimported.nms")
 # A node's output its with names is read by that name, through a link from
-# the output; a via assignment to a name nothing declares names its node's
-# output so.
+# the output; a let with via names its node's output so.
 set(alias_named [=[script S on none {
     in Go;
     node a: Identity with { pin "pIn 0": int = 3; pout "pOut 0": int as three; }
@@ -2046,7 +2075,7 @@ set(alias_via [=[script S on none {
     in Go;
     node a: Identity;
     node b: Identity with { pin "pIn 0": int = three; }
-    on (Go) { three = 3 via a then b.in[0]; }
+    on (Go) { let three = 3 via a then b.in[0]; }
 }
 ]=])
 foreach(name IN ITEMS alias_named alias_via)
@@ -2056,7 +2085,7 @@ endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
                         "${SCRATCH}/alias_named.nms" "${SCRATCH}/alias_via.nms" RESULT_VARIABLE same)
 if(NOT same EQUAL 0)
-    message(FATAL_ERROR "A via assignment naming an output differs from the output's with naming it")
+    message(FATAL_ERROR "A let with via naming an output differs from the output's with naming it")
 endif()
 run_cli(0 "" decompile "${SCRATCH}/alias_named.nms" -o "${SCRATCH}/alias_named.back.nmf")
 file(READ "${SCRATCH}/alias_named.back.nmf" back)
@@ -2105,8 +2134,8 @@ file(WRITE "${SCRATCH}/then_same.nmf" "${then_same}")
 run_cli(2 "An output a then follows has no other reader" compile --new "${SCRATCH}/then_same.nmf"
         -o "${SCRATCH}/then_same.nms")
 # An emit that closes a same-frame loop on purpose says so: the loop then
-# compiles with a warning. Unmarked, it is refused; a mark on an emit a
-# handler does more than forward is refused too.
+# compiles with a warning. Unmarked, it is refused; a mark on an emit of a
+# behavior, in a named handler, is refused too.
 set(loop [=[script S on none {
     in Start; out Done;
     graph a { in A; out B; link A -> B; }
@@ -2126,7 +2155,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY: same-frame control cycle" compile --new "${SCRATCH
 string(REPLACE "in Start; out Done;\n"
        "in Start; in Stop; out Done;\n    lifecycle(start: Start, stop: Stop);\n    reg n: int = 0;\n"
        loop_counting "${loop}")
-string(REPLACE "{ emit a.in[0] loops; }" "{ n += 1; emit a.in[0] loops; }" loop_counting "${loop_counting}")
+string(REPLACE "on (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_counting "${loop_counting}")
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")

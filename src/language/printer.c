@@ -467,6 +467,8 @@ static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
             if (t->chained) {
                 const nmf_ast_stmt_t *inner = t->body.items[0];
                 if (inner->kind == NMF_STMT_ASSIGN) {
+                    if (inner->as.assign.declares)
+                        text(b, "let ");
                     if (inner->as.assign.qualified)
                         write_qualified_name(b, inner->as.assign.name.text);
                     else
@@ -616,6 +618,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
+            if (s->as.assign.declares)
+                text(b, "let ");
             if (s->as.assign.qualified)
                 write_qualified_name(b, s->as.assign.name.text);
             else

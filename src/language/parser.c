@@ -1219,6 +1219,20 @@ static bool assigned_path(parser_t *p, const nmf_ast_expr_t *head, nmf_ast_stmt_
     }
     return s->as.assign.name.text.data != NULL;
 }
+/* What follows `let` when a node makes the value: `x = value via node`
+ * names that node's output x. A plain let is the handler's own. */
+static void node_let(parser_t *p, nmf_ast_stmt_t *s, nmf_ast_name_t name, nmf_ast_name_t type,
+                     nmf_ast_expr_t *value)
+{
+    s->kind = NMF_STMT_ASSIGN;
+    s->as.assign.name = name;
+    s->as.assign.declares = true;
+    s->as.assign.value = value;
+    if (type.text.data)
+        fail_at(p, type.span, "A let a node makes has the type of the node's output");
+    else if (nmf_text_is(name.text, "_"))
+        fail_at(p, name.span, "A let a node makes names the node's output");
+}
 static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 {
     enum { CHAIN_DEPTH = 512 };
@@ -1260,12 +1274,26 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
                     fail(p, "Statements are nested too deeply");
                     break;
                 }
-                /* `then x.in[k]` or `then x = value via node`: the clauses
-                 * after it are that statement's. */
+                /* `then x.in[k]`, `then x = value via node` or `then let x
+                 * = value via node`: the clauses after it are that
+                 * statement's. */
                 nmf_ast_stmt_t inner = {.kind = NMF_STMT_EMIT};
                 size_t at = p->lex.span.begin;
-                nmf_ast_expr_t *head = selector(p, 0);
-                if (!p->failed && p->lex.kind == '=') {
+                bool names = word(p, "let");
+                nmf_ast_name_t output = {0}, type = {0};
+                nmf_ast_expr_t *head = NULL;
+                if (!names)
+                    head = selector(p, 0);
+                else if (binding_name(p, &output) && take(p, ':'))
+                    single_type(p, &type);
+                if (names) {
+                    need(p, '=');
+                    nmf_ast_expr_t *value = selector(p, 0);
+                    if (!p->failed)
+                        node_let(p, &inner, output, type, value);
+                    if (word(p, "via"))
+                        inner.as.assign.via = selector(p, 0);
+                } else if (!p->failed && p->lex.kind == '=') {
                     inner.kind = NMF_STMT_ASSIGN;
                     if (head->kind == NMF_EXPR_VALUE && head->as.value->kind == NMF_VALUE_STRING) {
                         if (!head->as.value->as.text.size || has_nul(head->as.value->as.text))
@@ -1441,7 +1469,16 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             single_type(p, &s.as.let.type);
         need(p, '=');
         s.as.let.value = selector(p, 0);
-        need(p, ';');
+        if (!p->failed && (at_word(p, "via") || at_word(p, "then"))) {
+            nmf_ast_name_t name = s.as.let.name, type = s.as.let.type;
+            nmf_ast_expr_t *value = s.as.let.value;
+            memset(&s.as, 0, sizeof(s.as));
+            node_let(p, &s, name, type, value);
+            if (word(p, "via"))
+                s.as.assign.via = selector(p, 0);
+            thens(p, &s, depth);
+        } else
+            need(p, ';');
     } else {
         s.kind = NMF_STMT_ASSIGN;
         structural_name(p, &s.as.assign.name);
@@ -2173,6 +2210,10 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (word(p, "order")) {
             order_fields(p, &item);
         } else if (word(p, "on")) {
+            if (body == BODY_STATE && p->lex.kind == '(') {
+                fail(p, "A state holds no links, so a handler in it needs a name");
+                break;
+            }
             handler_item(p, &item);
         } else if (word(p, "const")) {
             item.kind = NMF_ITEM_CONST;

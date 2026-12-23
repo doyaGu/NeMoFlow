@@ -1,0 +1,11 @@
+// `let x = VALUE via node;` names the output of the node that makes x. A Nop
+// makes nothing, so it cannot.
+script S on none {
+    in Go; out Done;
+    node first: Nop;
+    node second: Nop;
+    on (Go) {
+        let x = 1 via first then let y = x via second // The chain goes on.
+            then { emit Done; }
+    }
+}

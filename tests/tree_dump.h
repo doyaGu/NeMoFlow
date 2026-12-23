@@ -341,6 +341,8 @@ static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
             char op[2] = {s->as.assign.compound, 0};
             put(t, o, "compound", checked(t, yyjson_mut_strcpy(t->doc, op)));
         }
+        if (s->as.assign.declares)
+            put(t, o, "let", checked(t, yyjson_mut_bool(t->doc, true)));
         put(t, o, "value", expression(t, s->as.assign.value));
         put_kind(t, o, "assign");
         break;

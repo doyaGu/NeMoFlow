@@ -6,6 +6,7 @@ accept-behavior-kept-slot
 accept-behavior-parameter-read
 accept-block-identity-gate
 accept-script-identity-gate
+accept-unnamed-handler-beside
 activity-timer
 activity-timer-cancel
 activity-timer-carry

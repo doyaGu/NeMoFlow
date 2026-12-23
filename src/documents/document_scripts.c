@@ -1160,7 +1160,9 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
     p->via_shown = false;
     if (f->target) {
         signature sig = f->computation;
-        nmf_printf(p->out, "%*s%s = ", pad, "", f->target->object->name.text.data);
+        /* A Local is written; the node's own output gets its name here. */
+        nmf_printf(p->out, "%*s%s%s = ", pad, "", type(f->target->object, "ParameterOut") ? "let " : "",
+                   f->target->object->name.text.data);
         if (sig.op && !sig.infix) {
             write_operation(p->out, p->operations, sig.op);
             nmf_append(p->out, "(", 1);
@@ -4975,6 +4977,12 @@ static bool restore_assignment(dispatch *d, const val *src, const nmf_ast_stmt_t
     calculation c = computation(l, stmt->as.assign.value);
     if (!c.node.size || stmt->as.assign.compound)
         return reject(l, stmt->span, "expected a native assignment");
+    /* `let` names the node's output; without it the statement writes. */
+    size_t written = nmf_doc_index(l->source, scoped_name(l, stmt->as.assign.name.text));
+    if (written != SIZE_MAX && type(l->source->roots[written], "ParameterOut") != stmt->as.assign.declares)
+        return reject(l, stmt->as.assign.name.span,
+                      stmt->as.assign.declares ? "let names the node's output, not a parameter declared elsewhere"
+                                               : "the name is the node's output, which let gives it");
     const item *node = child_node(d->items, c.node);
     binding *entry = find_child(l, c.node);
     const val *data = entry ? entry->data : NULL, *settings = get(data, "settings");
@@ -7104,6 +7112,18 @@ static bool unfold_stmt(lowering *l, nmf_ast_items_t items, const nmf_ast_stmt_t
         if (!unfold_block(l, items, s->thens[i].body))
             return false;
     nmf_ast_stmt_t *edit = (nmf_ast_stmt_t *)s;
+    if (s->kind == NMF_STMT_LET && computation(NULL, s->as.let.value).node.size) {
+        /* `let x = node.pin[k];` names the output of the node it reads. */
+        nmf_ast_name_t name = s->as.let.name;
+        nmf_ast_expr_t *value = s->as.let.value;
+        if (s->as.let.type.text.data)
+            return reject(l, s->as.let.type.span, "a let a node makes has the type of the node's output");
+        memset(&edit->as, 0, sizeof(edit->as));
+        edit->kind = NMF_STMT_ASSIGN;
+        edit->as.assign.name = name;
+        edit->as.assign.value = value;
+        edit->as.assign.declares = true;
+    }
     nmf_ast_expr_t **via = NULL, **first = NULL, **second = NULL;
     size_t indices[2] = {0, 1};
     switch (s->kind) {

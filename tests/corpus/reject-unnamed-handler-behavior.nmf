@@ -1,4 +1,5 @@
-// A handler its event names needs no name of its own; nothing refers to it.
+// A handler without a name is links, whatever else its graph holds. What
+// links cannot do, such as writing a register, needs a named handler.
 script S on none {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);

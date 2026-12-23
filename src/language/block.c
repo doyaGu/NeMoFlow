@@ -914,10 +914,13 @@ bool nmf_block_is_pure_behavior(const nmf_block_t *block)
             if (!v->as.port.pulse && v->as.port.lane == NMF_PORT_TARGET)
                 return false;
             break;
+        case NMF_ITEM_HANDLER:
+            if (v->as.handler.anonymous)
+                return false; /* Links. */
+            break;
         case NMF_ITEM_REG:
         case NMF_ITEM_CONST:
         case NMF_ITEM_LIFECYCLE:
-        case NMF_ITEM_HANDLER:
         case NMF_ITEM_FSM:
         case NMF_ITEM_DECLARATION:
         case NMF_ITEM_ORDER:

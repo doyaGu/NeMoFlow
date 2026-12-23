@@ -1,0 +1,12 @@
+// A handler without a name stays links beside a behavior: the nodes run from
+// Go whether or not the behavior has been started, and only `count` waits for
+// its lifecycle.
+script S on none {
+    in Start; in Stop; in Go; out Counted;
+    lifecycle(start: Start, stop: Stop);
+    reg count: int = 0;
+    node first: Nop;
+    node second: Nop;
+    on (Go) { emit first.in[0] then second.in[0]; }
+    on count_go(Go) { count += 1; emit Counted; }
+}

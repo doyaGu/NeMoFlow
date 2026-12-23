@@ -3462,15 +3462,50 @@ static nmf_ast_expr_t *dotted_path(elaboration_t *e, nmf_text_t text, nmf_span_t
     path->as.path.count = parts - 1;
     return path;
 }
+/* The node of this graph whose output a with, or a via statement before,
+ * names `name`; -1 for none. `output` gets the output's line. */
+static int via_output_named(const vias_t *v, nmf_text_t name, const nmf_ast_item_t **output)
+{
+    for (size_t i = 0; i < v->count; i++) {
+        const nmf_ast_item_t *node = v->items[i];
+        if (node->kind != NMF_ITEM_NODE)
+            continue;
+        size_t own = node->as.node.with_values ? node->as.node.body.count : 0;
+        for (size_t j = 0; j < own + v->bodies[i].count; j++) {
+            const nmf_ast_item_t *x = j < own ? node->as.node.body.data[j] : v->bodies[i].items[j - own];
+            if (x->kind != NMF_ITEM_PORT || !nmf_text_equal(x->as.port.alias.text, name))
+                continue;
+            *output = x;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+/* `let x = value via node;` names the node's output x in this graph. Gives
+ * the output's line when another statement of the same Selector named it. */
+static const nmf_ast_item_t *via_let(vias_t *v, int at, const nmf_ast_name_t *name)
+{
+    const nmf_ast_item_t *output = NULL;
+    int owner = via_output_named(v, name->text, &output);
+    bool taken = owner >= 0 && (owner != at || !v->writes[at].name.data);
+    for (size_t i = 0; i < v->count && !taken; i++) {
+        const nmf_ast_name_t *n = nmf_ast_item_name(v->items[i]);
+        taken = n && nmf_text_equal(n->text, name->text);
+    }
+    if (taken || nmf_static_find(v->e->active->env, name->text)) {
+        fail(v->e, name->span, "'%s' is declared in this graph already; to write it, leave out let",
+             name->text.data);
+        return NULL;
+    }
+    return output;
+}
 /* The place an assignment writes: a Local or an output of the graph, or
- * another graph's Local by its path. NULL, without failing, for a name
- * nothing declares: the statement names the node's output so. */
-static const nmf_ast_item_t *via_place(vias_t *v, const nmf_ast_stmt_t *s, bool *named)
+ * another graph's Local by its path. */
+static const nmf_ast_item_t *via_place(vias_t *v, const nmf_ast_stmt_t *s)
 {
     if (s->as.assign.qualified) {
         nmf_ast_expr_t *path = dotted_path(v->e, s->as.assign.name.text, s->as.assign.name.span);
         const nmf_ast_item_t *d = path ? qualified_item(v, path) : NULL;
-        *named = false;
         if (!d || d->kind != NMF_ITEM_PORT || d->as.port.pulse || d->as.port.lane != NMF_PORT_LOCAL) {
             fail(v->e, s->as.assign.name.span, "The path names no Local of another graph");
             return NULL;
@@ -3479,10 +3514,20 @@ static const nmf_ast_item_t *via_place(vias_t *v, const nmf_ast_stmt_t *s, bool 
     }
     nmf_ast_expr_t name = {.kind = NMF_EXPR_PATH, .span = s->as.assign.name.span,
                            .as.path.name = s->as.assign.name};
-    const nmf_ast_item_t *d = via_named(v, &name);
-    *named = !d && !nmf_static_find(v->e->active->env, s->as.assign.name.text);
-    if (*named)
+    const nmf_ast_item_t *d = via_named(v, &name), *output;
+    if (!d && !nmf_static_find(v->e->active->env, s->as.assign.name.text)) {
+        fail(v->e, s->as.assign.name.span,
+             "'%s' is not declared; to name the node's output so, write 'let %s = ...'",
+             s->as.assign.name.text.data, s->as.assign.name.text.data);
         return NULL;
+    }
+    int owner = via_output_named(v, s->as.assign.name.text, &output);
+    if (owner >= 0 && output == d) {
+        fail(v->e, s->as.assign.name.span,
+             "'%s' names an output of '%s', which only a let of that node gives",
+             s->as.assign.name.text.data, v->items[owner]->as.node.name.text.data);
+        return NULL;
+    }
     if (!d || d->kind != NMF_ITEM_PORT || d->as.port.pulse ||
         (d->as.port.lane != NMF_PORT_LOCAL && d->as.port.lane != NMF_PORT_OUT)) {
         fail(v->e, s->as.assign.name.span, "A via assignment writes a Local or an output of the graph");
@@ -3715,13 +3760,16 @@ static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
     const nmf_ast_expr_t *via = s->as.assign.via;
     enum via_kind kind;
     int at = via_node(v, via, &kind);
-    bool named = false;
-    const nmf_ast_item_t *place = at >= 0 ? via_place(v, s, &named) : NULL;
-    if (!place && !named)
+    if (at < 0)
         return NULL;
-    /* The output writes the place, or takes the name of the statement for
+    bool declares = s->as.assign.declares;
+    const nmf_ast_item_t *place = declares ? NULL : via_place(v, s);
+    const nmf_ast_item_t *known = declares ? via_let(v, at, &s->as.assign.name) : place;
+    if (e->st.failed)
+        return NULL;
+    /* The output writes the place, or takes the name a let gives it for
      * its readers. */
-    nmf_ast_type_ref_t type = place ? place->as.port.type : via_type(v, s->as.assign.value);
+    nmf_ast_type_ref_t type = known ? known->as.port.type : via_type(v, s->as.assign.value);
     nmf_ast_expr_t *to = !place ? NULL
                          : s->as.assign.qualified ? dotted_path(e, s->as.assign.name.text, s->as.assign.name.span)
                                                   : new_path(e, s->as.assign.name, s->as.assign.name.span);
@@ -4301,6 +4349,8 @@ static const nmf_ast_name_t *started(const nmf_ast_stmt_t *s)
 
 typedef struct thens {
     elaboration_t *e;
+    nmf_ast_items_t graph;       /* The graph the handlers are of. */
+    const nmf_ast_item_t *parent; /* The written handler a then belongs to. */
     item_list_t handlers;        /* The handlers the thens become. */
     size_t next;                 /* The number the next one's name takes. */
     nmf_text_t *scope;           /* Names of the handler's lets and loops in scope. */
@@ -4355,6 +4405,33 @@ static bool stmt_has_thens(const nmf_ast_stmt_t *s)
     }
 }
 static nmf_ast_block_t unthen_block(thens_t *t, nmf_ast_block_t b, unsigned loops);
+static bool orders(const nmf_ast_qualified_name_t *end, nmf_text_t name)
+{
+    return end->count == 1 && nmf_text_equal(end->segments[0].text, name);
+}
+/* The name of the handler a then becomes. A then belongs to the handler it
+ * is written in: of an unnamed one it is links too, `on@N`; of a named one
+ * it is part of the behavior, under a name `parent@N` the graph does not
+ * use. */
+static nmf_text_t then_name(thens_t *t)
+{
+    elaboration_t *e = t->e;
+    if (t->parent->as.handler.anonymous)
+        return formatted(e, "on@%lld", (long long)t->next++);
+    for (;;) {
+        nmf_text_t name = formatted(e, "%s@%zu", t->parent->as.handler.name.text.data, t->next++);
+        bool used = false;
+        for (size_t i = 0; i < t->graph.count && !used; i++) {
+            const nmf_ast_item_t *v = t->graph.data[i];
+            const nmf_ast_name_t *n = nmf_ast_item_name(v);
+            used = (n && nmf_text_equal(n->text, name)) ||
+                   (v->kind == NMF_ITEM_ORDER && (orders(&v->as.order.before, name) ||
+                                                  orders(&v->as.order.after, name)));
+        }
+        if (!name.data || !used)
+            return name;
+    }
+}
 /* A handler, `on (child.out[k]) { body }`, for one then. */
 static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_then_t *then)
 {
@@ -4370,18 +4447,12 @@ static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_
         then->port ? then->port : (nmf_ast_expr_t *)nmf_static_make_int(&e->st, 0, then->span);
     event->as.path.postfix = step;
     event->as.path.count = 1;
-    nmf_buffer_t b = {0};
-    nmf_printf(&b, "on@%zu", t->next++);
-    nmf_text_t name = b.size ? nmf_arena_text(e->st.arena, b.data, b.size) : (nmf_text_t){0};
-    bool failed = b.failed || !name.data;
-    free(b.data);
-    if (failed) {
-        nmf_static_out_of_memory(&e->st);
+    nmf_text_t name = then_name(t);
+    if (!name.data)
         return false;
-    }
-    h->as.handler.name = (nmf_ast_name_t){.text = name, .span = then->span};
+    h->as.handler.name = (nmf_ast_name_t){.text = name, .span = then->span, .quoted = true};
     h->as.handler.event = event;
-    h->as.handler.anonymous = true;
+    h->as.handler.anonymous = t->parent->as.handler.anonymous;
     append(e, &t->handlers, h); /* Before the handlers of thens in its body. */
     /* Its body runs on its own, after the handler that started the node. */
     size_t outer = t->scoped;
@@ -4623,7 +4694,7 @@ static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input
         any = input.data[i]->kind == NMF_ITEM_HANDLER && block_has_thens(input.data[i]->as.handler.body);
     if (!any)
         return input;
-    thens_t t = {.e = e, .next = 1};
+    thens_t t = {.e = e, .graph = input, .next = 1};
     for (size_t i = 0; i < input.count; i++) {
         const nmf_ast_item_t *v = input.data[i];
         nmf_text_t n = v->kind == NMF_ITEM_HANDLER ? v->as.handler.name.text : (nmf_text_t){0};
@@ -4647,6 +4718,7 @@ static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input
         if (!copy)
             return input;
         t.scoped = 0;
+        t.parent = v;
         copy->as.handler.body = unthen_block(&t, v->as.handler.body, 0);
         append(e, &out, copy);
     }
@@ -4735,56 +4807,45 @@ static bool forwarded_events(nmf_ast_items_t items, const nmf_ast_expr_t *event,
             return false;
     return out->count > 0;
 }
-static bool forwards(nmf_ast_items_t items, const nmf_ast_item_t *v)
-{
-    nmf_ast_arguments_t events;
-    nmf_ast_argument_t one;
-    if (v->kind != NMF_ITEM_HANDLER || !v->as.handler.anonymous || !v->as.handler.body.count ||
-        !forwarded_events(items, v->as.handler.event, &events, &one))
-        return false;
-    for (size_t i = 0; i < v->as.handler.body.count; i++) {
-        const nmf_ast_stmt_t *s = v->as.handler.body.items[i];
-        if (s->kind != NMF_STMT_EMIT || s->then_count || !pulse_of(items, s->as.emit, NMF_PORT_OUT, "in"))
-            return false;
-    }
-    return true;
-}
-/* A graph whose handlers only pass pulses on, `on (Go) { emit a.in[0];
- * emit Done; }`, needs no behavior: each emit is a link from each pulse
- * the event names, in the order written. */
+/* A handler with no name is links: `on (Go) { emit a.in[0]; emit Done; }`
+ * links each pulse its event names to each pulse it emits, in the order
+ * written, whatever else its graph holds. What links cannot do belongs in
+ * a named handler, which is part of the graph's behavior. */
 static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
 {
-    bool handlers = false;
-    for (size_t i = 0; i < input.count; i++) {
-        const nmf_ast_item_t *v = input.data[i];
-        switch (v->kind) {
-        case NMF_ITEM_REG:
-        case NMF_ITEM_LIFECYCLE:
-        case NMF_ITEM_ORDER:
-        case NMF_ITEM_TIMER:
-        case NMF_ITEM_FSM:
-            return input;
-        case NMF_ITEM_HANDLER:
-            if (!forwards(input, v))
-                return input;
-            handlers = true;
-            break;
-        default:
-            break;
-        }
-    }
-    if (!handlers)
+    bool any = false;
+    for (size_t i = 0; i < input.count && !any; i++)
+        any = input.data[i]->kind == NMF_ITEM_HANDLER && input.data[i]->as.handler.anonymous;
+    if (!any)
         return input;
     item_list_t out = {0};
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
-        if (v->kind != NMF_ITEM_HANDLER) {
+        if (v->kind != NMF_ITEM_HANDLER || !v->as.handler.anonymous) {
             append(e, &out, v);
             continue;
         }
         nmf_ast_arguments_t events;
         nmf_ast_argument_t one;
-        forwarded_events(input, v->as.handler.event, &events, &one);
+        const nmf_ast_stmt_t *more = NULL; /* What a link cannot do. */
+        for (size_t k = 0; k < v->as.handler.body.count && !more; k++)
+            if (v->as.handler.body.items[k]->kind != NMF_STMT_EMIT)
+                more = v->as.handler.body.items[k];
+        if (!more && !forwarded_events(input, v->as.handler.event, &events, &one)) {
+            fail(e, v->as.handler.event->span,
+                 "A handler without a name is links, and its event is not a pulse of this graph or of a "
+                 "node in it; name the handler to make it a behavior");
+            return input;
+        }
+        for (size_t k = 0; k < v->as.handler.body.count && !more; k++)
+            if (!pulse_of(input, v->as.handler.body.items[k]->as.emit, NMF_PORT_OUT, "in"))
+                more = v->as.handler.body.items[k];
+        if (more) {
+            fail(e, more->span,
+                 "A handler without a name is links: it starts nodes and outputs of this graph, itself or "
+                 "with via; name the handler to make it a behavior");
+            return input;
+        }
         for (size_t j = 0; j < events.count; j++)
             for (size_t k = 0; k < v->as.handler.body.count; k++) {
                 const nmf_ast_stmt_t *s = v->as.handler.body.items[k];
@@ -4818,6 +4879,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->st.failed)
         return;
     input = forwarding_links(e, input);
+    if (e->st.failed)
+        return;
     bool behavior = nmf_ast_behavior_items(input);
     symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL,
                       .around = outer ? NULL : e->around};

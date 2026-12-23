@@ -1,6 +1,5 @@
 source	stage	result	baseline	category	reason
 accept-attribute-groups	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
-accept-behavior-anonymous-handler	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-any	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-graph	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-retyped-node	run	agreed	agreed	existing	Direct behavior
@@ -61,6 +60,7 @@ accept-type-member-twice	open	no-model	not-driven	passive	Type or constant stora
 accept-type-mixed-loop	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
 accept-type-struct-value	open	no-model	not-driven	declaration	Type or constant storage only, no event or data consumer
 accept-type-unused-mismatch	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
+accept-unnamed-handler-beside	run	agreed	agreed	existing	Direct behavior
 accept-wire-conditional	open	no-model	not-driven	structure	Pull the conditional through Counter and check the published start index
 any-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from any-pulses
 artifacts-000	open	E_FLOW_SYNTAX	not-driven	reject	A type name cannot contain NUL
@@ -329,6 +329,7 @@ reject-integer-huge	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 
 reject-integer-too-large	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
 reject-integer-too-small	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
 reject-label-nul	open	E_FLOW_SYNTAX	not-driven	reject	A port name cannot contain NUL
+reject-let-via-node	open	E_FLOW_STATIC	not-driven	reject	via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter
 reject-member-empty	open	E_FLOW_SYNTAX	not-driven	reject	A member name cannot be empty or contain NUL
 reject-member-nul	open	E_FLOW_SYNTAX	not-driven	reject	A member name cannot be empty or contain NUL
 reject-member-number	open	E_FLOW_SYNTAX	not-driven	reject	Expected a member name but found '5'
@@ -467,8 +468,11 @@ reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geo
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
+reject-unnamed-handler-behavior	open	E_FLOW_STATIC	not-driven	reject	A handler without a name is links: it starts nodes and outputs of this graph
+reject-unnamed-handler-event	open	E_FLOW_STATIC	not-driven	reject	A handler without a name is links, and its event is not a pulse of this graph
 reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'on@1' is the name of an unnamed handler
 reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	An unnamed handler has no name to order
+reject-unnamed-handler-state	open	E_FLOW_SYNTAX	not-driven	reject	A state holds no links, so a handler in it needs a name
 reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	The block has a fixed number of these pulses; with adds no 'Begin'
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script

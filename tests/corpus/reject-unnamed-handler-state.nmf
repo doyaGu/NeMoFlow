@@ -1,0 +1,10 @@
+// A state holds no links, so each handler in it has a name.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    fsm mode(initial: idle) {
+        state idle {
+            on (Go) { emit Done; }
+        }
+    }
+}

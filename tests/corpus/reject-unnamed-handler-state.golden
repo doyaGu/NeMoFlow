@@ -1,0 +1,8 @@
+[parse]
+status=3 line=7 column=16 detail=E_FLOW_SYNTAX 7:16: A state holds no links, so a handler in it needs a name
+[format]
+status=3 line=7 column=16 detail=E_FLOW_SYNTAX 7:16: A state holds no links, so a handler in it needs a name
+[analyze]
+status=3 line=7 column=16 detail=E_FLOW_SYNTAX 7:16: A state holds no links, so a handler in it needs a name
+[damage]
+cases=266 diagnostics sha256=1643edf747d61bee63ce8e7cd92ec986cf424d459220a7b9143f9e298e5d9678 size=27541

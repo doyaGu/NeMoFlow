@@ -1,10 +1,10 @@
 // `then` runs what follows when the node the statement starts gives that
-// output: it is a handler of the node's output, which the node's one start
-// leads to.
+// output: it is part of the handler it is written in, which the node's one
+// start leads to.
 script S on none {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg count: int = 0;
     node relay: Nop;
-    on (Go) { emit relay.in[0] then { count += 1; emit Done; } }
+    on go(Go) { emit relay.in[0] then { count += 1; emit Done; } }
 }

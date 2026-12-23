@@ -274,6 +274,9 @@ struct nmf_ast_stmt {
              * joined by dots: `graph.local`. Only a via assignment has one. */
             nmf_ast_name_t name;
             bool qualified;
+            /* `let x = value via node;`: x is no place declared elsewhere
+             * but the name this gives the node's output in its graph. */
+            bool declares;
             char compound; /* One of + - * / % or 0 for plain assignment. */
             nmf_ast_expr_t *value;
             /* `x = value via node;` or `via node.in[k]`: the native node
@@ -952,7 +955,8 @@ bool nmf_ast_search_block(const nmf_ast_search_t *, nmf_ast_block_t);
 bool nmf_ast_search_expr(const nmf_ast_search_t *, const nmf_ast_expr_t *);
 
 /* Whether a graph's items make it a behavior: it declares a register, a
- * handler, a lifecycle or a state machine. The other declarations of such a
+ * named handler, a lifecycle or a state machine; a handler without a name is
+ * links. The other declarations of such a
  * graph are its structure, beside the behavior (§3.16, U2), except for the
  * nodes the behavior calls, which are its own. */
 bool nmf_ast_behavior_items(nmf_ast_items_t items);
