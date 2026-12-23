@@ -27,8 +27,30 @@ static void print_native_features(nmf_native_features_t features)
     fputs("]},", stdout);
 }
 
-static void print_baseline_cycles(const nmf_report_t *r)
+static void print_json_text(const char *text)
 {
+    putchar('"');
+    for (const unsigned char *s = (const unsigned char *)text; *s; s++) {
+        if (*s < 0x20)
+            printf("\\u%04x", *s);
+        else {
+            if (*s == '"' || *s == '\\')
+                putchar('\\');
+            putchar(*s);
+        }
+    }
+    putchar('"');
+}
+
+static void print_warnings(const nmf_report_t *r)
+{
+    for (size_t i = 0; i < r->source_warning_count; i++) {
+        const nmf_source_warning_t *w = &r->source_warnings[i];
+        fprintf(stderr, "W_FLOW_VIA %zu:%zu: %s", w->line, w->column, w->text);
+        if (w->path)
+            fprintf(stderr, " (in %s:%zu:%zu)", w->path, w->line, w->column);
+        fputc('\n', stderr);
+    }
     for (size_t i = 0; i < r->data_cycle_count; i++) {
         const nmf_data_cycle_warning_t *cycle = &r->data_cycles[i];
         fprintf(stderr, "W_FLOW_DATA_CYCLE: baseline %s (file IDs",
@@ -65,7 +87,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         if (r->committed_export_pending)
             fprintf(stderr, "Commit state: committed_export_pending generation=%s\n",
                     r->generation);
-        print_baseline_cycles(r);
+        print_warnings(r);
         nmf_report_release(r);
         return NMF_CLI_IO;
     }
@@ -166,6 +188,18 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
                 printf("%s%u", j ? "," : "", cycle->file_ids[j]);
             printf("]}");
         }
+        printf("],\"source_warnings\":[");
+        for (size_t i = 0; i < r->source_warning_count; i++) {
+            const nmf_source_warning_t *w = &r->source_warnings[i];
+            printf("%s{\"code\":\"W_FLOW_VIA\",\"line\":%zu,\"column\":%zu,\"text\":", i ? "," : "",
+                   w->line, w->column);
+            print_json_text(w->text);
+            if (w->path) {
+                printf(",\"path\":");
+                print_json_text(w->path);
+            }
+            putchar('}');
+        }
         printf(
             "],\"schedule\":{\"status\":\"%s\",\"reason\":\"%s\",\"unknown_file_id\":%u,"
             "\"warnings\":%zu,\"source_branches\":%zu,\"priority_peers\":%zu,"
@@ -264,7 +298,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         }
     }
     if (!json)
-        print_baseline_cycles(r);
+        print_warnings(r);
     nmf_report_release(r);
     return NMF_CLI_OK;
 }

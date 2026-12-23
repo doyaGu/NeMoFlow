@@ -821,9 +821,19 @@ static inline const nmf_source_t *nmf_ast_items_origin(nmf_ast_items_t items,
     return items.count && items.data[0]->origin ? items.data[0]->origin : fallback;
 }
 
+/* Something an elaborated source says that is accepted, but not likely
+ * meant. The source is borrowed from the set that was elaborated. */
+typedef struct nmf_ast_warning {
+    const nmf_source_t *source;
+    nmf_span_t span;
+    const char *text;
+    struct nmf_ast_warning *next;
+} nmf_ast_warning_t;
+
 struct nmf_ast {
     nmf_arena_t arena;
     nmf_source_t source;
+    const nmf_ast_warning_t *warnings; /* Of an elaborated tree, in source order. */
     /* Only an original parse carries comment trivia. Its spans name source. */
     struct nmf_trivia *trivia;
     nmf_ast_root_t **roots;

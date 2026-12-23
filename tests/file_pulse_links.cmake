@@ -2159,3 +2159,70 @@ string(REPLACE "on (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_c
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")
+# With via a native node computes the expression, by its own rules. Where it
+# is sure to answer otherwise than the expression without via, a warning says
+# so and the source still compiles: a saved node may compute just that.
+function(via_warns name statement warning)
+    file(WRITE "${SCRATCH}/via_warns.nmf" "import operations as O;
+const BIG: int = 16777216;
+const ZERO: int = 0;
+script S on none {
+    in Go; out Yes;
+    local n: int = 3; local r: int = 0;
+    local f: float = 1.5; local g: float = 0;
+    node test: Test;
+    node op: Op;
+    on (Go) { ${statement} }
+}
+")
+    execute_process(COMMAND "${CLI}" compile --new "${SCRATCH}/via_warns.nmf" -o "${SCRATCH}/via_warns.nms"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT result EQUAL 0)
+        message(FATAL_ERROR "${name}: a via statement a node can run did not compile\n${error}")
+    endif()
+    if(warning STREQUAL "" AND NOT error STREQUAL "")
+        message(FATAL_ERROR "${name}: unexpected warning\n${error}")
+    elseif(NOT error MATCHES "${warning}")
+        message(FATAL_ERROR "${name}: expected ${warning}\n${error}")
+    endif()
+endfunction()
+set(blurred "W_FLOW_VIA 10:18: A Test compares ints as floats")
+via_warns(equal_constant "if n == BIG via test { emit Yes; }" "${blurred}")
+via_warns(above "if n > 16777216 via test { emit Yes; }" "${blurred}")
+via_warns(constant_left "if 16777216 < n via test { emit Yes; }" "${blurred}")
+via_warns(negative "if n != -16777217 via test { emit Yes; }" "${blurred}")
+via_warns(two_constants "if 16777216 == 16777217 via test { emit Yes; }" "${blurred}")
+via_warns(below "if n < 16777216 via test { emit Yes; }" "")
+via_warns(told_apart "if n == 16777215 via test { emit Yes; }" "")
+via_warns(real "if f == 16777216 via test { emit Yes; }" "")
+via_warns(zero "r = n / 0 via op;" "W_FLOW_VIA 10:19: The divisor is zero")
+via_warns(zero_constant "r = n / ZERO via op;" "W_FLOW_VIA 10:19: The divisor is zero")
+via_warns(zero_real "g = f / 0.0 via op;" "W_FLOW_VIA 10:19: The divisor is zero")
+via_warns(overflow "r = 2147483647 + 1 via op;" "W_FLOW_VIA 10:19: The result does not fit an int")
+via_warns(product "r = n * 2 via op;" "")
+via_warns(quotient "r = n / 2 via op;" "")
+via_warns(called "r = O.Division(n, 2) via op;" "")
+# What a template or a generated graph repeats is warned of once, where it
+# is written, and the JSON report lists the same.
+file(WRITE "${SCRATCH}/via_repeated.nmf" "script S on none {
+    in Go;
+    generate i for i in 0..3 {
+        local n: int = 3;
+        node first: Nop;
+        node test: Test;
+        on (first.out[0]) { if n == 16777216 via test { } }
+        link Go -> first.in[0];
+    }
+}
+")
+execute_process(COMMAND "${CLI}" --format json compile --new "${SCRATCH}/via_repeated.nmf" --dry-run
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "A repeated via statement did not compile\n${error}")
+endif()
+string(JSON count LENGTH "${output}" source_warnings)
+string(JSON line GET "${output}" source_warnings 0 line)
+string(JSON path GET "${output}" source_warnings 0 path)
+if(NOT count EQUAL 1 OR NOT line EQUAL 7 OR NOT path MATCHES "via_repeated[.]nmf$")
+    message(FATAL_ERROR "The JSON report does not list the warning once\n${output}")
+endif()

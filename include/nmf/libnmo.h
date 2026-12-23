@@ -47,6 +47,14 @@ typedef struct nmf_control_cycle_warning {
     bool marked;
 } nmf_control_cycle_warning_t;
 
+/* Something the source says that is accepted, but not likely meant. */
+typedef struct nmf_source_warning {
+    char *text;
+    char *path; /* Optional source path or library name. */
+    /* Half-open range: one-based line and byte column, all zero if unknown. */
+    size_t line, column, end_line, end_column;
+} nmf_source_warning_t;
+
 /* Optional output. Zero-initialize before first use. Calls replace the
  * report, which owns its diagnostics: do not shallow-copy it or free its
  * members separately. Allocation failure may omit either diagnostic string
@@ -86,6 +94,8 @@ typedef struct nmf_report {
     size_t data_cycle_count;
     nmf_control_cycle_warning_t *control_cycles;
     size_t control_cycle_count;
+    nmf_source_warning_t *source_warnings;
+    size_t source_warning_count;
 } nmf_report_t;
 
 /* Free diagnostics and clear the entire report; accepts NULL. */

@@ -88,7 +88,12 @@ nmo_status_t nmf_source_elaborate_ex(nmo_context_t *ctx, const nmf_sources_t *so
     nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status =
         nmf_build_expand_ex(&catalog, sources, realization, out, report ? &diagnostic : NULL);
-    return nmf_core_status(report, status, &diagnostic);
+    nmo_status_t result = nmf_core_status(report, status, &diagnostic);
+    if (result == NMO_OK && (result = nmf_report_source_warnings(report, *out)) != NMO_OK) {
+        nmf_ast_destroy(*out);
+        *out = NULL;
+    }
+    return result;
 }
 
 nmo_status_t nmf_source_elaborate(nmo_context_t *ctx, const nmf_sources_t *sources,

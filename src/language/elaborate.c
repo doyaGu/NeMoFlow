@@ -62,6 +62,7 @@ typedef struct elaboration {
     size_t unit; /* The unit whose text is being elaborated. */
     nmf_static_types_t types; /* What `Type(...)` names, from where elaboration is. */
     struct unit_types *unit_types; /* The same in each unit's constants, one per unit. */
+    nmf_ast_warning_t *warnings, *last_warning;
 } elaboration_t;
 
 /* What `Type(...)` names in the constants of one unit: its top level. */
@@ -79,6 +80,23 @@ typedef struct item_list {
 /* ---- Small helpers ----------------------------------------------------- */
 
 #define fail(e, span, ...) nmf_static_fail(&(e)->st, (span), __VA_ARGS__)
+
+/* Text built more than once, as a template's is, is warned of once. */
+static void warn(elaboration_t *e, nmf_span_t span, const char *text)
+{
+    for (const nmf_ast_warning_t *w = e->warnings; w; w = w->next)
+        if (w->source == e->st.source && w->span.begin == span.begin && w->span.end == span.end)
+            return;
+    nmf_ast_warning_t *w = nmf_static_alloc(&e->st, sizeof(*w));
+    if (!w)
+        return;
+    *w = (nmf_ast_warning_t){.source = e->st.source, .span = span, .text = text};
+    if (e->last_warning)
+        e->last_warning->next = w;
+    else
+        e->warnings = w;
+    e->last_warning = w;
+}
 
 static nmf_text_t literal(const char *s)
 {
@@ -3277,7 +3295,16 @@ static const nmf_guid_t via_guids[VIA_KINDS] = {
     {0x15151652u, 0xaeefffd5u}, {0x63eb2b0cu, 0x27e2767eu}, {0x2d5d6d01u, 0x6a353eb0u},
     {0xeb506901u, 0x984afcccu}, {0x17d66d26u, 0x726b7decu}, {0x4c42aaceu, 0x1da45635u}};
 
+/* `left op right`, which a native node computes; checked once the graph's
+ * constants are known. */
+typedef struct via_math {
+    const nmf_ast_expr_t *value;
+    bool integers; /* Neither operand is of a type other than int. */
+    struct via_math *next;
+} via_math_t;
+
 typedef struct vias {
+    via_math_t **math; /* The end of the list of what nodes compute. */
     elaboration_t *e;
     const symbols_t *outer;
     nmf_ast_item_t **items; /* The graph's items; a node a via names is a copy. */
@@ -3752,6 +3779,21 @@ static int via_node(vias_t *v, const nmf_ast_expr_t *via, enum via_kind *kind)
     *kind = (enum via_kind)k;
     return v->e->st.failed ? -1 : at;
 }
+static bool via_may_be_int(const vias_t *v, const nmf_ast_expr_t *x)
+{
+    nmf_ast_type_ref_t t = via_slot_type(v, x);
+    return !t.name.text.size || (!t.qualifier.text.size && nmf_text_is(t.name.text, "int"));
+}
+static void via_computes(vias_t *v, const nmf_ast_expr_t *value)
+{
+    via_math_t *m = nmf_static_alloc(&v->e->st, sizeof(*m));
+    if (!m)
+        return;
+    *m = (via_math_t){.value = value, .integers = via_may_be_int(v, value->as.binary.left) &&
+                                                  via_may_be_int(v, value->as.binary.right)};
+    *v->math = m;
+    v->math = &m->next;
+}
 static const char *const via_infix[][2] = {
     {"+", "Addition"}, {"-", "Subtraction"}, {"*", "Multiplication"}, {"/", "Division"}};
 static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
@@ -3819,6 +3861,7 @@ static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
                     operation = literal(via_infix[i][1]);
             operands[0] = value->as.binary.left;
             operands[1] = value->as.binary.right;
+            via_computes(v, value);
         } else {
             nmf_ast_type_ref_t called;
             nmf_ast_arguments_t args;
@@ -3918,6 +3961,7 @@ static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
                 fail(e, c->span, "A Test's if compares two values: == != < <= > >=");
                 return NULL;
             }
+            via_computes(v, c);
             nmf_ast_type_ref_t a = via_slot_type(v, c->as.binary.left),
                                b = via_slot_type(v, c->as.binary.right);
             if (!a.name.text.size && b.name.text.size)
@@ -4235,14 +4279,15 @@ static bool via_selector_slots(vias_t *v, int at)
     }
     return !e->st.failed;
 }
-static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, const symbols_t *outer)
+static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, const symbols_t *outer,
+                                     via_math_t **math)
 {
     bool any = false;
     for (size_t i = 0; i < input.count && !any; i++)
         any = input.data[i]->kind == NMF_ITEM_HANDLER && via_uses(input.data[i]->as.handler.body);
     if (!any)
         return input;
-    vias_t v = {.e = e, .outer = outer, .count = input.count};
+    vias_t v = {.e = e, .outer = outer, .count = input.count, .math = math};
     v.items = nmf_static_alloc(&e->st, input.count * sizeof(*v.items));
     v.bodies = nmf_static_alloc(&e->st, input.count * sizeof(*v.bodies));
     v.starts = nmf_static_alloc(&e->st, input.count * sizeof(*v.starts));
@@ -4314,6 +4359,98 @@ static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, co
         v.items[i] = node;
     }
     return e->st.failed ? input : (nmf_ast_items_t){v.items, v.count};
+}
+
+/* A value the source fixes: numbers, constants and what is computed of them. */
+static bool via_fixed(nmf_static_scope_t *env, const symbols_t *syms, const nmf_ast_expr_t *x)
+{
+    switch (x->kind) {
+    case NMF_EXPR_VALUE:
+        return true;
+    case NMF_EXPR_UNARY:
+        return via_fixed(env, syms, x->as.unary.operand);
+    case NMF_EXPR_BINARY:
+        return via_fixed(env, syms, x->as.binary.left) && via_fixed(env, syms, x->as.binary.right);
+    case NMF_EXPR_PATH:
+        if (x->as.path.base || x->as.path.count)
+            return false;
+        for (; syms; syms = syms->parent) {
+            const nmf_ast_item_t *named = find_symbol(syms, x->as.path.name.text);
+            if (named)
+                return named->kind == NMF_ITEM_CONST;
+        }
+        return nmf_static_find(env, x->as.path.name.text) != NULL;
+    default:
+        return false;
+    }
+}
+static bool via_ordered(int code, int order)
+{
+    switch (code) {
+    case 1: return order == 0;
+    case 2: return order != 0;
+    case 3: return order < 0;
+    case 4: return order <= 0;
+    case 5: return order > 0;
+    default: return order >= 0;
+    }
+}
+/* Whether some int compared with c gives another answer once both are
+ * floats: a neighbour of c that becomes the same float. */
+static bool via_blurs(int code, int64_t c, bool constant_left)
+{
+    bool below = c > INT32_MIN && (float)(c - 1) == (float)c;
+    bool above = c < INT32_MAX && (float)(c + 1) == (float)c;
+    int side = constant_left ? 1 : -1; /* How c - 1 orders against c, as written. */
+    return (below && via_ordered(code, side) != via_ordered(code, 0)) ||
+           (above && via_ordered(code, -side) != via_ordered(code, 0));
+}
+/* Warn where a node is sure to compute something else than the same
+ * expression without via: Test compares ints as floats, and an operation
+ * neither checks its range nor refuses to divide by zero. */
+static void via_warnings(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
+                         const via_math_t *m)
+{
+    for (; m && !e->st.failed; m = m->next) {
+        const nmf_ast_expr_t *x = m->value, *sides[2] = {x->as.binary.left, x->as.binary.right};
+        const nmf_ast_expr_t *fixed[2] = {NULL, NULL};
+        for (int i = 0; i < 2; i++)
+            if (via_fixed(env, syms, sides[i]))
+                fixed[i] = nmf_static_eval(&e->st, env, sides[i], 0);
+        if (e->st.failed)
+            return;
+        const char *op = x->as.binary.op;
+        double divisor;
+        if (!strcmp(op, "/") && nmf_static_number(fixed[1], &divisor) && divisor == 0) {
+            warn(e, x->span, "The divisor is zero; the node via names does not refuse it");
+            continue;
+        }
+        int64_t a = 0, b = 0;
+        bool left = nmf_static_int(fixed[0], &a), right = nmf_static_int(fixed[1], &b);
+        if (!m->integers || (fixed[0] && !left) || (fixed[1] && !right) || (!left && !right))
+            continue;
+        int code = 0;
+        for (int i = 1; i < 7; i++)
+            if (!strcmp(op, via_comparisons[i]))
+                code = i;
+        if (code) {
+            bool wrong = left && right ? via_ordered(code, (a > b) - (a < b)) !=
+                                             via_ordered(code, ((float)a > (float)b) - ((float)a < (float)b))
+                                       : via_blurs(code, left ? a : b, left);
+            if (wrong)
+                warn(e, x->span, "A Test compares ints as floats, which does not tell this number from the "
+                                 "next; an if without via, in a named handler, is exact");
+            continue;
+        }
+        nmf_operator_t math = *op == '+' ? NMF_OP_ADD : *op == '-' ? NMF_OP_SUB
+                              : *op == '*' ? NMF_OP_MUL : NMF_OP_DIV;
+        int64_t low, high;
+        if (left && right &&
+            nmf_integer_bounds(math, (nmf_interval_t){.low = (int32_t)a, .high = (int32_t)a},
+                               (nmf_interval_t){.low = (int32_t)b, .high = (int32_t)b}, &low, &high) &&
+            (low < INT32_MIN || high > INT32_MAX))
+            warn(e, x->span, "The result does not fit an int; the node via names does not refuse it");
+    }
 }
 
 /* ---- then and forwarding ------------------------------------------------ */
@@ -4872,7 +5009,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     }
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
-    input = vias_to_nodes(e, input, outer ? outer : e->around);
+    via_math_t *math = NULL;
+    input = vias_to_nodes(e, input, outer ? outer : e->around, &math);
     if (e->st.failed)
         return;
     input = thens_to_handlers(e, input);
@@ -4954,6 +5092,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         if (saved_ref(v))
             bind_saved_ref(e, env, v);
     }
+    via_warnings(e, env, &syms, math);
     input = connect_by_name(e, env, &syms, input);
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
@@ -5601,6 +5740,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
             ast->roots[0]->kind == NMF_ROOT_DOCUMENT)
             for (size_t i = 1; i < ast->root_count && !e.st.failed; ++i)
                 ast->roots[i] = elaborate_root(&e, ast->roots[i]);
+        ast->warnings = e.warnings;
     }
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)

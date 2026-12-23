@@ -22,6 +22,8 @@ nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...)
 void nmf_report_clear_diagnostic(nmf_report_t *);
 void nmf_report_clear_data_cycles(nmf_report_t *);
 void nmf_report_clear_control_cycles(nmf_report_t *);
+/* Copy what elaborating the source warned of. */
+nmo_status_t nmf_report_source_warnings(nmf_report_t *, const nmf_ast_t *);
 bool nmf_report_has_diagnostic(const nmf_report_t *);
 /* Transfer a nested diagnostic if it has anything to say. Keep other fields. */
 void nmf_report_forward(nmf_report_t *to, nmf_report_t *from);

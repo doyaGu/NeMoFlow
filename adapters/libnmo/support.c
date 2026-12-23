@@ -190,12 +190,49 @@ void nmf_report_clear_control_cycles(nmf_report_t *r)
     r->control_cycle_count = 0;
 }
 
+static void clear_source_warnings(nmf_report_t *r)
+{
+    for (size_t i = 0; i < r->source_warning_count; i++) {
+        nmf_free(r->source_warnings[i].text);
+        nmf_free(r->source_warnings[i].path);
+    }
+    free(r->source_warnings);
+    r->source_warnings = NULL;
+    r->source_warning_count = 0;
+}
+
+nmo_status_t nmf_report_source_warnings(nmf_report_t *r, const nmf_ast_t *ast)
+{
+    if (!r)
+        return NMO_OK;
+    clear_source_warnings(r);
+    size_t count = 0;
+    for (const nmf_ast_warning_t *w = ast->warnings; w; w = w->next)
+        count++;
+    if (!count)
+        return NMO_OK;
+    r->source_warnings = calloc(count, sizeof(*r->source_warnings));
+    if (!r->source_warnings)
+        return NMO_ERR_NOMEM;
+    for (const nmf_ast_warning_t *w = ast->warnings; w; w = w->next) {
+        nmf_diagnostic_t at = {0};
+        nmf_diagnostic_locate(&at, w->source, w->span);
+        char *text = nmf_text_copy(w->text);
+        r->source_warnings[r->source_warning_count++] = (nmf_source_warning_t){
+            text, at.path, at.line, at.column, at.end_line, at.end_column};
+        if (!text)
+            return NMO_ERR_NOMEM;
+    }
+    return NMO_OK;
+}
+
 void nmf_report_release(nmf_report_t *r)
 {
     if (r) {
         nmf_report_clear_diagnostic(r);
         nmf_report_clear_data_cycles(r);
         nmf_report_clear_control_cycles(r);
+        clear_source_warnings(r);
         *r = (nmf_report_t){0};
     }
 }
@@ -228,6 +265,8 @@ void nmf_report_take(nmf_report_t *to, nmf_report_t *from)
     from->data_cycle_count = 0;
     from->control_cycles = NULL;
     from->control_cycle_count = 0;
+    from->source_warnings = NULL;
+    from->source_warning_count = 0;
 }
 
 nmo_status_t nmf_error(nmf_report_t *r, nmo_status_t code, const char *fmt, ...)
