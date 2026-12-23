@@ -84,7 +84,7 @@ static void step(const nmf_steps_t *steps, int index, nmf_buffer_t *out)
         }
         break;
     case NMF_STEP_STORE:
-        if (s->as.store.output)
+        if (s->as.store.parameter)
             nmf_printf(out, "publish %s = ", b->parameters[s->as.store.index].name.data);
         else
             nmf_printf(out, "store %s = ", b->registers[s->as.store.index].name.data);

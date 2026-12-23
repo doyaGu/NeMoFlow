@@ -675,6 +675,60 @@ static void env_publish(void *user, const nmf_runtime_parameter_t *p, int32_t wo
     ++env->writes;
 }
 
+static void env_store_local(void *user, const nmf_runtime_parameter_t *p, int32_t word)
+{
+    test_env_t *env = user;
+    CHECK(p->lane == NMF_SLOT_LOCAL && p->slot_index < 8, "wrong local binding");
+    env->locals[p->slot_index] = word;
+    env->has_local[p->slot_index] = true;
+}
+
+/* A local is the host's: a write goes there and a read comes from there, so a
+ * node that writes it between visits is seen, and a reset leaves it alone. */
+static void test_shared_local(void)
+{
+    const char src[] =
+        "@[guid: guid\"4E4D4610-0000000A\", version: 1]\n"
+        "block Share { in Go; out Done; setting Step: int = 2; local Total: int = 5;\n"
+        "    on run(Go) { Total += Step; Total *= 2; if Total == 14 { emit Done; } }\n"
+        "}\n";
+    const nmf_source_t source = {"share.nmf", src, sizeof(src) - 1};
+    nmf_diagnostic_t d = {0};
+    nmf_runtime_library_t *lib = NULL;
+    CHECK(nmf_runtime_compile(&source, 1, test_libraries(), &lib, &d) == NMF_OK &&
+          nmf_runtime_library_count(lib) == 1, "compile Share: %s", d.detail ? d.detail : "");
+    nmf_diagnostic_release(&d);
+    const nmf_runtime_block_t *block = nmf_runtime_library_block(lib, 0);
+    nmf_runtime_instance_t *instance = NULL;
+    if (!block || nmf_runtime_instance_create(block, &instance) != NMF_OK) {
+        CHECK(false, "missing Share instance");
+        nmf_runtime_library_destroy(lib);
+        return;
+    }
+    size_t total = 0;
+    for (size_t i = 0; i < nmf_runtime_block_parameter_count(block); ++i) {
+        nmf_runtime_parameter_t p;
+        if (nmf_runtime_block_parameter(block, i, &p) && !strcmp(p.name, "Total"))
+            total = p.slot_index;
+    }
+    test_env_t env = {0};
+    nmf_runtime_env_t hooks = make_env(&env);
+    hooks.publish_parameter = env_store_local;
+    uint32_t outputs = 0;
+    CHECK(nmf_runtime_visit(instance, 1, 1, 1, &hooks, NULL) == NMF_OK &&
+          nmf_runtime_last_visit(instance, NULL, &outputs, NULL) && outputs == 1 &&
+          env.locals[total] == 14, "a local's writes reach the host in order");
+    env.locals[total] = 5; /* A node writes it. */
+    CHECK(nmf_runtime_visit(instance, 1, 2, 1, &hooks, NULL) == NMF_OK &&
+          nmf_runtime_last_visit(instance, NULL, &outputs, NULL) && outputs == 1 &&
+          env.locals[total] == 14, "the handler reads what the node wrote");
+    nmf_runtime_instance_reset(instance);
+    CHECK(nmf_runtime_visit(instance, 1, 3, 1, &hooks, NULL) == NMF_OK && env.locals[total] == 32,
+          "a reset keeps the host's local");
+    nmf_runtime_instance_destroy(instance);
+    nmf_runtime_library_destroy(lib);
+}
+
 static void test_output_publication(void)
 {
     const char src[] =
@@ -770,6 +824,7 @@ int main(void)
     test_message_targets();
     test_eligibility_and_metadata();
     test_output_publication();
+    test_shared_local();
     test_step_only_features_and_isolation();
     test_build_realization_modes();
     if (failed) {

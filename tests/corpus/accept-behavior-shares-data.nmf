@@ -1,0 +1,13 @@
+// A behavior and the nodes beside it share the graph's data: a local both
+// write, and a register the nodes read by name.
+script S on none {
+    in Start; in Stop; in Go; in Up; out Done;
+    local shared: int = 0;
+    reg count: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { count += 1; shared = count; emit Done; }
+    node show: Identity { in In; out Out; pin "pIn 0": int = count; pout "pOut 0": int; }
+    node clear: Identity { in In; out Out; pin "pIn 0": int = 0; pout "pOut 0": int -> shared; }
+    link Up -> show.in[0];
+    link show.out[0] -> clear.in[0];
+}

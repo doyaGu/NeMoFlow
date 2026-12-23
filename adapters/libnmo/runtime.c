@@ -637,7 +637,11 @@ static instance_entry_t *executing(nmo_engine_block_t *block)
 
 static void libnmo_publish(void *user, const nmf_runtime_parameter_t *param, int32_t word)
 {
-    if (nmo_engine_block_set_output_value(user, (int)param->slot_index, &word, sizeof(word)) != NMO_OK)
+    nmo_status_t status =
+        param->lane == NMF_SLOT_LOCAL
+            ? nmo_engine_block_set_local_value(user, (int)param->slot_index, &word, sizeof(word))
+            : nmo_engine_block_set_output_value(user, (int)param->slot_index, &word, sizeof(word));
+    if (status != NMO_OK)
         executing(user)->publish_failed = true;
 }
 

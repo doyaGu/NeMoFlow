@@ -1,0 +1,31 @@
+// Handlers write a local as they write an output, and it keeps its value over
+// a restart; a register starts over.
+script SharedLocal on none {
+    in Start; in Stop; in Go; in Check;
+    out Kept; out Fresh; out Late;
+    local total: int = 5;
+    local armed: bool = false;
+    local wait: time = 10ms;
+    pin Step: int = 2;
+    reg runs: int = 0;
+    reg old: int = 0;
+    reg waited: time = 0ms;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) {
+        runs += 1;
+        total += Step;
+        update {
+            old = total;
+            total = total * 2;
+            armed = total == 7;
+        }
+        if armed { wait = 30ms; }
+    }
+    on check(Check) {
+        if total == 14 && armed && old == 0 { emit Kept; }
+        if runs == 0 { emit Fresh; }
+        waited = wait;
+        if waited > 20ms { emit Late; }
+    }
+    order go < check;
+}

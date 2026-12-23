@@ -1,0 +1,35 @@
+# visit 1 0 Start
+write runs = 0
+write old = 0
+write waited = 0ms
+# visit 2 0 Check
+emit Fresh
+write waited = 10ms
+# visit 3 0 Go
+write runs = 1
+publish total = 7
+write old = 7
+publish total = 14
+publish armed = true
+publish wait = 30ms
+# visit 4 0 Check
+write waited = 30ms
+emit Late
+# visit 5 0 Stop
+# visit 6 0 Start
+write runs = 0
+write old = 0
+write waited = 0ms
+# visit 7 0 Check
+emit Kept
+emit Fresh
+write waited = 30ms
+emit Late
+# visit 8 0 Go Check
+write runs = 1
+publish total = 16
+write old = 16
+publish total = 32
+publish armed = false
+write waited = 30ms
+emit Late

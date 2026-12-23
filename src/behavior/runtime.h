@@ -73,6 +73,7 @@ typedef struct nmf_runtime_hooks {
     bool (*read_parameter)(void *user, unsigned index, int32_t *out_word);
     void (*emit_output)(void *user, unsigned output);
     bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
+    /* Write a data output or a local; a local is then read back from the host. */
     void (*publish_parameter)(void *, unsigned, int32_t);
     bool (*cell)(void *, unsigned, int32_t, const int32_t *, int32_t *, bool *);
     bool (*position)(void *, unsigned, float[3]);
@@ -88,7 +89,7 @@ struct nmf_interpreter {
     void *hook_user;
     bool quiet_trace;
     int32_t (*registers)[3];
-    int32_t *data_outputs; /* Per-instance values, indexed by parameter. */
+    int32_t *data; /* Data outputs, and locals no host holds, by parameter. */
     int32_t *cells; /* The model's local slots, then the step form's temporaries. */
     nmf_timer_state_t *timers;
     nmf_reaction_state_t *reactions;

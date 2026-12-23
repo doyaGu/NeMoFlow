@@ -66,7 +66,7 @@ static bool run(nmf_interpreter_t *in, int step)
             break;
         case NMF_STEP_STORE:
             ok = read(in, &s->as.store.value, words);
-            if (ok && s->as.store.output)
+            if (ok && s->as.store.parameter)
                 nmf_runtime_publish(in, s->as.store.index, words[0]);
             else if (ok)
                 nmf_runtime_store(in, s->as.store.index, words);

@@ -1383,69 +1383,40 @@ static bool run_wire_selection(nmo_context_t *ctx, const char *path)
     return ok;
 }
 
-/* Build a fresh graph from the exported expressions. The raw anchors are
- * only needed for exact replay, so supply the fixture's visible data slots. */
-static bool build_lifted_selection(nmo_context_t *ctx, const char *path, const char *scratch,
-                                   const char *view, size_t size, nmf_report_t *report)
+/* The standalone script lifts whole, its locals and wires as declared. Its
+ * source without the anchors, compiled anew, runs the same. */
+static bool check_whole_selection(nmo_context_t *ctx, const char *path, const char *scratch, nmf_report_t *report)
 {
-    nmo_document_t *base = NULL, *rebuilt = NULL;
-    nmf_ast_t *ast = NULL;
-    nmf_buffer_t text = {0}, output = {0};
-    bool ok = false;
-    if (nmo_document_load_file(ctx, path, NULL, &base) != NMO_OK ||
-        nmf_ast_parse(view, size, &ast, NULL) != NMF_OK)
-        goto done;
-    const nmo_object_repository_t *repo = nmo_document_get_repository(base);
-    nmf_printf(&text, "script WireChoice on none { in Run; out Done;\n"
-                      "    local Gate: bool = false; local FirstValue: int = -9; local OtherValue: int = 7;\n"
-                      "    pin Value: int; pin Flag: bool; pout Number: int; pout Truth: bool;\n");
-    const char *slots[] = {"Gate", "FirstValue", "OtherValue"};
-    for (size_t i = 0; i < sizeof(slots) / sizeof(*slots); i++) {
-        const nmo_object_t *slot = nmo_object_repository_find_by_id(repo, local_named(repo, slots[i]));
-        if (!slot || !slot->file_id)
-            goto done;
-        nmf_printf(&text, "    wire o_%u: %s = %s;\n", slot->file_id, i ? "int" : "bool", slots[i]);
-    }
-    const char *number = NULL, *flag = NULL;
-    for (size_t i = 0; i < ast->root_count; i++) {
-        const nmf_ast_root_t *root = ast->roots[i];
-        if (root->kind != NMF_ROOT_EXACT_SCRIPT)
-            continue;
-        for (size_t j = 0; j < root->as.script.record_count; j++) {
-            const nmf_ast_item_t *wire = root->as.script.records[j].item;
-            if (!wire || wire->kind != NMF_ITEM_WIRE)
-                continue;
-            const char *label = wire->as.wire.name.text.data, *type = wire->as.wire.type.name.text.data;
-            nmf_printf(&text, "    wire %s: %s = ", label, type);
-            nmf_ast_write_expr(&text, wire->as.wire.value);
-            nmf_printf(&text, ";\n");
-            if (wire->as.wire.value->kind == NMF_EXPR_CONDITIONAL) {
-                if (!strcmp(type, "int"))
-                    number = label;
-                else if (!strcmp(type, "bool"))
-                    flag = label;
-            }
-        }
-    }
-    if (!number || !flag)
-        goto done;
-    nmf_printf(&text, "    link %s -> Value; link %s -> Flag;\n"
-                      "    on run(Run) { Number = Value; Truth = Flag; emit Done; }\n}\n", number, flag);
-    nmf_printf(&output, "%s/wire-selection-fresh.nms", scratch);
-    if (!text.failed && !output.failed)
-        rebuilt = compile_timing_graph(ctx, scratch, "wire-selection-fresh", text.data, report);
-    ok = rebuilt && run_wire_selection(ctx, output.data);
-done:
-    nmo_document_release(rebuilt);
-    nmo_document_release(base);
-    nmf_ast_destroy(ast);
-    free(text.data);
-    free(output.data);
+    nmf_buffer_t source = {0}, rebuilt = {0}, plain = {0}, fresh = {0};
+    nmf_printf(&source, "%s/wire-select-standalone.lift.nmf", scratch);
+    nmf_printf(&rebuilt, "%s/wire-select-standalone.lift.nms", scratch);
+    nmf_printf(&plain, "%s/wire-select-whole.nmf", scratch);
+    nmf_printf(&fresh, "%s/wire-select-whole.nms", scratch);
+    const nmf_compile_options_t options = {.libraries = nmf_test_libraries()};
+    char *text = NULL;
+    size_t size = 0;
+    bool ok = !source.failed && !rebuilt.failed && !plain.failed && !fresh.failed &&
+              roundtrip_graph(ctx, path, source.data, rebuilt.data, true, report) &&
+              run_wire_selection(ctx, rebuilt.data) && nmf_test_read_file(source.data, &text, &size);
+    const char *body = ok ? strstr(text, "\nscript ") : NULL;
+    ok = body && strstr(body, "local Gate: bool = false;") && strstr(body, " ? true : false;") &&
+         strstr(body, "on ") && !strstr(body, "guid\"") && nmf_test_write_file(plain.data, body) &&
+         nmf_libnmo_compile_new(ctx, plain.data, fresh.data, &options, report) == NMO_OK &&
+         run_wire_selection(ctx, fresh.data);
+    if (!ok)
+        fprintf(stderr, "%s: whole lifted conditional failed: %s\n", path,
+                report->detail ? report->detail : "unexpected source or trace");
+    free(text);
+    free(source.data);
+    free(rebuilt.data);
+    free(plain.data);
+    free(fresh.data);
     return ok;
 }
 
+/* The managed graph keeps the exact form, its wires lifted one by one. */
 static bool check_lifted_selection(nmo_context_t *ctx, const char *path, const char *scratch,
-                                   const char *stem, bool fresh, nmf_report_t *report)
+                                   const char *stem, nmf_report_t *report)
 {
     nmf_buffer_t source = {0}, rebuilt = {0};
     nmf_printf(&source, "%s/%s.lift.nmf", scratch, stem);
@@ -1457,8 +1428,7 @@ static bool check_lifted_selection(nmo_context_t *ctx, const char *path, const c
               roundtrip_graph(ctx, path, source.data, rebuilt.data, true, report) &&
               nmf_libnmo_decompile_path(ctx, path, NULL, &options, &view, &size, report) == NMO_OK &&
               strstr(view, "lift: \"wire.v5\"") && strstr(view, " ? true : false;") &&
-              !strstr(view, "guid\"6fed1c04-") && run_wire_selection(ctx, rebuilt.data) &&
-              (!fresh || build_lifted_selection(ctx, path, scratch, view, size, report));
+              !strstr(view, "guid\"6fed1c04-") && run_wire_selection(ctx, rebuilt.data);
     if (!ok)
         fprintf(stderr, "%s: lifted conditional failed: %s\n", path, report->detail ? report->detail : "unexpected source or trace");
     free(view);
@@ -1568,12 +1538,12 @@ static bool check_wire_selection(const char *data_dir, const char *scratch)
               report.detail && strstr(report.detail, "libnmo-wire-v1") &&
               nmf_libnmo_compile_new(ctx, input.data, output.data, &options, &report) == NMO_OK &&
               run_wire_selection(ctx, output.data) &&
-              check_lifted_selection(ctx, output.data, scratch, "wire-select-standalone", true, &report) &&
+              check_whole_selection(ctx, output.data, scratch, &report) &&
               check_shared_selection(ctx, output.data, scratch, &report) &&
               nmf_test_write_file(input.data, origin) &&
               nmf_libnmo_compile_new(ctx, input.data, base.data, &options, &report) == NMO_OK &&
               check_managed_bridge(ctx, scratch, base.data, "managed-wire-selection", overlay.data, run_wire_selection) &&
-              check_lifted_selection(ctx, replay.data, scratch, "managed-wire-selection-replay", false, &report);
+              check_lifted_selection(ctx, replay.data, scratch, "managed-wire-selection-replay", &report);
     if (ok)
         puts("Wire conditional: exact LA/LO pull order matched after patch replay, lifted roundtrips and fresh lowering.");
     else if (report.detail)

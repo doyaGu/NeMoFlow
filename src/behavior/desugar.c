@@ -300,7 +300,7 @@ static int update(builder_t *d, const nmf_action_t *a, int next)
         used[slot] = true;
         nmf_step_t s = {.op = NMF_STEP_STORE, .span = assignment->span, .next = entry};
         s.as.store.index = assignment->as.assign.index;
-        s.as.store.output = assignment->as.assign.output;
+        s.as.store.parameter = assignment->as.assign.parameter;
         s.as.store.value = cell(pending[slot], assignment->as.assign.value->type);
         entry = add(d, s);
         if (!straight)
@@ -347,7 +347,7 @@ static int assign(builder_t *d, const nmf_action_t *a, int next)
     nmf_operand_t value = place(d, a->as.assign.value);
     nmf_step_t s = {.op = NMF_STEP_STORE, .span = a->span, .next = next};
     s.as.store.index = index;
-    s.as.store.output = a->as.assign.output;
+    s.as.store.parameter = a->as.assign.parameter;
     s.as.store.value = value;
     return evaluate(d, a->as.assign.value, value, add(d, s));
 }

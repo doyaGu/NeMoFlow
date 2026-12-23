@@ -2724,6 +2724,9 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
              * and so does a child's parameter the graph exposes. */
             bool wire = item->kind == NMF_ITEM_WIRE || item->kind == NMF_ITEM_OPERATION;
             bool exposed = item->kind == NMF_ITEM_EXPOSE;
+            /* A register is read beside its behavior, in the same graph. */
+            if (item->kind == NMF_ITEM_REG)
+                return outside ? NULL : item;
             bool data = wire || exposed ||
                         (item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
                          item->as.port.lane != NMF_PORT_TARGET);
@@ -2888,6 +2891,18 @@ static bool connectable(const nmf_ast_item_t *port)
            (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT ||
             (port->as.port.lane == NMF_PORT_TARGET && !port->as.port.override_index));
 }
+/* Whether a name not declared in this graph is a register of one around it. */
+static bool register_around(nmf_static_scope_t *env, const symbols_t *scope, nmf_text_t name)
+{
+    if (nmf_static_find(env, name))
+        return false;
+    for (const symbols_t *s = scope; s; s = s->parent ? s->parent : s->around) {
+        const nmf_ast_item_t *item = find_symbol(s, name);
+        if (item)
+            return item->kind == NMF_ITEM_REG;
+    }
+    return false;
+}
 /* `pin x: T = e` says where x's value comes from, everywhere: a constant
  * is its value, the name of a parameter is its source. `pout x: T -> p`
  * says where x writes, and `= e` only ever its value. In a node's body,
@@ -2918,9 +2933,15 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                 size_t n = to->kind == NMF_EXPR_LIST ? to->as.list.count : 1;
                 for (size_t k = 0; k < n && !e->st.failed; k++) {
                     nmf_ast_expr_t *one = to->kind == NMF_EXPR_LIST ? to->as.list.items[k] : (nmf_ast_expr_t *)to;
-                    bool remote = connectable(port) && !named_slot(env, syms, one) &&
+                    const nmf_ast_item_t *place = named_slot(env, syms, one);
+                    if (place && place->kind == NMF_ITEM_REG) {
+                        fail(e, one->span, "Only the handlers write register '%s'; a local is written by "
+                                           "nodes and handlers", place->as.variable.name.text.data);
+                        break;
+                    }
+                    bool remote = connectable(port) && !place &&
                                   qualified_slot(e, env, syms, one);
-                    if (!connectable(port) || (!remote && !named_slot(env, syms, one))) {
+                    if (!connectable(port) || (!remote && !place)) {
                         fail(e, one->span, "-> names a parameter of the graph around the output");
                         break;
                     }
@@ -2965,6 +2986,12 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                                         ? outer_output(e, syms, port->as.port.value)
                                         : NULL;
             remote = remote || outer;
+            if (bare_path && !outer && register_around(env, syms, port->as.port.value->as.path.name.text)) {
+                fail(e, port->as.port.value->span,
+                     "'%s' is a register of the graph around; a pin of this graph can bring its value in",
+                     port->as.port.value->as.path.name.text.data);
+                break;
+            }
             if (!read && !remote) {
                 append(e, &kept, port);
                 continue;
@@ -3553,6 +3580,12 @@ static const nmf_ast_item_t *via_place(vias_t *v, const nmf_ast_stmt_t *s)
         fail(v->e, s->as.assign.name.span,
              "'%s' names an output of '%s', which only a let of that node gives",
              s->as.assign.name.text.data, v->items[owner]->as.node.name.text.data);
+        return NULL;
+    }
+    if (d && d->kind == NMF_ITEM_REG) {
+        fail(v->e, s->as.assign.name.span,
+             "Only the handlers write register '%s'; a local is written by nodes and handlers",
+             s->as.assign.name.text.data);
         return NULL;
     }
     if (!d || d->kind != NMF_ITEM_PORT || d->as.port.pulse ||

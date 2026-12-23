@@ -381,6 +381,92 @@ static bool test_multi_instance_with_and_reset(nmo_context_t *ctx, const char *s
     return ok;
 }
 
+/* A handler and a node beside it share the graph's data: the node reads the
+ * handler's register and writes the local the handler reads and writes. */
+static bool test_node_shares_data_with_behavior(nmo_context_t *ctx, const char *scratch)
+{
+    const char *src =
+        "block Shares {\n"
+        "    in Start; in Stop; in Go; in Set; out Hit;\n"
+        "    local n: int = 0;\n"
+        "    reg base: int = 0;\n"
+        "    lifecycle(start: Start, stop: Stop);\n"
+        "    on go(Go) { base = 1; n += 1; if n == 2 { emit Hit; } }\n"
+        "    node set: Identity with { pin \"pIn 0\": int = base; pout \"pOut 0\": int -> n; }\n"
+        "    link Set -> set.in[0];\n"
+        "}\n"
+        "script Harness on none {\n"
+        "    in Go;\n"
+        "    node d_s: Sequencer; node d_a: Sequencer; node d_b: Sequencer;\n"
+        "    node unit: Shares;\n"
+        "    node sink_a: Nop;\n"
+        "    link Go -> d_s.in[1]; link d_s.out[1] -> unit.in[\"Start\"];\n"
+        "    link Go -> d_a.in[1]; link d_a.out[1] -> unit.in[\"Go\"];\n"
+        "    link Go -> d_b.in[1]; link d_b.out[1] -> unit.in[\"Set\"];\n"
+        "    link unit.out[\"Hit\"] -> sink_a.in[0];\n"
+        "}\n";
+    /* n: 0, 1, 2 (Hit), 3, set to base = 1, 2 (Hit). */
+    static const uint32_t pulses[6] = {1u, 2u, 2u, 2u, 4u, 2u}, hits[6] = {0, 0, 1u, 0, 0, 1u};
+    nmf_buffer_t sp = {0}, np = {0};
+    nmf_printf(&sp, "%s/shares.nmf", scratch);
+    nmf_printf(&np, "%s/shares.nms", scratch);
+    nmf_append(&sp, "", 1);
+    nmf_append(&np, "", 1);
+    bool ok = !sp.failed && !np.failed && nmf_test_write_file(sp.data, src);
+    nmf_report_t report = {0};
+    nmf_compile_options_t options = {.libraries = nmf_test_libraries()};
+    nmo_document_t *doc = NULL;
+    nmo_engine_t *engine = NULL;
+    if (ok && (nmf_libnmo_compile_new(ctx, sp.data, np.data, &options, &report) != NMO_OK ||
+               nmo_document_load_file(ctx, np.data, NULL, &doc) != NMO_OK)) {
+        fprintf(stderr, "FAIL shares: build/load failed: %s\n", report.detail ? report.detail : "");
+        ok = false;
+    }
+    multi_run_t mr = {0};
+    if (ok) {
+        const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+        mr = (multi_run_t){.drive_start = find_object(repo, NMO_CID_BEHAVIOR, "d_s"),
+                           .drive_tick_a = find_object(repo, NMO_CID_BEHAVIOR, "d_a"),
+                           .drive_tick_b = find_object(repo, NMO_CID_BEHAVIOR, "d_b"),
+                           .sink_a = find_object(repo, NMO_CID_BEHAVIOR, "sink_a")};
+        nmo_document_edit_t *edit = NULL;
+        nmo_object_id_t owner = 0;
+        nmo_object_create_desc_t od = {.class_id = NMO_CID_BEOBJECT, .name = "SharesOwner"};
+        nmo_engine_block_desc_t drive = {
+            .guid = k_sequencer, .name = "Sequencer", .function = multi_drive, .user_data = &mr};
+        if (nmo_document_edit_begin(doc, "bind", &edit) != NMO_OK ||
+            nmo_object_edit_create(edit, &od, &owner) != NMO_OK ||
+            nmo_object_edit_bind_script(edit, owner, find_object(repo, NMO_CID_BEHAVIOR, "Harness")) != NMO_OK ||
+            nmo_document_edit_commit(edit) != NMO_OK || nmo_engine_create(doc, NULL, &engine) != NMO_OK ||
+            nmo_bb_virtools_register(engine) != NMO_OK ||
+            nmo_engine_register_block(engine, &drive) != NMO_OK) {
+            fprintf(stderr, "FAIL shares: engine setup\n");
+            ok = false;
+        }
+    }
+    if (ok) {
+        nmo_engine_set_trace(engine, multi_observe, &mr);
+        ok = nmo_engine_start(engine, NMO_ENGINE_START_ALL) == NMO_OK;
+    }
+    for (int f = 0; ok && f < 6; f++) {
+        mr.pulses = pulses[f];
+        mr.emitted = 0;
+        if (nmo_engine_step(engine, 16.0f) != NMO_OK || mr.emitted != hits[f]) {
+            fprintf(stderr, "FAIL shares frame %d: got 0x%x want 0x%x\n", f, (unsigned)mr.emitted,
+                    (unsigned)hits[f]);
+            ok = false;
+        }
+    }
+    if (engine)
+        nmo_engine_destroy(engine);
+    if (doc)
+        nmo_document_release(doc);
+    nmf_report_release(&report);
+    free(sp.data);
+    free(np.data);
+    return ok;
+}
+
 static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
 {
     const char *src =
@@ -525,13 +611,14 @@ int main(int argc, char **argv)
     ok &= test_list(ctx, argv[2], argv[5], "first", 0x4E4D4673u, &variants, &variant_dual);
     printf("libnmo host variants: %zu inline+registered dual\n", variant_dual);
     ok &= test_multi_instance_with_and_reset(ctx, argv[2]);
+    ok &= test_node_shares_data_with_behavior(ctx, argv[2]);
     ok &= test_wall_timer_on_libnmo(ctx, argv[2]);
 
     printf("libnmo registered runtime: scenarios %zu agreed (%zu inline+registered dual), "
            "corpus %zu agreed (%zu inline+registered dual)\n",
            scen_reg, scen_dual, corp_reg, corp_dual);
 
-    if (scen_reg < 56 || scen_dual < 56 || corp_reg < 166 || corp_dual < 166) {
+    if (scen_reg < 57 || scen_dual < 57 || corp_reg < 167 || corp_dual < 167) {
         fprintf(stderr, "FAIL: unexpectedly low scenario/corpus coverage\n");
         ok = false;
     }

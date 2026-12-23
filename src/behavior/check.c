@@ -904,13 +904,14 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
     }
     int reg = find_register(c, name);
     int local = find_local(c, name), parameter = find_parameter(c, name);
-    bool output = parameter >= 0 && c->parameters.items[parameter].lane == NMF_PORT_OUT;
-    if (reg < 0 && local < 0 && parameter >= 0 && !output) {
+    bool data = parameter >= 0 && nmf_parameter_written(&c->parameters.items[parameter]);
+    if (reg < 0 && local < 0 && parameter >= 0 && !data) {
         fail(c, s->as.assign.name.span,
-             "'%s' is a slot of the graph, which a behavior reads and does not write", name.data);
+             "'%s' is an input or setting of the graph, which a behavior reads and does not write",
+             name.data);
         return;
     }
-    if ((reg < 0 && !output) || local >= 0) {
+    if ((reg < 0 && !data) || local >= 0) {
         fail(c, s->as.assign.name.span, "'%s' is not a register that can be assigned", name.data);
         return;
     }
@@ -918,7 +919,7 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
         fail(c, s->span, "An update block takes plain assignments");
         return;
     }
-    nmf_type_t type = output ? c->parameters.items[parameter].type : c->registers.items[reg].type;
+    nmf_type_t type = data ? c->parameters.items[parameter].type : c->registers.items[reg].type;
     nmf_value_t *value = expression_expected(c, s->as.assign.value, 0, nmf_expression_type_guid(type));
     if (!value)
         return;
@@ -928,21 +929,23 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
     }
     if (value->type != type) {
         fail(c, s->as.assign.value->span, "%s '%s' is %s but the value is %s",
-             output ? "Output" : "Register", name.data, type_text(type), type_text(value->type));
+             !data ? "Register" : c->parameters.items[parameter].lane == NMF_PORT_OUT ? "Output" : "Local",
+             name.data, type_text(type), type_text(value->type));
         return;
     }
-    a->as.assign.index = (unsigned)(output ? parameter : reg);
-    a->as.assign.output = output;
+    a->as.assign.index = (unsigned)(data ? parameter : reg);
+    a->as.assign.parameter = data;
+    c->b->uses.written_data |= data;
     a->as.assign.value = value;
     if (s->as.assign.compound) {
         static const char operators[] = "+-*/%";
         if (type != NMF_TYPE_INT) {
             fail(c, s->span, "'%c=' needs an int %s", s->as.assign.compound,
-                 output ? "data output" : "register");
+                 data ? "data output or local" : "register");
             return;
         }
         /* x += e stores (x + e), sampling its destination and right side once. */
-        nmf_value_t *prior = new_value(c, output ? NMF_FORM_PARAMETER : NMF_FORM_REGISTER,
+        nmf_value_t *prior = new_value(c, data ? NMF_FORM_PARAMETER : NMF_FORM_REGISTER,
                                        NMF_TYPE_INT, s->as.assign.name.span);
         nmf_value_t *combined = new_value(c, NMF_FORM_BINARY, NMF_TYPE_INT, s->span);
         if (!prior || !combined)
@@ -2007,7 +2010,8 @@ static void sibling(checker_t *c, const nmf_ast_item_t *v)
 /* A data slot of the behavior's graph (§3.10.5). An input parameter, local or
  * setting of type int, bool or time is a parameter its handlers read, from
  * its default or, for a time, a time literal; any other is kept as written
- * and not read. Its outputs are int or bool slots that handlers can write. */
+ * and not read. Its outputs are int or bool slots; handlers write them and
+ * its locals. */
 static void data_slot(checker_t *c, const nmf_ast_item_t *v)
 {
     nmf_ast_name_t name = v->as.port.name;
@@ -2053,7 +2057,7 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
     }
     nmf_parameter_t entry = {name.text, name.span, read, lane, initial, written};
     PUSH(c, c->parameters, entry);
-    c->b->uses.data_outputs |= lane == NMF_PORT_OUT;
+    c->b->uses.written_data |= lane == NMF_PORT_OUT;
 }
 
 static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t **lifecycle)

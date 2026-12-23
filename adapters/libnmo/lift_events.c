@@ -45,8 +45,19 @@ typedef struct event_storage {
     nmf_port_kind_t lane;
     event_scalar_t initial;
     bool unbound, wired;
+    bool shared; /* A local that is no register: the start does not set it. */
     const char *text;
 } event_storage_t;
+
+static bool is_register(const event_storage_t *s)
+{
+    return s->lane == NMF_PORT_LOCAL && !s->text && !s->shared;
+}
+/* A handler publishes to an output or a local and stores to a register. */
+static bool written_as(const event_storage_t *s, bool publish)
+{
+    return publish ? s->lane == NMF_PORT_OUT || s->shared : is_register(s);
+}
 
 typedef struct saved_event {
     const nmo_object_t *gate;
@@ -326,6 +337,37 @@ static const nmo_parameterin_state_t *copy_source(const events_t *e, const nmo_o
     return input;
 }
 
+/* The start stores every register's initial value, and only handlers' stores
+ * and that one are named so. A local none of them writes is not a register. */
+static void find_shared(events_t *e)
+{
+    for (size_t i = 0; i < e->storage_count; i++)
+        e->storage[i].shared = e->storage[i].lane == NMF_PORT_LOCAL && !e->storage[i].text;
+    const nmo_array_t *children = &e->graph->sub_behaviors;
+    for (size_t i = 0; i < children->count; i++) {
+        const nmo_object_t *node = event_object(e, nmo_behavior_ref_array_get_id(children, i), NMO_CID_BEHAVIOR);
+        nmo_object_id_t destination;
+        if (!role_name(node, "$flow.store.") || !copy_source(e, node, &destination))
+            continue;
+        for (size_t j = 0; j < e->storage_count; j++)
+            if (e->storage[j].object->id == destination)
+                e->storage[j].shared = false;
+    }
+}
+
+/* Declarations are lifted in the order their records were made, whatever
+ * their lanes; the registers come after every slot of the graph. */
+static void order_storage(events_t *e)
+{
+    for (size_t i = 1; i < e->storage_count; i++) {
+        const event_storage_t moved = e->storage[i];
+        size_t at = i;
+        for (; at && moved.object->id < e->storage[at - 1].object->id; at--)
+            e->storage[at] = e->storage[at - 1];
+        e->storage[at] = moved;
+    }
+}
+
 static bool capture_assignment(const events_t *e, nmf_arena_t *arena, const nmo_object_t *node,
                                 bool publish, nmf_ast_stmt_t *stmt)
 {
@@ -335,7 +377,7 @@ static bool capture_assignment(const events_t *e, nmf_arena_t *arena, const nmo_
         return false;
     const nmf_type_t type = scalar_type(input->type_guid);
     const event_storage_t *dest = find_storage(e, destination);
-    if (!dest || dest->lane != (publish ? NMF_PORT_OUT : NMF_PORT_LOCAL) || dest->initial.type != type)
+    if (!dest || !written_as(dest, publish) || dest->initial.type != type)
         return false;
     nmf_ast_expr_t *source = operand(e, arena, input, type);
     if (!source)
@@ -963,7 +1005,7 @@ static bool commit_update(const events_t *e, nmo_object_id_t port, update_commit
     const nmo_parameterin_state_t *pin = read_copy(e, port, node, &destination, next);
     const event_storage_t *slot = pin ? find_storage(e, destination) : NULL;
     if (!slot || pin->is_disabled || pin->is_shared || scalar_type(pin->type_guid) != slot->initial.type ||
-        slot->lane != (publish ? NMF_PORT_OUT : NMF_PORT_LOCAL))
+        !written_as(slot, publish))
         return false;
     const nmo_object_id_t cell = nmo_parameterin_source_id(pin);
     *commit = (update_commit_t){.dest = slot};
@@ -1696,7 +1738,7 @@ static nmf_ast_item_t *storage_item(nmf_arena_t *arena, const event_storage_t *s
     nmf_ast_expr_t *value = storage->unbound ? NULL : scalar_value(arena, storage->initial);
     if (storage->text && value)
         *value->as.value = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = event_name(arena, storage->text).text};
-    if (storage->lane == NMF_PORT_LOCAL && !storage->text)
+    if (is_register(storage))
         *item = (nmf_ast_item_t){.kind = NMF_ITEM_REG, .as.variable = {.name = name, .type = type, .value = value}};
     else
         *item = (nmf_ast_item_t){.kind = NMF_ITEM_PORT,
@@ -2394,6 +2436,8 @@ nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *mode
         !capture_storage(&e, &graph->out_parameters, NMF_PORT_OUT) ||
         !capture_storage(&e, &graph->local_parameters, NMF_PORT_LOCAL))
         return NMO_OK;
+    find_shared(&e);
+    order_storage(&e);
     nmo_arena_t *scratch = nmo_arena_create(NULL, 4096);
     if (!scratch)
         return NMO_ERR_NOMEM;

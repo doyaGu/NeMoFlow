@@ -16,6 +16,7 @@ bool nmf_world_sample_wall(nmf_world_t *, uint64_t *nanoseconds);
 /* The word of a parameter's current value: an int, a bool, or the bits of a
  * time. */
 int32_t nmf_world_parameter_word(const nmf_world_t *, unsigned index);
+void nmf_world_set_parameter_word(nmf_world_t *, unsigned index, int32_t word);
 
 typedef enum nmf_cell_result {
     NMF_CELL_OK,

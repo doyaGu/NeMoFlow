@@ -295,6 +295,16 @@ bool ck2_wall_clock(void *user, uint64_t *out_ns)
     return true;
 }
 
+void ck2_publish_parameter(void *user, const nmf_runtime_parameter_t *param, int32_t word)
+{
+    CKBehavior *beh = static_cast<ExecBridge *>(user)->beh;
+    const int slot = static_cast<int>(param->slot_index);
+    if (param->lane == NMF_SLOT_LOCAL)
+        beh->SetLocalParameterValue(slot, &word);
+    else
+        beh->SetOutputParameterValue(slot, &word);
+}
+
 } // namespace
 
 struct nmf_ck2_runtime_state {
@@ -402,6 +412,7 @@ int ck2_runtime_execute(const CKBehaviorContext &behcontext)
         ck2_read_parameter,
         ck2_emit_output,
         ck2_wall_clock,
+        ck2_publish_parameter,
     };
     nmf_runtime_visit_result_t res = {};
     if (nmf_runtime_visit(entry.inst, pulses, static_cast<uint64_t>(tick),

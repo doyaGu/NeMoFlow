@@ -125,7 +125,7 @@ static bool handler_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
         const event_storage_t *dest[2];
         size_t count = 0;
         for (size_t i = 0; i < e->storage_count && count < 2; ++i)
-            if (e->storage[i].lane == NMF_PORT_LOCAL && e->storage[i].initial.type == NMF_TYPE_INT)
+            if (is_register(&e->storage[i]) && e->storage[i].initial.type == NMF_TYPE_INT)
                 dest[count++] = &e->storage[i];
         if (count == 2) {
             nmf_ast_stmt_t **items = nmf_arena_alloc(a, 2 * sizeof(*items));

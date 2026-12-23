@@ -7,6 +7,7 @@ accept-behavior-beside-state	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside	run	agreed	agreed	existing	Direct behavior
 accept-behavior-kept-slot	run	agreed	agreed	existing	Direct behavior
 accept-behavior-parameter-read	run	agreed	agreed	existing	Direct behavior
+accept-behavior-shares-data	run	agreed	agreed	existing	Direct behavior
 accept-behavior-then	run	agreed	agreed	existing	Direct behavior
 accept-block-active-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
 accept-block-class-by-name	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
@@ -193,8 +194,11 @@ reject-behavior-beside-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere'
 reject-behavior-called-wired	open	E_FLOW_RTL	not-driven	reject	Node 'relay' is called by the behavior and is not wired
 reject-behavior-data-output	open	E_FLOW_RTL	not-driven	reject	'Level' is not a register that can be assigned
 reject-behavior-graph-target	open	E_FLOW_RTL	not-driven	reject	A behavior's graph has no target
+reject-behavior-local-unordered	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	go and up access local n without ordering
 reject-behavior-parameter-default	open	E_FLOW_RTL	not-driven	reject	The default of 'Count' is a literal of its type
-reject-behavior-parameter-write	open	E_FLOW_RTL	not-driven	reject	'Open' is a slot of the graph, which a behavior reads and does not write
+reject-behavior-parameter-write	open	E_FLOW_RTL	not-driven	reject	'Open' is an input or setting of the graph, which a behavior reads and does not write
+reject-behavior-register-nested-read	open	E_FLOW_STATIC	not-driven	reject	'n' is a register of the graph around; a pin of this graph can bring its value in
+reject-behavior-register-node-written	open	E_FLOW_STATIC	not-driven	reject	Only the handlers write register 'n'; a local is written by nodes and handlers
 reject-behavior-slot-type-read	open	E_FLOW_RTL	not-driven	reject	'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
 reject-block-active-definition	open	E_FLOW_STATIC	not-driven	reject	A block definition starts when its body is started; 'active' is written only on an extern block
 reject-block-active-false	open	E_FLOW_STATIC	not-driven	reject	The attribute 'active' is written 'active: true'; leaving it out is false
@@ -595,6 +599,7 @@ linked-pin	run	agreed	agreed	existing	Direct behavior
 machine-shapes	run	agreed	agreed	existing	Direct behavior
 message-join	run	agreed	agreed	existing	Direct behavior
 ordered-dispatch	run	agreed	agreed	existing	Direct behavior
+shared-local	run	agreed	agreed	existing	Direct behavior
 short-circuit	run	agreed	agreed	existing	Direct behavior
 source-operations	run	agreed	agreed	existing	Direct behavior
 state-machine-self	run	agreed	agreed	existing	Direct behavior

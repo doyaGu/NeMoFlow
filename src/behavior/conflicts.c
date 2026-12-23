@@ -59,7 +59,7 @@ static void value(analysis_t *a, const nmf_value_t *v)
     case NMF_FORM_LOCAL:
         break;
     case NMF_FORM_PARAMETER:
-        if (a->b->parameters[v->index].lane == NMF_PORT_OUT)
+        if (a->b->uses.written_data && nmf_parameter_written(&a->b->parameters[v->index]))
             touch(a, a->outputs + v->index, false, v->span);
         break;
     case NMF_FORM_REGISTER:
@@ -138,7 +138,7 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
             break;
         case NMF_ACTION_ASSIGN:
             value(a, action->as.assign.value);
-            touch(a, action->as.assign.index + (action->as.assign.output ? a->outputs : 0),
+            touch(a, action->as.assign.index + (action->as.assign.parameter ? a->outputs : 0),
                   true, action->span);
             break;
         case NMF_ACTION_IF: {
@@ -339,8 +339,11 @@ static bool scan(analysis_t *a, index_t *idx, size_t id, const nmf_source_t *sou
                                 current.name.data, b->entities[resource - a->entities].object.data);
         else if (resource < a->instances)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
-                                "%s and %s access data output %s without ordering", other.name.data,
-                                current.name.data, b->parameters[resource - a->outputs].name.data);
+                                "%s and %s access %s %s without ordering", other.name.data,
+                                current.name.data,
+                                b->parameters[resource - a->outputs].lane == NMF_PORT_OUT ? "data output"
+                                                                                          : "local",
+                                b->parameters[resource - a->outputs].name.data);
         else
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_CONFLICT, source, at,
                                 "%s and %s call instance %s without ordering", other.name.data,
@@ -366,7 +369,7 @@ bool nmf_behavior_check_conflicts(const nmf_behavior_t *b, const nmf_source_t *s
     analysis_t a = {.b = b, .columns = b->register_count};
     a.entities = a.columns + b->column_count;
     a.outputs = a.entities + b->entity_count;
-    a.instances = a.outputs + (b->uses.data_outputs ? b->parameter_count : 0);
+    a.instances = a.outputs + (b->uses.written_data ? b->parameter_count : 0);
     a.resources = a.instances + b->instance_count;
     if (!a.resources)
         return true;

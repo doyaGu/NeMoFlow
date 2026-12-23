@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=ed0c43b78b0548d66dc2d44ed45f074ef36b541acf1381c4d8075fbd4a25a3bd size=466
+[format]
+status=0
+text sha256=ce094506214551bfc12049bd7c88b6f1101a6ecbf7ed5287197c034d005b72f1 size=278
+stable=1
+faithful=1
+[analyze]
+status=3 line=7 column=17 detail=E_FLOW_RTL_CONFLICT 7:17: go and up access local n without ordering
+[damage]
+cases=484 diagnostics sha256=e1e70e6ef3722d7bdd9d8d049b71781c1961e253272470a4d0de443bb39e9039 size=43141

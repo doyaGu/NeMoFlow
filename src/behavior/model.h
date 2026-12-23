@@ -90,7 +90,7 @@ struct nmf_action {
         struct {
             unsigned index;
             nmf_value_t *value;
-            bool output; /* Indexes parameters instead of registers. */
+            bool parameter; /* Indexes parameters instead of registers. */
             /* Written as x <op>= e; `value` is then (x <op> e). */
             bool compound;
         } assign;
@@ -165,8 +165,9 @@ typedef struct nmf_register {
     bool feeds_peer; /* A structural link reads this register at a sibling pin. */
 } nmf_register_t;
 
-/* A typed data slot of the behavior's graph. Outputs are writable by the
- * behavior, as distinct from its input parameters, locals and settings. */
+/* A typed data slot of the behavior's graph. Handlers write its outputs and
+ * locals; its input parameters and settings they only read. A local is
+ * shared: nodes beside the behavior may write it too. */
 typedef struct nmf_parameter {
     nmf_text_t name;
     nmf_span_t span;
@@ -312,19 +313,25 @@ struct nmf_behavior {
         bool effects;  /* array access, calls and Result handling */
         bool timers;   /* anything driven by frames or time */
         bool timer_rearm; /* A timer phase can register another generation. */
-        bool frame_handler, time, subscriptions, edges, any, wall, entities, data_outputs;
+        bool frame_handler, time, subscriptions, edges, any, wall, entities;
+        bool written_data; /* Data outputs, or locals a handler writes. */
     } uses;
 };
 
-/* Pending writes index registers first, followed by data outputs in their
- * parameter slots. Input parameters, locals and settings have no pending writes. */
+static inline bool nmf_parameter_written(const nmf_parameter_t *p)
+{
+    return p->lane == NMF_PORT_OUT || p->lane == NMF_PORT_LOCAL;
+}
+
+/* Pending writes index registers first, followed by data outputs and locals
+ * in their parameter slots. Input parameters and settings have none. */
 static inline size_t nmf_update_slot_count(const nmf_behavior_t *b)
 {
-    return b->register_count + (b->uses.data_outputs ? b->parameter_count : 0);
+    return b->register_count + (b->uses.written_data ? b->parameter_count : 0);
 }
 static inline size_t nmf_update_slot(const nmf_behavior_t *b, const nmf_action_t *assignment)
 {
-    return assignment->as.assign.index + (assignment->as.assign.output ? b->register_count : 0);
+    return assignment->as.assign.index + (assignment->as.assign.parameter ? b->register_count : 0);
 }
 
 /* Check the items of one behavior graph. On failure the result is NULL and

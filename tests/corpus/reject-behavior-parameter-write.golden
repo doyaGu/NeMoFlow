@@ -7,6 +7,6 @@ text sha256=19ac06d00fbe0162f4666614b7024a1d707c9050bfc03c8918b68da7f0449721 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: 'Open' is a slot of the graph, which a behavior reads and does not write
+status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: 'Open' is an input or setting of the graph, which a behavior reads and does not write
 [damage]
 cases=480 diagnostics sha256=aad09f872689d39c7807a1daf2472955dcc933fd3fa839b29426a02ad97dbaa9 size=42581

@@ -590,7 +590,7 @@ static bool protocol_hook(events_t *e, nmf_arena_t *a, size_t owner, bool start,
 {
     if (!owner && start) {
         for (size_t i = 0; i < e->storage_count; ++i)
-            if (e->storage[i].lane == NMF_PORT_LOCAL && !e->storage[i].text && !consume(e, &port, "$flow.store."))
+            if (is_register(&e->storage[i]) && !consume(e, &port, "$flow.store."))
                 return false;
     }
     if (owner && start)

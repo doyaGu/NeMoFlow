@@ -35,7 +35,8 @@ typedef struct nmf_runtime_slot {
     bool setting; /* NMF_SLOT_LOCAL: a setting rather than a local. */
 } nmf_runtime_slot_t;
 
-/* One scalar parameter the block's behavior handlers read during execution. */
+/* One scalar parameter the block's behavior handlers read during execution.
+ * They also write those of NMF_SLOT_OUT, and locals that are no setting. */
 typedef struct nmf_runtime_parameter {
     const char *name;
     nmf_slot_kind_t lane; /* NMF_SLOT_IN, NMF_SLOT_OUT or NMF_SLOT_LOCAL (includes settings). */
@@ -71,7 +72,8 @@ typedef struct nmf_runtime_env {
     /* Sample the same monotonic nanosecond clock over this instance's lifetime.
      * Return false if unavailable. The instance rejects a regressing sample. */
     bool (*wall_clock_ns)(void *user, uint64_t *out_ns);
-    /* Publish immediately so a later pin read in this access observes the write. */
+    /* Write a data output or a local. Publish immediately so a later read in
+     * this access, through read_parameter for a local, observes the write. */
     void (*publish_parameter)(void *user, const nmf_runtime_parameter_t *, int32_t word);
     /* A read has a NULL write argument. Only an absent row is recoverable. */
     nmf_runtime_cell_status_t (*cell)(void *user, const char *object, const char *column,

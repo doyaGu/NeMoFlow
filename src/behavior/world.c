@@ -177,6 +177,11 @@ int32_t nmf_world_parameter_word(const nmf_world_t *w, unsigned index)
     return w->parameters[index];
 }
 
+void nmf_world_set_parameter_word(nmf_world_t *w, unsigned index, int32_t word)
+{
+    w->parameters[index] = word;
+}
+
 nmf_cell_result_t nmf_world_read(const nmf_world_t *w, unsigned column, int32_t row,
                                    int32_t *value)
 {

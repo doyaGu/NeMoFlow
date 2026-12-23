@@ -1,0 +1,9 @@
+// Only the handlers write a register; a node's output writes a local.
+script S on none {
+    in Start; in Stop; in Go; in Up;
+    reg n: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { n = 1; }
+    node a: Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int -> n; }
+    link Up -> a.in[0];
+}

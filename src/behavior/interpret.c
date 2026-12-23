@@ -80,19 +80,23 @@ int32_t nmf_runtime_parameter(const nmf_interpreter_t *in, unsigned index)
 {
     const nmf_parameter_t *p = &in->b->parameters[index];
     if (p->lane == NMF_PORT_OUT)
-        return in->data_outputs[index];
+        return in->data[index];
     if (in->hooks && in->hooks->read_parameter) {
         int32_t word;
-        return in->hooks->read_parameter(in->hook_user, index, &word) ? word : p->initial;
-    }
-    return in->world ? nmf_world_parameter_word(in->world, index) : p->initial;
+        if (in->hooks->read_parameter(in->hook_user, index, &word))
+            return word;
+    } else if (in->world)
+        return nmf_world_parameter_word(in->world, index);
+    return in->data ? in->data[index] : p->initial;
 }
 
 void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
 {
     const nmf_parameter_t *p = &in->b->parameters[output];
     char text[96];
-    in->data_outputs[output] = word;
+    in->data[output] = word;
+    if (in->world && p->lane == NMF_PORT_LOCAL)
+        nmf_world_set_parameter_word(in->world, output, word);
     if (in->hooks && in->hooks->publish_parameter)
         in->hooks->publish_parameter(in->hook_user, output, word);
     note(in, "publish %s = %s", p->name.data, shown(p->type, &word, text));
@@ -721,8 +725,8 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     in->world = world;
     in->quiet_trace = runtime;
     in->registers = zeroed(b->register_count, sizeof(*in->registers));
-    if (b->uses.data_outputs)
-        in->data_outputs = zeroed(b->parameter_count, sizeof(*in->data_outputs));
+    if (b->uses.written_data)
+        in->data = zeroed(b->parameter_count, sizeof(*in->data));
     in->cells = zeroed(steps ? steps->cell_count : b->local_slots, sizeof(*in->cells));
     in->timers = zeroed(b->timer_count, sizeof(*in->timers));
     in->reactions = zeroed(b->reaction_count, sizeof(*in->reactions));
@@ -731,7 +735,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     in->update = zeroed(nmf_update_slot_count(b), sizeof(*in->update));
     bool ok = in->registers && in->cells && in->timers && in->reactions && in->scopes &&
               in->current && in->update && b->machine_count <= 64 &&
-              (!b->uses.data_outputs || in->data_outputs);
+              (!b->uses.written_data || in->data);
     for (size_t i = 0; ok && i < b->timer_count; i++)
         ok = (in->timers[i].captures = zeroed(b->timers[i].parameter_words, sizeof(int32_t))) != NULL;
     if (!ok) {
@@ -741,8 +745,8 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     /* Registers hold their initial values until the first start replaces them. */
     for (size_t i = 0; i < b->register_count; i++)
         memcpy(in->registers[i], b->registers[i].initial, sizeof(in->registers[i]));
-    for (size_t i = 0; in->data_outputs && i < b->parameter_count; i++)
-        in->data_outputs[i] = b->parameters[i].initial;
+    for (size_t i = 0; in->data && i < b->parameter_count; i++)
+        in->data[i] = b->parameters[i].initial;
     *out = in;
     return NMF_OK;
 }
@@ -787,8 +791,8 @@ void nmf_interpreter_reset(nmf_interpreter_t *in)
     if (!in)
         return;
     const nmf_behavior_t *b = in->b;
-    for (size_t i = 0; in->data_outputs && i < b->parameter_count; ++i)
-        in->data_outputs[i] = b->parameters[i].initial;
+    for (size_t i = 0; in->data && i < b->parameter_count; ++i)
+        in->data[i] = b->parameters[i].initial;
     size_t cell_count = in->steps ? in->steps->cell_count : b->local_slots;
     for (size_t i = 0; i < b->register_count; i++)
         memcpy(in->registers[i], b->registers[i].initial, sizeof(in->registers[i]));
@@ -871,7 +875,7 @@ void nmf_interpreter_destroy(nmf_interpreter_t *in)
     for (size_t i = 0; in->timers && i < in->b->timer_count; i++)
         free(in->timers[i].captures);
     free(in->registers);
-    free(in->data_outputs);
+    free(in->data);
     free(in->cells);
     free(in->timers);
     free(in->reactions);

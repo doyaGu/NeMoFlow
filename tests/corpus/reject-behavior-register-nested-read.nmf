@@ -1,0 +1,13 @@
+// A graph beside the behavior reads a register through a pin of its own.
+script S on none {
+    in Start; in Stop; in Go; in Up;
+    reg n: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { n = 1; }
+    graph g {
+        in Go;
+        node a: Identity { in In; out Out; pin "pIn 0": int = n; pout "pOut 0": int; }
+        link Go -> a.in[0];
+    }
+    link Up -> g.in[0];
+}

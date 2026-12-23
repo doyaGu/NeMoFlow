@@ -201,7 +201,7 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
                         order = in->update[slot].order;
                 size_t target = nmf_update_slot(in->b, a);
                 in->update[target] = (nmf_pending_update_t){words[0], order + 1};
-            } else if (a->as.assign.output) {
+            } else if (a->as.assign.parameter) {
                 nmf_runtime_publish(in, a->as.assign.index, words[0]);
             } else
                 nmf_runtime_store(in, a->as.assign.index, words);

@@ -7,7 +7,7 @@ function(control name text)
     set_property(DIRECTORY APPEND PROPERTY NMF_CORPUS_CONTROLS "${name}")
 endfunction()
 
-# Add an explicit partial order to the five conflicting programs. Never
+# Add an explicit partial order to the conflicting programs. Never
 # infer a scheduling order for the original program in the compiler.
 function(ordered_control name before)
     read_sample("${name}" body)
@@ -28,6 +28,7 @@ ordered_control(design-029 "fsm Mode("
     "Mode.Listening.pair < Mode.Listening.heard"
     "Mode.Listening.heard < Mode.Listening.timed"
     "Mode.Listening.timed < Mode.Listening.ticked")
+ordered_control(reject-behavior-local-unordered "on go(" "go < up")
 ordered_control(scratch-043 "on toggle(" "toggle < up")
 ordered_control(scratch-045 "fsm Mode(" "Mode.Cold.toggle < Mode.Cold.down" "Mode.Hot.toggle < Mode.Hot.down")
 

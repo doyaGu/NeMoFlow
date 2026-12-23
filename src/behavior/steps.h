@@ -93,7 +93,7 @@ typedef struct nmf_step {
         struct {
             unsigned index;
             nmf_operand_t value;
-            bool output;
+            bool parameter; /* Indexes parameters instead of registers. */
         } store;
         nmf_operand_t test;
         struct {

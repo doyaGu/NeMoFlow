@@ -1,0 +1,19 @@
+visit 1 0 Start
+expect emits
+visit 2 0 Check
+expect emits Fresh
+visit 3 0 Go
+expect reg old 7
+expect reg runs 1
+visit 4 0 Check
+expect emits Late
+visit 5 0 Stop
+visit 6 0 Start
+expect reg old 0
+visit 7 0 Check
+expect emits Kept Fresh Late
+expect fault no
+visit 8 0 Go Check
+expect reg old 16
+expect emits Late
+expect fault no

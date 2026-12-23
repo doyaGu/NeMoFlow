@@ -1,0 +1,8 @@
+// Two handlers that write one local need an order, as for a register.
+script S on none {
+    in Start; in Stop; in Go; in Up;
+    local n: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { n = 1; }
+    on up(Up) { n = 2; }
+}

@@ -21,7 +21,7 @@ static bool scalar(nmf_type_t type)
 static nmf_type_t store_type(const nmf_behavior_t *b, const nmf_step_t *s)
 {
     unsigned index = s->as.store.index;
-    return s->as.store.output ? b->parameters[index].type : b->registers[index].type;
+    return s->as.store.parameter ? b->parameters[index].type : b->registers[index].type;
 }
 static bool time_parameter(const nmf_operand_t *o)
 {
@@ -596,12 +596,12 @@ static nmf_pin_t step(routine_t *r, const nmf_step_t *s)
         return capture(r, s);
     case NMF_STEP_STORE: {
         unsigned index = s->as.store.index;
-        const char *target = s->as.store.output ? b->parameters[index].name.data : n->registers[index];
+        const char *target = s->as.store.parameter ? b->parameters[index].name.data : n->registers[index];
         /* Each of these may add to the graph, so they run in order. */
         const char *value = nmf_native_operand(n, &s->as.store.value);
         nmf_pin_t next = at(r, s->next);
         return nmf_block_copy(g, store_type(b, s), nmf_named(value), nmf_named(target),
-                               s->as.store.output ? "publish" : "store", index, next, false);
+                               s->as.store.parameter ? "publish" : "store", index, next, false);
     }
     case NMF_STEP_TEST: {
         if (s->as.test.kind == NMF_OPERAND_LITERAL)

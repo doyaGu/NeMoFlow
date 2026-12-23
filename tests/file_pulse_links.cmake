@@ -1996,7 +1996,7 @@ set(with_untyped [=[    node sw: "Switch On Parameter" with { pin "Pin 2" = 2; }
 set(via_read_after_says "'x' is written when the node of its via statement runs, after this")
 set(via_twice_says "'id' is started by another via statement")
 set(via_two_places_says "A Parameter Selector's statements write one place")
-set(via_register_says "A via assignment writes a Local or an output of the graph")
+set(via_register_says "Only the handlers write register 'r'; a local is written by nodes and handlers")
 set(via_misspelt_says "'xx' is not declared; to name the node's output so, write 'let xx = ...'")
 set(via_let_written_says "'x' is declared in this graph already; to write it, leave out let")
 set(via_let_twice_says "'n' is declared in this graph already")
@@ -2226,3 +2226,37 @@ string(JSON path GET "${output}" source_warnings 0 path)
 if(NOT count EQUAL 1 OR NOT line EQUAL 7 OR NOT path MATCHES "via_repeated[.]nmf$")
     message(FATAL_ERROR "The JSON report does not list the warning once\n${output}")
 endif()
+
+# Nodes read a behavior's register by name wherever they read a local, and
+# only the handlers write it.
+function(beside_behavior name statement)
+    file(WRITE "${SCRATCH}/beside_${name}.nmf" "script S on none {
+    in Start; in Stop; in Go; in Up;
+    reg count: int = 0;
+    local shared: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    on go(Go) { count += 1; shared += count; }
+    ${statement}
+}
+")
+    execute_process(COMMAND "${CLI}" compile --new "${SCRATCH}/beside_${name}.nmf" -o "${SCRATCH}/beside_${name}.nms"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    set(expected "${ARGN}")
+    if(expected STREQUAL "" AND NOT result EQUAL 0)
+        message(FATAL_ERROR "beside_${name} did not compile\n${error}")
+    elseif(NOT expected STREQUAL "" AND (result EQUAL 0 OR NOT error MATCHES "${expected}"))
+        message(FATAL_ERROR "beside_${name}: expected ${expected}\n${error}")
+    endif()
+endfunction()
+beside_behavior(named "node a: Identity with { pin \"pIn 0\": int = count; } link Up -> a.in[0];")
+beside_behavior(linked "node a: Identity with { pin \"pIn 0\": int; } link Up -> a.in[0]; link count -> a.pin[0];")
+file(SHA256 "${SCRATCH}/beside_named.nms" named)
+file(SHA256 "${SCRATCH}/beside_linked.nms" linked)
+if(NOT named STREQUAL linked)
+    message(FATAL_ERROR "A pin given a register by name is not the same as a link from it")
+endif()
+beside_behavior(via_read "node a: Identity; on (Up) { shared = count via a; }")
+beside_behavior(via_test "node t: Test; node a: Identity; on (Up) { if count == 3 via t { shared = 0 via a; } }")
+set(refused "Only the handlers write register 'count'; a local is written by nodes and handlers")
+beside_behavior(via_written "node a: Identity; on (Up) { count = 3 via a; }" "${refused}")
+beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int -> count; } link Up -> a.in[0];" "${refused}")
