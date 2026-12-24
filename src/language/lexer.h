@@ -20,6 +20,7 @@ typedef enum nmf_token_kind {
     NMF_TOKEN_OR,              /* ||  */
     NMF_TOKEN_COMPOUND_ASSIGN, /* += -= *= /= %= */
     NMF_TOKEN_TIME,            /* number immediately followed by ms or s */
+    NMF_TOKEN_ANGLE,           /* number immediately followed by deg */
     NMF_TOKEN_LINE_COMMENT,
     NMF_TOKEN_BLOCK_COMMENT
 } nmf_token_kind_t;

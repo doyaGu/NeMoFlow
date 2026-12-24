@@ -3487,6 +3487,8 @@ static nmf_ast_type_ref_t via_type(const vias_t *v, const nmf_ast_expr_t *x)
         case NMF_VALUE_SIGNED: name = "int"; break;
         case NMF_VALUE_REAL: name = "float"; break;
         case NMF_VALUE_STRING: name = "string"; break;
+        case NMF_VALUE_TIME: name = "time"; break;
+        case NMF_VALUE_ANGLE: name = "Angle"; break;
         default: break;
         }
     return (nmf_ast_type_ref_t){.name = {.text = name ? literal(name) : (nmf_text_t){0}, .span = x ? x->span : (nmf_span_t){0}}};

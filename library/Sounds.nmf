@@ -72,8 +72,8 @@ extern block "Set Sound Range" {
 extern block "Set Sound Cone Values" {
     in In;
     out Out;
-    pin "Inside Angle": T.Angle = 0.26179937;
-    pin "Outside Angle": T.Angle = 0.52359873;
+    pin "Inside Angle": T.Angle = 14.999999deg;
+    pin "Outside Angle": T.Angle = 29.999997deg;
     pin "Outside Cone Volume": float = 0.0;
     target Target: T."Wave Sound";
 }
@@ -82,7 +82,7 @@ extern block "Set Sound Cone Values" {
 extern block "Set Sound Type" {
     in In;
     out Out;
-    pin "Sound Type": T."Sound Type" = 2;
+    pin "Sound Type": T."Sound Type" = "Point";
     target Target: T."Wave Sound";
 }
 

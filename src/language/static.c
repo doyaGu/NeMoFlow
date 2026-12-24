@@ -1,7 +1,9 @@
 #include "static.h"
 #include "selector.h"
 #include "type.h"
+#include "../model/angle.h"
 #include "../model/original_values.h"
+#include "../model/parameter_types.h"
 #include "nmf/host.h"
 
 #include <float.h>
@@ -201,6 +203,17 @@ static const nmf_ast_expr_t *make_time(nmf_static_t *c, double ms, nmf_span_t sp
         e->as.value->as.real = (float)ms;
     return e;
 }
+static const nmf_ast_expr_t *make_angle(nmf_static_t *c, double degrees, nmf_span_t span)
+{
+    if (!isfinite(nmf_angle_radians(degrees))) {
+        nmf_static_fail(c, span, "The result does not fit an angle value");
+        return NULL;
+    }
+    nmf_ast_expr_t *e = make(c, NMF_VALUE_ANGLE, span);
+    if (e)
+        e->as.value->as.real = degrees;
+    return e;
+}
 static const nmf_ast_expr_t *make_string(nmf_static_t *c, const char *data, size_t size,
                                           nmf_span_t span)
 {
@@ -269,6 +282,13 @@ bool nmf_static_time(const nmf_ast_expr_t *e, double *ms)
     if (!e || e->kind != NMF_EXPR_VALUE || e->as.value->kind != NMF_VALUE_TIME)
         return false;
     *ms = e->as.value->as.real;
+    return true;
+}
+bool nmf_static_angle(const nmf_ast_expr_t *e, double *degrees)
+{
+    if (!e || e->kind != NMF_EXPR_VALUE || e->as.value->kind != NMF_VALUE_ANGLE)
+        return false;
+    *degrees = e->as.value->as.real;
     return true;
 }
 bool nmf_static_string(const nmf_ast_expr_t *e, nmf_text_t *out)
@@ -342,6 +362,7 @@ static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
     case NMF_VALUE_BOOL:
     case NMF_VALUE_REAL:
     case NMF_VALUE_TIME:
+    case NMF_VALUE_ANGLE:
     case NMF_VALUE_BYTES:
         return e;
     case NMF_VALUE_GUID:
@@ -430,6 +451,22 @@ static const nmf_ast_expr_t *binary(nmf_static_t *c, nmf_static_scope_t *scope,
         nmf_static_fail(c, e->span, "'%s' is not defined for time values", op);
         return NULL;
     }
+    bool a_angle = nmf_static_angle(a, &s), b_angle = nmf_static_angle(b, &t);
+    if (a_angle || b_angle) {
+        if (!a_angle || !b_angle) {
+            nmf_static_fail(c, e->span, "An angle combines only with another angle");
+            return NULL;
+        }
+        if (!strcmp(op, "+") || !strcmp(op, "-"))
+            return c->type_only ? a : make_angle(c, op[0] == '+' ? s + t : s - t, e->span);
+        if (equality)
+            return make_bool(c, (s == t) == (op[0] == '='), e->span);
+        if (op[0] == '<' || op[0] == '>')
+            return make_bool(c, op[0] == '<' ? (op[1] ? s <= t : s < t) : (op[1] ? s >= t : s > t),
+                             e->span);
+        nmf_static_fail(c, e->span, "'%s' is not defined for angles", op);
+        return NULL;
+    }
     nmf_text_t u, v;
     bool strings = nmf_static_string(a, &u) && nmf_static_string(b, &v);
     if (!strcmp(op, "+") && strings) {
@@ -511,9 +548,11 @@ static const nmf_ast_expr_t *unary(nmf_static_t *c, nmf_static_scope_t *scope,
     }
     if (nmf_static_time(x, &ms))
         return make_time(c, op == '-' ? -ms : ms, e->span);
+    if (nmf_static_angle(x, &ms))
+        return make_angle(c, op == '-' ? -ms : ms, e->span);
     if (nmf_static_int(x, &n))
         return nmf_static_make_int(c, op == '-' ? -n : n, e->span);
-    nmf_static_fail(c, e->span, "'%c' needs an integer or time operand", op);
+    nmf_static_fail(c, e->span, "'%c' needs an integer, time or angle operand", op);
     return NULL;
 }
 
@@ -621,26 +660,27 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
 
 /* `vector3(1, 2, 3)`: a value of several numbers written with the name its
  * host gives the type. Its arguments are numbers. */
-static bool native_composite(nmf_static_t *c, nmf_text_t name)
+static bool native_composite(nmf_static_t *c, nmf_text_t name, nmf_guid_t *type)
 {
     const nmf_catalog_t *n = c->native_catalog;
-    nmf_guid_t type;
-    return n && n->type && n->type(n->user, name.data, &type) && nmf_original_components(type);
+    return n && n->type && n->type(n->user, name.data, type) && nmf_original_components(*type);
 }
 /* `Floor(0, false, …)`: a value of a structure type the host gives that
  * name, a constant for each member. */
-static bool native_structure(nmf_static_t *c, nmf_text_t name)
+static bool native_structure(nmf_static_t *c, nmf_text_t name, nmf_guid_t *type)
 {
     const nmf_catalog_t *n = c->native_catalog;
-    nmf_guid_t type;
     nmf_type_info_t info = {0};
-    return n && n->type && n->type_info && n->type(n->user, name.data, &type) &&
-           n->type_info(n->user, type, &info) && (info.flags & NMF_TYPE_STRUCT);
+    return n && n->type && n->type_info && n->type(n->user, name.data, type) &&
+           n->type_info(n->user, *type, &info) && (info.flags & NMF_TYPE_STRUCT);
 }
 static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scope, const nmf_ast_expr_t *e,
                                        unsigned depth)
 {
-    const bool members = native_structure(c, e->as.path.name.text);
+    const nmf_catalog_t *n = c->native_catalog;
+    nmf_guid_t type = {0};
+    const bool members = native_structure(c, e->as.path.name.text, &type);
+    const bool angles = !members && nmf_guid_equal(type, NMF_GUID_EULER_ANGLES);
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
     nmf_ast_argument_t *items = nmf_static_alloc(c, (args.count ? args.count : 1) * sizeof(*items));
     nmf_ast_postfix_t *step = items ? nmf_static_alloc(c, sizeof(*step)) : NULL;
@@ -653,10 +693,19 @@ static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scop
         if (c->failed)
             return NULL;
         if (!x || (members ? (x->kind != NMF_EXPR_VALUE && x->kind != NMF_EXPR_PATH)
-                           : (!nmf_static_number(x, &number) || !isfinite((float)number)))) {
-            nmf_static_fail(c, args.items[i].value->span, members ? "%s takes a constant for each member"
-                                                                 : "%s takes numbers",
+                           : (!(angles ? nmf_static_angle(x, &number) : nmf_static_number(x, &number)) ||
+                              !isfinite((float)number)))) {
+            nmf_static_fail(c, args.items[i].value->span, members  ? "%s takes a constant for each member"
+                                                          : angles ? "%s takes angles, such as 90deg"
+                                                                   : "%s takes numbers",
                             e->as.path.name.text.data);
+            return NULL;
+        }
+        nmf_type_member_t member;
+        const char *unit = members && n->member && n->member(n->user, type, i, &member)
+                               ? nmf_missing_unit(member.type, x) : NULL;
+        if (unit) {
+            nmf_static_fail(c, args.items[i].value->span, "%s", unit);
             return NULL;
         }
         items[i] = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)x};
@@ -704,6 +753,7 @@ static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
 {
     double n;
     int64_t i;
+    int32_t member;
     bool b;
     nmf_text_t s;
     switch (nmf_extern_type_form(type)) {
@@ -713,11 +763,14 @@ static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
         return x->kind == NMF_EXPR_PATH && x->as.path.constructs &&
                nmf_guid_equal(x->as.path.constructs->guid, type->guid);
     case NMF_WRITTEN_INT:
-        return nmf_static_int(x, &i);
+        return nmf_static_int(x, &i) ||
+               (nmf_static_string(x, &s) && nmf_extern_type_named_value(type, s, &member));
     case NMF_WRITTEN_BOOL:
         return nmf_static_bool(x, &b);
     case NMF_WRITTEN_NUMBER:
-        return nmf_static_number(x, &n) && isfinite((float)n);
+        return nmf_guid_equal(type->guid, NMF_GUID_TIME)    ? nmf_static_time(x, &n)
+               : nmf_guid_equal(type->guid, NMF_GUID_ANGLE) ? nmf_static_angle(x, &n)
+                                                            : nmf_static_number(x, &n) && isfinite((float)n);
     case NMF_WRITTEN_STRING:
         return nmf_static_string(x, &s);
     case NMF_WRITTEN_NONE:
@@ -737,6 +790,7 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
 {
     nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
     bool structure = type->body == NMF_TYPE_BODY_STRUCT;
+    bool angles = nmf_guid_equal(type->guid, NMF_GUID_EULER_ANGLES);
     if (!nmf_extern_type_constructed(type)) {
         nmf_static_fail(c, e->span,
                         "A value of type '%s' is not written '%s(...)': the type declares no "
@@ -768,9 +822,11 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
             return NULL;
         }
         if (!structure &&
-            (args.items[i].key || !nmf_static_number(x, &n) || !isfinite((float)n))) {
+            (args.items[i].key || !(angles ? nmf_static_angle(x, &n) : nmf_static_number(x, &n)) ||
+             !isfinite((float)n))) {
             nmf_static_fail(c, args.items[i].value->span,
-                            "A value of type '%s' is made of unnamed finite numbers", type->name);
+                            angles ? "A value of type '%s' is made of unnamed angles, such as 90deg"
+                                   : "A value of type '%s' is made of unnamed finite numbers", type->name);
             return NULL;
         }
         items[i] = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)x};
@@ -924,7 +980,7 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
             return construct(c, scope, e, type, depth);
     }
     if (callee.data && !constructor(callee) && !nmf_text_is(callee, "str") && e->as.path.count == 1 &&
-        (native_composite(c, callee) || native_structure(c, callee)))
+        (native_composite(c, callee, &(nmf_guid_t){0}) || native_structure(c, callee, &(nmf_guid_t){0})))
         return composite(c, scope, e, depth);
     if (callee.data)
         return call(c, scope, e, depth);

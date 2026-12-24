@@ -17,9 +17,9 @@ extern block "Set Light Attenuation" {
 extern block "Spot Light Properties" {
     in In;
     out Out;
-    pin "Fall Off": T.Angle = 0.8726646;
+    pin "Fall Off": T.Angle = 49.999997deg;
     pin "Fall Off Shape": float = 1.0;
-    pin "Hot Spot": T.Angle = 0.6981317;
+    pin "Hot Spot": T.Angle = 40deg;
     target Target: T.Light;
 }
 
@@ -51,7 +51,7 @@ extern block "Set Light Target" {
 extern block "Set Light Type" {
     in In;
     out Out;
-    pin "Light Type": T."Light Type" = 2;
+    pin "Light Type": T."Light Type" = "Spot";
     target Target: T.Light;
 }
 

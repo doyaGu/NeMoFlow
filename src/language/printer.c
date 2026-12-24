@@ -135,6 +135,9 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         } else
             nmf_literal_write_real(b->text, v->as.real);
         break;
+    case NMF_VALUE_ANGLE:
+        nmf_literal_write_degrees(b->text, v->as.real);
+        break;
     case NMF_VALUE_TIME: {
         if (v->single) {
             nmf_literal_write_float(b->text, (float)v->as.real);
@@ -231,7 +234,8 @@ static bool starts_with_number(const nmf_ast_expr_t *e)
         return false;
     const nmf_ast_value_t *v = e->as.value;
     return v->kind == NMF_VALUE_UNSIGNED || (v->kind == NMF_VALUE_SIGNED && !v->as.signed_integer) ||
-           ((v->kind == NMF_VALUE_REAL || v->kind == NMF_VALUE_TIME) && !signbit(v->as.real));
+           ((v->kind == NMF_VALUE_REAL || v->kind == NMF_VALUE_TIME || v->kind == NMF_VALUE_ANGLE) &&
+            !signbit(v->as.real));
 }
 
 static int precedence(const nmf_ast_expr_t *e)

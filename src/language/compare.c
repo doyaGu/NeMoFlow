@@ -57,6 +57,7 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
         return a->as.boolean == b->as.boolean;
     case NMF_VALUE_REAL:
     case NMF_VALUE_TIME:
+    case NMF_VALUE_ANGLE:
         /* The same number, so that a value survives being written and read. */
         return !memcmp(&a->as.real, &b->as.real, sizeof(a->as.real));
     case NMF_VALUE_REF:

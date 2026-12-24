@@ -9,9 +9,11 @@
 #include "ast.h"
 #include "literal.h"
 #include "setting_slots.h"
+#include "../model/angle.h"
 #include "../model/ascii.h"
 #include "../model/common.h"
 #include "../model/json.h"
+#include "../model/member_text.h"
 #include "../model/original_values.h"
 #include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
@@ -536,7 +538,13 @@ static bool default_literal(nmf_buffer_t *b, const generating_t *g, const type_t
         if (!nmf_original_read_members(text, t->guid, t->flags & FLAGS_BODY, exported_member,
                                        (void *)t, &member))
             return false;
-        nmf_printf(b, "%ld", (long)member);
+        nmf_buffer_t names = {0};
+        if (nmf_member_text_write(&names, member, t->flags & FLAGS_BODY, exported_member, (void *)t))
+            nmf_literal_write_string(b, (nmf_text_t){names.data, names.size});
+        else
+            nmf_printf(b, "%ld", (long)member);
+        b->failed = b->failed || names.failed;
+        free(names.data);
     } else if (nmf_guid_equal(t->guid, NMF_GUID_INT)) {
         nmf_printf(b, "%ld", (long)nmf_original_read_int(text));
     } else if (nmf_guid_equal(t->guid, NMF_GUID_TIME)) {
@@ -576,12 +584,15 @@ static bool default_literal(nmf_buffer_t *b, const generating_t *g, const type_t
         nmf_printf(b, "(");
         for (size_t i = 0; i < nmf_original_components(t->guid); i++) {
             nmf_printf(b, i ? ", " : "");
-            nmf_literal_write_float(b, parts[i]);
+            if (nmf_guid_equal(t->guid, NMF_GUID_EULER_ANGLES))
+                nmf_literal_write_degrees(b, nmf_angle_degrees(parts[i]));
+            else
+                nmf_literal_write_float(b, parts[i]);
         }
         nmf_printf(b, ")");
     } else if (nmf_guid_equal(t->guid, NMF_GUID_ANGLE)) {
         nmf_original_read_angle(text, &x);
-        nmf_literal_write_float(b, (float)x);
+        nmf_literal_write_degrees(b, nmf_angle_degrees((float)x));
     } else if (nmf_guid_equal(t->guid, NMF_GUID_PERCENTAGE)) {
         if (!nmf_original_read_percentage(text, &x))
             return false;

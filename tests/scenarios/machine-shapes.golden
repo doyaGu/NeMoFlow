@@ -13,7 +13,7 @@ expanded sha256=380819990c83aafc0ac35555fb26874bff35809367b894aeac708ad11538c845
 [run]
 behavior MachineShapes visits=11 faults=0 pulses=6 trace sha256=dce72eec93a5499b84fffcd88235a8b8a0062e5213cd0f1492275895eb3fb457 size=838
 [lower]
-behavior MachineShapes graph sha256=b91d32fa492b6c0b831ab19758f9d8acd5686772f5da8e6209e7f281f0f99a1d size=149996
+behavior MachineShapes graph sha256=ea672821694c3216beb795888e0ba7cdb192e52d3257080a795ac3991b9670ec size=150256
 [build]
 behavior MachineShapes roles=1556 wires=434 objects=1556 calls sha256=7039142aedcdf98d9fdefd6873f46fd793504451aa13e6289ac3941c2ce41cf9 size=89032
 [damage]

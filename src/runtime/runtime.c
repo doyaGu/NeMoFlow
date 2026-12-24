@@ -5,6 +5,7 @@
 #include "../behavior/runtime.h"
 #include "../language/block.h"
 #include "../language/frontend.h"
+#include "../model/angle.h"
 #include "../model/number.h"
 #include "../model/behavior_flags.h"
 #include "../model/original_values.h"
@@ -161,6 +162,15 @@ static const char *format_host_default(nmf_arena_t *arena, nmf_guid_t type_guid,
                 *oom = true;
             return s;
         }
+    } else if (nmf_guid_equal(type_guid, NMF_GUID_ANGLE)) {
+        if ((v = literal_value(expr, NMF_VALUE_ANGLE))) {
+            nmf_printf(&buf, "0:%.9g", nmf_original_degrees(nmf_angle_radians(v->as.real)));
+            const char *s = format_buffer(arena, &buf);
+            free(buf.data);
+            if (!s)
+                *oom = true;
+            return s;
+        }
     } else if (nmf_guid_equal(type_guid, NMF_GUID_STRING)) {
         if ((v = literal_value(expr, NMF_VALUE_STRING))) {
             const char *s = copy_string(arena, v->as.text.data, v->as.text.size);
@@ -180,10 +190,15 @@ static const char *format_host_default(nmf_arena_t *arena, nmf_guid_t type_guid,
         }
     } else if (nmf_original_components(type_guid)) {
         const nmf_ast_arguments_t *args = call_arguments(expr);
+        const bool angles = nmf_guid_equal(type_guid, NMF_GUID_EULER_ANGLES);
         if (args && args->count == nmf_original_components(type_guid)) {
             bool all_numbers = true;
             for (size_t i = 0; i < args->count; i++) {
                 double x = 0;
+                if (angles && !args->items[i].key && (v = literal_value(args->items[i].value, NMF_VALUE_ANGLE))) {
+                    nmf_printf(&buf, "%s0:%.9g", i ? "," : "", nmf_original_degrees(nmf_angle_radians(v->as.real)));
+                    continue;
+                }
                 if (args->items[i].key || !literal_number(args->items[i].value, &x)) {
                     all_numbers = false;
                     break;

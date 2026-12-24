@@ -6,6 +6,9 @@
 #include "../language/literal.h"
 #include "../language/selector.h"
 #include "../language/setting_slots.h"
+#include "../language/type.h"
+#include "../model/angle.h"
+#include "../model/member_text.h"
 #include "../model/original_values.h"
 #include "../model/parameter_types.h"
 #include "../model/behavior_flags.h"
@@ -2014,19 +2017,78 @@ static size_t c_string(const val *v)
             return SIZE_MAX;
     return (size_t)(nul - v->as.text.data);
 }
-static void write_value(nmf_buffer_t *out, const char *type_name, const val *v)
+/* A member of an enum or flags type of the host, for reading names. */
+typedef struct host_type {
+    const nmf_catalog_t *catalog;
+    nmf_guid_t type;
+} host_type_t;
+static bool host_member(void *user, size_t index, const char **name, int32_t *value)
 {
+    const host_type_t *t = user;
+    nmf_type_member_t m;
+    if (!t->catalog->member || !t->catalog->member(t->catalog->user, t->type, index, &m))
+        return false;
+    *name = m.name;
+    *value = m.value;
+    return true;
+}
+/* Whether a type's values have names, `flags` when several may be set. */
+static bool named_members(const host_type_t *t, bool *flags)
+{
+    nmf_type_info_t info = {0};
+    if (!t->catalog || !t->catalog->type_info || !t->catalog->type_info(t->catalog->user, t->type, &info))
+        return false;
+    *flags = info.flags & NMF_TYPE_FLAGS;
+    return !(info.flags & NMF_TYPE_STRUCT) && (info.flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS));
+}
+/* A saved number as a value of `type` shows it: a time or an angle with its
+ * unit, an enum's or flags' value by its members' names. False, with
+ * nothing written, for any other. */
+static bool write_typed_number(nmf_buffer_t *out, const nmf_catalog_t *c, nmf_guid_t type, const val *v)
+{
+    const double number = is(v, REAL)       ? v->as.real
+                          : is(v, UNSIGNED) ? (double)v->as.unsigned_integer
+                                            : (double)v->as.signed_integer;
+    if (nmf_guid_equal(type, NMF_GUID_ANGLE)) {
+        nmf_literal_write_degrees(out, nmf_angle_degrees((float)number));
+        return true;
+    }
+    if (nmf_guid_equal(type, NMF_GUID_TIME)) {
+        nmf_literal_write_float(out, (float)number);
+        nmf_printf(out, "ms");
+        return true;
+    }
+    host_type_t t = {c, type};
+    bool flags;
+    if (is(v, REAL) || number < INT32_MIN || number > INT32_MAX || !named_members(&t, &flags))
+        return false;
+    nmf_buffer_t name = {0};
+    const bool named = nmf_member_text_write(&name, (int32_t)number, flags, host_member, &t);
+    if (named)
+        nmf_literal_write_string(out, (nmf_text_t){name.data, name.size});
+    out->failed = out->failed || name.failed;
+    free(name.data);
+    return named;
+}
+static void write_value(projection *p, nmf_buffer_t *out, const char *type_name, const val *v)
+{
+    const nmf_catalog_t *c = p->catalog;
     nmf_ast_expr_t e = {.kind = NMF_EXPR_VALUE, .as.value = (val *)v};
+    nmf_guid_t type = {0};
+    const bool known = type_name && c && c->type && c->type(c->user, type_name, &type);
     if (!composite_value(v)) {
-        nmf_ast_write_expr(out, &e);
+        if (!known || !number_value(v) || !write_typed_number(out, c, type, v))
+            nmf_ast_write_expr(out, &e);
         return;
     }
+    const bool angles = known && nmf_guid_equal(type, NMF_GUID_EULER_ANGLES);
     nmf_literal_write_name(out, word(type_name));
     nmf_printf(out, "(");
     each(i, v) {
         e.as.value = (val *)at(v, i);
         nmf_printf(out, i ? ", " : "");
-        nmf_ast_write_expr(out, &e);
+        if (!angles || !write_typed_number(out, c, NMF_GUID_ANGLE, e.as.value))
+            nmf_ast_write_expr(out, &e);
     }
     nmf_printf(out, ")");
 }
@@ -2036,6 +2098,13 @@ static const val *argument_number(nmf_arena_t *a, const nmf_ast_expr_t *e)
 {
     if (e && e->kind == NMF_EXPR_VALUE && number_value(e->as.value))
         return e->as.value;
+    double degrees;
+    if (nmf_static_angle(e, &degrees)) {
+        val *radians = make(a, NMF_VALUE_REAL, 0);
+        if (radians)
+            radians->as.real = nmf_angle_radians(degrees);
+        return radians;
+    }
     if (!e || e->kind != NMF_EXPR_UNARY || e->as.unary.op != '-' || !e->as.unary.operand ||
         e->as.unary.operand->kind != NMF_EXPR_VALUE || !number_value(e->as.unary.operand->as.value))
         return NULL;
@@ -2835,13 +2904,13 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         } else if (is(v, STRING) && text < v->as.text.size) {
             val shown = *v;
             shown.as.text.size = text;
-            write_value(p->out, type_name, &shown);
+            write_value(p, p->out, type_name, &shown);
         } else if (pin->via && !strcmp(type_name, "float") && (is(v, UNSIGNED) || is(v, SIGNED))) {
             /* An operand has no declared type: a whole float shows its point. */
-            write_value(p->out, type_name, v);
+            write_value(p, p->out, type_name, v);
             nmf_printf(p->out, ".0");
         } else if (!object)
-            write_value(p->out, type_name, v);
+            write_value(p, p->out, type_name, v);
         else if (is(target, NONE))
             nmf_printf(p->out, "none");
         else if (script)
@@ -3098,7 +3167,7 @@ static bool struct_value(projection *p, const val *param, const char *type_name,
         else if (is(v, UNSIGNED) && !strcmp(name, "float"))
             nmf_printf(out, "%llu.0", (unsigned long long)v->as.unsigned_integer);
         else
-            write_value(out, name, v);
+            write_value(p, out, name, v);
     }
     nmf_printf(out, ")");
     return true;
@@ -3183,7 +3252,7 @@ static bool local_value(projection *p, const val *param, const char *type_name, 
     if (v && (constant_value(v) || composite_value(v) ||
               (is(v, BYTES) && type_name && !strcmp(type_name, "string")))) {
         nmf_printf(out, " = ");
-        write_value(out, type_name, v);
+        write_value(p, out, type_name, v);
         return true;
     }
     if (v)
@@ -5655,9 +5724,41 @@ static const val *script_symbol(lowering *l, const nmf_ast_expr_t *e)
     const val *symbol = b ? get(b->data, "symbol") : NULL;
     return is(symbol, REF) ? symbol : NULL;
 }
-/* The fields a written value gives its parameter: {value: V} for a
- * constant, a key or a constructed value, {reference: R} for none or an
- * object, and {manager, index} for a message; NULL for anything else. */
+/* A constant as the file keeps one of `type`: a time in milliseconds, an
+ * angle in radians, the number an enum's or flags' names stand for. Any
+ * other is as it was; NULL for a name no member has, or a time or an angle
+ * without its unit. */
+static const val *saved_number(lowering *l, const val *v, nmf_guid_t type)
+{
+    if ((is(v, TIME) && nmf_guid_equal(type, NMF_GUID_TIME)) ||
+        (is(v, ANGLE) && nmf_guid_equal(type, NMF_GUID_ANGLE))) {
+        val *n = make(l->arena, NMF_VALUE_REAL, 0);
+        if (n)
+            n->as.real = is(v, TIME) ? v->as.real : nmf_angle_radians(v->as.real);
+        return n;
+    }
+    const nmf_ast_expr_t written = {.kind = NMF_EXPR_VALUE, .span = v->span, .as.value = (val *)v};
+    const char *missing = nmf_missing_unit(type, &written);
+    if (missing) {
+        reject(l, v->span, missing);
+        return NULL;
+    }
+    host_type_t t = {l->st->native_catalog, type};
+    bool flags;
+    int32_t member;
+    if (!is(v, STRING) || !named_members(&t, &flags))
+        return v;
+    if (!nmf_member_text_read(v->as.text.data, v->as.text.size, flags, host_member, &t, &member)) {
+        reject(l, v->span, "the name is no member of the value's type");
+        return NULL;
+    }
+    if (member >= 0)
+        return number(l->arena, (uint64_t)member);
+    val *n = make(l->arena, NMF_VALUE_SIGNED, 0);
+    if (n)
+        n->as.signed_integer = member;
+    return n;
+}
 /* `Type(m1, …)` for a structure type: the state CKStructSaver saves, each
  * member typed as its type's member. */
 static val *struct_state(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
@@ -5683,8 +5784,9 @@ static val *struct_state(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
         val *m = make(l->arena, NMF_VALUE_RECORD, 2), *g = NULL;
         const val *n = argument_number(l->arena, a);
         const val *v = n ? n : a && a->kind == NMF_EXPR_VALUE ? a->as.value : NULL;
-        if (!m || args.items[i].key || !v || !(is(v, NONE) || constant_value(v)) ||
-            !c->member(c->user, t, i, &member) || !(g = guid_value(l->arena, member.type)))
+        if (!m || args.items[i].key || !v || !c->member(c->user, t, i, &member) ||
+            !(v = saved_number(l, v, member.type)) || !(is(v, NONE) || constant_value(v)) ||
+            !(g = guid_value(l->arena, member.type)))
             return NULL;
         put(m, "type", g);
         put(m, is(v, NONE) ? "reference" : "value", v);
@@ -5708,6 +5810,9 @@ static bool hex_bytes(nmf_text_t hex, uint8_t *out)
     }
     return hex.size % 2 == 0;
 }
+/* The fields a written value gives its parameter: {value: V} for a
+ * constant, a key or a constructed value, {reference: R} for none or an
+ * object, and {manager, index} for a message; NULL for anything else. */
 static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type)
 {
     val *fields = make(l->arena, NMF_VALUE_RECORD, 2);
@@ -5718,6 +5823,26 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         return NULL;
     nmf_guid_t saved_type;
     nmf_type_info_t info = {0};
+    if (e->kind == NMF_EXPR_VALUE && named_guid(l, type, &saved_type)) {
+        const val *kept = saved_number(l, e->as.value, saved_type);
+        nmf_ast_expr_t *plain = kept && kept != e->as.value ? nmf_arena_alloc(l->arena, sizeof(*plain)) : NULL;
+        if (plain) {
+            *plain = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = e->span, .as.value = (val *)kept};
+            e = plain;
+        } else if (kept != e->as.value)
+            return NULL;
+    }
+    if (named_guid(l, type, &saved_type) && nmf_guid_equal(saved_type, NMF_GUID_EULER_ANGLES) &&
+        e->kind == NMF_EXPR_PATH && !e->as.path.base && e->as.path.count == 1 &&
+        e->as.path.postfix[0].kind == NMF_POSTFIX_CALL) {
+        const nmf_ast_arguments_t turns = e->as.path.postfix[0].as.call;
+        double degrees;
+        for (size_t i = 0; i < turns.count; i++)
+            if (!nmf_static_angle(turns.items[i].value, &degrees)) {
+                reject(l, e->span, "Euler Angles takes angles, such as 90deg");
+                return NULL;
+            }
+    }
     if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE))
         put(fields, "reference", e->as.value);
     else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, UNSIGNED) && e->as.value->as.unsigned_integer <= INT32_MAX &&

@@ -13,7 +13,7 @@ expanded sha256=cfd8b32fdc936e3ff67bc1a4285ce47373fd6bb4b7cb0e36c5f3867ca4721ab7
 [run]
 behavior TimerScript visits=11 faults=0 pulses=1 trace sha256=07748d82a0ff186e3dc9400dfcc2421416380d79b73eca54726929be96d30866 size=267
 [lower]
-behavior TimerScript graph sha256=f924a3c266b44092ac97492699bb221a88280100cf439f1577e2f23324247f36 size=73570
+behavior TimerScript graph sha256=a50635acdff11c4332abd92ba26395f12b77f1bc58477db39ec6fb4c5e5f30f2 size=73770
 [build]
 behavior TimerScript roles=787 wires=234 objects=787 calls sha256=e25f8658e5e6b8bf0336730c2408b6425a81ea3ec0f67682bdb70606cb25e705 size=45721
 [damage]

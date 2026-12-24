@@ -50,8 +50,8 @@ extern block "Clouds Around" {
     pin Distortion: T.Percentage = 0.3;
     pin "Filtering Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
     pin "Additionnal Color": T.Color = T.Color(0, 0, 0, 0);
-    pin "Source Blend": T."Blend Factor" = 5;
-    pin "Dest Blend": T."Blend Factor" = 6;
+    pin "Source Blend": T."Blend Factor" = "Source Alpha";
+    pin "Dest Blend": T."Blend Factor" = "Inverse Source Alpha";
     pin "Orientation Object": T."3D Entity";
     local "Struct Effect ProjMat": T.Buffer;
 }
@@ -60,7 +60,7 @@ extern block "Clouds Around" {
 extern block "Set Fog" {
     in In;
     out Out;
-    pin "Fog Mode": T."Fog Mode" = 3;
+    pin "Fog Mode": T."Fog Mode" = "Linear";
     pin "Fog Start": float = 30.0;
     pin "Fog End": float = 100.0;
     pin "Fog Density": float = 1.0;

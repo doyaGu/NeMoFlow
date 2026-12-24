@@ -91,8 +91,8 @@ extern block "TT RealShadowMapping" {
     pin "Light-Vector": vec3;
     pin Texture: T.Texture;
     pin Size: T."Vector 2D" = T."Vector 2D"(1, 1);
-    pin SourceBlend: T."Blend Factor" = 1;
-    pin DestBlend: T."Blend Factor" = 3;
+    pin SourceBlend: T."Blend Factor" = "Zero";
+    pin DestBlend: T."Blend Factor" = "Source Color";
     pout Eckpunkt1: vec3;
     pout Eckpunkt2: vec3;
     pout Eckpunkt3: vec3;

@@ -25,9 +25,9 @@ extern block Scale {
 extern block "Get Euler Orientation" {
     in In;
     out Out;
-    pout X: T.Angle = 0;
-    pout Y: T.Angle = 0;
-    pout Z: T.Angle = 0;
+    pout X: T.Angle = 0deg;
+    pout Y: T.Angle = 0deg;
+    pout Z: T.Angle = 0deg;
     target Target: T."3D Entity";
 }
 
@@ -36,7 +36,7 @@ extern block Rotate {
     in In;
     out Out;
     pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
-    pin "Angle Of Rotation": T.Angle = 0.034906585;
+    pin "Angle Of Rotation": T.Angle = 2deg;
     pin Referential: T."3D Entity";
     pin Hierarchy: bool = true;
     target Target: T."3D Entity";
@@ -47,7 +47,7 @@ extern block "Rotate Around" {
     in In;
     out Out;
     pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
-    pin "Angle Of Rotation": T.Angle = 0.034906585;
+    pin "Angle Of Rotation": T.Angle = 2deg;
     pin Referential: T."3D Entity";
     pin "Keep Orientation": bool = true;
     pin Hierarchy: bool = true;
@@ -179,8 +179,8 @@ extern block "Look At" {
     pin "Following Speed": T.Percentage = 0.1;
     pin Hierarchy: bool = true;
     setting "Time Based": bool = true;
-    setting Direction: T.Direction = 5;
-    setting Roll: T.Angle = 0;
+    setting Direction: T.Direction = "Z";
+    setting Roll: T.Angle = 0deg;
     target Target: T."3D Entity";
 }
 
@@ -324,10 +324,10 @@ extern block "Position On Curve" {
     pin Follow: bool = false;
     pin Bank: bool = false;
     pin "Bank Amount": float = 1.0;
-    pin Direction: T.Direction = 5;
+    pin Direction: T.Direction = "Z";
     pin Hierarchy: bool = true;
     local "": vec3 = vec3(0, 1, 0);
-    setting Roll: T.Angle = 0;
+    setting Roll: T.Angle = 0deg;
     target Target: T."3D Entity";
 }
 

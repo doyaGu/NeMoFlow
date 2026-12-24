@@ -555,6 +555,37 @@ string(FIND "${values_moved_back}" "local Spot: vec3 = vec3(0.5, 2.5, -3.0);" at
 if(at EQUAL -1)
     message(FATAL_ERROR "The edited vector did not reach the file")
 endif()
+# An angle and a time read in their own units, and take others.
+file(WRITE "${SCRATCH}/units.nmf" [=[
+script Ready on none {
+    in Go;
+    out Went;
+    local Turn: angle = 90deg;
+    local Wait: time = 1.5s;
+    node Spin: "Rotate";
+    node Hold: "Delayer";
+    link Turn -> Spin.pin["Angle Of Rotation"];
+    link Wait -> Hold.pin["Time to Wait"];
+    link Go -> Spin.in[0];
+    link Spin.out[0] -> Hold.in[0];
+    link Hold.out[0] -> Went;
+}
+]=])
+run_cli(compile --new "${SCRATCH}/units.nmf" -o "${SCRATCH}/units.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/units.nms" -o "${SCRATCH}/units-back.nmf")
+file(READ "${SCRATCH}/units-back.nmf" units_back)
+if(NOT units_back MATCHES "local Turn: [^=]* = 90deg;" OR NOT units_back MATCHES "local Wait: [^=]* = 1500ms;")
+    message(FATAL_ERROR "The angle and time do not read in their units:\n${units_back}")
+endif()
+string(REPLACE "= 90deg;" "= -45deg;" units_edited "${units_back}")
+string(REPLACE "= 1500ms;" "= 2s;" units_edited "${units_edited}")
+file(WRITE "${SCRATCH}/units-edited.nmf" "${units_edited}")
+run_cli(compile "${SCRATCH}/units-edited.nmf" "${SCRATCH}/units.nms" -o "${SCRATCH}/units-edited.nms")
+run_cli(decompile --inline-raw "${SCRATCH}/units-edited.nms" -o "${SCRATCH}/units-again.nmf")
+file(READ "${SCRATCH}/units-again.nmf" units_again)
+if(NOT units_again MATCHES "local Turn: [^=]* = -45deg;" OR NOT units_again MATCHES "local Wait: [^=]* = 2000ms;")
+    message(FATAL_ERROR "The edited angle and time did not reach the file:\n${units_again}")
+endif()
 # Other digits for the same floats are no change.
 string(REPLACE "vec3(1.0, 2.5, -3.0)" "vec3(1, 2.50000001, -3)" values_same "${values_back}")
 file(WRITE "${SCRATCH}/values-same.nmf" "${values_same}")

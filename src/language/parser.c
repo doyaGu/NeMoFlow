@@ -9,6 +9,7 @@
 
 #include "../model/ascii.h"
 #include "../model/number.h"
+#include "../model/angle.h"
 #include "../model/set.h"
 #include <errno.h>
 #include <float.h>
@@ -405,6 +406,25 @@ static nmf_ast_value_t *signed_number(parser_t *p)
             v->as.real = negative ? -ms : ms;
         return v;
     }
+    if (p->lex.kind == NMF_TOKEN_ANGLE) {
+        const char *text = number_text(p);
+        if (!text)
+            return NULL;
+        char *end = NULL;
+        errno = 0;
+        double degrees = nmf_strtod_c(text, &end);
+        float radians = nmf_angle_radians(degrees);
+        if (errno || end == text || strcmp(end, "deg") || !isfinite(radians) ||
+            (degrees != 0.0 && radians == 0.0f)) {
+            fail(p, "Angle literal must fit finite binary32 radians");
+            return NULL;
+        }
+        advance(p);
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_ANGLE, begin);
+        if (v)
+            v->as.real = negative ? -degrees : degrees;
+        return v;
+    }
     if (p->lex.kind != NMF_TOKEN_REAL)
         return integer_value(p, negative, begin);
     const char *text = number_text(p);
@@ -601,7 +621,7 @@ static nmf_ast_value_t *value(parser_t *p, unsigned depth)
     }
     size_t begin = p->lex.span.begin;
     int kind = p->lex.kind;
-    if (kind == NMF_TOKEN_TIME || kind == NMF_TOKEN_REAL || kind == '-')
+    if (kind == NMF_TOKEN_TIME || kind == NMF_TOKEN_ANGLE || kind == NMF_TOKEN_REAL || kind == '-')
         return signed_number(p);
     if (kind == NMF_TOKEN_INTEGER)
         return integer_value(p, false, begin);
@@ -817,7 +837,7 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
             nmf_lexer_t ahead = p->lex;
             nmf_lexer_next(&ahead);
             if (ahead.kind == NMF_TOKEN_INTEGER || ahead.kind == NMF_TOKEN_REAL ||
-                ahead.kind == NMF_TOKEN_TIME)
+                ahead.kind == NMF_TOKEN_TIME || ahead.kind == NMF_TOKEN_ANGLE)
                 return value_expr(p, value(p, 0));
         }
         advance(p);
@@ -862,7 +882,7 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         return e;
     }
     if (kind == NMF_TOKEN_INTEGER || kind == NMF_TOKEN_REAL || kind == NMF_TOKEN_TIME ||
-        kind == '{' || at_word(p, "true") || at_word(p, "false") || at_word(p, "none") || tagged_prefix(p))
+        kind == NMF_TOKEN_ANGLE || kind == '{' || at_word(p, "true") || at_word(p, "false") || at_word(p, "none") || tagged_prefix(p))
         return value_expr(p, value(p, 0));
     if (kind != NMF_TOKEN_IDENTIFIER && kind != NMF_TOKEN_STRING) {
         fail_found(p, "Expected an expression but found %s");

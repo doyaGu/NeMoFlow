@@ -203,7 +203,7 @@ const char *nmf_graph_local(nmf_graph_t *g, const char *name, nmf_type_t t, int3
         float number;
         memcpy(&number, &initial, sizeof(number));
         item->as.port.value =
-            nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = number});
+            nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_TIME, .as.real = number});
     } else if (t == NMF_TYPE_BOOL) {
         item->as.port.value = nmf_graph_value(
             g, (nmf_ast_value_t){.kind = NMF_VALUE_BOOL, .as.boolean = initial != 0});

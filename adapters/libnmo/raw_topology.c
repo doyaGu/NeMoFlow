@@ -4,6 +4,7 @@
 #include "type_names.h"
 #include "src/decompile/pulse.h"
 #include "src/language/literal.h"
+#include "src/model/angle.h"
 #include "src/model/member_text.h"
 #include "src/model/original_values.h"
 #include "src/model/parameter_types.h"
@@ -991,6 +992,11 @@ static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_
             *out = call_of(arena, word("key"), &arg, 1);
         } else
             *out = integer_expr(arena, number);
+    } else if (size == 4 && nmf_guid_equal(type, NMF_GUID_ANGLE)) {
+        float radians;
+        memcpy(&radians, bytes, sizeof(radians));
+        if (isfinite(radians))
+            *out = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_ANGLE, .as.real = nmf_angle_degrees(radians)});
     } else if (named) {
         nmf_buffer_t text = {0};
         *out = nmf_member_text_write(&text, number, nmf_named_values_flags(named), nmf_named_value_member,
@@ -1006,7 +1012,9 @@ static nmo_status_t other_value(topology_t *topology, const nmo_parameter_state_
             float f;
             memcpy(&f, bytes + 4 * i, sizeof(f));
             finite = isfinite(f);
-            parts[i] = value_expr(arena, (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = f, .single = true});
+            parts[i] = value_expr(arena, nmf_guid_equal(type, NMF_GUID_EULER_ANGLES)
+                ? (nmf_ast_value_t){.kind = NMF_VALUE_ANGLE, .as.real = finite ? nmf_angle_degrees(f) : 0}
+                : (nmf_ast_value_t){.kind = NMF_VALUE_REAL, .as.real = f, .single = true});
         }
         if (finite && type_name)
             *out = call_of(arena, copy_name(arena, type_name), parts, components);

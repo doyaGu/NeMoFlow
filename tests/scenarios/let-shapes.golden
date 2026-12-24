@@ -13,7 +13,7 @@ expanded sha256=9f88c7842b1541e072b43bd8a95ebc93ca751fa5e38723b7a8348df3d2938b22
 [run]
 behavior LetShapes visits=11 faults=0 pulses=4 trace sha256=b8be4b7b8ae080eb55ab665cbab324f61af209e2da94f8df8dde11310fd8308b size=528
 [lower]
-behavior LetShapes graph sha256=35bff12e582d3b13ac525f2d28bed59ab12de63bd4f8627283a049d11c961a83 size=115395
+behavior LetShapes graph sha256=22c0c5d002f362f86991a050a94ba3ca4333ff25d1dc91b34e75f8886431b41c size=115625
 [build]
 behavior LetShapes roles=1212 wires=349 objects=1212 calls sha256=d9ee6b6dc7e14729685f4f62b8dd5800be8f3211214bda9f80dd686dfd315cb4 size=69602
 [damage]

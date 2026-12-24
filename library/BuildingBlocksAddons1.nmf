@@ -165,7 +165,7 @@ extern block Lightmap {
     pin "LightMap Resolution": float = 1.0;
     pin Supersampling: int = 1;
     pin "Blur Pass": int = 0;
-    pin Threshold: T.Angle = 0.17453292;
+    pin Threshold: T.Angle = 10deg;
     pin Opacity: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     local "": T.Pointer;
     local "": T."State Chunk";
@@ -184,7 +184,7 @@ extern block "Static Lightmap" {
     pin "LightMap Resolution": float = 1.0;
     pin Supersampling: int = 1;
     pin "Blur Pass": int = 0;
-    pin Threshold: T.Angle = 0.17453292;
+    pin Threshold: T.Angle = 10deg;
     local "": T.Pointer;
     setting "Display Computation Time": bool = true;
 }
@@ -198,7 +198,7 @@ extern block Gauge {
     out "Exit Off";
     out "Exit Pause/Resume";
     pin "Bar Progression": T.Percentage = 1.0;
-    pin Orientation: T."Sprite Text Alignment" = 4;
+    pin Orientation: T."Sprite Text Alignment" = "Right";
     pin Stretch: bool = true;
     local "": T.Rectangle;
     target Target: T."2D Entity";
@@ -208,10 +208,10 @@ extern block Gauge {
 extern block "Time Settings" {
     in In;
     out "out";
-    pin "Frame Rate": T."Frame Rate" = 2;
+    pin "Frame Rate": T."Frame Rate" = "Synchronize to Screen";
     pin "Frame Limit Value": int = 60;
     pin "Scale Time Value": float = 1.0;
-    pin "Behavior Rate": T."Behavioral Rate" = 1;
+    pin "Behavior Rate": T."Behavioral Rate" = "Linked to Frame Rate";
     pin "Behavior Limit Value": int = 60;
     pin "Min Delta Time": float = 1.0;
     pin "Max Delta Time": float = 200.0;
@@ -243,7 +243,7 @@ extern block "Pixel Value" {
     out "Out Range";
     pin Slot: int = 0;
     pin "(U,V)": T."Vector 2D" = T."Vector 2D"(0, 0);
-    pin "Address Mode": T."Address Mode" = 1;
+    pin "Address Mode": T."Address Mode" = "Wrap";
     pout Pixel: T.Color;
     setting "Use 2D Vector": bool = true;
     setting Homogeneous: bool = true;
@@ -290,7 +290,7 @@ extern block "Create Decal" {
 extern block "Set Material Effect" {
     in In;
     out Out;
-    pin Effect: T."Material Effect" = 0;
+    pin Effect: T."Material Effect" = "None";
     pin "Texture 1": T.Texture;
     pin "Texture 2": T.Texture;
     pin "Texture 3": T.Texture;

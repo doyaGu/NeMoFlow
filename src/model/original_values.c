@@ -103,6 +103,8 @@ bool nmf_original_read_angle(const char *text, double *radians)
     return true;
 }
 
+double nmf_original_degrees(double radians) { return radians / radians_per_degree; }
+
 bool nmf_original_class_parameter(int class_id, nmf_guid_t *out)
 {
     static const struct {

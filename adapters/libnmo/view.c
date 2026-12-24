@@ -7,7 +7,9 @@
 #include "src/language/literal.h"
 #include "src/decompile/view.h"
 #include "src/language/ast.h"
+#include "src/model/angle.h"
 #include "src/model/arena.h"
+#include "src/model/parameter_types.h"
 #include "behavior/nmo_behavior_view.h"
 #include "behavior/nmo_script_model.h"
 #include "core/nmo_arena.h"
@@ -16,6 +18,7 @@
 #include "type/nmo_param_guids.h"
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -318,6 +321,11 @@ static bool integer(maker_t *m, const nmo_script_param_t *typed, int64_t value, 
  * as a reader writes it. */
 /* A float as decompile writes it: the fewest digits that read back as it,
  * with ".0" after a whole number. */
+static bool of_type(const nmo_script_param_t *param, nmf_guid_t type)
+{
+    return param && nmo_guid_equals(param->type_guid, (nmo_guid_t){type.d1, type.d2});
+}
+
 static void view_float(nmf_buffer_t *b, float value)
 {
     const size_t at = b->size;
@@ -362,7 +370,9 @@ static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t 
             /* A time in milliseconds, as decompile writes it: 500ms. */
             nmf_literal_write_float(b, (float)datum.number);
             nmf_printf(b, "ms");
-        } else
+        } else if (own && of_type(own, NMF_GUID_ANGLE) && isfinite((float)datum.number))
+            nmf_literal_write_degrees(b, nmf_angle_degrees((float)datum.number));
+        else
             view_float(b, (float)datum.number);
         break;
     case NMO_SCRIPT_DATUM_FLOATS: {
@@ -376,7 +386,10 @@ static void literal(maker_t *m, nmo_object_id_t param, const nmo_script_param_t 
         for (uint32_t i = 0; i < datum.float_count; ++i) {
             if (i)
                 nmf_printf(b, ", ");
-            view_float(b, datum.floats[i]);
+            if (of_type(own, NMF_GUID_EULER_ANGLES) && isfinite(datum.floats[i]))
+                nmf_literal_write_degrees(b, nmf_angle_degrees(datum.floats[i]));
+            else
+                view_float(b, datum.floats[i]);
         }
         nmf_printf(b, ")");
         break;

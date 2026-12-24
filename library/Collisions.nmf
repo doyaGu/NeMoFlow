@@ -16,7 +16,7 @@ extern block "Declare Obstacles" {
     out In;
     pin "Key Substring": str = "Obstacle";
     pin Moving: bool = false;
-    pin Geometry: T.Obstacle = T.Obstacle(1, false);
+    pin Geometry: T.Obstacle = T.Obstacle("BoundingBox", false);
 }
 
 @[guid: guid"319971f0-7919193f", version: 65536]
@@ -25,7 +25,7 @@ extern block "Character Prevent From Collision" {
     in Off;
     out "Collision Occured";
     out "No Collision";
-    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = 0;
+    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = "Automatic";
     pin "Detection Tests": int = 0;
     pin "Safe Position Tests": int = 0;
     pout "BodyPart Touched": T."Body Part";
@@ -39,7 +39,7 @@ extern block "Collision Detection" {
     in In;
     out True;
     out False;
-    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = 0;
+    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = "Automatic";
     pin "Detection Tests": int = 0;
     pin "Safe Position Tests": int = 0;
     pout "Object Part": T."3D Entity";
@@ -52,7 +52,7 @@ extern block "Collision Detection" {
     pout "Impact Point": vec3;
     pout "Impact Normal": vec3;
     pout "Impact Orientation": T.Matrix;
-    setting "Impact Data": T."Impact Data" = 1023;
+    setting "Impact Data": T."Impact Data" = "Touched Obstacle | Touched Sub Obstacle | Touched Face | Touching Face | Touched Vertex | Touching Vertex | Impact World Matrix | Impact Point | Impact Normal | Object Part";
     target Target: T."3D Entity";
 }
 
@@ -65,7 +65,7 @@ extern block "Multi Collision Detection" {
     out "Exit Off";
     out "All Collisions parsed";
     out "Loop Out";
-    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = 0;
+    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = "Automatic";
     pout Index: int = 0;
     pout "Object 1": T."3D Entity";
     pout "Object 2": T."3D Entity";
@@ -102,7 +102,7 @@ extern block "Prevent Collision" {
     in Off;
     out "Collision Occured";
     out "No Collision";
-    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = 0;
+    pin "Geometry Precision": T."Geometry Precision (Behavioral)" = "Automatic";
     pin "Detection Tests": int = 0;
     pin "Safe Position Tests": int = 0;
     target Target: T."3D Entity";
@@ -221,7 +221,7 @@ extern block "Enhanced Character Keep On Floor" {
     pin "Character Extents": T."Vector 2D" = T."Vector 2D"(0.1, 0.1);
     pin "Orientation Attenuation": T.Percentage = 0.9;
     pin Weight: float = 1.0;
-    pin "Character Direction": T.Direction = 5;
+    pin "Character Direction": T.Direction = "Z";
     pout Floor: T."3D Entity";
     pout "Floor Type": int = 0;
     pout "Floor Normal": vec3 = vec3(0, 0, 0);
@@ -261,9 +261,9 @@ extern block "Object Keep On Floor V2" {
     pin "Orientation Attenuation": T.Percentage = 0.9;
     pout Floor: T."3D Entity";
     pout "Floor Type": int = 0;
-    pout "Floor Slope": T.Angle = 0;
+    pout "Floor Slope": T.Angle = 0deg;
     pout "Old Floor Distance": float = 0.0;
-    setting "Object Extents": T."Object Extents" = 1;
+    setting "Object Extents": T."Object Extents" = "Point";
     target Target: T."3D Entity";
 }
 
@@ -272,14 +272,14 @@ extern block "Declare Floors" {
     in In;
     out Out;
     pin "Key Substring": str = "Floor";
-    pin Attributes: T.Floor = T.Floor(0, true, 0, false, true);
+    pin Attributes: T.Floor = T.Floor("Faces", true, 0, false, true);
 }
 
 @[guid: guid"3a271561-1d8c4b45", version: 65536]
 extern block "Floor Manager Setup" {
     in In;
     out Out;
-    pin "Angle Limit": T.Angle = 1.3962634;
+    pin "Angle Limit": T.Angle = 80deg;
     pin "Cache Size": int = 8;
     pin "Cache Threshold": float = 0.1;
 }
@@ -390,8 +390,8 @@ extern block "Character Go To Node" {
     pin "Nodal Path": T.Group;
     pin "Goal Node": T."3D Entity";
     pin "Guard Distance": float = 1.0;
-    pin "Character Direction": T.Direction = 1;
-    pin "Limit Angle": T.Angle = 1.2217305;
+    pin "Character Direction": T.Direction = "X";
+    pin "Limit Angle": T.Angle = 70deg;
     pin "Mark Occupation": bool = false;
     local "": T.Buffer;
     local "": T."3D Entity";

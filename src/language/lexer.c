@@ -17,7 +17,7 @@ static void lexical_error(nmf_lexer_t *l, size_t at, const char *message)
 }
 
 /* Digits were consumed up to `p`. Extend over a fraction, an exponent and a
- * time unit. A fraction or exponent needs at least one digit, so "0..4" is a
+ * unit of time or angle. A fraction or exponent needs at least one digit, so "0..4" is a
  * range and "1.x" a member access. */
 static size_t number_tail(nmf_lexer_t *l, size_t p)
 {
@@ -44,6 +44,10 @@ static size_t number_tail(nmf_lexer_t *l, size_t p)
     if (unit && (p + unit == end || !word_byte((unsigned char)s[p + unit]))) {
         l->kind = NMF_TOKEN_TIME;
         p += unit;
+    } else if (end - p >= 3 && !memcmp(s + p, "deg", 3) &&
+               (end - p == 3 || !word_byte((unsigned char)s[p + 3]))) {
+        l->kind = NMF_TOKEN_ANGLE;
+        p += 3;
     }
     return p;
 }

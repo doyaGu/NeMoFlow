@@ -1561,7 +1561,7 @@ static void test_catalog(void)
         "    local t: Test = 2; local s: Share = 0.5; local h: Heard = \"Hit\";\n"
         "    local d: Data = bytes\"01\"; local w: Sound = none;\n"
         "    local b: bool = true; local f: float = 1; local x: str = \"x\"; local n: int = 1;\n"
-        "    local k: time = 2; local v: vec3 = bytes\"000000000000000000000000\";\n"
+        "    local k: time = 2ms; local v: vec3 = bytes\"000000000000000000000000\";\n"
         "}\n";
     static const struct {
         const char *from, *to, *type, *reported;

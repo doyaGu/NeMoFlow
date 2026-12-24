@@ -26,6 +26,9 @@ bool nmf_original_read_time(const char *text, double *milliseconds);
  * adds them as degrees: the first is written as whole turns but read back
  * as degrees. Every text is some angle. */
 bool nmf_original_read_angle(const char *text, double *radians);
+/* The degrees the original reads as `radians`. Its factor is short of the
+ * exact one, so half a turn is a little more than its 180. */
+double nmf_original_degrees(double radians);
 /* The parameter type the original gives a class that has none of its own,
  * another class's (CK2_3D.dll's Register: Grid takes 3D Entity's, Keyed
  * Animation Animation's); false for any other class. */

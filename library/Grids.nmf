@@ -7,7 +7,7 @@ import types as T;
 extern block "Fill Layer" {
     in In;
     out Out;
-    pin Layer: T."Layer Type" = 1;
+    pin Layer: T."Layer Type" = "- default -";
     pin Value: int = 255;
 }
 
@@ -17,7 +17,7 @@ extern block "Get Square From 3D Pos" {
     out Out;
     pin Pos3d: vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
-    pin Layer: T."Layer Type" = 1;
+    pin Layer: T."Layer Type" = "- default -";
     pout Value: int = 255;
 }
 
@@ -27,9 +27,9 @@ extern block "Get Pos From Value" {
     in "Loop In";
     out Out;
     out "Loop Out";
-    pin Layer: T."Layer Type" = 1;
+    pin Layer: T."Layer Type" = "- default -";
     pin Value: int = 255;
-    pin Test: T."Comparison Operator" = 1;
+    pin Test: T."Comparison Operator" = "Equal";
     pout Pos3d: vec3;
     pout "Grid Ref": T."3D Entity";
     local "local": T.Buffer;
@@ -64,7 +64,7 @@ extern block "Set Square From 3D Pos" {
     out Out;
     pin "Pos 3D": vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
-    pin Layer: T."Layer Type" = 1;
+    pin Layer: T."Layer Type" = "- default -";
     pin Value: int = 255;
 }
 
@@ -75,7 +75,7 @@ extern block "Switch If Square" {
     out Layer1;
     pin "Pos 3D": vec3 = vec3(0, 0, 0);
     pin Ref: T."3D Entity";
-    pin Layer1: T."Layer Type" = 1;
+    pin Layer1: T."Layer Type" = "- default -";
     pout Value1: int;
 }
 
@@ -107,7 +107,7 @@ extern block "Grid Path Solver" {
     pin "Position In Owner Ref": vec3;
     pin "Goal Position": vec3;
     pin "Goal Position Ref": T."3D Entity";
-    pin "Heuristic Method": T."Heuristic (distance calculation method)" = 1;
+    pin "Heuristic Method": T."Heuristic (distance calculation method)" = "Euclidian Distance";
     pin "Heuristic Factor": float = 2.0;
     pin Diagonal: bool;
     pin "Obstacle Layer": T."Layer Type";
@@ -133,9 +133,9 @@ extern block "Character Grid Path Follow" {
     out "Collion Happen";
     out "Avoid Happen";
     pin "Path ID": int;
-    pin "Character Direction": T.Direction = 1;
+    pin "Character Direction": T.Direction = "X";
     pin "Change Direction Factor": float = 0.2;
-    pin "Limit Angle": T.Angle = 1.2217305;
+    pin "Limit Angle": T.Angle = 70deg;
     pin Fuzzyness: float = 0.0;
     pin "To and Fro": bool = false;
     pin "Max Blocked Time": time = 10000ms;

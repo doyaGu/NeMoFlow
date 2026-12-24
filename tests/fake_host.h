@@ -134,6 +134,14 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
                             octet[4] | octet[5] << 8 | octet[6] << 16 | (uint32_t)octet[7] << 24};
         const char *name = fake_type_name(NULL, named);
         nmf_printf(&b, "%s", name ? name : literal);
+    } else if ((info.type.flags & (NMF_TYPE_ENUM | NMF_TYPE_FLAGS)) && literal[0] == '"') {
+        /* Its members' names: "A | B" is A,B to the original. */
+        for (const char *at = literal + 1; at[1]; at++)
+            if (!strncmp(at, " | ", 3)) {
+                nmf_printf(&b, ",");
+                at += 2;
+            } else
+                nmf_append(&b, at, 1);
     } else if (info.type.flags & NMF_TYPE_ENUM) {
         for (size_t i = 0; nmf_extern_type_member(fake_declaration(type), i, &m); i++)
             if (m.value == (int32_t)x)
@@ -157,7 +165,7 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
         nmf_printf(&b, "%ldm %lds %ldms", ms / 60000, ms / 1000 % 60, ms % 1000);
     } else if (nmf_guid_equal(type, NMF_GUID_ANGLE)) {
         /* As CK2.dll writes one: whole turns, then the degrees left. */
-        double degrees = (float)x * 57.295776;
+        double degrees = (float)(x * 0.017453292519943295) * 57.295776;
         int turns = (int)(0.0027777778 * degrees);
         nmf_printf(&b, "%d:%g", turns, degrees - turns * 360.0);
     } else if (nmf_original_components(type)) {
@@ -166,7 +174,7 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
         size_t count = nmf_original_components(type);
         const char *at = strchr(literal, '(');
         for (size_t i = 0; at && i < count; i++)
-            v[i] = (float)strtod(at + 1, (char **)&at);
+            v[i] = (float)strtod(at + 1 + strspn(at + 1, "deg, "), (char **)&at);
         if (nmf_guid_equal(type, NMF_GUID_COLOR))
             nmf_printf(&b, "%d,%d,%d,%d", (int)(v[0] * 255.0), (int)(v[1] * 255.0),
                        (int)(v[2] * 255.0), (int)(v[3] * 255.0));
@@ -176,7 +184,7 @@ static const char *fake_catalog_form(const char *literal, nmf_guid_t type)
             nmf_printf(&b, "(%g,%g,%g),(%g,%g,%g)", v[3], v[4], v[5], v[0], v[1], v[2]);
         else if (nmf_guid_equal(type, NMF_GUID_EULER_ANGLES))
             for (size_t i = 0; i < 3; i++) {
-                double degrees = v[i] * 57.295776;
+                double degrees = (float)(v[i] * 0.017453292519943295) * 57.295776;
                 int turns = (int)(0.0027777778 * degrees);
                 nmf_printf(&b, "%s%d:%g", i ? "," : "", turns, degrees - turns * 360.0);
             }

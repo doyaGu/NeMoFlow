@@ -1,2 +1,2 @@
 @[guid: guid"11262CF5-30B0233A", size: 8, derives: "float"] extern type Angle;
-script S on none { local a: Angle = 1.5; }
+script S on none { local a: Angle = 1.5deg; }

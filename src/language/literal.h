@@ -18,6 +18,8 @@ void nmf_literal_write_real(nmf_buffer_t *, double value);
 /* A binary32 in the fewest digits that read back as it, a whole one as an
  * integer. */
 void nmf_literal_write_float(nmf_buffer_t *, float value);
+/* An angle, `90deg`. */
+void nmf_literal_write_degrees(nmf_buffer_t *, double degrees);
 /* Whether a text is shaped like an identifier: a letter or `_`, then
  * letters, digits and `_`. */
 bool nmf_literal_word(nmf_text_t text);

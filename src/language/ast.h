@@ -65,6 +65,7 @@ typedef enum nmf_value_kind {
     NMF_VALUE_SIGNED,   /* Written with a minus sign, including -0. */
     NMF_VALUE_REAL,
     NMF_VALUE_TIME,     /* Milliseconds. */
+    NMF_VALUE_ANGLE,    /* Degrees. */
     NMF_VALUE_STRING,
     NMF_VALUE_BYTES,    /* Lower-case hexadecimal digits. */
     NMF_VALUE_GUID,     /* "xxxxxxxx-xxxxxxxx", lower case. */
@@ -103,7 +104,7 @@ struct nmf_ast_value {
         bool boolean;
         uint64_t unsigned_integer;
         int64_t signed_integer;
-        double real; /* Also NMF_VALUE_TIME. */
+        double real; /* Also NMF_VALUE_TIME and NMF_VALUE_ANGLE. */
         nmf_text_t text; /* STRING, BYTES, GUID. */
         struct {
             nmf_ast_value_t **items;

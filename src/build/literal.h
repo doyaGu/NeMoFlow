@@ -3,6 +3,8 @@
 
 #include "../language/ast.h"
 #include "../language/static.h"
+#include "../model/angle.h"
+#include "../model/parameter_types.h"
 
 #include <string.h>
 
@@ -35,6 +37,17 @@ static inline bool nmf_literal_integer(const nmf_ast_expr_t *e)
 static inline bool nmf_literal_number(const nmf_ast_expr_t *e, double *out)
 {
     return nmf_static_number(e, out);
+}
+/* A number of a value of several, `Type(...)`; those of Euler Angles are
+ * angles, kept in radians. */
+static inline bool nmf_literal_component(nmf_guid_t type, const nmf_ast_expr_t *e, double *out)
+{
+    if (!nmf_guid_equal(type, NMF_GUID_EULER_ANGLES))
+        return nmf_literal_number(e, out);
+    if (!nmf_static_angle(e, out))
+        return false;
+    *out = nmf_angle_radians(*out);
+    return true;
 }
 /* The text of a string literal, or of a bytes literal's hexadecimal digits. */
 static inline const char *nmf_literal_text(const nmf_ast_expr_t *e, nmf_value_kind_t kind)

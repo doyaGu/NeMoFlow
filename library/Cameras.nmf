@@ -41,7 +41,7 @@ extern block "Set Clipping Planes" {
 extern block "Set FOV" {
     in In;
     out Out;
-    pin Angle: T.Angle = 0.8726646;
+    pin Angle: T.Angle = 49.999997deg;
     target Target: T.Camera;
 }
 
@@ -49,7 +49,7 @@ extern block "Set FOV" {
 extern block "Set Projection" {
     in In;
     out Out;
-    pin "Projection Type": T."Projection Mode" = 2;
+    pin "Projection Type": T."Projection Mode" = "Orthographic";
     target Target: T.Camera;
 }
 
@@ -143,12 +143,12 @@ extern block "Keyboard Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453291;
-    pin "Return Speed": T.Angle = 3.4906583;
-    pin "Min Horizontal": T.Angle = -3.1415925;
-    pin "Max Horizontal": T.Angle = 3.1415925;
-    pin "Min Vertical": T.Angle = -3.1415925;
-    pin "Max Vertical": T.Angle = 3.1415925;
+    pin "Move Speed": T.Angle = 99.999994deg;
+    pin "Return Speed": T.Angle = 199.99999deg;
+    pin "Min Horizontal": T.Angle = -179.99999deg;
+    pin "Max Horizontal": T.Angle = 179.99999deg;
+    pin "Min Vertical": T.Angle = -179.99999deg;
+    pin "Max Vertical": T.Angle = 179.99999deg;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -176,12 +176,12 @@ extern block "Mouse Camera Orbit" {
     out "Exit Resume";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453291;
-    pin "Return Speed": T.Angle = 3.4906583;
-    pin "Min Horizontal": T.Angle = -3.1415925;
-    pin "Max Horizontal": T.Angle = 3.1415925;
-    pin "Min Vertical": T.Angle = -3.1415925;
-    pin "Max Vertical": T.Angle = 3.1415925;
+    pin "Move Speed": T.Angle = 99.999994deg;
+    pin "Return Speed": T.Angle = 199.99999deg;
+    pin "Min Horizontal": T.Angle = -179.99999deg;
+    pin "Max Horizontal": T.Angle = 179.99999deg;
+    pin "Min Vertical": T.Angle = -179.99999deg;
+    pin "Max Vertical": T.Angle = 179.99999deg;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -201,12 +201,12 @@ extern block "Joystick Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453291;
-    pin "Return Speed": T.Angle = 3.4906583;
-    pin "Min Horizontal": T.Angle = -3.1415925;
-    pin "Max Horizontal": T.Angle = 3.1415925;
-    pin "Min Vertical": T.Angle = -3.1415925;
-    pin "Max Vertical": T.Angle = 3.1415925;
+    pin "Move Speed": T.Angle = 99.999994deg;
+    pin "Return Speed": T.Angle = 199.99999deg;
+    pin "Min Horizontal": T.Angle = -179.99999deg;
+    pin "Max Horizontal": T.Angle = 179.99999deg;
+    pin "Min Vertical": T.Angle = -179.99999deg;
+    pin "Max Vertical": T.Angle = 179.99999deg;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;
@@ -237,12 +237,12 @@ extern block "Generic Camera Orbit" {
     out "Exit Off";
     pin "Target Position": vec3;
     pin "Target Referential": T."3D Entity";
-    pin "Move Speed": T.Angle = 1.7453291;
-    pin "Return Speed": T.Angle = 3.4906583;
-    pin "Min Horizontal": T.Angle = -3.1415925;
-    pin "Max Horizontal": T.Angle = 3.1415925;
-    pin "Min Vertical": T.Angle = -3.1415925;
-    pin "Max Vertical": T.Angle = 3.1415925;
+    pin "Move Speed": T.Angle = 99.999994deg;
+    pin "Return Speed": T.Angle = 199.99999deg;
+    pin "Min Horizontal": T.Angle = -179.99999deg;
+    pin "Max Horizontal": T.Angle = 179.99999deg;
+    pin "Min Vertical": T.Angle = -179.99999deg;
+    pin "Max Vertical": T.Angle = 179.99999deg;
     pin "Zoom Speed": float = 40.0;
     pin "Zoom Min": float = -40.0;
     pin "Zoom Max": float = 10.0;

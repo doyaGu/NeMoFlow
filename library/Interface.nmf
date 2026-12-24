@@ -8,7 +8,7 @@ extern block "Align 2D" {
     in In;
     out Out;
     pin Model: T."2D Entity";
-    pin Alignment: T.Alignment = 1;
+    pin Alignment: T.Alignment = "Left";
     pin Center: bool = false;
     pin Margins: T.Rectangle = T.Rectangle(0, 0, 0, 0);
     target Target: T."2D Entity";
@@ -19,8 +19,8 @@ extern block "Align 3D" {
     in In;
     out Out;
     pin Model: T."3D Entity";
-    pin Alignment: T.Alignment = 5;
-    pin Support: T."Flow Support" = 1;
+    pin Alignment: T.Alignment = "Top-Left";
+    pin Support: T."Flow Support" = "Front";
     pin Center: bool = false;
     pin Margins: T.Rectangle = T.Rectangle(0, 0, 0, 0);
     pin "Depth Margins": T."Vector 2D" = T."Vector 2D"(0, 0);
@@ -44,8 +44,8 @@ extern block "3D Curve Layout" {
     pin A: T.Percentage = 0.0;
     pin B: T.Percentage = 1.0;
     pin Follow: bool = false;
-    pin Roll: T.Angle = 0;
-    pin Direction: T.Direction = 5;
+    pin Roll: T.Angle = 0deg;
+    pin Direction: T.Direction = "Z";
     pin Hierarchy: bool = true;
     target Target: T.Group;
 }
@@ -55,7 +55,7 @@ extern block "2D Flow Layout" {
     in In;
     out Out;
     pin Components: T.Group;
-    pin "Flow Alignment": T."Flow Alignment" = 1;
+    pin "Flow Alignment": T."Flow Alignment" = "Left";
     pin "Top Margin": int = 10;
     pin "Side Margin": int = 10;
     pin "Gap Size": int = 10;
@@ -69,9 +69,9 @@ extern block "3D Flow Layout" {
     in In;
     out Out;
     pin Model: T."3D Entity";
-    pin "Flow Direction": T."Flow Direction" = 1;
-    pin "Flow Alignment": T."Flow Alignment" = 1;
-    pin Support: T."Flow Support" = 1;
+    pin "Flow Direction": T."Flow Direction" = "Left/Right";
+    pin "Flow Alignment": T."Flow Alignment" = "Left";
+    pin Support: T."Flow Support" = "Front";
     pin "Top Margin": float = 0.5;
     pin "Side Margin": float = 0.5;
     pin "Offset Margin": float = 0.0;
@@ -101,7 +101,7 @@ extern block "3D Grid Layout" {
     pin "Std Margins": T.Rectangle = T.Rectangle(1, 1, 1, 1);
     pin "Front Margin": float = 0.5;
     pin "Rear Margin": float = 0.5;
-    pin Support: T."Flow Support" = 1;
+    pin Support: T."Flow Support" = "Front";
     pin "Horizontal Gap Size": float = 0.5;
     pin "Vertical Gap Size": float = 0.5;
     pin "Depth Gap Size": float = 0.5;
@@ -139,7 +139,7 @@ extern block PushButton {
     pin "Disabled Material": T.Material;
     pout "Current Material": T.Material;
     local "": int = 0;
-    setting Events: T."Button Events" = 63;
+    setting Events: T."Button Events" = "Pressed | Released | Active | Enter Button | Exit Button | In Button";
 }
 
 @[guid: guid"055b29fe-662d5ca0", version: 131072, creates: ["in", "out", "pin", "pout"]]
@@ -150,7 +150,7 @@ extern block "2D Text" {
     out "Exit Off";
     pin Font: T."Font Type";
     pin Text: str;
-    pin Alignment: T.Alignment = 5;
+    pin Alignment: T.Alignment = "Top-Left";
     pin Margins: T.Rectangle = T.Rectangle(2, 2, 2, 2);
     pin Offset: T."Vector 2D";
     pin "Paragraph Indentation": T."Vector 2D";
@@ -171,7 +171,7 @@ extern block "3D Text" {
     out "Exit Off";
     pin Font: T."Font Type";
     pin Text: str;
-    pin Alignment: T.Alignment = 5;
+    pin Alignment: T.Alignment = "Top-Left";
     pin Margins: T.Rectangle = T.Rectangle(2, 2, 2, 2);
     pin Offset: T."Vector 2D";
     pin "Paragraph Indentation": T."Vector 2D";
@@ -204,7 +204,7 @@ extern block "BitmapText Display" {
     pin Position: T."Vector 2D";
     pin "Character Spacing": int = 1;
     pin Scale: T."Vector 2D" = T."Vector 2D"(1, 1);
-    pin Alignment: T."Text Alignment" = 1;
+    pin Alignment: T."Text Alignment" = "Left";
     pin "Vertical Spacing": int = 20;
     pin Text: str;
     setting Font: T.Sprite;
@@ -220,7 +220,7 @@ extern block "Text Display" {
     out "Exit Off";
     pin Offset: T."Vector 2D";
     pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
-    pin Alignment: T."Sprite Text Alignment" = 2;
+    pin Alignment: T."Sprite Text Alignment" = "Left";
     pin Size: int = 10;
     pin Text: str;
     local "": T."Sprite Text";
@@ -255,7 +255,7 @@ extern block "Additional View" {
     out "Exit On";
     out "Exit Off";
     pin "View Region": T.Rectangle = T.Rectangle(0, 0, 100, 60);
-    pin "Render Options": T."Render Options" = 49;
+    pin "Render Options": T."Render Options" = "Background Sprites | Clear ZBuffer | Clear Back Buffer";
     pin "Overwrite 2D": bool = true;
     target Target: T.Camera;
 }
@@ -269,7 +269,7 @@ extern block "Mouse Cursor" {
     pin "Cursor Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin Shadow: bool;
     pin "Shadow Distance": float = 4.0;
-    pin "Shadow Angle": T.Angle = 2.094395;
+    pin "Shadow Angle": T.Angle = 119.99999deg;
     pin "Shadow Intensity": T.Percentage = 0.3;
 }
 
@@ -343,7 +343,7 @@ extern block "Set Font Properties" {
     pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
     pin "End Color": T.Color = T.Color(0, 0, 0, 1.0000001);
     pin "Shadow Color": T.Color = T.Color(0, 0, 0, 0.5019608);
-    pin "Shadow Angle": T.Angle = 2.094395;
+    pin "Shadow Angle": T.Angle = 119.99999deg;
     pin "Shadow Distance": float = 4.0;
     pin "Shadow Size": T."Vector 2D" = T."Vector 2D"(1, 1);
     pin "Lit Material": T.Material;
@@ -358,12 +358,12 @@ extern block "Create System Font" {
     out Error;
     pin "Font Name": str = "My Font";
     pin "System Font Name": T."Font Name";
-    pin "Font Weight": T."Font Weight" = 400;
+    pin "Font Weight": T."Font Weight" = "NORMAL";
     pin Italic: bool = false;
     pin Underline: bool = false;
     pout "Font Created": T."Font Type";
     pout "Texture Created": T.Texture;
-    setting "Texture Resolution": T."Font Resolution" = 4;
+    setting "Texture Resolution": T."Font Resolution" = "512x512";
     setting "Full Charset": bool = false;
     setting "Render Control Characters": bool = false;
     setting "Dynamic Texture": bool = true;
@@ -375,7 +375,7 @@ extern block "Create System Font" {
 extern block "Mouse Cursor System" {
     in In;
     out Out;
-    pin "Mouse Pointer": T."Mouse Pointers" = 1;
+    pin "Mouse Pointer": T."Mouse Pointers" = "Normal Select";
 }
 
 @[guid: guid"4095766f-291161c1", version: 65536]

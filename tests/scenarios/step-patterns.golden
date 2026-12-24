@@ -13,7 +13,7 @@ expanded sha256=fbd304427f9457ab557860a4b8d9acd2ee444c9124b7b97dcc6dda1ec825cdca
 [run]
 behavior StepPatterns visits=16 faults=5 pulses=14 trace sha256=ac80d1f8cce0e422d32e8481e89cbbfd930073e51844887609a3918e62c763da size=1925
 [lower]
-behavior StepPatterns graph sha256=d97c878a920801218531c801a6ca7d597e39ac571d233d1fa24064b1dd9a321c size=83561
+behavior StepPatterns graph sha256=1ccbf06e4c8e791a63a0fc7458aa5b75c9c7c3ef7b81e3d4d782e9c78a7b9c4d size=83731
 [build]
 behavior StepPatterns roles=938 wires=230 objects=938 calls sha256=38ddb766607024291ee64f4ff15c075c98091568a34e6644b702d8d26824b442 size=49096
 [damage]

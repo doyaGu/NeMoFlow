@@ -323,12 +323,12 @@ static const nmf_ast_arguments_t *called(const nmf_ast_expr_t *value)
     return last->kind == NMF_POSTFIX_CALL ? &last->as.call : NULL;
 }
 /* The numbers of a value written Type(...); NULL for any other value. */
-static const nmf_ast_arguments_t *constructed(const nmf_ast_expr_t *value)
+static const nmf_ast_arguments_t *constructed(nmf_guid_t type, const nmf_ast_expr_t *value)
 {
     const nmf_ast_arguments_t *written = called(value);
     double x;
     for (size_t i = 0; written && i < written->count; i++)
-        if (written->items[i].key || !nmf_literal_number(written->items[i].value, &x))
+        if (written->items[i].key || !nmf_literal_component(type, written->items[i].value, &x))
             return NULL;
     return written && written->count ? written : NULL;
 }
@@ -592,6 +592,8 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             ;
         else if (nmf_literal_is(value, NMF_VALUE_TIME) && nmf_guid_equal(v->type, NMF_GUID_TIME))
             x = value->as.value->as.real; /* Milliseconds, as the type keeps them. */
+        else if (nmf_literal_is(value, NMF_VALUE_ANGLE) && nmf_guid_equal(v->type, NMF_GUID_ANGLE))
+            x = nmf_angle_radians(value->as.value->as.real);
         else if (text) {
             char *end;
             errno = 0;
@@ -609,14 +611,14 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     /* A value of several numbers: written Type(...), whose type the
      * language has checked, or the original's text of one. */
     size_t count = nmf_original_components(v->type);
-    const nmf_ast_arguments_t *numbers = count ? constructed(value) : NULL;
+    const nmf_ast_arguments_t *numbers = count ? constructed(v->type, value) : NULL;
     if (numbers) {
         float parts[16];
         if (count * 4 != t.size || (numbers && numbers->count != count))
             return NATIVE("a value of several numbers has four bytes for each of them");
         for (size_t i = 0; i < count; i++) {
             double x;
-            if (!nmf_literal_number(numbers->items[i].value, &x) || !isfinite((float)x))
+            if (!nmf_literal_component(v->type, numbers->items[i].value, &x) || !isfinite((float)x))
                 return NATIVE("a value of several numbers is made of finite binary32 numbers");
             parts[i] = (float)x;
         }

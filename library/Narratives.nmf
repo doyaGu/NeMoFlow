@@ -15,8 +15,8 @@ extern block "Launch Scene" {
     in In;
     out Out;
     pin Scene: T.Scene;
-    pin "Activity Options": T."Scene Activity Options" = 0;
-    pin "Reset Options": T."Scene Reset Options" = 0;
+    pin "Activity Options": T."Scene Activity Options" = "Scene Defaults";
+    pin "Reset Options": T."Scene Reset Options" = "Scene Defaults";
 }
 
 @[guid: guid"4f7d5221-4c852520", version: 65536]
@@ -25,7 +25,7 @@ extern block "Add Object To Scene" {
     out Out;
     pin Scene: T.Scene;
     pin "Copy Current Scene Activation": bool;
-    pin "Activity Options": T."Scene Activity Options" = 0;
+    pin "Activity Options": T."Scene Activity Options" = "Scene Defaults";
     target Target: T."Behavioral Object";
 }
 
@@ -93,7 +93,7 @@ extern block "Deactivate Global State" {
 extern block "Object Create" {
     in In;
     out Out;
-    pin Class: T."Registered Class" = 33;
+    pin Class: T."Registered Class" = "3D Entity";
     pin Name: str = "New Object";
     pout Object: T."Basic Object";
     setting Dynamic: bool = true;
@@ -108,7 +108,7 @@ extern block "Object Load" {
     out Failed;
     pin File: str;
     pin "Master Object Name": str;
-    pin "Filter Class": T."Registered Class" = 41;
+    pin "Filter Class": T."Registered Class" = "3D Object";
     pin "Add To Current Scene": bool = true;
     pin "Reuse Meshes": bool = true;
     pin "Reuse Materials/Textures": bool = true;

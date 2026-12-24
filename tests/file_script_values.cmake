@@ -39,6 +39,11 @@ script S on host {
         local held: Collection = {objects: [host]};
         local several: Collection = {objects: [host, object(file_id: 2), host]};
         local odd: bool = bytes"02000000";
+        local turn: angle = 90deg;
+        local back: angle = -22.5deg;
+        local wait: time = 1.5s;
+        local facing: "Euler Angles" = "Euler Angles"(90deg, 0deg, -45deg);
+        local side: Alignment = "Right";
         local curve: "2D Curve" = {
             keys: [
                 {flags: 0x10000001, point: [0, 0], tcb: [0, 0, 0], ease: [0, 0],
@@ -105,7 +110,7 @@ file(READ "${stem}.lift.nmf" lifted)
 # collection and one holding an object of the document, a bool
 # saved as another word and a node's setting read back as written, and the graph inside reads the outputs of the nodes around it.
 foreach(fragment IN ITEMS
-        "local floor: Floor = Floor(1, true, 2, false, true);"
+        "local floor: Floor = Floor(\"Bounding Box\", true, 2, false, true);"
         "local deleted: \"Delete Dependencies\" = dependencies(\"none\");"
         "classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]"
         "pout Element: CKBeObject as elementOutput;"
@@ -113,6 +118,11 @@ foreach(fragment IN ITEMS
         "pin Object: CKObject = objectOutput;"
         "setting \"Loop-Framedelay?\": int = 3;"
         "local odd: bool = bytes\"02000000\";"
+        "local turn: angle = 90deg;"
+        "local back: angle = -22.5deg;"
+        "local wait: Time = 1500ms;"
+        "local facing: euler_angles = euler_angles(90deg, 0deg, -45deg);"
+        "local side: Alignment = \"Right\";"
         "point: [1, 1]"
         "pin \"Progression Curve\": \"2D Curve\" = curve;"
         "local loaded: Collection = {objects: []};"
@@ -159,3 +169,46 @@ refused(unsaved "{objects: [host]}" "{objects: [object(file_id: 9)]}"
 refused(undeclared "attribute(\"Floor\")" "attribute(\"Wall\")" "declares no attribute type 'Wall'")
 # Extra fields on a non-empty Collection record must be rejected.
 refused(extra_collection "{objects: [host]}" "{objects: [host], extra: 1}" "unexpected Collection field")
+# A time and an angle carry their unit, and only their own; a name is a
+# member of the value's type.
+set(bare_time "A time is written with its unit, such as 350ms or 1.5s")
+set(bare_angle "An angle is written with its unit, such as 90deg")
+refused(bare_time "time = 1.5s" "time = 1500" "${bare_time}")
+refused(bare_zero_time "time = 1.5s" "time = 0" "${bare_time}")
+refused(bare_angle "angle = 90deg" "angle = 90" "${bare_angle}")
+refused(quoted_angle "angle = 90deg" "angle = \"90\"" "${bare_angle}")
+refused(angle_as_time "time = 1.5s" "time = 90deg" "${bare_time}")
+refused(time_as_angle "angle = 90deg" "angle = 90ms" "${bare_angle}")
+refused(bare_component "(90deg, 0deg, -45deg)" "(90, 0deg, -45deg)" "Euler Angles takes angles, such as 90deg")
+refused(no_member "Alignment = \"Right\"" "Alignment = \"Rigth\"" "the name is no member of the value's type")
+
+# The same forms edit a value of a script the document binds, and the lift
+# reads the edit back.
+set(edited "${lifted}")
+foreach(edit IN ITEMS "angle = 90deg|angle = 120deg" "Time = 1500ms|Time = 2s"
+        "Alignment = \"Right\"|Alignment = \"Left\"" "-45deg)|30deg)")
+    string(REPLACE "|" ";" edit "${edit}")
+    list(GET edit 0 from)
+    list(GET edit 1 to)
+    string(REPLACE "${from}" "${to}" edited "${edited}")
+endforeach()
+file(WRITE "${stem}.edited.nmf" "${edited}")
+run_cli(0 "" compile --new "${stem}.edited.nmf" -o "${stem}.edited.nmo")
+run_cli(0 "" decompile --objects --lift "${stem}.edited.nmo" -o "${stem}.edited.lift.nmf")
+file(READ "${stem}.edited.lift.nmf" relifted)
+foreach(fragment IN ITEMS "local turn: angle = 120deg;" "local wait: Time = 2000ms;"
+        "local side: Alignment = \"Left\";" "euler_angles(90deg, 0deg, 30deg);")
+    string(FIND "${relifted}" "${fragment}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Missing the edit '${fragment}' in ${stem}.edited.lift.nmf")
+    endif()
+endforeach()
+foreach(edit IN ITEMS "angle = 90deg|angle = 90" "Time = 1500ms|Time = 1500"
+        "euler_angles(90deg,|euler_angles(90,")
+    string(REPLACE "|" ";" edit "${edit}")
+    list(GET edit 0 from)
+    list(GET edit 1 to)
+    string(REPLACE "${from}" "${to}" bad "${lifted}")
+    file(WRITE "${stem}.bare.nmf" "${bad}")
+    run_cli(2 "is written with its unit|takes angles, such as 90deg" compile --new "${stem}.bare.nmf" -o "${stem}.bare.nmo")
+endforeach()

@@ -10,7 +10,17 @@ static bool object_number(const nmf_ast_value_t *v)
 
 static void object_unit(parser_t *p, nmf_text_t key, nmf_ast_value_t *v)
 {
-    if (nmf_text_is(key, "fov") && object_number(v) && word(p, "deg")) {
+    if (nmf_text_is(key, "fov") && v->kind == NMF_VALUE_ANGLE) {
+        /* Degrees, as the file keeps a camera's; a whole number stays one. */
+        const double degrees = v->as.real;
+        bool whole = degrees <= INT32_MAX;
+        for (size_t i = v->span.begin; i + strlen("deg") < v->span.end; i++)
+            whole = whole && nmf_ascii_digit(p->lex.source.text[i]);
+        v->kind = whole ? NMF_VALUE_UNSIGNED : NMF_VALUE_REAL;
+        if (whole)
+            v->as.unsigned_integer = (uint64_t)degrees;
+        v->degree_suffix = true;
+    } else if (nmf_text_is(key, "fov") && object_number(v) && word(p, "deg")) {
         v->degree_suffix = true;
         v->span = span_from(p, v->span.begin);
     }

@@ -91,6 +91,7 @@ bool nmf_static_int(const nmf_ast_expr_t *, int64_t *out);
 bool nmf_static_number(const nmf_ast_expr_t *, double *out);
 bool nmf_static_bool(const nmf_ast_expr_t *, bool *out);
 bool nmf_static_time(const nmf_ast_expr_t *, double *milliseconds);
+bool nmf_static_angle(const nmf_ast_expr_t *, double *degrees);
 bool nmf_static_string(const nmf_ast_expr_t *, nmf_text_t *out);
 /* object("exact name"): a reference to one saved object. */
 bool nmf_static_entity(const nmf_ast_expr_t *);

@@ -2330,7 +2330,9 @@ static bool asserted_operation_local(const nmf_ast_t *source, const nmf_instance
     return false;
 }
 
-typedef enum { LOCAL_OTHER, LOCAL_INT, LOCAL_BOOL, LOCAL_FLOAT, LOCAL_TIME, LOCAL_KEY, LOCAL_ENUM } local_kind_t;
+typedef enum {
+    LOCAL_OTHER, LOCAL_INT, LOCAL_BOOL, LOCAL_FLOAT, LOCAL_TIME, LOCAL_ANGLE, LOCAL_KEY, LOCAL_ENUM
+} local_kind_t;
 
 static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository_t *repo,
                                                      const nmo_type_registry_t *types, uint32_t id,
@@ -2345,6 +2347,7 @@ static const nmo_parameterlocal_state_t *plain_local(const nmo_object_repository
             : nmf_guid_equal(type, NMF_GUID_BOOL)  ? LOCAL_BOOL
             : nmf_guid_equal(type, NMF_GUID_FLOAT) ? LOCAL_FLOAT
             : nmf_guid_equal(type, NMF_GUID_TIME)  ? LOCAL_TIME
+            : nmf_guid_equal(type, NMF_GUID_ANGLE) ? LOCAL_ANGLE
             : nmf_guid_equal(type, NMF_GUID_KEYBOARD_KEY) ? LOCAL_KEY
             /* Saved as the GUID of the type it holds, not the members' index. */
             : nmf_guid_equal(type, NMF_GUID_REGISTERED_PARAMETER) ? LOCAL_OTHER
@@ -2676,7 +2679,7 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
             want.after = malloc(want.after_size);
             for (size_t i = 0; want.after && i < components; ++i) {
                 double number = NAN;
-                const float rounded = nmf_literal_number(args->items[i].value, &number) ? (float)number : 0.0f;
+                const float rounded = nmf_literal_component(type, args->items[i].value, &number) ? (float)number : 0.0f;
                 if (args->items[i].key || !isfinite(number) || fabs(number) > FLT_MAX ||
                     (number != 0.0 && rounded == 0.0f)) {
                     free(want.after);
@@ -2714,6 +2717,10 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
             const char *name = nmf_literal_text(key->items[0].value, NMF_VALUE_STRING);
             bits = name ? nmo_behavior_keyboard_key_from_name(name) : 0;
             fits = bits && bits <= INT32_MAX;
+        } else if (v && kind == LOCAL_ANGLE && v->kind == NMF_VALUE_ANGLE) {
+            const float radians = nmf_angle_radians(v->as.real);
+            fits = isfinite(radians);
+            memcpy(&bits, &radians, sizeof(bits));
         } else if (v && (kind == LOCAL_FLOAT || kind == LOCAL_TIME)) {
             double number = NAN;
             if (kind == LOCAL_TIME ? v->kind == NMF_VALUE_TIME : v->kind == NMF_VALUE_REAL)
@@ -2740,6 +2747,7 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
                     : kind == LOCAL_ENUM  ? "a member name of its type or a 32-bit integer literal"
                     : kind == LOCAL_KEY   ? "key(\"Name\") of a known key or a 32-bit integer literal"
                     : kind == LOCAL_FLOAT ? "a finite number a float can hold"
+                    : kind == LOCAL_ANGLE ? "an angle, such as 90deg"
                                           : "a finite duration a float can hold";
     }
     nmo_status_t status = takes ? nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_VALUE: Local %u takes %s", id, takes)

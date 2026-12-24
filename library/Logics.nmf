@@ -18,7 +18,7 @@ extern block "Change Value If" {
     out Found;
     out "Not Found";
     pin Column: int = 0;
-    pin Operation: T."Comparison Operator" = 1;
+    pin Operation: T."Comparison Operator" = "Equal";
     pout "Number Changed": int = 0;
     target Target: T.Array;
 }
@@ -51,7 +51,7 @@ extern block "Column Transform" {
     in In;
     out Out;
     pin Column: int = 0;
-    pin Operation: T."Binary Operator" = 1;
+    pin Operation: T."Binary Operator" = "+";
     target Target: T.Array;
 }
 
@@ -60,7 +60,7 @@ extern block "Column Operation" {
     in In;
     out Out;
     pin "Column 1": int = 0;
-    pin Operation: T."Binary Operator" = 1;
+    pin Operation: T."Binary Operator" = "+";
     pin "Column 2": int = 1;
     pin "Result Column": int = 2;
     target Target: T.Array;
@@ -73,7 +73,7 @@ extern block "Create Group From Array" {
     out "No Elements Found";
     pin "Entities Column": int = 0;
     pin "Search Column": int = 1;
-    pin Operator: T."Comparison Operator" = 1;
+    pin Operator: T."Comparison Operator" = "Equal";
     pout Group: T.Group;
     target Target: T.Array;
 }
@@ -176,7 +176,7 @@ extern block "Iterator If" {
     out Out;
     out "Loop Out";
     pin Column: int = 0;
-    pin Operator: T."Comparison Operator" = 1;
+    pin Operator: T."Comparison Operator" = "Equal";
     pout Index: int;
     target Target: T.Array;
 }
@@ -215,7 +215,7 @@ extern block "Remove Row If" {
     out Found;
     out "Not Found";
     pin Column: int = 0;
-    pin Operation: T."Comparison Operator" = 1;
+    pin Operation: T."Comparison Operator" = "Equal";
     pout "Number Removed": int = 0;
     target Target: T.Array;
 }
@@ -234,7 +234,7 @@ extern block "Row Search" {
     out "Not Found";
     pin Column: int = 0;
     pin "First Search Row": int = 0;
-    pin Operation: T."Comparison Operator" = 1;
+    pin Operation: T."Comparison Operator" = "Equal";
     pout "First Row Found": int = 0;
     target Target: T.Array;
 }
@@ -246,7 +246,7 @@ extern block "Test Cell" {
     out False;
     pin "Row Index": int = 0;
     pin Column: int = 0;
-    pin Operation: T."Comparison Operator" = 1;
+    pin Operation: T."Comparison Operator" = "Equal";
     target Target: T.Array;
 }
 
@@ -306,7 +306,7 @@ extern block "Value Count" {
     in In;
     out Out;
     pin Column: int = 1;
-    pin Operator: T."Comparison Operator" = 1;
+    pin Operator: T."Comparison Operator" = "Equal";
     pout Count: int = 0;
     target Target: T.Array;
 }
@@ -337,7 +337,7 @@ extern block "Insert Column" {
     out Out;
     pin Index: int = -1;
     pin "Column Name": str = "New Column";
-    pin "Column Type": T."Array Column Type" = 1;
+    pin "Column Type": T."Array Column Type" = "Integer";
     pin "Parameter Type": T."Registered Parameter" = vec3;
     target Target: T.Array;
 }
@@ -499,7 +499,7 @@ extern block "Get Component" {
     pout "Component 1": float;
     pout "Component 2": float;
     pout "Component 3": float;
-    setting "Rectangle/Box Mode": T."Rectangle Mode" = 1;
+    setting "Rectangle/Box Mode": T."Rectangle Mode" = "Corners";
 }
 
 @[guid: guid"47dc3232-64bf203a", version: 131072]
@@ -521,7 +521,7 @@ extern block Identity {
 extern block "Mini Calculator" {
     in In;
     out Out;
-    pin Operator: T."Binary Operator" = 1;
+    pin Operator: T."Binary Operator" = "+";
     pin a: float;
     pin b: float;
     pout x: float;
@@ -564,7 +564,7 @@ extern block "Set Component" {
     pin "Component 2": float;
     pin "Component 3": float;
     pout Variable: vec3;
-    setting "Rectangle/Box Mode": T."Rectangle Mode" = 1;
+    setting "Rectangle/Box Mode": T."Rectangle Mode" = "Corners";
 }
 
 @[guid: guid"655e6af4-08c0596f", version: 65536]
@@ -623,7 +623,7 @@ extern block "Add To Group" {
 extern block "Fill Group By Class" {
     in In;
     out Out;
-    pin Class: T."Registered Class" = 19;
+    pin Class: T."Registered Class" = "Behavioral Object";
     pin "Derived Classes": bool = false;
     pin "Only In Current Scene": bool = true;
     target Target: T.Group;
@@ -633,7 +633,7 @@ extern block "Fill Group By Class" {
 extern block "Group Operator" {
     in In;
     out Out;
-    pin Operator: T."Sets Operator" = 1;
+    pin Operator: T."Sets Operator" = "Union";
     pin Set: T.Attribute;
     target Target: T.Group;
 }
@@ -948,7 +948,7 @@ extern block "Broadcast Message" {
     in In;
     out Out;
     pin Message: T.Message = "OnClick";
-    pin Type: T."Registered Class" = 19;
+    pin Type: T."Registered Class" = "Behavioral Object";
     target Target: T."Behavioral Object";
 }
 
@@ -1234,7 +1234,7 @@ extern block "Object Between" {
     out No;
     pin "Object 1": T."3D Entity";
     pin "Object 2": T."3D Entity";
-    pin "Intersection Precision Level": T."Intersection Precision Level" = 2;
+    pin "Intersection Precision Level": T."Intersection Precision Level" = "Face";
     pin "Test Only Obstacles": bool = true;
     pout Obstacle: T."3D Entity";
 }
@@ -1252,7 +1252,7 @@ extern block Proximity {
     pin Barycenter: bool;
     pout "Current Distance": float;
     local "": int = 2;
-    setting "Use Ouputs:": T."Proximity 7FFF5699-7571336D" = 15;
+    setting "Use Ouputs:": T."Proximity 7FFF5699-7571336D" = "In Range | Out Range | Enter Range | Exit Range";
 }
 
 @[guid: guid"671e4a87-383b2912", version: 65536]
@@ -1301,7 +1301,7 @@ extern block Test {
     in In;
     out True;
     out False;
-    pin Test: T."Comparison Operator" = 1;
+    pin Test: T."Comparison Operator" = "Equal";
     pin A: float;
     pin B: float;
 }

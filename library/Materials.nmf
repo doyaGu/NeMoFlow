@@ -68,7 +68,7 @@ extern block "Set Color Key" {
 extern block "Set Dest Blend" {
     in In;
     out Out;
-    pin "Blending Mode": T."Blend Factor" = 1;
+    pin "Blending Mode": T."Blend Factor" = "Zero";
     target Target: T.Material;
 }
 
@@ -77,9 +77,9 @@ extern block "Set Blend Modes" {
     in In;
     out Out;
     pin Blend: bool = true;
-    pin "Source Blend": T."Blend Factor" = 5;
-    pin "Destination Blend": T."Blend Factor" = 6;
-    pin "Texture Blend": T."Texture Blend Mode" = 2;
+    pin "Source Blend": T."Blend Factor" = "Source Alpha";
+    pin "Destination Blend": T."Blend Factor" = "Inverse Source Alpha";
+    pin "Texture Blend": T."Texture Blend Mode" = "Modulate";
     target Target: T.Material;
 }
 
@@ -104,7 +104,7 @@ extern block "Set Emissive" {
 extern block "Set Fill Mode" {
     in In;
     out Out;
-    pin "Fill Mode": T."Fill Mode" = 2;
+    pin "Fill Mode": T."Fill Mode" = "WireFrame";
     target Target: T.Material;
 }
 
@@ -112,7 +112,7 @@ extern block "Set Fill Mode" {
 extern block "Set Lighting Mode" {
     in In;
     out Out;
-    pin "Lighting Mode": T."Lit Mode" = 0;
+    pin "Lighting Mode": T."Lit Mode" = "Prelit";
     target Target: T."3D Entity";
 }
 
@@ -154,7 +154,7 @@ extern block "Set Prelit Color" {
 extern block "Set Shade Mode" {
     in In;
     out Out;
-    pin ShadeMode: T."Shade Mode" = 1;
+    pin ShadeMode: T."Shade Mode" = "Flat";
     target Target: T.Material;
 }
 
@@ -171,7 +171,7 @@ extern block "Set Specular" {
 extern block "Set Src Blend" {
     in In;
     out Out;
-    pin "Blending Mode": T."Blend Factor" = 2;
+    pin "Blending Mode": T."Blend Factor" = "One";
     target Target: T.Material;
 }
 
@@ -181,7 +181,7 @@ extern block "Set Texture" {
     out Out;
     pin Texture: T.Texture;
     pin "Perspective Correct": bool = true;
-    pin "Address Mode": T."Address Mode" = 1;
+    pin "Address Mode": T."Address Mode" = "Wrap";
     target Target: T.Material;
 }
 
@@ -189,7 +189,7 @@ extern block "Set Texture" {
 extern block "Set Texture Mag" {
     in In;
     out Out;
-    pin Mode: T."Filter Mode" = 2;
+    pin Mode: T."Filter Mode" = "Linear";
     target Target: T.Material;
 }
 
@@ -197,7 +197,7 @@ extern block "Set Texture Mag" {
 extern block "Set Texture Min" {
     in In;
     out Out;
-    pin Mode: T."Filter Mode" = 2;
+    pin Mode: T."Filter Mode" = "Linear";
     target Target: T.Material;
 }
 
@@ -221,7 +221,7 @@ extern block "Set Both Sided" {
 extern block "Set Wrap Mode" {
     in In;
     out Out;
-    pin "Wrap Mode": T."Wrap Mode" = 0;
+    pin "Wrap Mode": T."Wrap Mode" = "None";
     target Target: T."3D Entity";
 }
 
@@ -230,7 +230,7 @@ extern block "Set Material Z Buffer" {
     in In;
     out Out;
     pin "Z Buffer Write": bool = true;
-    pin "Z Compare Function": T."Z Compare Function" = 4;
+    pin "Z Compare Function": T."Z Compare Function" = "Less Equal";
     target Target: T.Material;
 }
 
@@ -239,7 +239,7 @@ extern block "Set Alpha Test" {
     in In;
     out Out;
     pin "Alpha Test Enable": bool = true;
-    pin "Alpha Test Function": T."Z Compare Function" = 7;
+    pin "Alpha Test Function": T."Z Compare Function" = "Greater Equal";
     pin "Alpha Reference Value": int = 0;
     target Target: T.Material;
 }
@@ -276,7 +276,7 @@ extern block "Set Channel Dest Blend" {
     in In;
     out Out;
     pin Channel: int = 0;
-    pin "Blending Mode": T."Blend Factor" = 6;
+    pin "Blending Mode": T."Blend Factor" = "Inverse Source Alpha";
     target Target: T.Mesh;
 }
 
@@ -294,7 +294,7 @@ extern block "Set Channel Src Blend" {
     in In;
     out Out;
     pin Channel: int = 0;
-    pin "Blending Mode": T."Blend Factor" = 5;
+    pin "Blending Mode": T."Blend Factor" = "Source Alpha";
     target Target: T.Mesh;
 }
 
@@ -341,7 +341,7 @@ extern block "Environment Mapping" {
     in In;
     out Out;
     pin Channel: int = -1;
-    pin Options: T."11416CD2-293C701E" = 4;
+    pin Options: T."11416CD2-293C701E" = "Use Ref Orientation";
     pin "Projection Ref": T."3D Entity";
     target Target: T."3D Object";
 }

@@ -547,6 +547,13 @@ static bool declared_member(void *user, size_t index, const char **name, int32_t
     return true;
 }
 
+bool nmf_extern_type_named_value(const nmf_extern_type_t *t, nmf_text_t names, int32_t *out)
+{
+    return (t->body == NMF_TYPE_BODY_ENUM || t->body == NMF_TYPE_BODY_FLAGS) &&
+           nmf_member_text_read(names.data, names.size, t->body == NMF_TYPE_BODY_FLAGS, declared_member,
+                                (void *)t, out);
+}
+
 /* Validate literals against the source identity before a builder is selected.
  * Exact buffers and storage selectors have separate transport contracts. */
 const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
@@ -591,6 +598,7 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
         return NULL;
     nmf_written_t form = slot ? nmf_extern_type_form(slot) :
         nmf_extern_type_form(&(nmf_extern_type_t){.guid = word->guid});
+    const nmf_guid_t guid = slot ? slot->guid : word->guid;
     int64_t integer;
     double number;
     nmf_text_t text;
@@ -599,8 +607,7 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
         if (slot && (slot->body == NMF_TYPE_BODY_ENUM || slot->body == NMF_TYPE_BODY_FLAGS) &&
             nmf_static_string(x, &text)) {
             int32_t member;
-            return nmf_member_text_read(text.data, text.size, slot->body == NMF_TYPE_BODY_FLAGS,
-                                        declared_member, (void *)slot, &member)
+            return nmf_extern_type_named_value(slot, text, &member)
                        ? NULL
                        : "the name is no member of the value's type";
         }
@@ -617,7 +624,8 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
             if (errno || end == text.data || *end)
                 return "invalid finite float value";
         } else if (!nmf_static_number(x, &number) &&
-                   !(word && nmf_guid_equal(word->guid, NMF_GUID_TIME) && nmf_static_time(x, &number)))
+                   !(nmf_guid_equal(guid, NMF_GUID_TIME) && nmf_static_time(x, &number)) &&
+                   !(nmf_guid_equal(guid, NMF_GUID_ANGLE) && nmf_static_angle(x, &number)))
             return "float storage requires a number or numeric string";
         return isfinite((float)number) ? NULL : "float storage must be finite binary32";
     case NMF_WRITTEN_NONE:
@@ -625,6 +633,30 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
     default:
         return NULL;
     }
+}
+
+const char *nmf_missing_unit(nmf_guid_t type, const nmf_ast_expr_t *value)
+{
+    const bool time = nmf_guid_equal(type, NMF_GUID_TIME), angle = nmf_guid_equal(type, NMF_GUID_ANGLE);
+    if ((!time && !angle) || !value || value->kind != NMF_EXPR_VALUE)
+        return NULL;
+    const nmf_value_kind_t kind = value->as.value->kind;
+    if (kind == (time ? NMF_VALUE_TIME : NMF_VALUE_ANGLE) || kind == NMF_VALUE_NONE || kind == NMF_VALUE_BYTES)
+        return NULL;
+    return time ? "A time is written with its unit, such as 350ms or 1.5s"
+                : "An angle is written with its unit, such as 90deg";
+}
+
+/* The type a slot is of; false when no one knows the name. */
+static bool slot_guid(const nmf_static_t *st, const char *written, const nmf_extern_type_t *slot, nmf_guid_t *out)
+{
+    const nmf_catalog_t *n = st->native_catalog;
+    const nmf_word_t *word = !slot && written ? nmf_word_of_name(written) : NULL;
+    if (slot || word) {
+        *out = slot ? slot->guid : word->guid;
+        return true;
+    }
+    return written && n && n->type && n->type(n->user, written, out);
 }
 
 /* Whether a type the library does not declare, written as the host names
@@ -644,6 +676,12 @@ bool nmf_extern_types_hold(nmf_static_t *st, const char *written, const nmf_exte
     if (made && !(slot && nmf_guid_equal(made->guid, slot->guid))) {
         nmf_static_fail(st, span, "A value of type '%s' is not one of type '%s'", made->name,
                         slot ? slot->name : written);
+        return false;
+    }
+    nmf_guid_t type;
+    const char *unit = value && slot_guid(st, written, slot, &type) ? nmf_missing_unit(type, value) : NULL;
+    if (unit) {
+        nmf_static_fail(st, span, "%s", unit);
         return false;
     }
     bool exact = value && value->kind == NMF_EXPR_VALUE && value->as.value->kind == NMF_VALUE_BYTES;

@@ -231,9 +231,9 @@ A name that a scope already has takes the next free number, in the order
 the scope declares them: `Key_Event`, `Key_Event_2`, `Key_Event_3`.
 Locals read as `local` lines with their values:
 
-- int, bool and string values as literals, and a float or time as the
-  shortest decimal that names its saved 32-bit value, such as `4.3` or
-  `250ms`;
+- int, bool and string values as literals, and a float, time or angle as
+  the shortest decimal that names its saved 32-bit value, such as `4.3`,
+  `250ms` or `90deg`;
 - an object type as `none` or as the saved object it holds, by name when no
   other object in the file has that name and by file ID otherwise, as in
   `local "Target (Array)": Array = object("CurrentLevel");`;
@@ -278,8 +278,9 @@ names use quotes, as in `&"My Motion"` or `&"in"`.
 In an anchored export you can change the value of a local, whether it is
 written as a `local` line or in a node's `with`, and the four-byte `buffer`
 fields of raw Integer and Boolean locals. This includes locals in nested
-graphs and across scripts. A float takes any number and a time a duration
-such as `2.5s`. Each is rounded to the 32-bit value the file stores, so
+graphs and across scripts. A float takes any number, a time a duration such
+as `2.5s` and an angle degrees such as `90deg`; a time or an angle without
+its unit is refused, in a new source as well. Each is rounded to the 32-bit value the file stores, so
 other digits for the same value change nothing, here and in the numbers of
 `vec3(...)` and other types. An enum or flags value takes member names or
 an integer, a key `key("A")` or its scan code, and a Registered Parameter
@@ -369,8 +370,8 @@ input's flow.
 
 Values read as a reader names them: enumerations and flags by the names the
 `types` library gives, attributes and keys by name, saved data as `[Type]`,
-and numbers, times and several numbers as decompile writes them, as `0.5`,
-`250ms` and `vec3(0.0, 1.0, 0.0)`. A local that no output writes reads as
+and numbers, times, angles and several numbers as decompile writes them, as
+`0.5`, `250ms`, `90deg` and `vec3(0.0, 1.0, 0.0)`. A local that no output writes reads as
 its saved value; one that several inputs read is written once at the top of
 its graph, as `const Force Value = 0.03`, and read by its name. An `Op` whose
 result only the node it goes straight on to reads is written inside that

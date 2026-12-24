@@ -80,6 +80,12 @@ const nmf_extern_type_t *nmf_extern_types_constructed(nmf_static_t *, const nmf_
 /* A storage diagnostic for a resolved port, or NULL when valid or unknown. */
 const char *nmf_invalid_port_literal(const nmf_ast_item_t *);
 
+/* The value of a declared enum or flags type a text of its members' names
+ * is; false for a type of neither kind or a name no member has. */
+bool nmf_extern_type_named_value(const nmf_extern_type_t *, nmf_text_t names, int32_t *out);
+/* What a number for a slot of type `type` lacks: a time and an angle are
+ * written with their unit. NULL when `value` lacks nothing. */
+const char *nmf_missing_unit(nmf_guid_t type, const nmf_ast_expr_t *value);
 /* Whether a value can be one of a slot of type `slot` (named `written`; a
  * declared type, or NULL for the host's): a value written `Type(...)` has
  * to be of the slot's type, and a slot of a type with components holds

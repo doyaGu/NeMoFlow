@@ -39,7 +39,7 @@ extern block "Edit 2D Entity" {
     pin "Stick Right": bool = false;
     pin "Stick Top": bool = false;
     pin "Stick Bottom": bool = false;
-    setting "Edited Components :": T.SpriteEdition = 119;
+    setting "Edited Components :": T.SpriteEdition = "Position | Z Ordering | Background | Pickable | Clip To Parent | Parent Alignment";
     target Target: T."2D Entity";
 }
 
@@ -100,8 +100,8 @@ extern block Blink {
 extern block "Make Transparent" {
     in In;
     out Out;
-    pin "Source Blend": T."Blend Factor" = 5;
-    pin "Destination Blend": T."Blend Factor" = 6;
+    pin "Source Blend": T."Blend Factor" = "Source Alpha";
+    pin "Destination Blend": T."Blend Factor" = "Inverse Source Alpha";
     pin Alpha: float = 0.5;
     pin Hierarchy: bool = true;
     target Target: T."Render Object";
@@ -149,10 +149,10 @@ extern block "Planar Filter" {
     pin "Filtering Color": T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 0.5019608);
     pin "Additional Color": T.Color = T.Color(0, 0, 0, 0);
     pin Texture: T.Texture;
-    pin "Source Blend": T."Blend Factor" = 5;
-    pin "Dest Blend": T."Blend Factor" = 6;
-    pin "Texture Mag Mode": T."Filter Mode" = 2;
-    pin "Texture Min Mode": T."Filter Mode" = 2;
+    pin "Source Blend": T."Blend Factor" = "Source Alpha";
+    pin "Dest Blend": T."Blend Factor" = "Inverse Source Alpha";
+    pin "Texture Mag Mode": T."Filter Mode" = "Linear";
+    pin "Texture Min Mode": T."Filter Mode" = "Linear";
 }
 
 @[guid: guid"1d2d378d-4a4f36b6", version: 65536]
@@ -214,7 +214,7 @@ extern block "Texture Render" {
     local "": T.None;
     setting "": T.None;
     setting "": T.None;
-    setting "Render Options": T."Render Options" = 312;
+    setting "Render Options": T."Render Options" = "Use Camera Ratio | Clear ZBuffer | Clear Back Buffer | Clear Only Viewport";
     setting "(CubeMap) Render Face by Face": bool = false;
     target Target: T.Texture;
 }
@@ -231,7 +231,7 @@ extern block "Planar Reflection" {
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "Reflection Group(s)": T.Filter = 1;
+    pin "Reflection Group(s)": T.Filter = "1";
     pin "Plane Normal": vec3 = vec3(0, 1, 0);
     setting "Discard Off Mirror Reflection": bool = true;
     target Target: T."3D Entity";
@@ -243,7 +243,7 @@ extern block "Planar Shadow" {
     in Off;
     out "Exit On";
     out "Exit Off";
-    pin "Shadowing Group(s)": T.Filter = 1;
+    pin "Shadowing Group(s)": T.Filter = "1";
     pin Light: T.Light;
     pin Color: T.Color = T.Color(0, 0, 0, 1.0000001);
     pin "Plane Normal": vec3 = vec3(0, 1, 0);
@@ -279,7 +279,7 @@ extern block "Render Curve" {
     pin Up: vec3 = vec3(0, 1, 0);
     pin "Tube Lighting": bool = false;
     pin "Tube Tesselation": int = 3;
-    setting "Render Mode": T."Curve Rendering" = 1;
+    setting "Render Mode": T."Curve Rendering" = "Cross";
     target Target: T.Curve;
 }
 
@@ -376,7 +376,7 @@ extern block "Show Mouse Cursor" {
 extern block "Set 3DSprite Mode" {
     in In;
     out Out;
-    pin Mode: T."3DSprite Mode" = 1;
+    pin Mode: T."3DSprite Mode" = "XRotate";
     target Target: T."3D Sprite";
 }
 
@@ -464,8 +464,8 @@ extern block Statistics {
     pout "Objects Drawn": int;
     pout "Vertices Processed": int;
     setting "Frame Rate": bool = true;
-    setting "General Time": T."General Time Statistics" = 255;
-    setting Behavioral: T."Behavioral Statistics" = 31;
+    setting "General Time": T."General Time Statistics" = "Interface | Processing | Rendering | Parametric Operation | Animation Management | IK Management | Total Behavior | Behavior Execution";
+    setting Behavioral: T."Behavioral Statistics" = "Active Objects Executed | Behaviors Executed | Building Blocks Executed | Links Parsed | Links Delayed";
     setting Rendering: T."Renderal Statistics" = 31;
 }
 
@@ -473,8 +473,8 @@ extern block Statistics {
 extern block "Set Render Options" {
     in In;
     out Out;
-    pin "Render Options": T."Render Options" = 507;
-    pin "Global Shade Mode": T."Global Shade Mode" = 4;
+    pin "Render Options": T."Render Options" = "Background Sprites | Foreground Sprites | Use Camera Ratio | Clear ZBuffer | Clear Back Buffer | Clear Stencil Buffer | Buffer Swapping | Clear Only Viewport";
+    pin "Global Shade Mode": T."Global Shade Mode" = "Material Default";
     pin "Use Textures": bool = true;
     pin "Add Wireframe Layer": bool = false;
 }

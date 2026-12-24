@@ -90,6 +90,10 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
         o = object(t);
         put(t, o, "$time", checked(t, yyjson_mut_real(t->doc, v->as.real)));
         return o;
+    case NMF_VALUE_ANGLE:
+        o = object(t);
+        put(t, o, "$angle", checked(t, yyjson_mut_real(t->doc, v->as.real)));
+        return o;
     case NMF_VALUE_BYTES:
     case NMF_VALUE_GUID:
         o = object(t);

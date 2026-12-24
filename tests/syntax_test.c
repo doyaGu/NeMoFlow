@@ -954,6 +954,17 @@ static void object_syntax(void)
     nmf_free(text);
     nmf_ast_destroy(tree);
 
+    /* An angle keeps its unit, its sign and its digits when printed. */
+    tree = parsed("script S on none { local a: angle = 90deg; local b: angle = -22.5deg; }");
+    text = NULL;
+    REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
+    REQUIRE(strstr(text, "a: angle = 90deg;") && strstr(text, "b: angle = -22.5deg;"));
+    copy = parsed(text);
+    REQUIRE(copy->root_count == 1);
+    nmf_ast_destroy(copy);
+    nmf_free(text);
+    nmf_ast_destroy(tree);
+
     /* An object named in quotes keeps its quotes when printed. */
     tree = parsed("object \"in\": Entity3D {id: 1;}\nobject \"a.b c\": Entity3D {id: 2;}");
     text = NULL;

@@ -273,7 +273,7 @@ extern block "Get LOD Attribute" {
 extern block Twist {
     in In;
     out Out;
-    pin Angle: T.Angle = 1.5707963;
+    pin Angle: T.Angle = 89.999996deg;
     pin Bias: float = 0.0;
     pin Axis: vec3 = vec3(0, 1, 0);
     pin "Reset Mesh": bool = true;
@@ -295,7 +295,7 @@ extern block "Add Mesh" {
 extern block Bend {
     in In;
     out Exit;
-    pin Angle: T.Angle = 1.5707963;
+    pin Angle: T.Angle = 89.999996deg;
     pin Direction: float = 0.0;
     pin Axis: vec3 = vec3(0, 0, 1);
     pin "Reset Mesh": bool = true;

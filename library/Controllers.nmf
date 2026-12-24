@@ -39,9 +39,9 @@ extern block "Joystick Waiter" {
     pout Sliders: T."Vector 2D" = T."Vector 2D"(0, 0);
     pout "Point Of View": T.Angle;
     setting "Axis Sensitivity": vec3 = vec3(0.5, 0.1, 0.5);
-    setting "Axis Outputs": T."Joy Axis" = 3;
-    setting "Button Outputs": T.Filter = 1;
-    setting "Relative Moves": T."Joy Axis" = 448;
+    setting "Axis Outputs": T."Joy Axis" = "Axis X | Axis Y";
+    setting "Button Outputs": T.Filter = "1";
+    setting "Relative Moves": T."Joy Axis" = "Slider 1 | Slider 2 | Pov";
 }
 
 @[guid: guid"1af2274b-6b8c1524", version: 65536, variable: ["pin"]]
@@ -147,5 +147,5 @@ extern block "Mouse Waiter" {
     pout "Middle Button": bool = false;
     pout "Right Button": bool = false;
     setting "Stay Active": bool = true;
-    setting Outputs: T."Mouse Event" = 255;
+    setting Outputs: T."Mouse Event" = "Move | Left Button Down | Left Button Up | Right Button Down | Right Button Up | Middle Button Down | Middle Button Up | Roll Received";
 }

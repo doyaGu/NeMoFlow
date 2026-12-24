@@ -147,8 +147,8 @@ extern block "Character Go To" {
     out "Loop Out";
     pin "Target Object": T."3D Entity";
     pin Distance: float = 12.0;
-    pin "Character Direction": T.Direction = 1;
-    pin "Limit Angle": T.Angle = 1.2217305;
+    pin "Character Direction": T.Direction = "X";
+    pin "Limit Angle": T.Angle = 70deg;
     pin Reverse: bool = false;
     local Messages: T.Buffer;
     target Target: T.Character;
@@ -179,7 +179,7 @@ extern block "Enhanced Character Curve Follow" {
     pin "Curve To Follow": T.Curve;
     pin "Start Percentage": T.Percentage = 0.0;
     pin "End Percentage": T.Percentage = 1.0;
-    pin "Character Direction": T.Direction = 1;
+    pin "Character Direction": T.Direction = "X";
     pin Animation: T.Animation = none;
     pin Loop: bool = false;
     pout "Current Percentage": T.Percentage = 0.0;

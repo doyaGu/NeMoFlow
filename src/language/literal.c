@@ -98,6 +98,15 @@ void nmf_literal_write_float(nmf_buffer_t *b, float value)
     write_scalar(b, doc, doc ? yyjson_mut_float(doc, value) : NULL, YYJSON_WRITE_FP_TO_FLOAT);
 }
 
+void nmf_literal_write_degrees(nmf_buffer_t *b, double degrees)
+{
+    if (fabs(degrees) < 1e15 && degrees == trunc(degrees) && !(degrees == 0 && signbit(degrees)))
+        nmf_printf(b, "%lld", (long long)degrees);
+    else
+        nmf_literal_write_real(b, degrees);
+    nmf_printf(b, "deg");
+}
+
 bool nmf_literal_word(nmf_text_t text)
 {
     if (!text.size || !(nmf_ascii_alpha(text.data[0]) || text.data[0] == '_'))
