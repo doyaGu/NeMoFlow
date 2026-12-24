@@ -1,0 +1,9 @@
+// A behavior ends its handler before a node it started runs, so what follows
+// a then would run before the then's body.
+script S on none {
+    in Start; in Stop; in Go; out Done;
+    lifecycle(start: Start, stop: Stop);
+    reg count: int = 0;
+    node relay: Nop;
+    on go(Go) { if count == 0 { emit relay.in[0] then { count += 1; } } count += 2; }
+}

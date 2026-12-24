@@ -656,6 +656,35 @@ static bool check_node_priority(nmo_context_t *ctx, const char *scratch)
     return ok;
 }
 
+/* The statements of unnamed handlers run in the order written, each with its
+ * thens and what it starts in that frame. */
+static bool check_statement_order(nmo_context_t *ctx, const char *scratch)
+{
+    nmf_report_t report = {0};
+    nmo_document_t *doc = compile_timing_graph(ctx, scratch, "statement-order",
+                                               nmf_test_statement_order_source, &report);
+    nmo_engine_t *engine = NULL;
+    int32_t result = 0;
+    bool ok = false;
+    if (doc) {
+        const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+        const nmo_object_id_t script = behavior_named(repo, "StatementOrder");
+        const nmo_object_id_t output = object_named(repo, "Trace");
+        ok = output && bind_control_script(doc, script) &&
+             nmo_engine_create(doc, NULL, &engine) == NMO_OK && nmo_bb_virtools_register(engine) == NMO_OK &&
+             nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+             nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK && word(engine, output, &result) && result == 7234;
+    }
+    if (!ok)
+        fprintf(stderr, "Statements ran in the order %d, not 7234 %s\n", (int)result,
+                report.detail ? report.detail : "");
+    nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    nmf_report_release(&report);
+    return ok;
+}
+
 static bool delay_event_edge(nmo_document_t *doc, const char *name, const char *path, bool branch)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
@@ -4847,7 +4876,7 @@ int main(int argc, char **argv)
     bool entity_ok = argc != 5 || check_entity_actions(argv[1], argv[2]);
     bool wall_ok = argc != 5 || check_wall_pause(ctx, argv[2]);
     bool target_ok = argc != 5 || check_exposed_target(ctx, argv[2]);
-    bool feedback_ok = argc != 5 || (check_node_priority(ctx, argv[2]) &&
+    bool feedback_ok = argc != 5 || (check_node_priority(ctx, argv[2]) && check_statement_order(ctx, argv[2]) &&
                                     check_control_feedback(ctx, argv[2]) && check_nested_bridge(ctx, argv[2]) &&
                                     check_managed_delayed_anchor(ctx, argv[2]) &&
                                     check_reentered_delay(ctx, argv[2], false) &&

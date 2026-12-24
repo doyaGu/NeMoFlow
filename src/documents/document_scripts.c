@@ -1037,6 +1037,13 @@ static bool end_statement(projection *p, const val *b, const fold *f, size_t lin
     return !p->out->failed;
 }
 
+/* The k-th link a body looks at. Of the nodes an output starts, the one it
+ * links last runs first, so a readable body lists its links last first and
+ * its statements run in the order written. */
+static size_t body_link(const projection *p, size_t count, size_t k)
+{
+    return p->readable ? count - 1 - k : k;
+}
 static bool write_action(projection *p, const val *b, route *edges, size_t count, fold *plan, size_t i,
                          int depth, val *routes);
 /* After the statement edge i writes, what the node it starts runs from
@@ -1118,10 +1125,12 @@ static bool write_thens(projection *p, const val *b, route *edges, size_t count,
             }
         }
         nmf_printf(p->out, "{\n");
-        for (size_t j = 0; j < count; j++)
+        for (size_t n = 0; n < count; n++) {
+            const size_t j = body_link(p, count, n);
             if (edges[j].merged && edges[j].start == i && same_ref(edges[j].src, at(outs, k)) &&
                 !edges[j].written && !write_action(p, b, edges, count, plan, j, base + 4, routes))
                 return false;
+        }
     }
     if (first)
         nmf_printf(p->out, ";\n");
@@ -1209,10 +1218,12 @@ static bool write_action(projection *p, const val *b, route *edges, size_t count
                 break;
             nmf_printf(p->out, "%*s} else {\n", depth, "");
         }
-        for (size_t j = 0; j < count; j++)
+        for (size_t m = 0; m < count; m++) {
+            const size_t j = body_link(p, count, m);
             if (plan[j].parent == i + 1 && plan[j].arm == arm &&
                 !write_action(p, b, edges, count, plan, j, depth + (f->labels ? 8 : 4), routes))
                 return false;
+        }
         if (f->labels)
             nmf_printf(p->out, "%*s}\n", depth + 4, "");
     }
@@ -1712,7 +1723,8 @@ static bool handlers(projection *p, const val *b, val *binding, const link_plan 
         nmf_printf(p->out, ") {\n");
         if (p->readable && plan[i].group)
             single_line(p->out, line, false);
-        for (size_t j = i; j < length(links); j++) {
+        for (size_t k = 0; k < length(links); k++) {
+            const size_t j = body_link(p, length(links), k);
             route *r = edges + j;
             if (!immediate(r) || plan[j].parent || r->written || !same_ref(r->src, e->src))
                 continue;

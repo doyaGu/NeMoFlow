@@ -32,6 +32,7 @@ extern const struct nmf_test_wire_number {
     int32_t input, expected;
 } nmf_test_wire_numbers[8];
 extern const char nmf_test_node_priority_source[];
+extern const char nmf_test_statement_order_source[];
 extern const char nmf_test_fixed_pulse_budget_source[];
 extern const char nmf_test_timed_budget_source[];
 extern const char nmf_test_shared_waits_source[];

@@ -420,6 +420,7 @@ reject-string-control	open	E_FLOW_SYNTAX	not-driven	reject	Invalid string escape
 reject-string-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated string
 reject-then-in-loop	open	E_FLOW_STATIC	not-driven	reject	then cannot follow a statement in for or update, which can start 'relay' more than once
 reject-then-mixed	open	E_FLOW_SYNTAX	not-driven	reject	then without an output follows the node's only output, so it is its only clause
+reject-then-not-last	open	E_FLOW_STATIC	not-driven	reject	This runs before the then above it, whose body waits for the whole handler; write the statement with then last
 reject-then-output-linked	open	E_FLOW_STATIC	not-driven	reject	An output a then follows has no other reader, but one of 'relay''s does
 reject-then-own-output	open	E_FLOW_SYNTAX	not-driven	reject	then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
 reject-then-reads-let	open	E_FLOW_STATIC	not-driven	reject	A then body runs after its handler ends and cannot read its 'step'

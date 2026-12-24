@@ -1784,7 +1784,8 @@ endif()
 
 # A then after a statement that starts a node is a handler of the node's
 # output; unnamed handlers that only pass pulses on are links. Written
-# either way, the graph compiles to the same file.
+# either way, the graph compiles to the same file. Of the nodes one output
+# starts the last linked runs first, so its links are last statement first.
 set(head [=[script S on none {
     in Go; in Alt; out Done; out Other;
     node a: Nop; node b: Nop; node t: Test;
@@ -1794,8 +1795,14 @@ set(chain_links [=[    link Go -> a.in[0]; link Alt -> a.in[0]; link a.out[0] ->
 set(branch [=[    on (Go) { emit t.in[0] then out["True"] { emit Done; } then out["False"] { emit Other; } }]=])
 set(branch_links [=[    link Go -> t.in[0]; link t.out["True"] -> Done; link t.out["False"] -> Other;]=])
 set(block [=[    on (Go) { emit a.in[0] then { emit b.in[0]; emit Done; } }]=])
-set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> b.in[0]; link a.out[0] -> Done;]=])
-foreach(name IN ITEMS chain branch block)
+set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> Done; link a.out[0] -> b.in[0];]=])
+# The links of one output trade places alone, however handlers name it.
+set(fork [=[    on (Go) { emit a.in[0]; }
+    on (a.out[0]) { emit b.in[0] then Done; emit t.in[0]; }
+    on (a.out["Out 0"]) { emit Other; }]=])
+set(fork_links [=[    link Go -> a.in[0]; link a.out[0] -> Other; link a.out[0] -> t.in[0]; link a.out[0] -> b.in[0];
+    link b.out[0] -> Done;]=])
+foreach(name IN ITEMS chain branch block fork)
     file(WRITE "${SCRATCH}/then-${name}.nmf" "${head}${${name}}\n}\n")
     file(WRITE "${SCRATCH}/then-${name}.links.nmf" "${head}${${name}_links}\n}\n")
     run_cli(0 "" compile --new "${SCRATCH}/then-${name}.nmf" -o "${SCRATCH}/then-${name}.nms")
@@ -1980,6 +1987,9 @@ set(via_bad_head [=[script S on none {
     node id: Identity; node id2: Identity; node t: Test; node sel: "Parameter Selector";
 ]=])
 set(via_read_after [=[    on (Go) { x = 1 via id; y = x via id2; }]=])
+set(via_read_named [=[    on go(Go) { x = 1 via id; y = x via id2; }]=])
+set(via_read_priority [=[    node first: Nop; @[priority: 1] node late: Identity;
+    link Go -> first.in[0]; on (first.out[0]) { x = 1 via id; y = x via late; }]=])
 set(via_twice [=[    on (Go) { x = 1 via id; } on (A) { x = 2 via id; }]=])
 set(via_two_places [=[    on (Go) { x = 1 via sel.in[0]; } on (A) { y = 2 via sel.in[1]; }]=])
 set(via_register [=[    reg r: int = 0; on (Go) { r = 1 via id; }]=])
@@ -1993,7 +2003,9 @@ set(via_wrong_node [=[    on (Go) { if x > 1 via id { emit A; } }]=])
 set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } on (Go) { x = 1 via own; }]=])
 set(with_fixed [=[    node n: Timer with { out Later; } link Go -> n.in[0];]=])
 set(with_untyped [=[    node sw: "Switch On Parameter" with { pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
-set(via_read_after_says "'x' is written when the node of its via statement runs, after this")
+set(via_read_after_says "The statement that writes 'x' may run after this")
+set(via_read_named_says "'x' is written when the node of its via statement runs, after this")
+set(via_read_priority_says "The node that writes 'x' has a lower priority than this one")
 set(via_twice_says "'id' is started by another via statement")
 set(via_two_places_says "A Parameter Selector's statements write one place")
 set(via_register_says "Only the handlers write register 'r'; a local is written by nodes and handlers")
@@ -2007,7 +2019,7 @@ set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
 set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
 set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
 set(with_untyped_says "A slot with adds names its type")
-foreach(name IN ITEMS via_read_after via_twice via_two_places via_register via_misspelt
+foreach(name IN ITEMS via_read_after via_read_named via_read_priority via_twice via_two_places via_register via_misspelt
                       via_let_written via_let_twice via_let_rewritten via_let_typed via_unnamed_if
                       via_wrong_node via_given with_fixed with_untyped)
     file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")

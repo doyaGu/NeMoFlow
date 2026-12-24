@@ -110,6 +110,27 @@ const char nmf_test_node_priority_source[] =
     "    link High.pout[0] -> Low.pin[0]; link Low.pout[0] -> Result;\n"
     "}\n";
 
+/* Each of A to D appends its digit to Trace, A's the x written before it. */
+const char nmf_test_statement_order_source[] =
+    "import operations as O;\n"
+    "script StatementOrder on none {\n"
+    "    in Run; pout Trace: int = 0;\n"
+    "    local tenth: int = 10; local x: int = 1;\n"
+    "    wire next: int = O.Multiplication(Trace, tenth);\n"
+    "    node Go: Nop; node copy: Identity; node test: Test;\n"
+    "    node A: Op<Addition> with { pin p1: int = next; pin p2: int = x; pout res: int -> Trace; }\n"
+    "    node B: Op<Addition> with { pin p1: int = next; pin p2: int = 2; pout res: int -> Trace; }\n"
+    "    node C: Op<Addition> with { pin p1: int = next; pin p2: int = 3; pout res: int -> Trace; }\n"
+    "    node D: Op<Addition> with { pin p1: int = next; pin p2: int = 4; pout res: int -> Trace; }\n"
+    "    link Run -> Go.in[0];\n"
+    "    on (Go.out[0]) {\n"
+    "        x = 7 via copy;\n"
+    "        emit A.in[0] then B.in[0];\n"
+    "        if x == 7 via test { emit C.in[0]; }\n"
+    "    }\n"
+    "    on (Go.out[\"Out 0\"]) { emit D.in[0]; }\n"
+    "}\n";
+
 const char nmf_test_fixed_pulse_budget_source[] =
     "script FixedPulseBudget on none {\n"
     "    in Start; out Done; local Published: float = 0.0;\n"

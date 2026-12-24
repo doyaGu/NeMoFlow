@@ -3343,6 +3343,8 @@ typedef struct vias {
         nmf_ast_type_ref_t type;
     } *writes;
     bool naming; /* via_entry adds an output a statement names. */
+    bool links;   /* The handler has no name: its statements are links. */
+    bool ordered; /* The body follows nodes' outputs, so links run it in the order written. */
 } vias_t;
 
 static int via_child(const vias_t *v, nmf_text_t name)
@@ -3794,6 +3796,15 @@ static nmf_ast_stmt_t *via_emit(vias_t *v, const nmf_ast_stmt_t *s, nmf_ast_name
     return x->as.emit ? x : NULL;
 }
 static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b);
+/* A body that runs when a node answers: a then's or a decision's branch. */
+static nmf_ast_block_t via_body(vias_t *v, nmf_ast_block_t b)
+{
+    bool ordered = v->ordered;
+    v->ordered = v->links;
+    b = via_block(v, b);
+    v->ordered = ordered;
+    return b;
+}
 static int via_node(vias_t *v, const nmf_ast_expr_t *via, enum via_kind *kind)
 {
     if (via->kind != NMF_EXPR_PATH || via->as.path.base) {
@@ -3955,7 +3966,7 @@ static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
             return NULL;
         for (size_t i = 0; i < s->then_count; i++) {
             thens[i] = s->thens[i];
-            thens[i].body = via_block(v, s->thens[i].body);
+            thens[i].body = via_body(v, s->thens[i].body);
         }
     }
     return via_emit(v, s, node, input, thens, s->then_count);
@@ -4011,9 +4022,9 @@ static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
             return NULL;
         }
         if (s->as.branch.then.count)
-            thens[count++] = via_then(e, 0, via_block(v, s->as.branch.then), s->span);
+            thens[count++] = via_then(e, 0, via_body(v, s->as.branch.then), s->span);
         if (s->as.branch.has_else && s->as.branch.otherwise.count)
-            thens[count++] = via_then(e, 1, via_block(v, s->as.branch.otherwise), s->span);
+            thens[count++] = via_then(e, 1, via_body(v, s->as.branch.otherwise), s->span);
     } else {
         if (kind != VIA_CASE) {
             fail(e, via->span, "A case's via names a Switch On Parameter");
@@ -4043,10 +4054,10 @@ static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
                                    s->span)))
                 return NULL;
             if (arm->body.count)
-                thens[count++] = via_then(e, (int64_t)i + 1, via_block(v, arm->body), s->span);
+                thens[count++] = via_then(e, (int64_t)i + 1, via_body(v, arm->body), s->span);
         }
         if (s->as.select.has_default && s->as.select.fallback.count)
-            thens[count++] = via_then(e, 0, via_block(v, s->as.select.fallback), s->span);
+            thens[count++] = via_then(e, 0, via_body(v, s->as.select.fallback), s->span);
     }
     return via_emit(v, s, node, 0, thens, count);
 }
@@ -4143,6 +4154,16 @@ static bool via_stmt_reads(const nmf_ast_stmt_t *s, nmf_text_t name)
         return false;
     }
 }
+/* The execution priority of the node a statement's via names. */
+static int32_t via_priority(const vias_t *v, const nmf_ast_stmt_t *s)
+{
+    const nmf_ast_expr_t *via = s->kind == NMF_STMT_ASSIGN ? s->as.assign.via
+                                : s->kind == NMF_STMT_IF   ? s->as.branch.via
+                                : s->kind == NMF_STMT_CASE ? s->as.select.via
+                                                           : NULL;
+    int at = via && via->kind == NMF_EXPR_PATH ? via_child(v, via->as.path.name.text) : -1;
+    return at < 0 ? 0 : v->items[at]->as.node.priority.value;
+}
 static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
 {
     elaboration_t *e = v->e;
@@ -4157,13 +4178,20 @@ static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
         bool decision = (s->kind == NMF_STMT_IF && s->as.branch.via) ||
                         (s->kind == NMF_STMT_CASE && s->as.select.via);
         if (s->kind == NMF_STMT_ASSIGN && s->as.assign.via) {
-            for (size_t j = i + 1; j < b.count; j++)
-                if (via_stmt_reads(b.items[j], s->as.assign.name.text)) {
-                    fail(e, b.items[j]->span,
-                         "'%s' is written when the node of its via statement runs, after this; "
-                         "read it in a then", s->as.assign.name.text.data);
-                    return b;
-                }
+            for (size_t j = i + 1; j < b.count; j++) {
+                if (!via_stmt_reads(b.items[j], s->as.assign.name.text) ||
+                    (v->ordered && via_priority(v, s) >= via_priority(v, b.items[j])))
+                    continue;
+                fail(e, b.items[j]->span,
+                     v->ordered ? "The node that writes '%s' has a lower priority than this one and runs after "
+                                  "it; read it in a then"
+                     : v->links ? "The statement that writes '%s' may run after this: the nodes a graph's own "
+                                  "input starts run by their places in the graph; read it in a then"
+                                : "'%s' is written when the node of its via statement runs, after this; "
+                                  "read it in a then",
+                     s->as.assign.name.text.data);
+                return b;
+            }
             x = via_assignment(v, s);
         } else if (decision)
             x = via_branch(v, s);
@@ -4179,7 +4207,7 @@ static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
                     return b;
                 for (size_t j = 0; j < s->then_count; j++) {
                     x->thens[j] = s->thens[j];
-                    x->thens[j].body = via_block(v, s->thens[j].body);
+                    x->thens[j].body = via_body(v, s->thens[j].body);
                 }
             }
             switch (s->kind) {
@@ -4312,6 +4340,21 @@ static bool via_selector_slots(vias_t *v, int at)
     }
     return !e->st.failed;
 }
+static bool port_path(const nmf_ast_expr_t *e, const char *lane);
+/* Whether a handler's event is an output of a node, or any() of several. */
+static bool follows_outputs(const nmf_ast_expr_t *event)
+{
+    if (port_path(event, "out"))
+        return true;
+    if (!event || event->kind != NMF_EXPR_PATH || event->as.path.count != 1 ||
+        event->as.path.postfix[0].kind != NMF_POSTFIX_CALL || !nmf_text_is(nmf_ast_callee(event), "any"))
+        return false;
+    nmf_ast_arguments_t events = event->as.path.postfix[0].as.call;
+    for (size_t i = 0; i < events.count; i++)
+        if (!port_path(events.items[i].value, "out"))
+            return false;
+    return events.count > 0;
+}
 static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, const symbols_t *outer,
                                      via_math_t **math)
 {
@@ -4335,6 +4378,8 @@ static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, co
         nmf_ast_item_t *copy = clone(e, h);
         if (!copy)
             return input;
+        v.links = h->as.handler.anonymous;
+        v.ordered = v.links && follows_outputs(h->as.handler.event);
         copy->as.handler.body = via_block(&v, h->as.handler.body);
         v.items[i] = copy;
     }
@@ -4723,6 +4768,13 @@ static nmf_ast_block_t unthen_block(thens_t *t, nmf_ast_block_t b, unsigned loop
     nmf_ast_stmt_t **items = nmf_static_alloc(&t->e->st, (b.count + 1) * sizeof(*items));
     size_t outer = t->scoped;
     for (size_t i = 0; items && i < b.count && !t->e->st.failed; i++) {
+        /* A behavior finishes its handler before any node it started runs. */
+        if (!t->parent->as.handler.anonymous && i + 1 < b.count && stmt_has_thens(b.items[i])) {
+            fail(t->e, b.items[i + 1]->span,
+                 "This runs before the then above it, whose body waits for the whole handler; write the "
+                 "statement with then last");
+            break;
+        }
         items[i] = unthen_stmt(t, b.items[i], loops);
         if (b.items[i]->kind == NMF_STMT_LET && !scope_push(t, b.items[i]->as.let.name.text))
             break;
@@ -4977,10 +5029,31 @@ static bool forwarded_events(nmf_ast_items_t items, const nmf_ast_expr_t *event,
             return false;
     return out->count > 0;
 }
+/* Whether two events may name one pulse, for example `a.out[0]` and
+ * `a.out["Out"]`. */
+static bool same_pulse(elaboration_t *e, nmf_ast_items_t items, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
+{
+    if (nmf_ast_expr_equal(a, b))
+        return true;
+    if (!port_path(a, "out") || !port_path(b, "out") ||
+        !nmf_text_equal(a->as.path.name.text, b->as.path.name.text))
+        return false;
+    slots_t outputs = {0};
+    for (size_t i = 0; i < items.count; i++)
+        if (items.data[i]->kind == NMF_ITEM_NODE &&
+            nmf_text_equal(items.data[i]->as.node.name.text, a->as.path.name.text))
+            outputs = node_slots(e, items.data[i], NMF_PORT_OUT, true);
+    return same_output(&outputs, a, b);
+}
 /* A handler with no name is links: `on (Go) { emit a.in[0]; emit Done; }`
- * links each pulse its event names to each pulse it emits, in the order
- * written, whatever else its graph holds. What links cannot do belongs in
- * a named handler, which is part of the graph's behavior. */
+ * links each pulse its event names to each pulse it emits, whatever else
+ * its graph holds. What links cannot do belongs in a named handler, which
+ * is part of the graph's behavior.
+ *
+ * A node's output wakes what its links reach in the order of the links, and
+ * of nodes of equal priority the last one woken runs first, with all it
+ * starts in that frame. So the links are made last statement first: the
+ * statements then run in the order written, each with its thens. */
 static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
 {
     bool any = false;
@@ -4989,6 +5062,7 @@ static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
     if (!any)
         return input;
     item_list_t out = {0};
+    size_t *places = NULL, links = 0, capacity = 0; /* Where the links made are in `out`. */
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
         if (v->kind != NMF_ITEM_HANDLER || !v->as.handler.anonymous) {
@@ -5025,10 +5099,44 @@ static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
                 link->as.connect.from = events.items[j].value;
                 link->as.connect.to = s->as.emit;
                 link->as.connect.loops = s->loops;
+                if (links == capacity) {
+                    capacity = capacity ? capacity * 2 : 16;
+                    size_t *grown = nmf_static_alloc(&e->st, capacity * sizeof(*grown));
+                    if (!grown)
+                        return input;
+                    if (links)
+                        memcpy(grown, places, links * sizeof(*grown));
+                    places = grown;
+                }
+                places[links++] = out.count;
                 append(e, &out, link);
             }
     }
-    return e->st.failed ? input : (nmf_ast_items_t){out.items, out.count};
+    if (e->st.failed)
+        return input;
+    /* The links of one pulse, which several handlers can name, trade places. */
+    bool *done = nmf_static_alloc(&e->st, (links + 1) * sizeof(*done));
+    size_t *same = nmf_static_alloc(&e->st, (links + 1) * sizeof(*same));
+    if (!done || !same)
+        return input;
+    memset(done, 0, links * sizeof(*done));
+    for (size_t i = 0; i < links; i++) {
+        size_t n = 0;
+        for (size_t j = i; j < links; j++)
+            if (!done[j] && same_pulse(e, input, out.items[places[i]]->as.connect.from,
+                                       out.items[places[j]]->as.connect.from)) {
+                done[j] = true;
+                same[n++] = places[j];
+            }
+        for (size_t j = 0; j < n / 2; j++) {
+            nmf_ast_item_t *first = out.items[same[j]];
+            out.items[same[j]] = out.items[same[n - 1 - j]];
+            out.items[same[n - 1 - j]] = first;
+        }
+    }
+    if (e->st.failed)
+        return input;
+    return (nmf_ast_items_t){out.items, out.count};
 }
 
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,

@@ -2046,7 +2046,7 @@ string(REPLACE [=[name:"Right"]=] [=[name:"Current Platform Rotation After Movem
 native_tree(wide)
 require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Addition(currentPlatformRotationBeforeMovement, currentPlatformRotationAfterMovement);")
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
-require_text("${v8}.flow.readable.nmf" "on (start) {\n        emit other;\n        emit finish;")
+require_text("${v8}.flow.readable.nmf" "on (start) {\n        emit finish;\n        emit other;")
 require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, right);")
 # What the only handler of a node's output runs follows, as `then`, the one
 # statement that starts the node.

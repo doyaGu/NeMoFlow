@@ -1,0 +1,12 @@
+[parse]
+status=0
+tree sha256=b1e5ba9e96eb74ddcd14cc6381c889cc681944e7a802dbe5427ebb3088c165d3 size=600
+[format]
+status=0
+text sha256=f5154e5d10302cff33b9fa3757298a9e3c989d810ddb1cfd6fa06b17d1519fa4 size=436
+stable=1
+faithful=1
+[analyze]
+status=3 line=8 column=73 detail=E_FLOW_STATIC 8:73: This runs before the then above it, whose body waits for the whole handler; write the statement with then last
+[damage]
+cases=356 diagnostics sha256=eac0540011721386431b5a1fe3ec212a4ba437972e04793a3c3a7da70c9681e6 size=31017
