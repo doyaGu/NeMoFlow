@@ -5602,6 +5602,10 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         nmf_static_connections(&e->st, out->as.script.items, false);
     if (!e->st.failed && out->kind == NMF_ROOT_OVERLAY)
         nmf_static_connections(&e->st, out->as.overlay.items, true);
+    if (!e->st.failed && out->kind == NMF_ROOT_SCRIPT)
+        nmf_static_loops(&e->st, out->as.script.items, false);
+    if (!e->st.failed && out->kind == NMF_ROOT_OVERLAY)
+        nmf_static_loops(&e->st, out->as.overlay.items, true);
     return e->st.failed ? NULL : out;
 }
 
@@ -5792,6 +5796,8 @@ static void saved_script(assertions_t *s, const nmf_ast_root_t *root)
         nmf_static_connections(&s->e->st, visible, false);
     else
         nmf_static_assertions(&s->e->st, visible, !complete);
+    if (complete)
+        nmf_static_loops(&s->e->st, visible, false);
     if (handlers)
         check_handlers(s->e, visible);
 }
@@ -5924,6 +5930,8 @@ nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *sources, nmf_blocks_t *bloc
         items[i] = (nmf_ast_items_t){body.items, body.count};
         if (!e.st.failed)
             nmf_static_connections(&e.st, items[i], false);
+        if (!e.st.failed)
+            nmf_static_loops(&e.st, items[i], true);
     }
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)

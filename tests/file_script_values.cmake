@@ -212,3 +212,24 @@ foreach(edit IN ITEMS "angle = 90deg|angle = 90" "Time = 1500ms|Time = 1500"
     file(WRITE "${stem}.bare.nmf" "${bad}")
     run_cli(2 "is written with its unit|takes angles, such as 90deg" compile --new "${stem}.bare.nmf" -o "${stem}.bare.nmo")
 endforeach()
+
+# A mark of a loop is the source's alone: on the emit that closes one it
+# leaves the file as it was, and where nothing leads back it is refused.
+set(closing "then each.in[\"Loop In\"]")
+string(REPLACE "${closing}" "${closing} loops" marked "${lifted}")
+if(marked STREQUAL lifted)
+    message(FATAL_ERROR "The lifted iterator has no emit that closes its loop")
+endif()
+file(WRITE "${stem}.marked.nmf" "${marked}")
+run_cli(0 "" compile --new "${stem}.marked.nmf" -o "${stem}.marked.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.marked.nmo"
+    RESULT_VARIABLE differs)
+if(differs)
+    message(FATAL_ERROR "A loop's mark changed the file")
+endif()
+foreach(open IN ITEMS "emit speed.in[0]" "then make.in[0]" "emit output")
+    string(REPLACE "${open}" "${open} loops" bad "${lifted}")
+    file(WRITE "${stem}.open.nmf" "${bad}")
+    run_cli(2 "loops marks a loop, but nothing '[a-z]+' starts leads back here"
+            compile --new "${stem}.open.nmf" -o "${stem}.open.nmo")
+endforeach()

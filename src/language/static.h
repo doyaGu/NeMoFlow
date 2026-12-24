@@ -84,6 +84,9 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *, nmf_static_scope_t *,
 /* One graph after expansion, including all generated scopes. */
 void nmf_static_connections(nmf_static_t *, nmf_ast_items_t, bool overlay);
 void nmf_static_assertions(nmf_static_t *, nmf_ast_items_t, bool partial);
+/* Refuse `loops` where no loop is. `returns` says that something outside
+ * may lead from the graph's outputs back to its inputs. */
+void nmf_static_loops(nmf_static_t *, nmf_ast_items_t, bool returns);
 
 /* Views of a static value. */
 bool nmf_static_int(const nmf_ast_expr_t *, int64_t *out);

@@ -7995,7 +7995,10 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
             if (!fill_slots(l, a, s->as.script.items, s->name.text, pass))
                 return false;
         }
-    if (!stub_scripts(l, a, doc))
+    for (size_t i = 0; i < a->root_count && !st->failed; i++)
+        if (a->roots[i]->kind == NMF_ROOT_SCRIPT && find(l, a->roots[i]->name.text))
+            nmf_static_loops(st, a->roots[i]->as.script.items, false);
+    if (st->failed || !stub_scripts(l, a, doc))
         return false;
     for (size_t i = 0; i < a->root_count; i++) {
         root *r = a->roots[i];

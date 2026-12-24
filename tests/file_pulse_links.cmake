@@ -2171,6 +2171,26 @@ string(REPLACE "on (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_c
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")
+# A mark where nothing leads back is refused, on an emit or a link. A delay, a graph around the mark and a
+# behavior on the way do not hide a loop.
+set(no_loop "loops marks a loop, but nothing '[a-zA-Z]+' starts leads back here")
+function(loop_check name expected message from to)
+    string(REPLACE "${from}" "${to}" text "${loop}")
+    if(text STREQUAL loop)
+        message(FATAL_ERROR "The loop case ${name} changes nothing")
+    endif()
+    file(WRITE "${SCRATCH}/loop_${name}.nmf" "${text}")
+    run_cli(${expected} "${message}" compile --new "${SCRATCH}/loop_${name}.nmf" -o "${SCRATCH}/loop_${name}.nms")
+endfunction()
+set(delayed "{ current_delay: 2, initial_delay: 2, loops: true }")
+set(back "on (b.out[0]) { emit a.in[0] loops; }")
+set(inner "graph b { in A; out B; out C; link A -> B; }")
+set(relay "in A; out B; graph c { in A; out B; link A -> B; } link A -> c.in[0]; link y = c.out[0] -> B ${delayed};")
+loop_check(open_emit 2 "${no_loop}" "emit a.in[0] loops" "emit Done loops")
+loop_check(open_link 2 "${no_loop}" "${back}" "link x = b.out[0] -> Done ${delayed};")
+loop_check(delayed 0 "" "${back}" "link x = b.out[0] -> a.in[0] ${delayed};")
+loop_check(around 0 "" "${inner}" "graph b { ${relay} out C; }")
+loop_check(open_around 2 "${no_loop}" "${inner}" "${inner} graph d { ${relay} }")
 # With via a native node computes the expression, by its own rules. Where it
 # is sure to answer otherwise than the expression without via, a warning says
 # so and the source still compiles: a saved node may compute just that.

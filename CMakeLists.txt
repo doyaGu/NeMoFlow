@@ -41,6 +41,7 @@ add_library(nmf_core_objects OBJECT
     src/core.c
     src/language/lexer.c
     src/language/literal.c
+    src/language/loops.c
     src/language/parser.c
     src/language/printer.c
     src/language/trivia.c
