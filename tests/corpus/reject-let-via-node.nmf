@@ -4,7 +4,7 @@ script S on none {
     in Go; out Done;
     node first: Nop;
     node second: Nop;
-    on (Go) {
+    flow (Go) {
         let x = 1 via first then let y = x via second // The chain goes on.
             then { emit Done; }
     }

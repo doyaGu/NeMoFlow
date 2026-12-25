@@ -123,12 +123,13 @@ const char nmf_test_statement_order_source[] =
     "    node C: Op<Addition> with { pin p1: int = next; pin p2: int = 3; pout res: int -> Trace; }\n"
     "    node D: Op<Addition> with { pin p1: int = next; pin p2: int = 4; pout res: int -> Trace; }\n"
     "    link Run -> Go.in[0];\n"
-    "    on (Go.out[0]) {\n"
-    "        x = 7 via copy;\n"
-    "        emit A.in[0] then B.in[0];\n"
-    "        if x == 7 via test { emit C.in[0]; }\n"
+    "    flow (Go.out[0]) {\n"
+    "        x = 7 via copy then {\n"
+    "            emit A.in[0] then B.in[0];\n"
+    "            if x == 7 via test { emit C.in[0]; }\n"
+    "        }\n"
     "    }\n"
-    "    on (Go.out[\"Out 0\"]) { emit D.in[0]; }\n"
+    "    flow (Go.out[\"Out 0\"]) { emit D.in[0]; }\n"
     "}\n";
 
 const char nmf_test_fixed_pulse_budget_source[] =

@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=7710dfdcc494e439b8957bd4cf1bc01be47187eac626f144597256ca59e52c31 size=375
+tree sha256=ef8624e4bfcdeca0751207ca0ee69398be3c14390588d5b29549a8c0f68c900b size=379
 [format]
 status=0
-text sha256=908ac92cbe5fd7e2b11f56656857cda71b0688ada1e69888f9f3f9cbf7cbf703 size=254
+text sha256=3822ffe20bddf900eea02a26189be98baa1b3f2099e4d7700415059f161fadf5 size=256
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=9 detail=E_FLOW_STATIC 6:9: A handler without a name is links, and its event is not a pulse of this graph or of a node in it; name the handler to make it a behavior
+status=3 line=6 column=11 detail=E_FLOW_STATIC 6:11: A flow is links, and its event is not a pulse of this graph or of a node in it; use a named 'on' handler for a behavior
 [damage]
-cases=452 diagnostics sha256=0c8e0760d99f1664aeb7cc1dfcb8e1e2a318e173e8814200f9e86cf50c1a0220 size=39645
+cases=456 diagnostics sha256=016a8e778f4f2b069f8515db8d444b4f3e41ef7e0534b56d3b6c0f90121a41a5 size=40044

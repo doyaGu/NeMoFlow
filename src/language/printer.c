@@ -4,6 +4,7 @@
 #include "lexer.h"
 #include "literal.h"
 #include "readable.h"
+#include "selector.h"
 #include "trivia.h"
 #include "../model/ascii.h"
 #include "../model/number.h"
@@ -534,7 +535,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                                                      ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             if (s->as.select.via) {
                 text(b, " via ");
-                expression(b, s->as.select.via);
+                expression_at(b, s->as.select.via, group_head(b, s->as.select.via, NULL)
+                                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             }
             text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
@@ -566,7 +568,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                                                         : NMF_PREC_CONDITIONAL);
             if (s->as.branch.via) {
                 text(b, " via ");
-                expression(b, s->as.branch.via);
+                expression_at(b, s->as.branch.via, group_head(b, s->as.branch.via, NULL)
+                                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             }
             block(b, s->as.branch.then, depth + 1);
             if (s->as.branch.has_else) {
@@ -820,6 +823,40 @@ static void editor_state(out_t *b, const nmf_ast_behavior_state_t *state, const 
     saved_rectangle(&saved, record);
 }
 
+/* Whether a record value prints and parses back as an object-edit record
+ * (`record_literal`) rather than a parenthesized expression record. */
+static bool object_edit_value(const nmf_ast_value_t *v)
+{
+    switch (v->kind) {
+    case NMF_VALUE_ARRAY:
+        for (size_t i = 0; i < v->as.array.count; i++)
+            if (!object_edit_value(v->as.array.items[i]))
+                return false;
+        return true;
+    case NMF_VALUE_RECORD:
+        for (size_t i = 0; i < v->as.record.count; i++)
+            if (!object_edit_value(v->as.record.fields[i].value))
+                return false;
+        return true;
+    case NMF_VALUE_EXPRESSION: {
+        const nmf_ast_expr_t *e = v->as.expression;
+        if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base)
+            return false;
+        const nmf_ast_argument_t *arg = nmf_selector_argument(e, "object");
+        return nmf_selector_name(arg) || nmf_selector_stored_id(arg);
+    }
+    case NMF_VALUE_REF:
+        return false;
+    case NMF_VALUE_TYPE:
+        return !v->as.type.qualifier.text.data && nmf_literal_word(v->as.type.name.text) &&
+               !nmf_text_is(v->as.type.name.text, "true") &&
+               !nmf_text_is(v->as.type.name.text, "false") &&
+               !nmf_text_is(v->as.type.name.text, "none");
+    default:
+        return true;
+    }
+}
+
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -869,10 +906,13 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         text(b, "\n");
         return;
     case NMF_ITEM_HANDLER:
-        text(b, "on ");
-        if (!v->as.handler.anonymous)
+        if (v->as.handler.anonymous)
+            text(b, "flow (");
+        else {
+            text(b, "on ");
             name(b, v->as.handler.name);
-        text(b, "(");
+            text(b, "(");
+        }
         expression(b, v->as.handler.event);
         text(b, ")");
         block(b, v->as.handler.body, depth + 1);
@@ -1046,13 +1086,35 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         text(b, " = ");
         expression(b, v->as.wire.value);
         break;
-    case NMF_ITEM_PORT:
-        if (v->as.port.saved_active)
-            text(b, "@[saved_active: true] ");
-        if (v->as.port.disabled && !(record && record->saved_disabled))
-            text(b, "@[disabled: true] ");
+    case NMF_ITEM_PORT: {
+        bool show_saved_active = v->as.port.saved_active;
+        bool show_disabled = v->as.port.disabled && !(record && record->saved_disabled);
+        bool show_raw_name = v->as.port.label.text.data != NULL;
+        if (show_saved_active || show_disabled || show_raw_name) {
+            bool first = true;
+            text(b, "@[");
+            if (show_saved_active) {
+                text(b, "saved_active: true");
+                first = false;
+            }
+            if (show_disabled) {
+                if (!first)
+                    text(b, ", ");
+                text(b, "disabled: true");
+                first = false;
+            }
+            if (show_raw_name) {
+                if (!first)
+                    text(b, ", ");
+                text(b, "raw_name: ");
+                nmf_literal_write_string(b->text, v->as.port.label.text);
+            }
+            text(b, "] ");
+        }
         if (v->as.port.absent)
             text(b, "without ");
+        else if (v->as.port.added)
+            text(b, "add ");
         text(b, !v->as.port.pulse && v->as.port.lane <= NMF_PORT_OUT ? parameters[v->as.port.lane]
                                                                       : lanes[v->as.port.lane]);
         if (v->as.port.override_index) {
@@ -1063,10 +1125,6 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         } else {
             text(b, " ");
             name(b, v->as.port.name);
-            if (v->as.port.label.text.data) {
-                text(b, " ");
-                nmf_literal_write_string(b->text, v->as.port.label.text);
-            }
         }
         if (v->as.port.typeless)
             text(b, ": none");
@@ -1076,11 +1134,15 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         if (v->as.port.value) {
             text(b, " = ");
+            const nmf_ast_expr_t *val = v->as.port.value;
+            bool object_record = val->kind == NMF_EXPR_VALUE &&
+                                 val->as.value->kind == NMF_VALUE_RECORD &&
+                                 object_edit_value(val->as.value);
             bool saved = b->object_data;
-            if (v->as.port.value->kind == NMF_EXPR_VALUE &&
-                v->as.port.value->as.value->kind == NMF_VALUE_RECORD)
+            if (object_record)
                 b->object_data = true;
-            expression(b, v->as.port.value);
+            expression_at(b, val, !object_record && group_head(b, val, NULL)
+                                      ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             b->object_data = saved;
         }
         if (v->as.port.destination) {
@@ -1098,6 +1160,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                 nmf_printf(b->text, " >= %llu", (unsigned long long)v->as.port.when_at_least);
         }
         break;
+    }
     case NMF_ITEM_GENERATED:
         text(b, "// generate ");
         raw(b, v->as.generated);

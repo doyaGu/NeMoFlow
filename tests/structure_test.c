@@ -1765,7 +1765,7 @@ static void test_operations(void)
             "    graph c { in A; out B; link A -> B; }\n"
             "    link Start -> a.in[0];\n"
             "    link a.out[0] -> b.in[0];\n"
-            "    on (b.out[0]) { emit a.in[0] loops; }\n"
+            "    flow (b.out[0]) { emit a.in[0] loops; }\n"
             "    link b.out[0] -> c.in[0];\n"
             "    link c.out[0] -> b.in[0];\n"
             "}\n";

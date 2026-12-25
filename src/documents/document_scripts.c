@@ -1694,7 +1694,7 @@ static bool handlers(projection *p, const val *b, val *binding, const link_plan 
         }
         size_t first = length(routes), line = p->out->size;
         if (p->readable)
-            nmf_printf(p->out, "%*son (", depth, ""); /* The event names it. */
+            nmf_printf(p->out, "%*sflow (", depth, ""); /* Forwarding links. */
         else
             nmf_printf(p->out, "%*son dispatch_%zu(", depth, "", i + 1);
         if (plan[i].group) {
@@ -2204,43 +2204,53 @@ static bool is_parameter(const symbol *s)
     return s && (type(s->object, "ParameterLocal") || type(s->object, "ParameterOut") ||
                  type(s->object, "ParameterIn"));
 }
-/* A with line's lane word and slot: `pin NAME`, `pin BLOCK "SAVED"` for one
- * saved under another name than its block's, or `pin[N]` for one whose
- * block has others of its name. */
-static void slot_word(projection *p, const char *lane_word, symbol *s, nmf_text_t name)
+/* Whether a pin was saved disabled (and should say so on its line). */
+static bool is_disabled_pin(const symbol *s)
+{
+    if (!s || !type(s->object, "ParameterIn"))
+        return false;
+    const val *off = get(s->object->as.object.fields, "disabled");
+    return is(off, BOOL) && off->as.boolean;
+}
+/* A with line's attributes, action and lane: `pin NAME`, `@[raw_name: "SAVED"] pin BLOCK`
+ * for one saved under another name than its block's, `add pin NAME` for a dynamic
+ * slot, or `pin[N]` for one whose block has others of its name. */
+static void slot_word(projection *p, const char *lane_word, symbol *s, nmf_text_t name, bool with_disabled)
 {
     if (s)
         s->lined = true;
+    bool show_disabled = with_disabled && is_disabled_pin(s);
+    bool show_raw = s && !s->by_place && s->block_name;
+    if (show_disabled || show_raw) {
+        nmf_printf(p->out, "@[");
+        if (show_disabled) {
+            nmf_printf(p->out, "disabled: true");
+            s->disabled_shown = true;
+        }
+        if (show_disabled && show_raw)
+            nmf_printf(p->out, ", ");
+        if (show_raw) {
+            nmf_printf(p->out, "raw_name: ");
+            nmf_literal_write_string(p->out, name);
+            s->name_shown = true;
+        }
+        nmf_printf(p->out, "] ");
+    }
     if (s && s->by_place) {
         nmf_printf(p->out, "%s[%zu]", lane_word, s->place);
         s->name_shown = true;
         return;
     }
+    if (s && (s->extra || s->added))
+        nmf_printf(p->out, "add ");
     nmf_printf(p->out, "%s ", lane_word);
-    if (s && s->block_name) {
-        nmf_literal_write_name(p->out, word(s->block_name));
-        nmf_printf(p->out, " ");
-        nmf_literal_write_string(p->out, name);
-        s->name_shown = true;
-    } else
-        nmf_literal_write_name(p->out, name);
-}
-/* A pin saved disabled says so on its line, and its record leaves it out. */
-static void disabled_mark(projection *p, symbol *s)
-{
-    const val *off = get(s->object->as.object.fields, "disabled");
-    if (!type(s->object, "ParameterIn") || !is(off, BOOL) || !off->as.boolean)
-        return;
-    nmf_printf(p->out, "@[disabled: true] ");
-    s->disabled_shown = true;
+    nmf_literal_write_name(p->out, s && s->block_name ? word(s->block_name) : name);
 }
 static void slot_head(projection *p, const char *lane_word, symbol *s, nmf_text_t name, const char *type_name,
                       int depth)
 {
     nmf_printf(p->out, "%*s", depth, "");
-    if (strcmp(lane_word, "pout"))
-        disabled_mark(p, s);
-    slot_word(p, lane_word, s, name);
+    slot_word(p, lane_word, s, name, strcmp(lane_word, "pout") != 0);
     nmf_printf(p->out, ": ");
     nmf_literal_write_name(p->out, word(type_name));
     if (!strcmp(lane_word, "pout") && s->value_text.size)
@@ -2293,8 +2303,7 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
      * operand, says only that; its record keeps the empty source. */
     if (is(source, NONE) && !strcmp(type_name, "none") && !target) {
         nmf_printf(p->out, "%*s", depth, "");
-        disabled_mark(p, pin);
-        slot_word(p, "pin", pin, name->as.text);
+        slot_word(p, "pin", pin, name->as.text, true);
         nmf_printf(p->out, ": none;\n");
         return !p->out->failed;
     }
@@ -2307,8 +2316,7 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
                  p->catalog->type_info(p->catalog->user, t, &info) && info.object_class;
     if (unfed) {
         nmf_printf(p->out, "%*s", depth, "");
-        disabled_mark(p, pin);
-        slot_word(p, "pin", pin, name->as.text);
+        slot_word(p, "pin", pin, name->as.text, true);
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         nmf_printf(p->out, ";\n");
@@ -2368,7 +2376,7 @@ static bool route_outputs(projection *p, const val *b, int depth)
             out->routed = true;
         } else {
             nmf_printf(p->out, "%*s", depth, "");
-            slot_word(p, "pout", out, name->as.text);
+            slot_word(p, "pout", out, name->as.text, false);
             nmf_printf(p->out, ": ");
             nmf_literal_write_name(p->out, word(type_name));
             nmf_append(p->out, out->value_text.data, out->value_text.size);
@@ -2608,8 +2616,8 @@ static void label_slots(projection *p, const val *b, nmf_entry_t entry)
             s->block_name = slot.name;
         }
         /* A pin or output the node adds under a name another of its slots
-         * has goes by a name of its own, its saved one after: `pin
-         * Pin2_2 "Pin2": T = x;`. */
+         * has goes by a name of its own, with its saved name in raw_name:
+         * `@[raw_name: "Pin2"] add pin Pin2_2: T = x;`. */
         each(i, list) {
             symbol *s = kind >= NMF_SLOT_IN ? lookup(p, at(list, i)) : NULL;
             const val *name = s && s->extra ? get(s->object->as.object.fields, "name") : NULL;
@@ -2715,7 +2723,7 @@ static void label_lines(projection *p, const val *b, nmf_entry_t entry, int dept
             const val *of = s->object->as.object.fields;
             const char *type_name = typed ? declared_type(p, of) : NULL;
             nmf_printf(p->out, "%*s", depth, "");
-            slot_word(p, words[k], s, get(of, "name")->as.text);
+            slot_word(p, words[k], s, get(of, "name")->as.text, false);
             if (type_name) {
                 nmf_printf(p->out, ": ");
                 nmf_literal_write_name(p->out, word(type_name));
@@ -2890,8 +2898,7 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
             return link_pin(p, b, pin, i, depth);
         }
         nmf_printf(p->out, "%*s", depth, "");
-        disabled_mark(p, pin);
-        slot_word(p, i == SIZE_MAX ? "target" : "pin", pin, name->as.text);
+        slot_word(p, i == SIZE_MAX ? "target" : "pin", pin, name->as.text, true);
         nmf_printf(p->out, ": ");
         nmf_literal_write_name(p->out, word(type_name));
         nmf_printf(p->out, " = ");
@@ -2951,8 +2958,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
         if (ok && type_name && is(pin_name, STRING) && !clashes(p, b, pin_name->as.text) &&
             pin_named(p, pins, pin, pin_name->as.text, i)) {
             nmf_printf(p->out, "%*s", depth, "");
-            disabled_mark(p, pin);
-            slot_word(p, "pin", pin, pin_name->as.text);
+            slot_word(p, "pin", pin, pin_name->as.text, true);
             nmf_printf(p->out, ": ");
             nmf_literal_write_name(p->out, word(type_name));
             nmf_printf(p->out, ";\n");
@@ -6084,6 +6090,8 @@ static bool saved_item(lowering *l, const item *x)
     case NMF_ITEM_CONNECT:
         return x->as.connect.delays != NULL;
     case NMF_ITEM_HANDLER: {
+        if (!x->as.handler.anonymous)
+            return false;
         nmf_ast_block_t block = x->as.handler.body;
         for (size_t j = 0; j < block.count; j++) {
             const nmf_ast_stmt_t *s = block.items[j];
@@ -6831,7 +6839,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         }
         continue;
     unsupported:
-        reject(l, x->span, "expected pulse ports, graphs, native nodes, named links or on/emit handlers");
+        reject(l, x->span, "expected pulse ports, graphs, native nodes, named links or flow/on handlers");
         return NULL;
     }
     if (length(nodes))
@@ -6953,8 +6961,8 @@ static root *add_root(lowering *l, nmf_ast_t *a, nmf_text_t name, const char *cl
     a->roots[a->root_count++] = r;
     return r;
 }
-/* A bound node's slot named after its block, `pin Name "Saved": ...`, is the
- * record of the saved name; a pulse's saved name is what its uses write. An
+/* A bound node's slot named after its block, `@[raw_name: "Saved"] pin Name: ...`,
+ * is the record of the saved name; a pulse's saved name is what its uses write. An
  * output's line giving only its type, `pout Name: T;`, is its record's. */
 /* A bound node's with without the pulses it adds, each of which must be a
  * pulse its document binding saved, in the order saved. */

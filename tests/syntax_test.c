@@ -471,6 +471,52 @@ static void formats_expressions(void)
         nmf_arena_release(&arena);
         free(out.data);
     }
+
+    /* Port record values containing general expressions keep grouping parens so
+     * re-parsing uses selector() rather than record_literal(), while pure
+     * object-edit records remain unparenthesized. `if`/`case` `via` heads also
+     * group leading records so `{` cannot open the body. */
+    static const char *const roundtrip_sources[] = {
+        "script S on none {\n"
+        "    local a: T = ({ /* keep */ x: 1 + 2 });\n"
+        "    local b: T = ({ x: host });\n"
+        "    local c: T = ({ x: vec3(1, 2, 3) });\n"
+        "    local d: T = ({ x: [1 + 2] });\n"
+        "    local e: T = ({ x: 1 }).x;\n"
+        "    local f: T = ({ x: 1 }) + 1;\n"
+        "    local g: Collection = { objects: [host] };\n"
+        "    local h: T = { a: 1, b: object(\"host\"), c: vec3(1, 2, 3) };\n"
+        "    in Go;\n"
+        "    flow (Go) { if x via ({ a: 1 }) {} case x via ({ a: 1 }) { 0: {} } }\n"
+        "}\n",
+    };
+    for (size_t i = 0; i < sizeof(roundtrip_sources) / sizeof(*roundtrip_sources); i++) {
+        const char *src = roundtrip_sources[i];
+        nmf_ast_t *before = parsed(src);
+        char *once = NULL, *twice = NULL;
+        size_t once_size = 0, twice_size = 0;
+        REQUIRE(nmf_ast_format(src, strlen(src), &once, &once_size, NULL) == NMF_OK);
+        REQUIRE(strstr(once, "/* keep */"));
+        REQUIRE(strstr(once, "local g: Collection = {\n"));
+        REQUIRE(strstr(once, "local h: T = {\n"));
+        REQUIRE(strstr(once, "if x via ({\n"));
+        REQUIRE(strstr(once, "case x via ({\n"));
+        nmf_ast_t *after = parsed(once);
+        REQUIRE(nmf_ast_format(once, once_size, &twice, &twice_size, NULL) == NMF_OK);
+        REQUIRE(once_size == twice_size && !memcmp(once, twice, once_size));
+        const nmf_ast_items_t bi = before->roots[0]->as.script.items;
+        const nmf_ast_items_t ai = after->roots[0]->as.script.items;
+        REQUIRE(bi.count == ai.count);
+        for (size_t k = 0; k < 8; k++)
+            REQUIRE(nmf_ast_expr_equal(bi.data[k]->as.port.value, ai.data[k]->as.port.value));
+        /* ({ x: host }) stays an expression record, not an object-type value. */
+        const nmf_ast_value_t *bx = nmf_ast_record_field(ai.data[1]->as.port.value->as.value, "x");
+        REQUIRE(bx && bx->kind == NMF_VALUE_EXPRESSION);
+        nmf_ast_destroy(before);
+        nmf_ast_destroy(after);
+        nmf_free(once);
+        nmf_free(twice);
+    }
 }
 
 static void formats_comments(void)
@@ -567,13 +613,21 @@ static void formats_slot_overrides(void)
     const char source[] = "script S on none { node x: Rule(count: 3) /* mode */ with {\n"
                           "    pin[/* ordinal */(1 + 1)]: int = 7;\n"
                           "    local \"Saved Value\" /* label */ = 8;\n"
-                          "} }";
+                          "    @[disabled: true] @[raw_name: \"Saved Pin\"] add pin pIn2: int = 9;\n"
+                          "    @[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";\n"
+                          "    without target;\n"
+                          "}\n"
+                          "flow (x.out[0]) { emit x.in[0]; }\n"
+                          "}";
     char *out = NULL, *again = NULL;
     size_t size = 0, second = 0;
     REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &out, &size, NULL) == NMF_OK);
     REQUIRE(strstr(out, "Rule(count: 3) /* mode */ with {"));
     REQUIRE(strstr(out, "pin[ /* ordinal */ 1 + 1]: int = 7;"));
     REQUIRE(strstr(out, "local \"Saved Value\" /* label */ = 8;"));
+    REQUIRE(strstr(out, "@[disabled: true, raw_name: \"Saved Pin\"] add pin pIn2: int = 9;"));
+    REQUIRE(strstr(out, "@[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";"));
+    REQUIRE(strstr(out, "flow (x.out[0]) {"));
     REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);
     REQUIRE(size == second && !memcmp(out, again, size));
     nmf_free(out);
@@ -696,24 +750,32 @@ static void contextual_names(void)
     const char source[] =
         "const step: int = 2;\n"
         "block module { in \"this\"; out \"step\"; }\n"
+        "block flow { in add; out Done; pin add: int = 1; }\n"
         "script this on none {\n"
         "    generate bank for i in step - 2..=step /* stride */ step step { node n: module; }\n"
         "    node exact: file.module;\n"
         "    node complete: templates.Worker;\n"
-        "    in Run; out Done;\n"
+        "    node add: flow with { pin add: int = 2; add pin add2: int = 3; }\n"
+        "    in Run; in flow; out Done;\n"
+        "    flow (flow) { emit add.in[0] then Done; }\n"
         "    on run(Run) { for this in step..step { emit Done; } }\n"
         "}\n";
     char *once = NULL, *twice = NULL;
     size_t size = 0, second = 0;
     REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &once, &size, NULL) == NMF_OK);
     REQUIRE(strstr(once, "block module {\n    in this;\n    out step;"));
+    REQUIRE(strstr(once, "block flow {"));
+    REQUIRE(strstr(once, "node add: flow with {"));
+    REQUIRE(strstr(once, "pin add: int = 2;"));
+    REQUIRE(strstr(once, "add pin add2: int = 3;"));
+    REQUIRE(strstr(once, "flow (flow) {"));
     REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
     REQUIRE(strstr(once, "node exact: file.module;"));
     REQUIRE(strstr(once, "node complete: templates.Worker;"));
     REQUIRE(strstr(once, "for this in step .. step {"));
     nmf_ast_t *a = parsed(source), *b = parsed(once);
-    const nmf_ast_range_t original = a->roots[2]->as.script.items.data[0]->as.generate.range;
-    const nmf_ast_range_t round_trip = b->roots[2]->as.script.items.data[0]->as.generate.range;
+    const nmf_ast_range_t original = a->roots[3]->as.script.items.data[0]->as.generate.range;
+    const nmf_ast_range_t round_trip = b->roots[3]->as.script.items.data[0]->as.generate.range;
     REQUIRE(original.inclusive && round_trip.inclusive && original.step && round_trip.step);
     REQUIRE(nmf_ast_expr_equal(original.start, round_trip.start));
     REQUIRE(nmf_ast_expr_equal(original.end, round_trip.end));
@@ -1010,11 +1072,93 @@ static void object_syntax(void)
     REQUIRE(tree->root_count == 4 && tree->roots[2]->as.object_overlay.remove);
     nmf_ast_destroy(tree);
 
+    /* Reference paths with quoted or reserved segments print per-segment and
+     * round-trip without merging dots into a single string token. */
+    const char ref_source[] =
+        "object r1: Parameter { reference: /* keep */ &\"My Script\".relay.in[\"In\"]; }\n"
+        "object r2: Parameter { reference: &s.\"Sub Graph\".\"My Node\"; }\n"
+        "object r3: Parameter { reference: &\"in\".\"out\".out[\"Out\"]; }\n"
+        "object r4: Parameter { reference: &\"a..b\"; }\n";
+    tree = parsed(ref_source);
+    text = NULL;
+    {
+        size_t size = 0, again_size = 0;
+        char *again = NULL;
+        REQUIRE(nmf_ast_format(ref_source, sizeof(ref_source) - 1, &text, &size, NULL) == NMF_OK);
+        REQUIRE(strstr(text, "/* keep */ &\"My Script\".relay.in[\"In\"]"));
+        REQUIRE(strstr(text, "&s.\"Sub Graph\".\"My Node\""));
+        REQUIRE(strstr(text, "&\"in\".\"out\".out[\"Out\"]"));
+        REQUIRE(strstr(text, "&\"a..b\""));
+        copy = parsed(text);
+        REQUIRE(copy->root_count == tree->root_count);
+        for (size_t i = 0; i < tree->root_count; ++i)
+            REQUIRE(nmf_ast_value_equal(tree->roots[i]->as.object.fields, copy->roots[i]->as.object.fields));
+        REQUIRE(nmf_ast_format(text, size, &again, &again_size, NULL) == NMF_OK);
+        REQUIRE(size == again_size && !memcmp(text, again, size));
+        nmf_free(again);
+        nmf_ast_destroy(copy);
+        nmf_free(text);
+        nmf_ast_destroy(tree);
+    }
+
+    /* 1A + 3B: `flow (event) { ... }` formats cleanly, `@[raw_name: "..."]`
+     * replaces whitespace-juxtaposed saved names, and `add` marks dynamic slots. */
+    const char syntax_1a_3b[] =
+        "script S on none {\n"
+        "    in Go; out Done; local copied: bool = false;\n"
+        "    node sel: \"Parameter Selector\" with {\n"
+        "        @[raw_name: \"Saved\"] pin \"pIn 0\": int = 1;\n"
+        "        @[disabled: true] @[raw_name: \"Second\"] pin \"pIn 1\": int;\n"
+        "        add in \"In 2\";\n"
+        "        add pin \"pIn 2\": int = 2;\n"
+        "        @[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;\n"
+        "        @[raw_name: \"Result\"] pout Selected: bool -> copied as out_val;\n"
+        "        @[raw_name: \"Go\"] in \"In 0\";\n"
+        "    }\n"
+        "    flow (Go) { emit sel.in[0] then Done; }\n"
+        "}\n";
+    tree = parsed(syntax_1a_3b);
+    {
+        char *once = NULL, *twice = NULL;
+        size_t size = 0, again_size = 0;
+        REQUIRE(nmf_ast_format(syntax_1a_3b, sizeof(syntax_1a_3b) - 1, &once, &size, NULL) == NMF_OK);
+        REQUIRE(strstr(once, "@[raw_name: \"Saved\"] pin \"pIn 0\": int = 1;"));
+        REQUIRE(strstr(once, "@[disabled: true, raw_name: \"Second\"] pin \"pIn 1\": int;"));
+        REQUIRE(strstr(once, "add in \"In 2\";"));
+        REQUIRE(strstr(once, "add pin \"pIn 2\": int = 2;"));
+        REQUIRE(strstr(once, "@[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;"));
+        REQUIRE(strstr(once, "@[raw_name: \"Result\"] pout Selected: bool -> copied as out_val;"));
+        REQUIRE(strstr(once, "@[raw_name: \"Go\"] in \"In 0\";"));
+        REQUIRE(strstr(once, "flow (Go) {"));
+        REQUIRE(nmf_ast_format(once, size, &twice, &again_size, NULL) == NMF_OK);
+        REQUIRE(size == again_size && !memcmp(once, twice, size));
+        nmf_free(once);
+        nmf_free(twice);
+    }
+    nmf_ast_destroy(tree);
+
+    /* A chained qualified assignment requires via, matching top-level statements. */
+    tree = parsed("script S on none { in Go; node a: Nop; node b: Identity;\n"
+                  "    flow (Go) { emit a.in[0] then g.x = 1 via b; } }\n");
+    nmf_ast_destroy(tree);
+
     const char *const rejected[] = {
         "object x: Entity3D {local_position: vec3(1, true, 0);}",
         "object x: Entity3D {local_position: vec3(1, 2, 3, 4);}",
         "object x: Entity3D {local_position: vec3(1, 2);}",
         "object x: Entity3D {local_position: vec3(-1ms, 2, 3);}",
+        "object r: Parameter {reference: &\"a.b\".c;}",
+        "object r: Parameter {reference: &\"a.b\".in[\"In\"];}",
+        "object r: Parameter {reference: &a.\"b.c\";}",
+        "script S on none { in Go; node a: Nop; flow (Go) { emit a.in[0] then g.x = 1; } }",
+        "script S on none { in Go; out Done; on (Go) { emit Done; } }",
+        "script S on none { node a: Identity with { pin \"pIn 0\" \"Saved\": int = 1; } }",
+        "script S on none { node a: Identity with { pout \"pOut 0\" \"Result\"; } }",
+        "script S on none { @[raw_name: \"Saved\"] pin X: int; }",
+        "script S on none { node a: \"Parameter Selector\" with { in \"In 2\"; } }",
+        "script S on none { node a: \"Parameter Selector\" with { add target T: Entity3D; } }",
+        "script S on none { node a: \"Parameter Selector\" with { add pin[0]: int = 1; } }",
+        "script S on none { node a: Identity with { @[raw_name: \"Saved\"] without pin \"pIn 0\"; } }",
         "overlay A on object(2) {set name = \"n\";}",
         "overlay A on object(file_id: 0) {delete;}",
         "overlay A on object(\"x\") {delete;}",

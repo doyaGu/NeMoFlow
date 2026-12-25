@@ -3,5 +3,5 @@
 script S on none {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    on (all(A, B)) { emit Done; }
+    flow (all(A, B)) { emit Done; }
 }

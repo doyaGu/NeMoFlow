@@ -489,7 +489,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_name(t, o, "name", v->as.handler.name);
         put(t, o, "event", expression(t, v->as.handler.event));
         put(t, o, "body", block(t, v->as.handler.body));
-        put_kind(t, o, "on");
+        put_kind(t, o, v->as.handler.anonymous ? "flow" : "on");
         break;
     case NMF_ITEM_GENERATE:
         put_name(t, o, "name", v->as.generate.name);
@@ -574,10 +574,21 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     case NMF_ITEM_PORT:
         if (t->detailed && v->as.port.override_index)
             put(t, o, "index", expression(t, v->as.port.override_index));
-        else
+        else if (v->as.port.name.text.data)
             put_name(t, o, "name", v->as.port.name);
-        if (t->detailed)
+        if (t->detailed) {
             put(t, o, "pulse", checked(t, yyjson_mut_bool(t->doc, v->as.port.pulse)));
+            if (v->as.port.absent)
+                put(t, o, "without", checked(t, yyjson_mut_bool(t->doc, true)));
+            if (v->as.port.added)
+                put(t, o, "added", checked(t, yyjson_mut_bool(t->doc, true)));
+            if (v->as.port.disabled)
+                put(t, o, "disabled", checked(t, yyjson_mut_bool(t->doc, true)));
+            if (v->as.port.saved_active)
+                put(t, o, "saved_active", checked(t, yyjson_mut_bool(t->doc, true)));
+            if (v->as.port.label.text.data)
+                put_name(t, o, "raw_name", v->as.port.label);
+        }
         if (!v->as.port.pulse && (!t->detailed || v->as.port.type.name.text.data))
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)

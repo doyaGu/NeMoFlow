@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=b135364f8cd7108c96f9b767349b288fe6da2c7f00ccaf9207ad39fa80eb0f16 size=408
+tree sha256=c2506b5f1942753846753b6558b45ad326881e7cfe43971b23fdf338c3d0f00e size=412
 [format]
 status=0
-text sha256=f5acc85fb8e11738e4fa8ac1fe90167a3bc0ed08ff10f4884f29cf7727ad7d77 size=220
+text sha256=43e031cff21398c83e5bc6fc98b6e8d196c2ded054238c5aa9915d148753328f size=222
 stable=1
 faithful=1
 [analyze]
-status=3 line=5 column=20 detail=E_FLOW_STATIC 5:20: An output a then follows has no other reader, but one of 'relay''s does
+status=3 line=5 column=22 detail=E_FLOW_STATIC 5:22: An output a then follows has no other reader, but one of 'relay''s does
 [damage]
-cases=400 diagnostics sha256=37f4e1344e241583cc7f384c0f074d2aa386fda350cc6373fc1e720a1bf74746 size=35830
+cases=404 diagnostics sha256=a34053803d8054394a152f790aa18b94a5ff7dc32326234900e23a9dce81ac23 size=36222

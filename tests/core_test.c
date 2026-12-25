@@ -1145,7 +1145,7 @@ static void checks_review_regressions(void)
         "    local x: float = 0.0;\n"
         "    node id: L.Identity;\n"
         "    node tail: L.Nop;\n"
-        "    on (Go) { x = 42.0 via id then { emit tail.in[0]; } }\n"
+        "    flow (Go) { x = 42.0 via id then { emit tail.in[0]; } }\n"
         "    link tail.out[0] -> Done;\n"
         "}\n";
     const nmf_source_t vt = SOURCE("via-then.nmf", via_then);
@@ -1192,6 +1192,230 @@ static void checks_review_regressions(void)
     REQUIRE(!tree);
     nmf_diagnostic_release(&d);
     free(deep.data);
+
+    /* Chained `then let` / `then x = ...` without `via` must not silently
+     * overwrite registers in named handlers or pass through elaboration. */
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
+            "    reg x: int = 0; node relay: L.Nop;\n"
+            "    on go(Go) { emit relay.in[0] then let x = 1; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "A chained let names a node's output with via");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; node relay: L.Nop;\n"
+            "    flow (Go) { emit relay.in[0] then let x = 1; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "A chained let names a node's output with via");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
+            "    reg x: int = 0; node relay: L.Nop;\n"
+            "    on go(Go) { emit relay.in[0] then x = 1; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "A chained assignment after then names a node with via");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; node relay: L.Nop;\n"
+            "    flow (Go) { emit relay.in[0] then g.x = 1; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "Only a via assignment writes another graph's Local");
+    {
+        const char braced_then_let[] =
+            "import Logics as L;\n"
+            "script S on none {\n"
+            "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
+            "    reg count: int = 0; node relay: L.Nop;\n"
+            "    on go(Go) { emit relay.in[0] then { let x = 1; count += x; } }\n"
+            "}\n";
+        const nmf_source_t ok_src = SOURCE("braced-then-let.nmf", braced_then_let);
+        program = NULL;
+        REQUIRE(nmf_program_analyze(&ok_src, 1, test_libraries(), &program, &d) == NMF_OK);
+        nmf_program_destroy(program);
+        nmf_diagnostic_release(&d);
+    }
+
+    /* `loops` marks are checked on quoted pulses (both open and cyclic) and
+     * inside for, if let, timer, and fsm/state containers. */
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
+            "    flow (\"Go Now\") { emit a.in[0]; }\n"
+            "    flow (a.out[0]) { emit \"Done Now\" loops; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
+            "    link \"Go Now\" -> a.in[0];\n"
+            "    link e = a.out[0] -> \"Done Now\" { current_delay: 0, initial_delay: 0, loops: true };\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
+    {
+        const char *const valid_quoted_loops[] = {
+            "import Logics as L;\n"
+            "script S on none {\n"
+            "    in \"Go Now\"; pulse \"Loop Back\"; node a: L.Nop;\n"
+            "    link \"Go Now\" -> \"Loop Back\";\n"
+            "    link \"Loop Back\" -> a.in[0];\n"
+            "    link e = a.out[0] -> \"Loop Back\" { current_delay: 0, initial_delay: 0, loops: true };\n"
+            "}\n",
+            "import Logics as L;\n"
+            "script S on none {\n"
+            "    in \"Go Now\";\n"
+            "    graph g {\n"
+            "        in \"Loop In\"; out \"Loop Out\"; node a: L.Nop;\n"
+            "        flow (\"Loop In\") { emit a.in[0]; }\n"
+            "        flow (a.out[0]) { emit \"Loop Out\" loops; }\n"
+            "    }\n"
+            "    link \"Go Now\" -> g.in[\"Loop In\"];\n"
+            "    link g.out[\"Loop Out\"] -> g.in[\"Loop In\"];\n"
+            "}\n",
+        };
+        for (size_t i = 0; i < sizeof(valid_quoted_loops) / sizeof(*valid_quoted_loops); i++) {
+            const nmf_source_t loop_src = {"quoted-loop.nmf", valid_quoted_loops[i],
+                                           strlen(valid_quoted_loops[i])};
+            program = NULL;
+            REQUIRE(nmf_program_analyze(&loop_src, 1, test_libraries(), &program, &d) == NMF_OK);
+            nmf_program_destroy(program);
+            nmf_diagnostic_release(&d);
+        }
+    }
+    /* Anchored scripts run nmf_static_loops directly on un-elaborated ASTs
+     * where quoted pulses are NMF_VALUE_STRING expressions. */
+    rejects("@[file_id: 1, base_sha256: \""
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
+            "script S on none {\n"
+            "    @[file_id: 2] in \"Go Now\";\n"
+            "    @[file_id: 3] out \"Done Now\";\n"
+            "    @[file_id: 4] node a: Nop;\n"
+            "    @[file_id: 5] link e = \"Go Now\" -> \"Done Now\" "
+            "{ current_delay: 0, initial_delay: 0, loops: true };\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
+    {
+        const char anchored_quoted_loop[] =
+            "@[file_id: 1, base_sha256: \""
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
+            "script S on none {\n"
+            "    @[file_id: 2] in \"Go Now\";\n"
+            "    @[file_id: 3] graph g {\n"
+            "        @[file_id: 4] in \"Loop In\";\n"
+            "        @[file_id: 5] out \"Loop Out\";\n"
+            "        @[file_id: 6] link l1 = \"Loop In\" -> \"Loop Out\" "
+            "{ current_delay: 0, initial_delay: 0, loops: true };\n"
+            "    }\n"
+            "    @[file_id: 7] link l2 = \"Go Now\" -> g.in[\"Loop In\"] { current_delay: 0, initial_delay: 0 };\n"
+            "    @[file_id: 8] link l3 = g.out[\"Loop Out\"] -> g.in[\"Loop In\"] { current_delay: 0, initial_delay: 0 };\n"
+            "}\n";
+        const nmf_source_t anchored_src = SOURCE("anchored-quoted-loop.nmf", anchored_quoted_loop);
+        program = NULL;
+        REQUIRE(nmf_program_analyze(&anchored_src, 1, test_libraries(), &program, &d) == NMF_OK);
+        nmf_program_destroy(program);
+        nmf_diagnostic_release(&d);
+    }
+    rejects("script S on none {\n"
+            "    in Go; out Done;\n"
+            "    on go(Go) { for i in 0..1 { emit Done loops; } }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
+    rejects("script S on none {\n"
+            "    in Go; out Done;\n"
+            "    timer tick: frames { emit Done loops; }\n"
+            "    on go(Go) { after tick(1); }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
+    rejects("script S on none {\n"
+            "    in Go; out Done;\n"
+            "    fsm m(initial: idle) {\n"
+            "        state idle { enter { emit Done loops; } }\n"
+            "    }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
+    rejects("script S on none {\n"
+            "    extern array A = object(\"Data\") { column v: int; }\n"
+            "    in Go; out Done;\n"
+            "    on go(Go) { if let Ok(_) = read(A[0].v) { emit Done loops; } }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
+
+    /* 1A + order convergence: unnamed `on (...)` is rejected; sibling
+     * read-after-write inside ANY `flow (...)` (even after a node output)
+     * requires an explicit `then`. */
+    rejects_syntax("script S on none { in Go; out Done; on (Go) { emit Done; } }",
+                   "write 'flow (event) { ... }' for forwarding links");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; local x: float = 0.0; local y: float = 0.0;\n"
+            "    node first: L.Nop; node id: L.Identity; node id2: L.Identity;\n"
+            "    link Go -> first.in[0];\n"
+            "    flow (first.out[0]) { x = 1.0 via id; y = x via id2; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "flow statements are links whose order is not fixed by the block; read it in a then");
+    {
+        const char ordered_with_then[] =
+            "import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; local x: float = 0.0; local y: float = 0.0;\n"
+            "    node first: L.Nop; node id: L.Identity; node id2: L.Identity;\n"
+            "    link Go -> first.in[0];\n"
+            "    flow (first.out[0]) { x = 1.0 via id then { y = x via id2; } }\n"
+            "}\n";
+        const nmf_source_t ok_then = SOURCE("flow-then-order.nmf", ordered_with_then);
+        program = NULL;
+        REQUIRE(nmf_program_analyze(&ok_then, 1, test_libraries(), &program, &d) == NMF_OK);
+        nmf_program_destroy(program);
+        nmf_diagnostic_release(&d);
+    }
+
+    /* 3B: `add` is required for dynamic slots in `with` and rejected on user
+     * blocks or existing prototype slots; `@[raw_name]` renames slots. */
+    rejects("block B { local x: int = 1; }\n"
+            "script S on none { node b: B with { add local y: int = 2; } }\n",
+            NMF_INVALID_SOURCE, "add applies only to native nodes");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    node sel: L.\"Parameter Selector\" with { pin \"pIn 2\": float = 1.0; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "write 'add ...' to add a slot");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    node sel: L.\"Parameter Selector\" with { add pin \"pIn 0\": float = 1.0; }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "already a slot of the block; leave out add to override it");
+    rejects("import Logics as L;\n"
+            "script S on none {\n"
+            "    node sel: L.\"Parameter Selector\" with {\n"
+            "        add in \"In 2\";\n"
+            "        @[raw_name: \"Alias\"] in \"In 2\";\n"
+            "    }\n"
+            "}\n",
+            NMF_INVALID_SOURCE, "Pulse 'In 2' is given a saved name twice");
+    {
+        const char explicit_add_and_raw[] =
+            "import Logics as L;\n"
+            "script S on none {\n"
+            "    in Go; local out_val: float = 0.0;\n"
+            "    node sel: L.\"Parameter Selector\" with {\n"
+            "        @[raw_name: \"Saved 0\"] pin \"pIn 0\": float = 1.0;\n"
+            "        @[raw_name: \"\"] pin[1]: float = 1.5;\n"
+            "        add in \"In 2\";\n"
+            "        add pin \"pIn 2\": float = 2.0;\n"
+            "        @[raw_name: \"pIn 2\"] add pin pIn2_2: float = 3.0;\n"
+            "        @[raw_name: \"Picked\"] pout Selected: float -> out_val;\n"
+            "    }\n"
+            "    flow (Go) { emit sel.in[2]; }\n"
+            "}\n";
+        const nmf_source_t ok_add = SOURCE("with-add-raw.nmf", explicit_add_and_raw);
+        program = NULL;
+        nmf_status_t add_rc = nmf_program_analyze(&ok_add, 1, test_libraries(), &program, &d);
+        if (add_rc != NMF_OK)
+            fprintf(stderr, "explicit_add_and_raw failed (%d): %s\n", add_rc, d.detail ? d.detail : "");
+        REQUIRE(add_rc == NMF_OK);
+        nmf_program_destroy(program);
+        nmf_diagnostic_release(&d);
+    }
 }
 
 int main(int argc, char **argv)

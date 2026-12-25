@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=005161fb67552da3e8a1a18e34cbac9cb2934560d3d79e34a0802f043389fec4 size=441
+tree sha256=506dc3f46ad73f02432dd2c6d9a43bc7330c518db3cc351d66a901bbfa7dc497 size=449
 [format]
 status=0
-text sha256=c554cc291340f7c3ae6d04dc8f19d27d005b5e7e29f90c5ecb4eeccd7b2f9bd4 size=316
+text sha256=45883bd35d1a1dc02c6e2662d7a44c757c477d745985d4f3e7b34454ebc76f5d size=320
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=20 detail=E_FLOW_STATIC 6:20: A node a then follows starts only there, but 'relay' starts 2 times
+status=3 line=6 column=22 detail=E_FLOW_STATIC 6:22: A node a then follows starts only there, but 'relay' starts 2 times
 [damage]
-cases=284 diagnostics sha256=dc79ea16abe6e4d7a9f068421053f171d56d7462e33fce9952fdf284eb9cdee3 size=24319
+cases=288 diagnostics sha256=03ab0d37d5372151003fa39cf5b2c28e528ac10b920065fdfed44d4ec67488e1 size=24712

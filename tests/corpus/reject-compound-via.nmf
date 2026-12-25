@@ -5,5 +5,5 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     reg r: int = 0;
     node relay: Nop;
-    on (A) { r += 1 via relay; }
+    flow (A) { r += 1 via relay; }
 }

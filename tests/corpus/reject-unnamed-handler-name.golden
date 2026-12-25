@@ -1,8 +1,8 @@
 [parse]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'on@1' is the name of an unnamed handler
+status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
 [format]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'on@1' is the name of an unnamed handler
+status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
 [analyze]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'on@1' is the name of an unnamed handler
+status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
 [damage]
-cases=280 diagnostics sha256=782482503d91be0c4bcdaefefbfd0ab4a2ded884300bca8f977dec97d32147b8 size=26395
+cases=288 diagnostics sha256=4fa95d730b2a03dc4dd11cffafd6aa97c0aa2ef6218ea1bb9edca680d0a23320 size=25946

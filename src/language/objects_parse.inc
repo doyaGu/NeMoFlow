@@ -70,6 +70,10 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         nmf_buffer_t path = {0};
         nmf_ast_ref_port_t *port = NULL;
         while (!p->failed && !port && take(p, '.')) {
+            if (!path.size && memchr(name.text.data, '.', name.text.size)) {
+                fail_at(p, name.span, "A name in a reference path cannot contain a dot");
+                break;
+            }
             bool output = at_word(p, "out");
             if (output || at_word(p, "in")) {
                 advance(p);

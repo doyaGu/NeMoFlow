@@ -32,7 +32,7 @@ script S on host {
         out output;
         local total: int = 3;
         node setCount: Identity;
-        on (input) {
+        flow (input) {
             count = 2 via setCount then { emit output; }
         }
     }
@@ -55,7 +55,7 @@ script S on host {
             in input;
             out output;
             node sw: "Switch On Parameter" with { pin Test: int; }
-            on (input) {
+            flow (input) {
                 case count via sw {
                     0: { emit output; }
                     1: { emit output; }
@@ -63,10 +63,10 @@ script S on host {
                 }
             }
         }
-        on (input) {
+        flow (input) {
             picked = 0.5 via pick.in[1];
         }
-        on (again) {
+        flow (again) {
             picked = 0.5 via pick.in[1];
         }
         link pick.out[0] -> speed.in[0];
@@ -92,7 +92,7 @@ foreach(fragment IN ITEMS
         "local blank: string = bytes\"00000000\";"
         "wire fontNameOutput: str = O.Convert(other.total);"
         "case count via sw {"
-        "on (any(input, again)) {")
+        "flow (any(input, again)) {")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -114,7 +114,7 @@ function(refused name from to message)
 endfunction()
 refused(setting_off "\"Calculate relative speed?\": bool = true;" "\"Calculate relative speed?\": bool = false;"
         "No data slot in this lane matches the override")
-refused(selector_differs "        on (again) {\n            picked = 0.5" "        on (again) {\n            picked = 0.25"
+refused(selector_differs "        flow (again) {\n            picked = 0.5" "        flow (again) {\n            picked = 0.25"
         "Two via statements give 'pIn 1' of 'pick'")
 
 # A child's pin the graph lists as its own, CK's exported parameter, lifts

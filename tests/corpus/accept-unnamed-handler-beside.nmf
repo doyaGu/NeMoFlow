@@ -7,6 +7,6 @@ script S on none {
     reg count: int = 0;
     node first: Nop;
     node second: Nop;
-    on (Go) { emit first.in[0] then second.in[0]; }
+    flow (Go) { emit first.in[0] then second.in[0]; }
     on count_go(Go) { count += 1; emit Counted; }
 }

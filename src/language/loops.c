@@ -92,6 +92,15 @@ static bool named(const nmf_ast_expr_t *e)
     return e && e->kind == NMF_EXPR_PATH && !e->as.path.base;
 }
 
+static bool bare_string(const nmf_ast_expr_t *e, nmf_text_t *out)
+{
+    if (!e || e->kind != NMF_EXPR_VALUE || e->as.value->kind != NMF_VALUE_STRING ||
+        !e->as.value->as.text.size)
+        return false;
+    *out = e->as.value->as.text;
+    return true;
+}
+
 /* The lane `child.lane[...]` selects; empty for a plain name. */
 static nmf_text_t lane(const nmf_ast_expr_t *e)
 {
@@ -102,9 +111,13 @@ static nmf_text_t lane(const nmf_ast_expr_t *e)
 /* The child or pulse one end of a link names; NULL for a parameter. */
 static point_t *pulse(flow_t *f, const nmf_ast_expr_t *e)
 {
+    nmf_text_t name;
+    if (bare_string(e, &name))
+        return nmf_set_find(&f->pulses, nmf_hash_text(name), &name) ? point(f, name) : NULL;
     if (!named(e))
         return NULL;
-    const nmf_text_t name = e->as.path.name.text, side = lane(e);
+    name = e->as.path.name.text;
+    const nmf_text_t side = lane(e);
     if (nmf_text_is(side, "in") || nmf_text_is(side, "out") ||
         (!e->as.path.count && nmf_set_find(&f->pulses, nmf_hash_text(name), &name)))
         return point(f, name);
@@ -114,9 +127,7 @@ static point_t *pulse(flow_t *f, const nmf_ast_expr_t *e)
 /* An event starts `to`: `x.out[0]`, `Start` or any(...) and all(...) of such. */
 static void event(flow_t *f, const nmf_ast_expr_t *e, point_t *to)
 {
-    if (!named(e))
-        return;
-    if (e->as.path.count == 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL) {
+    if (named(e) && e->as.path.count == 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL) {
         const nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
         for (size_t i = 0; i < args.count; i++)
             event(f, args.items[i].value, to);
@@ -167,14 +178,18 @@ static void body(flow_t *f, point_t *from, nmf_ast_block_t block)
         const nmf_ast_stmt_t *s = block.items[i];
         point_t *after = from;
         switch (s->kind) {
-        case NMF_STMT_EMIT:
-            if (!named(s->as.emit))
+        case NMF_STMT_EMIT: {
+            nmf_text_t target;
+            if (named(s->as.emit))
+                target = s->as.emit->as.path.name.text;
+            else if (!bare_string(s->as.emit, &target))
                 break;
-            after = point(f, s->as.emit->as.path.name.text);
+            after = point(f, target);
             join(f, from, after);
             if (s->loops)
                 marked(f, from, after, s->span);
             break;
+        }
         case NMF_STMT_ASSIGN:
             after = computed(f, from, s->as.assign.value, s->as.assign.via);
             break;
@@ -267,12 +282,26 @@ static bool block_mark(nmf_ast_block_t block)
     for (size_t i = 0; i < block.count; i++) {
         const nmf_ast_stmt_t *s = block.items[i];
         bool found = s->loops;
-        if (s->kind == NMF_STMT_IF)
+        switch (s->kind) {
+        case NMF_STMT_IF:
             found = found || block_mark(s->as.branch.then) || block_mark(s->as.branch.otherwise);
-        if (s->kind == NMF_STMT_CASE) {
+            break;
+        case NMF_STMT_CASE:
             for (size_t k = 0; !found && k < s->as.select.arm_count; k++)
                 found = block_mark(s->as.select.arms[k].body);
             found = found || block_mark(s->as.select.fallback);
+            break;
+        case NMF_STMT_IF_LET:
+            found = found || block_mark(s->as.if_let.then) || block_mark(s->as.if_let.otherwise);
+            break;
+        case NMF_STMT_UPDATE:
+            found = found || block_mark(s->as.update);
+            break;
+        case NMF_STMT_FOR:
+            found = found || block_mark(s->as.loop.body);
+            break;
+        default:
+            break;
         }
         for (size_t k = 0; !found && k < s->then_count; k++)
             found = block_mark(s->thens[k].body);
@@ -286,12 +315,37 @@ static bool has_mark(nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
-        if ((v->kind == NMF_ITEM_CONNECT &&
-             (v->as.connect.loops ||
-              (v->as.connect.delays && nmf_ast_record_field(v->as.connect.delays, "loops")))) ||
-            (v->kind == NMF_ITEM_HANDLER && block_mark(v->as.handler.body)) ||
-            (v->kind == NMF_ITEM_GRAPH && has_mark(v->as.graph.items)))
-            return true;
+        switch (v->kind) {
+        case NMF_ITEM_CONNECT:
+            if (v->as.connect.loops ||
+                (v->as.connect.delays && nmf_ast_record_field(v->as.connect.delays, "loops")))
+                return true;
+            break;
+        case NMF_ITEM_HANDLER:
+            if (block_mark(v->as.handler.body))
+                return true;
+            break;
+        case NMF_ITEM_TIMER:
+            if (block_mark(v->as.timer.body))
+                return true;
+            break;
+        case NMF_ITEM_ENTER:
+        case NMF_ITEM_EXIT:
+            if (block_mark(v->as.body))
+                return true;
+            break;
+        case NMF_ITEM_FSM:
+            if (has_mark(v->as.fsm.items))
+                return true;
+            break;
+        case NMF_ITEM_STATE:
+        case NMF_ITEM_GRAPH:
+            if (has_mark(v->as.graph.items))
+                return true;
+            break;
+        default:
+            break;
+        }
     }
     return false;
 }

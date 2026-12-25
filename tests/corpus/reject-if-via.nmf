@@ -5,5 +5,5 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node relay: Nop;
-    on (Go) { if lit via relay { emit Done; } }
+    flow (Go) { if lit via relay { emit Done; } }
 }

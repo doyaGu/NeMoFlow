@@ -1,8 +1,8 @@
 [parse]
-status=3 line=6 column=25 detail=E_FLOW_SYNTAX 6:25: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
 [format]
-status=3 line=6 column=25 detail=E_FLOW_SYNTAX 6:25: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
 [analyze]
-status=3 line=6 column=25 detail=E_FLOW_SYNTAX 6:25: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
 [damage]
-cases=278 diagnostics sha256=30df47605f5cb87e73168f35765bab76521cd3448785715763cdd8c9caef1f2b size=31773
+cases=280 diagnostics sha256=fc3be8288b8b84b8fdae982b2d8eaddbbaf067d659f5b6a8edb65d2602a5a1dc size=31969

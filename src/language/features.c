@@ -492,7 +492,7 @@ bool nmf_ast_behavior_items(nmf_ast_items_t items)
         switch (items.data[i]->kind) {
         case NMF_ITEM_HANDLER:
             if (!items.data[i]->as.handler.anonymous)
-                return true; /* One without a name is links. */
+                return true; /* A flow is links. */
             break;
         case NMF_ITEM_REG:
         case NMF_ITEM_LIFECYCLE:

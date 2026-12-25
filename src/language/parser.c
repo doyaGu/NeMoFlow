@@ -32,7 +32,7 @@ typedef struct parser {
     nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
-    size_t anonymous_handlers; /* Numbers them in order, so formatting keeps their names. */
+    size_t anonymous_handlers; /* Numbers flow items in order (flow@1, ...), so formatting keeps them stable. */
     bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
@@ -1325,7 +1325,9 @@ static void thens(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
                         fail_at(p, head->span, "Expected a name to assign after then");
                     advance(p);
                     inner.as.assign.value = selector(p, 0);
-                    if (word(p, "via"))
+                    if (!p->failed && inner.as.assign.qualified && !at_word(p, "via"))
+                        fail(p, "Only a via assignment writes another graph's Local");
+                    else if (word(p, "via"))
                         inner.as.assign.via = selector(p, 0);
                 } else {
                     inner.as.emit = head;
@@ -1755,37 +1757,49 @@ static void wire_item(parser_t *p, nmf_ast_item_t *item)
     need(p, ';');
 }
 
-/* The name an unnamed handler gets, `on@N`, which no written name may take:
+/* The name a flow gets, `flow@N`, which no written handler name may take:
  * a handler of that name would collide with it, and an order could reach it. */
 static bool unnamed_handler(nmf_text_t text)
 {
-    if (text.size < 4 || memcmp(text.data, "on@", 3))
+    if (text.size < 6 || memcmp(text.data, "flow@", 5))
         return false;
-    for (size_t i = 3; i < text.size; ++i)
+    for (size_t i = 5; i < text.size; ++i)
         if (text.data[i] < '0' || text.data[i] > '9')
             return false;
     return true;
+}
+
+static void flow_item(parser_t *p, nmf_ast_item_t *item)
+{
+    item->kind = NMF_ITEM_HANDLER;
+    nmf_buffer_t text = {0};
+    nmf_printf(&text, "flow@%zu", ++p->anonymous_handlers);
+    item->as.handler.anonymous = true;
+    item->as.handler.name = (nmf_ast_name_t){.span = p->lex.span, .quoted = true};
+    if (!text.failed)
+        item->as.handler.name.text = nmf_arena_text(p->arena, text.data, text.size);
+    free(text.data);
+    if (!item->as.handler.name.text.data)
+        out_of_memory(p);
+    need(p, '(');
+    item->as.handler.event = selector(p, 0);
+    if (!p->failed && !event_shape(p, item->as.handler.event))
+        fail_at(p, item->as.handler.event->span, "Expected an event or input pulse");
+    need(p, ')');
+    item->as.handler.body = block(p, 0);
 }
 
 static void handler_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_HANDLER;
     if (p->lex.kind == '(') {
-        nmf_buffer_t text = {0};
-        nmf_printf(&text, "on@%zu", ++p->anonymous_handlers);
-        item->as.handler.anonymous = true;
-        item->as.handler.name = (nmf_ast_name_t){.span = p->lex.span, .quoted = true};
-        if (!text.failed)
-            item->as.handler.name.text = nmf_arena_text(p->arena, text.data, text.size);
-        free(text.data);
-        if (!item->as.handler.name.text.data)
-            out_of_memory(p);
-    } else {
-        structural_name(p, &item->as.handler.name);
-        if (!p->failed && unnamed_handler(item->as.handler.name.text))
-            fail_at(p, item->as.handler.name.span, "'%.*s' is the name of an unnamed handler",
-                    (int)item->as.handler.name.text.size, item->as.handler.name.text.data);
+        fail(p, "A handler needs a name; write 'flow (event) { ... }' for forwarding links");
+        return;
     }
+    structural_name(p, &item->as.handler.name);
+    if (!p->failed && unnamed_handler(item->as.handler.name.text))
+        fail_at(p, item->as.handler.name.span, "'%.*s' is the name of a flow",
+                (int)item->as.handler.name.text.size, item->as.handler.name.text.data);
     need(p, '(');
     item->as.handler.event = selector(p, 0);
     if (!p->failed && !event_shape(p, item->as.handler.event))
@@ -1840,7 +1854,8 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
 
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth);
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node);
-static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled);
+static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
+                            nmf_ast_name_t *raw_name, bool in_with);
 static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, bool disabled);
 static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state);
 
@@ -1912,6 +1927,10 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
     item->as.port.lane = lane;
     item->as.port.pulse = pulse;
     if (with_values && take(p, '[')) {
+        if (item->as.port.added) {
+            fail(p, "An added slot takes a name, not an index");
+            return false;
+        }
         item->as.port.override_index = selector(p, 0);
         need(p, ']');
     } else {
@@ -1920,10 +1939,6 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
                                                      : structural_name(p, &item->as.port.name);
         if (have && has_nul(item->as.port.name.text))
             fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
-        /* In a with, the name the file saves the slot under may follow. */
-        if (have && in_with && p->lex.kind == NMF_TOKEN_STRING && string(p, &item->as.port.label) &&
-            has_nul(item->as.port.label.text))
-            fail_at(p, item->as.port.label.span, "A saved name cannot contain NUL");
     }
     if (!pulse) {
         bool typed = with_values ? take(p, ':') : need(p, ':');
@@ -1982,21 +1997,28 @@ static nmf_ast_items_t node_overrides(parser_t *p)
     while (!p->failed && p->lex.kind != '}') {
         nmf_port_kind_t lane;
         bool pulse, saved_active = false, disabled = false;
+        nmf_ast_name_t raw_name = {0};
         size_t begin = p->lex.span.begin;
-        if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled))
+        if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled, &raw_name, true))
             break;
         /* `without pin NAME;` names a slot of its block the node lacks,
-         * `without out NAME;` a pulse;
-         * `without target;` says it has no target and works on its
-         * script's owner. */
+         * `without out NAME;` a pulse; `without target;` says it has no
+         * target and works on its script's owner. `add` adds a dynamic slot
+         * after the block's own. */
         bool without = word(p, "without");
+        bool added = !without && word(p, "add");
         if (!slot_kind(p, &lane, &pulse)) {
             fail_at(p, (nmf_span_t){begin, p->lex.span.end},
                     "with gives a node's slots: in, out, pin, pout, local, setting and target");
             break;
         }
-        if (without && (saved_active || disabled)) {
+        if (without && (saved_active || disabled || raw_name.text.data)) {
             fail_at(p, (nmf_span_t){begin, p->lex.span.end}, "A slot the node lacks has no saved state");
+            break;
+        }
+        if (added && lane == NMF_PORT_TARGET) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                    "A node has at most one target; target cannot be added");
             break;
         }
         if (without) {
@@ -2025,9 +2047,18 @@ static nmf_ast_items_t node_overrides(parser_t *p)
             PUSH(p, list, entry);
             continue;
         }
-        /* A pulse here is one the node adds after its block's own. */
+        if (!added && pulse && !saved_active && !raw_name.text.data) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                    "Write 'add %s ...;' to add a pulse to this node",
+                    lane == NMF_PORT_OUT ? "out" : "in");
+            break;
+        }
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
-        if (!entry || !slot(p, entry, lane, pulse, !pulse, true))
+        if (!entry)
+            break;
+        entry->as.port.added = added;
+        entry->as.port.label = raw_name;
+        if (!slot(p, entry, lane, pulse, !pulse, true))
             break;
         entry->span = span_from(p, begin);
         if (!saved_port(p, entry, saved_active, disabled))
@@ -2072,7 +2103,7 @@ static void order_fields(parser_t *p, nmf_ast_item_t *item)
     for (size_t i = 0; i < 2 && !p->failed; ++i)
         for (size_t k = 0; k < sides[i].count; ++k)
             if (unnamed_handler(sides[i].segments[k].text)) {
-                fail_at(p, sides[i].segments[k].span, "An unnamed handler has no name to order");
+                fail_at(p, sides[i].segments[k].span, "A flow has no name to order");
                 break;
             }
     need(p, ';');
@@ -2178,7 +2209,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if ((kind == ANNOTATION_NODE || kind == ANNOTATION_GRAPH) &&
                 !item_attributes(p, &item, kind == ANNOTATION_NODE))
                 break;
-            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled))
+            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, false))
                 break;
         }
         if (body == BODY_FSM && !at_word(p, "state")) {
@@ -2229,11 +2260,13 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             timer_fields(p, &item);
         } else if (word(p, "order")) {
             order_fields(p, &item);
-        } else if (word(p, "on")) {
-            if (body == BODY_STATE && p->lex.kind == '(') {
-                fail(p, "A state holds no links, so a handler in it needs a name");
+        } else if (word(p, "flow")) {
+            if (body == BODY_STATE) {
+                fail(p, "A state holds no links; use a named 'on' handler inside a state");
                 break;
             }
+            flow_item(p, &item);
+        } else if (word(p, "on")) {
             handler_item(p, &item);
         } else if (word(p, "const")) {
             item.kind = NMF_ITEM_CONST;
@@ -2394,7 +2427,7 @@ static const struct {
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
-    {"raw_name", ON_SCRIPT | ON_OBJECT, false}, {"lift", ON_SCRIPT, false},
+    {"raw_name", ON_SCRIPT | ON_OBJECT | ON_PORT, false}, {"lift", ON_SCRIPT, false},
     {"control_lift", ON_SCRIPT, false},
     {"behavior_state", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"priority", ON_NODE, false},
@@ -2533,8 +2566,10 @@ static bool set_layout(parser_t *p, const nmf_ast_value_t *v, nmf_layout_rect_t 
 static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *, unsigned);
 
 /* `@[saved_active: true]` before a pulse, `@[disabled: true]` before a pin
- * or target: the state it was saved in. */
-static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled)
+ * or target, `@[raw_name: "..."]` before a node slot in a with block: the
+ * state and name it was saved with. */
+static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
+                            nmf_ast_name_t *raw_name, bool in_with)
 {
     nmf_ast_root_t annotation = {0};
     if (!attributes(p, &annotation, false))
@@ -2552,6 +2587,19 @@ static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled)
             return false;
         }
         *flags[i] = values[i] != NULL;
+    }
+    const nmf_ast_value_t *rn = attribute(&annotation, "raw_name");
+    if (rn) {
+        if (!in_with) {
+            fail_at(p, rn->span, "raw_name on a slot belongs in a node's with block or an anchored script");
+            return false;
+        }
+        if (rn->kind != NMF_VALUE_STRING || has_nul(rn->as.text)) {
+            fail_at(p, rn->span, "raw_name on a node slot must be a string without NUL");
+            return false;
+        }
+        if (raw_name)
+            *raw_name = (nmf_ast_name_t){.text = rn->as.text, .quoted = true, .span = rn->span};
     }
     return true;
 }
@@ -3064,6 +3112,10 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
         bool expose = at_word(p, "expose");
         bool wire = at_word(p, "wire");
         bool handler = at_word(p, "on");
+        if (at_word(p, "flow")) {
+            fail(p, "A flow does not belong in an anchored script; use link or a named 'on' handler");
+            return false;
+        }
         bool internal = at_word(p, "pulse");
         bool timer = at_word(p, "timer");
         bool machine = at_word(p, "fsm");
@@ -3079,8 +3131,8 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                  (int)token_size(p), token_text(p));
             return false;
         }
-        if (port || graph || expose || wire || handler || internal || timer || machine || lifecycle || order || reg ||
-            at_word(p, "operation") || at_word(p, "link")) {
+        if (port || graph || expose || wire || handler || internal || timer || machine || lifecycle ||
+            order || reg || at_word(p, "operation") || at_word(p, "link")) {
             bool operation = at_word(p, "operation");
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)

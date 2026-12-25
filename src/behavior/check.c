@@ -902,6 +902,11 @@ static void assignment(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s, b
              "via names a node of the graph the handler is in");
         return;
     }
+    if (s->as.assign.declares) {
+        fail(c, s->span,
+             "A let a node makes names a node with via");
+        return;
+    }
     int reg = find_register(c, name);
     int local = find_local(c, name), parameter = find_parameter(c, name);
     bool data = parameter >= 0 && nmf_parameter_written(&c->parameters.items[parameter]);

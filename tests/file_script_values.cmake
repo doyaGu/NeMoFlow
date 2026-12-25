@@ -71,7 +71,7 @@ script S on host {
             node setAttribute: "Set Attribute" with {
                 pin Target: CKBeObject = element;
                 pin Attribute: Attribute = attribute("Floor");
-                pin "Attribute Value": Floor = floor;
+                add pin "Attribute Value": Floor = floor;
             }
             node copy: "Object Copy" with {
                 pin "Dependency Options": "Copy Dependencies" = copied;

@@ -473,11 +473,11 @@ reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geo
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
-reject-unnamed-handler-behavior	open	E_FLOW_STATIC	not-driven	reject	A handler without a name is links: it starts nodes and outputs of this graph
-reject-unnamed-handler-event	open	E_FLOW_STATIC	not-driven	reject	A handler without a name is links, and its event is not a pulse of this graph
-reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'on@1' is the name of an unnamed handler
-reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	An unnamed handler has no name to order
-reject-unnamed-handler-state	open	E_FLOW_SYNTAX	not-driven	reject	A state holds no links, so a handler in it needs a name
+reject-unnamed-handler-behavior	open	E_FLOW_STATIC	not-driven	reject	A flow is links: it starts nodes and outputs of this graph
+reject-unnamed-handler-event	open	E_FLOW_STATIC	not-driven	reject	A flow is links, and its event is not a pulse of this graph
+reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	'flow@1' is the name of a flow
+reject-unnamed-handler-order	open	E_FLOW_SYNTAX	not-driven	reject	A flow has no name to order
+reject-unnamed-handler-state	open	E_FLOW_SYNTAX	not-driven	reject	A state holds no links; use a named 'on' handler inside a state
 reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	The block has a fixed number of these pulses; with adds no 'Begin'
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script

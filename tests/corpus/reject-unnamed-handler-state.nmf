@@ -4,7 +4,7 @@ script S on none {
     lifecycle(start: Start, stop: Stop);
     fsm mode(initial: idle) {
         state idle {
-            on (Go) { emit Done; }
+            flow (Go) { emit Done; }
         }
     }
 }

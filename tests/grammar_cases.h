@@ -147,6 +147,17 @@ static int grammar_cases(const char *suite)
          "on fire(t){result=w?1:0; emit Done;}} link a.out[0]->G.in[0];}"},
         {"managed", EDIT "graph G {generate bank for i in 0..3 {node r:lib.\"名称.1\";}\n"
          "on route(bank[0].r.out[\"done\"]) {emit bank[1].r.in[0];} wire k:int=(\"word\").field;} }"},
+        {"standalone", BODY "in Go; out Done; local x: int = 0; node sel: \"Parameter Selector\" with {"
+         " @[raw_name: \"Saved 0\"] pin \"pIn 0\": int = 1;"
+         " @[disabled: true, raw_name: \"Second\"] pin \"pIn 1\": int;"
+         " @[saved_active: true, raw_name: \"Pulse 0\"] in \"In 0\";"
+         " add in \"In 2\"; add pin \"pIn 2\": int = 2;"
+         " @[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;"
+         " @[raw_name: \"Picked\"] pout Selected: int -> x;"
+         " without target; }\n"
+         "flow (Go) { emit sel.in[2] then Done; } }"},
+        {"standalone", BODY "in flow; out Done; node add: Nop with { add pin add: int = 1; }\n"
+         "flow (flow) { emit add.in[0] then Done; } }"},
         {"anchored", SCRIPT "raw self={a:1+2, b:[1,2][0], c:(\"value\").length};"
          "raw behavior b={};raw io i={};raw parameter p={};raw operation op={};raw link l={};\n"
          "@[file_id:2,saved_active:true] in A; @[file_id:3,raw_name:\"v\",disabled:true] pin v:int;\n"
@@ -206,6 +217,18 @@ static int grammar_cases(const char *suite)
         {SCRIPT "raw io x={};raw link \vx={};}", "Duplicate raw"},
         {SCRIPT "@[file_id:3] @[\vfile_id:4] in A;}", "Duplicate"},
         {SCRIPT "raw self={a:1,\va:2};}", "Duplicate record"},
+        {BODY "on \v(Go) {}}", "write 'flow (event) { ... }'"},
+        {BODY "fsm M(initial:S) {state S {flow \v(Go) {}}}}", "state holds no links"},
+        {SCRIPT "\vflow (Go) {}}", "anchored script"},
+        {EVENTS "\vflow (Go) {}}", "anchored script"},
+        {BODY "on \v\"flow@1\"(Go) {}}", "name of a flow"},
+        {BODY "order \v\"flow@1\" < a;}", "has no name to order"},
+        {BODY "node n: P with { pin A \v\"Saved\": int = 1; }}", "Expected '='"},
+        {BODY "node n: P with { \vin \"In 2\"; }}", "Write 'add in"},
+        {BODY "node n: P with { \vadd target T: Entity3D; }}", "target cannot be added"},
+        {BODY "node n: P with { add pin[\v0]: int = 1; }}", "An added slot takes a name, not an index"},
+        {BODY "node n: P with { \v@[raw_name: \"Saved\"] without pin A; }}", "no saved state"},
+        {BODY "@[raw_name: \v\"Saved\"] pin A: int;}", "belongs in a node's with block"},
     };
     size_t count = 0, failures = 0;
     if (!strcmp(suite, "versions")) {

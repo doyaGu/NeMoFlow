@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=5 column=19 detail=E_FLOW_STATIC 5:19: A block with identity is closed: it cannot use 'o', an extern object of its file
 [damage]
-cases=382 diagnostics sha256=de2906b5c27273e5af38ef1b907514c2a8855ec4f987ff1df63f6b6c7eec8f36 size=35897
+cases=382 diagnostics sha256=a5b5a81591d6d964b3f25f621d49f02da8cfc32df20b2d552c6742cafa7d787e size=36011

@@ -356,7 +356,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_REPLACE,
     NMF_ITEM_GENERATE,
     NMF_ITEM_LIFECYCLE,
-    NMF_ITEM_HANDLER,       /* on name(event) { ... } */
+    NMF_ITEM_HANDLER,       /* on name(event) { ... } or flow (event) { ... } */
     NMF_ITEM_FSM,
     NMF_ITEM_STATE,
     NMF_ITEM_ENTER,
@@ -428,8 +428,8 @@ struct nmf_ast_item {
              * readers use. An elaborated graph declares that name as an
              * output port whose `alias` is x and `alias_owner` the node. */
             nmf_ast_name_t alias, alias_owner;
-            /* A node's slot in its with, `pin Name "Label": T`: the name the
-             * file saves it under, when that is not its block's. */
+            /* A node's slot in its with, `@[raw_name: "Label"] pin Name: T`:
+             * the name the file saves it under, when that is not its block's. */
             nmf_ast_name_t label;
             /* Internal: pre-label name kept after override_values applies label. */
             nmf_ast_name_t source_name;
@@ -442,6 +442,7 @@ struct nmf_ast_item {
              * prototype does not list. */
             bool conditional;
             bool absent; /* `without`: a slot of its block the node does not have */
+            bool added;  /* `add`: a dynamic slot added after its block's own */
             /* `@[saved_active: true]`: a pulse active when saved, as a
              * script's start is; `@[disabled: true]`: an input that was
              * off. */
@@ -562,8 +563,8 @@ struct nmf_ast_item {
             nmf_ast_block_t body;
         } timer;
         struct {
-            /* `on (event)` has no name of its own; the parser gives it one
-             * no source can write, so nothing can refer to it. */
+            /* `flow (event)` is forwarding links with no name of its own; the
+             * parser gives it a synthetic name `flow@N` no source can write. */
             nmf_ast_name_t name;
             nmf_ast_expr_t *event;
             nmf_ast_block_t body;

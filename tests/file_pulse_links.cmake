@@ -1790,16 +1790,16 @@ set(head [=[script S on none {
     in Go; in Alt; out Done; out Other;
     node a: Nop; node b: Nop; node t: Test;
 ]=])
-set(chain [=[    on (any(Go, Alt)) { emit a.in[0] then b.in[0] then Done; }]=])
+set(chain [=[    flow (any(Go, Alt)) { emit a.in[0] then b.in[0] then Done; }]=])
 set(chain_links [=[    link Go -> a.in[0]; link Alt -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;]=])
-set(branch [=[    on (Go) { emit t.in[0] then out["True"] { emit Done; } then out["False"] { emit Other; } }]=])
+set(branch [=[    flow (Go) { emit t.in[0] then out["True"] { emit Done; } then out["False"] { emit Other; } }]=])
 set(branch_links [=[    link Go -> t.in[0]; link t.out["True"] -> Done; link t.out["False"] -> Other;]=])
-set(block [=[    on (Go) { emit a.in[0] then { emit b.in[0]; emit Done; } }]=])
+set(block [=[    flow (Go) { emit a.in[0] then { emit b.in[0]; emit Done; } }]=])
 set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> Done; link a.out[0] -> b.in[0];]=])
-# The links of one output trade places alone, however handlers name it.
-set(fork [=[    on (Go) { emit a.in[0]; }
-    on (a.out[0]) { emit b.in[0] then Done; emit t.in[0]; }
-    on (a.out["Out 0"]) { emit Other; }]=])
+# The links of one output trade places alone, however flows name it.
+set(fork [=[    flow (Go) { emit a.in[0]; }
+    flow (a.out[0]) { emit b.in[0] then Done; emit t.in[0]; }
+    flow (a.out["Out 0"]) { emit Other; }]=])
 set(fork_links [=[    link Go -> a.in[0]; link a.out[0] -> Other; link a.out[0] -> t.in[0]; link a.out[0] -> b.in[0];
     link b.out[0] -> Done;]=])
 foreach(name IN ITEMS chain branch block fork)
@@ -1904,15 +1904,15 @@ script S on none {
 ]=])
 set(via_statements [=[    node id: Identity; node add: Op; node sel: "Parameter Selector";
     node t: Test; node sw: "Switch On Parameter";
-    on (Go) {
+    flow (Go) {
         x = 5 via id then {
             z = x + y via add then {
                 if z > 4 via t { emit Big; } else { w = 7 via sel.in[2]; }
             }
         }
     }
-    on (Small) { w = 1 via sel.in[0]; }
-    on (sel.out[0]) {
+    flow (Small) { w = 1 via sel.in[0]; }
+    flow (sel.out[0]) {
         case w via sw { 1: { emit One; } 2: { emit Two; } default: { emit Other; } }
     }
 }
@@ -1920,14 +1920,14 @@ set(via_statements [=[    node id: Identity; node add: Op; node sel: "Parameter 
 set(via_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0": int -> x; }
     node add: Op<Addition> with { pin p1: int = x; pin p2: int = y; pout res: int -> z; }
     node sel: "Parameter Selector" with {
-        in "In 2";
-        pin "pIn 0": int = 1; pin "pIn 1": int = 0; pin "pIn 2": int = 7;
+        add in "In 2";
+        pin "pIn 0": int = 1; pin "pIn 1": int = 0; add pin "pIn 2": int = 7;
         pout Selected: int -> w;
     }
     node t: Test with { pin Test = 5; pin A: int = z; pin B: int = 4; }
     node sw: "Switch On Parameter" with {
-        out "Out 2";
-        pin Test: int = w; pin "Pin 1": int = 1; pin "Pin 2": int = 2;
+        add out "Out 2";
+        pin Test: int = w; pin "Pin 1": int = 1; add pin "Pin 2": int = 2;
     }
     link Go -> id.in[0]; link Small -> sel.in[0]; link sel.out[0] -> sw.in[0];
     link id.out[0] -> add.in[0]; link add.out[0] -> t.in[0];
@@ -1965,11 +1965,11 @@ run_cli(2 "of a type derived from it" compile --new "${SCRATCH}/unrelated.nmf"
 # it, and its readers link from it.
 file(WRITE "${SCRATCH}/writers.nmf" [=[script S on none {
     in Go; in Stop; local active: bool = false;
-    node set: Identity with { pout "pOut 0" "Input"; }
-    node off: Identity with { pin "pIn 0": bool = false; pout "pOut 0" "Input": bool -> active; }
-    node copy: Identity with { pin "pIn 0": bool = true; pout "pOut 0" "Result": bool as copied; }
+    node set: Identity with { @[raw_name: "Input"] pout "pOut 0"; }
+    node off: Identity with { pin "pIn 0": bool = false; @[raw_name: "Input"] pout "pOut 0": bool -> active; }
+    node copy: Identity with { pin "pIn 0": bool = true; @[raw_name: "Result"] pout "pOut 0": bool as copied; }
     node keep: Identity with { pin "pIn 0": bool = copied; }
-    on (Go) { active = true via set; }
+    flow (Go) { active = true via set; }
     link Stop -> off.in[0];
 }
 ]=])
@@ -1986,26 +1986,26 @@ set(via_bad_head [=[script S on none {
     in Go; out A; out B; local x: int = 0; local y: int = 0;
     node id: Identity; node id2: Identity; node t: Test; node sel: "Parameter Selector";
 ]=])
-set(via_read_after [=[    on (Go) { x = 1 via id; y = x via id2; }]=])
+set(via_read_after [=[    flow (Go) { x = 1 via id; y = x via id2; }]=])
 set(via_read_named [=[    on go(Go) { x = 1 via id; y = x via id2; }]=])
 set(via_read_priority [=[    node first: Nop; @[priority: 1] node late: Identity;
-    link Go -> first.in[0]; on (first.out[0]) { x = 1 via id; y = x via late; }]=])
-set(via_twice [=[    on (Go) { x = 1 via id; } on (A) { x = 2 via id; }]=])
-set(via_two_places [=[    on (Go) { x = 1 via sel.in[0]; } on (A) { y = 2 via sel.in[1]; }]=])
-set(via_register [=[    reg r: int = 0; on (Go) { r = 1 via id; }]=])
-set(via_misspelt [=[    on (Go) { xx = 1 via id; }]=])
-set(via_let_written [=[    on (Go) { let x = 1 via id; }]=])
-set(via_let_twice [=[    on (Go) { let n = 1 via id; let n = 2 via id2; }]=])
-set(via_let_rewritten [=[    on (Go) { let n = 1 via id then { n = 2 via id2; } }]=])
-set(via_let_typed [=[    on (Go) { let n: int = 1 via id; }]=])
-set(via_unnamed_if [=[    on (Go) { if x > 1 { emit A; } }]=])
-set(via_wrong_node [=[    on (Go) { if x > 1 via id { emit A; } }]=])
-set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } on (Go) { x = 1 via own; }]=])
-set(with_fixed [=[    node n: Timer with { out Later; } link Go -> n.in[0];]=])
-set(with_untyped [=[    node sw: "Switch On Parameter" with { pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
+    link Go -> first.in[0]; flow (first.out[0]) { x = 1 via id; y = x via late; }]=])
+set(via_twice [=[    flow (Go) { x = 1 via id; } flow (A) { x = 2 via id; }]=])
+set(via_two_places [=[    flow (Go) { x = 1 via sel.in[0]; } flow (A) { y = 2 via sel.in[1]; }]=])
+set(via_register [=[    reg r: int = 0; flow (Go) { r = 1 via id; }]=])
+set(via_misspelt [=[    flow (Go) { xx = 1 via id; }]=])
+set(via_let_written [=[    flow (Go) { let x = 1 via id; }]=])
+set(via_let_twice [=[    flow (Go) { let n = 1 via id; let n = 2 via id2; }]=])
+set(via_let_rewritten [=[    flow (Go) { let n = 1 via id then { n = 2 via id2; } }]=])
+set(via_let_typed [=[    flow (Go) { let n: int = 1 via id; }]=])
+set(via_unnamed_if [=[    flow (Go) { if x > 1 { emit A; } }]=])
+set(via_wrong_node [=[    flow (Go) { if x > 1 via id { emit A; } }]=])
+set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } flow (Go) { x = 1 via own; }]=])
+set(with_fixed [=[    node n: Timer with { add out Later; } link Go -> n.in[0];]=])
+set(with_untyped [=[    node sw: "Switch On Parameter" with { add pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
 set(via_read_after_says "The statement that writes 'x' may run after this")
 set(via_read_named_says "'x' is written when the node of its via statement runs, after this")
-set(via_read_priority_says "The node that writes 'x' has a lower priority than this one")
+set(via_read_priority_says "The statement that writes 'x' may run after this")
 set(via_twice_says "'id' is started by another via statement")
 set(via_two_places_says "A Parameter Selector's statements write one place")
 set(via_register_says "Only the handlers write register 'r'; a local is written by nodes and handlers")
@@ -2014,7 +2014,7 @@ set(via_let_written_says "'x' is declared in this graph already; to write it, le
 set(via_let_twice_says "'n' is declared in this graph already")
 set(via_let_rewritten_says "'n' names an output of 'id', which only a let of that node gives")
 set(via_let_typed_says "A let a node makes has the type of the node's output")
-set(via_unnamed_if_says "A handler without a name is links")
+set(via_unnamed_if_says "A flow is links")
 set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
 set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
 set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
@@ -2028,11 +2028,11 @@ endforeach()
 # Each statement of one Selector names its output with let; a graph inside
 # may use a name of the graph around it for an output of its own.
 set(via_let_selector [=[    node b: Identity with { pin "pIn 0": int = picked; }
-    on (Go) { let picked = 1 via sel.in[0] then b.in[0]; }
+    flow (Go) { let picked = 1 via sel.in[0] then b.in[0]; }
     graph inner {
         in Go; local seen: int = 0;
         node own: Identity; node copy: Identity;
-        on (Go) { let x = 4 via own then seen = x via copy; }
+        flow (Go) { let x = 4 via own then seen = x via copy; }
     }
     link Go -> inner.in["Go"];
 ]=])
@@ -2044,7 +2044,7 @@ foreach(name IN ITEMS via_let_selector via_let_selector_twice)
 endforeach()
 # Statements after an if with via start with it; its branches run when the
 # node answers, as a then's would.
-set(via_then_sibling [=[    on (Go) { if x > 1 via t { emit A; } emit B; }]=])
+set(via_then_sibling [=[    flow (Go) { if x > 1 via t { emit A; } emit B; }]=])
 file(WRITE "${SCRATCH}/via_then_sibling.nmf" "${via_bad_head}${via_then_sibling}\n}\n")
 run_cli(0 "" compile --new "${SCRATCH}/via_then_sibling.nmf" -o "${SCRATCH}/via_then_sibling.nms")
 # An Op's statement may call the operation it runs, through an import of
@@ -2054,14 +2054,14 @@ script S on none {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
     node mod: Op;
-    on (Go) { rest = O.Modulo(a, b) via mod then Done; }
+    flow (Go) { rest = O.Modulo(a, b) via mod then Done; }
 }
 ]=])
 set(via_unimported [=[script S on none {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
     node mod: Op;
-    on (Go) { rest = O.Modulo(a, b) via mod then Done; }
+    flow (Go) { rest = O.Modulo(a, b) via mod then Done; }
 }
 ]=])
 file(WRITE "${SCRATCH}/via_call.nmf" "${via_call}")
@@ -2087,7 +2087,7 @@ set(alias_via [=[script S on none {
     in Go;
     node a: Identity;
     node b: Identity with { pin "pIn 0": int = three; }
-    on (Go) { let three = 3 via a then b.in[0]; }
+    flow (Go) { let three = 3 via a then b.in[0]; }
 }
 ]=])
 foreach(name IN ITEMS alias_named alias_via)
@@ -2135,7 +2135,7 @@ run_cli(2 "color takes numbers" compile --new "${SCRATCH}/composite_inf.nmf" -o 
 set(then_other [=[script S on none {
     in Go; out Done; out Other;
     node test: Test with { pin A: int = 1; pin B: int = 2; }
-    on (Go) { emit test.in[0] then out[0] { emit Done; } }
+    flow (Go) { emit test.in[0] then out[0] { emit Done; } }
     link test.out[1] -> Other;
 }
 ]=])
@@ -2153,8 +2153,8 @@ set(loop [=[script S on none {
     graph a { in A; out B; link A -> B; }
     graph b { in A; out B; out C; link A -> B; }
     link Start -> a.in[0];
-    on (a.out[0]) { emit b.in[0]; }
-    on (b.out[0]) { emit a.in[0] loops; }
+    flow (a.out[0]) { emit b.in[0]; }
+    flow (b.out[0]) { emit a.in[0] loops; }
     link b.out[1] -> Done;
 }
 ]=])
@@ -2167,7 +2167,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY: same-frame control cycle" compile --new "${SCRATCH
 string(REPLACE "in Start; out Done;\n"
        "in Start; in Stop; out Done;\n    lifecycle(start: Start, stop: Stop);\n    reg n: int = 0;\n"
        loop_counting "${loop}")
-string(REPLACE "on (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_counting "${loop_counting}")
+string(REPLACE "flow (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_counting "${loop_counting}")
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")
@@ -2183,7 +2183,7 @@ function(loop_check name expected message from to)
     run_cli(${expected} "${message}" compile --new "${SCRATCH}/loop_${name}.nmf" -o "${SCRATCH}/loop_${name}.nms")
 endfunction()
 set(delayed "{ current_delay: 2, initial_delay: 2, loops: true }")
-set(back "on (b.out[0]) { emit a.in[0] loops; }")
+set(back "flow (b.out[0]) { emit a.in[0] loops; }")
 set(inner "graph b { in A; out B; out C; link A -> B; }")
 set(relay "in A; out B; graph c { in A; out B; link A -> B; } link A -> c.in[0]; link y = c.out[0] -> B ${delayed};")
 loop_check(open_emit 2 "${no_loop}" "emit a.in[0] loops" "emit Done loops")
@@ -2204,7 +2204,7 @@ script S on none {
     local f: float = 1.5; local g: float = 0;
     node test: Test;
     node op: Op;
-    on (Go) { ${statement} }
+    flow (Go) { ${statement} }
 }
 ")
     execute_process(COMMAND "${CLI}" compile --new "${SCRATCH}/via_warns.nmf" -o "${SCRATCH}/via_warns.nms"
@@ -2242,7 +2242,7 @@ file(WRITE "${SCRATCH}/via_repeated.nmf" "script S on none {
         local n: int = 3;
         node first: Nop;
         node test: Test;
-        on (first.out[0]) { if n == 16777216 via test { } }
+        flow (first.out[0]) { if n == 16777216 via test { } }
         link Go -> first.in[0];
     }
 }
@@ -2287,8 +2287,8 @@ file(SHA256 "${SCRATCH}/beside_linked.nms" linked)
 if(NOT named STREQUAL linked)
     message(FATAL_ERROR "A pin given a register by name is not the same as a link from it")
 endif()
-beside_behavior(via_read "node a: Identity; on (Up) { shared = count via a; }")
-beside_behavior(via_test "node t: Test; node a: Identity; on (Up) { if count == 3 via t { shared = 0 via a; } }")
+beside_behavior(via_read "node a: Identity; flow (Up) { shared = count via a; }")
+beside_behavior(via_test "node t: Test; node a: Identity; flow (Up) { if count == 3 via t { shared = 0 via a; } }")
 set(refused "Only the handlers write register 'count'; a local is written by nodes and handlers")
-beside_behavior(via_written "node a: Identity; on (Up) { count = 3 via a; }" "${refused}")
+beside_behavior(via_written "node a: Identity; flow (Up) { count = 3 via a; }" "${refused}")
 beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int -> count; } link Up -> a.in[0];" "${refused}")
