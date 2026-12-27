@@ -69,7 +69,7 @@ script S on host {
             in input;
             out output;
             node setAttribute: "Set Attribute" with {
-                pin Target: CKBeObject = element;
+                target Target: CKBeObject = element;
                 pin Attribute: Attribute = attribute("Floor");
                 add pin "Attribute Value": Floor = floor;
             }
