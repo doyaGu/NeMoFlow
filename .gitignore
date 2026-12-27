@@ -4,12 +4,27 @@
 /CMakeUserPresets.json
 .DS_Store
 
-# Keep internal documentation local except for the type system and its plan.
+# Keep internal documentation local except for the frozen designs and their plans.
 /docs/*
 !/docs/NemoFlow-Type-System-and-Static-Semantics.md
 !/docs/static-generics.md
 !/docs/type-system-acceptance.md
 !/docs/type-system-implementation-plan.md
+!/docs/syntax-proposal/
+/docs/syntax-proposal/*
+!/docs/syntax-proposal/README.md
+!/docs/syntax-proposal/CONTEXT.md
+!/docs/syntax-proposal/baseline.md
+!/docs/syntax-proposal/routes.md
+!/docs/syntax-proposal/examples.md
+!/docs/syntax-proposal/examples.html
+!/docs/syntax-proposal/review-0.2.md
+!/docs/syntax-proposal/review-0.1.md
+!/docs/syntax-proposal/0.1/
+/docs/syntax-proposal/0.1/*
+!/docs/syntax-proposal/0.1/README.md
+!/docs/syntax-proposal/0.1/CONTEXT.md
+!/docs/syntax-proposal/0.1/examples.md
 
 # Local data
 /data/
