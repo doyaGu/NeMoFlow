@@ -3854,7 +3854,7 @@ static void via_computes(vias_t *v, const nmf_ast_expr_t *value)
 }
 static const char *const via_infix[][2] = {
     {"+", "Addition"}, {"-", "Subtraction"}, {"*", "Multiplication"}, {"/", "Division"}};
-static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
+static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s, const nmf_ast_item_t **written)
 {
     elaboration_t *e = v->e;
     const nmf_ast_expr_t *via = s->as.assign.via;
@@ -3864,6 +3864,7 @@ static nmf_ast_stmt_t *via_assignment(vias_t *v, const nmf_ast_stmt_t *s)
         return NULL;
     bool declares = s->as.assign.declares;
     const nmf_ast_item_t *place = declares ? NULL : via_place(v, s);
+    *written = place;
     const nmf_ast_item_t *known = declares ? via_let(v, at, &s->as.assign.name) : place;
     if (e->st.failed)
         return NULL;
@@ -4078,93 +4079,121 @@ static nmf_ast_stmt_t *via_branch(vias_t *v, const nmf_ast_stmt_t *s)
     }
     return via_emit(v, s, node, 0, thens, count);
 }
-/* Whether an expression reads `name`. */
-static bool via_reads(const nmf_ast_expr_t *x, nmf_text_t name)
+/* A via writes either a resolved place or a freshly named output. Only
+ * behavior value positions interpret a standalone string as a slot read. */
+typedef struct {
+    const vias_t *scope;
+    const nmf_ast_item_t *place;
+    nmf_text_t local;
+    bool behavior;
+} via_read_t;
+
+static bool via_reads(const nmf_ast_expr_t *x, via_read_t read)
 {
     if (!x)
         return false;
     switch (x->kind) {
+    case NMF_EXPR_VALUE:
+        return read.behavior && read.local.data && x->as.value->kind == NMF_VALUE_STRING &&
+               nmf_text_equal(x->as.value->as.text, read.local);
     case NMF_EXPR_PATH:
-        if (!x->as.path.base && nmf_text_equal(x->as.path.name.text, name))
-            return true;
-        if (via_reads(x->as.path.base, name))
+        if (!x->as.path.base) {
+            if (!x->as.path.count && read.local.data && nmf_text_equal(x->as.path.name.text, read.local))
+                return true;
+            bool members = read.place && x->as.path.count;
+            for (size_t i = 0; members && i < x->as.path.count; ++i)
+                members = x->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER;
+            if (members && qualified_item(read.scope, x) == read.place)
+                return true;
+        }
+        if (via_reads(x->as.path.base, read))
             return true;
         for (size_t i = 0; i < x->as.path.count; i++) {
             const nmf_ast_postfix_t *p = x->as.path.postfix + i;
             if (p->kind == NMF_POSTFIX_CALL)
                 for (size_t j = 0; j < p->as.call.count; j++)
-                    if (via_reads(p->as.call.items[j].value, name))
+                    /* A string argument is a literal, even in a pure operation. */
+                    if (p->as.call.items[j].value->kind != NMF_EXPR_VALUE &&
+                        via_reads(p->as.call.items[j].value, read))
                         return true;
-            if (p->kind == NMF_POSTFIX_INDEX && via_reads(p->as.index, name))
-                return true;
-            if (p->kind == NMF_POSTFIX_PORT && via_reads(p->as.port.index, name))
-                return true;
         }
         return false;
     case NMF_EXPR_LIST:
         for (size_t i = 0; i < x->as.list.count; i++)
-            if (via_reads(x->as.list.items[i], name))
+            if (via_reads(x->as.list.items[i], read))
                 return true;
         return false;
     case NMF_EXPR_UNARY:
-        return via_reads(x->as.unary.operand, name);
+        return via_reads(x->as.unary.operand, read);
     case NMF_EXPR_BINARY:
-        return via_reads(x->as.binary.left, name) || via_reads(x->as.binary.right, name);
+        return via_reads(x->as.binary.left, read) || via_reads(x->as.binary.right, read);
     case NMF_EXPR_CONDITIONAL:
-        return via_reads(x->as.conditional.condition, name) ||
-               via_reads(x->as.conditional.then, name) ||
-               via_reads(x->as.conditional.otherwise, name);
+        return via_reads(x->as.conditional.condition, read) ||
+               via_reads(x->as.conditional.then, read) ||
+               via_reads(x->as.conditional.otherwise, read);
     default:
         return false;
     }
 }
-static bool via_stmt_reads(const nmf_ast_stmt_t *s, nmf_text_t name);
-static bool via_block_reads(nmf_ast_block_t b, nmf_text_t name)
+static bool via_stmt_reads(const nmf_ast_stmt_t *s, via_read_t read);
+static bool via_block_reads(nmf_ast_block_t b, via_read_t read)
 {
     for (size_t i = 0; i < b.count; i++)
-        if (via_stmt_reads(b.items[i], name))
+        if (via_stmt_reads(b.items[i], read))
             return true;
     return false;
 }
-static bool via_stmt_reads(const nmf_ast_stmt_t *s, nmf_text_t name)
+static bool via_stmt_reads(const nmf_ast_stmt_t *s, via_read_t read)
 {
     for (size_t i = 0; i < s->then_count; i++)
-        if (via_reads(s->thens[i].port, name) || via_block_reads(s->thens[i].body, name))
+        if (via_block_reads(s->thens[i].body, read))
             return true;
     switch (s->kind) {
     case NMF_STMT_LET:
-        return via_reads(s->as.let.value, name);
+        return via_reads(s->as.let.value, read);
     case NMF_STMT_ASSIGN:
-        return via_reads(s->as.assign.value, name);
-    case NMF_STMT_IF:
-        return via_reads(s->as.branch.condition, name) || via_block_reads(s->as.branch.then, name) ||
-               via_block_reads(s->as.branch.otherwise, name);
+        if (s->as.assign.compound && read.local.data && nmf_text_equal(s->as.assign.name.text, read.local))
+            return true;
+        if (s->as.assign.via)
+            read.behavior = false;
+        return via_reads(s->as.assign.value, read);
+    case NMF_STMT_IF: {
+        via_read_t head = read;
+        if (s->as.branch.via)
+            head.behavior = false;
+        return via_reads(s->as.branch.condition, head) || via_block_reads(s->as.branch.then, read) ||
+               via_block_reads(s->as.branch.otherwise, read);
+    }
     case NMF_STMT_IF_LET:
-        return via_reads(s->as.if_let.value, name) || via_block_reads(s->as.if_let.then, name) ||
-               via_block_reads(s->as.if_let.otherwise, name);
+        return via_reads(s->as.if_let.value, read) || via_block_reads(s->as.if_let.then, read) ||
+               via_block_reads(s->as.if_let.otherwise, read);
     case NMF_STMT_UPDATE:
-        return via_block_reads(s->as.update, name);
-    case NMF_STMT_CASE:
-        if (via_reads(s->as.select.value, name) || via_block_reads(s->as.select.fallback, name))
+        return via_block_reads(s->as.update, read);
+    case NMF_STMT_CASE: {
+        via_read_t head = read;
+        if (s->as.select.via)
+            head.behavior = false;
+        if (via_reads(s->as.select.value, head) || via_block_reads(s->as.select.fallback, read))
             return true;
         for (size_t i = 0; i < s->as.select.arm_count; i++) {
             for (size_t j = 0; j < s->as.select.arms[i].label_count; j++)
-                if (via_reads(s->as.select.arms[i].labels[j], name))
+                if (via_reads(s->as.select.arms[i].labels[j], head))
                     return true;
-            if (via_block_reads(s->as.select.arms[i].body, name))
+            if (via_block_reads(s->as.select.arms[i].body, read))
                 return true;
         }
         return false;
+    }
     case NMF_STMT_FOR:
-        return via_reads(s->as.loop.range.start, name) || via_reads(s->as.loop.range.end, name) ||
-               via_reads(s->as.loop.range.step, name) || via_block_reads(s->as.loop.body, name);
+        return via_reads(s->as.loop.range.start, read) || via_reads(s->as.loop.range.end, read) ||
+               via_reads(s->as.loop.range.step, read) || via_block_reads(s->as.loop.body, read);
     case NMF_STMT_EMIT:
-        return via_reads(s->as.emit, name);
+        return false; /* pulse endpoint */
     case NMF_STMT_CALL:
-        return via_reads(s->as.call, name);
+        return via_reads(s->as.call, read);
     case NMF_STMT_AFTER:
         for (size_t i = 0; i < s->as.after.arguments.count; i++)
-            if (via_reads(s->as.after.arguments.items[i].value, name))
+            if (via_reads(s->as.after.arguments.items[i].value, read))
                 return true;
         return false;
     default:
@@ -4185,8 +4214,15 @@ static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
         bool decision = (s->kind == NMF_STMT_IF && s->as.branch.via) ||
                         (s->kind == NMF_STMT_CASE && s->as.select.via);
         if (s->kind == NMF_STMT_ASSIGN && s->as.assign.via) {
+            const nmf_ast_item_t *place = NULL;
+            x = via_assignment(v, s, &place);
+            if (e->st.failed)
+                return b;
+            via_read_t read = {.scope = v, .place = place, .behavior = !v->links};
+            if (!s->as.assign.qualified)
+                read.local = s->as.assign.name.text;
             for (size_t j = i + 1; j < b.count; j++) {
-                if (!via_stmt_reads(b.items[j], s->as.assign.name.text))
+                if (!via_stmt_reads(b.items[j], read))
                     continue;
                 fail(e, b.items[j]->span,
                      v->links ? "The statement that writes '%s' may run after this: flow statements are links "
@@ -4196,7 +4232,6 @@ static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
                      s->as.assign.name.text.data);
                 return b;
             }
-            x = via_assignment(v, s);
         } else if (decision)
             x = via_branch(v, s);
         else if (s->then_count || s->kind == NMF_STMT_IF || s->kind == NMF_STMT_CASE ||

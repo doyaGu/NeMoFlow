@@ -1156,6 +1156,26 @@ static void checks_review_regressions(void)
     accepts("object \"a.b\": Entity3D {} object c: Entity3D {parent: &\"a.b\";}");
     rejects("object \"a.b\": Entity3D {} object c: Entity3D {parent: &a.b;}",
             NMF_INVALID_SOURCE, "parent");
+#define ID_PAIR " local y: float = 0.0; graph g { local x: float = 0.0; local z: float = 0.0; }" \
+                " node a: L.Identity; node b: L.Identity;"
+#define RACE " flow (Go) { g.x = 1.0 via a; y = g.x via b; }"
+    rejects("import Logics as L; script S on none { in Go;" ID_PAIR RACE "}",
+            NMF_INVALID_SOURCE, "read it in a then");
+    rejects("import Logics as L; overlay Edit on script(\"Host\") {graph R { in Go;" ID_PAIR RACE "}}",
+            NMF_INVALID_SOURCE, "read it in a then");
+    accepts("import Logics as L; script S on none { in Go;" ID_PAIR
+            "flow (Go) { g.x = 1.0 via a; y = g.z via b; }}");
+#undef RACE
+#undef ID_PAIR
+#define VIA_INT "@[guid: guid\"15151652-aeefffd5\", version: 65536]" \
+                "extern block IdInt {in x; out Out; pin \"pIn 0\": int; pout \"pOut 0\": int;}" \
+                "script S on none { in Start; in Stop; lifecycle(start: Start, stop: Stop);" \
+                "in Go; local x: int = 0; reg y: int = 0; node a: IdInt;" \
+                "on handler(Go) { x = 1 via a;"
+    rejects(VIA_INT "y = \"x\"; }}", NMF_INVALID_SOURCE, "read it in a then");
+    rejects(VIA_INT "x += 2; }}", NMF_INVALID_SOURCE, "read it in a then");
+    accepts(VIA_INT "emit relay.in[\"x\"]; } node relay: IdInt; }");
+#undef VIA_INT
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
