@@ -70,10 +70,6 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         nmf_buffer_t path = {0};
         nmf_ast_ref_port_t *port = NULL;
         while (!p->failed && !port && take(p, '.')) {
-            if (!path.size && memchr(name.text.data, '.', name.text.size)) {
-                fail_at(p, name.span, "A name in a reference path cannot contain a dot");
-                break;
-            }
             bool output = at_word(p, "out");
             if (output || at_word(p, "in")) {
                 advance(p);
@@ -94,13 +90,12 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
                 nmf_append(&path, name.text.data, name.text.size);
             if (!structural_name(p, &next))
                 break;
-            if (memchr(next.text.data, '.', next.text.size))
-                fail_at(p, next.span, "A name in a reference path cannot contain a dot");
-            nmf_printf(&path, ".%.*s", (int)next.text.size, next.text.data);
+            nmf_append(&path, "\0", 1);
+            nmf_append(&path, next.text.data, next.text.size);
         }
         if (path.size && !p->failed)
             name.text = nmf_arena_text(p->arena, path.data, path.size);
-        bool failed = path.failed;
+        bool failed = path.failed || !name.text.data;
         free(path.data);
         if (failed)
             fail(p, "out of memory");

@@ -82,7 +82,18 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
         return checked(t, yyjson_mut_real(t->doc, v->as.real));
     case NMF_VALUE_REF:
         o = object(t);
-        put(t, o, "$object", string(t, v->as.text));
+        if (memchr(v->as.text.data, 0, v->as.text.size)) {
+            json_t *path = array(t);
+            for (size_t start = 0, i = 0; i <= v->as.text.size; ++i)
+                if (i == v->as.text.size || !v->as.text.data[i]) {
+                    append(t, path, string(t, (nmf_text_t){v->as.text.data + start, i - start}));
+                    start = i + 1;
+                }
+            put(t, o, "$path", path);
+        } else
+            put(t, o, "$object", string(t, v->as.text));
+        if (v->port)
+            put(t, o, v->port->output ? "$out" : "$in", string(t, v->port->name));
         return o;
     case NMF_VALUE_STRING:
         return string(t, v->as.text);

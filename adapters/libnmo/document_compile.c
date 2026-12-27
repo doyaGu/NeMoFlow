@@ -3,6 +3,7 @@
 #include "internal.h"
 #include "structure.h"
 #include "fs.h"
+#include "src/language/literal.h"
 #include "object/nmo_object_edit.h"
 #include "object/nmo_class_ids.h"
 #include "object/builtin/nmo_level_schemas.h"
@@ -26,7 +27,7 @@ static int stub_target(const nmf_structure_t *s, const nmf_ast_stub_t *stub)
     int at = s->root;
     nmf_text_t rest = stub->path;
     for (bool port = false; at >= 0 && (rest.size || (!port && stub->port));) {
-        const char *dot = rest.size ? memchr(rest.data, '.', rest.size) : NULL;
+        const char *dot = rest.size ? memchr(rest.data, 0, rest.size) : NULL;
         port = !rest.size;
         nmf_text_t name = port ? stub->port->name : (nmf_text_t){rest.data, dot ? (size_t)(dot - rest.data) : rest.size};
         rest = dot ? (nmf_text_t){dot + 1, rest.size - (size_t)(dot - rest.data) - 1} : (nmf_text_t){0};
@@ -71,14 +72,20 @@ static nmo_status_t replace_stubs(nmo_script_edit_tx_t *tx, const nmo_object_rep
         const nmf_ast_stub_t *stub = &script->as.script.stubs[i];
         int at = stub_target(graph, stub);
         nmo_object_t *from = nmo_object_repository_find_by_file_id(repo, stub->file_id);
-        if (at < 0 || !from || !graph->roles[at].id)
-            return nmf_error(report, NMO_ERR_NOT_FOUND,
+        if (at < 0 || !from || !graph->roles[at].id) {
+            nmf_buffer_t name = {0};
+            if (stub->path.size)
+                nmf_literal_write_ref(&name, stub->path, NULL, false);
+            nmo_status_t error = nmf_error(report, NMO_ERR_NOT_FOUND,
                              "E_FLOW_OBJECT: script '%s' has no %s%.*s%s%.*s%s that a document object refers to",
                              script->name.text.data, stub->path.size ? "behavior at " : "behavior",
-                             (int)stub->path.size, stub->path.data,
+                             (int)name.size, name.data ? name.data : "",
                              stub->port ? (stub->port->output ? " output \"" : " input \"") : "",
                              stub->port ? (int)stub->port->name.size : 0, stub->port ? stub->port->name.data : "",
                              stub->port ? "\"" : "");
+            free(name.data);
+            return error;
+        }
         nmo_object_id_t to = graph->roles[at].id;
         nmo_status_t st = nmo_object_edit_redirect(nmo_script_edit_document_edit(tx), &from->id, &to, 1);
         if (st != NMO_OK)

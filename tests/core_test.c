@@ -1153,6 +1153,9 @@ static void check_expanded_source(const char *text, const char *expected)
 
 static void checks_review_regressions(void)
 {
+    accepts("object \"a.b\": Entity3D {} object c: Entity3D {parent: &\"a.b\";}");
+    rejects("object \"a.b\": Entity3D {} object c: Entity3D {parent: &a.b;}",
+            NMF_INVALID_SOURCE, "parent");
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"

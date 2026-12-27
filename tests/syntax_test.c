@@ -1078,7 +1078,10 @@ static void object_syntax(void)
         "object r1: Parameter { reference: /* keep */ &\"My Script\".relay.in[\"In\"]; }\n"
         "object r2: Parameter { reference: &s.\"Sub Graph\".\"My Node\"; }\n"
         "object r3: Parameter { reference: &\"in\".\"out\".out[\"Out\"]; }\n"
-        "object r4: Parameter { reference: &\"a..b\"; }\n";
+        "object r4: Parameter { reference: &\"a..b\"; }\n"
+        "object r5: Parameter { reference: &\"a.b\"; }\n"
+        "object r6: Parameter { reference: &a.b; }\n"
+        "object r7: Parameter { reference: &\"a.b\".\"c.d\".out[\"E.F\"]; }\n";
     tree = parsed(ref_source);
     text = NULL;
     {
@@ -1089,6 +1092,9 @@ static void object_syntax(void)
         REQUIRE(strstr(text, "&s.\"Sub Graph\".\"My Node\""));
         REQUIRE(strstr(text, "&\"in\".\"out\".out[\"Out\"]"));
         REQUIRE(strstr(text, "&\"a..b\""));
+        REQUIRE(strstr(text, "&\"a.b\";") && strstr(text, "&a.b;"));
+        REQUIRE(strstr(text, "&\"a.b\".\"c.d\".out[\"E.F\"]"));
+        REQUIRE(!nmf_ast_value_equal(tree->roots[4]->as.object.fields, tree->roots[5]->as.object.fields));
         copy = parsed(text);
         REQUIRE(copy->root_count == tree->root_count);
         for (size_t i = 0; i < tree->root_count; ++i)
@@ -1147,9 +1153,9 @@ static void object_syntax(void)
         "object x: Entity3D {local_position: vec3(1, 2, 3, 4);}",
         "object x: Entity3D {local_position: vec3(1, 2);}",
         "object x: Entity3D {local_position: vec3(-1ms, 2, 3);}",
-        "object r: Parameter {reference: &\"a.b\".c;}",
-        "object r: Parameter {reference: &\"a.b\".in[\"In\"];}",
-        "object r: Parameter {reference: &a.\"b.c\";}",
+        "object r: Parameter {reference: &\"a.b\"..c;}",
+        "object r: Parameter {reference: &\"a.b\".in[In];}",
+        "object r: Parameter {reference: &a.\"b\\u0000c\";}",
         "script S on none { in Go; node a: Nop; flow (Go) { emit a.in[0] then g.x = 1; } }",
         "script S on none { in Go; out Done; on (Go) { emit Done; } }",
         "script S on none { node a: Identity with { pin \"pIn 0\" \"Saved\": int = 1; } }",

@@ -98,7 +98,8 @@ struct nmf_ast_value {
      * decimal that names that float; equality still compares the double. */
     bool single;
     nmf_span_t span;
-    /* REF: the pulse named after the path, or NULL for the object itself. */
+    /* REF: as.text is a length-delimited sequence of names separated by
+     * NUL. A dot inside a name is ordinary data. The optional pulse follows. */
     const nmf_ast_ref_port_t *port;
     union {
         bool boolean;

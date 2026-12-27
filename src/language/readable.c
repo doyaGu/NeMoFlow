@@ -508,7 +508,7 @@ static bool keep_pulses(nmf_readable_kept_t *k, size_t capacity, nmf_arena_t *ar
         bool graph = x->kind == NMF_ITEM_GRAPH;
         if (!graph && x->kind != NMF_ITEM_NODE)
             continue;
-        nmf_text_t inner = nmf_path_join(arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
+        nmf_text_t inner = nmf_ref_join(arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
         if (!inner.data || !keep_pulses(k, capacity, arena, bindings, graph ? x->as.graph.items : x->as.node.body, inner))
             return false;
     }
@@ -571,7 +571,7 @@ static nmf_text_t kept_at(const nmf_readable_kept_t *k, const nmf_ast_value_t *i
         return (nmf_text_t){0};
     nmf_text_t name = e->name;
     for (size_t i = name.size; i; i--)
-        if (name.data[i - 1] == '.') {
+        if (!name.data[i - 1] || name.data[i - 1] == '.') {
             name = (nmf_text_t){name.data + i, name.size - i};
             break;
         }

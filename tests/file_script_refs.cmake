@@ -82,6 +82,32 @@ if(differs)
     message(FATAL_ERROR "The lifted references did not rebuild the same file")
 endif()
 
+# One document has both a literal object called "s.g" and the graph g of s.
+# The saved parameter must point to the selected identity after a reload.
+string(REPLACE "max_id: 4" "max_id: 5" both "${source}")
+string(APPEND both [=[object "s.g": Group { id: 5; name: "Other"; members: []; }]=])
+function(check_reference name program expected)
+    set(file "${SCRATCH}/${name}")
+    file(WRITE "${file}.nmf" "${program}")
+    run_cli(0 "" compile --new "${file}.nmf" -o "${file}.nmo")
+    run_cli(0 "" decompile --objects --lift "${file}.nmo" -o "${file}.lift.nmf")
+    file(READ "${file}.lift.nmf" result)
+    string(FIND "${result}" "reference: ${expected}}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "Missing ${expected} after reloading ${name}")
+    endif()
+endfunction()
+string(REPLACE "reference: &s}" "reference: &s.g}" qualified "${both}")
+string(REPLACE "reference: &s}" [=[reference: &"s.g"}]=] single "${both}")
+check_reference(qualified "${qualified}" "&s.g")
+check_reference(single "${single}" "&other")
+string(REPLACE "script s on" [=[script "s.0" on]=] dots "${qualified}")
+string(REPLACE "graph g {" [=[graph "g.y" {]=] dots "${dots}")
+string(REPLACE "&s.g" [=[&"s.0"."g.y"]=] dots "${dots}")
+string(REPLACE "g.in[" [=["g.y".in[]=] dots "${dots}")
+string(REPLACE "g.out[" [=["g.y".out[]=] dots "${dots}")
+check_reference(dots "${dots}" [=[&s0.gY.wait.in["In"]]=])
+
 # A path names a node and a pulse the script has. A parameter nested in a
 # state chunk keeps an object as the ID it had when saved, not as an object
 # of the file.

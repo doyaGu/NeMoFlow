@@ -132,22 +132,14 @@ void nmf_literal_write_name(nmf_buffer_t *b, nmf_text_t name)
 
 void nmf_literal_write_ref(nmf_buffer_t *b, nmf_text_t path, const nmf_text_t *port, bool output)
 {
-    bool segmented = path.size != 0;
-    for (size_t begin = 0, i = 0; segmented && i <= path.size; i++)
-        if (i == path.size || path.data[i] == '.') {
-            segmented = i > begin;
-            begin = i + 1;
-        }
-    if (segmented) {
-        for (size_t begin = 0, i = 0; i <= path.size; i++)
-            if (i == path.size || path.data[i] == '.') {
-                if (begin)
-                    nmf_append(b, ".", 1);
-                nmf_literal_write_name(b, (nmf_text_t){path.data + begin, i - begin});
-                begin = i + 1;
-            }
-    } else
-        nmf_literal_write_string(b, path);
+    for (size_t begin = 0, i = 0; i <= path.size; i++) {
+        if (i != path.size && path.data[i])
+            continue;
+        if (begin)
+            nmf_append(b, ".", 1);
+        nmf_literal_write_name(b, (nmf_text_t){path.data + begin, i - begin});
+        begin = i + 1;
+    }
     if (port) {
         nmf_append(b, output ? ".out[" : ".in[", output ? 5 : 4);
         nmf_literal_write_string(b, *port);

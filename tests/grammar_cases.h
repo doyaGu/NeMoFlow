@@ -125,6 +125,7 @@ static int grammar_cases(const char *suite)
          "const c = (\"x\").pin[0]; const d = -(1).x; const e = -(-0);\n"
          "const f = a ? b ? c : d : e || a && b; const g = (a.b)[0].out[1].x; }"},
         {"standalone", "script \"in\" on none {} document { objects: [&\"in\"]; }"},
+        {"standalone", "document { objects: [&\"a.b\", &a.b, &\"a.b\".\"c.d\".in[\"x.y\"]]; }"},
         {"managed", "overlay O on \"document\".x {} overlay P on \"manager\".x {}"},
         {"standalone", BODY "in \"self\"; out \"_\"; on h(\"self\"){ emit \"_\"; }}"},
         {"standalone", BODY "node x: \"Stop & Go\" { in \"\"; pin \"\": int; out Y; }\n"

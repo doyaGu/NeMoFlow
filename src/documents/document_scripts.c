@@ -213,7 +213,8 @@ typedef struct symbol {
     size_t index;
     nmf_text_t label;
     nmf_text_t want; /* The readable name before it is made unique in its graph. */
-    nmf_text_t path; /* The binding name: the label after its graphs' labels. */
+    nmf_text_t path; /* Dotted prefix of synthesized parameter names. */
+    nmf_text_t instance; /* Segmented identity of this binding. */
     bool used, edited, written;
     bool kept;      /* Its name is one an earlier source gave it. */
     bool script;    /* A script's own behavior, which a value names by the script's name. */
@@ -321,7 +322,7 @@ typedef struct {
 } projection;
 static symbol *lookup(projection *p, const val *v)
 {
-    if (!is(v, REF))
+    if (!is(v, REF) || memchr(v->as.text.data, 0, v->as.text.size))
         return NULL;
     root key = {.name.text = v->as.text};
     symbol match = {.object = &key};
@@ -3627,7 +3628,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     const val *nodes = get(b, "nodes");
     bool first_native = false;
     if (!s->path.size)
-        s->path = s->label;
+        s->path = s->instance = s->label;
     /* A graph's pulses keep the names an earlier source gave them; a native
      * node's go by the names it saved. */
     for (int k = 0; p->readable && p->kept && !proto && k < 2; k++) {
@@ -3665,7 +3666,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
                 first_native = get(behavior(child), "prototype") != NULL;
         }
         child->path = nmf_path_join(p->arena, s->path, child->label);
-        if (!child->path.data)
+        child->instance = nmf_ref_join(p->arena, s->instance, child->label);
+        if (!child->path.data || !child->instance.data)
             return false;
     }
     const char *name = s->label.data;
@@ -3734,7 +3736,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     } else
         nmf_printf(p->out, "%*sgraph %s {\n", depth, "", name);
     push(p->bindings, binding);
-    val *instance = ref(p->arena, s->path);
+    val *instance = ref(p->arena, s->instance);
     put(binding, "instance", instance);
     /* Where the editor draws the node goes to the document's layout root. */
     const val *layout = get(f, "layout");
@@ -4614,7 +4616,9 @@ typedef struct {
 } packed_record;
 static int compare_bindings(const void *a, const void *b)
 {
-    return strcmp(((const binding *)a)->name.data, ((const binding *)b)->name.data);
+    nmf_text_t x = ((const binding *)a)->name, y = ((const binding *)b)->name;
+    int order = memcmp(x.data, y.data, x.size < y.size ? x.size : y.size);
+    return order ? order : (x.size > y.size) - (x.size < y.size);
 }
 static binding *find(lowering *l, nmf_text_t name)
 {
@@ -4624,16 +4628,8 @@ static binding *find(lowering *l, nmf_text_t name)
 /* A child of the graph being restored, bound by its path. */
 static binding *find_child(lowering *l, nmf_text_t name)
 {
-    if (!l->scope.size)
-        return find(l, name);
-    char *t = nmf_arena_alloc(l->arena, l->scope.size + name.size + 2);
-    if (!t)
-        return NULL;
-    memcpy(t, l->scope.data, l->scope.size);
-    t[l->scope.size] = '.';
-    memcpy(t + l->scope.size + 1, name.data, name.size);
-    t[l->scope.size + 1 + name.size] = 0;
-    return find(l, (nmf_text_t){t, l->scope.size + 1 + name.size});
+    nmf_text_t path = nmf_ref_join(l->arena, l->scope, name);
+    return path.data ? find(l, path) : NULL;
 }
 static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, nmf_ast_items_t body);
 static bool reject(lowering *l, nmf_span_t span, const char *why)
@@ -4847,8 +4843,13 @@ static bool connect(lowering *l, const val *id, nmf_ast_items_t items, val *rout
  * it, under the graph's path, then as named in the document. */
 static size_t scoped_index(lowering *l, nmf_text_t name)
 {
-    for (nmf_text_t s = l->scope; s.size; s = nmf_path_parent(s)) {
+    for (nmf_text_t s = l->scope; s.size; s = nmf_ref_parent(s)) {
+        /* A graph's local parameter is declared as one dotted object
+         * symbol. Flatten only at this explicit naming boundary. */
         nmf_text_t path = nmf_path_join(l->arena, s, name);
+        for (size_t j = 0; path.data && j < s.size; ++j)
+            if (!path.data[j])
+                ((char *)path.data)[j] = '.';
         size_t k = path.data ? nmf_doc_index(l->source, path) : SIZE_MAX;
         if (k != SIZE_MAX || !path.data)
             return k;
@@ -5643,7 +5644,7 @@ static bool named_guid(lowering *l, nmf_text_t type, nmf_guid_t *out)
 static const nmf_ast_items_t *bound_graph_items(const nmf_ast_t *source, nmf_text_t path)
 {
     const char *p = path.data, *end = path.data + path.size;
-    const char *dot = memchr(p, '.', (size_t)(end - p));
+    const char *dot = memchr(p, 0, (size_t)(end - p));
     nmf_text_t seg = {p, dot ? (size_t)(dot - p) : (size_t)(end - p)};
     size_t k = nmf_doc_index(source, seg);
     if (k == SIZE_MAX || source->roots[k]->kind != NMF_ROOT_SCRIPT)
@@ -5651,7 +5652,7 @@ static const nmf_ast_items_t *bound_graph_items(const nmf_ast_t *source, nmf_tex
     const nmf_ast_items_t *items = &source->roots[k]->as.script.items;
     while (dot) {
         p = dot + 1;
-        dot = memchr(p, '.', (size_t)(end - p));
+        dot = memchr(p, 0, (size_t)(end - p));
         seg = (nmf_text_t){p, dot ? (size_t)(dot - p) : (size_t)(end - p)};
         const nmf_ast_items_t *next = NULL;
         for (size_t i = 0; i < items->count; i++) {
@@ -6039,12 +6040,8 @@ static bool fill_declared(lowering *l, const item *x)
         size_t n = to->kind == NMF_EXPR_LIST ? to->as.list.count : 1;
         val *list = make(l->arena, NMF_VALUE_ARRAY, n);
         /* The parameters it writes are the graph around's. */
-        nmf_text_t inner = l->scope, outer = l->scope;
-        while (outer.size && outer.data[outer.size - 1] != '.')
-            outer.size--;
-        if (outer.size)
-            outer.size--;
-        l->scope = outer;
+        nmf_text_t inner = l->scope;
+        l->scope = nmf_ref_parent(inner);
         for (size_t i = 0; list && i < n; i++) {
             val *d = parameter_ref(l, to->kind == NMF_EXPR_LIST ? to->as.list.items[i] : to);
             if (!d) {
@@ -7377,7 +7374,7 @@ static bool unfold_via(lowering *l, nmf_ast_items_t items, nmf_text_t path)
             return false;
         if (x->kind != NMF_ITEM_GRAPH)
             continue;
-        nmf_text_t inner = nmf_path_join(l->arena, path, x->as.graph.name.text);
+        nmf_text_t inner = nmf_ref_join(l->arena, path, x->as.graph.name.text);
         if (!inner.data || !unfold_via(l, x->as.graph.items, inner))
             return false;
         l->scope = path;
@@ -7399,7 +7396,7 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
         bool graph = x->kind == NMF_ITEM_GRAPH;
         if (!graph && x->kind != NMF_ITEM_NODE)
             continue;
-        nmf_text_t inner = nmf_path_join(l->arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
+        nmf_text_t inner = nmf_ref_join(l->arena, path, graph ? x->as.graph.name.text : x->as.node.name.text);
         if (!inner.data)
             return false;
         if (graph) {
@@ -7822,16 +7819,12 @@ static void stub_refs(stubbing *s, val *v)
     if (!is(v, REF))
         return;
     nmf_text_t text = v->as.text;
-    const char *dot = memchr(text.data, '.', text.size);
+    const char *dot = memchr(text.data, 0, text.size);
     nmf_text_t head = {text.data, dot ? (size_t)(dot - text.data) : text.size};
     size_t k = 0;
     while (k < s->script_count && !nmf_text_equal(s->scripts[k]->name.text, head))
         k++;
     if (k == s->script_count)
-        return;
-    /* A declared object whose name has dots is that object. */
-    size_t declared = dot && !v->port ? nmf_doc_index(s->l->source, text) : SIZE_MAX;
-    if (declared != SIZE_MAX && s->l->source->roots[declared]->kind == NMF_ROOT_OBJECT)
         return;
     nmf_text_t path = dot ? (nmf_text_t){dot + 1, text.size - head.size - 1} : (nmf_text_t){0};
     nmf_ast_stub_t *list = (nmf_ast_stub_t *)s->stubs[k].data;
@@ -7960,7 +7953,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
     {
         const val *id = at(ids, i), *name = get(id, "instance");
         /* A native node's name may come from its prototype. */
-        if (!is(name, REF) || !get(id, "id") || !get(id, "symbol") || !get(id, "settings"))
+        if (!is(name, REF) || name->port || !get(id, "id") || !get(id, "symbol") || !get(id, "settings"))
             return reject(l, id->span, "missing instance or native identity");
         size_t expected = 4 + !!get(id, "index") + !!get(id, "name") + !!get(id, "activity") + !!get(id, "layout");
         const char *lists[] = {"inputs", "outputs", "routes"};
