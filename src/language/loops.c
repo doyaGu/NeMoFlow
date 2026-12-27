@@ -128,6 +128,10 @@ static point_t *pulse(flow_t *f, const nmf_ast_expr_t *e)
 static void event(flow_t *f, const nmf_ast_expr_t *e, point_t *to)
 {
     if (named(e) && e->as.path.count == 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_CALL) {
+        /* Only pulse combinators have pulse arguments. A message name or
+         * an edge sample cannot create a return path through this graph. */
+        if (!nmf_text_is(e->as.path.name.text, "any") && !nmf_text_is(e->as.path.name.text, "all"))
+            return;
         const nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
         for (size_t i = 0; i < args.count; i++)
             event(f, args.items[i].value, to);

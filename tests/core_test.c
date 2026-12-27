@@ -1200,6 +1200,15 @@ static void checks_review_regressions(void)
     rejects(BOUND_NODE("add pin fake: int;"), NMF_INVALID_SOURCE, "no pin");
     rejects(BOUND_NODE("add pout fake: int;"), NMF_INVALID_SOURCE, "no pin");
 #undef BOUND_NODE
+    /* A message string does not connect a graph output to a handler. */
+    rejects("script S on none { in Start; in Stop; out Done; node relay: Nop;"
+            " lifecycle(start: Start, stop: Stop); on h(message(\"Done\")) { emit relay.in[0]; }"
+            " flow (relay.out[0]) { emit Done loops; } }",
+            NMF_INVALID_SOURCE, "loops marks a loop");
+    rejects("script S on none { in Start; in Stop; out Done; node relay: Nop;"
+            " lifecycle(start: Start, stop: Stop); on h(message(\"Done\")) { emit relay.in[0]; }"
+            " link back = relay.out[0] -> Done {current_delay:1, initial_delay:1, loops:true}; }",
+            NMF_INVALID_SOURCE, "loops marks a loop");
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
