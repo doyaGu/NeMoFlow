@@ -5739,12 +5739,13 @@ static void saved_root(assertions_t *s, const nmf_ast_root_t *root)
     s->base = text;
 }
 
-static void check_handlers(elaboration_t *e, nmf_ast_items_t body)
+static void check_handlers(elaboration_t *e, nmf_ast_items_t body, bool expanded)
 {
     nmf_static_t *st = &e->st;
     if (st->failed)
         return;
-    if (nmf_ast_behavior_items(body)) {
+    bool handlers = nmf_ast_behavior_items(body);
+    if (handlers && !expanded) {
         /* Source operations may be declared after the anchored script.
          * Use the same call environment for handlers, timers and state hooks
          * as in an ordinary script. Keep the assertion tree unchanged. */
@@ -5758,13 +5759,15 @@ static void check_handlers(elaboration_t *e, nmf_ast_items_t body)
         }
         if (st->failed)
             return;
-        nmf_ast_items_t view = {items, body.count};
-        if (!e->check_behavior(view, st->source, st->diagnostics))
-            st->failed = true;
+        body.data = items;
     }
+    if (handlers && !e->check_behavior(body, st->source, st->diagnostics))
+        st->failed = true;
+    /* A region lift has no saved records. Its own expanded view was
+     * checked separately, even when its parent has no handlers. */
     for (size_t i = 0; i < body.count && !st->failed; ++i)
-        if (body.data[i]->kind == NMF_ITEM_GRAPH)
-            check_handlers(e, body.data[i]->as.graph.items);
+        if (body.data[i]->kind == NMF_ITEM_GRAPH && (expanded || body.data[i]->as.graph.record_count))
+            check_handlers(e, body.data[i]->as.graph.items, expanded);
 }
 
 /* Raw records are assertions on a base, not declarations of a new graph.
@@ -5800,9 +5803,18 @@ static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *record
         }
         if (item->kind == NMF_ITEM_GRAPH) {
             if (r->region_lift) {
-                nmf_ast_items_t region = item->as.graph.items;
-                nmf_static_connections(&s->e->st, region, false);
-                check_handlers(s->e, region);
+                /* The lifted body is ordinary source. Expand a private view so
+                 * forwarding, via and successive handlers get the same checks
+                 * without changing the saved records used for exact replay. */
+                elaboration_t *e = s->e;
+                item_list_t expanded = {0};
+                expand(e, &e->globals[e->unit], NULL, item->as.graph.items, &expanded,
+                       (nmf_text_t){0}, 0, false);
+                if (e->st.failed)
+                    break;
+                nmf_ast_items_t region = {expanded.items, expanded.count};
+                nmf_static_connections(&e->st, region, false);
+                check_handlers(e, region, true);
             } else {
                 nmf_ast_item_t *copy = nmf_static_alloc(&s->e->st, sizeof(*copy));
                 if (!copy)
@@ -5835,7 +5847,7 @@ static void saved_script(assertions_t *s, const nmf_ast_root_t *root)
     if (complete)
         nmf_static_loops(&s->e->st, visible, false);
     if (handlers)
-        check_handlers(s->e, visible);
+        check_handlers(s->e, visible, false);
 }
 
 /* Reading a source folds record fields only. Analysis checks assertions

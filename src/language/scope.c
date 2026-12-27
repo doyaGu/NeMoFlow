@@ -450,6 +450,18 @@ static void top_level(building_t *b, const nmf_ast_t *tree, size_t top)
             size_t scope = nested_scope(b, top, &root->name, items, NMF_NO_BLOCK, true);
             if (scope != NMF_NO_SCOPE)
                 walk(b, items, scope);
+        } else if (root->kind == NMF_ROOT_EXACT_SCRIPT) {
+            /* Only direct region lifts contain ordinary graph declarations.
+             * Saved records do not introduce a lexical scope. */
+            for (size_t j = 0; j < root->as.script.record_count && !b->st->failed; ++j) {
+                const nmf_ast_record_t *r = &root->as.script.records[j];
+                if (!r->region_lift || !r->item || r->item->kind != NMF_ITEM_GRAPH)
+                    continue;
+                items = r->item->as.graph.items;
+                size_t inner = nested_scope(b, top, &r->item->as.graph.name, items, NMF_NO_BLOCK, true);
+                if (inner != NMF_NO_SCOPE)
+                    walk(b, items, inner);
+            }
         }
     }
 }

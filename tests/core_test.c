@@ -1156,6 +1156,9 @@ static void checks_review_regressions(void)
     accepts("object \"a.b\": Entity3D {} object c: Entity3D {parent: &\"a.b\";}");
     rejects("object \"a.b\": Entity3D {} object c: Entity3D {parent: &a.b;}",
             NMF_INVALID_SOURCE, "parent");
+#define LIFTED "@[file_id:1, base_sha256:\"" \
+               "0000000000000000000000000000000000000000000000000000000000000000\"]" \
+               " script Saved on none { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"
 #define ID_PAIR " local y: float = 0.0; graph g { local x: float = 0.0; local z: float = 0.0; }" \
                 " node a: L.Identity; node b: L.Identity;"
 #define RACE " flow (Go) { g.x = 1.0 via a; y = g.x via b; }"
@@ -1163,10 +1166,18 @@ static void checks_review_regressions(void)
             NMF_INVALID_SOURCE, "read it in a then");
     rejects("import Logics as L; overlay Edit on script(\"Host\") {graph R { in Go;" ID_PAIR RACE "}}",
             NMF_INVALID_SOURCE, "read it in a then");
+    rejects("import Logics as L;" LIFTED ID_PAIR RACE "}}", NMF_INVALID_SOURCE, "read it in a then");
     accepts("import Logics as L; script S on none { in Go;" ID_PAIR
             "flow (Go) { g.x = 1.0 via a; y = g.z via b; }}");
+    accepts("import Logics as L;" LIFTED ID_PAIR
+            "flow (Go) { g.x = 1.0 via a then { y = g.x via b; } }}}");
+    rejects(LIFTED "flow (frame) {emit Done;} }}", NMF_INVALID_SOURCE, "not a pulse");
+    rejects(LIFTED "flow (Go) {let v = 1;} }}", NMF_INVALID_SOURCE, "A flow is links");
+    rejects(LIFTED "flow (Go) {emit Missing;} }}", NMF_INVALID_SOURCE, "A flow is links");
+    accepts(LIFTED "flow (Go) {emit Done;} }}");
 #undef RACE
 #undef ID_PAIR
+#undef LIFTED
 #define VIA_INT "@[guid: guid\"15151652-aeefffd5\", version: 65536]" \
                 "extern block IdInt {in x; out Out; pin \"pIn 0\": int; pout \"pOut 0\": int;}" \
                 "script S on none { in Start; in Stop; lifecycle(start: Start, stop: Stop);" \
