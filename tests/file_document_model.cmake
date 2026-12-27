@@ -647,6 +647,16 @@ file(READ "${v8}.packed.readable.nmf" renamed)
 string(REPLACE "            @[raw_name: \"Trigger\"] in In;"
        "            @[raw_name: \"Trigger\"] in In;\n            add in go;" renamed "${renamed}")
 reject("${renamed}" "with adds none")
+foreach(extra IN ITEMS "in fake" "out fake")
+    string(REPLACE "pin A: float = 0.5;" "pin A: float = 0.5;\n            @[raw_name: \"ghost\"] add ${extra};"
+           invalid "${packed_text}")
+    reject("${invalid}" "with adds none")
+endforeach()
+foreach(extra IN ITEMS "pin fake" "pout fake")
+    string(REPLACE "pin A: float = 0.5;" "pin A: float = 0.5;\n            add ${extra}: int;"
+           invalid "${packed_text}")
+    reject("${invalid}" "no pin")
+endforeach()
 
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.
@@ -2108,6 +2118,13 @@ string(REPLACE [=[emit "other";]=] [=[emit "in";]=] invalid "${flow}")
 reject("${invalid}" "invalid action destination")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
+# A bound add must restate an extra saved slot, never a prototype slot.
+string(REPLACE "pin Test: int;" "add pin Test: int;" invalid "${pulse_tree}")
+reject("${invalid}" "add cannot name a prototype slot")
+string(REPLACE [=[out "Out 1";]=] [=[add out "Out 1";]=] invalid "${pulse_tree}")
+reject("${invalid}" "add cannot name a prototype slot")
+string(REPLACE "add pin Second: int = right;" "add pin Second: bool;" invalid "${pulse_tree}")
+reject("${invalid}" "the pin's type is not its own")
 foreach(expr IN ITEMS "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }" "saved = sumOutput via copy;" "if true via check {"
         "case -1 via pick {" "let computedOutput = left + right via add then yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")

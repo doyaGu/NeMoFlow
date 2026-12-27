@@ -4631,7 +4631,7 @@ static binding *find_child(lowering *l, nmf_text_t name)
     nmf_text_t path = nmf_ref_join(l->arena, l->scope, name);
     return path.data ? find(l, path) : NULL;
 }
-static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, nmf_ast_items_t body);
+static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, const val *proto, nmf_ast_items_t body);
 static bool reject(lowering *l, nmf_span_t span, const char *why)
 {
     if (!l->st->failed)
@@ -6431,6 +6431,11 @@ static bool restore_held(lowering *l, root *r, const char *kind, const item *x)
     return true;
 }
 
+static bool prototype_slot(const nmf_catalog_t *c, nmf_entry_t node, nmf_slot_kind_t kind, size_t index)
+{
+    nmf_slot_info_t slot = {0};
+    return node && c && c->slot && !c->slot(c->user, node, kind, index, &slot) && slot.name;
+}
 /* The declaration of a pin or output a slot names, and its fields. */
 static root *slot_record(lowering *l, const val *list, const item *x)
 {
@@ -6438,6 +6443,10 @@ static root *slot_record(lowering *l, const val *list, const item *x)
     nmf_slot_kind_t kind = x->as.port.lane == NMF_PORT_OUT ? NMF_SLOT_OUT : NMF_SLOT_IN;
     if (!slot_place(l, list, x, kind, &at_slot)) {
         reject(l, x->span, "no pin, or more than one, has this name");
+        return NULL;
+    }
+    if (x->as.port.added && prototype_slot(l->st->native_catalog, l->node, kind, own_place(l, kind, at_slot))) {
+        reject(l, x->span, "add cannot name a prototype slot");
         return NULL;
     }
     const val *v = at(list, at_slot);
@@ -6717,12 +6726,22 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 root *pin = slot_record(l, get(settings, "pins"), x);
                 if (!pin || !restore_disabled(l, pin, x))
                     return NULL;
+                if (x->as.port.added && !slot_type(l, x, pin->as.object.fields)) {
+                    reject(l, x->span, "the added pin's type is not its saved type");
+                    return NULL;
+                }
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_OUT && !x->as.port.value &&
-                !x->as.port.destination && !x->as.port.alias.text.data && x->as.port.label.text.data) {
-                if (!slot_record(l, get(settings, "pouts"), x))
+                !x->as.port.destination && !x->as.port.alias.text.data &&
+                (x->as.port.label.text.data || x->as.port.added)) {
+                root *output = slot_record(l, get(settings, "pouts"), x);
+                if (!output)
                     return NULL;
+                if (x->as.port.added && !slot_type(l, x, output->as.object.fields)) {
+                    reject(l, x->span, "the added output's type is not its saved type");
+                    return NULL;
+                }
                 break;
             }
             if (proto && !x->as.port.pulse && x->as.port.lane == NMF_PORT_IN && x->as.port.value) {
@@ -6804,7 +6823,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
              * script has the ones its document binding saved, which its
              * with may only restate. */
             nmf_ast_items_t body = node ? x->as.node.body : x->as.graph.items;
-            if (node && !x->as.node.exact && !(body = saved_pulses(l, n->text, body)).data && body.count)
+            if (node && !x->as.node.exact && !(body = saved_pulses(l, n->text, selector, body)).data && body.count)
                 return NULL;
             const val *child = restore(l, n->text, body, selector, false,
                                        x->annotations ? x->annotations->behavior_state : NULL, x->span);
@@ -6967,9 +6986,13 @@ static root *add_root(lowering *l, nmf_ast_t *a, nmf_text_t name, const char *cl
  * output's line giving only its type, `pout Name: T;`, is its record's. */
 /* A bound node's with without the pulses it adds, each of which must be a
  * pulse its document binding saved, in the order saved. */
-static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, nmf_ast_items_t body)
+static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, const val *proto, nmf_ast_items_t body)
 {
     binding *child = find_child(l, name);
+    const nmf_catalog_t *c = l->st->native_catalog;
+    nmf_prototype_info_t info;
+    nmf_entry_t entry = 0;
+    describe_entry(c, proto, &info, &entry);
     const val *lists[2] = {child ? get(child->data, "inputs") : NULL, child ? get(child->data, "outputs") : NULL};
     size_t next[2] = {0, 0};
     nmf_ast_items_t kept = {nmf_arena_alloc(l->arena, (body.count + 1) * sizeof(*kept.data)), 0};
@@ -6986,15 +7009,21 @@ static nmf_ast_items_t saved_pulses(lowering *l, nmf_text_t name, nmf_ast_items_
             continue;
         int k = e->as.port.lane == NMF_PORT_OUT;
         const val *list = lists[k];
+        nmf_text_t label = e->as.port.label.text.data ? e->as.port.label.text : e->as.port.name.text;
+        bool existing = false;
         while (next[k] < length(list)) {
             const val *saved = get(at(list, next[k]), "name");
-            if (is(saved, STRING) && nmf_text_equal(saved->as.text, e->as.port.name.text))
-                break;
+            if (is(saved, STRING) && nmf_text_equal(saved->as.text, label)) {
+                if (!e->as.port.added || !prototype_slot(c, entry, k ? NMF_SLOT_PULSE_OUT : NMF_SLOT_PULSE_IN,
+                                                          next[k]))
+                    break;
+                existing = true; /* An extra pulse may repeat a prototype name. */
+            }
             next[k]++;
         }
         if (next[k]++ >= length(list)) {
-            reject(l, e->span, "a bound script's node has the pulses its document saved; "
-                               "with adds none");
+            reject(l, e->span, existing ? "add cannot name a prototype slot"
+                                        : "a bound script's node has the pulses its document saved; with adds none");
             return (nmf_ast_items_t){NULL, 1};
         }
     }
@@ -7018,14 +7047,14 @@ static bool saved_labels(lowering *l, nmf_ast_items_t items)
              * slot the node leaves out stays, for the places of the rest,
              * and so does a pin that says it is disabled. */
             if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse && !e->as.port.absent && !e->as.port.typeless &&
-                !e->as.port.disabled &&
+                !e->as.port.disabled && !e->as.port.added &&
                 (e->as.port.lane == NMF_PORT_OUT || e->as.port.lane == NMF_PORT_IN) &&
                 !e->as.port.label.text.data && !e->as.port.value && !e->as.port.destination &&
                 !e->as.port.alias.text.data)
                 continue;
-            if (e->kind == NMF_ITEM_PORT && e->as.port.label.text.data) {
-                if (e->as.port.pulse)
-                    continue;
+            /* Keep explicit additions until the saved lane has matched
+             * them. Pulse aliases still need both names in saved_pulses. */
+            if (e->kind == NMF_ITEM_PORT && !e->as.port.pulse && e->as.port.label.text.data) {
                 item *named = nmf_arena_alloc(l->arena, sizeof(*named));
                 if (!named)
                     return false;
@@ -7186,9 +7215,12 @@ static bool give_pin(lowering *l, const item *node, size_t index, const nmf_ast_
                 node->as.node.body.data[i] = filled;
                 return true;
             }
-            /* Another statement that starts a Selector's input gave it. */
-            bool given = x->span.begin < node->span.begin || x->span.begin >= node->span.end;
-            if (given && x->as.port.value && value && nmf_ast_expr_equal(x->as.port.value, value) &&
+            /* A via may fill an explicit type-only add line. The value,
+             * unlike the declaration, then comes from outside the node. */
+            const nmf_ast_expr_t *previous = x->as.port.value;
+            bool given = previous && (previous->span.begin < node->span.begin ||
+                                      previous->span.begin >= node->span.end);
+            if (given && value && nmf_ast_expr_equal(previous, value) &&
                 guid_is(node_prototype(l, node), "63eb2b0c-27e2767e"))
                 return true;
             return checked || reject(l, x->span, "the pin's value is given by a via statement too");

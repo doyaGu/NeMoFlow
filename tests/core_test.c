@@ -1187,6 +1187,19 @@ static void checks_review_regressions(void)
     rejects(VIA_INT "x += 2; }}", NMF_INVALID_SOURCE, "read it in a then");
     accepts(VIA_INT "emit relay.in[\"x\"]; } node relay: IdInt; }");
 #undef VIA_INT
+#define BOUND_NODE(slots) \
+    "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }" \
+    "script Compute on host { in Run; node n: prototype<guid\"6bb8699a-29fb6a4b\"> with {" slots "} }" \
+    "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;" \
+    " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];" \
+    " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\"," \
+    " settings:{flags:2}, inputs:[{symbol:&entry,index:1,id:3,name:\"Run\",flags:1}]}," \
+    " {instance:&Compute.n, symbol:&savedn, index:2, id:4, name:\"n\", settings:{flags:32776, version:65541}}]; }"
+    accepts(BOUND_NODE(""));
+    rejects(BOUND_NODE("@[raw_name:\"ghost\"] add in fake;"), NMF_INVALID_SOURCE, "with adds none");
+    rejects(BOUND_NODE("add pin fake: int;"), NMF_INVALID_SOURCE, "no pin");
+    rejects(BOUND_NODE("add pout fake: int;"), NMF_INVALID_SOURCE, "no pin");
+#undef BOUND_NODE
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
