@@ -3671,7 +3671,6 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         if (!child->path.data)
             return false;
     }
-    size_t start = p->out->size;
     const char *name = s->label.data;
     if (p->readable && !owner && !proto)
         nmf_printf(p->out, "\n");
@@ -3706,6 +3705,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         }
         nmf_printf(p->out, "}]\n");
     }
+    /* The attribute stays on its own line. Measure just the node when
+     * deciding whether its overrides fit on one line. */
+    size_t start = p->out->size;
     if (owner)
         nmf_printf(p->out, "script %s on %s {\n", name, owner);
     else if (proto) {
