@@ -78,6 +78,11 @@ add_executable(test_nmf_corpus corpus_test.c)
 target_link_libraries(test_nmf_corpus PRIVATE nmf::build)
 target_include_directories(test_nmf_corpus PRIVATE "${NMF_YYJSON_DIR}/src")
 target_compile_features(test_nmf_corpus PRIVATE c_std_17)
+add_test(NAME nmf_core_dump_bound_handler
+    COMMAND test_nmf_corpus dump "${CMAKE_CURRENT_SOURCE_DIR}/bound_handler.nmf")
+set_tests_properties(nmf_core_dump_bound_handler PROPERTIES
+    PASS_REGULAR_EXPRESSION "script Compute on none"
+    FAIL_REGULAR_EXPRESSION "stable=0;faithful=0")
 foreach(suite IN ITEMS standalone managed anchored expressions versions diagnostics)
     add_test(NAME nmf_grammar_${suite} COMMAND test_nmf_corpus grammar ${suite})
 endforeach()

@@ -1,0 +1,33 @@
+object host: Group { id: 1; name: "Host"; scripts: []; members: []; }
+
+script Compute on host {
+    in Run;
+    node n: prototype<guid"6bb8699a-29fb6a4b">;
+    on hit(Run) { emit n.in["trigger"]; }
+}
+
+document {
+    format: 8;
+    engine: 318906370;
+    mode: 8;
+    max_id: 10;
+    product: 3;
+    build: 33619982;
+    compression: [5, 2, 6, 2];
+    managers: [];
+    plugins: [];
+    files: [];
+    script_bindings: [
+        {
+            instance: &Compute, symbol: &saved, index: 0, id: 2, name: "Compute",
+            settings: {flags: 2},
+            inputs: [{symbol: &entry, index: 1, id: 3, name: "Run", flags: 1}],
+            routes: [{symbol: &routeSaved, index: 4, id: 6, name: "edge"}]
+        },
+        {
+            instance: &Compute.n, symbol: &savedn, index: 2, id: 4, name: "n",
+            settings: {flags: 32776, version: 65541},
+            inputs: [{symbol: &childPulse, index: 3, id: 5, name: "trigger", flags: 1}]
+        }
+    ];
+}

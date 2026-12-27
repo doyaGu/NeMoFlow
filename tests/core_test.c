@@ -1135,8 +1135,34 @@ static void freezes_message_deliveries(bool ordered)
     nmf_program_destroy(program);
 }
 
+static void check_expanded_source(const char *text, const char *expected)
+{
+    const nmf_source_t source = {"main.nmf", text, strlen(text)};
+    nmf_program_t *program = NULL;
+    nmf_ast_t *again = NULL;
+    char *printed = NULL;
+    size_t size = 0;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_print(nmf_program_ast(program), &printed, &size) == NMF_OK);
+    REQUIRE(strstr(printed, expected));
+    REQUIRE(nmf_ast_parse(printed, size, &again, NULL) == NMF_OK);
+    nmf_ast_destroy(again);
+    nmf_free(printed);
+    nmf_program_destroy(program);
+}
+
 static void checks_review_regressions(void)
 {
+    /* The authored part of a bound script is printed by the corpus dumper. */
+    check_expanded_source(
+        "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
+        "script Compute on host { in Run; on hit(Run) {} }\n"
+        "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;"
+        " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];"
+        " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\","
+        " settings:{flags:2}, inputs:[{symbol:&entry,index:1,id:3,name:\"Run\",flags:1}]}]; }",
+        "script Compute on none");
+
     /* C2: via assignment with `then` chain must preserve the `then` handler. */
     const char via_then[] =
         "import Logics as L;\n"

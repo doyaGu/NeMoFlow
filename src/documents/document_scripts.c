@@ -6135,6 +6135,11 @@ static bool partition(lowering *l, const val *id, nmf_text_t name, nmf_span_t sp
     r->kind = NMF_ROOT_SCRIPT;
     r->span = span;
     r->name.text = name;
+    /* This fragment is attached by native_binding. As for a parsed script
+     * on none, its source-level owner must still be a valid zero file ID. */
+    r->as.script.owner = number(l->arena, 0);
+    if (!r->as.script.owner)
+        return false;
     r->as.script.native_binding = id;
     size_t n = 0, m = 0;
     for (size_t i = 0; i < items->count; i++) {
