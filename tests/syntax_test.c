@@ -454,6 +454,11 @@ static void formats_expressions(void)
         {"(f(a - (b - c)))", "f(a - (b - c))"},
         {"\"a-b\".f()", "\"a-b\".f()"},
         {"\"lifecycle\".stop", "lifecycle.stop"},
+        {"lifecycle.\"start\"", "lifecycle.start"},
+        {"\"any\"(Go, More)", "any(Go, More)"},
+        {"\"message\"(\"Go\")", "message(\"Go\")"},
+        {"\"rise\"(true)", "rise(true)"},
+        {"\"any\"", "\"any\""},
         {"lifecycle.start", "lifecycle.start"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {

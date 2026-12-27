@@ -1145,6 +1145,8 @@ static bool event_shape(parser_t *p, const nmf_ast_expr_t *e)
 {
     if (pulse_path(e, "out"))
         return true;
+    /* A call or lifecycle member selects an event form by decoded name.
+     * A quoted name on its own remains a pulse. */
     if (!e || e->kind != NMF_EXPR_PATH || e->as.path.base || e->as.path.count != 1)
         return false;
     const nmf_ast_postfix_t *step = e->as.path.postfix;

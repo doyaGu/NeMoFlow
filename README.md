@@ -560,6 +560,11 @@ graph inner {
 }
 ```
 
+In an event, the call names `any`, `all`, `message`, `rise`, `fall` and
+`change`, and both parts of `lifecycle.start` and `lifecycle.stop`, may be
+quoted. The formatter prints these names bare. For example, `"any"(Go, More)`
+means `any(Go, More)`, while `"any"` alone names a single pulse.
+
 A generic input such as `Pin 0` can take its source's name, and a result
 such as `res` can take the name of its sole destination. For a recognized
 `Get` operation, this makes the relationship visible in the assignment.
