@@ -4624,8 +4624,12 @@ static nmf_text_t then_name(thens_t *t)
     elaboration_t *e = t->e;
     if (t->parent->as.handler.anonymous)
         return formatted(e, "flow@%lld", (long long)t->next++);
+    /* A handler named flow is legal, but flow@<digits> is reserved for
+     * anonymous forwarding. Keep named continuations in a distinct range. */
+    nmf_text_t parent = t->parent->as.handler.name.text;
+    const char *pattern = nmf_text_is(parent, "flow") ? "%s@then%zu" : "%s@%zu";
     for (;;) {
-        nmf_text_t name = formatted(e, "%s@%zu", t->parent->as.handler.name.text.data, t->next++);
+        nmf_text_t name = formatted(e, pattern, parent.data, t->next++);
         bool used = false;
         for (size_t i = 0; i < t->graph.count && !used; i++) {
             const nmf_ast_item_t *v = t->graph.data[i];

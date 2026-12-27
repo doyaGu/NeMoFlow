@@ -1162,6 +1162,9 @@ static void checks_review_regressions(void)
         " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\","
         " settings:{flags:2}, inputs:[{symbol:&entry,index:1,id:3,name:\"Run\",flags:1}]}]; }",
         "script Compute on none");
+    check_expanded_source(
+        "script S on none { in Go; out Done; node n: Nop;"
+        " on flow(Go) { emit n.in[0] then { emit Done; } } }", "on flow(Go)");
 
     /* C2: via assignment with `then` chain must preserve the `then` handler. */
     const char via_then[] =
