@@ -614,6 +614,9 @@ static void formats_slot_overrides(void)
                           "    pin[/* ordinal */(1 + 1)]: int = 7;\n"
                           "    local \"Saved Value\" /* label */ = 8;\n"
                           "    @[disabled: true] @[raw_name: \"Saved Pin\"] add pin pIn2: int = 9;\n"
+                          "    @[raw_name: /* belongs to X */ \"X\", disabled: true] pin A: int;\n"
+                          "    @[raw_name: /* label */ \"P\"] @[saved_active: /* state */ true] in P;\n"
+                          "    @[disabled:true] @[raw_name:\"Y\"] pin B: int; // tail\n"
                           "    @[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";\n"
                           "    without target;\n"
                           "}\n"
@@ -626,6 +629,9 @@ static void formats_slot_overrides(void)
     REQUIRE(strstr(out, "pin[ /* ordinal */ 1 + 1]: int = 7;"));
     REQUIRE(strstr(out, "local \"Saved Value\" /* label */ = 8;"));
     REQUIRE(strstr(out, "@[disabled: true, raw_name: \"Saved Pin\"] add pin pIn2: int = 9;"));
+    REQUIRE(strstr(out, "@[disabled: true, raw_name: /* belongs to X */ \"X\"]"));
+    REQUIRE(strstr(out, "@[saved_active: /* state */ true, raw_name: /* label */ \"P\"] in P;"));
+    REQUIRE(strstr(out, "@[disabled: true, raw_name: \"Y\"] pin B: int; // tail"));
     REQUIRE(strstr(out, "@[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";"));
     REQUIRE(strstr(out, "flow (x.out[0]) {"));
     REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);

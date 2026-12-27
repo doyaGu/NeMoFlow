@@ -448,6 +448,8 @@ struct nmf_ast_item {
              * script's start is; `@[disabled: true]`: an input that was
              * off. */
             bool saved_active, disabled;
+            /* Source order and joins for formatting combined with attributes. */
+            const struct nmf_ast_item_attributes *spelling;
             /* `pin NAME: none;` in a with: a pin saved with no type, which
              * holds nothing. Its type names the host's None type. */
             bool typeless;

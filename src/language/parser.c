@@ -1855,7 +1855,7 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth);
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node);
 static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
-                            nmf_ast_name_t *raw_name, bool in_with);
+                            nmf_ast_name_t *raw_name, const nmf_ast_item_attributes_t **spelling);
 static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, bool disabled);
 static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state);
 
@@ -1999,7 +1999,8 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         bool pulse, saved_active = false, disabled = false;
         nmf_ast_name_t raw_name = {0};
         size_t begin = p->lex.span.begin;
-        if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled, &raw_name, true))
+        const nmf_ast_item_attributes_t *spelling = NULL;
+        if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled, &raw_name, &spelling))
             break;
         /* `without pin NAME;` names a slot of its block the node lacks,
          * `without out NAME;` a pulse; `without target;` says it has no
@@ -2057,6 +2058,7 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         if (!entry)
             break;
         entry->as.port.added = added;
+        entry->as.port.spelling = spelling;
         entry->as.port.label = raw_name;
         if (!slot(p, entry, lane, pulse, !pulse, true))
             break;
@@ -2209,7 +2211,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if ((kind == ANNOTATION_NODE || kind == ANNOTATION_GRAPH) &&
                 !item_attributes(p, &item, kind == ANNOTATION_NODE))
                 break;
-            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, false))
+            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, NULL))
                 break;
         }
         if (body == BODY_FSM && !at_word(p, "state")) {
@@ -2569,7 +2571,7 @@ static const nmf_ast_attribute_t *foreign(const nmf_ast_root_t *, unsigned);
  * or target, `@[raw_name: "..."]` before a node slot in a with block: the
  * state and name it was saved with. */
 static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
-                            nmf_ast_name_t *raw_name, bool in_with)
+                            nmf_ast_name_t *raw_name, const nmf_ast_item_attributes_t **spelling)
 {
     nmf_ast_root_t annotation = {0};
     if (!attributes(p, &annotation, false))
@@ -2590,7 +2592,7 @@ static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
     }
     const nmf_ast_value_t *rn = attribute(&annotation, "raw_name");
     if (rn) {
-        if (!in_with) {
+        if (!raw_name) {
             fail_at(p, rn->span, "raw_name on a slot belongs in a node's with block or an anchored script");
             return false;
         }
@@ -2598,8 +2600,16 @@ static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
             fail_at(p, rn->span, "raw_name on a node slot must be a string without NUL");
             return false;
         }
-        if (raw_name)
-            *raw_name = (nmf_ast_name_t){.text = rn->as.text, .quoted = true, .span = rn->span};
+        *raw_name = (nmf_ast_name_t){.text = rn->as.text, .quoted = true, .span = rn->span};
+    }
+    if (spelling && annotation.attribute_count > 1) {
+        nmf_ast_item_attributes_t *saved = allocate(p, sizeof(*saved));
+        if (!saved)
+            return false;
+        saved->items = annotation.attributes;
+        saved->count = annotation.attribute_count;
+        saved->joins = annotation.attribute_joins;
+        *spelling = saved;
     }
     return true;
 }

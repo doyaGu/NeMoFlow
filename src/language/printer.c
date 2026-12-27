@@ -1090,7 +1090,14 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         bool show_saved_active = v->as.port.saved_active;
         bool show_disabled = v->as.port.disabled && !(record && record->saved_disabled);
         bool show_raw_name = v->as.port.label.text.data != NULL;
-        if (show_saved_active || show_disabled || show_raw_name) {
+        /* Weave comments in source order before moving raw_name last. */
+        if (b->layout && v->as.port.spelling) {
+            const nmf_ast_item_attributes_t *a = v->as.port.spelling;
+            if (a->count == 2 && nmf_text_is(a->items[0].name.text, "raw_name"))
+                nmf_trivia_reverse_slot(b->layout, b->text->size + 1);
+            attribute_group(b, a->items, a->count, a->joins, depth + 1);
+            text(b, " ");
+        } else if (show_saved_active || show_disabled || show_raw_name) {
             bool first = true;
             text(b, "@[");
             if (show_saved_active) {
@@ -1665,6 +1672,7 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
         nmf_trivia_write(ast, &layout, &b);
     free(layout.omitted.data);
     free(layout.added.data);
+    free(layout.reversed_slots.data);
     if (b.failed || (detached && detached->payload.failed)) {
         free(b.data);
         return NMF_OUT_OF_MEMORY;

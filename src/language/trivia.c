@@ -72,6 +72,12 @@ void nmf_trivia_add(nmf_trivia_layout_t *layout, size_t at)
         layout->failed = !mark(&layout->added, at);
 }
 
+void nmf_trivia_reverse_slot(nmf_trivia_layout_t *layout, size_t at)
+{
+    if (!layout->failed)
+        layout->failed = !mark(&layout->reversed_slots, at);
+}
+
 static int offset_order(const void *a, const void *b)
 {
     size_t x = *(const size_t *)a, y = *(const size_t *)b;
@@ -186,6 +192,29 @@ static void gap(nmf_buffer_t *out, const char *source, const nmf_trivia_t *first
         nmf_append(out, "\n", 1);
 }
 
+/* The two legal fields have scalar values. Use lexer boundaries, never
+ * punctuation in the label or its comments, to move each complete field. */
+static void state_first(nmf_buffer_t *out, size_t start, size_t comma)
+{
+    size_t second = comma + 1, end = out->size - 1;
+    if (out->data[second] == ' ' && out->data[second + 1] != '/')
+        second++;
+    nmf_buffer_t fields = {0};
+    nmf_append(&fields, out->data + second, end - second);
+    nmf_append(&fields, ",", 1);
+    if (out->data[start] != ' ' && out->data[start] != '\n')
+        nmf_append(&fields, " ", 1);
+    nmf_append(&fields, out->data + start, comma - start);
+    out->size = start;
+    if (fields.failed)
+        out->failed = true;
+    else {
+        nmf_append(out, fields.data, fields.size);
+        nmf_append(out, "]", 1);
+    }
+    free(fields.data);
+}
+
 void nmf_trivia_write(const nmf_ast_t *ast, nmf_trivia_layout_t *layout, nmf_buffer_t *text)
 {
     if (text->failed || layout->failed) {
@@ -203,9 +232,10 @@ void nmf_trivia_write(const nmf_ast_t *ast, nmf_trivia_layout_t *layout, nmf_buf
     nmf_buffer_t out = {0};
     const nmf_trivia_t *comment = ast->trivia;
     size_t copied = 0, spaces = 0, old_edit = 0, new_edit = 0;
+    size_t slot = 0, start = 0, comma = 0;
     /* Walk corresponding tokens, projecting out only known syntactic edits.
      * A comment on an omitted token follows the next surviving boundary. */
-    while (comment && !out.failed) {
+    while ((comment || slot < layout->reversed_slots.count) && !out.failed) {
         int a = source.kind, b = printed.kind;
         if (at_edit(&source, omitted, &old_edit) || (a == ',' && closing(b))) {
             advance(&source);
@@ -241,6 +271,17 @@ void nmf_trivia_write(const nmf_ast_t *ast, nmf_trivia_layout_t *layout, nmf_buf
         size_t end = printed.span.end;
         nmf_append(&out, text->data + copied, end - copied);
         copied = end;
+        if (!out.failed && slot < layout->reversed_slots.count) {
+            if (b == '[' && right == layout->reversed_slots.data[slot])
+                start = out.size;
+            else if (start && b == ',')
+                comma = out.size - 1;
+            else if (start && comma && b == ']') {
+                state_first(&out, start, comma);
+                start = comma = 0;
+                slot++;
+            }
+        }
         if (b == NMF_TOKEN_END)
             break;
         advance(&printed);

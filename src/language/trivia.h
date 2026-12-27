@@ -21,12 +21,13 @@ typedef struct nmf_trivia_offsets {
 
 /* Punctuation that the structural printer removed or inserted. */
 typedef struct nmf_trivia_layout {
-    nmf_trivia_offsets_t omitted, added;
+    nmf_trivia_offsets_t omitted, added, reversed_slots;
     bool failed;
 } nmf_trivia_layout_t;
 
 void nmf_trivia_omit(nmf_trivia_layout_t *, size_t source_offset);
 void nmf_trivia_add(nmf_trivia_layout_t *, size_t printed_offset);
+void nmf_trivia_reverse_slot(nmf_trivia_layout_t *, size_t printed_open);
 /* Weave comments into canonical text. On failure the buffer remains owned
  * by the caller and is marked failed. */
 void nmf_trivia_write(const nmf_ast_t *, nmf_trivia_layout_t *, nmf_buffer_t *);
