@@ -1693,10 +1693,7 @@ static bool handlers(projection *p, const val *b, val *binding, const link_plan 
             continue;
         }
         size_t first = length(routes), line = p->out->size;
-        if (p->readable)
-            nmf_printf(p->out, "%*sflow (", depth, ""); /* Forwarding links. */
-        else
-            nmf_printf(p->out, "%*son dispatch_%zu(", depth, "", i + 1);
+        nmf_printf(p->out, "%*sflow (", depth, ""); /* Forwarding links in both print modes. */
         if (plan[i].group) {
             nmf_printf(p->out, "any(");
             for (size_t j = i; j < length(links); j++)
