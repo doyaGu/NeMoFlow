@@ -2066,6 +2066,8 @@ require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, 
 require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
 require_text("${v8}.nested.readable.nmf" [=[emit notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
+string(REPLACE [=[notify.in["Trigger"]]=] "notify.in[Trigger]" invalid "${nested}")
+reject("${invalid}" "name a pulse in quotes")
 # A native node leaves out its pulses, which go by the names it saved.
 string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["unknown"]]=] invalid "${nested}")
 reject("${invalid}" "invalid action destination")

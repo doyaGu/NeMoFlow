@@ -556,7 +556,7 @@ graph inner {
 
     node notify: virtools."Bezier Progression" { in trigger; }
 
-    on whenEnter(enter_) { emit notify.in[trigger]; }
+    flow (enter_) { emit notify.in["trigger"]; }
 }
 ```
 
@@ -565,7 +565,7 @@ such as `res` can take the name of its sole destination. For a recognized
 `Get` operation, this makes the relationship visible in the assignment.
 
 ```nmf
-on afterShow(show.out[output]) {
+on afterShow(show.out["output"]) {
     ballMatrixOutput = virtools."Get World Matrix"(getBallMatrix.pin["p1"]);
 }
 ```
@@ -587,16 +587,18 @@ numeric indices. The compact form always uses indices.
 
 You can add a new `script` on an existing host or replace a dispatch body
 with ordinary handler code. Both use the standalone script compiler.
-In indexed documents, `notify.in[trigger]` and `notify.in["trigger"]`
-both select the input declared as `in trigger;`. For `in "start now";`,
+In indexed documents, use `notify.in["trigger"]` to select the input
+named `trigger`. A bare word in brackets denotes a constant expression.
+For `in "start now";`,
 write `emit notify.in["start now"];`. Rename the declaration and all
 its uses together. Numeric selectors count from zero within a lane.
 `notify.in["0"]` looks for a port named `0`, while `notify.in[0]` selects
 the first input. A single event list cannot count one port twice by
 mixing names and ordinals.
 
-You can replace `emit notify.in[trigger];` with
-`let n = 3; if n > 1 { emit notify.in[trigger]; }`. The compiled handler reuses
+To run behavior code, replace the forwarding block with
+`on whenEnter(enter_) { let n = 3; if n > 1 { emit notify.in["trigger"]; } }`.
+The compiled handler reuses
 the native child port. On subsequent export, the handler appears in the
 form recognized from the resulting native graph. See the
 [document model](docs/object-model.md) for limits and verification.
