@@ -50,11 +50,11 @@ endfunction()
 
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../examples/document.nmf" "${SCRATCH}/scenes.nmf" COPYONLY)
 roundtrip(scenes)
-require_text("${SCRATCH}/scenes.source.nmf" "script PlatformMotion on item_1")
+require_text("${SCRATCH}/scenes.source.nmf" "script PlatformMotion for item_1")
 require_text("${SCRATCH}/scenes.source.nmf" "object: &item_1, initial_position: vec3(2, 0, 0), startup: activate, reset: true")
 require_text("${SCRATCH}/scenes.source.nmf" "object: &item_1, initial_position: vec3(4, 0, 0), startup: deactivate, active: true")
 file(SHA256 "${SCRATCH}/scenes.cmo" base)
-file(WRITE "${SCRATCH}/startup.nmf" "@[base_sha256: \"${base}\"] overlay Edit on object(file_id: 2) { set member(file_id: 1).startup = deactivate; }")
+file(WRITE "${SCRATCH}/startup.nmf" "@[base_sha256: \"${base}\"] overlay Edit for object(file_id: 2) { set member(file_id: 1).startup = deactivate; }")
 run(0 "" compile "${SCRATCH}/startup.nmf" "${SCRATCH}/scenes.cmo" -o "${SCRATCH}/changed.cmo")
 file(READ "${SCRATCH}/scenes.nmf" scene_source)
 string(REPLACE "startup: activate" "startup: deactivate" expected "${scene_source}")
@@ -66,7 +66,7 @@ same("${SCRATCH}/changed.cmo" "${SCRATCH}/expected.cmo")
 foreach(assignments IN ITEMS
         "set name = \"Play\"; set member(\"Moving Platform\").startup = \"default\";"
         "set member(\"Moving Platform\").startup = \"default\"; set name = \"Play\";")
-    file(WRITE "${SCRATCH}/order.nmf" "overlay A on object(\"gameplay\") { ${assignments} }")
+    file(WRITE "${SCRATCH}/order.nmf" "overlay A for object(\"gameplay\") { ${assignments} }")
     run(2 "startup policy" check "${SCRATCH}/order.nmf" "${SCRATCH}/scenes.cmo")
     run(2 "startup policy" compile "${SCRATCH}/order.nmf" "${SCRATCH}/scenes.cmo" -o "${SCRATCH}/bad.cmo")
 endforeach()
@@ -77,7 +77,7 @@ foreach(index IN ITEMS 3 7 11 15)
     endif()
     set(assignment "set world_matrix[${index}] = ${value};")
     file(WRITE "${SCRATCH}/twice.nmf"
-         "overlay A on object(\"Moving Platform\") { ${assignment} ${assignment} }")
+         "overlay A for object(\"Moving Platform\") { ${assignment} ${assignment} }")
     run(2 "overlapping" check "${SCRATCH}/twice.nmf" "${SCRATCH}/scenes.cmo")
 endforeach()
 
@@ -150,15 +150,15 @@ require_text("${SCRATCH}/package.source.nmf" "textures: [&item_1, none, &item_1]
 
 file(WRITE "${SCRATCH}/events.nmf" [=[
 object platform: Entity3D {}
-script A on platform { in Tick; out Done; on handler(Tick) { emit Done; } }
-script B on platform { in Go; out End; on handler(Go) { emit End; } }
+script A for platform { in Tick; out Done; on Tick as handler { emit Done; } }
+script B for platform { in Go; out End; on Go as handler { emit End; } }
 ]=])
 roundtrip(events)
-require_text("${SCRATCH}/events.source.nmf" "script B on item_1")
+require_text("${SCRATCH}/events.source.nmf" "script B for item_1")
 require_text("${SCRATCH}/events.source.nmf" "emit End")
 
 file(WRITE "${SCRATCH}/camera.nmf" [=[
-overlay CameraSettings on object("lens") { set fov = 65deg; }
+overlay CameraSettings for object("lens") { set fov = 65deg; }
 ]=])
 run(0 "" compile "${SCRATCH}/camera.nmf" "${SCRATCH}/assets.cmo" -o "${SCRATCH}/camera.cmo")
 file(READ "${SCRATCH}/assets.nmf" assets)
@@ -174,7 +174,7 @@ foreach(field IN ITEMS near_plane far_plane)
     else()
         set(value 400)
     endif()
-    file(WRITE "${SCRATCH}/clip.nmf" "@[base_sha256: \"${digest}\"] overlay Clip on object(file_id: 7) { set ${field} = ${value}; }")
+    file(WRITE "${SCRATCH}/clip.nmf" "@[base_sha256: \"${digest}\"] overlay Clip for object(file_id: 7) { set ${field} = ${value}; }")
     run(0 "" compile "${SCRATCH}/clip.nmf" "${SCRATCH}/assets.cmo" -o "${SCRATCH}/clip.cmo")
     run(0 "" decompile --objects "${SCRATCH}/clip.cmo" -o "${SCRATCH}/clipped.nmf")
     require_text("${SCRATCH}/clipped.nmf" "${field}: ${value}")
@@ -210,8 +210,8 @@ reject("object a: Material {diffuse:[2,0,0,1];}" "Invalid object field")
 reject("object a: Entity3D {world_matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0];}" "Invalid object field")
 reject("object a: Mesh {} document {objects:[];}" "Invalid fields")
 reject("object a: Mesh {} document {objects:[&a,&a];}" "Invalid object field")
-reject("script A on missing {in Tick;}" "script owner")
-file(WRITE "${SCRATCH}/ambiguous.nmf" "overlay Settings on object(\"Coating\") { set fov = 70deg; }")
+reject("script A for missing {in Tick;}" "script owner")
+file(WRITE "${SCRATCH}/ambiguous.nmf" "overlay Settings for object(\"Coating\") { set fov = 70deg; }")
 run(2 "ambiguous" check "${SCRATCH}/ambiguous.nmf" "${SCRATCH}/assets.cmo")
 
 # Native payloads and registered parameter types.
@@ -265,7 +265,7 @@ object p: Parameter {guid:guid"5a5716fd-44e276d7";}]=] "Invalid fields")
 reject([=[object t: Entity3D {} object s: Scene {members:[{object:&t,initial_condition:bytes"00"}];}]=] "Invalid object field")
 reject([=[object t: Entity3D {} document {managers:[{guid:guid"12345678-12345678",chunk:bytes"01"}];}]=] "E_FLOW_RECORDS")
 file(SHA256 "${SCRATCH}/metadata.cmo" digest)
-set(edit [=[overlay Config on manager(guid"12345678-12345678") {set chunk=bytes"0a00070803000000080000000000000002000000";}]=])
+set(edit [=[overlay Config for manager(guid"12345678-12345678") {set chunk=bytes"0a00070803000000080000000000000002000000";}]=])
 file(WRITE "${SCRATCH}/manager.nmf" "@[base_sha256: \"${digest}\"]\n${edit}")
 run(0 "" compile "${SCRATCH}/manager.nmf" "${SCRATCH}/metadata.cmo" -o "${SCRATCH}/modified.cmo")
 file(READ "${SCRATCH}/metadata.nmf" metadata)
@@ -282,7 +282,7 @@ object child: Entity3D { parent: &a; }
 ]=])
 run(0 "" compile --new "${SCRATCH}/remove.nmf" -o "${SCRATCH}/remove.cmo")
 file(SHA256 "${SCRATCH}/remove.cmo" digest)
-file(WRITE "${SCRATCH}/delete.nmf" "@[base_sha256: \"${digest}\"] overlay Remove on object(file_id: 2) { delete; }")
+file(WRITE "${SCRATCH}/delete.nmf" "@[base_sha256: \"${digest}\"] overlay Remove for object(file_id: 2) { delete; }")
 run(0 "" check "${SCRATCH}/delete.nmf" "${SCRATCH}/remove.cmo")
 run(0 "" compile "${SCRATCH}/delete.nmf" "${SCRATCH}/remove.cmo" -o "${SCRATCH}/deleted.cmo")
 run(0 "" decompile --records "${SCRATCH}/deleted.cmo" -o "${SCRATCH}/deleted.nmf")
@@ -294,7 +294,7 @@ foreach(pair IN ITEMS "remove,1" "assets,3" "parameters,2" "events,1" "remove,42
     list(GET parts 0 kind)
     list(GET parts 1 id)
     file(SHA256 "${SCRATCH}/${kind}.cmo" digest)
-    file(WRITE "${SCRATCH}/delete.nmf" "@[base_sha256: \"${digest}\"] overlay Remove on object(file_id: ${id}) { delete; }")
+    file(WRITE "${SCRATCH}/delete.nmf" "@[base_sha256: \"${digest}\"] overlay Remove for object(file_id: ${id}) { delete; }")
     file(WRITE "${SCRATCH}/unchanged.cmo" "keep")
     run(2 "E_FLOW_DELETE" compile "${SCRATCH}/delete.nmf" "${SCRATCH}/${kind}.cmo" -o "${SCRATCH}/unchanged.cmo")
     file(READ "${SCRATCH}/unchanged.cmo" unchanged)
@@ -316,7 +316,7 @@ file(SHA256 "${SCRATCH}/metadata.cmo" digest)
 string(REPLACE "12345678-12345678" "00000000-12345678" missing "${edit}")
 file(WRITE "${SCRATCH}/absent.nmf" "@[base_sha256: \"${digest}\"]\n${missing}")
 run(2 "E_FLOW_RECORDS" check "${SCRATCH}/absent.nmf" "${SCRATCH}/metadata.cmo")
-file(WRITE "${SCRATCH}/refuse.nmf" "@[base_sha256: \"${digest}\"] overlay Remove on object(file_id: 1) { delete; }")
+file(WRITE "${SCRATCH}/refuse.nmf" "@[base_sha256: \"${digest}\"] overlay Remove for object(file_id: 1) { delete; }")
 run(2 "E_FLOW_DELETE" check "${SCRATCH}/refuse.nmf" "${SCRATCH}/metadata.cmo")
 run(2 "E_FLOW_PRECONDITION" check "${SCRATCH}/refuse.nmf" "${SCRATCH}/remove.cmo")
 
@@ -430,8 +430,8 @@ object score:]=] flow "${flow}")
 file(WRITE "${v8}.flow.nmf" "${flow}")
 run(0 "" compile --new "${v8}.flow.nmf" -o "${v8}.flow.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.flow.nmo" -o "${v8}.lifted.nmf")
-foreach(fragment IN ITEMS "script Pass_1 on Group_" "flow (In_Start_1)"
-        "emit Out_Finish_1;" "emit Out_Other_2;" "link delayed_2 = In_Start_1 -> Out_Finish_1"
+foreach(fragment IN ITEMS "script Pass_1 for Group_" "link In_Start_1 -> Out_Other_2;"
+        "link immediate_3 = In_Start_1 -> Out_Finish_1" "link delayed_2 = In_Start_1 -> Out_Finish_1"
         "current_delay: 2, initial_delay: 7" "script_bindings:")
     require_text("${v8}.lifted.nmf" "${fragment}")
 endforeach()
@@ -444,28 +444,31 @@ string(REPLACE "Pass_1" "Process" renamed "${renamed}")
 file(WRITE "${v8}.script.nmf" "${renamed}")
 run(0 "" compile --new "${v8}.script.nmf" -o "${v8}.script.nmo")
 same("${v8}.flow.nmo" "${v8}.script.nmo")
-string(REPLACE "emit Out_Other_2;" "emit Out_Finish_1;" rewire "${lifted}")
+# Moving an edge onto another endpoint now creates a parallel route.
+# Keep the old binding immutable, edit the explicit records and re-export.
+string(REPLACE "link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> Out_Finish_1;" rewire "${lifted}")
+reject("${rewire}" "no route binding")
+string(REPLACE "initial_delay: 7" "initial_delay: 12" delayed "${lifted}")
+reject("${delayed}" "endpoints or delays")
 string(REPLACE "to: &otherPort" "to: &finishPort" direct "${flow}")
-foreach(source IN ITEMS rewire direct)
-    string(REPLACE "initial_delay: 7" "initial_delay: 12" changed "${${source}}")
-    file(WRITE "${v8}.${source}.nmf" "${changed}")
-    run(0 "" compile --new "${v8}.${source}.nmf" -o "${v8}.${source}.nmo")
-endforeach()
+string(REPLACE "initial_delay: 7" "initial_delay: 12" direct "${direct}")
+file(WRITE "${v8}.direct.nmf" "${direct}")
+run(0 "" compile --new "${v8}.direct.nmf" -o "${v8}.direct.nmo")
+run(0 "" decompile --objects --compact --lift "${v8}.direct.nmo" -o "${v8}.rewire.nmf")
+run(0 "" compile --new "${v8}.rewire.nmf" -o "${v8}.rewire.nmo")
 same("${v8}.rewire.nmo" "${v8}.direct.nmo")
 function(reject_script before after)
     string(REPLACE "${before}" "${after}" bad "${lifted}")
     if(bad STREQUAL lifted)
         message(FATAL_ERROR "Missing script mutation site ${before}")
     endif()
-    reject("${bad}" "Invalid v8 script")
+    reject("${bad}" "Invalid v8 script|Missing active route")
 endfunction()
-reject_script("emit Out_Other_2;" "emit In_Start_1;")
-reject_script("flow (In_Start_1)" "flow (Out_Finish_1)")
-reject_script("emit Out_Other_2;" "")
-reject_script("emit Out_Other_2;" "emit Out_Other_2; emit Out_Other_2;")
-string(REPLACE "emit Out_Other_2;" "if missing { emit Out_Other_2; }" bad_name "${lifted}")
-reject("${bad_name}" "A flow is links")
-string(REPLACE "flow (In_Start_1)" "on dispatch(In_Start_1)" bad_name "${bad_name}")
+reject_script("link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> In_Start_1;")
+reject_script("link In_Start_1 ->" "link Out_Finish_1 ->")
+reject_script("link In_Start_1 -> Out_Other_2;" "")
+reject_script("link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> Out_Other_2; link In_Start_1 -> Out_Other_2;")
+string(REPLACE "link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> Out_Other_2; on In_Start_1 as dispatch { if missing { emit Out_Other_2; } }" bad_name "${lifted}")
 reject("${bad_name}" "missing")
 reject_script("out Out_Other_2;" "out Out_Finish_1;")
 reject_script("script Pass_1" "script Unknown")
@@ -673,7 +676,7 @@ string(REGEX REPLACE "([ .\"])speed([];:\",])" "\\1velocity\\2" named "${named}"
 string(REPLACE "graph twin" "graph copy" named "${named}")
 string(REPLACE "graph inner {\n        in Enter;" "graph inner {\n        in begin;" named "${named}")
 string(REPLACE [=[inner.in["Enter"]]=] [=[inner.in["begin"]]=] named "${named}")
-string(REPLACE "flow (Enter)" "flow (begin)" named "${named}")
+string(REPLACE "flow Enter ->" "flow begin ->" named "${named}")
 string(REPLACE "\"pass.twin" "\"pass.copy" named "${named}")
 string(REPLACE "&pass.twin" "&pass.copy" named "${named}")
 file(WRITE "${v8}.named.nmf" "${named}")
@@ -689,7 +692,7 @@ endif()
 require_text("${v8}.kept.nmf" "graph copy {")
 require_text("${v8}.kept.nmf" "@[raw_name: \"A\"] pin Duration: int = velocity;")
 require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
-require_text("${v8}.kept.nmf" [=[emit alert.in["Trigger"];]=])
+require_text("${v8}.kept.nmf" [=[-> alert.in["Trigger"];]=])
 require_text("${v8}.kept.nmf" "in begin;")
 require_text("${v8}.kept.nmf" [=[-> inner.in["begin"]]=])
 require_text("${v8}.kept.nmf" "in Enter;")
@@ -793,13 +796,13 @@ file(WRITE "${v8}.nested.nmf" "${nested}")
 run(0 "" compile --new "${v8}.nested.nmf" -o "${v8}.nested.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.nested.nmo" -o "${v8}.nested.script.nmf")
 foreach(fragment IN ITEMS "graph Inner_5" "node Notify_7: \"Bezier Progression\""
-        "emit Notify_7.in[0];" "In_Start_1 -> Inner_5.in[0]")
+        "flow In_Enter_1 -> Notify_7.in[0];" "In_Start_1 -> Inner_5.in[0]")
     require_text("${v8}.nested.script.nmf" "${fragment}")
 endforeach()
 file(READ "${v8}.nested.script.nmf" lifted)
 reject_script("Notify_7.in[0]" "Notify_7.in[1]")
 string(REPLACE "Notify_7.in[0]" "Notify_7.out[0]" bad_direction "${lifted}")
-reject("${bad_direction}" "Expected a pulse output after emit")
+reject("${bad_direction}" "Expected a structural pulse endpoint")
 reject_script("Inner_5.in[0]" "Notify_7.in[0]")
 string(REPLACE "Notify_7" "ForwardEvent" alias "${lifted}")
 string(REPLACE "Inner_5" "Subgraph" alias "${alias}")
@@ -808,9 +811,10 @@ run(0 "" compile --new "${v8}.alias.nmf" -o "${v8}.alias.nmo")
 same("${v8}.nested.nmo" "${v8}.alias.nmo")
 
 # An authored handler can target the very same native input as the saved link.
-string(REPLACE "flow (In_Enter_1)" "on forward(In_Enter_1)" authored "${lifted}")
-string(REPLACE "emit Notify_7.in[0];" "let n = 3; if n > 0 { emit Notify_7.in[0]; }"
-       edited "${authored}")
+string(REPLACE "flow In_Enter_1 -> Notify_7.in[0];"
+       "on In_Enter_1 as forward { let n = 3; if n > 0 { emit Notify_7.in[0]; } }" authored "${lifted}")
+reject("${authored}" "Missing active route")
+string(REPLACE "\"instance\": &Pass_1.Inner_5," "\"instance\": &Pass_1.Inner_5, replacements:[{group:&BehaviorLink_9, members:[&BehaviorLink_9], handler:\"forward\"}]," edited "${authored}")
 file(WRITE "${v8}.authored.nmf" "${edited}")
 run(0 "" compile --new "${v8}.authored.nmf" -o "${v8}.authored.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.authored.nmo" -o "${v8}.authored.again.nmf")
@@ -865,20 +869,19 @@ document { format:8; engine:318906370; mode:8; max_id:30; product:3; build:33619
 file(WRITE "${v8}.logic.nmf" "${program}")
 run(0 "" compile --new "${v8}.logic.nmf" -o "${v8}.logic.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.logic.nmo" -o "${v8}.logic.src.nmf")
-foreach(fragment IN ITEMS "if Check_12.pin[0]" "ParameterLocal_11 = Copy_6.pin[0];"
+foreach(fragment IN ITEMS "flow Check_12.out[0] -> Out_Yes_1;" "destinations: [&ParameterLocal_11];"
         "wire ParameterOut_25: int = O.Addition(ParameterLocal_26, ParameterLocal_27);")
     require_text("${v8}.logic.src.nmf" "${fragment}")
 endforeach()
 file(READ "${v8}.logic.src.nmf" lifted)
-reject_script("Check_12.pin[0]" "Check_12.pin[1]")
-reject_script("ParameterLocal_11 = Copy" "ParameterLocal_17 = Copy")
+reject_script("Check_12.out[0]" "Check_12.out[2]")
+string(REPLACE "destinations: [&ParameterLocal_11]" "destinations: [&Group_2]" invalid "${lifted}")
+reject("${invalid}" "parameter|type|destination")
 reject_script("ParameterOut_25: int" "ParameterOut_25: bool")
 reject_script("(ParameterLocal_26," "(Check_12,")
-string(REPLACE "ParameterLocal_11 = Copy" "ParameterLocal_28 = Copy" edited "${lifted}")
-string(REPLACE "emit Out_Yes_1;" "emit Out_No_2;" edited "${edited}")
+string(REPLACE "destinations: [&ParameterLocal_11]" "destinations: [&ParameterLocal_28]" edited "${lifted}")
 string(REPLACE "(ParameterLocal_26," "(ParameterLocal_27," edited "${edited}")
 string(REPLACE "destinations:[&saved]" "destinations:[&another]" expected "${program}")
-string(REPLACE "to:&yes" "to:&no" expected "${expected}")
 string(REPLACE "source:&left}" "source:&right}" expected "${expected}")
 foreach(form IN ITEMS expected edited)
     file(WRITE "${v8}.logic.${form}.nmf" "${${form}}")
@@ -942,21 +945,24 @@ function(native_tree name)
     set(lifted "${lifted}" PARENT_SCOPE)
 endfunction()
 native_tree(tree)
-foreach(fragment IN ITEMS "any(In_Go_1, In_Alt_2)" "if Check_12.pin[0] {\n            case Pick_30.pin[0]"
-        "-1: {" "3: {" "default: {" "ParameterOut_45 = Add_40.pin[0] + Add_40.pin[1];")
+# The two activations are not adjacent. The switch's labels share a
+# parameter and its default is stored first, so keep all nine links in order.
+foreach(fragment IN ITEMS "flow In_Go_1 -> Copy_6.in[0];" "flow In_Alt_2 -> Copy_6.in[0];"
+        "flow Check_12.out[0] -> Pick_30.in[0];"
+        "flow Pick_30.out[0] -> Out_No_2;\n    flow Pick_30.out[2] -> Out_Yes_1;\n    flow Pick_30.out[1] -> Add_40.in[0];")
     require_text("${v8}.tree.src.nmf" "${fragment}")
 endforeach()
-reject_script("In_Go_1, In_Alt_2" "In_Go_1, In_Go_1")
-reject_script("In_Go_1, In_Alt_2" "In_Go_1, Out_No_2")
-reject_script("-1: {" "3: {")
-reject_script("case Pick_30.pin[0]" "case Pick_30.pin[1]")
-reject_script("Add_40.pin[0] +" "Add_40.pin[0] -")
-reject_script("ParameterOut_45 =" "ParameterOut_25 =")
-reject_script("ParameterLocal_11 = Copy" "ParameterLocal_39 = Copy")
+reject_script("flow In_Alt_2" "flow In_Go_1")
+reject_script("flow In_Alt_2" "flow Out_No_2")
+reject_script("Pick_30.out[1]" "Pick_30.out[2]")
+reject_script("Pick_30.out[0]" "Check_12.out[0]")
+reject_script("Add_40.in[0]" "Add_40.in[1]")
 
-# Change just the second label's destination. Compare against a direct edit
-# of the typed graph, then drive both activation sources after reload.
-string(REPLACE "3: {\n                    emit Out_Yes_1;" "3: {\n                    emit Out_No_2;" changed "${lifted}")
+# Change just the second label's destination in the route and its record.
+string(REPLACE "Pick_30.out[2] -> Out_Yes_1;" "Pick_30.out[2] -> Out_No_2;" changed "${lifted}")
+reject("${changed}" "route")
+string(REPLACE "\"from\": &BehaviorIO_34,\n                    \"to\": &BehaviorIO_4"
+               "\"from\": &BehaviorIO_34,\n                    \"to\": &BehaviorIO_5" changed "${changed}")
 file(WRITE "${v8}.changed.nmf" "${changed}")
 run(0 "" compile --new "${v8}.changed.nmf" -o "${v8}.changed.nmo")
 string(REPLACE "from:&two,to:&yes" "from:&two,to:&no" expected "${tree}")
@@ -979,7 +985,7 @@ if(DISPATCH_TEST)
     endforeach()
     set(reference "${CMAKE_CURRENT_LIST_DIR}/document_counter.nmf")
     file(READ "${reference}" counter)
-    string(REPLACE "on none" "on host" counter "${counter}")
+    string(REPLACE "script AuditCounter {" "script AuditCounter for host {" counter "${counter}")
     file(READ "${v8}.tree.readable.nmf" original)
     file(WRITE "${v8}.counter.nmf" "${original}\n${counter}")
     run(0 "" compile --new "${v8}.counter.nmf" -o "${v8}.counter.nmo")
@@ -1009,7 +1015,7 @@ string(REPLACE "from:&missing,to:&no" "from:&endCopy,to:&no" feedback "${feedbac
 native_tree(feedback)
 string(REPLACE "source:&minus" "source:&saved" mutable "${tree}")
 native_tree(mutable)
-if(lifted MATCHES "case Pick_30")
+if(lifted MATCHES "flow Pick_30 [{]")
     message(FATAL_ERROR "A writable label was treated as a constant")
 endif()
 
@@ -1018,17 +1024,18 @@ endif()
 string(REPLACE "to:&beginCopy" "to:&enterGate" shared "${tree}")
 string(REPLACE "from:&endCopy,to:&enterGate" "from:&endCopy,to:&yes" shared "${shared}")
 native_tree(shared)
-require_text("${v8}.shared.src.nmf" "any(In_Go_1, In_Alt_2)) {\n        if Check_12.pin[0]")
-reject_script("case Pick_30.pin[0]" "case Check_12.pin[0]")
-reject_script("Add_40.pin[1]" "Pick_30.pin[1]")
+require_text("${v8}.shared.src.nmf" "flow In_Go_1 -> Check_12.in[0];")
+require_text("${v8}.shared.src.nmf" "flow In_Alt_2 -> Check_12.in[0];")
+reject_script("flow Pick_30.out[1]" "flow Check_12.out[1]")
+reject_script("Add_40.in[0]" "Pick_30.in[1]")
 string(REPLACE "source:&minus" "source:&right" repeated "${tree}")
 native_tree(repeated)
-if(lifted MATCHES "case Pick_30")
+if(lifted MATCHES "flow Pick_30 [{]")
     message(FATAL_ERROR "Duplicate labels must retain native first-match behavior")
 endif()
 string(REPLACE "current_delay:0,initial_delay:0,from:&one" "current_delay:0,initial_delay:2,from:&one" delayed "${tree}")
 native_tree(delayed)
-if(lifted MATCHES "case Pick_30" OR NOT lifted MATCHES "initial_delay: 2")
+if(lifted MATCHES "flow Pick_30 [{]" OR NOT lifted MATCHES "initial_delay: 2")
     message(FATAL_ERROR "Delayed case arm must retain its native route")
 endif()
 
@@ -1041,13 +1048,16 @@ object start: BehaviorIO { id:54; name:"Start"; flags:1; }
 object stop: BehaviorIO { id:55; name:"Stop"; flags:1; }
 ]=])
 native_tree(active)
-string(REPLACE "flow (any(" "on forward(any(" ordinary_any "${lifted}")
-string(REPLACE "ParameterLocal_11 = Copy_6.pin[0];" "let n = 4; if n > 1 { emit Copy_6.in[0]; }" ordinary_any "${ordinary_any}")
+string(REPLACE "flow In_Go_1 -> Copy_6.in[0];"
+       "on any(In_Go_1, In_Alt_2) as forward { let n = 4; if n > 1 { emit Copy_6.in[0]; } }"
+       ordinary_any "${lifted}")
+string(REPLACE "flow In_Alt_2 -> Copy_6.in[0];" "" ordinary_any "${ordinary_any}")
+string(REPLACE "\"routes\":" "replacements:[{group:&BehaviorLink_18,members:[&BehaviorLink_18,&BehaviorLink_49],handler:\"forward\"}], \"routes\":" ordinary_any "${ordinary_any}")
 reject("${ordinary_any}" "lifecycle")
 string(REPLACE "in In_Stop_4;" "in In_Stop_4; lifecycle(start: In_Start_3, stop: In_Stop_4);" ordinary_any "${ordinary_any}")
 native_tree(ordinary_any)
 require_text("${v8}.ordinary_any.src.nmf" "node flow_gate_")
-require_text("${v8}.ordinary_any.src.nmf" "emit Copy_6.in[0];")
+require_text("${v8}.ordinary_any.src.nmf" "-> Copy_6.in[0];")
 
 # Native subclasses, inherited fields, shared targets and independent material channels.
 file(WRITE "${SCRATCH}/lighting.nmf" [=[
@@ -1104,12 +1114,12 @@ string(REPLACE "fov: 72" "fov: 60; far_plane: 0.08; near_plane: 0.01" expected "
 string(REPLACE "kind: spot; range: 200" "kind: directional; range: 300" expected "${expected}")
 string(REPLACE "alpha_ref: 33" "alpha_ref: 128" expected "${expected}")
 check_batch(lighting [=[
-overlay Rename on object("focus") { set name = "NewFocus"; set local_position = vec3(-3,2,4); }
-overlay View on object("eye") {
+overlay Rename for object("focus") { set name = "NewFocus"; set local_position = vec3(-3,2,4); }
+overlay View for object("eye") {
     set target = object("focus"); set fov = 60deg; set far_plane = 0.08; set near_plane = 0.01;
 }
-overlay Lamp on object("sun") { set kind = directional; set range = 300; }
-overlay Coating on object("paint") { set alpha_ref = 128; }
+overlay Lamp for object("sun") { set kind = directional; set range = 300; }
+overlay Coating for object("paint") { set alpha_ref = 128; }
 ]=] "${expected}")
 
 file(READ "${SCRATCH}/assets.nmf" expected)
@@ -1118,13 +1128,13 @@ string(REPLACE "[&platform, &lens]" "[&lens, &platform]" expected "${expected}")
 string(REPLACE "startup:activate" "startup:leave" expected "${expected}")
 string(REPLACE "pattern.png" "shared.png" expected "${expected}")
 check_batch(assets [=[
-overlay Table on object("tables") { set rows[0][0] = -8; set rows[0][3] = object("lens"); }
+overlay Table for object("tables") { set rows[0][0] = -8; set rows[0][3] = object("lens"); }
 @[base_sha256: "BASE_HASH"]
-overlay GroupEdit on object("setGroup") { set members = [object(file_id: 7), object("platform")]; }
-overlay SceneEdit on object("view") {
+overlay GroupEdit for object("setGroup") { set members = [object(file_id: 7), object("platform")]; }
+overlay SceneEdit for object("view") {
     set members = [{object: object("platform"), startup: leave}, {object: object("lens")}];
 }
-overlay TextureEdit on object("shared") { set file = "shared.png"; }
+overlay TextureEdit for object("shared") { set file = "shared.png"; }
 ]=] "${expected}")
 
 # Reprinting a projected document must keep the reserved enum default
@@ -1133,8 +1143,8 @@ file(READ "${SCRATCH}/assets.nmf" original)
 string(REPLACE "startup:activate" "startup:default" expected "${original}")
 string(REPLACE "\"Name\", &platform" "\"default\", &platform" expected "${expected}")
 check_batch(assets [=[
-overlay Table on object("tables") { set rows[0][2] = "default"; }
-overlay SceneEdit on object("view") {
+overlay Table for object("tables") { set rows[0][2] = "default"; }
+overlay SceneEdit for object("view") {
     set members = [{object: object("platform"), startup: default}, {object: object("lens")}];
 }
 ]=] "${expected}")
@@ -1143,7 +1153,7 @@ foreach(malformed IN ITEMS
         [=[set local_position = vec3(0, 1ms, 0);]=]
         [=[set local_position = vec3(0, true, 0);]=]
         [=[set local_position[1 + 1] = 0;]=])
-    file(WRITE "${SCRATCH}/malformed.nmf" "overlay Move on object(\"platform\") {\n    ${malformed}\n}")
+    file(WRITE "${SCRATCH}/malformed.nmf" "overlay Move for object(\"platform\") {\n    ${malformed}\n}")
     run(2 "E_FLOW_SYNTAX" check "${SCRATCH}/malformed.nmf" "${SCRATCH}/assets.cmo")
     run(2 "E_FLOW_SYNTAX" compile "${SCRATCH}/malformed.nmf" "${SCRATCH}/assets.cmo"
         -o "${SCRATCH}/assets.batch.cmo")
@@ -1154,7 +1164,7 @@ file(READ "${SCRATCH}/scenes.nmf" original)
 string(REPLACE "startup: activate, reset: true, initial_position: vec3(2, 0, 0)"
                "startup: leave, reset: false, active: true, initial_position: vec3(1, 2, 3)" expected "${original}")
 check_batch(scenes [=[
-overlay Init on object("gameplay") {
+overlay Init for object("gameplay") {
     set member("Moving Platform").startup = leave;
     set member("Moving Platform").reset = false;
     set member("Moving Platform").active = true;
@@ -1170,14 +1180,14 @@ foreach(change IN ITEMS "startup: leave" "startup: default" "active: true" "rese
     else()
         string(REPLACE "reset: true" "${change}" expected "${original}")
     endif()
-    check_batch(scenes "@[base_sha256: \"BASE_HASH\"] overlay S on object(file_id:2) {set member(file_id:1).${assignment};}" "${expected}")
+    check_batch(scenes "@[base_sha256: \"BASE_HASH\"] overlay S for object(file_id:2) {set member(file_id:1).${assignment};}" "${expected}")
 endforeach()
 
 file(READ "${SCRATCH}/metadata.nmf" expected)
 string(REPLACE "category:3" "category:4" expected "${expected}")
 string(REPLACE "document {" "document { files:[{name:\"note.dat\",data:bytes\"1234\"}];" expected "${expected}")
 check_batch(metadata [=[
-@[base_sha256: "BASE_HASH"] overlay Meta on document() {
+@[base_sha256: "BASE_HASH"] overlay Meta for document() {
     set files = [{name:"note.dat", data:bytes"1234"}];
     set plugins[0].category = 4;
 }
@@ -1192,7 +1202,7 @@ require_text("${SCRATCH}/attachments.source.nmf" "bytes\"ff\"")
 string(REPLACE "112233" "feed" expected "${expected}")
 string(REPLACE "\"Ready\"" "\"Loaded\"" expected "${expected}")
 check_batch(attachments [=[
-@[base_sha256: "BASE_HASH"] overlay Data on document() {
+@[base_sha256: "BASE_HASH"] overlay Data for document() {
     set managers[0].messages[0].name = "Loaded";
     set files[0].data = bytes"feed";
 }
@@ -1205,22 +1215,22 @@ function(reject_batch patch diagnostic)
     run(2 "${diagnostic}" compile "${p}.bad.nmf" "${p}.cmo" -o "${p}.batch.cmo")
     same("${p}.direct.cmo" "${p}.batch.cmo")
 endfunction()
-reject_batch([=[overlay A on object("tables") {set rows[1][0] = 0;}]=] "array index")
-reject_batch([=[overlay A on object("tables") {set rows[0][1] = 2; set rows = [];}]=] "overlapping")
-reject_batch([=[overlay A on object("tables") {set rows[0][0] = "bad";}]=] "E_FLOW_OBJECT")
-reject_batch([=[overlay A on object("platform") {set name = "Changed"; set mesh = object("shared");}]=] "E_FLOW_OBJECT")
-reject_batch([=[overlay A on object("platform") {set mesh = object(file_id: 4);}]=] "E_FLOW_PRECONDITION")
-reject_batch([=[overlay A on object("platform") {set parent = object("platform");}]=] "E_FLOW_OBJECT")
-reject_batch([=[overlay A on object("platform") {set name = "x";} overlay B on object("platform") {set name = "y";}]=] "overlapping")
-reject_batch([=[overlay A on object("Coating") {set name = "x";}]=] "ambiguous")
-reject_batch([=[overlay A on object("lens") {set id = 123;}]=] "immutable")
-reject_batch([=[overlay A on document() {set files = [];}]=] "E_FLOW_PRECONDITION")
+reject_batch([=[overlay A for object("tables") {set rows[1][0] = 0;}]=] "array index")
+reject_batch([=[overlay A for object("tables") {set rows[0][1] = 2; set rows = [];}]=] "overlapping")
+reject_batch([=[overlay A for object("tables") {set rows[0][0] = "bad";}]=] "E_FLOW_OBJECT")
+reject_batch([=[overlay A for object("platform") {set name = "Changed"; set mesh = object("shared");}]=] "E_FLOW_OBJECT")
+reject_batch([=[overlay A for object("platform") {set mesh = object(file_id: 4);}]=] "E_FLOW_PRECONDITION")
+reject_batch([=[overlay A for object("platform") {set parent = object("platform");}]=] "E_FLOW_OBJECT")
+reject_batch([=[overlay A for object("platform") {set name = "x";} overlay B for object("platform") {set name = "y";}]=] "overlapping")
+reject_batch([=[overlay A for object("Coating") {set name = "x";}]=] "ambiguous")
+reject_batch([=[overlay A for object("lens") {set id = 123;}]=] "immutable")
+reject_batch([=[overlay A for document() {set files = [];}]=] "E_FLOW_PRECONDITION")
 
 file(READ "${SCRATCH}/scenes.nmf" original)
-string(REPLACE "on platform = Relay" "on gameplay = Relay" expected "${original}")
-check_batch(scenes [=[overlay Host on object("PlatformMotion") { set owner = object("gameplay"); }]=] "${expected}")
+string(REPLACE "for platform = Relay" "for gameplay = Relay" expected "${original}")
+check_batch(scenes [=[overlay Host for object("PlatformMotion") { set owner = object("gameplay"); }]=] "${expected}")
 run(0 "" decompile --objects --compact --lift "${SCRATCH}/scenes.batch.cmo" -o "${SCRATCH}/rehosted.nmf")
-require_text("${SCRATCH}/rehosted.nmf" "script PlatformMotion on item_2")
+require_text("${SCRATCH}/rehosted.nmf" "script PlatformMotion for item_2")
 
 # A v8 parameter shared by both rows must remain a single stored object.
 file(READ "${example}" original)
@@ -1229,8 +1239,8 @@ string(REPLACE "initial_delay: 7" "initial_delay: 12" expected "${expected}")
 file(WRITE "${SCRATCH}/shared8.nmf" "${original}")
 run(0 "" compile --new "${SCRATCH}/shared8.nmf" -o "${SCRATCH}/shared8.cmo")
 check_batch(shared8 [=[
-overlay Param on object("Score") { set parameter.value = 71; }
-@[base_sha256: "BASE_HASH"] overlay Delay on object(file_id: 39) { set connection.initial_delay = 12; }
+overlay Param for object("Score") { set parameter.value = 71; }
+@[base_sha256: "BASE_HASH"] overlay Delay for object(file_id: 39) { set connection.initial_delay = 12; }
 ]=] "${expected}")
 
 # Exercise the retained-word writer only, including two fields packed into
@@ -1245,15 +1255,15 @@ string(REPLACE "42; two_sided: true; z_write: false; alpha_ref: 33" "80; two_sid
 string(REPLACE "source_blend: 5; destination_blend: 6" "source_blend: 4; destination_blend: 2" expected "${expected}")
 string(REPLACE "wrap: 2" "wrap: 3" expected "${expected}")
 check_batch(lighting [=[
-overlay Lens on object("eye") { set fov=65deg; set far_plane = 0.08; }
-overlay Shift on object("focus") { set world_matrix[12] = 6; set world_matrix[13] = -12; }
-overlay Range on object("sun") { set range = 400; }
-overlay Render on object("paint") {
+overlay Lens for object("eye") { set fov=65deg; set far_plane = 0.08; }
+overlay Shift for object("focus") { set world_matrix[12] = 6; set world_matrix[13] = -12; }
+overlay Range for object("sun") { set range = 400; }
+overlay Render for object("paint") {
     set two_sided = false; set z_write = true; set alpha_ref = 242; set wrap = 3;
     set ambient = [1,0,0,1]; set diffuse = [0.5,0.25,0,1];
     set source_blend = 4; set destination_blend = 2; set specular_power = 80;
 }
-@[base_sha256: "BASE_HASH"] overlay Near on object(file_id: 2) { set near_plane = 0.01; }
+@[base_sha256: "BASE_HASH"] overlay Near for object(file_id: 2) { set near_plane = 0.01; }
 ]=] "${expected}")
 set(light "${SCRATCH}/lighting")
 execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" check "${light}.patch.nmf" "${light}.cmo"
@@ -1269,15 +1279,15 @@ file(WRITE "${light}.again.nmf" "${again}")
 run(0 "" compile "${light}.again.nmf" "${light}.batch.cmo" -o "${light}.again.cmo" --require-schedule-preserved)
 same("${light}.again.cmo" "${light}.direct.cmo")
 foreach(bad IN ITEMS
-        [=[overlay Conflicting on object("eye") { set near_plane = 1; }]=]
-        [=[overlay Duplicate on object("paint") { set two_sided = true; }]=]
-        [=[overlay Matrix on object("focus") { set world_matrix[15] = 0; }]=]
-        [=[overlay BadColor on object("paint") { set specular = [0,0,0,2]; }]=])
+        [=[overlay Conflicting for object("eye") { set near_plane = 1; }]=]
+        [=[overlay Duplicate for object("paint") { set two_sided = true; }]=]
+        [=[overlay Matrix for object("focus") { set world_matrix[15] = 0; }]=]
+        [=[overlay BadColor for object("paint") { set specular = [0,0,0,2]; }]=])
     file(WRITE "${light}.bad.nmf" "${batch}\n${bad}")
     run(2 "E_FLOW_OBJECT" compile "${light}.bad.nmf" "${light}.cmo" -o "${light}.batch.cmo")
     same("${light}.batch.cmo" "${light}.direct.cmo")
 endforeach()
-file(WRITE "${light}.bad.nmf" [=[overlay Planes on object("eye") {set far_plane=1; set near_plane=2;}]=])
+file(WRITE "${light}.bad.nmf" [=[overlay Planes for object("eye") {set far_plane=1; set near_plane=2;}]=])
 run(2 "clipping planes" check "${light}.bad.nmf" "${light}.cmo")
 
 # Empty children and an intervening reserved block shift the decoded cache.
@@ -1296,7 +1306,7 @@ file(WRITE "${SCRATCH}/siblings.nmf" "${positions}")
 run(0 "" compile --new "${SCRATCH}/siblings.nmf" -o "${SCRATCH}/siblings.cmo")
 string(REPLACE "&actorC,initial_position:vec3(2,0,0)" "&actorC,initial_position:vec3(7,8,9)" expected "${positions}")
 check_batch(siblings [=[
-overlay Init on object("levelScene") {set member("actorC").initial_position = vec3(7,8,9);}
+overlay Init for object("levelScene") {set member("actorC").initial_position = vec3(7,8,9);}
 ]=] "${expected}")
 run(0 "" compile "${SCRATCH}/siblings.patch.nmf" "${SCRATCH}/siblings.batch.cmo"
     -o "${SCRATCH}/siblings.noop.cmo" --require-schedule-preserved)
@@ -1306,8 +1316,8 @@ same("${SCRATCH}/siblings.noop.cmo" "${SCRATCH}/siblings.direct.cmo")
 # available, and compare an edit against a separately authored object.
 require_text("${SCRATCH}/plugin.source.nmf" "sections: [{tag: 8, words: [1]}]")
 set(widget [=[@[class: 145] extern class Widget: Object { sections: Sections; }]=])
-file(WRITE "${SCRATCH}/word.nmf" [=[overlay Change on object("nodeA") {set sections[0].words[0]=117;}]=])
-file(WRITE "${SCRATCH}/raw.nmf" [=[overlay Change on object("nodeA") {set chunk=bytes"0a91070803000000080000000000000075000000";}]=])
+file(WRITE "${SCRATCH}/word.nmf" [=[overlay Change for object("nodeA") {set sections[0].words[0]=117;}]=])
+file(WRITE "${SCRATCH}/raw.nmf" [=[overlay Change for object("nodeA") {set chunk=bytes"0a91070803000000080000000000000075000000";}]=])
 file(WRITE "${SCRATCH}/structured.nmf" "${widget} object nodeA: Widget {sections:[{tag:8,words:[117]}];}")
 run(0 "" compile --new "${SCRATCH}/structured.nmf" -o "${SCRATCH}/structured.cmo")
 foreach(kind IN ITEMS word raw)
@@ -1341,14 +1351,14 @@ foreach(version IN ITEMS 8 9)
         require_text("${prefix}-${view}.nmf" "tag: 12, words: [4294967295, 3]")
         require_text("${prefix}-${view}.nmf" "rows: [[&ParameterOut_5], [&ParameterOut_5]]")
         if(view STREQUAL "lifted")
-            require_text("${prefix}-${view}.nmf" "script Pass_1 on Group_8")
+            require_text("${prefix}-${view}.nmf" "script Pass_1 for Group_8")
         endif()
         run(0 "" compile --new "${prefix}-${view}.nmf" -o "${prefix}-${view}.nmo")
         same("${prefix}.nmo" "${prefix}-${view}.nmo")
     endforeach()
     file(WRITE "${prefix}-patch.nmf" [=[
-overlay ScoreEdit on object("Score") {set parameter.value = 777;}
-overlay WordEdit on object("Node") {set sections[1].words[1]=117;}
+overlay ScoreEdit for object("Score") {set parameter.value = 777;}
+overlay WordEdit for object("Node") {set sections[1].words[1]=117;}
 ]=])
     string(REPLACE "value: 42" "value: 777" expected "${src}")
     string(REPLACE "4294967295,3" "4294967295,117" expected "${expected}")
@@ -1365,9 +1375,9 @@ reject("${bad}" "Expected indexed document format 8 or 9")
 # Resolve references against the original table, then validate the entire
 # deletion set against the updated graph. Preserve surviving file IDs.
 file(SHA256 "${SCRATCH}/remove.cmo" digest)
-set(drop "@[base_sha256: \"${digest}\"] overlay Drop on object(file_id: 1) {delete;}")
-set(second "@[base_sha256: \"${digest}\"] overlay Second on object(file_id: 3) {delete;}")
-set(redirect [=[overlay Redirect on object("child") {set parent=object("unused");}]=])
+set(drop "@[base_sha256: \"${digest}\"] overlay Drop for object(file_id: 1) {delete;}")
+set(second "@[base_sha256: \"${digest}\"] overlay Second for object(file_id: 3) {delete;}")
+set(redirect [=[overlay Redirect for object("child") {set parent=object("unused");}]=])
 foreach(mode IN ITEMS forward reverse both)
     set(patch "${drop}\n${redirect}")
     if(mode STREQUAL "reverse")
@@ -1405,8 +1415,8 @@ function(reject_transaction base patch diagnostic)
 endfunction()
 string(REPLACE "Drop" "Same" same_drop "${drop}")
 reject_transaction(remove "${drop}\n${same_drop}" "duplicate deletion")
-reject_transaction(remove "${drop}\noverlay Rename on object(\"a\") {set name=\"different\";}" "cannot edit and delete")
-reject_transaction(remove "${drop}\noverlay Rename on object(\"unused\") {set name=\"different\";}" "E_FLOW_DELETE")
+reject_transaction(remove "${drop}\noverlay Rename for object(\"a\") {set name=\"different\";}" "cannot edit and delete")
+reject_transaction(remove "${drop}\noverlay Rename for object(\"unused\") {set name=\"different\";}" "E_FLOW_DELETE")
 file(SHA256 "${SCRATCH}/remove.cmo" after)
 if(NOT after STREQUAL digest)
     message(FATAL_ERROR "Input was modified")
@@ -1417,14 +1427,14 @@ file(READ "${SCRATCH}/metadata.nmf" metadata)
 string(REPLACE "0000000001000000" "0000000002000000" expected "${metadata}")
 string(REPLACE "Entity3D {}" "Entity3D {name:\"newName\";}" expected "${expected}")
 file(WRITE "${SCRATCH}/combined-expected.nmf" "${expected}")
-file(WRITE "${SCRATCH}/combined.nmf" "overlay Rename on object(\"a\") {set name=\"newName\";}\n${replacement}")
+file(WRITE "${SCRATCH}/combined.nmf" "overlay Rename for object(\"a\") {set name=\"newName\";}\n${replacement}")
 run(0 "" compile --new "${SCRATCH}/combined-expected.nmf" -o "${SCRATCH}/combined-expected.cmo")
 run(0 "" compile "${SCRATCH}/combined.nmf" "${SCRATCH}/metadata.cmo" -o "${SCRATCH}/combined.cmo")
 same("${SCRATCH}/combined-expected.cmo" "${SCRATCH}/combined.cmo")
 string(REPLACE "Config" "Other" another "${replacement}")
 reject_transaction(metadata "${replacement}\n${another}" "duplicate manager")
 file(SHA256 "${SCRATCH}/metadata.cmo" digest)
-reject_transaction(metadata "${replacement}\n@[base_sha256: \"${digest}\"] overlay Other on document() {set managers=[];}" "overlapping manager")
+reject_transaction(metadata "${replacement}\n@[base_sha256: \"${digest}\"] overlay Other for document() {set managers=[];}" "overlapping manager")
 
 # A next offset at the end of the data does not identify a section.
 # Never reinterpret the payload or silently drop its final word.
@@ -1438,8 +1448,8 @@ require_text("${SCRATCH}/opaque-widget-out.nmf" [=[chunk: bytes"0a91070803000000
 run(0 "" compile --new "${SCRATCH}/opaque-widget-out.nmf" -o "${SCRATCH}/opaque-widget-out.cmo")
 same("${SCRATCH}/opaque-widget.cmo" "${SCRATCH}/opaque-widget-out.cmo")
 reject_transaction(plugin [=[
-overlay Outer on object("nodeA") {set chunk=bytes"0a91070803000000080000000000000001000000";}
-overlay Inner on object("nodeA") {set sections=[{tag:8,words:[2]}];}
+overlay Outer for object("nodeA") {set chunk=bytes"0a91070803000000080000000000000001000000";}
+overlay Inner for object("nodeA") {set sections=[{tag:8,words:[2]}];}
 ]=] "overlapping field assignments")
 
 # Replacing two managers must preserve their order and all untouched fields.
@@ -1490,7 +1500,7 @@ foreach(bad IN ITEMS "&missing" "[3]" "[[&other]]" "false")
     string(REPLACE "[&other,none,&third]" "${bad}" invalid "${references}")
     reject("${invalid}" "Invalid object field")
 endforeach()
-set(redirect [=[overlay Patch on object("widget") {set sections[0].words[2][2]=object("other");}]=])
+set(redirect [=[overlay Patch for object("widget") {set sections[0].words[2][2]=object("other");}]=])
 file(WRITE "${SCRATCH}/refs.redirect.nmf" "${redirect}")
 function(check_delta expected)
     execute_process(COMMAND "${CLI}" --data-dir "${DATA_DIR}" --library "${CMAKE_CURRENT_LIST_DIR}/../library"
@@ -1505,7 +1515,7 @@ file(WRITE "${SCRATCH}/refs.expected.nmf" "${expected}")
 run(0 "" compile --new "${SCRATCH}/refs.expected.nmf" -o "${SCRATCH}/refs.expected.cmo")
 same("${SCRATCH}/refs.redirect.cmo" "${SCRATCH}/refs.expected.cmo")
 file(SHA256 "${SCRATCH}/refs.cmo" digest)
-set(drop "@[base_sha256: \"${digest}\"] overlay Drop on object(file_id: 1) {delete;}")
+set(drop "@[base_sha256: \"${digest}\"] overlay Drop for object(file_id: 1) {delete;}")
 reject_transaction(refs "${drop}" "E_FLOW_DELETE")
 file(WRITE "${SCRATCH}/refs.drop.nmf" "${drop}\n${redirect}")
 check_delta("1 changed, 0 created, 1 deleted" "${SCRATCH}/refs.drop.nmf" "${SCRATCH}/refs.cmo" -o "${SCRATCH}/refs.drop.cmo")
@@ -1526,9 +1536,9 @@ foreach(version IN ITEMS 8 9)
     file(WRITE "${prefix}.nmf" "${src}")
     run(0 "" compile --new "${prefix}.nmf" -o "${prefix}.cmo")
     file(SHA256 "${prefix}.cmo" digest)
-    set(drop "@[base_sha256: \"${digest}\"] overlay Drop on object(file_id: 58) {delete;}")
+    set(drop "@[base_sha256: \"${digest}\"] overlay Drop for object(file_id: 58) {delete;}")
     reject_transaction("refs-indexed-${version}" "${drop}" "E_FLOW_DELETE")
-    set(change [=[overlay Change on object("World") {set members=[object("Scores")];}]=])
+    set(change [=[overlay Change for object("World") {set members=[object("Scores")];}]=])
     file(WRITE "${prefix}-remove.nmf" "${drop}\n${change}")
     run(0 "" compile "${prefix}-remove.nmf" "${prefix}.cmo" -o "${prefix}-removed.cmo")
     string(FIND "${src}" "object triangle:" begin)
@@ -1540,7 +1550,7 @@ foreach(version IN ITEMS 8 9)
     run(0 "" compile --new "${prefix}-expected.nmf" -o "${prefix}-expected.cmo")
     same("${prefix}-removed.cmo" "${prefix}-expected.cmo")
     run(0 "" decompile --objects --compact --lift "${prefix}-removed.cmo" -o "${prefix}-lift.nmf")
-    require_text("${prefix}-lift.nmf" "script Pass_1 on Group_7")
+    require_text("${prefix}-lift.nmf" "script Pass_1 for Group_7")
     require_text("${prefix}-lift.nmf" "\"words\": [3, &ParameterOut_5, [&ParameterOut_5, none, &Group_7], &Pass_1]")
     require_text("${prefix}-lift.nmf" "\"name\": \"Ready\"")
     run(0 "" compile --new "${prefix}-lift.nmf" -o "${prefix}-lift.cmo")
@@ -1562,7 +1572,7 @@ foreach(offsets IN ITEMS "03000000ffffffff0400000005000000" "01000000ffffffff040
     endif()
 endforeach()
 file(SHA256 "${SCRATCH}/indexed-9.nmo" digest)
-set(no_table "@[base_sha256: \"${digest}\"] overlay Drop on object(file_id: 58) {delete;}\n${change}")
+set(no_table "@[base_sha256: \"${digest}\"] overlay Drop for object(file_id: 58) {delete;}\n${change}")
 configure_file("${SCRATCH}/indexed-9.nmo" "${SCRATCH}/untracked.cmo" COPYONLY)
 reject_transaction(untracked "${no_table}" "no saved-ID relocation table")
 
@@ -1591,7 +1601,7 @@ foreach(part IN ITEMS "extern class Widget" "delta: -7" "flags: 4294967295" "gai
 endforeach()
 run(0 "" compile --new "${SCRATCH}/named.nmf" -o "${SCRATCH}/named.cmo")
 same("${SCRATCH}/widget.cmo" "${SCRATCH}/named.cmo")
-file(WRITE "${SCRATCH}/named-edit.nmf" "${contract}\noverlay Change on object(\"w\") {set gain=2.5; set target=object(\"b\");}")
+file(WRITE "${SCRATCH}/named-edit.nmf" "${contract}\noverlay Change for object(\"w\") {set gain=2.5; set target=object(\"b\");}")
 run(0 "" compile "${SCRATCH}/named-edit.nmf" "${SCRATCH}/widget.cmo" -o "${SCRATCH}/named-edit.cmo")
 string(REPLACE "gain: 1.25" "gain: 2.5" expected "${instance}")
 string(REPLACE "target: &a" "target: &b" expected "${expected}")
@@ -1611,7 +1621,7 @@ reject("${bad}${instance}" "Invalid plugin field contract")
 string(REPLACE "section: 8" "section: 14" bad "${contract}")
 file(WRITE "${SCRATCH}/plugin-lib/wrong.nmf" "${bad}")
 run(2 "incompatible plugin contract" --library "${SCRATCH}/plugin-lib" decompile --objects --import wrong "${SCRATCH}/widget.cmo" -o "${SCRATCH}/wrong.nmf")
-reject_transaction(widget "${bad}\noverlay Change on object(\"w\") {set gain=2.5;}" "incompatible plugin contract")
+reject_transaction(widget "${bad}\noverlay Change for object(\"w\") {set gain=2.5;}" "incompatible plugin contract")
 set(special [=[
 @[class: 145] extern class Nested: Object {sections:Sections;}
 object parentA: Nested {
@@ -1633,7 +1643,7 @@ require_text("${SCRATCH}/special-out.nmf" [=[manager: guid"1aaabbbb-11223344", v
 run(0 "" compile --new "${SCRATCH}/special-out.nmf" -o "${SCRATCH}/special-out.cmo")
 same("${SCRATCH}/special.cmo" "${SCRATCH}/special-out.cmo")
 file(WRITE "${SCRATCH}/special-edit.nmf" [=[
-overlay NestedChanges on object("parentA") {
+overlay NestedChanges for object("parentA") {
     set sections[0].words[3].sections[0].words[0][0] = object("targetB");
     set sections[0].words[3].sections[0].words[1].value = 100;
 }
@@ -1683,13 +1693,13 @@ foreach(version IN ITEMS 8 9)
         require_text("${file}.detached.nmf" "members: [&alpha, &beta]")
         # Alpha is referenced only from the embedded scene, even at index 0.
         file(SHA256 "${file}.nmo" scene_sha)
-        file(WRITE "${file}.drop.nmf" "@[base_sha256: \"${scene_sha}\"] overlay Drop on object(file_id: 17) {delete;}")
+        file(WRITE "${file}.drop.nmf" "@[base_sha256: \"${scene_sha}\"] overlay Drop for object(file_id: 17) {delete;}")
         run(2 "E_FLOW_DELETE" compile "${file}.drop.nmf" "${file}.nmo" -o "${file}.invalid.nmo")
         # Removing an unrelated leading entry shifts every live index.
         file(WRITE "${file}.extra.nmf" "object unusedGroup: Group { id: 45; name: \"Spare\"; scripts: []; members: []; }\n${body}")
         run(0 "" compile --new "${file}.extra.nmf" -o "${file}.extra.nmo")
         file(SHA256 "${file}.extra.nmo" extra_sha)
-        file(WRITE "${file}.remove.nmf" "@[base_sha256: \"${extra_sha}\"] overlay Drop on object(file_id: 45) {delete;}")
+        file(WRITE "${file}.remove.nmf" "@[base_sha256: \"${extra_sha}\"] overlay Drop for object(file_id: 45) {delete;}")
         run(0 "" compile "${file}.remove.nmf" "${file}.extra.nmo" -o "${file}.removed.nmo")
         same("${file}.nmo" "${file}.removed.nmo")
         if(form STREQUAL "index_scene")
@@ -1773,9 +1783,9 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
     # An Identity whose pin one assignment reads shows the pin's source
     # there, and its node says nothing more.
-    require_text("${file}.detached.nmf" "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }")
-    require_text("${file}.detached.nmf" "saved = sumOutput via copy;")
-    file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update on object(\"HUD\") {
+    require_text("${file}.detached.nmf" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes saved;")
+    require_text("${file}.detached.nmf" "pin \"pIn 0\": int = sumOutput;")
+    file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update for object(\"HUD\") {
         set tint[1] = 0.375;
         set transform[12] = -9;
     }")
@@ -1838,7 +1848,7 @@ reject("${bad}" "unsupported mesh storage")
 # Rendered identifiers and native strings live in different namespaces.
 require_text("${SCRATCH}/assets.exact.readable.nmf" "object coatingMaterial2: Material")
 require_text("${SCRATCH}/assets.exact.readable.nmf" "texture: &sharedTexture")
-require_text("${SCRATCH}/scenes.lift.readable.nmf" "script PlatformMotion on movingPlatform")
+require_text("${SCRATCH}/scenes.lift.readable.nmf" "script PlatformMotion for movingPlatform")
 require_text("${SCRATCH}/scenes.lift.readable.nmf" "world_matrix: [\n        1, 0, 0, 0,")
 file(WRITE "${SCRATCH}/spelling.nmf" [=[
 object first: Entity3D { name: "case"; }
@@ -1856,8 +1866,8 @@ endforeach()
 foreach(doc IN ITEMS flow nested logic authored)
     readable("${v8}.${doc}.nmo" "${v8}.${doc}.readable" --lift)
 endforeach()
-require_text("${v8}.flow.readable.nmf" "script pass on world")
-require_text("${v8}.flow.readable.nmf" "flow (start) {")
+require_text("${v8}.flow.readable.nmf" "script pass for world")
+require_text("${v8}.flow.readable.nmf" "link start -> other;")
 require_text("${v8}.flow.readable.nmf" "link delayFinish =")
 require_text("${v8}.flow.readable.nmf" "mesh_flags: 0x0003C00A;")
 require_text("${v8}.flow.readable.nmf" "colors: [0xFFFFFFFF]")
@@ -1898,7 +1908,7 @@ document {format:8;engine:318906370;mode:8;max_id:25;product:3;build:33619982;co
 ]=])
 native_tree(visibility)
 require_text("${v8}.visibility.readable.nmf" "node showHost: Show")
-require_text("${v8}.visibility.readable.nmf" "flow (getSkyLayer.out[0]) { emit hideSkyLayer.in[0]; }")
+require_text("${v8}.visibility.readable.nmf" "flow getSkyLayer.out[0] -> hideSkyLayer.in[0];")
 require_text("${v8}.visibility.src.nmf" "node Hide_13:")
 # A key and a message of the document read by name, and back to the same
 # value; changing one changes it, and a message the document lacks is refused.
@@ -2026,19 +2036,17 @@ foreach(case IN ITEMS "pin's source" "unknown type")
     run(2 "${case}" compile --new "${v8}.declared.bad.nmf" -o "${v8}.declared.bad.nmo")
 endforeach()
 
-# A saved graph can list the final edge first. Print reachable handlers
-# from the entry out, retain fan-in, and restore the actual link order.
+# Preserve saved route order, even when the final edge appears first.
 string(REPLACE "&a,&b,&c,&d,&e,&f,&g,&h,&i" "&i,&b,&c,&d,&a,&e,&f,&g,&h" reordered "${tree}")
 string(REPLACE [=[name:"Add"]=] [=[name:"Op"]=] reordered "${reordered}")
 string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }")
-require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" "node add: Op<Addition> with { @[raw_name: \"Computed\"] pout res: int; }")
-# The only handler of the Op's output follows the statement that starts it.
-require_text("${view}" "let computedOutput = left + right via add then yes;")
+require_text("${view}" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes saved;")
+require_text("${view}" "pin \"pIn 0\": int = sumOutput;")
+require_text("${view}" "pout res: int as computedOutput;")
+require_text("${view}" "flow alt -> copy.in[0];")
 require_text("${view}" "wire sumOutput: int = O.Addition(left, right);")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
@@ -2046,11 +2054,11 @@ file(READ "${view}" shown)
 if(shown MATCHES "name: \"Op\"" OR NOT shown MATCHES "instance: &[a-z]+\\.add,")
     message(FATAL_ERROR "The Op binding should leave its prototype's name out:\n${shown}")
 endif()
-string(FIND "${shown}" "flow (any(go, alt)) {" entry)
-string(FIND "${shown}" "flow (copy.out[" branch)
-string(FIND "${shown}" "via add then yes;" done)
-if(entry LESS 0 OR NOT entry LESS branch OR NOT branch LESS done)
-    message(FATAL_ERROR "Expected entry and copy handlers, then the add, in pulse order")
+string(FIND "${shown}" "flow go ->" entry)
+string(FIND "${shown}" "flow copy.out[" branch)
+string(FIND "${shown}" "flow add.out[0] -> yes;" done)
+if(done LESS 0 OR NOT done LESS branch OR NOT branch LESS entry)
+    message(FATAL_ERROR "Native routes must retain saved order")
 endif()
 # Aliases come from later declarations. Account for their final width when
 # wrapping wire expressions, and keep the original parameter names on disk.
@@ -2059,18 +2067,16 @@ string(REPLACE [=[name:"Right"]=] [=[name:"Current Platform Rotation After Movem
 native_tree(wide)
 require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Addition(currentPlatformRotationBeforeMovement, currentPlatformRotationAfterMovement);")
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
-require_text("${v8}.flow.readable.nmf" "flow (start) {\n        emit finish;\n        emit other;")
+require_text("${v8}.flow.readable.nmf" "link delayFinish2 = start -> finish { current_delay: 0, initial_delay: 0 };")
 require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, right);")
-# What the only handler of a node's output runs follows, as `then`, the one
-# statement that starts the node.
-require_text("${v8}.logic.readable.nmf" "saved = sumOutput via copy then {\n            if true via check {")
-require_text("${v8}.nested.readable.nmf" [=[emit notify.in["Trigger"];]=])
+require_text("${v8}.logic.readable.nmf" "flow copy.out[0] -> check.in[0];")
+require_text("${v8}.nested.readable.nmf" [=[flow Enter -> notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
 string(REPLACE [=[notify.in["Trigger"]]=] "notify.in[Trigger]" invalid "${nested}")
 reject("${invalid}" "name a pulse in quotes")
 # A native node leaves out its pulses, which go by the names it saved.
 string(REPLACE [=[notify.in["Trigger"]]=] [=[notify.in["unknown"]]=] invalid "${nested}")
-reject("${invalid}" "invalid action destination")
+reject("${invalid}" "unknown pulse")
 readable("${SCRATCH}/widget.cmo" "${SCRATCH}/widget.readable" --import widgets)
 readable("${SCRATCH}/states.cmo" "${SCRATCH}/states.readable" --import stateslib)
 readable("${SCRATCH}/special.cmo" "${SCRATCH}/special.readable")
@@ -2087,7 +2093,7 @@ string(REPLACE [=[notify.in["Trigger"]]=] [=["notify".in["Trigger"]]=] quoted "$
 build_pulse_variant(quoted "${quoted}")
 same("${v8}.nested.nmo" "${v8}.quoted.nmo")
 string(REPLACE [=[["Enter"]]=] [=[["in"]]=] spaced "${nested}")
-string(REGEX REPLACE "([[ (])Enter([];)])" [=[\1"in"\2]=] spaced "${spaced}")
+string(REGEX REPLACE "([[ (])Enter([];) ])" [=[\1"in"\2]=] spaced "${spaced}")
 string(REPLACE "in start;" [=[in "begin now";]=] spaced "${spaced}")
 string(REPLACE "start ->" [=["begin now" ->]=] spaced "${spaced}")
 build_pulse_variant(spaced "${spaced}")
@@ -2102,98 +2108,59 @@ readable("${v8}.spaced9.nmo" "${v8}.spaced9.readable" --lift)
 # Numeric text never falls back to an ordinal. A quoted path stays one name.
 foreach(selector IN ITEMS "0" "unknown")
     string(REPLACE [=[notify.in["Trigger"]]=] "notify.in[\"${selector}\"]" invalid "${nested}")
-    reject("${invalid}" "invalid action destination")
+    reject("${invalid}" "unknown pulse")
 endforeach()
 string(REPLACE [=[notify.in["Trigger"]]=] [==["notify.in[\"Trigger\"]"]==] invalid "${nested}")
-reject("${invalid}" "invalid action destination")
+reject("${invalid}" "unknown pulse")
 string(REPLACE [=[inner.in["Enter"]]=] [=[inner.in["missing"]]=] invalid "${nested}")
 reject("${invalid}" "unknown pulse")
 
 file(READ "${v8}.flow.readable.nmf" flow)
 string(REPLACE "in start;" [=[in "in";]=] flow "${flow}")
-string(REPLACE "flow (start)" [=[flow ("in")]=] flow "${flow}")
 string(REPLACE "start -> finish" [=["in" -> "finish"]=] flow "${flow}")
-string(REPLACE "emit other;" [=[emit "other";]=] flow "${flow}")
+string(REPLACE "start -> other;" [=["in" -> "other";]=] flow "${flow}")
 build_pulse_variant(local_names "${flow}")
 same("${v8}.flow.nmo" "${v8}.local_names.nmo")
-string(REPLACE [=[emit "other";]=] [=[emit "in";]=] invalid "${flow}")
-reject("${invalid}" "invalid action destination")
+string(REPLACE [=[-> "other";]=] [=[-> "in";]=] invalid "${flow}")
+reject("${invalid}" "unknown pulse")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
 # A bound add must restate an extra saved slot, never a prototype slot.
-string(REPLACE "pin Test: int;" "add pin Test: int;" invalid "${pulse_tree}")
+string(REPLACE "pin Test: int = -1;" "add pin Test: int = -1;" invalid "${pulse_tree}")
 reject("${invalid}" "add cannot name a prototype slot")
 string(REPLACE [=[out "Out 1";]=] [=[add out "Out 1";]=] invalid "${pulse_tree}")
 reject("${invalid}" "add cannot name a prototype slot")
 string(REPLACE "add pin Second: int = right;" "add pin Second: bool;" invalid "${pulse_tree}")
-reject("${invalid}" "the pin's type is not its own")
-foreach(expr IN ITEMS "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }" "saved = sumOutput via copy;" "if true via check {"
-        "case -1 via pick {" "let computedOutput = left + right via add then yes;")
+reject("${invalid}" "the added pin's type is not")
+# Shared switch labels and noncanonical fan-out stay in explicit slot form.
+foreach(expr IN ITEMS "pin Condition: bool = true;" "add pin Second: int = right;"
+        "flow pick.out[\"None\"] -> no;" "flow pick.out[\"First\"] -> add.in[0];"
+        "pout res: int as computedOutput;" "flow add.out[0] -> yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
-# A statement shows the values its node's pins hold, `x = VALUE via node;`;
-# changing one changes the pin, and it reads back the same way.
-string(REPLACE "saved = sumOutput via copy;" "saved = right via copy;" via_edit "${pulse_tree}")
-string(REPLACE "if true via check" "if false via check" via_edit "${via_edit}")
-string(REPLACE "left + right via add" "right + left via add" via_edit "${via_edit}")
-build_pulse_variant(via_edit "${via_edit}")
-readable("${v8}.via_edit.nmo" "${v8}.via_edit.readable" --lift)
-foreach(expr IN ITEMS "saved = right via copy;" "if false via check {"
-        "let computedOutput = right + left via add then yes;")
-    require_text("${v8}.via_edit.readable.nmf" "${expr}")
+string(REPLACE "int = sumOutput;" "int = right;" edited "${pulse_tree}")
+string(REPLACE "bool = true;" "bool = false;" edited "${edited}")
+string(REPLACE "pin p1: int = left;" "pin p1: int = right;" edited "${edited}")
+string(REPLACE "pin p2: int = right;" "pin p2: int = left;" edited "${edited}")
+build_pulse_variant(slot_edit "${edited}")
+readable("${v8}.slot_edit.nmo" "${v8}.slot_edit.readable" --lift)
+foreach(expr IN ITEMS "pin \"pIn 0\": int = right;" "pin Condition: bool = false;"
+        "pin p1: int = right;" "pin p2: int = left;")
+    require_text("${v8}.slot_edit.readable.nmf" "${expr}")
 endforeach()
-# A `then` may also be a block, or name the output by its place; each
-# builds the same file. It must name an output the node has.
-foreach(form IN ITEMS "then { emit yes; }" "then out[0] { emit yes; }")
-    string(MAKE_C_IDENTIFIER "${form}" then_name)
-    string(REPLACE "via add then yes;" "via add ${form}" then_form "${pulse_tree}")
-    build_pulse_variant(${then_name} "${then_form}")
-    same("${v8}.tree.nmo" "${v8}.${then_name}.nmo")
-endforeach()
-string(REPLACE "via add then yes;" "via add then out[3] { emit yes; }" invalid "${pulse_tree}")
-reject("${invalid}" "then names no output of the node its statement starts")
-string(REPLACE "emit no;\n        }\n    }" "emit no then yes;\n        }\n    }" invalid "${pulse_tree}")
-reject("${invalid}" "then follows a statement that starts a child node")
-# A statement may show one pin's value and read another, whose line stays.
-string(REPLACE "left + right via add" "add.pin[0] + right via add" invalid "${pulse_tree}")
-string(REPLACE [=[node add: Op<Addition> with { @[raw_name: "Computed"] pout res: int; }]=]
-       [=[node add: Op<Addition> with { pin Left: int = left; @[raw_name: "Computed"] pout res: int; }]=] invalid "${invalid}")
-build_pulse_variant(half_via "${invalid}")
-same("${v8}.tree.nmo" "${v8}.half_via.nmo")
-string(REPLACE "via copy;" "via nobody;" invalid "${pulse_tree}")
-reject("${invalid}" "via names no child node with one input")
-string(REPLACE "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }" "node copy: Identity with { pin Value: int = sumOutput; @[raw_name: \"Result\"] pout \"pOut 0\"; }" invalid
-       "${pulse_tree}")
-reject("${invalid}" "given by a via statement too")
-string(REPLACE "left + right via add" "left + right via copy" invalid "${pulse_tree}")
-reject("${invalid}" "the pin's value is given by a via statement too")
-# The pins' lines in their nodes and statements reading them say the same.
-string(REPLACE "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }" "node copy: Identity with { pin Value: int = sumOutput; @[raw_name: \"Result\"] pout \"pOut 0\"; }" pulse_tree
-       "${pulse_tree}")
-string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["Value"];]=] pulse_tree "${pulse_tree}")
-string(REPLACE [=[node check: "Binary Switch";]=] [=[node check: "Binary Switch" with { pin Condition: bool = true; }]=]
-       pulse_tree "${pulse_tree}")
-string(REPLACE "if true via check" [=[if check.pin["Condition"]]=] pulse_tree "${pulse_tree}")
-# The case's labels give the switch's pins; its pin form gives them in the node.
-string(REGEX REPLACE "(node pick: \"Switch On Parameter\" with {)" "\\1 pin Test: int = -1; pin First: int = -1;"
-       pulse_tree "${pulse_tree}")
-string(REPLACE "case -1 via pick" [=[case pick.pin["Test"]]=] pulse_tree "${pulse_tree}")
-string(REPLACE [=[node add: Op<Addition> with { @[raw_name: "Computed"] pout res: int; }]=]
-       [=[node add: Op<Addition> with { pin Left: int = left; pin Right: int = right; @[raw_name: "Computed"] pout res: int; }]=]
-       pulse_tree "${pulse_tree}")
-string(REPLACE "left + right via add" [=[add.pin["Left"] + add.pin["Right"]]=] pulse_tree "${pulse_tree}")
-build_pulse_variant(pin_form "${pulse_tree}")
-same("${v8}.tree.nmo" "${v8}.pin_form.nmo")
-string(REPLACE [=[copy.pin["Value"]]=] "copy.pin[0]" mixed "${pulse_tree}")
-string(REPLACE [=[add.pin["Right"]]=] "add.pin[1]" mixed "${mixed}")
-build_pulse_variant(mixed_pins "${mixed}")
-same("${v8}.tree.nmo" "${v8}.mixed_pins.nmo")
-string(REPLACE [=[copy.pin["Value"]]=] [=[copy.pin["Missing"]]=] invalid "${pulse_tree}")
-reject("${invalid}" "unknown or empty native pin name")
-string(REPLACE [=[add.pin["Right"]]=] [=[add.pin["Left"]]=] invalid "${pulse_tree}")
-reject("${invalid}" "native pin does not match the expected operand")
-string(REPLACE [=[pick.pin["Test"]]=] [=[pick.pin[""]]=] invalid "${pulse_tree}")
-reject("${invalid}" "unknown or empty native pin name")
+string(REPLACE "flow " "link " exact "${pulse_tree}")
+build_pulse_variant(exact_links "${exact}")
+same("${v8}.tree.nmo" "${v8}.exact_links.nmo")
+string(REPLACE "add.out[0]" "add.out[3]" invalid "${pulse_tree}")
+reject("${invalid}" "unknown pulse")
+string(REPLACE "copy.in[0]" "nobody.in[0]" invalid "${pulse_tree}")
+reject("${invalid}" "unknown pulse")
+string(REPLACE "node copy: Identity with {" "node copy: Identity with { pin \"pIn 0\": int = right;" invalid "${pulse_tree}")
+reject("${invalid}" "no pin, or more than one")
+string(REPLACE [=[pick.out["First"]]=] "pick.out[1]" mixed "${pulse_tree}")
+string(REPLACE [=[check.out["True"]]=] "check.out[0]" mixed "${mixed}")
+build_pulse_variant(mixed_ports "${mixed}")
+same("${v8}.tree.nmo" "${v8}.mixed_ports.nmo")
 
 # Names are scoped to one node. Preserve ambiguous or empty native names
 # with indices and do not confuse a numeric-looking string with an index.
@@ -2203,27 +2170,13 @@ string(REPLACE [=[name:"Value"]=] [=[name:"1"]=] repeated_pin "${repeated_pin}")
 string(REPLACE [=[name:"Test"]=] [=[name:"pick \"one\""]=] repeated_pin "${repeated_pin}")
 native_tree(repeated_pin)
 set(view "${v8}.repeated_pin.readable.nmf")
-# Two pins saved under one name read by their places.
-require_text("${view}" "left + left2 via add")
-require_text("${view}" "if check.pin[0]")
-require_text("${view}" "saved = sumOutput via copy;")
-require_text("${view}" "case -1 via pick {")
-file(READ "${view}" numbered)
-# A pin named "1" read in its pin form is that name, not an index, and a
-# quoted pin name reads the same as in its line.
-string(REPLACE "node copy: Identity with { @[raw_name: \"Result\"] pout \"pOut 0\"; }" [=[node copy: Identity with { pin "1": int = sumOutput; @[raw_name: "Result"] pout "pOut 0"; }]=] named_one
-       "${numbered}")
-string(REPLACE "saved = sumOutput via copy;" [=[saved = copy.pin["1"];]=] named_one "${named_one}")
-string(REGEX REPLACE "(node pick: \"Switch On Parameter\" with {)"
-       [=[\1 pin "pick \\"one\\"": int = -1; pin First: int = -1;]=] named_one "${named_one}")
-string(REPLACE "case -1 via pick" [=[case pick.pin["pick \"one\""]]=] named_one "${named_one}")
-build_pulse_variant(named_one "${named_one}")
-same("${v8}.repeated_pin.nmo" "${v8}.named_one.nmo")
-string(REPLACE "left + left2 via add" [=[add.pin["Left"] + add.pin[1]]=] invalid "${numbered}")
-reject("${invalid}" "ambiguous native pin name")
-string(REPLACE "go, alt" [=["go", "alt"]=] events "${pulse_tree}")
+require_text("${view}" "pin p1: int = left;")
+require_text("${view}" "pin p2: int = left2;")
+require_text("${view}" [=[@[raw_name: "1"] pin "pIn 0": int = sumOutput;]=])
+require_text("${view}" [=[@[raw_name: "pick \"one\""] pin Test: int = -1;]=])
+string(REPLACE "flow go ->" [=[flow "go" ->]=] events "${pulse_tree}")
 string(REPLACE "copy.out[0]" [=[copy.out["Out"]]=] events "${events}")
-string(REPLACE "emit yes;" [=[emit "yes";]=] events "${events}")
+string(REPLACE "-> yes;" [=[-> "yes";]=] events "${events}")
 build_pulse_variant(quoted_events "${events}")
 same("${v8}.tree.nmo" "${v8}.quoted_events.nmo")
 # A bare word in brackets is a constant, here as anywhere; a pulse is named
@@ -2231,20 +2184,15 @@ same("${v8}.tree.nmo" "${v8}.quoted_events.nmo")
 string(REPLACE "copy.out[0]" [=[copy.out[output]]=] invalid "${pulse_tree}")
 reject("${invalid}" "name a pulse in quotes")
 string(REPLACE "copy.out[0]" [=[copy.out["input"]]=] invalid "${pulse_tree}")
-reject("${invalid}" "invalid native event")
-string(REPLACE "go, alt" [=[copy.out[0], copy.out["Out"]]=] duplicate "${pulse_tree}")
-reject("${duplicate}" "duplicate any input")
+reject("${invalid}" "unknown pulse")
 
-# Authored logic uses compiler-local ports. All spellings of a child
-# endpoint must map to the same one, even after switching to this path.
-string(REPLACE [=[emit notify.in["Trigger"];]=] [=[let n = 3; if n > 0 { emit notify.in["Trigger"]; }]=]
-       authored "${nested}")
-string(REPLACE "flow (Enter)" "on notice(Enter)" authored "${authored}") # What links cannot do.
+# Quoted native endpoints and ordinals have identical replacement identity.
+string(REPLACE [=[flow Enter -> notify.in["Trigger"];]=]
+       [=[on Enter as forward { let n = 3; if n > 0 { emit notify.in["Trigger"]; } }]=] authored "${nested}")
+string(REPLACE "instance: &pass.inner," "instance: &pass.inner, replacements:[{group:&BehaviorLink_9, members:[&BehaviorLink_9], handler:\"forward\"}]," authored "${authored}")
 build_pulse_variant(authored_quoted "${authored}")
 same("${v8}.authored.nmo" "${v8}.authored_quoted.nmo")
-string(REPLACE "in go;" "lifecycle(start: go, stop: alt); in go;" duplicate "${duplicate}")
-string(REPLACE [=[saved = copy.pin["Value"];]=] "let n = 1; if n > 0 { emit yes; }" duplicate "${duplicate}")
-string(REPLACE "flow (any(" "on pair(any(" duplicate "${duplicate}")
+string(REPLACE "in go;" "lifecycle(start: go, stop: alt); in go; on any(copy.out[0], copy.out[\"Out\"]) as pair { emit yes; }" duplicate "${pulse_tree}")
 reject("${duplicate}" "any takes distinct input pulses")
 string(REPLACE "any(" "all(" duplicate_all "${duplicate}")
 reject("${duplicate_all}" "all takes distinct input pulses")
@@ -2276,21 +2224,19 @@ string(REPLACE "inputs:[&beginCopy]" "inputs:[&beginCopy,&altCopy]" table "${tab
 string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" table "${table}")
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
-require_text("${v8}.table.readable.nmf" [=[let savedOutput = right via copy.in["Other"];]=])
-require_text("${v8}.table.readable.nmf" "@[raw_name: \"Result\"] pout Selected: int -> saved;")
+require_text("${v8}.table.readable.nmf" [=[flow alt -> copy.in["Other"];]=])
+require_text("${v8}.table.readable.nmf" "@[raw_name: \"Result\"] pout Selected: int writes saved;")
 # A node's outcomes are its outputs, as for any node; no method stands for one.
-require_text("${v8}.table.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
+require_text("${v8}.table.readable.nmf" [=[flow check.out["True"] -> yes;]=])
 file(READ "${v8}.table.readable.nmf" table_view)
-string(REPLACE [=[emit check.in[0] then out["True"] {
-            emit yes;
-        } then out["False"] {]=] [=[if check.found() {
-            emit yes;
-        } else {]=] invalid "${table_view}")
-string(REPLACE "flow (copy.out[0])" "on checked(copy.out[0])" invalid "${invalid}")
+string(REPLACE "flow copy.out[0] -> check.in[0];"
+       "flow copy.out[0] -> check.in[0]; on go as checked { if check.found() { emit yes; } }" invalid "${table_view}")
 reject("${invalid}" "Unknown operation 'found'")
-reject_script("Copy_6.pin[1]" "Copy_6.pin[2]")
-reject_script("ParameterOut_10 = Copy" "ParameterOut_25 = Copy")
-string(REPLACE "Copy_6.pin[0]" "Copy_6.pin[1]" redirected "${lifted}")
+reject_script("Copy_6.in[1]" "Copy_6.in[2]")
+reject_script("Copy_6.out[0]" "Copy_6.out[1]")
+string(REPLACE "Copy_6.in[0]" "Copy_6.in[1]" redirected "${lifted}")
+reject("${redirected}" "no route binding for pulse")
+string(REPLACE [=["to": &BehaviorIO_7,]=] [=["to": &BehaviorIO_30,]=] redirected "${redirected}")
 file(WRITE "${v8}.table.redirected.nmf" "${redirected}")
 run(0 "" compile --new "${v8}.table.redirected.nmf" -o "${v8}.table.redirected.nmo")
 string(REPLACE "from:&go,to:&beginCopy" "from:&go,to:&altCopy" redirected_graph "${table}")
@@ -2301,7 +2247,7 @@ native_tree(missing_cell)
 string(REPLACE "flags:0x48418,prototype:guid\"33b99f51-07d95c45\"" "flags:32776,prototype:guid\"5d303e9d-552c0af2\"" database "${table}")
 string(REPLACE "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]," "" database "${database}")
 native_tree(database)
-require_text("${v8}.database.readable.nmf" [=[emit check.in[0] then out["True"] {]=])
+require_text("${v8}.database.readable.nmf" [=[flow check.out["True"] -> yes;]=])
 if(DISPATCH_TEST)
     foreach(which IN ITEMS table redirected_graph missing_cell)
         execute_process(COMMAND "${DISPATCH_TEST}" "${DATA_DIR}" "${v8}.${which}.nmo" original
@@ -2381,7 +2327,7 @@ object hud: Control {
             "axis: [1.0, 2.0];" "bounds: [-1.0, 0.0, 1.0, 2.0];" "rootGroup: &host;" "peers: [none, &host];")
         require_text("${file}.detached.nmf" "${fragment}")
     endforeach()
-    file(WRITE "${file}.patch.nmf" "${control_schema}\noverlay Update on object(\"HUD\") {
+    file(WRITE "${file}.patch.nmf" "${control_schema}\noverlay Update for object(\"HUD\") {
         set caption = \"longer caption\"; set axis[1] = -8; set peers[0] = object(\"Host\");
     }")
     run(0 "" compile "${file}.patch.nmf" "${file}.nmo" -o "${file}.edited.nmo")

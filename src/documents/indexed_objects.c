@@ -2575,6 +2575,17 @@ static void validate(codec *c, const root *r, const root **objects)
         const value *from = field(link, "from"), *to = field(link, "to");
         if (!kind(from, NMF_VALUE_REF) || from->port || !kind(to, NMF_VALUE_REF) || to->port)
             bad(c, "link requires both endpoints");
+    } else if (c->cls == POUT) {
+        const value *destinations = field(v, "destinations");
+        if (kind(destinations, NMF_VALUE_ARRAY)) {
+            EACH(i, destinations->as.array.count)
+            {
+                const root *p = resolve_symbol(c, item(destinations, i), objects);
+                if (p && p->as.object.class_id != LOCAL && p->as.object.class_id != POUT &&
+                    p->as.object.class_id != PARAM)
+                    bad(c, "output destination must be a parameter");
+            }
+        }
     } else if (c->cls == PIN) {
         const value *src = field(v, "direct");
         if (src && field(v, "shared"))
