@@ -24,15 +24,23 @@ import behavior_graphs  # noqa: E402
 # Removing native scheduling evidence must not authorize unordered writers.
 # Each tuple pins the actual source, both consumers and their shared place.
 CONFLICTS = {
+    # ringOpen and ringClose both write animTrafoRingpart1.
+    'AnimTrafo.nmo': ('Out', 'setPositionAnimTrafoFrame01', 'setPositionAnimTrafoFrame01', 'entity transform'),
+    'Levelinit.nmo': ('output', 'sendPartLoaded5', 'sendPartLoaded', 'message queue'),
+    'PC_TwoFlames.nmo': ('Out', 'activateScript', 'deactivateScript3', 'script activation'),
+    'P_Extra_Life.nmo': ('start', 'scalePExtraLifeSphere', 'setPositionPExtraLifeMf', 'entity transform'),
     'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1'),
     'Gameplay.nmo': ('Out', 'setCamRotActive', 'binaryMemoryCamRotActive', 'camRotActive2'),
     'Intro.nmo': ('nop', 'linearProgression', 'interpolator', 'Value'),
     'Menu.nmo': ('Exit On', 'parameterSelector', 'setActiveRow2', 'Selected'),
-    'P_Extra_Point.nmo': ('Activated', 'parameterSelector2', 'multiplication', 'Selected'),
+    # Off cannot feed EnterRange back into either fork. The array targets
+    # remain dynamic, and both hinge paths still use the physics manager.
+    'P_Extra_Point.nmo': ('Activated', 'getIngameParameterArray', 'setEnergyArray', 'array storage'),
     'P_Modul_08.nmo': ('Out', 'ifActive2', 'setActive2', 'active'),
-    'P_Modul_18.nmo': ('Out', 'ifTurnOnPermission', 'setTurnOffPermission', 'turnOnPermission'),
+    'P_Modul_18.nmo': ('input0', 'setTurnOffPermission', 'ifTurnOnPermission', 'turnOnPermission'),
     'P_Modul_26.nmo': ('Out', 'ifActive', 'setActive2', 'active'),
-    'P_Modul_29.nmo': ('EnterRange', 'getCurrentLevelArray2', 'testBallStone', 'Cell Value'),
+    'P_Modul_29.nmo': ('True', 'setPhysicsHingePModul29Platte06',
+                       'setPhysicsHingePModul29HingeFrame01', 'physics constraints'),
     'Sound.nmo': ('Found', 'getKeyRowBallSound', 'getHitDome', 'HitDome'),
     'base.cmo': ('output', 'getIntroEnd', 'executeScript', 'res'),
 }
