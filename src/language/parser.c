@@ -1083,8 +1083,13 @@ static const nmf_ast_value_t *prototype_selector(parser_t *p, nmf_ast_type_name_
         return NULL;
     nmf_lexer_t token = p->lex;
     nmf_lexer_next(&token);
-    if (!nmf_lexer_is(&token, "guid") || token.cursor >= token.source.size || token.source.text[token.cursor] != '"')
-        return NULL;
+    /* A complete type-name prefix selects the block form, including
+     * prototype<guid>. Damaged GUID literals retain selector diagnostics. */
+    if (token.kind == NMF_TOKEN_IDENTIFIER || token.kind == NMF_TOKEN_STRING) {
+        nmf_lexer_next(&token);
+        if (token.kind == '>' || token.kind == ',' || token.kind == '.')
+            return NULL;
+    }
     advance(p);
     if (!at_word(p, "guid")) {
         fail_found(p, "Expected a GUID literal but found %s");

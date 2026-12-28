@@ -227,6 +227,24 @@ bool nmf_ast_search_expr(const nmf_ast_search_t *s, const nmf_ast_expr_t *e)
                 return true;
         return false;
     case NMF_EXPR_PATH:
+        if (e->value_expr && e->value_expr->subject) {
+            const nmf_value_expr_t *v = e->value_expr;
+            if (nmf_ast_search_expr(s, v->subject))
+                return true;
+            for (size_t i = 0; i < v->count; ++i) {
+                const nmf_match_arm_t *arm = &v->arms[i];
+                if (s->scope)
+                    s->scope(true, s->user);
+                for (size_t j = 0; s->local && j < arm->count; ++j)
+                    if (!nmf_text_is(arm->bindings[j].text, "_"))
+                        s->local(&arm->bindings[j], s->user);
+                bool found = nmf_ast_search_expr(s, arm->value);
+                if (s->scope)
+                    s->scope(false, s->user);
+                if (found)
+                    return true;
+            }
+        }
         if (nmf_ast_search_expr(s, e->as.path.base))
             return true;
         for (size_t i = 0; i < e->as.path.count; i++) {

@@ -106,7 +106,7 @@ bool nmf_operation_call_name(const nmf_ast_expr_t *e, nmf_ast_type_ref_t *name,
     if (n == 1 && p[0].kind == NMF_POSTFIX_CALL)
         *name = (nmf_ast_type_ref_t){.name = e->as.path.name};
     else if (n == 2 && p[0].kind == NMF_POSTFIX_MEMBER && p[1].kind == NMF_POSTFIX_CALL)
-        *name = (nmf_ast_type_ref_t){e->as.path.name, p[0].as.member};
+        *name = (nmf_ast_type_ref_t){.qualifier = e->as.path.name, .name = p[0].as.member};
     else
         return false;
     *arguments = p[n - 1].as.call;

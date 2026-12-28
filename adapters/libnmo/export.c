@@ -595,7 +595,7 @@ static size_t operation_records(records_t *b, const nmf_instances_t *instances,
     nmf_ast_item_t *o = &items[0];
     o->kind = NMF_ITEM_OPERATION;
     o->as.operation.name = symbol_of(b, it->members[0]);
-    o->as.operation.operation = (nmf_ast_type_ref_t){word(b, it->alias), word(b, it->name)};
+    o->as.operation.operation = (nmf_ast_type_ref_t){.qualifier = word(b, it->alias), .name = word(b, it->name)};
     o->as.operation.function.result = written(b, &it->types[0]);
     o->as.operation.function.input_count = it->input_count;
     for (size_t k = 0; k < it->input_count; k++)
