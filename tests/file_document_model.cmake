@@ -945,6 +945,18 @@ function(native_tree name)
     set(lifted "${lifted}" PARENT_SCOPE)
 endfunction()
 native_tree(tree)
+# A host reference feeds a typed pin but has no parameter payload on disk.
+string(REPLACE "source:&sum" "source:&owner" host_local "${program}")
+string(REPLACE "inputs: [&go]" "locals: [&owner], inputs: [&go]" host_local "${host_local}")
+string(REPLACE "document {" [=[
+object owner: ParameterLocal { id:29; name:"This"; self:true; }
+document {]=] host_local "${host_local}")
+file(WRITE "${v8}.host_local.nmf" "${host_local}")
+run(0 "" compile --new "${v8}.host_local.nmf" -o "${v8}.host_local.nmo")
+run(0 "" decompile --objects --compact --lift "${v8}.host_local.nmo" -o "${v8}.host_local.ports.nmf")
+require_text("${v8}.host_local.ports.nmf" "self: true;")
+run(0 "" compile --new "${v8}.host_local.ports.nmf" -o "${v8}.host_local.again.nmo")
+same("${v8}.host_local.nmo" "${v8}.host_local.again.nmo")
 # The two activations are not adjacent. The switch's labels share a
 # parameter and its default is stored first, so keep all nine links in order.
 foreach(fragment IN ITEMS "flow In_Go_1 -> Copy_6.in[0];" "flow In_Alt_2 -> Copy_6.in[0];"

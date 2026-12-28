@@ -6156,6 +6156,11 @@ static bool fill_slot(lowering *l, const val *symbol, const nmf_slot_info_t *slo
     if (!r || r->kind != NMF_ROOT_OBJECT || !slot->name)
         return true;
     val *f = (val *)r->as.object.fields;
+    /* A host reference can feed a typed prototype input without owning
+     * a parameter payload of its own. Preserve the saved absence. */
+    const val *self = get(f, "self");
+    if (type(r, "ParameterLocal") && is(self, BOOL) && self->as.boolean && !get(f, "parameter"))
+        return true;
     const char *key = value_field(r);
     if (!get(f, "name") && !(f = replaced(l->arena, f, "name", string_value(l->arena, slot->name), "id")))
         return false;
