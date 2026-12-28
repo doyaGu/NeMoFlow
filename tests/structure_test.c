@@ -1698,7 +1698,7 @@ static void test_operations(void)
 {
     static const char source[] =
         "import operations as O;\n"
-        "script Ops on none {\n"
+        "script Ops {\n"
         " local a: time = 1.5s; local b: float = 2.0; pout total: float;\n"
         " operation sum: O.Addition(time, float) -> time;\n"
         " operation root: O.\"Square Root\"(float) -> float;\n"
@@ -1738,7 +1738,7 @@ static void test_operations(void)
 
     /* An input left out cannot be linked to. */
     static const char unlinked[] = "import operations as O;\n"
-                                   "script Ops on none {\n"
+                                   "script Ops {\n"
                                    " local b: float = 2.0;\n"
                                    " operation root: O.\"Square Root\"(float) -> float;\n"
                                    " link b -> root.pin[1];\n"
@@ -1758,14 +1758,14 @@ static void test_operations(void)
      * sharing nodes in the same graph. */
     {
         static const char masked[] =
-            "script Masked on none {\n"
+            "script Masked {\n"
             "    in Start; out Done;\n"
             "    graph a { in A; out B; link A -> B; }\n"
             "    graph b { in A; out B; link A -> B; }\n"
             "    graph c { in A; out B; link A -> B; }\n"
             "    link Start -> a.in[0];\n"
             "    link a.out[0] -> b.in[0];\n"
-            "    flow (b.out[0]) { emit a.in[0] loops; }\n"
+            "    link back = b.out[0] -> a.in[0] { current_delay: 0, initial_delay: 0, loops: true };\n"
             "    link b.out[0] -> c.in[0];\n"
             "    link c.out[0] -> b.in[0];\n"
             "}\n";
@@ -1779,7 +1779,7 @@ static void test_operations(void)
      * its catalog default (Count = 10 -> 0a000000) onto the following pin. */
     {
         static const char omitted[] =
-            "script Omit on none {\n"
+            "script Omit {\n"
             "    node c: Counter with { without pin Count; }\n"
             "}\n";
         const nmf_source_t input = {"omit.nmf", omitted, sizeof(omitted) - 1};

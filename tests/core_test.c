@@ -397,7 +397,7 @@ static void checks_operation_declarations(void)
                          "operation Local { (a: int, b: bool) -> int = a;"
                          " (a: bool, b: int) -> int = b; }\n"
                          "@[guid: guid\"00000001-00000002\"] extern operation Native { (int) -> int; }\n"
-                         "script Sample on none { operation n: file.Native(int) -> int; }\n";
+                         "script Sample { operation n: file.Native(int) -> int; }\n";
     const char definitions[] = "@[guid: guid\"00000003-00000004\", size: 4] extern type Code;\n"
                                "operation Pick { (a: file.Code) -> file.Code = a;"
                                " (a: Code) -> bool = true; }\n";
@@ -417,7 +417,7 @@ static void checks_operation_declarations(void)
     nmf_program_destroy(program);
 
     const char exact[] = "import \"defs.nmf\" as lib;\n"
-                         "script Sample on none { operation n: lib.Pick(int) -> int; }\n";
+                         "script Sample { operation n: lib.Pick(int) -> int; }\n";
     const nmf_source_t instance[] = {SOURCE("main.nmf", exact), SOURCE("defs.nmf", definitions)};
     REQUIRE(nmf_program_analyze(instance, 2, test_libraries(), &program, &diagnostic)
             == NMF_INVALID_SOURCE);
@@ -453,24 +453,24 @@ static void checks_types_and_bounds(void)
     rejects("import \"../outside.nmf\" as library;\n", NMF_INVALID_ARGUMENT,
             "inside the entry directory");
     rejects("block Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
-            "script Invalid on none = Chain(count: true);",
-            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:32: Parameter 'count' of block 'Chain' must be int");
+            "script Invalid = Chain(count: true);",
+            NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:24: Parameter 'count' of block 'Chain' must be int");
     /* An overlay may not write a region name like a generated one. */
-    rejects("overlay E on script(\"S\") { graph \"routes[0].bridge\" { in A; } }",
+    rejects("overlay E for script(\"S\") { graph \"routes[0].bridge\" { in A; } }",
             NMF_INVALID_SOURCE, "cannot contain '.', '[' or ']' in an overlay");
     /* An extern array names its object. */
     rejects("extern array Energy = path(\"E\") { column Points: int; }\n"
-            "script S on none { in Hit; out Done;"
-            " on hit(Hit) { let _ = read(Energy[0].Points); emit Done; } }",
+            "script S { in Hit; out Done;"
+            " on Hit as hit { let _ = read(Energy[0].Points); emit Done; } }",
             NMF_INVALID_SOURCE, "names its array object as object(");
-    rejects("script Invalid on none {\n"
+    rejects("script Invalid {\n"
             " in Work; reg score: int = 0;\n"
             " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
-            " on work(Work) { score = false; }\n"
+            " on Work as work { score = false; }\n"
             "}", NMF_INVALID_SOURCE, "E_FLOW_RTL");
-    rejects("script Invalid on none {\n"
+    rejects("script Invalid {\n"
             " in Work; out Done;\n"
-            " on work(Work) { for i in 0..1000 { emit Done; } }\n"
+            " on Work as work { for i in 0..1000 { emit Done; } }\n"
             "}", NMF_INVALID_SOURCE, "range");
 }
 
@@ -642,7 +642,7 @@ static void checks_operation_bodies(void)
             "needs a bool condition");
     rejects("operation Choose { () -> int = true ? 1 : false; }", NMF_INVALID_SOURCE,
             "needs two values of one type");
-    rejects("operation F { () -> int = r; } script S on none { reg r: int = 0; }",
+    rejects("operation F { () -> int = r; } script S { reg r: int = 0; }",
             NMF_INVALID_SOURCE, "'r' is not a parameter or definition-site constant");
     rejects("operation F { () -> int = read(0); }", NMF_INVALID_SOURCE,
             "'read' has no pure computation contract");
