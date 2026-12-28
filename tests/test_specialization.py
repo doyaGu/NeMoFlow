@@ -337,7 +337,7 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
-def check_detached_update(folder, graph, scenario):
+def check_detached_update(graph, scenario):
     # Replaying an anchored assertion alone can pass even for a raw export.
     source = graph.with_suffix(".lift.nmf")
     cli("decompile", graph, "--lift", "-o", source)
@@ -350,6 +350,7 @@ def check_detached_update(folder, graph, scenario):
     assert "update {" in text and "on Run as " in text, text
     assert "if true" not in text and "if false" not in text and not re.search(r"if [^{}]+\{\s*\}", text), text
     names = set(re.findall(r"\blet (\w+) =", text))
+    names.update(re.findall(r"\b(arg_\d+):", text))
     assert names, text
     renamed = re.sub(r"\b\w+\b", lambda m: "renamed_" + m[0] if m[0] in names else m[0], text)
     assert text != renamed
@@ -375,6 +376,8 @@ def check_guarded_updates(folder):
     declarations = """variant V { A(int); }
 variant Pair { Both(int,int); }
 variant Maybe { Empty(); Some(int); }
+variant Switch { Set(bool); }
+operation Get { (v:V)->int=match(v)=>{A(n)=>n;}; }
 script Core {
     in Start; in Stop; in Run; out Done;
     reg x:int=5; reg y:int=2;
@@ -388,6 +391,11 @@ script Core {
     steps = ("visit 1 0 Start\nvisit 2 0 Run\ninput flag true\nvisit 3 0 Run\n"
              "input divisor 2\nvisit 4 0 Run\ninput flag false\nvisit 5 0 Run\n")
     for label, body in (
+        ("operation", "x=Get(make V::A(y)); y=x;"),
+        ("short", "if flag && divisor>0 {" + guarded + "} y=x;"),
+        ("predicate", "if (match(make Switch::Set(flag))=>{Set(t)=>t;}) {x=y;} y=x;"),
+        ("sparse", "if false {" + guarded + "} y=x; result=y;"),
+        ("double", guarded + " y=x;} update {" + guarded + " y=x;"),
         ("conditional", "if flag {" + guarded + "} else {y=x;} result=y+1;"),
         ("last", "if flag {" + guarded + "} else {y=x;} y=y+1;"),
         ("compare", "if divisor!=0 {" + guarded + "} y=y+1;"),
@@ -405,7 +413,13 @@ script Core {
         graph = compile_source(folder, "sample-" + label, declarations + body + "} emit Done; } }")
         scenario = graph.with_suffix(".scn")
         scenario.write_text(steps)
-        check_detached_update(folder, graph, scenario)
+        lifted = check_detached_update(graph, scenario)
+        if label == "operation":
+            assert "operation " in lifted
+        if label == "short":
+            assert lifted.count("flag &&") == 1
+        if label == "double":
+            assert lifted.count("update {") == 2
 
 
 def check_update_values(folder):
@@ -424,7 +438,7 @@ def check_update_values(folder):
     scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\nexpect reg x 2\nexpect reg y 5\n"
                         "expect fault no\nvisit 3 0 Fail\nexpect fault yes\nexpect reg x 2\nexpect reg y 5\n"
                         "visit 4 0 Skip\nexpect fault no\nexpect reg x 2\nexpect reg y 6\n")
-    recovered = check_detached_update(folder, graph, scenario)
+    recovered = check_detached_update(graph, scenario)
     assert recovered.count("update {") == 3 and recovered.count(" / divisor") == 1, recovered
     manifest = folder / "update.list"
     manifest.write_text(str(scenario)+"\n")
@@ -444,7 +458,7 @@ on Run as run {{ update {{ {body} }} emit Done; }} }}"""
             scenario = folder / (name+".scn")
             scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
             manifest.write_text(str(scenario)+"\n")
-            check_detached_update(folder, small, scenario)
+            check_detached_update(small, scenario)
             raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
             for side in ("source", "engine"):
                 frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]

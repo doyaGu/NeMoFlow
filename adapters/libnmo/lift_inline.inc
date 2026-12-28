@@ -226,7 +226,8 @@ static bool captured_call(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     bool booleans[EVENT_PORTS];
     unsigned first = 0;
     nmo_object_id_t at = port, end;
-    bool ok = false;
+    bool ok = false, projected = false;
+    size_t field = 0;
     for (size_t step = 0; step < EVENT_PORTS; step++) {
         const nmo_object_t *node = node_at(e, at);
         const nmo_parameterin_state_t *pin = protocol_pin(e, node, 0);
@@ -245,8 +246,21 @@ static bool captured_call(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
         } else if (!count || index == first + count) {
             if (!count)
                 first = index;
-            if (count && value.value->kind == NMF_EXPR_PATH &&
-                nmf_ast_expr_equal(value.value, formal_ref(a, 0)) && count == 1) {
+            /* A strict operation on an erased product still captures its
+             * constant tag. Its result can select any of the payload fields.
+             * Match the actual binding rather than a formal's printed name. */
+            if (e->staged && count >= 2 && args[0].value->kind == NMF_EXPR_VALUE) {
+                for (field = 1; field < count; ++field)
+                    if (value.value == protocol_binding(p, args[field].cell))
+                        break;
+                if (field < count) {
+                    result = value;
+                    projected = ok = true;
+                    break;
+                }
+                field = 0;
+            }
+            if (count == 1 && value.value == protocol_binding(p, args[0].cell)) {
                 result = value;
                 ok = true;
                 break;
@@ -285,10 +299,10 @@ static bool captured_call(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     bool store = commit_update(e, end, &write, &after) && write.cell == result.cell;
     /* Consecutive ordinary lets are equally good evidence for a copy
      * followed by another capture. Preserve those local bindings. */
-    if (!store && (identity || !role_name(node_at(e, end), "$flow.capture.")))
+    if (!store && ((identity && !projected) || !role_name(node_at(e, end), "$flow.capture.")))
         return false;
     nmf_ast_expr_t *call = typed_operation_call(p, a, args, count, result.value,
-                                                identity && booleans[0] ? "bool" : "int", booleans);
+                                                identity && booleans[field] ? "bool" : "int", booleans);
     if (!call)
         return false;
     if (!store) {

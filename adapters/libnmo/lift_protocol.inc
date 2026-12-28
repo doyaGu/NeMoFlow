@@ -502,11 +502,17 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
         saved_switch_t gate;
         bool_value_t flag = {0};
         unsigned budget = 4 * NMF_FLOW_NODES;
+        if (role_name(protocol_local(e, node_at(e, port), 0), "$flow.literal.") &&
+            captured_call(e, a, port, stmt, next))
+            return true;
         if (recover_bool(e, a, port, 0, 0, &budget, &flag) &&
             read_switch(e, flag.next, "$flow.test.", &gate) && tests_cell(&gate, flag.cell)) {
             /* A Boolean shared by multiple lanes is evaluated once, outside
              * the first choice. Its other consumers require a real binding. */
-            if (flag.expr->kind != NMF_EXPR_BINARY ||
+            saved_switch_t follow;
+            bool reused = gate.target[0] == gate.target[1] &&
+                          read_switch(e, gate.target[0], "$flow.test.", &follow) && tests_cell(&follow, flag.cell);
+            if (reused || flag.expr->kind != NMF_EXPR_BINARY ||
                 (strcmp(flag.expr->as.binary.op, "&&") && strcmp(flag.expr->as.binary.op, "||"))) {
                 *next = flag.next;
                 return handler_let(e->protocol, a, flag.cell, flag.expr, stmt);
