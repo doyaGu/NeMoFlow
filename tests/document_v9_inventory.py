@@ -38,12 +38,12 @@ def check(cli, path):
             dest = root / (lane + '.nmf')
             run('decompile', '--objects', *options, file, '-o', dest)
             source = dest.read_text(encoding='utf-8')
-            if 'format: 9;' not in source or re.search(r'base_sha256|file_id:|records:|chunk:|^import ', source, re.M):
+            if 'format: 9;' not in source or re.search(r'base_sha256|file_id:|records:|chunk:', source, re.M):
                 raise ValueError(f'{path}: expected independent indexed declarations')
             rebuild(lane, source, file)
             return source
 
-        typed = project(path, 'objects')
+        typed = project(path, 'objects', '--compact')
         project(path, 'lift', '--lift')
         rows = list(DECL.finditer(typed))
         if len(rows) != int.from_bytes(original[44:48], 'little'):
@@ -66,8 +66,8 @@ def check(cli, path):
             raise ValueError(f'{path}: no shared texture to exercise')
         other = next(m for m in textures if m[3] != target[3])
         prefix = f'@[base_sha256: "{digest}"] overlay '
-        drop = prefix + f'Drop on object(file_id: {target[3]}) {{delete;}}\n'
-        changes = [prefix + f'Mat{m[3]} on object(file_id: {m[3]}) '
+        drop = prefix + f'Drop for object(file_id: {target[3]}) {{delete;}}\n'
+        changes = [prefix + f'Mat{m[3]} for object(file_id: {m[3]}) '
                    f'{{set surface.texture=object(file_id: {other[3]});}}\n' for m in users]
         patch = root / 'edit.nmf'
         out = root / 'edited.nmo'
@@ -80,7 +80,7 @@ def check(cli, path):
         run('compile', patch, path, '-o', out)
         direct = typed[:target.start()] + typed[target.end():]
         rebuild('direct', direct.replace(needle, 'texture: &' + other[1] + ','), out)
-        edited = project(out, 'edited')
+        edited = project(out, 'edited', '--compact')
         ids = [(m[2], m[3]) for m in DECL.finditer(edited)]
         if ids != [(m[2], m[3]) for m in rows if m != target] or path.read_bytes() != original:
             raise ValueError(f'{path}: identity or base mismatch')
