@@ -14,7 +14,7 @@ extern type Buffer;
 @[guid: guid"4E4D4602-00000002"] extern type Pair = struct { Share: Percentage, Count: int };
 @[guid: guid"55BC3115-1DFE1E40", version: 0x00010000]
 extern block "Mini Calculator" { in In; out Out; pin Operator: Op = 0; pin a: float = 0; pin b: float = 0; pout x: float; }
-script Demo on none {
+script Demo {
     in Start;
     local share: Percentage = 0.25;
     local test: "Comparison Operator" = 3;

@@ -5,10 +5,10 @@ block Pair(count: int = 2) {
  generate chain for i in 0..(count-1) { link bank[i].relay.out[0] -> bank[i+1].relay.in[0]; }
  link bank[count-1].relay.out[0] -> Done;
 }
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref delay: node<Nop> = path("Source");
     ref life: graph = path("Target");
-    ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     node bridge: Pair(count: 2);
     link delay.out[0] -> bridge.in[0];

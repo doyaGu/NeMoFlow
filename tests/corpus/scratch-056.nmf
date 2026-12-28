@@ -3,13 +3,13 @@ block SwapDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
     reg a: int = 1; reg b: int = 2;
-    on swap(Tick) { update { a = b; b = a; } emit Done; }
+    on Tick as swap { update { a = b; b = a; } emit Done; }
     
 }
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref delay: node<Nop> = path("Source");
     ref life: graph = path("Target");
-    ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
 in Activate; out Done;

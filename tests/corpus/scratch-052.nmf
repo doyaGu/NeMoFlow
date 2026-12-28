@@ -2,15 +2,15 @@ block WorkUnit {
  in Start; in Stop; in Run; out Done;
  reg a: int = 7; reg b: int = 11; reg ready: bool = true;
  lifecycle(start: Start, stop: Stop);
- on work(Run) {
+ on Run as work {
    let old = a;
    if ready { update { a = 42; b = old; if ready { a = b; } } ready = false; emit Done; }
    else { update { a = b; b = 1 / 0; } emit Done; }
  }
 }
-overlay NativeEdit on script("Script") {
+overlay NativeEdit for script("Script") {
  ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
- ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+ ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
  delete old;
  graph nativeRegion {
    in Activate; out Done;

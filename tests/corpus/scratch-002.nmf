@@ -1,10 +1,10 @@
-script Clock on none {
+script Clock {
  in Start; in Stop; in Run; in Abort;
  out Tick; out Done;
  reg duration: time = 10ms;
  lifecycle(start: Start, stop: Stop);
- on observed(frame) { emit Tick; }
- on arm(Run) { after task(duration); }
- on cancelled(Abort) { cancel task; }
+ on frame as observed { emit Tick; }
+ on Run as arm { after task(duration); }
+ on Abort as cancelled { cancel task; }
  timer task: time { emit Done; }
 }

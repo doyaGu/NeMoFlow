@@ -1,6 +1,6 @@
 block Merge {
             in Start; in Stop; in A; in B; in C; out Done;
             lifecycle(start: Start, stop: Stop);
-            on merged(any(A,B)) { emit Done; }
+            on any(A,B) as merged { emit Done; }
         }
         

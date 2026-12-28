@@ -19,12 +19,12 @@ function(check_repair name diagnostic before after)
     endif()
 endfunction()
 
-check_repair(cli-base-001 "1:44: A saved node reference requires an asserted type"
+check_repair(cli-base-001 "1:45: A saved node reference requires an asserted type"
     "node =" "node<Nop> =")
 check_repair(cli-templates-004 "2:7: 'delay' is not declared in this graph"
     "delay.out[0]" "Activate")
 check_repair(reject-pin-link-given
     "9:5: parameter has multiple producers or a value plus an explicit source"
     " = false" "")
-check_repair(reject-type-contract-derives "2:42: integer storage requires an int32 value for 'p'"
+check_repair(reject-type-contract-derives "2:34: integer storage requires an int32 value for 'p'"
     "0.5" "1")

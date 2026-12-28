@@ -14,6 +14,6 @@ block A {
  reg n: int = 0;
  node r: Relay(count: Limit);
  generate rs for i in 0..2 { node r: Relay(count: i); }
- on go(In) { let level = n + 1; n = level; if n == Limit { emit Out; } }
- on hit(trap) { n = 0; }
+ on In as go { let level = n + 1; n = level; if n == Limit { emit Out; } }
+ on trap as hit { n = 0; }
 }

@@ -8,14 +8,14 @@ block EdgeDemo {
 
     reg flag: bool = false;
 
-    on boot(lifecycle.start) { flag = true; }
-    on toggle(Work) { flag = !flag; emit Done; }
+    on lifecycle.start as boot { flag = true; }
+    on Work as toggle { flag = !flag; emit Done; }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

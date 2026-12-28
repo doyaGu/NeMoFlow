@@ -1,2 +1,2 @@
 @[guid: guid"4E4D4601-00000001", version: 1]
-block A { in In; out Out; on h(message("X", target: file_id(3))) { emit Out; } }
+block A { in In; out Out; on message("X", target: file_id(3)) as h { emit Out; } }

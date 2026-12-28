@@ -1,9 +1,9 @@
-// `if VALUE via node` names the native node that makes the decision: a
-// Binary Switch or a Test. A Nop decides nothing.
-script S on none {
+// Only a decision node can consume the condition. Nop has no data input.
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
-    reg lit: bool = false;
-    node relay: Nop;
-    flow (Go) { if lit via relay { emit Done; } }
+    local lit: bool = false;
+    node relay: Nop(lit);
+    flow Go -> relay;
+    flow relay.out[0] -> Done;
 }

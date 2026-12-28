@@ -8,7 +8,7 @@ import types as T;
 @[guid: guid"4E4D4603-00000003", version: 1, compatible_class: T."Wave Sound"]
 extern block Play { in In; out Out; pin Volume: T.Percentage = 0.5; }
 block Nop { in In; out Out; link In -> Out; }
-script Demo on none {
+script Demo {
     in Start; out Done;
     local level: T.Percentage = 0.25;
     node relay: L.Nop;

@@ -7,7 +7,7 @@ block Row(count: int) {
  block Cell { in In; out Out; local index: int = count; }
  generate cells for i in 0..count { node c: Cell; }
 }
-script Demo on none {
+script Demo {
  in Start; out Done;
  node first: Pulse;
  block Pulse { in A; out B; }

@@ -1,9 +1,8 @@
-// `via` names the node a lifted assignment copies through; a compound
-// assignment is the behavior's own arithmetic and has no such node.
-script S on none {
+// A compound assignment cannot name a native node with via.
+script S {
     in Start; in Stop; in A;
     lifecycle(start: Start, stop: Stop);
     reg r: int = 0;
     node relay: Nop;
-    flow (A) { r += 1 via relay; }
+    on A as add { r += 1 via relay; }
 }

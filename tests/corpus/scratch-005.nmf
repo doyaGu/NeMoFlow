@@ -1,10 +1,10 @@
-block WorkUnit { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  on observed(frame) { emit Tick; }  on arm(lifecycle.start) { after task(10ms); after backup(12ms); }  on cancelled(Abort) { cancel task; }
+block WorkUnit { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifecycle(start: Start, stop: Stop);  on frame as observed { emit Tick; }  on lifecycle.start as arm { after task(10ms); after backup(12ms); }  on Abort as cancelled { cancel task; }
     timer task: time { cancel backup; emit Done; }
     timer backup: time { emit Tick; }
 }
-overlay NativeEdit on script("Script") {
+overlay NativeEdit for script("Script") {
  ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
- ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+ ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
  delete old;
  graph nativeRegion {
    in Activate; out Done;

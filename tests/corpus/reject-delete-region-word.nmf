@@ -1,1 +1,1 @@
-overlay P on script("S") { delete region name; }
+overlay P for script("S") { delete region name; }

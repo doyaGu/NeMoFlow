@@ -1,1 +1,1 @@
-script StateWitness on none { in Start; in Stop; in Move; lifecycle(start: Start, stop: Stop); fsm Mode(initial: Idle) { state Idle { on moved(Move) { goto Idle; } } } }
+script StateWitness { in Start; in Stop; in Move; lifecycle(start: Start, stop: Stop); fsm Mode(initial: Idle) { state Idle { on Move as moved { goto Idle; } } } }

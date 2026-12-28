@@ -1,7 +1,7 @@
 // `then` follows a statement that starts a child node. Emitting the graph's
 // own output starts none, so nothing follows it.
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done; out Other;
     lifecycle(start: Start, stop: Stop);
-    flow (Go) { emit Done then Other; }
+    on Go as go { emit Done then out[0] { emit Other; } }
 }

@@ -1,1 +1,2 @@
-script S on object(file_id: 0x) { }
+@[file_id: 1, base_sha256: "0000000000000000000000000000000000000000000000000000000000000000"]
+script S for object(file_id: 0x) { }

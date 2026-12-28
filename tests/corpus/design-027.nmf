@@ -4,9 +4,9 @@ block Timer {
     in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);
-    on startup(lifecycle.start) { after report(2.5ms); }
-    on abort(Abort) { cancel report; }
+    on lifecycle.start as startup { after report(2.5ms); }
+    on Abort as abort { cancel report; }
     timer report: time { emit Done; }
 }
 
-script TimerScript on none = file.Timer;
+script TimerScript = file.Timer;

@@ -14,15 +14,15 @@ block TrapPlatform(platform: Entity3D) {
     node shake: Translate;
     node restore_position: "Set Position";
 
-    on initialize(lifecycle.start) {
+    on lifecycle.start as initialize {
     }
 
-    on cleanup(lifecycle.stop) {
+    on lifecycle.stop as cleanup {
     }
 
     fsm Trap(initial: Idle) {
         state Idle {
-            on hit(message("PlayerHit", target: platform)) {
+            on message("PlayerHit", target: platform) as hit {
                 hits += 1;
                 if hits >= 3 {
                     goto Falling;
@@ -55,10 +55,10 @@ block TrapPlatform(platform: Entity3D) {
     }
 }
 
-overlay InstallTrap on script("Script") {
+overlay InstallTrap for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

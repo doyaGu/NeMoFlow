@@ -1,8 +1,13 @@
-// Handlers that only pass pulses on need no behavior: each emit after an
-// event is a link, so this graph is three links.
-script S on none {
+// Two incoming edges share the same two downstream edges.
+@[guid: guid"302561c4-0d282980", version: 65536, variable: ["in", "out"]]
+extern block Nop {
+    in "In 0";
+    out "Out 0";
+}
+
+script S {
     in Go; in Alt; out Done;
     node first: Nop;
     node second: Nop;
-    flow (any(Go, Alt)) { emit first.in[0] then second.in[0] then Done; }
+    flow [Go, Alt] -> first -> second -> Done;
 }

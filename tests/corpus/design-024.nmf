@@ -6,7 +6,7 @@ block SwapDemo {
     reg b: int = 2;
     reg enabled: bool = true; reg x: int = 3; reg y: int = 4;
     reg fail_next: bool = false;
-    on swap(Swap) {
+    on Swap as swap {
         update {
             enabled = !enabled;
             a = b;
@@ -19,7 +19,7 @@ block SwapDemo {
         }
         emit Done;
     }
-    on fail(Fault) {
+    on Fault as fail {
         fail_next = !fail_next;
         update {
             x = y;

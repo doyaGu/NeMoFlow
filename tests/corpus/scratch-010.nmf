@@ -7,16 +7,16 @@ block MergeDemo {
     lifecycle(start: Start, stop: Stop);
 
     reg batches: int = 0;
-    on merged(any(Left, Right)) {
+    on any(Left, Right) as merged {
         batches += 1;
         emit Done;
     }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

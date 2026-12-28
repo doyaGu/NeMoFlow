@@ -1,4 +1,4 @@
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
@@ -9,5 +9,5 @@ script S on none {
     link back.out[0] -> gate.in[0];
     link lit -> gate.pin[0];
     link gate.out[0] -> Done;
-    on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
+    on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }
 }

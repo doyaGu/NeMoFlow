@@ -1,8 +1,7 @@
-// A handler without a name is links, whatever else its graph holds. What
-// links cannot do, such as writing a register, needs a named handler.
-script S on none {
+// A pulse path cannot write a register. Only a handler can do that.
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
-    flow (Go) { lit = !lit; emit Done; }
+    flow Go -> lit;
 }

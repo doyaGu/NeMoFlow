@@ -1,8 +1,8 @@
 // A flow has no name, so an order cannot reach it.
-script S on none {
+script S {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    flow (A) { emit Done; }
-    on h(B) { emit Done; }
-    order "flow@1" < h;
+    flow A -> Done;
+    on B as h { emit Done; }
+    order A < h;
 }

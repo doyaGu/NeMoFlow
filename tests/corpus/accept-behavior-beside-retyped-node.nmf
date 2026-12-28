@@ -1,10 +1,10 @@
 // Identity's inputs are variable and its outputs are ones it creates, so an
 // instance gives them the type it copies; a behavior beside it listens to it.
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node copy: Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int; }
     link Go -> copy.in[0];
-    on toggled(copy.out[0]) { lit = !lit; }
+    on copy.out[0] as toggled { lit = !lit; }
 }

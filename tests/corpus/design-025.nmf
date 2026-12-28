@@ -3,8 +3,8 @@ block TimedDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
     reg score: int = 1; reg sampled: bool = false;
-    on begin(lifecycle.start) { after delayed(2); }
-    on tick(frame) { sampled = !sampled; }
-    on disarm(Abort) { cancel delayed; }
+    on lifecycle.start as begin { after delayed(2); }
+    on frame as tick { sampled = !sampled; }
+    on Abort as disarm { cancel delayed; }
     timer delayed: frames { score = 9; emit Done; }
 }

@@ -1,4 +1,4 @@
-script SequenceWitness on none {
+script SequenceWitness {
     in Start;
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;

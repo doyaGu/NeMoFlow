@@ -3,13 +3,13 @@ block WorkUnit {
  out Done; out Phase; out Stale;
  reg a: int = 7; reg b: int = 11; reg ready: bool = true;
  lifecycle(start: Start, stop: Stop);
- on work(Run) {
+ on Run as work {
    let seed = a;
    after first(0, seed: seed);
    after stale(0);
    a = 95; emit Done;
  }
- on cancelPending(Abort) { cancel deferred; }
+ on Abort as cancelPending { cancel deferred; }
  timer first(seed: int): frames {
      cancel stale;
      after deferred(0, seed: seed);
@@ -18,9 +18,9 @@ block WorkUnit {
  timer deferred(seed: int): frames { b = seed; emit Done; }
  timer stale: frames { emit Stale; }
 }
-overlay NativeEdit on script("Script") {
+overlay NativeEdit for script("Script") {
  ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
- ref old: link = edge(delay.out[0], life.in[0], delay: 0, current_delay: 0);
+ ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
  delete old;
  graph nativeRegion {
    in Activate; out Done;

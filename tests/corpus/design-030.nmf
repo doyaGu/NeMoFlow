@@ -4,11 +4,11 @@ block EdgeDemo {
     lifecycle(start: Start, stop: Stop);
     reg flag: bool = false;
 
-    on boot(lifecycle.start) { flag = true; }
-    on toggle(Work) { flag = !flag; }
-    on raised(rise(flag)) { after confirm(0); }
-    on lowered(fall(flag)) { emit Down; }
-    on changed(change(flag)) { emit Moved; }
+    on lifecycle.start as boot { flag = true; }
+    on Work as toggle { flag = !flag; }
+    on rise(flag) as raised { after confirm(0); }
+    on fall(flag) as lowered { emit Down; }
+    on change(flag) as changed { emit Moved; }
     timer confirm: frames { emit Up; }
 }
-script EdgeScript on none = EdgeDemo;
+script EdgeScript = EdgeDemo;

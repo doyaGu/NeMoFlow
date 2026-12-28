@@ -1,7 +1,7 @@
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node lit: Nop;
-    on toggled(Go) { lit = !lit; }
+    on Go as toggled { lit = !lit; }
 }

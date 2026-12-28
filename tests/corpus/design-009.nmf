@@ -8,9 +8,9 @@ block EdgeDemo {
 
     reg flag: bool = false;
 
-    on boot(lifecycle.start) { flag = true; }
-    on toggle(Work) { flag = !flag; }
-    on up(rise(flag)) { emit Done; }
-    on down(fall(flag)) { emit Done; }
-    on moved(change(flag)) { emit Changed; }
+    on lifecycle.start as boot { flag = true; }
+    on Work as toggle { flag = !flag; }
+    on rise(flag) as up { emit Done; }
+    on fall(flag) as down { emit Done; }
+    on change(flag) as moved { emit Changed; }
 }

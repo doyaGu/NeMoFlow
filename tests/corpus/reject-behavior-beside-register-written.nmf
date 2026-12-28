@@ -1,8 +1,8 @@
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node copy: Identity;
     link copy.pout[0] -> lit;
-    on toggled(Go) { lit = !lit; }
+    on Go as toggled { lit = !lit; }
 }

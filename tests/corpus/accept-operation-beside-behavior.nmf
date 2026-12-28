@@ -1,7 +1,7 @@
 // An operation is structure: it may stand beside a behavior, and a register
 // may feed one of its inputs, as it feeds a node's.
 @[guid: guid"6df3b5e2-4ee45a4b"] extern operation Not { (bool) -> bool; }
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
@@ -14,5 +14,5 @@ script S on none {
     link lit -> dark.pin[0];
     link dark.pout[0] -> gate.pin[0];
     link gate.out[0] -> Done;
-    on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }
+    on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }
 }

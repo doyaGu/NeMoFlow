@@ -1,7 +1,7 @@
-overlay EditRoutes on script("Script") {
+overlay EditRoutes for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph first {
         in Activate;
@@ -15,7 +15,7 @@ overlay EditRoutes on script("Script") {
 
     ref src2: node<Nop> = path("Source2");
     ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0);
+    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0);
     delete old2;
     graph second {
         in Activate;

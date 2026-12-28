@@ -12,7 +12,7 @@ extern operation Addition {
 @[guid: guid"4E4D4604-00000003"] extern operation Opposite { (float) -> float; }
 @[guid: guid"4E4D4604-00000004"] extern operation Random { () -> float; }
 @[guid: guid"4E4D4604-00000005"] extern operation Unused { }
-script S on none {
+script S {
     in Start;
     @[guid: guid"4E4D4604-00000006"] extern operation Twice { (int) -> int; }
 }

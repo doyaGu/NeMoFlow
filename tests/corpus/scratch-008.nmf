@@ -1,12 +1,12 @@
-script Clock on none {
+script Clock {
  in Start; in Stop; in Run; in Abort;
  out Tick; out Done;
  lifecycle(start: Start, stop: Stop);
- on arm(Run) {
+ on Run as arm {
    after first(2ms);
    after second(2ms);
  }
- on abort(Abort) { cancel first; cancel second; }
+ on Abort as abort { cancel first; cancel second; }
  timer first: time { emit Tick; cancel second; }
  timer second: time { emit Done; }
 }

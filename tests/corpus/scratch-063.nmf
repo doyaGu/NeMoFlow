@@ -1,4 +1,4 @@
-script SequenceWitness on none {
+script SequenceWitness {
     in Start;
     local First: int = 0;
     local Last: int = -1;

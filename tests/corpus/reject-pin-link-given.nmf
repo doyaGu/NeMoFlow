@@ -1,7 +1,7 @@
 // A value written for one instance stays its value: a link to that pin as
 // well is refused.
 import Logics as L;
-script S on none {
+script S {
     in In; out Yes;
     local lit: bool = true;
     node gate: L."Binary Switch" { in In; out True; out False; pin Condition: bool = false; }

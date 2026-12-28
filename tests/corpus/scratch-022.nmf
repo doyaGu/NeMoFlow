@@ -1,11 +1,11 @@
 block FlowSplitWitness {
     in Start; in Stop; in Left; in Right; out Done;
     lifecycle(start: Start, stop: Stop);
-    on merged(any(Left,Right)) { emit Done; }
+    on any(Left,Right) as merged { emit Done; }
 }
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> =path("Source"); ref dst: graph =path("Target");
-    ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
+    ref old: link =edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0); delete old;
     graph bridge {
         in Activate; out Done;
         node worker: FlowSplitWitness;

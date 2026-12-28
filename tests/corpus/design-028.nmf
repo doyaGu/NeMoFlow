@@ -8,10 +8,10 @@ block EventDemo {
     lifecycle(start: Start, stop: Stop);
     reg seenMessage: bool = false;
     reg seenJoin: bool = false;
-    on hit(message("Custom Ping", target: self)) { seenMessage = true; emit Notified; }
-    on pong(message("Custom Pong")) { seenMessage = false; }
-    on joined(all(Work, Ack)) { seenJoin = true; emit Done; }
-    on cleanup(lifecycle.stop) { seenMessage = false; seenJoin = false; }
+    on message("Custom Ping", target: self) as hit { seenMessage = true; emit Notified; }
+    on message("Custom Pong") as pong { seenMessage = false; }
+    on all(Work, Ack) as joined { seenJoin = true; emit Done; }
+    on lifecycle.stop as cleanup { seenMessage = false; seenJoin = false; }
 }
 
-script EventScript on none = EventDemo;
+script EventScript = EventDemo;

@@ -1,12 +1,12 @@
 block Receives {
  in Start; in Stop; in A; in B; in C; out Done;
  lifecycle(start: Start, stop: Stop);
- on heard(message("Custom Ping", target: object("Event Receiver"))) { emit Done; }
- on joined(all(A,B)) { emit Done; }
+ on message("Custom Ping", target: object("Event Receiver")) as heard { emit Done; }
+ on all(A,B) as joined { emit Done; }
 }
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
  ref src: node<Nop> =path("Source"); ref dst: graph =path("Target");
- ref old: link =edge(src.out[0],dst.in[0],delay:0,current_delay:0); delete old;
+ ref old: link =edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0); delete old;
  graph bridge {
   in Activate; out Done;
   node listener: Receives;

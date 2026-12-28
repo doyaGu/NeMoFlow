@@ -5,6 +5,6 @@ block ConflictingSwap {
     lifecycle(start: Start, stop: Stop);
     reg a: int = 1;
     reg b: int = 2;
-    on first(Swap) { a = b; }
-    on second(Swap) { b = a; }
+    on Swap as first { a = b; }
+    on Swap as second { b = a; }
 }

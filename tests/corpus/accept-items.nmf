@@ -12,21 +12,21 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  generate more for k in -1..=1 { }
  extern object trap: Entity3D = object("Trap_01");
  extern array Energy = object("Energy") { column Points: int; column "Max Points": float; }
- on boot(lifecycle.start) { }
- on hit(message("PlayerHit", target: self)) { }
- on both(all(Start, Stop)) { }
+ on lifecycle.start as boot { }
+ on message("PlayerHit", target: self) as hit { }
+ on all(Start, Stop) as both { }
  fsm Trap(initial: Idle) {
-  state Idle { on go(Start) { goto Busy; } }
+  state Idle { on Start as go { goto Busy; } }
   state Busy { enter { } exit { emit "Loop Out"; } node helper: Nop; }
  }
 }
-script Main on none = M(a: 1);
-script Other on object(file_id: 12) = lib."Wrap It";
-overlay Edit on script("Gameplay_Energy") {
+script Main = M(a: 1);
+script Other for top = lib."Wrap It";
+overlay Edit for script("Gameplay_Energy") {
  ref delay: node<Delayer> = path("Delayer");
  ref wait:node<virtools."Wait Message">=path(["Inner", { name: "Wait", occurrence: 1 }]);
  ref life: graph = path("sub Life");
- ref old: link = edge(delay.out["Out"], life.in[0], delay: 0, current_delay: 0);
+ ref old: link = edge(delay.out["Out"], life.in[0], initial_delay: 0, current_delay: 0);
  ref "odd name": graph = path(file_id: 9);
  ref thing: object<Entity3D> = object("x");
  delete old; delete "odd name"; delete region "bank[2].bridge";

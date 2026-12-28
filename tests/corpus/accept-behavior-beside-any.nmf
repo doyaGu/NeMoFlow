@@ -1,8 +1,8 @@
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node relay: Nop;
     link Go -> relay.in[0];
-    on either(any(Go, relay.out[0])) { lit = !lit; emit Done; }
+    on any(Go, relay.out[0]) as either { lit = !lit; emit Done; }
 }

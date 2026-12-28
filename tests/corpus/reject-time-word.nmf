@@ -1,3 +1,3 @@
-script S on none {
+script S {
  const Y = 5sx;
 }

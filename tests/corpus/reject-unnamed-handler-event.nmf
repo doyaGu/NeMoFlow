@@ -1,7 +1,6 @@
-// A link starts from one pulse, so a handler without a name cannot wait for
-// two.
-script S on none {
+// A flow needs an actual pulse. The event combinator all is not a pulse.
+script S {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    flow (all(A, B)) { emit Done; }
+    flow all -> Done;
 }

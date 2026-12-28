@@ -1,4 +1,4 @@
-script Bare on none {
+script Bare {
     in Ping;
     out Pong;
     graph Relay {

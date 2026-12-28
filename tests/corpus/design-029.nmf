@@ -4,26 +4,26 @@ block StateDemo {
     out Done; out Heard; out Joined;
     lifecycle(start: Start, stop: Stop);
     reg stage: int = 0;
-    on stopped(lifecycle.stop) { stage = 0; }
+    on lifecycle.stop as stopped { stage = 0; }
 
     fsm Mode(initial: Listening) {
         state Listening {
             enter { stage = 1; }
-            on arm(Work) {
+            on Work as arm {
                 after timed(3ms);
                 after ticked(1);
             }
-            on advance(Next) { goto Away; }
-            on pair(all(Work, Mark)) { stage = 2; emit Joined; }
-            on heard(message("Custom Ping")) { stage = 3; emit Heard; }
+            on Next as advance { goto Away; }
+            on all(Work, Mark) as pair { stage = 2; emit Joined; }
+            on message("Custom Ping") as heard { stage = 3; emit Heard; }
             exit { cancel timed; cancel ticked; stage = 4; }
             timer timed: time { stage = 9; emit Done; }
             timer ticked: frames { stage = 8; emit Done; }
         }
         state Away {
             enter { stage = 5; }
-            on back(Next) { goto Listening; }
+            on Next as back { goto Listening; }
         }
     }
 }
-script StateScript on none = StateDemo;
+script StateScript = StateDemo;

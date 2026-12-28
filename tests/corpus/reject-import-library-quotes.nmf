@@ -1,2 +1,2 @@
 import parts/relay.nmf as R;
-script S on none { }
+script S { }

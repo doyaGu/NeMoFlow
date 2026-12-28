@@ -7,8 +7,8 @@ block Gate {
     setting Limit: int = 2;
     lifecycle(start: Start, stop: Stop);
     reg mode: int = 0;
-    on go(Go) {
+    on Go as go {
         if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
     }
 }
-script Demo on none = Gate;
+script Demo = Gate;

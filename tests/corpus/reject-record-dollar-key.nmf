@@ -1,4 +1,4 @@
 @[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
-script S on none {
+script S {
  raw self = { "$x": 1 };
 }

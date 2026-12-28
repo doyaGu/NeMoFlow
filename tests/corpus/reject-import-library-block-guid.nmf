@@ -2,4 +2,4 @@
 // declares it.
 import Logics as L;
 @[guid: guid"302561C4-0D282980", version: 0x00010000] extern block Relay { in In; out Out; }
-script Main on none { }
+script Main { }

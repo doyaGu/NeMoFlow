@@ -8,7 +8,7 @@ block SwapDemo {
     reg a: int = 1;
     reg b: int = 2;
 
-    on swap(Swap) {
+    on Swap as swap {
         update {
             a = b;
             b = a;

@@ -1,1 +1,1 @@
-script S on none { in A: pulse; }
+script S { in A: pulse; }

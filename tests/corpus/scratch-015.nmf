@@ -3,4 +3,4 @@ block Relay {
     out Done;
     link Run -> Done;
 }
-script Demo on none = Relay;
+script Demo = Relay;

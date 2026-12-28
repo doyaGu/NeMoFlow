@@ -21,15 +21,15 @@ function(ordered_control name before)
     endif()
     control("${name}" "${result}")
 endfunction()
-ordered_control(accept-block-declarations "on hit(" "hit < heard")
-ordered_control(design-028 "on hit(" "hit < pong")
+ordered_control(accept-block-declarations "on Hit as hit" "hit < heard")
+ordered_control(design-028 "on message(" "hit < pong")
 ordered_control(design-029 "fsm Mode("
     "Mode.Listening.advance < Mode.Listening.pair"
     "Mode.Listening.pair < Mode.Listening.heard"
     "Mode.Listening.heard < Mode.Listening.timed"
     "Mode.Listening.timed < Mode.Listening.ticked")
-ordered_control(reject-behavior-local-unordered "on go(" "go < up")
-ordered_control(scratch-043 "on toggle(" "toggle < up")
+ordered_control(reject-behavior-local-unordered "on Go as go" "go < up")
+ordered_control(scratch-043 "on Work as toggle" "toggle < up")
 ordered_control(scratch-045 "fsm Mode(" "Mode.Cold.toggle < Mode.Cold.down" "Mode.Hot.toggle < Mode.Hot.down")
 
 read_sample(accept-operation-beside-behavior operation)
@@ -61,7 +61,7 @@ complete_prefix(native-sync-003 "${samples}/native-sync-004.nmf")
 
 read_sample(cli-patch-005 prefix)
 read_sample(scratch-050 witness)
-string(FIND "${witness}" " on heard(" start)
+string(FIND "${witness}" " on message(" start)
 string(FIND "${witness}" "overlay " end)
 if(start LESS 0 OR end LESS start)
     message(FATAL_ERROR "Missing Receives handler body")

@@ -1,4 +1,4 @@
-script Clock on none {
+script Clock {
     in Start;
     in Stop;
     in Run;
@@ -6,8 +6,8 @@ script Clock on none {
     out Tick;
     out Due;
     lifecycle(start: Start, stop: Stop);
-    on scan(frame) { emit Tick; }
-    on arm(Run) { after task(2); }
-    on halt(Abort) { cancel task; }
+    on frame as scan { emit Tick; }
+    on Run as arm { after task(2); }
+    on Abort as halt { cancel task; }
     timer task: frames { emit Due; }
 }

@@ -1,4 +1,4 @@
-script MergePulses on none {
+script MergePulses {
     in Start;
     in Stop;
     in Left;
@@ -7,7 +7,7 @@ script MergePulses on none {
 
     lifecycle(start: Start, stop: Stop);
 
-    on merged(any(Left, Right)) {
+    on any(Left, Right) as merged {
         emit Done;
     }
 }

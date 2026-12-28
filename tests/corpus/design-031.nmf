@@ -5,7 +5,7 @@ block AnyDemo {
     lifecycle(start: Start, stop: Stop);
     reg handled: bool = false;
 
-    on merged(any(Work, Ack)) { handled = true; emit Done; }
-    on cleanup(lifecycle.stop) { handled = false; }
+    on any(Work, Ack) as merged { handled = true; emit Done; }
+    on lifecycle.stop as cleanup { handled = false; }
 }
-script AnyScript on none = AnyDemo;
+script AnyScript = AnyDemo;

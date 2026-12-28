@@ -1,11 +1,7 @@
-// `let x = VALUE via node;` names the output of the node that makes x. A Nop
-// makes nothing, so it cannot.
-script S on none {
+// Nop has no data output to name or forward to the next node.
+script S {
     in Go; out Done;
-    node first: Nop;
-    node second: Nop;
-    flow (Go) {
-        let x = 1 via first then let y = x via second // The chain goes on.
-            then { emit Done; }
-    }
+    node first: Nop(1) as x;
+    node second: Identity(x) as y;
+    flow Go -> first -> second -> Done;
 }

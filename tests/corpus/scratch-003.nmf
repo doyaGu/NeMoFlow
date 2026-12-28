@@ -1,1 +1,1 @@
-overlay NativeEdit on script("Script") { delete region "nativeRegion"; }
+overlay NativeEdit for script("Script") { delete region "nativeRegion"; }

@@ -2,7 +2,7 @@
 // the host is given the type, which the original saves by its guid. One
 // written with no value is the type None, index 0.
 import types as T;
-script S on none {
+script S {
     in Start;
     local kind: T."Registered Parameter" = float;
     local floor: T."Registered Parameter" = T.Floor;

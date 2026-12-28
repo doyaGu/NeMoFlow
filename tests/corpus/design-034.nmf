@@ -1,11 +1,11 @@
-script ActiveDelay on none {
+script ActiveDelay {
     in Start;
     in Stop;
     in Run;
     in Abort;
     out Done;
     lifecycle(start: Start, stop: Stop);
-    on arm(Run) { after task(10ms); }
-    on abort(Abort) { cancel task; }
+    on Run as arm { after task(10ms); }
+    on Abort as abort { cancel task; }
     timer task: time { emit Done; }
 }

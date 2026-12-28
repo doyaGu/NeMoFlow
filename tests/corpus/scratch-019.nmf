@@ -6,14 +6,14 @@ block EventDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
 
-    on hit(message("Custom Ping", target: self)) { emit Done; }
-    on join(all(Work, Abort)) { emit Done; }
+    on message("Custom Ping", target: self) as hit { emit Done; }
+    on all(Work, Abort) as join { emit Done; }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

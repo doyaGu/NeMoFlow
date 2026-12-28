@@ -1,1 +1,1 @@
-script S on none { node n: Nop exact { } }
+script S { node n: Nop exact { } }

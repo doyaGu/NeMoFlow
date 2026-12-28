@@ -1,1 +1,1 @@
-script S on none { in A; in B; lifecycle { start: A; stop: B; } }
+script S { in A; in B; lifecycle { start: A; stop: B; } }

@@ -5,9 +5,9 @@ block WallDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
 
-    on boot(lifecycle.start) {
+    on lifecycle.start as boot {
         after alarm(250ms);
     }
-    on abort(Abort) { cancel alarm; }
+    on Abort as abort { cancel alarm; }
     timer alarm: wall { emit Done; }
 }

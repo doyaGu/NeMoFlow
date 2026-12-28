@@ -5,17 +5,17 @@ block TimeTimer(Lag: time = 1.5ms) {
     out Done;
     lifecycle(start: Start, stop: Stop);
 
-    on startup(lifecycle.start) {
+    on lifecycle.start as startup {
         after report(Lag);
     }
-    on abort(Abort) { cancel report; }
+    on Abort as abort { cancel report; }
     timer report: time { emit Done; }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

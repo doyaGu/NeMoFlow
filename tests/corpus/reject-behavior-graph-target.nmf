@@ -1,7 +1,7 @@
 // A behavior's graph has no target.
-script S on none {
+script S {
     in Start; in Stop; in Go; out Done;
     target t: "Behavioral Object";
     lifecycle(start: Start, stop: Stop);
-    on go(Go) { emit Done; }
+    on Go as go { emit Done; }
 }

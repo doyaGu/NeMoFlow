@@ -31,10 +31,10 @@ block CountRegion(count: int = 4) {
     link counter.pout["Value"] -> result;
 }
 
-overlay CountRoute on script("Script") {
+overlay CountRoute for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     node bridge: CountRegion(count: 4);
     link src.out[0] -> bridge.in[0];

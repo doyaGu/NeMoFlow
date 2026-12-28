@@ -8,17 +8,17 @@ block EdgeDemo {
     reg flag: bool = false;
     reg transitions: int = 0;
 
-    on boot(lifecycle.start) { flag = true; }
-    on toggle(Work) { flag = !flag; }
-    on up(rise(flag)) { emit Done; }
-    on down(fall(flag)) { emit Done; }
-    on moved(change(flag)) { transitions += 1; }
+    on lifecycle.start as boot { flag = true; }
+    on Work as toggle { flag = !flag; }
+    on rise(flag) as up { emit Done; }
+    on fall(flag) as down { emit Done; }
+    on change(flag) as moved { transitions += 1; }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

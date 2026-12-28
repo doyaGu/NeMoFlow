@@ -6,7 +6,7 @@ configure_file("${samples}/design-019.nmf" "${dir}/lib/relays.nmf" COPYONLY)
 configure_file("${samples}/cli-imports-001.nmf" "${dir}/lib/routes.nmf" COPYONLY)
 configure_file("${samples}/cli-templates-000.nmf" "${dir}/shared/chain parts.nmf" COPYONLY)
 file(WRITE "${dir}/Script.nmf" [=[
-script Script on none {
+script Script {
     in Go; out End; out End2;
     node Source: Nop; graph Target { in A; out B; link A -> B; }
     node Source2: Nop; graph Target2 { in A; out B; link A -> B; }
@@ -18,7 +18,7 @@ script Script on none {
 }
 ]=])
 file(WRITE "${dir}/Gameplay_Energy.nmf" [=[
-script Gameplay_Energy on none {
+script Gameplay_Energy {
     in Go; out End;
     node Delayer: Delayer with { pin "Time to Wait" = 0ms; }
     graph "sub Life" { in A; out B; link A -> B; }
@@ -98,17 +98,17 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
             if(key MATCHES "^(cli-imports-003|cli-patch-004)$")
                 set(listener nodes.Listener)
             endif()
-            string(APPEND source "\noverlay Listen on script(\"Script\") {
+            string(APPEND source "\noverlay Listen for script(\"Script\") {
                 ref src: node<Nop> = path(\"Source\");
                 ref dst: graph = path(\"Target\");
-                ref old: link = edge(src.out[0],dst.in[0],delay:0,current_delay:0);
+                ref old: link = edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);
                 delete old;
                 node bridge: ${listener};
                 link src.out[0] -> bridge.in[0];
                 link bridge.out[0] -> dst.in[0];
             }\n")
         endif()
-    elseif(source MATCHES "overlay [^ ]+ on script")
+    elseif(source MATCHES "overlay [^ ]+ for script")
         if(source MATCHES "Gameplay_Energy")
             set(script Gameplay_Energy)
             set(entry Delayer)
@@ -144,11 +144,11 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
             set(source "import \"lib/routes.nmf\" as routes;")
         endif()
         set(block routes.Chain)
-    elseif(source MATCHES "script [A-Za-z_]+ on none = ([A-Za-z_]+);")
+    elseif(source MATCHES "script [A-Za-z_]+ = ([A-Za-z_]+);")
         set(block "${CMAKE_MATCH_1}")
-        string(REGEX REPLACE "script [A-Za-z_]+ on none = [A-Za-z_]+;" "" source "${source}")
-    elseif(source MATCHES "script [A-Za-z_]+ on none *\\{")
-        string(REGEX REPLACE "script [A-Za-z_]+ on none *\\{" "block Subject {" source "${source}")
+        string(REGEX REPLACE "script [A-Za-z_]+ = [A-Za-z_]+;" "" source "${source}")
+    elseif(source MATCHES "script [A-Za-z_]+ *\\{")
+        string(REGEX REPLACE "script [A-Za-z_]+ *\\{" "block Subject {" source "${source}")
         set(block Subject)
         if(key STREQUAL "accept-wire-conditional")
             set(reference wire)
@@ -182,7 +182,7 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
         set(reference counter)
     endif()
     if(block)
-        string(APPEND source "\nscript Probe on none {
+        string(APPEND source "\nscript Probe {
             in Go; node Entry: virtools.Nop; node Unit: ${block}; node Sink: virtools.Nop;
             link Go -> Entry.in[0]; link Entry.out[0] -> Unit.in[0];
             link Unit.out[0] -> Sink.in[0];")
@@ -264,7 +264,7 @@ foreach(num IN ITEMS 015 016 017 018 019 020 021 022)
             set(instance Relay)
             set(diagnostic "E_FLOW_STATIC neither")
         endif()
-        string(APPEND source "\nscript Probe on none { node bad: ${instance}; }")
+        string(APPEND source "\nscript Probe { node bad: ${instance}; }")
         string(APPEND key "-private")
     endif()
     file(WRITE "${dir}/${key}.nmf" "${source}")

@@ -3,18 +3,18 @@ block TimedDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
     reg stage: int = 0;
-    on startup(lifecycle.start) {
+    on lifecycle.start as startup {
         after alert(2.5ms);
     }
-    on abort(Abort) { cancel alert; }
-    on cleanup(lifecycle.stop) { stage = -1; }
+    on Abort as abort { cancel alert; }
+    on lifecycle.stop as cleanup { stage = -1; }
     timer alert: wall { stage = 1; emit Done; }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref source: node<Nop> = path("Source");
     ref dest: graph = path("Target");
-    ref old: link = edge(source.out[0], dest.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(source.out[0], dest.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate; out Done;

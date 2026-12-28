@@ -2,7 +2,7 @@
 // lets vary. Relay has one input and one output, and no more.
 @[guid: guid"4E4D4601-00000041", version: 1]
 extern block Relay { in In; out Out; }
-script S on none {
+script S {
     in Start;
     node n: Relay with { add in Begin; }
     link Start -> n.in[0];

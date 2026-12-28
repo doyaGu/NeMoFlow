@@ -5,22 +5,22 @@ block SwapDemo {
     reg a: int = 1;
     reg b: int = 2;
     reg enabled: bool = true; reg x: int = 3; reg y: int = 4;
-    on swap(Swap) {
+    on Swap as swap {
         if enabled {
             update { a = b; b = a; }
             enabled = !enabled;
             emit Done;
         }
     }
-    on fail(Fault) {
+    on Fault as fail {
         update { x = y; y = 1 / 0; }
         emit Done;
     }
 }
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;

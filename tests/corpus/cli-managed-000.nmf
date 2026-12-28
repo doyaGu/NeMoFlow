@@ -1,1 +1,1 @@
-overlay AddBridge on script("Script") {}
+overlay AddBridge for script("Script") {}

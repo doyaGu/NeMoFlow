@@ -21,7 +21,7 @@ block Twice {
     link x -> double.pin[1];
     link double.pout[0] -> y;
 }
-script S on none {
+script S {
     local a: float = 1.5;
     local b: Share = 2.0;
     local n: int = 3;

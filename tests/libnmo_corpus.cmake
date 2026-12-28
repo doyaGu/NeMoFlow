@@ -39,13 +39,13 @@ list(JOIN inputs "\n" lines)
 file(WRITE "${hosts}/all.list" "${lines}\n")
 
 file(WRITE "${hosts}/recipients.nmf" [=[
-script Receivers on none {
+script Receivers {
     in Start; in Stop; out Local; out First; out Second;
     lifecycle(start: Start, stop: Stop);
     fsm Listen(initial: Owner) {
-        state Owner { on here(message("Ping")) { emit Local; goto A; } }
-        state A { on there(message("Ping", target: object("Other"))) { emit First; goto B; } }
-        state B { on third(message("Ping", target: object("Another"))) { emit Second; goto Owner; } }
+        state Owner { on message("Ping") as here { emit Local; goto A; } }
+        state A { on message("Ping", target: object("Other")) as there { emit First; goto B; } }
+        state B { on message("Ping", target: object("Another")) as third { emit Second; goto Owner; } }
     }
 }
 ]=])

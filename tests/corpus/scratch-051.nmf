@@ -1,8 +1,8 @@
-script Receive on none {
+script Receive {
   in Start; in Stop; in A; in B;
   out Done;
   lifecycle(start: Start, stop: Stop);
-  on heard(message(" Custom Ping ")) { after task(10ms); }
-  on joined(all(A,B)) { emit Done; }
+  on message(" Custom Ping ") as heard { after task(10ms); }
+  on all(A,B) as joined { emit Done; }
   timer task: time { emit Done; }
 }

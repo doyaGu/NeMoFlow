@@ -2,4 +2,4 @@
 // do (two parameter types named "Set" in Registered Parameter); a text
 // names the first.
 @[guid: guid"4E4D4602-00000001"] extern type X = enum { A: 1, A: 2 };
-script S on none { }
+script S { }

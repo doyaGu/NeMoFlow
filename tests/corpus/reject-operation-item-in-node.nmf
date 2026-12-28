@@ -1,5 +1,5 @@
 import operations as O;
-script S on none {
+script S {
     node n: Nop {
         operation x: O."Square Root"(float) -> float;
     }

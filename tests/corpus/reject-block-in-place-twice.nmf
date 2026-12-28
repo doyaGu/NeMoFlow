@@ -1,1 +1,1 @@
-script S on none { in Start; block P { in A; } block P { in B; } }
+script S { in Start; block P { in A; } block P { in B; } }

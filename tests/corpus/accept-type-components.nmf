@@ -14,7 +14,7 @@ block Painter {
     link In -> relay.in[0];
     link relay.out[0] -> Out;
 }
-script S on none {
+script S {
     in In; out Out;
     node a: Painter;
     node b: Painter { in In; out Out; pin Tint: T.Color = T.Color(0, 0.5019608, 0, 1);

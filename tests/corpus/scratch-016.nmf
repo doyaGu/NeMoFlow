@@ -1,6 +1,6 @@
 block Relay {
     in Run;
     out Done;
-    on pass(Run) { emit Done; }
+    on Run as pass { emit Done; }
 }
-script Demo on none = Relay;
+script Demo = Relay;

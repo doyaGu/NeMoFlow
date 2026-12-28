@@ -1,5 +1,5 @@
 @[file_id: 7, base_sha256: "abababababababababababababababababababababababababababababababab"]
-script S on none {
+script S {
  raw io p = { a: 1 };
  raw io p = { a: 2 };
 }

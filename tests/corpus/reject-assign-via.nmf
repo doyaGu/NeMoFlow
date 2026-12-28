@@ -1,9 +1,8 @@
-// `x = VALUE via node;` names the native node that computes the value: an
-// Identity, a Parameter Selector or an Op. A Nop computes nothing.
-script S on none {
+// Nop cannot compute a value to publish. Identity can.
+script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
-    reg lit: bool = false;
-    node relay: Nop;
-    flow (Go) { lit = true via relay; emit Done; }
+    local lit: bool = false;
+    node relay: Nop(true) writes lit;
+    flow Go -> relay -> Done;
 }

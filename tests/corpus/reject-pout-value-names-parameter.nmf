@@ -1,5 +1,5 @@
 // `=` gives an output its value; the parameter it writes follows ->.
-script S on none {
+script S {
     in Start; out Done;
     local seen: bool = false;
     graph inner {

@@ -6,5 +6,5 @@ block MergeDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
 
-    on merged(any(Left, Right)) { emit Done; }
+    on any(Left, Right) as merged { emit Done; }
 }

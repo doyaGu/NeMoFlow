@@ -7,7 +7,7 @@ block Gate {
     setting Limit: int = 2;
     lifecycle(start: Start, stop: Stop);
     reg mode: int = 0;
-    on go(Go) {
+    on Go as go {
         if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
     }
 }
@@ -19,7 +19,7 @@ block Relay {
     link Enabled -> gate.pin[0];
     link gate.out[0] -> Out;
 }
-script Demo on none {
+script Demo {
     in Go; out Finished;
     local closed: bool = false;
     node relay: Relay;

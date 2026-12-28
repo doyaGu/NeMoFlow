@@ -1,6 +1,6 @@
-script S on none {
+script S {
  in A; out B; reg r: int = 0;
- on a(A) {
+ on A as a {
 emit = 1;
  }
 }

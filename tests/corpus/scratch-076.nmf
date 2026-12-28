@@ -5,11 +5,11 @@ extern array Energy = object("Energy") {
 
 const Penalty: int = 200;
 
-overlay EnergyPenalty on script("Gameplay_Energy") {
+overlay EnergyPenalty for script("Gameplay_Energy") {
     ref delay: node<Delayer> = path("Delayer");
     ref life: graph = path("sub Life");
     ref old: link = edge(delay.out["Out"], life.in[0],
-                        delay: 0, current_delay: 0);
+                        initial_delay: 0, current_delay: 0);
 
     replace old with deduct_points {
         if let Ok(points) = read(Energy[0].Points) {

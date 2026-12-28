@@ -1,2 +1,2 @@
 @[base_sha256: "abababababababababababababababababababababababababababababababab"]
-overlay P on script(file_id: 4) { }
+overlay P for script(file_id: 4) { }

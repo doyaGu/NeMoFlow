@@ -6,21 +6,21 @@ block FrameTimer {
     lifecycle(start: Start, stop: Stop);
     reg ticks: int = 0;
 
-    on startup(lifecycle.start) {
+    on lifecycle.start as startup {
         let before = ticks;
         after report(2, before: before);
     }
-    on tick(frame) { ticks += 1; }
-    on shutdown(lifecycle.stop) { cancel report; }
+    on frame as tick { ticks += 1; }
+    on lifecycle.stop as shutdown { cancel report; }
     timer report(before: int): frames {
         if ticks == before + 3 { emit Done; }
     }
 }
 
-overlay AddBridge on script("Script") {
+overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source2");
     ref dst: graph = path("Target2");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph peer {
         in Activate;

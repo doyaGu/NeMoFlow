@@ -1,6 +1,6 @@
-script S on none {
+script S {
  in A; out B; reg r: int = 0;
- on a(A) {
+ on A as a {
 
   let x = r + 1;
   let y: int = x * 2;
