@@ -34,7 +34,7 @@ static void rejects_syntax(const char *text, const char *message)
 
 static void parses_and_formats(void)
 {
-    const char source[] = "script Plain on none { in Run; out Done; }";
+    const char source[] = "script Plain { in Run; out Done; }";
     char *first = NULL, *second = NULL;
     size_t first_size = 0, second_size = 0;
     nmf_diagnostic_t diagnostic = {0};
@@ -53,7 +53,7 @@ static void parses_and_formats(void)
     REQUIRE(diagnostic.end_line == 2 && diagnostic.end_column == 1 && !diagnostic.path);
 
     const char overlay[] =
-        "overlay Probe on script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
+        "overlay Probe for script(\"Script\") { ref src:node<Nop>=path(\"Source\");"
         " ref dst: graph = path(\"Target\");"
         " graph bridge { node relay: Nop { in Activate; } } }";
     REQUIRE(nmf_ast_format(overlay, sizeof(overlay) - 1, &first, &first_size, &diagnostic)
@@ -68,48 +68,48 @@ static void parses_and_formats(void)
     nmf_free(second);
     nmf_free(first);
 
-    rejects_syntax("overlay Probe on script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
+    rejects_syntax("overlay Probe for script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
                    "'node' is a reserved word");
-    rejects_syntax("overlay Probe on script(\"Script\") { ref src: Nop = path(\"Source\"); }",
+    rejects_syntax("overlay Probe for script(\"Script\") { ref src: Nop = path(\"Source\"); }",
                    "Expected node, graph, link, parameter or object but found 'Nop'");
-    rejects_syntax("overlay Probe on script(\"Script\") {"
+    rejects_syntax("overlay Probe for script(\"Script\") {"
                    " graph bridge { node relay: Nop exact { in Activate; } } }",
                    "Expected ';' or a body but found 'exact'");
-    rejects_syntax("complete script Plain on none { }", "Expected a declaration but found 'complete'");
+    rejects_syntax("complete script Plain { }", "Expected a declaration but found 'complete'");
     rejects_syntax("module M() { in In; }", "Expected a declaration but found 'module'");
-    rejects_syntax("script S on none { generate bank for i in 0..3 step }",
+    rejects_syntax("script S { generate bank for i in 0..3 step }",
                    "Expected an expression");
-    rejects_syntax("script Plain on none { in Run: pulse; }", "Expected ';' but found ':'");
-    rejects_syntax("script Plain on none { in Count: int = 3; }", "Expected ';' but found ':'");
-    rejects_syntax("script Plain on none { out Value: int; }", "Expected ';' but found ':'");
-    rejects_syntax("@[file_id = 1] script Plain on none { }", "Expected ':' but found '='");
-    rejects_syntax("script Plain on none { in A; in B; lifecycle { start: A; stop: B; } }",
+    rejects_syntax("script Plain { in Run: pulse; }", "Expected ';' but found ':'");
+    rejects_syntax("script Plain { in Count: int = 3; }", "Expected ';' but found ':'");
+    rejects_syntax("script Plain { out Value: int; }", "Expected ';' but found ':'");
+    rejects_syntax("@[file_id = 1] script Plain { }", "Expected ':' but found '='");
+    rejects_syntax("script Plain { in A; in B; lifecycle { start: A; stop: B; } }",
                    "Expected '(' but found '{'");
     rejects_syntax("extern array Energy { column Points: int; }",
                    "Expected '=' but found '{'");
-    rejects_syntax("script Plain on none { pin P: pulse; }", "A reserved word must be quoted in a type name");
-    rejects_syntax("script Plain on none { node n: Nop(a.b: 1); }", "a name or a quoted name");
+    rejects_syntax("script Plain { pin P: pulse; }", "A reserved word must be quoted in a type name");
+    rejects_syntax("script Plain { node n: Nop(a.b: 1); }", "a name or a quoted name");
     rejects_syntax("extern block X { in A; reg r: int = 0; }", "declares only slots");
-    rejects_syntax("script S on none { node n: P with { pin Count; } }",
-                   "Expected '='");
-    rejects_syntax("script S on none { node n: P with { pin Count = 2; } { pin Count: int; } }",
+    rejects_syntax("script S { node n: P with { pin Count; } }",
+                   "A slot override needs");
+    rejects_syntax("script S { node n: P with { pin Count = 2; } { pin Count: int; } }",
                    "Expected a declaration");
-    rejects_syntax("script S on none { in A; lifecycle(start: A); }", "names both start and stop");
-    rejects_syntax("script S on none { in A; lifecycle(start: A, start: A, stop: A); }",
+    rejects_syntax("script S { in A; lifecycle(start: A); }", "names both start and stop");
+    rejects_syntax("script S { in A; lifecycle(start: A, start: A, stop: A); }",
                    "Duplicate lifecycle field");
-    rejects_syntax("script S on none { in A; lifecycle(begin: A, stop: A); }",
+    rejects_syntax("script S { in A; lifecycle(begin: A, stop: A); }",
                    "fields start and stop");
-    rejects_syntax("script S on none { reg r: lib.Type = 0; }", "qualified type name");
-    rejects_syntax("script S on none { pin p: \"\"; }", "type name cannot be empty");
+    rejects_syntax("script S { reg r: lib.Type = 0; }", "qualified type name");
+    rejects_syntax("script S { pin p: \"\"; }", "type name cannot be empty");
     rejects_syntax("@[file_id: 1] block X { in A; }", "cannot have the attribute 'file_id'");
-    rejects_syntax("@[guid: guid\"00000001-00000002\"] script S on none { }",
+    rejects_syntax("@[guid: guid\"00000001-00000002\"] script S { }",
                    "cannot have the attribute 'guid'");
     rejects_syntax("block Trap(self: Entity3D) { }", "'self' is a reserved word");
-    rejects_syntax("script Plain on none { in self; }", "'self' is a reserved word");
-    rejects_syntax("script Plain on none { in Run }", "Expected ';' but found '}'");
-    rejects_syntax("script Plain none { }", "Expected 'on' but found 'none'");
+    rejects_syntax("script Plain { in self; }", "'self' is a reserved word");
+    rejects_syntax("script Plain { in Run }", "Expected ';' but found '}'");
+    rejects_syntax("script Plain none { }", "Expected '{' but found 'none'");
 
-    const char disabled[] = "script Plain on none { raw w; }";
+    const char disabled[] = "script Plain { raw w; }";
     nmf_ast_t *tree = NULL;
     REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, &diagnostic) == NMF_UNSUPPORTED);
     REQUIRE(!tree && diagnostic.status == NMF_UNSUPPORTED);
@@ -123,10 +123,10 @@ static void parses_and_formats(void)
 static void expands_behavior_instances(void)
 {
     const char text[] =
-        "script S on none { in Start; in Stop; lifecycle(start:Start, stop:Stop);"
+        "script S { in Start; in Stop; lifecycle(start:Start, stop:Stop);"
         "generate bank for i in 0..2 {in I; out O; pin v:int; pout w:int; reg r:int=i;"
         "timer t(i:int):frames{r=i; emit O;}"
-        "node relay:Nop; on h(I){call relay(); r += i; w=v+r; if r>0 {after t(1,i:7);} else {cancel t;}}"
+        "node relay:Nop; on I as h{call relay(); r += i; w=v+r; if r>0 {after t(1,i:7);} else {cancel t;}}"
         "order h < t;} }";
     nmf_source_t input = SOURCE("generated.nmf", text);
     nmf_program_t *program = NULL;
@@ -156,7 +156,7 @@ static void expands_behavior_instances(void)
 static void expands_sibling_scopes(void)
 {
     enum { siblings = 96 };
-    char text[siblings * 80] = "script S on none {";
+    char text[siblings * 80] = "script S {";
     size_t size = strlen(text);
     for (int i = 0; i < siblings; ++i) {
         int n = snprintf(text + size, sizeof(text) - size,
@@ -183,7 +183,7 @@ static void expands_imported_templates(void)
 {
     char entry[] =
         "import \"lib/wrapper.nmf\" as templates;\n"
-        "script Example on none = templates.Wrap;\n";
+        "script Example = templates.Wrap;\n";
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
         "const Count: int = 2;\n" /* Seen where Wrap is declared, not where it is used. */
@@ -195,7 +195,7 @@ static void expands_imported_templates(void)
         "block Worker {\n"
         "    in Start; in Stop; in Run; out Done;\n"
         "    reg score: int = 0; lifecycle(start: Start, stop: Stop);\n"
-        "    on run(Run) { score += 1; emit Done; }\n"
+        "    on Run as run { score += 1; emit Done; }\n"
         "}\n";
     const nmf_source_t sources[] = {
         SOURCE("example/main.nmf", entry),
@@ -284,24 +284,24 @@ static char *trace_of(const char *text, size_t behavior, const char *output, con
  * are the boundary of its accesses. */
 static void behaves_beside_structure(void)
 {
-    static const char beside[] = "script S on none {\n"
+    static const char beside[] = "script S {\n"
                                  " in Start; in Stop; in Go; out Done;\n"
                                  " lifecycle(start: Start, stop: Stop);\n"
                                  " reg lit: bool = false;\n"
                                  " node relay: Nop; node back: Nop;\n"
                                  " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
-                                 " on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }\n"
-                                 " on stopped(lifecycle.stop) { emit Done; }\n"
+                                 " on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }\n"
+                                 " on lifecycle.stop as stopped { emit Done; }\n"
                                  "}\n";
-    static const char apart[] = "script S on none {\n"
+    static const char apart[] = "script S {\n"
                                 " in Start; in Stop; in Go; out Done;\n"
                                 " node relay: Nop; node back: Nop;\n"
                                 " graph b {\n"
                                 "  in Start; in Stop; in Go; in Relayed; out Done; out Back;\n"
                                 "  lifecycle(start: Start, stop: Stop);\n"
                                 "  reg lit: bool = false;\n"
-                                "  on toggled(Relayed) { lit = !lit; emit Back; }\n"
-                                "  on stopped(lifecycle.stop) { emit Done; }\n"
+                                "  on Relayed as toggled { lit = !lit; emit Back; }\n"
+                                "  on lifecycle.stop as stopped { emit Done; }\n"
                                 " }\n"
                                 " link Start -> b.in[0]; link Stop -> b.in[1];\n"
                                 " link Go -> relay.in[0]; link relay.out[0] -> b.in[3];\n"
@@ -312,13 +312,13 @@ static void behaves_beside_structure(void)
     char *two = trace_of(apart, 0, "Back", "Back");
     const char named[] =
         "import Logics as Logic;\n"
-        "script S on none {\n"
+        "script S {\n"
         " in Start; in Stop; in Go; out Done; lifecycle(start: Start, stop: Stop);\n"
         " reg lit: bool = false;\n"
         " node relay: Logic.Nop; node back: Nop { in \"In 0\"; out \"Out 0\"; }\n"
         " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
-        " on toggled(relay.out[\"Out 0\"]) { lit = !lit; emit back.in[\"In 0\"]; }\n"
-        " on stopped(lifecycle.stop) { emit Done; }\n"
+        " on relay.out[\"Out 0\"] as toggled { lit = !lit; emit back.in[\"In 0\"]; }\n"
+        " on lifecycle.stop as stopped { emit Done; }\n"
         "}\n";
     char *three = trace_of(named, 0, "back.in[0]", "Back");
     REQUIRE(!strcmp(one, three));
@@ -337,7 +337,7 @@ static void rejects(const char *text, nmf_status_t expected, const char *message
     nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
     if (status != expected || !diagnostic.detail || !strstr(diagnostic.detail, message))
-        fprintf(stderr, "status %d, diagnostic %s\n", (int)status,
+        fprintf(stderr, "%s\nstatus %d, diagnostic %s\n", text, (int)status,
                 diagnostic.detail ? diagnostic.detail : "unavailable");
     REQUIRE(status == expected && diagnostic.status == status && !program);
     if (!diagnostic.detail || !strstr(diagnostic.detail, message))
@@ -511,14 +511,14 @@ static void checks_grammar(void)
 {
     accepts("");
     accepts("// library with no declarations\n");
-    rejects("block Unused { on h(Missing) { emit Bad; } } script S on none {}",
+    rejects("block Unused { on Missing as h { emit Bad; } } script S {}",
             NMF_INVALID_SOURCE, "Unknown pulse or child 'Missing'");
-    rejects("block Unused { in X; on h(X) { emit Bad; } }",
+    rejects("block Unused { in X; on X as h { emit Bad; } }",
             NMF_INVALID_SOURCE, "Unknown pulse or child 'Bad'");
-    accepts("block Unused { in X; pulse Mid; out Y; on h(any(X, Mid)) { emit Y; } }");
+    accepts("block Unused { in X; pulse Mid; out Y; on any(X, Mid) as h { emit Y; } }");
     accepts("const guid = 1; const bytes = 2; const R = { k: guid + bytes, xs: [1, 4 + 5] };"
             "const K: int = R.k + R.xs[1] + [2, 3][0];"
-            "script S on none { local V: int = K; pin P: int; wire W: int = R.k; link W -> P; }");
+            "script S { local V: int = K; pin P: int; wire W: int = R.k; link W -> P; }");
     rejects("const K = {a: 1}.b;", NMF_INVALID_SOURCE, "No record field");
     rejects("const K = {a: 1 / 0};", NMF_INVALID_SOURCE, "E_FLOW_STATIC");
     rejects("const K = [1,2][2];", NMF_INVALID_SOURCE, "outside the constant list");
@@ -530,29 +530,29 @@ static void checks_grammar(void)
     rejects_syntax("extern type E = enum { A: 1, };", "type member");
     rejects_syntax("extern type F = flags { A: 1, };", "type member");
     rejects_syntax("extern type T = struct { A: int, };", "type member");
-    accepts("script S on none { in A; in B; lifecycle(\"start\": A, stop: B,);"
+    accepts("script S { in A; in B; lifecycle(\"start\": A, stop: B,);"
             "fsm M(\"initial\": Idle,) { state Idle { enter {} exit {} } } }");
-    accepts("overlay Edit on script(\"Main\") { ref g: graph = "
+    accepts("overlay Edit for script(\"Main\") { ref g: graph = "
             "path({name: \"Tar\" + \"get\", occurrence: 1 - 1}); }");
-    rejects_syntax("script S on none { state A {} }", "inside a state machine");
+    rejects_syntax("script S { state A {} }", "inside a state machine");
     rejects_syntax("block B { enter {} }", "inside a state");
     rejects_syntax("block B { exit {} }", "inside a state");
     rejects_syntax("block B { fsm M(initial: A) { in Start; } }", "holds states only");
     rejects_syntax("block B { timer t: never {} }", "timer clock");
     rejects_syntax("const K = f((k): 3);", "a name or a quoted name");
-    rejects_syntax("block B { on h(1 + 2) {} }", "Expected an event");
-    rejects_syntax("block B { on h(any(X, 1)) {} }", "Expected an event");
-    rejects_syntax("block B { on h(A) { emit 1; } }", "pulse output");
-    rejects_syntax("block B { on h(A) { after t(); } }", "duration first");
-    rejects_syntax("block B { on h(A) { after t(1, 2); } }", "parameter name");
-    rejects_syntax("block B { on h(A) { if {a: 1} {} } }", "parenthesized");
-    rejects("script S on none { in \"\"; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
-    rejects("script S on none { pin \"\": int; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
+    rejects_syntax("block B { on 1 + 2 as h {} }", "Expected a pulse or event");
+    rejects_syntax("block B { on any(X, 1) as h {} }", "Expected a pulse or event");
+    rejects_syntax("block B { on A as h { emit 1; } }", "pulse output");
+    rejects_syntax("block B { on A as h { after t(); } }", "duration first");
+    rejects_syntax("block B { on A as h { after t(1, 2); } }", "parameter name");
+    rejects_syntax("block B { on A as h { if {a: 1} {} } }", "parenthesized");
+    rejects("script S { in \"\"; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
+    rejects("script S { pin \"\": int; }", NMF_INVALID_SOURCE, "slot name cannot be empty");
 }
 
 static void checks_connections(void)
 {
-#define GRAPH(x) "script S on none { " x " }"
+#define GRAPH(x) "script S { " x " }"
 #define BAD(x, why) rejects(GRAPH(x), NMF_INVALID_SOURCE, why)
     accepts(GRAPH("in A; out B; graph N { in Run; out Done; }"
                   "link A -> (N).in[0]; link N.out[\"Done\"] -> B;"));
@@ -596,20 +596,20 @@ static void checks_connections(void)
 
 static void checks_edit_placement(void)
 {
-#define EDIT(x) "overlay Edit on script(\"Main\") { " x " }"
+#define EDIT(x) "overlay Edit for script(\"Main\") { " x " }"
 #define EMPTY(x) EDIT("generate empty for i in 0..0 { " x " }")
 #define WRONG(x) rejects(EMPTY(x), NMF_INVALID_SOURCE, "overlay edit level")
     rejects(EDIT("in Run;"), NMF_INVALID_SOURCE, "overlay edit level");
     WRONG("in Run;");
     WRONG("pin X: int;");
     WRONG("reg r: int = 0;");
-    WRONG("on h(A) {}");
+    WRONG("on A as h {}");
     WRONG("timer t: time {}");
     WRONG("block Unused {}");
     WRONG("extern object O: Entity3D = object(\"O\");");
     WRONG("operation Plus: O.Addition(int, int) -> int;");
     rejects(EDIT("ref g: graph<Missing> = path(\"Target\");"), NMF_INVALID_SOURCE, "cannot assert");
-    rejects(EMPTY("ref l: link<Nop> = edge(A,B);"), NMF_INVALID_SOURCE, "cannot assert");
+    rejects(EMPTY("ref l: link<Nop> = edge(A,B,initial_delay:0,current_delay:0);"), NMF_INVALID_SOURCE, "cannot assert");
     rejects(EMPTY("ref n: node = path(\"X\");"), NMF_INVALID_SOURCE, "requires an asserted type");
     rejects(EMPTY("ref p: parameter = parameter(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
     rejects(EMPTY("ref o: object = object(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
@@ -619,19 +619,19 @@ static void checks_edit_placement(void)
 #undef WRONG
 #undef EMPTY
 #undef EDIT
-    rejects("script S on none { graph A {}\n    delete A;\n}\n", NMF_INVALID_SOURCE,
+    rejects("script S { graph A {}\n    delete A;\n}\n", NMF_INVALID_SOURCE,
             "E_FLOW_STATIC 2:5: 'delete' is not allowed in a script body");
-    rejects("script S on none {\n    ref x: node<Nop> = path(\"X\");\n}\n", NMF_INVALID_SOURCE,
+    rejects("script S {\n    ref x: node<Nop> = path(\"X\");\n}\n", NMF_INVALID_SOURCE,
             "E_FLOW_STATIC 2:5: 'ref' is not allowed in a script body");
-    rejects("overlay Edit on script(\"Main\") { graph New {\n    delete region \"old\";\n} }",
+    rejects("overlay Edit for script(\"Main\") { graph New {\n    delete region \"old\";\n} }",
             NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:5: 'delete region' is not allowed in a graph body");
-    rejects("script S on none { generate empty for i in 0..0 {\n    replace old with r {}\n} }",
+    rejects("script S { generate empty for i in 0..0 {\n    replace old with r {}\n} }",
             NMF_INVALID_SOURCE, "E_FLOW_STATIC 2:5: 'replace' is not allowed in a script body");
-    accepts("overlay Edit on script(\"Main\") { generate bank for i in 0..1 {"
+    accepts("overlay Edit for script(\"Main\") { generate bank for i in 0..1 {"
             " ref x: graph = path(\"X\"); delete x; delete region \"old\"; } }");
 
     const nmf_source_t sources[] = {
-        SOURCE("main.nmf", "import \"defs.nmf\" as D; script S on none {}"),
+        SOURCE("main.nmf", "import \"defs.nmf\" as D; script S {}"),
         SOURCE("defs.nmf", "block Unused { block Nested {\n    ref x: graph = path(\"X\");\n} }")};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic = {0};
@@ -1009,7 +1009,7 @@ static void checks_effects(void)
 static void checks_overlay_selectors(void)
 {
     static const char valid[] =
-        "const Id = 2; overlay Edit on script(file_id: Id) {"
+        "const Id = 2; overlay Edit for script(file_id: Id) {"
         " ref a: node<Nop> = path(file_id: 4294967295); ref b: graph = path(\"Outer\"); }";
     const nmf_source_t source[] = {SOURCE("overlay.nmf", valid)};
     nmf_program_t *program = NULL;
@@ -1020,52 +1020,52 @@ static void checks_overlay_selectors(void)
     nmf_free(text);
     nmf_program_destroy(program);
 
-    rejects("overlay Edit on path(\"Main\") {}", NMF_INVALID_SOURCE, "Expected script(");
-    rejects("overlay Edit on script(\"Main\") { ref a: graph = file_id(2); }",
+    rejects("overlay Edit for path(\"Main\") {}", NMF_INVALID_SOURCE, "Expected script(");
+    rejects("overlay Edit for script(\"Main\") { ref a: graph = file_id(2); }",
             NMF_INVALID_SOURCE, "Expected path(");
-    rejects("overlay Edit on script(\"Main\") { ref a: graph = script(file_id: 2); }",
+    rejects("overlay Edit for script(\"Main\") { ref a: graph = script(file_id: 2); }",
             NMF_INVALID_SOURCE, "Expected path(");
-    rejects("overlay Edit on script(file_id: 4294967296) {}", NMF_INVALID_SOURCE,
+    rejects("overlay Edit for script(file_id: 4294967296) {}", NMF_INVALID_SOURCE,
             "Integer does not fit a 32-bit field");
-    rejects("overlay Edit on script(\"Main\") { ref a: graph = path(file_id: 0); }",
+    rejects("overlay Edit for script(\"Main\") { ref a: graph = path(file_id: 0); }",
             NMF_INVALID_SOURCE, "nonzero unsigned 32-bit");
-    rejects("overlay Edit on script(\"Main\\u0000Other\") {}", NMF_INVALID_SOURCE,
+    rejects("overlay Edit for script(\"Main\\u0000Other\") {}", NMF_INVALID_SOURCE,
             "A static string cannot contain NUL");
-    rejects("overlay Edit on script(\"Main\") { ref a: parameter<int> = path(file_id: 4); }",
+    rejects("overlay Edit for script(\"Main\") { ref a: parameter<int> = path(file_id: 4); }",
             NMF_INVALID_SOURCE, "Expected parameter(file_id: N)");
-    rejects("overlay Edit on script(\"Main\") { ref a: object<int> = object(file_id: 4); }",
+    rejects("overlay Edit for script(\"Main\") { ref a: object<int> = object(file_id: 4); }",
             NMF_INVALID_SOURCE, "requires an object reference type");
 }
 
 static void checks_event_pulses(void)
 {
-#define HEAD "script S on none { in Start; in Stop; in A; out Done; " \
+#define HEAD "script S { in Start; in Stop; in A; out Done; " \
              "lifecycle(start: Start, stop: Stop); " \
              "graph peer { in In; out Other; pout Data: int; out Ready; } "
-    rejects(HEAD "on left(peer.out[\"Ready\"]) {} on right(peer.out[1]) {} }",
+    rejects(HEAD "on peer.out[\"Ready\"] as left {} on peer.out[1] as right {} }",
             NMF_INVALID_SOURCE, "Another handler already takes the event");
-    rejects(HEAD "fsm F(initial: Active) { state Active { on left(peer.out[\"Ready\"]) {} "
-                 "on right(peer.out[1]) {} } } }",
+    rejects(HEAD "fsm F(initial: Active) { state Active { on peer.out[\"Ready\"] as left {} "
+                 "on peer.out[1] as right {} } } }",
             NMF_INVALID_SOURCE, "not handled by another handler");
-    rejects(HEAD "on both(any(peer.out[1], peer.out[\"Ready\"])) {} }",
+    rejects(HEAD "on any(peer.out[1], peer.out[\"Ready\"]) as both {} }",
             NMF_INVALID_SOURCE, "any takes distinct input pulses");
-    rejects(HEAD "on both(all(peer.out[\"Ready\"], peer.out[1])) {} }",
+    rejects(HEAD "on all(peer.out[\"Ready\"], peer.out[1]) as both {} }",
             NMF_INVALID_SOURCE, "all takes distinct input pulses");
-    rejects(HEAD "on bad(peer.out[\"Data\"]) {} }",
+    rejects(HEAD "on peer.out[\"Data\"] as bad {} }",
             NMF_INVALID_SOURCE, "no output pulse named 'Data'");
-    rejects(HEAD "on bad(A) { emit peer.in[\"Missing\"]; } }",
+    rejects(HEAD "on A as bad { emit peer.in[\"Missing\"]; } }",
             NMF_INVALID_SOURCE, "no input pulse named 'Missing'");
     rejects(HEAD "node duplicate: Nop { in Take; out Ready; out Ready; } "
-                 "on bad(duplicate.out[\"Ready\"]) {} }",
+                 "on duplicate.out[\"Ready\"] as bad {} }",
             NMF_INVALID_SOURCE, "Pulse name 'Ready' is ambiguous");
-    rejects(HEAD "in message; on bad(message) {} }",
+    rejects(HEAD "in message; on message as bad {} }",
             NMF_INVALID_SOURCE, "'message' is an event keyword here; rename");
-    rejects(HEAD "in fall; fsm F(initial: Active) { state Active { on bad(fall) {} } } }",
+    rejects(HEAD "in fall; fsm F(initial: Active) { state Active { on fall as bad {} } } }",
             NMF_INVALID_SOURCE, "'fall' is an event keyword here; rename");
-    rejects(HEAD "in rise; on bad(any(A, rise)) {} }",
+    rejects(HEAD "in rise; on any(A, rise) as bad {} }",
             NMF_INVALID_SOURCE, "'rise' is an event keyword here; rename");
     const char good[] = HEAD "in message; graph sibling { out frame; } "
-                              "on heard(message(\"Ping\")) {} on arrival(sibling.out[\"frame\"]) {} }";
+                              "on message(\"Ping\") as heard {} on sibling.out[\"frame\"] as arrival {} }";
 #undef HEAD
     const nmf_source_t source = SOURCE("event-names.nmf", good);
     nmf_program_t *program = NULL;
@@ -1077,7 +1077,7 @@ static void checks_slot_overrides(void)
 {
 #define TEMPLATE "block P(n: int) { pin Count: int = n; local First: int = 2; " \
                  "setting Mask: int = 3; local Last: int = 4; } " \
-                 "script S on none { node p: P(n: 1) with { "
+                 "script S { node p: P(n: 1) with { "
     rejects(TEMPLATE "pin Count = 8; pin[0] = 9; } }", NMF_INVALID_SOURCE,
             "Slot 'Count' is overridden twice");
     rejects(TEMPLATE "setting[1] = 9; } }", NMF_INVALID_SOURCE,
@@ -1086,11 +1086,11 @@ static void checks_slot_overrides(void)
             "override index must be a nonnegative static integer");
     rejects(TEMPLATE "local Last: float = 9; } }", NMF_INVALID_SOURCE,
             "override type differs from slot 'Last'");
-    rejects("script S on none { node n: Nop with { pin[0] = 2; } }", NMF_UNSUPPORTED,
+    rejects("script S { node n: Nop with { pin[0] = 2; } }", NMF_UNSUPPORTED,
             "requires a host catalog or an extern block declaration");
-    rejects("import Logics as Logic; script S on none { node n: Logic.Counter with { "
+    rejects("import Logics as Logic; script S { node n: Logic.Counter with { "
             "pin Count = 3; pin[0] = 4; } }", NMF_INVALID_SOURCE, "Slot 'Count' is overridden twice");
-    const char declared[] = "import Logics as Logic; script S on none { "
+    const char declared[] = "import Logics as Logic; script S { "
                             "node n: Logic.Counter with { pin Count: int = 3; } }";
     const nmf_source_t declared_input = SOURCE("declared-with.nmf", declared);
     nmf_program_t *seen = NULL;
@@ -1124,7 +1124,7 @@ static void expands_contextual_names(void)
     const char text[] =
         "const step: int = 2;\n"
         "block module { in this; out step; }\n"
-        "script this on none {\n"
+        "script this {\n"
         "    generate bank for i in step - 2..=step step step { node n: module; }\n"
         "}\n";
     const nmf_source_t source = SOURCE("names.nmf", text);
@@ -1132,7 +1132,7 @@ static void expands_contextual_names(void)
     REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
     char *expanded = NULL;
     REQUIRE(nmf_ast_print(nmf_program_ast(program), &expanded, NULL) == NMF_OK);
-    REQUIRE(strstr(expanded, "script this on none"));
+    REQUIRE(strstr(expanded, "script this"));
     REQUIRE(strstr(expanded, "bank[0].n") && strstr(expanded, "bank[2].n"));
     REQUIRE(!strstr(expanded, "bank[1].n"));
     nmf_free(expanded);
@@ -1210,38 +1210,35 @@ static void checks_review_regressions(void)
             NMF_INVALID_SOURCE, "parent");
 #define LIFTED "@[file_id:1, base_sha256:\"" \
                "0000000000000000000000000000000000000000000000000000000000000000\"]" \
-               " script Saved on none { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"
+               " script Saved { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"
 #define ID_PAIR " local y: float = 0.0; graph g { local x: float = 0.0; local z: float = 0.0; }" \
-                " node a: L.Identity; node b: L.Identity;"
-#define RACE " flow (Go) { g.x = 1.0 via a; y = g.x via b; }"
-    rejects("import Logics as L; script S on none { in Go;" ID_PAIR RACE "}",
-            NMF_INVALID_SOURCE, "read it in a then");
-    rejects("import Logics as L; overlay Edit on script(\"Host\") {graph R { in Go;" ID_PAIR RACE "}}",
-            NMF_INVALID_SOURCE, "read it in a then");
-    rejects("import Logics as L;" LIFTED ID_PAIR RACE "}}", NMF_INVALID_SOURCE, "read it in a then");
-    accepts("import Logics as L; script S on none { in Go;" ID_PAIR
-            "flow (Go) { g.x = 1.0 via a; y = g.z via b; }}");
+                " node a: L.Identity(1.0) writes g.x;"
+#define RACE " node b: L.Identity(g.x) writes y; flow Go -> [a, b];"
+    rejects("import Logics as L; script S { in Go;" ID_PAIR RACE "}",
+            NMF_INVALID_SOURCE, "Pulse conflict");
+    rejects("import Logics as L; overlay Edit for script(\"Host\") {graph R { in Go;" ID_PAIR RACE "}}",
+            NMF_INVALID_SOURCE, "Pulse conflict");
+    rejects("import Logics as L;" LIFTED ID_PAIR RACE "}}", NMF_INVALID_SOURCE, "Pulse conflict");
+    accepts("import Logics as L; script S { in Go;" ID_PAIR
+            "node b: L.Identity(g.z) writes y; flow Go -> [a, b]; }");
     accepts("import Logics as L;" LIFTED ID_PAIR
-            "flow (Go) { g.x = 1.0 via a then { y = g.x via b; } }}}");
-    rejects(LIFTED "flow (frame) {emit Done;} }}", NMF_INVALID_SOURCE, "not a pulse");
-    rejects(LIFTED "flow (Go) {let v = 1;} }}", NMF_INVALID_SOURCE, "A flow is links");
-    rejects(LIFTED "flow (Go) {emit Missing;} }}", NMF_INVALID_SOURCE, "A flow is links");
-    accepts(LIFTED "flow (Go) {emit Done;} }}");
+            "node b: L.Identity(g.x) writes y; flow Go -> a -> b; }}");
+    rejects(LIFTED "flow frame -> Done; }}", NMF_INVALID_SOURCE, "not declared");
+    rejects(LIFTED "flow Go -> Missing; }}", NMF_INVALID_SOURCE, "not declared");
+    accepts(LIFTED "flow Go -> Done; }}");
 #undef RACE
 #undef ID_PAIR
 #undef LIFTED
-#define VIA_INT "@[guid: guid\"15151652-aeefffd5\", version: 65536]" \
-                "extern block IdInt {in x; out Out; pin \"pIn 0\": int; pout \"pOut 0\": int;}" \
-                "script S on none { in Start; in Stop; lifecycle(start: Start, stop: Stop);" \
-                "in Go; local x: int = 0; reg y: int = 0; node a: IdInt;" \
-                "on handler(Go) { x = 1 via a;"
-    rejects(VIA_INT "y = \"x\"; }}", NMF_INVALID_SOURCE, "read it in a then");
-    rejects(VIA_INT "x += 2; }}", NMF_INVALID_SOURCE, "read it in a then");
-    accepts(VIA_INT "emit relay.in[\"x\"]; } node relay: IdInt; }");
-#undef VIA_INT
+#define WRITE_INT "import Logics as L; script S { in Start; in Stop; lifecycle(start: Start, stop: Stop);" \
+                  "in Go; local x: int = 0; reg y: int = 0; node a: L.Identity(1) writes x;" \
+                  "on Go as handler { emit a.in[0];"
+    rejects(WRITE_INT "y = \"x\"; }}", NMF_INVALID_SOURCE, "conflict");
+    rejects(WRITE_INT "x += 2; }}", NMF_INVALID_SOURCE, "conflict");
+    accepts(WRITE_INT "emit relay.in[0]; } node relay: L.Nop; }");
+#undef WRITE_INT
 #define BOUND_NODE(slots) \
     "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }" \
-    "script Compute on host { in Run; node n: prototype<guid\"6bb8699a-29fb6a4b\"> with {" slots "} }" \
+    "script Compute for host { in Run; node n: prototype<guid\"6bb8699a-29fb6a4b\"> with {" slots "} }" \
     "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;" \
     " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];" \
     " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\"," \
@@ -1253,74 +1250,58 @@ static void checks_review_regressions(void)
     rejects(BOUND_NODE("add pout fake: int;"), NMF_INVALID_SOURCE, "no pin");
 #undef BOUND_NODE
     /* A message string does not connect a graph output to a handler. */
-    rejects("script S on none { in Start; in Stop; out Done; node relay: Nop;"
-            " lifecycle(start: Start, stop: Stop); on h(message(\"Done\")) { emit relay.in[0]; }"
-            " flow (relay.out[0]) { emit Done loops; } }",
+    rejects("import Logics as L; script S { in Start; in Stop; out Done; node relay: L.Nop;"
+            " lifecycle(start: Start, stop: Stop); on message(\"Done\") as h { emit relay.in[0]; }"
+            " flow relay.out[0] -> Done loops; }",
             NMF_INVALID_SOURCE, "loops marks a loop");
-    rejects("script S on none { in Start; in Stop; out Done; node relay: Nop;"
-            " lifecycle(start: Start, stop: Stop); on h(message(\"Done\")) { emit relay.in[0]; }"
+    rejects("import Logics as L; script S { in Start; in Stop; out Done; node relay: L.Nop;"
+            " lifecycle(start: Start, stop: Stop); on message(\"Done\") as h { emit relay.in[0]; }"
             " link back = relay.out[0] -> Done {current_delay:1, initial_delay:1, loops:true}; }",
             NMF_INVALID_SOURCE, "loops marks a loop");
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
-        "script Compute on host { in Run; on hit(Run) {} }\n"
+        "script Compute for host { in Run; on Run as hit {} }\n"
         "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;"
         " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];"
         " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\","
         " settings:{flags:2}, inputs:[{symbol:&entry,index:1,id:3,name:\"Run\",flags:1}]}]; }",
-        "script Compute on none");
+        "script Compute");
     check_expanded_source(
-        "script S on none { in Go; out Done; node n: Nop;"
-        " on flow(Go) { emit n.in[0] then { emit Done; } } }", "on flow(Go)");
+        "script S { in Go; out Done; node n: Nop;"
+        " on Go as flow { emit n.in[0] then out[0] { emit Done; } } }", "on Go as flow");
 
-    /* C2: via assignment with `then` chain must preserve the `then` handler. */
-    const char via_then[] =
-        "import Logics as L;\n"
-        "script S on none {\n"
-        "    in Go; out Done;\n"
-        "    local x: float = 0.0;\n"
-        "    node id: L.Identity;\n"
-        "    node tail: L.Nop;\n"
-        "    flow (Go) { x = 42.0 via id then { emit tail.in[0]; } }\n"
-        "    link tail.out[0] -> Done;\n"
-        "}\n";
-    const nmf_source_t vt = SOURCE("via-then.nmf", via_then);
+    /* Expansion must preserve the continuation edge and publication. */
+    check_expanded_source("import Logics as L; script S { in Go; out Done; local x: float = 0.0;"
+                          "node id: L.Identity(42.0) writes x; node tail: L.Nop;"
+                          "flow Go -> id -> tail -> Done; }", "link id.out[0] -> tail.in[0];");
     nmf_program_t *program = NULL;
     nmf_diagnostic_t d = {0};
-    nmf_status_t vt_rc = nmf_program_analyze(&vt, 1, test_libraries(), &program, &d);
-    if (vt_rc != NMF_OK)
-        fprintf(stderr, "via_then failed (%d): %s\n", vt_rc, d.detail ? d.detail : "");
-    REQUIRE(vt_rc == NMF_OK);
-    char *printed = NULL;
-    REQUIRE(nmf_ast_print(nmf_program_ast(program), &printed, NULL) == NMF_OK);
-    REQUIRE(strstr(printed, "link id.out[0] -> tail.in[0];"));
-    nmf_free(printed);
-    nmf_program_destroy(program);
-    nmf_diagnostic_release(&d);
 
     /* H5: `without in` may only omit trailing pulses, and `without` is rejected on user blocks. */
     rejects("import Logics as L;\n"
-            "script S on none { node c: L.Counter with { without in In; } }\n",
+            "script S { node c: L.Counter with { without in In; } }\n",
             NMF_INVALID_SOURCE, "without in can only omit trailing pulses");
     rejects("block B { local x: int = 1; }\n"
-            "script S on none { node b: B with { without local x; } }\n",
+            "script S { node b: B with { without local x; } }\n",
             NMF_INVALID_SOURCE, "without");
 
-    /* C5: via_input rejects out-of-range / negative selector indices cleanly. */
+    /* C5: Flow rejects out-of-range selector indices cleanly. */
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in Go; local x: int = 0;\n"
             "    node sel: L.\"Parameter Selector\";\n"
-            "    on go(Go) { x = 1 via sel.in[5000]; }\n"
+            "    flow Go -> sel.in[5000];\n"
             "}\n",
-            NMF_INVALID_SOURCE, "in[");
+            NMF_INVALID_SOURCE, "pulse input");
 
     /* C4: deep `then` chains (> 512) are rejected cleanly without stack overflow. */
     nmf_buffer_t deep = {0};
-    nmf_printf(&deep, "script S on none { in Go; out Done; on go(Go) { emit Done");
+    nmf_printf(&deep, "script S { in Go; out Done; on Go as go { emit a.in[0]");
     for (int i = 0; i < 600; i++)
-        nmf_printf(&deep, " then emit Done");
+        nmf_printf(&deep, " then out[0] { emit a.in[0]");
+    for (int i = 0; i < 600; i++)
+        nmf_printf(&deep, " }");
     nmf_printf(&deep, "; } }\n");
     nmf_append(&deep, "", 1);
     REQUIRE(!deep.failed);
@@ -1330,41 +1311,17 @@ static void checks_review_regressions(void)
     nmf_diagnostic_release(&d);
     free(deep.data);
 
-    /* Chained `then let` / `then x = ...` without `via` must not silently
-     * overwrite registers in named handlers or pass through elaboration. */
-    rejects("import Logics as L;\n"
-            "script S on none {\n"
-            "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
-            "    reg x: int = 0; node relay: L.Nop;\n"
-            "    on go(Go) { emit relay.in[0] then let x = 1; }\n"
-            "}\n",
-            NMF_INVALID_SOURCE, "A chained let names a node's output with via");
-    rejects("import Logics as L;\n"
-            "script S on none {\n"
-            "    in Go; node relay: L.Nop;\n"
-            "    flow (Go) { emit relay.in[0] then let x = 1; }\n"
-            "}\n",
-            NMF_INVALID_SOURCE, "A chained let names a node's output with via");
-    rejects("import Logics as L;\n"
-            "script S on none {\n"
-            "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
-            "    reg x: int = 0; node relay: L.Nop;\n"
-            "    on go(Go) { emit relay.in[0] then x = 1; }\n"
-            "}\n",
-            NMF_INVALID_SOURCE, "A chained assignment after then names a node with via");
-    rejects("import Logics as L;\n"
-            "script S on none {\n"
-            "    in Go; node relay: L.Nop;\n"
-            "    flow (Go) { emit relay.in[0] then g.x = 1; }\n"
-            "}\n",
-            NMF_INVALID_SOURCE, "Only a via assignment writes another graph's Local");
+    /* An unbraced statement cannot serve as an output continuation. */
+    rejects_syntax("script S {on Go as go {emit relay.in[0] then let x = 1;}}", "Expected 'out'");
+    rejects_syntax("script S {on Go as go {emit relay.in[0] then x = 1;}}", "Expected 'out'");
+    rejects_syntax("script S {on Go as go {emit relay.in[0] then g.x = 1;}}", "Expected 'out'");
     {
         const char braced_then_let[] =
             "import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in Start; in Stop; in Go; lifecycle(start: Start, stop: Stop);\n"
             "    reg count: int = 0; node relay: L.Nop;\n"
-            "    on go(Go) { emit relay.in[0] then { let x = 1; count += x; } }\n"
+            "    on Go as go { emit relay.in[0] then out[0] { let x = 1; count += x; } }\n"
             "}\n";
         const nmf_source_t ok_src = SOURCE("braced-then-let.nmf", braced_then_let);
         program = NULL;
@@ -1376,14 +1333,14 @@ static void checks_review_regressions(void)
     /* `loops` marks are checked on quoted pulses (both open and cyclic) and
      * inside for, if let, timer, and fsm/state containers. */
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
-            "    flow (\"Go Now\") { emit a.in[0]; }\n"
-            "    flow (a.out[0]) { emit \"Done Now\" loops; }\n"
+            "    flow \"Go Now\" -> a.in[0];\n"
+            "    flow a.out[0] -> \"Done Now\" loops;\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
             "    link \"Go Now\" -> a.in[0];\n"
             "    link e = a.out[0] -> \"Done Now\" { current_delay: 0, initial_delay: 0, loops: true };\n"
@@ -1392,19 +1349,19 @@ static void checks_review_regressions(void)
     {
         const char *const valid_quoted_loops[] = {
             "import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in \"Go Now\"; pulse \"Loop Back\"; node a: L.Nop;\n"
             "    link \"Go Now\" -> \"Loop Back\";\n"
             "    link \"Loop Back\" -> a.in[0];\n"
             "    link e = a.out[0] -> \"Loop Back\" { current_delay: 0, initial_delay: 0, loops: true };\n"
             "}\n",
             "import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in \"Go Now\";\n"
             "    graph g {\n"
             "        in \"Loop In\"; out \"Loop Out\"; node a: L.Nop;\n"
-            "        flow (\"Loop In\") { emit a.in[0]; }\n"
-            "        flow (a.out[0]) { emit \"Loop Out\" loops; }\n"
+            "        flow \"Loop In\" -> a.in[0];\n"
+            "        flow a.out[0] -> \"Loop Out\" loops;\n"
             "    }\n"
             "    link \"Go Now\" -> g.in[\"Loop In\"];\n"
             "    link g.out[\"Loop Out\"] -> g.in[\"Loop In\"];\n"
@@ -1423,7 +1380,7 @@ static void checks_review_regressions(void)
      * where quoted pulses are NMF_VALUE_STRING expressions. */
     rejects("@[file_id: 1, base_sha256: \""
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
-            "script S on none {\n"
+            "script S {\n"
             "    @[file_id: 2] in \"Go Now\";\n"
             "    @[file_id: 3] out \"Done Now\";\n"
             "    @[file_id: 4] node a: Nop;\n"
@@ -1435,7 +1392,7 @@ static void checks_review_regressions(void)
         const char anchored_quoted_loop[] =
             "@[file_id: 1, base_sha256: \""
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
-            "script S on none {\n"
+            "script S {\n"
             "    @[file_id: 2] in \"Go Now\";\n"
             "    @[file_id: 3] graph g {\n"
             "        @[file_id: 4] in \"Loop In\";\n"
@@ -1452,77 +1409,56 @@ static void checks_review_regressions(void)
         nmf_program_destroy(program);
         nmf_diagnostic_release(&d);
     }
-    rejects("script S on none {\n"
+    rejects("script S {\n"
             "    in Go; out Done;\n"
-            "    on go(Go) { for i in 0..1 { emit Done loops; } }\n"
+            "    on Go as go { for i in 0..1 { emit Done loops; } }\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
-    rejects("script S on none {\n"
+    rejects("script S {\n"
             "    in Go; out Done;\n"
             "    timer tick: frames { emit Done loops; }\n"
-            "    on go(Go) { after tick(1); }\n"
+            "    on Go as go { after tick(1); }\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
-    rejects("script S on none {\n"
+    rejects("script S {\n"
             "    in Go; out Done;\n"
             "    fsm m(initial: idle) {\n"
             "        state idle { enter { emit Done loops; } }\n"
             "    }\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
-    rejects("script S on none {\n"
+    rejects("script S {\n"
             "    extern array A = object(\"Data\") { column v: int; }\n"
             "    in Go; out Done;\n"
-            "    on go(Go) { if let Ok(_) = read(A[0].v) { emit Done loops; } }\n"
+            "    on Go as go { if let Ok(_) = read(A[0].v) { emit Done loops; } }\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
 
-    /* 1A + order convergence: unnamed `on (...)` is rejected; sibling
-     * read-after-write inside ANY `flow (...)` (even after a node output)
-     * requires an explicit `then`. */
-    rejects_syntax("script S on none { in Go; out Done; on (Go) { emit Done; } }",
-                   "write 'flow (event) { ... }' for forwarding links");
-    rejects("import Logics as L;\n"
-            "script S on none {\n"
-            "    in Go; local x: float = 0.0; local y: float = 0.0;\n"
-            "    node first: L.Nop; node id: L.Identity; node id2: L.Identity;\n"
-            "    link Go -> first.in[0];\n"
-            "    flow (first.out[0]) { x = 1.0 via id; y = x via id2; }\n"
-            "}\n",
-            NMF_INVALID_SOURCE, "flow statements are links whose order is not fixed by the block; read it in a then");
-    {
-        const char ordered_with_then[] =
-            "import Logics as L;\n"
-            "script S on none {\n"
-            "    in Go; local x: float = 0.0; local y: float = 0.0;\n"
-            "    node first: L.Nop; node id: L.Identity; node id2: L.Identity;\n"
-            "    link Go -> first.in[0];\n"
-            "    flow (first.out[0]) { x = 1.0 via id then { y = x via id2; } }\n"
-            "}\n";
-        const nmf_source_t ok_then = SOURCE("flow-then-order.nmf", ordered_with_then);
-        program = NULL;
-        REQUIRE(nmf_program_analyze(&ok_then, 1, test_libraries(), &program, &d) == NMF_OK);
-        nmf_program_destroy(program);
-        nmf_diagnostic_release(&d);
-    }
+    rejects_syntax("script S { in Go; out Done; on (Go) { emit Done; } }", "Expected an event followed by");
+#define SIBLING "import Logics as L; script S { in Go; local x:float=0.0; local y:float=0.0;" \
+                "node first:L.Nop; node id:L.Identity(1.0) writes x; node id2:L.Identity(x) writes y;" \
+                "link Go -> first.in[0];"
+    rejects(SIBLING "flow first.out[0] -> [id, id2]; }", NMF_INVALID_SOURCE, "Pulse conflict");
+    accepts(SIBLING "flow first.out[0] -> id -> id2; }");
+#undef SIBLING
 
     /* 3B: `add` is required for dynamic slots in `with` and rejected on user
      * blocks or existing prototype slots; `@[raw_name]` renames slots. */
     rejects("block B { local x: int = 1; }\n"
-            "script S on none { node b: B with { add local y: int = 2; } }\n",
+            "script S { node b: B with { add local y: int = 2; } }\n",
             NMF_INVALID_SOURCE, "add applies only to native nodes");
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    node sel: L.\"Parameter Selector\" with { pin \"pIn 2\": float = 1.0; }\n"
             "}\n",
             NMF_INVALID_SOURCE, "write 'add ...' to add a slot");
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    node sel: L.\"Parameter Selector\" with { add pin \"pIn 0\": float = 1.0; }\n"
             "}\n",
             NMF_INVALID_SOURCE, "already a slot of the block; leave out add to override it");
     rejects("import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    node sel: L.\"Parameter Selector\" with {\n"
             "        add in \"In 2\";\n"
             "        @[raw_name: \"Alias\"] in \"In 2\";\n"
@@ -1532,7 +1468,7 @@ static void checks_review_regressions(void)
     {
         const char explicit_add_and_raw[] =
             "import Logics as L;\n"
-            "script S on none {\n"
+            "script S {\n"
             "    in Go; local out_val: float = 0.0;\n"
             "    node sel: L.\"Parameter Selector\" with {\n"
             "        @[raw_name: \"Saved 0\"] pin \"pIn 0\": float = 1.0;\n"
@@ -1540,9 +1476,9 @@ static void checks_review_regressions(void)
             "        add in \"In 2\";\n"
             "        add pin \"pIn 2\": float = 2.0;\n"
             "        @[raw_name: \"pIn 2\"] add pin pIn2_2: float = 3.0;\n"
-            "        @[raw_name: \"Picked\"] pout Selected: float -> out_val;\n"
+            "        @[raw_name: \"Picked\"] pout Selected: float writes out_val;\n"
             "    }\n"
-            "    flow (Go) { emit sel.in[2]; }\n"
+            "    flow Go -> sel.in[2];\n"
             "}\n";
         const nmf_source_t ok_add = SOURCE("with-add-raw.nmf", explicit_add_and_raw);
         program = NULL;

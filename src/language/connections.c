@@ -822,7 +822,7 @@ static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, b
         check_wires(g);
     if (!st->failed && !saved)
         check_cycles(g);
-    if (!st->failed && !partial && !saved && !overlay)
+    if (!st->failed && !partial && !saved)
         check_pulse_effects(g);
     st->source = original;
 }

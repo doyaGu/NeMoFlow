@@ -214,6 +214,14 @@ static void read_value(propagation_t *p, binding_t *h, access_t *pending, const 
         return;
     bool c;
     switch (e->kind) {
+    case NMF_EXPR_VALUE: {
+        /* In a scalar handler expression a quoted name is a storage read,
+         * just as in the behavior checker's storage_read. */
+        nmf_text_t name;
+        if (nmf_static_string(e, &name))
+            observe(p, h, pending, named(h->scope, name), false, e->span);
+        break;
+    }
     case NMF_EXPR_PATH:
         if (!e->as.path.count)
             observe(p, h, pending, lookup(h->scope, e), false, e->span);
@@ -221,7 +229,9 @@ static void read_value(propagation_t *p, binding_t *h, access_t *pending, const 
             nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if (step->kind == NMF_POSTFIX_CALL)
                 for (size_t j = 0; j < step->as.call.count; j++)
-                    read_value(p, h, pending, step->as.call.items[j].value);
+                    /* A bare string argument to an operation is a literal. */
+                    if (step->as.call.items[j].value->kind != NMF_EXPR_VALUE)
+                        read_value(p, h, pending, step->as.call.items[j].value);
             if (step->kind == NMF_POSTFIX_INDEX)
                 read_value(p, h, pending, step->as.index);
         }
