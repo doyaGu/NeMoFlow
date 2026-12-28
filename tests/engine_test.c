@@ -1536,9 +1536,9 @@ static bool check_wire_selection(const char *data_dir, const char *scratch)
         "    wire Selection: int = !Gate ? FirstValue / 2 : OtherValue / 3;\n"
         "    wire SelectionFlag: bool = Gate ? true : false;\n"
         "    link Selection -> Value; link SelectionFlag -> Flag;\n"
-        "    on run(Run) { Number = Value; Truth = Flag; emit Done; }\n";
+        "    on Run as run { Number = Value; Truth = Flag; emit Done; }\n";
     static const char origin[] =
-        "script WireChoice on none { in Go; out Done; graph Outer { in In; out Out; node Source: Nop;\n"
+        "script WireChoice { in Go; out Done; graph Outer { in In; out Out; node Source: Nop;\n"
         "    graph Target { in In; out Out; link In -> Out; }\n"
         "    link In -> Source.in[0]; link Source.out[0] -> Target.in[0]; link Target.out[0] -> Out; }\n"
         "    link Go -> Outer.in[0]; link Outer.out[0] -> Done; }\n";
@@ -1547,12 +1547,12 @@ static bool check_wire_selection(const char *data_dir, const char *scratch)
     nmf_printf(&base, "%s/wire-select-base.nms", scratch);
     nmf_printf(&output, "%s/wire-select-standalone.nms", scratch);
     nmf_printf(&replay, "%s/managed-wire-selection-replay.nms", scratch);
-    nmf_printf(&standalone, "script WireChoice on none {\n%s}\n", body);
+    nmf_printf(&standalone, "script WireChoice {\n%s}\n", body);
     nmf_printf(&overlay,
-        "overlay Choose on script(\"WireChoice\") {\n"
+        "overlay Choose for script(\"WireChoice\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n%s    }\n"
         "    link src.out[0] -> Relay.in[0]; link Relay.out[0] -> dst.in[0];\n}\n", body);
     const nmo_context_desc_t desc = {.data_dir = data_dir};
@@ -1593,10 +1593,10 @@ static bool check_wire_selection(const char *data_dir, const char *scratch)
 static bool check_managed_exposure(nmo_context_t *ctx, const char *scratch, const char *base)
 {
     static const char overlay[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; local Bus: int = 7; local Sink: int = 0;\n"
         "        graph Stage {\n"
@@ -1660,10 +1660,10 @@ static bool check_managed_operation(nmo_context_t *ctx, const char *scratch, con
 {
     static const char overlay[] =
         "import operations as O;\n"
-        "overlay Edit on script(\"NestedBridge\") {\n"
+        "overlay Edit for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in Go; out Done; target Actor: CKBeObject; local Receiver: CKBeObject = none;\n"
         "        graph Stage { target Child: CKBeObject; }\n"
@@ -1741,16 +1741,16 @@ static bool run_managed_outputs(nmo_context_t *ctx, const char *path)
 static bool check_managed_outputs(nmo_context_t *ctx, const char *scratch, const char *base)
 {
     static const char overlay[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; local Mode: int = 0; local Divisor: int = 1;\n"
         "        pout Published: int = 5; pout Partner: int = 9; pout Valid: bool = false;\n"
         "        local PublishedSink: int; local PartnerSink: int; local ValidSink: bool;\n"
         "        link Published -> PublishedSink; link Partner -> PartnerSink; link Valid -> ValidSink;\n"
-        "        on execute(In) {\n"
+        "        on In as execute {\n"
         "            if Mode == 0 { Published = 12; Partner += 2; Valid = true; }\n"
         "            else if Mode == 1 {\n"
         "                update { Published = 99; Partner = Published; Published = Partner; Valid = Published == 12; }\n"
@@ -1831,16 +1831,16 @@ static bool run_managed_pulses(nmo_context_t *ctx, const char *path)
 static bool check_managed_pulses(nmo_context_t *ctx, const char *scratch, const char *base)
 {
     static const char overlay[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; local Allow: bool = false; pout Received: int = 0;\n"
         "        pulse \"From Link\"; pulse \"From Emit\"; pulse Unused;\n"
         "        link In -> \"From Link\";\n"
-        "        on forward(\"From Link\") { if Allow { emit \"From Emit\"; } }\n"
-        "        on receive(\"From Emit\") { Received += 1; emit Out; }\n"
+        "        on \"From Link\" as forward { if Allow { emit \"From Emit\"; } }\n"
+        "        on \"From Emit\" as receive { Received += 1; emit Out; }\n"
         "    }\n"
         "    link src.out[0] -> Relay.in[0]; link Relay.out[0] -> dst.in[0];\n"
         "}\n";
@@ -1962,10 +1962,10 @@ done:
 static bool check_managed_links(nmo_context_t *ctx, const char *scratch, const char *base)
 {
     static const char overlay[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; pulse Queued;\n"
         "        local Enable: bool = true; local Quota: int = 5;\n"
@@ -1974,8 +1974,8 @@ static bool check_managed_links(nmo_context_t *ctx, const char *scratch, const c
         "        graph Stage {\n"
         "            in Run; out Finished; pin Allowed: bool; pin Divisor: int;\n"
         "            pout Count: int = 0; pulse Publish;\n"
-        "            on enter_stage(Run) { if Allowed { emit Publish; } }\n"
-        "            on commit(Publish) { update { Count = (Count + 1) / Divisor; } emit Finished; }\n"
+        "            on Run as enter_stage { if Allowed { emit Publish; } }\n"
+        "            on Publish as commit { update { Count = (Count + 1) / Divisor; } emit Finished; }\n"
         "        }\n"
         "        expose Stage.pin[0] as pin Allowed; expose Stage.pout[0] as pout Value;\n"
         "        link Grant -> Allowed; link Denominator -> Stage.pin[1]; link Value -> PublishedSink;\n"
@@ -2043,7 +2043,7 @@ static bool run_delayed_anchor(nmo_context_t *ctx, const char *path, bool replac
         links[i] = nmo_behavior_ref_array_get_id(&graph->sub_behavior_links, i + 1);
         const nmo_object_t *o = nmo_object_repository_find_by_id(repo, links[i]);
         const nmo_behaviorlink_state_t *link = o && o->class_id == NMO_CID_BEHAVIORLINK ? o->state : NULL;
-        if (!link || link->activation_delay != (i ? 5 : 2) || link->initial_activation_delay != 3 ||
+        if (!link || link->activation_delay != (i ? 6 : -2) || link->initial_activation_delay != 5 ||
             (!i && nmo_behaviorlink_out_io_id(link) != nmo_behavior_ref_array_get_id(&recipient->inputs, 0)))
             goto done;
     }
@@ -2053,15 +2053,15 @@ static bool run_delayed_anchor(nmo_context_t *ctx, const char *path, bool replac
         nmo_engine_activate_script(engine, script, true, true) != NMO_OK)
         goto done;
     failure = "delayed dispatch or tie order";
-    for (unsigned frame = 1; frame <= 5; frame++) {
+    for (unsigned frame = 1; frame <= 7; frame++) {
         delayed_anchor_trace_t trace = identity;
         nmo_engine_set_trace(engine, observe_delayed_anchor, &trace);
         nmo_status_t status = nmo_engine_step(engine, 0);
         nmo_engine_set_trace(engine, NULL, NULL);
         if (status != NMO_OK || trace.queue_count != (frame == 1 ? 2u : 0u) ||
-            trace.arrival_count != (frame == 3 ? 2u : 0u) || trace.target_visits != (frame == 4) ||
-            trace.peer_visits != (frame == 4) || (frame == 1 && memcmp(trace.queued, links, sizeof(links))) ||
-            (frame == 3 && memcmp(trace.arrived, links, sizeof(links)))) {
+            trace.arrival_count != (frame == 5 ? 2u : 0u) || trace.target_visits != (frame == 6) ||
+            trace.peer_visits != (frame == 6) || (frame == 1 && memcmp(trace.queued, links, sizeof(links))) ||
+            (frame == 5 && memcmp(trace.arrived, links, sizeof(links)))) {
             fprintf(stderr, "%s frame %u: queued %u, arrived %u, target %u, peer %u\n",
                     path, frame, trace.queue_count, trace.arrival_count, trace.target_visits, trace.peer_visits);
             goto done;
@@ -2089,30 +2089,30 @@ static bool run_native_delayed_anchor(nmo_context_t *ctx, const char *path)
 static bool check_managed_delayed_anchor(nmo_context_t *ctx, const char *scratch)
 {
     static const char source[] =
-        "script TimedBridge on none {\n"
+        "script TimedBridge {\n"
         "    in Start; out Done;\n"
         "    graph Outer {\n"
         "        in In; out Out; node Source: Nop; node Peer: Nop;\n"
         "        graph Target { in In; out Out; link In -> Out; }\n"
         "        link In -> Source.in[0];\n"
-        "        link Timed = Source.out[0] -> Target.in[0] { current_delay: 2, initial_delay: 3 };\n"
-        "        link Parallel = Source.out[0] -> Peer.in[0] { current_delay: 5, initial_delay: 3 };\n"
+        "        link Timed = Source.out[0] -> Target.in[0] { current_delay: -2, initial_delay: 5 };\n"
+        "        link Parallel = Source.out[0] -> Peer.in[0] { current_delay: 6, initial_delay: 5 };\n"
         "        link Target.out[0] -> Out;\n"
         "    }\n"
         "    link Start -> Outer.in[0]; link Outer.out[0] -> Done;\n"
         "}\n";
     static const char overlay[] =
-        "overlay Editing on script(\"TimedBridge\") {\n"
+        "overlay Editing for script(\"TimedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 3, current_delay: 2);\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 5, current_delay: -2);\n"
         "    replace old with Relay { emit dst.in[0]; }\n"
         "}\n";
     static const char native[] =
-        "overlay Native on script(\"TimedBridge\") {\n"
+        "overlay Native for script(\"TimedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 3, current_delay: 2); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 5, current_delay: -2); delete old;\n"
         "    node Relay: Nop; link src.out[0] -> Relay.in[0]; link Relay.out[0] -> dst.in[0];\n"
         "}\n";
     nmf_buffer_t input = {0}, base = {0};
@@ -2140,7 +2140,7 @@ static bool check_managed_delayed_anchor(nmo_context_t *ctx, const char *scratch
 static bool check_nested_bridge(nmo_context_t *ctx, const char *scratch)
 {
     static const char source[] =
-        "script NestedBridge on none {\n"
+        "script NestedBridge {\n"
         "    in Start; out Done;\n"
         "    graph Outer {\n"
         "        in In; out Out; node Source: Nop;\n"
@@ -2150,10 +2150,10 @@ static bool check_nested_bridge(nmo_context_t *ctx, const char *scratch)
         "    link Start -> Outer.in[0]; link Outer.out[0] -> Done;\n"
         "}\n";
     static const char overlay[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; node Step: Nop { in In; out Out; }\n"
         "        link In -> Step.in[0]; link Step.out[0] -> Out;\n"
@@ -2161,10 +2161,10 @@ static bool check_nested_bridge(nmo_context_t *ctx, const char *scratch)
         "    link src.out[0] -> Relay.in[0]; link Relay.out[0] -> dst.in[0];\n"
         "}\n";
     static const char wire[] =
-        "overlay Editing on script(\"NestedBridge\") {\n"
+        "overlay Editing for script(\"NestedBridge\") {\n"
         "    ref src: node<Nop> = path([\"Outer\", \"Source\"]);\n"
         "    ref dst: graph = path([\"Outer\", \"Target\"]);\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph Relay {\n"
         "        in In; out Out; local Gate: bool; local RightArgument: int;\n"
         "        wire Right: bool = RightArgument %% 3 == 1;\n"
@@ -4878,11 +4878,12 @@ int main(int argc, char **argv)
     bool entity_ok = argc != 5 || check_entity_actions(argv[1], argv[2]);
     bool wall_ok = argc != 5 || check_wall_pause(ctx, argv[2]);
     bool target_ok = argc != 5 || check_exposed_target(ctx, argv[2]);
-    bool feedback_ok = argc != 5 || (check_node_priority(ctx, argv[2]) && check_statement_order(ctx, argv[2]) &&
-                                    check_control_feedback(ctx, argv[2]) && check_nested_bridge(ctx, argv[2]) &&
-                                    check_managed_delayed_anchor(ctx, argv[2]) &&
+    bool bridges_ok = (!dispatch && argc != 5) ||
+                      (check_nested_bridge(ctx, argv[2]) && check_managed_delayed_anchor(ctx, argv[2]));
+    bool feedback_ok = bridges_ok && (argc != 5 || (check_node_priority(ctx, argv[2]) && check_statement_order(ctx, argv[2]) &&
+                                    check_control_feedback(ctx, argv[2]) &&
                                     check_reentered_delay(ctx, argv[2], false) &&
-                                    check_reentered_delay(ctx, argv[2], true));
+                                    check_reentered_delay(ctx, argv[2], true)));
     bool delayer_ok = argc != 5 || (check_delayer_feedback(ctx, argv[2]) && check_timed_budget(ctx, argv[2]) &&
                                    check_shared_waits(ctx, argv[2]) && check_shared_feedback(ctx, argv[2]));
     bool switch_ok = argc != 5 || check_switch_feedback(ctx, argv[2]);

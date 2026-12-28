@@ -25,7 +25,7 @@ static bool make_origin(nmo_context_t *ctx, nmf_report_t *report)
 {
     const char *messages[] = {"Ping", " FSM Ping ", " Custom Ping ", "Audit", "Knock"};
     nmf_buffer_t source = {0};
-    nmf_printf(&source, "script Main on none {\n in Start; out Done;\n");
+    nmf_printf(&source, "script Main {\n in Start; out Done;\n");
     for (size_t i = 0; i < sizeof(messages) / sizeof(*messages); ++i)
         nmf_printf(&source, " node Seed%zu: \"Wait Message\" { in In; in Stop; out Out;"
                             " pin Message: Message = message(\"%s\"); }\n", i, messages[i]);
@@ -80,9 +80,9 @@ static bool wrap(const char *path, const char *destination)
         root->as.script.owner->as.unsigned_integer)
         goto done;
     nmf_append(&out, text, root->span.begin);
-    nmf_printf(&out, "overlay Edit on script(\"Main\") {\n"
+    nmf_printf(&out, "overlay Edit for script(\"Main\") {\n"
                      " ref src: node<Nop> = path(\"Source\"); ref dst: graph = path(\"Target\");\n"
-                     " ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);\n"
+                     " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"
                      " delete old;\n graph Relay { in Run; out Done;\n");
     if (root->kind == NMF_ROOT_SCRIPT)
         nmf_printf(&out, " graph Worker %s\n", text + root->as.script.owner->span.end);

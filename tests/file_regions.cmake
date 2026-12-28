@@ -94,7 +94,7 @@ endfunction()
 
 # Two relays, each feeding a graph: two edges an overlay can replace.
 file(WRITE "${SCRATCH}/base.nmf" [=[
-script Main on none {
+script Main {
     in Start;
     node Source: Nop { in In; out Out; }
     graph Target {
@@ -116,7 +116,7 @@ run(0 compile --new base.nmf -o base.nms)
 
 set(first [=[
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
 ]=])
 set(first_wires "    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];\n")
 set(relay [=[
@@ -129,7 +129,7 @@ set(relay [=[
 # The second region names its boundary ports by label.
 set(second [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
+    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
     graph bridge2 {
         in Activate; out Done;
         node a: Nop { in In; out Out; }
@@ -140,7 +140,7 @@ set(second [=[
 ]=])
 set(SCRIPT Main)
 function(overlay file body)
-    file(WRITE "${SCRATCH}/${file}" "${HEAD}overlay Edit on script(\"${SCRIPT}\") {\n${body}}\n")
+    file(WRITE "${SCRATCH}/${file}" "${HEAD}overlay Edit for script(\"${SCRIPT}\") {\n${body}}\n")
 endfunction()
 
 # ---- One bridge: the single-region ledger --------------------------------
@@ -202,21 +202,21 @@ set(HEAD "@[base_sha256: \"${origin}\"]\n")
 string(REPLACE "path(\"Source\")" "path(file_id: ${src_id})" first_ids "${first}")
 string(REPLACE "path(\"Target\")" "path(file_id: ${dst_id})" first_ids "${first_ids}")
 set(bridge_ids "${first_ids}${relay}${first_wires}")
-file(WRITE "${SCRATCH}/bridge-ids.nmf" "${HEAD}overlay Edit on script(file_id: ${root_id}) {\n${bridge_ids}}\n")
+file(WRITE "${SCRATCH}/bridge-ids.nmf" "${HEAD}overlay Edit for script(file_id: ${root_id}) {\n${bridge_ids}}\n")
 run(0 compile bridge-ids.nmf base.nms -o by-id.nms)
 same_file(plain.nms by-id.nms)
 managed(0 bridge-ids.nmf base.nms by-id-managed.nms MATCHES "region created")
 same_file(one.nms by-id-managed.nms)
 managed(0 bridge-ids.nmf by-id-managed.nms by-id-again.nms MATCHES "region reused")
 same_file(by-id-managed.nms by-id-again.nms)
-file(WRITE "${SCRATCH}/empty-id.nmf" "${HEAD}overlay Edit on script(file_id: ${root_id}) {}\n")
+file(WRITE "${SCRATCH}/empty-id.nmf" "${HEAD}overlay Edit for script(file_id: ${root_id}) {}\n")
 managed(0 empty-id.nmf one.nms kept-by-id.nms MATCHES "region reused")
 same_file(one.nms kept-by-id.nms)
 managed(0 empty.nmf by-id-managed.nms kept-by-name.nms MATCHES "region reused")
 same_file(by-id-managed.nms kept-by-name.nms)
-file(WRITE "${SCRATCH}/empty-id-no-digest.nmf" "overlay Edit on script(file_id: ${root_id}) {}\n")
+file(WRITE "${SCRATCH}/empty-id-no-digest.nmf" "overlay Edit for script(file_id: ${root_id}) {}\n")
 managed(2 empty-id-no-digest.nmf by-id-managed.nms no.nms MATCHES "requires the origin base_sha256")
-file(WRITE "${SCRATCH}/not-root.nmf" "${HEAD}overlay Edit on script(file_id: ${src_id}) {\n${bridge_ids}}\n")
+file(WRITE "${SCRATCH}/not-root.nmf" "${HEAD}overlay Edit for script(file_id: ${src_id}) {\n${bridge_ids}}\n")
 run(2 compile not-root.nmf base.nms -o no.nms MATCHES "script selector must match exactly one root")
 string(REPLACE "path(file_id: ${src_id})" "path(file_id: ${nested_id})" nested "${bridge_ids}")
 overlay(nested-id.nmf "${nested}")
@@ -246,7 +246,7 @@ overlay(nested-endpoint.nmf "${nested_source}${relay}${first_wires}")
 run(2 compile nested-endpoint.nmf base.nms -o no.nms MATCHES "region endpoints must belong to the same saved parent graph")
 
 file(WRITE "${SCRATCH}/paths-source.nmf" [=[
-script Main on none {
+script Main {
     in Start;
     node Source: Nop;
     node Source2: Nop;
@@ -320,7 +320,7 @@ run(2 check paths-nul.nmf paths-base.nms MATCHES "malformed path selector")
 # The layout of a nested graph is saved on the script. The same overlay
 # can also edit a file that has no saved route for the nested graph.
 file(WRITE "${SCRATCH}/nested-source.nmf" [=[
-script Main on none {
+script Main {
     in Start; out Done;
     graph Outer {
         in In; out Out;
@@ -553,9 +553,9 @@ function(malformed file from to)
     string(REPLACE "${from}" "${to}" text "${text}")
     file(WRITE "${SCRATCH}/${file}" "${text}")
 endfunction()
-malformed(delayed.nmf "delay: 0, current_delay: 0" "delay: 1, current_delay: 0")
+malformed(delayed.nmf "initial_delay: 0, current_delay: 0" "initial_delay: 1, current_delay: 0")
 run(2 compile delayed.nmf base.nms -o no.nms MATCHES "${shape}")
-malformed(lingering.nmf "delay: 0, current_delay: 0" "delay: 0, current_delay: 1")
+malformed(lingering.nmf "initial_delay: 0, current_delay: 0" "initial_delay: 0, current_delay: 1")
 run(2 compile lingering.nmf base.nms -o no.nms MATCHES "${shape}")
 
 # Both saved delay fields select the precise edge even with shared endpoints.
@@ -580,7 +580,7 @@ execute_process(COMMAND "${FIXTURE_IDS}" "${DATA_DIR}" "${SCRATCH}/delayed-strai
 if(NOT bend_status EQUAL 0)
     message(FATAL_ERROR "Could not bend the delayed origin route")
 endif()
-string(REPLACE "delay: 0, current_delay: 0" "delay: 5, current_delay: -2" timed_ref "${first}")
+string(REPLACE "initial_delay: 0, current_delay: 0" "initial_delay: 5, current_delay: -2" timed_ref "${first}")
 overlay(delayed-bridge.nmf "${timed_ref}${relay}${first_wires}")
 managed(0 delayed-bridge.nmf delayed-origin.nms delayed-bridge.nms --emit-patch delayed-bridge.patch.json
     MATCHES "Layout: one routed edge split")
@@ -604,6 +604,16 @@ same_file(delayed-bridge.nms delayed-again.nms)
 run(0 apply-patch delayed-bridge.patch.json delayed-origin.nms -o delayed-replayed.nms MATCHES "patch replay matched")
 same_file(delayed-bridge.nms delayed-replayed.nms)
 same_region_state(delayed-bridge.nms delayed-replayed.nms)
+
+foreach(field IN ITEMS ", current_delay: -2" "initial_delay: 5, ")
+    string(REPLACE "${field}" "" incomplete "${timed_ref}")
+    overlay(delayed-incomplete.nmf "${incomplete}${relay}${first_wires}")
+    managed(2 delayed-incomplete.nmf delayed-origin.nms no.nms MATCHES "Missing (current|initial)_delay in edge")
+endforeach()
+string(REPLACE "current_delay: 6" "current_delay: -2" twins "${delayed_origin}")
+file(WRITE "${SCRATCH}/twins.nmf" "${twins}")
+run(0 compile --new twins.nmf -o twins.nms)
+managed(2 delayed-bridge.nmf twins.nms no.nms MATCHES "ambiguous edge")
 
 string(REPLACE "current_delay: -2" "current_delay: 3" missing_delay "${timed_ref}")
 overlay(delayed-missing.nmf "${missing_delay}${relay}${first_wires}")
@@ -672,8 +682,8 @@ set(unordered [=[
     graph Worker {
         in Start; in Stop; in Scan; in Pick; reg n: int = 0;
         lifecycle(start: Start, stop: Stop);
-        on scan(Scan) { for i in 0..5 { n += 1; if i == 2 { return; } } }
-        on pick(Pick) { if n == 3 { n = 7; return; } }
+        on Scan as scan { for i in 0..5 { n += 1; if i == 2 { return; } } }
+        on Pick as pick { if n == 3 { n = 7; return; } }
     }
 ]=])
 string(REPLACE "node relay:" "${unordered} node relay:" conflict "${relay}")
@@ -686,7 +696,7 @@ set(rows "generate rows for i in 0..700 { node a: Nop; node b: Nop; }")
 string(REPLACE "node relay:" "${rows} node relay:" structural_bank "${relay}")
 overlay(structural-bank.nmf "${first}${structural_bank}${first_wires}")
 run(0 check structural-bank.nmf base.nms --managed)
-set(bank "graph Counter { in Go; out Done; on count(Go) { emit Done; } } ${rows}")
+set(bank "graph Counter { in Go; out Done; on Go as count { emit Done; } } ${rows}")
 string(REPLACE "node relay:" "${bank} node relay:" large_first "${relay}")
 string(REPLACE "node a:" "${bank} node a:" large_second "${second}")
 overlay(large-bank.nmf "${first}${large_first}${first_wires}")
@@ -841,7 +851,7 @@ if(EXISTS "${SCRATCH}/counter-rejected.nms" OR EXISTS "${SCRATCH}/counter-reject
 endif()
 
 set(HEAD "@[base_sha256: \"${origin}\"]\n")
-file(WRITE "${SCRATCH}/two-ids.nmf" "${HEAD}overlay Edit on script(file_id: ${root_id}) {\n${bridge_ids}${second}}\n")
+file(WRITE "${SCRATCH}/two-ids.nmf" "${HEAD}overlay Edit for script(file_id: ${root_id}) {\n${bridge_ids}${second}}\n")
 unset(HEAD)
 managed(0 two-ids.nmf base.nms two-by-id.nms MATCHES "region created")
 same_file(two.nms two-by-id.nms)
@@ -982,7 +992,7 @@ block Toggle {
     in Start; in Stop; in Run; out Done;
     reg seen: bool = false;
     lifecycle(start: Start, stop: Stop);
-    on run(Run) { seen = !seen; BODY }
+    on Run as run { seen = !seen; BODY }
 }
 ]=])
 set(instance [=[
@@ -1133,7 +1143,7 @@ block Publisher {
     pin Divisor: int = 2;
     pout Amount: int = 5;
     pout Valid: bool = false;
-    on publish(Write) {
+    on Write as publish {
         Amount += 1;
         update { Amount = Amount / Divisor; Valid = Amount == 6; }
         emit Complete;
@@ -1227,7 +1237,7 @@ set(multi_graph [=[
     graph bridge {
         in Stop; in Start; out Spare; out Done;
         lifecycle(start: Start, stop: Stop);
-        on begin(lifecycle.start) { emit Done; }
+        on lifecycle.start as begin { emit Done; }
     }
     link src.out[0] -> bridge.in["Start"]; link bridge.out[1] -> dst.in[0];
 ]=])
@@ -1357,7 +1367,7 @@ same_region_state(parallel.nms parallel-replayed.nms)
 # Both ends of a managed anchor can be typed nodes or graphs. A batch with
 # opposite anchor kinds must survive replay and restore its original edges.
 file(WRITE "${SCRATCH}/anchor-kinds-base.nmf" [=[
-script Main on none {
+script Main {
     node A: Nop; node B: Nop;
     graph C { in In; out Out; link In -> Out; }
     graph D { in In; out Out; link In -> Out; }
@@ -1369,9 +1379,9 @@ run(0 compile --new anchor-kinds-base.nmf -o anchor-kinds-base.nms)
 set(kinds [=[
     ref a: node<Nop> = path("A"); ref b: node<Nop> = path("B");
     ref c: graph = path("C"); ref d: graph = path("D");
-    ref ab: link = edge(a.out[0], b.in[0], delay: 0, current_delay: 0); delete ab;
-    ref cd: link = edge(c.out[0], d.in[0], delay: 0, current_delay: 0); delete cd;
-    ref da: link = edge(d.out[0], a.in[0], delay: 0, current_delay: 0); delete da;
+    ref ab: link = edge(a.out[0], b.in[0], initial_delay: 0, current_delay: 0); delete ab;
+    ref cd: link = edge(c.out[0], d.in[0], initial_delay: 0, current_delay: 0); delete cd;
+    ref da: link = edge(d.out[0], a.in[0], initial_delay: 0, current_delay: 0); delete da;
     graph Nodes { in In; out Out; link In -> Out; }
     graph Graphs { in In; out Out; link In -> Out; }
     graph Mixed { in In; out Out; link In -> Out; }
@@ -1437,7 +1447,7 @@ block Gate(amount: int, open: bool = amount > Offset, label: str = "Gate") {
     pin Threshold: int = Expected + Offset;
     pout Label: str = label;
     const Expected: int = amount + 1;
-    on run(Run) { if open && Threshold == Expected + Offset { emit Done; } }
+    on Run as run { if open && Threshold == Expected + Offset { emit Done; } }
 }
 ]=])
 set(HEAD "import \"static-values-library.nmf\" as Lib;\n")
@@ -1489,7 +1499,7 @@ string(REPLACE "16777216" "16777218" next_ops "${unused_changed}")
 file(WRITE "${SCRATCH}/region-ops.nmf" "${next_ops}")
 set(second_refs [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
+    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
 ]=])
 string(REPLACE "graph bridge" "graph bridge2" next_graph "${instance}")
 string(REPLACE "toggle" "otherToggle" next_graph "${next_graph}")
@@ -1544,7 +1554,7 @@ run(0 apply-patch timed-input.patch.json base.nms -o timed-input-replayed.nms MA
 same_file(timed-input.nms timed-input-replayed.nms)
 # The reception ledger freezes completed joins before dispatch.
 string(REPLACE "in Run;" "in Run; in Extra;" join "${module}")
-string(REPLACE "on run(Run)" "on run(all(Run, Extra))" join "${join}")
+string(REPLACE "on Run as run" "on all(Run, Extra) as run" join "${join}")
 string(REPLACE "BODY" "emit Done;" HEAD "${join}")
 overlay(join.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
@@ -1555,9 +1565,9 @@ same_file(join.nms join-replayed.nms)
 
 # A state machine needs a later one still.
 string(REPLACE "reg seen: bool = false;" "" machine "${module}")
-string(REPLACE "on run(Run) { seen = !seen; BODY }" [=[fsm phase(initial: Off) {
-        state Off { on rise(Run) { goto On; } }
-        state On { on fall(Run) { emit Done; goto Off; } }
+string(REPLACE "on Run as run { seen = !seen; BODY }" [=[fsm phase(initial: Off) {
+        state Off { on Run as rise { goto On; } }
+        state On { on Run as fall { emit Done; goto Off; } }
     }]=] machine "${machine}")
 string(REPLACE "rise(Run)" "run(Run)" machine "${machine}")
 string(REPLACE "fall(Run)" "again(Run)" machine "${machine}")
@@ -1568,13 +1578,13 @@ managed(0 machine.nmf base.nms machine.nms)
 ledger(machine.nms bridge=active)
 
 # Verify edge snapshots both alone and alongside a pulse union.
-string(REPLACE "BODY }" "}\n    on changed(rise(seen)) { emit Done; }" edges "${module}")
+string(REPLACE "BODY }" "}\n    on rise(seen) as changed { emit Done; }" edges "${module}")
 set(HEAD "${edges}")
 overlay(edges.nmf "${first}${instance}${first_wires}")
 managed(0 edges.nmf base.nms edges.nms)
 ledger(edges.nms bridge=active)
 string(REPLACE "in Run;" "in Run; in Extra;" unions "${edges}")
-string(REPLACE "on run(Run)" "on run(any(Run, Extra))" HEAD "${unions}")
+string(REPLACE "on Run as run" "on any(Run, Extra) as run" HEAD "${unions}")
 overlay(unions.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 unions.nmf base.nms unions.nms --emit-patch unions.patch.json)
@@ -1582,7 +1592,7 @@ ledger(unions.nms bridge=active)
 run(0 apply-patch unions.patch.json base.nms -o unions-replayed.nms MATCHES "patch replay matched")
 same_file(unions.nms unions-replayed.nms)
 
-string(REPLACE "on run(Run)" "order changed < run;\n    on run(any(Run, Extra))" HEAD "${unions}")
+string(REPLACE "on Run as run" "order changed < run;\n    on any(Run, Extra) as run" HEAD "${unions}")
 overlay(ordered.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 ordered.nmf base.nms ordered.nms --emit-patch ordered.patch.json)
@@ -1611,10 +1621,10 @@ block Relay {
     node relay: Nop { in In; out Out; }
     link Activate -> relay.in[0]; link relay.out[0] -> Done;
 }
-overlay Edit on script(\"Main\") {
+overlay Edit for script(\"Main\") {
     generate routes for i in 0 .. ${bound} {
         ref src: node<Nop> = path(Sources[i]); ref dst: graph = path(Targets[i]);
-        ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+        ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
         node bridge: Relay;
         link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
     }
@@ -1657,7 +1667,7 @@ set(HEAD [=[
 block TimerProbe {
     in Start; in Stop; out Done;
     lifecycle(start: Start, stop: Stop);
-    on start(lifecycle.start) { after work(2ms); }
+    on lifecycle.start as start { after work(2ms); }
     timer work: wall { emit Done; }
 }
 ]=])
@@ -1687,7 +1697,7 @@ run(0 compare base.nms wall-timer-removed.nms ${wall_profile})
 # ---- A raw source edits one stored value -----------------------------------
 # The noncanonical bool keeps this fixture on the raw export path.
 file(WRITE "${SCRATCH}/valued.nmf" [=[
-script Valued on none {
+script Valued {
     in Go; out Done;
     local Count: Integer = 1; local On: Boolean = true;
     local Raw: bool = bytes"02000000";
@@ -1766,7 +1776,7 @@ same_file(both.nms both-again.nms)
 # Exceed the fixed bridge edit vector and span two script roots.
 set(many "")
 foreach(root IN ITEMS First Second)
-    string(APPEND many "script ${root} on none { local Raw: bool = bytes\"02000000\";")
+    string(APPEND many "script ${root} { local Raw: bool = bytes\"02000000\";")
     foreach(idx RANGE 1 8)
         string(APPEND many " local Count${idx}: int = 123;")
     endforeach()
