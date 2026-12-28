@@ -560,6 +560,11 @@ if(TARGET nmf_cli)
         endforeach()
         target_compile_features(test_nmf_document_dispatch PRIVATE c_std_17)
         set(dispatch_test "-DDISPATCH_TEST=$<TARGET_FILE:test_nmf_document_dispatch>")
+        add_test(NAME nmf_file_flow_routes
+            COMMAND "${CMAKE_COMMAND}" "${dispatch_test}" "-DCLI=$<TARGET_FILE:nmf_cli>"
+                "-DDATA_DIR=${libnmo_DATA_DIR}" "-DLIBRARY=${NMF_LIBRARY_DIR}"
+                "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-flow-routes"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/file_flow_routes.cmake")
         add_test(NAME nmf_file_compact_nodes
             COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:nmf_cli>"
                 "-DDATA_DIR=${libnmo_DATA_DIR}" "-DLIBRARY=${NMF_LIBRARY_DIR}"

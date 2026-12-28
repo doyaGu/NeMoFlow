@@ -1,39 +1,4 @@
-file(MAKE_DIRECTORY "${SCRATCH}")
-set(tool "${CLI}" --library "${LIBRARY}" --data-dir "${DATA_DIR}" --target nmo-ext --profile libnmo-message-v1)
-
-function(run)
-    execute_process(COMMAND ${tool} ${ARGN} WORKING_DIRECTORY "${SCRATCH}"
-        RESULT_VARIABLE status ERROR_VARIABLE error OUTPUT_QUIET)
-    if(NOT status EQUAL 0)
-        message(FATAL_ERROR "${ARGN} failed: ${error}")
-    endif()
-endfunction()
-
-# Compare independently compiled files including parameter identities, saved bits and link order.
-function(equivalent name short full)
-    foreach(form IN ITEMS short full)
-        file(WRITE "${SCRATCH}/${form}.nmf" "${imports} script S { ${pre} ${${form}} ${post} }")
-        run(compile --new "${form}.nmf" -o "${form}.nms")
-    endforeach()
-    run(decompile short.nms -o back.nmf)
-    run(compile back.nmf short.nms -o back.nms)
-    file(SHA256 "${SCRATCH}/short.nms" expected)
-    foreach(form IN ITEMS full back)
-        file(SHA256 "${SCRATCH}/${form}.nms" actual)
-        if(NOT expected STREQUAL actual)
-            message(FATAL_ERROR "${name}: ${form} differs from shorthand")
-        endif()
-    endforeach()
-endfunction()
-
-function(reject name body reason)
-    file(WRITE "${SCRATCH}/bad.nmf" "${imports} script S { ${pre} ${body} }")
-    execute_process(COMMAND ${tool} compile --new bad.nmf -o bad.nms WORKING_DIRECTORY "${SCRATCH}"
-        RESULT_VARIABLE status ERROR_VARIABLE error)
-    if(status EQUAL 0 OR NOT error MATCHES "${reason}")
-        message(FATAL_ERROR "${name}: expected ${reason}, got ${error}")
-    endif()
-endfunction()
+include("${CMAKE_CURRENT_LIST_DIR}/file_graph_cases.cmake")
 
 set(pre "local x: int; local y: int;")
 set(copy [=[node n: Identity with {pin "pIn 0": int = 1; pout "pOut 0": int]=])
@@ -121,7 +86,7 @@ equivalent(table "${sw} link Go -> sw.in[0]; ${table}" "${slots} link Go -> sw.i
 equivalent(fullTable "${slots} ${table}" "${slots} ${edges}")
 equivalent(generated "generate bank for i in 0..1 { ${sw} }
     flow bank[0].sw {case 9 -> _; case -2 -> [Hit, Miss]; default -> _;}"
-    "generate bank for i in 0..1 { ${slots} } link bank[0].sw.out[2] -> Hit; link bank[0].sw.out[2] -> Miss;")
+    "generate bank for i in 0..1 { ${slots} } link bank[0].sw.out[2] -> Miss; link bank[0].sw.out[2] -> Hit;")
 equivalent(limits [=[node sw: "Switch On Parameter"(x, [-2147483648, 2147483647]);
     flow sw {case -2147483648 -> _; case 2147483647 -> Hit; default -> _;}]=]
     [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = -2147483648;
