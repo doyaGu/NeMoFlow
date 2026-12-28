@@ -275,8 +275,10 @@ static bool schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
         next.duration = duration;
         next.elapsed = in->delta; /* The frame of registration counts. */
     }
+    /* Tickets are compared only within a slot and a single frozen batch.
+     * Every callback-phase replacement is deferred, even across wrap. */
     if (in->generation == UINT64_MAX)
-        return false;
+        in->generation = 0;
     if (timer->parameter_words)
         memcpy(next.captures, in->cells + timer->staging,
                timer->parameter_words * sizeof(*next.captures));
@@ -354,7 +356,11 @@ static bool arrive(nmf_interpreter_t *in, unsigned owner)
 static bool enter(nmf_interpreter_t *in, unsigned state)
 {
     in->current[in->b->states[state - 1].machine] = state;
-    in->scopes[state].epoch = ++in->activation;
+    /* Zero means inactive. Never readmit a frozen event on self-entry. */
+    do {
+        ++in->activation;
+    } while (!in->activation || in->activation == in->scopes[state].visit_epoch);
+    in->scopes[state].epoch = in->activation;
     state_event(in, "enter", state);
     return arrive(in, state);
 }
@@ -599,7 +605,7 @@ static void callbacks(nmf_interpreter_t *in)
     for (size_t order = 0; in->active && order < count; order++) {
         size_t i = in->b->dispatch.timers[order];
         const nmf_timer_slot_t *timer = &in->b->timers[i];
-        if (!selected[i] || selected[i] != in->timers[i].generation)
+        if (!selected[i] || in->timers[i].deferred || selected[i] != in->timers[i].generation)
             continue;
         in->timers[i].generation = 0;
         if (timer->parameter_words)
@@ -710,9 +716,37 @@ static bool reaches(const nmf_interpreter_t *in, size_t reaction, const char *me
                             : target == NULL;
 }
 
+/* Only pending inboxes share this sequence. Frozen deliveries already
+ * have a separate batch_delivery and must not be renumbered. */
+static uint64_t delivery_order(nmf_interpreter_t *in)
+{
+    if (in->deliveries == UINT64_MAX) {
+        uint64_t rank = 0;
+        for (;;) {
+            uint64_t oldest = UINT64_MAX;
+            bool found = false;
+            for (size_t i = 0; i < in->b->reaction_count; ++i) {
+                nmf_reaction_state_t *r = &in->reactions[i];
+                if (r->ready && r->delivery > rank && r->delivery <= oldest) {
+                    oldest = r->delivery;
+                    found = true;
+                }
+            }
+            if (!found)
+                break;
+            ++rank;
+            for (size_t i = 0; i < in->b->reaction_count; ++i)
+                if (in->reactions[i].ready && in->reactions[i].delivery == oldest)
+                    in->reactions[i].delivery = rank;
+        }
+        in->deliveries = rank;
+    }
+    return ++in->deliveries;
+}
+
 void nmf_interpreter_deliver(nmf_interpreter_t *in, const char *message, const char *target)
 {
-    uint64_t order = ++in->deliveries;
+    uint64_t order = delivery_order(in);
     for (size_t i = 0; i < in->b->reaction_count; i++) {
         if (!reaches(in, i, message, target))
             continue;
@@ -907,7 +941,7 @@ void nmf_interpreter_deliver_reactions(nmf_interpreter_t *in, const size_t *reac
 {
     if (!in || !reactions || !count)
         return;
-    uint64_t order = ++in->deliveries;
+    uint64_t order = delivery_order(in);
     for (size_t k = 0; k < count; k++) {
         size_t i = reactions[k];
         if (i >= in->b->reaction_count || !in->reactions[i].waiting)

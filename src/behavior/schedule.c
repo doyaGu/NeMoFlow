@@ -26,6 +26,8 @@ typedef struct scheduler {
     size_t count;
     bool ordered_timers;
     size_t ordinal, reactions[2], timers[2];
+    size_t *offsets, *slots, slot_count;
+    nmf_event_dispatch_t *events;
 } scheduler_t;
 
 static unsigned bucket(const nmf_reaction_t *r)
@@ -158,10 +160,20 @@ static bool collect(scheduler_t *s, nmf_ast_items_t items, unsigned owner, unsig
         const nmf_ast_item_t *v = items.data[i];
         /* The checker stores module entries first, then states. Walk both
          * cursors in expanded lexical order; file offsets are not comparable. */
-        if (s && v->kind == NMF_ITEM_TIMER)
-            s->nodes[s->timers[owner != 0]++].ordinal = s->ordinal++;
-        if (s && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT))
-            s->nodes[s->reactions[owner != 0]++].ordinal = s->ordinal++;
+        if (s && v->kind == NMF_ITEM_TIMER) {
+            size_t id = s->timers[owner != 0]++;
+            s->slots[s->slot_count++] = id - s->b->reaction_count;
+            if (s->nodes)
+                s->nodes[id].ordinal = s->ordinal++;
+        }
+        if (s && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)) {
+            size_t id = s->reactions[owner != 0]++;
+            unsigned lane = bucket(&s->b->reactions[id]);
+            if (lane < BUCKETS)
+                s->events[s->offsets[lane]++] = event(id, lane);
+            if (s->nodes)
+                s->nodes[id].ordinal = s->ordinal++;
+        }
         if (v->kind == NMF_ITEM_ORDER) {
             if (!s)
                 ++*count;
@@ -309,25 +321,16 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
     b->dispatch = (nmf_dispatch_plan_t){.events = events, .event_count = count,
                                         .message_first = offsets[MESSAGE],
                                         .message_count = counts[MESSAGE], .timers = timers};
-    for (size_t i = 0; i < b->reaction_count; i++) {
-        unsigned lane = bucket(&b->reactions[i]);
-        if (lane < BUCKETS)
-            events[offsets[lane]++] = event(i, lane);
-    }
-    for (size_t i = 0; i < b->timer_count; i++)
-        timers[i] = i;
-
-    if (!subscriptions(b, arena))
-        goto memory;
     size_t clauses = 0;
     unsigned states = 0;
     collect(NULL, items, 0, &states, &clauses);
-    if (!clauses)
-        return true;
     size_t total = b->reaction_count + b->timer_count;
     scheduler_t s = {.b = b, .diagnostics = diagnostics,
-                     .nodes = nmf_arena_alloc(arena, (total ? total : 1) * sizeof(*s.nodes)),
-                     .edges = nmf_arena_alloc(arena, (clauses + 1) * sizeof(*s.edges))};
+                     .events = events, .slots = timers, .offsets = offsets};
+    if (clauses) {
+        s.nodes = nmf_arena_alloc(arena, (total ? total : 1) * sizeof(*s.nodes));
+        s.edges = nmf_arena_alloc(arena, (clauses + 1) * sizeof(*s.edges));
+    }
     if (arena->failed)
         goto memory;
     while (s.reactions[1] < b->reaction_count && !b->reactions[s.reactions[1]].owner)
@@ -338,7 +341,9 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
     states = 0;
     if (!collect(&s, items, 0, &states, NULL))
         return false;
-    b->dispatch.explicit_order = true;
+    if (!subscriptions(b, arena))
+        goto memory;
+    b->dispatch.explicit_order = clauses != 0;
     if (!s.count)
         return true;
 
