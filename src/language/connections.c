@@ -55,7 +55,7 @@ struct binding {
 struct graph {
     nmf_static_t *st;
     graph_t *around; /* The graph this graph's body is nested in. */
-    nmf_set_t declarations, anonymous_pulses;
+    nmf_set_t declarations, unique_links;
     binding_t *bindings, *active_wire;
     size_t count;
     bool overlay, native, partial;
@@ -388,12 +388,34 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
 
 typedef struct {
     const binding_t *from, *to;
-} pulse_link_t;
+    nmf_span_t span;
+} slot_pair_t;
 
 static bool same_link(const void *left, const void *right)
 {
-    const pulse_link_t *a = left, *b = right;
+    const slot_pair_t *a = left, *b = right;
     return a->from == b->from && a->to == b->to;
+}
+
+/* Compare resolved identities, including aliases and exposed parameters. */
+static const char *unique_link(graph_t *g, const binding_t *from, const binding_t *to,
+                               nmf_span_t span, const char *duplicate)
+{
+    slot_pair_t *key = nmf_static_alloc(g->st, sizeof(*key));
+    if (!key)
+        return NULL;
+    *key = (slot_pair_t){from, to, span};
+    uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_pointer(from), &key->to, sizeof(key->to)));
+    const slot_pair_t *added = nmf_set_add(&g->unique_links, hash, key);
+    if (!added)
+        nmf_static_out_of_memory(g->st);
+    else if (added != key) {
+        error(g, span, duplicate);
+        nmf_diagnostics_add(g->st->diagnostics, NMF_DIAGNOSTIC_STATIC, g->st->source, added->span,
+                            "first connection of this pair");
+        return NULL;
+    }
+    return NULL;
 }
 
 /* The parser represents bare quoted endpoints as strings. Ordinary
@@ -458,17 +480,7 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
         else if (!v->as.connect.delays) {
             /* Named links between the same two endpoints have independent
              * identities and delays. Only anonymous duplicates conflict. */
-            pulse_link_t *key = nmf_static_alloc(g->st, sizeof(*key));
-            if (!key)
-                return;
-            *key = (pulse_link_t){a.slot, b.slot};
-            uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_pointer(a.slot),
-                                                         &key->to, sizeof(key->to)));
-            const void *added = nmf_set_add(&g->anonymous_pulses, hash, key);
-            if (!added)
-                nmf_static_out_of_memory(g->st);
-            else if (added != key)
-                why = "duplicate role path for anonymous pulse link";
+            why = unique_link(g, a.slot, b.slot, v->span, "duplicate role path for anonymous pulse link");
         }
     } else if (!remote && ((a.slot && a.slot == b.slot) || nmf_ast_expr_equal(v->as.connect.from, v->as.connect.to)))
         why = "unbound/ambiguous data endpoint or self-reference";
@@ -491,6 +503,8 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
          * many as do so; a pin reads one parameter. */
         else if ((dst->incoming && !((b.kind == LOCAL || b.kind == POUT) && a.kind == POUT)) || locked)
             why = "parameter has multiple producers or a value plus an explicit source";
+        if (!why && a.slot && a.kind == POUT && (b.kind == LOCAL || b.kind == POUT))
+            why = unique_link(g, a.slot, dst, v->as.connect.to->span, "duplicate publication destination");
         dst->incoming = v;
         dst->producer_scope = g;
         /* Locals store snapshots. Only shared pins and published outputs
@@ -515,7 +529,7 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
     g->native = native;
     g->partial = partial;
     g->declarations = (nmf_set_t){.same = nmf_set_same_text, .arena = st->arena};
-    g->anonymous_pulses = (nmf_set_t){.same = same_link, .arena = st->arena};
+    g->unique_links = (nmf_set_t){.same = same_link, .arena = st->arena};
     g->count = items.count;
     if (!items.count)
         return g;

@@ -1,0 +1,45 @@
+file(MAKE_DIRECTORY "${SCRATCH}")
+set(tool "${CLI}" --library "${LIBRARY}" --data-dir "${DATA_DIR}" --target nmo-ext --profile libnmo-message-v1)
+
+function(run)
+    execute_process(COMMAND ${tool} ${ARGN} WORKING_DIRECTORY "${SCRATCH}"
+        RESULT_VARIABLE status ERROR_VARIABLE error OUTPUT_QUIET)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "${ARGN} failed: ${error}")
+    endif()
+endfunction()
+
+# Compare independently compiled files including parameter identities, saved bits and link order.
+function(equivalent name short full)
+    foreach(form IN ITEMS short full)
+        file(WRITE "${SCRATCH}/${form}.nmf" "${imports} script S { ${pre} ${${form}} ${post} }")
+        run(compile --new "${form}.nmf" -o "${form}.nms")
+    endforeach()
+    run(decompile short.nms -o back.nmf)
+    run(compile back.nmf short.nms -o back.nms)
+    file(SHA256 "${SCRATCH}/short.nms" expected)
+    foreach(form IN ITEMS full back)
+        file(SHA256 "${SCRATCH}/${form}.nms" actual)
+        if(NOT expected STREQUAL actual)
+            message(FATAL_ERROR "${name}: ${form} differs from shorthand")
+        endif()
+    endforeach()
+endfunction()
+
+function(reject name body reason)
+    file(WRITE "${SCRATCH}/bad.nmf" "${imports} script S { ${pre} ${body} }")
+    execute_process(COMMAND ${tool} compile --new bad.nmf -o bad.nms WORKING_DIRECTORY "${SCRATCH}"
+        RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(status EQUAL 0 OR NOT error MATCHES "${reason}")
+        message(FATAL_ERROR "${name}: expected ${reason}, got ${error}")
+    endif()
+endfunction()
+
+set(pre "local x: int; local y: int;")
+set(copy [=[node n: Identity with {pin "pIn 0": int = 1; pout "pOut 0": int]=])
+equivalent(publications "${copy} as result writes [y, x]; }"
+    "${copy}; } link n.pout[0] -> y; link n.pout[0] -> x;")
+reject(repeated "${copy} writes [x, \"x\"]; }" "duplicate publication")
+reject(external "${copy} writes x; } link n.pout[0] -> x;" "duplicate publication")
+reject(input "pin p: int; ${copy} writes p; }" "Local or graph output")
+reject(register "reg r: int; ${copy} writes r; }" "handlers write register")

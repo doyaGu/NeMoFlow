@@ -2954,14 +2954,23 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
             bool out = port->kind == NMF_ITEM_PORT && port->as.port.lane == NMF_PORT_OUT;
             if (out && connectable(port) && named_slot(env, syms, port->as.port.value)) {
                 fail(e, port->as.port.value->span,
-                     "An output names the parameter it writes after ->, as in pout x: T -> p");
+                     "An output names the parameter it writes after writes, as in pout x: T writes p");
                 break;
             }
             const nmf_ast_expr_t *to = out ? port->as.port.destination : NULL;
             if (out && to) {
                 size_t n = to->kind == NMF_EXPR_LIST ? to->as.list.count : 1;
+                if (!n)
+                    fail(e, to->span, "writes requires at least one destination");
                 for (size_t k = 0; k < n && !e->st.failed; k++) {
                     nmf_ast_expr_t *one = to->kind == NMF_EXPR_LIST ? to->as.list.items[k] : (nmf_ast_expr_t *)to;
+                    if (one->kind == NMF_EXPR_VALUE && one->as.value->kind == NMF_VALUE_STRING) {
+                        nmf_text_t name;
+                        if (nmf_ast_endpoint_name(one, &name))
+                            one = new_path(e, (nmf_ast_name_t){.text = name, .span = one->span, .quoted = true}, one->span);
+                        if (!one)
+                            break;
+                    }
                     const nmf_ast_item_t *place = named_slot(env, syms, one);
                     if (place && place->kind == NMF_ITEM_REG) {
                         fail(e, one->span, "Only the handlers write register '%s'; a local is written by "
@@ -2970,13 +2979,17 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                     }
                     bool remote = connectable(port) && !place &&
                                   qualified_slot(e, env, syms, one);
-                    if (!connectable(port) || (!remote && !place)) {
-                        fail(e, one->span, "-> names a parameter of the graph around the output");
+                    if (!connectable(port) || (!remote && (!place || place->kind != NMF_ITEM_PORT ||
+                        place->as.port.alias_owner.text.data || (place->as.port.lane != NMF_PORT_LOCAL &&
+                        place->as.port.lane != NMF_PORT_OUT)))) {
+                        fail(e, one->span, "writes requires a Local or graph output");
                         break;
                     }
                     nmf_ast_item_t *link = slot_link(e, owner, port, one);
-                    if (link)
+                    if (link) {
+                        link->span = one->span;
                         link->as.connect.remote_to = remote;
+                    }
                     append(e, &links, link);
                 }
                 edited = true;
