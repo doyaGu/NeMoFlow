@@ -625,7 +625,8 @@ int main(int argc, char **argv)
     /* The lift manifest is built with the message profile, which
      * includes lazy wire selection. Use its operation registry here too. */
     nmo_context_t *ctx = argc == 4 ? nmf_libnmo_create_wire_context(argv[1])
-                                  : nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+                                  : nmo_context_create_with_catalog(&(nmo_context_desc_t){.data_dir = argv[1]},
+                                                                    nmf_test_corpus_catalog, NULL);
     if (!ctx) {
         fprintf(stderr, "cannot open Virtools data from %s\n", argv[1]);
         return EXIT_FAILURE;

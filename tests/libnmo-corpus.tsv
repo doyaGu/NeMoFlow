@@ -41,7 +41,7 @@ accept-items	open	E_FLOW_STATIC	not-driven	reject	A graph slot name cannot be em
 accept-lexical	open	E_FLOW_STATIC	not-driven	reject	'a' is not a constant
 accept-lifecycle-order	open	E_FLOW_RTL	not-driven	reject	A lifecycle names two different input pulses as start and stop
 accept-node-body	open	no-model	not-driven	reject	The Nop instance body does not match its native ports
-accept-operation-beside-behavior	lower	E_FLOW_STATIC	not-lowered	host	the host has no operation of guid 6DF3B5E2-4EE45A4B
+accept-operation-beside-behavior	run	agreed	agreed	catalog	Test host registers unary bool Not under the declared 6DF3B5E2-4EE45A4B
 accept-operation-declarations	open	no-model	not-driven	passive	Declarations only, no connected behavior or pulse path
 accept-operation-items	open	no-model	not-driven	host	Requires the declared custom operation and type GUIDs
 accept-overlay-attributes	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document

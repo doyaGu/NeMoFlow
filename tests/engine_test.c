@@ -5138,7 +5138,8 @@ int main(int argc, char **argv)
     /* The preflight fixtures deliberately change prototype availability.
      * Give explicit and generated scenarios identical host catalogs. */
     nmo_context_release(ctx);
-    ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+    ctx = nmo_context_create_with_catalog(&(nmo_context_desc_t){.data_dir = argv[1]},
+                                          argc == 7 ? nmf_test_corpus_catalog : NULL, NULL);
     if (!ctx || nmf_libnmo_register_wall_timers(ctx) != NMO_OK ||
         nmf_libnmo_register_message_inbox(ctx) != NMO_OK ||
         nmf_libnmo_register_array_cells(ctx) != NMO_OK ||

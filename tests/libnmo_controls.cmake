@@ -32,10 +32,6 @@ ordered_control(reject-behavior-local-unordered "on Go as go" "go < up")
 ordered_control(scratch-043 "on Work as toggle" "toggle < up")
 ordered_control(scratch-045 "fsm Mode(" "Mode.Cold.toggle < Mode.Cold.down" "Mode.Hot.toggle < Mode.Hot.down")
 
-read_sample(accept-operation-beside-behavior operation)
-string(REPLACE "6df3b5e2-4ee45a4b" "0e5c02e8-3aad7bb8" operation "${operation}")
-control(accept-operation-beside-behavior "${operation}")
-
 # These corpus extracts stop at a C string / macro boundary. Require the
 # source prefix to match before appending the corresponding current body.
 function(complete_prefix name file)

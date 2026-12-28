@@ -5,6 +5,7 @@ accept-behavior-beside-state
 accept-behavior-kept-slot
 accept-behavior-parameter-read
 accept-block-identity-gate
+accept-operation-beside-behavior
 accept-script-identity-gate
 accept-unnamed-handler-beside
 activity-timer

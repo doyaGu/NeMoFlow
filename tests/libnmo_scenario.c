@@ -58,6 +58,8 @@
 #include "engine/sdk/nmo_engine_object.h"
 #include "object/nmo_object_enum_defs.h"
 #include "type/nmo_object_guids.h"
+#include "type/nmo_builtin_operations.h"
+#include "type/nmo_type_guids.h"
 #include "engine/nmo_engine_host.h"
 #include "nmo.h"
 #include "nmo_engine.h"
@@ -69,6 +71,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* This fixture declares its own operation identity. Install its contract
+ * in the corpus host only, leaving the stock catalog rejection test intact. */
+nmo_status_t nmf_test_corpus_catalog(nmo_type_registry_t *types, nmo_operation_registry_t *ops, void *user)
+{
+    (void)user;
+    static const nmo_type_engine_function_t signature = {
+        .input1 = CKPGUID_BOOL_INIT, .input2 = CKPGUID_NONE_INIT, .result = CKPGUID_BOOL_INIT
+    };
+    const nmo_operation_desc_t op = {
+        .operation_guid = NMO_GUID(0x6df3b5e2, 0x4ee45a4b), .name = "Not",
+        .p1_type_guid = CKPGUID_BOOL, .result_type_guid = CKPGUID_BOOL,
+        .flags = NMO_OP_UNARY, .function = nmo_builtin_bool_not
+    };
+    const nmo_type_descriptor_t family = {
+        .guid = op.operation_guid, .name = op.name, .category = NMO_TYPE_CATEGORY_OPERATION,
+        .engine = {.known = true, .functions = &signature, .function_count = 1}
+    };
+    nmo_status_t status = nmo_type_registry_register(types, &family);
+    return status == NMO_OK ? nmo_operation_registry_register(ops, &op, types) : status;
+}
 
 static const nmo_guid_t sequencer = {0x42530844u, 0x257B6053u};
 
