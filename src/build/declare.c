@@ -527,8 +527,6 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
          * acquire a conversion from CK's symmetric compatibility test. */
         if (!c->bound && b->kind != NMF_ROLE_TARGET && graph_parameter(s, a) && graph_parameter(s, b))
             return fail(c, "data connection requires graph parameters of the same type");
-        if (!c->bound && b->kind == NMF_ROLE_TARGET && !target_accepts(catalog, a->type, b->type))
-            return fail(c, "target requires a source of its class or a derived class");
     }
     if (!(((b->kind == NMF_ROLE_PIN || b->kind == NMF_ROLE_TARGET) &&
            (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL ||
@@ -1837,9 +1835,58 @@ static nmf_status_t resolve_remotes(declaring_t *c)
     return status;
 }
 
-static nmf_status_t check_cycles(nmf_structure_t *s, nmf_diagnostic_t *d)
+static bool native_output(const nmf_structure_t *s, const nmf_role_t *p)
 {
-    nmf_status_t status = check_wire_dependencies(s, d);
+    return p->kind == NMF_ROLE_POUT && p->parent >= 0 && native_kind(s->roles[p->parent].kind) &&
+           !s->roles[p->parent].synthesized;
+}
+
+/* Native interfaces can carry a generic object from a node output to
+ * another native target, including through a published Local. Resolve the
+ * entire publication list first: a later writer cannot hide an earlier one.
+ * This preserves a CK connection, never a subtype fact for a graph target. */
+static nmf_status_t check_targets(nmf_structure_t *s, nmf_diagnostic_t *d)
+{
+    enum { NATIVE = 1, OTHER = 2 };
+    unsigned char *writers = NULL;
+    nmf_status_t status = NMF_OK;
+    for (size_t i = 0; i < s->wire_count; ++i) {
+        const nmf_wire_t *w = &s->wires[i];
+        const nmf_role_t *a = &s->roles[w->from], *b = &s->roles[w->to];
+        if (b->kind != NMF_ROLE_TARGET || nmf_guid_equal(a->type, b->type) ||
+            target_accepts(&s->prototypes.catalog, a->type, b->type))
+            continue;
+        if (b->parent >= 0 && native_kind(s->roles[b->parent].kind)) {
+            if (native_output(s, a))
+                continue;
+            if (a->kind == NMF_ROLE_LOCAL && graph_parameter(s, a)) {
+                if (!writers) {
+                    writers = calloc(s->count, sizeof(*writers));
+                    if (!writers)
+                        return NMF_OUT_OF_MEMORY;
+                    for (size_t j = 0; j < s->wire_count; ++j) {
+                        const nmf_wire_t *edge = &s->wires[j];
+                        writers[edge->to] |= native_output(s, &s->roles[edge->from]) ? NATIVE : OTHER;
+                    }
+                }
+                if (writers[w->from] == NATIVE)
+                    continue;
+            }
+        }
+        status = nmf_core_error(d, NMF_INVALID_SOURCE,
+                                "E_FLOW_STRUCTURE: target requires a source of its class or a derived class");
+        nmf_structure_locate(s, d, w->site);
+        break;
+    }
+    free(writers);
+    return status;
+}
+
+static nmf_status_t check_structure(nmf_structure_t *s, nmf_diagnostic_t *d, bool bound)
+{
+    nmf_status_t status = bound ? NMF_OK : check_targets(s, d);
+    if (status == NMF_OK)
+        status = check_wire_dependencies(s, d);
     if (status == NMF_OK)
         status = nmf_structure_check_data_cycles(s, d);
     return status == NMF_OK ? nmf_structure_check_pulse_cycles(s, d) : status;
@@ -1863,7 +1910,7 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
         status = resolve_remotes(&c);
     else
         free(c.remotes);
-    return status == NMF_OK ? check_cycles(s, d) : status;
+    return status == NMF_OK ? check_structure(s, d, c.bound) : status;
 }
 
 nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_t *objects,
@@ -1944,5 +1991,5 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
         return c.role_status;
     c.at = written(exit, enclosing);
     s->outgoing = role(&c, "link.outgoing", NMF_ROLE_LINK, NULL, -1, s->out, -1);
-    return c.role_status == NMF_OK ? check_cycles(s, d) : c.role_status;
+    return c.role_status == NMF_OK ? check_structure(s, d, false) : c.role_status;
 }

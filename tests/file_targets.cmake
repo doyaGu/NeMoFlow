@@ -73,6 +73,44 @@ foreach(pair IN ITEMS "local a:bool=true, pin b:int" "pin a:time=1ms, pin b:floa
     run_cli(2 "same type" compile --new "${SCRATCH}/units.nmf" -o "${SCRATCH}/invalid.nms")
 endforeach()
 
+file(WRITE "${SCRATCH}/native.nmf" [=[
+script S {
+    node create: "Object Create" with {
+        pin Class: classid = "Wave Sound";
+        pout Object: CKObject as sound;
+    }
+    node load: "Sound Load" with { target Target: CKWaveSound = sound; }
+}
+]=])
+run_cli(0 "" compile --new "${SCRATCH}/native.nmf" -o "${SCRATCH}/native.nms")
+file(WRITE "${SCRATCH}/unsafe.nmf" [=[
+script S {
+    local objectRef: CKObject = none;
+    node load: "Sound Load" with { target Target: CKWaveSound = objectRef; }
+}
+]=])
+run_cli(2 "target requires a source" compile --new "${SCRATCH}/unsafe.nmf" -o "${SCRATCH}/invalid.nms")
+
+# A native publication may appear after the consumer. A graph writer
+# cannot borrow the native edge's compatibility, in either source order.
+set(consumer [=[
+    local obj: CKObject = none;
+    node sink: "Sound Load" with { target Target: CKWaveSound = obj; }
+]=])
+set(producer [=[
+    node src: "Object Create" with {
+        pin Class: classid = "Wave Sound";
+        pout Object: CKObject writes obj;
+    }
+]=])
+file(WRITE "${SCRATCH}/publish.nmf" "script S { ${consumer} ${producer} }")
+run_cli(0 "" compile --new "${SCRATCH}/publish.nmf" -o "${SCRATCH}/publish.nms")
+set(other "pout extra: CKObject; link extra -> obj;")
+foreach(writers IN ITEMS "${producer} ${other}" "${other} ${producer}")
+    file(WRITE "${SCRATCH}/mixed.nmf" "script S { ${consumer} ${writers} }")
+    run_cli(2 "target requires a source" compile --new "${SCRATCH}/mixed.nmf" -o "${SCRATCH}/invalid.nms")
+endforeach()
+
 # The fixture attaches graph targets to the saved root and subgraphs.
 string(REGEX REPLACE "[ \t]+target [^\n]+\n|[ \t]+link (SharedActor|DirectActor) [^\n]+\n" "" seed "${body}")
 file(WRITE "${SCRATCH}/seed.nmf" "${seed}")
