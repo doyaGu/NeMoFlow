@@ -116,7 +116,22 @@ def check_frontend(folder):
     def check(source, why=None):
         compile_source(folder, "case", source, why)
 
+    language = folder / "language.nmf"
+    def revision(name, source, reject=None):
+        language.write_text(source)
+        cli("--language", name, "compile", "--new", language,
+            "-o", folder / "language.nms", reject=reject)
+
     identity = "operation Id<U> { (x:U)->U=x; }\n"
+    revision("core", script("output=x;"))
+    revision("core", identity + script("output=Id(x);"), "require --language")
+    revision("generics", identity + script("output=Id(x);"))
+    revision("generics", NOMINAL, "require --language values")
+    revision("values", NOMINAL)
+    (folder / "external.nmf").write_text(identity)
+    imported = 'import "external.nmf" as Lib;' + script("output=Lib.Id(x);")
+    revision("core", imported, "require --language")
+    revision("generics", imported)
     chain = "".join(f"operation Depth{i}<T> {{ (x:T)->T=Depth{i-1}(x); }}" for i in range(1, 34))
     check(identity.replace("Id", "Depth0") + chain + script(""), "33 > 32")
     wrappers = identity + """operation Wrap<T> { (x:T)->T=Id(x); }

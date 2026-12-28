@@ -932,6 +932,7 @@ typedef struct nmf_ast_warning {
 } nmf_ast_warning_t;
 
 struct nmf_ast {
+    nmf_language_revision_t revision;
     bool extensions;
     const struct nmf_static_fact *facts;
     nmf_arena_t arena;

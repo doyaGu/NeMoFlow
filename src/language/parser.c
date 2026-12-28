@@ -25,6 +25,16 @@ enum {
     BLOCK_DEPTH = NMF_GRAPH_DEPTH_MAX /* Nested statements, and nested graph bodies. */
 };
 
+static _Thread_local nmf_language_revision_t revision = NMF_LANGUAGE_VALUES;
+
+nmf_language_revision_t nmf_language_select(nmf_language_revision_t selected)
+{
+    nmf_language_revision_t previous = revision;
+    if (selected >= NMF_LANGUAGE_CORE && selected <= NMF_LANGUAGE_VALUES)
+        revision = selected;
+    return previous;
+}
+
 typedef struct parser {
     const nmf_source_t *source; /* Stable source identity for AST spans. */
     nmf_lexer_t lex;
@@ -3835,6 +3845,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         return NULL;
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
+    ast->revision = revision;
     ast->source = (nmf_source_t){path, text.data, text.size};
     parser_t p = {.source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
     nmf_lexer_start(&p.lex, ast->source);
@@ -3849,6 +3860,10 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         nmf_ast_root_t *declaration = allocate(&p, sizeof(*declaration));
         if (!declaration || !root(&p, declaration))
             break;
+        if (p.extensions && ast->revision == NMF_LANGUAGE_CORE) {
+            fail(&p, "Type arguments and generic declarations require --language generics or values");
+            break;
+        }
         declaration->span = span_from(&p, begin);
         declaration->origin = p.source;
         PUSH(&p, roots, declaration);

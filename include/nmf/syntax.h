@@ -11,6 +11,17 @@ extern "C" {
  * or what a program is after its sources are expanded (nmf_program_ast). */
 typedef struct nmf_ast nmf_ast_t;
 
+/* Select the language of subsequent calls on this thread, including imports
+ * and lifted output. The default is the latest revision. Returns the previous
+ * revision so a host can restore it after a compilation. */
+typedef enum nmf_language_revision {
+    NMF_LANGUAGE_CORE,
+    NMF_LANGUAGE_GENERICS,
+    NMF_LANGUAGE_VALUES
+} nmf_language_revision_t;
+
+nmf_language_revision_t nmf_language_select(nmf_language_revision_t revision);
+
 /* Parse one source. Imports, templates and generated declarations stay as
  * written. The tree keeps its own copy of what it needs from the text. */
 nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
