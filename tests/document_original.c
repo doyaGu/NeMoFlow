@@ -1288,6 +1288,33 @@ static void project_control(const observation *obs, const nmo_engine_event_t *e)
     }
 }
 
+/* Unbound nodes can have entirely different display names. Identify
+ * the controller by prototype within its Wave Player graph and sample
+ * at the effect, before the sound can be handed to another instance. */
+static void portable_event(const nmo_engine_event_t *e, void *user)
+{
+    observation *obs = user;
+    record(e, obs->log);
+    nmo_engine_t *engine = obs->engine;
+    if (e->kind != NMO_ENGINE_EVENT_EFFECT || !e->object_id ||
+        nmo_engine_object_class(engine, e->object_id) != NMO_CID_WAVESOUND)
+        return;
+    nmo_object_id_t player =
+        nmo_engine_behavior_find_sibling(engine, e->behavior_id, NMO_GUID(0x5bde0e45, 0x2e2107d5));
+    if (!player ||
+        nmo_engine_behavior_find_sibling(engine, player, NMO_GUID(0x38571b61, 0x64cd2174)) != e->behavior_id)
+        return;
+    float gain;
+    if (!nmo_engine_sound_read_control(engine, e->object_id, NMO_ENGINE_SOUND_GAIN, &gain)) {
+        obs->log->failed = true;
+        return;
+    }
+    const live_object *saved = live(obs->map, e->behavior_id);
+    const char *wave = nmo_engine_object_name(engine, e->object_id);
+    printf("fan_gain %d %u %d %u %u %a %s\n", obs->side, (unsigned)e->frame + 1, saved ? saved->file : -1,
+           saved ? saved->object->file_id : e->behavior_id, e->object_id, (double)gain, wave ? wave : "-");
+}
+
 static void project_event(const nmo_engine_event_t *e, void *user)
 {
     observation *obs = user;
@@ -1672,7 +1699,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             goto done;
         observations[i] = (observation){engines[i], &logs[i], &map, i, 0, which && !replay, gameplay && which == 2};
         if (portable)
-            nmo_engine_set_trace(engines[i], record, &logs[i]);
+            nmo_engine_set_trace(engines[i], portable_event, &observations[i]);
         else
             nmo_engine_set_trace(engines[i], project_event, &observations[i]);
         if (nmo_engine_start(engines[i], boot ? NMO_ENGINE_START_SCENE_DEFAULT : NMO_ENGINE_START_NONE) !=

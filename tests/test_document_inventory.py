@@ -86,6 +86,20 @@ class GameplayEntry(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_level_entry(trace + stop, bad)
 
+    def test_portable_gain_comparison_keeps_wave_and_instance_identity(self):
+        from document_standalone import project_stream
+
+        def samples(first, second, wave, reused):
+            rows = (f'fan_gain 0 1 -1 {first} {wave} 0x1p+0 Misc_Ventilator_01\n'
+                    f'fan_gain 0 2 -1 {second} 77 0x1p+0 Misc_Ventilator_02\n'
+                    f'fan_gain 0 3 -1 {first} {reused} 0x1p-1 Misc_Ventilator_01\n')
+            return list(project_stream(rows, [], {}, 0))
+
+        expected = samples(1, 2, 22, 22)
+        self.assertEqual(expected, samples(3, 4, 44, 44))
+        self.assertNotEqual(expected, samples(3, 3, 44, 44))
+        self.assertNotEqual(expected, samples(3, 4, 44, 77))
+
     def test_fan_recovery_is_per_instance_and_requires_gain_writes(self):
         failures = [(frame, 'P_Modul_18.nmo' if i == 3 else 'copy', 652 if i == 3 else 0,
                      'empty-sound', str(i + 1)) for i, frame in enumerate([1484, 1485, 1485] + [1492] * 6)]

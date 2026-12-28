@@ -7,7 +7,7 @@ bound rebuild is byte-identical. Dropping the bindings subjects each graph to
 ordinary pulse conflict and prototype checks. Verify the exact retail refusals
 separately from portable scripts. With --compare verify physical order, and
 with --dispatch also compare the four-frame execution of each script.
-With --project replace all documents at once for the menu and gameplay replays.
+With --project replace all documents at once for the menu, gameplay and fan replays.
 """
 
 import argparse
@@ -117,6 +117,7 @@ def positions(graph):
 def project_stream(text, docs, paths, side):
     """Join saved events by structural path, each fresh copy by first use."""
     dynamic = {}
+    waves = {}
 
     def identity(index, obj):
         if index == '-1':
@@ -130,6 +131,12 @@ def project_stream(text, docs, paths, side):
         if parts[0] == 'step':
             _, frame, kind, index, obj, result, depth = parts
             yield frame, kind, index, identity(index, obj), result, depth
+        elif parts[0] == 'fan_gain':
+            # Keep the identity and reuse of each sound through the
+            # entire approach, independently of rebuilt object IDs.
+            _, engine, frame, index, obj, sound, gain, name = parts
+            wave = waves.setdefault(sound, len(waves))
+            yield frame, 'fan', engine, index, identity(index, obj), wave, gain, name
         elif parts[0] == 'active':
             _, frame, index, obj, active = parts
             yield frame, 'active', index, identity(index, obj), active
@@ -144,15 +151,20 @@ def project_stream(text, docs, paths, side):
 
 def project(dispatch, root, rebuilt, paths, points):
     from itertools import zip_longest
-    from document_inventory import run_project
-    from document_replay import PAUSED, SETTINGS
+    from document_inventory import paired_samples, run_project
+    from document_replay import FANS, PAUSED, SETTINGS
     docs = [root / 'base.cmo'] + sorted(p for p in rebuilt if root / '3D Entities' in p.parents)
-    for mode, replay in [('menu', SETTINGS), ('gameplay', PAUSED)]:
+    for mode, replay in [('menu', SETTINGS), ('gameplay', PAUSED), ('physics', FANS)]:
         runs = [run_project(dispatch, root, files, 'portable-' + mode, docs, points, replay, portable=True)
                 for files in ({p: p for p in docs}, rebuilt)]
         for result, _ in runs:
             if result.returncode or 'missing=0 unresolved=0' not in result.stdout:
                 raise ValueError(f'{mode}: {result.stderr[-500:]} {result.stdout[-250:]}')
+            if replay == FANS:
+                # Nine successful On/Off pairs and 3,233 intervening ticks.
+                count = len(paired_samples(result.stdout, 'fan_gain'))
+                if count != 3251:
+                    raise ValueError(f'portable fan gain samples: expected 3251, found {count}')
         if runs[0][1] != runs[1][1]:
             raise ValueError(f'{mode}: player database differs')
         streams = [project_stream(r.stdout, docs, paths, i) for i, (r, _) in enumerate(runs)]
