@@ -1,9 +1,9 @@
-script Counter on none {
+script Counter {
     in Start; in Stop; in Hit;
     out Third;
     reg hits: int = 0;
     lifecycle(start: Start, stop: Stop);
-    on hit(Hit) {
+    on Hit as hit {
         hits += 1;
         if hits == 3 { emit Third; hits = 0; }
     }

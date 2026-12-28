@@ -11,11 +11,11 @@ object gameplay: Scene {
 object paused: Scene {
     members: [{ object: &platform, startup: deactivate, active: true, initial_position: vec3(4, 0, 0) }];
 }
-behavior Relay {
+block Relay {
     in Start;
     out Done;
     node relay: Nop;
     link Start -> relay.in[0];
     link relay.out[0] -> Done;
 }
-script PlatformMotion on platform = Relay;
+script PlatformMotion for platform = Relay;

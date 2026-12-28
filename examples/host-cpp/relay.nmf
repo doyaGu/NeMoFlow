@@ -1,4 +1,4 @@
-script Relay on none {
+script Relay {
     in Start;
     out Done;
     local hops: int = 3;

@@ -1,4 +1,4 @@
-script AuditCounter on none {
+script AuditCounter {
     in Start;
     in Stop;
     out Done;
@@ -6,7 +6,7 @@ script AuditCounter on none {
 
     lifecycle(start: Start, stop: Stop);
 
-    on count(frame) {
+    on frame as count {
         ticks += 1;
         if ticks == 2 {
             emit Done;
