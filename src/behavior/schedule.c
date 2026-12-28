@@ -281,9 +281,12 @@ static bool subscriptions(nmf_behavior_t *b, nmf_arena_t *arena)
     if (!keys)
         return false;
     p->subscriptions = keys;
-    for (size_t i = 0; i < p->message_count; ++i) {
-        size_t index = p->events[p->message_first + i].reaction;
+    /* Storage keys follow physical reaction layout, independent of the
+     * expanded event order. A lift may print module items before states. */
+    for (size_t index = 0; index < b->reaction_count; ++index) {
         nmf_reaction_t *r = &b->reactions[index];
+        if (r->trigger != NMF_TRIGGER_MESSAGE)
+            continue;
         size_t k = 0;
         for (; k < p->subscription_count; ++k) {
             const nmf_reaction_t *other = &b->reactions[keys[k]];
