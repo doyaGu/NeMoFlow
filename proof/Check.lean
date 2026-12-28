@@ -1,4 +1,4 @@
-import Kernel
+import Folded
 
 open Flow
 
@@ -51,3 +51,35 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Simulation
 #print axioms Flow.CheckedLowering
 #print axioms Flow.PrefixSimulation
+#print axioms Flow.ComposeTypes
+#print axioms Flow.NumericSpecialization
+#print axioms Flow.BlockBoundary
+#print axioms Flow.ComposeSpecializations
+#print axioms Flow.Specialization
+#print axioms Flow.BindingMonotone
+#print axioms Flow.RefinementIntro
+#print axioms Flow.SpecializationTrace
+#print axioms Flow.PayloadWidth
+#print axioms Flow.Agrees.before
+#print axioms Flow.Agrees.seq
+#print axioms Flow.Locals.push
+#print axioms Flow.GroundNumeric
+#print axioms Flow.PackLeft
+#print axioms Flow.PackRight
+#print axioms Flow.ForgetSimulation
+#print axioms Flow.ValueSimulation
+#print axioms Flow.CheckedSpecialization
+#print axioms Flow.SafeV.widen
+#print axioms Flow.SafeV.seq
+#print axioms Flow.SafeV.pure
+#print axioms Flow.ExpressionBounds
+#print axioms Flow.Agrees.progress
+#print axioms Flow.Agrees.trace
+#print axioms Flow.TargetPrefixBound
+#print axioms Flow.TargetFailure
+#print axioms Flow.HandlerSimulation
+#print axioms Flow.Narrowing
+#print axioms Flow.JoinSound
+#print axioms Flow.Introduce
+#print axioms Flow.NoNormal
+#print axioms Flow.RegisteredSimulation

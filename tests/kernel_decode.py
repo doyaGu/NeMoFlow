@@ -80,9 +80,7 @@ def wiring(rows, serial, wrapped):
 OPS = ("add", "sub", "mul", "div", "rem")
 
 
-def decode(rows, initial, array):
-    """Alpha-rename *defined* cells on each path. An unknown operand, alias,
-    invalid failure exit or backwards edge never becomes a model assumption."""
+def program(rows, initial, array):
     expected = [[name, str(int(i == 2)), str(value)] for i, (name, value) in
                 enumerate(zip(("x", "y", "flag"), initial))]
     require(rows["reg"] == expected, "register types and initial values")
@@ -105,6 +103,13 @@ def decode(rows, initial, array):
         seen.add(start)
         start = nxt
     require(start == -1, "start exit")
+    return steps, cells, entry, seen
+
+
+def decode(rows, initial, array):
+    """Alpha-rename *defined* cells on each path. An unknown operand, alias,
+    invalid failure exit or backwards edge never becomes a model assumption."""
+    steps, cells, entry, seen = program(rows, initial, array)
     budget = 1024
 
     def walk(pc, env):
@@ -169,5 +174,5 @@ def decode(rows, initial, array):
         return f"(.next {token} {walk(nxt, env)})"
 
     graph = walk(entry, {})
-    require(len(seen) == count, "unreachable steps")
+    require(seen == steps.keys(), "unreachable steps")
     return graph

@@ -1,4 +1,4 @@
-"""Replay S4 without cached proofs. Optionally validate live libnmo candidates."""
+"""Replay S4 and S5 without cached proofs. Optionally validate live libnmo candidates."""
 import argparse
 import os
 from pathlib import Path
@@ -6,6 +6,7 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
+import kernel_values
 from kernel_decode import OPS, decode, records, require, wiring
 
 PROOF = Path(__file__).resolve().parents[1] / "proof"
@@ -219,22 +220,41 @@ def main():
                                             module + ".olean", module + ".lean"],
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
-        for module in ("Source", "Effects", "Kernel", "Check"):
+        for module in ("Source", "Effects", "Kernel", "Generic", "Values", "Lowering",
+                       "ValueEffects", "Range", "Folded", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)
-        audits = re.findall(r"'Flow\.(\w+)' depends on axioms: \[(.*?)\]", output)
+        audits = re.findall(r"'Flow\.([\w.]+)' depends on axioms: \[(.*?)\]", output)
         required = {"Preservation", "RelativeProgress", "RestoreBound", "SnapshotSafety", "Capture",
                     "FailedUpdate", "Unroll", "Decrease", "FailureSite", "EffectSoundness",
                     "FailureSoundness", "NoFailures", "Complete", "FailureLocation", "SmallStepSimulation",
                     "Simulation", "CheckedLowering", "PrefixSimulation"}
-        require(set(dict(audits)) == required, "incomplete axiom audit")
+        required.update({
+            "ComposeTypes", "NumericSpecialization", "BlockBoundary", "ComposeSpecializations",
+            "Specialization", "BindingMonotone", "RefinementIntro", "SpecializationTrace",
+            "PayloadWidth", "Agrees.before", "Agrees.seq", "Locals.push", "GroundNumeric",
+            "PackLeft", "PackRight", "ForgetSimulation", "ValueSimulation", "CheckedSpecialization",
+            "SafeV.widen", "SafeV.seq", "SafeV.pure", "ExpressionBounds", "Agrees.progress",
+            "Agrees.trace", "TargetPrefixBound", "TargetFailure", "HandlerSimulation",
+            "Narrowing", "JoinSound", "Introduce", "NoNormal", "RegisteredSimulation",
+        })
+        require(set(dict(audits)) == required and len(audits) == len(required), "incomplete axiom audit")
         for theorem, deps in audits:
             require(set(deps.split(", ")) <= {"propext", "Quot.sound"}, f"{theorem}: {deps}")
         print(f"{len(audits)} theorem dependencies checked")
         if args.runtime:
             candidates(directory, args.runtime.resolve(), args.data.resolve())
             check("Candidates")
+            count = kernel_values.candidates(directory, args.runtime.resolve(), args.data.resolve(),
+                                             HEADER, observe, term)
+            output = check("Specialized")
+            proofs = re.findall(r"'conforms(\d+)' depends on axioms: \[(.*?)\]", output)
+            require(sorted(int(i) for i, _ in proofs) == list(range(1, count + 1)),
+                    "missing registered simulation theorem")
+            for i, deps in proofs:
+                require(set(deps.split(", ")) <= {"propext", "Quot.sound"}, f"conforms{i}: {deps}")
+            print(f"{count} specialized graphs proved for all inputs and checked against live traces")
             print(f"{len(list(fixtures()))} reloaded graphs, source and engine observations checked")
 
 
