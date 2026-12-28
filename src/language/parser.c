@@ -43,6 +43,7 @@ typedef struct parser {
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
     bool extensions;
+    bool hosted; /* Inside a script for a named document object. */
     bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
@@ -2528,7 +2529,7 @@ static const struct {
     {"section", 0, false},                 {"format", 0, false},
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
-    {"active", ON_BLOCK, false},           {"name", ON_BLOCK | ON_SCRIPT, false},
+    {"active", ON_BLOCK, false},           {"name", ON_BLOCK | ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"raw_name", ON_SCRIPT | ON_OBJECT | ON_PORT, false}, {"lift", ON_SCRIPT, false},
     {"control_lift", ON_SCRIPT, false},
     {"behavior_state", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
@@ -2747,6 +2748,12 @@ static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
     if (!saved || (priority && !set_priority(p, priority, &item->as.node.priority)) ||
         (layout && !set_layout(p, layout, &saved->layout)) || (state && !saved_behavior_state(p, state)))
         return false;
+    const nmf_ast_value_t *name = attribute(&annotation, "name");
+    if (name && (!p->hosted || name->kind != NMF_VALUE_STRING || !name->as.text.size || has_nul(name->as.text))) {
+        fail_at(p, name->span, "A public name requires a hosted script and a nonempty string without NUL");
+        return false;
+    }
+    saved->public_name = name ? name->as.text.data : NULL;
     saved->behavior_state = state;
     saved->items = annotation.attributes;
     saved->count = annotation.attribute_count;
@@ -3553,7 +3560,9 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         need(p, ';');
     } else {
         root->kind = NMF_ROOT_SCRIPT;
+        p->hosted = hosted;
         root->as.script.items = items(p, 0, BODY_GRAPH);
+        p->hosted = false;
     }
     return true;
 }

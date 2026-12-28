@@ -1654,6 +1654,7 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                 if (v->annotations) {
                     s->roles[at].layout = v->annotations->layout;
                     s->roles[at].saved_state = v->annotations->behavior_state;
+                    s->roles[at].public_name = v->annotations->public_name;
                 }
                 if (node) {
                     s->roles[at].priority = v->as.node.priority.value;

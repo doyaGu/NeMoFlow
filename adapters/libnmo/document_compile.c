@@ -257,9 +257,13 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
      * Host lookups (including names with spaces) use the latter. */
     for (size_t i = 0; i < n && st == NMO_OK; ++i) {
         const nmf_ast_attribute_t *name = nmf_ast_attribute(tree->roots[i + 1], "name");
-        if (name)
-            st = nmo_object_edit_rename(nmo_script_edit_document_edit(tx),
-                                        graphs[i]->roles[graphs[i]->root].id, name->value->as.text.data);
+        for (size_t j = 0; st == NMO_OK && j < graphs[i]->count; ++j) {
+            const nmf_role_t *role = &graphs[i]->roles[j];
+            const char *published = name && j == (size_t)graphs[i]->root ? name->value->as.text.data
+                                                                         : role->public_name;
+            if (published)
+                st = nmo_object_edit_rename(nmo_script_edit_document_edit(tx), role->id, published);
+        }
     }
     if (st == NMO_OK) {
         st = nmo_script_edit_commit(tx);

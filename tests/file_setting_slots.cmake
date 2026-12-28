@@ -139,11 +139,12 @@ endforeach()
 
 # The lookup name used by Activate Script need not be a source identifier.
 string(REPLACE "script S for host" [=[@[name: "Level_Init script"] script S for host]=] public "${source}")
+string(REPLACE "node setCount:" [=[@[name: "Reset Counter"] node setCount:]=] public "${public}")
 file(WRITE "${stem}.public.nmf" "${public}")
 run_cli(0 "" compile --new "${stem}.public.nmf" -o "${stem}.public.nmo")
 run_cli(0 "" decompile --objects "${stem}.public.nmo" -o "${stem}.public.objects")
 file(READ "${stem}.public.objects" named)
-if(NOT named MATCHES [=[name: "Level_Init script"]=])
+if(NOT named MATCHES [=[name: "Level_Init script"]=] OR NOT named MATCHES [=[name: "Reset Counter"]=])
     message(FATAL_ERROR "Missing public script name")
 endif()
 string(REPLACE "Level_Init script" "" invalid "${public}")

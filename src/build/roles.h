@@ -88,6 +88,7 @@ typedef struct nmf_role {
      * `@[behavior_state]` record, a pulse's saved_active, a pin's
      * disabled. */
     const nmf_ast_value_t *saved_state;
+    const char *public_name;
     bool saved_active, disabled;
     nmf_layout_rect_t layout;
     /* Defaults assigned at birth by the file editor. The owner ID also

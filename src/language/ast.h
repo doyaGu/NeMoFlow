@@ -809,6 +809,7 @@ typedef struct nmf_ast_item_attributes {
     const nmf_ast_attribute_join_t *joins;
     size_t count;
     nmf_layout_rect_t layout;
+    const char *public_name;
     /* `@[behavior_state: {...}]`: what the node or graph was saved with
      * where that is not what the compiler makes. */
     const nmf_ast_value_t *behavior_state;
