@@ -389,7 +389,6 @@ on Run as run {{ update {{ {body} }} emit Done; }} }}"""
 def check_capture_order(folder):
     if not RUNTIME:
         return
-    cases = []
     for x, y in ((8, 0), (8, 2), (-2147483648, -1)):
         name = f"ordered{x}_{y}"
         program = """variant V { Both(int,int); }
@@ -412,6 +411,26 @@ on Run as run {
             reads = [int(token.split(":")[1]) for token in frames[1] if token.startswith("4:")]
             expected = [0, 1] if y in (0, -1) else [0, 1, 1, 1]
             assert reads == expected, (side, expected, reads, raw)
+    # Pure operation bodies use expression helpers instead of statement
+    # prefixes. Their first failure must still be the earliest field.
+    for x, y, operands in ((0, -1, [1, 0]), (2, 0, [-2147483648, 0])):
+        name = f"pure-order{x}_{y}"
+        text = """variant V { Both(int,int); }
+operation Build { (a:int,b:int)->int = match(make V::Both(1/a,
+ match(make V::Both(-2147483648/b,b))=>{Both(c,d)=>c;}))=>{Both(c,d)=>c;}; }
+script Core { in Start; in Stop; in Run; out Done;
+reg x:int=X; reg y:int=Y; reg flag:bool=true; lifecycle(start:Start,stop:Stop);
+on Run as run { x=Build(x,y); emit Done; } }""".replace("X",str(x)).replace("Y",str(y))
+        compile_source(folder, name, text)
+        scenario = folder / (name+".scn")
+        scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
+        manifest = folder / "capture.list"
+        manifest.write_text(str(scenario)+"\n")
+        raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
+        for side in ("source", "engine"):
+            faults = [list(map(int,line.split()[2:])) for line in raw.splitlines()
+                      if line.startswith(side+"_fault ")]
+            assert faults == [[ord("/"), *operands]], (side, operands, faults, raw)
 
 
 def check_inverse(folder):
