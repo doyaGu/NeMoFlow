@@ -167,6 +167,16 @@ def handler_report(root, scripts, baseline, evidence, ledger):
     return lines
 
 
+def port_ids(text, pins):
+    """Packed pulse bindings omit both index and id. Join by saved symbol
+    to the independently exported compact declarations."""
+    for symbol, explicit in re.findall(
+            r'symbol: &(BehaviorIO_\d+)\b(?:,\s*index: \d+,\s*id: (\d+))?', text):
+        if explicit and symbol in pins and explicit != pins[symbol]:
+            raise ValueError(f'inconsistent pulse identity: {symbol}')
+        yield explicit or pins[symbol]
+
+
 def trigger_edges(typed, lifted):
     """Follow each saved from-IO through the typed object and its lifted binding."""
     ios = dict(re.findall(r'^object (\w+): BehaviorIO \{\s*id: (\d+);', typed, re.M))
@@ -175,7 +185,7 @@ def trigger_edges(typed, lifted):
     for record in re.split(r'^            instance: &', lifted.partition('    script_bindings: [')[2],
                            flags=re.M)[1:]:
         owner = record.split(',', 1)[0]
-        for io in re.findall(r'symbol: &BehaviorIO_\d+,\s*index: \d+,\s*id: (\d+)', record):
+        for io in port_ids(record, ios):
             if io in owners:
                 raise ValueError(f'duplicate saved IO {io}')
             owners[io] = owner.split('.')[-1]

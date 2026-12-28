@@ -4,7 +4,7 @@ from collections import Counter
 import csv
 import re
 
-from document_handlers import entry_edges
+from document_handlers import entry_edges, port_ids
 from document_replay import EARLY_STOP, PROJECT_CASES, PROJECT_LINKS, SOUND_EVENTS
 
 
@@ -18,7 +18,7 @@ def unwired_inputs(typed, lifted):
         name = record.split(',', 1)[0].split('.')[-1]
         # Layout contains inward_inputs / outward_inputs before the actual ports.
         inputs = record.partition('\n            inputs: [')[2].partition(']')[0]
-        for pin in re.findall(r'symbol: &BehaviorIO_\d+,\s*index: \d+,\s*id: (\d+)', inputs):
+        for pin in port_ids(inputs, pins):
             if pin not in connected:
                 result.setdefault(name, []).append(int(pin))
     return result

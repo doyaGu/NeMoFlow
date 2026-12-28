@@ -182,6 +182,19 @@ class HandlerLedger(unittest.TestCase):
         self.assertEqual(rows[0]['本轮触发ID'], '2,3')
         self.assertEqual(rows[0]['命中场景'], 'A；B')
 
+    def test_packed_port_uses_saved_symbol_not_ordinal_as_file_id(self):
+        typed = """object BehaviorIO_7: BehaviorIO { id: 243; }
+object BehaviorLink_9: BehaviorLink { id: 247; from: &BehaviorIO_7; }
+"""
+        lifted = """    script_bindings: [
+            instance: &game.branch.key,
+            inputs: [{symbol: &BehaviorIO_7, name: "Key"}]
+"""
+        self.assertEqual(trigger_edges(typed, lifted), {247: 'key'})
+        self.assertEqual(unwired_inputs(typed, lifted), {'key': [243]})
+        with self.assertRaisesRegex(ValueError, 'inconsistent'):
+            trigger_edges(typed, lifted.replace('_7,', '_7, index: 6, id: 7,'))
+
     def test_trigger_uses_source_binding_and_skips_nested_arm(self):
         typed = """object pin: BehaviorIO { id: 39; }
 object link: BehaviorLink { id: 87; from: &pin; }
