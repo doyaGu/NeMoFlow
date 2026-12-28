@@ -136,7 +136,7 @@ with libnmo's `engine` component.
 ### Embedding
 
 Each part of the core has a public header in `include/nmf/`: `syntax.h`,
-`behavior.h`, `steps.h`, `interpreter.h` and `native.h`, gathered by `core.h`.
+`behavior.h`, `semantics.h`, `steps.h`, `interpreter.h`, `effects.h` and `native.h`, gathered by `core.h`.
 They are C17 and can be included from C++. `block_ids.h` gives the GUIDs,
 names and versions of the blocks NeMoFlow knows by number: the original's
 prototypes it gives a meaning to and the helper blocks it writes into a graph.
@@ -145,6 +145,14 @@ the callbacks of `host.h`; [`examples/host-cpp`](examples/host-cpp) is one
 written in C++. Set each host table's `size` to `sizeof` its current type and
 leave optional callbacks null when the host does not implement them. The
 compiler checks required callbacks as it lowers each behavior.
+
+To compare executions, attach an observer with `nmf_interpreter_observe`,
+`nmf_runtime_observe` or `nmf_libnmo_runtime_observe`. Copy each event before
+the callback returns. Leave `accept` null for passive recording. For one
+checked behavior, pass its `nmf_behavior_effect_bounds` and both ordered
+event arrays to `nmf_effects_verify`. Handler and temporary indices are
+local to that program. A host comparing different sources must map their
+interfaces before comparing events.
 
 `nmf_script_t.features` and `nmf_report_t.native_features` combine the
 `NMF_NATIVE_*` flags from every compiled behavior. A zero mask means there
@@ -309,6 +317,28 @@ there, with what the source and the base write, as in `script Ready >
 graph Inner, record 9: the source has link file_id(12) -> Pause.pin[0]
 where the base has link Wait -> Pause.pin[0]`. A source from an older
 decompile is told to decompile again.
+
+### Verify a graph before publication
+
+Use Python 3.9 or later with the build-tree CLI and its sibling
+`nmf_evidence_probe`. The optional gate stages the graph in a private
+directory, reopens it, repeats compilation and checks the external D6
+evidence before publishing the directory. Start with a new destination.
+
+```sh
+for action in publish verify; do
+  python3 -B tools/nmf_evidence.py "$action" examples/merge.nmf "$scratch/bundle" \
+    --cli "$scratch/files/cli/nemoflow" --library library \
+    --data-dir "$scratch/libnmo-install/share/libnmo/data" --store "$scratch/evidence"
+done
+```
+
+The result is `bundle/graph.nms`. Add `--base FILE` for a managed overlay
+with patch replay, or `--base FILE --bound` for an anchored source with
+its original companion. Supply the same inputs and optional `--profile`
+on verification. A successful check covers structural reconstruction for
+that target and generation. Execution equivalence requires separate runtime
+observations. Ordinary CLI output and the managed manifest format are unchanged.
 
 ### Read behavior graphs
 
