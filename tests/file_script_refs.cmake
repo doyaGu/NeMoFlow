@@ -42,7 +42,7 @@ object noEntity: Parameter {
         }
     };
 }
-script s on host {
+script s for host {
     in Start;
     out Done;
     graph g {
@@ -101,7 +101,7 @@ string(REPLACE "reference: &s}" "reference: &s.g}" qualified "${both}")
 string(REPLACE "reference: &s}" [=[reference: &"s.g"}]=] single "${both}")
 check_reference(qualified "${qualified}" "&s.g")
 check_reference(single "${single}" "&other")
-string(REPLACE "script s on" [=[script "s.0" on]=] dots "${qualified}")
+string(REPLACE "script s for" [=[script "s.0" for]=] dots "${qualified}")
 string(REPLACE "graph g {" [=[graph "g.y" {]=] dots "${dots}")
 string(REPLACE "&s.g" [=[&"s.0"."g.y"]=] dots "${dots}")
 string(REPLACE "g.in[" [=["g.y".in[]=] dots "${dots}")

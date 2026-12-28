@@ -17,7 +17,7 @@ block Gate {
     setting Limit: int = 2;
     lifecycle(start: Start, stop: Stop);
     reg mode: int = 0;
-    on go(Go) {
+    on Go as go {
         if Open && mode == Limit { mode = 0; emit Done; } else { mode = 2; emit Skipped; }
     }
 }
@@ -43,12 +43,12 @@ block Lamp {
     in Start; in Stop; in Go; out Lit;
     pin On: bool;
     lifecycle(start: Start, stop: Stop);
-    on go(Go) { if On { emit Lit; } }
+    on Go as go { if On { emit Lit; } }
 }
 ]=])
 file(WRITE "${SCRATCH}/wired.nmf" [=[
 import lamps as L;
-script Wired on none {
+script Wired {
     in Start; in Stop; in Go; out Shown;
     local lit: bool = true;
     node wired: L.Lamp;
@@ -63,7 +63,7 @@ script Wired on none {
 ]=])
 file(WRITE "${SCRATCH}/demo.nmf" [=[
 import gates as G;
-script Demo on none {
+script Demo {
     in Start; in Stop; in Go; out Finished; out Missed;
     node a: G.Gate;
     node b: G.Gate;
@@ -79,7 +79,7 @@ script Demo on none {
 ]=])
 file(WRITE "${SCRATCH}/nest.nmf" [=[
 import pairs as P;
-script Nest on none {
+script Nest {
     in Start; in Stop; in Go; out Finished;
     node p: P.Pair;
     link Start -> p.in[0];
@@ -144,7 +144,7 @@ file(SHA256 "${SCRATCH}/demo.nms" demo_sha)
 file(SHA256 "${SCRATCH}/demo.again.nms" demo_again_sha)
 set(demo_expected "import gates as gates;\n@[file_id: 1, base_sha256: \"${demo_sha}\"]\n")
 string(APPEND demo_expected [=[
-script Demo on none {
+script Demo {
     in Start;
     in Stop;
     in Go;
@@ -213,7 +213,7 @@ refuse_pulse_change(reordered "link Start -> a.in[0];\n    link Stop -> a.in[1];
 
 # The native Nop needs no library. Quoted names also work in selectors.
 set(native_pulse [=[
-script "Pulse Test" on none {
+script "Pulse Test" {
     in "Start Here";
     out Done;
     node "Pass-Through": Nop;
@@ -273,7 +273,7 @@ endif()
 # An instance named self must coexist with the retained graph's raw self.
 file(WRITE "${SCRATCH}/closed.nmf" [=[
 import gates as G;
-script Closed on none {
+script Closed {
     graph Retained {
         setting Options: int = 3;
         local "$flow.retained": int = 0;
@@ -363,7 +363,7 @@ run_cli(1 "${lib}" check "${SCRATCH}/demo.back.nmf" "${SCRATCH}/demo.nms" --impo
 file(WRITE "${SCRATCH}/ops.nmf" [=[
 import operations as O;
 import types as T;
-script Ops on none {
+script Ops {
     local a: time = 1.5s;
     local b: float = 2.0;
     local e: T."3D Entity";
@@ -437,7 +437,7 @@ endif()
 # from the older convention, even though its types and links are expressible.
 file(WRITE "${SCRATCH}/operation-pair.nmf" [=[
 import operations as O;
-script OperationPair on none {
+script OperationPair {
     local a: int = 17; local b: int = 23;
     pout modern_value: int; pout legacy_value: int;
     operation modern: O.Addition(int, int) -> int;
@@ -514,7 +514,7 @@ endif()
 file(WRITE "${SCRATCH}/retained-ops.nmf" [=[
 import gates as G;
 import operations as O;
-script RetainedOperations on none {
+script RetainedOperations {
     in Start; out Done;
     local base: int = 17;
     pout result: int;

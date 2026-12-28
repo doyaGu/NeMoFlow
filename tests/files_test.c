@@ -1057,7 +1057,7 @@ static void test_raw_source_templates_and_geometry(void)
                       "}\n";
     CHECK(mem_put_file(&mem, "/work/ok.nmf", tpl, strlen(tpl)));
     const char *src = "/*\nuse \"missing.nmf\";\n*/\n"
-                      "script S on none {\n"
+                      "script S {\n"
                       "    use \"ok.nmf\"(A: x);\n"
                       "}\n";
     CHECK(mem_put_file(&mem, "/work/main.nmf", src, strlen(src)));

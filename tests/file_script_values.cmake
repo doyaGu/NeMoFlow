@@ -21,7 +21,7 @@ document { format: 9; engine: 318906370; mode: 0; max_id: 2; product: 0; build: 
            plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
 object other: Group { id: 2; name: "Other"; members: []; }
-script S on host {
+script S for host {
     in Start;
     in Stop;
     out Done;
@@ -215,7 +215,7 @@ endforeach()
 
 # A mark of a loop is the source's alone: on the emit that closes one it
 # leaves the file as it was, and where nothing leads back it is refused.
-set(closing "then each.in[\"Loop In\"]")
+set(closing "-> each.in[\"Loop In\"]")
 string(REPLACE "${closing}" "${closing} loops" marked "${lifted}")
 if(marked STREQUAL lifted)
     message(FATAL_ERROR "The lifted iterator has no emit that closes its loop")
@@ -227,7 +227,7 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${ste
 if(differs)
     message(FATAL_ERROR "A loop's mark changed the file")
 endif()
-foreach(open IN ITEMS "emit speed.in[0]" "then make.in[0]" "emit output")
+foreach(open IN ITEMS "-> speed.in[0]" "-> make.in[0]" "-> output")
     string(REPLACE "${open}" "${open} loops" bad "${lifted}")
     file(WRITE "${stem}.open.nmf" "${bad}")
     run_cli(2 "loops marks a loop, but nothing '[a-z]+' starts leads back here"

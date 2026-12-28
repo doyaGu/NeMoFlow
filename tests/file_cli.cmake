@@ -74,7 +74,7 @@ file(WRITE "${SCRATCH}/values.nmf" [=[
 import Logics as L;
 import Controllers as C;
 import types as T;
-script Values on none {
+script Values {
     in Start; out Same; out Other;
     local op: T."Comparison Operator" = 2;
     local key: T."Keyboard Key" = bytes"01000000";
@@ -112,7 +112,7 @@ endforeach()
 file(WRITE "${SCRATCH}/forms.nmf" [=[
 import Logics as L;
 import types as T;
-script Forms on none {
+script Forms {
     in Start; out Done;
     local flag: bool = true;
     local items: T.Group = none;
@@ -171,7 +171,7 @@ endif()
 # each output labeled by its pin, and default for None.
 file(WRITE "${SCRATCH}/switch.nmf" [=[
 import Logics as L;
-script Pick on none {
+script Pick {
     in Start; out One; out Other;
     node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
     link Start -> choose.in[0];
@@ -212,7 +212,7 @@ endforeach()
 # build the same graph as their catalog-qualified equivalents.
 set(guid_source [=[
 block Nop { in Stub; out Exit; link Stub -> Exit; }
-script Selected on none {
+script Selected {
     in Run; out Done;
     node relay: RELAY;
     node exact: RELAY { in "In 0"; out "Out 0"; }
@@ -255,7 +255,7 @@ endif()
 # Source operation declarations are checked but are not graph objects.
 set(native_operation [=[
 import operations as ops;
-script Sample on none {
+script Sample {
     local Left: int = 2; local Right: int = 3;
     operation sum: ops.Addition(int, int) -> int;
     link Left -> sum.pin[0]; link Right -> sum.pin[1];
@@ -274,7 +274,7 @@ if(NOT native-operation_sha STREQUAL source-operation_sha)
 endif()
 file(WRITE "${SCRATCH}/invalid-operation.nmf" [=[
 import "source-ops.nmf" as lib;
-script Sample on none { operation made: lib.Square(int) -> int; }
+script Sample { operation made: lib.Square(int) -> int; }
 ]=])
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
     "${SCRATCH}/invalid-operation.nmf" -o "${SCRATCH}/source-operation.nms"
@@ -307,11 +307,11 @@ operation Mix { (x: int) -> int = Offset(x); }
 set(caller [=[
 const Bias = 2;
 operation Offset { (x: int) -> int = x - Bias; }
-script Sample on none {
+script Sample {
     in Start; in Stop; in Go; out Done;
     reg result: int = 0;
     lifecycle(start: Start, stop: Stop);
-    on run(Go) {
+    on Go as run {
         let Bias = 3;
         result = CALLEE(Offset(Bias));
         emit Done;
@@ -345,7 +345,7 @@ endif()
 
 file(WRITE "${SCRATCH}/ambiguous-call.nmf" [=[
 operation Pick { (x: int) -> int = x; (x: int) -> bool = x != 0; }
-script Sample on none { in Go; on run(Go) { let value = Pick(1); } }
+script Sample { in Go; on Go as run { let value = Pick(1); } }
 ]=])
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
     "${SCRATCH}/ambiguous-call.nmf" -o "${SCRATCH}/call-import.nms"
@@ -359,13 +359,13 @@ endif()
 # The checker and native lowering must assign the same boundary slots to a
 # host prototype's named ports and numeric indices, even when both are used.
 set(sibling_source [=[
-script S on none {
+script S {
     in Start; in Stop; in Go; in Extra; out Done;
     lifecycle(start: Start, stop: Stop);
     node relay: Nop;
     graph back { in Take; out Then; link Take -> Then; }
     link Go -> relay.in[0]; link back.out[0] -> Done;
-    on ready(EVENT) { emit back.in[0]; emit back.in[SINK]; }
+    on EVENT as ready { emit back.in[0]; emit back.in[SINK]; }
 }
 ]=])
 foreach(form single any all)
@@ -394,7 +394,7 @@ set(slot_source [=[
 block Template(n: int) {
     pin Count: int = n; local First: int = 2; setting Mask: int = 3; local Last: int = 4;
 }
-script S on none {
+script S {
     local Feed: int = 12;
     node x: Template(n: 1) BODY
     LINKS
@@ -423,7 +423,7 @@ string(REPLACE "pin[0]: int = 8; " "" linked_default "${conflict}")
 file(WRITE "${SCRATCH}/linked-default.nmf" "${linked_default}")
 run_cli(compile --new "${SCRATCH}/linked-default.nmf" -o "${SCRATCH}/linked-default.nms")
 
-set(header "script S on none { node c: ")
+set(header "script S { node c: ")
 set(host_body "with { pin Step = 3; pout[0]: Integer = 16; } }")
 set(host_exact [=[
 Counter {
@@ -444,10 +444,10 @@ endif()
 
 set(unsupported "${SCRATCH}/unsupported.nmf")
 file(WRITE "${unsupported}" [=[
-script WallWitness on none {
+script WallWitness {
     in Start; in Stop; out Done;
     lifecycle(start: Start, stop: Stop);
-    on boot(lifecycle.start) { after timer(250ms); }
+    on lifecycle.start as boot { after timer(250ms); }
     timer timer: wall { emit Done; }
 }
 ]=])
@@ -481,7 +481,7 @@ import Controllers as C;
 import _3DTransfo as X;
 import Interface as I;
 import types as T;
-script Ready on none {
+script Ready {
     in Go;
     out Went;
     local Look: T."Render Options" = 49;
@@ -557,7 +557,7 @@ if(at EQUAL -1)
 endif()
 # An angle and a time read in their own units, and take others.
 file(WRITE "${SCRATCH}/units.nmf" [=[
-script Ready on none {
+script Ready {
     in Go;
     out Went;
     local Turn: angle = 90deg;
@@ -610,7 +610,7 @@ endforeach()
 # a nearer declaration of the name hides it.
 file(WRITE "${SCRATCH}/outer.nmf" [=[
 import Logics as L;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Wait: time = 250ms;
@@ -659,7 +659,7 @@ endforeach()
 # with changes it.
 file(WRITE "${SCRATCH}/fold.nmf" [=[
 import Logics as L;
-script Fold on none {
+script Fold {
     in Start;
     out Done;
     node Pause: L.Delayer with { pin "Time to Wait" = 500ms; }
@@ -687,7 +687,7 @@ endif()
 # that node is written once.
 file(WRITE "${SCRATCH}/join.nmf" [=[
 import Logics as L;
-script Meet on none {
+script Meet {
     in Start; out Done;
     node check: L.Test with { pin Test = "Less than"; pin A = 1.0; pin B = 2.0; }
     node left: L.Identity;
@@ -716,7 +716,7 @@ file(WRITE "${SCRATCH}/talk.nmf" [=[
 import Logics as L;
 import Controllers as C;
 import types as T;
-script Talk on none {
+script Talk {
     in Start; in Halt; out Done;
     local who: T."Behavioral Object" = none;
     node key: C."Key Event" with { pin "Key Waited" = key("Space"); }
@@ -775,7 +775,7 @@ endif()
 file(WRITE "${SCRATCH}/named.nmf" [=[
 import Logics as L;
 import Controllers as C;
-script Named on none {
+script Named {
     in Start; out Done;
     local Score: float = 0;
     node "Key Event": C."Key Event" with { pin "Key Waited" = key("Space"); }
@@ -816,7 +816,7 @@ endif()
 # Reset runs nothing is only taken back before its first step.
 file(WRITE "${SCRATCH}/steps.nmf" [=[
 import Logics as L;
-script Steps on none {
+script Steps {
     in Start; in Again; in Tick; in Clear; out Beat;
     node turn: L.Sequencer;
     node pause: L.Nop;
@@ -859,7 +859,7 @@ endif()
 # keeps what its case reaches inside the case.
 file(WRITE "${SCRATCH}/meet.nmf" [=[
 import Logics as L;
-script Nested on none {
+script Nested {
     in Start; out Done;
     local flag: bool = true;
     node outer: L."Binary Switch";
@@ -880,7 +880,7 @@ script Nested on none {
     link c.out[0] -> meet.in[0];
     link meet.out[0] -> Done;
 }
-script Quiet on none {
+script Quiet {
     in Start; out Done;
     node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
     node one: L.Identity;
@@ -890,7 +890,7 @@ script Quiet on none {
     link one.out[0] -> meet.in[0];
     link meet.out[0] -> Done;
 }
-script Again on none {
+script Again {
     in Start; in Retry; out Done;
     local flag: bool = true;
     node check: L."Binary Switch";

@@ -226,7 +226,7 @@ nmo_status_t nmf_libnmo_compile_ex(nmo_context_t *ctx, const char *source_path,
                                          nmf_report_t *report);
 
 /* Build and reload a fresh document containing native objects, shared
- * resources and owned scripts, or one or more standalone scripts on none. */
+ * resources and owned scripts, or one or more standalone scripts without a host. */
 nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                                           const char *output_path,
                                           const nmf_compile_options_t *options,

@@ -11,7 +11,7 @@ function(run_cli expected diagnostic)
 endfunction()
 
 set(simple [=[
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     pin Source: int = 7;
@@ -29,10 +29,10 @@ set(batch [=[
 block Timer {
     in Start; in Stop; out Done;
     lifecycle(start: Start, stop: Stop);
-    on begin(lifecycle.start) { after report(2.5ms); }
+    on lifecycle.start as begin { after report(2.5ms); }
     timer report: time { emit Done; }
 }
-script Timed on none = file.Timer;
+script Timed = file.Timer;
 ]=])
 file(WRITE "${SCRATCH}/batch.nmf" "${simple}${batch}")
 run_cli(0 "" compile --new "${SCRATCH}/batch.nmf" -o "${SCRATCH}/batch.nms")
@@ -43,7 +43,7 @@ foreach(mode IN ITEMS plain lift)
     endif()
     run_cli(0 "" decompile --no-import --inline-raw ${options} "${SCRATCH}/batch.nms" -o "${SCRATCH}/batch-${mode}.nmf")
     file(READ "${SCRATCH}/batch-${mode}.nmf" back)
-    string(REGEX MATCHALL "script [^\n]+ on " roots "${back}")
+    string(REGEX MATCHALL "script [^\n]+ \\{" roots "${back}")
     list(LENGTH roots count)
     if(NOT count EQUAL 2)
         message(FATAL_ERROR "Expected both saved roots in ${mode}")
@@ -58,7 +58,7 @@ endforeach()
 string(REPLACE "file.Timer" "Timer" ambiguous "${batch}")
 file(WRITE "${SCRATCH}/ambiguous.nmf" "${simple}${ambiguous}")
 run_cli(2 "Ambiguous script block.*file.Timer" compile --new "${SCRATCH}/ambiguous.nmf" -o "${SCRATCH}/batch.nms")
-file(WRITE "${SCRATCH}/broken.nmf" "${simple}script Later on none { local x: int = 2; pin p: int; wire w: int = -x; link w -> p; }")
+file(WRITE "${SCRATCH}/broken.nmf" "${simple}script Later { local x: int = 2; pin p: int; wire w: int = -x; link w -> p; }")
 run_cli(2 "overflow" compile --new "${SCRATCH}/broken.nmf" -o "${SCRATCH}/batch.nms")
 file(SHA256 "${SCRATCH}/batch.nms" unchanged)
 if(NOT original STREQUAL unchanged)
@@ -66,7 +66,7 @@ if(NOT original STREQUAL unchanged)
 endif()
 
 file(WRITE "${SCRATCH}/topology-input.nmf" [=[
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     graph "Saved flow" {
@@ -87,7 +87,7 @@ run_cli(0 "" compile --new "${SCRATCH}/topology-input.nmf" -o "${SCRATCH}/topolo
 
 file(WRITE "${SCRATCH}/native-input.nmf" [=[
 import Logics as Logics;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Wait: time = 250ms;
@@ -111,7 +111,7 @@ run_cli(0 "" compile --new "${SCRATCH}/native-input.nmf" -o "${SCRATCH}/native-i
 
 file(WRITE "${SCRATCH}/op-input.nmf" [=[
 import Logics as Logics;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Left: float = 1.0;
@@ -138,7 +138,7 @@ run_cli(0 "" compile --new "${SCRATCH}/op-input.nmf" -o "${SCRATCH}/op-input.nms
 
 set(cell_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Table: T.Array = none;
@@ -174,7 +174,7 @@ run_cli(0 "" compile --new "${SCRATCH}/cells-input.nmf" -o "${SCRATCH}/cells-inp
 
 set(message_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Notice: T.Message = "OnClick";
@@ -208,7 +208,7 @@ run_cli(0 "" compile --new "${SCRATCH}/message-input.nmf" -o "${SCRATCH}/message
 # Constant pin values, saved under their pins' names as the editor does.
 file(WRITE "${SCRATCH}/pins-input.nmf" [=[
 import Logics as L;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     node Switch: L."Binary Switch" with { pin Condition = false; }
@@ -236,7 +236,7 @@ import Logics as L;
 import Narratives as R;
 import operations as O;
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Wait: time = 250ms;
@@ -286,7 +286,7 @@ script Ready on none {
     link Start -> Inner.in[0];
     link Inner.out[0] -> Done;
 }
-script Elsewhere on none {
+script Elsewhere {
     local Shared: time = 9ms;
     node Lend: L.Delayer;
     link Shared -> Lend.pin[0];
@@ -296,7 +296,7 @@ run_cli(0 "" compile --new "${SCRATCH}/outer-input.nmf" -o "${SCRATCH}/outer-inp
 
 set(wait_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     in Cancel;
     out Done;
@@ -332,7 +332,7 @@ run_cli(0 "" compile --new "${SCRATCH}/wait-input.nmf" -o "${SCRATCH}/wait-input
 
 set(activation_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Reset: bool = true;
@@ -367,7 +367,7 @@ run_cli(0 "" compile --new "${SCRATCH}/activation-input.nmf" -o "${SCRATCH}/acti
 
 set(execution_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Reset: bool = false;
@@ -401,7 +401,7 @@ run_cli(0 "" compile --new "${SCRATCH}/execute-input.nmf" -o "${SCRATCH}/execute
 
 set(iterator_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     in Again;
     out Done;
@@ -454,7 +454,7 @@ file(WRITE "${SCRATCH}/iterator-input.nmf" "${iterator_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/iterator-input.nmf" -o "${SCRATCH}/iterator-input.nms")
 
 file(WRITE "${SCRATCH}/identity-input.nmf" [=[
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     local Count: int = 3;
@@ -502,7 +502,7 @@ run_cli(0 "" compile --new "${SCRATCH}/identity-input.nmf" -o "${SCRATCH}/identi
 
 set(comparison_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Done;
     out Missed;
@@ -551,7 +551,7 @@ file(WRITE "${SCRATCH}/test-block-input.nmf" "${comparison_seed}")
 run_cli(0 "" compile --new "${SCRATCH}/test-block-input.nmf" -o "${SCRATCH}/test-block-input.nms")
 
 set(sequencer_seed [=[
-script Ready on none {
+script Ready {
     in Restart;
     in Start;
     out ResetDone;
@@ -588,7 +588,7 @@ run_cli(0 "" compile --new "${SCRATCH}/sequencer-input.nmf" -o "${SCRATCH}/seque
 
 set(selector_seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in ChooseText;
     in ChooseArray;
     out TextReady;
@@ -637,7 +637,7 @@ run_cli(0 "" compile --new "${SCRATCH}/selector-input.nmf" -o "${SCRATCH}/select
 file(WRITE "${SCRATCH}/text-display-input.nmf" [=[
 import Interface as UI;
 import types as T;
-script Ready on none {
+script Ready {
     in Show;
     in Hide;
     out Shown;
@@ -666,7 +666,7 @@ run_cli(0 "" compile --new "${SCRATCH}/text-display-input.nmf" -o "${SCRATCH}/te
 function(make_row_condition_seed mode plain typed key_type key_value result)
     set(seed [=[
 import types as T;
-script Ready on none {
+script Ready {
     in Start;
     out Removed;
     out NoMatch;
@@ -1268,7 +1268,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("link ${copy_name}.pout\\[0\\] -> (Earlier|Later)" 2)
         expect_count("local (Earlier|Later): time = 0ms" 2)
     elseif(mode STREQUAL topology)
-        expect_count("script Ready on none" 1)
+        expect_count("script Ready" 1)
         expect_count("@\\[file_id: [0-9]+\\] graph \"Saved flow\"" 1)
         expect_count("raw behavior \"Native step\"" 1)
         expect_count("        @\\[file_id: [0-9]+\\] in Request" 1)
@@ -1280,13 +1280,13 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("raw parameter " 1)
     elseif(mode STREQUAL cross)
         expect_count("raw self" 2)
-        expect_count("script Independent on none" 1)
-        expect_count("script Ready on none" 0)
-        expect_count("script Second on none" 0)
+        expect_count("script Independent" 1)
+        expect_count("script Ready" 0)
+        expect_count("script Second" 0)
         expect_count("\"is_shared\": 1" 1)
     elseif(mode STREQUAL orphan)
         expect_count("raw self" 1)
-        expect_count("script Second on none" 1)
+        expect_count("script Second" 1)
         expect_count("\"raw_name\": bytes\"556e6f776e6564\"" 1)
     else()
         string(FIND "${topology_view}" "@[file_id: 1, base_sha256: \"${sha}\"]\n${simple}" first)
@@ -1294,9 +1294,9 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             message(FATAL_ERROR "${mode}: first root should retain its ordinary NMF")
         endif()
         if(mode STREQUAL active-opaque)
-            expect_count("script Second on none [{]\n    @\\[file_id: [0-9]+, saved_active: true\\] in Accept"
+            expect_count("script Second [{]\n    @\\[file_id: [0-9]+, saved_active: true\\] in Accept"
                          1)
-            expect_count("script Third on none [{]\n    @\\[file_id: [0-9]+\\] in Accept" 1)
+            expect_count("script Third [{]\n    @\\[file_id: [0-9]+\\] in Accept" 1)
             expect_count("    @\\[file_id: [0-9]+, saved_active: true\\] out Finish" 1)
             expect_count("raw self" 2)
             expect_count("raw io " 0)
@@ -1310,7 +1310,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
             expect_count("\"is_setting\": 1" 1)
             expect_count("bytes\"0100c07f\"" 1)
         else()
-            expect_count("script Second on none" 1)
+            expect_count("script Second" 1)
             expect_count("raw " 0)
             if(mode STREQUAL mixed)
                 expect_count("    setting Options: int = 3" 1)
