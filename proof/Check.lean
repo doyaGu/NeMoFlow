@@ -45,6 +45,9 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.EffectSoundness
 #print axioms Flow.FailureSoundness
 #print axioms Flow.NoFailures
+#print axioms Flow.Complete
+#print axioms Flow.FailureLocation
+#print axioms Flow.SmallStepSimulation
 #print axioms Flow.Simulation
 #print axioms Flow.CheckedLowering
 #print axioms Flow.PrefixSimulation

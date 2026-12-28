@@ -105,4 +105,12 @@ theorem PrefixSimulation {p g} (ok : validate p g = true) (s : Mem) (init : s.sa
   rw [(CheckedLowering ok s init).2 c]
   rfl
 
+theorem SmallStepSimulation {p g} (ok : validate p g = true)
+    (s : Mem) (init : s.saved = none) (c : Cells) :
+    ∃ d, Steps (.live p s) (execute g s c).trace d ∧ StateOK d ∧ Terminal d ∧
+      (finish d).mem = (execute g s c).mem ∧ (finish d).fault = (execute g s c).fault := by
+  obtain ⟨good, same⟩ := CheckedLowering ok s init
+  rw [same c]
+  exact Complete good
+
 end Flow

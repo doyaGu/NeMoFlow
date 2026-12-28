@@ -130,4 +130,58 @@ theorem NoFailures {p s t e} (empty : F p = []) (pre : RunPrefix p s t) (h : e �
   have mem := FailureSoundness pre h f
   simp [empty] at mem
 
+inductive Steps : Config → Trace → Config → Prop where
+  | stop (c) : Steps c [] c
+  | more {c t d u z} : Step c t d → Steps d u z → Steps c (t ++ u) z
+
+-- Relate the executable reference used by the validator to actual small
+-- steps. Terminal faults retain their own memory and failed operation.
+theorem Complete {c} (ok : StateOK c) :
+    ∃ d, Steps c (finish c).trace d ∧ StateOK d ∧ Terminal d ∧
+      (finish d).mem = (finish c).mem ∧ (finish d).fault = (finish c).fault := by
+  rcases RelativeProgress ok with term | ⟨t, d, st⟩
+  · have empty : (finish c).trace = [] := by
+      cases c with
+      | live p s => cases p <;> simp_all [Terminal, finish, run]
+      | failed => rfl
+    exact ⟨c, empty.symm ▸ Steps.stop c, ok, term, rfl, rfl⟩
+  · obtain ⟨z, path, good, endState, mem, code⟩ := Complete (Preservation ok st)
+    rw [Unroll st]
+    exact ⟨z, .more st path, good, endState, mem, code⟩
+termination_by rank c
+decreasing_by exact Decrease st
+
+-- The prefix selects an occurrence, including when several reads produce
+-- identical handled errors. The located primitive justifies the trigger,
+-- pre-failure effects and continuation for that particular occurrence.
+theorem FailureLocation {c t d} (path : Steps c t d) (ok : StateOK c)
+    {before after : Trace} {e} (atSite : t = before ++ e :: after) (bad : failure e) :
+    ∃ u a k s v w, Steps c u (.live (.act a k) s) ∧ StateOK (.live (.act a k) s) ∧
+      before = u ++ v ∧ (action a s).trace = v ++ e :: w ∧
+      legal a s (action a s) e ∧ e.tag ∈ failures a := by
+  induction path generalizing before after with
+  | stop => simp at atSite
+  | @more c t d u z st rest ih =>
+    rcases List.append_eq_append_iff.mp atSite with ⟨v, eq, tail⟩ | ⟨v, eq, tail⟩
+    · obtain ⟨r, a, k, s, first, last, path, good, pre, post, valid, member⟩ :=
+        ih (Preservation ok st) tail
+      exact ⟨t ++ r, a, k, s, first, last, .more st path, good,
+        by rw [eq, pre, List.append_assoc], post, valid, member⟩
+    · cases v with
+      | nil =>
+        simp at tail eq
+        obtain ⟨r, a, k, s, first, last, path, good, pre, post, valid, member⟩ :=
+          ih (before := []) (after := after) (Preservation ok st) tail.symm
+        exact ⟨t ++ r, a, k, s, first, last, .more st path, good,
+          by rw [eq, List.append_assoc, ← pre, List.append_nil], post, valid, member⟩
+      | cons x xs =>
+        simp only [List.cons_append, List.cons.injEq] at tail
+        have occurs : e ∈ t := by rw [eq, ← tail.1]; simp
+        cases st with
+        | test => simp at occurs; simp [occurs, failure] at bad
+        | act a k s =>
+          have h := PrimitiveBound a s e occurs
+          exact ⟨[], a, k, s, before, xs, .stop _, ok, by simp, by rw [eq, ← tail.1],
+            FailureSite a s e occurs, by cases e <;> simp_all [failure, covered, Event.tag]⟩
+
 end Flow
