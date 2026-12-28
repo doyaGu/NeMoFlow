@@ -385,7 +385,7 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
         PROPERTIES RESOURCE_LOCK nmf_engine_corpus)
 
     if(TARGET nmf::libnmo_engine)
-        add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c libnmo_scenario.c engine_harness.c)
+        add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c kernel_probe.c libnmo_scenario.c engine_harness.c)
         target_link_libraries(test_nmf_libnmo_runtime PRIVATE nmf::libnmo_engine nmo::bb_virtools)
         target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_YYJSON_DIR}/src")
         target_compile_features(test_nmf_libnmo_runtime PRIVATE c_std_17)

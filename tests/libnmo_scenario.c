@@ -966,6 +966,11 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
                 agreed = false;
             }
             nmf_diagnostic_release(&d);
+            if (agreed && scenario.observe) {
+                scenario.observe(false, (const nmf_effect_t *)expected.data, expected.size / sizeof(nmf_effect_t));
+                scenario.observe(true, (const nmf_effect_t *)observed_effects.data,
+                                 observed_effects.size / sizeof(nmf_effect_t));
+            }
             expected.size = observed_effects.size = 0;
         }
         if (!agreed && trace.data)

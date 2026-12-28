@@ -3,6 +3,7 @@
  *
  *   test_nmf_libnmo_runtime DATA_DIR SCRATCH SCENARIOS_LIST RUNS_LIST VARIANTS_LIST */
 #include "libnmo_scenario.h"
+#include "kernel_probe.h"
 #include "nmf/build.h"
 #include "nmf/interpreter.h"
 #include "nmf/libnmo.h"
@@ -58,7 +59,7 @@ static nmo_object_id_t find_object(const nmo_object_repository_t *repo, nmo_clas
 
 static bool test_list(nmo_context_t *ctx, const char *scratch, const char *list_path,
                       const char *seed, uint32_t guid_base, size_t *out_reg_agreed,
-                      size_t *out_dual_agreed)
+                      size_t *out_dual_agreed, bool kernel)
 {
     char *list_data = NULL;
     size_t list_size = 0;
@@ -155,11 +156,19 @@ static bool test_list(nmo_context_t *ctx, const char *scratch, const char *list_
             failures++;
             goto done;
         }
+        if (kernel) {
+            printf("case %s\n", stem);
+            scenario.observe = nmf_kernel_events;
+        }
         if (nmf_test_run_libnmo(ctx, scratch, reg_name, &scenario, wrapped, rt_lib,
                                 &reg_traj, &err) != AGREED) {
             fprintf(stderr, "FAIL %s (registered):\n%s", stem, err.data ? err.data : "");
             failures++;
         } else {
+            if (kernel && !nmf_kernel_probe(ctx, scratch, reg_name, rt_lib)) {
+                fprintf(stderr, "FAIL %s: cannot decode S4 registered kernel\n", stem);
+                failures++;
+            }
             reg_agreed++;
             if (!reg_traj.size || reg_traj.size != inl_traj.size ||
                 memcmp(reg_traj.data, inl_traj.data, reg_traj.size)) {
@@ -606,8 +615,11 @@ static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
 
 int main(int argc, char **argv)
 {
+    bool kernel = argc == 5 && !strcmp(argv[4], "--kernel");
+    if (kernel)
+        --argc;
     if (argc != 6 && argc != 4) {
-        fprintf(stderr, "usage: test_nmf_libnmo_runtime DATA_DIR SCRATCH SCENARIOS_LIST [RUNS_LIST VARIANTS_LIST]\n");
+        fprintf(stderr, "usage: test_nmf_libnmo_runtime DATA_DIR SCRATCH SCENARIOS_LIST [--kernel | RUNS_LIST VARIANTS_LIST]\n");
         return EXIT_FAILURE;
     }
     /* The lift manifest is built with the message profile, which
@@ -625,15 +637,15 @@ int main(int argc, char **argv)
               nmf_libnmo_register_sync_calls(ctx) == NMO_OK &&
               nmf_libnmo_register_entities(ctx) == NMO_OK &&
               nmf_libnmo_register_wall_timers(ctx) == NMO_OK;
-    ok &= test_list(ctx, argv[2], argv[3], NULL, 0x4E4D4671u, &scen_reg, &scen_dual);
+    ok &= test_list(ctx, argv[2], argv[3], NULL, 0x4E4D4671u, &scen_reg, &scen_dual, kernel);
     if (argc == 4) {
         printf("lifted scripts: %zu registered, %zu inline+registered dual\n", scen_reg, scen_dual);
         nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    ok &= test_list(ctx, argv[2], argv[4], "first", 0x4E4D4672u, &corp_reg, &corp_dual);
+    ok &= test_list(ctx, argv[2], argv[4], "first", 0x4E4D4672u, &corp_reg, &corp_dual, false);
     size_t variants = 0, variant_dual = 0;
-    ok &= test_list(ctx, argv[2], argv[5], "first", 0x4E4D4673u, &variants, &variant_dual);
+    ok &= test_list(ctx, argv[2], argv[5], "first", 0x4E4D4673u, &variants, &variant_dual, false);
     printf("libnmo host variants: %zu inline+registered dual\n", variant_dual);
     ok &= test_multi_instance_with_and_reset(ctx, argv[2]);
     ok &= test_node_shares_data_with_behavior(ctx, argv[2]);

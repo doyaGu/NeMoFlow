@@ -4,6 +4,7 @@
 #define NMF_TEST_ENGINE_HARNESS_H
 
 #include "nmf/build.h"
+#include "nmf/effects.h"
 #include "nmf/interpreter.h"
 
 #include <stdbool.h>
@@ -78,6 +79,8 @@ typedef struct nmf_test_scenario {
     bool written; /* True when opened from a .scn file, false for .nmf corpus. */
     bool beside;  /* True when behavior has sibling ports beside structure. */
     bool timed;   /* True when any timer uses activity clock. */
+    /* Optional independent consumer of both ordered registered-frame traces. */
+    void (*observe)(bool engine, const nmf_effect_t *events, size_t count);
     void *opaque; /* Owned internal behavior set and backing source text. */
 } nmf_test_scenario_t;
 
