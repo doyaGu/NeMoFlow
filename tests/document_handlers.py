@@ -19,6 +19,7 @@ class Handler:
     name: str
     trigger: str
     producers: str
+    entries: tuple = ()
 
 
 def handler_sources(lifted, groups):
@@ -61,6 +62,7 @@ def handler_sources(lifted, groups):
 
     by_edge = {edge: i for i, group in enumerate(groups) for edge in group}
     result = [None] * len(groups)
+    endpoints = {}
     for record in re.split(r'^            instance: &', bindings, flags=re.M)[1:]:
         key = record.split(',', 1)[0]
         routes = re.search(r'^            routes: \[(.*?)\]', record, re.M | re.S)
@@ -79,12 +81,24 @@ def handler_sources(lifted, groups):
             orders.add(index)
             edge = int(re.search(r'\bid: (\d+)', row)[1])
             idx = by_edge.get(edge)
-            if idx is None or result[idx]:
-                continue  # delayed link or continuation of an existing group
+            if idx is None:
+                continue  # delayed link
+            # The group head is followed by peers with the same saved
+            # destination (fan-in) or source (fan-out), then nested arms.
+            pins = dict(re.findall(r'\b(from|to): &(\w+)', row))
+            head = endpoints.setdefault(idx, pins)
+            if result[idx] and not (head.items() & pins.items()):
+                continue
             line, trigger = declarations[index]
             sender = trigger.partition('.out[')
             producer = nodes[(*key.split('.'), sender[0])] if sender[1] else 'input'
-            result[idx] = Handler(key.replace('.', '/'), line, f'edge{edge}', trigger, producer)
+            owner = sender[0] if sender[1] else key.split('.')[-1]
+            first = result[idx]
+            if first:
+                result[idx] = Handler(first.path, first.line, first.name, first.trigger + ', ' + trigger,
+                                      first.producers + ', ' + producer, first.entries + ((edge, owner),))
+            else:
+                result[idx] = Handler(key.replace('.', '/'), line, f'edge{edge}', trigger, producer, ((edge, owner),))
     if physical or None in result:
         raise ValueError(f'unmapped routes: {list(physical)[:5]}, {result.count(None)}')
     return result
@@ -195,6 +209,10 @@ def trigger_edges(typed, lifted):
 def entry_edges(h, group, owners):
     # A width group can include links in a nested arm. Never pick an
     # arbitrary downstream link to exercise the handler.
+    if h.entries:
+        if any(e not in group or owners[e] != owner for e, owner in h.entries):
+            raise ValueError(f'{h.path}/{h.name}: trigger disagrees with saved IO')
+        return {e for e, _ in h.entries}
     names = re.findall(r'(\w+)\.out\[', h.trigger) or [h.path.split('/')[-1]]
     if not set(names) <= {owners[e] for e in group}:
         raise ValueError(f'{h.path}/{h.name}: trigger disagrees with saved IO')
@@ -205,7 +223,7 @@ def entry_edge(h, group, owners, observed=()):
     entries = entry_edges(h, group, owners)
     if observed and entries.isdisjoint(observed):
         raise ValueError(f'{h.path}/{h.name}: replay hit only nested links')
-    return min(entries)
+    return min(entries.intersection(observed) if observed else entries)
 
 
 METHODS = {

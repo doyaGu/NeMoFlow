@@ -163,6 +163,29 @@ class HandlerLedger(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handler_sources(invalid, [{11}, {12, 13}])
 
+    def test_fan_in_accepts_second_source_but_not_a_nested_arm(self):
+        source = """script game {
+    node save: Save;
+    node check: Check;
+    node next: Activate;
+    flow check.out[0] -> next.in[0];
+    flow next.out[0] -> done;
+    flow save.out[0] -> next.in[0];
+}
+    script_bindings: [
+            instance: &game,
+            routes: [{id: 40, from: &a, to: &shared, order: 2},
+                     {id: 43, from: &b, to: &shared, order: 0},
+                     {id: 44, from: &out, to: &done, order: 1}]
+"""
+        group = {40, 43, 44}
+        h, = handler_sources(source, [group])
+        owners = {40: 'save', 43: 'check', 44: 'next'}
+        self.assertEqual(h.trigger, 'save.out[0], check.out[0]')
+        self.assertEqual(entry_edge(h, group, owners, {43}), 43)
+        with self.assertRaisesRegex(ValueError, 'only nested'):
+            entry_edge(h, group, owners, {44})
+
     def test_distinct_saved_links_and_negative_evidence(self):
         path = Path('demo/Game.nmo')
         handlers = [Handler(graph, i, f'on{i}', 'start', 'input') for i, graph in enumerate(
