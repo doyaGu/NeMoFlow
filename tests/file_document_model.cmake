@@ -2182,6 +2182,31 @@ string(REPLACE [=[-> "other";]=] [=[-> "in";]=] invalid "${flow}")
 reject("${invalid}" "unknown pulse")
 
 file(READ "${v8}.tree.readable.nmf" pulse_tree)
+# Expand positional inputs without replacing the binding's slots or Op GUID locals.
+string(REPLACE [=[node copy: Identity with {
+        @[raw_name: "Value"] pin "pIn 0": int = sumOutput;
+        @[raw_name: "Result"] pout "pOut 0": int writes saved;
+    }]=] [=[node copy: Identity(sumOutput) writes saved with {
+        @[raw_name: "Value"] pin "pIn 0": int;
+        @[raw_name: "Result"] pout "pOut 0": int;
+    }]=] positional "${pulse_tree}")
+string(REPLACE [=[node add: Op<Addition> with {
+        @[raw_name: "Left"] pin p1: int = left;
+        @[raw_name: "Right"] pin p2: int = right;
+        @[raw_name: "Computed"] pout res: int as computedOutput;
+    }]=] [=[node add: Op(left + right) as computedOutput with {
+        @[raw_name: "Left"] pin p1: int;
+        @[raw_name: "Right"] pin p2: int;
+        @[raw_name: "Computed"] pout res: int;
+    }]=] positional "${positional}")
+build_pulse_variant(positional "${positional}")
+same("${v8}.tree.nmo" "${v8}.positional.nmo")
+string(REPLACE "Identity(sumOutput)" "Identity(sumOutput, right)" invalid "${positional}")
+reject("${invalid}" "Wrong number of compact native inputs")
+string(REPLACE "Op(left + right)" "Op(left + right + 1)" invalid "${positional}")
+reject("${invalid}" "A compact operand must be a single slot source")
+string(REPLACE "as computedOutput" "as duplicate" invalid "${positional}")
+reject("${invalid}" "as names the output")
 # A bound add must restate an extra saved slot, never a prototype slot.
 string(REPLACE "pin Test: int = -1;" "add pin Test: int = -1;" invalid "${pulse_tree}")
 reject("${invalid}" "add cannot name a prototype slot")

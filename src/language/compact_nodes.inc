@@ -617,7 +617,7 @@ static bool compact_types(const compact_graph_t *g, compact_node_t *c)
 }
 
 static nmf_ast_items_t compact_nodes(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t input,
-                                     const symbols_t *outer, native_math_t **math)
+                                     const symbols_t *outer, bool bound, native_math_t **math)
 {
     compact_node_t *nodes = NULL;
     nmf_static_scope_t constants = {.parent = env};
@@ -662,8 +662,23 @@ static nmf_ast_items_t compact_nodes(elaboration_t *e, nmf_static_scope_t *env, 
                      ports[i]->as.port.name.text.data);
                 return input;
             }
-        if (c->kind == COMPUTE && !op_values(e, c->node, c->operation_guid))
-            return input;
+        /* A bound Op retains its named selector. The document codec owns
+         * the saved GUID locals and reconstructs them from that selector. */
+        if (bound && c->kind == COMPARE)
+            constrain(e, c->pin[0], compact_builtin("CK_COMPOPERATOR", c->expression->span));
+        if (c->kind == COMPUTE) {
+            if (bound) {
+                const nmf_catalog_t *h = e->st.native_catalog;
+                nmf_guid_t guid;
+                if (!h || h->size < offsetof(nmf_catalog_t, operation_named) + sizeof(h->operation_named) ||
+                    !h->operation_named || !h->operation_named(h->user, c->node->as.node.operation.text.data, &guid) ||
+                    !nmf_guid_equal(guid, c->operation_guid)) {
+                    fail(e, c->expression->span, "Bound Op requires the same registered operation");
+                    return input;
+                }
+            } else if (!op_values(e, c->node, c->operation_guid))
+                return input;
+        }
         if ((c->kind == COMPUTE || c->kind == COMPARE) && c->expression->kind == NMF_EXPR_BINARY) {
             native_math_t *m = nmf_static_alloc(&e->st, sizeof(*m));
             if (!m)

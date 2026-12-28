@@ -4063,7 +4063,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
     native_math_t *math = NULL;
-    input = compact_nodes(e, env, input, outer ? outer : e->around, &math);
+    input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
     if (e->st.failed)
         return;
     input = thens_to_handlers(e, input);
@@ -4779,6 +4779,58 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
     }
 }
 
+/* Bound graphs keep their native routing and parameter ownership. Expand
+ * only positional inputs, before the document codec checks saved slots.
+ * Newly authored scripts in the same document still take the ordinary path. */
+static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, symbols_t *outer)
+{
+    nmf_static_scope_t env = {.parent = &e->globals[0]};
+    activation_t a = {.scope = nmf_scopes_locate(&e->blocks.scopes, input), .env = &env, .outer = e->active};
+    e->active = &a;
+    native_math_t *math = NULL;
+    nmf_ast_items_t body = compact_nodes(e, &env, input, outer, true, &math);
+    symbols_t scope = {.parent = outer};
+    for (size_t i = 0; i < body.count && !e->st.failed; i++)
+        if (nmf_ast_item_name(body.data[i]))
+            declare_symbol(e, &scope, body.data[i]);
+    native_warnings(e, &env, &scope, math);
+    for (size_t i = 0; i < body.count && !e->st.failed; i++) {
+        nmf_ast_item_t *v = body.data[i];
+        if (v->kind != NMF_ITEM_GRAPH)
+            continue;
+        nmf_ast_items_t child = bound_inputs(e, v->as.graph.items, &scope);
+        if (child.data == v->as.graph.items.data)
+            continue;
+        if (body.data == input.data) {
+            body.data = nmf_static_alloc(&e->st, input.count * sizeof(*body.data));
+            if (!body.data)
+                break;
+            memcpy(body.data, input.data, input.count * sizeof(*body.data));
+        }
+        if (!(body.data[i] = clone(e, v)))
+            break;
+        body.data[i]->as.graph.items = child;
+    }
+    e->active = a.outer;
+    return body;
+}
+
+static bool bound_script(const nmf_ast_t *entry, nmf_text_t name)
+{
+    for (size_t i = 0; i < entry->root_count; i++) {
+        const nmf_ast_root_t *r = entry->roots[i];
+        if (r->kind != NMF_ROOT_DOCUMENT)
+            continue;
+        const nmf_ast_value_t *ids = nmf_ast_record_field(r->as.object.fields, "script_bindings");
+        for (size_t j = 0; ids && ids->kind == NMF_VALUE_ARRAY && j < ids->as.array.count; j++) {
+            const nmf_ast_value_t *path = nmf_ast_record_field(ids->as.array.items[j], "instance");
+            if (path && path->kind == NMF_VALUE_REF && nmf_text_equal(path->as.text, name))
+                return true;
+        }
+    }
+    return false;
+}
+
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_check_fn check_behavior,
                          const nmf_document_hooks_t *documents, const nmf_sources_t *sources,
                          nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
@@ -4817,7 +4869,15 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
             nmf_fact_root(&e.st, root);
         /* An indexed script binding supplies the native interface, even without a host catalog. */
         if (indexed && root->kind == NMF_ROOT_SCRIPT) {
-            roots[count++] = (nmf_ast_root_t *)root;
+            nmf_ast_root_t *script = (nmf_ast_root_t *)root;
+            if (bound_script(entry, root->name.text)) {
+                script = nmf_static_alloc(&e.st, sizeof(*root));
+                if (!script)
+                    break;
+                *script = *root;
+                script->as.script.items = bound_inputs(&e, root->as.script.items, NULL);
+            }
+            roots[count++] = script;
             continue;
         }
         switch (root->kind) {
